@@ -45,6 +45,12 @@ pub const HOT_STACK_CAP: usize = offset_of!(Interp, hot) + offset_of!(Hot, stack
 pub const HOT_LIMIT_PTR: usize = offset_of!(Interp, hot) + offset_of!(Hot, limit_ptr);
 pub const HOT_TYPED_STATUS: usize = offset_of!(Interp, hot) + offset_of!(Hot, typed_status);
 pub const CURRENT_TASK: usize = offset_of!(Interp, current_task_id);
+/// The shared count's word in an allocation (`rc::Inner::shared`), which
+/// compiled code reads to leave an immortal allocation alone (#1240).
+pub const RC_SHARED_COUNT_OFF: usize = offset_of!(crate::rc::Inner<()>, shared);
+/// `rc::IMMORTAL`: a shared count at or above it is an immortal
+/// allocation's.
+pub const RC_IMMORTAL: u64 = crate::rc::IMMORTAL as u64;
 /// `Hot::const_ready`: the table a compiled constant read loads from.
 pub const HOT_CONST_READY: usize = offset_of!(Interp, hot) + offset_of!(Hot, const_ready);
 /// Where an object's fields start, from its allocation (after the counts
@@ -171,6 +177,8 @@ pub const SIGNATURE: u64 = {
         HOT_TYPED_STATUS,
         HOT_CONST_READY,
         CURRENT_TASK,
+        RC_SHARED_COUNT_OFF,
+        RC_IMMORTAL as usize,
         OBJECT_FIELDS_OFF,
         FIELD_LAYOUT_OFFSETS,
         FIELD_INT_MARK as usize,
