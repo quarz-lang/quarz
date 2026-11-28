@@ -165,23 +165,22 @@ impl Default for YieldCache {
 impl YieldCache {
     const GENERIC: *mut BlockCaller = std::ptr::dangling_mut::<BlockCaller>();
 
-    /// The cached caller, building it on first use: `build` writes it
-    /// into its allocation, made first (no move of the caller into it),
-    /// and says whether it did.
+    /// Room for a caller in a box of its own, which `drop` frees once
+    /// the caller is written there.
+    pub fn place() -> *mut BlockCaller {
+        Box::into_raw(Box::<BlockCaller>::new_uninit()).cast()
+    }
+
+    /// The cached caller, building it on first use: `build` makes it in
+    /// the allocation `Self::place` gives, asked for only when there is
+    /// one to make (`block_caller_into`), and returns it.
     pub fn get_or_init(
         &self,
-        build: impl FnOnce(&mut std::mem::MaybeUninit<BlockCaller>) -> bool,
+        build: impl FnOnce() -> Option<*mut BlockCaller>,
     ) -> Option<&BlockCaller> {
         let p = self.0.get();
         if p.is_null() {
-            let mut slot = Box::<BlockCaller>::new_uninit();
-            let p = if build(&mut slot) {
-                // SAFETY: `build` wrote it.
-                Box::into_raw(unsafe { slot.assume_init() })
-            } else {
-                Self::GENERIC
-            };
-            self.0.set(p);
+            self.0.set(build().unwrap_or(Self::GENERIC));
         }
         let p = self.0.get();
         if p == Self::GENERIC {
@@ -233,34 +232,41 @@ impl Interp {
     /// A reusable caller for `proc`, or `None` when it needs the general
     /// path (`call_block`).
     pub fn block_caller(&self, proc: &Value) -> Option<BlockCaller> {
-        let mut slot = std::mem::MaybeUninit::uninit();
+        let mut slot = std::mem::MaybeUninit::<BlockCaller>::uninit();
+        let made = self.block_caller_into(proc, || slot.as_mut_ptr());
         // SAFETY: `block_caller_into` wrote the slot when it says so.
-        self.block_caller_into(proc, &mut slot)
-            .then(|| unsafe { slot.assume_init() })
+        made.map(|_| unsafe { slot.assume_init() })
     }
 
-    /// `block_caller`, written into `out` (whether it was): the caller is
-    /// made where it is kept, not moved there (`YieldCache`).
+    /// `block_caller`, written where `place` says, and that place; `None`
+    /// when the block needs the general path. `place` is asked only once
+    /// the caller will be made, so that a block taking the general path
+    /// costs no allocation (`YieldCache`); the caller is made where it is
+    /// kept, not moved there.
     pub(crate) fn block_caller_into(
         &self,
         proc: &Value,
-        out: &mut std::mem::MaybeUninit<BlockCaller>,
-    ) -> bool {
+        place: impl FnOnce() -> *mut BlockCaller,
+    ) -> Option<*mut BlockCaller> {
         let Value::Proc(closure) = proc else {
-            return false;
+            return None;
         };
         let fid = match closure.body {
             ClosureBody::Func(fid) => fid,
             ClosureBody::MethodName(..) => {
-                out.write(BlockCaller {
-                    interp: self,
-                    kind: CallerKind::Named {
-                        closure: closure.clone(),
-                    },
-                });
-                return true;
+                let p = place();
+                // SAFETY: `place` gives room for a caller, written once.
+                unsafe {
+                    p.write(BlockCaller {
+                        interp: self,
+                        kind: CallerKind::Named {
+                            closure: closure.clone(),
+                        },
+                    })
+                };
+                return Some(p);
             }
-            _ => return false,
+            _ => return None,
         };
         let (frame_size, nparams, file, fixed) = {
             let funcs = self.funcs.borrow();
@@ -268,7 +274,7 @@ impl Interp {
             // (A keyword parameter is bound by name, or takes its
             // default: `call_block_kw`.)
             if f.frame_size > 0 || !f.positional_only {
-                return false;
+                return None;
             }
             (
                 f.frame_size,
@@ -306,18 +312,22 @@ impl Interp {
             args_owned: Cell::new(false),
         };
         let compiled = self.compiled.borrow().get(fid as usize).copied().flatten();
-        out.write(BlockCaller {
-            interp: self,
-            kind: CallerKind::Func {
-                closure: closure.clone(),
-                fid,
-                act,
-                compiled,
-                nparams,
-                destructure: fixed,
-            },
-        });
-        true
+        let p = place();
+        // SAFETY: as above.
+        unsafe {
+            p.write(BlockCaller {
+                interp: self,
+                kind: CallerKind::Func {
+                    closure: closure.clone(),
+                    fid,
+                    act,
+                    compiled,
+                    nparams,
+                    destructure: fixed,
+                },
+            })
+        };
+        Some(p)
     }
 
     /// `recv.name(*args)` for a `&:name` proc: the method found for the

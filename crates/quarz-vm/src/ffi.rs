@@ -1032,7 +1032,7 @@ pub unsafe extern "C" fn qz_yield(
     // when the block needs the general path).
     let caller = act
         .yield_caller
-        .get_or_init(|slot| rt.block_caller_into(block, slot));
+        .get_or_init(|| rt.block_caller_into(block, crate::vm::YieldCache::place));
     let r = match caller {
         Some(c) => c.call(&args),
         None => rt.call_block(block, args),
