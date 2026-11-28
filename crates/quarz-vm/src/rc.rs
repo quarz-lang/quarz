@@ -341,6 +341,16 @@ impl<T: ?Sized + Target> Rc<T> {
         true
     }
 
+    /// Whether the allocation is immortal (`make_immortal`): no
+    /// reference to it changes a count (`clone` and `drop` read the shared
+    /// count, see it at `IMMORTAL` or above, and leave it), so a bitwise
+    /// copy of a reference is one more (`Value::clone_is_copy`).
+    pub fn is_immortal(this: &Rc<T>) -> bool {
+        let inner = this.inner();
+        inner.local.get() == SHARED
+            && inner.shared_count().load(AtomicOrdering::Relaxed) >= IMMORTAL
+    }
+
     /// Make the allocation immortal (see `IMMORTAL`), shared if it was
     /// local. Returns whether it was not immortal yet: the caller then
     /// makes what it refers to immortal too (`Value::make_immortal`).

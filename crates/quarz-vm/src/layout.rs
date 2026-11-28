@@ -45,6 +45,8 @@ pub const HOT_STACK_CAP: usize = offset_of!(Interp, hot) + offset_of!(Hot, stack
 pub const HOT_LIMIT_PTR: usize = offset_of!(Interp, hot) + offset_of!(Hot, limit_ptr);
 pub const HOT_TYPED_STATUS: usize = offset_of!(Interp, hot) + offset_of!(Hot, typed_status);
 pub const CURRENT_TASK: usize = offset_of!(Interp, current_task_id);
+/// `Hot::const_ready`: the table a compiled constant read loads from.
+pub const HOT_CONST_READY: usize = offset_of!(Interp, hot) + offset_of!(Hot, const_ready);
 /// Where an object's fields start, from its allocation (after the counts
 /// and the header: see `value::Object`).
 pub const OBJECT_FIELDS_OFF: usize =
@@ -167,6 +169,7 @@ pub const SIGNATURE: u64 = {
         HOT_STACK_CAP,
         HOT_LIMIT_PTR,
         HOT_TYPED_STATUS,
+        HOT_CONST_READY,
         CURRENT_TASK,
         OBJECT_FIELDS_OFF,
         FIELD_LAYOUT_OFFSETS,

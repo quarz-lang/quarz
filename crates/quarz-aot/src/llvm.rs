@@ -916,6 +916,18 @@ impl Builder for Ll<'_> {
         )
     }
 
+    fn load_acquire(&mut self, ty: Ty, p: u32, off: i32) -> u32 {
+        let addr = self.addr(p, off, ty);
+        let (t, pt) = (self.t(ty), self.pt(ty));
+        self.def(
+            ty,
+            format!(
+                "load atomic {t}, {pt} {addr} acquire, align {}",
+                align_of(ty)
+            ),
+        )
+    }
+
     fn uload8(&mut self, p: u32, off: i32) -> u32 {
         let v = self.load(Ty::I8, p, off);
         self.coerce(v, Ty::I64)

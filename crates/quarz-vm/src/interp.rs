@@ -728,6 +728,9 @@ pub struct Hot {
     /// its value left: it returns only the value, and a status here,
     /// which the caller reads and sets back to 0.
     pub typed_status: Cell<u32>,
+    /// The program's `const_ready`, which compiled code reads a constant
+    /// through (#1214).
+    pub const_ready: *const std::sync::atomic::AtomicPtr<Value>,
 }
 
 impl Hot {
@@ -739,6 +742,7 @@ impl Hot {
             stack_cap: Cell::new(0),
             limit_ptr: sched::stack_limit_cell(),
             typed_status: Cell::new(0),
+            const_ready: std::ptr::null(),
         }
     }
 }
@@ -989,6 +993,13 @@ pub struct Program {
     /// The cells of the program's constants, by id (shared with
     /// `Global::consts`).
     pub(crate) consts: Vec<std::sync::Arc<ConstCell>>,
+    /// By constant id, the address of its value once it has one and a
+    /// bitwise copy of it is a clone (`Interp::publish_const`), else
+    /// null: compiled code copies a constant's value from there, and
+    /// calls `qz_op_const_get` while it is null (#1214). A slot only ever
+    /// goes from null to set, to a value its cell (which this program
+    /// keeps) holds for good.
+    pub(crate) const_ready: Box<[std::sync::atomic::AtomicPtr<Value>]>,
     /// The values of the enum variants without fields, by class id.
     pub(crate) singletons: Vec<Option<SharedValue>>,
 }
@@ -1347,13 +1358,18 @@ impl Interp {
             argv,
             exc,
             rt,
+            const_ready: (0..consts.len())
+                .map(|_| std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()))
+                .collect(),
             consts,
             singletons,
         });
         let req_cmp = requirement(&program, program.world.builtin.comparable, "<=>");
         let req_each = requirement(&program, program.world.builtin.enumerable, "each");
+        let mut hot = Hot::new();
+        hot.const_ready = program.const_ready.as_ptr();
         let interp = std::rc::Rc::new(Interp {
-            hot: Hot::new(),
+            hot,
             program,
             repl_frame,
             funcs: state.funcs,
@@ -2929,6 +2945,49 @@ impl Interp {
     /// Register an `at_exit` block (any task may; they run at the end).
     pub fn add_at_exit(&self, block: Value) {
         lock(&self.global.at_exit).push(SharedValue::new(block));
+    }
+
+    /// Give compiled code constant `cid`'s value, once it has one
+    /// (`Program::const_ready`): its address, stored with `Release` so
+    /// that a worker reading it with `Acquire` sees the value, when a
+    /// bitwise copy of it is a clone (`Value::clone_is_copy`; an
+    /// immortal value's always is). Else the slot stays null and every
+    /// read takes `qz_op_const_get`. Called by that entry, the compiled
+    /// read's slow path (#1214).
+    pub(crate) fn publish_const(&self, cid: u32) {
+        use std::sync::atomic::Ordering;
+        let slot = &self.program.const_ready[cid as usize];
+        if !slot.load(Ordering::Relaxed).is_null() {
+            return;
+        }
+        let Some(v) = self.program.consts[cid as usize].value.get() else {
+            return;
+        };
+        let v = v.get();
+        if !v.clone_is_copy() {
+            return;
+        }
+        // The copy compiled code makes is what this read gives: the same
+        // tag (byte 0) and payload (the bytes after it for a short string,
+        // the second word for the rest, `Value`'s layout), whatever the
+        // padding between holds.
+        #[cfg(debug_assertions)]
+        {
+            let c = v.clone();
+            // SAFETY: two values of two words each, read as bytes.
+            let bytes = |x: &Value| unsafe { std::ptr::read(x as *const Value as *const [u8; 16]) };
+            let (a, b) = (bytes(&c), bytes(v));
+            let payload = if matches!(v, Value::Short(_)) {
+                1..16
+            } else {
+                8..16
+            };
+            debug_assert!(
+                a[0] == b[0] && a[payload.clone()] == b[payload],
+                "a constant's clone is not a copy of it"
+            );
+        }
+        slot.store(v as *const Value as *mut Value, Ordering::Release);
     }
 
     /// The value of a constant, evaluating its initializer on first use.
