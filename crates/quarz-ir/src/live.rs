@@ -385,6 +385,7 @@ pub fn own_dying_receivers(f: &mut Function, in_place: &[bool]) {
                 kw,
                 kw_splat: None,
                 block: None,
+                own_block: _,
                 moved,
                 kw_moved,
                 recv_classes: _,

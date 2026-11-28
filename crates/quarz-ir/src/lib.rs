@@ -606,6 +606,15 @@ pub enum Inst {
         /// (`**opts`).
         kw_splat: Option<Reg>,
         block: Option<Reg>,
+        /// Whether `block` is the block written at this call, which the
+        /// lowering made for it, rather than one passed on (`&blk`, `&p`,
+        /// `super`'s implicit block). Only such a call ends with a `break`
+        /// out of its block (docs/01 §5 and §9, #1237): a `break` out of a
+        /// block passed on goes past every call it was passed to, up to
+        /// the call it was written at. The verifier checks it
+        /// (`verify::own_blocks`).
+        #[serde(default)]
+        own_block: bool,
         /// The registers the call reads for the last time, moved into
         /// it rather than copied (`live::mark_moves`): bit `i` for
         /// `args[i]` (`i` < 15), bit 15 for `recv`.

@@ -4358,6 +4358,18 @@ impl Interp {
         Self::catch_break_tag(Self::break_tag(block), r)
     }
 
+    /// `catch_break` at a call given `block`, when it is the call's own
+    /// block (`Inst::Call::own_block`); a call given a block passed on
+    /// lets a `break` out of it go on, up to the call it was written at
+    /// (docs/01 §5, #1237).
+    pub fn catch_own_break(&self, own: bool, block: &Option<Value>, r: EvalResult) -> EvalResult {
+        if own {
+            self.catch_break(block, r)
+        } else {
+            r
+        }
+    }
+
     /// The tag a `break` out of `block` carries, `None` for no block or one
     /// no `break` leaves: taken before a call that is given the block, so
     /// that the call can take the block itself (`catch_break_tag`). A

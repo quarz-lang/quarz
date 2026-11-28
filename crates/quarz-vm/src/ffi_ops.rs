@@ -280,7 +280,9 @@ op_entry!(
                 splat: head[5] != 0,
                 kw: &kw,
                 kw_splat: opt(head[6]),
-                block: opt(head[7]),
+                // (`OWN_BLOCK` marks the call's own block, #1237.)
+                block: opt(crate::ffi::split_block(head[7]).0),
+                own_block: crate::ffi::split_block(head[7]).1,
                 // (The moved bits' word: the arguments' and receiver's
                 // below, the keywords' above, #1180.)
                 moved: head[8] as u16,

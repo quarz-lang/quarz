@@ -74,6 +74,11 @@ p bl.size, bl[1] == bl[1], sizes
 # Blocks called by native code (ABI 1.1).
 p Demo.twice(3) { |v| v * 2 }
 p Demo.twice(3) { |v| break 42 }
+# A block passed on to the native: its `break` ends the call it was
+# written for, not the native's (#1237).
+def through(&blk: (Int) -> Int) -> Int = Demo.twice(3, &blk) + 100
+p through { |v| break v * 10 }
+p through { |v| v + 1 }
 begin
   Demo.twice(3) { |v| raise DemoError.new("from the block") }
 rescue DemoError => e

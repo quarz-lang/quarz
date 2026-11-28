@@ -1045,6 +1045,7 @@ pub(crate) fn rewrite_with(
             kw: kws,
             kw_splat,
             block,
+            own_block,
             moved,
             kw_moved,
             recv_classes,
@@ -1059,6 +1060,8 @@ pub(crate) fn rewrite_with(
             kw: kw(kws),
             kw_splat: kw_splat.as_ref().map(r),
             block: block.as_ref().map(r),
+            // (The callee's own block is copied with it.)
+            own_block: *own_block,
             moved: *moved,
             kw_moved: *kw_moved,
             recv_classes: recv_classes.clone(),
