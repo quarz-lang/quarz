@@ -96,6 +96,14 @@ fn task_locals_follow_spawns_across_workers() {
     prints_its_out("task_local.qz");
 }
 
+/// Constants read by tasks on four workers at once, compiled code copying
+/// their published values (#1214), and one first read by several tasks
+/// while its initializer runs: initialized once.
+#[test]
+fn constants_read_by_tasks_across_workers() {
+    prints_its_out("constants.qz");
+}
+
 #[test]
 fn scopes_cancellation_and_exceptions_between_workers() {
     prints_its_out("scopes.qz");

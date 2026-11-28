@@ -230,7 +230,10 @@ op_entry!(
 );
 
 op_entry!(qz_op_const_get(dst: u32, id: u32) |rt, act, f, pool, regs| {
-    rt.op_const_get(regs, dst, id)
+    rt.op_const_get(regs, dst, id)?;
+    // Compiled code reads it directly from now on, when it can (#1214).
+    rt.publish_const(id);
+    Ok(())
 });
 
 op_entry!(qz_op_variant_singleton(dst: u32, class: u32) |rt, act, f, pool, regs| {

@@ -3239,6 +3239,52 @@ impl std::fmt::Debug for ShortStr {
 }
 
 impl Value {
+    /// Whether `clone` makes a bitwise copy of this value, changing no
+    /// count: a variant without a heap payload, or one whose allocation
+    /// is immortal (`Rc::is_immortal`). Compiled code copies a constant's
+    /// value only then (`Interp::publish_const`, #1214). Every variant is
+    /// named, so a new one is classified here.
+    pub fn clone_is_copy(&self) -> bool {
+        match self {
+            Value::Nil
+            | Value::Bool(_)
+            | Value::Int(_)
+            | Value::Float(_)
+            | Value::Symbol(_)
+            | Value::Class(_)
+            | Value::Duration(_)
+            | Value::Short(_) => true,
+            Value::BigInt(r) => Rc::is_immortal(r),
+            Value::Str(r) => Rc::is_immortal(r),
+            Value::Array(r) => Rc::is_immortal(r),
+            Value::Hash(r) => Rc::is_immortal(r),
+            Value::Set(r) => Rc::is_immortal(r),
+            Value::Range(r) => Rc::is_immortal(r),
+            Value::Regexp(r) => Rc::is_immortal(r),
+            Value::MatchData(r) => Rc::is_immortal(r),
+            Value::Object(r) => Rc::is_immortal(r),
+            Value::Proc(r) => Rc::is_immortal(r),
+            Value::ArrayBuilder(r) => Rc::is_immortal(r),
+            Value::HashBuilder(r) => Rc::is_immortal(r),
+            Value::SetBuilder(r) => Rc::is_immortal(r),
+            Value::StringBuilder(r) => Rc::is_immortal(r),
+            Value::Channel(r) => Rc::is_immortal(r),
+            Value::Task(r) => Rc::is_immortal(r),
+            Value::Scope(r) => Rc::is_immortal(r),
+            Value::Atom(r) => Rc::is_immortal(r),
+            Value::Selector(r) => Rc::is_immortal(r),
+            Value::Enumerator(r) => Rc::is_immortal(r),
+            Value::Io(r) => Rc::is_immortal(r),
+            Value::Bytes(r) => Rc::is_immortal(r),
+            Value::BytesBuilder(r) => Rc::is_immortal(r),
+            Value::Time(r) => Rc::is_immortal(r),
+            Value::Random(r) => Rc::is_immortal(r),
+            Value::Secret(r) => Rc::is_immortal(r),
+            Value::Flow(r) => Rc::is_immortal(r),
+            Value::Native(r) => Rc::is_immortal(r),
+        }
+    }
+
     /// A copy that skips the reference count machinery for values that
     /// have none.
     #[inline]

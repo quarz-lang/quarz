@@ -1,0 +1,30 @@
+# Constants read by tasks on four workers at once (#1214): compiled code
+# copies a constant's value once it is published, and every task reads
+# the same values. `SLOW`'s initializer suspends, so the tasks' first
+# reads meet it running: one task runs it, once, and the others wait.
+
+data Three = (v: Int)
+
+INITS = Atom.new(0)
+XS = (1..10).to_a
+S = "ab" * 5
+O = Three.new(3)
+SLOW = begin
+  INITS.update { |v| v + 1 }
+  Task.sleep(5.ms)
+  7
+end
+
+tasks = (0...8).map do |t|
+  Task.spawn do
+    s = SLOW
+    k = 0
+    while k < 20000
+      s += XS.size + S.size + O.v
+      k += 1
+    end
+    s
+  end
+end
+p tasks.map(&:await).sum
+p INITS.get

@@ -150,6 +150,10 @@ pub trait Builder {
     /// A load another thread may store to at once (an atomic load with no
     /// ordering): a site's cell the runtime writes (`data_cell`).
     fn load_relaxed(&mut self, ty: Ty, p: Self::Value, off: i32) -> Self::Value;
+    /// A load that sees what another thread wrote before its `Release`
+    /// store of this word (an atomic `acquire` load): a constant's
+    /// published value (`quarz_vm::interp::Program::const_ready`).
+    fn load_acquire(&mut self, ty: Ty, p: Self::Value, off: i32) -> Self::Value;
     fn store(&mut self, v: Self::Value, p: Self::Value, off: i32);
 
     fn jump(&mut self, block: Self::Block, args: &[Self::Value]);

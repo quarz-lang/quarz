@@ -1,0 +1,57 @@
+# Constants read in compiled code through their published value (#1214):
+# the first read initializes a constant and publishes it, the later ones
+# copy it, interpreted and compiled alike. A constant's value moves on
+# from the register that read it as a clone would (into an array, a
+# channel, a result), and one first read while another task runs its
+# initializer, or by its own initializer, behaves as before.
+
+data Pt = (x: Int, y: Int)
+
+N = [1, 2, 3].sum
+S = "ab" + "cd"
+XS = [1, 2, 3].map { |x| x * 2 }
+H = {"a" => 1}.merge({"b" => 2})
+P = Pt.new(1, 2)
+A = Atom.new(5)
+F = 1.5 * 2
+
+def sum_n(k: Int) -> Int
+  s = 0
+  i = 0
+  while i < k
+    s += N + S.size + XS[1] + P.y + A.get
+    i += 1
+  end
+  s
+end
+
+def give -> Array[Int] = XS
+
+def loop_back -> Int = LOOP + 1
+LOOP = loop_back
+
+LATE = begin
+  Task.sleep(1.ms)
+  42
+end
+
+p sum_n(3)
+p sum_n(1)
+kept: Array[Array[Int]] = []
+3.times { kept = kept.push(XS) }
+p kept
+ch = Channel[Array[Int]].new(1)
+ch.send(XS)
+p ch.receive
+p give
+p H
+p [P.x, P.y]
+p F
+t = Task.spawn { LATE }
+p LATE
+p t.await
+begin
+  p LOOP
+rescue RuntimeError => e
+  p e.message
+end

@@ -5260,6 +5260,35 @@ impl<B: Builder> Gen<'_, B> {
             Inst::ClassRef { dst, .. }
                 if !self.live[block as usize][index as usize + 1][*dst as usize]
                     && !self.states[*dst as usize].needs_release() => {}
+            // A constant's value, once published (`Program::const_ready`,
+            // #1214): its two words copied, a clone of a value whose
+            // clone changes no count (`Value::clone_is_copy`). Before
+            // that, the runtime's read, which initializes and publishes.
+            Inst::ConstGet { dst, id } => {
+                let fast = self.b.create_block();
+                let slow = self.b.create_block();
+                let cont = self.b.create_block();
+                let table = self.b.load(Ty::Ptr, self.rt, L::HOT_CONST_READY as i32);
+                let idv = self.b.world_id(IdKind::Const, *id);
+                let idx = self.b.uextend(Ty::I64, idv);
+                let off = self.b.ishl_imm(idx, 3);
+                let slot = self.b.iadd(table, off);
+                let p = self.b.load_acquire(Ty::Ptr, slot, 0);
+                let ready = self.b.icmp_imm(IntCC::NotEqual, p, 0);
+                self.b.brif(ready, fast, &[], slow, &[]);
+                self.b.switch_to_block(slow);
+                self.b.set_cold(slow);
+                self.exec(block, index, unwind);
+                self.b.jump(cont, &[]);
+                self.b.switch_to_block(fast);
+                self.release(*dst);
+                let w0 = self.b.load(Ty::I64, p, 0);
+                let w1 = self.b.load(Ty::I64, p, 8);
+                self.b.store(w0, self.regs, reg_off(*dst));
+                self.b.store(w1, self.regs, reg_off(*dst) + 8);
+                self.b.jump(cont, &[]);
+                self.b.switch_to_block(cont);
+            }
             Inst::ClassRef { dst, class } => {
                 self.release(*dst);
                 self.store_tag(*dst, TAG_CLASS);
