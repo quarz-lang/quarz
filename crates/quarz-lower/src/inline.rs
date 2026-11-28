@@ -20,8 +20,14 @@
 //! - the callee uses its block only by `yield` (`yield_callee`: its
 //!   `BlockParam` read by nothing but the `Release` that ends its scope,
 //!   so its block is neither passed on nor stored nor tested), has no
-//!   handler (`rescue`, `ensure`), no frame, at most `MAX_YIELDS`
-//!   yields, each with plain positional arguments;
+//!   frame, at most `MAX_YIELDS` yields, each with plain positional
+//!   arguments; it may have handlers (`rescue`, `ensure`, `else`,
+//!   `retry`), but a callee whose `yield` an `ensure` covers
+//!   (`yield_under_ensure`, by `flow_handler`) is inlined only with a
+//!   block that neither breaks nor returns from its method: nothing in
+//!   the caller's code can run a callee's `ensure` on a jump out (a
+//!   `break` or `return` copied into the caller is a jump), so such a
+//!   call stays a call;
 //! - the block (`block_inlinable`) is no lambda and does not destructure,
 //!   takes exactly as many positional parameters as each `yield` gives
 //!   (so binding them is a move each: arity adaptation, destructuring,
@@ -54,6 +60,20 @@
 //!   it; and a `ReturnOut` is no method's own terminator (compiled code's
 //!   direct call of a method does not catch a return aimed at it);
 //! - in a file's top level or an initializer.
+//!
+//! **Handlers (#1223 S1b).** The callee's blocks keep their own
+//! handlers, renumbered with them (`base_blk + h`); a callee block with
+//! none takes the call site's. The block's body, copied at a `yield`,
+//! takes the handler of the callee block that `yield` is in. So an
+//! exception raised in the block goes to the callee's `rescue` around
+//! the `yield`, then, past it (its `Resume`, copied as it is), to the
+//! call site's handler or out of the caller, as it did through the two
+//! activations. In the table of `fixtures/inline_yield_handlers.qz`:
+//! `re` (`begin; yield; rescue ArgumentError; log "rescued"; -1;
+//! ensure; log "ensure"; end`) given `{ raise ArgumentError, "a" }`
+//! copies the block into the callee's protected block, whose handler is
+//! the copied `rescue`, which logs "rescued", gives -1 and runs the
+//! copied `ensure` code: -1 with [rescued, ensure], as the calls give.
 //!
 //! Its lines chain
 //! through the `yield`'s, so a backtrace shows the block, the callee and
@@ -207,11 +227,7 @@ fn yield_callee(f: &Function) -> bool {
         return false;
     }
     f.blocks.iter().all(|b| {
-        b.handler.is_none()
-            && !matches!(
-                b.term,
-                Term::BreakOut(_) | Term::ReturnOut(_) | Term::Resume(_)
-            )
+        !matches!(b.term, Term::BreakOut(_) | Term::ReturnOut(_))
             && b.insts.iter().all(|i| match i {
                 Inst::Call {
                     kind: CallKind::Yield,
@@ -226,8 +242,6 @@ fn yield_callee(f: &Function) -> bool {
                     Inst::MakeBlock { .. }
                         | Inst::FrameGet { .. }
                         | Inst::FrameSet { .. }
-                        | Inst::CatchException { .. }
-                        | Inst::CatchAny { .. }
                         | Inst::FieldGetByName { .. }
                         | Inst::HashGetSym { .. }
                         | Inst::HashRest { .. }
@@ -420,7 +434,11 @@ fn inline_into(
                         ) && block_inlinable(&orig[bf as usize], f, s.mid)
                             && (!returns_out(&orig[bf as usize])
                                 || caller_is_block
-                                || (caller_is_method && handler.is_none())) =>
+                                || (caller_is_method && handler.is_none()))
+                            // (A callee's `ensure` runs on no jump out.)
+                            && !(yield_under_ensure(f)
+                                && (breaks_out(&orig[bf as usize])
+                                    || returns_out(&orig[bf as usize]))) =>
                     {
                         Some((br, at, bf))
                     }
@@ -473,8 +491,16 @@ fn inline_into(
                 // A line of the callee becomes an origin entry here; a line
                 // the callee itself inlined (flagged) becomes a chain of them.
                 let term_line = map_line(g, &mut origins, f, s.fid, cb.term_line, line);
+                // Its own handler, renumbered, else the call site's.
+                let ch = cb
+                    .handler
+                    .map(|h| Handler {
+                        block: base_blk as BlockId + h.block,
+                        kind: h.kind,
+                    })
+                    .or(handler);
                 let mut nb = Block {
-                    handler,
+                    handler: ch,
                     term_line,
                     ..Default::default()
                 };
@@ -529,8 +555,10 @@ fn inline_into(
                         place(&mut extra, &mut later, slot, nb);
                         for bblk in &b.blocks {
                             let bterm_line = map_line(g, &mut origins, b, bf, bblk.term_line, l);
+                            // The handler of the callee block the `yield`
+                            // is in.
                             let mut nb2 = Block {
-                                handler,
+                                handler: ch,
                                 term_line: bterm_line,
                                 ..Default::default()
                             };
@@ -611,7 +639,7 @@ fn inline_into(
                             later.push(Some(nb2));
                         }
                         nb = Block {
-                            handler,
+                            handler: ch,
                             term_line,
                             ..Default::default()
                         };
@@ -696,8 +724,11 @@ fn inline_into(
                         els: base_blk as BlockId + els,
                     },
                     Term::Raise(r) => Term::Raise(base_reg + r),
+                    // A handler's end, going on to the next handler: the
+                    // renumbered ones, then the call site's.
+                    Term::Resume(r) => Term::Resume(base_reg + r),
                     Term::Unreachable => Term::Unreachable,
-                    Term::BreakOut(_) | Term::ReturnOut(_) | Term::Resume(_) => unreachable!(),
+                    Term::BreakOut(_) | Term::ReturnOut(_) => unreachable!(),
                 };
                 place(&mut extra, &mut later, slot, nb);
             }
@@ -751,6 +782,32 @@ fn read_only_by(
     term.uses() != Some(r)
         && before.iter().all(|inst| !inst.uses().contains(&r))
         && read_in.get(&r).is_none_or(|at| at.iter().all(|b| *b == bi))
+}
+
+/// Whether a flow leaving one of callee `f`'s `yield`s (a `break` or
+/// `return` out of the block) would run an `Ensure` of the callee on its
+/// way: `flow_handler`, the rule the runtime's unwinding follows. (A
+/// `rescue` alone is no such handler: the lowering's own `Ensure`s sit
+/// around a `rescue`'s clause, not around its body.)
+fn yield_under_ensure(f: &Function) -> bool {
+    f.blocks.iter().any(|b| {
+        b.insts.iter().any(|i| {
+            matches!(
+                i,
+                Inst::Call {
+                    kind: CallKind::Yield,
+                    ..
+                }
+            )
+        }) && flow_handler(&f.blocks, b).is_some()
+    })
+}
+
+/// Whether block `b` breaks out of its call (`break` in it).
+fn breaks_out(b: &Function) -> bool {
+    b.blocks
+        .iter()
+        .any(|blk| matches!(blk.term, Term::BreakOut(_)))
 }
 
 /// Whether block `b` returns from its method (`return` in it).
