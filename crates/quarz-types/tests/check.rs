@@ -173,6 +173,27 @@ fn a_program_declares_no_native_def() {
     }
 }
 
+/// #1224: the standard library's own `__` methods (declared in the
+/// prelude or a standard module) are not for programs, called or named:
+/// with a receiver, through `&:`, through `obj.:`. A program's own
+/// `__`-named methods are its own, through each form alike.
+#[test]
+fn a_program_uses_no_standard_double_underscore_method() {
+    let refused = "is the standard library's own: its `__` methods are not for programs";
+    for src in [
+        "t = Task.__spawn_service { 1 }\np t.await\n",
+        "p Task.__contain(nil) { 1 }\n",
+        "f = -> { 1 }\ng = f.__snapshot\n",
+        "f = -> { 1 }\ng = f.:__copy_captures\n",
+        "fs = [-> { 1 }]\ngs = fs.map(&:__snapshot)\n",
+    ] {
+        err(src, refused);
+    }
+    ok("class W\n  def __mine -> Int = 1\n  def go -> Int = __mine + self.__mine\nend\np W.new.go\n");
+    ok("class W\n  def __mine -> Int = 1\nend\np [W.new].map(&:__mine)\nm = W.new.:__mine\np m.call\n");
+    ok("class W\n  def __mine -> Int = 1\nend\nclass V < W\n  def __mine -> Int = super + 1\nend\np V.new.__mine\n");
+}
+
 /// `World::user_method` (what a value is compared and hashed by, and so
 /// whether a `data` type is held in place, #809) walks the classes' own
 /// tables only: the runtime's lookup tries the prelude's extensions

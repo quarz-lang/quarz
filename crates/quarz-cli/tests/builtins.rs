@@ -206,6 +206,72 @@ fn one_definition_generic_forms_ignore_block_and_keywords() {
     }
 }
 
+/// What wiping a `Bytes::Secret` leaves: its one buffer, kept until the
+/// last release, holds zeros only for every reference to it, through the
+/// copy `Task.blocking` gives its helper thread (`transfer`, the same
+/// buffer shared), and for the buffer `Bytes::Secret.join` makes.
+/// (These were `std/test/bytes_secret_test.qz`'s checks through
+/// `__cleared?`, a method of the standard library's own that programs may
+/// not call, #1224. `File.read_secret`'s secret is made by the constructor
+/// `Bytes::Secret.of`'s is, `natives::bytes::secret`, so this covers its
+/// wipe; it reads in a task, which this test has none of, and what it
+/// reads stays tested there.)
+#[test]
+fn wiping_a_secret_zeroes_its_one_buffer() {
+    use quarz_vm::interp::{ArgList, Args};
+    use quarz_vm::value::{SecretVal, Value};
+    quarz_vm::Interp::install_interpreter();
+    let interp = quarz_vm::Interp::new(common::lower("puts 1\n"), Vec::new());
+    let plain = quarz_vm::natives::all().plain.map();
+    let call = |key: &str, recv: &Value, args: Vec<Value>| -> Value {
+        plain[key](
+            &interp,
+            recv,
+            Args {
+                pos: ArgList::Borrowed(&args),
+                kw: Vec::new(),
+                block: None,
+            },
+        )
+        .unwrap_or_else(|_| panic!("`{key}` raised"))
+    };
+    let cleared = |v: &Value| match v {
+        Value::Secret(s) => match &**s {
+            SecretVal::Bytes(b) => b.wiped() && b.all_zero(),
+            _ => false,
+        },
+        _ => panic!("not a secret"),
+    };
+    let of = |bytes: &[u8]| {
+        call(
+            "Bytes::Secret.of",
+            &Value::Nil,
+            vec![Value::bytes(bytes.to_vec())],
+        )
+    };
+    // Every reference: one buffer.
+    let s = of(b"hunter2");
+    let other = s.clone();
+    assert!(!cleared(&s));
+    call("Bytes::Secret#wipe", &s, Vec::new());
+    assert!(cleared(&other));
+    // Through `Task.blocking`'s copy: the same buffer.
+    let s = of(b"hunter2");
+    let copy = quarz_vm::transfer::import(
+        &interp,
+        quarz_vm::transfer::export(&interp, s.clone()).unwrap_or_else(|_| panic!("exported")),
+    );
+    call("Bytes::Secret#wipe", &copy, Vec::new());
+    assert!(cleared(&s));
+    // `join`'s own buffer.
+    let key = of(b"wJalr");
+    let parts = Value::array(vec![Value::str("AWS4"), key.clone()]);
+    let joined = call("Bytes::Secret.join", &Value::Nil, vec![parts]);
+    call("Bytes::Secret#wipe", &joined, Vec::new());
+    assert!(cleared(&joined));
+    assert!(!cleared(&key));
+}
+
 /// The by-reference twins not allowed at compile time
 /// (`natives::IMPURE_FAST`) decline while a compile-time run's time limit
 /// is set, so that the generic native's wrapper refuses them, and answer

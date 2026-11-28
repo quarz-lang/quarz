@@ -440,10 +440,6 @@ fn register_secret(m: &mut super::Registry<NativeFn>) {
         let x = secret_of(i, r)?;
         x.with(|b| Value::bytes(b.to_vec())).ok_or_else(|| wiped(i))
     });
-    native!(m, "Bytes::Secret#__cleared?", |i, r, _| {
-        let x = secret_of(i, r)?;
-        Ok(Value::Bool(x.wiped() && x.all_zero()))
-    });
 }
 
 /// A new `Bytes::Secret` holding `buf` (made at its final size).

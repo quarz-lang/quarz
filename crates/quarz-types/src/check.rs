@@ -5083,6 +5083,21 @@ impl Checker {
             .push((self.env.file, AmbiguousKey::Node(id), d));
     }
 
+    /// Refuse a use of method `m` from this file when it is the standard
+    /// library's own (#1224): `__`-named and declared in the prelude or a
+    /// standard module, used from a file outside them. Decided by where the
+    /// method is declared: a program's or a cog's own `__` methods are
+    /// theirs (docs/01 §3).
+    fn refuse_std_private(&mut self, m: MethodId, span: Span) {
+        if self.world.std_private(m, self.env.file) {
+            let label = self.method_label(m);
+            self.error(
+                format!("`{label}` is the standard library's own: its `__` methods are not for programs"),
+                span,
+            );
+        }
+    }
+
     /// `Owner#name`, or the extension's target for an extension's method.
     fn method_label(&self, m: MethodId) -> String {
         let info = self.world.method(m);
@@ -7720,6 +7735,7 @@ impl Checker {
                         return Type::Nothing;
                     }
                 };
+                self.refuse_std_private(mid, expr.span);
                 let m = self.world.method(mid).clone();
                 // Visibility, as a call's (#582): a private method only on
                 // `self`, a protected one also from an instance of its
@@ -14764,6 +14780,7 @@ impl Checker {
         self.out
             .calls
             .insert(expr.id, CallTarget::Method { method: m.id });
+        self.refuse_std_private(m.id, expr.span);
         // A handle's `get`/`set`/`bind` is lowered in place where the
         // handle is baked (docs/14 §5): its receiver is a variable of the
         // `static def` that a block given to `def_method` captures.
@@ -16229,6 +16246,7 @@ impl Checker {
                         if on_class_objects && union_methods.len() > 1 {
                             self.note_union_methods(e.id, union_methods.clone());
                         }
+                        self.refuse_std_private(mid, e.span);
                         let before = self.out.block_pass.get(&e.id).cloned();
                         self.table_journal.push(TableUndo::BlockPass(e.id, before));
                         self.out

@@ -2266,10 +2266,6 @@ class Bytes
 
     # Nothing of the secret.
     def to_s -> String = inspect
-
-    # For the tests: whether it was wiped and its buffer, kept until the
-    # last release, holds zeros only.
-    native def __cleared? -> Bool
   end
 end
 
