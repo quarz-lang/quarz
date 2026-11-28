@@ -32,6 +32,15 @@ quarz-aot = { path = "crates/quarz-aot" }
 quarz-cog = { path = "crates/quarz-cog" }
 quarz-ext = { path = "crates/quarz-ext" }
 
+# Development builds keep line tables only (file and line in a panic's
+# backtrace, no types or locals): the test binaries that build programs
+# link the development runtime, a third the size (317 MB to 151 MB), and
+# `--test build --test std` ran in 558 s instead of 665 (#1229, #1230).
+# The `test` profile inherits it; `release` and `bench` do not. For a
+# debugger: `CARGO_PROFILE_DEV_DEBUG=full cargo build`.
+[profile.dev]
+debug = "line-tables-only"
+
 # The runtime (the interpreter, and the library compiled programs link)
 # as one codegen unit: faster, and its inlining no longer shifts with
 # how unrelated code is split into units (as Ruff does for its parser).

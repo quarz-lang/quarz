@@ -87,6 +87,8 @@ cargo build --release
 cargo test                                         # lexer, parser, checker, VM and compiler tests
 ```
 
+A development build keeps file and line only, which a panic's backtrace shows. To debug quarz itself with a debugger (locals, types), build it with full information: `CARGO_PROFILE_DEV_DEBUG=full cargo build`, which rebuilds the workspace.
+
 ## License
 
 [MIT No Attribution](LICENSE) (MIT-0).
