@@ -206,6 +206,35 @@ fn one_definition_generic_forms_ignore_block_and_keywords() {
     }
 }
 
+/// The by-reference twins not allowed at compile time
+/// (`natives::IMPURE_FAST`) decline while a compile-time run's time limit
+/// is set, so that the generic native's wrapper refuses them, and answer
+/// without one (#1215). Each takes an `Atom` receiver.
+#[test]
+fn impure_twins_decline_at_compile_time() {
+    use quarz_vm::value::Value;
+    quarz_vm::Interp::install_interpreter();
+    let interp = quarz_vm::Interp::new(common::lower("puts 1\n"), Vec::new());
+    let fast = quarz_vm::natives::all().fast.map();
+    let atom = Value::Atom(quarz_vm::rc::Rc::new(std::sync::Mutex::new(Value::Int(7))));
+    for key in quarz_vm::natives::IMPURE_FAST {
+        let twin = fast[key];
+        let got = twin(&interp, &atom, &[]);
+        assert!(
+            matches!(got, Some(Value::Int(7))),
+            "{key} without a deadline"
+        );
+        interp.deadline.set(Some(
+            std::time::Instant::now() + std::time::Duration::from_secs(60),
+        ));
+        assert!(
+            twin(&interp, &atom, &[]).is_none(),
+            "{key} under a deadline"
+        );
+        interp.deadline.set(None);
+    }
+}
+
 /// Each native of `quarz_ir::live::NE_NEGATES_EQ` answers `Value::eq`'s
 /// answer for a receiver of its class, and `Object#!=` (`obj_ne`) there is
 /// its negation (#795): what lets the lowering rewrite `x != y` into that

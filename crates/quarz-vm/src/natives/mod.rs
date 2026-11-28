@@ -618,8 +618,7 @@ pub fn compile_time_denied_class(class: &str) -> bool {
 /// (`Interp::deadline`), so the generic native's wrapper refuses them as
 /// it refuses every such native (`invoke_native_borrowed`). Any other
 /// twin must be allowed at compile time (`fast_and_owned_natives_are_pure`).
-#[cfg(test)]
-pub(crate) const IMPURE_FAST: &[&str] = &["Atom#get", "Atom#value"];
+pub const IMPURE_FAST: &[&str] = &["Atom#get", "Atom#value"];
 
 /// Whether a native may run at compile time (docs/14 §3): one classified
 /// pure or compile-time only (`purity`); an unclassified one is not.
