@@ -48,9 +48,10 @@ fn load() -> Option<Info> {
     decode(file.section_by_name(SECTION)?.data().ok()?)
 }
 
-/// The name of the compilation unit of the code `quarz build` generates
-/// (`quarz_aot::llvm`: `DIFile(filename: "quarz", directory: "/")`).
-pub const UNIT_NAME: &[u8] = b"quarz";
+/// The name of the compilation unit of the code `quarz build` generates:
+/// `quarz_aot::llvm` writes it in its `DIFile`, and `from_dwarf` reads the
+/// line tables of the units of this name only.
+pub const UNIT_NAME: &str = "quarz";
 
 /// The typed entries (the symbols `function` names a function of) and the
 /// line rows of `file`, at their link addresses.
@@ -89,7 +90,7 @@ fn from_dwarf<'a>(
         // `DIFile(filename: "quarz")`) hold rows of typed entries: the
         // runtime's and the libraries' (most of a debug build's line
         // tables, #1229) are skipped unread.
-        if unit.name.as_ref().map(|n| n.slice()) != Some(UNIT_NAME) {
+        if unit.name.as_ref().map(|n| n.slice()) != Some(UNIT_NAME.as_bytes()) {
             continue;
         }
         let Some(program) = unit.line_program.clone() else {

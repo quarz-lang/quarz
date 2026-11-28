@@ -1492,7 +1492,12 @@ fn emit(module: &Module, groups: &FileGroups, opaque: bool) -> Result<Emitted, S
     prelude.push('\n');
     // !0-!5 describe the unit, !6 and !7 are the branch weights: in every
     // partition; a partition's functions number theirs from !8 on.
-    let meta_head = "\n!llvm.dbg.cu = !{!0}\n!llvm.module.flags = !{!1, !2}\n!0 = distinct !DICompileUnit(language: DW_LANG_C, file: !3, producer: \"quarz\", isOptimized: true, runtimeVersion: 0, emissionKind: LineTablesOnly)\n!1 = !{i32 2, !\"Debug Info Version\", i32 3}\n!2 = !{i32 2, !\"Dwarf Version\", i32 4}\n!3 = !DIFile(filename: \"quarz\", directory: \"/\")\n!4 = !DISubroutineType(types: !5)\n!5 = !{}\n!6 = !{!\"branch_weights\", i32 1, i32 2000}\n!7 = !{!\"branch_weights\", i32 2000, i32 1}\n";
+    // (The unit's file name is the one `native_bt::table` reads the line
+    // tables of: `UNIT_NAME`, written once.)
+    let meta_head = format!(
+        "\n!llvm.dbg.cu = !{{!0}}\n!llvm.module.flags = !{{!1, !2}}\n!0 = distinct !DICompileUnit(language: DW_LANG_C, file: !3, producer: \"quarz\", isOptimized: true, runtimeVersion: 0, emissionKind: LineTablesOnly)\n!1 = !{{i32 2, !\"Debug Info Version\", i32 3}}\n!2 = !{{i32 2, !\"Dwarf Version\", i32 4}}\n!3 = !DIFile(filename: \"{unit}\", directory: \"/\")\n!4 = !DISubroutineType(types: !5)\n!5 = !{{}}\n!6 = !{{!\"branch_weights\", i32 1, i32 2000}}\n!7 = !{{!\"branch_weights\", i32 2000, i32 1}}\n",
+        unit = quarz_vm::native_bt::UNIT_NAME
+    );
 
     let methods = &module.world.methods;
     // A `Release` runs deinitializers only in a program that has some.
@@ -1750,7 +1755,7 @@ fn emit(module: &Module, groups: &FileGroups, opaque: bool) -> Result<Emitted, S
             }
             base += gens[i].nmeta;
         }
-        out.push_str(meta_head);
+        out.push_str(&meta_head);
         out.push_str(&meta);
         locals.push(localize(&out, p, &part_of, &descs_of, one, &mut keys));
     }
