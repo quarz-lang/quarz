@@ -60,6 +60,10 @@ class W
     n = inner(&blk)
     n + 1
   end
+  # (Its own block calls the block given: not a forwarder.)
+  def wrapped(&blk: () -> Int) -> Int
+    inner { blk.call } + 100
+  end
 end
 
 def to_native(&blk: () -> Int) -> Int = Task.uncancellable(&blk) + 100
@@ -103,6 +107,27 @@ class D < P
     super(&blk) + 20
   end
 end
+# A `super` given a block written at it: its `break` ends that call.
+class E < P
+  def go(&blk: () -> Int) -> Int
+    super() { break 14 } + 100
+  end
+end
+
+class Mk
+  @v: Int
+  def initialize(&blk: () -> Int)
+    @v = yield
+  end
+  def v -> Int = @v
+end
+
+# Each compiled path that hands a call its own block: a virtual call
+# (`qz_enter_virtual`), keywords and a splat (the general call),
+# a construction, `super`, `instance_exec`.
+def vgo(p: P) -> Int = p.go { break 3 }
+def kw(n: Int, k: Int = 1, &blk: () -> Int) -> Int = yield + n + k
+def spl(*ns: Int, &blk: () -> Int) -> Int = yield + ns.size
 
 def via_passed(t: Type[B], &blk: () -> Int) -> Int = t.run(&blk) + 100
 
@@ -145,3 +170,16 @@ p via_passed(S) { 1 }
 p via_passed(B) { 1 }
 p W.new.typed { break "a string" }
 p W.new.typed { 1 }
+p W.new.wrapped { break 9 }
+p W.new.wrapped { 1 }
+p vgo(C.new)
+p vgo(P.new)
+p kw(1, k: 2) { break 11 }
+p kw(1, k: 2) { 4 }
+xs = [1, 2]
+p spl(*xs) { break 12 }
+p spl(*xs) { 4 }
+p(Mk.new { break 13 })
+p Mk.new { 5 }.v
+p E.new.go { 1 }
+p 5.instance_exec { break 15 }

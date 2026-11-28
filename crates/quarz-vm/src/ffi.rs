@@ -375,11 +375,11 @@ pub unsafe extern "C" fn qz_leave(
         }
     };
     // (Only the call's own block's `break` ends it, #1237.)
-    let r = if own && block != u32::MAX {
-        let tag = Interp::break_tag(&Some((*regs.add(block as usize)).clone()));
-        Interp::catch_break_tag(tag, r)
-    } else {
-        r
+    // (`own` only with a register, `split_block`; the tag read in place,
+    // with nothing to count.)
+    let r = match own.then(|| &*regs.add(block as usize)) {
+        Some(Value::Proc(c)) => Interp::catch_break_tag(Some(c.tag), r),
+        _ => r,
     };
     // Take the activation apart in place, skipping destructors values do
     // not need.

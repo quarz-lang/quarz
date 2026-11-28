@@ -1214,6 +1214,9 @@ fn a_literal_block_is_inlined_only_where_the_rules_allow() {
   def with(&blk: () -> Int) -> Int
     yield
   end
+  def fwd(&blk: () -> Int) -> Int
+    with(&blk) + 100
+  end
   def two(&blk: (Int, Int) -> Int) -> Int
     yield 1, 2
   end
@@ -1297,6 +1300,10 @@ end
         ),
         ("the block used as a value", "w.kept { 1 }".into(), true),
         ("a rescue in the callee", "w.guarded { 1 }".into(), false),
+        // (A callee passing its block on reads its `BlockParam`, which
+        // neither inliner takes: the call with the block written at it
+        // stays, and so does what catches its `break`, #1237.)
+        ("a forwarder of its block", "w.fwd { break 9 }".into(), true),
         (
             "a rescue in the callee, a breaking block",
             "w.guarded { break 1 }".into(),
