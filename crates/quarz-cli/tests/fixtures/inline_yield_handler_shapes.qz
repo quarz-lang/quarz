@@ -1,0 +1,3417 @@
+# Inlining a yielding callee with handlers (#1223 S1b), the shapes the
+# table of inline_yield_handlers.qz has not: nested handlers (`n`, its
+# exception passing the inner handler or caught by it, then the outer;
+# `ne` with an outer `ensure` too, over the size limit and so a call),
+# a `yield` inside a rescue clause (`c`: a `break` or `return` stays a
+# call, the clause's own `ensure` popping the exception handled, which a
+# raise after the call shows by having no cause), two `yield`s under
+# different handlers (`t`), and a callee's temporary with a
+# `deinitialize` (`h`). Each is called directly (`d_`), inside the
+# caller's own `begin`/`rescue TypeError`/`ensure` (`x_`) and from a
+# block (`k_`), typed `Inl` (inlined where the rules allow) and `Ref`
+# (its block called). The expected output was derived from the rules
+# before any run.
+#
+# Skipped: `h` with a raising block. Its temporary is released after the
+# caller's rescue inlined, and before it through `blk.call`; a plain call
+# raising releases it after the rescue on main too (#1232).
+LOG = Atom[Array[String]].new([])
+
+# (No block in the callees: a callee making one is not inlined.)
+def note(s: String) -> Void
+  LOG.update { |a| a + [s] }
+end
+
+class Tmp
+  @name: String
+  def initialize(@name: String); end
+  def name -> String
+    @name
+  end
+  def deinitialize -> Void
+    note("deinit #{@name}")
+  end
+end
+
+class Inl
+  def n(&blk: () -> Int) -> Int
+    begin
+      begin
+        yield
+      rescue ArgumentError
+        note("inner")
+        raise TypeError, "inner"
+      end
+    rescue TypeError
+      note("outer")
+      -3
+    end
+  end
+  def ne(&blk: () -> Int) -> Int
+    begin
+      begin
+        yield
+      rescue ArgumentError
+        note("inner")
+        raise TypeError, "inner"
+      end
+    rescue TypeError
+      note("outer")
+      -3
+    ensure
+      note("ensure")
+    end
+  end
+  def c(&blk: () -> Int) -> Int
+    begin
+      raise ArgumentError, "c"
+    rescue ArgumentError
+      yield
+    end
+  end
+  def t(&blk: (Int) -> Int) -> Int
+    a = 0
+    begin
+      a = yield 1
+    rescue ArgumentError
+      a = -10
+    end
+    b = 0
+    begin
+      b = yield 2
+    rescue TypeError
+      b = -20
+    end
+    a + b
+  end
+  def h(&blk: () -> Int) -> Int
+    t = Tmp.new("t")
+    v = yield
+    note("after #{t.name}")
+    v
+  end
+end
+
+class Ref
+  def n(&blk: () -> Int) -> Int
+    begin
+      begin
+        blk.call
+      rescue ArgumentError
+        note("inner")
+        raise TypeError, "inner"
+      end
+    rescue TypeError
+      note("outer")
+      -3
+    end
+  end
+  def ne(&blk: () -> Int) -> Int
+    begin
+      begin
+        blk.call
+      rescue ArgumentError
+        note("inner")
+        raise TypeError, "inner"
+      end
+    rescue TypeError
+      note("outer")
+      -3
+    ensure
+      note("ensure")
+    end
+  end
+  def c(&blk: () -> Int) -> Int
+    begin
+      raise ArgumentError, "c"
+    rescue ArgumentError
+      blk.call
+    end
+  end
+  def t(&blk: (Int) -> Int) -> Int
+    a = 0
+    begin
+      a = blk.call(1)
+    rescue ArgumentError
+      a = -10
+    end
+    b = 0
+    begin
+      b = blk.call(2)
+    rescue TypeError
+      b = -20
+    end
+    a + b
+  end
+  def h(&blk: () -> Int) -> Int
+    t = Tmp.new("t")
+    v = blk.call
+    note("after #{t.name}")
+    v
+  end
+end
+
+def d_n_value_inl(w: Inl) -> Int
+  w.n { 1 }
+end
+
+def x_n_value_inl(w: Inl) -> Int
+  begin
+    w.n { 1 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_n_value_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.n { 1 } }
+  r
+end
+
+def d_n_next_inl(w: Inl) -> Int
+  w.n { next 2 }
+end
+
+def x_n_next_inl(w: Inl) -> Int
+  begin
+    w.n { next 2 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_n_next_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.n { next 2 } }
+  r
+end
+
+def d_n_break_inl(w: Inl) -> Int
+  w.n { break 3 }
+end
+
+def x_n_break_inl(w: Inl) -> Int
+  begin
+    w.n { break 3 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_n_break_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.n { break 3 } }
+  r
+end
+
+def d_n_return_inl(w: Inl) -> Int
+  w.n { return 4 }
+end
+
+def x_n_return_inl(w: Inl) -> Int
+  begin
+    w.n { return 4 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_n_return_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.n { return 4 } }
+  r
+end
+
+def d_n_raise_inl(w: Inl) -> Int
+  w.n { raise ArgumentError, "a" }
+end
+
+def x_n_raise_inl(w: Inl) -> Int
+  begin
+    w.n { raise ArgumentError, "a" }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_n_raise_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.n { raise ArgumentError, "a" } }
+  r
+end
+
+def d_n_raiset_inl(w: Inl) -> Int
+  w.n { raise TypeError, "b" }
+end
+
+def x_n_raiset_inl(w: Inl) -> Int
+  begin
+    w.n { raise TypeError, "b" }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_n_raiset_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.n { raise TypeError, "b" } }
+  r
+end
+
+def d_ne_value_inl(w: Inl) -> Int
+  w.ne { 1 }
+end
+
+def x_ne_value_inl(w: Inl) -> Int
+  begin
+    w.ne { 1 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_ne_value_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.ne { 1 } }
+  r
+end
+
+def d_ne_next_inl(w: Inl) -> Int
+  w.ne { next 2 }
+end
+
+def x_ne_next_inl(w: Inl) -> Int
+  begin
+    w.ne { next 2 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_ne_next_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.ne { next 2 } }
+  r
+end
+
+def d_ne_break_inl(w: Inl) -> Int
+  w.ne { break 3 }
+end
+
+def x_ne_break_inl(w: Inl) -> Int
+  begin
+    w.ne { break 3 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_ne_break_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.ne { break 3 } }
+  r
+end
+
+def d_ne_return_inl(w: Inl) -> Int
+  w.ne { return 4 }
+end
+
+def x_ne_return_inl(w: Inl) -> Int
+  begin
+    w.ne { return 4 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_ne_return_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.ne { return 4 } }
+  r
+end
+
+def d_ne_raise_inl(w: Inl) -> Int
+  w.ne { raise ArgumentError, "a" }
+end
+
+def x_ne_raise_inl(w: Inl) -> Int
+  begin
+    w.ne { raise ArgumentError, "a" }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_ne_raise_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.ne { raise ArgumentError, "a" } }
+  r
+end
+
+def d_ne_raiset_inl(w: Inl) -> Int
+  w.ne { raise TypeError, "b" }
+end
+
+def x_ne_raiset_inl(w: Inl) -> Int
+  begin
+    w.ne { raise TypeError, "b" }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_ne_raiset_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.ne { raise TypeError, "b" } }
+  r
+end
+
+def d_c_value_inl(w: Inl) -> Int
+  w.c { 1 }
+end
+
+def x_c_value_inl(w: Inl) -> Int
+  begin
+    w.c { 1 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_c_value_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.c { 1 } }
+  r
+end
+
+def d_c_next_inl(w: Inl) -> Int
+  w.c { next 2 }
+end
+
+def x_c_next_inl(w: Inl) -> Int
+  begin
+    w.c { next 2 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_c_next_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.c { next 2 } }
+  r
+end
+
+def d_c_break_inl(w: Inl) -> Int
+  w.c { break 3 }
+end
+
+def x_c_break_inl(w: Inl) -> Int
+  begin
+    w.c { break 3 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_c_break_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.c { break 3 } }
+  r
+end
+
+def d_c_return_inl(w: Inl) -> Int
+  w.c { return 4 }
+end
+
+def x_c_return_inl(w: Inl) -> Int
+  begin
+    w.c { return 4 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_c_return_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.c { return 4 } }
+  r
+end
+
+def d_c_raise_inl(w: Inl) -> Int
+  w.c { raise ArgumentError, "a" }
+end
+
+def x_c_raise_inl(w: Inl) -> Int
+  begin
+    w.c { raise ArgumentError, "a" }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_c_raise_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.c { raise ArgumentError, "a" } }
+  r
+end
+
+def d_c_after_inl(w: Inl) -> Int
+  w.c { 1 }
+  raise TypeError, "after"
+end
+
+def x_c_after_inl(w: Inl) -> Int
+  begin
+    w.c { 1 }
+    raise TypeError, "after"
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_c_after_inl(w: Inl) -> Int
+  r = 0
+  [0].each do |_|
+    r = w.c { 1 }
+    raise TypeError, "after"
+  end
+  r
+end
+
+def d_c_afterbreak_inl(w: Inl) -> Int
+  w.c { break 3 }
+  raise TypeError, "after"
+end
+
+def x_c_afterbreak_inl(w: Inl) -> Int
+  begin
+    w.c { break 3 }
+    raise TypeError, "after"
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_c_afterbreak_inl(w: Inl) -> Int
+  r = 0
+  [0].each do |_|
+    r = w.c { break 3 }
+    raise TypeError, "after"
+  end
+  r
+end
+
+def d_t_value_inl(w: Inl) -> Int
+  w.t { |i| i }
+end
+
+def x_t_value_inl(w: Inl) -> Int
+  begin
+    w.t { |i| i }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_t_value_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.t { |i| i } }
+  r
+end
+
+def d_t_next_inl(w: Inl) -> Int
+  w.t { |i| next i * 10 }
+end
+
+def x_t_next_inl(w: Inl) -> Int
+  begin
+    w.t { |i| next i * 10 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_t_next_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.t { |i| next i * 10 } }
+  r
+end
+
+def d_t_break_inl(w: Inl) -> Int
+  w.t { |i| break 7 }
+end
+
+def x_t_break_inl(w: Inl) -> Int
+  begin
+    w.t { |i| break 7 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_t_break_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.t { |i| break 7 } }
+  r
+end
+
+def d_t_return_inl(w: Inl) -> Int
+  w.t { |i| return 8 }
+end
+
+def x_t_return_inl(w: Inl) -> Int
+  begin
+    w.t { |i| return 8 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_t_return_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.t { |i| return 8 } }
+  r
+end
+
+def d_t_raise1_inl(w: Inl) -> Int
+  w.t do |i|
+    raise ArgumentError, "a" if i == 1
+    i
+  end
+end
+
+def x_t_raise1_inl(w: Inl) -> Int
+  begin
+    w.t do |i|
+    raise ArgumentError, "a" if i == 1
+    i
+  end
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_t_raise1_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.t do |i|
+    raise ArgumentError, "a" if i == 1
+    i
+  end }
+  r
+end
+
+def d_t_raise2_inl(w: Inl) -> Int
+  w.t do |i|
+    raise TypeError, "t" if i == 2
+    i
+  end
+end
+
+def x_t_raise2_inl(w: Inl) -> Int
+  begin
+    w.t do |i|
+    raise TypeError, "t" if i == 2
+    i
+  end
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_t_raise2_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.t do |i|
+    raise TypeError, "t" if i == 2
+    i
+  end }
+  r
+end
+
+def d_t_raisex_inl(w: Inl) -> Int
+  w.t do |i|
+    raise TypeError, "t" if i == 1
+    i
+  end
+end
+
+def x_t_raisex_inl(w: Inl) -> Int
+  begin
+    w.t do |i|
+    raise TypeError, "t" if i == 1
+    i
+  end
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_t_raisex_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.t do |i|
+    raise TypeError, "t" if i == 1
+    i
+  end }
+  r
+end
+
+def d_t_raisey_inl(w: Inl) -> Int
+  w.t do |i|
+    raise ArgumentError, "a" if i == 2
+    i
+  end
+end
+
+def x_t_raisey_inl(w: Inl) -> Int
+  begin
+    w.t do |i|
+    raise ArgumentError, "a" if i == 2
+    i
+  end
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_t_raisey_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.t do |i|
+    raise ArgumentError, "a" if i == 2
+    i
+  end }
+  r
+end
+
+def d_h_value_inl(w: Inl) -> Int
+  w.h { 1 }
+end
+
+def x_h_value_inl(w: Inl) -> Int
+  begin
+    w.h { 1 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_h_value_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.h { 1 } }
+  r
+end
+
+def d_h_next_inl(w: Inl) -> Int
+  w.h { next 2 }
+end
+
+def x_h_next_inl(w: Inl) -> Int
+  begin
+    w.h { next 2 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_h_next_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.h { next 2 } }
+  r
+end
+
+def d_h_break_inl(w: Inl) -> Int
+  w.h { break 3 }
+end
+
+def x_h_break_inl(w: Inl) -> Int
+  begin
+    w.h { break 3 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_h_break_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.h { break 3 } }
+  r
+end
+
+def d_h_return_inl(w: Inl) -> Int
+  w.h { return 4 }
+end
+
+def x_h_return_inl(w: Inl) -> Int
+  begin
+    w.h { return 4 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_h_return_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.h { return 4 } }
+  r
+end
+
+def d_n_value_ref(w: Ref) -> Int
+  w.n { 1 }
+end
+
+def x_n_value_ref(w: Ref) -> Int
+  begin
+    w.n { 1 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_n_value_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.n { 1 } }
+  r
+end
+
+def d_n_next_ref(w: Ref) -> Int
+  w.n { next 2 }
+end
+
+def x_n_next_ref(w: Ref) -> Int
+  begin
+    w.n { next 2 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_n_next_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.n { next 2 } }
+  r
+end
+
+def d_n_break_ref(w: Ref) -> Int
+  w.n { break 3 }
+end
+
+def x_n_break_ref(w: Ref) -> Int
+  begin
+    w.n { break 3 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_n_break_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.n { break 3 } }
+  r
+end
+
+def d_n_return_ref(w: Ref) -> Int
+  w.n { return 4 }
+end
+
+def x_n_return_ref(w: Ref) -> Int
+  begin
+    w.n { return 4 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_n_return_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.n { return 4 } }
+  r
+end
+
+def d_n_raise_ref(w: Ref) -> Int
+  w.n { raise ArgumentError, "a" }
+end
+
+def x_n_raise_ref(w: Ref) -> Int
+  begin
+    w.n { raise ArgumentError, "a" }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_n_raise_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.n { raise ArgumentError, "a" } }
+  r
+end
+
+def d_n_raiset_ref(w: Ref) -> Int
+  w.n { raise TypeError, "b" }
+end
+
+def x_n_raiset_ref(w: Ref) -> Int
+  begin
+    w.n { raise TypeError, "b" }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_n_raiset_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.n { raise TypeError, "b" } }
+  r
+end
+
+def d_ne_value_ref(w: Ref) -> Int
+  w.ne { 1 }
+end
+
+def x_ne_value_ref(w: Ref) -> Int
+  begin
+    w.ne { 1 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_ne_value_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.ne { 1 } }
+  r
+end
+
+def d_ne_next_ref(w: Ref) -> Int
+  w.ne { next 2 }
+end
+
+def x_ne_next_ref(w: Ref) -> Int
+  begin
+    w.ne { next 2 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_ne_next_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.ne { next 2 } }
+  r
+end
+
+def d_ne_break_ref(w: Ref) -> Int
+  w.ne { break 3 }
+end
+
+def x_ne_break_ref(w: Ref) -> Int
+  begin
+    w.ne { break 3 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_ne_break_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.ne { break 3 } }
+  r
+end
+
+def d_ne_return_ref(w: Ref) -> Int
+  w.ne { return 4 }
+end
+
+def x_ne_return_ref(w: Ref) -> Int
+  begin
+    w.ne { return 4 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_ne_return_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.ne { return 4 } }
+  r
+end
+
+def d_ne_raise_ref(w: Ref) -> Int
+  w.ne { raise ArgumentError, "a" }
+end
+
+def x_ne_raise_ref(w: Ref) -> Int
+  begin
+    w.ne { raise ArgumentError, "a" }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_ne_raise_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.ne { raise ArgumentError, "a" } }
+  r
+end
+
+def d_ne_raiset_ref(w: Ref) -> Int
+  w.ne { raise TypeError, "b" }
+end
+
+def x_ne_raiset_ref(w: Ref) -> Int
+  begin
+    w.ne { raise TypeError, "b" }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_ne_raiset_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.ne { raise TypeError, "b" } }
+  r
+end
+
+def d_c_value_ref(w: Ref) -> Int
+  w.c { 1 }
+end
+
+def x_c_value_ref(w: Ref) -> Int
+  begin
+    w.c { 1 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_c_value_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.c { 1 } }
+  r
+end
+
+def d_c_next_ref(w: Ref) -> Int
+  w.c { next 2 }
+end
+
+def x_c_next_ref(w: Ref) -> Int
+  begin
+    w.c { next 2 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_c_next_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.c { next 2 } }
+  r
+end
+
+def d_c_break_ref(w: Ref) -> Int
+  w.c { break 3 }
+end
+
+def x_c_break_ref(w: Ref) -> Int
+  begin
+    w.c { break 3 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_c_break_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.c { break 3 } }
+  r
+end
+
+def d_c_return_ref(w: Ref) -> Int
+  w.c { return 4 }
+end
+
+def x_c_return_ref(w: Ref) -> Int
+  begin
+    w.c { return 4 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_c_return_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.c { return 4 } }
+  r
+end
+
+def d_c_raise_ref(w: Ref) -> Int
+  w.c { raise ArgumentError, "a" }
+end
+
+def x_c_raise_ref(w: Ref) -> Int
+  begin
+    w.c { raise ArgumentError, "a" }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_c_raise_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.c { raise ArgumentError, "a" } }
+  r
+end
+
+def d_c_after_ref(w: Ref) -> Int
+  w.c { 1 }
+  raise TypeError, "after"
+end
+
+def x_c_after_ref(w: Ref) -> Int
+  begin
+    w.c { 1 }
+    raise TypeError, "after"
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_c_after_ref(w: Ref) -> Int
+  r = 0
+  [0].each do |_|
+    r = w.c { 1 }
+    raise TypeError, "after"
+  end
+  r
+end
+
+def d_c_afterbreak_ref(w: Ref) -> Int
+  w.c { break 3 }
+  raise TypeError, "after"
+end
+
+def x_c_afterbreak_ref(w: Ref) -> Int
+  begin
+    w.c { break 3 }
+    raise TypeError, "after"
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_c_afterbreak_ref(w: Ref) -> Int
+  r = 0
+  [0].each do |_|
+    r = w.c { break 3 }
+    raise TypeError, "after"
+  end
+  r
+end
+
+def d_t_value_ref(w: Ref) -> Int
+  w.t { |i| i }
+end
+
+def x_t_value_ref(w: Ref) -> Int
+  begin
+    w.t { |i| i }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_t_value_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.t { |i| i } }
+  r
+end
+
+def d_t_next_ref(w: Ref) -> Int
+  w.t { |i| next i * 10 }
+end
+
+def x_t_next_ref(w: Ref) -> Int
+  begin
+    w.t { |i| next i * 10 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_t_next_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.t { |i| next i * 10 } }
+  r
+end
+
+def d_t_break_ref(w: Ref) -> Int
+  w.t { |i| break 7 }
+end
+
+def x_t_break_ref(w: Ref) -> Int
+  begin
+    w.t { |i| break 7 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_t_break_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.t { |i| break 7 } }
+  r
+end
+
+def d_t_return_ref(w: Ref) -> Int
+  w.t { |i| return 8 }
+end
+
+def x_t_return_ref(w: Ref) -> Int
+  begin
+    w.t { |i| return 8 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_t_return_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.t { |i| return 8 } }
+  r
+end
+
+def d_t_raise1_ref(w: Ref) -> Int
+  w.t do |i|
+    raise ArgumentError, "a" if i == 1
+    i
+  end
+end
+
+def x_t_raise1_ref(w: Ref) -> Int
+  begin
+    w.t do |i|
+    raise ArgumentError, "a" if i == 1
+    i
+  end
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_t_raise1_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.t do |i|
+    raise ArgumentError, "a" if i == 1
+    i
+  end }
+  r
+end
+
+def d_t_raise2_ref(w: Ref) -> Int
+  w.t do |i|
+    raise TypeError, "t" if i == 2
+    i
+  end
+end
+
+def x_t_raise2_ref(w: Ref) -> Int
+  begin
+    w.t do |i|
+    raise TypeError, "t" if i == 2
+    i
+  end
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_t_raise2_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.t do |i|
+    raise TypeError, "t" if i == 2
+    i
+  end }
+  r
+end
+
+def d_t_raisex_ref(w: Ref) -> Int
+  w.t do |i|
+    raise TypeError, "t" if i == 1
+    i
+  end
+end
+
+def x_t_raisex_ref(w: Ref) -> Int
+  begin
+    w.t do |i|
+    raise TypeError, "t" if i == 1
+    i
+  end
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_t_raisex_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.t do |i|
+    raise TypeError, "t" if i == 1
+    i
+  end }
+  r
+end
+
+def d_t_raisey_ref(w: Ref) -> Int
+  w.t do |i|
+    raise ArgumentError, "a" if i == 2
+    i
+  end
+end
+
+def x_t_raisey_ref(w: Ref) -> Int
+  begin
+    w.t do |i|
+    raise ArgumentError, "a" if i == 2
+    i
+  end
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_t_raisey_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.t do |i|
+    raise ArgumentError, "a" if i == 2
+    i
+  end }
+  r
+end
+
+def d_h_value_ref(w: Ref) -> Int
+  w.h { 1 }
+end
+
+def x_h_value_ref(w: Ref) -> Int
+  begin
+    w.h { 1 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_h_value_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.h { 1 } }
+  r
+end
+
+def d_h_next_ref(w: Ref) -> Int
+  w.h { next 2 }
+end
+
+def x_h_next_ref(w: Ref) -> Int
+  begin
+    w.h { next 2 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_h_next_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.h { next 2 } }
+  r
+end
+
+def d_h_break_ref(w: Ref) -> Int
+  w.h { break 3 }
+end
+
+def x_h_break_ref(w: Ref) -> Int
+  begin
+    w.h { break 3 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_h_break_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.h { break 3 } }
+  r
+end
+
+def d_h_return_ref(w: Ref) -> Int
+  w.h { return 4 }
+end
+
+def x_h_return_ref(w: Ref) -> Int
+  begin
+    w.h { return 4 }
+  rescue TypeError => ex
+    note(ex.cause.nil? ? "caller rescued" : "caller rescued with a cause")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_h_return_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.h { return 4 } }
+  r
+end
+
+def run_inl -> Void
+  w = Inl.new
+  cs = "-"
+  begin
+    v = d_n_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "n", "value", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_n_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "n", "value", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_n_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "n", "value", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_n_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "n", "next", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_n_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "n", "next", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_n_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "n", "next", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_n_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "n", "break", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_n_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "n", "break", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_n_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "n", "break", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_n_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "n", "return", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_n_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "n", "return", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_n_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "n", "return", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_n_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "n", "raise", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_n_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "n", "raise", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_n_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "n", "raise", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_n_raiset_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "n", "raiset", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_n_raiset_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "n", "raiset", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_n_raiset_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "n", "raiset", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_ne_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "ne", "value", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_ne_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "ne", "value", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_ne_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "ne", "value", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_ne_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "ne", "next", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_ne_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "ne", "next", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_ne_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "ne", "next", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_ne_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "ne", "break", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_ne_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "ne", "break", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_ne_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "ne", "break", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_ne_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "ne", "return", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_ne_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "ne", "return", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_ne_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "ne", "return", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_ne_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "ne", "raise", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_ne_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "ne", "raise", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_ne_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "ne", "raise", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_ne_raiset_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "ne", "raiset", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_ne_raiset_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "ne", "raiset", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_ne_raiset_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "ne", "raiset", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_c_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "c", "value", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_c_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "c", "value", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_c_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "c", "value", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_c_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "c", "next", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_c_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "c", "next", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_c_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "c", "next", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_c_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "c", "break", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_c_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "c", "break", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_c_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "c", "break", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_c_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "c", "return", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_c_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "c", "return", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_c_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "c", "return", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_c_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "c", "raise", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_c_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "c", "raise", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_c_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "c", "raise", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_c_after_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "c", "after", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_c_after_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "c", "after", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_c_after_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "c", "after", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_c_afterbreak_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "c", "afterbreak", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_c_afterbreak_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "c", "afterbreak", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_c_afterbreak_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "c", "afterbreak", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_t_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "t", "value", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_t_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "t", "value", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_t_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "t", "value", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_t_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "t", "next", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_t_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "t", "next", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_t_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "t", "next", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_t_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "t", "break", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_t_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "t", "break", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_t_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "t", "break", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_t_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "t", "return", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_t_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "t", "return", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_t_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "t", "return", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_t_raise1_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "t", "raise1", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_t_raise1_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "t", "raise1", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_t_raise1_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "t", "raise1", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_t_raise2_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "t", "raise2", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_t_raise2_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "t", "raise2", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_t_raise2_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "t", "raise2", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_t_raisex_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "t", "raisex", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_t_raisex_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "t", "raisex", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_t_raisex_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "t", "raisex", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_t_raisey_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "t", "raisey", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_t_raisey_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "t", "raisey", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_t_raisey_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "t", "raisey", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_h_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "h", "value", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_h_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "h", "value", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_h_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "h", "value", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_h_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "h", "next", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_h_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "h", "next", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_h_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "h", "next", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_h_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "h", "break", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_h_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "h", "break", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_h_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "h", "break", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_h_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "h", "return", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_h_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "h", "return", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_h_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "h", "return", v, cs, LOG.value]
+  LOG.set([])
+end
+
+def run_ref -> Void
+  w = Ref.new
+  cs = "-"
+  begin
+    v = d_n_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "n", "value", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_n_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "n", "value", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_n_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "n", "value", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_n_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "n", "next", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_n_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "n", "next", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_n_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "n", "next", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_n_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "n", "break", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_n_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "n", "break", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_n_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "n", "break", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_n_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "n", "return", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_n_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "n", "return", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_n_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "n", "return", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_n_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "n", "raise", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_n_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "n", "raise", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_n_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "n", "raise", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_n_raiset_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "n", "raiset", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_n_raiset_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "n", "raiset", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_n_raiset_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "n", "raiset", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_ne_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "ne", "value", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_ne_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "ne", "value", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_ne_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "ne", "value", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_ne_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "ne", "next", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_ne_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "ne", "next", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_ne_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "ne", "next", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_ne_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "ne", "break", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_ne_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "ne", "break", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_ne_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "ne", "break", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_ne_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "ne", "return", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_ne_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "ne", "return", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_ne_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "ne", "return", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_ne_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "ne", "raise", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_ne_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "ne", "raise", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_ne_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "ne", "raise", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_ne_raiset_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "ne", "raiset", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_ne_raiset_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "ne", "raiset", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_ne_raiset_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "ne", "raiset", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_c_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "c", "value", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_c_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "c", "value", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_c_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "c", "value", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_c_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "c", "next", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_c_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "c", "next", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_c_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "c", "next", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_c_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "c", "break", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_c_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "c", "break", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_c_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "c", "break", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_c_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "c", "return", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_c_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "c", "return", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_c_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "c", "return", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_c_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "c", "raise", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_c_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "c", "raise", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_c_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "c", "raise", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_c_after_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "c", "after", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_c_after_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "c", "after", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_c_after_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "c", "after", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_c_afterbreak_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "c", "afterbreak", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_c_afterbreak_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "c", "afterbreak", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_c_afterbreak_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "c", "afterbreak", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_t_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "t", "value", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_t_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "t", "value", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_t_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "t", "value", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_t_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "t", "next", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_t_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "t", "next", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_t_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "t", "next", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_t_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "t", "break", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_t_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "t", "break", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_t_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "t", "break", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_t_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "t", "return", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_t_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "t", "return", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_t_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "t", "return", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_t_raise1_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "t", "raise1", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_t_raise1_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "t", "raise1", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_t_raise1_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "t", "raise1", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_t_raise2_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "t", "raise2", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_t_raise2_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "t", "raise2", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_t_raise2_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "t", "raise2", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_t_raisex_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "t", "raisex", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_t_raisex_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "t", "raisex", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_t_raisex_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "t", "raisex", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_t_raisey_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "t", "raisey", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_t_raisey_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "t", "raisey", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_t_raisey_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "t", "raisey", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_h_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "h", "value", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_h_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "h", "value", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_h_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "h", "value", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_h_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "h", "next", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_h_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "h", "next", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_h_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "h", "next", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_h_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "h", "break", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_h_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "h", "break", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_h_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "h", "break", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = d_h_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["d", "h", "return", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = x_h_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["x", "h", "return", v, cs, LOG.value]
+  LOG.set([])
+  cs = "-"
+  begin
+    v = k_h_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+    c = ex.cause
+    cs = c.nil? ? "-" : c.message
+  end
+  p ["k", "h", "return", v, cs, LOG.value]
+  LOG.set([])
+end
+
+run_inl
+run_ref
