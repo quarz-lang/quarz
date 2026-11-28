@@ -1393,6 +1393,9 @@ fn emit_clone_ptr<B: Builder>(b: &mut B, clone_ptr: B::Func, dst: B::Value, src:
     let bumped = b.iadd_imm(strong, 1);
     b.store(bumped, rc, 0);
     b.jump(cont, &[]);
+    // (A shared allocation, an immortal one too, goes to the runtime:
+    // testing immortality here, as `emit_release_ptr` does, made a shared
+    // mortal clone about 2% slower in cycles. That trade is #1242's.)
     b.switch_to_block(shared);
     b.set_cold(shared);
     b.call(clone_ptr, &[dst, src]);
