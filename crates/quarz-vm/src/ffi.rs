@@ -667,8 +667,9 @@ unsafe fn call_by_signature(
     for i in 0..nargs as usize {
         args.push((*regs.add(*arg_regs.add(i) as usize)).clone());
     }
-    let r = rt.invoke(found, recv, args, Vec::new(), block.clone());
-    match rt.catch_break(&block, r) {
+    let tag = Interp::break_tag(&block);
+    let r = rt.invoke(found, recv, args, Vec::new(), block);
+    match Interp::catch_break_tag(tag, r) {
         Ok(v) => {
             *regs.add(dst as usize) = v;
             STATUS_OK
@@ -804,6 +805,9 @@ pub unsafe extern "C" fn qz_call_static(
         let r = *arg_regs.add(i);
         args.push((*regs.add(r as usize)).clone());
     }
+    // (The block goes into the call; a `break` out of it is caught by its
+    // tag, taken now.)
+    let tag = Interp::break_tag(&block);
     let r = if let Some(native) = rt.program.natives[mid as usize] {
         native(
             rt,
@@ -811,7 +815,7 @@ pub unsafe extern "C" fn qz_call_static(
             crate::interp::Args {
                 pos: args.into(),
                 kw: Vec::new(),
-                block: block.clone(),
+                block,
             },
         )
     } else if let Some(fid) = m.func {
@@ -832,11 +836,11 @@ pub unsafe extern "C" fn qz_call_static(
                 None => args.push(Value::Nil),
             }
         }
-        rt.run_method(mid, fid, recv, args, provided, block.clone())
+        rt.run_method(mid, fid, recv, args, provided, block)
     } else {
-        rt.invoke(mid, recv, args, Vec::new(), block.clone())
+        rt.invoke(mid, recv, args, Vec::new(), block)
     };
-    match rt.catch_break(&block, r) {
+    match Interp::catch_break_tag(tag, r) {
         Ok(v) => {
             *regs.add(dst as usize) = v;
             STATUS_OK
