@@ -2970,24 +2970,25 @@ impl Interp {
             return;
         }
         // The copy compiled code makes is what this read gives: the same
-        // tag (byte 0) and payload (the bytes after it for a short string,
-        // the second word for the rest, `Value`'s layout), whatever the
-        // padding between holds.
+        // tag (byte 0) and payload, whatever the padding holds (`Value`'s
+        // layout): a heap value's pointer (the second word), a short
+        // string's bytes (after the tag), an immediate's value, which may
+        // be narrower than its word (a `Class`'s id, a `Bool`).
         #[cfg(debug_assertions)]
         {
             let c = v.clone();
             // SAFETY: two values of two words each, read as bytes.
             let bytes = |x: &Value| unsafe { std::ptr::read(x as *const Value as *const [u8; 16]) };
             let (a, b) = (bytes(&c), bytes(v));
-            let payload = if matches!(v, Value::Short(_)) {
-                1..16
-            } else {
-                8..16
-            };
-            debug_assert!(
-                a[0] == b[0] && a[payload.clone()] == b[payload],
-                "a constant's clone is not a copy of it"
-            );
+            let same = a[0] == b[0]
+                && if (v.type_tag() as u64) >= NEEDS_DROP_FROM {
+                    a[8..] == b[8..]
+                } else if matches!(v, Value::Short(_)) {
+                    a[1..] == b[1..]
+                } else {
+                    c.identical(v)
+                };
+            debug_assert!(same, "a constant's clone is not a copy of it");
         }
         slot.store(v as *const Value as *mut Value, Ordering::Release);
     }
