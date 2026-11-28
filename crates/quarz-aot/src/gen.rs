@@ -1173,6 +1173,29 @@ pub(crate) fn keyword_target(
     })
 }
 
+/// Whether `inst` is a call given its own block, the one written at it
+/// (`Inst::Call::own_block`, #1237).
+fn own_block_of(inst: &Inst) -> bool {
+    matches!(
+        inst,
+        Inst::Call {
+            own_block: true,
+            ..
+        }
+    )
+}
+
+/// A call's block operand as the runtime's entries take it: the
+/// register, with `quarz_vm::ffi::OWN_BLOCK` when it is the call's own
+/// block (`ffi::split_block` takes it apart), `u32::MAX` for none.
+fn block_word(blk: Option<Reg>, own: bool) -> u32 {
+    match blk {
+        Some(r) if own => r | quarz_vm::ffi::OWN_BLOCK,
+        Some(r) => r,
+        None => u32::MAX,
+    }
+}
+
 /// A call's result nobody reads (`direct_call`): released, not stored
 /// (an inline construction's `initialize`, #939).
 const NO_DST: Reg = u32::MAX;
@@ -2744,7 +2767,7 @@ impl<B: Builder> Gen<'_, B> {
         let mid_v = self.wid(IdKind::Method, mid);
         let recv_v = self.i32(recv.unwrap_or(u32::MAX));
         let nparams_v = self.i32(nparams as u32);
-        let blk_v = self.i32(blk.unwrap_or(u32::MAX));
+        let blk_v = self.i32(block_word(blk, own_block_of(inst)));
         let provided_v = self.b.iconst(Ty::I64, provided as i64);
         let d = self.i32(dst);
         let status = self.b.call(
@@ -2873,7 +2896,7 @@ impl<B: Builder> Gen<'_, B> {
             Some(r) => r,
             None => u32::MAX,
         });
-        let blk_v = self.i32(blk.unwrap_or(u32::MAX));
+        let blk_v = self.i32(block_word(blk, own_block_of(inst)));
         let d = self.i32(dst);
         // Build the activation, call the body, finish.
         let (frame_size, file) = {
@@ -3620,6 +3643,7 @@ impl<B: Builder> Gen<'_, B> {
                 kw,
                 kw_splat,
                 block: blk,
+                own_block,
                 moved,
                 kw_moved,
                 recv_classes: _,
@@ -3652,7 +3676,7 @@ impl<B: Builder> Gen<'_, B> {
                     opt(*recv),
                     u32::from(*splat),
                     opt(*kw_splat),
-                    opt(*blk),
+                    block_word(*blk, *own_block),
                     // (The keywords' bits in the word's upper half: the
                     // descriptor's words are as before #1180.)
                     u32::from(*moved) | (u32::from(*kw_moved) << 16),
@@ -5722,7 +5746,7 @@ impl<B: Builder> Gen<'_, B> {
                     };
                     let recv_v = self.i32(recv.unwrap_or(u32::MAX));
                     let nargs = self.i32(args.len() as u32);
-                    let blk_v = self.i32(blk.unwrap_or(u32::MAX));
+                    let blk_v = self.i32(block_word(blk, own_block_of(inst)));
                     let d = self.i32(dst);
                     {
                         let m = &self.methods[mid as usize];

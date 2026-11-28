@@ -158,6 +158,8 @@ pub unsafe extern "C" fn qz_enter(
     file: u32,
     provided: u64,
 ) -> u32 {
+    // (The block is stored only: `qz_leave` catches a `break` out of it.)
+    let (block, _) = split_block(block);
     let rt = &*rt;
     let caller = &*act;
     if crate::sched::stack_exhausted() {
@@ -244,6 +246,7 @@ pub unsafe extern "C" fn qz_enter_virtual(
     body: *mut usize,
     dst: u32,
 ) -> u32 {
+    let (block, own) = split_block(block);
     let rt = &*rt;
     let caller = &*act;
     let recv_ref: &Value = if recv == u32::MAX {
@@ -301,8 +304,9 @@ pub unsafe extern "C" fn qz_enter_virtual(
         Some((*regs.add(block as usize)).clone())
     };
     let recv_val = recv_ref.clone();
-    let r = rt.invoke(target, recv_val, argv, Vec::new(), blk.clone());
-    match rt.catch_break(&blk, r) {
+    let tag = if own { Interp::break_tag(&blk) } else { None };
+    let r = rt.invoke(target, recv_val, argv, Vec::new(), blk);
+    match Interp::catch_break_tag(tag, r) {
         Ok(v) => {
             *regs.add(dst as usize) = v;
             STATUS_DONE
@@ -359,6 +363,7 @@ pub unsafe extern "C" fn qz_leave(
     dst: u32,
     block: u32,
 ) -> u32 {
+    let (block, own) = split_block(block);
     let rt = &*rt;
     rt.pop_call_stack(&*buf);
     let r = if status == STATUS_OK {
@@ -369,12 +374,13 @@ pub unsafe extern "C" fn qz_leave(
             flow => Err(flow),
         }
     };
-    let blk = if block == u32::MAX {
-        None
+    // (Only the call's own block's `break` ends it, #1237.)
+    let r = if own && block != u32::MAX {
+        let tag = Interp::break_tag(&Some((*regs.add(block as usize)).clone()));
+        Interp::catch_break_tag(tag, r)
     } else {
-        Some((*regs.add(block as usize)).clone())
+        r
     };
-    let r = rt.catch_break(&blk, r);
     // Take the activation apart in place, skipping destructors values do
     // not need.
     {
@@ -609,6 +615,24 @@ pub unsafe extern "C" fn qz_field_set(
 /// function's (`CallKind::Function`).
 pub const STATIC_FUNCTION: u32 = 1 << 31;
 
+/// The bit of a compiled call's block operand (`qz_enter`,
+/// `qz_enter_virtual`, `qz_leave`, `qz_call_static`, `qz_op_call`'s
+/// descriptor; `gen::block_word` sets it) that marks the call's own block
+/// (`Inst::Call::own_block`): only such a call ends with a `break` out of
+/// its block (#1237). It is set on a register only, never on `u32::MAX`
+/// (no block).
+pub const OWN_BLOCK: u32 = 1 << 31;
+
+/// A block operand apart (`OWN_BLOCK`): the register, `u32::MAX` for no
+/// block, and whether it is the call's own block.
+pub fn split_block(word: u32) -> (u32, bool) {
+    if word == u32::MAX {
+        (word, false)
+    } else {
+        (word & !OWN_BLOCK, word & OWN_BLOCK != 0)
+    }
+}
+
 /// Whether `found`, the method a call of `declared` dispatched to, runs
 /// the call as laid out for `declared`: the same shape
 /// (`RtMethod::same_shape`, computed once by the lowering). Otherwise it
@@ -651,6 +675,7 @@ unsafe fn call_by_signature(
     arg_regs: *const u32,
     nargs: u32,
     block: u32,
+    own: bool,
     dst: u32,
 ) -> u32 {
     let recv = if recv == u32::MAX {
@@ -667,7 +692,7 @@ unsafe fn call_by_signature(
     for i in 0..nargs as usize {
         args.push((*regs.add(*arg_regs.add(i) as usize)).clone());
     }
-    let tag = Interp::break_tag(&block);
+    let tag = if own { Interp::break_tag(&block) } else { None };
     let r = rt.invoke(found, recv, args, Vec::new(), block);
     match Interp::catch_break_tag(tag, r) {
         Ok(v) => {
@@ -700,6 +725,7 @@ pub unsafe extern "C" fn qz_call_static(
     block: u32,
     dst: u32,
 ) -> u32 {
+    let (block, own) = split_block(block);
     let rt = &*rt;
     let act = &*act;
     // A method some class overrides: the receiver's class decides, but
@@ -722,7 +748,7 @@ pub unsafe extern "C" fn qz_call_static(
                 let m = rt.program.method(found);
                 if !same_shape(m, declared) {
                     return call_by_signature(
-                        rt, act, found, regs, recv, arg_regs, nargs, block, dst,
+                        rt, act, found, regs, recv, arg_regs, nargs, block, own, dst,
                     );
                 }
                 (found, m)
@@ -806,8 +832,8 @@ pub unsafe extern "C" fn qz_call_static(
         args.push((*regs.add(r as usize)).clone());
     }
     // (The block goes into the call; a `break` out of it is caught by its
-    // tag, taken now.)
-    let tag = Interp::break_tag(&block);
+    // tag, taken now, when it is the call's own block, #1237.)
+    let tag = if own { Interp::break_tag(&block) } else { None };
     let r = if let Some(native) = rt.program.natives[mid as usize] {
         native(
             rt,

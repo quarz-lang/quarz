@@ -3,10 +3,15 @@
 # only that call: compiled code catches it by the block's tag, taken
 # before the call (#1223 S2). Interpreted and compiled.
 #
+# A block passed on with `&blk` (to a method, a native, twice, through
+# `super`, into a `Type[B]` call): its `break` goes past every call it
+# was passed to and ends the call it was written at, as docs/01 §5 says
+# and Ruby does (#1237). A call the checker typed without the block's
+# breaks never receives one: `typed`'s `n` is an `Int`.
+#
 # Rows elsewhere: `Task::Local#with` left by a `break`, its binding
-# restored, is task_local.qz's. Skipped: a block passed on with `&blk`
-# (to a method or to a native, once or twice), whose `break` ends the
-# innermost call given it, not the one it was written for (#1237).
+# restored, is task_local.qz's; a kept block's `break` after its call
+# returned, run.rs's; one passed on to a cog's native, the native demo's.
 
 K = Task::Local[Int].new(0)
 
@@ -44,6 +49,63 @@ def nested_natives -> Int
   end
 end
 
+class W
+  def inner(&blk: () -> Int) -> Int
+    yield
+  end
+  def outer(&blk: () -> Int) -> Int
+    inner(&blk) + 100
+  end
+  def typed(&blk: () -> Int) -> Int
+    n = inner(&blk)
+    n + 1
+  end
+end
+
+def to_native(&blk: () -> Int) -> Int = Task.uncancellable(&blk) + 100
+def twice(&blk: () -> Int) -> Int = Task.uncancellable(&blk) + Task.uncancellable(&blk)
+
+# Each level's `break` ends its own `outer` call only.
+def r(n: Int) -> Int
+  W.new.outer do
+    if n == 1
+      break 9
+    end
+    r(n - 1)
+  end
+end
+
+# A yielding callee (inlined when typed `Inl`, called when `Ref`) whose
+# block calls a method that passes a block on.
+class Inl
+  def with(&blk: () -> Int) -> Int
+    yield
+  end
+end
+class Ref
+  def with(&blk: () -> Int) -> Int
+    blk.call
+  end
+end
+
+class P
+  def go(&blk: () -> Int) -> Int
+    yield + 1
+  end
+end
+class C < P
+  def go(&blk: () -> Int) -> Int
+    super(...) + 10
+  end
+end
+class D < P
+  def go(&blk: () -> Int) -> Int
+    super(&blk) + 20
+  end
+end
+
+def via_passed(t: Type[B], &blk: () -> Int) -> Int = t.run(&blk) + 100
+
 def after_a_raise -> Int
   begin
     Task.uncancellable { raise ArgumentError, "first" }
@@ -63,3 +125,23 @@ p via_value(S)
 p via_value(B)
 p after_a_raise
 p returns
+p W.new.outer { break 9 }
+p W.new.outer { 1 }
+p to_native { break 5 }
+p to_native { 1 }
+p twice { break 5 }
+p twice { 2 }
+p r(3)
+p Inl.new.with { W.new.outer { break 4 } + 1 }
+p Ref.new.with { W.new.outer { break 4 } + 1 }
+p Inl.new.with { break 6 }
+p Ref.new.with { break 6 }
+p C.new.go { break 7 }
+p C.new.go { 1 }
+p D.new.go { break 8 }
+p D.new.go { 1 }
+p via_passed(S) { break 6 }
+p via_passed(S) { 1 }
+p via_passed(B) { 1 }
+p W.new.typed { break "a string" }
+p W.new.typed { 1 }

@@ -69,6 +69,9 @@ pub struct CallOps<'a> {
     pub kw: &'a [(u32, Reg)],
     pub kw_splat: Option<Reg>,
     pub block: Option<Reg>,
+    /// `Inst::Call::own_block`: the block is the one written at the call,
+    /// whose `break` ends it (#1237).
+    pub own_block: bool,
     pub moved: u16,
     /// `Inst::Call::kw_moved`: the keyword arguments that move in.
     pub kw_moved: u16,
@@ -332,15 +335,15 @@ impl Interp {
                     None => self.resolve_dynamic(&recv, mid)?,
                 };
                 let r = self.invoke(mid, recv, pos, kw, block.clone());
-                self.catch_break(&block, r)
+                self.catch_own_break(c.own_block, &block, r)
             }
             CallOp::Send(name) => {
                 let r = self.send_kw(&recv, name, pos, kw, block.clone());
-                self.catch_break(&block, r)
+                self.catch_own_break(c.own_block, &block, r)
             }
             CallOp::Construct { class, init } => {
                 let r = self.construct(class, init, pos, kw, block.clone());
-                self.catch_break(&block, r)
+                self.catch_own_break(c.own_block, &block, r)
             }
             CallOp::ConstructRecv { class, init } => {
                 let (cid, init) = self.receiver_class_init(&recv, class, init)?;
@@ -356,11 +359,11 @@ impl Interp {
                 } else {
                     self.construct(cid, init, pos, kw, block.clone())
                 };
-                self.catch_break(&block, r)
+                self.catch_own_break(c.own_block, &block, r)
             }
             CallOp::ProcCall => {
                 let r = self.call_block_kw(&recv, None, pos, kw);
-                self.catch_break(&block, r)
+                self.catch_own_break(c.own_block, &block, r)
             }
             CallOp::Yield => {
                 if act.block.is_nil() {
@@ -372,13 +375,13 @@ impl Interp {
             CallOp::InstanceExec => match &block {
                 Some(b) => {
                     let r = self.call_block_kw(b, Some(recv), pos, kw);
-                    self.catch_break(&block, r)
+                    self.catch_own_break(c.own_block, &block, r)
                 }
                 None => Err(self.err_type("instance_exec without a block")),
             },
             CallOp::Super(mid) | CallOp::Function(mid) => {
                 let r = self.invoke(mid, recv, pos, kw, block.clone());
-                self.catch_break(&block, r)
+                self.catch_own_break(c.own_block, &block, r)
             }
             CallOp::Raise => self.eval_raise(pos),
         };

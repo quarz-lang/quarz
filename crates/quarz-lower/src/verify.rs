@@ -257,6 +257,7 @@ pub fn verify(f: &Function, world: &RtWorld, nfuncs: usize, stage: Stage) -> Vec
         v.words();
         v.resumes();
         v.construct_results();
+        v.own_blocks();
         if stage >= Stage::Release {
             v.moves(stage);
         }
@@ -624,6 +625,71 @@ impl Checker<'_> {
             }
         }
         None
+    }
+
+    /// A7: `Inst::Call::own_block`, which says which call a `break` out
+    /// of its block ends (docs/01 §5, #1237), held by every pass:
+    /// 1. a call whose block operand is, on every path reaching it, a
+    ///    non-lambda `MakeBlock` (or a copy of one) has `own_block`;
+    /// 2. a call with `own_block` has a block operand.
+    ///
+    /// Rule 1 does not see a block the lowering hands over in another
+    /// form (`block_value`): a `shareable` copy (`share_proc`) or a quoted
+    /// block. The lowering sets `own_block` there all the same, beside
+    /// the block (`Args::own_block`), and the checker refuses a `break`
+    /// in a shareable block ("`break` cannot leave a shareable block",
+    /// `Checker::check_expr`) and in one given to `def_method`. Where a
+    /// copy or a shared register makes the definitions unclear, rule 1
+    /// does not apply; it never refuses a call that is right.
+    fn own_blocks(&mut self) {
+        let f = self.f;
+        let has_block = f.blocks.iter().flat_map(|b| &b.insts).any(|i| {
+            matches!(
+                i,
+                Inst::Call { block: Some(_), .. }
+                    | Inst::Call {
+                        own_block: true,
+                        ..
+                    }
+            )
+        });
+        if !has_block {
+            return;
+        }
+        let defs = Defs::new(f);
+        let literal = |i: &Inst| {
+            matches!(
+                i,
+                Inst::MakeBlock {
+                    is_lambda: false,
+                    ..
+                }
+            )
+        };
+        let mut found = Vec::new();
+        for (bi, b) in f.blocks.iter().enumerate() {
+            for (ii, inst) in b.insts.iter().enumerate() {
+                let Inst::Call {
+                    block, own_block, ..
+                } = inst
+                else {
+                    continue;
+                };
+                match block {
+                    None if *own_block => found.push((bi, ii, "own_block without a block")),
+                    Some(r)
+                        if !*own_block
+                            && self.made_by(&defs, bi, ii, *r, &literal, true).is_none() =>
+                    {
+                        found.push((bi, ii, "a literal block without own_block"))
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for (bi, ii, what) in found {
+            self.report(bi, Some(ii), format!("{what} (#1237)"));
+        }
     }
 
     /// A5: what a `Resume` continues was caught by a `CatchAny`.

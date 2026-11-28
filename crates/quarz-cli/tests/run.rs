@@ -589,6 +589,76 @@ p k.fire
     );
 }
 
+/// A `break` from a kept block called after its call returned has no
+/// call to leave, also when the block is passed on to a method that
+/// yields to it: only the call the block was written at ends with its
+/// `break` (#1237), so the program ends with the error, interpreted and
+/// compiled.
+#[test]
+fn a_break_from_a_block_whose_call_returned_passed_on() {
+    let dir = std::env::temp_dir().join(format!("quarz-run-late-break-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("late.qz");
+    std::fs::write(
+        &path,
+        r#"class K
+  var @b: ((Int) -> Int)? = nil
+  def keep(&b: (Int) -> Int) -> Void
+    @b = b
+  end
+  def run(&b: (Int) -> Int) -> Int
+    yield 1
+  end
+  def fire -> Int
+    if (b = @b)
+      run(&b) + 100
+    else
+      0
+    end
+  end
+end
+def m(k: K) -> Int
+  k.keep { |x| break x + 12 }
+  0
+end
+k = K.new
+p m(k)
+p k.fire
+"#,
+    )
+    .unwrap();
+    let exe = dir.join("late");
+    let built = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+        .arg("build")
+        .arg("-o")
+        .arg(&exe)
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+        .arg("run")
+        .arg(&path)
+        .output()
+        .unwrap();
+    let compiled = std::process::Command::new(&exe).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    for out in [ran, compiled] {
+        assert_eq!(out.status.code(), Some(1));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "0\n");
+        assert!(
+            String::from_utf8_lossy(&out.stderr)
+                .contains("RuntimeError: `break` from a block whose call has already returned"),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
 /// The prelude's share of the runtime's tables comes from the snapshot
 /// made when `quarz` was built, for a program that changes none of it
 /// (#551), and is made at start-up otherwise; a debug build (this test's

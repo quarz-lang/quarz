@@ -106,6 +106,9 @@ struct Args {
     kw: Vec<(u32, Reg)>,
     kw_splat: Option<Reg>,
     block: Option<Reg>,
+    /// `block` is the block written at the call, made for it
+    /// (`Inst::Call::own_block`); not one passed with `&`.
+    own_block: bool,
 }
 
 /// The arguments a `...` stands for, read (`FnBuilder::forwarded`).
@@ -1095,6 +1098,7 @@ impl<'a> FnBuilder<'a> {
             kw: Vec::new(),
             kw_splat: None,
             block: None,
+            own_block: false,
             moved: 0,
             kw_moved: 0,
             recv_classes: None,
@@ -1396,6 +1400,7 @@ impl<'a> FnBuilder<'a> {
             kw: Vec::new(),
             kw_splat: None,
             block: None,
+            own_block: false,
         };
         if matches!(
             info.name.as_str(),
@@ -1938,6 +1943,7 @@ impl<'a> FnBuilder<'a> {
                     kw: a.kw,
                     kw_splat: a.kw_splat,
                     block: a.block,
+                    own_block: a.own_block,
                     moved: 0,
                     kw_moved: 0,
                     recv_classes: None,
@@ -2088,6 +2094,7 @@ impl<'a> FnBuilder<'a> {
                             kw: vec![],
                             kw_splat: None,
                             block: None,
+                            own_block: false,
                             moved: 0,
                             kw_moved: 0,
                             recv_classes: None,
@@ -2125,6 +2132,7 @@ impl<'a> FnBuilder<'a> {
                             kw: vec![],
                             kw_splat: None,
                             block: None,
+                            own_block: false,
                             moved: 0,
                             kw_moved: 0,
                             recv_classes: None,
@@ -2532,6 +2540,7 @@ impl<'a> FnBuilder<'a> {
                 kw: Vec::new(),
                 kw_splat: None,
                 block: None,
+                own_block: false,
                 moved: 0,
                 kw_moved: 0,
                 recv_classes: None,
@@ -2639,6 +2648,7 @@ impl<'a> FnBuilder<'a> {
             kw: Vec::new(),
             kw_splat: None,
             block: None,
+            own_block: false,
             moved: 0,
             kw_moved: 0,
             recv_classes: None,
@@ -2896,6 +2906,7 @@ impl<'a> FnBuilder<'a> {
                 kw,
                 kw_splat: None,
                 block,
+                own_block: false,
             };
         }
         let has_splat = args.iter().any(|a| matches!(a, Arg::Splat(_)));
@@ -2984,6 +2995,7 @@ impl<'a> FnBuilder<'a> {
             kw,
             kw_splat,
             block,
+            own_block: false,
         }
     }
 
@@ -3264,6 +3276,7 @@ impl<'a> FnBuilder<'a> {
                 is_lambda: false,
             });
             a.block = Some(self.block_value(e.id, b, dst));
+            a.own_block = true;
         }
         let simple = a.block.is_none() && !a.splat && a.kw_splat.is_none();
         // The members of a union receiver have different methods: called
@@ -3319,6 +3332,7 @@ impl<'a> FnBuilder<'a> {
                         kw: a.kw,
                         kw_splat: a.kw_splat,
                         block: a.block,
+                        own_block: a.own_block,
                         moved: 0,
                         kw_moved: 0,
                         recv_classes: None,
@@ -3368,6 +3382,7 @@ impl<'a> FnBuilder<'a> {
                         kw: a.kw,
                         kw_splat: a.kw_splat,
                         block: a.block,
+                        own_block: a.own_block,
                         moved: 0,
                         kw_moved: 0,
                         recv_classes: None,
@@ -3549,6 +3564,7 @@ impl<'a> FnBuilder<'a> {
             kw: Vec::new(),
             kw_splat: None,
             block: None,
+            own_block: false,
             moved: 0,
             kw_moved: 0,
             recv_classes: None,
@@ -3865,6 +3881,7 @@ impl<'a> FnBuilder<'a> {
                 kw: Vec::new(),
                 kw_splat: None,
                 block: None,
+                own_block: false,
                 moved: 0,
                 kw_moved: 0,
                 recv_classes: None,
@@ -4103,6 +4120,7 @@ impl<'a> FnBuilder<'a> {
                     kw: Vec::new(),
                     kw_splat: None,
                     block: None,
+                    own_block: false,
                     moved: 0,
                     kw_moved: 0,
                     recv_classes: None,
@@ -4360,6 +4378,7 @@ impl<'a> FnBuilder<'a> {
                         kw: Vec::new(),
                         kw_splat: None,
                         block: None,
+                        own_block: false,
                         moved: 0,
                         kw_moved: 0,
                         recv_classes: None,
@@ -4379,6 +4398,7 @@ impl<'a> FnBuilder<'a> {
                         kw: Vec::new(),
                         kw_splat: None,
                         block: None,
+                        own_block: false,
                         moved: 0,
                         kw_moved: 0,
                         recv_classes: None,
@@ -4467,6 +4487,7 @@ impl<'a> FnBuilder<'a> {
                 is_lambda: false,
             });
             a.block = Some(self.block_value(e.id, b, dst));
+            a.own_block = true;
         }
         // Checks of the call (a block's, once per type) that found
         // different methods: the recorded one is the last check's, so no
@@ -4653,6 +4674,7 @@ impl<'a> FnBuilder<'a> {
                         kw: a.kw,
                         kw_splat: a.kw_splat,
                         block: a.block,
+                        own_block: a.own_block,
                         moved: 0,
                         kw_moved: 0,
                         recv_classes: None,
@@ -4703,6 +4725,7 @@ impl<'a> FnBuilder<'a> {
                 kw: a.kw,
                 kw_splat: a.kw_splat,
                 block: a.block,
+                own_block: a.own_block,
                 moved: 0,
                 kw_moved: 0,
                 recv_classes,
@@ -4794,6 +4817,7 @@ impl<'a> FnBuilder<'a> {
                 kw: Vec::new(),
                 kw_splat: None,
                 block: None,
+                own_block: false,
                 moved: 0,
                 kw_moved: 0,
                 recv_classes: None,
@@ -4831,6 +4855,7 @@ impl<'a> FnBuilder<'a> {
                 kw: Vec::new(),
                 kw_splat: None,
                 block: None,
+                own_block: false,
             },
         };
         if let Some(b) = block {
@@ -4844,6 +4869,7 @@ impl<'a> FnBuilder<'a> {
                 is_lambda: false,
             });
             a.block = Some(self.block_value(e.id, b, dst));
+            a.own_block = true;
         }
         // In a block with a receiver, the method's `self`, from its hidden
         // slot (`outer_self_calls`), whether the block is lowered in place
@@ -4865,6 +4891,7 @@ impl<'a> FnBuilder<'a> {
             kw: a.kw,
             kw_splat: a.kw_splat,
             block: a.block,
+            own_block: a.own_block,
             moved: 0,
             kw_moved: 0,
             recv_classes: None,
@@ -4939,6 +4966,7 @@ impl<'a> FnBuilder<'a> {
                                     kw: a.kw,
                                     kw_splat: a.kw_splat,
                                     block: a.block,
+                                    own_block: a.own_block,
                                     moved: 0,
                                     kw_moved: 0,
                                     recv_classes: None,
@@ -5011,6 +5039,7 @@ impl<'a> FnBuilder<'a> {
                                     kw: a.kw,
                                     kw_splat: a.kw_splat,
                                     block: a.block,
+                                    own_block: a.own_block,
                                     moved: 0,
                                     kw_moved: 0,
                                     recv_classes: None,
@@ -5105,6 +5134,7 @@ impl<'a> FnBuilder<'a> {
                 kw: Vec::new(),
                 kw_splat: None,
                 block: None,
+                own_block: false,
                 moved: 0,
                 kw_moved: 0,
                 recv_classes: None,
@@ -5127,6 +5157,7 @@ impl<'a> FnBuilder<'a> {
             kw: Vec::new(),
             kw_splat: None,
             block: None,
+            own_block: false,
             moved: 0,
             kw_moved: 0,
             recv_classes: None,
@@ -5171,6 +5202,7 @@ impl<'a> FnBuilder<'a> {
                 kw: Vec::new(),
                 kw_splat: None,
                 block: None,
+                own_block: false,
                 moved: 0,
                 kw_moved: 0,
                 recv_classes: None,
@@ -5208,6 +5240,7 @@ impl<'a> FnBuilder<'a> {
                     kw: Vec::new(),
                     kw_splat: None,
                     block: None,
+                    own_block: false,
                     moved: 0,
                     kw_moved: 0,
                     recv_classes: None,
@@ -5226,6 +5259,7 @@ impl<'a> FnBuilder<'a> {
             kw: Vec::new(),
             kw_splat: None,
             block: None,
+            own_block: false,
             moved: 0,
             kw_moved: 0,
             recv_classes: None,
@@ -5360,6 +5394,7 @@ impl<'a> FnBuilder<'a> {
                                 kw: Vec::new(),
                                 kw_splat: None,
                                 block: None,
+                                own_block: false,
                                 moved: 0,
                                 kw_moved: 0,
                                 recv_classes: None,
@@ -5392,6 +5427,7 @@ impl<'a> FnBuilder<'a> {
                                 kw: Vec::new(),
                                 kw_splat: None,
                                 block: None,
+                                own_block: false,
                                 moved: 0,
                                 kw_moved: 0,
                                 recv_classes: None,
@@ -5431,6 +5467,7 @@ impl<'a> FnBuilder<'a> {
                         kw: Vec::new(),
                         kw_splat: None,
                         block: None,
+                        own_block: false,
                     },
                     res,
                 );
@@ -5961,6 +5998,7 @@ impl<'a> FnBuilder<'a> {
                             kw: Vec::new(),
                             kw_splat: None,
                             block: None,
+                            own_block: false,
                             moved: 0,
                             kw_moved: 0,
                             recv_classes: None,
