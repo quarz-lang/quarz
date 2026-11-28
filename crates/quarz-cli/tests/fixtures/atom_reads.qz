@@ -1,0 +1,39 @@
+# `Atom#get` and `Atom#value` through their by-reference twins (#1215):
+# the same lock and the same clone, interpreted and compiled, for each
+# kind of value, after `set` and `update`, read from a local, a field,
+# a constant and in a loop.
+
+data Pt = (x: Int, y: Int)
+
+class Holder
+  @a: Atom[Array[Int]]
+  def initialize(@a: Atom[Array[Int]]); end
+  def first -> Int = @a.get[0]
+end
+
+COUNT = Atom[Int].new(10)
+
+i = Atom[Int].new(1)
+s = Atom[String].new("ab")
+xs = Atom[Array[Int]].new([1, 2])
+pt = Atom[Pt].new(Pt.new(3, 4))
+nl = Atom[Int?].new(nil)
+p i.get, i.value, s.get, xs.get, pt.value.y, nl.get
+i.set(5)
+p i.get
+i.update { |v| v + 1 }
+p i.value
+xs.set(xs.get.push(3))
+p xs.get
+h = Holder.new(xs)
+p h.first
+n = 0
+k = 0
+while k < 4
+  n += COUNT.get + i.get
+  k += 1
+end
+p n
+kept = s.get
+s.set("cd")
+p kept, s.get
