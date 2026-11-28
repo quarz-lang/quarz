@@ -3239,9 +3239,6 @@ impl std::fmt::Debug for ShortStr {
 }
 
 impl Value {
-    /// A copy that skips the reference count machinery for values that
-    /// have none.
-    #[inline]
     /// Whether `clone` makes a bitwise copy of this value, changing no
     /// count: a variant without a heap payload, or one whose allocation
     /// is immortal (`Rc::is_immortal`). Compiled code copies a constant's
@@ -3288,6 +3285,9 @@ impl Value {
         }
     }
 
+    /// A copy that skips the reference count machinery for values that
+    /// have none.
+    #[inline]
     pub fn fast_clone(&self) -> Value {
         if (self.type_tag() as u64) < NEEDS_DROP_FROM {
             // SAFETY: the variant holds no heap payload, so a bitwise

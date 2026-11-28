@@ -2953,7 +2953,9 @@ impl Interp {
     /// bitwise copy of it is a clone (`Value::clone_is_copy`; an
     /// immortal value's always is). Else the slot stays null and every
     /// read takes `qz_op_const_get`. Called by that entry, the compiled
-    /// read's slow path (#1214).
+    /// read's slow path (#1214). The interpreter never publishes: it
+    /// reads through `const_value`, so under `quarz run` and the REPL
+    /// every slot stays null and nothing loads one.
     pub(crate) fn publish_const(&self, cid: u32) {
         use std::sync::atomic::Ordering;
         let slot = &self.program.const_ready[cid as usize];
