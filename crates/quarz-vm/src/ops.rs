@@ -616,7 +616,7 @@ impl Interp {
         is_lambda: bool,
     ) {
         let tag = self.new_tag();
-        regs[dst as usize] = Value::Proc(Rc::new(Closure {
+        regs[dst as usize] = Value::Proc(Rc::new_with(|| Closure {
             body: ClosureBody::Func(func),
             frame: act.frame.clone(),
             self_val: act.self_val.clone(),

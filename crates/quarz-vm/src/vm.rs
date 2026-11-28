@@ -165,15 +165,22 @@ impl Default for YieldCache {
 impl YieldCache {
     const GENERIC: *mut BlockCaller = std::ptr::dangling_mut::<BlockCaller>();
 
-    /// The cached caller, building it on first use.
-    pub fn get_or_init(&self, build: impl FnOnce() -> Option<BlockCaller>) -> Option<&BlockCaller> {
+    /// Room for a caller in a box of its own, which `drop` frees once
+    /// the caller is written there.
+    pub fn place() -> *mut BlockCaller {
+        Box::into_raw(Box::<BlockCaller>::new_uninit()).cast()
+    }
+
+    /// The cached caller, building it on first use: `build` makes it in
+    /// the allocation `Self::place` gives, asked for only when there is
+    /// one to make (`block_caller_into`), and returns it.
+    pub fn get_or_init(
+        &self,
+        build: impl FnOnce() -> Option<*mut BlockCaller>,
+    ) -> Option<&BlockCaller> {
         let p = self.0.get();
         if p.is_null() {
-            let p = match build() {
-                Some(c) => Box::into_raw(Box::new(c)),
-                None => Self::GENERIC,
-            };
-            self.0.set(p);
+            self.0.set(build().unwrap_or(Self::GENERIC));
         }
         let p = self.0.get();
         if p == Self::GENERIC {
@@ -225,33 +232,48 @@ impl Interp {
     /// A reusable caller for `proc`, or `None` when it needs the general
     /// path (`call_block`).
     pub fn block_caller(&self, proc: &Value) -> Option<BlockCaller> {
+        let mut slot = std::mem::MaybeUninit::<BlockCaller>::uninit();
+        let made = self.block_caller_into(proc, || slot.as_mut_ptr());
+        // SAFETY: `block_caller_into` wrote the slot when it says so.
+        made.map(|_| unsafe { slot.assume_init() })
+    }
+
+    /// `block_caller`, written where `place` says, and that place; `None`
+    /// when the block needs the general path. `place` is asked only once
+    /// the caller will be made, so that a block taking the general path
+    /// costs no allocation (`YieldCache`); the caller is made where it is
+    /// kept, not moved there.
+    pub(crate) fn block_caller_into(
+        &self,
+        proc: &Value,
+        place: impl FnOnce() -> *mut BlockCaller,
+    ) -> Option<*mut BlockCaller> {
         let Value::Proc(closure) = proc else {
             return None;
         };
         let fid = match closure.body {
             ClosureBody::Func(fid) => fid,
             ClosureBody::MethodName(..) => {
-                return Some(BlockCaller {
-                    interp: self,
-                    kind: CallerKind::Named {
-                        closure: closure.clone(),
-                    },
-                });
+                let p = place();
+                // SAFETY: `place` gives room for a caller, written once.
+                unsafe {
+                    p.write(BlockCaller {
+                        interp: self,
+                        kind: CallerKind::Named {
+                            closure: closure.clone(),
+                        },
+                    })
+                };
+                return Some(p);
             }
             _ => return None,
         };
         let (frame_size, nparams, file, fixed) = {
             let funcs = self.funcs.borrow();
             let f = &funcs[fid as usize];
-            if f.frame_size > 0
-                || f.param_kinds.len() >= 64
-                // (A keyword parameter is bound by name, or takes its
-                // default: `call_block_kw`.)
-                || !f
-                    .param_kinds
-                    .iter()
-                    .all(|k| matches!(k, RtParamKind::Positional))
-            {
+            // (A keyword parameter is bound by name, or takes its
+            // default: `call_block_kw`.)
+            if f.frame_size > 0 || !f.positional_only {
                 return None;
             }
             (
@@ -290,17 +312,22 @@ impl Interp {
             args_owned: Cell::new(false),
         };
         let compiled = self.compiled.borrow().get(fid as usize).copied().flatten();
-        Some(BlockCaller {
-            interp: self,
-            kind: CallerKind::Func {
-                closure: closure.clone(),
-                fid,
-                act,
-                compiled,
-                nparams,
-                destructure: fixed,
-            },
-        })
+        let p = place();
+        // SAFETY: as above.
+        unsafe {
+            p.write(BlockCaller {
+                interp: self,
+                kind: CallerKind::Func {
+                    closure: closure.clone(),
+                    fid,
+                    act,
+                    compiled,
+                    nparams,
+                    destructure: fixed,
+                },
+            })
+        };
+        Some(p)
     }
 
     /// `recv.name(*args)` for a `&:name` proc: the method found for the
@@ -1564,13 +1591,13 @@ impl Interp {
     /// Call a block/procedure value with arguments. `next` yields the
     /// block's value; `break` propagates to the call that received it.
     pub fn call_block(&self, proc: &Value, args: ArgVec) -> EvalResult {
-        self.call_block_kw(proc, None, args, Vec::new())
+        self.call_block_with(proc, None, args, None)
     }
 
     /// Call a block, with `self` replaced by `recv` when given (a block
     /// with a receiver, run by `instance_exec`).
     pub fn call_block_on(&self, proc: &Value, recv: Option<Value>, args: ArgVec) -> EvalResult {
-        self.call_block_kw(proc, recv, args, Vec::new())
+        self.call_block_with(proc, recv, args, None)
     }
 
     /// Call a block with keyword arguments too (`p.call(1, k: 2)`, `yield
@@ -1580,8 +1607,20 @@ impl Interp {
         &self,
         proc: &Value,
         recv: Option<Value>,
-        mut args: ArgVec,
+        args: ArgVec,
         kw: Vec<(Symbol, Value)>,
+    ) -> EvalResult {
+        self.call_block_with(proc, recv, args, Some(kw))
+    }
+
+    /// `call_block_kw`, with no keyword list at all for the calls that
+    /// pass none (`call_block`, `call_block_on`): nothing to build or drop.
+    fn call_block_with(
+        &self,
+        proc: &Value,
+        recv: Option<Value>,
+        mut args: ArgVec,
+        kw: Option<Vec<(Symbol, Value)>>,
     ) -> EvalResult {
         // What a key's own `==` or `hash` raised is raised before any more
         // Quarz code runs (`crate::keys`).
@@ -1613,10 +1652,12 @@ impl Interp {
                 self.resolve_dynamic(recv, *m)?,
                 recv.clone(),
                 args,
-                kw,
+                kw.unwrap_or_default(),
                 None,
             ),
-            ClosureBody::BoundMethod { recv, name, .. } => self.send_kw(recv, name, args, kw, None),
+            ClosureBody::BoundMethod { recv, name, .. } => {
+                self.send_kw(recv, name, args, kw.unwrap_or_default(), None)
+            }
             ClosureBody::Native(f) => f(self, args),
             ClosureBody::Func(fid) => {
                 if sched::stack_exhausted() {
@@ -1643,18 +1684,14 @@ impl Interp {
                 let nparams = f.param_kinds.len();
                 // The common shape: positional parameters, one argument
                 // each. The arguments are the bound list as they are.
-                let simple = args.len() == nparams
-                    && nparams < 64
-                    && f.param_kinds
-                        .iter()
-                        .all(|k| matches!(k, RtParamKind::Positional));
+                let simple = f.positional_only && args.len() == nparams;
                 let (mut bound, provided) = if simple {
                     (args, (1u64 << nparams) - 1)
                 } else {
                     let mut bound: ArgVec = ArgVec::with_capacity(nparams);
                     let mut provided = 0u64;
                     let mut it = args.into_iter();
-                    let mut kw = kw;
+                    let mut kw = kw.unwrap_or_default();
                     let mut kw_index = 0;
                     for (i, kind) in f.param_kinds.iter().enumerate() {
                         match kind {

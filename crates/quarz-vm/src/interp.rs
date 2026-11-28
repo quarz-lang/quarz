@@ -4355,8 +4355,28 @@ impl Interp {
     /// Run a call that received a block, turning `break` into the call's
     /// value.
     pub fn catch_break(&self, block: &Option<Value>, r: EvalResult) -> EvalResult {
-        match (r, block) {
-            (Err(Flow::Break(v, t)), Some(Value::Proc(c))) if c.tag == t => Ok(v),
+        Self::catch_break_tag(Self::break_tag(block), r)
+    }
+
+    /// The tag a `break` out of `block` carries, `None` for no block or one
+    /// no `break` leaves: taken before a call that is given the block, so
+    /// that the call can take the block itself (`catch_break_tag`). A
+    /// closure's tag is a serial (`new_tag`: the worker's number above a
+    /// counter), never given to another closure and not reused after this
+    /// one is freed, so a `break` aimed at a closure made during the call
+    /// never carries it.
+    pub fn break_tag(block: &Option<Value>) -> Option<u64> {
+        match block {
+            Some(Value::Proc(c)) => Some(c.tag),
+            _ => None,
+        }
+    }
+
+    /// `catch_break`, with the block's tag taken before the call
+    /// (`break_tag`).
+    pub fn catch_break_tag(tag: Option<u64>, r: EvalResult) -> EvalResult {
+        match (r, tag) {
+            (Err(Flow::Break(v, t)), Some(tag)) if tag == t => Ok(v),
             (r, _) => r,
         }
     }

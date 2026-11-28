@@ -128,6 +128,12 @@ pub struct FuncInfo {
     pub nregs: u32,
     pub frame_size: u32,
     pub param_kinds: Vec<RtParamKind>,
+    /// Whether every parameter is positional, fewer than 64 of them: the
+    /// shape a block call binds by moving its arguments as they are
+    /// (`Interp::call_block_kw`, `block_caller`). Set by `split` from
+    /// `param_kinds`, never changed after.
+    #[serde(default)]
+    pub positional_only: bool,
     #[serde(default)]
     pub kw_names: Vec<String>,
     pub arity: i32,
@@ -213,6 +219,11 @@ impl Function {
         let mut facts = self.frame_facts();
         facts.takes = self.takes;
         facts.unused = self.unused;
+        let positional_only = self.param_kinds.len() < 64
+            && self
+                .param_kinds
+                .iter()
+                .all(|k| matches!(k, RtParamKind::Positional));
         let info = FuncInfo {
             name: self.name,
             kind: self.kind,
@@ -220,6 +231,7 @@ impl Function {
             nregs: self.nregs,
             frame_size: self.frame_size,
             param_kinds: self.param_kinds,
+            positional_only,
             kw_names: self.kw_names,
             arity: self.arity,
             consts: self.consts,
@@ -2705,6 +2717,7 @@ impl Droppable for FuncInfo {
             nregs: 1,
             frame_size: 0,
             param_kinds: Vec::new(),
+            positional_only: true,
             kw_names: Vec::new(),
             arity: 0,
             consts: Vec::new(),
