@@ -197,6 +197,26 @@ impl<T> Rc<T> {
 }
 
 impl<T> Rc<T> {
+    /// `Rc::new(make())`, with the allocation made before the value, so
+    /// that the value is made in it rather than moved into it (a
+    /// `Closure`, `Interp::op_make_block`).
+    #[inline]
+    pub fn new_with(make: impl FnOnce() -> T) -> Rc<T> {
+        let mut inner = Box::<Inner<T>>::new_uninit();
+        inner.write(Inner {
+            local: Cell::new(1),
+            shared: Cell::new(1),
+            value: make(),
+        });
+        Rc {
+            // SAFETY: written above; `Box::into_raw` never returns null.
+            ptr: unsafe { NonNull::new_unchecked(Box::into_raw(inner.assume_init()).cast()) },
+            _owns: PhantomData,
+        }
+    }
+}
+
+impl<T> Rc<T> {
     /// An allocation shared from the start: a channel, task, scope, atom
     /// or IO handle, which several tasks reach by design. What enters it
     /// later is marked when it does (`Value::share`).

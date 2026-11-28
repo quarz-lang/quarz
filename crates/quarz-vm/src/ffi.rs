@@ -1026,7 +1026,9 @@ pub unsafe extern "C" fn qz_yield(
     }
     // The block's caller is built on the first yield and reused (`None`
     // when the block needs the general path).
-    let caller = act.yield_caller.get_or_init(|| rt.block_caller(block));
+    let caller = act
+        .yield_caller
+        .get_or_init(|slot| rt.block_caller_into(block, slot));
     let r = match caller {
         Some(c) => c.call(&args),
         None => rt.call_block(block, args),
