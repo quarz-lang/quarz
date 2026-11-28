@@ -1,0 +1,65 @@
+# A `break` out of a block given to a native, or to a method reached
+# through `call_by_signature` (#561), ends that call with its value, and
+# only that call: compiled code catches it by the block's tag, taken
+# before the call (#1223 S2). Interpreted and compiled.
+#
+# Rows elsewhere: `Task::Local#with` left by a `break`, its binding
+# restored, is task_local.qz's. Skipped: a block passed on with `&blk`
+# (to a method or to a native, once or twice), whose `break` ends the
+# innermost call given it, not the one it was written for (#1237).
+
+K = Task::Local[Int].new(0)
+
+class B
+  def self.run(&blk: () -> Int) -> Int
+    yield
+  end
+end
+
+class S < B
+  def self.run(n: Int = 7, &blk: () -> Int) -> Int
+    yield + n
+  end
+end
+
+def via(t: Type[B]) -> Int = t.run { break 6 } + 100
+def via_value(t: Type[B]) -> Int = t.run { 1 }
+
+def returns -> Int
+  Task.uncancellable { return 4 }
+  0
+end
+
+# The inner block's `break` ends `each`, not the native's call.
+def inner_break -> Int
+  Task.uncancellable do
+    [1, 2].each { |x| break x }
+    5
+  end
+end
+
+def nested_natives -> Int
+  K.with(2) do
+    Task.uncancellable { break K.value * 10 } + 1
+  end
+end
+
+def after_a_raise -> Int
+  begin
+    Task.uncancellable { raise ArgumentError, "first" }
+  rescue ArgumentError
+    0
+  end
+  Task.uncancellable { break 8 }
+end
+
+p Task.uncancellable { break 7 }
+p inner_break
+p nested_natives
+p K.value
+p via(S)
+p via(B)
+p via_value(S)
+p via_value(B)
+p after_a_raise
+p returns
