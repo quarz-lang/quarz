@@ -243,15 +243,9 @@ impl Interp {
         let (frame_size, nparams, file, fixed) = {
             let funcs = self.funcs.borrow();
             let f = &funcs[fid as usize];
-            if f.frame_size > 0
-                || f.param_kinds.len() >= 64
-                // (A keyword parameter is bound by name, or takes its
-                // default: `call_block_kw`.)
-                || !f
-                    .param_kinds
-                    .iter()
-                    .all(|k| matches!(k, RtParamKind::Positional))
-            {
+            // (A keyword parameter is bound by name, or takes its
+            // default: `call_block_kw`.)
+            if f.frame_size > 0 || !f.positional_only {
                 return None;
             }
             (
@@ -1564,13 +1558,13 @@ impl Interp {
     /// Call a block/procedure value with arguments. `next` yields the
     /// block's value; `break` propagates to the call that received it.
     pub fn call_block(&self, proc: &Value, args: ArgVec) -> EvalResult {
-        self.call_block_kw(proc, None, args, Vec::new())
+        self.call_block_with(proc, None, args, None)
     }
 
     /// Call a block, with `self` replaced by `recv` when given (a block
     /// with a receiver, run by `instance_exec`).
     pub fn call_block_on(&self, proc: &Value, recv: Option<Value>, args: ArgVec) -> EvalResult {
-        self.call_block_kw(proc, recv, args, Vec::new())
+        self.call_block_with(proc, recv, args, None)
     }
 
     /// Call a block with keyword arguments too (`p.call(1, k: 2)`, `yield
@@ -1580,8 +1574,20 @@ impl Interp {
         &self,
         proc: &Value,
         recv: Option<Value>,
-        mut args: ArgVec,
+        args: ArgVec,
         kw: Vec<(Symbol, Value)>,
+    ) -> EvalResult {
+        self.call_block_with(proc, recv, args, Some(kw))
+    }
+
+    /// `call_block_kw`, with no keyword list at all for the calls that
+    /// pass none (`call_block`, `call_block_on`): nothing to build or drop.
+    fn call_block_with(
+        &self,
+        proc: &Value,
+        recv: Option<Value>,
+        mut args: ArgVec,
+        kw: Option<Vec<(Symbol, Value)>>,
     ) -> EvalResult {
         // What a key's own `==` or `hash` raised is raised before any more
         // Quarz code runs (`crate::keys`).
@@ -1613,10 +1619,12 @@ impl Interp {
                 self.resolve_dynamic(recv, *m)?,
                 recv.clone(),
                 args,
-                kw,
+                kw.unwrap_or_default(),
                 None,
             ),
-            ClosureBody::BoundMethod { recv, name, .. } => self.send_kw(recv, name, args, kw, None),
+            ClosureBody::BoundMethod { recv, name, .. } => {
+                self.send_kw(recv, name, args, kw.unwrap_or_default(), None)
+            }
             ClosureBody::Native(f) => f(self, args),
             ClosureBody::Func(fid) => {
                 if sched::stack_exhausted() {
@@ -1643,18 +1651,14 @@ impl Interp {
                 let nparams = f.param_kinds.len();
                 // The common shape: positional parameters, one argument
                 // each. The arguments are the bound list as they are.
-                let simple = args.len() == nparams
-                    && nparams < 64
-                    && f.param_kinds
-                        .iter()
-                        .all(|k| matches!(k, RtParamKind::Positional));
+                let simple = f.positional_only && args.len() == nparams;
                 let (mut bound, provided) = if simple {
                     (args, (1u64 << nparams) - 1)
                 } else {
                     let mut bound: ArgVec = ArgVec::with_capacity(nparams);
                     let mut provided = 0u64;
                     let mut it = args.into_iter();
-                    let mut kw = kw;
+                    let mut kw = kw.unwrap_or_default();
                     let mut kw_index = 0;
                     for (i, kind) in f.param_kinds.iter().enumerate() {
                         match kind {
