@@ -613,13 +613,22 @@ pub fn compile_time_denied_class(class: &str) -> bool {
     line(class) == Some(Denied) || line(class.split("::").next().unwrap_or("")) == Some(Denied)
 }
 
+/// The by-reference natives not allowed at compile time: their twins
+/// decline while a compile-time run's time limit is set
+/// (`Interp::deadline`), so the generic native's wrapper refuses them as
+/// it refuses every such native (`invoke_native_borrowed`). Any other
+/// twin must be allowed at compile time (`fast_and_owned_natives_are_pure`).
+#[cfg(test)]
+pub(crate) const IMPURE_FAST: &[&str] = &["Atom#get", "Atom#value"];
+
 /// Whether a native may run at compile time (docs/14 §3): one classified
 /// pure or compile-time only (`purity`); an unclassified one is not.
 ///
 /// `Interp::invoke` refuses a denied plain native under a deadline, as a
 /// guard behind the analysis; the `fast!` and `owned!` paths skip that
-/// guard, so their keys must all be allowed (`fast_and_owned_natives_are_
-/// pure` checks it).
+/// guard, so their keys must all be allowed, but for the twins that
+/// decline under a deadline by themselves (`IMPURE_FAST`;
+/// `fast_and_owned_natives_are_pure` checks it).
 pub fn compile_time_allowed(key: &str) -> bool {
     matches!(run_purity(key), Some(Pure | CtOnly))
 }
@@ -971,8 +980,16 @@ mod compile_time_tests {
         keys.extend(owned_registry().entries.iter().map(|e| e.0));
         for key in keys {
             assert!(
-                compile_time_allowed(key),
+                compile_time_allowed(key) || super::IMPURE_FAST.contains(&key),
                 "{key} bypasses the compile-time guard"
+            );
+        }
+        // (The impure twins are not allowed at compile time, and decline
+        // there by themselves.)
+        for key in super::IMPURE_FAST {
+            assert!(
+                !compile_time_allowed(key),
+                "{key} needs no entry in IMPURE_FAST"
             );
         }
     }

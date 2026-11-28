@@ -359,8 +359,6 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         v.share();
         Ok(Value::Atom(Rc::new_shared(std::sync::Mutex::new(v))))
     });
-    native!(m, "Atom#value", |i, r, _| Ok(lock(atom(i, r)?).clone()));
-    native!(m, "Atom#get", |i, r, _| Ok(lock(atom(i, r)?).clone()));
     native!(m, "Atom#set", |i, r, a| {
         let v = a.arg(0).clone();
         v.share();
@@ -426,7 +424,10 @@ fn sel<'a>(interp: &Interp, v: &'a Value) -> Result<&'a Rc<RefCell<SelectorState
     }
 }
 
-fn atom<'a>(interp: &Interp, v: &'a Value) -> Result<&'a Rc<std::sync::Mutex<Value>>, Flow> {
+pub(super) fn atom<'a>(
+    interp: &Interp,
+    v: &'a Value,
+) -> Result<&'a Rc<std::sync::Mutex<Value>>, Flow> {
     match v {
         Value::Atom(a) => Ok(a),
         _ => Err(interp.err_type("expected an Atom")),

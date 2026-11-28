@@ -26,6 +26,23 @@ fn declined(i: &crate::interp::Interp, key: &str) -> crate::interp::Flow {
 /// registers its generic form (into the plain registry) and its twin (into
 /// the fast one) from the same line (#1035).
 pub fn register(m: &mut impl super::Sink) {
+    // By reference (#1215): compiled code calls the twin's entry
+    // directly, the same lock and clone without the generic call's
+    // argument list. An atom is not allowed at compile time
+    // (`IMPURE_FAST`): a compile-time run (its time limit set) declines to
+    // the native, whose wrapper refuses it; so does any other receiver.
+    fast!(m, "Atom#value", |i, r, a| match (r, a) {
+        (Value::Atom(x), []) if i.deadline.get().is_none() => Some(crate::interp::lock(x).clone()),
+        _ => None,
+    },
+        generic: |i, r, _| Ok(crate::interp::lock(super::concurrency::atom(i, r)?).clone())
+    );
+    fast!(m, "Atom#get", |i, r, a| match (r, a) {
+        (Value::Atom(x), []) if i.deadline.get().is_none() => Some(crate::interp::lock(x).clone()),
+        _ => None,
+    },
+        generic: |i, r, _| Ok(crate::interp::lock(super::concurrency::atom(i, r)?).clone())
+    );
     // ----- Task::Local (#1213) -----
     // The innermost binding on the current task, else the key's default
     // (its second field, `@default`).
