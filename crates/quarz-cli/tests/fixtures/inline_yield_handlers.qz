@@ -1,0 +1,4400 @@
+# Inlining a yielding callee with handlers (#1223 S1b): ten callees
+# (rescue only, ensure only, both, a rescue that raises, one that
+# retries, a method-level rescue and ensure, a bound exception, `else`,
+# an ensure that raises) times five ways out of the block (a value,
+# `next`, `break`, `return`, a raise), each called directly (`d_`),
+# inside the caller's own `begin`/`rescue TypeError`/`ensure` (`x_`) and
+# from a block (`k_`), typed `Inl` (inlined where the rules allow) and
+# `Ref` (its block called). The expected output was derived from the
+# rules before any run.
+LOG = Atom[Array[String]].new([])
+
+# (No block in the callees: a callee making one is not inlined.)
+def note(s: String) -> Void
+  LOG.update { |a| a + [s] }
+end
+
+class Inl
+  def r(&blk: () -> Int) -> Int
+    begin
+      yield
+    rescue ArgumentError
+      note("rescued")
+      -1
+    end
+  end
+  def e(&blk: () -> Int) -> Int
+    begin
+      yield
+    ensure
+      note("ensure")
+    end
+  end
+  def re(&blk: () -> Int) -> Int
+    begin
+      yield
+    rescue ArgumentError
+      note("rescued")
+      -1
+    ensure
+      note("ensure")
+    end
+  end
+  def rr(&blk: () -> Int) -> Int
+    begin
+      yield
+    rescue ArgumentError
+      note("rescue raises")
+      raise TypeError, "from rescue"
+    end
+  end
+  def rt(&blk: () -> Int) -> Int
+    tries = 0
+    begin
+      tries += 1
+      yield
+    rescue ArgumentError
+      note("retry")
+      retry if tries < 2
+      -2
+    end
+  end
+  def m(&blk: () -> Int) -> Int
+    yield
+  rescue ArgumentError
+    note("rescued")
+    -1
+  end
+  def me(&blk: () -> Int) -> Int
+    yield
+  ensure
+    note("ensure")
+  end
+  def b(&blk: () -> Int) -> Int
+    begin
+      yield
+    rescue ArgumentError => ex
+      note("rescued #{ex.message}")
+      -ex.message.size
+    end
+  end
+  def el(&blk: () -> Int) -> Int
+    begin
+      yield
+    rescue ArgumentError
+      note("rescued")
+      -1
+    else
+      note("else")
+      5
+    ensure
+      note("ensure")
+    end
+  end
+  def er(&blk: () -> Int) -> Int
+    begin
+      yield
+    ensure
+      note("ensure raises")
+      raise TypeError, "from ensure"
+    end
+  end
+end
+
+class Ref
+  def r(&blk: () -> Int) -> Int
+    begin
+      blk.call
+    rescue ArgumentError
+      note("rescued")
+      -1
+    end
+  end
+  def e(&blk: () -> Int) -> Int
+    begin
+      blk.call
+    ensure
+      note("ensure")
+    end
+  end
+  def re(&blk: () -> Int) -> Int
+    begin
+      blk.call
+    rescue ArgumentError
+      note("rescued")
+      -1
+    ensure
+      note("ensure")
+    end
+  end
+  def rr(&blk: () -> Int) -> Int
+    begin
+      blk.call
+    rescue ArgumentError
+      note("rescue raises")
+      raise TypeError, "from rescue"
+    end
+  end
+  def rt(&blk: () -> Int) -> Int
+    tries = 0
+    begin
+      tries += 1
+      blk.call
+    rescue ArgumentError
+      note("retry")
+      retry if tries < 2
+      -2
+    end
+  end
+  def m(&blk: () -> Int) -> Int
+    blk.call
+  rescue ArgumentError
+    note("rescued")
+    -1
+  end
+  def me(&blk: () -> Int) -> Int
+    blk.call
+  ensure
+    note("ensure")
+  end
+  def b(&blk: () -> Int) -> Int
+    begin
+      blk.call
+    rescue ArgumentError => ex
+      note("rescued #{ex.message}")
+      -ex.message.size
+    end
+  end
+  def el(&blk: () -> Int) -> Int
+    begin
+      blk.call
+    rescue ArgumentError
+      note("rescued")
+      -1
+    else
+      note("else")
+      5
+    ensure
+      note("ensure")
+    end
+  end
+  def er(&blk: () -> Int) -> Int
+    begin
+      blk.call
+    ensure
+      note("ensure raises")
+      raise TypeError, "from ensure"
+    end
+  end
+end
+
+def d_r_value_inl(w: Inl) -> Int
+  w.r { 1 }
+end
+
+def x_r_value_inl(w: Inl) -> Int
+  begin
+    w.r { 1 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_r_value_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.r { 1 } }
+  r
+end
+
+def d_r_next_inl(w: Inl) -> Int
+  w.r { next 2 }
+end
+
+def x_r_next_inl(w: Inl) -> Int
+  begin
+    w.r { next 2 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_r_next_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.r { next 2 } }
+  r
+end
+
+def d_r_break_inl(w: Inl) -> Int
+  w.r { break 3 }
+end
+
+def x_r_break_inl(w: Inl) -> Int
+  begin
+    w.r { break 3 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_r_break_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.r { break 3 } }
+  r
+end
+
+def d_r_return_inl(w: Inl) -> Int
+  w.r { return 4 }
+end
+
+def x_r_return_inl(w: Inl) -> Int
+  begin
+    w.r { return 4 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_r_return_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.r { return 4 } }
+  r
+end
+
+def d_r_raise_inl(w: Inl) -> Int
+  w.r { raise ArgumentError, "a" }
+end
+
+def x_r_raise_inl(w: Inl) -> Int
+  begin
+    w.r { raise ArgumentError, "a" }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_r_raise_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.r { raise ArgumentError, "a" } }
+  r
+end
+
+def d_e_value_inl(w: Inl) -> Int
+  w.e { 1 }
+end
+
+def x_e_value_inl(w: Inl) -> Int
+  begin
+    w.e { 1 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_e_value_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.e { 1 } }
+  r
+end
+
+def d_e_next_inl(w: Inl) -> Int
+  w.e { next 2 }
+end
+
+def x_e_next_inl(w: Inl) -> Int
+  begin
+    w.e { next 2 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_e_next_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.e { next 2 } }
+  r
+end
+
+def d_e_break_inl(w: Inl) -> Int
+  w.e { break 3 }
+end
+
+def x_e_break_inl(w: Inl) -> Int
+  begin
+    w.e { break 3 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_e_break_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.e { break 3 } }
+  r
+end
+
+def d_e_return_inl(w: Inl) -> Int
+  w.e { return 4 }
+end
+
+def x_e_return_inl(w: Inl) -> Int
+  begin
+    w.e { return 4 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_e_return_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.e { return 4 } }
+  r
+end
+
+def d_e_raise_inl(w: Inl) -> Int
+  w.e { raise ArgumentError, "a" }
+end
+
+def x_e_raise_inl(w: Inl) -> Int
+  begin
+    w.e { raise ArgumentError, "a" }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_e_raise_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.e { raise ArgumentError, "a" } }
+  r
+end
+
+def d_re_value_inl(w: Inl) -> Int
+  w.re { 1 }
+end
+
+def x_re_value_inl(w: Inl) -> Int
+  begin
+    w.re { 1 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_re_value_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.re { 1 } }
+  r
+end
+
+def d_re_next_inl(w: Inl) -> Int
+  w.re { next 2 }
+end
+
+def x_re_next_inl(w: Inl) -> Int
+  begin
+    w.re { next 2 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_re_next_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.re { next 2 } }
+  r
+end
+
+def d_re_break_inl(w: Inl) -> Int
+  w.re { break 3 }
+end
+
+def x_re_break_inl(w: Inl) -> Int
+  begin
+    w.re { break 3 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_re_break_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.re { break 3 } }
+  r
+end
+
+def d_re_return_inl(w: Inl) -> Int
+  w.re { return 4 }
+end
+
+def x_re_return_inl(w: Inl) -> Int
+  begin
+    w.re { return 4 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_re_return_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.re { return 4 } }
+  r
+end
+
+def d_re_raise_inl(w: Inl) -> Int
+  w.re { raise ArgumentError, "a" }
+end
+
+def x_re_raise_inl(w: Inl) -> Int
+  begin
+    w.re { raise ArgumentError, "a" }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_re_raise_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.re { raise ArgumentError, "a" } }
+  r
+end
+
+def d_rr_value_inl(w: Inl) -> Int
+  w.rr { 1 }
+end
+
+def x_rr_value_inl(w: Inl) -> Int
+  begin
+    w.rr { 1 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_rr_value_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.rr { 1 } }
+  r
+end
+
+def d_rr_next_inl(w: Inl) -> Int
+  w.rr { next 2 }
+end
+
+def x_rr_next_inl(w: Inl) -> Int
+  begin
+    w.rr { next 2 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_rr_next_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.rr { next 2 } }
+  r
+end
+
+def d_rr_break_inl(w: Inl) -> Int
+  w.rr { break 3 }
+end
+
+def x_rr_break_inl(w: Inl) -> Int
+  begin
+    w.rr { break 3 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_rr_break_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.rr { break 3 } }
+  r
+end
+
+def d_rr_return_inl(w: Inl) -> Int
+  w.rr { return 4 }
+end
+
+def x_rr_return_inl(w: Inl) -> Int
+  begin
+    w.rr { return 4 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_rr_return_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.rr { return 4 } }
+  r
+end
+
+def d_rr_raise_inl(w: Inl) -> Int
+  w.rr { raise ArgumentError, "a" }
+end
+
+def x_rr_raise_inl(w: Inl) -> Int
+  begin
+    w.rr { raise ArgumentError, "a" }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_rr_raise_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.rr { raise ArgumentError, "a" } }
+  r
+end
+
+def d_rt_value_inl(w: Inl) -> Int
+  w.rt { 1 }
+end
+
+def x_rt_value_inl(w: Inl) -> Int
+  begin
+    w.rt { 1 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_rt_value_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.rt { 1 } }
+  r
+end
+
+def d_rt_next_inl(w: Inl) -> Int
+  w.rt { next 2 }
+end
+
+def x_rt_next_inl(w: Inl) -> Int
+  begin
+    w.rt { next 2 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_rt_next_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.rt { next 2 } }
+  r
+end
+
+def d_rt_break_inl(w: Inl) -> Int
+  w.rt { break 3 }
+end
+
+def x_rt_break_inl(w: Inl) -> Int
+  begin
+    w.rt { break 3 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_rt_break_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.rt { break 3 } }
+  r
+end
+
+def d_rt_return_inl(w: Inl) -> Int
+  w.rt { return 4 }
+end
+
+def x_rt_return_inl(w: Inl) -> Int
+  begin
+    w.rt { return 4 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_rt_return_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.rt { return 4 } }
+  r
+end
+
+def d_rt_raise_inl(w: Inl) -> Int
+  w.rt { raise ArgumentError, "a" }
+end
+
+def x_rt_raise_inl(w: Inl) -> Int
+  begin
+    w.rt { raise ArgumentError, "a" }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_rt_raise_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.rt { raise ArgumentError, "a" } }
+  r
+end
+
+def d_m_value_inl(w: Inl) -> Int
+  w.m { 1 }
+end
+
+def x_m_value_inl(w: Inl) -> Int
+  begin
+    w.m { 1 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_m_value_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.m { 1 } }
+  r
+end
+
+def d_m_next_inl(w: Inl) -> Int
+  w.m { next 2 }
+end
+
+def x_m_next_inl(w: Inl) -> Int
+  begin
+    w.m { next 2 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_m_next_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.m { next 2 } }
+  r
+end
+
+def d_m_break_inl(w: Inl) -> Int
+  w.m { break 3 }
+end
+
+def x_m_break_inl(w: Inl) -> Int
+  begin
+    w.m { break 3 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_m_break_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.m { break 3 } }
+  r
+end
+
+def d_m_return_inl(w: Inl) -> Int
+  w.m { return 4 }
+end
+
+def x_m_return_inl(w: Inl) -> Int
+  begin
+    w.m { return 4 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_m_return_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.m { return 4 } }
+  r
+end
+
+def d_m_raise_inl(w: Inl) -> Int
+  w.m { raise ArgumentError, "a" }
+end
+
+def x_m_raise_inl(w: Inl) -> Int
+  begin
+    w.m { raise ArgumentError, "a" }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_m_raise_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.m { raise ArgumentError, "a" } }
+  r
+end
+
+def d_me_value_inl(w: Inl) -> Int
+  w.me { 1 }
+end
+
+def x_me_value_inl(w: Inl) -> Int
+  begin
+    w.me { 1 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_me_value_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.me { 1 } }
+  r
+end
+
+def d_me_next_inl(w: Inl) -> Int
+  w.me { next 2 }
+end
+
+def x_me_next_inl(w: Inl) -> Int
+  begin
+    w.me { next 2 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_me_next_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.me { next 2 } }
+  r
+end
+
+def d_me_break_inl(w: Inl) -> Int
+  w.me { break 3 }
+end
+
+def x_me_break_inl(w: Inl) -> Int
+  begin
+    w.me { break 3 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_me_break_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.me { break 3 } }
+  r
+end
+
+def d_me_return_inl(w: Inl) -> Int
+  w.me { return 4 }
+end
+
+def x_me_return_inl(w: Inl) -> Int
+  begin
+    w.me { return 4 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_me_return_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.me { return 4 } }
+  r
+end
+
+def d_me_raise_inl(w: Inl) -> Int
+  w.me { raise ArgumentError, "a" }
+end
+
+def x_me_raise_inl(w: Inl) -> Int
+  begin
+    w.me { raise ArgumentError, "a" }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_me_raise_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.me { raise ArgumentError, "a" } }
+  r
+end
+
+def d_b_value_inl(w: Inl) -> Int
+  w.b { 1 }
+end
+
+def x_b_value_inl(w: Inl) -> Int
+  begin
+    w.b { 1 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_b_value_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.b { 1 } }
+  r
+end
+
+def d_b_next_inl(w: Inl) -> Int
+  w.b { next 2 }
+end
+
+def x_b_next_inl(w: Inl) -> Int
+  begin
+    w.b { next 2 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_b_next_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.b { next 2 } }
+  r
+end
+
+def d_b_break_inl(w: Inl) -> Int
+  w.b { break 3 }
+end
+
+def x_b_break_inl(w: Inl) -> Int
+  begin
+    w.b { break 3 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_b_break_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.b { break 3 } }
+  r
+end
+
+def d_b_return_inl(w: Inl) -> Int
+  w.b { return 4 }
+end
+
+def x_b_return_inl(w: Inl) -> Int
+  begin
+    w.b { return 4 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_b_return_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.b { return 4 } }
+  r
+end
+
+def d_b_raise_inl(w: Inl) -> Int
+  w.b { raise ArgumentError, "a" }
+end
+
+def x_b_raise_inl(w: Inl) -> Int
+  begin
+    w.b { raise ArgumentError, "a" }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_b_raise_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.b { raise ArgumentError, "a" } }
+  r
+end
+
+def d_el_value_inl(w: Inl) -> Int
+  w.el { 1 }
+end
+
+def x_el_value_inl(w: Inl) -> Int
+  begin
+    w.el { 1 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_el_value_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.el { 1 } }
+  r
+end
+
+def d_el_next_inl(w: Inl) -> Int
+  w.el { next 2 }
+end
+
+def x_el_next_inl(w: Inl) -> Int
+  begin
+    w.el { next 2 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_el_next_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.el { next 2 } }
+  r
+end
+
+def d_el_break_inl(w: Inl) -> Int
+  w.el { break 3 }
+end
+
+def x_el_break_inl(w: Inl) -> Int
+  begin
+    w.el { break 3 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_el_break_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.el { break 3 } }
+  r
+end
+
+def d_el_return_inl(w: Inl) -> Int
+  w.el { return 4 }
+end
+
+def x_el_return_inl(w: Inl) -> Int
+  begin
+    w.el { return 4 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_el_return_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.el { return 4 } }
+  r
+end
+
+def d_el_raise_inl(w: Inl) -> Int
+  w.el { raise ArgumentError, "a" }
+end
+
+def x_el_raise_inl(w: Inl) -> Int
+  begin
+    w.el { raise ArgumentError, "a" }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_el_raise_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.el { raise ArgumentError, "a" } }
+  r
+end
+
+def d_er_value_inl(w: Inl) -> Int
+  w.er { 1 }
+end
+
+def x_er_value_inl(w: Inl) -> Int
+  begin
+    w.er { 1 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_er_value_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.er { 1 } }
+  r
+end
+
+def d_er_next_inl(w: Inl) -> Int
+  w.er { next 2 }
+end
+
+def x_er_next_inl(w: Inl) -> Int
+  begin
+    w.er { next 2 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_er_next_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.er { next 2 } }
+  r
+end
+
+def d_er_break_inl(w: Inl) -> Int
+  w.er { break 3 }
+end
+
+def x_er_break_inl(w: Inl) -> Int
+  begin
+    w.er { break 3 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_er_break_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.er { break 3 } }
+  r
+end
+
+def d_er_return_inl(w: Inl) -> Int
+  w.er { return 4 }
+end
+
+def x_er_return_inl(w: Inl) -> Int
+  begin
+    w.er { return 4 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_er_return_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.er { return 4 } }
+  r
+end
+
+def d_er_raise_inl(w: Inl) -> Int
+  w.er { raise ArgumentError, "a" }
+end
+
+def x_er_raise_inl(w: Inl) -> Int
+  begin
+    w.er { raise ArgumentError, "a" }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_er_raise_inl(w: Inl) -> Int
+  r = 0
+  [0].each { |_| r = w.er { raise ArgumentError, "a" } }
+  r
+end
+
+def run_inl -> Void
+  w = Inl.new
+  begin
+    v = d_r_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "r", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_r_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "r", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_r_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "r", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_r_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "r", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_r_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "r", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_r_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "r", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_r_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "r", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_r_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "r", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_r_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "r", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_r_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "r", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_r_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "r", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_r_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "r", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_r_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "r", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_r_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "r", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_r_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "r", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_e_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "e", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_e_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "e", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_e_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "e", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_e_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "e", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_e_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "e", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_e_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "e", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_e_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "e", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_e_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "e", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_e_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "e", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_e_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "e", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_e_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "e", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_e_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "e", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_e_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "e", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_e_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "e", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_e_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "e", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_re_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "re", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_re_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "re", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_re_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "re", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_re_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "re", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_re_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "re", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_re_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "re", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_re_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "re", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_re_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "re", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_re_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "re", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_re_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "re", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_re_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "re", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_re_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "re", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_re_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "re", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_re_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "re", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_re_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "re", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_rr_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "rr", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_rr_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "rr", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_rr_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "rr", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_rr_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "rr", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_rr_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "rr", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_rr_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "rr", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_rr_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "rr", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_rr_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "rr", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_rr_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "rr", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_rr_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "rr", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_rr_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "rr", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_rr_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "rr", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_rr_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "rr", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_rr_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "rr", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_rr_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "rr", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_rt_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "rt", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_rt_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "rt", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_rt_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "rt", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_rt_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "rt", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_rt_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "rt", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_rt_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "rt", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_rt_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "rt", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_rt_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "rt", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_rt_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "rt", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_rt_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "rt", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_rt_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "rt", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_rt_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "rt", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_rt_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "rt", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_rt_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "rt", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_rt_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "rt", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_m_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "m", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_m_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "m", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_m_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "m", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_m_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "m", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_m_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "m", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_m_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "m", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_m_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "m", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_m_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "m", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_m_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "m", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_m_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "m", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_m_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "m", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_m_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "m", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_m_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "m", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_m_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "m", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_m_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "m", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_me_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "me", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_me_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "me", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_me_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "me", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_me_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "me", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_me_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "me", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_me_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "me", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_me_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "me", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_me_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "me", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_me_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "me", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_me_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "me", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_me_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "me", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_me_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "me", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_me_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "me", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_me_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "me", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_me_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "me", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_b_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "b", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_b_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "b", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_b_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "b", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_b_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "b", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_b_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "b", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_b_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "b", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_b_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "b", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_b_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "b", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_b_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "b", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_b_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "b", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_b_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "b", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_b_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "b", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_b_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "b", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_b_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "b", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_b_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "b", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_el_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "el", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_el_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "el", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_el_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "el", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_el_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "el", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_el_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "el", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_el_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "el", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_el_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "el", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_el_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "el", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_el_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "el", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_el_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "el", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_el_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "el", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_el_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "el", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_el_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "el", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_el_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "el", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_el_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "el", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_er_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "er", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_er_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "er", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_er_value_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "er", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_er_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "er", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_er_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "er", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_er_next_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "er", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_er_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "er", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_er_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "er", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_er_break_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "er", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_er_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "er", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_er_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "er", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_er_return_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "er", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_er_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "er", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_er_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "er", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_er_raise_inl(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "er", "raise", v, LOG.value]
+  LOG.set([])
+end
+
+def d_r_value_ref(w: Ref) -> Int
+  w.r { 1 }
+end
+
+def x_r_value_ref(w: Ref) -> Int
+  begin
+    w.r { 1 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_r_value_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.r { 1 } }
+  r
+end
+
+def d_r_next_ref(w: Ref) -> Int
+  w.r { next 2 }
+end
+
+def x_r_next_ref(w: Ref) -> Int
+  begin
+    w.r { next 2 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_r_next_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.r { next 2 } }
+  r
+end
+
+def d_r_break_ref(w: Ref) -> Int
+  w.r { break 3 }
+end
+
+def x_r_break_ref(w: Ref) -> Int
+  begin
+    w.r { break 3 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_r_break_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.r { break 3 } }
+  r
+end
+
+def d_r_return_ref(w: Ref) -> Int
+  w.r { return 4 }
+end
+
+def x_r_return_ref(w: Ref) -> Int
+  begin
+    w.r { return 4 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_r_return_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.r { return 4 } }
+  r
+end
+
+def d_r_raise_ref(w: Ref) -> Int
+  w.r { raise ArgumentError, "a" }
+end
+
+def x_r_raise_ref(w: Ref) -> Int
+  begin
+    w.r { raise ArgumentError, "a" }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_r_raise_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.r { raise ArgumentError, "a" } }
+  r
+end
+
+def d_e_value_ref(w: Ref) -> Int
+  w.e { 1 }
+end
+
+def x_e_value_ref(w: Ref) -> Int
+  begin
+    w.e { 1 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_e_value_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.e { 1 } }
+  r
+end
+
+def d_e_next_ref(w: Ref) -> Int
+  w.e { next 2 }
+end
+
+def x_e_next_ref(w: Ref) -> Int
+  begin
+    w.e { next 2 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_e_next_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.e { next 2 } }
+  r
+end
+
+def d_e_break_ref(w: Ref) -> Int
+  w.e { break 3 }
+end
+
+def x_e_break_ref(w: Ref) -> Int
+  begin
+    w.e { break 3 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_e_break_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.e { break 3 } }
+  r
+end
+
+def d_e_return_ref(w: Ref) -> Int
+  w.e { return 4 }
+end
+
+def x_e_return_ref(w: Ref) -> Int
+  begin
+    w.e { return 4 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_e_return_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.e { return 4 } }
+  r
+end
+
+def d_e_raise_ref(w: Ref) -> Int
+  w.e { raise ArgumentError, "a" }
+end
+
+def x_e_raise_ref(w: Ref) -> Int
+  begin
+    w.e { raise ArgumentError, "a" }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_e_raise_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.e { raise ArgumentError, "a" } }
+  r
+end
+
+def d_re_value_ref(w: Ref) -> Int
+  w.re { 1 }
+end
+
+def x_re_value_ref(w: Ref) -> Int
+  begin
+    w.re { 1 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_re_value_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.re { 1 } }
+  r
+end
+
+def d_re_next_ref(w: Ref) -> Int
+  w.re { next 2 }
+end
+
+def x_re_next_ref(w: Ref) -> Int
+  begin
+    w.re { next 2 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_re_next_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.re { next 2 } }
+  r
+end
+
+def d_re_break_ref(w: Ref) -> Int
+  w.re { break 3 }
+end
+
+def x_re_break_ref(w: Ref) -> Int
+  begin
+    w.re { break 3 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_re_break_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.re { break 3 } }
+  r
+end
+
+def d_re_return_ref(w: Ref) -> Int
+  w.re { return 4 }
+end
+
+def x_re_return_ref(w: Ref) -> Int
+  begin
+    w.re { return 4 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_re_return_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.re { return 4 } }
+  r
+end
+
+def d_re_raise_ref(w: Ref) -> Int
+  w.re { raise ArgumentError, "a" }
+end
+
+def x_re_raise_ref(w: Ref) -> Int
+  begin
+    w.re { raise ArgumentError, "a" }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_re_raise_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.re { raise ArgumentError, "a" } }
+  r
+end
+
+def d_rr_value_ref(w: Ref) -> Int
+  w.rr { 1 }
+end
+
+def x_rr_value_ref(w: Ref) -> Int
+  begin
+    w.rr { 1 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_rr_value_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.rr { 1 } }
+  r
+end
+
+def d_rr_next_ref(w: Ref) -> Int
+  w.rr { next 2 }
+end
+
+def x_rr_next_ref(w: Ref) -> Int
+  begin
+    w.rr { next 2 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_rr_next_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.rr { next 2 } }
+  r
+end
+
+def d_rr_break_ref(w: Ref) -> Int
+  w.rr { break 3 }
+end
+
+def x_rr_break_ref(w: Ref) -> Int
+  begin
+    w.rr { break 3 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_rr_break_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.rr { break 3 } }
+  r
+end
+
+def d_rr_return_ref(w: Ref) -> Int
+  w.rr { return 4 }
+end
+
+def x_rr_return_ref(w: Ref) -> Int
+  begin
+    w.rr { return 4 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_rr_return_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.rr { return 4 } }
+  r
+end
+
+def d_rr_raise_ref(w: Ref) -> Int
+  w.rr { raise ArgumentError, "a" }
+end
+
+def x_rr_raise_ref(w: Ref) -> Int
+  begin
+    w.rr { raise ArgumentError, "a" }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_rr_raise_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.rr { raise ArgumentError, "a" } }
+  r
+end
+
+def d_rt_value_ref(w: Ref) -> Int
+  w.rt { 1 }
+end
+
+def x_rt_value_ref(w: Ref) -> Int
+  begin
+    w.rt { 1 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_rt_value_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.rt { 1 } }
+  r
+end
+
+def d_rt_next_ref(w: Ref) -> Int
+  w.rt { next 2 }
+end
+
+def x_rt_next_ref(w: Ref) -> Int
+  begin
+    w.rt { next 2 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_rt_next_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.rt { next 2 } }
+  r
+end
+
+def d_rt_break_ref(w: Ref) -> Int
+  w.rt { break 3 }
+end
+
+def x_rt_break_ref(w: Ref) -> Int
+  begin
+    w.rt { break 3 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_rt_break_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.rt { break 3 } }
+  r
+end
+
+def d_rt_return_ref(w: Ref) -> Int
+  w.rt { return 4 }
+end
+
+def x_rt_return_ref(w: Ref) -> Int
+  begin
+    w.rt { return 4 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_rt_return_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.rt { return 4 } }
+  r
+end
+
+def d_rt_raise_ref(w: Ref) -> Int
+  w.rt { raise ArgumentError, "a" }
+end
+
+def x_rt_raise_ref(w: Ref) -> Int
+  begin
+    w.rt { raise ArgumentError, "a" }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_rt_raise_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.rt { raise ArgumentError, "a" } }
+  r
+end
+
+def d_m_value_ref(w: Ref) -> Int
+  w.m { 1 }
+end
+
+def x_m_value_ref(w: Ref) -> Int
+  begin
+    w.m { 1 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_m_value_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.m { 1 } }
+  r
+end
+
+def d_m_next_ref(w: Ref) -> Int
+  w.m { next 2 }
+end
+
+def x_m_next_ref(w: Ref) -> Int
+  begin
+    w.m { next 2 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_m_next_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.m { next 2 } }
+  r
+end
+
+def d_m_break_ref(w: Ref) -> Int
+  w.m { break 3 }
+end
+
+def x_m_break_ref(w: Ref) -> Int
+  begin
+    w.m { break 3 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_m_break_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.m { break 3 } }
+  r
+end
+
+def d_m_return_ref(w: Ref) -> Int
+  w.m { return 4 }
+end
+
+def x_m_return_ref(w: Ref) -> Int
+  begin
+    w.m { return 4 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_m_return_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.m { return 4 } }
+  r
+end
+
+def d_m_raise_ref(w: Ref) -> Int
+  w.m { raise ArgumentError, "a" }
+end
+
+def x_m_raise_ref(w: Ref) -> Int
+  begin
+    w.m { raise ArgumentError, "a" }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_m_raise_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.m { raise ArgumentError, "a" } }
+  r
+end
+
+def d_me_value_ref(w: Ref) -> Int
+  w.me { 1 }
+end
+
+def x_me_value_ref(w: Ref) -> Int
+  begin
+    w.me { 1 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_me_value_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.me { 1 } }
+  r
+end
+
+def d_me_next_ref(w: Ref) -> Int
+  w.me { next 2 }
+end
+
+def x_me_next_ref(w: Ref) -> Int
+  begin
+    w.me { next 2 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_me_next_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.me { next 2 } }
+  r
+end
+
+def d_me_break_ref(w: Ref) -> Int
+  w.me { break 3 }
+end
+
+def x_me_break_ref(w: Ref) -> Int
+  begin
+    w.me { break 3 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_me_break_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.me { break 3 } }
+  r
+end
+
+def d_me_return_ref(w: Ref) -> Int
+  w.me { return 4 }
+end
+
+def x_me_return_ref(w: Ref) -> Int
+  begin
+    w.me { return 4 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_me_return_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.me { return 4 } }
+  r
+end
+
+def d_me_raise_ref(w: Ref) -> Int
+  w.me { raise ArgumentError, "a" }
+end
+
+def x_me_raise_ref(w: Ref) -> Int
+  begin
+    w.me { raise ArgumentError, "a" }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_me_raise_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.me { raise ArgumentError, "a" } }
+  r
+end
+
+def d_b_value_ref(w: Ref) -> Int
+  w.b { 1 }
+end
+
+def x_b_value_ref(w: Ref) -> Int
+  begin
+    w.b { 1 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_b_value_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.b { 1 } }
+  r
+end
+
+def d_b_next_ref(w: Ref) -> Int
+  w.b { next 2 }
+end
+
+def x_b_next_ref(w: Ref) -> Int
+  begin
+    w.b { next 2 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_b_next_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.b { next 2 } }
+  r
+end
+
+def d_b_break_ref(w: Ref) -> Int
+  w.b { break 3 }
+end
+
+def x_b_break_ref(w: Ref) -> Int
+  begin
+    w.b { break 3 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_b_break_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.b { break 3 } }
+  r
+end
+
+def d_b_return_ref(w: Ref) -> Int
+  w.b { return 4 }
+end
+
+def x_b_return_ref(w: Ref) -> Int
+  begin
+    w.b { return 4 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_b_return_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.b { return 4 } }
+  r
+end
+
+def d_b_raise_ref(w: Ref) -> Int
+  w.b { raise ArgumentError, "a" }
+end
+
+def x_b_raise_ref(w: Ref) -> Int
+  begin
+    w.b { raise ArgumentError, "a" }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_b_raise_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.b { raise ArgumentError, "a" } }
+  r
+end
+
+def d_el_value_ref(w: Ref) -> Int
+  w.el { 1 }
+end
+
+def x_el_value_ref(w: Ref) -> Int
+  begin
+    w.el { 1 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_el_value_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.el { 1 } }
+  r
+end
+
+def d_el_next_ref(w: Ref) -> Int
+  w.el { next 2 }
+end
+
+def x_el_next_ref(w: Ref) -> Int
+  begin
+    w.el { next 2 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_el_next_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.el { next 2 } }
+  r
+end
+
+def d_el_break_ref(w: Ref) -> Int
+  w.el { break 3 }
+end
+
+def x_el_break_ref(w: Ref) -> Int
+  begin
+    w.el { break 3 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_el_break_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.el { break 3 } }
+  r
+end
+
+def d_el_return_ref(w: Ref) -> Int
+  w.el { return 4 }
+end
+
+def x_el_return_ref(w: Ref) -> Int
+  begin
+    w.el { return 4 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_el_return_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.el { return 4 } }
+  r
+end
+
+def d_el_raise_ref(w: Ref) -> Int
+  w.el { raise ArgumentError, "a" }
+end
+
+def x_el_raise_ref(w: Ref) -> Int
+  begin
+    w.el { raise ArgumentError, "a" }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_el_raise_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.el { raise ArgumentError, "a" } }
+  r
+end
+
+def d_er_value_ref(w: Ref) -> Int
+  w.er { 1 }
+end
+
+def x_er_value_ref(w: Ref) -> Int
+  begin
+    w.er { 1 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_er_value_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.er { 1 } }
+  r
+end
+
+def d_er_next_ref(w: Ref) -> Int
+  w.er { next 2 }
+end
+
+def x_er_next_ref(w: Ref) -> Int
+  begin
+    w.er { next 2 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_er_next_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.er { next 2 } }
+  r
+end
+
+def d_er_break_ref(w: Ref) -> Int
+  w.er { break 3 }
+end
+
+def x_er_break_ref(w: Ref) -> Int
+  begin
+    w.er { break 3 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_er_break_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.er { break 3 } }
+  r
+end
+
+def d_er_return_ref(w: Ref) -> Int
+  w.er { return 4 }
+end
+
+def x_er_return_ref(w: Ref) -> Int
+  begin
+    w.er { return 4 }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_er_return_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.er { return 4 } }
+  r
+end
+
+def d_er_raise_ref(w: Ref) -> Int
+  w.er { raise ArgumentError, "a" }
+end
+
+def x_er_raise_ref(w: Ref) -> Int
+  begin
+    w.er { raise ArgumentError, "a" }
+  rescue TypeError
+    note("caller rescued")
+    -9
+  ensure
+    note("caller ensure")
+  end
+end
+
+def k_er_raise_ref(w: Ref) -> Int
+  r = 0
+  [0].each { |_| r = w.er { raise ArgumentError, "a" } }
+  r
+end
+
+def run_ref -> Void
+  w = Ref.new
+  begin
+    v = d_r_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "r", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_r_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "r", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_r_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "r", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_r_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "r", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_r_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "r", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_r_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "r", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_r_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "r", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_r_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "r", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_r_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "r", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_r_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "r", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_r_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "r", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_r_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "r", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_r_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "r", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_r_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "r", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_r_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "r", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_e_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "e", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_e_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "e", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_e_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "e", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_e_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "e", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_e_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "e", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_e_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "e", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_e_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "e", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_e_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "e", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_e_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "e", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_e_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "e", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_e_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "e", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_e_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "e", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_e_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "e", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_e_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "e", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_e_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "e", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_re_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "re", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_re_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "re", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_re_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "re", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_re_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "re", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_re_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "re", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_re_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "re", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_re_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "re", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_re_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "re", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_re_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "re", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_re_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "re", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_re_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "re", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_re_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "re", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_re_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "re", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_re_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "re", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_re_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "re", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_rr_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "rr", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_rr_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "rr", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_rr_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "rr", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_rr_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "rr", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_rr_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "rr", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_rr_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "rr", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_rr_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "rr", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_rr_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "rr", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_rr_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "rr", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_rr_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "rr", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_rr_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "rr", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_rr_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "rr", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_rr_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "rr", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_rr_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "rr", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_rr_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "rr", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_rt_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "rt", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_rt_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "rt", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_rt_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "rt", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_rt_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "rt", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_rt_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "rt", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_rt_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "rt", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_rt_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "rt", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_rt_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "rt", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_rt_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "rt", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_rt_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "rt", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_rt_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "rt", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_rt_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "rt", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_rt_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "rt", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_rt_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "rt", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_rt_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "rt", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_m_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "m", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_m_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "m", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_m_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "m", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_m_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "m", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_m_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "m", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_m_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "m", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_m_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "m", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_m_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "m", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_m_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "m", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_m_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "m", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_m_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "m", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_m_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "m", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_m_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "m", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_m_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "m", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_m_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "m", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_me_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "me", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_me_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "me", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_me_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "me", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_me_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "me", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_me_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "me", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_me_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "me", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_me_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "me", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_me_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "me", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_me_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "me", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_me_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "me", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_me_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "me", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_me_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "me", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_me_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "me", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_me_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "me", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_me_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "me", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_b_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "b", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_b_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "b", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_b_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "b", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_b_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "b", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_b_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "b", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_b_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "b", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_b_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "b", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_b_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "b", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_b_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "b", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_b_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "b", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_b_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "b", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_b_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "b", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_b_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "b", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_b_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "b", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_b_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "b", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_el_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "el", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_el_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "el", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_el_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "el", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_el_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "el", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_el_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "el", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_el_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "el", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_el_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "el", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_el_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "el", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_el_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "el", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_el_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "el", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_el_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "el", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_el_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "el", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_el_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "el", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_el_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "el", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_el_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "el", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_er_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "er", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_er_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "er", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_er_value_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "er", "value", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_er_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "er", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_er_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "er", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_er_next_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "er", "next", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_er_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "er", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_er_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "er", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_er_break_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "er", "break", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_er_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "er", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_er_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "er", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_er_return_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "er", "return", v, LOG.value]
+  LOG.set([])
+  begin
+    v = d_er_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["d", "er", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = x_er_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["x", "er", "raise", v, LOG.value]
+  LOG.set([])
+  begin
+    v = k_er_raise_ref(w).to_s
+  rescue ArgumentError, TypeError => ex
+    v = ex.class.name
+  end
+  p ["k", "er", "raise", v, LOG.value]
+  LOG.set([])
+end
+
+run_inl
+run_ref

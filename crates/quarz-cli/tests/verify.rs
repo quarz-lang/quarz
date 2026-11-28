@@ -1227,6 +1227,20 @@ fn a_literal_block_is_inlined_only_where_the_rules_allow() {
       0
     end
   end
+  def ensured(&blk: () -> Int) -> Int
+    begin
+      yield
+    ensure
+      nil
+    end
+  end
+  def traced[T](&blk: () -> T) -> T?
+    begin
+      yield
+    rescue ArgumentError, TypeError
+      nil
+    end
+  end
   def four(&blk: () -> Int) -> Int
     yield + yield + yield + yield
   end
@@ -1282,7 +1296,25 @@ end
             true,
         ),
         ("the block used as a value", "w.kept { 1 }".into(), true),
-        ("a rescue in the callee", "w.guarded { 1 }".into(), true),
+        ("a rescue in the callee", "w.guarded { 1 }".into(), false),
+        (
+            "a rescue in the callee, a breaking block",
+            "w.guarded { break 1 }".into(),
+            false,
+        ),
+        ("an ensure in the callee", "w.ensured { 1 }".into(), false),
+        (
+            "an ensure around the yield, a breaking block",
+            "w.ensured { break 1 }".into(),
+            true,
+        ),
+        (
+            "an ensure around the yield, a returning block",
+            "w.ensured { return 1 }".into(),
+            true,
+        ),
+        // (`Trace`'s shape: generic, `T?`, two classes rescued.)
+        ("the guarded shape", "w.traced { 1 } || 0".into(), false),
         ("more yields than allowed", "w.four { 1 }".into(), true),
         (
             "the block with a frame",
