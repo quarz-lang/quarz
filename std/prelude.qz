@@ -4745,7 +4745,7 @@ end
 #   var @n: Int
 #   def initialize(@n: Int)
 #   end
-#   def next -> Int
+#   override def next -> Int
 #     raise StopIteration, "done" if @n == 0
 #     @n -= 1
 #     @n + 1

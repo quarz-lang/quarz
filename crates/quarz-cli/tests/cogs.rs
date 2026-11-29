@@ -160,7 +160,7 @@ impl World {
         );
         self.write(
             "tomlz/src/value.qz",
-            "class Value\n  @text: String\n  def initialize(@text: String)\n  end\n  def to_s -> String = \"Value(#{@text})\"\nend\n\npublic def parse(text: String) -> Value = Value.new(text.strip)\n",
+            "class Value\n  @text: String\n  def initialize(@text: String)\n  end\n  override def to_s -> String = \"Value(#{@text})\"\nend\n\npublic def parse(text: String) -> Value = Value.new(text.strip)\n",
         );
         self.commit("tomlz", Some("v0.8.1"));
         self.write(
@@ -188,7 +188,7 @@ impl World {
         );
         self.write(
             "httpx/src/response.qz",
-            "class Response\n  @url: String\n  @body: Tomlz::Value\n  def initialize(@url: String, @body: Tomlz::Value)\n  end\n  def body -> Tomlz::Value = @body\n  def to_s -> String = \"#{cog.name} #{cog.version} #{@url}\"\nend\n\nmodule Inner\n  def self.root -> String = cog::Response.name + \" \" + cog.get(\"i\").to_s\nend\n",
+            "class Response\n  @url: String\n  @body: Tomlz::Value\n  def initialize(@url: String, @body: Tomlz::Value)\n  end\n  def body -> Tomlz::Value = @body\n  override def to_s -> String = \"#{cog.name} #{cog.version} #{@url}\"\nend\n\nmodule Inner\n  def self.root -> String = cog::Response.name + \" \" + cog.get(\"i\").to_s\nend\n",
         );
         self.commit("httpx", Some("v1.4.0"));
         untagged
@@ -490,7 +490,7 @@ fn an_inherited_hook_runs_for_each_subclass() {
     );
     w.write(
         "mid/src/mid.qz",
-        "class Mid < Orm::Model\n  static def self.inherited -> Void\n    puts \"Mid.inherited for #{self.name}, before super\"\n    super\n    puts \"Mid.inherited for #{self.name}, after super\"\n  end\nend\nclass Quiet < Orm::Model\n  static def self.inherited -> Void\n    puts \"Quiet.inherited for #{self.name}\"\n  end\nend\n",
+        "class Mid < Orm::Model\n  static override def self.inherited -> Void\n    puts \"Mid.inherited for #{self.name}, before super\"\n    super\n    puts \"Mid.inherited for #{self.name}, after super\"\n  end\nend\nclass Quiet < Orm::Model\n  static override def self.inherited -> Void\n    puts \"Quiet.inherited for #{self.name}\"\n  end\nend\n",
     );
     w.commit("mid", Some("v0.1.0"));
     w.app(
@@ -574,7 +574,7 @@ fn an_inherited_hook_runs_after_the_written_statements() {
     );
     w.write(
         "two/src/two.qz",
-        "class Plainmid < Lib::Model\nend\nclass Second < Plainmid\n  static def self.inherited -> Void\n    puts \"Second.inherited for #{self.name}\"\n  end\nend\n",
+        "class Plainmid < Lib::Model\nend\nclass Second < Plainmid\n  static override def self.inherited -> Void\n    puts \"Second.inherited for #{self.name}\"\n  end\nend\n",
     );
     w.commit("two", Some("v0.1.0"));
     w.app(
@@ -669,7 +669,7 @@ fn an_inherited_hook_runs_only_from_another_cog() {
     );
     w.write(
         "orm/src/model.qz",
-        "class Model\n  static def self.inherited -> Void\n    raise ArgumentError.new(\"#{self.name} is refused\") if self.name == \"Bad\"\n  end\nend\nabstract class Same < Model\nend\nclass Mid < Model\n  static def self.inherited -> Void\n    super\n  end\nend\n",
+        "class Model\n  static def self.inherited -> Void\n    raise ArgumentError.new(\"#{self.name} is refused\") if self.name == \"Bad\"\n  end\nend\nabstract class Same < Model\nend\nclass Mid < Model\n  static override def self.inherited -> Void\n    super\n  end\nend\n",
     );
     let err = w.fails("orm", &["check"]);
     for (at, class) in [("6:10", "Orm::Same"), ("8:1", "Orm::Mid")] {
@@ -685,7 +685,7 @@ fn an_inherited_hook_runs_only_from_another_cog() {
     w.commit("orm", Some("v0.1.0"));
     w.app(
         &format!("Orm = {{ git = \"{}\", tag = \"v0.1.0\" }}\n", w.url("orm")),
-        "class Args\n  static def self.inherited(x: Int) -> Void; end\nend\nclass Ret\n  static def self.inherited -> Int = 1\nend\nclass Plain < Orm::Model\n  def self.inherited -> Void; end\nend\nclass Inst < Orm::Model\n  def inherited -> Int = 2\nend\nclass Free\n  def self.inherited -> Void; end\nend\nclass Blocked\n  static def self.inherited(&: () -> Void) -> Void; end\nend\n",
+        "class Args\n  static def self.inherited(x: Int) -> Void; end\nend\nclass Ret\n  static def self.inherited -> Int = 1\nend\nclass Plain < Orm::Model\n  override def self.inherited -> Void; end\nend\nclass Inst < Orm::Model\n  def inherited -> Int = 2\nend\nclass Free\n  def self.inherited -> Void; end\nend\nclass Blocked\n  static def self.inherited(&: () -> Void) -> Void; end\nend\n",
     );
     let err = w.fails("app", &["check"]);
     let form = "error: `inherited` is the hook run for each subclass (docs/14 §5): declare it `static def self.inherited -> Void`, with no parameters";
@@ -693,7 +693,7 @@ fn an_inherited_hook_runs_only_from_another_cog() {
     assert!(err.contains(&format!("main.qz:5:10: {form}")), "{err}");
     assert!(err.contains(&format!("main.qz:17:10: {form}")), "{err}");
     assert!(
-        err.contains("main.qz:8:3: error: a class method `inherited` that is not `static` would stop `Orm::Model`'s hook for the classes below `Plain` (docs/14 §5): declare it `static def self.inherited -> Void`, calling `super` to run `Orm::Model`'s, or give it another name"),
+        err.contains("main.qz:8:12: error: a class method `inherited` that is not `static` would stop `Orm::Model`'s hook for the classes below `Plain` (docs/14 §5): declare it `static def self.inherited -> Void`, calling `super` to run `Orm::Model`'s, or give it another name"),
         "{err}"
     );
     assert_eq!(err.matches(": error:").count(), 4, "{err}");
@@ -2927,7 +2927,7 @@ fn a_cog_roots_include_cannot_replace_a_cog_method() {
     // one error per name.
     w.write(
         "lib/src/b.qz",
-        "module Inner\n  def self.name -> String = \"i\"\n  def self.version -> String = \"i\"\nend\nmodule Ver\n  include Inner\n  def self.name -> String = \"v\"\nend\n",
+        "module Inner\n  override def self.name -> String = \"i\"\n  def self.version -> String = \"i\"\nend\nmodule Ver\n  include Inner\n  override def self.name -> String = \"v\"\nend\n",
     );
     w.write("lib/src/c.qz", "\ninclude Ver\n");
     let err = w.fails("lib", &["test"]);
@@ -2943,7 +2943,7 @@ fn a_cog_roots_include_cannot_replace_a_cog_method() {
     // A class including such a module, in the cog, is not its root.
     w.write(
         "lib/src/b.qz",
-        "module Ver\n  def self.name -> String = \"ver-name\"\nend\nclass A\n  include Ver\nend\npublic def an -> String = A.name\n",
+        "module Ver\n  override def self.name -> String = \"ver-name\"\nend\nclass A\n  include Ver\nend\npublic def an -> String = A.name\n",
     );
     std::fs::remove_file(w.path("lib/src/c.qz")).unwrap();
     w.commit("lib", Some("v1.0.0"));
@@ -3167,7 +3167,7 @@ fn a_cog_files_mixins_are_reported_once() {
     // the cog and through it, its class methods and its instance side.
     w.write(
         "lib/src/a.qz",
-        "module Ns\n  class Inner\n  end\nend\ninclude Ns\nmodule M\n  K = 10\n  class In\n    def to_s -> String = \"in\"\n  end\n  def hi -> String = \"hi from M\"\n  def self.extra -> Int = 4\nend\ninclude M\npublic def via_k -> Int = K\npublic def via_in -> String = In.new.to_s\npublic def via_cog -> Int = cog.extra\nclass Box\n  def k -> Int = K\nend\npublic def box_k -> Int = Box.new.k\n",
+        "module Ns\n  class Inner\n  end\nend\ninclude Ns\nmodule M\n  K = 10\n  class In\n    override def to_s -> String = \"in\"\n  end\n  def hi -> String = \"hi from M\"\n  def self.extra -> Int = 4\nend\ninclude M\npublic def via_k -> Int = K\npublic def via_in -> String = In.new.to_s\npublic def via_cog -> Int = cog.extra\nclass Box\n  def k -> Int = K\nend\npublic def box_k -> Int = Box.new.k\n",
     );
     w.commit("lib", Some("v1.0.0"));
     let dep = format!("L = {{ git = \"{}\", tag = \"v1.0.0\" }}\n", w.url("lib"));
@@ -3526,7 +3526,7 @@ fn a_type_value_reaches_a_conformance_from_another_cogs_extension() {
     );
     w.write(
         "lib/src/num.qz",
-        "class Num\n  @v: Int\n  def initialize(@v: Int); end\n  def to_s -> String = \"Num(#{@v})\"\nend\n",
+        "class Num\n  @v: Int\n  def initialize(@v: Int); end\n  override def to_s -> String = \"Num(#{@v})\"\nend\n",
     );
     w.write(
         "lib/src/ext.qz",
@@ -3591,7 +3591,7 @@ fn witness_matrix_across_cogs() {
     w.write("lib/Cog.toml", "[cog]\nname = \"lib\"\n");
     w.write(
         "lib/src/m.qz",
-        "module M\n  def self.d -> String = \"M\"\nend\nmodule N\n  include M\n  def self.d -> String = \"N\"\nend\nclass B\n  def initialize; end\n  def self.d -> String = \"sup\"\nend\n",
+        "module M\n  def self.d -> String = \"M\"\nend\nmodule N\n  include M\n  override def self.d -> String = \"N\"\nend\nclass B\n  def initialize; end\n  def self.d -> String = \"sup\"\nend\n",
     );
     w.write(
         "lib/src/x.qz",

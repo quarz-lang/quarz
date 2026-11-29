@@ -124,7 +124,7 @@
 #   option :from, String
 #   option :to, String
 #
-#   def validate -> Void
+#   override def validate -> Void
 #     error("--from and --to are the same file") if from == to
 #   end
 # end

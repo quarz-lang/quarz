@@ -872,11 +872,11 @@ end
 #[test]
 fn a_class_method_in_the_place_of_dup_is_refused() {
     let out = common::diagnostics(
-        "class A\n  def self.dup -> Type[A] = A\nend\nclass B < A\nend\ndef g[T](t: Type[T]) -> Type[T] = t.dup\nk: Type[B] = g(B)\np k.name\np k <= B\n",
+        "class A\n  override def self.dup -> Type[A] = A\nend\nclass B < A\nend\ndef g[T](t: Type[T]) -> Type[T] = t.dup\nk: Type[B] = g(B)\np k.name\np k <= B\n",
     )
     .join("\n");
     assert!(
-        out.contains(":2:3: error: `A.dup` would take the place of `Object#dup` on the class value, whose result (Self) names the class it is called on"),
+        out.contains(":2:12: error: `A.dup` would take the place of `Object#dup` on the class value, whose result (Self) names the class it is called on"),
         "{out}"
     );
     assert_eq!(out.matches("error:").count(), 1, "{out}");
@@ -1148,7 +1148,7 @@ class Base
 end
 class F < Base
   def initialize; end
-  def self.make -> Self = super
+  override def self.make -> Self = super
 end
 extension F
   include M
@@ -1156,7 +1156,7 @@ end
 class S < F
   @x: Int
   def initialize(@x: Int); end
-  def self.make -> Self = super
+  override def self.make -> Self = super
   def x -> Int = @x
 end
 def f(t: Type[M]) -> String = t.make.class.name
@@ -1165,7 +1165,7 @@ puts f(S), g(S), S.make.class.name
 "#,
     )
     .join("\n");
-    assert!(out.contains("18:27: error: `super` in `S.make` runs `new` in `M.make` with `S` for `self`, but `S#initialize` does not take its arguments"), "{out}");
+    assert!(out.contains("18:36: error: `super` in `S.make` runs `new` in `M.make` with `S` for `self`, but `S#initialize` does not take its arguments"), "{out}");
 }
 
 #[test]
@@ -1628,7 +1628,7 @@ class P
   def self.make -> Self = new
 end
 class Q < P
-  def self.make -> Self = new
+  override def self.make -> Self = new
 end
 class R < Q
   @x: Int
@@ -1666,7 +1666,7 @@ class P
   def self.make -> Self = new
 end
 class Q < P
-  def self.make -> Self = new
+  override def self.make -> Self = new
 end
 class R < Q
 end
@@ -2188,7 +2188,7 @@ end
 end
 module N
   include M
-  def self.d -> Int = 1
+  override def self.d -> Int = 1
 end
 class X
   def initialize; end
@@ -2404,7 +2404,7 @@ end
 end
 module N
   include M
-  def self.d -> Int = 1
+  override def self.d -> Int = 1
 end
 class X[U]
   def initialize; end
@@ -2594,7 +2594,7 @@ end
 end
 module N
   include M
-  def self.d -> Int = 1
+  override def self.d -> Int = 1
 end
 module Mid
 end
@@ -2749,10 +2749,10 @@ class Base
   def self.make -> Self = new
 end
 class Mid < Base
-  def self.make -> Self = super
+  override def self.make -> Self = super
 end
 class C < Mid
-  def self.make -> Self = raise "no"
+  override def self.make -> Self = raise "no"
 end
 module X
   extension C
@@ -2766,7 +2766,7 @@ end
 class Sub < C
   @x: Int
   def initialize(@x: Int); end
-  def self.make -> Self = new(1)
+  override def self.make -> Self = new(1)
   def x -> Int = @x
 end
 def f(t: Type[M2]) -> M2 = t.make
@@ -2779,7 +2779,7 @@ class Base
   def self.make -> Self = new
 end
 class C < Base
-  def self.make -> Self = super
+  override def self.make -> Self = super
 end
 module X
   extension C
@@ -2790,7 +2790,7 @@ end
 class Sub < C
   @x: Int
   def initialize(@x: Int); end
-  def self.make -> Self = new(1)
+  override def self.make -> Self = new(1)
   def x -> Int = @x
 end
 def f(t: Type[M]) -> M = t.make
@@ -2812,7 +2812,7 @@ end
 class Sub < C
   @x: Int
   def initialize(@x: Int); end
-  def self.make -> Self = new(1)
+  override def self.make -> Self = new(1)
   def x -> Int = @x
 end
 def f(t: Type[M]) -> M = t.make
@@ -3874,22 +3874,22 @@ fn a_requirement_hidden_by_re_abstraction() {
     let cells: [(&str, &str); 4] = [
         // A superclass's method.
         (
-            "abstract class A < Base\n  abstract def m -> Int\nend\nclass C < A\n  def initialize; super; end\nend\n",
+            "abstract class A < Base\n  abstract override def m -> Int\nend\nclass C < A\n  def initialize; super; end\nend\n",
             "`C` must implement `m` (abstract in `A`): `Base#m`, a superclass's, is hidden by the abstract declaration; define it in `C` or in a module it includes",
         ),
         // A module the abstract class includes itself.
         (
-            "module N\n  def m -> Int = 2\nend\nabstract class A < Base\n  include N\n  abstract def m -> Int\nend\nclass C < A\n  def initialize; super; end\nend\n",
+            "module N\n  def m -> Int = 2\nend\nabstract class A < Base\n  include N\n  abstract override def m -> Int\nend\nclass C < A\n  def initialize; super; end\nend\n",
             "`C` must implement `m` (abstract in `A`): the module `N`'s `m`, which comes after it, is hidden by the abstract declaration",
         ),
         // A top-level extension's module of the abstract class.
         (
-            "module N\n  def m -> Int = 2\nend\nabstract class A < Base\n  abstract def m -> Int\nend\nextension A\n  include N\nend\nclass C < A\n  def initialize; super; end\nend\n",
+            "module N\n  def m -> Int = 2\nend\nabstract class A < Base\n  abstract override def m -> Int\nend\nextension A\n  include N\nend\nclass C < A\n  def initialize; super; end\nend\n",
             "`C` must implement `m` (abstract in `A`): the module `N`'s `m`, which comes after it, is hidden by the abstract declaration",
         ),
         // A generic abstract class.
         (
-            "class GB[T]\n  def initialize; end\n  def m -> Int = 1\nend\nabstract class GA[T] < GB[T]\n  abstract def m -> Int\nend\nclass C < GA[String]\n  def initialize; super; end\nend\n",
+            "class GB[T]\n  def initialize; end\n  def m -> Int = 1\nend\nabstract class GA[T] < GB[T]\n  abstract override def m -> Int\nend\nclass C < GA[String]\n  def initialize; super; end\nend\n",
             "`C` must implement `m` (abstract in `GA`): `GB#m`, a superclass's, is hidden by the abstract declaration",
         ),
     ];
@@ -3900,7 +3900,7 @@ fn a_requirement_hidden_by_re_abstraction() {
     }
     // Two abstract levels: one error for each requirement.
     let out = common::diagnostics(&format!(
-        "{base}abstract class A < Base\n  abstract def m -> Int\nend\nabstract class A2 < A\n  abstract def m -> Int\nend\nclass C < A2\n  def initialize; super; end\nend\n"
+        "{base}abstract class A < Base\n  abstract override def m -> Int\nend\nabstract class A2 < A\n  abstract override def m -> Int\nend\nclass C < A2\n  def initialize; super; end\nend\n"
     ))
     .join("\n");
     assert!(out.contains("(abstract in `A`): `Base#m`"), "{out}");
@@ -4553,11 +4553,11 @@ fn a_bare_super_passes_nothing() {
     let ok = [
         // No parameters over no parameters; parameters over none; none
         // over optional ones.
-        "class A\n  def f -> Int = 1\nend\nclass B < A\n  def f -> Int = super + 1\nend\n",
+        "class A\n  def f -> Int = 1\nend\nclass B < A\n  override def f -> Int = super + 1\nend\n",
         "class A\n  def f -> Int = 1\nend\nclass B < A\n  def f(x: Int) -> Int = super + x\nend\n",
         "class A\n  def f(x: Int = 1) -> Int = x\nend\nclass B < A\n  def f -> Int = super\nend\n",
         // `super()` and `super(...)` written are each what they say.
-        "class A\n  def f(x: Int = 1) -> Int = x\nend\nclass B < A\n  def f(x: Int = 1) -> Int = super() + super(...)\nend\n",
+        "class A\n  def f(x: Int = 1) -> Int = x\nend\nclass B < A\n  override def f(x: Int = 1) -> Int = super() + super(...)\nend\n",
         // In a parameter's default, `super(...)` is refused (#1078): a bare
         // `super` there is `super()` alone.
         "class P\n  def initialize(a: Int = 1, b: Int = 0); end\nend\nclass C < P\n  def initialize(a: Int, b: Int = (super; 1)); end\nend\n",
@@ -4568,22 +4568,22 @@ fn a_bare_super_passes_nothing() {
     let refused = [
         // Parameters over the same, taken optionally (the parent's
         // default), `*rest` and `**opts`, an overload `super()` picks.
-        ("class A\n  def f(x: Int = 1) -> Int = x\nend\nclass B < A\n  def f(x: Int = 1) -> Int = super\nend\n", format!("test:5:30: error: {BOTH}")),
-        ("class A\n  def g(*xs: Int, **kw: String) -> Int = xs.size + kw.size\nend\nclass B < A\n  def g(*xs: Int, **kw: String) -> Int = super + 100\nend\n", format!("test:5:42: error: {BOTH}")),
-        ("class A\n  def it -> String = \"A\"\n  def it(x: Int) -> String = \"A#{x}\"\nend\nclass B < A\n  def it(x: Int) -> String = \"B>\" + super\nend\n", format!("test:6:37: error: {BOTH}")),
+        ("class A\n  def f(x: Int = 1) -> Int = x\nend\nclass B < A\n  override def f(x: Int = 1) -> Int = super\nend\n", format!("test:5:39: error: {BOTH}")),
+        ("class A\n  def g(*xs: Int, **kw: String) -> Int = xs.size + kw.size\nend\nclass B < A\n  override def g(*xs: Int, **kw: String) -> Int = super + 100\nend\n", format!("test:5:51: error: {BOTH}")),
+        ("class A\n  def it -> String = \"A\"\n  def it(x: Int) -> String = \"A#{x}\"\nend\nclass B < A\n  override def it(x: Int) -> String = \"B>\" + super\nend\n", format!("test:6:46: error: {BOTH}")),
         // A block only, over a parent whose block is optional.
-        ("class A\n  def r(&b: (() -> Int)?) -> Int = 0\nend\nclass B < A\n  def r(&b: (() -> Int)?) -> Int = super\nend\n", format!("test:5:36: error: {BOTH}")),
+        ("class A\n  def r(&b: (() -> Int)?) -> Int = 0\nend\nclass B < A\n  override def r(&b: (() -> Int)?) -> Int = super\nend\n", format!("test:5:45: error: {BOTH}")),
         // Parameters over required ones: `super()`'s error, and the hint;
         // in a block and a lambda, and in `initialize`.
-        ("class A\n  def f(x: Int) -> Int = x\nend\nclass B < A\n  def f(x: Int) -> Int = super\nend\n", format!("test:5:26: error: f(x: Int) -> Int is missing the argument `x`{HINT}")),
-        ("class A\n  def f(x: Int) -> Int = x\nend\nclass B < A\n  def f(x: Int) -> Int = [1].map { |i| super }.sum\nend\n", format!("test:5:40: error: f(x: Int) -> Int is missing the argument `x`{HINT}")),
-        ("class A\n  def f(x: Int) -> Int = x\nend\nclass B < A\n  def f(x: Int) -> Int\n    g = -> { super }\n    g.call\n  end\nend\n", format!("test:6:14: error: f(x: Int) -> Int is missing the argument `x`{HINT}")),
+        ("class A\n  def f(x: Int) -> Int = x\nend\nclass B < A\n  override def f(x: Int) -> Int = super\nend\n", format!("test:5:35: error: f(x: Int) -> Int is missing the argument `x`{HINT}")),
+        ("class A\n  def f(x: Int) -> Int = x\nend\nclass B < A\n  override def f(x: Int) -> Int = [1].map { |i| super }.sum\nend\n", format!("test:5:49: error: f(x: Int) -> Int is missing the argument `x`{HINT}")),
+        ("class A\n  def f(x: Int) -> Int = x\nend\nclass B < A\n  override def f(x: Int) -> Int\n    g = -> { super }\n    g.call\n  end\nend\n", format!("test:6:14: error: f(x: Int) -> Int is missing the argument `x`{HINT}")),
         ("class A\n  @x: Int\n  def initialize(@x: Int); end\nend\nclass B < A\n  def initialize(x: Int)\n    super\n  end\nend\n", format!("test:7:5: error: initialize(x: Int) -> Void is missing the argument `x`{HINT}")),
         // A block only, over a parent that requires it; an anonymous one.
         // #1080: `super(...)` hands the anonymous block to a parent that
         // may keep it: refused, as `f(&)` would be.
-        ("class A\n  def r(&b: (() -> Int)?) -> Int = 0\nend\nclass B < A\n  def r(&: (() -> Int)?) -> Int = super(...)\nend\n", "test:5:41: error: the method's block (`&`) cannot be passed to `r`, which may keep it: name the block parameter (`&blk`) to keep it".to_string()),
-        ("class A\n  def r(&: () -> Int) -> Int = yield\nend\nclass B < A\n  def r(&: () -> Int) -> Int = super\nend\n", format!("test:5:32: error: r(&: () -> Int) -> Int requires a block{HINT}")),
+        ("class A\n  def r(&b: (() -> Int)?) -> Int = 0\nend\nclass B < A\n  override def r(&: (() -> Int)?) -> Int = super(...)\nend\n", "test:5:50: error: the method's block (`&`) cannot be passed to `r`, which may keep it: name the block parameter (`&blk`) to keep it".to_string()),
+        ("class A\n  def r(&: () -> Int) -> Int = yield\nend\nclass B < A\n  override def r(&: () -> Int) -> Int = super\nend\n", format!("test:5:41: error: r(&: () -> Int) -> Int requires a block{HINT}")),
     ];
     for (src, expected) in refused {
         let got = errors(src);
@@ -4603,8 +4603,8 @@ fn a_bare_super_passes_nothing() {
 fn case_eq_rules() {
     let cases = [
         ("class A\n  def ===(n: Int) -> Bool = true\nend\n", "test:2:3: error: `===` takes one parameter of type `Object`: it is called with any value (`x == y` with an operand typed `Object`, `Array#==`, `case`/`when`); test the class in the body (`other.is_a?(Foo) && ...`)"),
-        ("class A\n  def ===(o: Object) -> Int = 1\nend\n", "test:2:3: error: `===` returns Int but `Object#===`, which it overrides, returns Bool"),
-        ("class A\n  def self.===(o: Object) -> Bool = true\nend\n", "test:2:3: error: `===` on the class side would replace `Type#===`, which `when` uses for class patterns: it cannot be defined"),
+        ("class A\n  override def ===(o: Object) -> Int = 1\nend\n", "test:2:12: error: `===` returns Int but `Object#===`, which it overrides, returns Bool"),
+        ("class A\n  override def self.===(o: Object) -> Bool = true\nend\n", "test:2:12: error: `===` on the class side would replace `Type#===`, which `when` uses for class patterns: it cannot be defined"),
         ("class A\nend\nmodule M\n  extension A\n    def ===(o: Object) -> Bool = true\n  end\nend\nusing M\ncase 1\nwhen A.new then 1\nend\n", "test:10:6: error: `when` calls `===` on the pattern's class, not an extension's: `A`'s `===` from `extension A` in `M` is not used here; define it on the class, or test with a procedure (`when ->(v) { ... }`)"),
         ("module M\n  extension String\n    def ===(o: Object) -> Bool = true\n  end\nend\nusing M\ncase \"a\"\nin \"b\" then 1\nelse 2\nend\n", "test:8:4: error: `in` calls `===` on the pattern's class, not an extension's: `String`'s `===` from `extension String` in `M` is not used here; define it on the class, or match with a guard (`in v if ...`)"),
         ("f = ->(n: Int) { n > 1 }\ncase \"s\"\nwhen f then 1\nend\n", "test:3:6: error: `when` calls the procedure with the subject: `(Int) -> Bool` takes `Int`, not `String`; give it a subject of type `Int`, or give the procedure an `Object` parameter"),
@@ -4616,7 +4616,7 @@ fn case_eq_rules() {
         ("f = ->(n: Int) { n > 1 }\np(f === \"s\")\n", "test:2:3: error: `===` calls the procedure with the subject: `(Int) -> Bool` takes `Int`, not `String`; narrow the operand to `Int` first, or give the procedure an `Object` parameter"),
         ("def u(p: Int | (Int) -> Bool) -> Int\n  case 3\n  when p then 1\n  else 2\n  end\nend\n", "test:3:8: error: `when` decides when it compiles whether it calls its pattern: `Int | (Int) -> Bool` may be the procedure `(Int) -> Bool` or not; give the pattern a procedure type, or a type with no procedure in it"),
         // A subclass of `Proc` may define `===`, but no value of it exists.
-        ("class X < Proc\n  def ===(o: Object) -> Bool = true\nend\nx = X.new\n", "test:4:5: error: `X` is not built with `new`"),
+        ("class X < Proc\n  override def ===(o: Object) -> Bool = true\nend\nx = X.new\n", "test:4:5: error: `X` is not built with `new`"),
     ];
     for (src, expected) in cases {
         let out = common::diagnostics(src);
@@ -4724,7 +4724,7 @@ fn an_ambiguous_bare_name_names_both() {
 /// `C` a second time: refused since #517.)
 #[test]
 fn an_ambiguity_names_the_tied_modules() {
-    let src = "module M1\n  def it -> String = \"M1\"\nend\nmodule M2\n  include M1\n  def it -> String = \"M2\"\nend\nmodule M3\n  def it -> String = \"M3\"\nend\nmodule N3\n  include M3\nend\nclass C\n  def initialize; end\nend\nmodule S2\n  extension C\n    include M2\n  end\nend\nmodule S3\n  extension C\n    include N3\n  end\nend\ndef f -> String\n  using S2\n  using S3\n  C.new.it\nend\n";
+    let src = "module M1\n  def it -> String = \"M1\"\nend\nmodule M2\n  include M1\n  override def it -> String = \"M2\"\nend\nmodule M3\n  def it -> String = \"M3\"\nend\nmodule N3\n  include M3\nend\nclass C\n  def initialize; end\nend\nmodule S2\n  extension C\n    include M2\n  end\nend\nmodule S3\n  extension C\n    include N3\n  end\nend\ndef f -> String\n  using S2\n  using S3\n  C.new.it\nend\n";
     let out = common::diagnostics(src);
     assert!(
         out.iter()
@@ -5592,7 +5592,7 @@ fn an_extension_does_not_redefine_a_module_method_that_overrides() {
         // #603: `M#m` over `Base#m` for `C < Base`.
         "class Base\n  def initialize; end\n  def m -> String = \"Base\"\nend\nmodule M\n  def m -> String = \"M\"\nend\nclass C < Base\n  def initialize; end\nend\nextension C\n  include M\n  def m -> String = \"ext\"\nend\n",
         // A module's method over a module it includes (the override table).
-        "module M0\n  def m -> String = \"M0\"\nend\nmodule M\n  include M0\n  def m -> String = \"M\"\nend\nclass C\n  def initialize; end\nend\nextension C\n  include M\n  def m -> String = \"ext\"\nend\n",
+        "module M0\n  def m -> String = \"M0\"\nend\nmodule M\n  include M0\n  override def m -> String = \"M\"\nend\nclass C\n  def initialize; end\nend\nextension C\n  include M\n  def m -> String = \"ext\"\nend\n",
     ];
     for src in refused {
         let out = common::diagnostics(src).join("\n");
@@ -5621,7 +5621,7 @@ fn an_extension_does_not_redefine_a_module_method_that_overrides() {
     // where it is active; through the reverse, `K.label` finds `N`'s
     // before `B`'s, and `K.new.label` the extension's own.
     common::expect(
-        "module R\n  def label -> String = \"R\"\nend\nclass B\n  def label -> String = \"B\"\nend\nmodule N\n  include R\n  def label -> String = \"N\"\nend\nclass K < B\nend\nextension K\n  include N\n  def self.label -> String = \"ext\"\nend\nputs K.new.label\nputs K.label\n",
+        "module R\n  def label -> String = \"R\"\nend\nclass B\n  def label -> String = \"B\"\nend\nmodule N\n  include R\n  override def label -> String = \"N\"\nend\nclass K < B\nend\nextension K\n  include N\n  def self.label -> String = \"ext\"\nend\nputs K.new.label\nputs K.label\n",
         "N\next\n",
     );
     common::expect(

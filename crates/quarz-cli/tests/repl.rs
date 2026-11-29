@@ -139,7 +139,7 @@ fn a_later_inputs_override_reaches_a_later_statement() {
     let (out, _) = values(&[
         &format!("require_relative \"{lib}\""),
         "class A < Base; ask; end",
-        "class Sub < Base; def greet -> String = File.read(\"/etc/hostname\"); end",
+        "class Sub < Base; override def greet -> String = File.read(\"/etc/hostname\"); end",
         "class C < Base; ask; end",
     ]);
     let _ = std::fs::remove_dir_all(&dir);
@@ -1233,7 +1233,7 @@ fn a_later_extensions_witness_gives_way_to_an_earlier_subclasss_own_make() {
     let (out, _) = values(&[
         "class P; def initialize; end; def self.make -> Self = new; end",
         "class Q < P; end",
-        "class R < Q; @x: Int; def initialize(@x: Int); end; def self.make -> Self = new(1); def x -> Int = @x; end",
+        "class R < Q; @x: Int; def initialize(@x: Int); end; override def self.make -> Self = new(1); def x -> Int = @x; end",
         "module M; abstract def self.make -> Self; end",
         "extension Q; include M; end",
         "def f(t: Type[M]) -> String = t.make.class.name",
@@ -1303,9 +1303,9 @@ fn a_later_inputs_class_under_a_re_abstraction_is_refused() {
     // implement it, as in a program; one that does is accepted.
     let (out, _) = values(&[
         "class Base; def initialize; end; def m -> Int = 1; end",
-        "abstract class A < Base; abstract def m -> Int; end",
+        "abstract class A < Base; abstract override def m -> Int; end",
         "class C < A; def initialize; super; end; end",
-        "class D < A; def initialize; super; end; def m -> Int = 4; end",
+        "class D < A; def initialize; super; end; override def m -> Int = 4; end",
         "D.new.m",
     ]);
     assert!(
@@ -1566,7 +1566,7 @@ fn generated_equality_and_holders_across_inputs() {
     // were. An input that generated `==` into a type and declared a holder
     // and then failed leaves neither: the next one sees the type without
     // `==`, held in place again.
-    let gen = "module GenEq; static def self.gen_eq -> Void; def_method(:==, :other) { |other: Object| true }; def_method(:hash) { 42 }; end; end";
+    let gen = "module GenEq; static def self.gen_eq -> Void; def_method(:==, :other, override: true) { |other: Object| true }; def_method(:hash, override: true) { 42 }; end; end";
     let (out, _) = values(&[
         gen,
         "data D(x: Int); include GenEq; end",

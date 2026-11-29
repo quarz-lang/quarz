@@ -188,14 +188,14 @@ module G
 end
 module P
   include G
-  def who -> String = \"P\"
+  override def who -> String = \"P\"
 end
 module Q
   def who -> String = \"Q\"
 end
 class A
   include G
-  def who -> String = \"A\"
+  override def who -> String = \"A\"
 end
 class C1
   include P
@@ -429,7 +429,7 @@ fn a_union_call_records_the_overload_its_members_override() {
     // (no parameters), as it runs.
     let (ok, out, v) = tree(
         "union_overload",
-        "class Animal\n  def speak(n: Int) -> String = \"n\"\n  def speak -> String = \"...\"\nend\nclass Cat < Animal\n  def speak -> String = \"meow\"\nend\nclass Dog < Animal\n  def speak -> String = \"woof\"\nend\ndef f(x: Cat | Dog) -> String = x.speak\nputs f(Dog.new)\n",
+        "class Animal\n  def speak(n: Int) -> String = \"n\"\n  def speak -> String = \"...\"\nend\nclass Cat < Animal\n  override def speak -> String = \"meow\"\nend\nclass Dog < Animal\n  override def speak -> String = \"woof\"\nend\ndef f(x: Cat | Dog) -> String = x.speak\nputs f(Dog.new)\n",
     );
     assert!(ok, "{out}");
     let mut all = Vec::new();
@@ -465,7 +465,7 @@ fn a_union_call_with_an_extension_member_records_no_common_method() {
     // members' table).
     let (ok, out, v) = tree(
         "union_extension",
-        "class Animal\n  def speak -> String = \"...\"\nend\nclass Cat < Animal\nend\nclass Dog < Animal\n  def speak -> String = \"woof\"\nend\nextension Cat\n  def speak -> String = \"ext meow\"\nend\ndef f(x: Cat | Dog) -> String = x.speak\nputs f(Cat.new)\n",
+        "class Animal\n  def speak -> String = \"...\"\nend\nclass Cat < Animal\nend\nclass Dog < Animal\n  override def speak -> String = \"woof\"\nend\nextension Cat\n  def speak -> String = \"ext meow\"\nend\ndef f(x: Cat | Dog) -> String = x.speak\nputs f(Cat.new)\n",
     );
     assert!(ok, "{out}");
     let mut all = Vec::new();

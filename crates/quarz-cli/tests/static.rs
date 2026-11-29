@@ -239,7 +239,7 @@ fn what_a_statement_reaches_is_checked_and_lowered_on_demand() {
     let app = write(
         &d.0,
         "app.qz",
-        "require_relative \"lib2\"\nclass Post < Model\n  def initialize; end\n  def self.hook -> String = \"post\"\n  setup\nend\nputs Model.helper(1)\n",
+        "require_relative \"lib2\"\nclass Post < Model\n  def initialize; end\n  override def self.hook -> String = \"post\"\n  setup\nend\nputs Model.helper(1)\n",
     );
     for _ in 0..2 {
         let (ok, out, err) = quarz(&d.0, &["run", app.to_str().unwrap()], &[]);
@@ -252,7 +252,7 @@ fn what_a_statement_reaches_is_checked_and_lowered_on_demand() {
     let app = write(
         &d.0,
         "over.qz",
-        "require_relative \"lib2\"\nclass P < Model\n  def self.hook -> String = File.read(\"/etc/hostname\")\n  go\nend\n",
+        "require_relative \"lib2\"\nclass P < Model\n  override def self.hook -> String = File.read(\"/etc/hostname\")\n  go\nend\n",
     );
     let (ok, _, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &[]);
     assert!(!ok);
@@ -309,7 +309,7 @@ fn an_int_comparison_reaches_the_int_native_only() {
         "lib.qz",
         "class Base\n  static def self.compare -> Void\n    x = [1, 2].size\n    k = x == 2 && x > 1 && x < 3 && (x <=> 2) == 0\n    def_class_method(:k) { k }\n  end\n  static def self.really(v: Object) -> Void\n    k = v == 1\n    def_class_method(:r) { k }\n  end\nend\n",
     );
-    let outside = "class Shown\n  include Comparable[Shown]\n  def ==(other: Object) -> Bool = !ENV[\"HOME\"]?.nil?\n  def hash -> Int = 0\n  def <=>(other: Shown) -> Int = (ENV[\"HOME\"]? || \"\").size\nend\n";
+    let outside = "class Shown\n  include Comparable[Shown]\n  override def ==(other: Object) -> Bool = !ENV[\"HOME\"]?.nil?\n  override def hash -> Int = 0\n  def <=>(other: Shown) -> Int = (ENV[\"HOME\"]? || \"\").size\nend\n";
     let app = write(
         &d.0,
         "app.qz",
@@ -344,7 +344,7 @@ fn an_int_comparison_reaches_the_int_native_only() {
     let app = write(
         &d.0,
         "both.qz",
-        "require \"command_line\"\n\nclass Version\n  include Comparable[Version]\n\n  @n: Int\n\n  def initialize(@n: Int)\n  end\n\n  def n -> Int = @n\n\n  def <=>(other: Version) -> Int = n <=> other.n\n\n  def ==(other: Object) -> Bool\n    case other\n    in Version => v then n == v.n\n    else false\n    end\n  end\n\n  def hash -> Int = n.hash\nend\n\nclass Cmd < CommandLine\n  program \"cmd\"\n  flag :verbose, short: \"v\"\nend\n\nvs = [Version.new(3), Version.new(1), Version.new(2)]\nputs vs.sort.map { |v| v.n }.join(\",\")\nputs vs.include?(Version.new(2))\nputs vs.include?(Version.new(5))\nputs Version.new(2) > Version.new(1)\nputs Version.new(1) == Version.new(1)\nputs({Version.new(1) => \"one\"}[Version.new(1)]? || \"none\")\nx = vs.size\nputs x > 2, x == 3, x <=> 4\nputs Cmd.parse([\"-v\"], exit: false).verbose\n",
+        "require \"command_line\"\n\nclass Version\n  include Comparable[Version]\n\n  @n: Int\n\n  def initialize(@n: Int)\n  end\n\n  def n -> Int = @n\n\n  def <=>(other: Version) -> Int = n <=> other.n\n\n  override def ==(other: Object) -> Bool\n    case other\n    in Version => v then n == v.n\n    else false\n    end\n  end\n\n  override def hash -> Int = n.hash\nend\n\nclass Cmd < CommandLine\n  program \"cmd\"\n  flag :verbose, short: \"v\"\nend\n\nvs = [Version.new(3), Version.new(1), Version.new(2)]\nputs vs.sort.map { |v| v.n }.join(\",\")\nputs vs.include?(Version.new(2))\nputs vs.include?(Version.new(5))\nputs Version.new(2) > Version.new(1)\nputs Version.new(1) == Version.new(1)\nputs({Version.new(1) => \"one\"}[Version.new(1)]? || \"none\")\nx = vs.size\nputs x > 2, x == 3, x <=> 4\nputs Cmd.parse([\"-v\"], exit: false).verbose\n",
     );
     let want = "1,2,3\ntrue\nfalse\ntrue\ntrue\none\ntrue\ntrue\n-1\ntrue\n";
     let (ok, out, err) = quarz(&d.0, &["run", app.to_str().unwrap()], &[]);
@@ -380,13 +380,13 @@ fn an_int_comparison_reaches_the_int_native_only() {
 /// compile-time reach; one run and build below shows dispatch unchanged).
 #[test]
 fn a_call_on_a_class_value_reaches_its_class_side() {
-    let impure_eq = "  def self.==(other: Object) -> Bool = !ENV[\"HOME\"]?.nil?\n";
+    let impure_eq = "  override def self.==(other: Object) -> Bool = !ENV[\"HOME\"]?.nil?\n";
     let lib = "class Base\n  def self.tag -> String = \"base\"\n  static def self.eq_base -> Void\n    t: Type[Base] = Base\n    k = t == Base\n    def_class_method(:k) { k }\n  end\n  static def self.eq_param(t: Type[Base]) -> Void\n    k = t == Base\n    def_class_method(:k) { k }\n  end\n  static def self.eq_int -> Void\n    t = Int\n    k = t == String\n    def_class_method(:k) { k }\n  end\n  static def self.eq_object(t: Type[Object]) -> Void\n    k = t == String\n    def_class_method(:k) { k }\n  end\n  static def self.eq_union(v: Type[Base] | Int) -> Void\n    k = v == 1\n    def_class_method(:k) { k }\n  end\n  static def self.name_base -> Void\n    t: Type[Base] = Base\n    k = t.name\n    def_class_method(:k) { k }\n  end\n  static def self.tag_base -> Void\n    t: Type[Base] = Base\n    k = t.tag\n    def_class_method(:k) { k }\n  end\n  static def self.make_tag -> Void\n    def_class_method(:tag, override: true) { ENV[\"HOME\"]? || \"?\" }\n  end\nend\nclass Box[T]\n  static def self.eq_box(t: Type[Box[Int]]) -> Void\n    k = t == Box\n    def_class_method(:k) { k }\n  end\nend\nabstract class Abs\n  static def self.eq_abs(t: Type[Abs]) -> Void\n    k = t == Abs\n    def_class_method(:k) { k }\n  end\nend\nmodule Mod\nend\nmodule Gm[T]\nend\nclass ModUser\n  static def self.eq_mod(t: Type[Mod]) -> Void\n    k = t == Mod\n    def_class_method(:k) { k }\n  end\n  static def self.eq_gm(t: Type[Gm[Int]]) -> Void\n    k = t == Gm\n    def_class_method(:k) { k }\n  end\nend\n";
     // The class's own and its superclass's, in a file of their own.
     let lib2 = format!("class Top\n{impure_eq}end\nclass Mid < Top\n  static def self.eq_mid -> Void\n    t: Type[Mid] = Mid\n    k = t == Mid\n    def_class_method(:k) {{ k }}\n  end\nend\nclass Own\n{impure_eq}  static def self.eq_own -> Void\n    t: Type[Own] = Own\n    k = t == Own\n    def_class_method(:k) {{ k }}\n  end\nend\n");
     let sub = |name: &str, sup: &str| format!("class {name} < {sup}\n{impure_eq}end\n");
     let other = format!("class Other\n{impure_eq}end\n");
-    let instance = "class Inst < Base\n  def ==(other: Object) -> Bool = !ENV[\"HOME\"]?.nil?\nend\nclass Loose\n  def ==(other: Object) -> Bool = !ENV[\"HOME\"]?.nil?\nend\n";
+    let instance = "class Inst < Base\n  override def ==(other: Object) -> Bool = !ENV[\"HOME\"]?.nil?\nend\nclass Loose\n  override def ==(other: Object) -> Bool = !ENV[\"HOME\"]?.nil?\nend\n";
     let d = dir();
     write(&d.0, "lib.qz", lib);
     write(&d.0, "lib2.qz", &lib2);
@@ -464,20 +464,20 @@ fn a_call_on_a_class_value_reaches_its_class_side() {
         ),
         // `Type#name` and a program's class method.
         (
-            "class Named < Base\n  def self.name -> String = ENV[\"HOME\"]? || \"?\"\nend\n"
+            "class Named < Base\n  override def self.name -> String = ENV[\"HOME\"]? || \"?\"\nend\n"
                 .to_string(),
             "class K < Base\n  name_base\nend\n",
             String::new(),
             Some("Named.name"),
         ),
         (
-            "class Named\n  def self.name -> String = ENV[\"HOME\"]? || \"?\"\nend\n".to_string(),
+            "class Named\n  override def self.name -> String = ENV[\"HOME\"]? || \"?\"\nend\n".to_string(),
             "class K < Base\n  name_base\nend\n",
             String::new(),
             None,
         ),
         (
-            "class Tagged < Base\n  def self.tag -> String = ENV[\"HOME\"]? || \"?\"\nend\n"
+            "class Tagged < Base\n  override def self.tag -> String = ENV[\"HOME\"]? || \"?\"\nend\n"
                 .to_string(),
             "class K < Base\n  tag_base\nend\n",
             String::new(),
@@ -645,7 +645,7 @@ fn a_call_on_a_class_value_reaches_its_class_side() {
     let app = write(
         &d.0,
         "both.qz",
-        "class P\n  def self.==(other: Object) -> Bool = true\nend\nclass Q < P\nend\nt: Type[P] = Q\nputs t == 1\nu: Type[Object] = Int\nputs u == String\n",
+        "class P\n  override def self.==(other: Object) -> Bool = true\nend\nclass Q < P\nend\nt: Type[P] = Q\nputs t == 1\nu: Type[Object] = Int\nputs u == String\n",
     );
     let (ok, out, err) = quarz(&d.0, &["run", app.to_str().unwrap()], &[]);
     assert!(ok, "{err}");
@@ -913,12 +913,12 @@ fn a_method_with_errors_does_not_run_through_the_runtime() {
     write(
         &d.0,
         "lib.qz",
-        "class B\n  include Comparable[B]\n  def <=>(o: B) -> Int = STDIN.read_bytes(1).size\nend\nclass S\n  def to_s -> String = STDIN.read_bytes(1).to_s\nend\nclass K\n  def ==(o: Object) -> Bool = STDIN.read_bytes(1).size > 0\n  def hash -> Int = 1\nend\nclass Base\n  static def self.sorting -> Void\n    k = [B.new, B.new].sort.size\n    def_class_method(:a) { k }\n  end\n  static def self.interp -> Void\n    k = \"#{S.new}\".size\n    def_class_method(:b) { k }\n  end\n  static def self.hashing -> Void\n    k = {K.new => 1, K.new => 2}.size\n    def_class_method(:c) { k }\n  end\nend\n",
+        "class B\n  include Comparable[B]\n  def <=>(o: B) -> Int = STDIN.read_bytes(1).size\nend\nclass S\n  override def to_s -> String = STDIN.read_bytes(1).to_s\nend\nclass K\n  override def ==(o: Object) -> Bool = STDIN.read_bytes(1).size > 0\n  override def hash -> Int = 1\nend\nclass Base\n  static def self.sorting -> Void\n    k = [B.new, B.new].sort.size\n    def_class_method(:a) { k }\n  end\n  static def self.interp -> Void\n    k = \"#{S.new}\".size\n    def_class_method(:b) { k }\n  end\n  static def self.hashing -> Void\n    k = {K.new => 1, K.new => 2}.size\n    def_class_method(:c) { k }\n  end\nend\n",
     );
     write(
         &d.0,
         "lib_bad.qz",
-        "class Bad\n  def to_s -> String\n    n: Int = \"oops\"\n    \"bad\"\n  end\nend\nclass BadBase\n  static def self.broken -> Void\n    k = \"#{Bad.new}\".size\n    def_class_method(:d) { k }\n  end\nend\n",
+        "class Bad\n  override def to_s -> String\n    n: Int = \"oops\"\n    \"bad\"\n  end\nend\nclass BadBase\n  static def self.broken -> Void\n    k = \"#{Bad.new}\".size\n    def_class_method(:d) { k }\n  end\nend\n",
     );
     for (call, want) in [
         (
@@ -953,7 +953,7 @@ fn a_method_with_errors_does_not_run_through_the_runtime() {
         assert!(err.contains(want), "{call}: {err}");
     }
     // What reaches nothing of the kind still runs.
-    write(&d.0, "lib2.qz", "class Fine\n  def to_s -> String = \"fine\"\nend\nclass Base\n  static def self.fine -> Void\n    k = \"#{Fine.new} #{[3, 1].sort} #{{1 => 2}}\"\n    def_class_method(:e) { k }\n  end\nend\n");
+    write(&d.0, "lib2.qz", "class Fine\n  override def to_s -> String = \"fine\"\nend\nclass Base\n  static def self.fine -> Void\n    k = \"#{Fine.new} #{[3, 1].sort} #{{1 => 2}}\"\n    def_class_method(:e) { k }\n  end\nend\n");
     let app = write(
         &d.0,
         "fine.qz",
@@ -1036,7 +1036,7 @@ fn a_compile_time_refusal_is_not_rescued_by_standard_error() {
                 &d.0,
                 "app.qz",
                 &format!(
-                    "require_relative \"lib\"\nclass Post < Gen\n  def to_s -> String = \"post\"\n  {kind}_{call}(Post.new)\nend\n"
+                    "require_relative \"lib\"\nclass Post < Gen\n  override def to_s -> String = \"post\"\n  {kind}_{call}(Post.new)\nend\n"
                 ),
             );
             let (ok, _, err) = quarz(
@@ -1149,7 +1149,7 @@ fn the_in_place_updates_reach_what_they_compare_by() {
     write(
         &d.0,
         "lib.qz",
-        "class K\n  def ==(o: Object) -> Bool\n    n: Int = \"oops\"\n    true\n  end\n  def hash -> Int = 1\nend\nclass H\n  def ==(o: Object) -> Bool = true\n  def hash -> Int\n    n: Int = \"oops\"\n    1\n  end\nend\nclass Base\n  static def self.adel -> Void\n    [K.new].delete(K.new)\n    def_class_method(:a) { 1 }\n  end\n  static def self.hput -> Void\n    h: Hash[H, Int] = {}\n    h.put(H.new, 1)\n    def_class_method(:b) { 1 }\n  end\n  static def self.hdel -> Void\n    h: Hash[H, Int] = {}\n    h.delete(H.new)\n    def_class_method(:c) { 1 }\n  end\n  static def self.apush -> Void\n    [K.new].push(K.new)\n    def_class_method(:f) { 1 }\n  end\nend\n",
+        "class K\n  override def ==(o: Object) -> Bool\n    n: Int = \"oops\"\n    true\n  end\n  override def hash -> Int = 1\nend\nclass H\n  override def ==(o: Object) -> Bool = true\n  override def hash -> Int\n    n: Int = \"oops\"\n    1\n  end\nend\nclass Base\n  static def self.adel -> Void\n    [K.new].delete(K.new)\n    def_class_method(:a) { 1 }\n  end\n  static def self.hput -> Void\n    h: Hash[H, Int] = {}\n    h.put(H.new, 1)\n    def_class_method(:b) { 1 }\n  end\n  static def self.hdel -> Void\n    h: Hash[H, Int] = {}\n    h.delete(H.new)\n    def_class_method(:c) { 1 }\n  end\n  static def self.apush -> Void\n    [K.new].push(K.new)\n    def_class_method(:f) { 1 }\n  end\nend\n",
     );
     // (Each brought in by a call by name, which the error names, #1037:
     // the native `Array#delete`'s, or the one an in-place update makes.)
@@ -1207,7 +1207,7 @@ fn an_unrelated_helper_named_like_a_runtime_name_does_not_block_a_statement() {
 fn a_method_reached_by_name_is_named_with_the_call() {
     let d = dir();
     write(&d.0, "lib.qz", "class Model\n  static def self.gen -> Void\n    def_method(:title) { \"generated\" }\n  end\n  static def self.ask -> Void\n    s = [1, 2].join(\",\")\n    def_class_method(:asked) { s }\n  end\n  static def self.ask0 -> Void\n    s = C.to_s\n    def_class_method(:asked0) { s }\n  end\nend\n");
-    let app = write(&d.0, "app.qz", "require_relative \"lib\"\nclass First < Model\n  ask\nend\nclass Post < Model\n  gen\nend\nclass Helper\n  def to_s -> String = Post.new.title\nend\nclass Other\n  def to_s -> String = Post.new.title + \"!\"\nend\nputs First.asked\n");
+    let app = write(&d.0, "app.qz", "require_relative \"lib\"\nclass First < Model\n  ask\nend\nclass Post < Model\n  gen\nend\nclass Helper\n  override def to_s -> String = Post.new.title\nend\nclass Other\n  override def to_s -> String = Post.new.title + \"!\"\nend\nputs First.asked\n");
     let (ok, _, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &[]);
     assert!(!ok);
     assert!(
@@ -1231,7 +1231,7 @@ fn a_method_reached_from_one_taken_by_name_names_the_chain() {
     let app = write(
         &d.0,
         "app.qz",
-        "require_relative \"lib\"\nclass First < Model\n  ask\nend\nclass Post < Model\n  gen\nend\nclass J\n  def to_s -> String = R.new.text\nend\nclass R\n  def text -> String = Post.new.title\nend\n",
+        "require_relative \"lib\"\nclass First < Model\n  ask\nend\nclass Post < Model\n  gen\nend\nclass J\n  override def to_s -> String = R.new.text\nend\nclass R\n  def text -> String = Post.new.title\nend\n",
     );
     let (ok, _, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &[]);
     assert!(!ok);
@@ -1249,7 +1249,7 @@ fn a_method_reached_from_one_taken_by_name_names_the_chain() {
 fn a_by_name_error_counts_only_what_the_call_reached() {
     let d = dir();
     write(&d.0, "lib.qz", "class Model\n  static def self.gen -> Void\n    def_method(:title) { \"generated\" }\n  end\n  static def self.ask -> Void\n    s = [1, 2].join(\",\")\n    def_class_method(:asked) { s }\n  end\n  static def self.ask0 -> Void\n    s = C.to_s\n    def_class_method(:asked0) { s }\n  end\nend\n");
-    let app = write(&d.0, "app.qz", "require_relative \"lib\"\nclass Zero < Model\n  ask0\nend\nclass First < Model\n  ask\nend\nclass Post < Model\n  gen\nend\nclass Helper\n  def to_s -> String = Post.new.title\nend\nclass C\n  def self.to_s -> String = Post.new.title\nend\n");
+    let app = write(&d.0, "app.qz", "require_relative \"lib\"\nclass Zero < Model\n  ask0\nend\nclass First < Model\n  ask\nend\nclass Post < Model\n  gen\nend\nclass Helper\n  override def to_s -> String = Post.new.title\nend\nclass C\n  override def self.to_s -> String = Post.new.title\nend\n");
     let (ok, _, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &[]);
     assert!(!ok);
     let line = err
@@ -1282,7 +1282,7 @@ fn a_native_with_real_names_reaches_them() {
         (
             "ask_join",
             "class Model\n  static def self.gen -> Void\n    def_method(:title) { \"generated\" }\n  end\n  static def self.ask_join -> Void\n    s = [J.new].join(\",\")\n    def_class_method(:a) { s }\n  end\nend\n",
-            "class J\n  def to_s -> String = Post.new.title\nend\n",
+            "class J\n  override def to_s -> String = Post.new.title\nend\n",
             "app.qz:3:3: error: `ask_join` did not run: the native `Array#join`, which is taken to call `to_s` by name on the values it is given, may reach `J#to_s` (app.qz:9), a method of that name, which has errors: undefined method `title` for Post",
         ),
         (
@@ -1336,7 +1336,7 @@ fn a_rare_name_reaches_its_methods_from_its_senders() {
         (
             "next",
             "class Model\n  static def self.gen -> Void\n    def_method(:title) { \"generated\" }\n  end\n  static def self.ask -> Void\n    s = N.new.each { |x| x }\n    def_class_method(:a) { s }\n  end\nend\n",
-            "class N < Enumerator[Int]\n  def next -> Int\n    Post.new.title\n    raise StopIteration.new(\"done\")\n  end\nend\n",
+            "class N < Enumerator[Int]\n  override def next -> Int\n    Post.new.title\n    raise StopIteration.new(\"done\")\n  end\nend\n",
             "app.qz:3:3: error: `ask` did not run: the native `Enumerator#each`, which is taken to call `next` by name on the values it is given, may reach `N#next` (app.qz:9), a method of that name, which has errors: undefined method `title` for Post",
         ),
         (
@@ -1414,7 +1414,7 @@ fn an_inherited_hook_runs_in_text_order_and_names_its_chain() {
     assert_eq!(out, "run\n");
     let lib = "class Base\n  static def self.gen -> Void\n    def_method(:title) { \"generated\" }\n  end\n  static def self.inherited -> Void\n    s = [J.new].join(\",\")\n    def_class_method(:asked) { s }\n  end\nend\n";
     write(&d.0, "base.qz", lib);
-    let classes = "class J\n  def to_s -> String = R.new.text\nend\nclass R\n  def text -> String = Post.new.title\nend\n";
+    let classes = "class J\n  override def to_s -> String = R.new.text\nend\nclass R\n  def text -> String = Post.new.title\nend\n";
     let app = write(
         &d.0,
         "main.qz",
@@ -1629,7 +1629,7 @@ fn a_statement_reaches_call_targets_and_their_overrides() {
     let app2 = write(
         &d.0,
         "spec2.qz",
-        "require_relative \"m2\"\nclass Spec < Model\n  def label -> String = Note.new.shown_as\nend\n",
+        "require_relative \"m2\"\nclass Spec < Model\n  override def label -> String = Note.new.shown_as\nend\n",
     );
     let (ok, _, err) = quarz(&d.0, &["check", app2.to_str().unwrap()], &[]);
     assert!(!ok);
@@ -1639,7 +1639,7 @@ fn a_statement_reaches_call_targets_and_their_overrides() {
     );
     // The method's own error is reported, once.
     assert_eq!(
-        err.matches("spec2.qz:3:25: error: undefined method `shown_as` for Note")
+        err.matches("spec2.qz:3:34: error: undefined method `shown_as` for Note")
             .count(),
         1,
         "{err}"
@@ -1650,7 +1650,7 @@ fn a_statement_reaches_call_targets_and_their_overrides() {
     let app3 = write(
         &d.0,
         "spec3.qz",
-        "require_relative \"m2\"\nK = nosuch_thing\nclass Spec < Model\n  def label -> String\n    puts K\n    \"x\"\n  end\nend\n",
+        "require_relative \"m2\"\nK = nosuch_thing\nclass Spec < Model\n  override def label -> String\n    puts K\n    \"x\"\n  end\nend\n",
     );
     let (ok, _, err3) = quarz(
         &d.0,
@@ -1680,13 +1680,13 @@ fn a_statement_reaches_what_dispatch_may_find() {
     for (lib, app, want) in [
         ("module Shape\n  abstract def area -> Int\n  def describe -> String = \"area #{area}\"\nend\nclass Base\n  def area -> Int = 7\nend\nclass Sq < Base\n  include Shape\nend\nclass Model\n  static def self.show(s: Shape) -> Void\n    puts s.describe\n  end\nend\n", "require_relative \"lib\"\nclass Post < Model\n  show Sq.new\nend\n", "area 7\n"),
         ("module Loud\n  def label -> String = \"loud\"\nend\nclass A\n  def label -> String = \"a\"\nend\nclass B < A\n  include Loud\nend\nclass Model\n  static def self.show(k: A) -> Void\n    puts k.label\n  end\nend\n", "require_relative \"lib\"\nclass Post < Model\n  show B.new\nend\n", "loud\n"),
-        ("module Named\n  def self.label -> String = \"base\"\nend\nclass A\n  include Named\nend\nclass B < A\n  def self.label -> String = \"B\"\nend\nclass Model\n  static def self.show(k: Type[A]) -> Void\n    puts k.label\n  end\nend\n", "require_relative \"lib\"\nclass Post < Model\n  show B\nend\n", "B\n"),
-        ("class A\n  def self.name -> String = \"customA\"\nend\nclass Model\n  static def self.show(k: Type[Object]) -> Void\n    puts k.name\n  end\nend\n", "require_relative \"lib\"\nclass Post < Model\n  show A\nend\n", "customA\n"),
+        ("module Named\n  def self.label -> String = \"base\"\nend\nclass A\n  include Named\nend\nclass B < A\n  override def self.label -> String = \"B\"\nend\nclass Model\n  static def self.show(k: Type[A]) -> Void\n    puts k.label\n  end\nend\n", "require_relative \"lib\"\nclass Post < Model\n  show B\nend\n", "B\n"),
+        ("class A\n  override def self.name -> String = \"customA\"\nend\nclass Model\n  static def self.show(k: Type[Object]) -> Void\n    puts k.name\n  end\nend\n", "require_relative \"lib\"\nclass Post < Model\n  show A\nend\n", "customA\n"),
         ("class Model\n  static def self.show -> Void\n    puts type.name\n  end\nend\n", "require_relative \"lib\"\nclass Post < Model\n  def self.type -> Type[Post]\n    puts \"own type\"\n    Post\n  end\n  show\nend\n", "Post\n"),
-        ("module Typed\n  def self.doc(text: String) -> Void\n    puts \"typed #{text}\"\n  end\nend\nclass Model\n  static def self.show -> Void\n    doc(\"x\")\n  end\nend\n", "require_relative \"lib\"\nclass Post < Model\n  include Typed\n  show\nend\n", "typed x\n"),
-        ("class Base\n  def label -> String = \"base\"\nend\nabstract class A < Base\n  abstract def label -> String\nend\nclass B < A\n  def label -> String = \"b\"\nend\nclass Model\n  static def self.show(k: A) -> Void\n    puts k.label\n  end\nend\n", "require_relative \"lib\"\nclass Post < Model\n  show B.new\nend\n", "b\n"),
-        ("module N\n  def label -> String = \"n\"\nend\nclass Base\n  def label -> String = \"base\"\nend\nabstract class A < Base\n  abstract def label -> String\nend\nclass B < A\n  include N\nend\nclass Model\n  static def self.show(k: A) -> Void\n    puts k.label\n  end\nend\n", "require_relative \"lib\"\nclass Post < Model\n  show B.new\nend\n", "n\n"),
-        ("module N\n  def label -> String = \"top\"\nend\nclass Base\n  def label -> String = \"base\"\nend\nabstract class A < Base\n  abstract def label -> String\nend\nclass B < A\nend\nextension B\n  include N\nend\nclass Model\n  static def self.show(k: A) -> Void\n    puts k.label\n  end\nend\n", "require_relative \"lib\"\nclass Post < Model\n  show B.new\nend\n", "top\n"),
+        ("module Typed\n  override def self.doc(text: String) -> Void\n    puts \"typed #{text}\"\n  end\nend\nclass Model\n  static def self.show -> Void\n    doc(\"x\")\n  end\nend\n", "require_relative \"lib\"\nclass Post < Model\n  include Typed\n  show\nend\n", "typed x\n"),
+        ("class Base\n  def label -> String = \"base\"\nend\nabstract class A < Base\n  abstract override def label -> String\nend\nclass B < A\n  override def label -> String = \"b\"\nend\nclass Model\n  static def self.show(k: A) -> Void\n    puts k.label\n  end\nend\n", "require_relative \"lib\"\nclass Post < Model\n  show B.new\nend\n", "b\n"),
+        ("module N\n  def label -> String = \"n\"\nend\nclass Base\n  def label -> String = \"base\"\nend\nabstract class A < Base\n  abstract override def label -> String\nend\nclass B < A\n  include N\nend\nclass Model\n  static def self.show(k: A) -> Void\n    puts k.label\n  end\nend\n", "require_relative \"lib\"\nclass Post < Model\n  show B.new\nend\n", "n\n"),
+        ("module N\n  def label -> String = \"top\"\nend\nclass Base\n  def label -> String = \"base\"\nend\nabstract class A < Base\n  abstract override def label -> String\nend\nclass B < A\nend\nextension B\n  include N\nend\nclass Model\n  static def self.show(k: A) -> Void\n    puts k.label\n  end\nend\n", "require_relative \"lib\"\nclass Post < Model\n  show B.new\nend\n", "top\n"),
     ] {
         let d = dir();
         write(&d.0, "lib.qz", lib);
@@ -1715,7 +1715,7 @@ fn a_class_typed_receiver_bounds_the_overrides_reached() {
     // the body of a module's method so reached has that receiver as its
     // `self` (docs/14 §7): `[[1], [2]].flat_map` reaches neither `Rows`'s
     // `flat_map` nor, in `Enumerable#flat_map`, its `each` (#379).
-    let rows = "class Rows\n  include Enumerable[Int]\n  def each(&: (Int) -> Void) -> Void\n    File.read(\"/etc/hostname\").size.times { |i| yield i }\n  end\n  def flat_map[U](&: (Int) -> Array[U]) -> Array[U]\n    File.read(\"/etc/hostname\")\n    []\n  end\nend\nclass Base\n  def label -> String = \"base\"\nend\nclass B < Base\n  def label -> String = File.read(\"/etc/hostname\")\nend\n";
+    let rows = "class Rows\n  include Enumerable[Int]\n  def each(&: (Int) -> Void) -> Void\n    File.read(\"/etc/hostname\").size.times { |i| yield i }\n  end\n  override def flat_map[U](&: (Int) -> Array[U]) -> Array[U]\n    File.read(\"/etc/hostname\")\n    []\n  end\nend\nclass Base\n  def label -> String = \"base\"\nend\nclass B < Base\n  override def label -> String = File.read(\"/etc/hostname\")\nend\n";
     let d = dir();
     write(
         &d.0,
@@ -1775,7 +1775,7 @@ fn a_class_typed_receiver_bounds_the_overrides_reached() {
         // `self` (#384): its method is walked with the bound of `P#go`'s
         // `self`, here `P3`, whatever the receiver.
         (
-            "static def self.gen -> Void\n    s = P3.new.go(P2.new)\n    def_class_method(:total) { s.size }\n  end\nend\nclass Q\n  def label -> String = \"q\"\n  def go(s: P) -> String = label\nend\nclass H\n  def with(s: P, &b: P.() -> String) -> String = s.instance_exec(&b)\nend\nclass P < Q\n  def go(s: P) -> String = H.new.with(s) { super(s) }\nend\nclass P2 < P\nend\nclass P3 < P\n  def label -> String = File.read(\"/etc/hostname\")",
+            "static def self.gen -> Void\n    s = P3.new.go(P2.new)\n    def_class_method(:total) { s.size }\n  end\nend\nclass Q\n  def label -> String = \"q\"\n  def go(s: P) -> String = label\nend\nclass H\n  def with(s: P, &b: P.() -> String) -> String = s.instance_exec(&b)\nend\nclass P < Q\n  override def go(s: P) -> String = H.new.with(s) { super(s) }\nend\nclass P2 < P\nend\nclass P3 < P\n  override def label -> String = File.read(\"/etc/hostname\")",
             "",
             "P3#label",
         ),
@@ -1915,7 +1915,7 @@ fn a_round_lowers_and_checks_what_its_statement_reaches() {
     // `mark` reaches nothing of `Base`: its round neither lowers nor
     // checks `A#act`, so the check does not run before `helpers` and
     // `mark` is not blamed for it (#387; docs/14 §7).
-    let lib = "class Base\n  def dispatch -> Int = 0\n  def self.make -> Base = new\n  static def self.touch -> Void\n    n = Base.make.dispatch\n    def_class_method(:touched) { n }\n  end\n  static def self.wire -> Void\n    h = method_ref[() -> Int](:act)\n    def_method(:dispatch) { h.bind(self).call }\n  end\nend\nclass Plain\n  static def self.mark -> Void\n    def_class_method(:marked) { 1 }\n  end\nend\nclass HelperGen\n  static def self.helpers -> Void\n    def_class_method(:helper) { 1 }\n  end\nend\n";
+    let lib = "class Base\n  def dispatch -> Int = 0\n  def self.make -> Base = new\n  static def self.touch -> Void\n    n = Base.make.dispatch\n    def_class_method(:touched) { n }\n  end\n  static def self.wire -> Void\n    h = method_ref[() -> Int](:act)\n    def_method(:dispatch, override: true) { h.bind(self).call }\n  end\nend\nclass Plain\n  static def self.mark -> Void\n    def_class_method(:marked) { 1 }\n  end\nend\nclass HelperGen\n  static def self.helpers -> Void\n    def_class_method(:helper) { 1 }\n  end\nend\n";
     let d = dir();
     write(&d.0, "lib.qz", lib);
     let app = write(
@@ -1961,7 +1961,7 @@ fn a_statement_reaches_dispatch_one_step() {
     // errors does not block the statement.
     for (lib, app, want) in [
         ("module Loud\n  def label -> String = \"loud\"\nend\nclass A\n  def label -> String = \"a\"\nend\nclass B < A\n  include Loud\nend\nclass Model\n  static def self.show(k: A) -> Void\n    s = k.label\n    def_method(:shown_as) { s }\n  end\nend\n", "require_relative \"lib\"\nclass Note < Model\n  show B.new\nend\nclass Spec\n  def label -> String = Note.new.shown_as\nend\np Spec.new.label\n", "\"loud\"\n"),
-        ("class Base\n  def label -> String = \"base\"\nend\nclass B < Base\n  def label -> String = \"b+\" + super\nend\nclass Model\n  static def self.show(k: B) -> Void\n    s = k.label\n    def_method(:shown_as) { s }\n  end\nend\n", "require_relative \"lib\"\nclass Note < Model\n  show B.new\nend\nclass Spec < Base\n  def label -> String = Note.new.shown_as\nend\np Spec.new.label\n", "\"b+base\"\n"),
+        ("class Base\n  def label -> String = \"base\"\nend\nclass B < Base\n  override def label -> String = \"b+\" + super\nend\nclass Model\n  static def self.show(k: B) -> Void\n    s = k.label\n    def_method(:shown_as) { s }\n  end\nend\n", "require_relative \"lib\"\nclass Note < Model\n  show B.new\nend\nclass Spec < Base\n  override def label -> String = Note.new.shown_as\nend\np Spec.new.label\n", "\"b+base\"\n"),
     ] {
         let d = dir();
         write(&d.0, "lib.qz", lib);
@@ -2057,7 +2057,7 @@ fn overrides_of_object_methods_and_doc_examples() {
     let app = write(
         &d.0,
         "tos.qz",
-        "require_relative \"show\"\nclass Bad\n  def initialize; end\n  def to_s -> String = File.read(\"/etc/hostname\")\nend\nclass P < Model\n  show Bad.new\nend\n",
+        "require_relative \"show\"\nclass Bad\n  def initialize; end\n  override def to_s -> String = File.read(\"/etc/hostname\")\nend\nclass P < Model\n  show Bad.new\nend\n",
     );
     let (ok, _, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &[]);
     assert!(!ok);
@@ -2099,7 +2099,7 @@ fn a_statement_reaching_code_with_errors_does_not_run() {
     write(
         &d.0,
         "lib.qz",
-        "class Model\n  static def self.go(x: Object) -> Void = puts x.to_s\nend\nclass Broken\n  def initialize; end\n  def to_s -> String\n    n: Int = \"not an int\"\n    (n + 1).to_s\n  end\nend\n",
+        "class Model\n  static def self.go(x: Object) -> Void = puts x.to_s\nend\nclass Broken\n  def initialize; end\n  override def to_s -> String\n    n: Int = \"not an int\"\n    (n + 1).to_s\n  end\nend\n",
     );
     let app = write(
         &d.0,
@@ -2397,7 +2397,7 @@ fn a_round_reaches_the_names_the_runtime_calls_for_its_reach() {
     // through `Array#join`, a native calling `to_s` by name, `Pt#with` the
     // `initialize` taking the fields, and a construction the
     // `deinitialize`s: all lowered for the run.
-    let lib = "class Plain\n  static def self.mark -> Void\n    def_class_method(:marked) { 1 }\n  end\nend\nclass HelperGen\n  static def self.helpers -> Void\n    def_class_method(:helper) { 1 }\n  end\nend\nclass Thing\n  def to_s -> String = \"t\"\n  def deinitialize -> Void\n    x = 1\n  end\nend\ndata Pt(x: Int, y: Int)\n  def initialize(x: Int, y: Int)\n    @x = x * 10\n    @y = y\n  end\n  def initialize(s: String)\n    @x = s.size\n    @y = 0\n  end\nend\nclass Joiner\n  static def self.join_things -> Void\n    s = [Thing.new, Thing.new].join(\",\")\n    q = Pt.new(\"abc\").with(y: 2)\n    def_class_method(:joined) { s }\n    def_class_method(:pt) { q.x }\n  end\nend\n";
+    let lib = "class Plain\n  static def self.mark -> Void\n    def_class_method(:marked) { 1 }\n  end\nend\nclass HelperGen\n  static def self.helpers -> Void\n    def_class_method(:helper) { 1 }\n  end\nend\nclass Thing\n  override def to_s -> String = \"t\"\n  def deinitialize -> Void\n    x = 1\n  end\nend\ndata Pt(x: Int, y: Int)\n  def initialize(x: Int, y: Int)\n    @x = x * 10\n    @y = y\n  end\n  def initialize(s: String)\n    @x = s.size\n    @y = 0\n  end\nend\nclass Joiner\n  static def self.join_things -> Void\n    s = [Thing.new, Thing.new].join(\",\")\n    q = Pt.new(\"abc\").with(y: 2)\n    def_class_method(:joined) { s }\n    def_class_method(:pt) { q.x }\n  end\nend\n";
     let d = dir();
     write(&d.0, "lib.qz", lib);
     let app = write(
@@ -2413,7 +2413,7 @@ fn a_round_reaches_the_names_the_runtime_calls_for_its_reach() {
     let app = write(
         &d.0,
         "app.qz",
-        "require_relative \"lib\"\nclass Bad\n  def to_s -> String = H.helper.to_s\nend\nclass J < Joiner\n  join_things\nend\nclass H < HelperGen\n  helpers\nend\np J.joined\n",
+        "require_relative \"lib\"\nclass Bad\n  override def to_s -> String = H.helper.to_s\nend\nclass J < Joiner\n  join_things\nend\nclass H < HelperGen\n  helpers\nend\np J.joined\n",
     );
     let (ok, _, err) = quarz(&d.0, &["run", app.to_str().unwrap()], &[]);
     assert!(!ok);
@@ -2462,7 +2462,7 @@ fn a_class_end_hook_reaches_what_the_class_statements_left_out() {
     let app = write(
         &d.0,
         "app.qz",
-        "require_relative \"lib\"\nclass C < Endpoint\n  plug 1\n  def to_s -> String = \"C!\"\nend\np C.shown\n",
+        "require_relative \"lib\"\nclass C < Endpoint\n  plug 1\n  override def to_s -> String = \"C!\"\nend\np C.shown\n",
     );
     run_and_build(&d.0, &app, "\"C!\"\n");
 }
@@ -2474,7 +2474,7 @@ fn a_super_in_a_block_with_a_receiver_runs_on_the_methods_self() {
     // or as a function of its own (given to `H#with`), and the
     // compile-time reach bounds it by the method's `self` (#384): `P2`'s
     // `go` reaches `Q#label`, not `P3#label`, which the receiver has.
-    let classes = "class Q\n  def label -> String = \"q\"\n  def go(s: P) -> String = label\n  def go2(s: P) -> String = label\nend\nclass H\n  def with(s: P, &b: P.() -> String) -> String = s.instance_exec(&b)\nend\nclass P < Q\n  def go(s: P) -> String = s.instance_exec { super(s) }\n  def go2(s: P) -> String = H.new.with(s) { super(s) }\nend\nclass P2 < P\nend\nclass P3 < P\n  def label -> String = File.read(\"/etc/hostname\")\nend\n";
+    let classes = "class Q\n  def label -> String = \"q\"\n  def go(s: P) -> String = label\n  def go2(s: P) -> String = label\nend\nclass H\n  def with(s: P, &b: P.() -> String) -> String = s.instance_exec(&b)\nend\nclass P < Q\n  override def go(s: P) -> String = s.instance_exec { super(s) }\n  override def go2(s: P) -> String = H.new.with(s) { super(s) }\nend\nclass P2 < P\nend\nclass P3 < P\n  override def label -> String = File.read(\"/etc/hostname\")\nend\n";
     for (call, ok_expected) in [
         ("P2.new.go(P3.new) + P2.new.go2(P3.new)", true),
         ("P3.new.go(P2.new)", false),
@@ -3030,7 +3030,7 @@ fn class_def_calls_through_a_union_receiver() {
     write(
         &d.0,
         "lib.qz",
-        "class Runner\n  def def_method[R](name: Symbol, &body: () -> R) -> R = body.call\n  def name -> String = \"runner\"\n  def to_s -> String = \"runner\"\n  def at_class_end(key: Symbol, &hook: () -> Void) -> Void = nil\n  def method_ref[F](name: Symbol) -> String = \"ref\"\nend\nclass Base\n  def go -> Int = 7\n  static def self.gen(flag: Bool) -> Void\n    r = flag ? self : Runner.new\n    puts r.to_s, r.name\n    r.def_method(:hostname) { \"h\" }\n    r.at_class_end(:ended) { nil }\n    h = r.method_ref[() -> Int](:go)\n    puts h.is_a?(String) ? \"string ref\" : \"method ref\"\n    q = flag ? self : Runner.new\n    q.instance_exec { def_method(:c) { 3 } }\n  end\nend\n",
+        "class Runner\n  def def_method[R](name: Symbol, &body: () -> R) -> R = body.call\n  def name -> String = \"runner\"\n  override def to_s -> String = \"runner\"\n  def at_class_end(key: Symbol, &hook: () -> Void) -> Void = nil\n  def method_ref[F](name: Symbol) -> String = \"ref\"\nend\nclass Base\n  def go -> Int = 7\n  static def self.gen(flag: Bool) -> Void\n    r = flag ? self : Runner.new\n    puts r.to_s, r.name\n    r.def_method(:hostname) { \"h\" }\n    r.at_class_end(:ended) { nil }\n    h = r.method_ref[() -> Int](:go)\n    puts h.is_a?(String) ? \"string ref\" : \"method ref\"\n    q = flag ? self : Runner.new\n    q.instance_exec { def_method(:c) { 3 } }\n  end\nend\n",
     );
     let app = write(
         &d.0,
@@ -3086,7 +3086,7 @@ fn a_union_of_a_class_def_and_a_related_class_object_is_narrowed_first() {
     // answer alike (`name`), `is_a?` to narrow, and an unrelated class
     // object (#490) are accepted.
     let d = dir();
-    let lib = "class Sub < Base\n  def self.def_method[R](name: Symbol, &body: () -> R) -> R\n    puts \"Sub.def_method\"\n    body.call\n  end\n  def self.type -> Type[Sub] = Sub\nend\nmodule M\n  def m -> Int = 1\n  def self.def_method[R](name: Symbol, &body: () -> R) -> R = body.call\nend\nclass Runner\n  include M\n  def self.def_method[R](name: Symbol, &body: () -> R) -> R\n    puts \"Runner.def_method\"\n    body.call\n  end\nend\n";
+    let lib = "class Sub < Base\n  def self.def_method[R](name: Symbol, &body: () -> R) -> R\n    puts \"Sub.def_method\"\n    body.call\n  end\n  def self.type -> Type[Sub] = Sub\nend\nmodule M\n  def m -> Int = 1\n  def self.def_method[R](name: Symbol, &body: () -> R) -> R = body.call\nend\nclass Runner\n  include M\n  override def self.def_method[R](name: Symbol, &body: () -> R) -> R\n    puts \"Runner.def_method\"\n    body.call\n  end\nend\n";
     let refused = [
         (
             "r = flag ? Sub : self\n    r.def_method(:a) { 1 }",
@@ -3315,7 +3315,7 @@ const KEPT_LIB: &str = r##"class Gen
     def_field(:hits, Int, 3, reader: true)
   end
   static def self.gen_name -> Void
-    def_class_method(:name) { "custom" }
+    def_class_method(:name, override: true) { "custom" }
   end
   static def self.nothing -> Void
   end
@@ -3352,7 +3352,7 @@ class B < A
   gen_m
 end
 class C < B
-  def m -> String = "C" + super
+  override def m -> String = "C" + super
 end
 class D < B
 end

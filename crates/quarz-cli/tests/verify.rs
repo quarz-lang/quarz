@@ -1263,7 +1263,7 @@ class A
   end
 end
 class B < A
-  def with(&blk: () -> Int) -> Int
+  override def with(&blk: () -> Int) -> Int
     yield + 1
   end
 end
