@@ -121,19 +121,21 @@ jobs:
         run: cargo build --workspace
       # The test files in two shards, every file in exactly one (by its
       # name, so a new file moves no other); the first shard also runs the
-      # documentation's examples, the second every other test of the
-      # binary (`--skip`, so a test added there runs without a change
-      # here). `--nocapture` shows each shard's files and their times.
+      # documentation's examples and the count of every file's tests
+      # (`std_test_holds_its_tests`, which no shard sees whole), the
+      # second every other test of the binary (`--skip`, so a test added
+      # there runs without a change here). `--nocapture` shows each
+      # shard's files and their times.
       - name: Test std.rs (shard 1 of 2)
         if: steps.changes.outputs.run == 'true' && matrix.part == 'std-1'
         env:
           QUARZ_TEST_SHARD: "1/2"
-        run: cargo test -p quarz-cli --test std -- --nocapture --exact on_the_vm compiled the_standard_librarys_examples_and_links
+        run: cargo test -p quarz-cli --test std -- --nocapture --exact on_the_vm compiled the_standard_librarys_examples_and_links std_test_holds_its_tests
       - name: Test std.rs (shard 2 of 2)
         if: steps.changes.outputs.run == 'true' && matrix.part == 'std-2'
         env:
           QUARZ_TEST_SHARD: "2/2"
-        run: cargo test -p quarz-cli --test std -- --nocapture --skip the_standard_librarys_examples_and_links
+        run: cargo test -p quarz-cli --test std -- --nocapture --skip the_standard_librarys_examples_and_links --skip std_test_holds_its_tests
       # The examples of the guide at quarz.dev (quarz-lang/quarz.dev's
       # `scripts/check_guide.qz`, run on the site's main) with this
       # change's `quarz`, the one the step above built (#1008). A warning,

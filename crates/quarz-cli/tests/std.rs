@@ -128,9 +128,10 @@ fn shard_files() -> Vec<String> {
 }
 
 /// At least as many tests as std/test held when this was written: a file
-/// whose tests are no longer found fails. (Checked on the whole set: a
-/// shard holds some.)
-const STD_TESTS: usize = 461;
+/// whose tests are no longer found fails. Checked on the whole set, by
+/// `each_test_file` without a shard and by `std_test_holds_its_tests`,
+/// which CI runs in the first shard (#1265).
+const STD_TESTS: usize = 1046;
 
 /// Each test file in a process of its own; every test found and passed,
 /// each file running some.
@@ -162,6 +163,32 @@ fn each_test_file(release: bool) {
         None => assert!(tests >= STD_TESTS, "{tests} tests in std/test"),
         Some((k, n)) => assert!(!files.is_empty() && tests > 0, "shard {k}/{n}: no tests"),
     }
+}
+
+/// Every test file's tests, counted without running them (`quarz test
+/// --list`, about 40 s of checking in a debug build): at least
+/// `STD_TESTS`. CI runs the files in two shards (#1265), neither of which
+/// sees them all, and this in the first.
+#[test]
+fn std_test_holds_its_tests() {
+    let out = Command::new(env!("CARGO_BIN_EXE_quarz"))
+        .args(["test", "--list", "std/test"])
+        .current_dir(root())
+        .env("QUARZ_THREADS", "1")
+        .output()
+        .expect("run quarz test --list");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "quarz test --list std/test:\n{stdout}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // (One line per test, `Class#name`, a parameterized one's case too.)
+    let tests = stdout
+        .lines()
+        .filter(|l| l.starts_with(|c: char| c.is_ascii_uppercase()) && l.contains('#'))
+        .count();
+    assert!(tests >= STD_TESTS, "{tests} tests in std/test");
 }
 
 #[test]
