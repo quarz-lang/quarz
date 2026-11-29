@@ -86,7 +86,8 @@ def keep -> String
 end
 puts(keep)
 
-# Left by an exception: finalized at the next call's end.
+# Left by an exception: finalized as the exception leaves the method,
+# before the handler that rescues it (docs/03 §4, #1232).
 def boom -> Void
   r = R.new("boom")
   pr = -> { r.name }

@@ -540,6 +540,114 @@ puts "jobs=#{Tool.parse(ARGV).jobs}"
     );
 }
 
+/// `src` run interpreted and compiled from a temporary directory:
+/// (status, stdout, stderr) for each.
+fn run_both(name: &str, src: &str) -> Vec<(Option<i32>, String, String)> {
+    let dir = std::env::temp_dir().join(format!("quarz-run-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{name}.qz"));
+    std::fs::write(&path, src).unwrap();
+    let exe = dir.join(name);
+    let built = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+        .arg("build")
+        .arg("-o")
+        .arg(&exe)
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+        .arg("run")
+        .arg(&path)
+        .output()
+        .unwrap();
+    let compiled = std::process::Command::new(&exe).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    [ran, compiled]
+        .into_iter()
+        .map(|o| {
+            (
+                o.status.code(),
+                String::from_utf8_lossy(&o.stdout).into_owned(),
+                String::from_utf8_lossy(&o.stderr).into_owned(),
+            )
+        })
+        .collect()
+}
+
+const DEINIT_R: &str = "class R\n  @name: String\n  def initialize(@name: String); end\n  def name -> String = @name\n  def deinitialize -> Void\n    puts \"fin #{@name}\"\n  end\nend\ndef noop(&blk: () -> Void) -> Void\n  blk.call\nend\n";
+
+/// A method left by an exception nobody catches: its local is finalized
+/// as the exception leaves it, before `at_exit` and the program's end
+/// (docs/03 §4, #1232).
+#[test]
+fn an_uncaught_exception_finalizes_the_methods_it_leaves() {
+    let src = format!(
+        "{DEINIT_R}at_exit {{ puts \"at_exit\" }}\ndef boom -> Int\n  a = R.new(\"boom\")\n  noop {{ }}\n  raise TypeError, \"uncaught\"\nend\nboom\n"
+    );
+    for (code, out, err) in run_both("uncaught", &src) {
+        assert_eq!(code, Some(1));
+        assert_eq!(out, "fin boom\nat_exit\n");
+        assert!(err.contains("TypeError: uncaught"), "{err}");
+    }
+}
+
+/// A stack exhaustion's way out defers the queue (`Interp::defers_finalize`,
+/// #1232): each frame's object is finalized once the error is rescued, at
+/// a shallow depth, none at the depth the stack ran out at (where its
+/// `deinitialize` would overflow again and be reported). `DONE` is
+/// `MADE` + 1: the deepest frame made its object, then overflowed in
+/// `MADE.update`.
+#[test]
+fn a_stack_exhaustion_defers_deinitialize_until_rescued() {
+    let src = "MADE = Atom[Int].new(0)\nDONE = Atom[Int].new(0)\nclass W\n  def deinitialize -> Void\n    DONE.update { |c| c + 1 }\n  end\nend\ndef rec(n: Int) -> Int\n  w = W.new\n  MADE.update { |c| c + 1 }\n  rec(n + 1) + 1\nend\nbegin\n  rec(0)\nrescue SystemStackError\n  puts \"rescued\"\nend\nputs \"after\"\np DONE.get - MADE.get\n";
+    for (code, out, err) in run_both("stack", src) {
+        assert_eq!(code, Some(0), "{err}");
+        assert_eq!(out, "rescued\nafter\n1\n");
+        assert!(!err.contains("warning"), "{err}");
+    }
+}
+
+/// A `deinitialize` that waits, run as a `Task.timeout` cancels its task
+/// (#1232): it runs as the cancellation leaves the method, in the
+/// cancelled task, so its wait raises `Task::Cancelled` at once (docs/04:
+/// a wait in a cancelled task is interrupted), reported as a warning; the
+/// timeout still ends promptly. (Before #1232 it ran later, in the task
+/// that called `Task.timeout`, and completed.)
+#[test]
+fn a_waiting_deinitialize_in_a_cancelled_task_is_interrupted() {
+    let src = "class W\n  @name: String\n  def initialize(@name: String); end\n  def deinitialize -> Void\n    puts \"deinit #{@name} start\"\n    Task.sleep(5.ms)\n    puts \"deinit #{@name} done\"\n  end\nend\ndef noop(&blk: () -> Void) -> Void\n  blk.call\nend\ndef hold -> Void\n  w = W.new(\"held\")\n  noop { }\n  Task.sleep(1.second)\n  puts \"not reached\"\nend\nbegin\n  Task.timeout(10.ms) { hold }\nrescue Task::Timeout\n  puts \"timed out\"\nend\nputs \"after\"\n";
+    for (code, out, err) in run_both("cancel", src) {
+        assert_eq!(code, Some(0), "{err}");
+        assert_eq!(out, "deinit held start\ntimed out\nafter\n");
+        assert!(
+            err.contains("warning: deinitialize raised Task::Cancelled"),
+            "{err}"
+        );
+    }
+}
+
+/// During a `Task.timeout` unwind a `deinitialize` meets a wait as the
+/// method's own `ensure` does (docs/04, #1232): an `ensure`'s sleep is
+/// interrupted, one inside `Task.uncancellable` completes, and so does a
+/// `deinitialize`'s inside `Task.uncancellable`, before the timeout
+/// returns.
+#[test]
+fn a_deinitialize_meets_a_cancellation_as_an_ensure_does() {
+    let src = "class W\n  def deinitialize -> Void\n    puts \"deinit start\"\n    Task.uncancellable { Task.sleep(5.ms) }\n    puts \"deinit done\"\n  end\nend\ndef noop(&blk: () -> Void) -> Void\n  blk.call\nend\ndef ens -> Void\n  begin\n    Task.sleep(1.second)\n  ensure\n    puts \"ensure start\"\n    begin\n      Task.sleep(5.ms)\n      puts \"ensure done\"\n    rescue Task::Cancelled\n      puts \"ensure interrupted\"\n    end\n  end\nend\ndef ens_unc -> Void\n  begin\n    Task.sleep(1.second)\n  ensure\n    Task.uncancellable { Task.sleep(5.ms) }\n    puts \"uncancellable ensure done\"\n  end\nend\ndef deinit_unc -> Void\n  w = W.new\n  noop { }\n  Task.sleep(1.second)\nend\n[:ens, :ens_unc, :deinit_unc].each do |which|\n  begin\n    Task.timeout(10.ms) do\n      case which\n      when :ens then ens\n      when :ens_unc then ens_unc\n      else deinit_unc\n      end\n    end\n  rescue Task::Timeout\n    puts \"timed out #{which}\"\n  end\nend\n";
+    for (code, out, err) in run_both("ensure_cancel", src) {
+        assert_eq!(code, Some(0), "{err}");
+        assert_eq!(
+            out,
+            "ensure start\nensure interrupted\ntimed out ens\nuncancellable ensure done\ntimed out ens_unc\ndeinit start\ndeinit done\ntimed out deinit_unc\n"
+        );
+    }
+}
+
 /// A `return` from a kept block called after its method returned has no
 /// method to leave: the program ends with an error that says so.
 #[test]

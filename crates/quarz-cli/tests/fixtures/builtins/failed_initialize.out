@@ -1,36 +1,36 @@
 before the fields
-  rescued before
   deinitialize half's res
+  rescued before
 after the fields
-  rescued after
   deinitialize half 1
   deinitialize half's res
+  rescued after
 before super
   rescued before super
 in the superclass, after its fields
+  deinitialize Sub
   rescued in base
-  deinitialize Sub
 after super
-  rescued after super
   deinitialize Sub
+  rescued after super
 nothing to assign
-  rescued free
   deinitialize free
+  rescued free
 assigned by the parameters
-  rescued params
   deinitialize params 5
+  rescued params
 assigned on both branches
-  rescued branches
   deinitialize branches 2
+  rescued branches
 completed by an ensure
-  rescued ensured
   deinitialize ensured 3
+  rescued ensured
 completed in the body
-  rescued rescued
   deinitialize rescued 3 1
-completed by the rescue and the ensure
   rescued rescued
+completed by the rescue and the ensure
   deinitialize rescued 3 2
+  rescued rescued
 a field default
   rescued index 9 out of bounds (size 2)
 break before the fields

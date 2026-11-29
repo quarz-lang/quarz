@@ -1892,15 +1892,27 @@ impl Interp {
         }
     }
 
-    /// After a call returned and its activation was taken apart: its
+    /// After a call ended and its activation was taken apart: its
     /// receiver, arguments and frame (what blocks captured) are released
     /// only now, past `run_func`'s check, so their `deinitialize`s run
-    /// here (not on an exception's way out, as there).
+    /// here. On a flow's way out too (an exception, `break`, `return`):
+    /// the method's scope has ended, so its releases run before whatever
+    /// catches the flow (docs/03 §4, #1232), but for a stack exhaustion
+    /// (`defers_finalize`).
     #[inline(always)]
     pub(crate) fn call_ended(&self, r: &EvalResult) {
-        if crate::deinit::enabled() && r.is_ok() {
+        if crate::deinit::enabled() && !matches!(r, Err(flow) if self.defers_finalize(flow)) {
             self.finalize_pending();
         }
+    }
+
+    /// Whether the `deinitialize`s waiting must wait longer while `flow`
+    /// goes out: a stack exhaustion's (`SystemStackError`), where they
+    /// would run at the depth the stack ran out at and might overflow it
+    /// again. They run at the next point past it, as every release did
+    /// before #1232.
+    pub(crate) fn defers_finalize(&self, flow: &Flow) -> bool {
+        matches!(flow, Flow::Raise(e) if self.class_of(e) == self.program.exc.system_stack)
     }
 
     /// Run a unit's top level (or a REPL input in the persistent frame).

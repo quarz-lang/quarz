@@ -1,0 +1,57 @@
+-- static one
+fin static one
+rescued
+-- static two
+fin static two a
+fin static two b
+rescued
+-- static ens
+ensure
+fin static ens
+rescued
+-- dynamic one
+fin dynamic one
+rescued
+-- dynamic two
+fin dynamic two a
+fin dynamic two b
+rescued
+-- dynamic ens
+ensure
+fin dynamic ens
+rescued
+-- call one
+fin call one
+rescued
+-- call two
+fin call two a
+fin call two b
+rescued
+-- call ens
+ensure
+fin call ens
+rescued
+-- yield one
+fin yield one
+rescued
+-- yield two
+fin yield two a
+fin yield two b
+rescued
+-- yield ens
+ensure
+fin yield ens
+rescued
+fin hold
+5
+fin hold
+7
+fin breaker 2
+9
+fin breaker 2
+rescued
+fin bad
+rescued x
+cause: none
+rescued outer
+end

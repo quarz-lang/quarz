@@ -835,17 +835,11 @@ pub(crate) fn gen_function<B: Builder>(
         b.switch_to_block(next);
     }
     // What the registers held is finalized as the function ends (as the
-    // interpreter does when a function returns), unless a flow is on
-    // its way out.
+    // interpreter does when a function returns), on a flow's way out too:
+    // the function's scope has ended (docs/03 §4, #1232). `qz_finalize`
+    // sets the parked flow aside meanwhile.
     if let Some(finalize) = finalize_fn {
-        let ok_b = b.create_block();
-        let done_b = b.create_block();
-        let ok = b.icmp_imm(IntCC::Equal, status, 0);
-        b.brif(ok, ok_b, &[], done_b, &[]);
-        b.switch_to_block(ok_b);
         b.call(finalize, &[rt]);
-        b.jump(done_b, &[]);
-        b.switch_to_block(done_b);
     }
     match typed_exit {
         Some((te, ..)) => b.jump(te, &[status]),
