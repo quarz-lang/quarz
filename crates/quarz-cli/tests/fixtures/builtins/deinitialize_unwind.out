@@ -52,4 +52,6 @@ fin breaker 2
 rescued
 fin bad
 rescued x
+cause: none
+rescued outer
 end

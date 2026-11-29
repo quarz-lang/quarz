@@ -631,6 +631,23 @@ fn a_waiting_deinitialize_in_a_cancelled_task_is_interrupted() {
     }
 }
 
+/// During a `Task.timeout` unwind a `deinitialize` meets a wait as the
+/// method's own `ensure` does (docs/04, #1232): an `ensure`'s sleep is
+/// interrupted, one inside `Task.uncancellable` completes, and so does a
+/// `deinitialize`'s inside `Task.uncancellable`, before the timeout
+/// returns.
+#[test]
+fn a_deinitialize_meets_a_cancellation_as_an_ensure_does() {
+    let src = "class W\n  def deinitialize -> Void\n    puts \"deinit start\"\n    Task.uncancellable { Task.sleep(5.ms) }\n    puts \"deinit done\"\n  end\nend\ndef noop(&blk: () -> Void) -> Void\n  blk.call\nend\ndef ens -> Void\n  begin\n    Task.sleep(1.second)\n  ensure\n    puts \"ensure start\"\n    begin\n      Task.sleep(5.ms)\n      puts \"ensure done\"\n    rescue Task::Cancelled\n      puts \"ensure interrupted\"\n    end\n  end\nend\ndef ens_unc -> Void\n  begin\n    Task.sleep(1.second)\n  ensure\n    Task.uncancellable { Task.sleep(5.ms) }\n    puts \"uncancellable ensure done\"\n  end\nend\ndef deinit_unc -> Void\n  w = W.new\n  noop { }\n  Task.sleep(1.second)\nend\n[:ens, :ens_unc, :deinit_unc].each do |which|\n  begin\n    Task.timeout(10.ms) do\n      case which\n      when :ens then ens\n      when :ens_unc then ens_unc\n      else deinit_unc\n      end\n    end\n  rescue Task::Timeout\n    puts \"timed out #{which}\"\n  end\nend\n";
+    for (code, out, err) in run_both("ensure_cancel", src) {
+        assert_eq!(code, Some(0), "{err}");
+        assert_eq!(
+            out,
+            "ensure start\nensure interrupted\ntimed out ens\nuncancellable ensure done\ntimed out ens_unc\ndeinit start\ndeinit done\ntimed out deinit_unc\n"
+        );
+    }
+}
+
 /// A `return` from a kept block called after its method returned has no
 /// method to leave: the program ends with an error that says so.
 #[test]

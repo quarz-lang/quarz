@@ -282,4 +282,28 @@ begin
 rescue TypeError => e
   puts "rescued #{e.message}"
 end
+# A `raise` inside a `deinitialize` run while another exception goes
+# out has no `cause`: it runs in no `rescue` or `ensure` clause (docs/06).
+class Causer
+  def deinitialize -> Void
+    begin
+      raise ArgumentError, "inner"
+    rescue ArgumentError => e
+      c = e.cause
+      puts "cause: #{c.nil? ? "none" : c.message}"
+    end
+  end
+end
+class KC
+  def hold(&blk: () -> Int) -> Int
+    a = Causer.new
+    noop { }
+    blk.call
+  end
+end
+begin
+  KC.new.hold { raise TypeError, "outer" }
+rescue TypeError
+  puts "rescued outer"
+end
 puts "end"

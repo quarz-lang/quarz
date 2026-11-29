@@ -3,6 +3,8 @@
 # assigned), as Swift's `deinit` after an `init` fails in its second
 # phase (docs/03 §4). Before that point nothing has seen the object, and
 # the fields already assigned go as any value does.
+# What runs, runs as the exception leaves `new`, before the caller's
+# `rescue` (#1232).
 class Res
   @name: String
   def initialize(@name: String)
