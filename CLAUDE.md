@@ -27,7 +27,7 @@ is in doubt and why.
 
 ```sh
 cargo build                     # before cargo test: the AOT tests link target/debug/libquarz_vm.a
-cargo test                      # several minutes; run it in the background
+cargo test                      # the full suite: CI's; locally only to reproduce a CI failure
 cargo clippy --all-targets -- -D warnings
 cargo fmt --all -- --check
 cargo +<rust-version> check --workspace --all-targets   # the MSRV in Cargo.toml
@@ -53,8 +53,14 @@ the area's binaries (`cargo test -p quarz-cli --test diagnostics` and
 full `cargo test` is CI's, which must be green before the pull request
 leaves draft. Any other change that alters a path existing programs
 run (an edited function or match arm in a shared file, `value.rs`, the
-checker, lowering or the IR passes) runs the full `cargo test` locally
-as above. The pull request says which case it was.
+checker, lowering or the IR passes) runs locally every test binary of
+the crates it touches and of the areas it reaches (the list below), not
+only the tests it edited, with clippy, rustfmt and the MSRV check; the
+full `cargo test` is CI's, which must be green before the pull request
+leaves draft, its test steps taking what main's take on a runner of the
+same speed (compare the `Build` step's duration). The full suite runs
+locally only to reproduce a CI failure. The pull request says which
+case it was.
 
 CI's `Test (std)` job also runs quarz.dev's guide examples
 (`scripts/check_guide.qz`) with the branch's `quarz` and reports failing
@@ -62,8 +68,7 @@ blocks as a warning in its summary, without failing the pull request: a
 change that breaks one on purpose is followed by a quarz.dev pull
 request updating it, opened beside this one.
 
-While iterating, run the test binary for the area, and the full run
-only at the end when the case above calls for it: `cargo test -p
+The test binary for each area: `cargo test -p
 quarz-cli --test std` for the language and standard library
 (interpreted and compiled), `--test build` for codegen and the runtime
 compiled programs call, `--test builtins` for fixtures on the VM,
