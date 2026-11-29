@@ -4999,7 +4999,19 @@ impl World {
         self.with_active(self.declaration_view(owner), || self.overrides_here(m))
     }
 
-    /// Of the methods `m` replaces (`overrides`, the relation itself),
+    /// The entries of `overrides(m)`, the relation itself, that take part
+    /// in dispatch: not an extension's own method, which is chosen
+    /// statically where its extension is active (docs/01 §7) and which
+    /// the relation pairs only to order overloads. What `override` speaks
+    /// of, written (`check_override_words`) or generated
+    /// (`generated_override`).
+    pub fn dispatched_overrides(&self, m: MethodId) -> Vec<MethodId> {
+        let mut entries = self.overrides(m);
+        entries.retain(|&o| self.method(o).extension.is_none());
+        entries
+    }
+
+    /// Of the methods `m` replaces (`dispatched_overrides`),
     /// those that need `m` to say `override` (docs/01 §3, #552): a filter
     /// over that relation's entries, not a relation of its own. It keeps
     /// an entry that has a body (a native's counts) and that `m`'s owner
@@ -5028,7 +5040,7 @@ impl World {
         {
             return Vec::new();
         }
-        let mut replaced = self.overrides(m);
+        let mut replaced = self.dispatched_overrides(m);
         if replaced.is_empty() {
             return replaced;
         }

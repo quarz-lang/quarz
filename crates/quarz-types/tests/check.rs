@@ -5306,6 +5306,20 @@ fn override_says_a_method_replaces_an_inherited_one() {
         "class A\nend\nextension A\n  override def h -> Int = 2\nend",
         "`override def h`: an extension's own methods replace nothing (docs/01 §7)",
     );
+    // An extension's own method takes no part in dispatch: a method
+    // "over" it replaces nothing (`World::dispatched_overrides`), whether
+    // the extension is of an included module or of a superclass.
+    err(
+        "module M\nend\nextension M\n  def f -> Int = 1\nend\nclass C\n  include M\n  override def f -> Int = 2\nend",
+        "`override def f`, but `C` inherits no method `f` to replace",
+    );
+    err(
+        "class B\nend\nextension B\n  def f -> Int = 1\nend\nclass C < B\n  override def f -> Int = 2\nend",
+        "`override def f`, but `C` inherits no method `f` to replace",
+    );
+    // A subclass's class method taking an extension's witness's place
+    // replaces the module's method the extension brought: accepted.
+    ok("module M1\n  def self.make -> Self = new\nend\nclass F1\n  def initialize; end\nend\nextension F1\n  include M1\n  def self.make -> Self = raise \"ext\"\nend\nclass S1 < F1\n  def initialize; end\n  override def self.make -> Self = new\nend");
 }
 
 #[test]

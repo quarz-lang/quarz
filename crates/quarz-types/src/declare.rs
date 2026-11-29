@@ -3479,10 +3479,12 @@ impl<'ast> Declarer<'ast> {
             let from = mi.generated.as_ref().map_or(mi.file, |g| {
                 g.written_at.map_or(g.by.0, |(_, file, _)| file)
             });
+            // (The entries that dispatch: an extension's own method is
+            // none, `World::dispatched_overrides`.)
             let replaced = if main {
                 Vec::new()
             } else {
-                self.world.overrides(m)
+                self.world.dispatched_overrides(m)
             };
             if let Some(&o) = replaced.iter().find(|&&o| self.world.std_private(o, from)) {
                 let side = if mi.singleton { "." } else { "#" };

@@ -14,6 +14,11 @@ use std::io::Write;
 /// column of its `def` (of the block given to `def_method` for a method
 /// it generates), `def` or `def_method`, the method, and the
 /// methods with a body it replaces (`World::replaced_bodies`).
+///
+/// `sources[i]` is the file of id `i`, as both callers build it: the
+/// prelude (0), the checked files in order, then (`quarz test`) the doc
+/// examples and the runner, whose ids follow (`first_extra`). A method
+/// of a file past the end is skipped.
 pub fn list(world: &World, sources: &[SourceFile]) {
     let Some(out) = std::env::var_os("QUARZ_LIST_OVERRIDES") else {
         return;

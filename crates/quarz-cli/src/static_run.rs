@@ -3695,19 +3695,16 @@ fn generated_override(world: &World, mid: MethodId) -> Result<(), String> {
     // modules extensions include too, whose methods the class's own
     // override, checked, docs/01 §7.)
     let ancs = world.own_ancestors(m.owner);
-    // (The override table, `World::overrides`, #536.)
-    let mut overridden = world.overrides(mid);
+    // (The override table, `World::overrides`, #536, its entries that
+    // dispatch: not an extension's own method, `dispatched_overrides`.)
+    let mut overridden = world.dispatched_overrides(mid);
     // The inherited methods of the name, with their ancestors' arguments.
     let inherited = world.inherited_of_name(mid);
-    // (Of the table's entries, the inherited methods of the name above,
-    // not an extension's method, which takes no part in dispatch; and for
-    // a class method the class object's own classes' (`Type#name`,
-    // `Object#to_s`), which a written `override def self.name` names too
-    // (#552).)
+    // (Of those, the inherited methods of the name above; and for a class
+    // method the class object's own classes' (`Type#name`, `Object#to_s`),
+    // which a written `override def self.name` names too, #552.)
     overridden.retain(|o| {
-        let om = world.method(*o);
-        inherited.iter().any(|(i, _)| i == o)
-            || (m.singleton && !om.singleton && om.extension.is_none())
+        inherited.iter().any(|(i, _)| i == o) || (m.singleton && !world.method(*o).singleton)
     });
     // A class method: the class methods of the modules the class or an
     // ancestor includes (among the inherited ones above) are overridden

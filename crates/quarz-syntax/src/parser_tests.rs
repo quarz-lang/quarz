@@ -347,6 +347,11 @@ fn declarations() {
         sexp("class B < A\noverride def f -> Int = 1\nprivate override def g -> Int = 2\noverride def self.h(x: Int) -> Int = x\nabstract override def k -> Int\noverride def ==(o: Object) -> Bool = true\nend"),
         "(class B < A (def override f (params) -> Int 1) (def override Private g (params) -> Int 2) (defs override h (params x:Int) -> Int x) (def abstract override k (params) -> Int) (def override == (params o:Object) -> Bool true))"
     );
+    // The other modifiers keep their free order.
+    assert_eq!(
+        sexp("override abstract def k -> Int"),
+        sexp("abstract override def k -> Int")
+    );
     assert_eq!(
         errors("class B < A\noverride private def f -> Int = 1\nend"),
         ["the visibility comes before `override`: write `private override def`"]
@@ -354,6 +359,13 @@ fn declarations() {
     assert_eq!(
         errors("override class C\nend")[0],
         "`override` marks a method, not a class: a class replaces nothing"
+    );
+    // `override` followed by a name on its line enters the modifiers and
+    // falls back to a call when no `def` comes (#552).
+    assert_eq!(
+        sexp("override y\noverride y do\n  1\nend\noverride y { 2 }\noverride self.x"),
+        // (A brace block binds to `y`, as in any command call.)
+        sexp("override(y)\noverride(y) do\n  1\nend\noverride(y { 2 })\noverride(self.x)")
     );
     // `override` stays a name elsewhere: not reserved (#552). A line
     // break ends the modifiers: `override` alone on a line is the local
