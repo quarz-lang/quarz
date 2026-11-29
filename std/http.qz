@@ -2278,12 +2278,25 @@ module HTTP
     # path, its parameters merged into `params`. HEAD is served by a GET
     # route; a path only other methods have is answered `405` with Allow; a
     # path with no route goes to the fallback (`404`).
+    # :nodoc:
+    # The `http.server.route` event of a match.
+    def self.report(found: Routes::Found[Handler]) -> Void
+      case found
+      in Routes::Found::Match(pattern:) then Trace.event("http.server.route", RouteEvent.new(pattern))
+      else nil
+      end
+      nil
+    end
+
     def call(req: Server::Request) -> Server::Response
       segments = req.path_segments
       return fallback.call(req) if segments.nil?
-      case routes.find(req.method, segments)
-      in Routes::Found::Match(value:, params:, pattern:)
-        Trace.event("http.server.route", RouteEvent.new(pattern)) if Trace.on?
+      found = routes.find(req.method, segments)
+      case found
+      in Routes::Found::Match(value:, params:)
+        # (The pattern is read only when something listens: a match binds
+        # what it did before tracing, #1226.)
+        Router.report(found) if Trace.on?
         value.call(req.with(params: req.params.merge(params)))
       in Routes::Found::NotAllowed(allow:)
         Server::Response.text("Method Not Allowed", 405).header("allow", allow.join(", "))

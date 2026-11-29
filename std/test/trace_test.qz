@@ -401,6 +401,71 @@ class TraceTest < Test::Case
     assert_false(kept.recording? && !kept.ended?)
   end
 
+  # `break`, `next` and `return` through a span's block (#1238 moved where
+  # a `break` in a block passed on lands): each ends the operation once,
+  # with no error, gives its value where it was written, and leaves the
+  # outer operation current.
+  def test_break_through_a_span
+    records = Trace::Testing.record do
+      Trace.span("outer", empty) do |_|
+        got = Trace.span("inner", empty) { |_| break 7 }
+        assert_equal(7, got)
+        Trace.span("after", empty) { |_| nil }
+      end
+    end
+    assert_equal("outer -, inner 0, after 0", records.map { |r| "#{r.name} #{r.parent&.to_s || "-"}" }.join(", "))
+    assert_true(records.all? { |r| r.error.nil? })
+  end
+
+  def test_next_through_a_span
+    records = Trace::Testing.record do
+      Trace.span("outer", empty) do |_|
+        got = Trace.span("inner", empty) do |_|
+          next 8
+        end
+        assert_equal(8, got)
+        Trace.span("after", empty) { |_| nil }
+      end
+    end
+    assert_equal("outer -, inner 0, after 0", records.map { |r| "#{r.name} #{r.parent&.to_s || "-"}" }.join(", "))
+    assert_true(records.all? { |r| r.error.nil? })
+  end
+
+  def returning_from_a_span -> Int
+    Trace.span("inner", empty) { |_| return 9 }
+    0
+  end
+
+  def test_return_through_a_span
+    records = Trace::Testing.record do
+      Trace.span("outer", empty) do |_|
+        assert_equal(9, returning_from_a_span)
+        Trace.span("after", empty) { |_| nil }
+      end
+    end
+    assert_equal("outer -, inner 0, after 0", records.map { |r| "#{r.name} #{r.parent&.to_s || "-"}" }.join(", "))
+    assert_true(records.all? { |r| r.error.nil? })
+  end
+
+  # The recorder's finish ran once per operation, by the records' last
+  # payload having been written once: a second finish of `inner` would
+  # find nothing new, so check with a counting subscriber.
+  def test_break_return_and_next_finish_once
+    sub = RaisingIn.new("none")
+    Trace.subscribe(sub)
+    begin
+      sub.mark.with(true) do
+        Trace.span("a", empty) { |_| break 1 }
+        Trace.span("b", empty) { |_| next 2 }
+        returning_from_a_span
+      end
+    ensure
+      Trace.unsubscribe(sub)
+    end
+    assert_equal(3, sub.finished)
+    assert_equal(0, Trace.errors(sub))
+  end
+
   def test_current
     r = Trace::Testing.record do
       Trace.span("a", empty) { |_| nil }
