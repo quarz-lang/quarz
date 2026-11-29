@@ -233,9 +233,9 @@ module Trace
   #
   # With no subscriber, or in [.quiet], the block gets [Span::NONE].
   def self.span[R](name: String, payload: Payload, *, kind: Symbol = :internal,
-                   extract: Hash[String, String]? = nil, &blk: (Span) -> R) -> R
+                   extract: Hash[String, String]? = nil, &: (Span) -> R) -> R
     subs = SUBSCRIBERS.get
-    return blk.call(Span::NONE) if subs.empty? || QUIET.value
+    return yield(Span::NONE) if subs.empty? || QUIET.value
     raise ArgumentError.new("unknown kind #{kind.inspect} (one of #{KINDS.map(&:inspect).join(", ")})") unless KINDS.include?(kind)
     started: Array[Subscriber] = []
     tokens: Array[Shareable?] = []
@@ -264,7 +264,7 @@ module Trace
       frame = Frame.new(started, tokens, tokens.any? { |t| !t.nil? })
       sp = Span.new(frame, payload)
       span = sp
-      CURRENT.with(frame) { blk.call(sp) }
+      CURRENT.with(frame) { yield sp }
     rescue Exception => e
       error = e
       raise e
@@ -305,7 +305,7 @@ module Trace
   # spawns (an exporter's own requests, a poller's queries). Keep it
   # narrow: around a library's own statements, not around a loop that
   # starts other work, which would be quiet too.
-  def self.quiet[R](&blk: () -> R) -> R = QUIET.with(true) { blk.call }
+  def self.quiet[R](&: () -> R) -> R = QUIET.with(true) { yield }
 
   # Attaches `subscriber` for the operations that start from now on (once:
   # attaching it again does nothing).
@@ -347,9 +347,9 @@ module Trace
   # error, and the call gives nil. A cancellation passes through. Used for
   # `event`; `start`, `finish` and `inject` write the same rescue out
   # (`Trace.span`, `Span#inject`): a change here is made there too.
-  def self.guarded[T](s: Subscriber, method: String, &blk: () -> T) -> T?
+  def self.guarded[T](s: Subscriber, method: String, &: () -> T) -> T?
     begin
-      blk.call
+      yield
     rescue StandardError => e
       Trace.failed(s, method, e)
       nil
@@ -463,16 +463,16 @@ module Trace::Testing
   # The operations the block's task, and the tasks it spawns, report, in
   # the order they started. Other tasks' operations are not recorded, so
   # tests running in parallel do not see each other's.
-  def self.record(&blk: () -> Void) -> Array[Record] = Testing.record_all { blk.call }[0]
+  def self.record(&: () -> Void) -> Array[Record] = Testing.record_all { yield }[0]
 
   # [.record], and the events reported outside any operation (a malformed
   # request's), by name and payload.
-  def self.record_all(&blk: () -> Void) -> [Array[Record], Array[[String, Payload]]]
+  def self.record_all(&: () -> Void) -> [Array[Record], Array[[String, Payload]]]
     id = NEXT.update { |n| n + 1 }
     r = Recorder.new(id)
     Trace.subscribe(r)
     begin
-      MARK.with(id) { blk.call }
+      MARK.with(id) { yield }
     ensure
       Trace.unsubscribe(r)
     end
