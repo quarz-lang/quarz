@@ -62,7 +62,7 @@ same speed (compare the `Build` step's duration). The full suite runs
 locally only to reproduce a CI failure. The pull request says which
 case it was.
 
-CI's `Test (std)` job also runs quarz.dev's guide examples
+CI's `Test (std-1)` job also runs quarz.dev's guide examples
 (`scripts/check_guide.qz`) with the branch's `quarz` and reports failing
 blocks as a warning in its summary, without failing the pull request: a
 change that breaks one on purpose is followed by a quarz.dev pull

@@ -92,27 +92,102 @@ fn test_files() -> Vec<String> {
     files
 }
 
+/// `QUARZ_TEST_SHARD=k/n`: CI splits the test files over two jobs
+/// (#1265), each running, interpreted and compiled, the files whose name
+/// `shard_of` puts in its shard. A file's shard is a function of its name
+/// alone, so every file is in exactly one shard, and adding a file moves
+/// no other. Unset, every file.
+fn shard() -> Option<(u64, u64)> {
+    let v = std::env::var("QUARZ_TEST_SHARD").ok()?;
+    let (k, n) = v.split_once('/')?;
+    let (k, n): (u64, u64) = (k.parse().ok()?, n.parse().ok()?);
+    assert!(n >= 1 && (1..=n).contains(&k), "QUARZ_TEST_SHARD={v}");
+    Some((k, n))
+}
+
+/// The shard (1 to `n`) of test file `name`: its name's FNV-1a hash,
+/// modulo `n`, plus one (a hash fixed here, not `std`'s, which may
+/// change between Rust releases).
+fn shard_of(name: &str, n: u64) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in name.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h % n + 1
+}
+
+/// The test files of this run: `test_files`, those of the shard when one
+/// is given.
+fn shard_files() -> Vec<String> {
+    let files = test_files();
+    match shard() {
+        Some((k, n)) => files.into_iter().filter(|f| shard_of(f, n) == k).collect(),
+        None => files,
+    }
+}
+
 /// At least as many tests as std/test held when this was written: a file
-/// whose tests are no longer found fails.
-const STD_TESTS: usize = 461;
+/// whose tests are no longer found fails. Checked on the whole set, by
+/// `each_test_file` without a shard and by `std_test_holds_its_tests`,
+/// which CI runs in the first shard (#1265).
+const STD_TESTS: usize = 1046;
 
 /// Each test file in a process of its own; every test found and passed,
 /// each file running some.
 fn each_test_file(release: bool) {
-    let files = test_files();
+    let files = shard_files();
+    let mode = if release { "compiled" } else { "interpreted" };
     let tests: usize = pool(&files, |f| {
         let mut args = Vec::new();
         if release {
             args.push("--release");
         }
         args.push(f.as_str());
-        match quarz_test(&args, "1")? {
+        let start = std::time::Instant::now();
+        let n = match quarz_test(&args, "1")? {
             0 => Err(format!("quarz test {args:?}: no tests found")),
             n => Ok(n),
-        }
+        }?;
+        // (Each file and its time, which `--nocapture` shows: the shards'
+        // lists, and what balancing them needs.)
+        eprintln!(
+            "{mode} {f}: {n} tests, {:.1} s",
+            start.elapsed().as_secs_f64()
+        );
+        Ok(n)
     })
     .iter()
     .sum();
+    match shard() {
+        None => assert!(tests >= STD_TESTS, "{tests} tests in std/test"),
+        Some((k, n)) => assert!(!files.is_empty() && tests > 0, "shard {k}/{n}: no tests"),
+    }
+}
+
+/// Every test file's tests, counted without running them (`quarz test
+/// --list`, about 40 s of checking in a debug build): at least
+/// `STD_TESTS`. CI runs the files in two shards (#1265), neither of which
+/// sees them all, and this in the first.
+#[test]
+fn std_test_holds_its_tests() {
+    let out = Command::new(env!("CARGO_BIN_EXE_quarz"))
+        .args(["test", "--list", "std/test"])
+        .current_dir(root())
+        .env("QUARZ_THREADS", "1")
+        .output()
+        .expect("run quarz test --list");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "quarz test --list std/test:\n{stdout}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // (One line per test, `Class#name`, a parameterized one's case too.)
+    let tests = stdout
+        .lines()
+        .filter(|l| l.starts_with(|c: char| c.is_ascii_uppercase()) && l.contains('#'))
+        .count();
     assert!(tests >= STD_TESTS, "{tests} tests in std/test");
 }
 
