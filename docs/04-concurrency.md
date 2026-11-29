@@ -41,7 +41,7 @@ REQUEST_ID.value            # => nil, the default
 
 **Keys, binding and reading.**
 - `Task::Local[T <: Shareable].new(default)` makes a key. A key is a Shareable value, usually a constant. Keys are equal when they are the same key. A key's `inspect` is `#<Task::Local>`, never what is bound.
-- `key.with(value) { ... }` binds the key to `value` for the block, on the current task, and gives the block's value. The binding ends when the block is left, however it is left: a value, an exception, `break`, `return`, a cancellation. The bindings are then exactly those found at the call.
+- `key.with(value) { ... }` binds the key to `value` for the block, on the current task, and gives the block's value. The binding ends when the block is left, however it is left: a value, an exception, `break`, `return`, a cancellation. The bindings are then exactly those found at the call. The block is an ordinary non-escaping one (`with` takes it anonymously and does not keep it): it may read and assign the enclosing method's locals, and a method may `yield` its own block inside it.
 - `key.value` is the innermost binding on the current task, else the default.
 - There is no assignment. A nested `with` rebinds a key for its own block only, so a method never leaves a binding behind for its caller.
 - `T` is Shareable, so a bound value is immutable or an identity type (`Atom`, `Channel`), as a constant's is.
