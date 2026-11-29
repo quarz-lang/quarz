@@ -2073,9 +2073,11 @@ pub trait DispatchView {
 ///   including class's own, its superclass's, a module beside `M`); a
 ///   class method only when `Type` is an `M` (class objects are then
 ///   `M`s, and a class's own `def self.f` answers); never a function. For
-///   a module an extension brings, any method of the name but functions
-///   (the extension's targets are `M`s at run time, which `RtWorld`'s
-///   ancestry does not show: #1270 makes it exact). This relies on the
+///   a module an extension brings, any method of the name but functions,
+///   and so for a method of a module an extension brings (the
+///   extension's targets are `M`s, or find that module's method, at run
+///   time, which `RtWorld`'s ancestry may not show: #1270 makes it
+///   exact). This relies on the
 ///   ancestry being fixed before the first `static` statement runs: no
 ///   statement adds an `include` or a class (`Meta::ClassDef`'s natives
 ///   add members only); one that did would need this widened.
@@ -2147,7 +2149,12 @@ pub fn may_dispatch_to(w: &impl DispatchView, o: MethodId, m: MethodId) -> bool 
         if w.class_is_main(o_owner) {
             return false;
         }
-        if w.class_is_module(owner) && w.extension_brings(owner) {
+        // (So does an implementation in a module an extension brings: a
+        // class that is an `M` may find it through the extension's
+        // include, which `RtWorld`'s ancestry may not show either.)
+        if (w.class_is_module(owner) && w.extension_brings(owner))
+            || (w.class_is_module(o_owner) && w.extension_brings(o_owner))
+        {
             return true;
         }
         if o_singleton {

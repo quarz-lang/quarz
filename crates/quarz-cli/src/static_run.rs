@@ -2953,7 +2953,7 @@ impl Runner {
                             let vi = world.method(v);
                             let side = if vi.singleton { "." } else { "#" };
                             format!(
-                                ", which a call of `{}{side}{}` may run (a receiver's lookup may find it)",
+                                ", which a call of `{}{side}{}` may run",
                                 world.class(vi.owner).name,
                                 vi.name
                             )

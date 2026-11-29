@@ -1703,7 +1703,7 @@ fn a_statement_reaches_what_dispatch_may_find() {
     let (ok, _, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &[]);
     assert!(!ok);
     assert!(
-        err.contains("`show` did not run: it may reach `Base#area` (app.qz:3), which a call of `Shape#area` may run (a receiver's lookup may find it), which has errors"),
+        err.contains("`show` did not run: it may reach `Base#area` (app.qz:3), which a call of `Shape#area` may run, which has errors"),
         "{err}"
     );
 }
@@ -1741,7 +1741,9 @@ fn a_call_through_a_modules_method_reaches_only_what_may_answer_it() {
 /// statement generated; with errors, the superclass's keeps the statement
 /// from running, and the message names the call; a module an extension
 /// brings is still taken to reach every method of the name (#1270), and
-/// the message says through which call.
+/// the message says through which call; so is a module's method an
+/// extension brings to an including class or its superclass, which may
+/// answer the call (`N#start`, run, and refused with errors).
 #[test]
 fn a_call_through_a_modules_method_still_reaches_its_implementations() {
     let d = dir();
@@ -1763,7 +1765,7 @@ fn a_call_through_a_modules_method_still_reaches_its_implementations() {
     let (ok, _, err) = quarz(&d.0, &["check", bad.to_str().unwrap()], &[]);
     assert!(!ok);
     assert!(
-        err.contains("bapp.qz:3:3: error: `show` did not run: it may reach `Base#start` (blib.qz:8), which a call of `M#start` may run (a receiver's lookup may find it), which has errors"),
+        err.contains("bapp.qz:3:3: error: `show` did not run: it may reach `Base#start` (blib.qz:8), which a call of `M#start` may run, which has errors"),
         "{err}"
     );
     write(&d.0, "lib.qz", "module M\n  abstract def start(x: Int) -> Int\nend\nclass Impl\n  include M\n  def start(x: Int) -> Int = x\nend\nclass Runner\n  def self.run(m: M) -> Int = m.start(1)\nend\nclass Base\n  static def self.go -> Void\n    Runner.run(Impl.new)\n  end\nend\n");
@@ -1771,9 +1773,30 @@ fn a_call_through_a_modules_method_still_reaches_its_implementations() {
     let (ok, _, err) = quarz(&d.0, &["check", ext.to_str().unwrap()], &[]);
     assert!(!ok);
     assert!(
-        err.contains("ext.qz:3:3: error: `go` did not run: it may reach `Other#start` (ext.qz:6), which a call of `M#start` may run (a receiver's lookup may find it), which has errors"),
+        err.contains("ext.qz:3:3: error: `go` did not run: it may reach `Other#start` (ext.qz:6), which a call of `M#start` may run, which has errors"),
         "{err}"
     );
+    let brought = d.0.join("brought");
+    std::fs::create_dir_all(&brought).unwrap();
+    for (k, lib, app, blib, bapp) in [
+        ("1", "module M\n  abstract def start(n: Int) -> Int\nend\nmodule N\n  def start(n: Int) -> Int = n + 1\nend\nclass Runner\n  def self.run(m: M) -> Int = m.start(1)\nend\nclass C\n  include M\nend\nextension C\n  include N\nend\nclass Probe\n  static def self.show -> Void\n    puts \"C: #{Runner.run(C.new)}\"\n  end\nend\n", "require_relative \"lib1\"\nclass Show < Probe\n  show\nend\np Runner.run(C.new)\n", "module M\n  abstract def start(n: Int) -> Int\nend\nmodule N\n  def start(n: Int) -> Int = n + \"one\"\nend\nclass Runner\n  def self.run(m: M) -> Int = m.start(1)\nend\nclass C\n  include M\nend\nextension C\n  include N\nend\nclass Probe\n  static def self.show -> Void\n    puts \"C: #{Runner.run(C.new)}\"\n  end\nend\n", "require_relative \"blib1\"\nclass Show < Probe\n  show\nend\n"),
+        ("2", "module M\n  abstract def start(n: Int) -> Int\nend\nmodule N\n  def start(n: Int) -> Int = n + 1\nend\nclass Runner\n  def self.run(m: M) -> Int = m.start(1)\nend\nclass B\nend\nclass C < B\n  include M\nend\nextension B\n  include N\nend\nclass Probe\n  static def self.show -> Void\n    puts \"C: #{Runner.run(C.new)}\"\n  end\nend\n", "require_relative \"lib2\"\nclass Show < Probe\n  show\nend\np Runner.run(C.new)\n", "module M\n  abstract def start(n: Int) -> Int\nend\nmodule N\n  def start(n: Int) -> Int = n + \"one\"\nend\nclass Runner\n  def self.run(m: M) -> Int = m.start(1)\nend\nclass B\nend\nclass C < B\n  include M\nend\nextension B\n  include N\nend\nclass Probe\n  static def self.show -> Void\n    puts \"C: #{Runner.run(C.new)}\"\n  end\nend\n", "require_relative \"blib2\"\nclass Show < Probe\n  show\nend\n"),
+    ] {
+        write(&brought, &format!("lib{k}.qz"), lib);
+        let app = write(&brought, &format!("app{k}.qz"), app);
+        let (ok, out, err) = quarz(&brought, &["run", app.to_str().unwrap()], &[]);
+        assert!(ok, "{k}: {err}");
+        assert!(err.contains("C: 2\n"), "{k}: {err}");
+        assert_eq!(out, "2\n", "{k}");
+        write(&brought, &format!("blib{k}.qz"), blib);
+        let bad = write(&brought, &format!("bapp{k}.qz"), bapp);
+        let (ok, _, err) = quarz(&brought, &["check", bad.to_str().unwrap()], &[]);
+        assert!(!ok);
+        assert!(
+            err.contains(&format!("bapp{k}.qz:3:3: error: `show` did not run: it may reach `N#start` (blib{k}.qz:5), which a call of `M#start` may run, which has errors")),
+            "{k}: {err}"
+        );
+    }
 }
 
 #[test]
@@ -2181,7 +2204,7 @@ fn a_statement_reaching_code_with_errors_does_not_run() {
     // `Broken#to_s`); none of them ran it.
     assert!(err.contains("lib.qz:7:14: error"), "{err}");
     assert_eq!(
-        err.matches("did not run: it may reach `Broken#to_s` (lib.qz:6), which a call of `Object#to_s` may run (a receiver's lookup may find it), which has errors: ")
+        err.matches("did not run: it may reach `Broken#to_s` (lib.qz:6), which a call of `Object#to_s` may run, which has errors: ")
             .count(),
         3,
         "{err}"
