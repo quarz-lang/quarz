@@ -1703,7 +1703,75 @@ fn a_statement_reaches_what_dispatch_may_find() {
     let (ok, _, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &[]);
     assert!(!ok);
     assert!(
-        err.contains("`show` did not run: it may reach `Base#area` (app.qz:3), which has errors"),
+        err.contains("`show` did not run: it may reach `Base#area` (app.qz:3), which a call of `Shape#area` may run (a receiver's lookup may find it), which has errors"),
+        "{err}"
+    );
+}
+
+/// A call through a module's method reaches what a receiver that is one
+/// may find, never a function nor an unrelated class's method of the name
+/// (#1269): a statement whose run calls `Probe.hook.start(1)` (`Hook`'s
+/// abstract `start`) is not kept from running by `Server.start`, which
+/// reaches what a later statement generates, nor by a function, a class
+/// method or another class's method `start` with errors.
+#[test]
+fn a_call_through_a_modules_method_reaches_only_what_may_answer_it() {
+    let d = dir();
+    for (sub, gen, app) in [("named", "# A base class whose `inherited` hook generates into each subclass,\n# reaching (through `Probe.call`) a call through a module's abstract\n# method named `start`.\nmodule Hook\n  abstract def start(x: Int) -> Int\nend\n\nclass HookImpl\n  include Hook\n  def start(x: Int) -> Int = x\nend\n\nclass Probe\n  def self.hook -> Hook = HookImpl.new\n  def self.call -> Int = Probe.hook.start(1)\nend\n\nabstract class Base\n  static def self.inherited -> Void\n    Probe.call\n    def_class_method(:tag) { 1 }\n  end\nend\n\n# A registry whose statement inspects a controller (its methods, as a\n# router checks its actions) and generates a path helper.\nclass Registry\n  static def self.register(name: String, ctrl: Type[Base]) -> Void\n    raise ArgumentError.new(\"no tag\") unless ctrl.methods.size >= 0\n    def_class_method(\"#{name}_path\".to_sym) { \"/#{name}\" }\n  end\nend\n", "require_relative \"gen\"\n\nclass Server\n  def self.start(x: Int) -> Int = Views.page.size + x\nend\n\nclass PostsController < Base\n  def self.show -> String = Views.page\nend\n\nclass Routes < Registry\n  register \"posts\", PostsController\nend\n\nclass Views\n  def self.page -> String = Routes.posts_path\nend\n\nputs Server.start(0)\n"), ("renamed", "# A base class whose `inherited` hook generates into each subclass,\n# reaching (through `Probe.call`) a call through a module's abstract\n# method named `launch`.\nmodule Hook\n  abstract def launch(x: Int) -> Int\nend\n\nclass HookImpl\n  include Hook\n  def launch(x: Int) -> Int = x\nend\n\nclass Probe\n  def self.hook -> Hook = HookImpl.new\n  def self.call -> Int = Probe.hook.launch(1)\nend\n\nabstract class Base\n  static def self.inherited -> Void\n    Probe.call\n    def_class_method(:tag) { 1 }\n  end\nend\n\n# A registry whose statement inspects a controller (its methods, as a\n# router checks its actions) and generates a path helper.\nclass Registry\n  static def self.register(name: String, ctrl: Type[Base]) -> Void\n    raise ArgumentError.new(\"no tag\") unless ctrl.methods.size >= 0\n    def_class_method(\"#{name}_path\".to_sym) { \"/#{name}\" }\n  end\nend\n", "require_relative \"gen\"\n\nclass Server\n  def self.start(x: Int) -> Int = Views.page.size + x\nend\n\nclass PostsController < Base\n  def self.show -> String = Views.page\nend\n\nclass Routes < Registry\n  register \"posts\", PostsController\nend\n\nclass Views\n  def self.page -> String = Routes.posts_path\nend\n\nputs Server.start(0)\n")] {
+        std::fs::create_dir_all(d.0.join(sub)).unwrap();
+        write(&d.0.join(sub), "gen.qz", gen);
+        let app = write(&d.0.join(sub), "app.qz", app);
+        let (ok, out, err) = quarz(&d.0.join(sub), &["run", app.to_str().unwrap()], &[]);
+        assert!(ok, "{sub}: {err}");
+        assert_eq!(out, "6\n", "{sub}");
+    }
+    write(&d.0, "lib.qz", "module M\n  abstract def start(x: Int) -> Int\nend\nclass Impl\n  include M\n  def start(x: Int) -> Int = x\nend\nclass Runner\n  def self.run(m: M) -> Int = m.start(1)\nend\nclass Base\n  static def self.go -> Void\n    Runner.run(Impl.new)\n  end\nend\n");
+    for (name, text) in [("function.qz", "require_relative \"lib\"\nclass A < Base\n  go\nend\ndef start(s: String) -> Int = s.size + \"x\"\n"), ("method.qz", "require_relative \"lib\"\nclass A < Base\n  go\nend\nclass Other\n  def start(s: String) -> Int = s.size + \"x\"\nend\n"), ("class_method.qz", "require_relative \"lib\"\nclass A < Base\n  go\nend\nclass Other\n  def self.start(s: String) -> Int = s.size + \"x\"\nend\n")] {
+        let f = write(&d.0, name, text);
+        let (ok, _, err) = quarz(&d.0, &["check", f.to_str().unwrap()], &[]);
+        assert!(!ok);
+        assert!(!err.contains("did not run"), "{name}: {err}");
+        assert_eq!(err.matches(": error: ").count(), 1, "{name}: {err}");
+    }
+}
+
+/// A call through a module's method still reaches, and a compile-time run
+/// still dispatches to, what a receiver that is one finds (#1269): an
+/// including class's superclass's implementation and one an earlier
+/// statement generated; with errors, the superclass's keeps the statement
+/// from running, and the message names the call; a module an extension
+/// brings is still taken to reach every method of the name (#1270), and
+/// the message says through which call.
+#[test]
+fn a_call_through_a_modules_method_still_reaches_its_implementations() {
+    let d = dir();
+    let disp = d.0.join("dispatch");
+    std::fs::create_dir_all(&disp).unwrap();
+    write(&disp, "lib.qz", "module M\n  abstract def start(x: Int) -> Int\nend\nclass Runner\n  def self.run(m: M) -> Int = m.start(1)\nend\nclass Base\n  def start(x: Int) -> Int = x + 10\nend\nclass C < Base\n  include M\nend\nclass G\n  static def self.gen_start -> Void\n    def_method(:start, param: :x) do |x: Int| -> Int\n      x + 20\n    end\n  end\nend\nclass Probe\n  static def self.show -> Void\n    puts \"C: #{Runner.run(C.new)}\"\n    puts \"D: #{Runner.run(D.new)}\"\n  end\nend\n");
+    let app = write(&disp, "app.qz", "require_relative \"lib\"\nclass D < G\n  include M\n  gen_start\nend\nclass Show < Probe\n  show\nend\ndef start(s: String) -> Int = s.size\np Runner.run(C.new), Runner.run(D.new)\n");
+    let (ok, out, err) = quarz(&disp, &["run", app.to_str().unwrap()], &[]);
+    assert!(ok, "{err}");
+    // (The statement's run prints at compile time, on stderr.)
+    assert!(err.contains("C: 11\nD: 21\n"), "{err}");
+    assert_eq!(out, "11\n21\n");
+    write(&d.0, "blib.qz", "module M\n  abstract def start(x: Int) -> Int\nend\nclass Runner\n  def self.run(m: M) -> Int = m.start(1)\nend\nclass Base\n  def start(x: Int) -> Int = x + \"ten\"\nend\nclass C < Base\n  include M\nend\nclass Probe\n  static def self.show -> Void\n    puts \"C: #{Runner.run(C.new)}\"\n  end\nend\n");
+    let bad = write(
+        &d.0,
+        "bapp.qz",
+        "require_relative \"blib\"\nclass Show < Probe\n  show\nend\n",
+    );
+    let (ok, _, err) = quarz(&d.0, &["check", bad.to_str().unwrap()], &[]);
+    assert!(!ok);
+    assert!(
+        err.contains("bapp.qz:3:3: error: `show` did not run: it may reach `Base#start` (blib.qz:8), which a call of `M#start` may run (a receiver's lookup may find it), which has errors"),
+        "{err}"
+    );
+    write(&d.0, "lib.qz", "module M\n  abstract def start(x: Int) -> Int\nend\nclass Impl\n  include M\n  def start(x: Int) -> Int = x\nend\nclass Runner\n  def self.run(m: M) -> Int = m.start(1)\nend\nclass Base\n  static def self.go -> Void\n    Runner.run(Impl.new)\n  end\nend\n");
+    let ext = write(&d.0, "ext.qz", "require_relative \"lib\"\nclass A < Base\n  go\nend\nclass Other\n  def start(s: String) -> Int = s.size + \"x\"\nend\nclass Plain\nend\nextension Plain\n  include M\n  def start(x: Int) -> Int = x\nend\n");
+    let (ok, _, err) = quarz(&d.0, &["check", ext.to_str().unwrap()], &[]);
+    assert!(!ok);
+    assert!(
+        err.contains("ext.qz:3:3: error: `go` did not run: it may reach `Other#start` (ext.qz:6), which a call of `M#start` may run (a receiver's lookup may find it), which has errors"),
         "{err}"
     );
 }
@@ -2113,7 +2181,7 @@ fn a_statement_reaching_code_with_errors_does_not_run() {
     // `Broken#to_s`); none of them ran it.
     assert!(err.contains("lib.qz:7:14: error"), "{err}");
     assert_eq!(
-        err.matches("did not run: it may reach `Broken#to_s` (lib.qz:6), which has errors: ")
+        err.matches("did not run: it may reach `Broken#to_s` (lib.qz:6), which a call of `Object#to_s` may run (a receiver's lookup may find it), which has errors: ")
             .count(),
         3,
         "{err}"

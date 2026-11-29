@@ -2129,6 +2129,7 @@ impl Runner {
                                 by_name: Some(self.by_name_of(&seen, o.from, &o.name, o.native)),
                                 reached_bad: vec![m],
                                 pulled: Some(o.pulled),
+                                through: None,
                             }));
                         }
                         // (The program's own call of the name the walk passed,
@@ -2149,11 +2150,23 @@ impl Runner {
                                 .collect(),
                             None => Vec::new(),
                         };
+                        let through = if by_name.is_none() {
+                            override_call(
+                                world,
+                                &self.overrides_kept.by_name(),
+                                &self.overrides_kept,
+                                f,
+                                m,
+                            )
+                        } else {
+                            None
+                        };
                         return Some(Ok(BadReach {
                             method: m,
                             by_name,
                             reached_bad,
                             pulled: None,
+                            through,
                         }));
                     }
                     if let Some(f) = world.methods[m as usize].func {
@@ -2355,6 +2368,11 @@ struct BadReach {
     /// The method of that name the call took, when `method` is not one of
     /// them but was reached from it.
     pulled: Option<MethodId>,
+    /// Without `by_name`: the module's or `Object`'s method a call in the
+    /// function that reached `method` resolved to, which a receiver's
+    /// lookup may answer with `method` (#1269): the call the message
+    /// names, as it is not `method`'s own name in that function.
+    through: Option<MethodId>,
 }
 
 /// A call by name a walk passed through (`Runner::bad_reach`): its name,
@@ -2377,6 +2395,37 @@ struct ByName {
     name: String,
     from: FuncId,
     native: Option<MethodId>,
+}
+
+/// The module's or `Object`'s method a call in `f` resolved to whose
+/// overrides (`OverridesKept::overrides`, unbounded) include `m`: the call
+/// that brought `m` into a static run's reach though `f` names another
+/// method (#1269). The first in `f`.
+fn override_call(
+    world: &RtWorld,
+    by_name: &MethodsByName,
+    kept: &OverridesKept,
+    f: &quarz_ir::Function,
+    m: MethodId,
+) -> Option<MethodId> {
+    let mut found = None;
+    shake::reach_refs(f, &mut |r| {
+        let v = match r {
+            shake::Ref::Method(v) => v,
+            shake::Ref::Bounded { method, .. } => method,
+            _ => return,
+        };
+        if found.is_some() || v == m {
+            return;
+        }
+        let owner = world.methods[v as usize].owner;
+        let wide = world.classes[owner as usize].kind == RtClassKind::Module
+            || owner == world.builtin.object;
+        if wide && kept.overrides(world, by_name, v, &None).contains(&m) {
+            found = Some(v);
+        }
+    });
+    found
 }
 
 /// The methods a run of `f` may call, into `methods`, each with the
@@ -2893,11 +2942,29 @@ impl Runner {
                 Ok(BadReach {
                     method,
                     by_name: None,
+                    through,
                     ..
-                }) => format!(
-                    "{callee_name} did not run: {}",
-                    self.describe_bad(host, method, "it may reach", "")
-                ),
+                }) => {
+                    // (Through a call of a module's or `Object`'s method:
+                    // that call named, #1269.)
+                    let via = match through {
+                        Some(v) => {
+                            let world = host.world();
+                            let vi = world.method(v);
+                            let side = if vi.singleton { "." } else { "#" };
+                            format!(
+                                ", which a call of `{}{side}{}` may run (a receiver's lookup may find it)",
+                                world.class(vi.owner).name,
+                                vi.name
+                            )
+                        }
+                        None => String::new(),
+                    };
+                    format!(
+                        "{callee_name} did not run: {}",
+                        self.describe_bad(host, method, "it may reach", &via)
+                    )
+                }
                 Ok(BadReach {
                     by_name: Some(b),
                     reached_bad,
