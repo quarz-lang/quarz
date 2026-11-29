@@ -7,7 +7,7 @@ class Box
 end
 
 class Loud < Box
-  def pick[T](a: T, b: T, first: Bool) -> T = first ? b : a
+  override def pick[T](a: T, b: T, first: Bool) -> T = first ? b : a
 end
 
 def twice[T](x: T) -> Array[T] = [x, x]

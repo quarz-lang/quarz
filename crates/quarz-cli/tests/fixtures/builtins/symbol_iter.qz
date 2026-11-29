@@ -11,11 +11,11 @@ class Animal
   def loud? -> Bool = false
 end
 class Dog < Animal
-  def speak -> String = "woof"
-  def loud? -> Bool = true
+  override def speak -> String = "woof"
+  override def loud? -> Bool = true
 end
 class Cat < Animal
-  def speak -> String = "meow"
+  override def speak -> String = "meow"
 end
 zoo: Array[Animal] = [Dog.new, Cat.new, Animal.new, Dog.new]
 p zoo.map(&:speak), zoo.count(&:loud?), zoo.select(&:loud?).size, zoo.all?(&:loud?)

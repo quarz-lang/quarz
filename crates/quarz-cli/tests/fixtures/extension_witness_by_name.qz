@@ -31,7 +31,7 @@ class Box2
   def initialize(@v: Int)
   end
   def v -> Int = @v
-  def to_s -> String = "C#{@v}"
+  override def to_s -> String = "C#{@v}"
 end
 module ScopeC
   extension Box2

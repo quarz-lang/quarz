@@ -3489,7 +3489,13 @@ impl<'ast> Declarer<'ast> {
             // several times dearer in a debug build (#1251's CI).
             let accessor = matches!(mi.synth, Synth::FieldGet(_) | Synth::FieldSet(_));
             let std_from = from == 0 || self.world.std_files.contains(&from);
-            if !(mi.is_override || accessor || (mi.name.starts_with("__") && !std_from)) {
+            // The standard library's own words (the prelude and the std
+            // modules say `override` some 160 times) are not validated on
+            // every check, which checks the prelude each time: once, by
+            // `diagnostics.rs`'s `the_standard_librarys_override_words_are_valid`
+            // with `QUARZ_CHECK_STD_WORDS=1` (#552).
+            let word = mi.is_override && (!std_from || check_std_words());
+            if !(word || accessor || (mi.name.starts_with("__") && !std_from)) {
                 continue;
             }
             // An accessor (most of them the prelude's) can replace a body
@@ -3580,7 +3586,7 @@ impl<'ast> Declarer<'ast> {
             }
             // (A generated method's `override: true` was checked at its
             // statement, `generated_override`.)
-            if !mi.is_override || mi.generated.is_some() {
+            if !word || mi.generated.is_some() {
                 continue;
             }
             let message = if main {
@@ -8133,4 +8139,18 @@ pub fn method_name_rule(
 enum PrefixError<'p> {
     Unknown(&'p str),
     Ambiguous(Ambiguity),
+}
+
+/// Validate the standard library's own `override` words too
+/// (`Declarer::check_override_words`), which a check otherwise takes on
+/// trust so that checking the prelude stays cheap (#552). Set by the tests
+/// that check them: in process (the prelude) or through
+/// `QUARZ_CHECK_STD_WORDS=1` (`quarz test --std`, the std modules).
+pub static CHECK_STD_WORDS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+fn check_std_words() -> bool {
+    static ENV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    CHECK_STD_WORDS.load(std::sync::atomic::Ordering::Relaxed)
+        || *ENV.get_or_init(|| std::env::var_os("QUARZ_CHECK_STD_WORDS").is_some_and(|v| v == "1"))
 }

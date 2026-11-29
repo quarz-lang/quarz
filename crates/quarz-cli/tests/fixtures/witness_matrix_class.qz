@@ -29,7 +29,7 @@ end
 class X0
   include M0
   def initialize; end
-  def self.d -> String = "own"
+  override def self.d -> String = "own"
 end
 def f0(t: Type[M0]) -> String = t.d
 def g0[T <: M0](t: Type[T]) -> String = t.d
@@ -40,7 +40,7 @@ end
 class X1
   include M1[Int]
   def initialize; end
-  def self.d(x: Int) -> String = "own"
+  override def self.d(x: Int) -> String = "own"
 end
 def f1(t: Type[M1[Int]]) -> String = t.d(1)
 def g1[T <: M1[Int]](t: Type[T]) -> String = t.d(1)
@@ -71,7 +71,7 @@ end
 class X4
   include M4
   def initialize; end
-  def self.d -> String = "own"
+  override def self.d -> String = "own"
 end
 class S4 < X4
 end
@@ -84,7 +84,7 @@ end
 class X5
   include M5[Int]
   def initialize; end
-  def self.d(x: Int) -> String = "own"
+  override def self.d(x: Int) -> String = "own"
 end
 class S5 < X5
 end
@@ -204,7 +204,7 @@ module M14
 end
 module N14
   include M14
-  def self.d -> String = "N"
+  override def self.d -> String = "N"
 end
 class X14
   def initialize; end
@@ -220,7 +220,7 @@ module M15[T]
 end
 module N15[T]
   include M15[T]
-  def self.d(x: T) -> String = "N"
+  override def self.d(x: T) -> String = "N"
 end
 class X15
   def initialize; end
@@ -356,7 +356,7 @@ module M24
 end
 module N24
   include M24
-  def self.d -> String = "N"
+  override def self.d -> String = "N"
 end
 class X24
   def initialize; end
@@ -374,7 +374,7 @@ module M25[T]
 end
 module N25[T]
   include M25[T]
-  def self.d(x: T) -> String = "N"
+  override def self.d(x: T) -> String = "N"
 end
 class X25
   def initialize; end
@@ -540,7 +540,7 @@ module M34
 end
 module N34
   include M34
-  def self.d -> String = "N"
+  override def self.d -> String = "N"
 end
 class X34
   def initialize; end
@@ -562,7 +562,7 @@ module M35[T]
 end
 module N35[T]
   include M35[T]
-  def self.d(x: T) -> String = "N"
+  override def self.d(x: T) -> String = "N"
 end
 class X35
   def initialize; end

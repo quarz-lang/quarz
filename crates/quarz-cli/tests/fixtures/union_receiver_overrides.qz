@@ -6,13 +6,13 @@ class Base
   def self.label -> String = "base-label"
 end
 class Sub < Base
-  def foo -> String = "sub"
+  override def foo -> String = "sub"
 end
 class P < Base
-  def self.label -> String = "P-label"
+  override def self.label -> String = "P-label"
 end
 class Q < Base
-  def self.label -> String = "Q-label"
+  override def self.label -> String = "Q-label"
 end
 class HS
   def with(&b: Sub.() -> String) -> String = Sub.new.instance_exec(&b)

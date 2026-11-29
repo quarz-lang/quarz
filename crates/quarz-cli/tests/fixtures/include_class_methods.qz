@@ -19,7 +19,7 @@ end
 class Comment
   include Registry
   def describe -> String = "a comment"
-  def self.kind -> String = "comment, #{super}"
+  override def self.kind -> String = "comment, #{super}"
 end
 
 puts Post.label

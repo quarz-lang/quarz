@@ -25,7 +25,7 @@ class Cell
     @n = -9223372036854775807 - 1
     nil
   end
-  def to_s -> String = "#{@tag}(#{@n}, #{@x}, #{@on})"
+  override def to_s -> String = "#{@tag}(#{@n}, #{@x}, #{@on})"
 end
 
 c = Cell.new(1, 2.5, true, "c")
@@ -76,7 +76,7 @@ class Body
     @mass = @mass + 0.5
     nil
   end
-  def to_s -> String = "#{@at} #{@mass}"
+  override def to_s -> String = "#{@at} #{@mass}"
 end
 body = Body.new(Point.new(-9223372036854775807, 2.0, true), 1.0)
 body.move(-1)

@@ -253,7 +253,7 @@ class Decimal
   # Decimal.parse("19.99") == Decimal.parse("19.990")   # => true
   # Decimal.new(3) == 3                                 # => false
   # ```
-  def ==(other: Object) -> Bool
+  override def ==(other: Object) -> Bool
     case other
     in Decimal => o
       s = @scale > o.scale ? @scale : o.scale
@@ -263,7 +263,7 @@ class Decimal
   end
 
   # :nodoc:
-  def !=(other: Object) -> Bool = !(self == other)
+  override def !=(other: Object) -> Bool = !(self == other)
 
   # The order of the values (of [Decimal]s only).
   #
@@ -276,7 +276,7 @@ class Decimal
   end
 
   # A hash of the value: equal values (`19.99`, `19.990`) hash alike.
-  def hash -> Int
+  override def hash -> Int
     u = @unscaled
     s = @scale
     while s > 0 && (u % 10).zero?
@@ -303,7 +303,7 @@ class Decimal
 
   # The value with [scale] fraction digits, never an exponent:
   # `"19.99"`, `"-0.050"`, `"1500"`.
-  def to_s -> String
+  override def to_s -> String
     digits = @unscaled.abs.to_s
     sign = @unscaled.negative? ? "-" : ""
     return sign + digits if @scale == 0
@@ -312,7 +312,7 @@ class Decimal
   end
 
   # :ditto:
-  def inspect -> String = to_s
+  override def inspect -> String = to_s
 
   # The value as a JSON number, its scale kept (`19.990`), never an
   # exponent: what JSON's generate writes, and its decode into a

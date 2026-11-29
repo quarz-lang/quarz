@@ -26,28 +26,28 @@ class Runner
 end
 
 class P < Q
-  def go(n: Int) -> String
+  override def go(n: Int) -> String
     in_place = P3.new.instance_exec { super(n) }
     as_function = Runner.new.with(P3.new) { super(n + 1) }
     "#{in_place} | #{as_function}"
   end
 
-  def zs(n: Int) -> String = Runner.new.with(P3.new) { super(...) }
+  override def zs(n: Int) -> String = Runner.new.with(P3.new) { super(...) }
 
-  def lam(n: Int) -> String
+  override def lam(n: Int) -> String
     f: P.() -> String = -> { super(n) }
     P3.new.instance_exec(&f)
   end
 
-  def nest(n: Int) -> String
+  override def nest(n: Int) -> String
     [1, 2].map { |i| Runner.new.with(P3.new) { Runner.new.on_r { super(n + i) } } }.join(", ")
   end
 
-  def un(n: Int) -> String = Runner.new.on_r { super(n) }
+  override def un(n: Int) -> String = Runner.new.on_r { super(n) }
 
-  def arg(n: Int) -> String = P3.new.instance_exec(n * 2) { |k| super(k) }
+  override def arg(n: Int) -> String = P3.new.instance_exec(n * 2) { |k| super(k) }
 
-  def df(n: Int, s: String = R.new.instance_exec { super(n, "d") }) -> String = "P(#{s})"
+  override def df(n: Int, s: String = R.new.instance_exec { super(n, "d") }) -> String = "P(#{s})"
 
   def fall(s: String = R.new.instance_exec { own_name }) -> String = "fall(#{s})"
   def own_name -> String = self.class.name

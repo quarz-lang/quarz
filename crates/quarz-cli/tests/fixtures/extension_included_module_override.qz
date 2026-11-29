@@ -11,7 +11,7 @@ module M
 end
 module N
   include M
-  def d -> String = "N"
+  override def d -> String = "N"
 end
 class Num
 end

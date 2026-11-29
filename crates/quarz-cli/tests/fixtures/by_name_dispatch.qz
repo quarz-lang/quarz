@@ -5,7 +5,7 @@
 require_relative "by_name/calls"
 class B < A
   def f(x: String) -> String = "B#f(String) #{x.upcase}"
-  def g -> String = "B#g"
+  override def g -> String = "B#g"
 end
 p call_f(B.new)
 p ref_f(B.new)
@@ -29,7 +29,7 @@ class Kind
   def self.k -> String = "Kind.k"
 end
 class SubKind < Kind
-  def self.k -> String = "SubKind.k"
+  override def self.k -> String = "SubKind.k"
 end
 class Thing
   def k -> String = "Thing#k"

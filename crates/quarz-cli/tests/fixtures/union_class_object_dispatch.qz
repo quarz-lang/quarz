@@ -3,8 +3,8 @@
 # unless one of them is a class method the others override, the call runs
 # the receiver's own), as a call on a `Type`-typed receiver does.
 class P
-  def self.name -> String = "custom P"
-  def self.<=(other: Type[Object]) -> Bool = true
+  override def self.name -> String = "custom P"
+  override def self.<=(other: Type[Object]) -> Bool = true
 end
 class Q
 end

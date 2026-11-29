@@ -34,7 +34,7 @@ class Copy < CommandLine
   option :from, String
   option :to, String
 
-  def validate -> Void
+  override def validate -> Void
     error("--from and --to are the same file") if from == to
   end
 end
@@ -70,7 +70,7 @@ enum Order = Defined | Random
 enum Mood
   variant Calm, VeryAngry
 
-  def to_s -> String = "mood"
+  override def to_s -> String = "mood"
 end
 
 class Moods < CommandLine
@@ -90,14 +90,14 @@ end
 # never made, it must not keep the statements below from running
 # (#1171: the help's text of a value called `to_s` on any `Object`).
 class EnvText
-  def to_s -> String = ENV["HOME"]? || "?"
+  override def to_s -> String = ENV["HOME"]? || "?"
 end
 
 # The same for an `==` (and `hash`): the statements compare classes by
 # identity and `Int`s as `Int`s (#1171, #1173).
 class EnvEq
-  def ==(other: Object) -> Bool = !ENV["HOME"]?.nil?
-  def hash -> Int = (ENV["HOME"]? || "").size
+  override def ==(other: Object) -> Bool = !ENV["HOME"]?.nil?
+  override def hash -> Int = (ENV["HOME"]? || "").size
 end
 
 class Texts < CommandLine

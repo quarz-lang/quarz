@@ -14,7 +14,7 @@ class IntBox < Box[Int]
   def initialize(v: Int)
     super(v)
   end
-  def get -> Int = @v + 1
+  override def get -> Int = @v + 1
 end
 
 class Pair[out A, out B] < Box[A]

@@ -9,7 +9,7 @@ module M
 end
 module N
   include M
-  def self.d -> String = "N"
+  override def self.d -> String = "N"
   def self.only -> String = "N only"
 end
 class Base
@@ -17,7 +17,7 @@ class Base
 end
 class Base2
   include M
-  def self.d -> String = "Base2"
+  override def self.d -> String = "Base2"
 end
 class Num < Base
 end

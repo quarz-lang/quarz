@@ -6,7 +6,7 @@ class C
 end
 
 class D < C
-  def f(*, b: Int) -> String = "D#f(b: #{b})"
+  override def f(*, b: Int) -> String = "D#f(b: #{b})"
 end
 
 x: C = D.new
@@ -17,7 +17,7 @@ puts C.new.f(b: 4)
 
 # A data type's generated methods give way to the body's own.
 data P(x: Int, y: Int)
-  def to_s -> String = "P<#{x}, #{y}>"
+  override def to_s -> String = "P<#{x}, #{y}>"
   def with(*, x: Int) -> P = P.new(x, y + 100)
   def to_h -> Hash[Symbol, Object] = {x: x}
 end

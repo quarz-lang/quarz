@@ -6,7 +6,7 @@ class A
   def g -> Int = 0
 end
 class B < A
-  def f(x: Int) -> Int = x + 100
+  override def f(x: Int) -> Int = x + 100
 end
 def m(a: A) -> Int
   n = a.f(1)

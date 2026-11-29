@@ -7,15 +7,15 @@ class ClsAnimal
   attr_reader :name
   def initialize(@name: String); end
   def speak -> String = "..."
-  def to_s -> String = "#{self.class.name}(#{name}): #{speak}"
+  override def to_s -> String = "#{self.class.name}(#{name}): #{speak}"
 end
 
 class ClsDog < ClsAnimal
-  def speak -> String = "Woof"
+  override def speak -> String = "Woof"
 end
 
 class ClsPuppy < ClsDog
-  def speak -> String = super + "!"
+  override def speak -> String = super + "!"
 end
 
 class ClsCounter
@@ -33,16 +33,16 @@ class ClsV
   attr_reader :x, :y
   def initialize(@x: Int, @y: Int); end
   def +(o: ClsV) -> ClsV = ClsV.new(x + o.x, y + o.y)
-  def ==(o: Object) -> Bool
+  override def ==(o: Object) -> Bool
     case o
     in ClsV then x == o.x && y == o.y
     else false
     end
   end
-  def hash -> Int = [x, y].hash
+  override def hash -> Int = [x, y].hash
   def -@ -> ClsV = ClsV.new(-x, -y)
   def [](i: Int) -> Int = i == 0 ? x : y
-  def to_s -> String = "(#{x}, #{y})"
+  override def to_s -> String = "(#{x}, #{y})"
 end
 
 class ClsStack[T]

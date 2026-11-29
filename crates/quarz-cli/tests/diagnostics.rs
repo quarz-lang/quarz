@@ -659,6 +659,30 @@ fn a_command_line_subclass_uses_no_standard_double_underscore_method() {
     assert_eq!(replaced.matches(": error: ").count(), 2, "{replaced}");
 }
 
+/// The standard library's own `override` words, which a check takes on
+/// trust (`Declarer::check_override_words`, so that checking the prelude
+/// stays cheap), are validated here once for the std modules: `quarz test
+/// --std` checks every module as a unit of its own, and with
+/// `QUARZ_CHECK_STD_WORDS=1` an `override` there that replaces nothing is
+/// an error (#552). The prelude's are `quarz-types`' `std_words.rs`. Step
+/// 2 adds "no word missing" to both.
+#[test]
+fn the_standard_librarys_override_words_are_valid() {
+    // (From the repository's root: the examples read files there.)
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+        .args(["test", "--std"])
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+        .env("QUARZ_CHECK_STD_WORDS", "1")
+        // (Checked, not taken from the cache: the cached results were made
+        // without the switch.)
+        .env("QUARZ_NO_CACHE", "1")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{err}");
+    assert!(!err.contains("error:"), "{err}");
+}
+
 /// An accessor replaces no method with a body (#552): an `attr_reader`,
 /// an `attr_writer` or a `data` field named like an inherited method with
 /// a body (`Object#hash` too) is refused at its declaration, naming what

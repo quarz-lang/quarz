@@ -12,9 +12,9 @@ class A
   def al(x: Num) -> String = "A#al"
 end
 class B < A
-  def u(x: String | Int) -> String = "B#u"
-  def n(x: Nil | String) -> String = "B#n"
-  def al(x: Int) -> String = "B#al"
+  override def u(x: String | Int) -> String = "B#u"
+  override def n(x: Nil | String) -> String = "B#n"
+  override def al(x: Int) -> String = "B#al"
 end
 def call(a: A) -> Void
   puts a.u(1), a.n(nil), a.al(2)

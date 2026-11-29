@@ -7,16 +7,16 @@ class P
   def initialize(x: Int)
     @x = x
   end
-  def hash -> Int = super.to_s.size
-  def ==(o: Object) -> Bool = super(o)
-  def !=(o: Object) -> Bool = super(o)
-  def to_s -> String = "P(#{super.start_with?("#<P")})"
-  def inspect -> String = "<#{super.start_with?("#<P")}>"
+  override def hash -> Int = super.to_s.size
+  override def ==(o: Object) -> Bool = super(o)
+  override def !=(o: Object) -> Bool = super(o)
+  override def to_s -> String = "P(#{super.start_with?("#<P")})"
+  override def inspect -> String = "<#{super.start_with?("#<P")}>"
 end
 
 data D(x: Int)
-  def hash -> Int = super + 1
-  def ==(o: Object) -> Bool = super(o)
+  override def hash -> Int = super + 1
+  override def ==(o: Object) -> Bool = super(o)
 end
 
 a = P.new(1)

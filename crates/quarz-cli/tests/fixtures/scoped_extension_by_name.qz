@@ -26,7 +26,7 @@ module P
   def to_s -> String = "P to_s"
 end
 class A
-  def to_s -> String = "A to_s"
+  override def to_s -> String = "A to_s"
 end
 class B < A
 end

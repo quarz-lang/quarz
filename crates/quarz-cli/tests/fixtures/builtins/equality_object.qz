@@ -10,14 +10,14 @@ class Money
     @cents = cents
   end
   def cents -> Int = @cents
-  def ==(other: Object) -> Bool = other.is_a?(Money) && @cents == other.cents
-  def hash -> Int = @cents.hash
+  override def ==(other: Object) -> Bool = other.is_a?(Money) && @cents == other.cents
+  override def hash -> Int = @cents.hash
 end
 
 class Loose
-  def ==(other: Object) -> Bool = true
-  def hash -> Int = 0
-  def !=(other: Object) -> Bool = false
+  override def ==(other: Object) -> Bool = true
+  override def hash -> Int = 0
+  override def !=(other: Object) -> Bool = false
 end
 
 a = Money.new(100)

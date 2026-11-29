@@ -13,13 +13,13 @@ class Key
   @on_eq: Bool
   def initialize(@id: Int, @probe: () -> String, @on_eq: Bool); end
   def id -> Int = @id
-  def ==(other: Object) -> Bool
+  override def ==(other: Object) -> Bool
     if @on_eq
       puts "== sees #{@probe.call}"
     end
     other.is_a?(Key) && other.id == @id
   end
-  def hash -> Int
+  override def hash -> Int
     seen = @probe.call
     puts "hash sees #{seen}" unless seen.empty?
     @id
@@ -100,8 +100,8 @@ data Pt = (x: Int, y: Int)
 class Spy
   @probe: () -> String
   def initialize(@probe: () -> String); end
-  def ==(o: Object) -> Bool = false
-  def hash -> Int
+  override def ==(o: Object) -> Bool = false
+  override def hash -> Int
     puts "spy's hash sees #{@probe.call}"
     1
   end

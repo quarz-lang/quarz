@@ -15,10 +15,10 @@
 # class's: the class rows cover it), another cog (`===` is looked up by the
 # pattern's class at run time, as `==` is: nothing per cog).
 class Even
-  def ===(other: Object) -> Bool = other.is_a?(Int) && other % 2 == 0
+  override def ===(other: Object) -> Bool = other.is_a?(Int) && other % 2 == 0
 end
 class Big < Even
-  def ===(other: Object) -> Bool = other.is_a?(Int) && other > 100
+  override def ===(other: Object) -> Bool = other.is_a?(Int) && other > 100
 end
 module Vowels
   def ===(other: Object) -> Bool = other.is_a?(String) && "aeiou".include?(other)
@@ -29,11 +29,11 @@ end
 class Members[T]
   @items: Array[T]
   def initialize(@items: Array[T]); end
-  def ===(other: Object) -> Bool = @items.any? { |x| x == other }
+  override def ===(other: Object) -> Bool = @items.any? { |x| x == other }
 end
 abstract class Shape
   abstract def sides -> Int
-  def ===(other: Object) -> Bool = other == sides
+  override def ===(other: Object) -> Bool = other == sides
 end
 class Square < Shape
   def sides -> Int = 4
@@ -41,8 +41,8 @@ end
 class Name
   @s: String
   def initialize(@s: String); end
-  def ==(other: Object) -> Bool = other.is_a?(String) && other == @s
-  def hash -> Int = @s.hash
+  override def ==(other: Object) -> Bool = other.is_a?(String) && other == @s
+  override def hash -> Int = @s.hash
 end
 class Plain
 end

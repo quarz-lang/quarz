@@ -16,7 +16,7 @@ p Plain.new(1)
 class Wrapped
   @n: Int
   def initialize(@n: Int); end
-  def inspect -> String = "W:" + super
+  override def inspect -> String = "W:" + super
 end
 p Wrapped.new(3)
 p [RuntimeError.new("a"), ArgumentError.new("b")]

@@ -339,7 +339,7 @@ module JSON
     def to_json -> ::String = JSON.generate(self)
 
     # The compact JSON text of the value, as [#to_json].
-    def to_s -> ::String = to_json
+    override def to_s -> ::String = to_json
   end
 
   # :nodoc:

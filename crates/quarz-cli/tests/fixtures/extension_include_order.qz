@@ -6,8 +6,8 @@ module Gen[T]
 end
 module Wrap[U]
   include Gen[U]
-  def it -> String = "wrap"
-  def self.tag -> String = "wrap"
+  override def it -> String = "wrap"
+  override def self.tag -> String = "wrap"
 end
 class C
   include Gen[Int]

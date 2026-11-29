@@ -13,11 +13,11 @@ end
 
 class Thing
   include Named
-  def self.label -> String = "thing"
+  override def self.label -> String = "thing"
 end
 
 class Gadget < Thing
-  def self.label -> String = "gadget"
+  override def self.label -> String = "gadget"
 end
 
 module Counted
@@ -27,7 +27,7 @@ end
 
 class Box
   include Counted
-  def self.count -> Int = 21
+  override def self.count -> Int = 21
 end
 
 puts Plain.greeting

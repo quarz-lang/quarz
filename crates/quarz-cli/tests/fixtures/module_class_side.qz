@@ -4,8 +4,8 @@
 # module's own class method implements an abstract one of a module it
 # includes when the module is passed as Type[T].
 module N
-  def self.to_s -> String = "N-to_s"
-  def self.name -> String = "N-name"
+  override def self.to_s -> String = "N-to_s"
+  override def self.name -> String = "N-name"
 end
 module M
   include N

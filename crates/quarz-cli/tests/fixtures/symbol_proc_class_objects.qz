@@ -5,10 +5,10 @@ class Shape
   def self.label -> String = "shape"
 end
 class Circle < Shape
-  def self.label -> String = "circle"
+  override def self.label -> String = "circle"
 end
 class Square < Shape
-  def self.label -> String = "square"
+  override def self.label -> String = "square"
 end
 module Named
   def self.name_of -> String = "unnamed"
@@ -17,7 +17,7 @@ class Thing
   include Named
 end
 class Cup < Thing
-  def self.name_of -> String = "cup"
+  override def self.name_of -> String = "cup"
 end
 class Pot < Thing
 end

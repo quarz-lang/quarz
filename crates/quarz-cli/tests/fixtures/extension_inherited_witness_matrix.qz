@@ -21,7 +21,7 @@ class B1 < A1
 end
 class C1 < B1
   def initialize; end
-  def label -> String = "c1"
+  override def label -> String = "c1"
 end
 extension B1
   include Named
@@ -39,7 +39,7 @@ class B2 < A2
 end
 class C2 < B2
   def initialize; end
-  def label -> String = "c2"
+  override def label -> String = "c2"
 end
 module S2
   extension B2
@@ -64,7 +64,7 @@ class I3 < Base[Int]
 end
 class J3 < I3
   def initialize; super; end
-  def get -> Int = 99
+  override def get -> Int = 99
 end
 module S3
   extension I3

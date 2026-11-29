@@ -10,7 +10,7 @@ class B < A
   def f(x: String) -> String = "B#f(String) #{x.upcase}"
 end
 class C < A
-  def f(x: Int) -> String = "C#f(Int) #{x * 10}"
+  override def f(x: Int) -> String = "C#f(Int) #{x * 10}"
 end
 def via(a: A) -> String
   m = a.:f

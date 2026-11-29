@@ -116,7 +116,7 @@ data URI(
   # ```
   # URI.parse("http://u@[::1]:80/p?q#f").to_s   # => "http://u@[::1]:80/p?q#f"
   # ```
-  def to_s -> String = written(false)
+  override def to_s -> String = written(false)
 
   # As [to_s], the whole user information written `***` (a password,
   # and a user name, which may be a token): for text meant for people, as
@@ -154,7 +154,7 @@ data URI(
 
   # `#<URI http://example.com/>`, the user information written `***`
   # ([redacted]).
-  def inspect -> String = "#<URI #{redacted}>"
+  override def inspect -> String = "#<URI #{redacted}>"
 
   # Whether it has a scheme (it is not a relative reference).
   def absolute? -> Bool = !scheme.empty?

@@ -12,11 +12,11 @@ module M
 end
 module N
   include M
-  def self.d -> String = "N"
+  override def self.d -> String = "N"
 end
 module O
   include M
-  def self.d -> String = "O"
+  override def self.d -> String = "O"
 end
 def vm(t: Type[M]) -> String = t.d
 def vn(t: Type[N]) -> String = t.d
@@ -130,11 +130,11 @@ module IM
 end
 module IN
   include IM
-  def d -> String = "N"
+  override def d -> String = "N"
 end
 module IOm
   include IM
-  def d -> String = "O"
+  override def d -> String = "O"
 end
 class IB3
   def initialize; end

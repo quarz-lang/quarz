@@ -8,17 +8,17 @@ class Kind
   def size -> Object = "kind"
 end
 class Sub < Kind
-  def k -> Int = 2
+  override def k -> Int = 2
 end
 class SubSub < Sub
-  def k -> Int = 3
+  override def k -> Int = 3
 end
 module Named
   def label -> String = "named"
 end
 class NSub < Kind
   include Named
-  def k -> Int = 4
+  override def k -> Int = 4
 end
 def f[T <: Kind](v: T) -> String
   if v in SubSub
@@ -92,7 +92,7 @@ module Tested
 end
 class Over
   include Base0
-  def bm -> Int = 5
+  override def bm -> Int = 5
 end
 class OverSub < Over
   include Tested

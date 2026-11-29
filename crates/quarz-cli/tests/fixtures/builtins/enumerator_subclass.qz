@@ -6,12 +6,12 @@ class Cd < Enumerator[Int]
   def initialize(@n: Int)
     @from = @n
   end
-  def next -> Int
+  override def next -> Int
     raise StopIteration, "done" if @n == 0
     @n -= 1
     @n + 1
   end
-  def rewind -> Self
+  override def rewind -> Self
     @n = @from
     self
   end

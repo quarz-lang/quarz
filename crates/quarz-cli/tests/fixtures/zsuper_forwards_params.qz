@@ -6,14 +6,14 @@ class A
   def g(x: Int, &b: (Int) -> Int) -> Int = b.call(x)
 end
 class B < A
-  def f(x: Int?) -> Int
+  override def f(x: Int?) -> Int
     if x
       super(...)
     else
       0
     end
   end
-  def g(x: Int, &b: (Int) -> Int) -> Int
+  override def g(x: Int, &b: (Int) -> Int) -> Int
     r = 0
     [1].each do |x|
       r = super(...)
@@ -22,14 +22,14 @@ class B < A
   end
 end
 class C < A
-  def f(x: Int?) -> Int
+  override def f(x: Int?) -> Int
     x = 5
     super(...)
   end
 end
 class D < A
   # A hiding local of another type is fine: `super(...)` forwards the parameter.
-  def f(x: Int) -> Int
+  override def f(x: Int) -> Int
     r = 0
     [1].each do |i|
       x := "hidden"

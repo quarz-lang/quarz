@@ -6,7 +6,7 @@ class Animal
   def name -> String = "animal"
 end
 class Cat < Animal
-  def name -> String = "cat"
+  override def name -> String = "cat"
 end
 def m -> Int
   x = Animal.new

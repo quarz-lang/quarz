@@ -28,7 +28,7 @@ class Point
   end
   def self.at(x: Int, y: Int) -> Self = new(...)
   def moved(x: Int, y: Int) -> Self = Self.new(...)
-  def to_s -> String = "(#{@x}, #{@y})"
+  override def to_s -> String = "(#{@x}, #{@y})"
 end
 def label(n: Int, unit: String = "kg") -> String = "#{n} #{unit}"
 def show(n: Int, unit: String = "kg") -> String = label(...)

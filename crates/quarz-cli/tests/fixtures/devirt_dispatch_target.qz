@@ -20,11 +20,11 @@ class Shape
 end
 class Sq < Shape
   def initialize; super; end
-  def area -> Int = 4
+  override def area -> Int = 4
 end
 class Ci < Shape
   def initialize; super; end
-  def area -> Int = 3
+  override def area -> Int = 3
 end
 def area_of(s: Shape) -> Int = s.area
 
@@ -40,17 +40,17 @@ end
 class Own
   include Named
   def initialize; end
-  def label -> String = "own"
+  override def label -> String = "own"
 end
 data Pt(x: Int)
   include Named
-  def label -> String = "pt#{@x}"
+  override def label -> String = "pt#{@x}"
 end
 enum Suit
   include Named
   variant Hearts
   variant Clubs
-  def label -> String = "suit"
+  override def label -> String = "suit"
 end
 def label_of(n: Named) -> String = n.label
 
@@ -76,7 +76,7 @@ class Box[T]
 end
 class Pair < Box[Int]
   def initialize; super(0); end
-  def size -> Int = 2
+  override def size -> Int = 2
 end
 def size_of(b: Box[Int]) -> Int = b.size
 
@@ -114,7 +114,7 @@ class Mid < Base
 end
 class Leaf < Mid
   def initialize; super; end
-  def m(x: String) -> String = "leaf:" + x
+  override def m(x: String) -> String = "leaf:" + x
 end
 def m_of(b: Base) -> String = b.m("s")
 

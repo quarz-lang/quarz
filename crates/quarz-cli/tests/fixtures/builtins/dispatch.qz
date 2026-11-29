@@ -10,10 +10,10 @@ class Dog < Animal
 end
 class Cat < Animal
   def speak(times: Int, loud: Bool = false) -> String = loud ? "MEOW" : "meow" * times
-  def greet(name: String = "cat", &: (String) -> String) -> String = yield("#{name} ignores you")
+  override def greet(name: String = "cat", &: (String) -> String) -> String = yield("#{name} ignores you")
 end
 class Puppy < Dog
-  def speak(times: Int) -> String = "yip" * times
+  override def speak(times: Int) -> String = "yip" * times
   def fetch -> String = speak(2) + "!"
 end
 animals: Array[Animal] = [Dog.new, Cat.new, Puppy.new]

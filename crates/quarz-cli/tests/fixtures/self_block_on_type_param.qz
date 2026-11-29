@@ -5,7 +5,7 @@ class Thing
   def k -> String = "Thing#k"
 end
 class Sub < Thing
-  def k -> String = "Sub#k"
+  override def k -> String = "Sub#k"
 end
 def plain[T](v: T) -> String = v.then { |x| "plain" }
 def opt[T](v: T?) -> Int = v.then { |x| 1 }

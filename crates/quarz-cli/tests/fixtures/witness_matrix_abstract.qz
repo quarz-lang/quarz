@@ -112,7 +112,7 @@ module M98
 end
 module N98
   include M98
-  def self.d -> String = "N"
+  override def self.d -> String = "N"
 end
 abstract class X98
   def initialize; end
@@ -128,7 +128,7 @@ module M99[T]
 end
 module N99[T]
   include M99[T]
-  def self.d(x: T) -> String = "N"
+  override def self.d(x: T) -> String = "N"
 end
 abstract class X99
   def initialize; end
@@ -264,7 +264,7 @@ module M108
 end
 module N108
   include M108
-  def self.d -> String = "N"
+  override def self.d -> String = "N"
 end
 abstract class X108
   def initialize; end
@@ -282,7 +282,7 @@ module M109[T]
 end
 module N109[T]
   include M109[T]
-  def self.d(x: T) -> String = "N"
+  override def self.d(x: T) -> String = "N"
 end
 abstract class X109
   def initialize; end
@@ -448,7 +448,7 @@ module M118
 end
 module N118
   include M118
-  def self.d -> String = "N"
+  override def self.d -> String = "N"
 end
 abstract class X118
   def initialize; end
@@ -470,7 +470,7 @@ module M119[T]
 end
 module N119[T]
   include M119[T]
-  def self.d(x: T) -> String = "N"
+  override def self.d(x: T) -> String = "N"
 end
 abstract class X119
   def initialize; end

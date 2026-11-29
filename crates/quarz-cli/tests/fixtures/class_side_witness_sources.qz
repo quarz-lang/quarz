@@ -292,7 +292,7 @@ module O19
 end
 module N19
   include O19
-  def self.label -> String = "19 override"
+  override def self.label -> String = "19 override"
 end
 class C19
   include O19

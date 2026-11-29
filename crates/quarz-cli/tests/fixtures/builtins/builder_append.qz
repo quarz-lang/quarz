@@ -5,13 +5,13 @@ class Tag
   @name: String
   def initialize(@b: String::Builder, @name: String); end
   # A `to_s` that appends to the very builder being appended to.
-  def to_s -> String
+  override def to_s -> String
     @b << "(side)"
     "<#{@name}>"
   end
 end
 class Boom
-  def to_s -> String = raise(ArgumentError, "no text")
+  override def to_s -> String = raise(ArgumentError, "no text")
 end
 
 s = String.build do |b|

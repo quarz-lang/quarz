@@ -15,7 +15,7 @@ class ExitErrorTest < Test::Case
 end
 
 class ExitInSetupTest < Test::Case
-  def setup
+  override def setup
     exit(3)
   end
 
@@ -25,7 +25,7 @@ class ExitInSetupTest < Test::Case
 end
 
 class ExitInTeardownTest < Test::Case
-  def teardown
+  override def teardown
     exit(4)
   end
 

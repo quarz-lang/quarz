@@ -8,14 +8,14 @@ class Ma
   def hi -> String = "ma"
 end
 class Ma2 < Ma
-  def hi -> String = "ma2"
+  override def hi -> String = "ma2"
 end
 class Mb
   include Shareable
   def hi -> String = "mb"
 end
 class Mb2 < Mb
-  def hi -> String = "mb2"
+  override def hi -> String = "mb2"
 end
 def keep[T](sample: T, &blk: shareable (T) -> String) -> shareable (T) -> String = blk
 def pick(i: Int) -> Array[[Ma, Ma]] | Array[[Mb, Mb]]

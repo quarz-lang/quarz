@@ -197,14 +197,14 @@ module Crypto
       # constant time. Raises [Bytes::Secret::WipedError] when either key
       # was wiped; any other value (a [Bytes::Secret], an RSA key) is not
       # equal, and raises only when this key was wiped.
-      native def ==(other: Object) -> Bool
+      native override def ==(other: Object) -> Bool
 
       # `#<Crypto::AES::GCM 256 bits>`: never the key; the size still
       # once wiped.
-      def inspect -> String = "#<Crypto::AES::GCM #{bits} bits>"
+      override def inspect -> String = "#<Crypto::AES::GCM #{bits} bits>"
 
       # :ditto:
-      def to_s -> String = inspect
+      override def to_s -> String = inspect
     end
   end
 
@@ -282,10 +282,10 @@ module Crypto
       end
 
       # `#<Crypto::Argon2::Params m=19456 t=2 p=1>`.
-      def inspect -> String = "#<Crypto::Argon2::Params m=#{memory_kib} t=#{iterations} p=#{parallelism}>"
+      override def inspect -> String = "#<Crypto::Argon2::Params m=#{memory_kib} t=#{iterations} p=#{parallelism}>"
 
       # :ditto:
-      def to_s -> String = inspect
+      override def to_s -> String = inspect
     end
 
     # The argon2id PHC string of `password` with `params`, and `salt`
@@ -438,14 +438,14 @@ module Crypto
       # constant time. Raises [Bytes::Secret::WipedError] when either key
       # was wiped; any other value (a [Bytes::Secret], an AES key) is not
       # equal, and raises only when this key was wiped.
-      native def ==(other: Object) -> Bool
+      native override def ==(other: Object) -> Bool
 
       # `#<Crypto::RSA::PrivateKey 2048 bits>`: never the key; the size
       # still once wiped.
-      def inspect -> String = "#<Crypto::RSA::PrivateKey #{bits} bits>"
+      override def inspect -> String = "#<Crypto::RSA::PrivateKey #{bits} bits>"
 
       # :ditto:
-      def to_s -> String = inspect
+      override def to_s -> String = inspect
 
       private native def self.generate_with(bits: Int) -> PrivateKey
       private native def public_der -> Bytes
@@ -502,13 +502,13 @@ module Crypto
       native def fingerprint -> Bytes
 
       # `#<Crypto::RSA::PublicKey 2048 bits, fingerprint ab12cd34…>`.
-      def inspect -> String
+      override def inspect -> String
         hex = fingerprint.slice(0, 4).to_a.map { |b| b.to_s(16).rjust(2, "0") }.join
         "#<Crypto::RSA::PublicKey #{bits} bits, fingerprint #{hex}…>"
       end
 
       # :ditto:
-      def to_s -> String = inspect
+      override def to_s -> String = inspect
     end
 
     # :nodoc:

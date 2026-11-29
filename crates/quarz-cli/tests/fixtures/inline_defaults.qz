@@ -26,7 +26,7 @@ class Shape
 end
 
 class Square < Shape
-  def m(x: Int, y: Int = 2) -> Int = x * y
+  override def m(x: Int, y: Int = 2) -> Int = x * y
 end
 
 puts f(1)

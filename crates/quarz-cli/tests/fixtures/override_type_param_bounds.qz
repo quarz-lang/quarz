@@ -5,7 +5,7 @@ class Shape
 end
 
 class Square < Shape
-  def area -> Int = 4
+  override def area -> Int = 4
 end
 
 class A
@@ -15,9 +15,9 @@ class A
 end
 
 class B < A
-  def f[T <: Shape](x: T) -> Int = x.area + 10
-  def g[T <: Comparable[T]](x: T, y: T) -> Bool = x > y
-  def k[U](x: U) -> String = "B"
+  override def f[T <: Shape](x: T) -> Int = x.area + 10
+  override def g[T <: Comparable[T]](x: T, y: T) -> Bool = x > y
+  override def k[U](x: U) -> String = "B"
 end
 
 module Sized

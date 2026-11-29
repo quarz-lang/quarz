@@ -23,12 +23,12 @@ class P
 end
 class C < P
   # No parameter, no block: `super` and `super()` are one call.
-  def none -> String = "C>" + super
+  override def none -> String = "C>" + super
   # A parameter the parent's default stands for: `super()` passes none.
-  def opt(x: Int = 5) -> String = "C>" + super()
+  override def opt(x: Int = 5) -> String = "C>" + super()
   # The method's block goes only when written.
-  def run(&b: (() -> Int)?) -> String = "C>" + super() + ", " + super(&b) + ", " + super(...)
-  def each_pair(x: Int, &b: ((Int) -> Int)?) -> String = "C>" + super(x) + ", " + super(...)
+  override def run(&b: (() -> Int)?) -> String = "C>" + super() + ", " + super(&b) + ", " + super(...)
+  override def each_pair(x: Int, &b: ((Int) -> Int)?) -> String = "C>" + super(x) + ", " + super(...)
 end
 c = C.new
 puts c.none
@@ -58,10 +58,10 @@ class Keeper
   end
 end
 class Empty < Keeper
-  def opt(&: (() -> Int)?) -> Int = super()
+  override def opt(&: (() -> Int)?) -> Int = super()
 end
 class Bare < Keeper
-  def opt(&: (() -> Int)?) -> Int = super
+  override def opt(&: (() -> Int)?) -> Int = super
 end
 e = Empty.new
 e.opt { 42 }

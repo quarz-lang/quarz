@@ -36,7 +36,7 @@ class Square < Shape
     @side = side
   end
 
-  def area -> Int = quad(@side)
+  override def area -> Int = quad(@side)
   def greet -> String = hello("square")
 end
 

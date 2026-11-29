@@ -44,7 +44,7 @@ class Countdown < Enumerator[Int]
     @n = n
   end
   var @n: Int
-  def next -> Int
+  override def next -> Int
     raise StopIteration, "done" if @n == 0
     @n -= 1
     @n + 1
@@ -93,12 +93,12 @@ class CdTwo < Enumerator[Int]
   def initialize(@n: Int)
     @from = @n
   end
-  def next -> Int
+  override def next -> Int
     raise StopIteration, "done" if @n == 0
     @n -= 1
     @n + 1
   end
-  def rewind -> Self
+  override def rewind -> Self
     @n = @from
     self
   end
@@ -124,7 +124,7 @@ p (1..).step(2).first(3), (1...10).step(4).to_a
 # at Float::INFINITY, and ranges refused as the block forms do.
 class Gen < Enumerator[Int]
   var @n: Int = 0
-  def next -> Int
+  override def next -> Int
     raise StopIteration, "x" if @n == 2
     @n += 1
   end

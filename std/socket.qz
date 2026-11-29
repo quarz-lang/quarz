@@ -139,7 +139,7 @@ module Socket
     # Socket::Address.new("127.0.0.1", 80).to_s   # => "127.0.0.1:80"
     # Socket::Address.new("::1", 8080).to_s       # => "[::1]:8080"
     # ```
-    def to_s -> String = ipv6? ? "[#{host}]:#{port}" : "#{host}:#{port}"
+    override def to_s -> String = ipv6? ? "[#{host}]:#{port}" : "#{host}:#{port}"
 
     # The host as an [IP]. Raises [ArgumentError] when it is not a numeric
     # address (an [Address] made by hand from a name).
@@ -250,7 +250,7 @@ module Socket
     # ```
     # Socket::IP.parse("2001:DB8:0:0:1:0:0:1").to_s   # => "2001:db8::1:0:0:1"
     # ```
-    def to_s -> String
+    override def to_s -> String
       return bytes.to_a.join(".") if v4?
       return "::ffff:#{unmap}" if mapped?
       groups = (0...8).map { |i| bytes[2 * i] * 256 + bytes[2 * i + 1] }
@@ -390,7 +390,7 @@ module Socket
       end
 
       # The network as `10.0.0.0/8`.
-      def to_s -> String = "#{address}/#{prefix}"
+      override def to_s -> String = "#{address}/#{prefix}"
     end
 
     # :nodoc:

@@ -16,7 +16,7 @@ class A
   def x -> Int = 1
 end
 class B < A
-  def x -> Int = 2
+  override def x -> Int = 2
 end
 p [A.new, B.new].map(&:x)
 

@@ -3,10 +3,10 @@
 # value typed `Type`; the class's own class method comes before it, and
 # the module included last before the others (docs/01 §6, §9).
 module Named
-  def self.name -> String = "Named(#{to_s})"
+  override def self.name -> String = "Named(#{to_s})"
 end
 module Loud
-  def self.name -> String = "LOUD"
+  override def self.name -> String = "LOUD"
 end
 class A
   include Named
@@ -15,7 +15,7 @@ class B < A
 end
 class C
   include Named
-  def self.name -> String = "C itself"
+  override def self.name -> String = "C itself"
 end
 class D
   include Named

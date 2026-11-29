@@ -7,7 +7,7 @@ module M
 end
 module N
   include M
-  def self.d -> String = "N"
+  override def self.d -> String = "N"
 end
 class K
   include N
