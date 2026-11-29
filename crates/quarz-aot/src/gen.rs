@@ -1340,7 +1340,28 @@ fn emit_release_ptr<B: Builder>(b: &mut B, drop_value: B::Func, p: B::Value) {
     let zero = b.iconst(Ty::I64, 0);
     b.store(zero, p, 0);
     b.jump(cont, &[]);
+    // A shared allocation that is immortal (a constant's value): nothing
+    // to release, the value's home left nil as the runtime leaves it
+    // (`rc::IMMORTAL`, #1240). Any other goes to the runtime.
     b.switch_to_block(last);
+    let call = b.create_block();
+    let immortal = b.create_block();
+    let maybe = b.create_block();
+    let is_shared = b.icmp_imm(IntCC::Equal, strong, RC_SHARED);
+    b.brif(is_shared, maybe, &[], call, &[]);
+    b.switch_to_block(maybe);
+    let count = b.load_relaxed(Ty::I64, rc, L::RC_SHARED_COUNT_OFF as i32);
+    let forever = b.icmp_imm(
+        IntCC::UnsignedGreaterThanOrEqual,
+        count,
+        L::RC_IMMORTAL as i64,
+    );
+    b.brif(forever, immortal, &[], call, &[]);
+    b.switch_to_block(immortal);
+    let zero = b.iconst(Ty::I64, 0);
+    b.store(zero, p, 0);
+    b.jump(cont, &[]);
+    b.switch_to_block(call);
     b.call(drop_value, &[p]);
     b.jump(cont, &[]);
     b.switch_to_block(cont);
@@ -1372,6 +1393,9 @@ fn emit_clone_ptr<B: Builder>(b: &mut B, clone_ptr: B::Func, dst: B::Value, src:
     let bumped = b.iadd_imm(strong, 1);
     b.store(bumped, rc, 0);
     b.jump(cont, &[]);
+    // (A shared allocation, an immortal one too, goes to the runtime:
+    // testing immortality here, as `emit_release_ptr` does, made a shared
+    // mortal clone about 2% slower in cycles. That trade is #1242's.)
     b.switch_to_block(shared);
     b.set_cold(shared);
     b.call(clone_ptr, &[dst, src]);
