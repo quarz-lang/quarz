@@ -123,6 +123,25 @@ fn an_inherited_hook_runs_for_a_later_input() {
     );
 }
 
+/// A word over nothing entered at the prompt is refused, and one over a
+/// method the input's statement generates is accepted (#1257: an input
+/// flushes the kept "replaces nothing" errors after its statements ran).
+#[test]
+fn an_override_over_nothing_at_the_prompt_is_refused() {
+    let (out, _) = values(&["class Loud; override def louder -> Int = 1; end"]);
+    assert_eq!(
+        out[0],
+        "error: <repl>:1:22: error: `override def louder`, but `Loud` inherits no method `louder` to replace"
+    );
+    // A word over a method this input's statement generates is accepted.
+    let (out, _) = values(&[
+        "class Base; static def self.gen -> Void; def_method(:title) { \"gen\" }; end; end",
+        "class Post < Base; gen; end; class Sub < Post; override def title -> String = \"sub\"; end",
+        "Sub.new.title",
+    ]);
+    assert_eq!(out[2], "=> \"sub\"");
+}
+
 /// The runner's kept answers in the REPL (#1057): an input adds a class
 /// and an override of a method an earlier input's statement reached; a
 /// later statement reaching that method sees the override.

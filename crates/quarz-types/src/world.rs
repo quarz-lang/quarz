@@ -931,6 +931,21 @@ pub struct World {
     /// the order they are declared: run at compile time, after the
     /// declarations, by the cog they belong to.
     pub static_stmts: Vec<StaticStmt>,
+    /// A written `override` that replaces nothing, per method, kept
+    /// aside until the `static` statements have run (#1257): a method a
+    /// statement generates later may be what it replaces. The check of a
+    /// class's words replaces its methods' entries, and what is left is
+    /// judged again and reported once the statements ran
+    /// (`flush_override_word_errors`). Kept only while
+    /// `defer_override_words` is on.
+    #[serde(skip)]
+    pub override_word_errors: std::collections::BTreeMap<MethodId, (u32, quarz_syntax::Diagnostic)>,
+    /// On between a check's declarations and the end of its statements'
+    /// runs, where every way out flushes `override_word_errors`: the
+    /// whole check (`check_with_extra`) and each REPL input or `require`
+    /// (`Session`). Off, a word over nothing is reported at once.
+    #[serde(skip)]
+    pub defer_override_words: bool,
     /// Classes whose conformance (the abstract methods they must
     /// implement) is checked after the `static` statements of their file
     /// ran, not when they are declared: one of their ancestors has
