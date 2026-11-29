@@ -97,11 +97,13 @@ never use `pgrep -f` with a plain pattern).
 - Do not put a `Claude-Session:` line in commit messages, nor a Claude
   session URL (`https://claude.ai/code/session_...`) in pull request
   descriptions (leave the ones already there as they are).
-- Review the work with an agent before the pull request leaves draft
-  (commits on a draft are fine without it): give a fresh subagent the
-  branch's diff (not your own conclusions), point it at
-  `.claude/review-checklist.md` and ask it for correctness bugs. Fix the
-  findings that need no decision from the user (amend, rebase or add
+- Have the work reviewed by an agent other than its author before the
+  pull request leaves draft (commits on a draft are fine without it): a
+  fresh subagent, or another session that reviews the pull request (the
+  one that merges it). Either reads the branch's diff, not the author's
+  conclusions, against `.claude/review-checklist.md`, for correctness
+  bugs. One such review is enough; the pull request says which it was.
+  Fix the findings that need no decision from the user (amend, rebase or add
   commits while the PR is a draft). Keep the ones that do (a change of
   the language or its specification, a trade-off, more scope) and go on
   with the work; when all of it is done, ask the user about them
@@ -118,14 +120,14 @@ never use `pgrep -f` with a plain pattern).
 
 - Open a draft pull request as soon as the branch has its first commit,
   while the local checks run: CI then runs in parallel with `cargo test`.
-- Force-pushing after the subagent review or the local checks changed
+- Force-pushing after the review or the local checks changed
   the commits is fine at any stage (amend or rebase as needed, onto
   main too): the merge names the head commit it was approved on.
 - A rebase onto main that applied without conflicts needs no local rerun
   of the full suite: CI runs it on the new head. Rerun the affected tests
   locally when the rebase resolved a conflict or main changed a path the
   branch touches.
-- Mark it ready for review only when the subagent review of the branch's
+- Mark it ready for review only when the review of the branch's
   diff and the local checks above that apply have passed; from then on
   review every change, added or rewritten, before pushing it.
 - The description says what was verified.
