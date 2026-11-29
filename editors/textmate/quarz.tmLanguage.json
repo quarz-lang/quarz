@@ -142,7 +142,7 @@
           }
         },
         {
-          "match": "(?<![.\\w])(abstract)(?=\\s+(?:class|def)\\b)",
+          "match": "(?<![.\\w])(abstract|override)(?=\\s+(?:class|def|abstract|override|native|static)\\b)",
           "captures": {
             "1": {
               "name": "storage.modifier.quarz"

@@ -542,6 +542,7 @@ impl Runner {
                             is_abstract: false,
                             is_native: true,
                             is_static: false,
+                            is_override: false,
                             visibility: Visibility::Public,
                             span: stmt.span,
                             extension: None,
@@ -849,6 +850,9 @@ impl Runner {
                 is_abstract: false,
                 is_native: false,
                 is_static: false,
+                // (`override: true` given, checked at the statement by
+                // `generated_override`; read by the listing of #552.)
+                is_override: g.override_,
                 visibility,
                 span: stmt.span,
                 extension: None,
@@ -3693,33 +3697,18 @@ fn generated_override(world: &World, mid: MethodId) -> Result<(), String> {
     let ancs = world.own_ancestors(m.owner);
     // (The override table, `World::overrides`, #536.)
     let mut overridden = world.overrides(mid);
-    let side = if m.singleton { "." } else { "#" };
     // The inherited methods of the name, with their ancestors' arguments.
-    let mut inherited: Vec<(MethodId, rustc_hash::FxHashMap<TypeParamId, Type>)> = Vec::new();
-    for (anc, args) in &ancs {
-        if *anc == m.owner {
-            continue;
-        }
-        let ac = world.class(*anc);
-        let table = if m.singleton {
-            &ac.singleton_methods
-        } else {
-            &ac.methods
-        };
-        for &o in table.get(&m.name).into_iter().flatten() {
-            let subst = ac
-                .type_params
-                .iter()
-                .map(|tp| tp.id)
-                .zip(args.iter().cloned())
-                .collect();
-            inherited.push((o, subst));
-        }
-    }
-    // (Of the table's entries, the inherited methods of the name above:
-    // not an extension's method, which takes no part in dispatch, nor a
-    // class object's `Type` method, which `override:` does not name.)
-    overridden.retain(|o| inherited.iter().any(|(i, _)| i == o));
+    let inherited = world.inherited_of_name(mid);
+    // (Of the table's entries, the inherited methods of the name above,
+    // not an extension's method, which takes no part in dispatch; and for
+    // a class method the class object's own classes' (`Type#name`,
+    // `Object#to_s`), which a written `override def self.name` names too
+    // (#552).)
+    overridden.retain(|o| {
+        let om = world.method(*o);
+        inherited.iter().any(|(i, _)| i == o)
+            || (m.singleton && !om.singleton && om.extension.is_none())
+    });
     // A class method: the class methods of the modules the class or an
     // ancestor includes (among the inherited ones above) are overridden
     // when it takes their every call and returns what their callers take
@@ -3749,46 +3738,7 @@ fn generated_override(world: &World, mid: MethodId) -> Result<(), String> {
             }
         }
     }
-    let shown = |o: MethodId| {
-        let om = world.method(o);
-        let mut params: Vec<String> = Vec::new();
-        let mut star = false;
-        for p in &om.params {
-            let default = if p.default.is_some() { " = ..." } else { "" };
-            // (`*xs: T` held as `Array[T]`, `**opts: T` as `Hash[Symbol, T]`.)
-            let elem = |i: usize| match &p.ty {
-                Type::Class(_, args) if args.len() > i => world.type_name(&args[i]),
-                t => world.type_name(t),
-            };
-            match p.kind {
-                ParamKind::Rest => {
-                    star = true;
-                    params.push(format!("*{}: {}", p.name, elem(0)));
-                }
-                ParamKind::KeywordRest => params.push(format!("**{}: {}", p.name, elem(1))),
-                ParamKind::KeywordOnly => {
-                    if !star {
-                        params.push("*".to_string());
-                        star = true;
-                    }
-                    params.push(format!("{}: {}{default}", p.name, world.type_name(&p.ty)));
-                }
-                _ => params.push(format!("{}: {}{default}", p.name, world.type_name(&p.ty))),
-            }
-        }
-        if let Some((name, t)) = &om.block {
-            let name = if name == "&" { "" } else { name.as_str() };
-            params.push(format!("&{name}: {}", world.type_name(t)));
-        }
-        format!(
-            "`{}{side}{}({}) -> {}`",
-            world.class(om.owner).name,
-            om.name,
-            params.join(", "),
-            world.type_name(&om.ret)
-        )
-    };
-    if inherited.is_empty() {
+    if inherited.is_empty() && overridden.is_empty() {
         return Err(format!(
             "`override: true`, but `{}` inherits no method `{}` to override",
             world.class(m.owner).name,
@@ -3796,21 +3746,12 @@ fn generated_override(world: &World, mid: MethodId) -> Result<(), String> {
         ));
     }
     if overridden.is_empty() {
-        let reasons: Vec<String> = inherited
-            .iter()
-            .map(|(o, subst)| {
-                format!(
-                    "{}: {}",
-                    shown(*o),
-                    override_misfit(world, m, world.method(*o), subst)
-                )
-            })
-            .collect();
+        let side = if m.singleton { "." } else { "#" };
         return Err(format!(
             "`override: true`, but `{}{side}{}` overrides no inherited method of its name, which would be overloaded instead: {}",
             world.class(m.owner).name,
             m.name,
-            reasons.join("; ")
+            world.override_misfits(mid, &inherited).join("; ")
         ));
     }
     // (Its result must be one the callers of the overridden take.)
@@ -3825,7 +3766,7 @@ fn generated_override(world: &World, mid: MethodId) -> Result<(), String> {
         if om.ret.mentions_param(SELF_PARAM) {
             return Err(format!(
                 "`override: true`, but {} returns `Self`, which a generated method cannot override (docs/14 §5): its result is a class, not each subclass's own",
-                shown(o)
+                world.shown_signature(o)
             ));
         }
         if !(m.ret == theirs || world.is_subtype(&m.ret, &theirs)) {
@@ -3833,109 +3774,11 @@ fn generated_override(world: &World, mid: MethodId) -> Result<(), String> {
                 "`override: true`, but its result {} is not a {}, the result of {}",
                 world.type_name(&m.ret),
                 world.type_name(&theirs),
-                shown(o)
+                world.shown_signature(o)
             ));
         }
     }
     Ok(())
-}
-
-/// What keeps `m` from taking every call of `o` (`World::takes_calls_of`).
-fn override_misfit(
-    world: &World,
-    m: &quarz_types::MethodInfo,
-    o: &quarz_types::MethodInfo,
-    osubst: &rustc_hash::FxHashMap<TypeParamId, Type>,
-) -> String {
-    let (ps, qs) = (o.positional_params(), m.positional_params());
-    if ps.len() > qs.len() {
-        return format!(
-            "it takes {} positional parameter(s), not {}",
-            qs.len(),
-            ps.len()
-        );
-    }
-    for (p, q) in ps.iter().zip(&qs) {
-        if p.kind != q.kind {
-            let what = |k: ParamKind| {
-                if k == ParamKind::Rest {
-                    "a rest parameter"
-                } else {
-                    "a positional parameter"
-                }
-            };
-            return format!(
-                "its parameter `{}` is {}, where the inherited one has {}",
-                q.name,
-                what(q.kind),
-                what(p.kind)
-            );
-        }
-        let pt = p.ty.subst(osubst);
-        if !(pt == q.ty || world.is_subtype(&pt, &q.ty)) {
-            return format!(
-                "its parameter `{}` takes {}, not every {}",
-                q.name,
-                world.type_name(&q.ty),
-                world.type_name(&pt)
-            );
-        }
-    }
-    if let Some(q) = qs[ps.len()..]
-        .iter()
-        .find(|q| q.default.is_none() && q.kind != ParamKind::Rest)
-    {
-        return format!("its parameter `{}` has no default", q.name);
-    }
-    for p in o.params.iter().filter(|p| p.kind == ParamKind::KeywordOnly) {
-        match m
-            .params
-            .iter()
-            .find(|q| q.kind == ParamKind::KeywordOnly && q.name == p.name)
-        {
-            None => return format!("it does not take the keyword `{}`", p.name),
-            Some(q) => {
-                let pt = p.ty.subst(osubst);
-                if !(pt == q.ty || world.is_subtype(&pt, &q.ty)) {
-                    return format!(
-                        "its keyword `{}` takes {}, not every {}",
-                        q.name,
-                        world.type_name(&q.ty),
-                        world.type_name(&pt)
-                    );
-                }
-                if p.default.is_some() && q.default.is_none() {
-                    return format!(
-                        "its keyword `{}` is required, optional in the inherited one",
-                        q.name
-                    );
-                }
-            }
-        }
-    }
-    if let Some(q) = m.params.iter().find(|q| {
-        q.kind == ParamKind::KeywordOnly
-            && q.default.is_none()
-            && !o
-                .params
-                .iter()
-                .any(|p| p.kind == ParamKind::KeywordOnly && p.name == q.name)
-    }) {
-        return format!(
-            "it requires the keyword `{}`, which the inherited one does not take",
-            q.name
-        );
-    }
-    if o.params.iter().any(|p| p.kind == ParamKind::KeywordRest)
-        && !m.params.iter().any(|q| q.kind == ParamKind::KeywordRest)
-    {
-        return "it takes no `**` keywords, which the inherited one takes".to_string();
-    }
-    match (&o.block, &m.block) {
-        (Some(_), None) => "it takes no block".to_string(),
-        (None, Some(_)) => "it takes a block".to_string(),
-        _ => "its parameters do not take every call of the inherited one".to_string(),
-    }
 }
 
 /// A type parameter `t` mentions that is not one of `own`.

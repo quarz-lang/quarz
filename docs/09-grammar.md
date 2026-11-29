@@ -43,7 +43,7 @@ using_decl     = "using" const_path ;
 method_decl    = { modifier } "def" [ "self" "." ] method_name [ type_params ]
                  [ "(" [ param_list ] ")" ] [ "->" type ]
                  ( "=" expression | NEWLINE body "end" ) ;
-modifier       = "abstract" | "native" | "private" | "protected" | "public" ;
+modifier       = "abstract" | "native" | "override" | "private" | "protected" | "public" ;
 method_name    = IDENT [ "?" | "!" | "=" ] | operator ;
 operator       = "+" | "-" | "*" | "/" | "%" | "**" | "==" | "!=" | "<" | "<=" | ">" | ">="
                | "<=>" | "===" | "=~" | "<<" | ">>" | "&" | "|" | "^" | "~" | "!"
