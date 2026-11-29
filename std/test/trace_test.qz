@@ -466,6 +466,32 @@ class TraceTest < Test::Case
     assert_equal(0, Trace.errors(sub))
   end
 
+  # A library method that takes an anonymous block and wraps it in an
+  # operation, yielding inside the span's block (the shape of a
+  # `transaction`): the value, `break`, `next` and `return` through both
+  # blocks, each ending the operation once.
+  def wrapped(&: (Int) -> Int) -> Int
+    Trace.span("wrapped", empty) { |_| yield 2 }
+  end
+
+  def returning_through_wrapped -> Int
+    wrapped { |_| return 11 }
+    0
+  end
+
+  def test_a_yield_inside_a_span
+    records = Trace::Testing.record do
+      assert_equal(4, wrapped { |x| x * 2 })
+      assert_equal(9, wrapped { |_| break 9 })
+      assert_equal(10, wrapped { |_| next 10 })
+      assert_equal(11, returning_through_wrapped)
+      # Quiet and the recorder with a yield inside too.
+      assert_equal(3, Trace.quiet { wrapped { |x| x + 1 } })
+    end
+    assert_equal(["wrapped", "wrapped", "wrapped", "wrapped"], records.map(&:name))
+    assert_true(records.all? { |r| r.error.nil? && r.parent.nil? })
+  end
+
   def test_current
     r = Trace::Testing.record do
       Trace.span("a", empty) { |_| nil }

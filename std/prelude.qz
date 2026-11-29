@@ -6983,7 +6983,7 @@ class Task[out T <: Shareable]
     # and returns the block's value. The binding ends when the block is
     # left, however it is left (a value, an exception, `break`, `return`,
     # a cancellation): the bindings are then those found at the call.
-    native def with[R](value: T, &blk: () -> R) -> R
+    native def with[R](value: T, &: () -> R) -> R
 
     # Keys are equal when they are the same key. A key [Task.blocking]'s
     # block captures is the same key in its helper (so the block's own
