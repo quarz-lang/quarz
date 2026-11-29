@@ -641,6 +641,56 @@ fn a_command_line_subclass_uses_no_standard_double_underscore_method() {
     assert_eq!(err.matches(": error: ").count(), 2, "{err}");
 }
 
+/// #1250: a `__` method the standard library generates into a program's
+/// class (`CommandLine`'s `__spec`, made by the program's `flag`) is the
+/// library's own too: a call with a receiver or without, `.:` and `&:`
+/// of it are refused as #1224's are, while the library's own code that
+/// reads it (`CommandLine.parse`) still works.
+#[test]
+fn a_generated_standard_double_underscore_method_is_the_librarys_own() {
+    let dir = std::env::temp_dir().join(format!("quarz-generated-own-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("spec.qz");
+    std::fs::write(
+        &path,
+        "class Peek < CommandLine\n  flag :x\n  def self.inner -> Object = __spec\nend\np Peek.__spec\nh = Peek.:__spec\nks: Array[Type[Peek]] = [Peek]\np ks.map(&:__spec)\n",
+    )
+    .unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+        .arg("check")
+        .arg(&path)
+        .output()
+        .unwrap();
+    std::fs::write(
+        &path,
+        "class Peek < CommandLine\n  flag :x\nend\np Peek.parse([\"--x\"]).x\n",
+    )
+    .unwrap();
+    let ok = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+        .arg("run")
+        .arg(&path)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let err = String::from_utf8_lossy(&out.stderr);
+    for at in ["spec.qz:3:30", "spec.qz:5:3", "spec.qz:6:5", "spec.qz:8:3"] {
+        assert!(err.contains(&format!("{at}: error: ")), "{at}\n{err}");
+    }
+    assert!(
+        err.contains(
+            "`Peek.__spec` is the standard library's own: its `__` methods are not for programs"
+        ),
+        "{err}"
+    );
+    assert_eq!(err.matches(": error: ").count(), 4, "{err}");
+    assert!(
+        ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&ok.stdout), "true\n");
+}
+
 /// An extension's include brings the module's class methods (#504): an
 /// abstract one is required of the target class, implemented by the
 /// extension's own `def self.` or the class's, else an error at the
