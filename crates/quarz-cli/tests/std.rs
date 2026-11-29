@@ -92,28 +92,76 @@ fn test_files() -> Vec<String> {
     files
 }
 
+/// `QUARZ_TEST_SHARD=k/n`: CI splits the test files over two jobs
+/// (#1265), each running, interpreted and compiled, the files whose name
+/// `shard_of` puts in its shard. A file's shard is a function of its name
+/// alone, so every file is in exactly one shard, and adding a file moves
+/// no other. Unset, every file.
+fn shard() -> Option<(u64, u64)> {
+    let v = std::env::var("QUARZ_TEST_SHARD").ok()?;
+    let (k, n) = v.split_once('/')?;
+    let (k, n): (u64, u64) = (k.parse().ok()?, n.parse().ok()?);
+    assert!(n >= 1 && (1..=n).contains(&k), "QUARZ_TEST_SHARD={v}");
+    Some((k, n))
+}
+
+/// The shard (1 to `n`) of test file `name`: its name's FNV-1a hash,
+/// modulo `n`, plus one (a hash fixed here, not `std`'s, which may
+/// change between Rust releases).
+fn shard_of(name: &str, n: u64) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in name.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h % n + 1
+}
+
+/// The test files of this run: `test_files`, those of the shard when one
+/// is given.
+fn shard_files() -> Vec<String> {
+    let files = test_files();
+    match shard() {
+        Some((k, n)) => files.into_iter().filter(|f| shard_of(f, n) == k).collect(),
+        None => files,
+    }
+}
+
 /// At least as many tests as std/test held when this was written: a file
-/// whose tests are no longer found fails.
+/// whose tests are no longer found fails. (Checked on the whole set: a
+/// shard holds some.)
 const STD_TESTS: usize = 461;
 
 /// Each test file in a process of its own; every test found and passed,
 /// each file running some.
 fn each_test_file(release: bool) {
-    let files = test_files();
+    let files = shard_files();
+    let mode = if release { "compiled" } else { "interpreted" };
     let tests: usize = pool(&files, |f| {
         let mut args = Vec::new();
         if release {
             args.push("--release");
         }
         args.push(f.as_str());
-        match quarz_test(&args, "1")? {
+        let start = std::time::Instant::now();
+        let n = match quarz_test(&args, "1")? {
             0 => Err(format!("quarz test {args:?}: no tests found")),
             n => Ok(n),
-        }
+        }?;
+        // (Each file and its time, which `--nocapture` shows: the shards'
+        // lists, and what balancing them needs.)
+        eprintln!(
+            "{mode} {f}: {n} tests, {:.1} s",
+            start.elapsed().as_secs_f64()
+        );
+        Ok(n)
     })
     .iter()
     .sum();
-    assert!(tests >= STD_TESTS, "{tests} tests in std/test");
+    match shard() {
+        None => assert!(tests >= STD_TESTS, "{tests} tests in std/test"),
+        Some((k, n)) => assert!(!files.is_empty() && tests > 0, "shard {k}/{n}: no tests"),
+    }
 }
 
 #[test]

@@ -53,11 +53,15 @@ jobs:
       - name: Check the standard library's docs
         run: cargo run -q --bin quarz -- doc --std --check
 
-  # The tests, in five jobs run side by side (#453, #1048): `tests/std.rs`
-  # in one; `tests/build.rs` in two, the second taking only its three
-  # fixture loops, which each compile their half of the fixtures
-  # (`QUARZ_TEST_SHARD`, every fixture in exactly one shard); every other
-  # test (cargo-nextest's) in two partitions, the doc tests in the first.
+  # The tests, in six jobs run side by side (#453, #1048, #1265):
+  # `tests/std.rs` in two, each running its half of the test files
+  # interpreted and compiled (`QUARZ_TEST_SHARD`, a file's shard a function
+  # of its name), the first also the documentation's examples and the
+  # guide's, the second the binary's other tests; `tests/build.rs` in
+  # two, the second taking only its three fixture loops, which each
+  # compile their half of the fixtures (`QUARZ_TEST_SHARD`, every fixture
+  # in exactly one shard); every other test (cargo-nextest's) in two
+  # partitions, the doc tests in the first.
   # The jobs share one cache (`shared-key`), saved by one of them.
   #
   # A pull request that changes only documentation (`docs/**`, `*.md`)
@@ -71,7 +75,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [std, build-1, build-2, rest-1, rest-2]
+        part: [std-1, std-2, build-1, build-2, rest-1, rest-2]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -115,9 +119,21 @@ jobs:
       - name: Build
         if: steps.changes.outputs.run == 'true'
         run: cargo build --workspace
-      - name: Test std.rs
-        if: steps.changes.outputs.run == 'true' && matrix.part == 'std'
-        run: cargo test -p quarz-cli --test std
+      # The test files in two shards, every file in exactly one (by its
+      # name, so a new file moves no other); the first shard also runs the
+      # documentation's examples, the second every other test of the
+      # binary (`--skip`, so a test added there runs without a change
+      # here). `--nocapture` shows each shard's files and their times.
+      - name: Test std.rs (shard 1 of 2)
+        if: steps.changes.outputs.run == 'true' && matrix.part == 'std-1'
+        env:
+          QUARZ_TEST_SHARD: "1/2"
+        run: cargo test -p quarz-cli --test std -- --nocapture --exact on_the_vm compiled the_standard_librarys_examples_and_links
+      - name: Test std.rs (shard 2 of 2)
+        if: steps.changes.outputs.run == 'true' && matrix.part == 'std-2'
+        env:
+          QUARZ_TEST_SHARD: "2/2"
+        run: cargo test -p quarz-cli --test std -- --nocapture --skip the_standard_librarys_examples_and_links
       # The examples of the guide at quarz.dev (quarz-lang/quarz.dev's
       # `scripts/check_guide.qz`, run on the site's main) with this
       # change's `quarz`, the one the step above built (#1008). A warning,
@@ -126,7 +142,7 @@ jobs:
       # blocks for. After the tests, so that the site's checkout is not
       # in the tree they read.
       - name: Check out the site's guide
-        if: steps.changes.outputs.run == 'true' && matrix.part == 'std' && !cancelled()
+        if: steps.changes.outputs.run == 'true' && matrix.part == 'std-1' && !cancelled()
         uses: actions/checkout@v7
         with:
           repository: quarz-lang/quarz.dev
@@ -134,7 +150,7 @@ jobs:
           path: quarz.dev
           persist-credentials: false
       - name: The guide's examples (a warning, not a failure)
-        if: steps.changes.outputs.run == 'true' && matrix.part == 'std' && !cancelled()
+        if: steps.changes.outputs.run == 'true' && matrix.part == 'std-1' && !cancelled()
         continue-on-error: true
         working-directory: quarz.dev
         run: |
