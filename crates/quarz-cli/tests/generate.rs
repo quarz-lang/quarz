@@ -1878,7 +1878,7 @@ class Base < Model
 end
 
 class Post < Base
-  def title -> String = "t"
+  override def title -> String = "t"
 end
 
 p Post.new.o
@@ -2921,7 +2921,7 @@ class Post < Model
   arith
 end
 class Sub < Post
-  def add(a: Int, b: Int) -> Int = a * b
+  override def add(a: Int, b: Int) -> Int = a * b
 end
 q = Post.new
 q.bump_views_twice

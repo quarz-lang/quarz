@@ -385,7 +385,10 @@ impl Session {
         if let Some(r) = runner.as_deref_mut() {
             r.later_unit(&self.checker.world, false);
         }
-        let world = std::mem::take(&mut self.checker.world);
+        let mut world = std::mem::take(&mut self.checker.world);
+        // (Until this input's statements ran, #1257.)
+        world.override_word_errors.clear();
+        world.defer_override_words = true;
         let mut declarer = declare::Declarer::with_world(world);
         if name.starts_with("<std:") {
             declarer.world.std_files.insert(file);
@@ -425,10 +428,12 @@ impl Session {
         if diagnostics.iter().any(|(_, d)| d.is_error()) {
             self.checker.drop_static_stmts(file, base);
             diagnostics.append(&mut self.checker.take_diagnostics());
+            flush_override_word_errors(&mut self.checker.world, &mut diagnostics);
             return Err(diagnostics);
         }
         self.run_static_stmts(file, base, runner.as_deref_mut());
         diagnostics.append(&mut self.checker.take_diagnostics());
+        flush_override_word_errors(&mut self.checker.world, &mut diagnostics);
         if diagnostics.iter().any(|(_, d)| d.is_error()) {
             return Err(diagnostics);
         }
@@ -594,7 +599,10 @@ impl Session {
         if let Some(r) = runner.as_deref_mut() {
             r.later_unit(&self.checker.world, false);
         }
-        let world = std::mem::take(&mut self.checker.world);
+        let mut world = std::mem::take(&mut self.checker.world);
+        // (Until this input's statements ran, #1257.)
+        world.override_word_errors.clear();
+        world.defer_override_words = true;
         let mut declarer = declare::Declarer::with_world(world);
         declarer.collect_into_unit(program, 1, self.main);
         declarer.resolve_headers();
@@ -622,10 +630,12 @@ impl Session {
             // Its statements do not run, now or with a later input.
             self.checker.drop_static_stmts(1, base);
             diagnostics.append(&mut self.checker.take_diagnostics());
+            flush_override_word_errors(&mut self.checker.world, &mut diagnostics);
             return Err(diagnostics);
         }
         self.run_static_stmts(1, base, runner.as_deref_mut());
         diagnostics.append(&mut self.checker.take_diagnostics());
+        flush_override_word_errors(&mut self.checker.world, &mut diagnostics);
         if diagnostics.iter().any(|(_, d)| d.is_error()) {
             return Err(diagnostics);
         }
@@ -721,6 +731,24 @@ pub fn check(prelude: &Program, program: &Program) -> (Option<Checked>, Vec<File
 
 pub fn check_units(prelude: &Program, units: &[Unit]) -> (Option<Checked>, Vec<FileDiagnostic>) {
     check_movement(prelude, units, &[])
+}
+
+/// Report the written `override`s that replace nothing, kept aside until
+/// the `static` statements ran (`World::override_word_errors`, #1257).
+/// Each is judged again here, against the world as the statements left
+/// it, rather than trusting that a recheck replaced it: a method may
+/// reach a class's ancestry through any statement (a superclass's, an
+/// `inherited` hook, a module's macro, `at_class_end`, another file or
+/// cog, the class side), and one that now replaces something is not
+/// reported.
+fn flush_override_word_errors(world: &mut World, diagnostics: &mut Vec<FileDiagnostic>) {
+    world.defer_override_words = false;
+    let kept = std::mem::take(&mut world.override_word_errors);
+    for (m, error) in kept {
+        if world.dispatched_overrides(m).is_empty() {
+            diagnostics.push(error);
+        }
+    }
 }
 
 /// Check the files of a movement: `cogs` are its cogs (the application
@@ -1349,6 +1377,8 @@ pub fn check_with_extra(
             d
         }
     };
+    // (Until the statements ran: every way out below flushes, #1257.)
+    declarer.world.defer_override_words = true;
     declarer.declare_cogs(cogs, units.len() as u32);
     for (i, unit) in units.iter().enumerate().skip(std_units.len()) {
         let file = i as u32 + 1;
@@ -1426,6 +1456,8 @@ pub fn check_with_extra(
         }
     }
     if diagnostics.iter().any(|(_, d)| d.is_error()) {
+        // (No statement runs: what waited for them is final.)
+        flush_override_word_errors(&mut declarer.world, &mut diagnostics);
         return (None, diagnostics);
     }
     let (out, sites) = prelude_output.unwrap_or_default();
@@ -1569,6 +1601,9 @@ pub fn check_with_extra(
     // file's in the order they were found).
     let mut all = kept;
     all.extend(checked_diagnostics.iter().cloned());
+    // (The statements have run: a written `override` that still
+    // replaces nothing is reported now, once, #1257.)
+    flush_override_word_errors(&mut checker.world, &mut all);
     all.sort_by_key(|(f, d)| (*f, d.span.start));
     diagnostics.extend(all);
     // Keep what was checked, when it is free of errors (with its warnings,

@@ -2996,6 +2996,94 @@ fn the_listing_names_a_doc_examples_sites_at_their_comment_line() {
     );
 }
 
+/// A written `override` is judged once the `static` statements have run
+/// (#1257): over a method a superclass's statement generates later it is
+/// accepted, and over a method nothing ever generates it is refused once;
+/// a generated method over a written one says `override: true` as before.
+#[test]
+fn an_override_word_is_judged_after_the_statements_run() {
+    let d = dir();
+    write(
+        &d.0,
+        "lib.qz",
+        "class Base\n  def written -> String = \"base\"\n  static def self.gen -> Void\n    def_method(:title) { \"gen\" }\n    def_method(:written, override: true) { \"gen written\" }\n  end\nend\n",
+    );
+    let app = write(
+        &d.0,
+        "app.qz",
+        "require_relative \"lib\"\nclass Post < Base\n  gen\nend\nclass Sub < Post\n  override def title -> String = \"sub\"\nend\np Sub.new.title, Post.new.written\n",
+    );
+    let (ok, out, err) = quarz(&d.0, &["run", app.to_str().unwrap()], &[]);
+    assert!(ok, "{err}");
+    assert_eq!(out, "\"sub\"\n\"gen written\"\n");
+    let nothing = write(
+        &d.0,
+        "nothing.qz",
+        "require_relative \"lib\"\nclass Post < Base\n  gen\nend\nclass Sub < Post\n  override def subtitle -> String = \"sub\"\nend\n",
+    );
+    let (ok, _, err) = quarz(&d.0, &["check", nothing.to_str().unwrap()], &[]);
+    assert!(!ok);
+    assert!(
+        err.contains("nothing.qz:6:12: error: `override def subtitle`, but `Sub` inherits no method `subtitle` to replace"),
+        "{err}"
+    );
+    assert_eq!(err.matches(": error: ").count(), 1, "{err}");
+}
+
+/// The kept "replaces nothing" errors are judged again at the end,
+/// against what every statement generated (#1257): a method a module's
+/// macro generates through `include`, and a generated class-side method,
+/// are replaced by a written `override` below them, and so are methods an
+/// `inherited` hook and an `at_class_end` block generate; a doc example's
+/// word over nothing is refused, and so is a program's, with `lib.qz`'s
+/// results read back from the cache (the run above stored them) and again
+/// on a second run.
+#[test]
+fn every_way_a_method_is_generated_is_seen_by_the_word() {
+    let d = dir();
+    write(
+        &d.0,
+        "lib.qz",
+        "module Macros[T]\n  static def self.has(name: Symbol) -> Void\n    def_method(name) { \"gen\" }\n  end\nend\nclass Base\n  static def self.gen_label -> Void\n    def_class_method(:label) { \"gen\" }\n  end\nend\nclass Hooked\n  static def self.inherited -> Void\n    if self.name == \"HPost\"\n      def_method(:hooked) { \"gen\" }\n    end\n  end\n  static def self.late -> Void\n    at_class_end(:k) { |cls| cls.def_method(:ended) { \"gen\" } }\n  end\nend\n",
+    );
+    let app = write(
+        &d.0,
+        "app.qz",
+        "require_relative \"lib\"\nclass Post < Base\n  include Macros[Post]\n  has :title\n  gen_label\nend\nclass Sub < Post\n  override def title -> String = \"sub\"\n  override def self.label -> String = \"sub label\"\nend\nclass HPost < Hooked\n  late\nend\nclass HSub < HPost\n  override def hooked -> String = \"sub hooked\"\n  override def ended -> String = \"sub ended\"\nend\np Sub.new.title, Sub.label, HSub.new.hooked, HSub.new.ended\n",
+    );
+    let (ok, out, err) = quarz(&d.0, &["run", app.to_str().unwrap()], &[]);
+    assert!(ok, "{err}");
+    assert_eq!(
+        out,
+        "\"sub\"\n\"sub label\"\n\"sub hooked\"\n\"sub ended\"\n"
+    );
+    let nothing = write(
+        &d.0,
+        "nothing.qz",
+        "require_relative \"lib\"\nclass Post < Base\n  include Macros[Post]\n  has :title\nend\nclass B < Post\n  override def nope -> Int = 1\nend\n",
+    );
+    for _ in 0..2 {
+        let (ok, _, err) = quarz(&d.0, &["check", nothing.to_str().unwrap()], &[]);
+        assert!(!ok);
+        assert_eq!(
+            err.matches("inherits no method `nope` to replace").count(),
+            1,
+            "{err}"
+        );
+    }
+    let doc = write(
+        &d.0,
+        "doc.qz",
+        "# A greeting.\n#\n# ```quarz\n# class Shout\n#   override def louder -> String = \"HI\"\n# end\n# ```\ndef greet -> String = \"hi\"\n",
+    );
+    let (ok, _, err) = quarz(&d.0, &["test", "--doc", doc.to_str().unwrap()], &[]);
+    assert!(!ok);
+    assert!(
+        err.contains("doc.qz:5: error: `override def louder`, but `Shout` inherits no method `louder` to replace (in an example)"),
+        "{err}"
+    );
+}
+
 /// A `def_field` accessor replaces no method with a body, as an
 /// `attr_reader` does not (#552): refused at the statement that made it.
 #[test]

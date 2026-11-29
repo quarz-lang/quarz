@@ -3469,6 +3469,11 @@ impl<'ast> Declarer<'ast> {
             (mi.file, mi.span.start)
         });
         own.dedup();
+        // (Judged again now: what the statements generated since may be
+        // what a word replaces, `World::override_word_errors`.)
+        for m in &own {
+            self.world.override_word_errors.remove(m);
+        }
         let mut declared: Option<Vec<ClassId>> = None;
         for m in own {
             let mi = self.world.method(m);
@@ -3629,6 +3634,18 @@ impl<'ast> Declarer<'ast> {
                     )
                 }
             };
+            // ("Replaces nothing" waits for the statements, #1257: a
+            // method one generates later may be what it replaces.)
+            if replaced.is_empty()
+                && !main
+                && mi.name != "initialize"
+                && self.world.defer_override_words
+            {
+                self.world
+                    .override_word_errors
+                    .insert(m, (file, Diagnostic::error(message, span)));
+                continue;
+            }
             self.diagnostics
                 .push((file, Diagnostic::error(message, span)));
         }
