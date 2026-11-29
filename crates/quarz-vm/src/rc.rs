@@ -67,11 +67,12 @@ pub const SHARED: usize = 0;
 /// Compiled code tests it too (`layout::RC_IMMORTAL`, #1240): a release
 /// of a shared allocation whose count it reads (relaxed) at or above the
 /// bound does nothing, and any other calls the runtime, which reads the
-/// count again. (A clone or retain still calls the runtime, #1242.) That holds because immortality is sticky:
-/// once `make_immortal` stores `IMMORTAL * 2`, `clone` and `drop` leave
-/// the count alone, and an update that raced with the store moves it by
-/// one, far from the bound; a mortal allocation's count never comes near
-/// it. So `make_immortal` must keep storing a value far above the bound.
+/// count again. That holds because immortality is sticky: once
+/// `make_immortal` stores `IMMORTAL * 2`, `clone` and `drop` leave the
+/// count alone, and an update that raced with the store moves it by one,
+/// far from the bound; a mortal allocation's count never comes near it.
+/// So `make_immortal` must keep storing a value far above the bound. (A
+/// clone or retain still calls the runtime, #1242.)
 pub const IMMORTAL: usize = 1 << 61;
 
 /// The allocation: the two words, then the value.
