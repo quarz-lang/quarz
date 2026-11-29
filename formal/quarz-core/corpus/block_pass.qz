@@ -10,7 +10,7 @@ class Square < Shape
   def initialize(s: Int)
     @s = s
   end
-  def area -> Int = @s * @s
+  override def area -> Int = @s * @s
 end
 
 shapes: Array[Shape] = [Shape.new, Square.new(3)]

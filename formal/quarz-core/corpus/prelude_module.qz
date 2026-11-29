@@ -17,7 +17,7 @@ class W
   end
   def n -> Int = @n
   def <=>(other: W) -> Int = n <=> other.n
-  def <(other: W) -> Bool = false
+  override def <(other: W) -> Bool = false
 end
 class X < V
 end

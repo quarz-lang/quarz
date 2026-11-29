@@ -33,8 +33,8 @@ def row(name: String, a: Object, b: Object) -> Void
 end
 
 class Own
-  def ==(other: Object) -> Bool = true
-  def hash -> Int = 0
+  override def ==(other: Object) -> Bool = true
+  override def hash -> Int = 0
 end
 row("own", Own.new, Own.new)
 
@@ -101,7 +101,7 @@ end
 row("abstract, module", ByModule.new, ByModule.new)
 
 class Seeded
-  def ==(other: Object) -> Bool = true
+  override def ==(other: Object) -> Bool = true
   def hash(seed: Int) -> Int = seed
 end
 s1 = Seeded.new

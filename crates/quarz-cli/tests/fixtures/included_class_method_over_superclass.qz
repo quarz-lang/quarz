@@ -27,7 +27,7 @@ end
 
 class Square < Shape
   include Labeled
-  def self.label -> String = "square"
+  override def self.label -> String = "square"
 end
 
 # An own class method of the name that takes other arguments is an

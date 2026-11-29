@@ -22,7 +22,7 @@ class B
 end
 
 class S < B
-  def self.run(n: Int = 7, &blk: () -> Int) -> Int
+  override def self.run(n: Int = 7, &blk: () -> Int) -> Int
     yield + n
   end
 end
@@ -98,18 +98,18 @@ class P
   end
 end
 class C < P
-  def go(&blk: () -> Int) -> Int
+  override def go(&blk: () -> Int) -> Int
     super(...) + 10
   end
 end
 class D < P
-  def go(&blk: () -> Int) -> Int
+  override def go(&blk: () -> Int) -> Int
     super(&blk) + 20
   end
 end
 # A `super` given a block written at it: its `break` ends that call.
 class E < P
-  def go(&blk: () -> Int) -> Int
+  override def go(&blk: () -> Int) -> Int
     super() { break 14 } + 100
   end
 end

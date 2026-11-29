@@ -18,7 +18,7 @@ end
 # module's), and it tells the cog's manifest (docs/10 §6).
 abstract class Cog < Type[Object]
   # The cog's `[cog] name`, from its manifest (`"greet-more"`).
-  native def name -> String
+  native override def name -> String
   # The cog's version (`"1.1.0"`): its tag's for a fetched cog, else
   # its manifest's `[cog] version` (docs/10 §4).
   native def version -> String
@@ -172,7 +172,7 @@ class Type[T]
   # ```
   # Int === 3   # => true
   # ```
-  native def ===(other: Object) -> Bool
+  native override def ===(other: Object) -> Bool
   # The class's full name, with its namespace (`"Task::Cancelled"`) and
   # without type arguments (`[1].class.name` is `"Array"`).
   native def name -> String
@@ -351,7 +351,7 @@ module Meta
     # As the compiler writes the type: `Array[Int]`, `String?`,
     # `Int | String`; a type parameter by its name alone. For reading:
     # it is not a form [TypeRef] is made back from.
-    def to_s -> String
+    override def to_s -> String
       case self
       in Of(type:, args:) then args.empty? ? type.name : "#{type.name}[#{args.map(&:to_s).join(", ")}]"
       in Union(members:)
@@ -511,8 +511,8 @@ module Meta
     # The class whose field it is.
     def owner -> Type[Object] = @owner
     # `#<Meta::FieldRef Post@views>`.
-    def to_s -> String = "#<Meta::FieldRef #{@owner.name}@#{@name}>"
-    def inspect -> String = to_s
+    override def to_s -> String = "#<Meta::FieldRef #{@owner.name}@#{@name}>"
+    override def inspect -> String = to_s
     # The field of `obj`.
     native def get(obj: T) -> U
     # Sets the field of `obj` to `value`.
@@ -544,8 +544,8 @@ module Meta
     # The class whose method it is.
     def owner -> Type[Object] = @owner
     # `#<Meta::Method Post#bump>`, `#<Meta::Method Post.find>`.
-    def to_s -> String = "#<Meta::Method #{@owner.name}#{@singleton ? "." : "#"}#{@name}>"
-    def inspect -> String = to_s
+    override def to_s -> String = "#<Meta::Method #{@owner.name}#{@singleton ? "." : "#"}#{@name}>"
+    override def inspect -> String = to_s
     # The method bound to `obj`.
     native def bind(obj: T) -> P
   end
@@ -856,17 +856,17 @@ class Int
 
   # Whether `other` is a number of the same value: `1 == 1.0` and
   # `1 == 1.to_integer` are true, `1 == "1"` is false.
-  native def ==(other: Object) -> Bool
+  native override def ==(other: Object) -> Bool
   # Whether `other` is not a number of the same value (`!(self == other)`).
-  native def !=(other: Object) -> Bool
+  native override def !=(other: Object) -> Bool
   # Whether `self` is less than `other`.
-  native def <(other: Int) -> Bool
+  native override def <(other: Int) -> Bool
   # Whether `self` is less than or equal to `other`.
-  native def <=(other: Int) -> Bool
+  native override def <=(other: Int) -> Bool
   # Whether `self` is greater than `other`.
-  native def >(other: Int) -> Bool
+  native override def >(other: Int) -> Bool
   # Whether `self` is greater than or equal to `other`.
-  native def >=(other: Int) -> Bool
+  native override def >=(other: Int) -> Bool
   # Whether `self` is less than `other`; false when `other` is NaN
   # (although [<=>] orders NaN last).
   native def <(other: Float) -> Bool
@@ -916,7 +916,7 @@ class Int
   # `9007199254740993.to_f` is 9007199254740992.0.
   native def to_f -> Float
   # The decimal digits, after a [-] for a negative number.
-  native def to_s -> String
+  native override def to_s -> String
   # The digits in `base`, from 2 to 36, with lowercase letters for the
   # digits above 9, after a [-] for a negative number; [ArgumentError]
   # for another base.
@@ -1211,9 +1211,9 @@ class Integer
   native def <=>(other: Float) -> Int
   # Whether `other` is an [Int] or an [Integer] of the same value. Unlike
   # [Int#==], a [Float] is never equal: `5.to_integer == 5.0` is false.
-  native def ==(other: Object) -> Bool
+  native override def ==(other: Object) -> Bool
   # Whether `other` is not equal to `self` (`!(self == other)`).
-  native def !=(other: Object) -> Bool
+  native override def !=(other: Object) -> Bool
   # Whether `self` is less than `other`.
   native def <(other: Int) -> Bool
   # Whether `self` is less than or equal to `other`.
@@ -1223,13 +1223,13 @@ class Integer
   # Whether `self` is greater than or equal to `other`.
   native def >=(other: Int) -> Bool
   # Whether `self` is less than `other`.
-  native def <(other: Integer) -> Bool
+  native override def <(other: Integer) -> Bool
   # Whether `self` is less than or equal to `other`.
-  native def <=(other: Integer) -> Bool
+  native override def <=(other: Integer) -> Bool
   # Whether `self` is greater than `other`.
-  native def >(other: Integer) -> Bool
+  native override def >(other: Integer) -> Bool
   # Whether `self` is greater than or equal to `other`.
-  native def >=(other: Integer) -> Bool
+  native override def >=(other: Integer) -> Bool
   # Whether `self` is less than `other`; false when `other` is NaN
   # (although [<=>] orders NaN last).
   native def <(other: Float) -> Bool
@@ -1266,7 +1266,7 @@ class Integer
   # `Float::MAX`.
   native def to_f -> Float
   # The decimal digits, after a [-] for a negative number.
-  native def to_s -> String
+  native override def to_s -> String
   # The digits in `base`, from 2 to 36, with lowercase letters for the
   # digits above 9, after a [-] for a negative number; [ArgumentError]
   # for another base.
@@ -1424,22 +1424,22 @@ class Float
   # Whether `other` is a [Float] or an [Int] of the same value
   # (`1.0 == 1` is true; an [Integer] is never equal). NaN equals
   # nothing, itself included; `0.0 == -0.0` is true.
-  native def ==(other: Object) -> Bool
+  native override def ==(other: Object) -> Bool
   # Whether `other` is not equal to `self` (`!(self == other)`): true for
   # NaN.
-  native def !=(other: Object) -> Bool
+  native override def !=(other: Object) -> Bool
   # Whether `self` is less than `other`; false when either is NaN
   # (although [<=>] orders NaN last).
-  native def <(other: Float) -> Bool
+  native override def <(other: Float) -> Bool
   # Whether `self` is less than or equal to `other`; false when either is
   # NaN.
-  native def <=(other: Float) -> Bool
+  native override def <=(other: Float) -> Bool
   # Whether `self` is greater than `other`; false when either is NaN
   # (although [<=>] orders NaN last).
-  native def >(other: Float) -> Bool
+  native override def >(other: Float) -> Bool
   # Whether `self` is greater than or equal to `other`; false when either
   # is NaN.
-  native def >=(other: Float) -> Bool
+  native override def >=(other: Float) -> Bool
   # Whether `self` is less than `other`; false when `self` is NaN.
   native def <(other: Int) -> Bool
   # Whether `self` is less than or equal to `other`; false when `self` is
@@ -1580,7 +1580,7 @@ class Float
   # 0.00001.to_s    # => "1.0e-05"
   # (-0.0).to_s     # => "-0.0"
   # ```
-  native def to_s -> String
+  native override def to_s -> String
   # A [Duration] of `self` milliseconds, to the nearest nanosecond.
   native def ms -> Duration
   # :ditto:
@@ -1651,7 +1651,7 @@ class Duration
   # 1500.ms.to_s      # => "1500ms"
   # 2.5.ms.to_s       # => "2500000ns"
   # ```
-  native def to_s -> String
+  native override def to_s -> String
 end
 
 # A pseudo-random number generator with its own state; [Random.rand] and
@@ -1731,7 +1731,7 @@ class Random
   native def bytes(size: Int) -> Bytes
   # Whether `other` is this same generator. Unlike Ruby, two generators in
   # the same state are not equal.
-  native def ==(other: Object) -> Bool
+  native override def ==(other: Object) -> Bool
 end
 
 # An immutable sequence of bytes: binary data, which a [String] (always
@@ -1845,7 +1845,7 @@ class Bytes
   native def +(other: Bytes) -> Bytes
   # Whether `other` is [Bytes] with the same bytes. A [String] is never
   # equal to [Bytes], whatever its bytes.
-  native def ==(other: Object) -> Bool
+  native override def ==(other: Object) -> Bool
   # Compares byte by byte as unsigned values, a prefix first: -1, 0 or 1.
   #
   # ```
@@ -1855,11 +1855,11 @@ class Bytes
   native def <=>(other: Bytes) -> Int
   # A hash code consistent with [#==], so that [Bytes] can be a [Hash] key or
   # a [Set] member.
-  native def hash -> Int
+  native override def hash -> Int
   # The bytes in reverse order.
   native def reverse -> Bytes
   # The bytes as an array of [Int]s.
-  native def to_a -> Array[Int]
+  native override def to_a -> Array[Int]
   # The bytes read as UTF-8 text.
   #
   # Raises [ArgumentError], naming the byte offset of the first invalid
@@ -1894,14 +1894,14 @@ class Bytes
   native def hex -> String
   # The literal form, as [#inspect]: `puts` shows `b"..."`. Use [#decode]
   # for the text the bytes hold.
-  native def to_s -> String
+  native override def to_s -> String
   # The literal form, `b"..."`: printable ASCII as is (with `\"` and `\\`),
   # `\n`, `\t` and `\r`, and any other byte as `\xNN` in lowercase.
   #
   # ```
   # b"a\n\xff".inspect       # => "b\"a\\n\\xff\""
   # ```
-  native def inspect -> String
+  native override def inspect -> String
 
   # Searching, as String's but byte by byte: positions are byte offsets, a
   # Regexp's `.` is any byte and `\xFF` the byte 0xFF, its classes ASCII.
@@ -2093,9 +2093,9 @@ class Bytes
     # The number of groups plus one, for the whole match.
     native def size -> Int
     # The whole match in its literal form, as [Bytes#to_s] gives it.
-    native def to_s -> String
+    native override def to_s -> String
     # The whole match and each group, as `#<Bytes::MatchData b"ab" 1:b"a">`.
-    native def inspect -> String
+    native override def inspect -> String
     # The byte offset where group `index` starts (0 is the whole match), or
     # `nil` when the group took no part. Raises [IndexError] when the pattern
     # has no such group.
@@ -2144,9 +2144,9 @@ class Bytes
     # A copy of the bytes held, as [Bytes]; the builder keeps them.
     native def snapshot -> Bytes
     # The literal form of the bytes held, as [Bytes#to_s].
-    native def to_s -> String
+    native override def to_s -> String
     # The literal form of the bytes held, as [Bytes#inspect].
-    native def inspect -> String
+    native override def inspect -> String
   end
 
   # Secret bytes, such as a key, decrypted key material or a password,
@@ -2254,7 +2254,7 @@ class Bytes
     # time when the sizes are equal. Raises [WipedError] when either was
     # wiped, `s == s` included (collections, which cannot raise, still
     # find a wiped secret equal to itself: a [Hash] key, `uniq`).
-    native def ==(other: Object) -> Bool
+    native override def ==(other: Object) -> Bool
 
     # A plain [Bytes] copy of the bytes, which nothing clears: asked for
     # explicitly, for an API that takes [Bytes] only. Raises [WipedError]
@@ -2262,10 +2262,10 @@ class Bytes
     native def expose_bytes -> Bytes
 
     # Nothing of the secret.
-    def inspect -> String = "#<Bytes::Secret>"
+    override def inspect -> String = "#<Bytes::Secret>"
 
     # Nothing of the secret.
-    def to_s -> String = inspect
+    override def to_s -> String = inspect
   end
 end
 
@@ -2576,9 +2576,9 @@ class Time
   native def <=>(other: Time) -> Int
   # Whether `other` is a [Time] at the same instant (the offsets may
   # differ).
-  native def ==(other: Object) -> Bool
+  native override def ==(other: Object) -> Bool
   # A hash of the instant, consistent with [#==].
-  native def hash -> Int
+  native override def hash -> Int
   # The same instant in UTC.
   native def utc -> Time
   # The same instant in the local time zone.
@@ -2621,10 +2621,10 @@ class Time
   # ```
   def httpdate -> String = utc.strftime("%a, %d %b %Y %H:%M:%S GMT")
   # The time as `2024-03-05 14:07:09 +0900`, or `... UTC` in UTC.
-  native def to_s -> String
+  native override def to_s -> String
   # As [#to_s], with the fraction of the second when it is not zero:
   # `2024-03-05 14:07:09.5 UTC`.
-  native def inspect -> String
+  native override def inspect -> String
   # The date of the time, in the time's own offset (as [#year] is):
   # `Time.now.to_date` is today here, `Time.now.utc.to_date` today in UTC.
   #
@@ -2762,10 +2762,10 @@ data Date(year: Int, month: Int, day: Int)
   def <=>(other: Date) -> Int = days <=> other.days
 
   # The date in ISO 8601 form: `2026-11-20`.
-  def to_s -> String = "%04d-%02d-%02d" % [year, month, day]
+  override def to_s -> String = "%04d-%02d-%02d" % [year, month, day]
 
   # As [#to_s].
-  def inspect -> String = to_s
+  override def inspect -> String = to_s
 
   # The date formatted by `format`, with the date directives of
   # [Time#strftime]: `%Y` `%C` `%y` `%m` `%B` `%b` `%h` `%d` `%e` `%j`
@@ -2981,16 +2981,16 @@ class String
   # Upper case comes before lower case; [#casecmp] ignores case.
   native def <=>(other: String) -> Int
   # Whether the receiver is less than `other`.
-  native def <(other: String) -> Bool
+  native override def <(other: String) -> Bool
   # Whether the receiver is less than or equal to `other`.
-  native def <=(other: String) -> Bool
+  native override def <=(other: String) -> Bool
   # Whether the receiver is greater than `other`.
-  native def >(other: String) -> Bool
+  native override def >(other: String) -> Bool
   # Whether the receiver is greater than or equal to `other`.
-  native def >=(other: String) -> Bool
+  native override def >=(other: String) -> Bool
   # Whether `other` is a string with the same characters (a [Symbol] is
   # not equal to a string).
-  native def ==(other: Object) -> Bool
+  native override def ==(other: Object) -> Bool
   # The number of characters (code points), not bytes.
   native def size -> Int
   # The number of characters: the same as [size].
@@ -3322,7 +3322,7 @@ class String
   # ```
   native def encode(encoding: String = "UTF-8") -> Bytes
   # The string itself.
-  native def to_s -> String
+  native override def to_s -> String
   # The string as a literal: in double quotes, with `"`, `\` and control
   # characters escaped. Characters beyond ASCII are kept, and unlike
   # Ruby's, `#{` is not escaped.
@@ -3330,9 +3330,9 @@ class String
   # ```
   # "a\"b\n".inspect        # => "\"a\\\"b\\n\""
   # ```
-  native def inspect -> String
+  native override def inspect -> String
   # A hash code: equal strings have equal ones.
-  native def hash -> Int
+  native override def hash -> Int
   # The successor, as Ruby's: the rightmost letter or digit is
   # incremented, carrying to the left (`"az"` is followed by `"ba"`, `"zz"`
   # by `"aaa"`) across other characters (`"1.9"` by `"2.0"`), but not from
@@ -3686,7 +3686,7 @@ class String
     # b.to_s                  # => "ab"
     # b.to_s                  # => ""
     # ```
-    native def to_s -> String
+    native override def to_s -> String
     # A copy of the contents; the builder keeps them.
     #
     # ```
@@ -3720,7 +3720,7 @@ class Symbol
   # Compares the names as strings.
   native def <=>(other: Symbol) -> Int
   # The name, without the colon.
-  native def to_s -> String
+  native override def to_s -> String
   # The symbol itself.
   native def to_sym -> Symbol
   # The literal: `:abc`, quoted when the name is not an identifier.
@@ -3729,7 +3729,7 @@ class Symbol
   # :abc.inspect       # => ":abc"
   # :"a b".inspect     # => ":\"a b\""
   # ```
-  native def inspect -> String
+  native override def inspect -> String
   # The number of characters in the name.
   native def size -> Int
   # :ditto:
@@ -3799,7 +3799,7 @@ class Regexp
   # ```
   # /a/ === "cat"   # => true
   # ```
-  native def ===(other: Object) -> Bool
+  native override def ===(other: Object) -> Bool
 
   # The regular expression whose pattern is [source], with [options] the
   # literal's flags (`i`, `m`, `x`): `Regexp.new("a+b", "i")` is `/a+b/i`.
@@ -3869,13 +3869,13 @@ class Regexp
   # ```
   native def names -> Array[String]
   # The pattern as a literal, `/a+/i`: the same as [inspect].
-  native def to_s -> String
+  native override def to_s -> String
   # The pattern as a literal, `/a+/i`.
-  native def inspect -> String
+  native override def inspect -> String
   # Whether `other` is a [Regexp] with the same source and flags.
-  native def ==(other: Object) -> Bool
+  native override def ==(other: Object) -> Bool
   # A hash code: equal patterns have equal ones.
-  native def hash -> Int
+  native override def hash -> Int
 end
 
 # A match of a [Regexp] in a string: the matched text, its groups and
@@ -3925,9 +3925,9 @@ class MatchData
   # The number of groups plus one (for the whole match).
   native def size -> Int
   # The matched text.
-  native def to_s -> String
+  native override def to_s -> String
   # The match and its groups, as `#<MatchData "2024-10" y:"2024" m:"10">`.
-  native def inspect -> String
+  native override def inspect -> String
   # The character index where group `index` starts (0: the whole match),
   # or `nil` when the group took no part.
   #
@@ -4856,7 +4856,7 @@ class Array[out T]
   # Calls the block with each index, from 0.
   native def each_index(&: (Int) -> Void) -> Void
   # Calls the block with each element, last first.
-  native def reverse_each(&: (T) -> Void) -> Void
+  native override def reverse_each(&: (T) -> Void) -> Void
   # The element at [index]; a negative [index] counts from the end.
   #
   # ## Raises
@@ -4909,7 +4909,7 @@ class Array[out T]
   # ```
   native def fetch[U >: T](index: Int, default: U) -> U
   # The first element, or `nil` when the array is empty.
-  native def first -> T?
+  native override def first -> T?
   # The first element, or `nil` when the array is empty: [#first].
   native def first? -> T?
   # The first `n` elements, or all of them when there are fewer; [\[\]] when
@@ -4918,7 +4918,7 @@ class Array[out T]
   # ## Raises
   #
   # [ArgumentError] for a negative `n`.
-  native def first(n: Int) -> Array[T]
+  native override def first(n: Int) -> Array[T]
   # The last element, or `nil` when the array is empty.
   native def last -> T?
   # The last element, or `nil` when the array is empty: [#last].
@@ -5050,7 +5050,7 @@ class Array[out T]
   # The index of the last element [==] to `value`, or `nil`.
   native def rindex(value: Object) -> Int?
   # Whether an element is [==] to `value`.
-  native def include?(value: Object) -> Bool
+  native override def include?(value: Object) -> Bool
   # The elements' [to_s] joined with `separator` between them. A `nil`
   # element gives an empty string, and a nested array its [inspect] (Ruby
   # joins nested arrays recursively).
@@ -5078,30 +5078,30 @@ class Array[out T]
   # ```
   native def compact -> Array[T]
   # The array itself.
-  native def to_a -> Array[T]
+  native override def to_a -> Array[T]
   # The elements' [inspect] in brackets: [#inspect].
-  native def to_s -> String
+  native override def to_s -> String
   # The elements' [inspect] in brackets.
   #
   # ```
   # ["a", 1].inspect   # => "[\"a\", 1]"
   # ```
-  native def inspect -> String
+  native override def inspect -> String
   # Whether `other` is an array of the same size whose elements are [==]
   # to these, position by position (`[1] == [1.0]` holds).
-  native def ==(other: Object) -> Bool
+  native override def ==(other: Object) -> Bool
   # A hash code: arrays that are [==] have the same one.
-  native def hash -> Int
+  native override def hash -> Int
   # The block's results for each element, in order.
-  native def map[U](&: (T) -> U) -> Array[U]
+  native override def map[U](&: (T) -> U) -> Array[U]
   # The elements for which the block is truthy, in order.
-  native def select(&: (T) -> Object) -> Array[T]
+  native override def select(&: (T) -> Object) -> Array[T]
   # The elements for which the block is truthy: [#select].
-  def filter(&: (T) -> Object) -> Array[T] = select { |x| yield(x) }
+  override def filter(&: (T) -> Object) -> Array[T] = select { |x| yield(x) }
   # The elements for which the block is truthy: [#select].
-  def find_all(&: (T) -> Object) -> Array[T] = select { |x| yield(x) }
+  override def find_all(&: (T) -> Object) -> Array[T] = select { |x| yield(x) }
   # The elements for which the block is falsy (`nil` or `false`), in order.
-  def reject(&: (T) -> Object) -> Array[T]
+  override def reject(&: (T) -> Object) -> Array[T]
     Array.build do |out|
       each { |x| out << x unless yield(x) }
     end
@@ -5134,13 +5134,13 @@ class Array[out T]
   # ## Raises
   #
   # [ArgumentError] when `n` is negative.
-  native def take(n: Int) -> Array[T]
+  native override def take(n: Int) -> Array[T]
   # The elements after the first `n`; [\[\]] when there are no more than `n`.
   #
   # ## Raises
   #
   # [ArgumentError] when `n` is negative.
-  native def drop(n: Int) -> Array[T]
+  native override def drop(n: Int) -> Array[T]
   # The elements at `indices`, in their order; `nil` for an index out of
   # range. Negative indices count from the end.
   #
@@ -5325,7 +5325,7 @@ class Array[out T]
     # ```
     native def []=(index: Int, value: T) -> T
     # The first element, or `nil` when the builder is empty.
-    native def first -> T?
+    native override def first -> T?
     # The last element, or `nil` when the builder is empty.
     native def last -> T?
     # The number of elements.
@@ -5335,7 +5335,7 @@ class Array[out T]
     # Whether the builder has no element.
     native def empty? -> Bool
     # Whether an element is [==] to `value`.
-    native def include?(value: Object) -> Bool
+    native override def include?(value: Object) -> Bool
     # Removes every element [==] to `value`, and returns the builder.
     native def delete(value: T) -> Self
     # Removes the element at [index] (negative counts from the end) and
@@ -5354,7 +5354,7 @@ class Array[out T]
     # Calls the block with each element in order.
     native def each(&: (T) -> Void) -> Void
     # Calls the block with each element and its index, from 0.
-    native def each_with_index(&: (T, Int) -> Void) -> Void
+    native override def each_with_index(&: (T, Int) -> Void) -> Void
     # Appends `values` in order, and returns the builder.
     native def push(*values: T) -> Self
     # The elements in `range`, as an immutable array (a copy). A negative
@@ -5363,7 +5363,7 @@ class Array[out T]
     native def [](range: Range[Int]) -> Array[T]
     # The first `n` elements (all of them when there are fewer), as an
     # immutable array; [ArgumentError] for a negative `n`.
-    native def first(n: Int) -> Array[T]
+    native override def first(n: Int) -> Array[T]
     # The last `n` elements (all of them when there are fewer), as an
     # immutable array; [ArgumentError] for a negative `n`.
     native def last(n: Int) -> Array[T]
@@ -5421,7 +5421,7 @@ class Array[out T]
     # b.to_a   # => [1, 2]
     # b.size   # => 0
     # ```
-    native def to_a -> Array[T]
+    native override def to_a -> Array[T]
     # A copy of the contents as an immutable array; the builder keeps them.
     #
     # ```
@@ -5431,9 +5431,9 @@ class Array[out T]
     # ```
     native def snapshot -> Array[T]
     # The elements' [inspect] in brackets, as [Array#to_s].
-    native def to_s -> String
+    native override def to_s -> String
     # The elements' [inspect] in brackets, as [Array#inspect].
-    native def inspect -> String
+    native override def inspect -> String
   end
 end
 
@@ -5539,7 +5539,7 @@ class Hash[K, out V]
   # h.include?(["a", 1])   # => true
   # h.key?("a")            # => true
   # ```
-  native def include?(value: Object) -> Bool
+  native override def include?(value: Object) -> Bool
   # Whether some key has `value`, compared with [==].
   native def value?(value: Object) -> Bool
   # Whether some key has `value`: the same as [#value?].
@@ -5642,14 +5642,14 @@ class Hash[K, out V]
   # value, the last of them is kept.
   native def invert[W >: V] -> Hash[W, K]
   # The `[key, value]` pairs, in insertion order.
-  native def to_a -> Array[[K, V]]
+  native override def to_a -> Array[[K, V]]
   # The hash itself. With a block, [to_h] is [Enumerable#to_h].
   native def to_h -> Hash[K, V]
   # The literal form, as [#inspect].
-  native def to_s -> String
+  native override def to_s -> String
   # The literal form, in insertion order: `{a: 1}` for [Symbol] keys,
   # `{"a" => 1}` for others, and `{}` when empty.
-  native def inspect -> String
+  native override def inspect -> String
   # Whether `other` is a hash with the same keys mapped to equal values,
   # whatever their order.
   #
@@ -5657,10 +5657,10 @@ class Hash[K, out V]
   # {a: 1, b: 2} == {b: 2, a: 1}             # => true
   # {a: 1, b: 2}.to_a == {b: 2, a: 1}.to_a   # => false
   # ```
-  native def ==(other: Object) -> Bool
+  native override def ==(other: Object) -> Bool
   # A hash code consistent with [#==], so the same whatever the order of the
   # keys.
-  native def hash -> Int
+  native override def hash -> Int
 
   # A mutable hash, for building a [Hash] in place.
   #
@@ -5736,7 +5736,7 @@ class Hash[K, out V]
     native def has_key?(key: K) -> Bool
     # Whether `value` is a `[key, value]` pair of the builder, as
     # [Enumerable#include?] (use [#key?] for a key).
-    native def include?(value: Object) -> Bool
+    native override def include?(value: Object) -> Bool
     # Whether some key has `value`, compared with [==].
     native def value?(value: V) -> Bool
     # The number of pairs: the same as [#size].
@@ -5775,9 +5775,9 @@ class Hash[K, out V]
     # ```
     native def snapshot -> Hash[K, V]
     # The literal form of the pairs, as [Hash#inspect].
-    native def to_s -> String
+    native override def to_s -> String
     # The literal form of the pairs, as [Hash#inspect].
-    native def inspect -> String
+    native override def inspect -> String
   end
 end
 
@@ -5819,7 +5819,7 @@ class Set[out T]
   native def delete(value: Object) -> Set[T]
   # Whether `value` is a member. A value of another type than the members'
   # is none.
-  native def include?(value: Object) -> Bool
+  native override def include?(value: Object) -> Bool
   # The number of members.
   native def size -> Int
   # The number of members: the same as [#size].
@@ -5864,20 +5864,20 @@ class Set[out T]
   # The set with the value added, or `nil` when it was already a member.
   native def add?[U >: T](value: U) -> Set[U]?
   # The members the block is truthy for, in order.
-  native def select(&: (T) -> Object) -> Set[T]
+  native override def select(&: (T) -> Object) -> Set[T]
   # The set without the members the block is truthy for.
-  native def reject(&: (T) -> Object) -> Set[T]
+  native override def reject(&: (T) -> Object) -> Set[T]
   # The members, in insertion order.
-  native def to_a -> Array[T]
+  native override def to_a -> Array[T]
   # The literal form, as [#inspect].
-  native def to_s -> String
+  native override def to_s -> String
   # The literal form, in insertion order, as `Set[1, 2]`.
-  native def inspect -> String
+  native override def inspect -> String
   # Whether `other` is a set with the same members, whatever their order.
-  native def ==(other: Object) -> Bool
+  native override def ==(other: Object) -> Bool
   # A hash code consistent with [#==], so the same whatever the order of the
   # members.
-  native def hash -> Int
+  native override def hash -> Int
   # A set of the elements of `items`, in the order first given, without
   # duplicates.
   #
@@ -5904,9 +5904,9 @@ class Set[out T]
   # [#proper_superset?].
   def >(other: Set[Object]) -> Bool = proper_superset?(other)
   # Whether `value` is a member: the same as [#include?].
-  def member?(value: Object) -> Bool = include?(value)
+  override def member?(value: Object) -> Bool = include?(value)
   # The members the block is truthy for: the same as [#select].
-  def filter(&: (T) -> Object) -> Set[T] = select { |x| yield(x) }
+  override def filter(&: (T) -> Object) -> Set[T] = select { |x| yield(x) }
   # The set without the members the block is truthy for: the same as
   # [#reject]. The receiver is not changed, unlike Ruby's.
   def delete_if(&: (T) -> Object) -> Set[T] = reject { |x| yield(x) }
@@ -5976,7 +5976,7 @@ class Set[out T]
     native def delete(value: T) -> Self
     # Whether `value` is a member. A value of another type than the members'
     # is none.
-    native def include?(value: Object) -> Bool
+    native override def include?(value: Object) -> Bool
     # The number of members.
     native def size -> Int
     # Whether there is no member.
@@ -5985,14 +5985,14 @@ class Set[out T]
     native def each(&: (T) -> Void) -> Void
     # The members as a [Set], handed over without copying: the builder is left
     # empty, and can be filled again.
-    native def to_set -> Set[T]
+    native override def to_set -> Set[T]
     # A copy of the members as an array, in insertion order; the builder keeps
     # them.
-    native def to_a -> Array[T]
+    native override def to_a -> Array[T]
     # The literal form of the members, as [Set#inspect].
-    native def to_s -> String
+    native override def to_s -> String
     # The literal form of the members, as [Set#inspect].
-    native def inspect -> String
+    native override def inspect -> String
   end
 end
 
@@ -6033,7 +6033,7 @@ class Range[T <: Comparable[T]]
   # ```
   # (1..5) === 3   # => true
   # ```
-  native def ===(other: Object) -> Bool
+  native override def ===(other: Object) -> Bool
 
   # Calls the block with each value in order.
   #
@@ -6053,7 +6053,7 @@ class Range[T <: Comparable[T]]
   # ## Raises
   #
   # [RangeError] for a beginless range.
-  native def first -> T
+  native override def first -> T
   # The last bound: [#end], as Ruby's, included or not (`(1...3).last` is
   # 3, `(1...1).last` is 1), without the nil ([#end] gives `nil` for an
   # endless range); [#max] is the largest value a range holds.
@@ -6078,7 +6078,7 @@ class Range[T <: Comparable[T]]
   # (1...3).include?(3)    # => false
   # (1..).include?(1000)   # => true
   # ```
-  native def include?(value: Object) -> Bool
+  native override def include?(value: Object) -> Bool
   # Whether `value` lies between the bounds, by comparison: [#include?] for
   # a `value` of the element type.
   native def cover?(value: T) -> Bool
@@ -6122,13 +6122,13 @@ class Range[T <: Comparable[T]]
   # ## Raises
   #
   # [TypeError] for an endless range, as [#each] does.
-  native def reverse_each(&: (T) -> Void) -> Void
+  native override def reverse_each(&: (T) -> Void) -> Void
   # The values as an array.
   #
   # ## Raises
   #
   # [TypeError] for an endless or beginless range or a [Float] range.
-  native def to_a -> Array[T]
+  native override def to_a -> Array[T]
   # The range with its bounds' [to_s], a missing one shown as nothing.
   #
   # ```
@@ -6136,7 +6136,7 @@ class Range[T <: Comparable[T]]
   # ("a".."b").to_s   # => "a..b"
   # (1..).to_s        # => "1.."
   # ```
-  native def to_s -> String
+  native override def to_s -> String
   # The range with its bounds' [inspect]. A missing bound is left out,
   # unless both are.
   #
@@ -6146,12 +6146,12 @@ class Range[T <: Comparable[T]]
   # (..3).inspect        # => "..3"
   # (nil..nil).inspect   # => "nil..nil"
   # ```
-  native def inspect -> String
+  native override def inspect -> String
   # Whether `other` is a range with [==] bounds that excludes its end just
   # as this one does.
-  native def ==(other: Object) -> Bool
+  native override def ==(other: Object) -> Bool
   # A hash code: ranges that are [==] have the same one.
-  native def hash -> Int
+  native override def hash -> Int
   # The last `n` values (all of them when there are fewer).
   #
   # ## Raises
@@ -6242,9 +6242,9 @@ class Exception
   # immutable), and [Task.blocking] copies one across threads; a copy is
   # equal to its original, and to its other copies. Two exceptions made
   # apart are not equal, whatever their messages.
-  native def ==(other: Object) -> Bool
+  native override def ==(other: Object) -> Bool
   # Consistent with [==]: the same for an exception and its copies.
-  native def hash -> Int
+  native override def hash -> Int
   # The exception being handled when this one was raised, or `nil`, as
   # Ruby's `$!`: an exception raised while a `rescue` clause runs (there or
   # in what it calls) gets the one the clause is handling, and one raised
@@ -6270,9 +6270,9 @@ class Exception
   # ```
   native def cause -> Exception?
   # The message.
-  def to_s -> String = message
+  override def to_s -> String = message
   # `#<ArgumentError: bad size>`.
-  native def inspect -> String
+  native override def inspect -> String
 end
 
 # The exceptions a program is expected to handle: a `rescue` without a
@@ -6990,12 +6990,12 @@ class Task[out T <: Shareable]
     # [#with] binds it there); a key held in a constant is another key
     # there, made again by the helper's copy of the program. No binding
     # crosses either way.
-    native def ==(other: Object) -> Bool
-    def hash -> Int = @id.hash
+    native override def ==(other: Object) -> Bool
+    override def hash -> Int = @id.hash
 
     # Nothing of what is bound: `#<Task::Local>`.
-    def inspect -> String = "#<Task::Local>"
-    def to_s -> String = inspect
+    override def inspect -> String = "#<Task::Local>"
+    override def to_s -> String = inspect
 
     # :nodoc:
     # A new key's identity, unique in the process.
@@ -7401,9 +7401,9 @@ class IO
   # for the other streams.
   native def path -> String?
   # As [#inspect]: `#<File:notes.txt>`, `#<IO:<STDOUT>>`.
-  native def to_s -> String
+  native override def to_s -> String
   # A description of the stream: `#<File:notes.txt>`, `#<IO:<STDOUT>>`.
-  native def inspect -> String
+  native override def inspect -> String
 end
 
 # Files, by path. Operating-system failures (a missing file, say) raise

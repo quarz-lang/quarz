@@ -51,7 +51,7 @@ class Form
     @fields = @fields.push(b.call(name: "email", size: 40))
     @fields = @fields.push(b.call(size: 8, name: "zip"))
   end
-  def to_s -> String = @fields.join(", ")
+  override def to_s -> String = @fields.join(", ")
 end
 form = Form.new
 form.field do |*, name, size|

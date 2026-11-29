@@ -11,9 +11,9 @@ class B
   def self.via_self -> String = cm(1) + "/" + op(1) + "/" + same(2)
 end
 class S < B
-  def self.cm(x: Int, *ys: Int) -> String = "rest #{ys.size}"
-  def self.op(x: Int, y: Int = 7) -> String = "opt #{x + y}"
-  def self.same(x: Int) -> String = "s#{x}"
+  override def self.cm(x: Int, *ys: Int) -> String = "rest #{ys.size}"
+  override def self.op(x: Int, y: Int = 7) -> String = "opt #{x + y}"
+  override def self.same(x: Int) -> String = "s#{x}"
 end
 def viat(t: Type[B]) -> String = t.cm(1) + "/" + t.op(1) + "/" + t.same(3)
 puts S.cm(1), S.cm(1, 2, 3), S.op(1)

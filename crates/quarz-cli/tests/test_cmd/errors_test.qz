@@ -1,6 +1,6 @@
 # What goes wrong around the tests is reported, and the run goes on.
 class StartupTest < Test::Case
-  def self.startup
+  override def self.startup
     raise "no database"
   end
 
@@ -50,7 +50,7 @@ class MiscTest < Test::Case
 end
 
 class ShutdownTest < Test::Case
-  def self.shutdown
+  override def self.shutdown
     raise "shutdown broke"
   end
 
@@ -66,7 +66,7 @@ end
 # What goes wrong in teardown is reported as the teardown's, after the
 # test's own result.
 class TeardownHangTest < Test::Case
-  def teardown
+  override def teardown
     sleep(5.seconds)
   end
 
@@ -80,7 +80,7 @@ class TeardownHangTest < Test::Case
 end
 
 class TeardownRaiseTest < Test::Case
-  def teardown
+  override def teardown
     raise "teardown broke"
   end
 

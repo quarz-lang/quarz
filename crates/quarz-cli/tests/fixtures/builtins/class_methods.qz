@@ -12,7 +12,7 @@ class Shape
   def self.me -> Class = self
 end
 class Circle < Shape
-  def self.label -> String = "circle"
+  override def self.label -> String = "circle"
   def area -> Float = 3.0
 end
 class Square < Shape
@@ -35,7 +35,7 @@ class W < V
   def self.make(x: String) -> String = "W"
 end
 class X < V
-  def self.make(x: Int) -> String = "X"
+  override def self.make(x: Int) -> String = "X"
 end
 p W.go, X.go
 

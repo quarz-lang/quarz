@@ -10,7 +10,7 @@ class Circle < Shape
   var @r: Float
   def initialize(@r: Float); end
   def area -> Float = 3.0 * @r * @r
-  def name -> String = "circle"
+  override def name -> String = "circle"
 end
 class Rect < Shape
   var @w: Float
@@ -22,10 +22,10 @@ class Square < Rect
   def initialize(s: Float)
     super(s, s)
   end
-  def name -> String = "square"
+  override def name -> String = "square"
 end
 abstract class Rounded < Shape
-  def name -> String = "rounded"
+  override def name -> String = "rounded"
 end
 class Blob < Rounded
   def area -> Float = 1.5
@@ -54,7 +54,7 @@ end
 class Mid < Base
 end
 class Leaf < Mid
-  def describe -> String = "leaf"
+  override def describe -> String = "leaf"
 end
 xs: Array[Base] = [Base.new, Mid.new, Leaf.new]
 p xs.map { |x| x.describe }

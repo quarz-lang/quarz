@@ -18,8 +18,8 @@ class Key
   @n: Int
   def initialize(@n: Int); end
   def n -> Int = @n
-  def ==(other: Object) -> Bool = other.is_a?(Key) && (other.as(Key).n % 10) == (@n % 10)
-  def hash -> Int = (@n % 10).hash
+  override def ==(other: Object) -> Bool = other.is_a?(Key) && (other.as(Key).n % 10) == (@n % 10)
+  override def hash -> Int = (@n % 10).hash
 end
 def via(e: Enumerable[Object], x: Object) -> Bool = e.include?(x)
 def mem(e: Enumerable[Object], x: Object) -> Bool = e.member?(x)

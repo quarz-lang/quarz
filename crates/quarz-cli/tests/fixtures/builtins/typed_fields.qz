@@ -57,7 +57,7 @@ class Derived < Base
   def initialize(@y: Float)
     super(@y * 10.0)
   end
-  def bump -> Void
+  override def bump -> Void
     super
     @y = @y + @x
   end

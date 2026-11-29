@@ -12,7 +12,7 @@ enum DeColor
   variant Red
   variant Green
   variant Rgb(r: Int, g: Int, b: Int)
-  def to_s -> String
+  override def to_s -> String
     case self
     in Red then "red"
     in Green then "green"
@@ -54,7 +54,7 @@ class DeThing
 end
 
 class DeSub < DeThing
-  def self.label -> String = "Sub"
+  override def self.label -> String = "Sub"
 end
 
 enum DeTree

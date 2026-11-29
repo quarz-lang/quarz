@@ -200,13 +200,13 @@ module TLS
     native def accept(socket: TCPSocket) -> TLSSocket
 
     # The config, its private key hidden.
-    def inspect -> String
+    override def inspect -> String
       "#<TLS::ServerConfig certificate: (#{certificate.size} bytes), private_key: <hidden>, " +
         "alpn: #{alpn.inspect}, min_version: #{min_version.inspect}>"
     end
 
     # :ditto:
-    def to_s -> String = inspect
+    override def to_s -> String = inspect
 
     private native def check -> Nil
   end
@@ -223,12 +223,12 @@ module TLS
       private_key: String
     )
       # The certificate, its private key hidden.
-      def inspect -> String
+      override def inspect -> String
         "#<TLS::Testing::Certificate certificate: (#{certificate.bytesize} bytes), private_key: <hidden>>"
       end
 
       # :ditto:
-      def to_s -> String = inspect
+      override def to_s -> String = inspect
     end
 
     # A self-signed certificate for `names`, valid from now (to the

@@ -5,13 +5,13 @@ class A
   def k(x: Int = 1) -> Int = x
 end
 class B < A
-  def k(x: Int = 7) -> Int = x * 10
+  override def k(x: Int = 7) -> Int = x * 10
 end
 class D
   def k(x: Int) -> Int = x
 end
 class E < D
-  def k(x: Int = 4) -> Int = x
+  override def k(x: Int = 4) -> Int = x
 end
 a: A = B.new
 p a.k

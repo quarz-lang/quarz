@@ -19,7 +19,7 @@ end
 class Comment
   include Named
   def self.kind -> String = "comment"
-  def self.label -> String = "comment's own label"
+  override def self.label -> String = "comment's own label"
 end
 
 def show[T <: Named](t: Type[T]) -> String = "#{t.label}, #{t.make.tag}"

@@ -15,7 +15,7 @@ class Square < Shape
   def initialize
     super("square")
   end
-  def sides -> Int = 4
+  override def sides -> Int = 4
 end
 
 class Holder[T <: Shape]

@@ -33,7 +33,7 @@ enum Shape
 
   def <=>(other: Shape) -> Int = area <=> other.area
 
-  def to_s -> String
+  override def to_s -> String
     case self
     in Circle(radius:) then "circle(r=#{radius})"
     in Rect(width:, height:) then "rect(#{width}x#{height})"

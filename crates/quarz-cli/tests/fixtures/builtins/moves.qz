@@ -38,7 +38,7 @@ class A
   def f(xs: Array[Int]) -> Array[Int] = xs.push(1)
 end
 class B < A
-  def f(xs: Array[Int]) -> Array[Int]
+  override def f(xs: Array[Int]) -> Array[Int]
     r = super(...)
     p xs
     r.push(2)

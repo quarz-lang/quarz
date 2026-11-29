@@ -7,7 +7,7 @@ class Tok
   @name: String
   def initialize(@name: String); end
   def deinitialize -> Void = puts "released #{@name}"
-  def to_s -> String = "tok #{@name}"
+  override def to_s -> String = "tok #{@name}"
 end
 
 def put_at(xs: Array[Object], t: Tok) -> Array[Object] = xs.insert(9, t)
@@ -23,12 +23,12 @@ class Deep
   @n: Int
   def initialize(@n: Int); end
   def n -> Int = @n
-  def ==(other: Object) -> Bool
+  override def ==(other: Object) -> Bool
     return false unless other.is_a?(Deep)
     @n == 0 || [Deep.new(@n - 1)].include?(Deep.new(other.n - 1))
   end
-  def hash -> Int = @n
-  def to_s -> String = @n == 0 ? "0" : "#{Deep.new(@n - 1)}+"
+  override def hash -> Int = @n
+  override def to_s -> String = @n == 0 ? "0" : "#{Deep.new(@n - 1)}+"
 end
 p [Deep.new(300)].include?(Deep.new(300))
 p({Deep.new(40) => 1}.key?(Deep.new(40)))

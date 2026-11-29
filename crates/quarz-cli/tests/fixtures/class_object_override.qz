@@ -7,10 +7,10 @@ class Kind
   def self.k(x: Int) -> String = "kind #{x}"
 end
 class SubKind < Kind
-  def self.k -> String = "sub"
+  override def self.k -> String = "sub"
 end
 class Deeper < SubKind
-  def self.k -> String = "deeper"
+  override def self.k -> String = "deeper"
 end
 class Plain < SubKind
 end
@@ -31,7 +31,7 @@ class Base2
   def self.k -> String = "base2"
 end
 class Sub2 < Base2
-  def self.k -> String = "sub2"
+  override def self.k -> String = "sub2"
 end
 def by_ref[T <: Sub2](c: Type[Base2] | Type[T]) -> String = c.then { |x| x.:k.call }
 def by_symbol[T <: Sub2](c: Type[Base2] | Type[T]) -> String = c.then(&:k)
@@ -45,10 +45,10 @@ p nested(1, Base2)
 p nested("s", Sub2)
 # Two siblings' overrides of the base's, the base itself too, in any order.
 class Left < Base2
-  def self.k -> String = "left"
+  override def self.k -> String = "left"
 end
 class Right < Base2
-  def self.k -> String = "right"
+  override def self.k -> String = "right"
 end
 def siblings[T <: Left, U <: Right](t: Type[T], u: Type[U], which: Int) -> String
   c: Type[T] | Type[U] | Type[Base2] = if which == 0

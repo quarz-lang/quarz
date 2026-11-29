@@ -24,7 +24,7 @@ end
 
 class Custom
   include Named
-  def label -> String = "custom"
+  override def label -> String = "custom"
 end
 
 items: Array[Plain | Custom] = [Custom.new, Plain.new]
@@ -38,7 +38,7 @@ class Shape
 end
 
 class Square < Shape
-  def name -> String = "square"
+  override def name -> String = "square"
 end
 
 class Point

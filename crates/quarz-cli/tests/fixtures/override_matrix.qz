@@ -12,7 +12,7 @@ class B0
 end
 class S0 < B0
   def initialize; end
-  def m(x: Int) -> String = "sub"
+  override def m(x: Int) -> String = "sub"
 end
 def f0(x: B0) -> String = x.m(1)
 puts "same signature: #{f0(S0.new)}"
@@ -32,7 +32,7 @@ class B2
 end
 class S2 < B2
   def initialize; end
-  def m(x: Object) -> String = "sub"
+  override def m(x: Object) -> String = "sub"
 end
 def f2(x: B2) -> String = x.m(1)
 puts "param wider: #{f2(S2.new)}"
@@ -52,7 +52,7 @@ class B4
 end
 class S4 < B4
   def initialize; end
-  def m(x: Int, y: Int = 0) -> String = "sub"
+  override def m(x: Int, y: Int = 0) -> String = "sub"
 end
 def f4(x: B4) -> String = x.m(1)
 puts "added optional: #{f4(S4.new)}"
@@ -72,7 +72,7 @@ class B6
 end
 class S6 < B6
   def initialize; end
-  def m(x: Int, *ys: Int) -> String = "sub"
+  override def m(x: Int, *ys: Int) -> String = "sub"
 end
 def f6(x: B6) -> String = x.m(1)
 puts "added rest: #{f6(S6.new)}"
@@ -92,7 +92,7 @@ class B8
 end
 class S8 < B8
   def initialize; end
-  def m(*, k: Int) -> String = "sub"
+  override def m(*, k: Int) -> String = "sub"
 end
 def f8(x: B8) -> String = x.m(k: 1)
 puts "keyword same: #{f8(S8.new)}"
@@ -102,7 +102,7 @@ class B9
 end
 class S9 < B9
   def initialize; end
-  def m(*, k: Object) -> String = "sub"
+  override def m(*, k: Object) -> String = "sub"
 end
 def f9(x: B9) -> String = x.m(k: 1)
 puts "keyword wider: #{f9(S9.new)}"
@@ -122,7 +122,7 @@ class B11
 end
 class S11 < B11
   def initialize; end
-  def m(x: Int, *, k: Int = 0) -> String = "sub"
+  override def m(x: Int, *, k: Int = 0) -> String = "sub"
 end
 def f11(x: B11) -> String = x.m(1)
 puts "keyword added optional: #{f11(S11.new)}"
@@ -142,7 +142,7 @@ class B13
 end
 class S13 < B13
   def initialize; end
-  def m(&b: (Int) -> Int) -> String = "sub"
+  override def m(&b: (Int) -> Int) -> String = "sub"
 end
 def f13(x: B13) -> String = x.m { |x| x }
 puts "block both: #{f13(S13.new)}"
@@ -172,7 +172,7 @@ class B16
 end
 class S16 < B16
   def initialize; end
-  def m[U](x: U) -> String = "sub"
+  override def m[U](x: U) -> String = "sub"
 end
 def f16(x: B16) -> String = x.m(1)
 puts "method type param: #{f16(S16.new)}"
@@ -204,7 +204,7 @@ class GB19[T]
 end
 class GS19 < GB19[Int]
   def initialize; end
-  def put(x: Int) -> String = "sub"
+  override def put(x: Int) -> String = "sub"
 end
 def g19(g: GB19[Int]) -> String = g.put(1)
 puts "class args substituted: #{g19(GS19.new)}"
@@ -306,7 +306,7 @@ class CB27
   def self.c(x: Int) -> String = "base"
 end
 class CS27 < CB27
-  def self.c(x: Int) -> String = "sub"
+  override def self.c(x: Int) -> String = "sub"
 end
 def t27(t: Type[CB27]) -> String = t.c(1)
 puts "class method same signature: #{t27(CS27)}"
@@ -322,7 +322,7 @@ class CB29
   def self.c(x: Int) -> String = "base"
 end
 class CS29 < CB29
-  def self.c(x: Int, y: Int = 0) -> String = "sub"
+  override def self.c(x: Int, y: Int = 0) -> String = "sub"
 end
 def t29(t: Type[CB29]) -> String = t.c(1)
 puts "class method added optional: #{t29(CS29)}"

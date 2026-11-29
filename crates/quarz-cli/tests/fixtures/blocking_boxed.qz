@@ -49,8 +49,8 @@ p rows2
 # A key holding, at any depth, an object with a `hash` of its own: the
 # table is rebuilt on the caller's side, which calls it there.
 data P(n: Int)
-  def hash -> Int = n * 7
-  def ==(other: Object) -> Bool = other.is_a?(P) && other.n == n
+  override def hash -> Int = n * 7
+  override def ==(other: Object) -> Bool = other.is_a?(P) && other.n == n
 end
 keyed = Task.blocking { {[P.new(1)] => "one"} }
 p keyed[[P.new(1)]]

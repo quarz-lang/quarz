@@ -25,7 +25,7 @@ end
 class El
   @ctx: Ctx
   def initialize(@ctx: Ctx); end
-  def inspect -> String
+  override def inspect -> String
     @ctx.hit
     "#<El>"
   end

@@ -10,7 +10,7 @@ class Runner < Base[Int]
   def initialize
     super(1)
   end
-  def foo(x: Int) -> String = "runner"
+  override def foo(x: Int) -> String = "runner"
   def run(h: HC | HA) -> String = h.with { foo(2) }
 end
 class HA

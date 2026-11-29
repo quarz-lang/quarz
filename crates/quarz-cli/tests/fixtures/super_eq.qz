@@ -1,15 +1,15 @@
 # `super` in a class's own `==` reaches the default equality (identity,
 # or the fields of a data-like object), not that `==` again.
 class Foo
-  def ==(other: Object) -> Bool
+  override def ==(other: Object) -> Bool
     puts "Foo=="
     super(other)
   end
-  def hash -> Int = 1
+  override def hash -> Int = 1
 end
 
 class Bar < Foo
-  def ==(other: Object) -> Bool
+  override def ==(other: Object) -> Bool
     puts "Bar=="
     super(...)
   end

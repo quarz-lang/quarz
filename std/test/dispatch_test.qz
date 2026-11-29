@@ -15,8 +15,8 @@ class DispatchTestBase
 end
 
 class DispatchTestSub < DispatchTestBase
-  def f(x: String) -> String = "sub str"
-  def g(x: Int) -> String = "sub g"
+  override def f(x: String) -> String = "sub str"
+  override def g(x: Int) -> String = "sub g"
 end
 
 class BlockParameterTest < Test::Case

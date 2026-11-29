@@ -56,7 +56,7 @@ class Base3
 end
 class Num3 < Base3
   include R3
-  def self.label -> String = "Num3"
+  override def self.label -> String = "Num3"
 end
 def b1(t: Type[R3]) -> String = t.label
 puts "B1 " + b1(Num3)
@@ -70,7 +70,7 @@ end
 class INum3 < IBase3
   include IR3
   def initialize; end
-  def label -> String = "Num3"
+  override def label -> String = "Num3"
 end
 def ib1(t: IR3) -> String = t.label
 puts "B1 mirror " + ib1(INum3.new)

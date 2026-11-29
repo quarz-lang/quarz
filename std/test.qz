@@ -573,7 +573,7 @@ module Test
     flag   :locked, help: "as for `quarz run`, for a cog's dependencies"
     flag   :offline, help: "as for `quarz run`, for a cog's dependencies"
 
-    def validate -> Void
+    override def validate -> Void
       name.each do |n|
         picked = Test.name_option(n)
         error(picked) if picked.is_a?(String)

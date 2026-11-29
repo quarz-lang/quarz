@@ -13,7 +13,7 @@ class Price
   def initialize(text: String)
     @amount = ::Decimal(text)
   end
-  def to_s -> String = "#{@amount}"
+  override def to_s -> String = "#{@amount}"
 end
 
 puts Decimal("1.10")

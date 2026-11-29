@@ -27,7 +27,7 @@ end
 class Sub < C
   @x: Int
   def initialize(@x: Int); end
-  def self.make -> Self = new(1)
+  override def self.make -> Self = new(1)
   def x -> Int = @x
 end
 def f(t: Type[M]) -> String

@@ -2,7 +2,7 @@
 # call and the writer each have a record of their own, on one type and on a
 # union whose members' writers differ.
 abstract class Cond
-  abstract def to_s -> String
+  abstract override def to_s -> String
   def &&(&rhs: () -> Cond) -> Cond = Both.new(self, rhs.call)
   def ||(&rhs: () -> Cond) -> Cond = Either.new(self, rhs.call)
 end
@@ -10,19 +10,19 @@ class Eq < Cond
   @col: String
   @val: Int
   def initialize(@col: String, @val: Int); end
-  def to_s -> String = "#{@col} = #{@val}"
+  override def to_s -> String = "#{@col} = #{@val}"
 end
 class Both < Cond
   @l: Cond
   @r: Cond
   def initialize(@l: Cond, @r: Cond); end
-  def to_s -> String = "(#{@l} AND #{@r})"
+  override def to_s -> String = "(#{@l} AND #{@r})"
 end
 class Either < Cond
   @l: Cond
   @r: Cond
   def initialize(@l: Cond, @r: Cond); end
-  def to_s -> String = "(#{@l} OR #{@r})"
+  override def to_s -> String = "(#{@l} OR #{@r})"
 end
 def col(name: String, v: Int) -> Cond = Eq.new(name, v)
 class A

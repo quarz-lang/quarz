@@ -10,7 +10,7 @@ class Base
 end
 class Num < Base
   def initialize; end
-  def parse(s: String) -> String = super(s + "!")
+  override def parse(s: String) -> String = super(s + "!")
 end
 extension Num
   include P
@@ -26,7 +26,7 @@ end
 class Num2 < Base2
   include Q
   def initialize; end
-  def parse(s: String) -> String = super(s + "?")
+  override def parse(s: String) -> String = super(s + "?")
 end
 puts Num2.new.parse("own")
 
@@ -38,7 +38,7 @@ class Base3
 end
 class Num3 < Base3
   include R
-  def self.label -> String = super + "!"
+  override def self.label -> String = super + "!"
 end
 puts Num3.label
 
@@ -55,7 +55,7 @@ end
 class C4 < Base4
   include P4
   def initialize; end
-  def f(x: Int) -> Int = super(x)
+  override def f(x: Int) -> Int = super(x)
 end
 puts C4.new.f(1)
 
@@ -71,7 +71,7 @@ end
 class C5 < Base5
   include P5
   def initialize; end
-  def f(x: Int) -> Int = super(x)
+  override def f(x: Int) -> Int = super(x)
   def f(x: String) -> String = "C5:" + x
 end
 puts C5.new.f(1), C5.new.f("s")
@@ -90,7 +90,7 @@ end
 class C6 < Base6
   include P6
   def initialize; end
-  def f(x: Int) -> String = super(x)
+  override def f(x: Int) -> String = super(x)
 end
 puts C6.new.f(1)
 
@@ -106,7 +106,7 @@ end
 class C7 < Base7
   include P7
   def initialize; end
-  def f(x: Object) -> String = super("s")
+  override def f(x: Object) -> String = super("s")
 end
 puts C7.new.f(1)
 
@@ -135,9 +135,9 @@ class Base9
   def f(x: Int) -> String = "Base9:#{x}"
 end
 abstract class A9 < Base9
-  abstract def f(x: Int) -> String
+  abstract override def f(x: Int) -> String
   def f(x: String) -> String = "A9:" + x
-  def f(x: Object) -> String = "A9obj"
+  override def f(x: Object) -> String = "A9obj"
 end
 class C9 < A9
   def initialize; end
@@ -156,9 +156,9 @@ class Base10
   def f(x: Int) -> String = "Base10:#{x}"
 end
 abstract class A10 < Base10
-  abstract def f(x: Int) -> String
+  abstract override def f(x: Int) -> String
   def f(x: String) -> String = "A10str"
-  def f(x: Object) -> String = "A10obj"
+  override def f(x: Object) -> String = "A10obj"
 end
 class C10 < A10
   def initialize; end

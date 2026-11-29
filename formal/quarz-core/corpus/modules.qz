@@ -6,7 +6,7 @@ module G
 end
 module P
   include G
-  def who -> String = "P"
+  override def who -> String = "P"
 end
 module Q
   def who -> String = "Q"
@@ -18,7 +18,7 @@ module Named
 end
 class A
   include G
-  def who -> String = "A"
+  override def who -> String = "A"
 end
 # Two includes: the later first.
 class C1

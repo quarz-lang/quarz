@@ -9,7 +9,7 @@ class Res
 end
 
 class Logged < Res
-  def deinitialize -> Void
+  override def deinitialize -> Void
     puts "Logged#deinitialize"
     super
   end

@@ -7,10 +7,10 @@ class Shape
   def area -> Int = 1
 end
 class Square < Shape
-  def area -> Int = 2
+  override def area -> Int = 2
 end
 class Circle < Shape
-  def area -> Int = 3
+  override def area -> Int = 3
 end
 class Pt
   @x: Int

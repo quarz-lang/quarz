@@ -58,7 +58,7 @@ class TwoOver < Two
   def initialize(@n: Int)
     puts "over int"
   end
-  def self.mk(n: Int) -> Self
+  override def self.mk(n: Int) -> Self
     puts "override"
     super(...)
   end

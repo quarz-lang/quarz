@@ -114,13 +114,13 @@ module HTTP
     CREDENTIALS = ["authorization", "proxy-authorization", "cookie", "set-cookie"]
 
     # The field, its value `[FILTERED]` for a field of [CREDENTIALS].
-    def inspect -> String
+    override def inspect -> String
       shown = CREDENTIALS.include?(name) ? "[FILTERED]" : value.inspect
       "HTTP::Field(name: #{name.inspect}, value: #{shown})"
     end
 
     # :ditto:
-    def to_s -> String = inspect
+    override def to_s -> String = inspect
   end
 
   # Header fields in order, names lowercased; a name may repeat. Names

@@ -112,7 +112,7 @@ module M8
 end
 class C8 < B8
   def initialize; end
-  def m -> String = "own"
+  override def m -> String = "own"
 end
 extension C8
   include M8
@@ -128,7 +128,7 @@ module M9
 end
 class C9 < B9
   def initialize; end
-  def m -> String = "own"
+  override def m -> String = "own"
 end
 module Sc9
   extension C9
@@ -273,7 +273,7 @@ module M18
 end
 class C18 < B18
   def initialize; end
-  def m -> String = "own"
+  override def m -> String = "own"
 end
 extension C18
   include M18
@@ -292,7 +292,7 @@ module M19
 end
 class C19 < B19
   def initialize; end
-  def m -> String = "own"
+  override def m -> String = "own"
 end
 module Sc19
   extension C19

@@ -5,7 +5,7 @@ class SA
   @v: Int
   def initialize(@v: Int); end
   def v -> Int = @v
-  def to_s -> String = "SA#{@v}"
+  override def to_s -> String = "SA#{@v}"
 end
 module Sc
   extension SA

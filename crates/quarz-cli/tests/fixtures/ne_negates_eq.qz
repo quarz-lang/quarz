@@ -173,9 +173,9 @@ p w != "a", w != "b"
 class Loose
   @v: Int
   def initialize(@v: Int); end
-  def ==(other: Object) -> Bool = other.is_a?(Loose) && other.as(Loose).v % 10 == @v % 10
+  override def ==(other: Object) -> Bool = other.is_a?(Loose) && other.as(Loose).v % 10 == @v % 10
   def v -> Int = @v
-  def hash -> Int = @v % 10
+  override def hash -> Int = @v % 10
 end
 a = Loose.new(3)
 x: Object = Loose.new(13)

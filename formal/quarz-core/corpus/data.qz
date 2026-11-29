@@ -9,8 +9,8 @@ data Seg(from: Pt, to: Pt)
 end
 
 data Tag(name: String)
-  def ==(other: Object) -> Bool = true
-  def hash -> Int = 0
+  override def ==(other: Object) -> Bool = true
+  override def hash -> Int = 0
 end
 
 def sum(p: Pt?) -> Int

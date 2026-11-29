@@ -13,7 +13,7 @@ end
 class Num
   @v: Int
   def initialize(@v: Int); end
-  def to_s -> String = "Num(#{@v})"
+  override def to_s -> String = "Num(#{@v})"
 end
 
 extension Num
@@ -24,7 +24,7 @@ end
 class Word
   def self.describe -> String = "Word's own"
   def self.parse(s: String) -> Self = new
-  def to_s -> String = "Word"
+  override def to_s -> String = "Word"
 end
 
 extension Word

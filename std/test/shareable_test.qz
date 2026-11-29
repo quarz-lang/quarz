@@ -139,13 +139,13 @@ class ShareableTestDerived < ShareableTestBase
   include Shareable
 
   # `super` passing the method's block on, and with a block of its own.
-  def m(x: Int, &blk: shareable (Int) -> Int) -> Int
+  override def m(x: Int, &blk: shareable (Int) -> Int) -> Int
     f: shareable () -> Int = -> { super(...) }
     g: shareable () -> Int = -> { super(x) { |y| y * 100 } }
     f.call + g.call
   end
 
-  def k -> Int
+  override def k -> Int
     f: shareable () -> Int = -> { super + 1 }
     f.call
   end

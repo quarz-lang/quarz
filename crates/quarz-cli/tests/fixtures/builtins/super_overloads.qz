@@ -22,8 +22,8 @@ class Mid < Base
   def initialize(n: Int)
     super(n)
   end
-  def f(s: String) -> String = "Mid " + super(s)
-  def f(x: Int) -> String = "Mid " + super(...)
+  override def f(s: String) -> String = "Mid " + super(s)
+  override def f(x: Int) -> String = "Mid " + super(...)
 end
 
 # `super(...)` forwards the parameters, chosen by their types.
@@ -39,7 +39,7 @@ end
 # `super` sees only the first ancestor with the method: Mid's two `f`,
 # not Base's three.
 class Leaf < Mid
-  def f(s: String) -> String = "Leaf " + super(...)
+  override def f(s: String) -> String = "Leaf " + super(...)
 end
 
 puts Mid.new("abc").a
@@ -63,7 +63,7 @@ class Pair2 < Pair
   def initialize(x: Int, s: String)
     super(...)
   end
-  def g(*xs: Int, **kw: String) -> Int = super(...) + 100
+  override def g(*xs: Int, **kw: String) -> Int = super(...) + 100
 end
 Pair2.new(1, "a")
 puts Pair2.new(2, "b").g(1, 2, a: "x")
@@ -77,11 +77,11 @@ class Yielder
   def named(x: Int, &b: (Int) -> Int) -> Int = b.call(x) * 2
 end
 class Yielder2 < Yielder
-  def each_twice(x: Int, &: (Int) -> Void) -> Void
+  override def each_twice(x: Int, &: (Int) -> Void) -> Void
     puts "Yielder2"
     super(...)
   end
-  def named(x: Int, &b: (Int) -> Int) -> Int = super(...) + 1
+  override def named(x: Int, &b: (Int) -> Int) -> Int = super(...) + 1
 end
 Yielder2.new.each_twice(1) { |i| puts i }
 puts Yielder2.new.named(5) { |i| i + 1 }

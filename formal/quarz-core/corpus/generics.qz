@@ -15,7 +15,7 @@ class IntBox < Box[Int]
     super(v)
   end
   # An override reading the inherited field at `Int`.
-  def get -> Int = @v + 1
+  override def get -> Int = @v + 1
 end
 
 class Pair[A, B]

@@ -4,7 +4,7 @@
 
 data Point(x: Float, y: Float)
   def +(other: Point) -> Point = Point.new(x + other.x, y + other.y)
-  def to_s -> String = "(#{x}, #{y})"
+  override def to_s -> String = "(#{x}, #{y})"
 end
 
 module Geometry

@@ -8,8 +8,8 @@ class Shape
   def area -> Int = 0
 end
 class Circle < Shape
-  def self.label -> String = "circle"
-  def area -> Int = 3
+  override def self.label -> String = "circle"
+  override def area -> Int = 3
 end
 p Circle.describe
 k: Type[Shape] = Circle

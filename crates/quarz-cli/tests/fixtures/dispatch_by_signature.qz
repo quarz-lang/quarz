@@ -79,11 +79,11 @@ class Base
 end
 
 abstract class Middle < Base
-  abstract def count -> Int
+  abstract override def count -> Int
 end
 
 class Leaf < Middle
-  def count -> Int = 6
+  override def count -> Int = 6
 end
 
 p Box.new.plus_one

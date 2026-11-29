@@ -69,7 +69,7 @@ class A3
 end
 class C3 < A3
   def initialize; super; end
-  def m -> Int = 30
+  override def m -> Int = 30
 end
 class D3 < C3
   include M3

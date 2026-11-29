@@ -20,7 +20,7 @@ class C < P
   def self.via_self -> Object = tag
 end
 class D < C
-  def self.tag -> String = "D"
+  override def self.tag -> String = "D"
 end
 module Sa
   extension C
@@ -48,7 +48,7 @@ module OwnInc
   def self.tag -> String = "OwnInc"
 end
 class E < P
-  def self.tag -> String = "E"
+  override def self.tag -> String = "E"
 end
 class F < P
   include OwnInc

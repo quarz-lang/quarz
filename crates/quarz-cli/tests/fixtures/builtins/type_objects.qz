@@ -9,7 +9,7 @@ class Model
   def self.make -> Self = new
 end
 class Post < Model
-  def self.table -> String = "posts"
+  override def self.table -> String = "posts"
 end
 class Comment < Model
 end

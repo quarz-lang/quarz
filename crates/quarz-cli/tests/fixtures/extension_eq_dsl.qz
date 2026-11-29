@@ -7,7 +7,7 @@ class Cond
 
   def initialize(@sql: String); end
 
-  def to_s -> String = @sql
+  override def to_s -> String = @sql
 
   def &&(&rhs: () -> Cond) -> Cond = Cond.new("(#{@sql} AND #{rhs.call})")
 

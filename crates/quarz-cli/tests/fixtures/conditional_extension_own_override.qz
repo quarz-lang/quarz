@@ -41,11 +41,11 @@ extension Box2[T <: Int]
 end
 class Sub2[T] < Box2[T]
   def initialize; end
-  def m(x: Int) -> String = "sub"
+  override def m(x: Int) -> String = "sub"
 end
 class ISub2 < Box2[Int]
   def initialize; end
-  def m(x: Int) -> String = "isub"
+  override def m(x: Int) -> String = "isub"
 end
 def via_box2(b: Box2[Int]) -> String = b.m(1)
 def via_ea2(b: EA2) -> String = b.m(1)
@@ -76,7 +76,7 @@ extension Box3[T <: Int]
 end
 class Sub3[T] < Box3[T]
   def initialize; end
-  def m(x: Int) -> String = "sub"
+  override def m(x: Int) -> String = "sub"
 end
 def via_em3(e: EM3) -> String = e.m(1)
 def via_ea3(e: EA3) -> String = e.m(1)

@@ -7,8 +7,8 @@ class K
   @i: Int
   def initialize(@i: Int); end
   def i -> Int = @i
-  def ==(o: Object) -> Bool = o.is_a?(K) && o.i == @i
-  def hash -> Int = @i
+  override def ==(o: Object) -> Bool = o.is_a?(K) && o.i == @i
+  override def hash -> Int = @i
 end
 
 class C
@@ -17,8 +17,8 @@ end
 # A `data` type with its own `==`, and one holding an instance of a
 # class (a subclass may define `==`).
 data Own(x: Int)
-  def ==(o: Object) -> Bool = o.is_a?(Own) && o.x == @x
-  def hash -> Int = @x
+  override def ==(o: Object) -> Bool = o.is_a?(Own) && o.x == @x
+  override def hash -> Int = @x
 end
 data Holder = (c: C)
 data Pt = (x: Int, y: Int)

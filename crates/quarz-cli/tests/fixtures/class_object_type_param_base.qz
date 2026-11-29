@@ -9,10 +9,10 @@ class Base
   include M
 end
 class B < Base
-  def self.k -> String = "B.k"
+  override def self.k -> String = "B.k"
 end
 class C < Base
-  def self.k -> String = "C.k"
+  override def self.k -> String = "C.k"
 end
 class E
   include M

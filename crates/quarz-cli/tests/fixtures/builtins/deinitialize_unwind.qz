@@ -95,9 +95,9 @@ class Dy
   end
 end
 class Dy2 < Dy
-  def one -> Int = 0
-  def two -> Int = 0
-  def ens -> Int = 0
+  override def one -> Int = 0
+  override def two -> Int = 0
+  override def ens -> Int = 0
 end
 
 class Ca
@@ -146,9 +146,9 @@ class Yi
   end
 end
 class Yi2 < Yi
-  def one(&blk: () -> Int) -> Int = 0
-  def two(&blk: () -> Int) -> Int = 0
-  def ens(&blk: () -> Int) -> Int = 0
+  override def one(&blk: () -> Int) -> Int = 0
+  override def two(&blk: () -> Int) -> Int = 0
+  override def ens(&blk: () -> Int) -> Int = 0
 end
 
 def pick_dy(n: Int) -> Dy = n > 0 ? Dy.new : Dy2.new
@@ -241,7 +241,7 @@ class K
   end
 end
 class K2 < K
-  def hold(&blk: () -> Int) -> Int = 0
+  override def hold(&blk: () -> Int) -> Int = 0
 end
 def pick_k(n: Int) -> K = n > 0 ? K.new : K2.new
 k = pick_k(1)

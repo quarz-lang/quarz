@@ -25,7 +25,7 @@ end
 
 class Base
   include Greeting
-  def greet -> String = "base"
+  override def greet -> String = "base"
 end
 
 class Child < Base
@@ -47,7 +47,7 @@ class Num
 end
 
 class Big < Num
-  def <=>(other: Num) -> Int = n <=> other.n
+  override def <=>(other: Num) -> Int = n <=> other.n
 end
 
 def biggest[T <: Comparable[T]](xs: Array[T]) -> T? = xs.max
@@ -62,7 +62,7 @@ end
 
 module A1
   include Z
-  def hi -> String = "A1"
+  override def hi -> String = "A1"
 end
 
 class C

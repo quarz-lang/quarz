@@ -2,14 +2,14 @@
 # on the class's value, also through a parameter typed `Type` (docs/01
 # §9), compiled as on the VM.
 class A
-  def self.name -> String = "Custom"
-  def self.inspect -> String = "<A>"
+  override def self.name -> String = "Custom"
+  override def self.inspect -> String = "<A>"
   def self.name(x: Int) -> Int = x
 end
 class B < A
 end
 module Named
-  def self.name -> String = "from Named"
+  override def self.name -> String = "from Named"
 end
 class C
   include Named

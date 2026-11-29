@@ -6,8 +6,8 @@ class Base
   def greet(s: String) -> String = "base #{s}"
 end
 class Mid < Base
-  def greet(n: Int) -> String = "mid #{n}"
-  def greet(s: String) -> String = "mid #{s}"
+  override def greet(n: Int) -> String = "mid #{n}"
+  override def greet(s: String) -> String = "mid #{s}"
 end
 class Leaf < Mid
 end

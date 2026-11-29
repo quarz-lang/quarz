@@ -118,7 +118,7 @@ class Thing
   def self.label -> String = "Thing"
 end
 class SubThing < Thing
-  def self.label -> String = "SubThing"
+  override def self.label -> String = "SubThing"
 end
 puts Thing.greeting, SubThing.greeting
 exit 3

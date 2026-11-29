@@ -11,19 +11,19 @@
 # Expected output from the rule. VM and compiled (the build tests).
 class Base
   def initialize; end
-  def to_s -> String = "base"
+  override def to_s -> String = "base"
   def m -> Int = 1
 end
 
 abstract class A < Base
-  abstract def to_s -> String
-  abstract def m -> Int
+  abstract override def to_s -> String
+  abstract override def m -> Int
 end
 
 class C1 < A
   def initialize; super; end
-  def to_s -> String = "c1"
-  def m -> Int = 11
+  override def to_s -> String = "c1"
+  override def m -> Int = 11
 end
 
 module N2
@@ -56,22 +56,22 @@ class GBase[T]
 end
 
 abstract class GA[T] < GBase[T]
-  abstract def m -> Int
+  abstract override def m -> Int
 end
 
 class C4 < GA[String]
   def initialize; super("s"); end
-  def m -> Int = 14
+  override def m -> Int = 14
 end
 
 abstract class A5 < A
-  abstract def m -> Int
+  abstract override def m -> Int
 end
 
 class C5 < A5
   def initialize; super; end
-  def to_s -> String = "c5"
-  def m -> Int = 15
+  override def to_s -> String = "c5"
+  override def m -> Int = 15
 end
 
 def via(a: A) -> String = "#{a.m} #{a}"

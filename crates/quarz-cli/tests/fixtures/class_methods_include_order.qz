@@ -18,7 +18,7 @@ end
 class Own
   include First
   include Second
-  def self.label -> String = "own"
+  override def self.label -> String = "own"
 end
 
 class Sub < Both

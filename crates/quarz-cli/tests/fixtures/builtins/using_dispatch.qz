@@ -10,7 +10,7 @@ class Circle < Shape
   var @r: Float
   def initialize(@r: Float); end
   def area -> Float = 3.0 * @r * @r
-  def name -> String = "circle"
+  override def name -> String = "circle"
 end
 class Rect < Shape
   def area -> Float = 6.0

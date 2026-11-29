@@ -8,7 +8,7 @@ class Base
 end
 class A < Base
   def initialize; end
-  def f(x: Int) -> String = "A/" + super(x)
+  override def f(x: Int) -> String = "A/" + super(x)
 end
 module Y
   extension A
@@ -33,8 +33,8 @@ class Base9
   def f(x: Int) -> String = "Base9:#{x}"
 end
 abstract class A9 < Base9
-  abstract def f(x: Int) -> String
-  def f(x: Object) -> String = "A9obj"
+  abstract override def f(x: Int) -> String
+  override def f(x: Object) -> String = "A9obj"
 end
 class C9 < A9
   def initialize; end
@@ -62,7 +62,7 @@ class Base7
   def f(x: Int) -> String = "Base7:#{x}"
 end
 abstract class A7 < Base7
-  def f(x: Object) -> String = "A7obj"
+  override def f(x: Object) -> String = "A7obj"
 end
 class C7 < A7
   def initialize; end

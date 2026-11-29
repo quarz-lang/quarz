@@ -9,9 +9,9 @@ end
 
 class B < A
   # An extra keyword with a default: an override.
-  def f(x: Int, *, scale: Int = 10) -> String = "B#f #{x * scale}"
+  override def f(x: Int, *, scale: Int = 10) -> String = "B#f #{x * scale}"
   # The parent's optional keyword, still optional: an override.
-  def g(x: Int, *, y: Int = 2) -> String = "B#g #{x} #{y}"
+  override def g(x: Int, *, y: Int = 2) -> String = "B#g #{x} #{y}"
 end
 
 class C < A

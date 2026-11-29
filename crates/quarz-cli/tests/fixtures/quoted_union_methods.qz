@@ -16,12 +16,12 @@ class Animal
   def legs -> Int = 4
 end
 class Cat < Animal
-  def self.make -> Animal = Cat.new
-  def speak -> String = "meow"
+  override def self.make -> Animal = Cat.new
+  override def speak -> String = "meow"
 end
 class Dog < Animal
-  def self.make -> Animal = Dog.new
-  def speak -> String = "woof"
+  override def self.make -> Animal = Dog.new
+  override def speak -> String = "woof"
 end
 
 type Pet = Cat | Dog
@@ -34,7 +34,7 @@ class Box[T]
   def put(x: T) -> Int = 0
 end
 class IntBox < Box[Int]
-  def put(x: Int) -> Int = 1
+  override def put(x: Int) -> Int = 1
 end
 class OtherBox < Box[Int]
 end

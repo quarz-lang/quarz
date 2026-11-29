@@ -5,7 +5,7 @@ class Shape
   def name -> String = "shape"
 end
 class Circle < Shape
-  def name -> String = "circle"
+  override def name -> String = "circle"
 end
 class Box[T]
   @v: T

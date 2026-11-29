@@ -8,7 +8,7 @@ class Base
   def show(*xs: Int) -> String = "base #{xs.join(" ")}"
 end
 class Sub < Base
-  def show(*xs: Int) -> String
+  override def show(*xs: Int) -> String
     ys = xs.map { |x| x + 1 }
     "sub " + super(*ys)
   end

@@ -23,8 +23,8 @@ end
 class Key
   @n: Int
   def initialize(@n: Int); end
-  def ==(other: Object) -> Bool = other.is_a?(Key) && other.as(Key).n == @n
-  def hash -> Int = @n
+  override def ==(other: Object) -> Bool = other.is_a?(Key) && other.as(Key).n == @n
+  override def hash -> Int = @n
   def n -> Int = @n
 end
 

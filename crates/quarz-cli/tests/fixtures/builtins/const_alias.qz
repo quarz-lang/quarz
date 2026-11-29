@@ -6,7 +6,7 @@ module Geometry
     @y: Int
     def initialize(@x: Int, @y: Int)
     end
-    def to_s -> String = "(#{@x}, #{@y})"
+    override def to_s -> String = "(#{@x}, #{@y})"
   end
   ORIGIN = 0
 end

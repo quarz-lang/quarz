@@ -13,7 +13,7 @@ abstract class Base < Test::Case
 
   var @stack: Stack = Stack.new
 
-  def setup
+  override def setup
     @stack.push(1)
   end
 
@@ -23,15 +23,15 @@ abstract class Base < Test::Case
 end
 
 class StackTest < Base
-  def self.startup
+  override def self.startup
     puts "startup"
   end
 
-  def self.shutdown
+  override def self.shutdown
     puts "shutdown"
   end
 
-  def teardown
+  override def teardown
     puts "teardown #{@stack.size}"
   end
 
@@ -116,8 +116,8 @@ class StackTest < Base
 end
 
 class SerialTest < Test::Case
-  def self.serial? -> Bool = true
-  def self.timeout -> Duration? = 50.ms
+  override def self.serial? -> Bool = true
+  override def self.timeout -> Duration? = 50.ms
 
   def test_sleep
     sleep(1.seconds)

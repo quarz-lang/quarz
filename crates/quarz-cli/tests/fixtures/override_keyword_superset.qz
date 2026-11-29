@@ -7,7 +7,7 @@ class Base
   def foo(x: Int) -> String = "base foo"
 end
 class A < Base
-  def with(*, a: Int = 0, b: Int = 0, c: Int = 0) -> String = "A #{a} #{b} #{c}"
+  override def with(*, a: Int = 0, b: Int = 0, c: Int = 0) -> String = "A #{a} #{b} #{c}"
   def foo(x: String) -> String = "A foo"
 end
 p A.new.with(a: 1)
@@ -25,7 +25,7 @@ class P
   def f(a: Int, b: Int = 0) -> String = "P int"
 end
 class Q < P
-  def f(a: Object, b: Object = 0, *c: Object) -> String = "Q"
+  override def f(a: Object, b: Object = 0, *c: Object) -> String = "Q"
 end
 p Q.new.f(1), Q.new.f(1, 2)
 
@@ -37,10 +37,10 @@ class M1
   def m(*, a: Int = 0) -> String = "M1"
 end
 class M2 < M1
-  def m(*, a: Int = 0, b: Int = 0) -> String = "M2"
+  override def m(*, a: Int = 0, b: Int = 0) -> String = "M2"
 end
 class M3 < M2
-  def m(*, a: Int = 0, c: Int = 0) -> String = "M3"
+  override def m(*, a: Int = 0, c: Int = 0) -> String = "M3"
 end
 def via_m2(x: M2) -> String = x.m(a: 1)
 def via_m1(x: M1) -> String = x.m(a: 1)

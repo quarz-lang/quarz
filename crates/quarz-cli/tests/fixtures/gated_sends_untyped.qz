@@ -56,7 +56,7 @@ class CmpBox
   def initialize(@v: Int)
   end
   def v -> Int = @v
-  def to_s -> String = "B#{@v}"
+  override def to_s -> String = "B#{@v}"
 end
 module Scope
   extension CmpBox

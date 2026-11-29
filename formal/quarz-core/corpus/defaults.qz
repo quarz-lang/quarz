@@ -5,7 +5,7 @@ class Greeter
   def greet(name: String, punct: String = "!") -> String = name + punct
 end
 class Loud < Greeter
-  def greet(name: String, punct: String = "!!!") -> String = name.upcase + punct
+  override def greet(name: String, punct: String = "!!!") -> String = name.upcase + punct
 end
 g: Greeter = Loud.new
 p g.greet("a")
