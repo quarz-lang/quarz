@@ -83,6 +83,32 @@ a = Task.spawn { ID.with("x") { ch.receive; ID.value } }
 b = Task.spawn { ID.with("y") { ch.send(1); ID.value } }
 p [a.await, b.await, ID.value]
 
+# A bound value is let go when its `with` ends, not when its node is
+# reused by a later `with` (#1234): its `deinitialize` runs before the
+# next line.
+class Noisy
+  include Shareable
+  @name: String
+  def initialize(@name: String); end
+  def deinitialize -> Void
+    puts "deinitialize #{@name}"
+  end
+end
+NOISY = Task::Local[Noisy?].new(nil)
+NOISY.with(Noisy.new("first")) { nil }
+puts "after first"
+NOISY.with(Noisy.new("second")) { nil }
+puts "after second"
+
+# A node a child inherited is not reused when its `with` ends (#1234):
+# the child, still running, reads its binding after the parent has bound
+# and unbound the key many times since.
+go = Channel[Int].new
+kept = ID.with("kept") { Task.spawn { go.receive; ID.value } }
+100.times { |i| ID.with("r#{i}") { N.with(i) { ID.value } } }
+go.send(1)
+p kept.await
+
 # A cancellation leaving `with`.
 ready = Channel[Int].new(capacity: 1)
 cancelled = Task.spawn do
