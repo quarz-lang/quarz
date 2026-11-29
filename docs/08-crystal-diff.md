@@ -36,7 +36,7 @@ Crystal is the closest relative of Quarz: a statically typed, compiled language 
 | Blocks with a receiver (DSLs) | `with obj yield`: the block's implicit receiver is `obj`, whatever the block | The receiver is part of the block's type (`Html.() -> Void`), and the block is run with `obj.instance_exec(&block)` |
 | Macros | `macro`, `{{ }}`, `@type`, annotations | None. Code generation by the compiler only for `data`, `attr_*` and friends |
 | Narrowing fields | Instance variables are not narrowed (assign to a local first) | Immutable fields and `data` fields are narrowed; `var` fields are not |
-| `to_s` | Overridden as `to_s(io : IO)` | `def to_s -> String` |
+| `to_s` | Overridden as `to_s(io : IO)` | `override def to_s -> String` |
 | Tuples | `Tuple`, `NamedTuple` (`{1, "a"}`, `{x: 1}`) | Tuple types `[Int, String]` written as array literals; named fields use `data` |
 | Concurrency | Fibers that share memory (`Task.spawn`, `Channel(T)`, `Mutex`, `Atomic(T)`): any object can be passed between fibers, and execution contexts run fibers on several threads | Tasks (`Task.spawn`, `Task.scope` with cancellation, `Channel[T]`, `Channel.select`, `Atom[T]`): only `Shareable` (immutable) values cross task boundaries, which the compiler checks, and there are no locks. The current scheduler runs tasks on one thread; `Task.blocking { }` runs a block on a helper thread |
 | Memory | Tracing GC (Boehm) | Reference counting with in-place updates of uniquely referenced values |

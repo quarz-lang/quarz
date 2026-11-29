@@ -19,13 +19,15 @@ Each line of the listing names a source, the line and column of a method's
 `override ` is inserted before the `def` at that column, so a visibility
 written before it stays first (`private override def`). A `def_method`
 line is printed, not edited: the word there is `override: true` in the
-call, by hand.
+call, by hand. A `doc_def` line (a doc example's, at its line in the
+comment that holds it) has no column: the line's one `def` gets the word.
 
 The script checks that the text at each column is `def`, and refuses the
 whole file otherwise, so that a stale listing changes nothing.
 """
 
 import os
+import re
 import sys
 
 
@@ -61,15 +63,26 @@ def main():
             if kind == "def_method":
                 by_hand.add((os.path.relpath(path, root), int(row), method))
                 continue
-            sites.setdefault(path, set()).add((int(row), int(col)))
+            # A doc example's `def`, in a comment: no column, the one
+            # `def` of the line (`doc_def`).
+            sites.setdefault(path, set()).add((int(row), 0 if kind == "doc_def" else int(col)))
     edited = 0
     failed = False
     for path, places in sorted(sites.items()):
         with open(path) as f:
             lines = f.read().split("\n")
         ok = True
+        resolved = set()
         for row, col in places:
             text = lines[row - 1]
+            if col == 0:
+                found = [m.start() + 1 for m in re.finditer(r"(?<![\w.])def\s", text)]
+                if len(found) != 1:
+                    print(f"{os.path.relpath(path, root)}:{row}: a doc example's line without exactly one `def`: file left as it was", file=sys.stderr)
+                    ok = False
+                    continue
+                col = found[0]
+            resolved.add((row, col))
             # (Columns count characters from 1.)
             if text[col - 1 : col + 2] != "def":
                 print(f"{os.path.relpath(path, root)}:{row}:{col}: no `def` there: file left as it was", file=sys.stderr)
@@ -78,7 +91,7 @@ def main():
             failed = True
             continue
         # Right to left within a line, so columns stay valid.
-        for row, col in sorted(places, reverse=True):
+        for row, col in sorted(resolved, reverse=True):
             text = lines[row - 1]
             lines[row - 1] = text[: col - 1] + "override " + text[col - 1 :]
             edited += 1

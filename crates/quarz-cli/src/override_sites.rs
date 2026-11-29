@@ -9,6 +9,16 @@ use quarz_syntax::SourceFile;
 use quarz_types::World;
 use std::io::Write;
 
+/// A doc example checked as a unit of its own (`quarz test`): its file
+/// id, the file its comment is in, and each of its lines' line there
+/// (0 for a line the unit adds), the first one's for those.
+pub struct Example {
+    pub file_id: u32,
+    pub file: String,
+    pub lines: Vec<usize>,
+    pub first: usize,
+}
+
 /// Append the sites to the file `QUARZ_LIST_OVERRIDES` names, if it is
 /// set. One tab-separated line each: the source's name, the line and
 /// column of its `def` (of the block given to `def_method` for a method
@@ -19,7 +29,7 @@ use std::io::Write;
 /// prelude (0), the checked files in order, then (`quarz test`) the doc
 /// examples and the runner, whose ids follow (`first_extra`). A method
 /// of a file past the end is skipped.
-pub fn list(world: &World, sources: &[SourceFile]) {
+pub fn list(world: &World, sources: &[SourceFile], examples: &[Example]) {
     let Some(out) = std::env::var_os("QUARZ_LIST_OVERRIDES") else {
         return;
     };
@@ -49,6 +59,34 @@ pub fn list(world: &World, sources: &[SourceFile]) {
             continue;
         };
         let lc = source.line_col(at);
+        // A doc example's site: the line of the comment it is on, the
+        // `def` found there by the script (`doc_def`, no column).
+        if let Some(ex) = examples.iter().find(|e| e.file_id == file) {
+            let line = ex
+                .lines
+                .get(lc.line - 1)
+                .copied()
+                .filter(|&l| l != 0)
+                .unwrap_or(ex.first);
+            let replaced: Vec<String> = replaced
+                .iter()
+                .map(|&id| {
+                    let mi = world.method(id);
+                    let side = if mi.singleton { "." } else { "#" };
+                    format!("{}{side}{}", world.class(mi.owner).name, mi.name)
+                })
+                .collect();
+            let mi = world.method(m.id);
+            let side = if mi.singleton { "." } else { "#" };
+            lines.push(format!(
+                "{}\t{line}\t0\tdoc_def\t{}{side}{}\t{}\n",
+                ex.file,
+                world.class(mi.owner).name,
+                mi.name,
+                replaced.join(",")
+            ));
+            continue;
+        }
         let named = |id| {
             let mi = world.method(id);
             let side = if mi.singleton { "." } else { "#" };
