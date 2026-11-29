@@ -14,6 +14,11 @@
 ["c1", "parent", "parent", "parent"]
 "parent"
 ["x", "y", "none"]
+deinitialize first
+after first
+deinitialize second
+after second
+"kept"
 :cancelled
 ["none", "local none"]
 ["after cancel: cancelled", "deinitialize: none"]

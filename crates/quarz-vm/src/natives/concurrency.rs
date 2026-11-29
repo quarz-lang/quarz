@@ -242,7 +242,8 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         i.bindings
             .set(crate::task_local::bind(&saved, id, a.arg(0).clone()));
         let out = i.call_block(&b, smallvec![]);
-        i.bindings.set(saved);
+        // (The node this call put in front, back for reuse, #1234.)
+        crate::task_local::unbind(i.bindings.replace(saved));
         out
     });
     native!(m, "Task::Local#==", |_, r, a| {
