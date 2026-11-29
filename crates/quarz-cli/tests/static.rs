@@ -3089,6 +3089,30 @@ fn a_generated_override_of_a_method_generated_later_is_accepted() {
     }
 }
 
+/// A generated `override: true` that overrode a method at its statement
+/// still does after the others (#1262: no method is removed); a nearer
+/// method of the name a later statement generates, with another result,
+/// is refused by the pair's check, which the class's recheck runs, at the
+/// generating statement of each.
+#[test]
+fn a_generated_override_is_checked_against_a_nearer_method_generated_later() {
+    let d = dir();
+    write(&d.0, "lib.qz", "class Base\n  def f -> String = \"base\"\n  static def self.gen_f -> Void\n    def_method(:f, override: true) { \"gen\" }\n  end\nend\nclass Mid < Base\n  static def self.me -> Meta::ClassDef[Mid] = self\nend\nclass Z\n  static def self.put -> Void\n    Mid.me.def_method(:f, override: true) { \"mid\" }\n  end\n  static def self.put_bad -> Void\n    Mid.me.def_method(:f) { 1 }\n  end\nend\n");
+    let app = write(
+        &d.0,
+        "app.qz",
+        "require_relative \"lib\"\nclass A < Mid\n  gen_f\nend\nclass Y < Z\n  put_bad\nend\n",
+    );
+    let (ok, _, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &[]);
+    assert!(!ok);
+    assert!(
+        err.contains(
+            "app.qz:3:3: error: `f` returns String but `Mid#f`, which it overrides, returns Int"
+        ),
+        "{err}"
+    );
+}
+
 /// A generated method that replaces only methods generated from the same
 /// block needs no `override: true` (#552, Q1 (a), decided 2026-11-29): the
 /// same block is the same place, even when it is reached through a helper

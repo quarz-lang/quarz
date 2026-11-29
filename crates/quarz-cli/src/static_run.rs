@@ -948,7 +948,9 @@ impl Runner {
                     // generate it into an ancestor (#1262), so it is judged
                     // again once the statements ran. Any other error stops
                     // the statement here.
-                    Err((true, _)) if host.world().defer_override_words => {}
+                    Err((true, _)) if host.world().defer_override_words => {
+                        host.override_waits(mid);
+                    }
                     Err((_, why)) => return Err(fail(format!("{at}: {why}"))),
                 }
             } else if !g.initialize {

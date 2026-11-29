@@ -748,13 +748,15 @@ pub fn check_units(prelude: &Program, units: &[Unit]) -> (Option<Checked>, Vec<F
 /// statement, which the order of the statements (docs/14 §2) does not
 /// put first. One is reported at its statement unless an error stands
 /// there already (its statement's own report, or a refused pair, which
-/// says more). One with `override: true` is judged again too
-/// (`World::generated_override_error`): what overrode nothing at its
-/// statement may override a body generated since (#1262).
+/// says more). One with `override: true` that overrode nothing at its
+/// statement is judged again too (`World::override_waits`,
+/// `World::generated_override_error`): it may override a body generated
+/// since (#1262).
 fn flush_override_word_errors(world: &mut World, diagnostics: &mut Vec<FileDiagnostic>) {
     if !std::mem::replace(&mut world.defer_override_words, false) {
         return;
     }
+    let waits = std::mem::take(&mut world.override_waits);
     let std = |w: &World, f: u32| f == 0 || w.std_files.contains(&f);
     for m in 0..world.methods.len() as MethodId {
         let mi = world.method(m);
@@ -775,6 +777,9 @@ fn flush_override_word_errors(world: &mut World, diagnostics: &mut Vec<FileDiagn
         // statement waited for the others (#1262); without it, a missing
         // word (#552).
         let why = if g.override_ {
+            if !waits.contains(&m) {
+                continue;
+            }
             match world.generated_override_error(m) {
                 Ok(()) => continue,
                 Err((_, why)) => why,
@@ -857,6 +862,9 @@ pub trait StaticHost {
     /// A member a statement generated (docs/14 §5): declared, or refused
     /// with the reason (a name the class has already).
     fn add_generated(&mut self, info: MethodInfo) -> Result<MethodId, String>;
+    /// Generated method `m`'s `override: true` overrides nothing yet: it
+    /// waits for the other statements (`World::override_waits`, #1262).
+    fn override_waits(&mut self, m: MethodId);
     /// A field a statement generated (`def_field`), likewise.
     fn add_generated_field(&mut self, class: ClassId, field: FieldInfo) -> Result<(), String>;
     /// A generated method's captures, its method handles resolved
