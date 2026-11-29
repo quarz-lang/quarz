@@ -45,6 +45,47 @@ class Broken
   end
 end
 
+# A subscriber that records like any other but raises in one method
+# (`which`), only in the tasks that bind its mark: each of start, finish,
+# event and inject has its own rescue in Trace, tested apart.
+class RaisingIn
+  include Trace::Subscriber
+
+  @which: String
+  @mark: Task::Local[Bool] = Task::Local[Bool].new(false)
+  @finished: Atom[Int] = Atom[Int].new(0)
+
+  def initialize(@which: String); end
+
+  def mark -> Task::Local[Bool] = @mark
+  def finished -> Int = @finished.get
+
+  def start(name: String, kind: Symbol, payload: Trace::Payload, extract: Hash[String, String]?) -> Shareable?
+    return nil unless @mark.value
+    raise IOError.new("start") if @which == "start"
+    7
+  end
+
+  def finish(token: Shareable?, payload: Trace::Payload, error: Exception?) -> Void
+    return nil unless @mark.value
+    @finished.update { |n| n + 1 }
+    raise IOError.new("finish") if @which == "finish"
+    nil
+  end
+
+  def event(name: String, payload: Trace::Payload) -> Void
+    return nil unless @mark.value
+    raise IOError.new("event") if @which == "event"
+    nil
+  end
+
+  def inject(token: Shareable?) -> Hash[String, String]
+    return {} unless @mark.value
+    raise IOError.new("inject") if @which == "inject"
+    {"x-raising" => "1"}
+  end
+end
+
 class TraceTest < Test::Case
   def empty -> Trace::Empty = Trace::Empty.new
 
@@ -165,6 +206,70 @@ class TraceTest < Test::Case
     assert_equal(1, got)
     Trace.span("b", empty) { |_| nil }
     nil
+  end
+
+  # Runs two operations with an event and an inject each, with `sub`
+  # attached and marked, under a recorder: what the recorder saw and the
+  # headers each inject gave.
+  def run_with(sub: RaisingIn) -> [Array[Trace::Testing::Record], Array[Hash[String, String]]]
+    Trace.subscribe(sub)
+    headers: Array[Hash[String, String]] = []
+    begin
+      records = Trace::Testing.record do
+        sub.mark.with(true) do
+          2.times do |i|
+            got = Trace.span("op#{i}", empty) do |span|
+              span.event("e")
+              headers = headers.push(span.inject)
+              i
+            end
+            assert_equal(i, got)
+          end
+        end
+      end
+      [records, headers]
+    ensure
+      Trace.unsubscribe(sub)
+    end
+  end
+
+  def test_a_raising_start
+    sub = RaisingIn.new("start")
+    records, headers = run_with(sub)
+    assert_equal(["op0", "op1"], records.map(&:name))
+    # Out of each operation: no finish, and no header of its own.
+    assert_equal(0, sub.finished)
+    assert_equal([{"x-trace-test" => "0"}, {"x-trace-test" => "1"}], headers)
+    assert_equal(2, Trace.errors(sub))
+  end
+
+  def test_a_raising_finish
+    sub = RaisingIn.new("finish")
+    records, headers = run_with(sub)
+    assert_equal(["op0", "op1"], records.map(&:name))
+    assert_true(records.all? { |r| r.error.nil? })
+    assert_equal(2, sub.finished)
+    assert_equal("1", headers[0]["x-raising"]?)
+    assert_equal(2, Trace.errors(sub))
+  end
+
+  def test_a_raising_event
+    sub = RaisingIn.new("event")
+    records, _ = run_with(sub)
+    # The recorder beside it still has each event.
+    assert_equal([1, 1], records.map { |r| r.events.size })
+    assert_equal(2, sub.finished)
+    assert_equal(2, Trace.errors(sub))
+  end
+
+  def test_a_raising_inject
+    sub = RaisingIn.new("inject")
+    records, headers = run_with(sub)
+    assert_equal(["op0", "op1"], records.map(&:name))
+    # The recorder's header is still there; the raising one's is not.
+    assert_equal([{"x-trace-test" => "0"}, {"x-trace-test" => "1"}], headers)
+    assert_equal(2, sub.finished)
+    assert_equal(2, Trace.errors(sub))
   end
 
   # A subscriber attached during an operation gets no finish for it.

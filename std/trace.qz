@@ -4,8 +4,11 @@
 # (the `otel` cog's, or a test's recorder). With no subscriber, a call
 # costs one check ([Trace.on?]) and nothing else.
 #
-# A library reports its operations, usually through one private helper
-# per operation, so that the operation's code is written once:
+# A library reports each operation through one private helper, so that
+# the operation's code is written once, and keeps `Trace.span`'s block in
+# a method of its own, entered only when [Trace.on?]: a method holding a
+# block pays for it when entered, whether the block runs or not. The rule
+# is `Trace.on? ? traced_x(…) : x(…)`:
 #
 # ```
 # data Fetch(path: String)
@@ -13,10 +16,13 @@
 #   def attributes -> Hash[String, Trace::Value] = {"path" => path}
 # end
 #
-# def fetch(path: String) -> Int
-#   return 0 unless Trace.on?
-#   Trace.span("demo.fetch", Fetch.new(path), kind: :client) { |span| 200 }
+# def get(path: String) -> Int = 200
+#
+# def traced_get(path: String) -> Int
+#   Trace.span("demo.fetch", Fetch.new(path), kind: :client) { |span| get(path) }
 # end
+#
+# def fetch(path: String) -> Int = Trace.on? ? traced_get(path) : get(path)
 #
 # records = Trace::Testing.record { fetch("/a") }
 # records.map(&:name)       # => ["demo.fetch"]
@@ -180,9 +186,21 @@ module Trace
       out: Hash[String, String] = {}
       if (f = @frame)
         return out if QUIET.value || ended?
-        f.subscribers.each_with_index do |s, i|
-          h = Trace.guarded(s, "inject") { s.inject(f.tokens[i]) }
-          out = out.merge(h) if h
+        # (The rescue written out, as in `Trace.span`'s start and finish,
+        # not through `Trace.guarded`: these three run on every recorded
+        # operation. A change to one is made to the three and to
+        # `guarded`, which `event` keeps.)
+        i = 0
+        while i < f.subscribers.size
+          s = f.subscribers[i]
+          begin
+            out = out.merge(s.inject(f.tokens[i]))
+          rescue StandardError => e
+            Trace.failed(s, "inject", e)
+          rescue SystemStackError => e
+            Trace.failed(s, "inject", e)
+          end
+          i += 1
         end
       end
       out
@@ -226,17 +244,22 @@ module Trace
     begin
       # (Inside the `ensure`: a start that raises what is not rescued, a
       # cancellation, still ends those started before it.)
-      subs.each do |s|
-        ok = false
-        t = Trace.guarded(s, "start") do
-          r = s.start(name, kind, payload, extract)
-          ok = true
-          r
-        end
-        if ok
+      # (The rescue written out, as in `finish` below and `Span#inject`,
+      # not through `Trace.guarded`, a block call per subscriber on every
+      # operation. A change to one is made to the three and to `guarded`.)
+      i = 0
+      while i < subs.size
+        s = subs[i]
+        begin
+          t = s.start(name, kind, payload, extract)
           started = started.push(s)
           tokens = tokens.push(t)
+        rescue StandardError => e
+          Trace.failed(s, "start", e)
+        rescue SystemStackError => e
+          Trace.failed(s, "start", e)
         end
+        i += 1
       end
       frame = Frame.new(started, tokens, tokens.any? { |t| !t.nil? })
       sp = Span.new(frame, payload)
@@ -247,8 +270,20 @@ module Trace
       raise e
     ensure
       last = span&.close || payload
-      started.each_with_index do |s, i|
-        Trace.guarded(s, "finish") { s.finish(tokens[i], last, error) }
+      # (The rescue written out, as in the start loop above and
+      # `Span#inject`: a change to one is made to the three and to
+      # `guarded`.)
+      j = 0
+      while j < started.size
+        s = started[j]
+        begin
+          s.finish(tokens[j], last, error)
+        rescue StandardError => e
+          Trace.failed(s, "finish", e)
+        rescue SystemStackError => e
+          Trace.failed(s, "finish", e)
+        end
+        j += 1
       end
     end
   end
@@ -309,7 +344,9 @@ module Trace
   # :nodoc:
   # Calls a subscriber's method: what it raises (a `StandardError`, or a
   # `SystemStackError`) is counted and the first written on standard
-  # error, and the call gives nil. A cancellation passes through.
+  # error, and the call gives nil. A cancellation passes through. Used for
+  # `event`; `start`, `finish` and `inject` write the same rescue out
+  # (`Trace.span`, `Span#inject`): a change here is made there too.
   def self.guarded[T](s: Subscriber, method: String, &blk: () -> T) -> T?
     begin
       blk.call
