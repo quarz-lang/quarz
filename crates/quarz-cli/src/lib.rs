@@ -5,7 +5,6 @@
 pub mod complete;
 pub mod highlight;
 pub mod native;
-pub mod override_sites;
 pub mod session;
 pub mod static_run;
 pub mod std_set;

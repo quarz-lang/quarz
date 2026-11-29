@@ -2911,88 +2911,222 @@ fn override_true_requires_a_generated_method_to_override() {
     }
 }
 
-/// `QUARZ_LIST_OVERRIDES` (#552's migration aid) lists each method that
-/// replaces a method with a body without saying `override`: a written one
-/// at its `def`, a generated one at its `def_method` call in the library,
-/// a class method over `Type#name` too; not one that says it, one that
-/// implements only an abstract declaration (a method, or an accessor:
-/// one replacing a body is refused, #552), nor `initialize`. `quarz
-/// test` lists through its own loader.
+/// `override` is required where a method replaces one with a body
+/// (#552): a written method that does not say it is an error at its
+/// `def`, a class method over `Type#name` too; one that implements only
+/// an abstract declaration, `initialize` and an accessor implementing a
+/// declaration are not. `quarz test` checks a test file the same way.
 #[test]
-fn the_listing_names_the_methods_that_will_need_override() {
+fn a_method_that_replaces_a_body_says_override() {
     let d = dir();
     write(
         &d.0,
         "lib.qz",
-        "module Named\n  abstract def label -> String\n  abstract def n -> Int\nend\nclass Base\n  @n: Int\n  def initialize(@n: Int); end\n  def greet -> String = \"base\"\n  def to_s -> String = \"base\"\n  static def self.gen -> Void\n    def_method(:greet) { \"gen\" }\n  end\nend\n",
+        "module Named\n  abstract def label -> String\n  abstract def n -> Int\nend\nclass Base\n  @n: Int\n  def initialize(@n: Int); end\n  def greet -> String = \"base\"\n  def to_s -> String = \"base\"\nend\n",
     );
     let app = write(
         &d.0,
         "app.qz",
-        "require_relative \"lib\"\nclass A < Base\n  include Named\n  attr_reader :n\n  def initialize(n: Int)\n    super(n)\n  end\n  override def to_s -> String = \"a\"\n  def label -> String = \"a\"\n  def self.name -> String = \"A!\"\n  gen\nend\nclass B < A\n  def to_s -> String = \"b\"\nend\np B.new(1).to_s\n",
+        "require_relative \"lib\"\nclass A < Base\n  include Named\n  attr_reader :n\n  def initialize(n: Int)\n    super(n)\n  end\n  override def to_s -> String = \"a\"\n  def label -> String = \"a\"\n  def self.name -> String = \"A!\"\nend\nclass B < A\n  def to_s -> String = \"b\"\nend\np B.new(1).to_s\n",
     );
-    let list = d.0.join("sites.tsv");
-    let env = [("QUARZ_LIST_OVERRIDES", list.to_str().unwrap())];
-    let (ok, _, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &env);
-    assert!(ok, "{err}");
-    let text = std::fs::read_to_string(&list).unwrap();
-    let prefix = format!("{}/", d.0.to_str().unwrap());
-    let mut mine: Vec<String> = text
-        .lines()
-        .filter(|l| !l.starts_with('<'))
-        .map(|l| l.replace(&prefix, ""))
-        .collect();
-    mine.sort();
-    assert_eq!(
-        mine,
-        [
-            "app.qz\t10\t3\tdef\tA.name\tType#name",
-            "app.qz\t14\t3\tdef\tB#to_s\tA#to_s,Base#to_s,Object#to_s",
-            "lib.qz\t11\t24\tdef_method\tA#greet\tBase#greet",
-            "lib.qz\t9\t3\tdef\tBase#to_s\tObject#to_s",
-        ],
-        "{text}"
+    let (ok, _, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &[]);
+    assert!(!ok);
+    for want in [
+        "lib.qz:9:3: error: `Base#to_s` replaces `Object#to_s`, which has a body: write `override def` (docs/01 §3)",
+        "app.qz:10:3: error: `A.name` replaces `Type#name`, which has a body: write `override def` (docs/01 §3)",
+        "app.qz:13:3: error: `B#to_s` replaces `A#to_s`, `Base#to_s` and `Object#to_s`, which have a body: write `override def` (docs/01 §3)",
+    ] {
+        assert!(err.contains(want), "{want}\n{err}");
+    }
+    assert_eq!(err.matches(": error: ").count(), 3, "{err}");
+    // `quarz test` checks through its own loader, and refuses the same.
+    write(
+        &d.0,
+        "lib.qz",
+        "class Base\n  def greet -> String = \"base\"\nend\n",
     );
-    // The standard library says `override` where it replaces a body
-    // (#552): nothing of the prelude's or a std module's is listed.
-    assert!(!text.lines().any(|l| l.starts_with('<')), "{text}");
-    // `quarz test` checks through its own loader, and lists the same.
-    std::fs::remove_file(&list).unwrap();
     write(
         &d.0,
         "app_test.qz",
-        "require \"test\"\nrequire_relative \"lib\"\nclass C < Base\n  def greet -> String = \"c\"\nend\nclass CTest < Test::Case\n  def test_c -> Void\n    assert_equal \"c\", C.new(1).greet\n  end\nend\n",
+        "require \"test\"\nrequire_relative \"lib\"\nclass C < Base\n  def greet -> String = \"c\"\nend\nclass CTest < Test::Case\n  def test_c -> Void\n    assert_equal \"c\", C.new.greet\n  end\nend\n",
     );
-    let (ok, _, err) = quarz(&d.0, &["test", "app_test.qz"], &env);
-    assert!(ok, "{err}");
-    let text = std::fs::read_to_string(&list).unwrap();
+    let (ok, _, err) = quarz(&d.0, &["test", "app_test.qz"], &[]);
+    assert!(!ok);
     assert!(
-        text.lines()
-            .any(|l| l == "app_test.qz\t4\t3\tdef\tC#greet\tBase#greet"),
-        "{text}"
+        err.contains("app_test.qz:4:3: error: `C#greet` replaces `Base#greet`, which has a body: write `override def` (docs/01 §3)"),
+        "{err}"
     );
 }
 
-/// `QUARZ_LIST_OVERRIDES` lists a doc example's sites at their line in
-/// the comment that holds the example (`doc_def`, no column), as the
-/// example's diagnostics are, for `tools/add-override.py` (#552).
+/// A method `def_method` generates without `override: true` that replaces
+/// one with a body is an error at the statement (#552, docs/14 §5). The
+/// pair itself is valid (`String` over `String`), so the check of the
+/// class refuses nothing else and the missing word is reported, once.
 #[test]
-fn the_listing_names_a_doc_examples_sites_at_their_comment_line() {
+fn a_generated_method_that_replaces_a_body_passes_override_true() {
+    let d = dir();
+    write(
+        &d.0,
+        "lib.qz",
+        "class Base\n  def greet -> String = \"base\"\n  static def self.gen -> Void\n    def_method(:greet) { \"gen\" }\n  end\nend\n",
+    );
+    let app = write(
+        &d.0,
+        "app.qz",
+        "require_relative \"lib\"\nclass A < Base\n  gen\nend\np A.new.greet\n",
+    );
+    let (ok, _, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &[]);
+    assert!(!ok);
+    assert!(
+        err.contains("app.qz:3:3: error: `def_method(:greet)`: `A#greet` replaces `Base#greet`, which has a body: pass `override: true`"),
+        "{err}"
+    );
+    assert_eq!(err.matches(": error: ").count(), 1, "{err}");
+}
+
+/// A written method without `override` that replaces a method a
+/// statement generates is refused whichever way the method came (#552):
+/// a module's macro through `include`, a generated class method, an
+/// `inherited` hook, and (once the earlier errors no longer stop the
+/// statements) an `at_class_end` block.
+#[test]
+fn a_method_over_a_generated_one_says_override_through_every_door() {
+    let d = dir();
+    write(&d.0, "dlib.qz", "module Macros[T]\n  static def self.has(name: Symbol) -> Void\n    def_method(name) { \"gen\" }\n  end\nend\nclass Base\n  static def self.gen_label -> Void\n    def_class_method(:label) { \"gen\" }\n  end\nend\nclass Hooked\n  static def self.inherited -> Void\n    if self.name == \"HPost\"\n      def_method(:hooked) { \"gen\" }\n    end\n  end\n  static def self.late -> Void\n    at_class_end(:k) { |cls| cls.def_method(:ended) { \"gen\" } }\n  end\nend\n");
+    let doors = write(&d.0, "doors.qz", "require_relative \"dlib\"\nclass Post < Base\n  include Macros[Post]\n  has :title\n  gen_label\nend\nclass Sub < Post\n  def title -> String = \"sub\"\n  def self.label -> String = \"sub label\"\nend\nclass HPost < Hooked\n  late\nend\nclass HSub < HPost\n  def hooked -> String = \"sub hooked\"\n  def ended -> String = \"sub ended\"\nend\n");
+    let (ok, _, err) = quarz(&d.0, &["check", doors.to_str().unwrap()], &[]);
+    assert!(!ok);
+    for line in [
+        "doors.qz:8:3: error: `Sub#title` replaces `Post#title`, which has a body: write `override def` (docs/01 §3)",
+        "doors.qz:9:3: error: `Sub.label` replaces `Post.label`, which has a body: write `override def` (docs/01 §3)",
+        "doors.qz:15:3: error: `HSub#hooked` replaces `HPost#hooked`, which has a body: write `override def` (docs/01 §3)",
+    ] {
+        assert!(err.contains(line), "{line}\n{err}");
+    }
+    let rest = write(&d.0, "rest.qz", "require_relative \"dlib\"\nclass Post < Base\n  include Macros[Post]\n  has :title\n  gen_label\nend\nclass Sub < Post\n  override def title -> String = \"sub\"\n  override def self.label -> String = \"sub label\"\nend\nclass HPost < Hooked\n  late\nend\nclass HSub < HPost\n  override def hooked -> String = \"sub hooked\"\n  def ended -> String = \"sub ended\"\nend\n");
+    let (ok, _, err) = quarz(&d.0, &["check", rest.to_str().unwrap()], &[]);
+    assert!(!ok);
+    assert!(
+        err.contains("rest.qz:16:3: error: `HSub#ended` replaces `HPost#ended`, which has a body: write `override def` (docs/01 §3)"),
+        "{err}"
+    );
+    assert_eq!(err.matches(": error: ").count(), 1, "{err}");
+}
+
+/// A written `override` that replaces nothing says so as the statements
+/// left the world (#1257): over a name a statement generated only as an
+/// overload, it would overload that method.
+#[test]
+fn an_override_over_a_generated_overload_says_it_would_overload() {
+    let d = dir();
+    write(&d.0, "olib.qz", "class OBase\n  static def self.gen -> Void\n    def_method(:title, param: :x) do |x: Int| -> String\n      \"gen\"\n    end\n  end\nend\n");
+    let over = write(&d.0, "over.qz", "require_relative \"olib\"\nclass Post < OBase\n  gen\nend\nclass Sub < Post\n  override def title -> String = \"sub\"\nend\n");
+    let (ok, _, err) = quarz(&d.0, &["check", over.to_str().unwrap()], &[]);
+    assert!(!ok);
+    assert!(
+        err.contains("over.qz:6:12: error: `override def title` replaces no inherited method: it would overload `Post#title(x: Int) -> String` (it takes 0 positional parameter(s), not 1)"),
+        "{err}"
+    );
+    assert_eq!(err.matches(": error: ").count(), 1, "{err}");
+}
+
+/// A generated method without `override: true` is judged again once the
+/// statements ran (#552): an unrelated class's statement may generate the
+/// body it replaces into its superclass later (`Base.me.def_method`, which
+/// the order of the statements, docs/14 §2, does not put first). Refused
+/// whether that body comes earlier or later, in another file, and reported
+/// once; a method generated into the child and the parent by one block is
+/// exempt in either order (Q1 (a), against the final world).
+#[test]
+fn a_generated_method_over_a_body_generated_later_passes_override_true() {
+    let d = dir();
+    write(&d.0, "lib.qz", "class Base\n  static def self.me -> Meta::ClassDef[Base] = self\n  static def self.gen_f -> Void\n    def_method(:f) { \"gen\" }\n  end\nend\nclass Z\n  static def self.put -> Void\n    Base.me.def_method(:f) { \"base\" }\n  end\nend\n");
+    write(&d.0, "blib.qz", "class Base\n  static def self.me -> Meta::ClassDef[Base] = self\n  static def self.into[T <: Base](cd: Meta::ClassDef[T]) -> Void\n    cd.def_method(:g) { \"g\" }\n  end\nend\nclass Z\n  static def self.put -> Void\n    Base.into(Base.me)\n  end\nend\n");
+    for (name, text, at) in [("later.qz", "require_relative \"lib\"\nclass A < Base\n  gen_f\nend\nclass Y2 < Z\n  put\nend\np A.new.f, Base.new.f\n", "later.qz:3:3"), ("earlier.qz", "require_relative \"lib\"\nclass Y2 < Z\n  put\nend\nclass A < Base\n  gen_f\nend\n", "earlier.qz:6:3")] {
+        let app = write(&d.0, name, text);
+        let (ok, _, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &[]);
+        assert!(!ok);
+        assert!(
+            err.contains(&format!("{at}: error: `def_method(:f)`: `A#f` replaces `Base#f`, which has a body: pass `override: true`")),
+            "{err}"
+        );
+        assert_eq!(err.matches(": error: ").count(), 1, "{err}");
+    }
+    for (name, text) in [("block.qz", "require_relative \"blib\"\nclass A < Base\n  into(self)\nend\nclass Y2 < Z\n  put\nend\np A.new.g, Base.new.g\n"), ("block2.qz", "require_relative \"blib\"\nclass Y2 < Z\n  put\nend\nclass A < Base\n  into(self)\nend\np A.new.g, Base.new.g\n")] {
+        let app = write(&d.0, name, text);
+        let (ok, out, err) = quarz(&d.0, &["run", app.to_str().unwrap()], &[]);
+        assert!(ok, "{err}");
+        assert_eq!(out, "\"g\"\n\"g\"\n");
+    }
+}
+
+/// A generated method that replaces only methods generated from the same
+/// block needs no `override: true` (#552, Q1 (a), decided 2026-11-29): the
+/// same block is the same place, even when it is reached through a helper
+/// `static def` from two statements, and its results read back from the
+/// cache. A block of the same text at another place is another block, and
+/// one that replaces a method of its own block and a written one says the
+/// word. (A generated method without a recorded block, `written_at`, is
+/// not exempt; no program makes one: each block is a function of the
+/// statement's lowering.)
+#[test]
+fn a_method_generated_over_its_own_block_needs_no_override_true() {
+    let d = dir();
+    write(
+        &d.0,
+        "lib.qz",
+        "class Base\n  static def self.gen(o: Bool = false) -> Void\n    def_method(:title, override: o) { \"gen\" }\n  end\n  static def self.again -> Void\n    gen\n  end\n  static def self.twin -> Void\n    def_method(:title) { \"gen\" }\n  end\nend\nclass Written < Base\n  def title -> String = \"written\"\nend\n",
+    );
+    let same = write(
+        &d.0,
+        "same.qz",
+        "require_relative \"lib\"\nclass A < Base\n  gen\nend\nclass B < A\n  again\nend\np B.new.title\n",
+    );
+    for _ in 0..2 {
+        let (ok, out, err) = quarz(&d.0, &["run", same.to_str().unwrap()], &[]);
+        assert!(ok, "{err}");
+        assert_eq!(out, "\"gen\"\n");
+    }
+    let twin = write(
+        &d.0,
+        "twin.qz",
+        "require_relative \"lib\"\nclass C < Base\n  gen\nend\nclass D < C\n  twin\nend\n",
+    );
+    let (ok, _, err) = quarz(&d.0, &["check", twin.to_str().unwrap()], &[]);
+    assert!(!ok);
+    assert!(
+        err.contains("twin.qz:6:3: error: `def_method(:title)`: `D#title` replaces `C#title`, which has a body: pass `override: true`"),
+        "{err}"
+    );
+    let mixed = write(
+        &d.0,
+        "mixed.qz",
+        "require_relative \"lib\"\nclass X < Written\n  gen(true)\nend\nclass Y < X\n  gen\nend\n",
+    );
+    let (ok, _, err) = quarz(&d.0, &["check", mixed.to_str().unwrap()], &[]);
+    assert!(!ok);
+    assert!(
+        err.contains("mixed.qz:6:3: error: `def_method(:title)`: `Y#title` replaces `X#title` and `Written#title`, which have a body: pass `override: true`"),
+        "{err}"
+    );
+}
+
+/// A doc example is checked as a program is (#552): a method of a class
+/// of its own that replaces a body without `override` is reported at its
+/// line in the comment that holds the example.
+#[test]
+fn a_doc_example_says_override_too() {
     let d = dir();
     let lib = write(
         &d.0,
         "lib.qz",
         "# A greeting.\n#\n# ```quarz\n# class Shout\n#   def to_s -> String = \"HI\"\n# end\n# puts Shout.new\n# ```\ndef greet -> String = \"hi\"\n",
     );
-    let list = d.0.join("sites.tsv");
-    let env = [("QUARZ_LIST_OVERRIDES", list.to_str().unwrap())];
-    let (ok, _, err) = quarz(&d.0, &["test", "--doc", lib.to_str().unwrap()], &env);
-    assert!(ok, "{err}");
-    let text = std::fs::read_to_string(&list).unwrap();
+    let (ok, _, err) = quarz(&d.0, &["test", "--doc", lib.to_str().unwrap()], &[]);
+    assert!(!ok);
     assert!(
-        text.lines()
-            .any(|l| l.ends_with("lib.qz\t5\t0\tdoc_def\tShout#to_s\tObject#to_s")),
-        "{text}"
+        err.contains("lib.qz:5: error: `Shout#to_s` replaces `Object#to_s`, which has a body: write `override def` (docs/01 §3) (in an example)"),
+        "{err}"
     );
 }
 

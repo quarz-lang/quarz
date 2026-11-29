@@ -88,6 +88,11 @@ pub struct Declarer<'ast> {
     /// de-duplication of table entries only, never a second source of
     /// pairs (#536).
     override_pairs: HashSet<(MethodId, MethodId)>,
+    /// The class being checked's own methods' `World::overrides`, asked
+    /// once by `check_override_words` (the requirement of #552) and read
+    /// by `check_override_returns`, which asks the same; cleared per
+    /// class. `World::overrides` itself keeps no cache.
+    own_overrides: HashMap<MethodId, Vec<MethodId>>,
     /// The (class, method, overridden method) pairs checked in a class's
     /// frame (an include pair, an own conformance's implementation): per
     /// class, so that one class's check never stands for another's (#688).
@@ -252,6 +257,7 @@ impl<'ast> Declarer<'ast> {
             pending: Vec::new(),
             pending_ext: Vec::new(),
             override_pairs: HashSet::default(),
+            own_overrides: HashMap::default(),
             frame_checked: HashSet::default(),
             conformance_checked: Vec::new(),
             r0_refused: HashSet::default(),
@@ -3475,6 +3481,8 @@ impl<'ast> Declarer<'ast> {
             self.world.override_word_errors.remove(m);
         }
         let mut declared: Option<Vec<ClassId>> = None;
+        let mut class_object: Option<Vec<ClassId>> = None;
+        self.own_overrides.clear();
         for m in own {
             let mi = self.world.method(m);
             let (file, span) = (mi.file, mi.span);
@@ -3500,14 +3508,27 @@ impl<'ast> Declarer<'ast> {
             // `diagnostics.rs`'s `the_standard_librarys_override_words_are_valid`
             // with `QUARZ_CHECK_STD_WORDS=1` (#552).
             let word = mi.is_override && (!std_from || check_std_words());
-            if !(word || accessor || (mi.name.starts_with("__") && !std_from)) {
+            // The requirement (#552): a written method outside the
+            // standard library that replaces a body says `override`.
+            // (Generated methods are judged at their statement,
+            // `generated_override`; accessors below.)
+            let required = !main
+                && !mi.is_override
+                && mi.synth == Synth::None
+                && mi.generated.is_none()
+                && mi.extension.is_none()
+                && mi.name != "initialize"
+                && (!std_from || check_std_words());
+            if !(word || accessor || required || (mi.name.starts_with("__") && !std_from)) {
                 continue;
             }
-            // An accessor (most of them the prelude's) can replace a body
-            // only if a declared ancestor has a method of its name: looked
-            // up by name in that one resolution, computed once per class,
+            // An accessor or a method that does not say `override` can
+            // replace a body only if a declared ancestor has a method of
+            // its name (on the class side, a class method of one, or a
+            // method of the class object's classes, `Type` and `Object`):
+            // looked up by name in resolutions computed once per class,
             // before the relation is asked.
-            if accessor && !mi.is_override {
+            if (accessor || required) && !mi.is_override {
                 let ancestors = declared.get_or_insert_with(|| {
                     self.world
                         .ancestors_with_no_extensions(id)
@@ -3516,22 +3537,44 @@ impl<'ast> Declarer<'ast> {
                         .filter(|&c| c != id)
                         .collect::<Vec<ClassId>>()
                 });
+                let singleton = mi.singleton;
                 let name = &self.world.method(m).name;
-                if !ancestors
-                    .iter()
-                    .any(|&c| self.world.class(c).methods.contains_key(name))
-                {
+                let named = if singleton {
+                    ancestors
+                        .iter()
+                        .any(|&c| self.world.class(c).singleton_methods.contains_key(name))
+                        || class_object
+                            .get_or_insert_with(|| {
+                                self.world
+                                    .ancestors_with_no_extensions(self.world.builtin.meta_classdef)
+                                    .into_iter()
+                                    .map(|(c, _)| c)
+                                    .collect::<Vec<ClassId>>()
+                            })
+                            .iter()
+                            .any(|&c| self.world.class(c).methods.contains_key(name))
+                } else {
+                    ancestors
+                        .iter()
+                        .any(|&c| self.world.class(c).methods.contains_key(name))
+                };
+                if !named {
                     continue;
                 }
             }
             let mi = self.world.method(m);
-            // (The entries that dispatch: an extension's own method is
-            // none, `World::dispatched_overrides`.)
-            let replaced = if main {
+            // (The relation asked once for the method, and kept for
+            // `check_override_returns`: `own_overrides`.)
+            let entries = if main {
                 Vec::new()
             } else {
-                self.world.dispatched_overrides(m)
+                let entries = self.world.overrides(m);
+                self.own_overrides.insert(m, entries.clone());
+                entries
             };
+            // (The entries that dispatch: an extension's own method is
+            // none, `World::dispatched_overrides`.)
+            let replaced = self.world.dispatched_of(entries);
             if let Some(&o) = replaced.iter().find(|&&o| self.world.std_private(o, from)) {
                 let side = if mi.singleton { "." } else { "#" };
                 let oi = self.world.method(o);
@@ -3551,7 +3594,7 @@ impl<'ast> Declarer<'ast> {
             // method instead. (One implementing only abstract declarations
             // is the ordinary way.)
             if let Synth::FieldGet(f) | Synth::FieldSet(f) = &mi.synth {
-                let bodies = self.world.replaced_bodies(m);
+                let bodies = self.world.replaced_bodies_of(m, replaced.clone());
                 if let Some(&o) = bodies.first() {
                     let oi = self.world.method(o);
                     let replaced = format!(
@@ -3589,6 +3632,42 @@ impl<'ast> Declarer<'ast> {
                 }
                 continue;
             }
+            if required {
+                let bodies = self.world.replaced_bodies_of(m, replaced.clone());
+                if !bodies.is_empty() {
+                    let shown = |o: MethodId| {
+                        let oi = self.world.method(o);
+                        format!(
+                            "`{}{}{}`",
+                            self.world.class(oi.owner).name,
+                            if oi.singleton { "." } else { "#" },
+                            oi.name
+                        )
+                    };
+                    let list: Vec<String> = bodies.iter().map(|&o| shown(o)).collect();
+                    let (them, have) = if list.len() == 1 {
+                        (list[0].clone(), "has")
+                    } else {
+                        (
+                            format!(
+                                "{} and {}",
+                                list[..list.len() - 1].join(", "),
+                                list[list.len() - 1]
+                            ),
+                            "have",
+                        )
+                    };
+                    let message = format!(
+                        "`{}{}{}` replaces {them}, which {have} a body: write `override def` (docs/01 §3)",
+                        self.world.class(id).name,
+                        if mi.singleton { "." } else { "#" },
+                        mi.name
+                    );
+                    self.diagnostics
+                        .push((file, Diagnostic::error(message, span)));
+                }
+                continue;
+            }
             // (A generated method's `override: true` was checked at its
             // statement, `generated_override`.)
             if !word || mi.generated.is_some() {
@@ -3608,31 +3687,7 @@ impl<'ast> Declarer<'ast> {
             } else if !replaced.is_empty() {
                 continue;
             } else {
-                let inherited = self.world.inherited_of_name(m);
-                if inherited.is_empty() {
-                    format!(
-                        "{}, but `{}` inherits no method `{}` to replace",
-                        self.world.shown_override_def(m),
-                        self.world.class(id).name,
-                        mi.name
-                    )
-                } else {
-                    let misfits: Vec<String> = inherited
-                        .iter()
-                        .map(|(o, subst)| {
-                            format!(
-                                "{} ({})",
-                                self.world.shown_signature(*o),
-                                self.world.override_misfit(mi, self.world.method(*o), subst)
-                            )
-                        })
-                        .collect();
-                    format!(
-                        "{} replaces no inherited method: it would overload {}",
-                        self.world.shown_override_def(m),
-                        misfits.join("; ")
-                    )
-                }
+                self.world.replaces_nothing_message(m)
             };
             // ("Replaces nothing" waits for the statements, #1257: a
             // method one generates later may be what it replaces.)
@@ -3648,6 +3703,15 @@ impl<'ast> Declarer<'ast> {
             }
             self.diagnostics
                 .push((file, Diagnostic::error(message, span)));
+        }
+    }
+
+    /// `World::overrides(m)`, from `own_overrides` when
+    /// `check_override_words` asked it for this class already.
+    fn overrides_of(&self, m: MethodId) -> std::borrow::Cow<'_, [MethodId]> {
+        match self.own_overrides.get(&m) {
+            Some(v) => std::borrow::Cow::Borrowed(v.as_slice()),
+            None => std::borrow::Cow::Owned(self.world.overrides(m)),
         }
     }
 
@@ -3781,10 +3845,10 @@ impl<'ast> Declarer<'ast> {
                         // class's module-over-ancestor pairs.)
                         let replaces = if x == id {
                             self.world.method(mid).singleton == self.world.method(o).singleton
-                                && self.world.overrides(mid).contains(&o)
+                                && self.overrides_of(mid).contains(&o)
                         } else {
                             self.world.method(mid).singleton == self.world.method(o).singleton
-                                && (self.world.overrides(mid).contains(&o)
+                                && (self.overrides_of(mid).contains(&o)
                                     || include_pairs.contains(&(mid, o)))
                         };
                         if !replaces {

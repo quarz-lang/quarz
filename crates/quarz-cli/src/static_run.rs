@@ -99,6 +99,11 @@ fn limit() -> std::time::Duration {
 pub struct Runner {
     /// `overrides_of`'s answers across the check's rounds (#1057).
     overrides_kept: OverridesKept,
+    /// The statement's generated methods that replace a body without
+    /// `override: true` (#552), held until its classes are checked again:
+    /// reported only when that check refuses none of its pairs, which
+    /// says more (`generate`).
+    missing_words: Vec<String>,
     lowerer: Lowerer,
     /// Methods and constants whose on-demand check reported errors: a
     /// statement that reaches one does not run (docs/05 §3: checked code
@@ -363,11 +368,27 @@ impl Runner {
         pending: Vec<Pending>,
     ) -> Result<(), StaticFailure> {
         let mut classes: Vec<ClassId> = Vec::new();
-        let result = self.generate_each(host, stmt, pending, &mut classes);
+        let errors = host.error_count();
+        self.missing_words.clear();
+        let mut result = self.generate_each(host, stmt, pending, &mut classes);
         // The classes generated into are checked again, whatever came
         // after the last generation into them.
         if !classes.is_empty() {
             host.recheck_classes(&classes);
+        }
+        // A missing `override: true` is reported when nothing else is: a
+        // pair the check refused (a result type, a class value's place)
+        // says what is wrong with the method, and the program is refused
+        // either way. (By statement: one refused pair holds back the
+        // statement's other missing words, which the next check reports.)
+        let missing = std::mem::take(&mut self.missing_words);
+        if result.is_ok() && host.error_count() == errors {
+            if let Some(first) = missing.into_iter().next() {
+                result = Err(StaticFailure {
+                    message: first,
+                    notes: Vec::new(),
+                });
+            }
         }
         result
     }
@@ -869,6 +890,7 @@ impl Runner {
                     doc: g.doc,
                     keywords: keyword_hash,
                     initialize: g.initialize,
+                    override_: g.override_,
                     initializes: g.initializes.clone(),
                     decode,
                     written_at: written_at(
@@ -916,10 +938,16 @@ impl Runner {
             }
             declared[index] = Some(mid);
             // `override: true`: the method overrides an inherited one of
-            // its name (docs/14 §5, #328).
+            // its name (docs/14 §5, #328). Without it, the method replaces
+            // no method with a body (#552): the same predicate as a
+            // written method's, `World::replaced_bodies`.
             if g.override_ {
                 generated_override(host.world(), mid)
                     .map_err(|why| fail(format!("{at}: {why}")))?;
+            } else if !g.initialize {
+                if let Err(why) = generated_without_override(host.world(), mid) {
+                    self.missing_words.push(format!("{at}: {why}"));
+                }
             }
             if g.initialize {
                 self.check_generated_init(host, stmt, call_id, func, class)
@@ -1551,6 +1579,7 @@ impl Runner {
             lowerer: Lowerer::default(),
             bad_methods: Default::default(),
             overrides_kept: Default::default(),
+            missing_words: Vec::new(),
             allowed_kept: Default::default(),
             bad_consts: Default::default(),
             state: None,
@@ -3683,6 +3712,18 @@ fn called_by_name(host: &dyn StaticHost, callee_id: MethodId) -> Called {
     } else {
         Called::No
     }
+}
+
+/// A generated method without `override: true` that replaces a method
+/// with a body is an error (#552, docs/14 §5): the predicate and its
+/// message are the world's (`World::generated_missing_override`), which
+/// the end of the check asks again.
+fn generated_without_override(world: &World, mid: MethodId) -> Result<(), String> {
+    let bodies = world.generated_missing_override(mid);
+    if bodies.is_empty() {
+        return Ok(());
+    }
+    Err(world.generated_missing_override_message(mid, &bodies))
 }
 
 /// Whether generated method `mid` overrides an inherited method of its

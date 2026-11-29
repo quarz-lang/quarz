@@ -148,6 +148,11 @@ pub struct Generated {
     /// Made by `def_initialize` (docs/14 §5): an `initialize` overload.
     #[serde(default)]
     pub initialize: bool,
+    /// Generated with `override: true` (docs/14 §5): judged again, with
+    /// the methods without it, once the statements have ran
+    /// (`World::generated_missing_override`, #552).
+    #[serde(default)]
+    pub override_: bool,
     /// Made from a block given to `def_field` (#890, docs/14 §5): the
     /// initializer of that field, whose result each generated
     /// `initialize` of the class assigns to it at its end.
@@ -5025,7 +5030,14 @@ impl World {
     /// and the generated one (`generated_override`) — need the entries
     /// that dispatch.
     pub fn dispatched_overrides(&self, m: MethodId) -> Vec<MethodId> {
-        let mut entries = self.overrides(m);
+        self.dispatched_of(self.overrides(m))
+    }
+
+    /// `dispatched_overrides`'s filter, over `overrides(m)` a caller has
+    /// asked already (`Declarer::check_override_words` asks it once per
+    /// method and shares the answer with `check_override_returns`): the
+    /// one filter, which `dispatched_overrides` is over `overrides(m)`.
+    pub fn dispatched_of(&self, mut entries: Vec<MethodId>) -> Vec<MethodId> {
         entries.retain(|&o| self.method(o).extension.is_none());
         entries
     }
@@ -5051,6 +5063,13 @@ impl World {
     /// An accessor `attr_*`, `data` or `def_field` makes is not exempt:
     /// one that replaces a body is refused (#552).
     pub fn replaced_bodies(&self, m: MethodId) -> Vec<MethodId> {
+        self.replaced_bodies_of(m, self.dispatched_overrides(m))
+    }
+
+    /// `replaced_bodies`'s filter, over `dispatched_overrides(m)` a caller
+    /// has asked already: the one filter, which `replaced_bodies` is over
+    /// `dispatched_overrides(m)`.
+    pub fn replaced_bodies_of(&self, m: MethodId, dispatched: Vec<MethodId>) -> Vec<MethodId> {
         let info = self.method(m);
         let accessor = matches!(info.synth, Synth::FieldGet(_) | Synth::FieldSet(_));
         if info.extension.is_some()
@@ -5059,7 +5078,7 @@ impl World {
         {
             return Vec::new();
         }
-        let mut replaced = self.dispatched_overrides(m);
+        let mut replaced = dispatched;
         if replaced.is_empty() {
             return replaced;
         }
