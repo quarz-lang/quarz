@@ -2973,6 +2973,29 @@ fn the_listing_names_the_methods_that_will_need_override() {
     );
 }
 
+/// `QUARZ_LIST_OVERRIDES` lists a doc example's sites at their line in
+/// the comment that holds the example (`doc_def`, no column), as the
+/// example's diagnostics are, for `tools/add-override.py` (#552).
+#[test]
+fn the_listing_names_a_doc_examples_sites_at_their_comment_line() {
+    let d = dir();
+    let lib = write(
+        &d.0,
+        "lib.qz",
+        "# A greeting.\n#\n# ```quarz\n# class Shout\n#   def to_s -> String = \"HI\"\n# end\n# puts Shout.new\n# ```\ndef greet -> String = \"hi\"\n",
+    );
+    let list = d.0.join("sites.tsv");
+    let env = [("QUARZ_LIST_OVERRIDES", list.to_str().unwrap())];
+    let (ok, _, err) = quarz(&d.0, &["test", "--doc", lib.to_str().unwrap()], &env);
+    assert!(ok, "{err}");
+    let text = std::fs::read_to_string(&list).unwrap();
+    assert!(
+        text.lines()
+            .any(|l| l.ends_with("lib.qz\t5\t0\tdoc_def\tShout#to_s\tObject#to_s")),
+        "{text}"
+    );
+}
+
 /// A `def_field` accessor replaces no method with a body, as an
 /// `attr_reader` does not (#552): refused at the statement that made it.
 #[test]

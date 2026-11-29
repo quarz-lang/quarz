@@ -80,7 +80,7 @@ class Account
     @balance += amount
   end
 
-  def to_s -> String = "#{owner}: #{balance}"
+  override def to_s -> String = "#{owner}: #{balance}"
 end
 
 acct = Account.new(1, "alice")
