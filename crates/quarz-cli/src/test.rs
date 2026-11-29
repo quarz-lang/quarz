@@ -515,27 +515,9 @@ fn load_and_check(
             }
         }
     }
-    // (A doc example's sites are listed at their line in the comment
-    // that holds the example, as its diagnostics are.)
-    let examples: Vec<quarz_cli::override_sites::Example> = extras
-        .iter()
-        .enumerate()
-        .filter_map(|(k, e)| {
-            let (lines, first) = e.example.as_ref()?;
-            Some(quarz_cli::override_sites::Example {
-                file_id: first_extra + k as u32,
-                file: e.file.clone(),
-                lines: lines.clone(),
-                first: *first,
-            })
-        })
-        .collect();
     let mut files = vec![prelude_file];
     files.append(&mut sources);
     files.extend(extras.into_iter().map(|e| e.source));
-    if let Some(c) = &checked {
-        quarz_cli::override_sites::list(&c.world, &files, &examples);
-    }
     checked.map(|c| (c, files, lowerer, natives))
 }
 

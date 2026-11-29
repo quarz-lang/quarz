@@ -60,6 +60,97 @@ impl World {
         )
     }
 
+    /// The methods with a body that generated method `m` replaces without
+    /// `override: true` (#552, docs/14 §5): empty when it says it, for an
+    /// `initialize`, and for one that replaces only methods generated from
+    /// its own block (decided 2026-11-29, Q1 (a)): a block that generates a
+    /// method per class (`inherited`, a macro called in each subclass)
+    /// overrides only itself. The same block is the same `written_at` (the
+    /// class or module of the `static def`, its file and position); a
+    /// method without one is not exempt. Asked at the generating statement
+    /// and again once the statements ran, against the final world
+    /// (`flush_override_word_errors`): a body may be generated into an
+    /// ancestor later, by another class's statement.
+    pub fn generated_missing_override(&self, m: MethodId) -> Vec<MethodId> {
+        let Some(g) = &self.method(m).generated else {
+            return Vec::new();
+        };
+        if g.override_ || g.initialize {
+            return Vec::new();
+        }
+        let bodies = self.replaced_bodies(m);
+        let block = |id: MethodId| {
+            self.method(id)
+                .generated
+                .as_ref()
+                .and_then(|g| g.written_at)
+        };
+        if block(m).is_some() && bodies.iter().all(|&o| block(o) == block(m)) {
+            return Vec::new();
+        }
+        bodies
+    }
+
+    /// `generated_missing_override`'s error, after the statement's
+    /// `` `def_method(:f)`: ``.
+    pub fn generated_missing_override_message(&self, m: MethodId, bodies: &[MethodId]) -> String {
+        let shown = |id: MethodId| {
+            let mi = self.method(id);
+            let side = if mi.singleton { "." } else { "#" };
+            format!("`{}{side}{}`", self.class(mi.owner).name, mi.name)
+        };
+        let list: Vec<String> = bodies.iter().map(|&o| shown(o)).collect();
+        let (them, have) = if list.len() == 1 {
+            (list[0].clone(), "has")
+        } else {
+            (
+                format!(
+                    "{} and {}",
+                    list[..list.len() - 1].join(", "),
+                    list[list.len() - 1]
+                ),
+                "have",
+            )
+        };
+        format!(
+            "{} replaces {them}, which {have} a body: pass `override: true`",
+            shown(m)
+        )
+    }
+
+    /// The error of a written `override` that replaces nothing (#552): no
+    /// inherited method of the name, or only ones it would overload, each
+    /// with why it does not fit. Built from the world as it is, so the
+    /// kept errors' flush (`World::override_word_errors`, #1257) says what
+    /// a statement generated meanwhile.
+    pub fn replaces_nothing_message(&self, m: MethodId) -> String {
+        let mi = self.method(m);
+        let inherited = self.inherited_of_name(m);
+        if inherited.is_empty() {
+            return format!(
+                "{}, but `{}` inherits no method `{}` to replace",
+                self.shown_override_def(m),
+                self.class(mi.owner).name,
+                mi.name
+            );
+        }
+        let misfits: Vec<String> = inherited
+            .iter()
+            .map(|(o, subst)| {
+                format!(
+                    "{} ({})",
+                    self.shown_signature(*o),
+                    self.override_misfit(mi, self.method(*o), subst)
+                )
+            })
+            .collect();
+        format!(
+            "{} replaces no inherited method: it would overload {}",
+            self.shown_override_def(m),
+            misfits.join("; ")
+        )
+    }
+
     /// How method `m` was written, as far as `override` is concerned:
     /// `` `override def self.name(x: Int)` ``.
     pub fn shown_override_def(&self, m: MethodId) -> String {

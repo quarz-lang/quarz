@@ -2691,6 +2691,7 @@ fn a_generated_class_method_cannot_take_dups_place() {
         ),
         "{err}"
     );
+    assert!(!err.contains("pass `override: true`"), "{err}");
 }
 
 /// #944: `Type[T]#cast?`, `#cast` in a generated method, with the
@@ -3828,6 +3829,9 @@ end
         err.contains("`restore` returns C but `Model#restore`, which it overrides, returns Self: write `Self`"),
         "{err}"
     );
+    // (The refused pair says what is wrong; the missing `override: true`
+    // is not reported beside it, #552 Q2.)
+    assert!(!err.contains("pass `override: true`"), "{err}");
     // A generated signature names the class where its block says `Self`
     // (docs/14 §5), so even a block giving `self` is refused there.
     let other = write(

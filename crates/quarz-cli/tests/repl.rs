@@ -142,6 +142,42 @@ fn an_override_over_nothing_at_the_prompt_is_refused() {
     assert_eq!(out[2], "=> \"sub\"");
 }
 
+/// A generated method an earlier input made is judged again when a later
+/// input generates the body it replaces into its superclass (#552): that
+/// input is refused, at its own start (the earlier input's statement is
+/// not shown again).
+#[test]
+fn a_later_input_generating_the_body_needs_override_true_on_the_earlier() {
+    let (out, _) = values(&[
+        "class Base; static def self.me -> Meta::ClassDef[Base] = self; static def self.gen_f -> Void; def_method(:f) { \"gen\" }; end; end",
+        "class Z; static def self.put -> Void; Base.me.def_method(:f) { \"base\" }; end; end",
+        "class A < Base; gen_f; end",
+        "class Y2 < Z; put; end",
+    ]);
+    assert_eq!(
+        out[3],
+        "error: <repl>:1:1: error: `def_method(:f)`: `A#f` replaces `Base#f`, which has a body: pass `override: true`"
+    );
+}
+
+/// A class entered at the prompt is checked as a file's (#552): one whose
+/// `to_s` replaces `Object#to_s` without `override` is refused, and
+/// accepted with it.
+#[test]
+fn a_class_at_the_prompt_says_override() {
+    let (out, printed) = values(&[
+        "class Loud; def to_s -> String = \"LOUD\"; end",
+        "class Quiet; override def to_s -> String = \"quiet\"; end",
+        "puts Quiet.new",
+    ]);
+    assert_eq!(
+        out[0],
+        "error: <repl>:1:13: error: `Loud#to_s` replaces `Object#to_s`, which has a body: write `override def` (docs/01 §3)"
+    );
+    assert_eq!(out[1..], ["", "=> nil"], "{out:?}");
+    assert_eq!(printed, "quiet\n");
+}
+
 /// The runner's kept answers in the REPL (#1057): an input adds a class
 /// and an override of a method an earlier input's statement reached; a
 /// later statement reaching that method sees the override.
@@ -749,6 +785,8 @@ fn completion_offers_what_the_session_knows() {
     has("gre", 0, &["greet"]);
     has("wh", 0, &["when", "while"]);
     has("Poi", 0, &["Point"]);
+    // A modifier after the visibility (#552).
+    has("private ov", 8, &["override"]);
     // Methods of a local's type (declared, `String?` here), of a class,
     // of literals.
     has("name.up", 5, &["upcase"]);

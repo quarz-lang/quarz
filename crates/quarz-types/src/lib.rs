@@ -741,12 +741,57 @@ pub fn check_units(prelude: &Program, units: &[Unit]) -> (Option<Checked>, Vec<F
 /// `inherited` hook, a module's macro, `at_class_end`, another file or
 /// cog, the class side), and one that now replaces something is not
 /// reported.
+///
+/// Also, first, the generated methods without `override: true` are judged again
+/// (`World::generated_missing_override`, #552): a body may have been
+/// generated into an ancestor after the method, by another class's
+/// statement, which the order of the statements (docs/14 §2) does not
+/// put first. One is reported at its statement unless an error stands
+/// there already (its statement's own report, or a refused pair, which
+/// says more).
 fn flush_override_word_errors(world: &mut World, diagnostics: &mut Vec<FileDiagnostic>) {
-    world.defer_override_words = false;
+    if !std::mem::replace(&mut world.defer_override_words, false) {
+        return;
+    }
+    let std = |w: &World, f: u32| f == 0 || w.std_files.contains(&f);
+    for m in 0..world.methods.len() as MethodId {
+        let mi = world.method(m);
+        let Some(g) = &mi.generated else {
+            continue;
+        };
+        if g.override_ || g.initialize || std(world, world.class(mi.owner).file) {
+            continue;
+        }
+        let (file, span) = g.by;
+        if diagnostics
+            .iter()
+            .any(|(f, d)| *f == file && d.is_error() && d.span.start == span.start)
+        {
+            continue;
+        }
+        let bodies = world.generated_missing_override(m);
+        if bodies.is_empty() {
+            continue;
+        }
+        let call = if mi.singleton {
+            "def_class_method"
+        } else {
+            "def_method"
+        };
+        let message = format!(
+            "`{call}(:{})`: {}",
+            mi.name,
+            world.generated_missing_override_message(m, &bodies)
+        );
+        diagnostics.push((file, Diagnostic::error(message, span)));
+    }
     let kept = std::mem::take(&mut world.override_word_errors);
-    for (m, error) in kept {
+    for (m, (file, error)) in kept {
         if world.dispatched_overrides(m).is_empty() {
-            diagnostics.push(error);
+            // (Its message again, as the statements left the world: one
+            // may have generated an overload of the name meanwhile.)
+            let message = world.replaces_nothing_message(m);
+            diagnostics.push((file, Diagnostic::error(message, error.span)));
         }
     }
 }
