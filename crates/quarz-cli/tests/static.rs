@@ -2953,8 +2953,9 @@ fn the_listing_names_the_methods_that_will_need_override() {
         ],
         "{text}"
     );
-    // The prelude's own methods are listed as `<prelude>`.
-    assert!(text.lines().any(|l| l.starts_with("<prelude>\t")), "{text}");
+    // The standard library says `override` where it replaces a body
+    // (#552): nothing of the prelude's or a std module's is listed.
+    assert!(!text.lines().any(|l| l.starts_with('<')), "{text}");
     // `quarz test` checks through its own loader, and lists the same.
     std::fs::remove_file(&list).unwrap();
     write(
