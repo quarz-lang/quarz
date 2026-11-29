@@ -7941,6 +7941,17 @@ impl quarz_ir::DispatchView for World {
     fn type_class(&self) -> ClassId {
         self.builtin.class_
     }
+    fn class_is_main(&self, c: ClassId) -> bool {
+        self.class(c).kind == ClassKind::Main
+    }
+    fn extension_brings(&self, module: ClassId) -> bool {
+        self.extensions.iter().any(|e| {
+            e.includes.iter().any(|t| match t {
+                Type::Class(i, _) => self.class_is_a_at_run_time(*i, module),
+                _ => false,
+            })
+        })
+    }
     fn table_overrides(&self, o: MethodId, m: MethodId) -> bool {
         self.overrides(o).contains(&m)
     }

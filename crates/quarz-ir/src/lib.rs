@@ -2052,6 +2052,13 @@ pub trait DispatchView {
     fn object_class(&self) -> ClassId;
     /// `Type` (`Builtin::class_`).
     fn type_class(&self) -> ClassId;
+    /// A file's `Main` class, whose methods are the file's functions:
+    /// it has no instances, so no receiver's lookup finds them.
+    fn class_is_main(&self, c: ClassId) -> bool;
+    /// Whether an extension includes `module`, or a module that includes
+    /// it: its target's classes are then `module`s at run time, which
+    /// `class_is_a_at_run_time` may not show (`RtWorld`'s does not).
+    fn extension_brings(&self, module: ClassId) -> bool;
     /// Whether the override table pairs `o` with `m` (`o` overrides `m`:
     /// `RtMethod::overrides`, `World::overrides`).
     fn table_overrides(&self, o: MethodId, m: MethodId) -> bool;
@@ -2061,9 +2068,21 @@ pub trait DispatchView {
 /// receiver's lookup may find it: what a static round must walk past a
 /// call (the lowering's walk of what a statement reaches, the runner's
 /// `bad_reach`).
-/// - For a module's method or `Object`'s: any method of the name (an
-///   including class's superclass may implement it, and a class may define
-///   its own `def self.`).
+/// - For a module's method `M#f` (#1269): an instance method of a class
+///   or module that some class is both an `M` and an instance of (an
+///   including class's own, its superclass's, a module beside `M`); a
+///   class method only when `Type` is an `M` (class objects are then
+///   `M`s, and a class's own `def self.f` answers); never a function. For
+///   a module an extension brings, any method of the name but functions,
+///   and so for a method of a module an extension brings (the
+///   extension's targets are `M`s, or find that module's method, at run
+///   time, which `RtWorld`'s ancestry may not show: #1270 makes it
+///   exact). This relies on the
+///   ancestry being fixed before the first `static` statement runs: no
+///   statement adds an `include` or a class (`Meta::ClassDef`'s natives
+///   add members only); one that did would need this widened.
+/// - For `Object`'s: any method of the name but functions (every class is
+///   an `Object`, and so is a class object).
 /// - For `Type`'s (or a subclass's, `Meta::ClassDef`'s): a class method
 ///   the override table pairs with it (exactly what dispatch through a
 ///   class object reads: `Meta::ClassDef#type` is never a class's own
@@ -2117,8 +2136,31 @@ pub fn may_dispatch_to(w: &impl DispatchView, o: MethodId, m: MethodId) -> bool 
         return (o_singleton && w.table_overrides(o, m))
             || w.class_is_a_at_run_time(o_owner, owner);
     }
+    // A module's method or `Object`'s: what a receiver that is one may
+    // find. Never a function (a `Main` class has no instances). A class
+    // object is an `M` only when `Type` is (its own includes, or an
+    // extension's): then a class's own `def self.` may answer. Every
+    // class is an `Object`; for a module, the methods of a class (or a
+    // module) some class is both an `M` and an instance of, an includer's
+    // superclass's implementation among them. A module an extension
+    // brings stays wide: the extension's target and its subclasses are
+    // `M`s at run time, which `RtWorld`'s ancestry does not show (#1270).
     if w.class_is_module(owner) || owner == w.object_class() {
-        return true;
+        if w.class_is_main(o_owner) {
+            return false;
+        }
+        // (So does an implementation in a module an extension brings: a
+        // class that is an `M` may find it through the extension's
+        // include, which `RtWorld`'s ancestry may not show either.)
+        if (w.class_is_module(owner) && w.extension_brings(owner))
+            || (w.class_is_module(o_owner) && w.extension_brings(o_owner))
+        {
+            return true;
+        }
+        if o_singleton {
+            return w.class_is_a_at_run_time(w.type_class(), owner);
+        }
+        return owner == w.object_class() || below_both(owner, o_owner);
     }
     if o_singleton {
         return false;
@@ -2154,6 +2196,14 @@ impl DispatchView for RtWorld {
     }
     fn type_class(&self) -> ClassId {
         self.builtin.class_
+    }
+    fn class_is_main(&self, c: ClassId) -> bool {
+        self.classes[c as usize].kind == RtClassKind::Main
+    }
+    fn extension_brings(&self, module: ClassId) -> bool {
+        self.extensions
+            .iter()
+            .any(|e| e.includes.iter().any(|&i| self.class_is_a(i, module)))
     }
     fn table_overrides(&self, o: MethodId, m: MethodId) -> bool {
         self.methods[o as usize].overrides.contains(&m)
