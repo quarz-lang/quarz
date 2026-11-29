@@ -3469,6 +3469,7 @@ impl<'ast> Declarer<'ast> {
             (mi.file, mi.span.start)
         });
         own.dedup();
+        let mut declared: Option<Vec<ClassId>> = None;
         for m in own {
             let mi = self.world.method(m);
             let (file, span) = (mi.file, mi.span);
@@ -3479,6 +3480,40 @@ impl<'ast> Declarer<'ast> {
             let from = mi.generated.as_ref().map_or(mi.file, |g| {
                 g.written_at.map_or(g.by.0, |(_, file, _)| file)
             });
+            // Only three kinds of method can draw a diagnostic here: one
+            // that says `override`, an accessor, and a `__` method outside
+            // the standard library (whose replacement of a library `__`
+            // method is refused). Every other one asks the relation for
+            // nothing: this runs for every class of every check, the
+            // prelude's included, and asking per method made each check
+            // several times dearer in a debug build (#1251's CI).
+            let accessor = matches!(mi.synth, Synth::FieldGet(_) | Synth::FieldSet(_));
+            let std_from = from == 0 || self.world.std_files.contains(&from);
+            if !(mi.is_override || accessor || (mi.name.starts_with("__") && !std_from)) {
+                continue;
+            }
+            // An accessor (most of them the prelude's) can replace a body
+            // only if a declared ancestor has a method of its name: looked
+            // up by name in that one resolution, computed once per class,
+            // before the relation is asked.
+            if accessor && !mi.is_override {
+                let ancestors = declared.get_or_insert_with(|| {
+                    self.world
+                        .ancestors_with_no_extensions(id)
+                        .into_iter()
+                        .map(|(c, _)| c)
+                        .filter(|&c| c != id)
+                        .collect::<Vec<ClassId>>()
+                });
+                let name = &self.world.method(m).name;
+                if !ancestors
+                    .iter()
+                    .any(|&c| self.world.class(c).methods.contains_key(name))
+                {
+                    continue;
+                }
+            }
+            let mi = self.world.method(m);
             // (The entries that dispatch: an extension's own method is
             // none, `World::dispatched_overrides`.)
             let replaced = if main {
