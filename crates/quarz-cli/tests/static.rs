@@ -2915,15 +2915,16 @@ fn override_true_requires_a_generated_method_to_override() {
 /// replaces a method with a body without saying `override`: a written one
 /// at its `def`, a generated one at its `def_method` call in the library,
 /// a class method over `Type#name` too; not one that says it, one that
-/// implements only an abstract declaration, `initialize`, nor an
-/// accessor. `quarz test` lists through its own loader.
+/// implements only an abstract declaration (a method, or an accessor:
+/// one replacing a body is refused, #552), nor `initialize`. `quarz
+/// test` lists through its own loader.
 #[test]
 fn the_listing_names_the_methods_that_will_need_override() {
     let d = dir();
     write(
         &d.0,
         "lib.qz",
-        "module Named\n  abstract def label -> String\nend\nclass Base\n  @n: Int\n  def initialize(@n: Int); end\n  def n -> Int = 0\n  def greet -> String = \"base\"\n  def to_s -> String = \"base\"\n  static def self.gen -> Void\n    def_method(:greet) { \"gen\" }\n  end\nend\n",
+        "module Named\n  abstract def label -> String\n  abstract def n -> Int\nend\nclass Base\n  @n: Int\n  def initialize(@n: Int); end\n  def greet -> String = \"base\"\n  def to_s -> String = \"base\"\n  static def self.gen -> Void\n    def_method(:greet) { \"gen\" }\n  end\nend\n",
     );
     let app = write(
         &d.0,

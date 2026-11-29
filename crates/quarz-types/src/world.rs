@@ -5001,10 +5001,14 @@ impl World {
 
     /// The entries of `overrides(m)`, the relation itself, that take part
     /// in dispatch: not an extension's own method, which is chosen
-    /// statically where its extension is active (docs/01 §7) and which
-    /// the relation pairs only to order overloads. What `override` speaks
-    /// of, written (`check_override_words`) or generated
-    /// (`generated_override`).
+    /// statically where its extension is active (docs/01 §7). Why a
+    /// second function beside `overrides` (approved by the maintainer,
+    /// #552): `overrides` keeps the extension pairs because overload ties
+    /// need them (a class's own method is chosen over an included
+    /// module's extension method, docs/01 §9); the readers of `override`
+    /// — `replaced_bodies`, the written check (`check_override_words`)
+    /// and the generated one (`generated_override`) — need the entries
+    /// that dispatch.
     pub fn dispatched_overrides(&self, m: MethodId) -> Vec<MethodId> {
         let mut entries = self.overrides(m);
         entries.retain(|&o| self.method(o).extension.is_none());
