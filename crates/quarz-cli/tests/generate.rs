@@ -155,13 +155,13 @@ fn generated_eq_and_hash_are_the_keys_own() {
         r##"module ByX
   abstract def x -> Int
   static def self.by_x -> Void
-    def_method(:==, :other) do |other: Object|
+    def_method(:==, :other, override: true) do |other: Object|
       case other
       in D => o then o.x == x
       else false
       end
     end
-    def_method(:hash) { x.hash }
+    def_method(:hash, override: true) { x.hash }
   end
 end
 data D(x: Int, s: String)
@@ -566,12 +566,12 @@ fn the_eq_hash_warning_sees_generated_methods_once() {
     write(
         &d.0,
         "gen.qz",
-        "module GenH\n  static def self.gen_hash -> Void\n    def_method(:hash) { 1 }\n  end\nend\nmodule GenFoo\n  static def self.gen_foo -> Void\n    def_method(:foo) { 1 }\n  end\nend\n",
+        "module GenH\n  static def self.gen_hash -> Void\n    def_method(:hash, override: true) { 1 }\n  end\nend\nmodule GenFoo\n  static def self.gen_foo -> Void\n    def_method(:foo) { 1 }\n  end\nend\n",
     );
     let app = write(
         &d.0,
         "app.qz",
-        "require_relative \"gen\"\nclass Base\n  include GenH\n  gen_hash\nend\nclass Sub < Base\n  def ==(other: Object) -> Bool = true\nend\nclass Own\n  include GenFoo\n  def ==(other: Object) -> Bool = true\n  gen_foo\nend\nclass Plain\n  def ==(other: Object) -> Bool = true\nend\nputs Set[Sub.new, Sub.new].size\nputs Own.new.foo\n",
+        "require_relative \"gen\"\nclass Base\n  include GenH\n  gen_hash\nend\nclass Sub < Base\n  override def ==(other: Object) -> Bool = true\nend\nclass Own\n  include GenFoo\n  override def ==(other: Object) -> Bool = true\n  gen_foo\nend\nclass Plain\n  override def ==(other: Object) -> Bool = true\nend\nputs Set[Sub.new, Sub.new].size\nputs Own.new.foo\n",
     );
     let (ok, _, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &[]);
     assert!(ok, "{err}");
@@ -579,9 +579,9 @@ fn the_eq_hash_warning_sees_generated_methods_once() {
     assert_eq!(
         warnings,
         [
-            "app.qz:15:3: warning: `Plain` defines `==` but not `hash`: as a Hash key or a Set member, equal values must hash the same",
+            "app.qz:15:12: warning: `Plain` defines `==` but not `hash`: as a Hash key or a Set member, equal values must hash the same",
             "app.qz:4:3: warning: `Base` defines `hash` but not `==`: as a Hash key or a Set member, equal values must hash the same",
-            "app.qz:11:3: warning: `Own` defines `==` but not `hash`: as a Hash key or a Set member, equal values must hash the same",
+            "app.qz:11:12: warning: `Own` defines `==` but not `hash`: as a Hash key or a Set member, equal values must hash the same",
         ],
         "{err}"
     );
@@ -601,7 +601,7 @@ fn a_class_another_files_statement_generates_into_warns_once() {
     write(
         &d.0,
         "vlib.qz",
-        "require_relative \"genfoo\"\nclass Victim\n  include GenFoo\n  def ==(other: Object) -> Bool = true\nend\nmodule Go\n  static def self.go -> Void\n    Victim.gen_foo\n  end\nend\n",
+        "require_relative \"genfoo\"\nclass Victim\n  include GenFoo\n  override def ==(other: Object) -> Bool = true\nend\nmodule Go\n  static def self.go -> Void\n    Victim.gen_foo\n  end\nend\n",
     );
     let app = write(
         &d.0,
@@ -610,7 +610,7 @@ fn a_class_another_files_statement_generates_into_warns_once() {
     );
     let cache = d.0.join("cache");
     let cache = cache.to_str().unwrap();
-    let want = ["vlib.qz:4:3: warning: `Victim` defines `==` but not `hash`: as a Hash key or a Set member, equal values must hash the same"];
+    let want = ["vlib.qz:4:12: warning: `Victim` defines `==` but not `hash`: as a Hash key or a Set member, equal values must hash the same"];
     for env in [
         [("QUARZ_NO_CACHE", "1"), ("QUARZ_CACHE_DIR", cache)],
         [("QUARZ_NO_CACHE", ""), ("QUARZ_CACHE_DIR", cache)],
@@ -1213,7 +1213,7 @@ fn a_generation_into_a_type_held_by_reference_is_accepted() {
     write(
         &d.0,
         "lib.qz",
-        "module GenEq\n  static def self.gen_eq -> Void\n    def_method(:==, :other) { |other: Object| true }\n    def_method(:hash) { 42 }\n  end\nend\ndata D(x: Int)\n  include GenEq\nend\ndata Q = (d: D?, n: Int)\ndata P[T] = (v: T, n: Int)\nmodule Go\n  static def self.go -> Void\n    D.gen_eq\n  end\nend\n",
+        "module GenEq\n  static def self.gen_eq -> Void\n    def_method(:==, :other, override: true) { |other: Object| true }\n    def_method(:hash, override: true) { 42 }\n  end\nend\ndata D(x: Int)\n  include GenEq\nend\ndata Q = (d: D?, n: Int)\ndata P[T] = (v: T, n: Int)\nmodule Go\n  static def self.go -> Void\n    D.gen_eq\n  end\nend\n",
     );
     let app = write(
         &d.0,
@@ -1287,7 +1287,7 @@ class Special < Post
   @bonus: Int = 70
   def initialize(@id: Int, @title: String, @extra: Int); end
   def more -> Int = @extra + @bonus
-  def self.describe -> String = "special #{Special.new(1, "t", 9).more}"
+  override def self.describe -> String = "special #{Special.new(1, "t", 9).more}"
 end
 s = Special.new(1, "t", 9)
 puts s.show
@@ -1550,7 +1550,7 @@ fn a_pending_class_is_reached_through_calls_and_later_by_name() {
     write(
         &d.0,
         "lib.qz",
-        "class Model\n  @id: Int\n  def initialize(@id: Int); end\n  def id -> Int = @id\n  def self.build(id: Int) -> Model = new(id)\n  static def self.showi(x: Int) -> Void = puts x\n  static def self.show(x: Object) -> Void = puts x\n  static def self.stringer(text: String) -> Void\n    def_method(:to_s) { text }\n  end\nend\n",
+        "class Model\n  @id: Int\n  def initialize(@id: Int); end\n  def id -> Int = @id\n  def self.build(id: Int) -> Model = new(id)\n  static def self.showi(x: Int) -> Void = puts x\n  static def self.show(x: Object) -> Void = puts x\n  static def self.stringer(text: String) -> Void\n    def_method(:to_s, override: true) { text }\n  end\nend\n",
     );
     // `Post.build(1)`: `new` in an inherited class method reaches
     // `Post#initialize` by construction while Post's statements run;
@@ -1570,7 +1570,7 @@ fn a_pending_class_is_reached_through_calls_and_later_by_name() {
     let app2 = write(
         &d.0,
         "app2.qz",
-        "require_relative \"lib\"\nclass Post < Model\n  def to_s -> String = \"written\"\n  show Post.new(1)\nend\n",
+        "require_relative \"lib\"\nclass Post < Model\n  override def to_s -> String = \"written\"\n  show Post.new(1)\nend\n",
     );
     let (ok, _, err) = quarz(&d.0, &["check", app2.to_str().unwrap()], &[]);
     assert!(!ok);
@@ -1597,25 +1597,25 @@ fn a_method_generated_by_the_running_statement_has_no_body_yet() {
   def describe -> String = "base"
   static def self.me -> Meta::ClassDef[Base] = self
   static def self.cls_to_s -> Void
-    def_class_method(:to_s) { "generated" }
+    def_class_method(:to_s, override: true) { "generated" }
     k: Type = type
     puts "cls: #{k.to_s}"
   end
   static def self.inst_to_s(x: Object) -> Void
-    def_method(:to_s) { "generated" }
+    def_method(:to_s, override: true) { "generated" }
     puts "inst: #{x}"
   end
   static def self.inst_eq(x: Object, y: Object) -> Void
-    def_method(:==, :o) { |o: Object| true }
+    def_method(:==, :o, override: true) { |o: Object| true }
     puts "eq: #{[x].include?(y)}"
   end
   static def self.inst_hash(x: Object, y: Object) -> Void
-    def_method(:hash) { 1 }
+    def_method(:hash, override: true) { 1 }
     h = {x => 1, y => 2}
     puts "hash: #{h.size}"
   end
   static def self.ordinary(x: Base) -> Void
-    def_method(:describe) { "generated" }
+    def_method(:describe, override: true) { "generated" }
     puts "ordinary: #{x.describe}"
   end
   static def self.fresh(x: Base) -> Void
@@ -1623,7 +1623,7 @@ fn a_method_generated_by_the_running_statement_has_no_body_yet() {
     puts "fresh: #{x.describe}"
   end
   static def self.into_other(x: Base) -> Void
-    Other.me.def_method(:describe) { "generated" }
+    Other.me.def_method(:describe, override: true) { "generated" }
     puts "other: #{x.describe}"
   end
   def kw(*, a: Int = 0) -> String = "base kw"
@@ -1637,14 +1637,14 @@ fn a_method_generated_by_the_running_statement_has_no_body_yet() {
     puts "kw: #{x.kw(a: 1)}"
   end
   static def self.texted -> Void
-    def_method(:to_s) { "texted" }
+    def_method(:to_s, override: true) { "texted" }
   end
   static def self.keyed -> Void
-    def_method(:==, :o) { |o: Object| true }
-    def_method(:hash) { 1 }
+    def_method(:==, :o, override: true) { |o: Object| true }
+    def_method(:hash, override: true) { 1 }
   end
   static def self.gen_and_show(x: Object, y: Object) -> Void
-    def_method(:to_s) { "mine" }
+    def_method(:to_s, override: true) { "mine" }
     puts "shown: #{x} #{{x => 1, y => 2}.size}"
   end
 end
@@ -2780,11 +2780,11 @@ const USE_CHECK_LIB: &str = r##"class Animal
   def name -> String = "animal"
 end
 class Dog < Animal
-  def name -> String = "dog"
+  override def name -> String = "dog"
   def bark -> String = "woof"
 end
 class Cat < Animal
-  def name -> String = "cat"
+  override def name -> String = "cat"
 end
 class Base
   var @pet: Dog = Dog.new
@@ -2889,7 +2889,7 @@ const METHOD_HANDLES_LIB: &str = r##"class Model
   end
   static def self.arith -> Void
     fact = method_ref[(Int) -> Int](:fact)
-    def_method(:fact, :n) do |n: Int| -> Int
+    def_method(:fact, :n, override: true) do |n: Int| -> Int
       n <= 1 ? 1 : n * fact.bind(self).call(n - 1)
     end
     add = def_method(:add, [:a, :b]) do |a: Int, b: Int| -> Int
@@ -3138,7 +3138,7 @@ fn new_in_a_generated_class_method_is_checked_against_its_initializes() {
     let sub = write(
         &d.0,
         "sub.qz",
-        "require_relative \"lib\"\nclass Post < Model\n  gen\nend\nclass Sub < Post\n  @x: Int\n  def initialize(x: Int)\n    @x = x\n  end\n  def self.gen -> Void\n  end\nend\n",
+        "require_relative \"lib\"\nclass Post < Model\n  gen\nend\nclass Sub < Post\n  @x: Int\n  def initialize(x: Int)\n    @x = x\n  end\n  override def self.gen -> Void\n  end\nend\n",
     );
     let (ok, _, err) = quarz(&d.0, &["check", sub.to_str().unwrap()], &[]);
     assert!(!ok);
@@ -4236,7 +4236,7 @@ fn reserved_field_names_and_one_super_when_generating() {
     write(
         &d.0,
         "lib.qz",
-        "class Base\n  @n: Int\n  def initialize(@n: Int); end\n  static def self.field(name: Symbol) -> Void\n    def_field(name, Int, 0, reader: true)\n  end\n  static def self.twice -> Void\n    def_initialize(:x) do |x: Int|\n      super(x)\n      super(x)\n    end\n  end\nend\n",
+        "class Base\n  @n: Int\n  def initialize(@n: Int); end\n  static override def self.field(name: Symbol) -> Void\n    def_field(name, Int, 0, reader: true)\n  end\n  static def self.twice -> Void\n    def_initialize(:x) do |x: Int|\n      super(x)\n      super(x)\n    end\n  end\nend\n",
     );
     let (ok, _, err) = quarz(
         &d.0,

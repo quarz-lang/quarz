@@ -237,13 +237,13 @@ fn super_forwarding_passes_the_method_arguments() {
 end
 class B < A
   # A reassigned parameter: its value where the call is.
-  def f(a: Int, b: String = "d", *rest: Int, k: Int = 0, **opts: String, &blk: (Int) -> Int) -> String
+  override def f(a: Int, b: String = "d", *rest: Int, k: Int = 0, **opts: String, &blk: (Int) -> Int) -> String
     a = a + 100
     "f: " + @@
   end
   # A narrowed one: its type there.
   # In a lambda, the method's.
-  def g(x: Int?) -> Int
+  override def g(x: Int?) -> Int
     if x
       l = -> { @@ }
       l.call
@@ -254,7 +254,7 @@ class B < A
   # A name hidden by a block's parameter, a `:=` and a pattern binding:
   # the parameter itself is passed; the block, after its variable is
   # assigned, the one the method was given.
-  def h(x: Int, &: (Int) -> Int) -> Int
+  override def h(x: Int, &: (Int) -> Int) -> Int
     r = 0
     [1].each do |x|
       r += @@
@@ -269,7 +269,7 @@ class B < A
     r
   end
   # An optional block: passed on, given or not.
-  def o(x: Int, &b: (() -> Int)?) -> Int
+  override def o(x: Int, &b: (() -> Int)?) -> Int
     b = nil
     @@ * 10
   end
@@ -279,7 +279,7 @@ class Base
   @b: Int
   def initialize(@a: Int, @b: Int)
   end
-  def to_s -> String = "Base(#{@a}, #{@b})"
+  override def to_s -> String = "Base(#{@a}, #{@b})"
 end
 class Sub < Base
   @c: Int
@@ -293,7 +293,7 @@ class Sub < Base
       @@
     end
   end
-  def to_s -> String = "Sub(#{@a}, #{@b}, #{@c})"
+  override def to_s -> String = "Sub(#{@a}, #{@b}, #{@c})"
 end
 puts B.new.f(1) { |v| v * 2 }
 puts B.new.f(1, "x", 7, 8, k: 2, z: "q") { |v| v + 1 }

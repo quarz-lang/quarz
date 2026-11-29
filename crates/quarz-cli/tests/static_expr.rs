@@ -544,7 +544,7 @@ fn a_block_in_static_neither_yields_nor_calls_super() {
     for (body, what) in [
         ("def f(&: (Int) -> Bool) -> Int = static(Q.count { |x| yield x })", "`yield`"),
         ("def f(&: (Int) -> Bool) -> Int = static(Q.count { |x| Q.count2 { |y| yield y } > x })", "`yield`"),
-        ("class A\n  def g -> Int = 4\nend\nclass B < A\n  def g -> Int = static(Q.count { |x| super > x })\nend", "`super`"),
+        ("class A\n  def g -> Int = 4\nend\nclass B < A\n  override def g -> Int = static(Q.count { |x| super > x })\nend", "`super`"),
     ] {
         write(&d.0, "bad.qz", &format!("require_relative \"lib\"\n{body}\n"));
         let (ok, _, err) = quarz(&d.0, &["check", "bad.qz"], &[]);

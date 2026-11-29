@@ -203,7 +203,7 @@ fn a_program_uses_no_standard_double_underscore_method() {
     );
     ok("class W\n  def __mine -> Int = 1\n  def go -> Int = __mine + self.__mine\nend\np W.new.go\n");
     ok("class W\n  def __mine -> Int = 1\nend\np [W.new].map(&:__mine)\nm = W.new.:__mine\np m.call\n");
-    ok("class W\n  def __mine -> Int = 1\nend\nclass V < W\n  def __mine -> Int = super + 1\nend\np V.new.__mine\n");
+    ok("class W\n  def __mine -> Int = 1\nend\nclass V < W\n  override def __mine -> Int = super + 1\nend\np V.new.__mine\n");
 }
 
 /// `World::user_method` (what a value is compared and hashed by, and so
@@ -531,7 +531,7 @@ fn super_in_initialize_is_direct() {
         ),
         direct,
     );
-    ok("class A\n  def f(x: Int) -> Int = x\nend\nclass B < A\n  def f(x: Int) -> Int = [x].map { |y| super(y) }.first || 0\nend\nputs B.new.f(1)");
+    ok("class A\n  def f(x: Int) -> Int = x\nend\nclass B < A\n  override def f(x: Int) -> Int = [x].map { |y| super(y) }.first || 0\nend\nputs B.new.f(1)");
     // Directly in the body, in a branch.
     ok(&format!("{a}class B < A\n  def initialize(c: Bool)\n    if c\n      super(1)\n    else\n      super(nil)\n    end\n  end\nend\nB.new(true)"));
 }
@@ -541,7 +541,7 @@ fn super_chooses_among_overloads() {
     // `super` resolves against all the overloads of the first ancestor
     // that has the method, as a call does (docs/01 §9).
     let base = "class Base\n  @a: Int\n  def initialize(x: Int)\n    @a = x\n  end\n  def initialize(s: String)\n    @a = s.size\n  end\n  def f(x: Int) -> String = \"int\"\n  def f(s: String) -> String = \"str\"\n  def f(x: Int, s: String) -> String = \"both\"\nend\n";
-    ok(&format!("{base}class Mid < Base\n  def initialize(s: String)\n    super(s)\n  end\n  def initialize(n: Int)\n    super(n)\n  end\n  def f(s: String) -> String = \"Mid \" + super(s)\n  def f(x: Int) -> String = \"Mid \" + super(...)\nend\nMid.new(\"a\")\nMid.new(1)"));
+    ok(&format!("{base}class Mid < Base\n  def initialize(s: String)\n    super(s)\n  end\n  def initialize(n: Int)\n    super(n)\n  end\n  override def f(s: String) -> String = \"Mid \" + super(s)\n  override def f(x: Int) -> String = \"Mid \" + super(...)\nend\nMid.new(\"a\")\nMid.new(1)"));
     // A bare `super` forwards the parameters, chosen by their types.
     ok(&format!("{base}class Fwd < Base\n  def initialize(x: Int, s: String)\n    super(s)\n  end\n  def initialize(x: Int)\n    super(...)\n  end\nend\nFwd.new(1, \"a\")"));
     err(
@@ -553,7 +553,7 @@ fn super_chooses_among_overloads() {
     // Only the first ancestor with the method: not Base's `f(Int, String)`
     // past Mid's `f(String)`.
     err(
-        &format!("{base}class Mid < Base\n  def f(s: String) -> String = super(s)\nend\nclass Leaf < Mid\n  def f(s: String) -> String = super(1, s)\nend"),
+        &format!("{base}class Mid < Base\n  override def f(s: String) -> String = super(s)\nend\nclass Leaf < Mid\n  override def f(s: String) -> String = super(1, s)\nend"),
         "takes 1 positional argument(s)",
     );
     // A tie is the usual error.
@@ -614,7 +614,7 @@ fn narrowing_does_not_survive_assignments() {
     );
     // In a method other than `initialize`, `super` assigns no field: an
     // inherited field keeps its narrowing past it.
-    ok("class P\n  @p: Int?\n  def initialize(@p: Int?); end\n  def go(c: Bool) -> Int = 0\n  def go2(c: Bool) -> Int = 0\nend\nclass C < P\n  def go(c: Bool) -> Int\n    if @p.is_a?(Int)\n      while c\n        super(...)\n        c = false\n      end\n      return @p + 1\n    end\n    0\n  end\n  def go2(c: Bool) -> Int\n    y = @p.is_a?(Int) && (super(c); true) && @p + 1\n    y.is_a?(Int) ? y : 0\n  end\nend\nC.new(1).go(true)\nC.new(1).go2(true)");
+    ok("class P\n  @p: Int?\n  def initialize(@p: Int?); end\n  def go(c: Bool) -> Int = 0\n  def go2(c: Bool) -> Int = 0\nend\nclass C < P\n  override def go(c: Bool) -> Int\n    if @p.is_a?(Int)\n      while c\n        super(...)\n        c = false\n      end\n      return @p + 1\n    end\n    0\n  end\n  override def go2(c: Bool) -> Int\n    y = @p.is_a?(Int) && (super(c); true) && @p + 1\n    y.is_a?(Int) ? y : 0\n  end\nend\nC.new(1).go(true)\nC.new(1).go2(true)");
 }
 
 #[test]
@@ -639,7 +639,7 @@ fn patterns_narrow_object_to_classes_admitting_object_arguments() {
 fn super_in_extension_reaches_the_hidden_method() {
     // `super` in an extension's method calls the method it hides: the
     // class's own (among its overloads), else the ancestors' (docs/01 §7).
-    let classes = "class Base\n  def greet(n: Int) -> String = \"base\"\n  def greet(s: String) -> String = \"base\"\nend\nclass Mid < Base\n  def greet(n: Int) -> String = \"mid\"\n  def greet(s: String) -> String = \"mid\"\nend\nclass Leaf < Mid\nend\n";
+    let classes = "class Base\n  def greet(n: Int) -> String = \"base\"\n  def greet(s: String) -> String = \"base\"\nend\nclass Mid < Base\n  override def greet(n: Int) -> String = \"mid\"\n  override def greet(s: String) -> String = \"mid\"\nend\nclass Leaf < Mid\nend\n";
     ok(&format!("{classes}module Loud\n  extension Mid\n    def greet(n: Int) -> String = super(n) + \"!\"\n    def greet(s: String) -> String = super(...) + \"?\"\n  end\n  extension Leaf\n    def greet(n: Int) -> String = \"please, \" + super(...)\n    def greet(s: String) -> String = super(s)\n  end\nend\nusing Loud\nputs Mid.new.greet(1)\nputs Leaf.new.greet(\"a\")"));
     // Also where the extension's module is not `using`-ed (a library's
     // layout: defined in one place, used in others).
@@ -740,7 +740,7 @@ fn classes_and_fields() {
         "`f` is already defined with the same parameters",
     );
     // An override replaces the overload of its keyword names only.
-    ok("class C\n  def f(*, a: Int) -> Int = a\n  def f(*, b: Int) -> String = \"b\"\nend\nclass D < C\n  def f(*, b: Int) -> String = \"d\"\nend\nputs D.new.f(a: 1)");
+    ok("class C\n  def f(*, a: Int) -> Int = a\n  def f(*, b: Int) -> String = \"b\"\nend\nclass D < C\n  override def f(*, b: Int) -> String = \"d\"\nend\nputs D.new.f(a: 1)");
     // A duplicate alias is reported at the alias.
     err_at(
         "class C\n  def f -> Int = 1\n  alias g f\n  alias g f\nend",
@@ -748,7 +748,7 @@ fn classes_and_fields() {
         4,
     );
     // A data type's generated methods give way to the body's own.
-    ok("data P(x: Int)\n  def to_s -> String = \"P\"\n  def with(*, x: Int) -> P = P.new(x + 1)\n  def to_h -> Hash[Symbol, Object] = {}\n  def x -> Int = 0\nend\nputs P.new(1).with(x: 2).to_s");
+    ok("data P(x: Int)\n  override def to_s -> String = \"P\"\n  def with(*, x: Int) -> P = P.new(x + 1)\n  def to_h -> Hash[Symbol, Object] = {}\n  def x -> Int = 0\nend\nputs P.new(1).with(x: 2).to_s");
     err(
         "data Q(a: Int)\n  def initialize(s: String)\n    @a = s.size\n  end\nend\nputs Q.new(1).a",
         "expects String but found Int",
@@ -1026,7 +1026,7 @@ fn a_symbol_argument_is_an_enums_variant() {
     );
     // Only the built-in `==`: an enum's own, which may take a symbol,
     // is not warned about.
-    no_warnings("enum Tag\n  variant Red\n  def ==(other: Object) -> Bool = other == :red\n  def hash -> Int = 1\nend\ndef w(t: Tag) -> Bool = t == :red\nw(Tag::Red)");
+    no_warnings("enum Tag\n  variant Red\n  override def ==(other: Object) -> Bool = other == :red\n  override def hash -> Int = 1\nend\ndef w(t: Tag) -> Bool = t == :red\nw(Tag::Red)");
     // The other pair the built-in `==` never finds equal (#884).
     warns(
         "def w(d: Date, t: Time) -> Bool = d == t\nw(Date.new(2026, 1, 1), Time.now)",
@@ -1060,7 +1060,7 @@ fn a_test_never_true_is_refused() {
             "def f(x: {subject}) -> Int\n  case x\n  when {pattern} then 1\n  else 0\n  end\nend\n"
         )
     };
-    let pre = "enum Color = Red | Green\ndata P = (x: Int)\ndata Q = (x: Int)\ndata G[T] = (x: T)\nclass Name\n  def ==(other: Object) -> Bool = false\n  def hash -> Int = 0\nend\n";
+    let pre = "enum Color = Red | Green\ndata P = (x: Int)\ndata Q = (x: Int)\ndata G[T] = (x: T)\nclass Name\n  override def ==(other: Object) -> Bool = false\n  override def hash -> Int = 0\nend\n";
     // The reproducer: a condition written as a pattern.
     err(
         &when("Int", "x == 1"),
@@ -1286,14 +1286,14 @@ fn methods_and_calls() {
     // An override returns what the overridden method does.
     err("abstract class Shape\n  abstract def area -> Float\nend\nclass Ci < Shape\n  def area\n    2.0\n  end\nend", "`area` returns Void but `Shape#area`, which it overrides, returns Float (a `-> Void` method, as one without a return type, returns nil)");
     err(
-        "class Foo\n  def to_s\n    \"foo\"\n  end\nend",
+        "class Foo\n  override def to_s\n    \"foo\"\n  end\nend",
         "`to_s` returns Void but `Object#to_s`, which it overrides, returns String",
     );
     err(
         "class K\n  include Comparable[K]\n  def <=>(o: K) -> String = \"x\"\nend",
         "`<=>` returns String but `Comparable#<=>`",
     );
-    ok("class A\n  def make -> Object = 1\nend\nclass B < A\n  def make -> Int = 2\nend");
+    ok("class A\n  def make -> Object = 1\nend\nclass B < A\n  override def make -> Int = 2\nend");
     ok("def fact(n: Int) -> Int = n <= 1 ? 1 : n * fact(n - 1)\nputs fact(5)");
     err(
         "def f(x: Int) -> String\n  x\nend",
@@ -1553,7 +1553,7 @@ fn void_and_strict_nil() {
     // A procedure's type argument is never `Void`: callers see `Nil`.
     ok("def f -> Void = 1\ng = ->() -> Void { 1 }\nxs = [1].map { |x| g.call }\nys: Array[Nil] = xs");
     // Overrides: `-> Void` and `-> Nil` replace each other.
-    ok("class A\n  def f -> Nil = nil\n  def g -> Void = 1\nend\nclass B < A\n  def f -> Void = 2\n  def g -> Nil = nil\nend");
+    ok("class A\n  def f -> Nil = nil\n  def g -> Void = 1\nend\nclass B < A\n  override def f -> Void = 2\n  override def g -> Nil = nil\nend");
     ok("abstract class A\n  abstract def f(&: (Int) -> Nil) -> Void\nend\nclass B < A\n  def f(&: (Int) -> Void) -> Void = yield(1)\nend\nB.new.f { |x| nil }");
     // `return` in a `Void` method gives no value.
     ok("def f(x: Int) -> Void\n  return if x > 0\n  x\nend");
@@ -1773,7 +1773,7 @@ fn class_methods_and_self() {
         "class S\n  def self.build -> Self = new\nend\nclass C < S\n  @r: Float\n  def initialize(@r: Float); end\nend",
         "`C#initialize` does not take the arguments of `new` in `S.build`",
     );
-    ok("class S\n  def self.build -> Self = new\nend\nclass C < S\n  @r: Float\n  def initialize(@r: Float); end\n  def self.build -> Self = new(1.0)\nend");
+    ok("class S\n  def self.build -> Self = new\nend\nclass C < S\n  @r: Float\n  def initialize(@r: Float); end\n  override def self.build -> Self = new(1.0)\nend");
     ok("class S\n  @n: Int\n  def initialize(@n: Int); end\n  def self.one -> Self = new(1)\nend\nclass C < S\n  @m: Int = 0\n  def initialize(@n: Int, @m: Int = 2); end\nend");
 }
 
@@ -1910,11 +1910,11 @@ fn super_in_a_task_block_captures_self() {
     let base =
         "class Base\n  var @m: Int = 0\n  def bump -> Int\n    @m += 1\n    @m\n  end\nend\n";
     err(
-        &format!("{base}class Sub < Base\n  def bump -> Int\n    Task.spawn {{ super }}.await\n  end\nend"),
+        &format!("{base}class Sub < Base\n  override def bump -> Int\n    Task.spawn {{ super }}.await\n  end\nend"),
         "`super` uses `self`, which has the non-shareable type Sub and cannot be captured by",
     );
     // A Shareable `self` may be.
-    ok("class B\n  include Shareable\n  def f -> Int = 1\nend\nclass S < B\n  def f -> Int = Task.spawn { super }.await\nend");
+    ok("class B\n  include Shareable\n  def f -> Int = 1\nend\nclass S < B\n  override def f -> Int = Task.spawn { super }.await\nend");
 }
 
 #[test]
@@ -2798,7 +2798,7 @@ fn tests_narrow_only_to_what_holds() {
         "undefined method `<<` for Float",
     );
     // `== true` does not narrow a value whose `==` a class may define.
-    err("class Weird\n  def ==(o: Object) -> Bool = true\nend\ndef f(x: Object) -> Bool\n  if x == true\n    x & true\n  else\n    false\n  end\nend", "undefined method `&` for Object");
+    err("class Weird\n  override def ==(o: Object) -> Bool = true\nend\ndef f(x: Object) -> Bool\n  if x == true\n    x & true\n  else\n    false\n  end\nend", "undefined method `&` for Object");
     ok("def f(x: Int | Bool) -> Bool\n  if x == true\n    x & true\n  else\n    false\n  end\nend");
     // A field of type `Self` deconstructs to the value's own type.
     ok("data Node[A] = (v: A, nx: Self?)\nn = Node.new(1, Node.new(2, nil))\ncase n\nin Node(v, nx)\n  p nx.v if nx\nend");
@@ -2807,10 +2807,10 @@ fn tests_narrow_only_to_what_holds() {
     ok("def f(o: Object) -> Int\n  case o\n  when Hash then o.size\n  when Range then 1\n  else 0\n  end\nend");
     ok("def b[T](x: T) -> Int\n  case x\n  when Hash then x.size\n  when Set then x.size\n  else 0\n  end\nend");
     // Nor `== nil` a value whose class (or a subclass) defines `==`.
-    err("class Weird\n  def ==(o: Object) -> Bool = true\nend\ndef f(x: Weird | Int) -> Int\n  if x == nil\n    n: Nil = x\n    1\n  else\n    0\n  end\nend", "cannot assign Weird | Int to `n` of type Nil");
+    err("class Weird\n  override def ==(o: Object) -> Bool = true\nend\ndef f(x: Weird | Int) -> Int\n  if x == nil\n    n: Nil = x\n    1\n  else\n    0\n  end\nend", "cannot assign Weird | Int to `n` of type Nil");
     ok("class Plain\nend\ndef f(x: Plain?) -> Int\n  if x == nil\n    0\n  else\n    x.hash\n  end\nend");
     err("extension Nil\n  def ==(other: Object) -> Bool = false\nend\ndef g(x: Int?) -> Int\n  if x == nil\n    0\n  else\n    x + 1\n  end\nend", "undefined method `+` for Nil");
-    err("class Foo\n  def !=(o: Object) -> Bool = false\nend\ndef takes(n: Nil) -> Int = 0\ndef f(x: Foo?) -> Int\n  if x != nil\n    1\n  else\n    takes(x)\n  end\nend", "expects Nil but found Foo?");
+    err("class Foo\n  override def !=(o: Object) -> Bool = false\nend\ndef takes(n: Nil) -> Int = 0\ndef f(x: Foo?) -> Int\n  if x != nil\n    1\n  else\n    takes(x)\n  end\nend", "expects Nil but found Foo?");
     ok("def tup(t: [Int, String]?) -> Int\n  if t == nil\n    0\n  else\n    t[0]\n  end\nend\ndef pr(f: ((Int) -> Int)?) -> Int\n  if !f.nil?\n    f.(1)\n  else\n    0\n  end\nend\ndef par[T](x: T?) -> T\n  if x.nil?\n    raise \"none\"\n  else\n    x\n  end\nend");
     // Only types that cannot be subclassed narrow by `==` (a subclass,
     // in a file compiled separately, may define it): not a class, a
@@ -2933,13 +2933,16 @@ fn as_class_shareable_and_frozen_are_sealed() {
         "class A\n  def as?(x: Int) -> Int = x\nend",
         "`as?` cannot be redefined: `x.as(T)` and `x.as?(T)` are casts, which never call a method",
     );
-    err("class A\n  def class -> Type[Object] = Int\nend", class);
     err(
-        "class A\n  def shareable? -> Bool = true\nend",
+        "class A\n  override def class -> Type[Object] = Int\nend",
+        class,
+    );
+    err(
+        "class A\n  override def shareable? -> Bool = true\nend",
         &knows("shareable?"),
     );
     err(
-        "class A\n  def frozen? -> Bool = true\nend",
+        "class A\n  override def frozen? -> Bool = true\nend",
         &knows("frozen?"),
     );
     err("module M\n  def class -> Type[Object] = Int\nend", class);
@@ -2992,11 +2995,11 @@ fn nil_p_and_is_a_are_sealed() {
     // Types are narrowed by them: a definition of its own would let a
     // value of another type through.
     err(
-        "class Null\n  def nil? -> Bool = true\nend",
+        "class Null\n  override def nil? -> Bool = true\nend",
         "`nil?` cannot be redefined",
     );
     err(
-        "class Any\n  def is_a?(c: Class) -> Bool = true\nend",
+        "class Any\n  override def is_a?(c: Class) -> Bool = true\nend",
         "`is_a?` cannot be redefined",
     );
     err(
@@ -3011,7 +3014,7 @@ fn nil_p_and_is_a_are_sealed() {
     err("data P = (nil?: Bool)", "`nil?` cannot be redefined");
     // `equal?` is identity.
     err(
-        "class P\n  def equal?(o: Object) -> Bool = true\nend",
+        "class P\n  override def equal?(o: Object) -> Bool = true\nend",
         "`equal?` cannot be redefined: it is identity",
     );
     err(
@@ -3046,7 +3049,7 @@ fn closures_that_may_run_later_end_narrowings() {
     );
     // Implicit calls run it too (interpolation calls `to_s`).
     err(
-        "class C\n  var @r: (() -> Void)? = nil\n  def set(r: () -> Void) -> Void\n    @r = r\n    nil\n  end\n  def to_s -> String\n    if r = @r\n      r.call\n    end\n    \"c\"\n  end\nend\ndef f(x: Int | String, c: C) -> Int\n  c.set(-> { x = 5; nil })\n  x = \"s\"\n  if x.is_a?(String)\n    s = \"#{c}\"\n    p x.upcase\n  end\n  0\nend",
+        "class C\n  var @r: (() -> Void)? = nil\n  def set(r: () -> Void) -> Void\n    @r = r\n    nil\n  end\n  override def to_s -> String\n    if r = @r\n      r.call\n    end\n    \"c\"\n  end\nend\ndef f(x: Int | String, c: C) -> Int\n  c.set(-> { x = 5; nil })\n  x = \"s\"\n  if x.is_a?(String)\n    s = \"#{c}\"\n    p x.upcase\n  end\n  0\nend",
         "undefined method `upcase` for Int",
     );
     // A lambda made under a narrowing may run after the local changes.
@@ -3107,7 +3110,7 @@ fn an_anonymous_block_is_not_kept() {
     ok("def anon(&: () -> Void) -> Void = yield\ndef fwd(&: () -> Void) -> Void = anon(&)");
     // Whether a method keeps its block is part of its signature.
     err(
-        "class A\n  def run(&: () -> Void) -> Void = yield\nend\nclass B < A\n  def run(&blk: () -> Void) -> Void = nil\nend",
+        "class A\n  def run(&: () -> Void) -> Void = yield\nend\nclass B < A\n  override def run(&blk: () -> Void) -> Void = nil\nend",
         "`run` cannot keep its block",
     );
 }
@@ -3258,10 +3261,10 @@ fn calls_a_class_test_cannot_choose_are_errors() {
     );
     // (`B.k(x: Int = 0)` replaces `M.k` by the one pairing rule, an added
     // optional parameter: a common one, #536.)
-    ok("module M\n  def self.k -> Int = 1\nend\nclass A\n  include M\nend\nclass B < A\n  def self.k(x: Int = 0) -> Int = 2\nend\nclass C < A\nend\ndef f(t: Type[B] | Type[C]) -> Int = t.k\np f(C)");
+    ok("module M\n  def self.k -> Int = 1\nend\nclass A\n  include M\nend\nclass B < A\n  override def self.k(x: Int = 0) -> Int = 2\nend\nclass C < A\nend\ndef f(t: Type[B] | Type[C]) -> Int = t.k\np f(C)");
     // `M#k` overrides `S.k` on `A`, not on `Z`, which `S.k` does not reach.
     err(
-        "module M\n  def self.k -> String = \"M\"\nend\nclass S\n  def self.k -> String = \"S\"\nend\nclass A < S\n  include M\nend\nclass T < S\n  def self.k -> String = \"T\"\nend\nclass Z\n  include M\nend\ndef f(t: Type[T] | Type[Z]) -> String = t.k\np f(Z)",
+        "module M\n  def self.k -> String = \"M\"\nend\nclass S\n  def self.k -> String = \"S\"\nend\nclass A < S\n  include M\nend\nclass T < S\n  override def self.k -> String = \"T\"\nend\nclass Z\n  include M\nend\ndef f(t: Type[T] | Type[Z]) -> String = t.k\np f(Z)",
         "cannot tell at run time which `k` to call for Type[T] and Type[Z]: T.k or M.k",
     );
     // `&:k` on class objects whose class methods override no common one,
@@ -3294,7 +3297,7 @@ fn calls_a_class_test_cannot_choose_are_errors() {
         "module M\n  def self.me -> Self = new\nend\nclass A\n  include M\nend\nxs: Array[Type[A]] = [A]\nys: Array[Type[A]] = xs.map(&:me)",
         "`&:me` returns A but Type[A] was expected",
     );
-    ok("class S\n  def self.make -> S? = nil\n  private def self.k -> Int = 0\nend\nclass A < S\n  def self.make -> A = A.new\n  def self.k -> Int = 1\nend\nclass B < S\n  def self.make -> B = B.new\n  def self.k -> Int = 2\nend\nxs: Array[Type[A] | Type[B]] = [A, B]\nys: Array[A | B] = xs.map(&:make)\np xs.map(&:k)");
+    ok("class S\n  def self.make -> S? = nil\n  private def self.k -> Int = 0\nend\nclass A < S\n  override def self.make -> A = A.new\n  override def self.k -> Int = 1\nend\nclass B < S\n  override def self.make -> B = B.new\n  override def self.k -> Int = 2\nend\nxs: Array[Type[A] | Type[B]] = [A, B]\nys: Array[A | B] = xs.map(&:make)\np xs.map(&:k)");
     // `&:name` on values of a union, as the block: refused where a class
     // test cannot choose (two extensions of one class), or a member has
     // no such method; each member's visibility; the result any member's.
@@ -3318,7 +3321,7 @@ fn calls_a_class_test_cannot_choose_are_errors() {
     // `Type[B] | Type[C]` (common base `A.make`) and one on `Type[D]`,
     // outside A's hierarchy: no class method all of them override.
     err(
-        "class A\n  def self.make -> String = \"A\"\nend\nclass B < A\n  def self.make -> String = \"B\"\nend\nclass C < A\n  def self.make -> String = \"C\"\nend\nclass D\n  def self.make -> String = \"D\"\nend\ndef pick(i: Int) -> Array[Array[Type[B] | Type[C]]] | Array[Array[Type[D]]] = i > 0 ? [[B, C]] : [[D]]\npick(1).each { |xs| p xs.map { |c| c.make } }",
+        "class A\n  def self.make -> String = \"A\"\nend\nclass B < A\n  override def self.make -> String = \"B\"\nend\nclass C < A\n  override def self.make -> String = \"C\"\nend\nclass D\n  def self.make -> String = \"D\"\nend\ndef pick(i: Int) -> Array[Array[Type[B] | Type[C]]] | Array[Array[Type[D]]] = i > 0 ? [[B, C]] : [[D]]\npick(1).each { |xs| p xs.map { |c| c.make } }",
         "cannot tell at run time which `make` to call for Type[B] and Type[C]",
     );
     // A compound assignment on a union: refused as `o.w = o.w + 1` is,
@@ -3429,7 +3432,7 @@ fn equality_takes_an_object() {
         "class P\n  def same(o: P) -> Bool = true\n  alias == same\nend",
         "`==` takes one parameter of type `Object`",
     );
-    ok("class P\n  def ==(o: Object) -> Bool = o.is_a?(P)\n  def !=(o: Object) -> Bool = !(self == o)\nend");
+    ok("class P\n  override def ==(o: Object) -> Bool = o.is_a?(P)\n  override def !=(o: Object) -> Bool = !(self == o)\nend");
     // A class method or another name is free.
     ok("class P\n  def self.==(o: P) -> Bool = true\n  def eq(o: P) -> Bool = true\nend");
 }
@@ -3489,43 +3492,45 @@ fn what_runs_deinitialize_is_not_copied() {
 fn eq_comes_with_hash() {
     // Hash keys and Set members are compared by both.
     warns(
-        "class P\n  def ==(o: Object) -> Bool = true\nend",
+        "class P\n  override def ==(o: Object) -> Bool = true\nend",
         "`P` defines `==` but not `hash`",
     );
     warns(
-        "class P\n  def hash -> Int = 0\nend",
+        "class P\n  override def hash -> Int = 0\nend",
         "`P` defines `hash` but not `==`",
     );
-    no_warnings("class P\n  def ==(o: Object) -> Bool = true\n  def hash -> Int = 0\nend");
+    no_warnings(
+        "class P\n  override def ==(o: Object) -> Bool = true\n  override def hash -> Int = 0\nend",
+    );
     // What keys compare by decides (`World::key_methods`, #813). A
     // `hash(seed: Int)` is not the `hash` a key calls: beside an own `==`
     // the keys hash by the built-in one, and alone it defines no key
     // method.
     warns(
-        "class P\n  def ==(o: Object) -> Bool = true\n  def hash(seed: Int) -> Int = seed\nend",
+        "class P\n  override def ==(o: Object) -> Bool = true\n  def hash(seed: Int) -> Int = seed\nend",
         "`P` defines `==` but not `hash`",
     );
     no_warnings("class P\n  def hash(seed: Int) -> Int = seed\nend");
     // An abstract `==` compares nothing until implemented.
-    no_warnings("abstract class P\n  abstract def ==(o: Object) -> Bool\nend");
+    no_warnings("abstract class P\n  abstract override def ==(o: Object) -> Bool\nend");
     // The other one inherited from a superclass, or from a module included
     // directly or by an unconditional extension, goes with it.
-    no_warnings("class S\n  def ==(o: Object) -> Bool = true\n  def hash -> Int = 0\nend\nclass P < S\n  def ==(o: Object) -> Bool = false\nend");
-    no_warnings("module E\n  def ==(o: Object) -> Bool = true\nend\nclass P\n  include E\n  def hash -> Int = 0\nend");
-    no_warnings("module H\n  def hash -> Int = 0\nend\nclass P\n  def ==(o: Object) -> Bool = true\nend\nextension P\n  include H\nend");
+    no_warnings("class S\n  override def ==(o: Object) -> Bool = true\n  override def hash -> Int = 0\nend\nclass P < S\n  override def ==(o: Object) -> Bool = false\nend");
+    no_warnings("module E\n  def ==(o: Object) -> Bool = true\nend\nclass P\n  include E\n  override def hash -> Int = 0\nend");
+    no_warnings("module H\n  def hash -> Int = 0\nend\nclass P\n  override def ==(o: Object) -> Bool = true\nend\nextension P\n  include H\nend");
     // Not an extension's own `hash`, nor a scoped extension's: neither
     // takes part in dispatch, so keys hash by the built-in one.
     warns(
-        "class P\n  def ==(o: Object) -> Bool = true\nend\nextension P\n  def hash -> Int = 0\nend",
+        "class P\n  override def ==(o: Object) -> Bool = true\nend\nextension P\n  def hash -> Int = 0\nend",
         "`P` defines `==` but not `hash`",
     );
     warns(
-        "class P\n  def ==(o: Object) -> Bool = true\nend\nmodule Sc\n  extension P\n    def hash -> Int = 0\n  end\nend",
+        "class P\n  override def ==(o: Object) -> Bool = true\nend\nmodule Sc\n  extension P\n    def hash -> Int = 0\n  end\nend",
         "`P` defines `==` but not `hash`",
     );
     // A generic class as any other.
     warns(
-        "class P[T]\n  def ==(o: Object) -> Bool = true\nend",
+        "class P[T]\n  override def ==(o: Object) -> Bool = true\nend",
         "`P` defines `==` but not `hash`",
     );
 }
@@ -3603,7 +3608,7 @@ fn class_values_in_tests_and_patterns() {
     ok("def g(y: Object) -> Bool = y.is_a?(Class)\ndef g2(y: Object) -> Bool = y.is_a?(Type)\ndef g3(y: Object) -> Class? = y.as?(Type)\ndef h(y: Object) -> String = case y\n  in Type then y.name\n  else \"no\"\nend");
     // The bound's class methods come before `Type`'s own, as a class
     // object's do (and as the run time dispatches).
-    ok("class P\n  def self.name -> String = \"p\"\nend\ndef f[T <: P](t: Type[T]) -> String = t.name");
+    ok("class P\n  override def self.name -> String = \"p\"\nend\ndef f[T <: P](t: Type[T]) -> String = t.name");
     // `Class` is a type alias, so a pattern or `when` names `Type`.
     err(
         "k = 1.class\ncase k\nin Class then 1\nend",
@@ -3927,8 +3932,8 @@ fn a_data_types_fields_keep_their_narrowing_in_closures() {
 fn a_shareable_promise_holds_for_every_instance() {
     // A class that promises Shareable bounds the parameters its fields
     // use, so that every instance keeps the promise (docs/03).
-    err("class Counter\n  var @n: Int = 0\n  def bump -> Int\n    @n += 1\n    @n\n  end\n  def n -> Int = @n\nend\nmodule Sendable\n  include Shareable\n  def run -> Int = 0\nend\nclass Holder[S <: Counter]\n  include Sendable\n  @y: S\n  def initialize(@y: S)\n  end\n  def run -> Int = @y.bump\nend\ndef spread(x: Sendable) -> Int\n  ts = (1..4).map { Task.spawn { s = 0; 100000.times { s = x.run }; s } }\n  ts.map(&:await).sum\nend\nk = Counter.new\nspread(Holder[Counter].new(k))\np k.n\n", "its parameter `S` may be a non-Shareable type");
-    err("# A Shareable-promised class whose subclass hides a mutable object behind\n# a type parameter of its own (erased when the promise is checked).\nclass Counter\n  var @n: Int = 0\n  def bump -> Int\n    @n += 1\n    @n\n  end\n  def n -> Int = @n\nend\nclass Cell[T]\n  include Shareable\n  @x: T\n  def initialize(@x: T)\n  end\n  def run -> Int = 0\nend\nclass Sub[S <: Counter] < Cell[Int]\n  @y: S\n  def initialize(@y: S)\n    super(1)\n  end\n  def run -> Int = @y.bump\nend\ndef spread(x: Cell[Int]) -> Int\n  ts = (1..4).map do\n    Task.spawn do\n      s = 0\n      100000.times { s = x.run }\n      s\n    end\n  end\n  ts.map(&:await).sum\nend\nk = Counter.new\nspread(Sub[Counter].new(k))\np k.n\n", "its parameter `T` may be a non-Shareable type");
+    err("class Counter\n  var @n: Int = 0\n  def bump -> Int\n    @n += 1\n    @n\n  end\n  def n -> Int = @n\nend\nmodule Sendable\n  include Shareable\n  def run -> Int = 0\nend\nclass Holder[S <: Counter]\n  include Sendable\n  @y: S\n  def initialize(@y: S)\n  end\n  override def run -> Int = @y.bump\nend\ndef spread(x: Sendable) -> Int\n  ts = (1..4).map { Task.spawn { s = 0; 100000.times { s = x.run }; s } }\n  ts.map(&:await).sum\nend\nk = Counter.new\nspread(Holder[Counter].new(k))\np k.n\n", "its parameter `S` may be a non-Shareable type");
+    err("# A Shareable-promised class whose subclass hides a mutable object behind\n# a type parameter of its own (erased when the promise is checked).\nclass Counter\n  var @n: Int = 0\n  def bump -> Int\n    @n += 1\n    @n\n  end\n  def n -> Int = @n\nend\nclass Cell[T]\n  include Shareable\n  @x: T\n  def initialize(@x: T)\n  end\n  def run -> Int = 0\nend\nclass Sub[S <: Counter] < Cell[Int]\n  @y: S\n  def initialize(@y: S)\n    super(1)\n  end\n  override def run -> Int = @y.bump\nend\ndef spread(x: Cell[Int]) -> Int\n  ts = (1..4).map do\n    Task.spawn do\n      s = 0\n      100000.times { s = x.run }\n      s\n    end\n  end\n  ts.map(&:await).sum\nend\nk = Counter.new\nspread(Sub[Counter].new(k))\np k.n\n", "its parameter `T` may be a non-Shareable type");
     ok("module Sendable\n  include Shareable\nend\nclass Holder[S <: Shareable]\n  include Sendable\n  @y: S\n  def initialize(@y: S)\n  end\nend");
     // A collection is a `Shareable` only when its elements are.
     err("n = 0\nx: Shareable = [-> { n += 1; n }]\nch = Channel[Shareable].new(1)\nch.send(x)\np 0\n", "array elements have type () -> Int but Shareable was expected");
@@ -4149,7 +4154,7 @@ fn a_data_type_shareable_by_its_fields_is_a_shareable() {
     src.push_str("x: Shareable = K0.new(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)\n");
     ok(&src);
     // Known to the declaration's own checks (an override's result).
-    ok("data Point = (x: Int, y: Int)\nclass Base\n  def get -> Shareable = 1\nend\nclass Sub < Base\n  def get -> Point = Point.new(1, 2)\nend");
+    ok("data Point = (x: Int, y: Int)\nclass Base\n  def get -> Shareable = 1\nend\nclass Sub < Base\n  override def get -> Point = Point.new(1, 2)\nend");
 }
 
 #[test]
@@ -4634,7 +4639,7 @@ fn an_override_with_wider_parameters_keeps_the_result_and_block_types() {
     // (`rtworld::overridden_methods`): its result and block type are
     // checked as a same-parameter override's.
     err(
-        "class A\n  def f(x: Int) -> Int = x + 1\nend\nclass B < A\n  def f(x: Object) -> String = \"str\"\nend",
+        "class A\n  def f(x: Int) -> Int = x + 1\nend\nclass B < A\n  override def f(x: Object) -> String = \"str\"\nend",
         "`f` returns String but `A#f`, which it overrides, returns Int",
     );
     // (Not an override: a block or a class's type parameter of another
@@ -4649,16 +4654,16 @@ fn an_override_with_wider_parameters_keeps_the_result_and_block_types() {
     // reach.)
     ok("class A[T]\n  def f(x: T) -> T = x\nend\nclass B < A[Int]\n  def f(x: String) -> String = x\nend");
     err(
-        "class A\n  def f[U](x: U) -> U = x\nend\nclass B < A\n  def f(x: Int) -> String = \"s\"\nend",
+        "class A\n  def f[U](x: U) -> U = x\nend\nclass B < A\n  override def f(x: Int) -> String = \"s\"\nend",
         "`f` takes Int for `x` but `A#f`, which it overrides, is given U",
     );
     err(
-        "class A\n  def f(x: Int) -> Int = x\nend\nclass B < A\n  def f[V](x: Int) -> String = \"s\"\nend",
+        "class A\n  def f(x: Int) -> Int = x\nend\nclass B < A\n  override def f[V](x: Int) -> String = \"s\"\nend",
         "`f` returns String but `A#f`, which it overrides, returns Int",
     );
     // Class methods, a module's method over the superclass's, `Self`.
     err(
-        "class A\n  def self.make -> Int = 1\nend\nclass B < A\n  def self.make -> String = \"s\"\nend",
+        "class A\n  def self.make -> Int = 1\nend\nclass B < A\n  override def self.make -> String = \"s\"\nend",
         "`make` returns String but `A.make`, which it overrides, returns Int",
     );
     err(
@@ -4666,19 +4671,19 @@ fn an_override_with_wider_parameters_keeps_the_result_and_block_types() {
         "`f` returns String but `A#f`, which it overrides in `B`, which includes `M`, returns Int",
     );
     err(
-        "class A\n  def me -> Self = self\nend\nclass B < A\n  def me -> Int = 5\nend",
+        "class A\n  def me -> Self = self\nend\nclass B < A\n  override def me -> Int = 5\nend",
         "`me` returns Int but `A#me`, which it overrides, returns Self",
     );
     // A block the overridden method may go without, the override must too.
     err(
-        "class A\n  def each(&b: ((Int) -> Void)?) -> Void\n    b.call(1) if b\n  end\nend\nclass B < A\n  def each(&b: (Int) -> Void) -> Void\n    yield 2\n  end\nend",
+        "class A\n  def each(&b: ((Int) -> Void)?) -> Void\n    b.call(1) if b\n  end\nend\nclass B < A\n  override def each(&b: (Int) -> Void) -> Void\n    yield 2\n  end\nend",
         "`each` requires a block but `A#each`, which it overrides, may be called without one",
     );
     // A block whose result is dropped takes one of any result.
     ok("class A\n  def each(&blk: (Int) -> Int) -> Void\n    puts yield 1\n  end\nend\nclass B < A\n  def each(&blk: (Int) -> Void) -> Void\n    yield 2\n  end\nend");
     // A narrower result, and a block of a wider type (one giving any
     // Object takes one giving an Int), are fine.
-    ok("class A\n  def f(x: Int, &blk: (Int) -> Int) -> Object = yield x\nend\nclass B < A\n  def f(x: Object, &blk: (Int) -> Object) -> Int = 1\nend");
+    ok("class A\n  def f(x: Int, &blk: (Int) -> Int) -> Object = yield x\nend\nclass B < A\n  override def f(x: Object, &blk: (Int) -> Object) -> Int = 1\nend");
 }
 
 #[test]
@@ -4829,12 +4834,12 @@ fn an_extension_or_class_method_in_place_of_a_modules_keeps_its_types() {
     // A class method with a wider parameter overrides an included module's
     // as it would a superclass's (#494).
     err(
-        "module Named\n  def self.f(x: Int) -> Int = x\nend\nclass A\n  include Named\n  def self.f(x: Object) -> String = \"a\"\nend",
+        "module Named\n  def self.f(x: Int) -> Int = x\nend\nclass A\n  include Named\n  override def self.f(x: Object) -> String = \"a\"\nend",
         "`f` returns String but `Named.f`, which it overrides, returns Int",
     );
     // A class method overrides an extended module's concrete method too.
     err(
-        "module Named\n  def self.label -> Int = 1\nend\nclass Thing\n  include Named\n  def self.label -> String = \"s\"\nend",
+        "module Named\n  def self.label -> Int = 1\nend\nclass Thing\n  include Named\n  override def self.label -> String = \"s\"\nend",
         "`label` returns String but `Named.label`, which it overrides, returns Int",
     );
 }
@@ -4980,23 +4985,23 @@ fn a_class_method_cannot_take_a_receiver_naming_methods_place() {
         format!("`{owner}.{name}` would take the place of `{of}` on the class value, whose result ({ret}) names the class it is called on: a class method there would be checked for `{owner}` alone and inherited by its subclasses, for which it is wrong; give it another name or other parameters")
     };
     err(
-        "class A\n  def self.dup -> Type[A] = A\nend\nclass B < A\nend",
+        "class A\n  override def self.dup -> Type[A] = A\nend\nclass B < A\nend",
         &refused("A", "dup", "Object#dup", "Self"),
     );
     err(
-        "class A\n  def self.tap(&: (Type[A]) -> Void) -> Type[A] = A\nend",
+        "class A\n  override def self.tap(&: (Type[A]) -> Void) -> Type[A] = A\nend",
         &refused("A", "tap", "Object#tap", "Self"),
     );
     err(
-        "abstract class A\n  def self.dup -> Type[A] = A\nend",
+        "abstract class A\n  override def self.dup -> Type[A] = A\nend",
         &refused("A", "dup", "Object#dup", "Self"),
     );
     err(
-        "class G[X]\n  def self.dup -> Type[G[X]] = G[X]\nend",
+        "class G[X]\n  override def self.dup -> Type[G[X]] = G[X]\nend",
         &refused("G", "dup", "Object#dup", "Self"),
     );
     err(
-        "class A\n  def self.field_ref[U](name: Symbol) -> Meta::FieldRef[A, U] = raise \"x\"\nend",
+        "class A\n  override def self.field_ref[U](name: Symbol) -> Meta::FieldRef[A, U] = raise \"x\"\nend",
         &refused(
             "A",
             "field_ref",
@@ -5005,7 +5010,7 @@ fn a_class_method_cannot_take_a_receiver_naming_methods_place() {
         ),
     );
     // A module's: at the module, once.
-    let errs = diagnostics("module M\n  def self.dup -> Type[M] = M\nend\nclass A\n  include M\nend\nclass B\n  include M\nend");
+    let errs = diagnostics("module M\n  override def self.dup -> Type[M] = M\nend\nclass A\n  include M\nend\nclass B\n  include M\nend");
     assert_eq!(
         errs,
         vec![refused("M", "dup", "Object#dup", "Self")],
@@ -5015,7 +5020,7 @@ fn a_class_method_cannot_take_a_receiver_naming_methods_place() {
     ok("class A\n  def self.dup(n: Int) -> Int = n\n  def self.tap -> Int = 1\nend");
     ok("class A\nend\nextension A\n  def self.dup -> Type[A] = A\nend\nclass B < A\nend");
     ok("class A\n  def self.type -> Int = 42\nend");
-    ok("class A\n  def self.then[U](&: (Type[A]) -> U) -> U = yield(A)\nend");
+    ok("class A\n  override def self.then[U](&: (Type[A]) -> U) -> U = yield(A)\nend");
 }
 
 /// #944 with #950: `Type#cast?` and `#cast` return `T?` and `T`, which
@@ -5025,7 +5030,7 @@ fn a_class_method_cannot_take_a_receiver_naming_methods_place() {
 /// an overload.
 #[test]
 fn a_class_method_cannot_take_type_casts_place() {
-    let errs = diagnostics("class A\n  def self.cast?(value: Object) -> A? = A.new\n  def self.cast(value: Object) -> A = A.new\nend\nclass B < A\nend\ndef f[T](t: Type[T], v: Object) -> T = t.cast(v)\n");
+    let errs = diagnostics("class A\n  override def self.cast?(value: Object) -> A? = A.new\n  override def self.cast(value: Object) -> A = A.new\nend\nclass B < A\nend\ndef f[T](t: Type[T], v: Object) -> T = t.cast(v)\n");
     assert_eq!(errs.len(), 2, "{errs:?}");
     assert!(errs[0].starts_with("`A.cast?` would take the place of `Type#cast?` on the class value, whose result (T?) names the class it is called on"), "{errs:?}");
     assert!(errs[1].starts_with("`A.cast` would take the place of `Type#cast` on the class value, whose result (T) names the class it is called on"), "{errs:?}");
@@ -5210,7 +5215,7 @@ fn kernel_functions_are_no_methods() {
 fn an_override_keeps_the_names_callers_may_pass_by_keyword() {
     // tmp/repro/override-renames-positional.qz (docs/01 §3): a parameter
     // before `*` may be passed by keyword through the overridden method.
-    err("class A\n  def f(x: Int, *, k: Int = 0) -> String = \"A#f #{x}\"\nend\nclass B < A\n  def f(y: Int, *, k: Int = 0) -> String = \"B#f #{y}\"\nend\ndef call(a: A) -> String = a.f(x: 3)\nputs call(B.new)", "`f` renames parameter `x` to `y`; callers of `A#f`, which it overrides, may pass it as `x:`");
+    err("class A\n  def f(x: Int, *, k: Int = 0) -> String = \"A#f #{x}\"\nend\nclass B < A\n  override def f(y: Int, *, k: Int = 0) -> String = \"B#f #{y}\"\nend\ndef call(a: A) -> String = a.f(x: 3)\nputs call(B.new)", "`f` renames parameter `x` to `y`; callers of `A#f`, which it overrides, may pass it as `x:`");
     // An implementation too.
     err(
         "module M\n  abstract def size_of(item: Int) -> Int\nend\nclass C\n  include M\n  def size_of(x: Int) -> Int = x\nend",
@@ -5218,11 +5223,11 @@ fn an_override_keeps_the_names_callers_may_pass_by_keyword() {
     );
     // An operator takes no keyword argument (docs/01 §9), so its
     // parameters may be named anything.
-    ok("class P\n  @v: Int\n  def initialize(@v: Int)\n  end\n  def v -> Int = @v\n  def ==(o: Object) -> Bool = o.is_a?(P) && o.v == @v\n  def hash -> Int = @v\nend\np P.new(1) == P.new(1)");
+    ok("class P\n  @v: Int\n  def initialize(@v: Int)\n  end\n  def v -> Int = @v\n  override def ==(o: Object) -> Bool = o.is_a?(P) && o.v == @v\n  override def hash -> Int = @v\nend\np P.new(1) == P.new(1)");
     err("p 1.==(other: 1)", "`==` takes no keyword arguments");
     // A setter is called by assignment, and a `Kernel` function is bound
     // where it is called: neither's parameters are passed by name.
-    ok("class A\n  var @x: Int = 0\n  def x=(value: Int) -> Void\n    @x = value\n  end\nend\nclass B < A\n  def x=(v: Int) -> Void\n    @x = v\n  end\nend");
+    ok("class A\n  var @x: Int = 0\n  def x=(value: Int) -> Void\n    @x = value\n  end\nend\nclass B < A\n  override def x=(v: Int) -> Void\n    @x = v\n  end\nend");
     ok("class Logger\n  def rand(n: Int) -> Int = 4\n  def p(v: Int) -> Int = v\nend\nputs Logger.new.rand(3)");
     // A class method is named as one.
     err(
@@ -5248,10 +5253,10 @@ fn a_splat_may_fill_a_position_named_by_keyword() {
     );
     // An operator takes no keyword argument in `super` either.
     err(
-        "class Foo\n  def ==(other: Object) -> Bool = super(other: other)\n  def hash -> Int = 1\nend",
+        "class Foo\n  override def ==(other: Object) -> Bool = super(other: other)\n  override def hash -> Int = 1\nend",
         "`==` takes no keyword arguments",
     );
-    ok("class Foo\n  def ==(other: Object) -> Bool = super(other)\n  def hash -> Int = 1\nend");
+    ok("class Foo\n  override def ==(other: Object) -> Bool = super(other)\n  override def hash -> Int = 1\nend");
     // A splatted tuple has a known length: it cannot reach `b`.
     ok("def g(a: Int, b: Int = 0, *r: Int) -> Int = a + b\nt: [Int] = [1]\nputs g(*t, b: 2)");
     // Positionally, or a keyword-only parameter, it is fine.
@@ -5285,7 +5290,7 @@ fn the_module_extended_last_comes_first() {
 /// it from replacing each inherited method of its name.
 #[test]
 fn override_says_a_method_replaces_an_inherited_one() {
-    ok("module Describable\n  abstract def describe -> String\nend\nclass A\n  def f(x: Int) -> Int = x\n  def to_s -> String = \"A\"\n  def ==(other: Object) -> Bool = true\n  def hash -> Int = 0\n  def self.make -> Int = 1\n  def deinitialize -> Void\n  end\nend\nclass B < A\n  include Describable\n  override def f(x: Int) -> Int = x + 1\n  override def to_s -> String = \"B\"\n  override def ==(other: Object) -> Bool = false\n  private override def hash -> Int = 1\n  override def self.make -> Int = 2\n  override def self.name -> String = \"Bee\"\n  override def describe -> String = \"b\"\n  override def deinitialize -> Void\n    super\n  end\nend\nabstract class C < A\n  abstract override def f(x: Int) -> Int\nend");
+    ok("module Describable\n  abstract def describe -> String\nend\nclass A\n  def f(x: Int) -> Int = x\n  override def to_s -> String = \"A\"\n  override def ==(other: Object) -> Bool = true\n  override def hash -> Int = 0\n  def self.make -> Int = 1\n  def deinitialize -> Void\n  end\nend\nclass B < A\n  include Describable\n  override def f(x: Int) -> Int = x + 1\n  override def to_s -> String = \"B\"\n  override def ==(other: Object) -> Bool = false\n  private override def hash -> Int = 1\n  override def self.make -> Int = 2\n  override def self.name -> String = \"Bee\"\n  override def describe -> String = \"b\"\n  override def deinitialize -> Void\n    super\n  end\nend\nabstract class C < A\n  abstract override def f(x: Int) -> Int\nend");
     err(
         "class A\nend\nclass B < A\n  override def g -> Int = 1\nend",
         "`override def g`, but `B` inherits no method `g` to replace",
@@ -5388,12 +5393,12 @@ fn a_module_declares_no_initialize() {
 #[test]
 fn class_methods_override_types_methods() {
     err(
-        "class A\n  def self.name -> Int = 3\nend",
+        "class A\n  override def self.name -> Int = 3\nend",
         "`name` returns Int but `Type#name`, which it overrides, returns String",
     );
-    ok("class A\n  def self.name -> String = \"a\"\n  def self.inspect -> String = \"<A>\"\nend");
+    ok("class A\n  override def self.name -> String = \"a\"\n  override def self.inspect -> String = \"<A>\"\nend");
     // Another signature is an overload.
-    ok("class A\n  def self.name(x: Int) -> Int = x\n  def self.<=(o: Object) -> Bool = false\nend");
+    ok("class A\n  def self.name(x: Int) -> Int = x\n  override def self.<=(o: Object) -> Bool = false\nend");
     // The rules of `nil?`, `is_a?` and `equal?` hold on the class side; a
     // `==` of another signature is an overload, which nothing calls with
     // other values (equality_takes_an_object), and one of `Type#==`'s an
@@ -5454,7 +5459,7 @@ fn an_extended_module_overrides_the_superclass_class_method() {
     );
     // The class's own class method that overrides comes first: the
     // module's is not it.
-    ok("module M\n  def self.label -> Object = 42\nend\nclass Shape\n  def self.label -> String = \"shape\"\nend\nclass A < Shape\n  include M\n  def self.label -> String = \"a\"\nend");
+    ok("module M\n  def self.label -> Object = 42\nend\nclass Shape\n  def self.label -> String = \"shape\"\nend\nclass A < Shape\n  include M\n  override def self.label -> String = \"a\"\nend");
 }
 
 #[test]
@@ -5471,26 +5476,26 @@ fn a_bare_super_forwards_the_parameters_themselves() {
     let a = "class A\n  def f(x: Int) -> Int = x + 1\nend\n";
     // Not a variable hiding the parameter's name where the `super` is.
     err(
-        &format!("{a}class B < A\n  def f(x: Int?) -> Int\n    r = 0\n    [1].each do |i|\n      x := 50\n      r = super(...)\n    end\n    r\n  end\nend"),
+        &format!("{a}class B < A\n  override def f(x: Int?) -> Int\n    r = 0\n    [1].each do |i|\n      x := 50\n      r = super(...)\n    end\n    r\n  end\nend"),
         "argument `x` of f(x: Int) -> Int expects Int but found Int?",
     );
     err(
-        &format!("{a}class B < A\n  def f(x: Int?) -> Int\n    case 5\n    in Int => x then super(...)\n    end\n  end\nend"),
+        &format!("{a}class B < A\n  override def f(x: Int?) -> Int\n    case 5\n    in Int => x then super(...)\n    end\n  end\nend"),
         "argument `x` of f(x: Int) -> Int expects Int but found Int?",
     );
     err(
         &format!(
-            "{a}class B < A\n  def f(x: Int?) -> Int\n    [1].sum {{ |x| super(...) }}\n  end\nend"
+            "{a}class B < A\n  override def f(x: Int?) -> Int\n    [1].sum {{ |x| super(...) }}\n  end\nend"
         ),
         "argument `x` of f(x: Int) -> Int expects Int but found Int?",
     );
     // So one of another type there is fine.
-    ok(&format!("{a}class B < A\n  def f(x: Int) -> Int\n    r = 0\n    [1].each do |i|\n      x := \"s\"\n      r = super(...)\n    end\n    r\n  end\nend"));
+    ok(&format!("{a}class B < A\n  override def f(x: Int) -> Int\n    r = 0\n    [1].each do |i|\n      x := \"s\"\n      r = super(...)\n    end\n    r\n  end\nend"));
     // The parameter as assigned and narrowed there.
     ok(&format!(
-        "{a}class B < A\n  def f(x: Int?) -> Int\n    x = 5\n    super(...)\n  end\nend"
+        "{a}class B < A\n  override def f(x: Int?) -> Int\n    x = 5\n    super(...)\n  end\nend"
     ));
-    ok(&format!("{a}class B < A\n  def f(x: Int?) -> Int\n    if x\n      super(...)\n    else\n      0\n    end\n  end\nend"));
+    ok(&format!("{a}class B < A\n  override def f(x: Int?) -> Int\n    if x\n      super(...)\n    else\n      0\n    end\n  end\nend"));
 }
 
 #[test]
@@ -5516,7 +5521,7 @@ fn an_override_keeps_its_type_parameters_bounds_as_wide() {
         "`size_of` bounds its type parameter `T` by Shape",
     );
     // A bound every type meets narrows nothing.
-    ok("class A\n  def f[T](x: T) -> Int = 0\nend\nclass B < A\n  def f[T <: Object?](x: T) -> Int = 1\nend");
+    ok("class A\n  def f[T](x: T) -> Int = 0\nend\nclass B < A\n  override def f[T <: Object?](x: T) -> Int = 1\nend");
     // A superclass's method implementing an included module's abstract
     // one: their type parameters are matched in order.
     ok("module M\n  abstract def h[T <: Comparable[T]](x: T, y: T) -> Bool\nend\nclass A\n  def h[T <: Comparable[T]](x: T, y: T) -> Bool = x < y\nend\nclass C < A\n  include M\nend");
@@ -5530,7 +5535,7 @@ fn an_override_keeps_its_type_parameters_bounds_as_wide() {
         "`f` bounds its type parameter `T` by Square, but `M#f`, which it overrides, admits Shape",
     );
     // A wider bound, the same one (renamed), F-bounded, or none.
-    no_warnings(&format!("{shapes}class A\n  def f[T <: Square](x: T) -> Int = x.area\n  def g[T <: Shape](x: T) -> Int = x.area\n  def h[T <: Comparable[T]](x: T, y: T) -> Bool = x < y\n  def k[U >: Square](x: U) -> Int = 0\nend\nclass B < A\n  def f[T <: Shape](x: T) -> Int = x.area + 1\n  def g[U <: Shape](x: U) -> Int = x.area + 2\n  def h[T <: Comparable[T]](x: T, y: T) -> Bool = x > y\n  def k[U](x: U) -> Int = 1\nend"));
+    no_warnings(&format!("{shapes}class A\n  def f[T <: Square](x: T) -> Int = x.area\n  def g[T <: Shape](x: T) -> Int = x.area\n  def h[T <: Comparable[T]](x: T, y: T) -> Bool = x < y\n  def k[U >: Square](x: U) -> Int = 0\nend\nclass B < A\n  override def f[T <: Shape](x: T) -> Int = x.area + 1\n  override def g[U <: Shape](x: U) -> Int = x.area + 2\n  override def h[T <: Comparable[T]](x: T, y: T) -> Bool = x > y\n  override def k[U](x: U) -> Int = 1\nend"));
 }
 
 #[test]
@@ -5649,7 +5654,7 @@ fn class_objects_a_class_test_cannot_tell_apart() {
     );
     // A member's own class method overriding `Type`'s of the name: the
     // receiver's own runs, as on a `Type` receiver (#562), no error.
-    ok("class P\n  def self.name -> String = \"custom\"\nend\nclass Q\nend\ndef w(c: Type[P] | Type[Q]) -> String = c.name\nputs w(P)");
+    ok("class P\n  override def self.name -> String = \"custom\"\nend\nclass Q\nend\ndef w(c: Type[P] | Type[Q]) -> String = c.name\nputs w(P)");
     // In a block checked once per member, `Type[T]` is a class object too.
     err(
         "class A\n  def self.k(x: Int) -> String = \"a\"\nend\nclass Q\n  def self.k(x: Int) -> String = \"q\"\nend\ndef u[T <: A](c: Type[T] | Type[Q]) -> String = c.then { |x| x.k(1) }",
@@ -5911,7 +5916,7 @@ fn a_modules_static_def_reaches_its_methods_from_a_block_with_another_receiver()
 fn a_narrowed_type_parameter_has_the_classs_overrides() {
     // `T & Sub`: `v.k` is `Sub#k` (an `Int`), not the bound's (`Object`).
     let classes =
-        "class Kind\n  def k -> Object = 1\nend\nclass Sub < Kind\n  def k -> Int = 2\nend\n";
+        "class Kind\n  def k -> Object = 1\nend\nclass Sub < Kind\n  override def k -> Int = 2\nend\n";
     ok(&format!("{classes}def f[T <: Kind](v: T) -> Int\n  if v in Sub\n    v.k + 1\n  else\n    0\n  end\nend"));
     err(
         &format!("{classes}def f[T <: Kind](v: T) -> Int\n  v.k + 1\nend"),
@@ -5925,7 +5930,7 @@ fn a_narrowed_type_parameter_has_the_classs_overrides() {
     ok("module M\n  def m -> Int = 7\nend\nclass Foo\n  def m -> Object = 1\nend\ndef f[T <: M](v: T) -> Int\n  if v in Foo\n    v.m + 1\n  else\n    0\n  end\nend");
     // The tested module includes one the bound class includes and
     // overrides: the class's override before the shared module's method.
-    ok("module Y\n  def m -> Object = 1\nend\nmodule C\n  include Y\nend\nclass X\n  include Y\n  def m -> Int = 5\nend\ndef f[T <: X](v: T) -> Int\n  if v in C\n    v.m + 1\n  else\n    0\n  end\nend");
+    ok("module Y\n  def m -> Object = 1\nend\nmodule C\n  include Y\nend\nclass X\n  include Y\n  override def m -> Int = 5\nend\ndef f[T <: X](v: T) -> Int\n  if v in C\n    v.m + 1\n  else\n    0\n  end\nend");
     // Two modules the tested class includes, in its order; and `Object`
     // including a module (not below `Object` for the order).
     ok("module M1\n  def m -> Object = 1\nend\nmodule M2\n  def m -> Int = 2\nend\nclass C\n  include M1\n  include M2\nend\ndef f[T <: M1](v: T) -> Int\n  if v in C\n    v.m + 1\n  else\n    0\n  end\nend");
@@ -5998,7 +6003,7 @@ fn a_type_parameter_cannot_have_a_builtin_types_name() {
 fn class_objects_whose_class_methods_override_one() {
     // `Type[Kind] | Type[T]` in a block checked per member: called as
     // `Kind.k`, which the receiver's own overrides.
-    let classes = "class Kind\n  def self.k -> String = \"kind\"\nend\nclass SubKind < Kind\n  def self.k -> String = \"sub\"\nend\n";
+    let classes = "class Kind\n  def self.k -> String = \"kind\"\nend\nclass SubKind < Kind\n  override def self.k -> String = \"sub\"\nend\n";
     ok(&format!(
         "{classes}def f[T <: SubKind](c: Type[Kind] | Type[T]) -> String = c.then {{ |x| x.k }}"
     ));
@@ -6009,7 +6014,7 @@ fn class_objects_whose_class_methods_override_one() {
     );
     // (An added optional parameter is an override by the one pairing rule,
     // #536: `SubKind.k` replaces `Kind.k`.)
-    ok("class Kind\n  def self.k -> String = \"kind\"\nend\nclass SubKind < Kind\n  def self.k(x: Int = 1) -> String = \"sub\"\nend\ndef f[T <: SubKind](c: Type[Kind] | Type[T]) -> String = c.then { |x| x.k }");
+    ok("class Kind\n  def self.k -> String = \"kind\"\nend\nclass SubKind < Kind\n  override def self.k(x: Int = 1) -> String = \"sub\"\nend\ndef f[T <: SubKind](c: Type[Kind] | Type[T]) -> String = c.then { |x| x.k }");
     // Extensions' class methods (found by name only where active): refused.
     err(
         "class Kind\nend\nclass SubKind < Kind\nend\nmodule Ext\n  extension Kind\n    def self.e -> String = \"k\"\n  end\n  extension SubKind\n    def self.e -> String = \"s\"\n  end\nend\nusing Ext\ndef f[T <: SubKind](c: Type[Kind] | Type[T]) -> String = c.then { |x| x.e }",
@@ -6021,11 +6026,11 @@ fn class_objects_whose_class_methods_override_one() {
 fn an_override_keeps_the_defaults() {
     // A call through the overridden method may leave the argument out.
     err(
-        "class A\n  def k(x: Int = 1) -> Int = x\nend\nclass B < A\n  def k(x: Int) -> Int = x\nend",
+        "class A\n  def k(x: Int = 1) -> Int = x\nend\nclass B < A\n  override def k(x: Int) -> Int = x\nend",
         "`k(x: Int)` overrides `A#k(x: Int = ...)` but drops the default of `x`",
     );
     err(
-        "class A\n  def self.c(y: String = \"s\") -> String = y\nend\nclass B < A\n  def self.c(y: String) -> String = y\nend",
+        "class A\n  def self.c(y: String = \"s\") -> String = y\nend\nclass B < A\n  override def self.c(y: String) -> String = y\nend",
         "`c(y: String)` overrides `A.c(y: String = ...)` but drops the default of `y`",
     );
     err(
@@ -6033,11 +6038,11 @@ fn an_override_keeps_the_defaults() {
         "`m(x: Int)` overrides `Abs#m(x: Int = ...)` but drops the default of `x`",
     );
     err(
-        "module Ext\n  def self.e(x: Int = 1) -> Int = x\nend\nclass Ex\n  include Ext\n  def self.e(x: Int) -> Int = x\nend",
+        "module Ext\n  def self.e(x: Int = 1) -> Int = x\nend\nclass Ex\n  include Ext\n  override def self.e(x: Int) -> Int = x\nend",
         "`e(x: Int)` overrides `Ext.e(x: Int = ...)` but drops the default of `x`",
     );
     // Another value, or a default added: kept.
-    ok("class A\n  def k(x: Int = 1) -> Int = x\nend\nclass B < A\n  def k(x: Int = 7) -> Int = x\nend\nclass D\n  def k(x: Int) -> Int = x\nend\nclass E < D\n  def k(x: Int = 4) -> Int = x\nend");
+    ok("class A\n  def k(x: Int = 1) -> Int = x\nend\nclass B < A\n  override def k(x: Int = 7) -> Int = x\nend\nclass D\n  def k(x: Int) -> Int = x\nend\nclass E < D\n  override def k(x: Int = 4) -> Int = x\nend");
 }
 
 #[test]
@@ -6072,7 +6077,7 @@ fn a_symbol_procedure_on_class_objects_follows_the_blocks_rule() {
         "cannot tell at run time which `k` `&:k` calls: M.k or B.k",
     );
     // One they all override: called as it.
-    ok("class Base\n  def self.k -> String = \"b\"\nend\nclass Sub < Base\n  def self.k -> String = \"s\"\nend\ndef f[T <: Sub](t: Type[T], base: Bool) -> String\n  c: Type[T] | Type[Base] = base ? Base : t\n  c.then(&:k)\nend");
+    ok("class Base\n  def self.k -> String = \"b\"\nend\nclass Sub < Base\n  override def self.k -> String = \"s\"\nend\ndef f[T <: Sub](t: Type[T], base: Bool) -> String\n  c: Type[T] | Type[Base] = base ? Base : t\n  c.then(&:k)\nend");
 }
 
 #[test]
@@ -6224,37 +6229,37 @@ fn super_in_a_class_method_override_reaches_the_parents_new() {
     // `super` runs the parent's `new` with the subclass for `self`.
     let two = "class Two\n  @n: Int\n  def initialize(@n: Int); end\n  def self.mk(n: Int) -> Self = new(n)\n  def self.via(n: Int) -> Self = build(n)\n  def self.build(n: Int) -> Self = new(n)\nend\n";
     err(
-        &format!("{two}class Sub < Two\n  def initialize(s: String); @n = 0; end\n  def self.mk(n: Int) -> Self = super(...)\n  def self.build(n: Int) -> Self = new(\"b\")\n  def self.via(n: Int) -> Self = new(\"v\")\nend"),
+        &format!("{two}class Sub < Two\n  def initialize(s: String); @n = 0; end\n  override def self.mk(n: Int) -> Self = super(...)\n  override def self.build(n: Int) -> Self = new(\"b\")\n  override def self.via(n: Int) -> Self = new(\"v\")\nend"),
         "`super` in `Sub.mk` runs `new` in `Two.mk` with `Sub` for `self`, but `Sub#initialize` does not take its arguments",
     );
     // Inside a block too.
     err(
-        &format!("{two}class Sub < Two\n  def initialize(s: String); @n = 0; end\n  def self.mk(n: Int) -> Self\n    f = -> {{ super(n) }}\n    f.call\n  end\n  def self.build(n: Int) -> Self = new(\"b\")\n  def self.via(n: Int) -> Self = new(\"v\")\nend"),
+        &format!("{two}class Sub < Two\n  def initialize(s: String); @n = 0; end\n  override def self.mk(n: Int) -> Self\n    f = -> {{ super(n) }}\n    f.call\n  end\n  override def self.build(n: Int) -> Self = new(\"b\")\n  override def self.via(n: Int) -> Self = new(\"v\")\nend"),
         "`super` in `Sub.mk`",
     );
     // Through another class method (`via` calls `build`): `build`'s `new`.
     err(
-        &format!("{two}class Sub < Two\n  def initialize(s: String); @n = 0; end\n  def self.mk(n: Int) -> Self = new(\"m\")\n  def self.via(n: Int) -> Self = super(...)\nend"),
+        &format!("{two}class Sub < Two\n  def initialize(s: String); @n = 0; end\n  override def self.mk(n: Int) -> Self = new(\"m\")\n  override def self.via(n: Int) -> Self = super(...)\nend"),
         "`Sub#initialize` does not take the arguments of `new` in `Two.build`",
     );
     // The override among overloads: by signature, any `super` of them.
     err(
-        &format!("{two}class Sub < Two\n  def initialize(s: String); @n = 0; end\n  def self.mk(s: String) -> Self = new(s)\n  def self.mk(n: Int) -> Self = super(...)\n  def self.build(n: Int) -> Self = new(\"b\")\n  def self.via(n: Int) -> Self = new(\"v\")\nend"),
+        &format!("{two}class Sub < Two\n  def initialize(s: String); @n = 0; end\n  def self.mk(s: String) -> Self = new(s)\n  override def self.mk(n: Int) -> Self = super(...)\n  override def self.build(n: Int) -> Self = new(\"b\")\n  override def self.via(n: Int) -> Self = new(\"v\")\nend"),
         "`super` in `Sub.mk`",
     );
     // Another signature only: no override, the method is reached.
     err(
-        &format!("{two}class Sub < Two\n  def initialize(s: String); @n = 0; end\n  def self.mk(s: String) -> Self = new(s)\n  def self.build(n: Int) -> Self = new(\"b\")\n  def self.via(n: Int) -> Self = new(\"v\")\nend"),
+        &format!("{two}class Sub < Two\n  def initialize(s: String); @n = 0; end\n  def self.mk(s: String) -> Self = new(s)\n  override def self.build(n: Int) -> Self = new(\"b\")\n  override def self.via(n: Int) -> Self = new(\"v\")\nend"),
         "`Sub#initialize` does not take the arguments of `new` in `Two.mk`",
     );
     // An override as the runtime has one (a generic parent's `T`
     // substituted, a wider parameter, one added with a default): the
     // method is not reached, no `super`: accepted.
-    ok("class Box[T]\n  @x: T\n  def initialize(@x: T); end\n  def self.mk(v: T) -> Self = new(v)\nend\nclass IntBox < Box[Int]\n  def initialize(s: String, v: Int); @x = v; end\n  def self.mk(v: Int) -> Self = new(\"i\", v)\nend");
-    ok(&format!("{two}class Sub < Two\n  def initialize(s: String); @n = 0; end\n  def self.mk(n: Int | String, k: Int = 1) -> Self = new(\"w\")\n  def self.build(n: Int) -> Self = new(\"b\")\n  def self.via(n: Int) -> Self = new(\"v\")\nend"));
+    ok("class Box[T]\n  @x: T\n  def initialize(@x: T); end\n  def self.mk(v: T) -> Self = new(v)\nend\nclass IntBox < Box[Int]\n  def initialize(s: String, v: Int); @x = v; end\n  override def self.mk(v: Int) -> Self = new(\"i\", v)\nend");
+    ok(&format!("{two}class Sub < Two\n  def initialize(s: String); @n = 0; end\n  override def self.mk(n: Int | String, k: Int = 1) -> Self = new(\"w\")\n  override def self.build(n: Int) -> Self = new(\"b\")\n  override def self.via(n: Int) -> Self = new(\"v\")\nend"));
     // An overload that fits, or no `super`: accepted.
-    ok(&format!("{two}class Sub < Two\n  def initialize(s: String); @n = 0; end\n  def initialize(@n: Int); end\n  def self.mk(n: Int) -> Self = super(...)\nend"));
-    ok(&format!("{two}class Sub < Two\n  def initialize(s: String); @n = 0; end\n  def self.mk(n: Int) -> Self = new(\"m\")\n  def self.build(n: Int) -> Self = new(\"b\")\n  def self.via(n: Int) -> Self = new(\"v\")\nend"));
+    ok(&format!("{two}class Sub < Two\n  def initialize(s: String); @n = 0; end\n  def initialize(@n: Int); end\n  override def self.mk(n: Int) -> Self = super(...)\nend"));
+    ok(&format!("{two}class Sub < Two\n  def initialize(s: String); @n = 0; end\n  override def self.mk(n: Int) -> Self = new(\"m\")\n  override def self.build(n: Int) -> Self = new(\"b\")\n  override def self.via(n: Int) -> Self = new(\"v\")\nend"));
 }
 
 #[test]
@@ -6263,7 +6268,7 @@ fn the_both_receivers_warning_is_for_different_declarations() {
     no_warnings("class Outer\n  def run -> String\n    \"abc\".instance_exec { to_s }\n  end\nend");
     // The enclosing class's own `to_s` is hidden by the receiver's.
     warns(
-        "class Holder\n  def to_s -> String = \"holder\"\n  def go -> String = \"s\".instance_exec { to_s }\nend",
+        "class Holder\n  override def to_s -> String = \"holder\"\n  def go -> String = \"s\".instance_exec { to_s }\nend",
         "`to_s` is a method of both the block's receiver String and the enclosing Holder",
     );
     // Two classes' own methods of one name.
@@ -6345,7 +6350,7 @@ fn a_block_given_to_a_union_receiver_resolves_its_calls_one_way() {
         "resolves to `A#foo(Int)` for HA and to `M#foo(Float)` for HM",
     );
     // An override on a subclass: chosen by the receiver's class.
-    ok("class Base\n  def foo -> String = \"base\"\nend\nclass Sub < Base\n  def foo -> String = \"sub\"\nend\nclass HS\n  def with(&b: Sub.() -> String) -> String = Sub.new.instance_exec(&b)\nend\nclass HB\n  def with(&b: Base.() -> String) -> String = Base.new.instance_exec(&b)\nend\nclass Runner\n  def run(h: HS | HB) -> String = h.with { foo }\nend\n");
+    ok("class Base\n  def foo -> String = \"base\"\nend\nclass Sub < Base\n  override def foo -> String = \"sub\"\nend\nclass HS\n  def with(&b: Sub.() -> String) -> String = Sub.new.instance_exec(&b)\nend\nclass HB\n  def with(&b: Base.() -> String) -> String = Base.new.instance_exec(&b)\nend\nclass Runner\n  def run(h: HS | HB) -> String = h.with { foo }\nend\n");
     // Falling through from a receiver block inside to the method's `self`
     // for one member, to the block's own (`P`, no `both`) for another.
     err(
@@ -6356,7 +6361,7 @@ fn a_block_given_to_a_union_receiver_resolves_its_calls_one_way() {
     // whose block has none: both read that `self`.
     ok("class P\n  def bar -> String = \"p\"\nend\nclass Q\n  def baz -> String = \"q\"\nend\nclass HB\n  def with(&b: Q.() -> String) -> String = Q.new.instance_exec(&b)\nend\nclass HC\n  def with(&b: () -> String) -> String = b.call\nend\nclass Runner\n  def foo -> String = \"runner\"\n  def run(h: HC | HB) -> String = h.with { foo }\nend\n");
     // An override of a generic superclass's method (`Base[Int]#foo(T)`).
-    ok("class Base[T]\n  @v: T\n  def initialize(@v: T)\n  end\n  def foo(x: T) -> String = \"base\"\nend\nclass Runner < Base[Int]\n  def initialize\n    super(1)\n  end\n  def foo(x: Int) -> String = \"runner\"\n  def run(h: HC | HA) -> String = h.with { foo(2) }\nend\nclass HA\n  def with(&b: Base[Int].() -> String) -> String = Base[Int].new(5).instance_exec(&b)\nend\nclass HC\n  def with(&b: () -> String) -> String = b.call\nend\n");
+    ok("class Base[T]\n  @v: T\n  def initialize(@v: T)\n  end\n  def foo(x: T) -> String = \"base\"\nend\nclass Runner < Base[Int]\n  def initialize\n    super(1)\n  end\n  override def foo(x: Int) -> String = \"runner\"\n  def run(h: HC | HA) -> String = h.with { foo(2) }\nend\nclass HA\n  def with(&b: Base[Int].() -> String) -> String = Base[Int].new(5).instance_exec(&b)\nend\nclass HC\n  def with(&b: () -> String) -> String = b.call\nend\n");
     // In the block of a call that fell through: the function for one
     // member, `P#foo` for the other.
     err(
@@ -6501,7 +6506,7 @@ fn an_extensions_equality_is_an_ordinary_method() {
     // A class's own `==`/`!=` keep the rule: one `Object` parameter,
     // a `Bool` result.
     err(
-        "class Cond\nend\nclass A\n  def ==(other: Object) -> Cond = Cond.new\nend",
+        "class Cond\nend\nclass A\n  override def ==(other: Object) -> Cond = Cond.new\nend",
         "`==` returns Cond but `Object#==`, which it overrides, returns Bool",
     );
     err(
@@ -6525,7 +6530,7 @@ fn an_extensions_equality_is_an_ordinary_method() {
     // rule A (#636), and no witness to check as an override (#665's
     // decision (α)).
     err(
-        "class Cond\nend\nabstract class Base\n  abstract def ==(other: Object) -> Bool\n  def hash -> Int = 0\nend\nextension Shape\n  def ==(other: String) -> Cond = Cond.new\nend\nclass Shape < Base\nend",
+        "class Cond\nend\nabstract class Base\n  abstract override def ==(other: Object) -> Bool\n  override def hash -> Int = 0\nend\nextension Shape\n  def ==(other: String) -> Cond = Cond.new\nend\nclass Shape < Base\nend",
         "`Shape` has `Base#==` from its superclass `Base`, so it is implemented in `Shape` (its own methods, includes or superclasses), not by a top-level `extension Shape`'s method",
     );
 }
@@ -6542,7 +6547,7 @@ fn an_override_keeps_self() {
         "`twice` returns C but `Base#twice`, which it overrides, returns Self: write `Self` where it says `Self`",
     );
     ok(&format!(
-        "{base}class C < Base\n  def twice -> Self = self\nend"
+        "{base}class C < Base\n  override def twice -> Self = self\nend"
     ));
     // A block's parameter.
     err(
@@ -6550,7 +6555,7 @@ fn an_override_keeps_self() {
         "takes a block of type (C) -> Void but `Base#each_me`, which it overrides, is given one of type (Self) -> Void: write `Self`",
     );
     ok(&format!(
-        "{base}class C < Base\n  def each_me(&: (Self) -> Void) -> Void = yield(self)\nend"
+        "{base}class C < Base\n  override def each_me(&: (Self) -> Void) -> Void = yield(self)\nend"
     ));
     // A module's method, implemented.
     let dup = "module Dup\n  abstract def dup2 -> Self\nend\n";
@@ -6605,7 +6610,7 @@ fn an_override_keeps_self() {
 fn self_new_in_instance_methods() {
     let base = "class Base\n  @n: Int\n  def initialize(@n: Int); end\n  def twice -> Self = Self.new(@n * 2)\nend\n";
     // A `-> Self` override whose body is `Self.new(...)`.
-    ok(&format!("{base}class C < Base\n  def twice -> Self = Self.new(3)\nend\nclass D < C\nend\ny: D = D.new(1).twice"));
+    ok(&format!("{base}class C < Base\n  override def twice -> Self = Self.new(3)\nend\nclass D < C\nend\ny: D = D.new(1).twice"));
     // An incompatible `initialize` is refused at the subclass.
     err(
         &format!("{base}class Bad < Base\n  @s: String\n  def initialize(@s: String)\n    super(1)\n  end\nend"),
@@ -6613,7 +6618,7 @@ fn self_new_in_instance_methods() {
     );
     // A compatible one (an optional parameter added), or an override.
     ok(&format!("{base}class Fine < Base\n  @s: String\n  def initialize(n: Int, s: String = \"x\")\n    @s = s\n    super(n)\n  end\nend"));
-    ok(&format!("{base}class Over < Base\n  @s: String\n  def initialize(@s: String)\n    super(1)\n  end\n  def twice -> Self = self\nend"));
+    ok(&format!("{base}class Over < Base\n  @s: String\n  def initialize(@s: String)\n    super(1)\n  end\n  override def twice -> Self = self\nend"));
     // The arguments are checked against the class's `initialize`.
     err(
         "class Base\n  @n: Int\n  def initialize(@n: Int); end\n  def bad -> Self = Self.new(\"x\")\nend",
@@ -6725,13 +6730,13 @@ fn deinitialize_cannot_be_called() {
     // the release.
     err(
         &format!(
-            "{class}class L < K\n  def deinitialize -> Void\n    3.times {{ super }}\n  end\nend\n"
+            "{class}class L < K\n  override def deinitialize -> Void\n    3.times {{ super }}\n  end\nend\n"
         ),
         "`super` in `deinitialize` must be called directly, not from a block or lambda",
     );
     // `super` in a `deinitialize` chains the parent's; a class method of
     // the name is an ordinary one.
-    ok(&format!("{class}class L < K\n  def deinitialize -> Void\n    puts \"l\"\n    super\n  end\nend\nK.deinitialize\n"));
+    ok(&format!("{class}class L < K\n  override def deinitialize -> Void\n    puts \"l\"\n    super\n  end\nend\nK.deinitialize\n"));
 }
 
 #[test]
@@ -6740,7 +6745,7 @@ fn super_runs_once_per_path() {
     // a path is an error; one per branch is fine.
     let class = |init: &str, deinit: &str| {
         format!(
-            "class P\n  @a: Int\n  def initialize(@a: Int); end\n  def deinitialize -> Void = puts \"p\"\nend\nclass C < P\n  def initialize(x: Int)\n    {init}\n  end\n  def deinitialize -> Void\n    {deinit}\n  end\nend\n"
+            "class P\n  @a: Int\n  def initialize(@a: Int); end\n  def deinitialize -> Void = puts \"p\"\nend\nclass C < P\n  def initialize(x: Int)\n    {init}\n  end\n  override def deinitialize -> Void\n    {deinit}\n  end\nend\n"
         )
     };
     let again = "runs the parent's `initialize` once: it is already called on this path";
@@ -6880,7 +6885,7 @@ fn a_block_whose_receiver_is_a_union_resolves_its_calls_one_way() {
 fn an_own_override_hides_the_inherited_method_at_a_call() {
     // A keyword superset overrides (docs/01 §3): a call both fit runs it
     // (#436); a partial overlap is no override, and still a tie.
-    ok("class Base\n  def with(*, a: Int = 0, b: Int = 0) -> String = \"b\"\nend\nclass A < Base\n  def with(*, a: Int = 0, b: Int = 0, c: Int = 0) -> String = \"a\"\nend\ns: String = A.new.with(a: 1)\n");
+    ok("class Base\n  def with(*, a: Int = 0, b: Int = 0) -> String = \"b\"\nend\nclass A < Base\n  override def with(*, a: Int = 0, b: Int = 0, c: Int = 0) -> String = \"a\"\nend\ns: String = A.new.with(a: 1)\n");
     err(
         "class Base\n  def part(*, a: Int = 0, b: Int = 0) -> String = \"b\"\nend\nclass A < Base\n  def part(*, a: Int = 0, c: Int = 0) -> String = \"a\"\nend\ns: String = A.new.part(a: 1)\n",
         "the call of `part` is ambiguous",
@@ -6929,7 +6934,7 @@ fn bang_sugar_only_on_immutable_receivers() {
     );
     // A union with a mutable member takes no sugar.
     err(
-        "class C\n  var @n: Int = 0\n  def to_s -> String = \"c\"\nend\nu: C | String = \"a\"\nu = C.new if u.size > 5\nu.to_s!\n",
+        "class C\n  var @n: Int = 0\n  override def to_s -> String = \"c\"\nend\nu: C | String = \"a\"\nu = C.new if u.size > 5\nu.to_s!\n",
         "undefined method `to_s!` for C",
     );
     // A union whose mutable member has its own `foo!` and immutable one
@@ -7014,7 +7019,7 @@ fn a_class_object_call_checks_alike_alone_and_after_another_member() {
     // refused after a `Type[B] | Type[C]` check of the same call (a block
     // checked once per member of `H1 | H2[X]`): a type parameter's class
     // object is now taken as its bound's, whatever the order.
-    let head = "module M\n  def self.k -> String = \"M#k\"\nend\nclass Base\n  include M\nend\nclass B < Base\n  def self.k -> String = \"B.k\"\nend\nclass C < Base\n  def self.k -> String = \"C.k\"\nend\nclass E\n  include M\nend\nclass H1\n  def run(&blk: (Type[B] | Type[C]) -> String) -> String = blk.call(C)\nend\nclass H2[T <: Base]\n  def run(&blk: (Type[E] | Type[T]) -> String) -> String = blk.call(E)\nend\n";
+    let head = "module M\n  def self.k -> String = \"M#k\"\nend\nclass Base\n  include M\nend\nclass B < Base\n  override def self.k -> String = \"B.k\"\nend\nclass C < Base\n  override def self.k -> String = \"C.k\"\nend\nclass E\n  include M\nend\nclass H1\n  def run(&blk: (Type[B] | Type[C]) -> String) -> String = blk.call(C)\nend\nclass H2[T <: Base]\n  def run(&blk: (Type[E] | Type[T]) -> String) -> String = blk.call(E)\nend\n";
     // (A module listed first among the bounds: the class bound counts,
     // as for the lookup.)
     let head = head
@@ -7054,7 +7059,7 @@ fn include_brings_a_modules_class_methods() {
         "module Make\n  def self.make -> Self = new\nend\nclass A\n  include Make\n  def initialize(x: Int)\n  end\nend",
         "`A#initialize` does not take the arguments of `new` in `Make.make`, which `A` inherits: keep the parameters of `Object#initialize`",
     );
-    ok("module Make\n  def self.make -> Self = new\nend\nclass A\n  include Make\n  def initialize(x: Int)\n  end\n  def self.make -> Self = new(1)\nend");
+    ok("module Make\n  def self.make -> Self = new\nend\nclass A\n  include Make\n  def initialize(x: Int)\n  end\n  override def self.make -> Self = new(1)\nend");
     // A class method that depends on the includer is not called on the
     // module itself; one that does not is (a namespace function).
     let module = "module Make\n  abstract def self.kind -> String\n  def self.make -> Self = new\n  def self.build -> Int\n    new\n    1\n  end\n  def self.describe -> String = \"a #{kind}\"\n  def self.twice -> String = describe * 2\n  def self.hello -> String = \"hello\"\nend\nclass A\n  include Make\n  def self.kind -> String = \"A\"\nend\n";
@@ -7179,7 +7184,7 @@ fn a_class_method_replacing_a_class_def_method_is_checked_as_its_override() {
     // signature of a `Meta::ClassDef` method (a static def's `self`)
     // overrides it, as one of `Type`'s does.
     err(
-        "class Post\n  def self.doc(text: String, n: Int = 0) -> Int = 42\nend",
+        "class Post\n  override def self.doc(text: String, n: Int = 0) -> Int = 42\nend",
         "`doc` returns Int but `Meta::ClassDef#doc`, which it overrides, returns Void",
     );
     // Another signature is an overload.
@@ -7232,7 +7237,7 @@ fn a_classs_own_method_over_a_conditional_extensions_module_is_checked() {
     // `Meta::ClassDef`'s: paired, and (since #950, its result naming the
     // receiver) refused at the module.
     err(
-        "module M\n  def self.method_ref[P](name: Symbol) -> Meta::Method[M, P] = raise ArgumentError.new(\"no\")\nend\nclass D\n  def initialize; end\nend\nextension D\n  include M\nend",
+        "module M\n  override def self.method_ref[P](name: Symbol) -> Meta::Method[M, P] = raise ArgumentError.new(\"no\")\nend\nclass D\n  def initialize; end\nend\nextension D\n  include M\nend",
         "`M.method_ref` would take the place of `Meta::ClassDef#method_ref` on the class value, whose result (Meta::Method[T, P]) names the class it is called on",
     );
 }
@@ -7325,7 +7330,7 @@ fn rule_5_takes_the_override_tables_class_object_entries() {
     // #536: a class method of a replacing signature overrides `Type`'s
     // method (docs/01 §9), so rule 5's tie-break takes it as the override
     // that wins, not an ambiguity.
-    ok("class D\n  def self.inspect(x: Int = 0) -> String = \"D!\"\nend\nk: Type = D\nputs k.inspect");
+    ok("class D\n  override def self.inspect(x: Int = 0) -> String = \"D!\"\nend\nk: Type = D\nputs k.inspect");
 }
 
 #[test]
@@ -7365,7 +7370,7 @@ fn the_std_side_of_an_extensions_module_is_checked_in_every_direction() {
     );
     // A class's own method implementing the module's abstract one, over a
     // superclass's of another result: the class's runs.
-    ok("module OM\n  abstract def m -> String\nend\nclass Base\n  def m -> Object = 1\nend\nclass Foo < Base\n  include OM\n  def m -> String = \"foo\"\nend\ndef g(p: OM) -> String = p.m\nputs g(Foo.new) + \"!\"");
+    ok("module OM\n  abstract def m -> String\nend\nclass Base\n  def m -> Object = 1\nend\nclass Foo < Base\n  include OM\n  override def m -> String = \"foo\"\nend\ndef g(p: OM) -> String = p.m\nputs g(Foo.new) + \"!\"");
     // (#564's cells, an extension of `Shareable` or `Comparable` including a
     // module, are refused at the include since rule B: an extension of a
     // module cannot include.)
