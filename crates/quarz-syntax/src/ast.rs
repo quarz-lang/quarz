@@ -656,6 +656,10 @@ pub struct MethodDef {
     pub is_native: bool,
     /// `static def`: callable at compile time (docs/14).
     pub is_static: bool,
+    /// `override def`: says the method replaces an inherited one
+    /// (docs/01 §3, #552). Checked, and nothing else: the override table
+    /// does not read it.
+    pub is_override: bool,
     pub visibility: Option<Visibility>,
     pub span: Span,
 }

@@ -176,9 +176,11 @@ class S16 < B16
 end
 def f16(x: B16) -> String = x.m(1)
 puts "method type param: #{f16(S16.new)}"
-class B17
+# (Row 17's base is abstract since #552: an accessor replaces no method
+# with a body, it implements a declaration.)
+abstract class B17
   def initialize; end
-  def name -> String = "base"
+  abstract def name -> String
 end
 class S17 < B17
   @name: String

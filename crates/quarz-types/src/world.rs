@@ -87,6 +87,10 @@ pub struct MethodInfo {
     /// `static def`: callable at compile time, by a class body's `static`
     /// statement (docs/14). A `static native def` only there.
     pub is_static: bool,
+    /// Written `override def` (docs/01 §3, #552): checked by
+    /// `check_override_returns`, read by nothing else.
+    #[serde(default)]
+    pub is_override: bool,
     pub visibility: Visibility,
     pub span: Span,
     /// The extension the method was declared in, if any.
@@ -4993,6 +4997,68 @@ impl World {
     pub fn overrides(&self, m: MethodId) -> Vec<MethodId> {
         let owner = self.method(m).owner;
         self.with_active(self.declaration_view(owner), || self.overrides_here(m))
+    }
+
+    /// The entries of `overrides(m)`, the relation itself, that take part
+    /// in dispatch: not an extension's own method, which is chosen
+    /// statically where its extension is active (docs/01 §7). Why a
+    /// second function beside `overrides` (approved by the maintainer,
+    /// #552): `overrides` keeps the extension pairs because overload ties
+    /// need them (a class's own method is chosen over an included
+    /// module's extension method, docs/01 §9); the readers of `override`
+    /// — `replaced_bodies`, the written check (`check_override_words`)
+    /// and the generated one (`generated_override`) — need the entries
+    /// that dispatch.
+    pub fn dispatched_overrides(&self, m: MethodId) -> Vec<MethodId> {
+        let mut entries = self.overrides(m);
+        entries.retain(|&o| self.method(o).extension.is_none());
+        entries
+    }
+
+    /// Of the methods `m` replaces (`dispatched_overrides`),
+    /// those that need `m` to say `override` (docs/01 §3, #552): a filter
+    /// over that relation's entries, not a relation of its own. It keeps
+    /// an entry that has a body (a native's counts) and that `m`'s owner
+    /// reaches through its own declarations: an entry whose owner is a
+    /// module only an extension's `include` brings (in `own_ancestors`,
+    /// not in `ancestors_with_no_extensions`, the same class's two
+    /// existing resolutions compared) is left out, since the class's
+    /// author could not know of it. A class method's entries of the class
+    /// object's own classes (`Type`, `Object`) are kept: no extension
+    /// brings them. Empty for:
+    /// - an extension's own method, which replaces nothing (docs/01 §7);
+    /// - `initialize`, which the relation pairs with a superclass's
+    ///   (`super` reaches it) but which is no override of it: it is
+    ///   reached through `new`, never dispatched (docs/14 §5);
+    /// - a `data` type's constructor, `with` and `to_h` (`Synth`), which
+    ///   have no place for the word.
+    ///
+    /// An accessor `attr_*`, `data` or `def_field` makes is not exempt:
+    /// one that replaces a body is refused (#552).
+    pub fn replaced_bodies(&self, m: MethodId) -> Vec<MethodId> {
+        let info = self.method(m);
+        let accessor = matches!(info.synth, Synth::FieldGet(_) | Synth::FieldSet(_));
+        if info.extension.is_some()
+            || info.name == "initialize"
+            || (info.synth != Synth::None && !accessor)
+        {
+            return Vec::new();
+        }
+        let mut replaced = self.dispatched_overrides(m);
+        if replaced.is_empty() {
+            return replaced;
+        }
+        let declared: Vec<ClassId> = self
+            .ancestors_with_no_extensions(info.owner)
+            .into_iter()
+            .map(|(c, _)| c)
+            .collect();
+        replaced.retain(|&o| {
+            let oi = self.method(o);
+            !oi.is_abstract
+                && (declared.contains(&oi.owner) || self.class(oi.owner).kind != ClassKind::Module)
+        });
+        replaced
     }
 
     /// `overrides` under the extensions active now.

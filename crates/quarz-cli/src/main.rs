@@ -446,6 +446,9 @@ fn load_and_check_timed(
         };
         eprint!("{}", diag.render(f));
     }
+    if let Some(c) = &checked {
+        quarz_cli::override_sites::list(&c.world, &files);
+    }
     checked.map(|c| (c, files, lowerer, natives))
 }
 

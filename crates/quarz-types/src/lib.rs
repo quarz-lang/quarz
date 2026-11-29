@@ -13,6 +13,7 @@ pub mod declare;
 pub mod init;
 pub mod json_decode;
 pub mod load;
+pub mod override_word;
 pub mod patterns;
 mod reloc;
 pub mod testable;

@@ -1363,6 +1363,7 @@ impl<'ast> Declarer<'ast> {
         self.check_extensions_overrides();
         self.check_extensions_duplicates();
         self.check_extensions_deinitialize();
+        self.check_extensions_override_words();
         self.check_shareable_extensions();
         self.check_quoted_extensions();
         for e in &pending_ext {
@@ -3446,7 +3447,189 @@ impl<'ast> Declarer<'ast> {
         }
     }
 
+    /// The word `override` on class `id`'s own methods (docs/01 §3,
+    /// #552), and a program's method replacing a standard library `__`
+    /// method (#1224's rule, #1245). Which method replaces which is the
+    /// override table's (`World::overrides`); the word changes nothing
+    /// but these diagnostics.
+    fn check_override_words(&mut self, id: ClassId) {
+        let class = self.world.class(id);
+        let class_kind = class.kind;
+        let main = class_kind == ClassKind::Main;
+        let mut own: Vec<MethodId> = class
+            .methods
+            .values()
+            .chain(class.singleton_methods.values())
+            .flatten()
+            .copied()
+            .filter(|&m| self.world.method(m).owner == id)
+            .collect();
+        own.sort_by_key(|&m| {
+            let mi = self.world.method(m);
+            (mi.file, mi.span.start)
+        });
+        own.dedup();
+        let mut declared: Option<Vec<ClassId>> = None;
+        for m in own {
+            let mi = self.world.method(m);
+            let (file, span) = (mi.file, mi.span);
+            // A method the standard library generates into a program's
+            // class (`CommandLine`'s `__spec`, from the program's `flag`
+            // statement) is the library's own code: judged by the file its
+            // `def_method` block is written in.
+            let from = mi.generated.as_ref().map_or(mi.file, |g| {
+                g.written_at.map_or(g.by.0, |(_, file, _)| file)
+            });
+            // Only three kinds of method can draw a diagnostic here: one
+            // that says `override`, an accessor, and a `__` method outside
+            // the standard library (whose replacement of a library `__`
+            // method is refused). Every other one asks the relation for
+            // nothing: this runs for every class of every check, the
+            // prelude's included, and asking per method made each check
+            // several times dearer in a debug build (#1251's CI).
+            let accessor = matches!(mi.synth, Synth::FieldGet(_) | Synth::FieldSet(_));
+            let std_from = from == 0 || self.world.std_files.contains(&from);
+            if !(mi.is_override || accessor || (mi.name.starts_with("__") && !std_from)) {
+                continue;
+            }
+            // An accessor (most of them the prelude's) can replace a body
+            // only if a declared ancestor has a method of its name: looked
+            // up by name in that one resolution, computed once per class,
+            // before the relation is asked.
+            if accessor && !mi.is_override {
+                let ancestors = declared.get_or_insert_with(|| {
+                    self.world
+                        .ancestors_with_no_extensions(id)
+                        .into_iter()
+                        .map(|(c, _)| c)
+                        .filter(|&c| c != id)
+                        .collect::<Vec<ClassId>>()
+                });
+                let name = &self.world.method(m).name;
+                if !ancestors
+                    .iter()
+                    .any(|&c| self.world.class(c).methods.contains_key(name))
+                {
+                    continue;
+                }
+            }
+            let mi = self.world.method(m);
+            // (The entries that dispatch: an extension's own method is
+            // none, `World::dispatched_overrides`.)
+            let replaced = if main {
+                Vec::new()
+            } else {
+                self.world.dispatched_overrides(m)
+            };
+            if let Some(&o) = replaced.iter().find(|&&o| self.world.std_private(o, from)) {
+                let side = if mi.singleton { "." } else { "#" };
+                let oi = self.world.method(o);
+                let oside = if oi.singleton { "." } else { "#" };
+                let message = format!(
+                    "`{}{side}{}` replaces `{}{oside}{}`, the standard library's own: its `__` methods are not for programs",
+                    self.world.class(id).name,
+                    mi.name,
+                    self.world.class(oi.owner).name,
+                    oi.name
+                );
+                self.diagnostics
+                    .push((file, Diagnostic::error(message, span)));
+                continue;
+            }
+            // An accessor replaces no method with a body (#552): write the
+            // method instead. (One implementing only abstract declarations
+            // is the ordinary way.)
+            if let Synth::FieldGet(f) | Synth::FieldSet(f) = &mi.synth {
+                let bodies = self.world.replaced_bodies(m);
+                if let Some(&o) = bodies.first() {
+                    let oi = self.world.method(o);
+                    let replaced = format!(
+                        "`{}{}{}`",
+                        self.world.class(oi.owner).name,
+                        if oi.singleton { "." } else { "#" },
+                        oi.name
+                    );
+                    let writer = matches!(mi.synth, Synth::FieldSet(_));
+                    let what = if self.world.generated_by(m).is_some() {
+                        format!(
+                            "the {} of `def_field(:{f})`",
+                            if writer { "writer" } else { "reader" }
+                        )
+                    } else if matches!(class_kind, ClassKind::Data | ClassKind::Variant) {
+                        format!("the field `{f}` of `{}`", self.world.class(id).name)
+                    } else if writer {
+                        format!("`attr_writer :{f}`")
+                    } else {
+                        format!("`attr_reader :{f}`")
+                    };
+                    let advice = if matches!(class_kind, ClassKind::Data | ClassKind::Variant) {
+                        format!(
+                            "name the field otherwise, or write `override def {}`",
+                            mi.name
+                        )
+                    } else {
+                        format!("write `override def {}` (docs/01 §3)", mi.name)
+                    };
+                    let message = format!(
+                        "{what} would replace {replaced}, which has a body: an accessor replaces no method; {advice}"
+                    );
+                    self.diagnostics
+                        .push((file, Diagnostic::error(message, span)));
+                }
+                continue;
+            }
+            // (A generated method's `override: true` was checked at its
+            // statement, `generated_override`.)
+            if !mi.is_override || mi.generated.is_some() {
+                continue;
+            }
+            let message = if main {
+                format!(
+                    "{}: a top-level `def` is a function, which replaces nothing (docs/01 §1)",
+                    self.world.shown_override_def(m)
+                )
+            } else if mi.name == "initialize" {
+                "`initialize` takes no `override`: an `initialize` is no override of an inherited one (docs/14 §5)".to_string()
+            } else if mi.extension.is_some() {
+                // (Reported with the other extensions' methods,
+                // `check_extensions_override_words`.)
+                continue;
+            } else if !replaced.is_empty() {
+                continue;
+            } else {
+                let inherited = self.world.inherited_of_name(m);
+                if inherited.is_empty() {
+                    format!(
+                        "{}, but `{}` inherits no method `{}` to replace",
+                        self.world.shown_override_def(m),
+                        self.world.class(id).name,
+                        mi.name
+                    )
+                } else {
+                    let misfits: Vec<String> = inherited
+                        .iter()
+                        .map(|(o, subst)| {
+                            format!(
+                                "{} ({})",
+                                self.world.shown_signature(*o),
+                                self.world.override_misfit(mi, self.world.method(*o), subst)
+                            )
+                        })
+                        .collect();
+                    format!(
+                        "{} replaces no inherited method: it would overload {}",
+                        self.world.shown_override_def(m),
+                        misfits.join("; ")
+                    )
+                }
+            };
+            self.diagnostics
+                .push((file, Diagnostic::error(message, span)));
+        }
+    }
+
     fn check_override_returns(&mut self, id: ClassId) {
+        self.check_override_words(id);
         let class = self.world.class(id);
         // A file's top-level `def`s are functions: they override nothing
         // (docs/01 §1). One an `Object` method of its signature (or an
@@ -4278,6 +4461,14 @@ impl<'ast> Declarer<'ast> {
         if om.owner == self.world.builtin.kernel {
             return true;
         }
+        // An accessor that replaces a method with a body is refused as
+        // such (`check_override_words`, #552): its signature against that
+        // method's is not reported besides.
+        if matches!(m.synth, Synth::FieldGet(_) | Synth::FieldSet(_))
+            && self.world.replaced_bodies(mid).contains(&o)
+        {
+            return true;
+        }
         // Where the overridden signature says `Self`, the override says
         // `Self` too (docs/01 §3): compared opaquely, `Self` bounded by the
         // class, unless no class can inherit from it (`Self` is then the
@@ -5047,6 +5238,33 @@ impl<'ast> Declarer<'ast> {
                 );
                 return;
             }
+        }
+    }
+
+    /// `override` on an extension's own method: it replaces nothing (it
+    /// takes no part in dispatch, docs/01 §7), so the word is an error
+    /// there (#552).
+    fn check_extensions_override_words(&mut self) {
+        let mut marked: Vec<MethodId> = self
+            .world
+            .extensions
+            .iter()
+            .flat_map(|e| e.methods.values().flatten().copied())
+            .filter(|&m| self.world.method(m).is_override)
+            .collect();
+        marked.sort_by_key(|&m| {
+            let mi = self.world.method(m);
+            (mi.file, mi.span.start)
+        });
+        marked.dedup();
+        for m in marked {
+            let mi = self.world.method(m);
+            let message = format!(
+                "{}: an extension's own methods replace nothing (docs/01 §7)",
+                self.world.shown_override_def(m)
+            );
+            self.diagnostics
+                .push((mi.file, Diagnostic::error(message, mi.span)));
         }
     }
 
@@ -6840,6 +7058,7 @@ impl<'ast> Declarer<'ast> {
             is_abstract: false,
             is_native: true,
             is_static: false,
+            is_override: false,
             visibility,
             span,
             extension: None,
@@ -7337,6 +7556,7 @@ impl<'ast> Declarer<'ast> {
             is_abstract: def.is_abstract,
             is_native: def.is_native,
             is_static: def.is_static,
+            is_override: def.is_override,
             visibility,
             span: def.span,
             extension,

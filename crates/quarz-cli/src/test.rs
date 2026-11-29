@@ -518,6 +518,9 @@ fn load_and_check(
     let mut files = vec![prelude_file];
     files.append(&mut sources);
     files.extend(extras.into_iter().map(|e| e.source));
+    if let Some(c) = &checked {
+        quarz_cli::override_sites::list(&c.world, &files);
+    }
     checked.map(|c| (c, files, lowerer, natives))
 }
 

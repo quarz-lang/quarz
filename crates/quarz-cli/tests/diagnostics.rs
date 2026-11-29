@@ -616,29 +616,72 @@ end
 }
 
 /// #1224: a program's `CommandLine` subclass may not call the module's
-/// own `__` methods, implicitly nor through `super`.
+/// own `__` methods; nor replace one, with `override` or without (#1245,
+/// #552), while a program's own `__` method is replaced as any other. A
+/// replacement is refused at its declaration, before the bodies are
+/// checked, so a `super` in one (which #1224 refused as a call) is not
+/// reached: the program with the calls has no replacement.
 #[test]
 fn a_command_line_subclass_uses_no_standard_double_underscore_method() {
     let dir = std::env::temp_dir().join(format!("quarz-command-line-own-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("peek.qz");
-    std::fs::write(
-        &path,
-        "class Peek < CommandLine\n  flag :x\n  def peek -> Object? = __value_of(:x)\nend\nclass Over < CommandLine\n  flag :x\n  def __value_of(name: Symbol) -> Object? = super(name)\nend\n",
-    )
-    .unwrap();
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
-        .arg("check")
-        .arg(&path)
-        .output()
-        .unwrap();
+    let check = |name: &str, src: &str| {
+        let path = dir.join(name);
+        std::fs::write(&path, src).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+            .arg("check")
+            .arg(&path)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let calls = check(
+        "peek.qz",
+        "class Peek < CommandLine\n  flag :x\n  def peek -> Object? = __value_of(:x)\nend\n",
+    );
+    let replaced = check(
+        "over.qz",
+        "class Over < CommandLine\n  flag :x\n  def __value_of(name: Symbol) -> Object? = super(name)\nend\nclass Marked < CommandLine\n  override def __value_of(name: Symbol) -> Object? = nil\nend\nclass Own\n  def __own -> Int = 1\nend\nclass Mine < Own\n  override def __own -> Int = 2\nend\n",
+    );
     let _ = std::fs::remove_dir_all(&dir);
-    let err = String::from_utf8_lossy(&out.stderr);
     let refused = "error: `CommandLine#__value_of(Symbol)` is the standard library's own: its `__` methods are not for programs";
-    for at in ["peek.qz:3:25", "peek.qz:7:45"] {
-        assert!(err.contains(&format!("{at}: {refused}")), "{err}");
+    assert!(
+        calls.contains(&format!("peek.qz:3:25: {refused}")),
+        "{calls}"
+    );
+    assert_eq!(calls.matches(": error: ").count(), 1, "{calls}");
+    for (at, class) in [("over.qz:3:3", "Over"), ("over.qz:6:12", "Marked")] {
+        assert!(
+            replaced.contains(&format!("{at}: error: `{class}#__value_of` replaces `CommandLine#__value_of`, the standard library's own: its `__` methods are not for programs")),
+            "{replaced}"
+        );
     }
-    assert_eq!(err.matches(": error: ").count(), 2, "{err}");
+    assert_eq!(replaced.matches(": error: ").count(), 2, "{replaced}");
+}
+
+/// An accessor replaces no method with a body (#552): an `attr_reader`,
+/// an `attr_writer` or a `data` field named like an inherited method with
+/// a body (`Object#hash` too) is refused at its declaration, naming what
+/// to write instead, and nothing else is said of it; one implementing an
+/// abstract declaration is not refused.
+#[test]
+fn an_accessor_replaces_no_method_with_a_body() {
+    let out = common::diagnostics(
+        "class A\n  def name -> String = \"a\"\n  def name=(v: String) -> String = v\nend\nclass B < A\n  var @name: String = \"b\"\n  attr_reader :name\n  attr_writer :name\nend\nmodule Named\n  def label -> String = \"named\"\nend\ndata P(label: String)\n  include Named\nend\ndata Q = (hash: Int)\ndata R = (hash: String)\nabstract class C\n  abstract def size -> Int\nend\nclass D < C\n  @size: Int = 1\n  attr_reader :size\nend\n",
+    );
+    let text = out.join("");
+    for want in [
+        "test:7:3: error: `attr_reader :name` would replace `A#name`, which has a body: an accessor replaces no method; write `override def name` (docs/01 §3)",
+        "test:8:3: error: `attr_writer :name` would replace `A#name=`, which has a body: an accessor replaces no method; write `override def name=` (docs/01 §3)",
+        "test:13:8: error: the field `label` of `P` would replace `Named#label`, which has a body: an accessor replaces no method; name the field otherwise, or write `override def label`",
+        "test:16:11: error: the field `hash` of `Q` would replace `Object#hash`, which has a body: an accessor replaces no method; name the field otherwise, or write `override def hash`",
+        // (Its result type, String for `Object#hash`'s Int, is not
+        // reported besides: the accessor is refused.)
+        "test:17:11: error: the field `hash` of `R` would replace `Object#hash`, which has a body: an accessor replaces no method; name the field otherwise, or write `override def hash`",
+    ] {
+        assert!(text.contains(want), "{want}\n{text}");
+    }
+    assert_eq!(text.matches(": error: ").count(), 5, "{text}");
 }
 
 /// #1250: a `__` method the standard library generates into a program's
@@ -2866,11 +2909,13 @@ end
 fn a_synthesized_method_is_checked_as_an_override() {
     // #532: `attr_reader`, `attr_accessor`, `attr_writer` and a `data`
     // type's accessors are paired and checked as overrides as written
-    // methods are (the runtime dispatches to them alike).
+    // methods are (the runtime dispatches to them alike): here against
+    // abstract declarations, since one that would replace a method with
+    // a body is refused as such (#552, `an_accessor_replaces_no_method_with_a_body`).
     for (src, want) in [
         (
-            r#"class A
-  def name -> String = "a"
+            r#"abstract class A
+  abstract def name -> String
 end
 class B < A
   @name: Int
@@ -2883,9 +2928,9 @@ puts g(B.new).size
             "6:3: error: `name` returns Int but `A#name`, which it overrides, returns String",
         ),
         (
-            r#"class A
-  def name -> String = "a"
-  def name=(v: String) -> Void; end
+            r#"abstract class A
+  abstract def name -> String
+  abstract def name=(v: Int) -> Int
 end
 class B < A
   var @name: Int
@@ -2896,8 +2941,8 @@ end
             "7:3: error: `name` returns Int but `A#name`, which it overrides, returns String",
         ),
         (
-            r#"class A
-  def name=(v: Int) -> String = "a"
+            r#"abstract class A
+  abstract def name=(v: Int) -> String
 end
 class B < A
   var @name: Int
@@ -2911,7 +2956,7 @@ p g(B.new)
         ),
         (
             r#"module Named
-  def name -> String = "named"
+  abstract def name -> String
 end
 data P(name: Int)
   include Named

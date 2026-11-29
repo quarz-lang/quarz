@@ -769,7 +769,7 @@ impl<'src> Parser<'src> {
                 self.parse_field_decl(true, &field)?
             }
             "extern" if matches!(next, T::StringBegin(_)) => self.parse_extern()?,
-            "abstract" | "native" | "private" | "protected" | "public" | "static"
+            "abstract" | "native" | "override" | "private" | "protected" | "public" | "static"
                 if matches!(next, T::Keyword(K::Def | K::Class) | T::Ident(_)) =>
             {
                 return self.parse_modified_declaration();
@@ -827,29 +827,55 @@ impl<'src> Parser<'src> {
     }
 
     /// `abstract def`, `private def`, `native def`, `static def`,
-    /// `abstract class`, `native class`, and combinations such as
-    /// `private abstract def`.
+    /// `override def`, `abstract class`, `native class`, and combinations
+    /// such as `private abstract def`. The modifiers are contextual: when
+    /// no `def` or `class` follows on the line, the words are read again
+    /// as ordinary identifiers (a call `override x`).
     fn parse_modified_declaration(&mut self) -> PResult<Option<Expr>> {
         let mark = self.mark();
         let mut is_abstract = false;
         let mut is_native = false;
         let mut is_static = false;
+        let mut is_override = None;
         let mut visibility = None;
         loop {
             match self.kind().clone() {
                 T::Ident(m) if m == "abstract" => is_abstract = true,
                 T::Ident(m) if m == "native" => is_native = true,
                 T::Ident(m) if m == "static" => is_static = true,
+                T::Ident(m) if m == "override" => is_override = Some(self.peek().span),
                 T::Ident(m) if matches!(m.as_str(), "private" | "protected" | "public") => {
-                    visibility = Some(visibility_of(&m))
+                    visibility = Some(visibility_of(&m));
+                    // The visibility comes first (#552): one spelling.
+                    if is_override.is_some() {
+                        let span = self.peek().span;
+                        if matches!(self.kind_at(1), T::Keyword(K::Def) | T::Ident(_)) {
+                            return Err(self.error_at(
+                                format!("the visibility comes before `override`: write `{m} override def`"),
+                                span,
+                            ));
+                        }
+                    }
                 }
                 T::Keyword(K::Def) => {
                     if is_static && is_abstract {
                         let span = self.peek().span;
                         return Err(self.error_at("a `static def` cannot be abstract", span));
                     }
-                    let def = self.parse_def(visibility, is_abstract, is_native, is_static)?;
+                    let mut def = self.parse_def(visibility, is_abstract, is_native, is_static)?;
+                    if is_override.is_some() {
+                        if let ExprKind::MethodDef(m) = &mut def.kind {
+                            m.is_override = true;
+                        }
+                    }
                     return Ok(Some(def));
+                }
+                T::Keyword(K::Class) if is_override.is_some() => {
+                    let span = is_override.unwrap();
+                    return Err(self.error_at(
+                        "`override` marks a method, not a class: a class replaces nothing",
+                        span,
+                    ));
                 }
                 T::Keyword(K::Class) if is_abstract && !is_native && !is_static => {
                     return Ok(Some(self.parse_class(true, false)?));
@@ -4692,6 +4718,7 @@ impl<'src> Parser<'src> {
                 is_abstract,
                 is_native,
                 is_static,
+                is_override: false,
                 visibility,
                 span,
             })),

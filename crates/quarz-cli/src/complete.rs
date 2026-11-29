@@ -17,6 +17,7 @@ const DECLARATION_WORDS: &[&str] = &[
     "enum",
     "extension",
     "include",
+    "override",
     "require",
     "require_relative",
     "using",

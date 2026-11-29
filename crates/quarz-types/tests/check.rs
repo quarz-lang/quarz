@@ -5277,6 +5277,51 @@ fn the_module_extended_last_comes_first() {
     );
 }
 
+/// `override` says a method replaces an inherited one (docs/01 §3, #552):
+/// accepted where the method replaces one (a body, a native, an abstract
+/// declaration, the class object's `Type#name`, a superclass's
+/// `deinitialize`), with the visibility first, on operators and on a
+/// re-abstraction; refused where it replaces nothing, with what keeps
+/// it from replacing each inherited method of its name.
+#[test]
+fn override_says_a_method_replaces_an_inherited_one() {
+    ok("module Describable\n  abstract def describe -> String\nend\nclass A\n  def f(x: Int) -> Int = x\n  def to_s -> String = \"A\"\n  def ==(other: Object) -> Bool = true\n  def hash -> Int = 0\n  def self.make -> Int = 1\n  def deinitialize -> Void\n  end\nend\nclass B < A\n  include Describable\n  override def f(x: Int) -> Int = x + 1\n  override def to_s -> String = \"B\"\n  override def ==(other: Object) -> Bool = false\n  private override def hash -> Int = 1\n  override def self.make -> Int = 2\n  override def self.name -> String = \"Bee\"\n  override def describe -> String = \"b\"\n  override def deinitialize -> Void\n    super\n  end\nend\nabstract class C < A\n  abstract override def f(x: Int) -> Int\nend");
+    err(
+        "class A\nend\nclass B < A\n  override def g -> Int = 1\nend",
+        "`override def g`, but `B` inherits no method `g` to replace",
+    );
+    err(
+        "class A\n  def f(x: Int) -> Int = x\nend\nclass B < A\n  override def f(x: String) -> Int = 1\nend",
+        "`override def f(x: String)` replaces no inherited method: it would overload `A#f(x: Int) -> Int` (its parameter `x` takes String, not every Int)",
+    );
+    err(
+        "class A\nend\nclass B < A\n  override def initialize\n  end\nend",
+        "`initialize` takes no `override`: an `initialize` is no override of an inherited one (docs/14 §5)",
+    );
+    err(
+        "override def top -> Int = 1",
+        "`override def top`: a top-level `def` is a function, which replaces nothing (docs/01 §1)",
+    );
+    err(
+        "class A\nend\nextension A\n  override def h -> Int = 2\nend",
+        "`override def h`: an extension's own methods replace nothing (docs/01 §7)",
+    );
+    // An extension's own method takes no part in dispatch: a method
+    // "over" it replaces nothing (`World::dispatched_overrides`), whether
+    // the extension is of an included module or of a superclass.
+    err(
+        "module M\nend\nextension M\n  def f -> Int = 1\nend\nclass C\n  include M\n  override def f -> Int = 2\nend",
+        "`override def f`, but `C` inherits no method `f` to replace",
+    );
+    err(
+        "class B\nend\nextension B\n  def f -> Int = 1\nend\nclass C < B\n  override def f -> Int = 2\nend",
+        "`override def f`, but `C` inherits no method `f` to replace",
+    );
+    // A subclass's class method taking an extension's witness's place
+    // replaces the module's method the extension brought: accepted.
+    ok("module M1\n  def self.make -> Self = new\nend\nclass F1\n  def initialize; end\nend\nextension F1\n  include M1\n  def self.make -> Self = raise \"ext\"\nend\nclass S1 < F1\n  def initialize; end\n  override def self.make -> Self = new\nend");
+}
+
 #[test]
 fn methods_are_implemented_and_overridden_by_signature() {
     // tmp/repro/include-hides-superclass-*.qz: a module's method a class

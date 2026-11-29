@@ -2867,16 +2867,22 @@ fn a_handle_typed_with_a_static_defs_parameter_called_by_name_elsewhere() {
 #[test]
 fn override_true_requires_a_generated_method_to_override() {
     // `override: true` (#328): the statement is an error unless the
-    // generated method overrides an inherited one of its name.
-    let lib = "module Ext\n  def self.made -> String = \"ext\"\nend\nclass Base\n  include Ext\n  def greet(name: String) -> String = \"base #{name}\"\n  def size_of(n: Int) -> String = \"base #{n}\"\n  def with(*, a: Int = 0, b: Int = 0) -> String = \"base #{a} #{b}\"\n  def label(name: String) -> String = \"base\"\n  def self.kind -> String = \"base\"\n  static def self.gen_ok -> Void\n    def_method(:greet, :name, override: true) { |name: String| -> String \"gen #{name}\" }\n    def_class_method(:kind, override: true) { -> String \"gen kind\" }\n    def_class_method(:made, override: true) { -> String \"gen made\" }\n  end\n  static def self.gen_disjoint -> Void\n    def_method(:size_of, :s, override: true) { |s: String| -> String \"gen #{s}\" }\n  end\n  static def self.gen_partial -> Void\n    def_method(:with, keywords: [Meta::Keyword.new(:a, Int, false)], override: true) do |given| -> String\n      \"gen\"\n    end\n  end\n  static def self.gen_superset -> Void\n    def_method(:with, keywords: [Meta::Keyword.new(:a, Int, false), Meta::Keyword.new(:b, Int, false), Meta::Keyword.new(:c, Int, false)], override: true) do |given| -> String\n      \"gen #{given.size}\"\n    end\n  end\n  static def self.gen_result -> Void\n    def_method(:label, :name, override: true) { |name: String| -> Int name.size }\n  end\n  static def self.gen_none -> Void\n    def_method(:nothing_here, override: true) { -> Int 1 }\n  end\nend\n";
+    // generated method overrides an inherited one of its name; a class
+    // method the class object's own `Type#name` (#552, as a written
+    // `override def self.name`).
+    let lib = "module Ext\n  def self.made -> String = \"ext\"\nend\nclass Base\n  include Ext\n  def greet(name: String) -> String = \"base #{name}\"\n  def size_of(n: Int) -> String = \"base #{n}\"\n  def with(*, a: Int = 0, b: Int = 0) -> String = \"base #{a} #{b}\"\n  def label(name: String) -> String = \"base\"\n  def self.kind -> String = \"base\"\n  static def self.gen_ok -> Void\n    def_method(:greet, :name, override: true) { |name: String| -> String \"gen #{name}\" }\n    def_class_method(:kind, override: true) { -> String \"gen kind\" }\n    def_class_method(:made, override: true) { -> String \"gen made\" }\n    def_class_method(:name, override: true) { -> String \"gen name\" }\n  end\n  static def self.gen_disjoint -> Void\n    def_method(:size_of, :s, override: true) { |s: String| -> String \"gen #{s}\" }\n  end\n  static def self.gen_partial -> Void\n    def_method(:with, keywords: [Meta::Keyword.new(:a, Int, false)], override: true) do |given| -> String\n      \"gen\"\n    end\n  end\n  static def self.gen_superset -> Void\n    def_method(:with, keywords: [Meta::Keyword.new(:a, Int, false), Meta::Keyword.new(:b, Int, false), Meta::Keyword.new(:c, Int, false)], override: true) do |given| -> String\n      \"gen #{given.size}\"\n    end\n  end\n  static def self.gen_result -> Void\n    def_method(:label, :name, override: true) { |name: String| -> Int name.size }\n  end\n  static def self.gen_none -> Void\n    def_method(:nothing_here, override: true) { -> Int 1 }\n  end\nend\n";
     let d = dir();
     write(&d.0, "lib.qz", lib);
     let app = write(
         &d.0,
         "app.qz",
-        "require_relative \"lib\"\nclass A < Base\n  gen_ok\nend\nb: Base = A.new\np b.greet(\"x\"), A.kind, A.made\n",
+        "require_relative \"lib\"\nclass A < Base\n  gen_ok\nend\nb: Base = A.new\np b.greet(\"x\"), A.kind, A.made, A.name\n",
     );
-    run_and_build(&d.0, &app, "\"gen x\"\n\"gen kind\"\n\"gen made\"\n");
+    run_and_build(
+        &d.0,
+        &app,
+        "\"gen x\"\n\"gen kind\"\n\"gen made\"\n\"gen name\"\n",
+    );
     let app = write(
         &d.0,
         "app.qz",
@@ -2903,6 +2909,90 @@ fn override_true_requires_a_generated_method_to_override() {
         assert!(!ok);
         assert!(err.starts_with(&format!("app.qz:3:3: error: {want}")), "{stmt}: {err}");
     }
+}
+
+/// `QUARZ_LIST_OVERRIDES` (#552's migration aid) lists each method that
+/// replaces a method with a body without saying `override`: a written one
+/// at its `def`, a generated one at its `def_method` call in the library,
+/// a class method over `Type#name` too; not one that says it, one that
+/// implements only an abstract declaration (a method, or an accessor:
+/// one replacing a body is refused, #552), nor `initialize`. `quarz
+/// test` lists through its own loader.
+#[test]
+fn the_listing_names_the_methods_that_will_need_override() {
+    let d = dir();
+    write(
+        &d.0,
+        "lib.qz",
+        "module Named\n  abstract def label -> String\n  abstract def n -> Int\nend\nclass Base\n  @n: Int\n  def initialize(@n: Int); end\n  def greet -> String = \"base\"\n  def to_s -> String = \"base\"\n  static def self.gen -> Void\n    def_method(:greet) { \"gen\" }\n  end\nend\n",
+    );
+    let app = write(
+        &d.0,
+        "app.qz",
+        "require_relative \"lib\"\nclass A < Base\n  include Named\n  attr_reader :n\n  def initialize(n: Int)\n    super(n)\n  end\n  override def to_s -> String = \"a\"\n  def label -> String = \"a\"\n  def self.name -> String = \"A!\"\n  gen\nend\nclass B < A\n  def to_s -> String = \"b\"\nend\np B.new(1).to_s\n",
+    );
+    let list = d.0.join("sites.tsv");
+    let env = [("QUARZ_LIST_OVERRIDES", list.to_str().unwrap())];
+    let (ok, _, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &env);
+    assert!(ok, "{err}");
+    let text = std::fs::read_to_string(&list).unwrap();
+    let prefix = format!("{}/", d.0.to_str().unwrap());
+    let mut mine: Vec<String> = text
+        .lines()
+        .filter(|l| !l.starts_with('<'))
+        .map(|l| l.replace(&prefix, ""))
+        .collect();
+    mine.sort();
+    assert_eq!(
+        mine,
+        [
+            "app.qz\t10\t3\tdef\tA.name\tType#name",
+            "app.qz\t14\t3\tdef\tB#to_s\tA#to_s,Base#to_s,Object#to_s",
+            "lib.qz\t11\t24\tdef_method\tA#greet\tBase#greet",
+            "lib.qz\t9\t3\tdef\tBase#to_s\tObject#to_s",
+        ],
+        "{text}"
+    );
+    // The prelude's own methods are listed as `<prelude>`.
+    assert!(text.lines().any(|l| l.starts_with("<prelude>\t")), "{text}");
+    // `quarz test` checks through its own loader, and lists the same.
+    std::fs::remove_file(&list).unwrap();
+    write(
+        &d.0,
+        "app_test.qz",
+        "require \"test\"\nrequire_relative \"lib\"\nclass C < Base\n  def greet -> String = \"c\"\nend\nclass CTest < Test::Case\n  def test_c -> Void\n    assert_equal \"c\", C.new(1).greet\n  end\nend\n",
+    );
+    let (ok, _, err) = quarz(&d.0, &["test", "app_test.qz"], &env);
+    assert!(ok, "{err}");
+    let text = std::fs::read_to_string(&list).unwrap();
+    assert!(
+        text.lines()
+            .any(|l| l == "app_test.qz\t4\t3\tdef\tC#greet\tBase#greet"),
+        "{text}"
+    );
+}
+
+/// A `def_field` accessor replaces no method with a body, as an
+/// `attr_reader` does not (#552): refused at the statement that made it.
+#[test]
+fn a_def_field_reader_replaces_no_method_with_a_body() {
+    let d = dir();
+    write(
+        &d.0,
+        "lib.qz",
+        "class Base\n  def name -> String = \"base\"\n  static def self.named -> Void\n    def_field(:name, String, \"gen\", reader: true)\n  end\nend\n",
+    );
+    let app = write(
+        &d.0,
+        "app.qz",
+        "require_relative \"lib\"\nclass A < Base\n  named\nend\np A.new.name\n",
+    );
+    let (ok, _, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &[]);
+    assert!(!ok);
+    assert!(
+        err.contains("app.qz:3:3: error: the reader of `def_field(:name)` would replace `Base#name`, which has a body: an accessor replaces no method; write `override def name` (docs/01 §3)"),
+        "{err}"
+    );
 }
 
 #[test]

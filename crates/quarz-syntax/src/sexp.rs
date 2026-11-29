@@ -338,6 +338,9 @@ fn method_def(out: &mut String, d: &MethodDef) {
         if d.is_native {
             o.push_str(" native");
         }
+        if d.is_override {
+            o.push_str(" override");
+        }
         if let Some(v) = d.visibility {
             let _ = write!(o, " {v:?}");
         }
