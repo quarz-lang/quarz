@@ -3060,6 +3060,35 @@ fn a_generated_method_over_a_body_generated_later_passes_override_true() {
     }
 }
 
+/// A generated `override: true` that overrides nothing at its statement
+/// is judged again once the statements ran (#1262): an unrelated class's
+/// statement may generate the method it overrides into its superclass
+/// later (`Base.me.def_method`). Accepted then; refused, once, when
+/// nothing ever comes; refused for a result type the later method does
+/// not take (the pair's error, and not the keyword's); and a method it
+/// would only overload is still refused, with that message.
+#[test]
+fn a_generated_override_of_a_method_generated_later_is_accepted() {
+    let d = dir();
+    write(&d.0, "lib.qz", "class Base\n  static def self.me -> Meta::ClassDef[Base] = self\n  static def self.gen_f -> Void\n    def_method(:f, override: true) { \"gen\" }\n  end\nend\nclass Z\n  static def self.put -> Void\n    Base.me.def_method(:f) { \"base\" }\n  end\n  static def self.put_int -> Void\n    Base.me.def_method(:f) { 1 }\n  end\nend\n");
+    write(&d.0, "olib.qz", "class OBase\n  def g(x: String) -> String = x\n  static def self.gen_g -> Void\n    def_method(:g, param: :x, override: true) do |x: Int| -> String\n      \"int\"\n    end\n  end\nend\n");
+    let app = write(&d.0, "app.qz", "require_relative \"lib\"\nclass A < Base\n  gen_f\nend\nclass Y2 < Z\n  put\nend\np A.new.f, Base.new.f\n");
+    let (ok, out, err) = quarz(&d.0, &["run", app.to_str().unwrap()], &[]);
+    assert!(ok, "{err}");
+    assert_eq!(out, "\"gen\"\n\"base\"\n");
+    for (name, text, line) in [
+        ("none.qz", "require_relative \"lib\"\nclass A < Base\n  gen_f\nend\n", "none.qz:3:3: error: `def_method(:f)`: `override: true`, but `A` inherits no method `f` to override"),
+        ("bad.qz", "require_relative \"lib\"\nclass A < Base\n  gen_f\nend\nclass Y2 < Z\n  put_int\nend\n", "bad.qz:3:3: error: `f` returns String but `Base#f`, which it overrides, returns Int"),
+        ("over.qz", "require_relative \"olib\"\nclass OA < OBase\n  gen_g\nend\n", "over.qz:3:3: error: `def_method(:g)`: `override: true`, but `OA#g` overrides no inherited method of its name, which would be overloaded instead: `OBase#g(x: String) -> String`: its parameter `x` takes Int, not every String"),
+    ] {
+        let f = write(&d.0, name, text);
+        let (ok, _, err) = quarz(&d.0, &["check", f.to_str().unwrap()], &[]);
+        assert!(!ok);
+        assert!(err.contains(line), "{line}\n{err}");
+        assert_eq!(err.matches(": error: ").count(), 1, "{err}");
+    }
+}
+
 /// A generated method that replaces only methods generated from the same
 /// block needs no `override: true` (#552, Q1 (a), decided 2026-11-29): the
 /// same block is the same place, even when it is reached through a helper

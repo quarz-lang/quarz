@@ -942,8 +942,15 @@ impl Runner {
             // no method with a body (#552): the same predicate as a
             // written method's, `World::replaced_bodies`.
             if g.override_ {
-                generated_override(host.world(), mid)
-                    .map_err(|why| fail(format!("{at}: {why}")))?;
+                match host.world().generated_override_error(mid) {
+                    Ok(()) => {}
+                    // Nothing to override yet: a statement run later may
+                    // generate it into an ancestor (#1262), so it is judged
+                    // again once the statements ran. Any other error stops
+                    // the statement here.
+                    Err((true, _)) if host.world().defer_override_words => {}
+                    Err((_, why)) => return Err(fail(format!("{at}: {why}"))),
+                }
             } else if !g.initialize {
                 if let Err(why) = generated_without_override(host.world(), mid) {
                     self.missing_words.push(format!("{at}: {why}"));
@@ -3724,99 +3731,6 @@ fn generated_without_override(world: &World, mid: MethodId) -> Result<(), String
         return Ok(());
     }
     Err(world.generated_missing_override_message(mid, &bodies))
-}
-
-/// Whether generated method `mid` overrides an inherited method of its
-/// name (docs/01 §3: it takes every call of one, and its result is the
-/// other's or narrower), as `override: true` asks; else why not, naming
-/// the inherited signatures and what does not fit.
-fn generated_override(world: &World, mid: MethodId) -> Result<(), String> {
-    let m = world.method(mid);
-    // (The ancestry the override table takes, `World::own_ancestors`: the
-    // modules extensions include too, whose methods the class's own
-    // override, checked, docs/01 §7.)
-    let ancs = world.own_ancestors(m.owner);
-    // (The override table, `World::overrides`, #536, its entries that
-    // dispatch: not an extension's own method, `dispatched_overrides`.)
-    let mut overridden = world.dispatched_overrides(mid);
-    // The inherited methods of the name, with their ancestors' arguments.
-    let inherited = world.inherited_of_name(mid);
-    // (Of those, the inherited methods of the name above; and for a class
-    // method the class object's own classes' (`Type#name`, `Object#to_s`),
-    // which a written `override def self.name` names too, #552.)
-    overridden.retain(|o| {
-        inherited.iter().any(|(i, _)| i == o) || (m.singleton && !world.method(*o).singleton)
-    });
-    // A class method: the class methods of the modules the class or an
-    // ancestor includes (among the inherited ones above) are overridden
-    // when it takes their every call and returns what their callers take
-    // (the table's class-method entries are the class object's, not
-    // these).
-    if m.singleton {
-        let no_subst = rustc_hash::FxHashMap::default();
-        for (mc, mcargs) in &ancs {
-            let mcc = world.class(*mc);
-            if mcc.kind != quarz_types::ClassKind::Module {
-                continue;
-            }
-            for &o in mcc.singleton_methods.get(&m.name).into_iter().flatten() {
-                let om = world.method(o);
-                if om.owner != *mc {
-                    continue;
-                }
-                let subst: rustc_hash::FxHashMap<TypeParamId, Type> = mcc
-                    .type_params
-                    .iter()
-                    .map(|tp| tp.id)
-                    .zip(mcargs.iter().cloned())
-                    .collect();
-                if world.takes_calls_of(m, &no_subst, om, &subst) && !overridden.contains(&o) {
-                    overridden.push(o);
-                }
-            }
-        }
-    }
-    if inherited.is_empty() && overridden.is_empty() {
-        return Err(format!(
-            "`override: true`, but `{}` inherits no method `{}` to override",
-            world.class(m.owner).name,
-            m.name
-        ));
-    }
-    if overridden.is_empty() {
-        let side = if m.singleton { "." } else { "#" };
-        return Err(format!(
-            "`override: true`, but `{}{side}{}` overrides no inherited method of its name, which would be overloaded instead: {}",
-            world.class(m.owner).name,
-            m.name,
-            world.override_misfits(mid, &inherited).join("; ")
-        ));
-    }
-    // (Its result must be one the callers of the overridden take.)
-    for o in overridden {
-        let om = world.method(o);
-        let subst = inherited
-            .iter()
-            .find(|(i, _)| *i == o)
-            .map(|(_, s)| s.clone())
-            .unwrap_or_default();
-        let theirs = om.ret.subst(&subst);
-        if om.ret.mentions_param(SELF_PARAM) {
-            return Err(format!(
-                "`override: true`, but {} returns `Self`, which a generated method cannot override (docs/14 §5): its result is a class, not each subclass's own",
-                world.shown_signature(o)
-            ));
-        }
-        if !(m.ret == theirs || world.is_subtype(&m.ret, &theirs)) {
-            return Err(format!(
-                "`override: true`, but its result {} is not a {}, the result of {}",
-                world.type_name(&m.ret),
-                world.type_name(&theirs),
-                world.shown_signature(o)
-            ));
-        }
-    }
-    Ok(())
 }
 
 /// A type parameter `t` mentions that is not one of `own`.

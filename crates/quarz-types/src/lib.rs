@@ -748,7 +748,9 @@ pub fn check_units(prelude: &Program, units: &[Unit]) -> (Option<Checked>, Vec<F
 /// statement, which the order of the statements (docs/14 §2) does not
 /// put first. One is reported at its statement unless an error stands
 /// there already (its statement's own report, or a refused pair, which
-/// says more).
+/// says more). One with `override: true` is judged again too
+/// (`World::generated_override_error`): what overrode nothing at its
+/// statement may override a body generated since (#1262).
 fn flush_override_word_errors(world: &mut World, diagnostics: &mut Vec<FileDiagnostic>) {
     if !std::mem::replace(&mut world.defer_override_words, false) {
         return;
@@ -759,7 +761,7 @@ fn flush_override_word_errors(world: &mut World, diagnostics: &mut Vec<FileDiagn
         let Some(g) = &mi.generated else {
             continue;
         };
-        if g.override_ || g.initialize || std(world, world.class(mi.owner).file) {
+        if g.initialize || std(world, world.class(mi.owner).file) {
             continue;
         }
         let (file, span) = g.by;
@@ -769,20 +771,27 @@ fn flush_override_word_errors(world: &mut World, diagnostics: &mut Vec<FileDiagn
         {
             continue;
         }
-        let bodies = world.generated_missing_override(m);
-        if bodies.is_empty() {
-            continue;
-        }
+        // With `override: true`, one that overrode nothing at its
+        // statement waited for the others (#1262); without it, a missing
+        // word (#552).
+        let why = if g.override_ {
+            match world.generated_override_error(m) {
+                Ok(()) => continue,
+                Err((_, why)) => why,
+            }
+        } else {
+            let bodies = world.generated_missing_override(m);
+            if bodies.is_empty() {
+                continue;
+            }
+            world.generated_missing_override_message(m, &bodies)
+        };
         let call = if mi.singleton {
             "def_class_method"
         } else {
             "def_method"
         };
-        let message = format!(
-            "`{call}(:{})`: {}",
-            mi.name,
-            world.generated_missing_override_message(m, &bodies)
-        );
+        let message = format!("`{call}(:{})`: {why}", mi.name);
         diagnostics.push((file, Diagnostic::error(message, span)));
     }
     let kept = std::mem::take(&mut world.override_word_errors);
