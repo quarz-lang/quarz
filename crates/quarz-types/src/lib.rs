@@ -763,7 +763,7 @@ fn flush_override_word_errors(world: &mut World, diagnostics: &mut Vec<FileDiagn
         let Some(g) = &mi.generated else {
             continue;
         };
-        if g.initialize || std(world, world.class(mi.owner).file) {
+        if g.initialize {
             continue;
         }
         let (file, span) = g.by;
@@ -785,6 +785,12 @@ fn flush_override_word_errors(world: &mut World, diagnostics: &mut Vec<FileDiagn
                 Err((_, why)) => why,
             }
         } else {
+            // (The standard library's own words are the std tests' to
+            // check, #1253: a missing one there is not reported here. A
+            // waiting `override: true` is judged whatever its owner.)
+            if std(world, world.class(mi.owner).file) {
+                continue;
+            }
             let bodies = world.generated_missing_override(m);
             if bodies.is_empty() {
                 continue;
