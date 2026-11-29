@@ -1838,6 +1838,54 @@ fn an_array_receiver_does_not_reach_another_classs_method_of_the_name() {
     assert_eq!(String::from_utf8_lossy(&run.stdout), "\"b\"\n2\n");
 }
 
+/// #1224: a handle (`method_ref`, `class_method_ref`) to one of the
+/// standard library's own `__` methods is refused as a call of one is, at
+/// the statement; one to a program's own `__` method is made and called.
+#[test]
+fn a_handle_names_no_standard_double_underscore_method() {
+    let d = dir();
+    write(
+        &d.0,
+        "lib.qz",
+        "class Gen < CommandLine\n  static def self.std -> Void\n    h = method_ref[(Symbol) -> Object?](:__value_of)\n    def_method(:peek) { h.bind(self).call(:x) }\n  end\nend\nclass Own\n  def __own -> Int = 7\n  static def self.own -> Void\n    h = method_ref[() -> Int](:__own)\n    def_method(:seven) { h.bind(self).call }\n  end\nend\n",
+    );
+    write(
+        &d.0,
+        "bad.qz",
+        "require_relative \"lib\"\nclass C < Gen\n  flag :x\n  std\nend\n",
+    );
+    let (ok, _, err) = quarz(&d.0, &["check", "bad.qz"], &[]);
+    assert!(!ok);
+    assert!(
+        err.contains("bad.qz:4:3: error: `method_ref(:__value_of)`: the handle to `C#__value_of` names a method of the standard library's own: its `__` methods are not for programs"),
+        "{err}"
+    );
+    write(
+        &d.0,
+        "lib2.qz",
+        "class Gen2 < CommandLine\n  static def self.std -> Void\n    h = class_method_ref[() -> CommandLine::Support::Spec](:__spec)\n    def_class_method(:peek) { h.bind(self).call }\n  end\nend\n",
+    );
+    write(
+        &d.0,
+        "bad2.qz",
+        "require_relative \"lib2\"\nclass C2 < Gen2\n  flag :x\n  std\nend\n",
+    );
+    let (ok, _, err) = quarz(&d.0, &["check", "bad2.qz"], &[]);
+    assert!(!ok);
+    assert!(
+        err.contains("bad2.qz:4:3: error: `class_method_ref(:__spec)`: the handle to `C2.__spec` names a method of the standard library's own: its `__` methods are not for programs"),
+        "{err}"
+    );
+    write(
+        &d.0,
+        "good.qz",
+        "require_relative \"lib\"\nclass D < Own\n  own\nend\np D.new.seven\n",
+    );
+    let (ok, out, err) = quarz(&d.0, &["run", "good.qz"], &[]);
+    assert!(ok, "{err}");
+    assert_eq!(out, "7\n");
+}
+
 #[test]
 fn a_round_lowers_and_checks_what_its_statement_reaches() {
     // `touch` reached `Base#dispatch`; `wire` then generated `A#dispatch`,

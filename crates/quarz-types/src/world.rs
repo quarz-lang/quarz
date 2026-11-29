@@ -1279,6 +1279,18 @@ impl World {
         &self.methods[id as usize]
     }
 
+    /// Whether method `m` is the standard library's own to code in file
+    /// `from` (#1224): `__`-named and declared in the prelude or a
+    /// standard module, `from` being neither. Decided by where the method
+    /// is declared, never by the name alone: a program's or a cog's own
+    /// `__` methods are theirs (docs/01 §3). A call of one, or a reference
+    /// to one, from such a file is refused.
+    pub fn std_private(&self, m: MethodId, from: u32) -> bool {
+        let std = |f: u32| f == 0 || self.std_files.contains(&f);
+        let info = self.method(m);
+        info.name.starts_with("__") && std(info.file) && !std(from)
+    }
+
     /// The span of the `static` statement that generated a method (docs/14
     /// §5): with `def_method`, or as an accessor of a `def_field`'s field
     /// (which has a baked default and the statement's span).

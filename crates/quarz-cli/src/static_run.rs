@@ -1290,6 +1290,13 @@ impl Runner {
                     };
                     m
                 };
+                // The standard library's own `__` methods are not for a
+                // program's statement, as a call of one is not (#1224).
+                if world.std_private(found, stmt.file) {
+                    return Err(format!(
+                        "{at}: the handle to `{shown}` names a method of the standard library's own: its `__` methods are not for programs"
+                    ));
+                }
                 // Which method, as a cached file keeps it (a method's id
                 // does not stay): its class, and its place among the
                 // class's methods of that name.

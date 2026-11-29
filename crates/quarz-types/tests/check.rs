@@ -173,6 +173,39 @@ fn a_program_declares_no_native_def() {
     }
 }
 
+/// #1224: the standard library's own `__` methods (declared in the
+/// prelude or a standard module) are not for programs, called or named:
+/// with a receiver, through `&:`, through `obj.:`. A program's own
+/// `__`-named methods are its own, through each form alike.
+#[test]
+fn a_program_uses_no_standard_double_underscore_method() {
+    let refused = "is the standard library's own: its `__` methods are not for programs";
+    for src in [
+        "t = Task.__spawn_service { 1 }\np t.await\n",
+        "p Task.__contain(nil) { 1 }\n",
+        "f = -> { 1 }\ng = f.__snapshot\n",
+        "f = -> { 1 }\ng = f.:__copy_captures\n",
+        "fs = [-> { 1 }]\ngs = fs.map(&:__snapshot)\n",
+        // By other roads, each ending where a resolved call ends
+        // (`finish_call`): safe navigation, a union receiver, a narrowed
+        // one, and a generic method's body, reported once.
+        "f: Proc? = -> { 1 }\ng = f&.__snapshot\n",
+        "f = -> { 1 }\nh = -> { 2 }\nk = (Random.rand(2) == 0 ? f : h).__snapshot\n",
+        "f: Proc | Nil = -> { 1 }\nif f\n  g = f.__snapshot\nend\n",
+    ] {
+        err(src, refused);
+    }
+    let generic = diagnostics("def snap[T](x: T, f: Proc) -> Proc = f.__snapshot\np snap(1, -> { 1 })\np snap(\"a\", -> { 1 })\n");
+    assert_eq!(
+        generic.iter().filter(|d| d.contains(refused)).count(),
+        1,
+        "{generic:?}"
+    );
+    ok("class W\n  def __mine -> Int = 1\n  def go -> Int = __mine + self.__mine\nend\np W.new.go\n");
+    ok("class W\n  def __mine -> Int = 1\nend\np [W.new].map(&:__mine)\nm = W.new.:__mine\np m.call\n");
+    ok("class W\n  def __mine -> Int = 1\nend\nclass V < W\n  def __mine -> Int = super + 1\nend\np V.new.__mine\n");
+}
+
 /// `World::user_method` (what a value is compared and hashed by, and so
 /// whether a `data` type is held in place, #809) walks the classes' own
 /// tables only: the runtime's lookup tries the prelude's extensions
