@@ -951,6 +951,13 @@ pub struct World {
     /// (`Session`). Off, a word over nothing is reported at once.
     #[serde(skip)]
     pub defer_override_words: bool,
+    /// The generated methods whose `override: true` overrode nothing at
+    /// their statement and wait for the others (#1262): the flush judges
+    /// them again, and only them. One that overrode something then still
+    /// does (no method is ever removed), and a nearer one generated later
+    /// is the recheck's pair check's.
+    #[serde(skip)]
+    pub override_waits: std::collections::BTreeSet<MethodId>,
     /// Classes whose conformance (the abstract methods they must
     /// implement) is checked after the `static` statements of their file
     /// ran, not when they are declared: one of their ancestors has

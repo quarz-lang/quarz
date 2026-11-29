@@ -20258,6 +20258,10 @@ impl crate::StaticHost for Checker {
         }
         self.world.static_events.push(StaticEvent::Captures(method));
     }
+    fn override_waits(&mut self, m: MethodId) {
+        self.world.override_waits.insert(m);
+    }
+
     fn add_generated(&mut self, info: MethodInfo) -> Result<MethodId, String> {
         // (A written method's rule, at the statement that generates it.
         // Not for one generated with `keywords:`: it is bound as one hash

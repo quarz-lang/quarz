@@ -160,6 +160,28 @@ fn a_later_input_generating_the_body_needs_override_true_on_the_earlier() {
     );
 }
 
+/// A generated `override: true` whose method another statement of the
+/// same input generates later is accepted (#1262: an input's statements
+/// all run before its words are judged); one an input leaves overriding
+/// nothing is refused, as a written `override def` is.
+#[test]
+fn an_input_generating_the_overridden_method_later_is_accepted() {
+    let lib = "class Base; static def self.me -> Meta::ClassDef[Base] = self; static def self.gen_f -> Void; def_method(:f, override: true) { \"gen\" }; end; end";
+    let z = "class Z; static def self.put -> Void; Base.me.def_method(:f) { \"base\" }; end; end";
+    let (out, _) = values(&[
+        lib,
+        z,
+        "class A < Base; gen_f; end; class Y2 < Z; put; end",
+        "A.new.f",
+    ]);
+    assert_eq!(out[3], "=> \"gen\"");
+    let (out, _) = values(&[lib, "class B < Base; gen_f; end"]);
+    assert_eq!(
+        out[1],
+        "error: <repl>:1:17: error: `def_method(:f)`: `override: true`, but `B` inherits no method `f` to override"
+    );
+}
+
 /// A class entered at the prompt is checked as a file's (#552): one whose
 /// `to_s` replaces `Object#to_s` without `override` is refused, and
 /// accepted with it.
