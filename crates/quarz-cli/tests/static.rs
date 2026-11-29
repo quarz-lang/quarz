@@ -1886,6 +1886,28 @@ fn a_handle_names_no_standard_double_underscore_method() {
     assert_eq!(out, "7\n");
 }
 
+/// A compile-time run left by an exception finalizes the method it
+/// leaves before the run's own handler (docs/03 §4, #1232), as a program
+/// does.
+#[test]
+fn a_compile_time_run_finalizes_the_methods_an_exception_leaves() {
+    let d = dir();
+    write(
+        &d.0,
+        "lib.qz",
+        "class R\n  @name: String\n  def initialize(@name: String); end\n  def name -> String = @name\n  def deinitialize -> Void\n    puts \"fin #{@name}\"\n  end\nend\ndef noop(&blk: () -> Void) -> Void\n  blk.call\nend\nclass Gen\n  def self.hold -> Int\n    a = R.new(\"static\")\n    noop { }\n    raise ArgumentError, \"in static\"\n  end\n  static def self.make -> Void\n    begin\n      hold\n    rescue ArgumentError\n      puts \"static rescued\"\n    end\n    def_class_method(:made) { 1 }\n  end\nend\n",
+    );
+    write(
+        &d.0,
+        "app.qz",
+        "require_relative \"lib\"\nclass G < Gen\n  make\nend\n",
+    );
+    // (A compile-time run's output goes to standard error.)
+    let (ok, _, err) = quarz(&d.0, &["check", "app.qz"], &[]);
+    assert!(ok, "{err}");
+    assert!(err.contains("fin static\nstatic rescued\n"), "{err}");
+}
+
 #[test]
 fn a_round_lowers_and_checks_what_its_statement_reaches() {
     // `touch` reached `Base#dispatch`; `wire` then generated `A#dispatch`,

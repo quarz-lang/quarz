@@ -124,7 +124,22 @@ pub unsafe extern "C" fn qz_disown(p: *mut Value) {
 #[no_mangle]
 pub unsafe extern "C" fn qz_finalize(rt: *const Interp) {
     if crate::deinit::pending() {
-        (*rt).run_deinitializers();
+        let rt = &*rt;
+        // A flow on its way out of a function (#1232) is parked: set
+        // aside while the deinitializers run (a raising one parks and
+        // takes its own), then put back; a stack exhaustion's defers them
+        // (`Interp::defers_finalize`).
+        let parked = rt.pending_flow.borrow_mut().take();
+        if let Some(flow) = &parked {
+            if rt.defers_finalize(flow) {
+                *rt.pending_flow.borrow_mut() = parked;
+                return;
+            }
+        }
+        rt.run_deinitializers();
+        let mut slot = rt.pending_flow.borrow_mut();
+        debug_assert!(slot.is_none(), "a deinitializer left a flow parked");
+        *slot = parked;
     }
 }
 

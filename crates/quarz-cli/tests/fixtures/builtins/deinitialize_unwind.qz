@@ -1,0 +1,285 @@
+# A method's locals whose release is observed (a class with a
+# `deinitialize`) are released as an exception leaves the method, before
+# the handler that rescues it, whatever kind of call reached the method
+# (docs/03 §4, #1232): a statically bound call, a dynamically dispatched
+# one, one whose block it calls with `blk.call`, one that `yield`s. Each
+# with one local, two, and a local with an `ensure` (which runs first, the
+# local still in scope). A `break` or `return` through a method does the
+# same; a `deinitialize` run meanwhile breaks out of its own blocks without
+# catching the flow in transit, and one that raises is reported and lets
+# the exception go on. Interpreted and compiled.
+#
+# The two locals of one scope go in the order the implementation releases
+# them (a question for docs/03, which states none). Skipped: a method
+# inlined into its caller (#1247).
+
+class R
+  @name: String
+  def initialize(@name: String); end
+  def name -> String = @name
+  def deinitialize -> Void
+    puts "fin #{@name}"
+  end
+end
+
+# A `deinitialize` that breaks out of a block of its own.
+class Breaker
+  @name: String
+  def initialize(@name: String); end
+  def name -> String = @name
+  def deinitialize -> Void
+    n = [1, 2, 3].each { |x| break x if x == 2 }
+    puts "fin #{@name} #{n}"
+  end
+end
+
+# One that raises.
+class Bad
+  @name: String
+  def initialize(@name: String); end
+  def name -> String = @name
+  def deinitialize -> Void
+    puts "fin #{@name}"
+    raise ArgumentError, "from deinitialize"
+  end
+end
+
+# (A block literal keeps a method from being inlined.)
+def noop(&blk: () -> Void) -> Void
+  blk.call
+end
+
+class St
+  def one -> Int
+    a = R.new("static one")
+    noop { }
+    raise TypeError, "x"
+  end
+  def two -> Int
+    a = R.new("static two a")
+    b = R.new("static two b")
+    noop { }
+    raise TypeError, "x"
+  end
+  def ens -> Int
+    a = R.new("static ens")
+    noop { }
+    begin
+      raise TypeError, "x"
+    ensure
+      puts "ensure"
+    end
+  end
+end
+
+class Dy
+  def one -> Int
+    a = R.new("dynamic one")
+    noop { }
+    raise TypeError, "x"
+  end
+  def two -> Int
+    a = R.new("dynamic two a")
+    b = R.new("dynamic two b")
+    noop { }
+    raise TypeError, "x"
+  end
+  def ens -> Int
+    a = R.new("dynamic ens")
+    noop { }
+    begin
+      raise TypeError, "x"
+    ensure
+      puts "ensure"
+    end
+  end
+end
+class Dy2 < Dy
+  def one -> Int = 0
+  def two -> Int = 0
+  def ens -> Int = 0
+end
+
+class Ca
+  def one(&blk: () -> Int) -> Int
+    a = R.new("call one")
+    noop { }
+    blk.call
+  end
+  def two(&blk: () -> Int) -> Int
+    a = R.new("call two a")
+    b = R.new("call two b")
+    noop { }
+    blk.call
+  end
+  def ens(&blk: () -> Int) -> Int
+    a = R.new("call ens")
+    noop { }
+    begin
+      blk.call
+    ensure
+      puts "ensure"
+    end
+  end
+end
+
+class Yi
+  def one(&blk: () -> Int) -> Int
+    a = R.new("yield one")
+    noop { }
+    yield
+  end
+  def two(&blk: () -> Int) -> Int
+    a = R.new("yield two a")
+    b = R.new("yield two b")
+    noop { }
+    yield
+  end
+  def ens(&blk: () -> Int) -> Int
+    a = R.new("yield ens")
+    noop { }
+    begin
+      yield
+    ensure
+      puts "ensure"
+    end
+  end
+end
+class Yi2 < Yi
+  def one(&blk: () -> Int) -> Int = 0
+  def two(&blk: () -> Int) -> Int = 0
+  def ens(&blk: () -> Int) -> Int = 0
+end
+
+def pick_dy(n: Int) -> Dy = n > 0 ? Dy.new : Dy2.new
+def pick_yi(n: Int) -> Yi = n > 0 ? Yi.new : Yi2.new
+st = St.new
+dy = pick_dy(1)
+ca = Ca.new
+yi = pick_yi(1)
+
+puts "-- static one"
+begin
+  st.one
+rescue TypeError
+  puts "rescued"
+end
+puts "-- static two"
+begin
+  st.two
+rescue TypeError
+  puts "rescued"
+end
+puts "-- static ens"
+begin
+  st.ens
+rescue TypeError
+  puts "rescued"
+end
+puts "-- dynamic one"
+begin
+  dy.one
+rescue TypeError
+  puts "rescued"
+end
+puts "-- dynamic two"
+begin
+  dy.two
+rescue TypeError
+  puts "rescued"
+end
+puts "-- dynamic ens"
+begin
+  dy.ens
+rescue TypeError
+  puts "rescued"
+end
+puts "-- call one"
+begin
+  ca.one { raise TypeError, "x" }
+rescue TypeError
+  puts "rescued"
+end
+puts "-- call two"
+begin
+  ca.two { raise TypeError, "x" }
+rescue TypeError
+  puts "rescued"
+end
+puts "-- call ens"
+begin
+  ca.ens { raise TypeError, "x" }
+rescue TypeError
+  puts "rescued"
+end
+puts "-- yield one"
+begin
+  yi.one { raise TypeError, "x" }
+rescue TypeError
+  puts "rescued"
+end
+puts "-- yield two"
+begin
+  yi.two { raise TypeError, "x" }
+rescue TypeError
+  puts "rescued"
+end
+puts "-- yield ens"
+begin
+  yi.ens { raise TypeError, "x" }
+rescue TypeError
+  puts "rescued"
+end
+
+# `break` and `return` through a method: its local goes before the
+# statement that receives the value goes on.
+class K
+  def hold(&blk: () -> Int) -> Int
+    a = R.new("hold")
+    noop { }
+    blk.call
+  end
+end
+class K2 < K
+  def hold(&blk: () -> Int) -> Int = 0
+end
+def pick_k(n: Int) -> K = n > 0 ? K.new : K2.new
+k = pick_k(1)
+p(k.hold { break 5 })
+def returns(k: K) -> Int
+  k.hold { return 7 }
+  0
+end
+p(returns(k))
+
+# A `deinitialize` breaking out of its own block while a `break` is in
+# transit, and while an exception is.
+class KB
+  def hold(&blk: () -> Int) -> Int
+    a = Breaker.new("breaker")
+    noop { }
+    blk.call
+  end
+end
+p(KB.new.hold { break 9 })
+begin
+  KB.new.hold { raise TypeError, "x" }
+rescue TypeError
+  puts "rescued"
+end
+
+# One that raises while an exception is in transit: reported, and the
+# exception goes on to the handler.
+class KR
+  def hold(&blk: () -> Int) -> Int
+    a = Bad.new("bad")
+    noop { }
+    blk.call
+  end
+end
+begin
+  KR.new.hold { raise TypeError, "x" }
+rescue TypeError => e
+  puts "rescued #{e.message}"
+end
+puts "end"
