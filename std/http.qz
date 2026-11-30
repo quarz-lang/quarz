@@ -1171,7 +1171,11 @@ module HTTP
     on_error: (shareable (Exception, Server::Request?) -> Void)?,
     # The TLS configuration connections are served with; nil for plain
     # HTTP.
-    tls: TLS::ServerConfig?
+    tls: TLS::ServerConfig?,
+    # Whether a request's trace headers are offered to [Trace]'s
+    # subscribers as its incoming context; when false, every request is
+    # reported as if it carried no tracing header.
+    trust_trace_context: Bool
   )
 
   # An HTTP/1.1 server: a task per connection, requests on one connection
@@ -1548,6 +1552,13 @@ module HTTP
     # other than `"http/1.1"` and `"http/1.0"` ([ArgumentError]: the
     # server speaks no HTTP/2).
     #
+    # With `trust_trace_context: false`, a listener facing callers it does
+    # not trust takes no trace context from them: each request's
+    # `http.server.request` operation is reported as if the request
+    # carried no tracing header, so it starts a trace of its own whatever
+    # `traceparent` (or other tracing header) it came with. Nothing else
+    # changes: a handler still sees the headers.
+    #
     # ```quarz no_run
     # handler = HTTP.handler { |req| HTTP::Server::Response.text("hello") }
     # tls = TLS::ServerConfig.new(certificate: File.read("server.pem"),
@@ -1563,7 +1574,7 @@ module HTTP
                    max_body_bytes: Int = 1_048_576, max_connections: Int = 10_000,
                    trusted_proxies: Array[String] = [],
                    on_error: (shareable (Exception, Request?) -> Void)? = nil,
-                   tls: TLS::ServerConfig? = nil)
+                   tls: TLS::ServerConfig? = nil, trust_trace_context: Bool = true)
       raise ArgumentError, "tls: is for a TCP server, not a UNIX socket's (path:)" if path && tls
       if tls
         other = tls.alpn.find { |p| p != "http/1.1" && p != "http/1.0" }
@@ -1571,7 +1582,7 @@ module HTTP
       end
       @options = Options.new(read_header_timeout, idle_timeout, read_timeout, request_timeout, write_timeout,
                              max_header_bytes, max_body_bytes, max_connections,
-                             Proxies.of(trusted_proxies), on_error, tls)
+                             Proxies.of(trusted_proxies), on_error, tls, trust_trace_context)
       @tcp = path ? nil : TCPServer.new(host, port)
       @unix = path ? UNIXServer.new(path) : nil
       @state = Atom.new(0)
@@ -1593,12 +1604,13 @@ module HTTP
                   read_timeout: Duration = 30.seconds, request_timeout: Duration = 120.seconds,
                   write_timeout: Duration = 30.seconds, max_header_bytes: Int = 65_536,
                   max_body_bytes: Int = 1_048_576, max_connections: Int = 10_000,
-                  on_error: (shareable (Exception, Request?) -> Void)? = nil) -> Server
+                  on_error: (shareable (Exception, Request?) -> Void)? = nil,
+                  trust_trace_context: Bool = true) -> Server
       Server.new(handler, path: path, read_header_timeout: read_header_timeout,
                  idle_timeout: idle_timeout, read_timeout: read_timeout, request_timeout: request_timeout,
                  write_timeout: write_timeout,
                  max_header_bytes: max_header_bytes, max_body_bytes: max_body_bytes,
-                 max_connections: max_connections, on_error: on_error)
+                 max_connections: max_connections, on_error: on_error, trust_trace_context: trust_trace_context)
     end
 
     # The address the server listens on (its port, when started on 0),
@@ -1890,10 +1902,16 @@ module HTTP
       end
     end
 
-    # [#answer] as a `http.server.request` operation.
+    # [#answer] as a `http.server.request` operation, its headers the
+    # incoming context unless the listener does not trust it
+    # (`trust_trace_context: false`): then an empty carrier, as a request
+    # without tracing headers gives. (Not nil: a subscriber then takes the
+    # task's current operation as the parent, which a connection's task
+    # inherits from where `serve` was called.)
     private def traced_answer(conn: IO, req: Request) -> Bool
+      extract = @options.trust_trace_context ? Server.carrier(req.headers) : Hash[String, String].new
       Trace.span("http.server.request", RequestEvent.of(req, nil, nil), kind: :server,
-                 extract: Server.carrier(req.headers)) { |span| answer(conn, req, span) }
+                 extract: extract) { |span| answer(conn, req, span) }
     end
 
     # One request answered on `conn`, from the handler to the written
