@@ -80,15 +80,15 @@ end
 # capturing an observable value, the method going on after the call:
 # the value lives to the method's end, as the frame held it.
 LOCAL = Task::Local[Int].new(0)
-def stacked -> String
+def stacked(on: Bool) -> String
   cap = Noisy.new("stacked")
-  r = LOCAL.with(1) { "in #{cap.name} #{LOCAL.value}" }
+  r = on ? LOCAL.with(1) { "in #{cap.name} #{LOCAL.value}" } : "none"
   puts "  after with"
   r
 end
 
 puts "stacked"
-puts "  => #{stacked}"
+puts "  => #{stacked(true)}"
 k = Keeper.new
 ["maybe off", "maybe on"].each do |label|
   puts label

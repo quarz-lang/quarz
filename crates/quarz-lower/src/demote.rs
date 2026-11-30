@@ -52,7 +52,9 @@
 //! captured variables can change once a closure exists, or where a run
 //! may make more than one closure (a second `MakeBlock`, or the same one
 //! in a loop, reachable from one: each would copy, costing more than the
-//! one frame made on entry). Otherwise its
+//! one frame made on entry), or where every run makes one (no way from
+//! its entry out of it avoids a `MakeBlock`: the copy would only add to
+//! what the frame cost). Otherwise its
 //! slots are registers as above, and each `MakeBlock` makes the closure a
 //! frame of its own from them (`MakeBlock::frame`, cloned, never moved:
 //! the method keeps its registers to their `Release`s at its exits, as
@@ -152,6 +154,34 @@ fn copied_in(f: &Function, functions: &[Function], blocking: &[bool]) -> bool {
             return false;
         }
         work.extend(bf.blocks.iter().map(|c| (*c, skip + own)));
+    }
+    // A way through it that makes no closure: else every run makes one,
+    // and a copy at the `MakeBlock` costs what the frame made on entry
+    // did, plus the copying.
+    let makes = |b: &Block| {
+        b.insts
+            .iter()
+            .any(|i| matches!(i.frame_access(), FrameAccess::Closure(_)))
+    };
+    let mut seen = vec![false; f.blocks.len()];
+    let mut work: Vec<BlockId> = vec![0];
+    let mut free_way = false;
+    while let Some(b) = work.pop() {
+        if std::mem::replace(&mut seen[b as usize], true) || makes(&f.blocks[b as usize]) {
+            continue;
+        }
+        let succ = live::successors(&f.blocks[b as usize]);
+        if !matches!(
+            f.blocks[b as usize].term,
+            Term::Jump(_) | Term::Branch { .. }
+        ) {
+            free_way = true;
+            break;
+        }
+        work.extend(succ);
+    }
+    if !free_way {
+        return false;
     }
     // Its own writes: none reachable from a `MakeBlock`; nor another
     // `MakeBlock`, or the same one again (a loop): a run makes one copy at
