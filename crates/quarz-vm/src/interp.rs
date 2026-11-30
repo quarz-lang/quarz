@@ -744,6 +744,9 @@ pub struct Hot {
     /// The program's `const_ready`, which compiled code reads a constant
     /// through (#1214).
     pub const_ready: *const std::sync::atomic::AtomicPtr<Value>,
+    /// `deinit::QUEUED`, which compiled code's way out of a function
+    /// reads before calling `qz_finalize` (#1301).
+    pub deinit_queued: *const std::sync::atomic::AtomicU32,
 }
 
 impl Hot {
@@ -756,6 +759,7 @@ impl Hot {
             limit_ptr: sched::stack_limit_cell(),
             typed_status: Cell::new(0),
             const_ready: std::ptr::null(),
+            deinit_queued: &crate::deinit::QUEUED.0,
         }
     }
 }
