@@ -1,0 +1,65 @@
+# Calls with keyword arguments, and to methods with keyword parameters,
+# inlined (#1287) as the call binds them (`keyword_slots`): each keyword
+# to its parameter, a default run only when its parameter is left out,
+# arguments evaluated in the caller in source order before the body, a
+# default after the parameters before it. `**` on either side keeps the
+# call. The output is the calls', derived by those rules.
+
+LOG = Atom[Array[String]].new(Array[String].new)
+def log(s: String) -> Int
+  LOG.update { |a| a.push(s) }
+  s.size
+end
+
+def kf(a: Int, *, k: Int = 3, m: Int) -> Int = a + k * m
+def two(*, x: Int = 1, y: Int = 2) -> Int = x * 10 + y
+def chained(a: Int, *, b: Int = a + 1, c: Int = b * 2) -> Int = a + b + c
+def noisy(*, v: Int = log("default")) -> Int = v
+def nil_given(*, v: Int? = 5) -> Int = v || -1
+def assigns(a: Int, *, k: Int) -> Int
+  k = k + 100
+  a * 1000 + k
+end
+def ratio(*, r: Float = 0.5) -> Float = r * 2.0
+
+class Box
+  @n: Int
+  def initialize(@n: Int); end
+  def scaled(*, by: Int = @n) -> Int = @n * by
+  def again(*, s: Box = self) -> Int = s.scaled
+end
+
+def twice(*, n: Int = 2, &: (Int) -> Int) -> Int = yield(n) + yield(n)
+def run(&: () -> Int) -> Int = yield
+def front(on: Bool, *, tag: String = "t", &: () -> Int) -> Int = on ? run(&) : yield + tag.size
+
+def splat_kw(**opts: Int) -> Int = opts.size
+
+p kf(1, m: 2), kf(1, k: 5, m: 2), kf(1, m: 2, k: 5)
+p two, two(y: 7), two(x: 4), two(y: 9, x: 8)
+p chained(1), chained(1, c: 0), chained(1, b: 10)
+p noisy(v: 3), noisy
+p LOG.get
+p nil_given, nil_given(v: nil), nil_given(v: 8)
+x = 7
+p assigns(x, k: x), x
+p ratio, ratio(r: 2)
+b = Box.new(3)
+p b.scaled, b.scaled(by: 2), b.again, b.again(s: Box.new(4))
+p twice { |n| n * 3 }, twice(n: 5) { |n| n + 1 }
+p front(true) { 4 }, front(false) { 4 }, front(false, tag: "long") { 4 }
+p splat_kw(a: 1, b: 2)
+h = {a: 1, b: 2}
+p splat_kw(**h)
+
+# Arguments in source order, before the body.
+p kf(log("a"), m: log("mm"), k: log("kkk"))
+p LOG.get
+
+s = 0
+i = 0
+while i < 1000
+  s += two(y: i % 10)
+  i += 1
+end
+p s
