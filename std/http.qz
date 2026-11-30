@@ -1173,7 +1173,8 @@ module HTTP
     # HTTP.
     tls: TLS::ServerConfig?,
     # Whether a request's trace headers are offered to [Trace]'s
-    # subscribers as its incoming context (`extract:`).
+    # subscribers as its incoming context; when false, every request is
+    # reported as if it carried no tracing header.
     trust_trace_context: Bool
   )
 
@@ -1552,11 +1553,11 @@ module HTTP
     # server speaks no HTTP/2).
     #
     # With `trust_trace_context: false`, a listener facing callers it does
-    # not trust takes no trace context from them: its requests'
-    # `http.server.request` operations are still reported, but with no
-    # incoming context (`extract:` nil), so each request starts a trace of
-    # its own whatever `traceparent` (or other tracing header) it came
-    # with. Nothing else changes: a handler still sees the headers.
+    # not trust takes no trace context from them: each request's
+    # `http.server.request` operation is reported as if the request
+    # carried no tracing header, so it starts a trace of its own whatever
+    # `traceparent` (or other tracing header) it came with. Nothing else
+    # changes: a handler still sees the headers.
     #
     # ```quarz no_run
     # handler = HTTP.handler { |req| HTTP::Server::Response.text("hello") }
@@ -1903,9 +1904,12 @@ module HTTP
 
     # [#answer] as a `http.server.request` operation, its headers the
     # incoming context unless the listener does not trust it
-    # (`trust_trace_context: false`).
+    # (`trust_trace_context: false`): then an empty carrier, as a request
+    # without tracing headers gives. (Not nil: a subscriber then takes the
+    # task's current operation as the parent, which a connection's task
+    # inherits from where `serve` was called.)
     private def traced_answer(conn: IO, req: Request) -> Bool
-      extract = @options.trust_trace_context ? Server.carrier(req.headers) : nil
+      extract = @options.trust_trace_context ? Server.carrier(req.headers) : Hash[String, String].new
       Trace.span("http.server.request", RequestEvent.of(req, nil, nil), kind: :server,
                  extract: extract) { |span| answer(conn, req, span) }
     end

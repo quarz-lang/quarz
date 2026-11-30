@@ -117,7 +117,7 @@ class HttpTraceTest < Test::Case
       client = records.index { |r| r.name == "http.client.request" }
       assert_equal(trust ? client : nil, server[0].parent, trust.to_s)
     end
-    # What a subscriber is given: no extract at all on a listener that
+    # What a subscriber is given: an empty carrier on a listener that
     # does not trust, the request's traceparent otherwise.
     tp = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
     [false, true].each do |trust|
@@ -131,8 +131,29 @@ class HttpTraceTest < Test::Case
       ensure
         Trace.unsubscribe(sub)
       end
-      assert_equal([["http.server.request", trust ? tp : "nil"]], sub.seen, trust.to_s)
+      assert_equal([["http.server.request", trust ? tp : "-"]], sub.seen, trust.to_s)
     end
+  end
+
+  # Served under an ambient operation (`serve` called inside a span, whose
+  # connection tasks inherit it), a headerless request is a root on a
+  # trusting listener, and so it is on an untrusting one: not trusting
+  # is as if the request carried no tracing header.
+  def test_an_untrusting_listener_is_as_a_headerless_request
+    parents: Array[Int?] = []
+    [true, false].each do |trust|
+      records = Trace::Testing.record do
+        Trace.span("ambient.op", Trace::Empty.new) do |_|
+          serving(trust) do |base|
+            Trace.quiet { HTTP::Client.new.get("#{base}/users/7").body.read }
+          end
+        end
+      end
+      server = records.select { |r| r.name == "http.server.request" }
+      assert_equal(1, server.size, trust.to_s)
+      parents = parents.push(server[0].parent)
+    end
+    assert_equal(["root", "root"], parents.map { |p| p.nil? ? "root" : "child of #{p}" })
   end
 
   # The same on a UNIX socket's server.
@@ -157,7 +178,7 @@ class HttpTraceTest < Test::Case
       Trace.unsubscribe(sub)
       File.delete(path) if File.exist?(path)
     end
-    assert_equal([["http.server.request", "nil"]], sub.seen)
+    assert_equal([["http.server.request", "-"]], sub.seen)
   end
 
   def test_a_server_span_with_its_route
