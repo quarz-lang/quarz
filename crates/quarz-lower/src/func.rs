@@ -295,38 +295,8 @@ impl<'a> FnBuilder<'a> {
     /// last of them.
     fn finish(mut self) -> Function {
         if !self.lexical.is_empty() {
-            // A block an `ensure` covers, left by `break` or `return` out
-            // of the block: the ensure body still runs, and may read them
-            // (they go when the function ends).
-            let ensured: Vec<bool> = (0..self.func.blocks.len())
-                .map(|b| {
-                    let mut h = self.func.blocks[b].handler;
-                    let mut steps = 0;
-                    while let Some(hd) = h {
-                        if hd.kind == HandlerKind::Ensure {
-                            return true;
-                        }
-                        steps += 1;
-                        if steps > self.func.blocks.len() {
-                            break;
-                        }
-                        h = self.func.blocks[hd.block as usize].handler;
-                    }
-                    false
-                })
-                .collect();
-            for (bi, blk) in self.func.blocks.iter_mut().enumerate() {
-                let v = match blk.term {
-                    Term::Return(v) => v,
-                    // Released after the ensure bodies: where the last of
-                    // them continues the flow, leaving the function.
-                    Term::BreakOut(_) | Term::ReturnOut(_) if ensured[bi] => continue,
-                    Term::BreakOut(v) | Term::ReturnOut(v) => v,
-                    // (A flow continued under a handler may be an
-                    // exception it catches: the function goes on.)
-                    Term::Resume(v) if blk.handler.is_none() => v,
-                    _ => continue,
-                };
+            for (bi, v) in releasing_exits(&self.func) {
+                let blk = &mut self.func.blocks[bi];
                 for &src in &self.lexical {
                     if src != v {
                         blk.insts.push(Inst::Release { src });
@@ -6201,4 +6171,46 @@ pub(crate) fn default_at_call(e: &Expr) -> bool {
     }
     let mut budget = AT_CALL_ELEMENTS;
     walk(e, &mut budget)
+}
+
+/// The blocks of `func` whose terminator leaves the function in a way
+/// before which the variables living to its end are released (the
+/// lexical ones, `FuncLowerer::finish`; a demoted frame's, `demote`),
+/// with the register that way out passes on (not released there):
+/// - `Return`;
+/// - `break` or `return` out of the function (`BreakOut`, `ReturnOut`)
+///   from a block no `ensure` covers: from one an `ensure` covers, the
+///   ensure bodies still run and may read them, and they are released
+///   where the last of those continues the flow out;
+/// - `Resume` with no handler (a flow continued under a handler may be
+///   an exception it catches: the function goes on).
+pub(crate) fn releasing_exits(func: &Function) -> Vec<(usize, Reg)> {
+    let ensured: Vec<bool> = (0..func.blocks.len())
+        .map(|b| {
+            let mut h = func.blocks[b].handler;
+            let mut steps = 0;
+            while let Some(hd) = h {
+                if hd.kind == HandlerKind::Ensure {
+                    return true;
+                }
+                steps += 1;
+                if steps > func.blocks.len() {
+                    break;
+                }
+                h = func.blocks[hd.block as usize].handler;
+            }
+            false
+        })
+        .collect();
+    func.blocks
+        .iter()
+        .enumerate()
+        .filter_map(|(bi, blk)| match blk.term {
+            Term::Return(v) => Some((bi, v)),
+            Term::BreakOut(_) | Term::ReturnOut(_) if ensured[bi] => None,
+            Term::BreakOut(v) | Term::ReturnOut(v) => Some((bi, v)),
+            Term::Resume(v) if blk.handler.is_none() => Some((bi, v)),
+            _ => None,
+        })
+        .collect()
 }

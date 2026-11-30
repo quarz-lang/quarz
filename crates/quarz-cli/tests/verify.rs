@@ -501,6 +501,42 @@ fn a_read_of_what_a_blocks_copy_drops_is_found() {
     assert!(err.contains("reads the method's block"), "{err}");
 }
 
+/// #1285: a method whose frame `demote` dropped reads no frame of its
+/// own: one access left, whatever instruction carries it, is found.
+#[test]
+fn a_frame_read_left_in_a_demoted_method_is_found() {
+    const SRC: &str = "class W\n  var @n: Int = 0\n  def add(k: Int) -> Void\n    @n += k\n    nil\n  end\n  def n -> Int = @n\n  def bare(&: () -> Void) -> Void = yield\nend\ndef helper(w: W, a: Int) -> Void\n  w.bare { w.add(a) }\nend\nw = W.new\nhelper(w, 2)\np w.n\n";
+    let mut module = common::lower(SRC);
+    let fi = (module.functions.iter())
+        .position(|f| f.name == "main#helper")
+        .expect("helper");
+    // Demoted, as lowered, and passing.
+    assert_eq!(module.functions[fi].frame_size, 0);
+    assert!(module.functions[fi].frame_facts().uses.is_empty());
+    quarz_lower::verify::check(&module.functions, &module.world, Stage::Moves);
+    let f = &mut module.functions[fi];
+    let dst = f.nregs;
+    f.nregs += 1;
+    let at = f.blocks[0].insts.len();
+    f.blocks[0].insts.push(Inst::FrameGet {
+        dst,
+        depth: 0,
+        slot: 0,
+    });
+    let line = f.blocks[0].lines.last().copied().unwrap_or(0);
+    f.blocks[0].lines.push(line);
+    assert_eq!(f.blocks[0].insts.len(), at + 1);
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        quarz_lower::verify::check(&module.functions, &module.world, Stage::Moves)
+    }));
+    let err = r.expect_err("the read is found");
+    let err = (err.downcast_ref::<String>().cloned()).unwrap_or_default();
+    assert!(
+        err.contains("frame slot 0 of a method without a frame"),
+        "{err}"
+    );
+}
+
 /// #939: a construction's result is never a register its handler reads
 /// (compiled code builds the object there before `initialize` runs): a
 /// lowered program passes, and one whose construction writes the

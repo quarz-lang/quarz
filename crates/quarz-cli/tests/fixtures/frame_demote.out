@@ -1,0 +1,81 @@
+110
+117
+117
+122
+117
+6
+120
+5
+-1
+[10, 20, 2]
+[2, 4, 6, 120]
+value
+  use cap cap2
+  loop 1 cap
+  loop 2 cap
+  drop plain
+  drop cap
+  drop cap2
+  => value plain 1
+return
+  use cap cap2
+  drop plain
+  drop cap
+  drop cap2
+  => returned plain
+break
+  use cap cap2
+  drop plain
+  drop cap
+  drop cap2
+  => value plain 1
+next
+  use cap cap2
+  drop plain
+  drop cap
+  drop cap2
+  => value plain 1
+rescued
+  use cap cap2
+  rescued boom
+  drop plain
+  drop cap
+  drop cap2
+  => value plain 1
+retry
+  use cap cap2
+  use cap cap2
+  loop 1 cap
+  loop 2 cap
+  drop plain
+  drop cap
+  drop cap2
+  => value plain 2
+ensure
+  use cap cap2
+  loop 1 cap
+  loop 2 cap
+  ensure cap2
+  drop plain
+  drop cap
+  drop cap2
+  => value plain 1
+raise
+  use cap cap2
+  drop plain
+  drop cap
+  drop cap2
+  raised boom
+inret
+  drop plain
+  drop cap
+  => early cap
+  drop plain
+  drop cap
+  => late plain
+unhandled
+  use cap
+  drop plain
+  drop cap
+  raised plain
+0
