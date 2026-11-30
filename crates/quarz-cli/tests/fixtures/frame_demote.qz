@@ -1,0 +1,153 @@
+# Variables a block captures live in a frame; once every block reading
+# them is inlined (#1223, #1278), a function with no block left keeps
+# them in registers instead (#1285). Nothing of that can be seen: the
+# expected output is main's, generated before the pass.
+# - helper: a method whose inlined block reads its parameters;
+# - each: a block whose inlined inner block reads that block's parameter;
+# - nested: a block with its own frame whose inner block reads the
+#   method's variable (a depth past the block's own);
+# - forward: a front whose forward is inlined in turn (no block left);
+# - kept: a forward to a native on one path (#1286) keeps a block, and
+#   the frame;
+# - loop: a captured variable reassigned each time round;
+# - branch: a captured variable assigned on one branch only (nil else);
+# - reread: read by the inlined block, then assigned, then read again;
+# - builder: a captured collection updated in place;
+# - drops: `deinitialize` order of captured and other variables at every
+#   way out (value, `return`, `break`, `next`, a rescued and an
+#   unrescued raise, `retry`, `ensure`), and none left alive at the end.
+
+class W
+  var @count: Int = 0
+  def add(n: Int) -> Void
+    @count += n
+    nil
+  end
+  def count -> Int = @count
+  def bare(&: () -> Void) -> Void = yield
+  def give(&: () -> Int) -> Int = yield
+end
+
+def helper(w: W, a: Int) -> Void
+  w.bare { w.add(a) }
+end
+
+def each_inner(w: W, xs: Array[Int]) -> Void
+  xs.each { |x| w.bare { w.add(x) } }
+end
+
+def nested(w: W, xs: Array[Int]) -> Void
+  y = 100
+  xs.each { |x| w.bare { w.add(x + y) } }
+end
+
+def body(&: () -> Int) -> Int = yield
+def front(on: Bool, &: () -> Int) -> Int = on ? body(&) : yield
+def forward(w: W, on: Bool) -> Int
+  k = 7
+  front(on) { k + w.count }
+end
+
+# A forward to a native that keeps a block: the closure stays on that
+# path, and so does the frame.
+K = Task::Local[Int].new(0)
+def front_local(on: Bool, &: () -> Int) -> Int = on ? K.with(5, &) : yield
+def kept(w: W, on: Bool) -> Int
+  k = 7
+  front_local(on) { k + K.value + w.count }
+end
+
+def loop_var(w: W) -> Int
+  v = 0
+  i = 0
+  while i < 4
+    v = v + i
+    w.bare { w.add(v) }
+    i += 1
+  end
+  v
+end
+
+def branch(w: W, c: Bool) -> Int?
+  z: Int? = nil
+  z = 5 if c
+  w.give { z || -1 }
+end
+
+def reread(w: W) -> Array[Int]
+  r = 1
+  a = w.give { r * 10 }
+  r = 2
+  b = w.give { r * 10 }
+  [a, b, r]
+end
+
+def builder(w: W) -> Array[Int]
+  xs: Array[Int] = []
+  [1, 2, 3].each { |x| xs = xs.push(x * 2) }
+  w.bare { xs = xs.push(w.count) }
+  xs
+end
+
+w = W.new
+helper(w, 1)
+each_inner(w, [2, 3])
+nested(w, [4])
+p w.count
+p forward(w, true), forward(w, false)
+p kept(w, true), kept(w, false)
+p loop_var(w), w.count
+p branch(w, true), branch(w, false)
+p reread(w)
+p builder(w)
+
+ALIVE = Atom[Int].new(0)
+class Noisy
+  @name: String
+  def initialize(@name: String)
+    ALIVE.update { |n| n + 1 }
+  end
+  def name -> String = @name
+  def deinitialize -> Void
+    ALIVE.update { |n| n - 1 }
+    puts "  drop #{@name}"
+  end
+end
+
+def drops(kind: String, w: W) -> String
+  plain = Noisy.new("plain")
+  cap = Noisy.new("cap")
+  cap2 = Noisy.new("cap2")
+  tries = 0
+  begin
+    w.bare { puts "  use #{cap.name} #{cap2.name}" }
+    tries += 1
+    raise ArgumentError.new("again") if kind == "retry" && tries < 2
+    raise ArgumentError.new("boom") if kind == "raise" || kind == "rescued"
+    return "returned #{plain.name}" if kind == "return"
+    i = 0
+    while i < 2
+      i += 1
+      break if kind == "break"
+      next if kind == "next"
+      w.bare { puts "  loop #{i} #{cap.name}" }
+    end
+  rescue ArgumentError => e
+    raise e if kind == "raise"
+    retry if kind == "retry" && tries < 2
+    puts "  rescued #{e.message}"
+  ensure
+    puts "  ensure #{cap2.name}" if kind == "ensure"
+  end
+  "value #{plain.name} #{tries}"
+end
+
+["value", "return", "break", "next", "rescued", "retry", "ensure", "raise"].each do |kind|
+  puts kind
+  begin
+    puts "  => #{drops(kind, w)}"
+  rescue ArgumentError => e
+    puts "  raised #{e.message}"
+  end
+end
+p ALIVE.get

@@ -1,0 +1,24 @@
+# A function whose captured variables live in registers once its blocks
+# are inlined (#1285), suspended across a channel receive inside the
+# inlined block and resumed on any worker: its variables are its own.
+
+def once(&: () -> Int) -> Int = yield
+
+def helper(ch: Channel[Int], base: Int) -> Int
+  acc = base
+  once { acc += ch.receive; acc }
+  once { acc += ch.receive; acc }
+  acc * 2
+end
+
+chans = (0...8).map { |_| Channel[Int].new }
+tasks = chans.each_with_index.map do |ch, i|
+  Task.spawn { helper(ch, i * 100) }
+end
+chans.each_with_index do |ch, i|
+  ch.send(i)
+end
+chans.each_with_index do |ch, i|
+  ch.send(10 * i)
+end
+p tasks.map(&:await)
