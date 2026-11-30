@@ -2210,6 +2210,71 @@ fn deinitialize_declarations() {
     );
 }
 
+/// The calls among `src`'s top-level statements (by statement index)
+/// whose literal block the checker counts as kept within the call
+/// (`Output::block_kept_within_call`, #1292).
+fn kept_within_call(src: &str) -> Vec<usize> {
+    let prelude = parse(PRELUDE_SOURCE);
+    let base = unit_base(0);
+    let parsed = parse_with_bases(src, base, base);
+    let (checked, diags) = check(&prelude.program, &parsed.program);
+    assert!(
+        diags.iter().all(|(_, d)| !d.is_error()),
+        "errors for {src:?}: {diags:?}"
+    );
+    let out = checked.expect("checked").output;
+    (parsed.program.body.iter().enumerate())
+        .filter(|(_, e)| out.block_kept_within_call.contains(&e.id))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+#[test]
+fn which_literal_blocks_are_kept_within_their_call() {
+    // A method with an anonymous block (`&:`), statically or through
+    // dispatch (an override may not name it), and a native that keeps no
+    // block: kept. A named block, a task's, a shareable one, and a native
+    // not listed: may outlive the call.
+    let src = concat!(
+        "def yields(&: () -> Int) -> Int = yield\n",
+        "def keeps(&blk: () -> Int) -> Int = blk.call\n",
+        "def shares(&: shareable () -> Int) -> Int = yield\n",
+        "class A\n",
+        "  def run(&: () -> Int) -> Int = yield\n",
+        "end\n",
+        "class B < A\n",
+        "  override def run(&: () -> Int) -> Int = yield + 1\n",
+        "end\n",
+        "LOCAL = Task::Local[Int].new(0)\n",
+        "a: A = B.new\n",
+        "yields { 1 }\n",
+        "keeps { 1 }\n",
+        "shares { 1 }\n",
+        "a.run { 1 }\n",
+        "LOCAL.with(1) { 2 }\n",
+        "[1].each { |x| x }\n",
+        "Task.spawn { 1 }\n",
+    );
+    let body_at = |stmt: &str| -> usize {
+        src.lines()
+            .filter(|l| !l.starts_with(' ') && !l.starts_with("end"))
+            .position(|l| l.starts_with(stmt))
+            .unwrap_or_else(|| panic!("no {stmt}"))
+    };
+    let kept = kept_within_call(src);
+    for (stmt, expected) in [
+        ("yields {", true),
+        ("keeps {", false),
+        ("shares {", false),
+        ("a.run {", true),
+        ("LOCAL.with", true),
+        ("[1].each", false),
+        ("Task.spawn", false),
+    ] {
+        assert_eq!(kept.contains(&body_at(stmt)), expected, "{stmt}: {kept:?}");
+    }
+}
+
 /// The top-level variables of `src` whose release may be observed.
 fn lexical_vars(src: &str) -> Vec<u32> {
     let prelude = parse(PRELUDE_SOURCE);

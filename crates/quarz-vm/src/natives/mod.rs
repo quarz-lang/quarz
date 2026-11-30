@@ -86,23 +86,10 @@ impl Sink for Registry<crate::interp::FastNativeFn> {
     }
 }
 
-/// The natives that call the block they are given only during the call
-/// and keep no reference to it once they return (#1233): compiled code
-/// makes the block's closure in its own frame for a call of one
-/// (`gen.rs`, `qz_op_make_block_at`), and checks when the call returns
-/// that nothing kept it (`qz_op_end_stack_block`, which aborts the
-/// program otherwise, in every build). Each was read for it:
-/// - `Task.uncancellable` calls the block once, inside
-///   `Interp::uncancellable`;
-/// - `Task::Local#with` calls it once, between binding and unbinding;
-/// - `Atom#update` calls it in its compare-and-set loop
-///   (`repeated_block`, dropped when it returns), sharing the block's
-///   result, never the block.
-///
-/// A native added here must neither store its block, nor hand it to a
-/// task, a registry or a value that outlives the call.
-pub const BLOCK_ONLY_DURING_CALL: &[&str] =
-    &["Task.uncancellable", "Task::Local#with", "Atom#update"];
+/// The natives that keep no reference to their block beyond the call
+/// (`quarz_ir::BLOCK_ONLY_DURING_CALL`, where the checker reads it too,
+/// #1292): see there.
+pub use quarz_ir::BLOCK_ONLY_DURING_CALL;
 
 pub mod fast_call {
     //! How compiled code calls a `qzfc.` entry (#795, #1227): the
