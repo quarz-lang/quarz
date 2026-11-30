@@ -328,6 +328,16 @@ pub struct Output {
     /// procedures: lowering copies what they capture when it makes them,
     /// as `spawn` does, so that they no longer read the creator's frame.
     pub shareable_procs: rustc_hash::FxHashSet<NodeId>,
+    /// The calls whose literal block cannot outlive them (#1292): the
+    /// method resolved statically or by dispatch does not keep its block
+    /// (`MethodInfo::may_keep_block` false, so neither does any override
+    /// or extension hiding it, `declare`), or, for a native, it is one of
+    /// `quarz_ir::BLOCK_ONLY_DURING_CALL`; and the block runs in no task,
+    /// as no shareable procedure, and is lifted by no `static`. The
+    /// converse of the block's own `escapes`. A call not in the set (by
+    /// name, on a union, a block the checker reached otherwise) is taken
+    /// as one whose block may outlive it.
+    pub block_kept_within_call: rustc_hash::FxHashSet<NodeId>,
     /// What the body of a task's block or of a shareable procedure (by
     /// its call's id for a block, its own for a lambda), or a block
     /// inside it, uses of its creator besides the variables it captures:
@@ -696,6 +706,9 @@ struct Env {
     never_narrow: Rc<HashSet<String>>,
     /// The next block checked is given to a method that may keep it.
     next_block_escapes: bool,
+    /// The call whose literal block, checked next, cannot outlive it, set
+    /// with `next_block_escapes` (`Output::block_kept_within_call`).
+    next_block_within_call: Option<NodeId>,
     /// The next block runs in another task: a task's block, or
     /// `Task.timeout`'s (the caller's, for captures, but run in a child).
     next_block_elsewhere: Option<String>,
@@ -745,6 +758,9 @@ enum TableUndo {
     ),
     /// A node marked in `Output::varied_types`.
     Varied(NodeId),
+    /// A call's entry in `Output::block_kept_within_call` before a check
+    /// set it: whether it was there.
+    KeptWithinCall(NodeId, bool),
     /// A call's fall-through to an enclosing `self` (`bind_outer_self`)
     /// before a check recorded one: in `outer_self_calls`, its depth, the
     /// variable reference at its span.
@@ -1401,6 +1417,7 @@ impl Checker {
             late_assigned: Rc::default(),
             never_narrow: Rc::default(),
             next_block_escapes: false,
+            next_block_within_call: None,
             next_block_elsewhere: None,
             lifted_frame: None,
             static_frame: None,
@@ -3067,6 +3084,13 @@ impl Checker {
                 TableUndo::NotBuiltin(id) => {
                     self.out.not_builtin.remove(&id);
                 }
+                TableUndo::KeptWithinCall(id, was) => {
+                    if was {
+                        self.out.block_kept_within_call.insert(id);
+                    } else {
+                        self.out.block_kept_within_call.remove(&id);
+                    }
+                }
                 TableUndo::ReceiverBlock(id, was) => {
                     if was {
                         self.out.receiver_blocks.insert(id);
@@ -3887,6 +3911,7 @@ impl Checker {
             late_assigned: Rc::default(),
             never_narrow: Rc::default(),
             next_block_escapes: false,
+            next_block_within_call: None,
             next_block_elsewhere: None,
             lifted_frame: None,
             static_frame: None,
@@ -15839,6 +15864,14 @@ impl Checker {
                 // A named `&block` may be kept (an anonymous one is only
                 // yielded to; a native that keeps its block names it).
                 self.env.next_block_escapes = m.may_keep_block();
+                // (Kept within this call: `Output::block_kept_within_call`,
+                // for this call's block alone.)
+                let native_kept = m.is_native
+                    && !quarz_ir::BLOCK_ONLY_DURING_CALL
+                        .contains(&m.native_key(&self.world).as_str());
+                self.env.next_block_within_call =
+                    (!m.may_keep_block() && !native_kept).then_some(expr.id);
+
                 self.env.next_block_elsewhere = (Self::runs_block_in_task(&self.world, m)
                     || (m.name == "timeout" && m.owner == self.world.builtin.task))
                     .then(|| {
@@ -16948,6 +16981,7 @@ impl Checker {
         self.prescan_repeated(code.iter(), true);
         // A block the method may keep may run later, as a lambda may.
         let escapes = std::mem::take(&mut self.env.next_block_escapes);
+        let within = std::mem::take(&mut self.env.next_block_within_call) == Some(call_id);
         let elsewhere = std::mem::take(&mut self.env.next_block_elsewhere);
         let late = (escapes && !shareable && !is_task).then(|| self.enter_late_closure(&code));
         // A task's block copies the locals it captures, but reads `self`'s
@@ -17038,6 +17072,20 @@ impl Checker {
             self.env.lifted_frame = Some(self.env.frames.len() - 1);
             self.env.is_static = false;
             self.env.lifted_foreign = foreign;
+        }
+        // (The converse of `escapes` below, for the lowering, #1292: this
+        // check's verdict, undone with the tables when the check is, as a
+        // candidate tried and given up is.)
+        let kept = within && !escapes && !is_task && !shareable && !lifted;
+        let was = self.out.block_kept_within_call.contains(&call_id);
+        if kept != was {
+            self.table_journal
+                .push(TableUndo::KeptWithinCall(call_id, was));
+            if kept {
+                self.out.block_kept_within_call.insert(call_id);
+            } else {
+                self.out.block_kept_within_call.remove(&call_id);
+            }
         }
         self.env.blocks.push(BlockCtx {
             ret: ret.clone(),

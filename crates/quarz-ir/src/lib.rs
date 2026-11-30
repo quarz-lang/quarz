@@ -464,6 +464,27 @@ pub enum StrPiece {
     Val(Reg),
 }
 
+/// The natives that call the block they are given only during the call
+/// and keep no reference to it once they return (#1233): compiled code
+/// makes the block's closure in its own frame for a call of one
+/// (`gen.rs`, `qz_op_make_block_at`), and checks when the call returns
+/// that nothing kept it (`qz_op_end_stack_block`, which aborts the
+/// program otherwise, in every build). Each was read for it:
+/// - `Task.uncancellable` calls the block once, inside
+///   `Interp::uncancellable`;
+/// - `Task::Local#with` calls it once, between binding and unbinding;
+/// - `Atom#update` calls it in its compare-and-set loop
+///   (`repeated_block`, dropped when it returns), sharing the block's
+///   result, never the block.
+///
+/// The checker counts a literal block given to one as kept within its
+/// call (`Output::block_kept_within_call`, #1292).
+///
+/// A native added here must neither store its block, nor hand it to a
+/// task, a registry or a value that outlives the call.
+pub const BLOCK_ONLY_DURING_CALL: &[&str] =
+    &["Task.uncancellable", "Task::Local#with", "Atom#update"];
+
 /// Operators of `Int` and `Float` with an inline implementation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FastOp {
