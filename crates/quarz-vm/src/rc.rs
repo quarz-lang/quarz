@@ -227,6 +227,63 @@ impl<T> Rc<T> {
 }
 
 impl<T> Rc<T> {
+    /// The size of what `new_in_place` writes: the counts and the value.
+    pub const IN_PLACE_SIZE: usize = std::mem::size_of::<Inner<T>>();
+    /// Its alignment.
+    pub const IN_PLACE_ALIGN: usize = std::mem::align_of::<Inner<T>>();
+
+    /// A value made in place at `slot`, memory its caller owns rather than
+    /// the allocator (a block's closure in a compiled caller's frame,
+    /// #1233): its count 1, the caller's, so that no other reference's
+    /// going ever frees it. `end_in_place` ends it.
+    ///
+    /// # Safety
+    /// `slot` is valid for writes of `IN_PLACE_SIZE` bytes aligned to
+    /// `IN_PLACE_ALIGN`, holds nothing live, and stays valid until
+    /// `end_in_place` has taken the returned reference back; the
+    /// reference is never dropped (that would free `slot`).
+    #[inline]
+    pub unsafe fn new_in_place(slot: *mut u8, make: impl FnOnce() -> T) -> Rc<T> {
+        // SAFETY: as the caller promises.
+        unsafe {
+            std::ptr::write(
+                slot.cast::<Inner<T>>(),
+                Inner {
+                    local: Cell::new(1),
+                    shared: Cell::new(1),
+                    value: make(),
+                },
+            );
+            Rc {
+                ptr: NonNull::new_unchecked(slot),
+                _owns: PhantomData,
+            }
+        }
+    }
+
+    /// End a value `new_in_place` made: when `this` is its only reference
+    /// (local, its count 1), its value is dropped in place and the memory
+    /// left to its owner; otherwise something kept a reference, and
+    /// `this` is given back (the caller cannot let the memory go then).
+    ///
+    /// # Safety
+    /// `this` is the reference `new_in_place` returned.
+    #[inline]
+    pub unsafe fn end_in_place(this: Rc<T>) -> Result<(), Rc<T>> {
+        if this.inner().local.get() != 1 {
+            return Err(this);
+        }
+        // SAFETY: the only reference, to a live value; the memory is the
+        // caller's, never freed here.
+        unsafe {
+            std::ptr::drop_in_place(std::ptr::addr_of_mut!((*this.inner_ptr()).value));
+        }
+        std::mem::forget(this);
+        Ok(())
+    }
+}
+
+impl<T> Rc<T> {
     /// An allocation shared from the start: a channel, task, scope, atom
     /// or IO handle, which several tasks reach by design. What enters it
     /// later is marked when it does (`Value::share`).
@@ -818,6 +875,49 @@ mod tests {
     struct Crossing(Value);
     // SAFETY: the value is marked shared before it crosses.
     unsafe impl Send for Crossing {}
+
+    /// What drops a value made in place, so that the tests see its drop.
+    struct Dropped(std::rc::Rc<Cell<u32>>);
+    impl Drop for Dropped {
+        fn drop(&mut self) {
+            self.0.set(self.0.get() + 1);
+        }
+    }
+
+    /// The guard of a block's closure in a compiled caller's frame
+    /// (#1233), on a value of its own: ended, its value dropped, when its
+    /// only reference comes back; given back while another reference is
+    /// held, and when it was shared, which is what makes
+    /// `qz_op_end_stack_block` stop the program (a wrong entry in
+    /// `natives::BLOCK_ONLY_DURING_CALL`). (Not a compiled program with a
+    /// native that keeps its block: none ships, and a test-only native
+    /// would have to be in the runtime every program links.)
+    #[test]
+    fn a_value_made_in_place_ends_only_as_its_one_reference() {
+        let drops = std::rc::Rc::new(Cell::new(0));
+        let mut slot = std::mem::MaybeUninit::<Inner<Dropped>>::uninit();
+        let at = slot.as_mut_ptr().cast::<u8>();
+        assert_eq!(
+            Rc::<Dropped>::IN_PLACE_SIZE,
+            std::mem::size_of::<Inner<Dropped>>()
+        );
+        // SAFETY: `slot` outlives every reference, each ended below.
+        unsafe {
+            let rc = Rc::new_in_place(at, || Dropped(drops.clone()));
+            let kept = rc.clone();
+            let rc = Rc::end_in_place(rc).expect_err("a clone is held");
+            assert_eq!(drops.get(), 0);
+            drop(kept);
+            assert!(Rc::end_in_place(rc).is_ok());
+            assert_eq!(drops.get(), 1);
+            let rc = Rc::new_in_place(at, || Dropped(drops.clone()));
+            Rc::mark_shared(&rc);
+            let rc = Rc::end_in_place(rc).expect_err("shared");
+            // (Its memory is this frame's: never freed by a count.)
+            std::mem::forget(rc);
+            assert_eq!(drops.get(), 1);
+        }
+    }
 
     #[test]
     fn shared_counts_across_threads() {

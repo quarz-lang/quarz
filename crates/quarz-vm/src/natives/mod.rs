@@ -86,6 +86,24 @@ impl Sink for Registry<crate::interp::FastNativeFn> {
     }
 }
 
+/// The natives that call the block they are given only during the call
+/// and keep no reference to it once they return (#1233): compiled code
+/// makes the block's closure in its own frame for a call of one
+/// (`gen.rs`, `qz_op_make_block_at`), and checks when the call returns
+/// that nothing kept it (`qz_op_end_stack_block`, which aborts the
+/// program otherwise, in every build). Each was read for it:
+/// - `Task.uncancellable` calls the block once, inside
+///   `Interp::uncancellable`;
+/// - `Task::Local#with` calls it once, between binding and unbinding;
+/// - `Atom#update` calls it in its compare-and-set loop
+///   (`repeated_block`, dropped when it returns), sharing the block's
+///   result, never the block.
+///
+/// A native added here must neither store its block, nor hand it to a
+/// task, a registry or a value that outlives the call.
+pub const BLOCK_ONLY_DURING_CALL: &[&str] =
+    &["Task.uncancellable", "Task::Local#with", "Atom#update"];
+
 /// How compiled code hands a `qzfc.` entry its operands (#795): six
 /// register parameters in all, the interpreter, the activation and the
 /// registers, then three words that code generation computes as
@@ -1013,6 +1031,38 @@ mod compile_time_tests {
             missing.is_empty(),
             "classify these natives in `PURITY_BY_CLASS` or `PURITY_BY_KEY` (natives/mod.rs): {missing:?}"
         );
+    }
+
+    /// Each native `BLOCK_ONLY_DURING_CALL` lists (#1233) is registered,
+    /// and its prelude declaration takes a block (`&:`, anonymous: a
+    /// native that only calls its block names none). Whether it keeps
+    /// no reference is read from its code, and checked when compiled code
+    /// calls it (`qz_op_end_stack_block`).
+    #[test]
+    fn the_natives_that_call_their_block_only_during_the_call_take_one() {
+        let keys = every_key();
+        let prelude = include_str!("../../../../std/prelude.qz");
+        for k in super::BLOCK_ONLY_DURING_CALL {
+            assert!(keys.contains(k), "{k} is no native");
+            let (class, name) = k
+                .split_once('#')
+                .unwrap_or_else(|| k.split_once('.').unwrap());
+            let short = class.rsplit("::").next().unwrap();
+            let def = if k.contains('#') {
+                format!("native def {name}")
+            } else {
+                format!("native def self.{name}")
+            };
+            // (In the class's body, after its own `class` line.)
+            let at = prelude
+                .find(&format!("class {short}"))
+                .unwrap_or_else(|| panic!("no class {short} in the prelude"));
+            let line = prelude[at..]
+                .lines()
+                .find(|l| l.trim_start().starts_with(&def))
+                .unwrap_or_else(|| panic!("no `{def}` after `class {short}`"));
+            assert!(line.contains("&:"), "{k} takes no anonymous block: {line}");
+        }
     }
 
     /// What each native may call by name on the values it is given is

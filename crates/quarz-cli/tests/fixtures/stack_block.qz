@@ -1,0 +1,70 @@
+# The blocks of `Task.uncancellable`, `Task::Local#with` and `Atom#update`,
+# which compiled code makes in its own frame (#1233): every way out of the
+# call, captured variables, a task that outlives the call, and a loop of a
+# million calls (one slot per site, reused).
+
+K = Task::Local[Int].new(0)
+
+def leave_by_return -> String
+  Task.uncancellable { return "returned from the block" }
+  "not reached"
+end
+
+def leave_with_return -> Int
+  K.with(7) { return K.value * 2 }
+  0
+end
+
+# A value, and a captured variable written in the block.
+n = 1
+p Task.uncancellable { n += 1; n * 10 }
+p n
+p K.with(3) { K.value + n }
+
+# A raise, caught outside the call.
+begin
+  Task.uncancellable { raise ArgumentError, "from uncancellable" }
+rescue ArgumentError => e
+  p e.message
+end
+begin
+  K.with(5) { raise ArgumentError, "from with #{K.value}" }
+rescue ArgumentError => e
+  p [e.message, K.value]
+end
+
+# `break` and `next` out of the block.
+p Task.uncancellable { break 41 }
+p K.with(9) { next K.value + 1 }
+p leave_by_return
+p leave_with_return
+
+# `Atom#update`: called again when another task changed the value meanwhile.
+a = Atom[Int].new(1)
+p a.update { |v| v + 1 }
+seen = 0
+p a.update { |v| seen += 1; v * 3 }
+p [a.get, seen]
+
+# A task spawned in the block outlives the call: it captured the frame,
+# not the block's closure.
+go = Channel[Int].new
+t = K.with(11) { Task.spawn { go.receive + K.value } }
+go.send(1)
+p t.await
+
+# A million calls at one site.
+s = 0
+i = 0
+while i < 1_000_000
+  s += Task.uncancellable { i }
+  i += 1
+end
+p s
+j = 0
+total = 0
+while j < 1_000_000
+  total += K.with(j) { K.value }
+  j += 1
+end
+p total

@@ -65,6 +65,8 @@ pub(crate) const OPS: &[(&str, &[Ty])] = {
         ("qz_op_is_a", &[I, I, P, I, P]),
         ("qz_op_as", &[I, I, P, I, P, I, P, I]),
         ("qz_op_make_block", &[I, I, I, I]),
+        ("qz_op_make_block_at", &[I, I, I, I, P]),
+        ("qz_op_end_stack_block", &[I, I]),
         ("qz_op_method_ref", &[I, I, I, I]),
         ("qz_op_symbol_proc", &[I, I, I, I, P, I]),
         ("qz_op_make_array", &[I, P, I]),
@@ -3807,6 +3809,33 @@ impl<B: Builder> Gen<'_, B> {
                     vec![w(self, *dst), w(self, *src), t, n, cell, o, nm, len],
                 )
             }
+            // The block of the call that follows, made in this frame when
+            // that call's native keeps no reference to it (#1233): the
+            // slot in the function's entry block (`stack_slot`), one per
+            // such site, reused by each run of it (the closure there has
+            // been ended, `qz_op_end_stack_block`, before the site runs
+            // again).
+            Inst::MakeBlock {
+                dst,
+                func,
+                destructure,
+                is_lambda,
+            } if self.stack_block_call(block, index).is_some() => {
+                let slot = self.b.stack_slot(
+                    quarz_vm::ffi_ops::STACK_CLOSURE_SIZE,
+                    quarz_vm::ffi_ops::STACK_CLOSURE_ALIGN_LOG2,
+                );
+                (
+                    "qz_op_make_block_at",
+                    vec![
+                        w(self, *dst),
+                        id(self, IdKind::Func, *func),
+                        w(self, opt(*destructure)),
+                        w(self, u32::from(*is_lambda)),
+                        slot,
+                    ],
+                )
+            }
             Inst::MakeBlock {
                 dst,
                 func,
@@ -4042,6 +4071,68 @@ impl<B: Builder> Gen<'_, B> {
             other => unreachable!("compiled code does {other:?} inline"),
         };
         self.call_op(name, block, index, &extra, unwind);
+    }
+
+    /// Whether instruction `index` of `block` is a `MakeBlock` whose block
+    /// compiled code makes in its own frame (#1233): the next instruction
+    /// is a call given it as its own block, the block's last read
+    /// (`last_reads`), of a native listed in
+    /// `quarz_vm::natives::BLOCK_ONLY_DURING_CALL` that no override can
+    /// replace (`Dispatch::Static`, the override table's answer, which a
+    /// direct call reads too), going through `qz_call_static`
+    /// (`static_target`). The block's register and the native, then.
+    /// Nothing runs between the block's making and the call, so no exit
+    /// path finds the frame's closure in its home before the call ends
+    /// it.
+    fn stack_block_call(&self, block: u32, index: u32) -> Option<(Reg, MethodId)> {
+        let insts = &self.f.blocks[block as usize].insts;
+        let Inst::MakeBlock { dst, .. } = insts.get(index as usize)? else {
+            return None;
+        };
+        let call = insts.get(index as usize + 1)?;
+        let Inst::Call {
+            kind: CallKind::Method(mid),
+            block: Some(b),
+            own_block: true,
+            ..
+        } = call
+        else {
+            return None;
+        };
+        let m = self.methods.get(*mid as usize)?;
+        let listed = m
+            .native_key
+            .as_deref()
+            .is_some_and(|k| quarz_vm::natives::BLOCK_ONLY_DURING_CALL.contains(&k));
+        (*b == *dst
+            && listed
+            && m.dispatch() == Dispatch::Static
+            && self.static_target(call).is_some()
+            && self.last_reads[block as usize][index as usize + 1].contains(dst))
+        .then_some((*dst, *mid))
+    }
+
+    /// End the closure `qz_op_make_block_at` made in this frame for the
+    /// call at `index` of `block`, held by `reg` (#1233): the runtime
+    /// checks that nothing kept it (aborting otherwise) and drops its
+    /// fields, leaving `reg` nil. (Not on a path compiled code never
+    /// regains, a task dropped while suspended inside the block: its
+    /// stack goes with the task, the closure's fields leaking, and only
+    /// the native, which gave its reference back as the stack unwound,
+    /// ever held another.)
+    fn end_stack_block(&mut self, block: u32, index: u32, reg: Reg, mid: MethodId) {
+        let entry = self.h.ops[op_index("qz_op_end_stack_block")];
+        let fid = self.b.world_id(IdKind::Func, self.fid);
+        let line = self
+            .b
+            .iconst(Ty::I32, i64::from(self.line_at(block, index)));
+        let reg_v = self.i32(reg);
+        let mid_v = self.wid(IdKind::Method, mid);
+        let _ = self.b.call(
+            entry,
+            &[self.rt, self.act, fid, line, self.regs, reg_v, mid_v],
+        );
+        self.states[reg as usize] = State::NonHeap;
     }
 
     /// Call the runtime's entry `name` for instruction `index` of `block`
@@ -5899,6 +5990,16 @@ impl<B: Builder> Gen<'_, B> {
                             d,
                         ],
                     )[0];
+                    // A block made in this frame for the call (#1233): ended
+                    // now, whatever the call's status, before anything acts
+                    // on it.
+                    if let Some(reg) = index
+                        .checked_sub(1)
+                        .and_then(|i| self.stack_block_call(block, i))
+                        .map(|(reg, _)| reg)
+                    {
+                        self.end_stack_block(block, index, reg, mid);
+                    }
                     self.check(status, unwind);
                     if let Some(cont) = cont {
                         self.b.jump(cont, &[]);
