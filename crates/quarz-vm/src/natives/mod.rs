@@ -104,64 +104,151 @@ impl Sink for Registry<crate::interp::FastNativeFn> {
 pub const BLOCK_ONLY_DURING_CALL: &[&str] =
     &["Task.uncancellable", "Task::Local#with", "Atom#update"];
 
-/// How compiled code hands a `qzfc.` entry its operands (#795): six
-/// register parameters in all, the interpreter, the activation and the
-/// registers, then three words that code generation computes as
-/// constants (`pack`) and the entry takes apart (`unpack`), in this one
-/// place:
-/// - `dst`'s word: the destination register (`DST_MASK`), the number of
-///   arguments (`N_MASK`), and `DST_EMPTY` when the register's home
-///   holds no counted value, so the answer is written without a drop;
-/// - the receiver register (`u32::MAX` for the caller's `self`) and the
-///   first argument register;
-/// - the second and third argument registers.
 pub mod fast_call {
-    pub const DST_EMPTY: u32 = 1 << 31;
-    pub const N_SHIFT: u32 = 29;
-    pub const N_MASK: u32 = 0b11 << N_SHIFT;
-    pub const DST_MASK: u32 = (1 << N_SHIFT) - 1;
+    //! How compiled code calls a `qzfc.` entry (#795, #1227): the
+    //! receiver's and the arguments' homes by address, which compiled
+    //! code computes (`regs + r * VALUE_SIZE`, or the activation's
+    //! `self`), and the count; the answer comes back in two registers,
+    //! or a decline. One signature for every arity: the slots past the
+    //! count hold an address the entry never reads.
 
-    /// The words for a call with receiver `recv`, arguments `args` (at
-    /// most three) and destination `dst` (`empty` as `DST_EMPTY` says).
-    pub fn pack(recv: u32, args: &[u32], dst: u32, empty: bool) -> (u32, u64, u64) {
-        assert!(
-            args.len() <= 3,
-            "a fast entry takes at most three arguments"
-        );
-        assert!(
-            dst <= DST_MASK,
-            "register {dst} beyond a fast entry's range"
-        );
-        let a = |k: usize| u64::from(args.get(k).copied().unwrap_or(0));
-        let word = dst | (args.len() as u32) << N_SHIFT | if empty { DST_EMPTY } else { 0 };
-        (word, u64::from(recv) | a(0) << 32, a(1) | a(2) << 32)
+    use crate::interp::Interp;
+    use crate::value::Value;
+
+    /// The answer of a `qzfc.` entry: the 16 bytes of a `Value` (its tag
+    /// in the first byte), or a decline, `w0`'s first byte
+    /// `TAG_DECLINED`.
+    ///
+    /// The words are `MaybeUninit`: a `Value`'s variants leave padding
+    /// (a `Bool`'s bytes after its flag, an `Int`'s after the tag), which
+    /// is uninitialised, and an integer made from it would be undefined
+    /// behaviour. Compiled code reads only the tag byte, always
+    /// initialised, and stores the words as they are. `MaybeUninit<u64>`
+    /// is `repr(transparent)`, so the struct is still two eightbytes,
+    /// returned in two registers on both targets we build for: the
+    /// x86-64 System V ABI returns an aggregate of two INTEGER
+    /// eightbytes in RAX:RDX, and AAPCS64 a composite of at most 16
+    /// bytes in X0:X1; LLVM lowers the `{ i64, i64 }` return of
+    /// `RETURN_LLVM` to the same registers.
+    #[repr(C)]
+    pub struct FastOut {
+        pub w0: std::mem::MaybeUninit<u64>,
+        pub w1: std::mem::MaybeUninit<u64>,
     }
 
-    /// `pack`'s words taken apart: the receiver, the argument registers
-    /// (the first `n`), `n`, the destination and whether its home is
-    /// empty.
-    #[inline(always)]
-    pub fn unpack(word: u32, ops0: u64, ops1: u64) -> (u32, [u32; 3], usize, u32, bool) {
-        (
-            ops0 as u32,
-            [(ops0 >> 32) as u32, ops1 as u32, (ops1 >> 32) as u32],
-            ((word & N_MASK) >> N_SHIFT) as usize,
-            word & DST_MASK,
-            word & DST_EMPTY != 0,
-        )
+    /// `FastOut` as compiled code's LLVM text names it.
+    pub const RETURN_LLVM: &str = "{ i64, i64 }";
+
+    const _: () = assert!(std::mem::size_of::<Value>() == 16);
+    const _: () = assert!(std::mem::align_of::<Value>() == 8);
+    const _: () = assert!(std::mem::size_of::<FastOut>() == std::mem::size_of::<Value>());
+    const _: () = assert!(std::mem::align_of::<FastOut>() == std::mem::align_of::<Value>());
+
+    /// The tag a decline carries: no `Value` has it (`LAST_TAG`).
+    pub const TAG_DECLINED: u8 = 0xFF;
+    /// The largest tag a `Value` has (its last variant's, `Native`):
+    /// checked against every variant by
+    /// `value::tests::every_tag_is_at_most_last_tag`.
+    pub const LAST_TAG: u8 = 35;
+    const _: () = assert!(LAST_TAG < TAG_DECLINED);
+
+    impl FastOut {
+        /// The answer `v`, moved into the two words.
+        #[inline(always)]
+        pub fn answer(v: Value) -> FastOut {
+            // SAFETY: the same size (asserted above); the value is moved.
+            unsafe { std::mem::transmute::<Value, FastOut>(v) }
+        }
+
+        /// A decline: the caller makes the call through `qz_call_static`.
+        #[inline(always)]
+        pub fn declined() -> FastOut {
+            FastOut {
+                w0: std::mem::MaybeUninit::new(u64::from(TAG_DECLINED)),
+                w1: std::mem::MaybeUninit::uninit(),
+            }
+        }
     }
+
+    /// A `qzfc.` entry: the interpreter, the receiver's home, the three
+    /// argument slots (the first `n` homes; the others any readable
+    /// address, compiled code passing the receiver's), `n`.
+    pub type Entry = unsafe extern "C" fn(
+        *const Interp,
+        *const Value,
+        *const Value,
+        *const Value,
+        *const Value,
+        u32,
+    ) -> FastOut;
+
+    /// A parameter's kind, as compiled code declares it.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Param {
+        Ptr,
+        I32,
+    }
+
+    /// The kind of a parameter type of `Entry`.
+    pub trait ParamKind {
+        const KIND: Param;
+    }
+    impl<T> ParamKind for *const T {
+        const KIND: Param = Param::Ptr;
+    }
+    impl ParamKind for u32 {
+        const KIND: Param = Param::I32;
+    }
+
+    /// The parameter kinds of a function type of six parameters.
+    pub trait Shape {
+        const PARAMS: [Param; 6];
+    }
+    impl<A, B, C, D, E, F, R> Shape for unsafe extern "C" fn(A, B, C, D, E, F) -> R
+    where
+        A: ParamKind,
+        B: ParamKind,
+        C: ParamKind,
+        D: ParamKind,
+        E: ParamKind,
+        F: ParamKind,
+    {
+        const PARAMS: [Param; 6] = [A::KIND, B::KIND, C::KIND, D::KIND, E::KIND, F::KIND];
+    }
+
+    /// `Entry`'s parameters, which compiled code declares the entries
+    /// with (`quarz-aot`'s `llvm.rs`): derived from the type, so the two
+    /// sides read one definition.
+    pub const ENTRY_PARAMS: [Param; 6] = <Entry as Shape>::PARAMS;
 
     #[cfg(test)]
     mod tests {
+        use super::*;
+
+        /// The tag byte, all compiled code reads of an answer before it
+        /// stores the words: initialised whatever the value's padding.
+        fn tag(out: &FastOut) -> u8 {
+            // SAFETY: `w0`'s first byte is the tag, always written.
+            unsafe { *(out as *const FastOut).cast::<u8>() }
+        }
+
+        /// An answer keeps its value's tag, and its words are the value
+        /// (moved back to drop it); a decline's tag is `TAG_DECLINED`.
         #[test]
-        fn pack_round_trips() {
-            for args in [&[][..], &[7], &[7, 8], &[7, 8, 9]] {
-                for (recv, empty) in [(3, false), (u32::MAX, true)] {
-                    let (w, o0, o1) = super::pack(recv, args, super::DST_MASK, empty);
-                    let (r, a, n, d, e) = super::unpack(w, o0, o1);
-                    assert_eq!((r, &a[..n], d, e), (recv, args, super::DST_MASK, empty));
-                }
+        fn an_answer_is_its_value_and_a_decline_is_marked() {
+            for v in [
+                Value::Bool(true),
+                Value::Int(7),
+                Value::str("a heap string, long enough"),
+            ] {
+                let t = v.type_tag();
+                let out = FastOut::answer(v);
+                assert_eq!(tag(&out), t);
+                // SAFETY: the same 16 bytes `answer` moved in.
+                let back = unsafe { std::mem::transmute::<FastOut, Value>(out) };
+                assert_eq!(back.type_tag(), t);
             }
+            assert_eq!(tag(&FastOut::declined()), TAG_DECLINED);
         }
     }
 }
@@ -200,60 +287,38 @@ macro_rules! fast {
         ) -> Option<crate::value::Value> {
             body(i, r, a)
         }
-        /// Compiled code's call of the twin (#795): the receiver (or the
-        /// caller's `self`) and the argument registers borrowed, as
-        /// `qz_call_static` lends them, all named in `fast_call`'s words.
-        /// 1 when it answered, the value in the destination register; 0
-        /// when it declined, nothing touched, and the caller then makes
-        /// the call through `qz_call_static`. A destination flagged
-        /// `DST_EMPTY` is written without a drop.
+        /// Compiled code's call of the twin (#795, #1227): the receiver
+        /// and the first `n` arguments borrowed from their homes, whose
+        /// addresses compiled code passes (`fast_call`); the answer in
+        /// the two words returned, which compiled code stores into the
+        /// destination, or a decline (`FastOut::declined`), nothing
+        /// touched, the caller then making the call through
+        /// `qz_call_static`.
         ///
         /// # Safety
-        /// As for `qz_call_static`; a `DST_EMPTY` home holds no counted
-        /// value.
+        /// `recv` and the first `n` (at most three) of `a0`..`a2` are
+        /// live homes, borrowed for the call.
         #[export_name = concat!("qzfc.", $first)]
         unsafe extern "C" fn entry(
             rt: *const crate::interp::Interp,
-            act: *const crate::vm::Activation,
-            regs: *mut crate::value::Value,
-            word: u32,
-            ops0: u64,
-            ops1: u64,
-        ) -> u8 {
-            let (recv, args, n, dst, empty) = crate::natives::fast_call::unpack(word, ops0, ops1);
-            // SAFETY: as the caller promises.
+            recv: *const crate::value::Value,
+            a0: *const crate::value::Value,
+            a1: *const crate::value::Value,
+            a2: *const crate::value::Value,
+            n: u32,
+        ) -> crate::natives::fast_call::FastOut {
+            // SAFETY: as the caller promises (every slot is a readable
+            // address; only the first `n` are read).
             unsafe {
-                let recv_ref: &crate::value::Value = if recv == u32::MAX {
-                    &(*act).self_val
-                } else {
-                    &*regs.add(recv as usize)
-                };
-                // (Without a branch on `n`: the slots past it name nil.)
-                const NIL: crate::value::Value = crate::value::Value::Nil;
-                let at = |k: usize| -> &crate::value::Value {
-                    if k < n {
-                        &*regs.add(args[k] as usize)
-                    } else {
-                        &NIL
-                    }
-                };
-                let refs = [at(0), at(1), at(2)];
-                let out = body(&*rt, recv_ref, &refs[..n.min(3)]);
-                match out {
-                    Some(v) => {
-                        let home = regs.add(dst as usize);
-                        if empty {
-                            std::ptr::write(home, v);
-                        } else {
-                            *home = v;
-                        }
-                        1
-                    }
-                    None => 0,
+                let refs = [&*a0, &*a1, &*a2];
+                match body(&*rt, &*recv, &refs[..(n as usize).min(3)]) {
+                    Some(v) => crate::natives::fast_call::FastOut::answer(v),
+                    None => crate::natives::fast_call::FastOut::declined(),
                 }
             }
         }
-        let _ = entry;
+        let _: crate::natives::fast_call::Entry = entry;
+
         /// The generic form (`qzn.`): the twin on the positional
         /// arguments (as the generic forms read them, whatever block or
         /// keywords come with the call), then, where it declines, `$g`,

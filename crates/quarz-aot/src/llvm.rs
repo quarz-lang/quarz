@@ -1359,9 +1359,18 @@ fn emit(module: &Module, groups: &FileGroups, opaque: bool) -> Result<Emitted, S
         let Some(sym) = m.native_key.as_deref().and_then(|k| fast_symbols.get(k)) else {
             continue;
         };
+        // (Their signature is `fast_call::Entry`'s, read through
+        // `ENTRY_PARAMS`; the answer is two words, `FastOut`, #1227.)
         let entry = *fast_by_symbol.entry(sym).or_insert_with(|| {
             let name = format!("\"qzfc.{}\"", sym.trim_start_matches("qzf."));
-            declare(&name, &[p, p, p, i32_, i64_, i64_], &[Ty::I8])
+            let params: Vec<Ty> = quarz_vm::natives::fast_call::ENTRY_PARAMS
+                .iter()
+                .map(|k| match k {
+                    quarz_vm::natives::fast_call::Param::Ptr => p,
+                    quarz_vm::natives::fast_call::Param::I32 => i32_,
+                })
+                .collect();
+            declare(&name, &params, &[i64_, i64_])
         });
         fast_entries.insert(mid as quarz_ir::MethodId, entry);
     }
