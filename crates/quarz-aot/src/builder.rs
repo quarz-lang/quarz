@@ -139,6 +139,13 @@ pub trait Builder {
     fn fmul(&mut self, a: Self::Value, b: Self::Value) -> Self::Value;
     fn fdiv(&mut self, a: Self::Value, b: Self::Value) -> Self::Value;
     fn fcvt_from_sint(&mut self, a: Self::Value) -> Self::Value;
+    /// An `F64` rounded to binary32 (to nearest, ties to even), its bits
+    /// zero-extended to an `I64`; a NaN's are not specified (the caller
+    /// makes a NaN's itself).
+    fn f64_to_f32_bits(&mut self, a: Self::Value) -> Self::Value;
+    /// The low 32 bits of an `I64` as a binary32, widened exactly to an
+    /// `F64`; a NaN's payload is not specified (as above).
+    fn f32_bits_to_f64(&mut self, a: Self::Value) -> Self::Value;
 
     /// Reinterpret the bits (`I64` <-> `F64`).
     fn bitcast(&mut self, ty: Ty, a: Self::Value) -> Self::Value;

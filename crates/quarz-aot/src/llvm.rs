@@ -886,6 +886,22 @@ impl Builder for Ll<'_> {
         self.def(Ty::F64, format!("sitofp {at} to double"))
     }
 
+    fn f64_to_f32_bits(&mut self, a: u32) -> u32 {
+        let a = self.coerce(a, Ty::F64);
+        let at = self.tv(a);
+        let f = self.emit_tmp(format!("fptrunc {at} to float"));
+        let b = self.emit_tmp(format!("bitcast float {f} to i32"));
+        self.def(Ty::I64, format!("zext i32 {b} to i64"))
+    }
+
+    fn f32_bits_to_f64(&mut self, a: u32) -> u32 {
+        let a = self.coerce(a, Ty::I64);
+        let at = self.tv(a);
+        let w = self.emit_tmp(format!("trunc {at} to i32"));
+        let f = self.emit_tmp(format!("bitcast i32 {w} to float"));
+        self.def(Ty::F64, format!("fpext float {f} to double"))
+    }
+
     fn bitcast(&mut self, ty: Ty, a: u32) -> u32 {
         self.coerce(a, ty)
     }
