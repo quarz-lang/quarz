@@ -232,7 +232,18 @@ module Trace
   # With no subscriber, or in [.quiet], the block gets [Span::NONE].
   def self.span[R](name: String, payload: Payload, *, kind: Symbol = :internal,
                    extract: Hash[String, String]? = nil, &: (Span) -> R) -> R
+    # (A front: the check first, the operation's body in a method of its
+    # own, so that the untraced path does not enter it, #1279. The
+    # forwarding still costs the block's closure on entry until #1278.)
+    Trace.on? ? Trace.traced_span(name, payload, kind, extract, &) : yield(Span::NONE)
+  end
+
+  # :nodoc:
+  # [.span]'s operation, entered only when [.on?].
+  def self.traced_span[R](name: String, payload: Payload, kind: Symbol, extract: Hash[String, String]?,
+                          &: (Span) -> R) -> R
     subs = SUBSCRIBERS.get
+    # (Checked again: a subscriber may have gone since [.on?].)
     return yield(Span::NONE) if subs.empty? || QUIET.value
     raise ArgumentError.new("unknown kind #{kind.inspect} (one of #{KINDS.map(&:inspect).join(", ")})") unless KINDS.include?(kind)
     started: Array[Subscriber] = []
