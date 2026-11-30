@@ -1570,6 +1570,46 @@ class Float
   native def to_i -> Int
   # `self`.
   native def to_f -> Float
+  # The IEEE 754 binary64 bits of `self`, as a two's-complement [Int]:
+  # its sign bit is the [Int]'s, so a negative [Float] (or a NaN with its
+  # sign set) gives a negative [Int]. Exact for every value, `-0.0`, the
+  # infinities and a NaN's payload included; [from_bits] is its inverse.
+  #
+  # ```
+  # 2.5.to_bits                  # => 4612811918334230528
+  # (-0.0).to_bits               # => -9223372036854775808
+  # Float.from_bits(2.5.to_bits) # => 2.5
+  # ```
+  native def to_bits -> Int
+  # The [Float] whose IEEE 754 binary64 bits are [bits], read as
+  # [to_bits] gives them: every [Int] is one, a NaN's payload kept.
+  #
+  # ```
+  # Float.from_bits(0x7FF0_0000_0000_0000)    # => Infinity
+  # Float.from_bits(-4616189618054758400)     # => -1.0
+  # ```
+  native def self.from_bits(bits: Int) -> Float
+  # The IEEE 754 binary32 bits of `self` rounded to single precision
+  # (to nearest, ties to even), as an [Int] from 0 to `0xFFFF_FFFF`: past
+  # binary32's range it is an infinity, below it a subnormal or a zero. A
+  # NaN gives a quiet NaN of the same sign, keeping its payload's top 22
+  # bits.
+  #
+  # ```
+  # 1.5.to_bits32                # => 1069547520
+  # (-1.0).to_bits32             # => 3212836864
+  # Float.from_bits32(0.1.to_bits32) # => 0.10000000149011612
+  # ```
+  native def to_bits32 -> Int
+  # The [Float] whose IEEE 754 binary32 bits are [bits], widened exactly
+  # (a NaN keeps its sign and payload, made quiet); [ArgumentError]
+  # unless [bits] is from 0 to `0xFFFF_FFFF`.
+  #
+  # ```
+  # Float.from_bits32(0x3FC0_0000)    # => 1.5
+  # Float.from_bits32(0x1_0000_0000)  # raises ArgumentError
+  # ```
+  native def self.from_bits32(bits: Int) -> Float
   # The shortest decimal that reads back as `self`, with `.0` for a whole
   # number, in scientific notation below 0.0001 and from 1e16 on;
   # `"NaN"`, `"Infinity"` or `"-Infinity"` for those.
