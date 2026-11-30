@@ -16,7 +16,9 @@ require "json"
 #
 # A record is the time (RFC 3339, UTC, in milliseconds), the level, the
 # message and the fields: those [with] gave the logger, then the call's
-# (a call's field replaces a [with] field of the same name).
+# (a call's field replaces a [with] field of the same name), then those
+# the [with_fields] blocks give at the record (a block's field is left
+# out when [with] or the call gave one of its name).
 #
 # In the text format ([Format::Text]), the message is written as it is,
 # its control characters escaped as JSON escapes them (`\n`), so that a
@@ -121,6 +123,7 @@ class Logger
   @level: Level
   @format: Format
   @fields: Hash[Symbol, Shareable]
+  @blocks: Array[shareable () -> Hash[Symbol, Object]]
 
   # A logger writing to `io` the records of [level] and above, in
   # `format`.
@@ -134,14 +137,17 @@ class Logger
     @level = level
     @format = format
     @fields = {}
+    @blocks = []
   end
 
   # :nodoc:
-  def initialize(io: IO, level: Level, format: Format, fields: Hash[Symbol, Shareable])
+  def initialize(io: IO, level: Level, format: Format, fields: Hash[Symbol, Shareable],
+                 blocks: Array[shareable () -> Hash[Symbol, Object]])
     @io = io
     @level = level
     @format = format
     @fields = fields
+    @blocks = blocks
   end
 
   # A logger that adds `fields` to each record, after this logger's own
@@ -154,7 +160,27 @@ class Logger
   # req.info("done", status: 200)
   # # 2026-11-17T10:23:47.707Z info done request_id=r-17 status=200
   # ```
-  def with(**fields: Shareable) -> Logger = Logger.new(@io, @level, @format, @fields.merge(fields))
+  def with(**fields: Shareable) -> Logger = Logger.new(@io, @level, @format, @fields.merge(fields), @blocks)
+
+  # A logger that calls `blk` at each record it writes (never for one its
+  # level drops) and adds the fields it returns, after the record's
+  # others: fields that depend on the moment of the record, such as a
+  # [Task::Local]'s value in the task that logs. A field of a name [with]
+  # or the call gave is left out. A second `with_fields` adds its block:
+  # a later block's field replaces an earlier's of the same name. A block
+  # that raises (a [StandardError]) gives the record none of its fields
+  # and one field `logger.fields_error`, the exception's class; the
+  # record is still written. It writes to the same IO, at the same level,
+  # in the same format.
+  #
+  # ```
+  # REQUEST = Task::Local[String?].new(nil)
+  # log = Logger.new(STDOUT).with_fields { REQUEST.value.nil? ? {} : {request: REQUEST.value} }
+  # REQUEST.with("r-17") { log.info("done", status: 200) }
+  # # 2026-11-17T10:23:47.707Z info done status=200 request=r-17
+  # ```
+  def with_fields(&blk: shareable () -> Hash[Symbol, Object]) -> Logger =
+    Logger.new(@io, @level, @format, @fields, @blocks.push(blk))
 
   # Writes a [Level::Debug] record, if the logger's level lets it through.
   def debug(message: String, **fields: Object) -> Void = log(Level::Debug, message, fields)
@@ -177,7 +203,8 @@ class Logger
   private def log(level: Level, message: String, fields: Hash[Symbol, Object]) -> Void
     return unless enabled?(level)
     time = Time.now.utc.iso8601(3)
-    all = Logger.named(@fields.merge(fields))
+    given = @fields.merge(fields)
+    all = Logger.named(@blocks.empty? ? given : with_blocks(given))
     line =
       case @format
       in Format::Text then Logger.text_record(time, level, message, all)
@@ -185,6 +212,29 @@ class Logger
       end
     @io.write(line)
   end
+
+  # `given` and, after it, the fields of the [with_fields] blocks that it
+  # does not name; a block that raises gives none, and the record a
+  # `logger.fields_error` field instead (the first raising block's class).
+  private def with_blocks(given: Hash[Symbol, Object]) -> Hash[Symbol, Object]
+    added: Hash[Symbol, Object] = {}
+    failed: String? = nil
+    @blocks.each do |b|
+      begin
+        added = added.merge(b.call)
+      rescue StandardError => e
+        failed ||= e.class.name
+      end
+    end
+    all = given
+    added.each { |k, v| all = all.put(k, v) unless all.key?(k) }
+    f = failed
+    f ? all.put(FIELDS_ERROR, f) : all
+  end
+
+  # :nodoc:
+  # The field a raising [with_fields] block leaves in a record.
+  FIELDS_ERROR = "logger.fields_error".to_sym
 
   # :nodoc:
   def self.text_record(time: String, level: Level, message: String, fields: Hash[String, Object]) -> String

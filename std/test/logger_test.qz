@@ -210,6 +210,111 @@ class LoggerWithTest < Test::Case
   end
 end
 
+# quarz#1302: fields computed at each record.
+module WithFields
+  TAG = Task::Local[String?].new(nil)
+
+  def self.tag -> Hash[Symbol, Object]
+    t = TAG.value
+    t.nil? ? {} : {tag: t}
+  end
+end
+
+class LoggerWithFieldsTest < Test::Case
+  # The block runs at each written record, in the logging task; its
+  # fields come last, in both formats.
+  def test_the_block_s_fields_come_last
+    lines = Logged.lines("wf") do |log|
+      l = log.with(service: "api").with_fields { WithFields.tag }
+      WithFields::TAG.with("t1") { l.info("a", status: 200) }
+      l.info("b")
+    end
+    assert_equal(["info a service=api status=200 tag=t1", "info b service=api"], lines.map { |l| Logged.rest(l) })
+    json = Logged.lines("wfj", Logger::Format::Json) do |log|
+      WithFields::TAG.with("t2") { log.with_fields { WithFields.tag }.info("a", k: 1) }
+    end
+    j = JSON.parse(json[0])
+    assert_equal(["time", "level", "msg", "k", "tag"], j.as_h.keys)
+    assert_equal("t2", j["tag"].as_s)
+  end
+
+  # Not called for a record the level drops. (The count is the test's
+  # own: std's tests run in parallel in one process.)
+  def test_not_called_for_a_dropped_record
+    calls = Atom[Int].new(0)
+    Logged.lines("wfd", Logger::Format::Text, Logger::Level::Warn) do |log|
+      l = log.with_fields do
+        calls.update { |n| n + 1 }
+        {}
+      end
+      l.info("dropped")
+      l.debug("dropped")
+      l.warn("kept")
+    end
+    assert_equal(1, calls.get)
+  end
+
+  # A call's field and a `with` field win over a block's of the same
+  # name, which is left out; a later block's wins over an earlier's.
+  def test_precedence
+    lines = Logged.lines("wfp") do |log|
+      l = log.with(a: "with").with_fields { {a: "block", b: "first", c: "first"} }.with_fields { {c: "second", d: "second"} }
+      l.info("m")
+      l.info("m", b: "call")
+    end
+    assert_equal("info m a=with b=first c=second d=second", Logged.rest(lines[0]))
+    assert_equal("info m a=with b=call c=second d=second", Logged.rest(lines[1]))
+  end
+
+  # `with` after `with_fields` keeps the block; level and format too.
+  def test_with_keeps_the_block
+    lines = Logged.lines("wfk", Logger::Format::Text, Logger::Level::Warn) do |log|
+      l = log.with_fields { {b: 1} }.with(a: 2)
+      l.info("hidden")
+      l.warn("m")
+    end
+    assert_equal(["warn m a=2 b=1"], lines.map { |l| Logged.rest(l) })
+  end
+
+  # A block that raises: the record is written without its fields and
+  # with `logger.fields_error`; another block's fields stay.
+  def test_a_raising_block
+    lines = Logged.lines("wfr") do |log|
+      l = log.with_fields { {ok: 1} }.with_fields { raise ArgumentError.new("secret detail") }
+      l.info("m", k: 2)
+    end
+    assert_equal("info m k=2 ok=1 logger.fields_error=ArgumentError", Logged.rest(lines[0]))
+    assert_false(lines[0].include?("secret"))
+  end
+
+  # Without a block, a record is what it was.
+  def test_without_a_block_nothing_changes
+    lines = Logged.lines("wfn") { |log| log.with(a: 1).info("m", b: 2) }
+    assert_equal("info m a=1 b=2", Logged.rest(lines[0]))
+  end
+
+  # Shared across tasks: each record has its own task's value.
+  def test_each_task_s_own_value
+    lines = Logged.lines("wft") do |log|
+      l = log.with_fields { WithFields.tag }
+      Task.scope do |s|
+        4.times do |t|
+          s.spawn do
+            WithFields::TAG.with("t#{t}") { l.info("r", n: t) }
+            nil
+          end
+        end
+      end
+    end
+    assert_equal(4, lines.size)
+    lines.each do |line|
+      m = Logged.rest(line).match(/\Ainfo r n=(\d) tag=t(\d)\z/)
+      assert_false(m.nil?, line)
+      assert_equal(m.as(MatchData)[1], m.as(MatchData)[2])
+    end
+  end
+end
+
 class LoggerTaskTest < Test::Case
   # Records of tasks sharing a logger come out whole, one per line.
   def test_tasks_records_do_not_interleave
