@@ -735,6 +735,12 @@ fn inline_into(
                     ) = (fwd, literal, ci)
                     {
                         if (cfb, cfi) == (cbi, k) {
+                            // (The call site's own `MakeBlock` had these
+                            // fields: a literal block is one `made`
+                            // records, `destructure: None` and
+                            // `is_lambda: false` alone; a block that
+                            // destructures, `{ |a, b| … }` given one
+                            // tuple, keeps its call.)
                             nb.insts.push(Inst::MakeBlock {
                                 dst: base_reg + fr,
                                 func: bf,

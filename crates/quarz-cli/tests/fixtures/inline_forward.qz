@@ -9,8 +9,11 @@
 #   the same variable.
 # - `local`: a forward to `Task::Local#with`, which compiled code makes on
 #   the stack (#1275), its guard finding the closure not kept.
-# - `looped`: a callee forwarding in a loop is not inlined: the call makes
-#   one closure, the same one each time round.
+# - `looped`, `retried`: a callee forwarding in a loop, or where a
+#   `retry` brings control back to the forward, is not inlined: the call
+#   makes one closure, the same one each time round.
+# - `pairs`: a block that destructures (`|a, b|` given one tuple) keeps
+#   its call, and destructures as before on both paths.
 # - `breaks`: a block that `break`s is not inlined at that call site.
 
 def body(&: () -> Int) -> Int = yield
@@ -77,6 +80,32 @@ def looped -> Array[Int | Bool]
   [r, into.all.size, into.all[0] == into.all[1]]
 end
 p looped
+
+def retried(into: Keeper, &blk: () -> Int) -> Int
+  n = 0
+  begin
+    keep(into, &blk)
+    n += 1
+    raise ArgumentError.new("again") if n < 2
+  rescue ArgumentError
+    retry
+  end
+  yield
+end
+def retries -> Array[Int | Bool]
+  w = 0
+  into = Keeper.new
+  r = retried(into) { w += 1; w }
+  [r, into.all.size, into.all[0] == into.all[1]]
+end
+p retries
+
+def body2(&: ([Int, Int]) -> Int) -> Int = yield([3, 4])
+def front2(on: Bool, &: ([Int, Int]) -> Int) -> Int = on ? body2(&) : yield([1, 2])
+def pairs -> Array[Int]
+  [front2(true) { |a, b| a * 10 + b }, front2(false) { |a, b| a * 10 + b }]
+end
+p pairs
 
 # A block that breaks: that call site keeps its call.
 def breaks -> Int
