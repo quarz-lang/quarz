@@ -361,13 +361,23 @@ struct Site {
     fid: FuncId,
     mid: MethodId,
     recv: Option<Reg>,
-    args: Vec<Reg>,
+    /// The register each parameter is bound to, by its index (`Arg`'s),
+    /// `None` for one the call leaves out: positional arguments first,
+    /// then the keywords where `quarz_ir::keyword_slots` binds them, as
+    /// the call's binding does (#1287).
+    args: Vec<Option<Reg>>,
     dst: Reg,
     /// The block the call gives, for a callee that yields.
     block: Option<Reg>,
 }
 
-fn site(inst: &Inst, eligible: &[bool], yields: &[bool], methods: &[RtMethod]) -> Option<Site> {
+fn site(
+    inst: &Inst,
+    consts: &[Constant],
+    eligible: &[bool],
+    yields: &[bool],
+    methods: &[RtMethod],
+) -> Option<Site> {
     let Inst::Call {
         dst,
         kind: CallKind::Method(mid),
@@ -382,37 +392,52 @@ fn site(inst: &Inst, eligible: &[bool], yields: &[bool], methods: &[RtMethod]) -
     else {
         return None;
     };
-    if !kw.is_empty() {
-        return None;
-    }
     let m = methods.get(*mid as usize)?;
     let fid = m.func?;
-    // (The block parameter is not a positional one: a method that yields
-    // declares it, `&blk`.)
-    let params: Vec<&RtParam> = m
+    // (The block parameter, `&blk`, is none of the others: it comes after
+    // them.)
+    let n = m
         .params
         .iter()
-        .filter(|p| p.kind != RtParamKind::Block)
-        .collect();
+        .take_while(|p| p.kind != RtParamKind::Block)
+        .count();
+    if m.params[n..].iter().any(|p| p.kind != RtParamKind::Block) {
+        return None;
+    }
     let bound = m.synth == RtSynth::None
         && !m.is_abstract
+        && !m.keyword_hash
         && m.has_block == block.is_some()
         && m.native_key.is_none()
-        && m.dispatch() == Dispatch::Static
-        && params.len() >= args.len()
-        && params.iter().all(|p| p.kind == RtParamKind::Positional)
-        // (A parameter the call leaves out takes its default, which the
-        // body runs where `HasArg` says it was not given, #938.)
-        && params[args.len()..].iter().all(|p| p.has_default);
+        && m.dispatch() == Dispatch::Static;
     let callee_ok = if block.is_some() { yields } else { eligible };
     if !bound || !callee_ok.get(fid as usize).copied().unwrap_or(false) {
         return None;
+    }
+    // The parameters the arguments bind, as the call binds them
+    // (`keyword_slots`, `Interp::bind_params`'s rule): positional ones,
+    // then keyword-only ones, each left out with a default (which the
+    // body runs where `HasArg` says it was not given, #938), else `None`.
+    let names: Vec<&str> = kw
+        .iter()
+        .map(|(sym, _)| match consts.get(*sym as usize) {
+            Some(Constant::Symbol(name)) => Some(name.as_str()),
+            _ => None,
+        })
+        .collect::<Option<_>>()?;
+    let slots = quarz_ir::keyword_slots(&m.params[..n], args.len(), &names)?;
+    let mut bound_to: Vec<Option<Reg>> = vec![None; n];
+    for (i, r) in args.iter().enumerate() {
+        bound_to[i] = Some(*r);
+    }
+    for (slot, (_, r)) in slots.iter().zip(kw) {
+        bound_to[*slot] = Some(*r);
     }
     Some(Site {
         fid,
         mid: *mid,
         recv: *recv,
-        args: args.clone(),
+        args: bound_to,
         dst: *dst,
         block: *block,
     })
@@ -480,7 +505,7 @@ fn inline_into(
                     cur.insts.push(inst);
                     cur.lines.push(line);
                 };
-            let Some(s) = site(&inst, eligible, yields, methods) else {
+            let Some(s) = site(&inst, &g.consts, eligible, yields, methods) else {
                 keep(&mut cur, &mut made, inst);
                 continue;
             };
@@ -523,7 +548,8 @@ fn inline_into(
             };
             // (A call leaving parameters out is inlined only when the
             // callee binds them as the lowering does, `defaults_shape`.)
-            if !defaults_shape(f, s.args.len()) {
+            let given: Vec<bool> = s.args.iter().map(Option::is_some).collect();
+            if !defaults_shape(f, &given) {
                 debug_assert!(
                     false,
                     "`{}` binds a defaulted parameter in another shape than the lowering's: the inliner's mapping of `HasArg` would not hold (#938)",
@@ -588,11 +614,10 @@ fn inline_into(
                 // one a `HasArg` of it guards, which is false here (below):
                 // it never runs, and is `Unreachable` (an internal error
                 // if it ever did, rather than a nil read as the argument).
-                let given = s.args.len();
                 if cb
                     .insts
                     .iter()
-                    .any(|ci| matches!(ci, Inst::Arg { index, .. } if *index as usize >= given))
+                    .any(|ci| matches!(ci, Inst::Arg { index, .. } if !given[*index as usize]))
                 {
                     nb.term = Term::Unreachable;
                     extra.push(Some(nb));
@@ -751,17 +776,21 @@ fn inline_into(
                         }
                     }
                     let mut copied = match ci {
+                        // (A block reading one not given is `Unreachable`,
+                        // above.)
                         Inst::Arg { dst, index } => Inst::Move {
                             dst: base_reg + dst,
-                            src: s.args[*index as usize],
+                            src: s.args[*index as usize].expect("a parameter the call gives"),
                         },
-                        // Whether the call gave parameter `index`: the
-                        // call's own positional arguments fill the first
-                        // `given` parameters (the binding's rule,
-                        // `Activation::has_arg` on its mask, #938).
+                        // Whether the call gave parameter `index`, as the
+                        // binding records it (`Activation::has_arg` on its
+                        // mask, #938): by position or by keyword. No
+                        // `HasArg` is left in the copy, which would read
+                        // the caller's mask.
                         Inst::HasArg { dst, index } => Inst::LoadConst {
                             dst: base_reg + dst,
-                            idx: has[usize::from((*index as usize) < given)],
+                            idx: has
+                                [usize::from(given.get(*index as usize).copied().unwrap_or(false))],
                         },
                         // The callee's block, which is not made: its
                         // parameter (read by its `Release` alone) is nil.
@@ -827,6 +856,12 @@ fn inline_into(
                             *own_block = true;
                         }
                     }
+                    // (The copy reads no activation's argument mask.)
+                    assert!(
+                        !matches!(copied, Inst::HasArg { .. }),
+                        "a `HasArg` left in an inlined copy of `{}`",
+                        f.name
+                    );
                     nb.insts.push(copied);
                     nb.lines.push(l);
                 }
@@ -1001,21 +1036,24 @@ fn store(out: &mut [Block], extra: &mut [Option<Block>], id: usize, b: Block) {
     }
 }
 
-/// Whether `f`, called with `given` positional arguments, binds the
-/// parameters the call leaves out as the lowering does (`FnBuilder`'s
-/// parameter binding: `HasArg` → `Branch` → the given block reading the
-/// `Arg` and storing it, the missing block running the default): every
-/// block that reads an `Arg` of index `given` or more holds only that
+/// Whether `f`, called with the parameters `given` marks (by position
+/// or by keyword, #1287), binds the ones the call leaves out as the
+/// lowering does (`FnBuilder`'s parameter binding: `HasArg` → `Branch` →
+/// the given block reading the `Arg` and storing it, the missing block
+/// running the default): every block that reads the `Arg` of one not
+/// given holds only that
 /// binding (the `Arg`, the moves and the release of storing it, then a
 /// `Jump`) and is entered only by the `then` edge of a `Branch` on the
 /// `HasArg` of the same index in its one predecessor. Then a constant
 /// `HasArg` (false) makes that block dead, and `inline_into` may leave it
 /// `Unreachable`. The mapping's own precondition, checked where the site
 /// is chosen, not a rule of the language (#938).
-fn defaults_shape(f: &Function, given: usize) -> bool {
+fn defaults_shape(f: &Function, given: &[bool]) -> bool {
     for (b, blk) in f.blocks.iter().enumerate() {
         let Some(index) = blk.insts.iter().find_map(|i| match i {
-            Inst::Arg { index, .. } if *index as usize >= given => Some(*index),
+            Inst::Arg { index, .. } if !given.get(*index as usize).copied().unwrap_or(false) => {
+                Some(*index)
+            }
             _ => None,
         }) else {
             continue;
