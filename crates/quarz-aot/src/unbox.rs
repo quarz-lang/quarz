@@ -159,7 +159,6 @@ pub fn reads_no_home(inst: &Inst) -> bool {
             | Inst::FrameGet { .. }
             | Inst::FieldGet { .. }
             | Inst::ClassRef { .. }
-            | Inst::MakeBlock { .. }
             | Inst::Not { .. }
             | Inst::ClassIs { .. }
             | Inst::IsNil { .. }
@@ -167,7 +166,9 @@ pub fn reads_no_home(inst: &Inst) -> bool {
             | Inst::CatchAny { .. }
             | Inst::ClearRegs { .. }
             | Inst::Release { .. }
-    )
+    ) || matches!(inst, Inst::MakeBlock { frame, .. } if frame.is_empty())
+    // (A `MakeBlock` copying registers into its closure's frame, #1296,
+    // reads their homes.)
 }
 
 /// Of those, the ones that may still unwind to the block's handler

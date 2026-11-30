@@ -49,7 +49,10 @@
 //! this reaches them. `QUARZ_NO_DEMOTE=1` turns the pass off.
 //!
 //! **A method that makes blocks (#1296)** keeps its frame only where its
-//! captured variables can change once a closure exists. Otherwise its
+//! captured variables can change once a closure exists, or where a run
+//! may make more than one closure (a second `MakeBlock`, or the same one
+//! in a loop, reachable from one: each would copy, costing more than the
+//! one frame made on entry). Otherwise its
 //! slots are registers as above, and each `MakeBlock` makes the closure a
 //! frame of its own from them (`MakeBlock::frame`, cloned, never moved:
 //! the method keeps its registers to their `Release`s at its exits, as
@@ -60,7 +63,8 @@
 //! (`lift::captured`'s depth arithmetic, on the functions after inlining,
 //! where an inlined block's writes are already the method's own). A
 //! block function keeps its frame (one made at its `MakeBlock` would
-//! have to take its closure's as parent). `QUARZ_NO_FRAME_COPY=1` turns
+//! have to take its closure's as parent), and so does a method giving a
+//! block to `Task.blocking` (`live::blocking_takes` moves out of it). `QUARZ_NO_FRAME_COPY=1` turns
 //! this part off.
 
 use quarz_ir::*;
@@ -69,7 +73,7 @@ use crate::func::releasing_exits;
 
 /// Demote the frames of `functions` that no block needs (the module's
 /// doc).
-pub fn demote_frames(functions: &mut [Function]) {
+pub fn demote_frames(functions: &mut [Function], blocking: &[bool]) {
     if std::env::var_os("QUARZ_NO_DEMOTE").is_some_and(|v| v == "1") {
         return;
     }
@@ -78,7 +82,7 @@ pub fn demote_frames(functions: &mut [Function]) {
     let copy = !std::env::var_os("QUARZ_NO_FRAME_COPY").is_some_and(|v| v == "1");
     let copied: Vec<bool> = functions
         .iter()
-        .map(|f| copy && !demotable(f) && copied_in(f, functions))
+        .map(|f| copy && !demotable(f) && copied_in(f, functions, blocking))
         .collect();
     for (f, copied) in functions.iter_mut().zip(copied) {
         if demotable(f) {
@@ -110,12 +114,18 @@ pub fn demote_frames(functions: &mut [Function]) {
 /// `f`'s frame, by `lift::captured`'s depth arithmetic. Methods only: a
 /// block without a frame of its own runs in its closure's, which a frame
 /// made at its `MakeBlock` would have to take as its parent.
-fn copied_in(f: &Function, functions: &[Function]) -> bool {
+fn copied_in(f: &Function, functions: &[Function], blocking: &[bool]) -> bool {
     if f.frame_size == 0 || !matches!(f.kind, FuncKind::Method(_)) {
         return false;
     }
     let facts = f.frame_facts();
     if facts.blocks.is_empty() || !kept_exits(f) {
+        return false;
+    }
+    // (A block given to `Task.blocking` takes what its caller reads no
+    // more out of the caller's frame, #478: a frame of its own copied
+    // from registers the caller still holds could take nothing.)
+    if !live::blocking_calls(f, blocking).is_empty() {
         return false;
     }
     if facts.uses.iter().any(|&(d, s)| d != 0 || s >= f.frame_size) {
@@ -143,11 +153,16 @@ fn copied_in(f: &Function, functions: &[Function]) -> bool {
         }
         work.extend(bf.blocks.iter().map(|c| (*c, skip + own)));
     }
-    // Its own writes: none reachable from a `MakeBlock`.
+    // Its own writes: none reachable from a `MakeBlock`; nor another
+    // `MakeBlock`, or the same one again (a loop): a run makes one copy at
+    // most, never more than the one frame it made on entry.
     let writes = |blk: &Block, from: usize| {
-        blk.insts[from..]
-            .iter()
-            .any(|i| matches!(i.frame_access(), FrameAccess::Write(..)))
+        blk.insts[from..].iter().any(|i| {
+            matches!(
+                i.frame_access(),
+                FrameAccess::Write(..) | FrameAccess::Closure(_)
+            )
+        })
     };
     for blk in &f.blocks {
         let Some(at) = blk
@@ -157,7 +172,7 @@ fn copied_in(f: &Function, functions: &[Function]) -> bool {
         else {
             continue;
         };
-        if writes(blk, at) {
+        if writes(blk, at + 1) {
             return false;
         }
         let mut seen = vec![false; f.blocks.len()];

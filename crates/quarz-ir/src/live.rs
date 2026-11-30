@@ -890,7 +890,7 @@ pub fn blocking_takes(functions: &mut [Function], blocking: &[bool]) {
 /// The `Task.blocking` calls of `f` given a block made by a `MakeBlock`
 /// earlier in the same basic block, whose register nothing else reads:
 /// (block, instruction, the block's function).
-fn blocking_calls(f: &Function, blocking: &[bool]) -> Vec<(usize, usize, u32)> {
+pub fn blocking_calls(f: &Function, blocking: &[bool]) -> Vec<(usize, usize, u32)> {
     let mut reads: std::collections::HashMap<Reg, usize> = std::collections::HashMap::new();
     for blk in &f.blocks {
         for inst in &blk.insts {
