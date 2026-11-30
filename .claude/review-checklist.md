@@ -1,7 +1,7 @@
 # Review checklist
 
 For the fresh subagent that reviews a branch's diff before the pull
-request leaves draft (CLAUDE.md, "Before committing"). Report each
+request leaves draft (the `pull-requests` skill, "Review"). Report each
 finding as a program with the two answers (the checker's and the
 runtime's, the VM's and the compiled program's, or the branch's and
 main's); correctness only.
@@ -28,5 +28,5 @@ main's); correctness only.
    `quarz check` over the tracked `.qz` files with the branch's binary
    and with main's, and list what changed verdict.
 6. **Matrix.** For a change to one of the relations above: are the axes
-   of CLAUDE.md "Tests" covered, and are the expected values derived from
+   of the `local-checks` skill (section 4) covered, and are the expected values derived from
    the rules rather than from a run?
