@@ -77,7 +77,7 @@ class FileCancelTest < Test::Case
     end
   end
 
-  def check_cancelled_write(p: String, data: String) -> Void
+  def check_cancelled_write(p: String, data: String)
     started = Channel[Nil].new(capacity: 1)
     t = Task.spawn do
       begin
@@ -98,7 +98,6 @@ class FileCancelTest < Test::Case
     end
     assert_equal(:cancelled, ended)
     assert_equal(5_000_000, File.size(p))
-    nil
   end
 end
 
@@ -107,7 +106,7 @@ end
 # starts with one.
 class DirGlobTest < Test::Case
   # A tree of its own for each test (tests run in parallel), removed after.
-  def with_tree(name: String, &body: (String) -> Void) -> Void
+  def with_tree(name: String, &body: (String) -> Void)
     root = "#{Dir.tmpdir}/quarz-glob-test-#{Process.pid}-#{name}"
     Dir.rm_rf(root)
     Dir.mkdir_p("#{root}/src/sub")
@@ -120,7 +119,7 @@ class DirGlobTest < Test::Case
     end
   end
 
-  def link(root: String, target: String, name: String) -> Void
+  def link(root: String, target: String, name: String)
     Process.run("ln", "-s", target, "#{root}/#{name}")
   end
 

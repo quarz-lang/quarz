@@ -165,18 +165,16 @@ module Trace
     # Replaces the payload (a status or a row count learned while
     # running): [Subscriber#finish] gets the last one. Nothing on a span
     # that records nothing, or once its operation ended.
-    def set(payload: Payload) -> Void
+    def set(payload: Payload)
       @payload&.update { |p| p.nil? ? nil : payload }
-      nil
     end
 
     # An event inside this operation (nothing in [Trace.quiet], or once
     # the operation ended).
-    def event(name: String, payload: Payload = NOTHING) -> Void
+    def event(name: String, payload: Payload = NOTHING)
       if (f = @frame)
         CURRENT.with(f) { Trace.deliver(f.subscribers, name, payload) } unless QUIET.value || ended?
       end
-      nil
     end
 
     # The headers this operation's subscribers want sent with a request
@@ -291,10 +289,9 @@ module Trace
   # An instant, inside the current operation if there is one (a retry, a
   # route matched), else outside any (a malformed request). Every
   # subscriber gets it.
-  def self.event(name: String, payload: Payload = NOTHING) -> Void
+  def self.event(name: String, payload: Payload = NOTHING)
     subs = SUBSCRIBERS.get
     Trace.deliver(subs, name, payload) unless subs.empty? || QUIET.value
-    nil
   end
 
   # Whether any subscriber is attached and the task is not quiet: for a
@@ -309,15 +306,13 @@ module Trace
 
   # Attaches `subscriber` for the operations that start from now on (once:
   # attaching it again does nothing).
-  def self.subscribe(subscriber: Subscriber) -> Void
+  def self.subscribe(subscriber: Subscriber)
     SUBSCRIBERS.update { |a| a.any? { |s| s.equal?(subscriber) } ? a : a.push(subscriber) }
-    nil
   end
 
   # Detaches it. The operations it started still get their `finish`.
-  def self.unsubscribe(subscriber: Subscriber) -> Void
+  def self.unsubscribe(subscriber: Subscriber)
     SUBSCRIBERS.update { |a| a.reject { |s| s.equal?(subscriber) } }
-    nil
   end
 
   # `subscriber`'s token for the operation the current task is in, or nil
@@ -336,9 +331,8 @@ module Trace
   end
 
   # :nodoc:
-  def self.deliver(subs: Array[Subscriber], name: String, payload: Payload) -> Void
+  def self.deliver(subs: Array[Subscriber], name: String, payload: Payload)
     subs.each { |s| Trace.guarded(s, "event") { s.event(name, payload) } }
-    nil
   end
 
   # :nodoc:
@@ -360,7 +354,7 @@ module Trace
   end
 
   # :nodoc:
-  def self.failed(s: Subscriber, method: String, e: Exception) -> Void
+  def self.failed(s: Subscriber, method: String, e: Exception)
     first = false
     ERRORS.update do |a|
       i = a.index { |x| x[0].equal?(s) }
@@ -373,7 +367,6 @@ module Trace
       end
     end
     STDERR.puts("Trace: #{s.class.name}##{method} raised #{e.class.name}: #{e.message}") if first
-    nil
   end
 end
 
@@ -436,21 +429,19 @@ module Trace::Testing
       index
     end
 
-    def finish(token: Shareable?, payload: Payload, error: Exception?) -> Void
+    def finish(token: Shareable?, payload: Payload, error: Exception?)
       if (i = token.as?(Int))
         @records.update { |a| a.set(i, a[i].with(last: payload, error: error&.class&.name)) }
       end
-      nil
     end
 
-    def event(name: String, payload: Payload) -> Void
+    def event(name: String, payload: Payload)
       return nil unless MARK.value == @id
       if (i = Trace.current(self).as?(Int))
         @records.update { |a| a.set(i, a[i].with(events: a[i].events.push([name, payload]))) }
       else
         @outside.update { |a| a.push([name, payload]) }
       end
-      nil
     end
 
     def events_outside -> Array[[String, Payload]] = @outside.get

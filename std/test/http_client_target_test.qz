@@ -32,7 +32,7 @@ class HttpClientTargetTest < Test::Case
 
   # A server that answers each request with its request line and Host
   # header, as received.
-  def echoing(&: (Int) -> Void) -> Void
+  def echoing(&: (Int) -> Void)
     listener = TCPServer.new("127.0.0.1", 0)
     Task.scope do |scope|
       scope.spawn do
@@ -65,7 +65,6 @@ class HttpClientTargetTest < Test::Case
         listener.close
       end
     end
-    nil
   end
 
   # What is sent is what `target` and `host` say, a `Host` the caller set

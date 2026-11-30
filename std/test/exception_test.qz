@@ -11,9 +11,8 @@ end
 class ExceptionTest < Test::Case
   var @log: Array[String] = []
 
-  def record(s: String) -> Void
+  def record(s: String)
     @log = @log.push(s)
-    nil
   end
 
   def test_rescue_picks_matching_clause_then_ensure
@@ -95,7 +94,7 @@ class ExceptionTest < Test::Case
     assert_equal(["body", "else", "ensure"], @log)
   end
 
-  def risky -> Void
+  def risky
     raise KeyError, "k"
   end
 

@@ -103,7 +103,7 @@ class HttpBodyMaxServerTest < Test::Case
     end
   end
 
-  def serving(&: (Int) -> Void) -> Void
+  def serving(&: (Int) -> Void)
     server = HTTP::Server.new(handler, host: "127.0.0.1", port: 0, max_body_bytes: 100,
                               on_error: ->(e: Exception, r: HTTP::Server::Request?) { nil })
     Task.scope do |scope|
@@ -114,7 +114,6 @@ class HttpBodyMaxServerTest < Test::Case
         server.shutdown
       end
     end
-    nil
   end
 
   # The status lines of what the server sends until it closes, joined by `|`.
@@ -178,7 +177,7 @@ class HttpBodyMaxServerTest < Test::Case
 end
 
 class HttpBodyMaxClientTest < Test::Case
-  def serving(&: (String) -> Void) -> Void
+  def serving(&: (String) -> Void)
     h = HTTP.handler { |_req| HTTP::Server::Response.text("x" * 5000) }
     server = HTTP::Server.new(h, host: "127.0.0.1", port: 0)
     Task.scope do |scope|
@@ -189,7 +188,6 @@ class HttpBodyMaxClientTest < Test::Case
         server.shutdown
       end
     end
-    nil
   end
 
   def test_read_with_max
@@ -208,7 +206,7 @@ class HttpBodyMaxClientTest < Test::Case
 
   # A keep-alive server that answers every request with 5000 bytes (in
   # two chunks for `/chunked`) and counts the connections it accepts.
-  def counting(&: (String, Atom[Int]) -> Void) -> Void
+  def counting(&: (String, Atom[Int]) -> Void)
     listener = TCPServer.new("127.0.0.1", 0)
     accepted = Atom.new(0)
     Task.scope do |scope|
@@ -244,7 +242,6 @@ class HttpBodyMaxClientTest < Test::Case
         scope.cancel
       end
     end
-    nil
   end
 
   # A body read past its `max` is not read to its end: its connection

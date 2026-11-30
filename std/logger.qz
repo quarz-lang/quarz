@@ -200,7 +200,7 @@ class Logger
   # Whether the logger writes records of [level].
   def enabled?(level: Level) -> Bool = level.rank >= @level.rank
 
-  private def log(level: Level, message: String, fields: Hash[Symbol, Object]) -> Void
+  private def log(level: Level, message: String, fields: Hash[Symbol, Object])
     return unless enabled?(level)
     time = Time.now.utc.iso8601(3)
     given = @fields.merge(fields)

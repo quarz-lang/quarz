@@ -23,7 +23,7 @@ class HttpServerTest < Test::Case
   end
 
   # Serves on a port of its own while the block runs, then shuts down.
-  def serving(&: (Int) -> Void) -> Void
+  def serving(&: (Int) -> Void)
     errors = @errors
     report: shareable (Exception, HTTP::Server::Request?) -> Void = ->(e: Exception, r: HTTP::Server::Request?) { errors.send("#{e.message} #{r ? r.path : "-"}"); nil }
     server = HTTP::Server.new(handler, host: "127.0.0.1", port: 0, on_error: report, idle_timeout: 300.ms,
@@ -43,7 +43,6 @@ class HttpServerTest < Test::Case
         server.shutdown
       end
     end
-    nil
   end
 
   # Everything the server sends until it closes, without the Date line

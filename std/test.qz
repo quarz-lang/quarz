@@ -29,22 +29,22 @@ module Test
     abstract def add_assertion -> Void
 
     # Passes when `value` is truthy (neither `nil` nor `false`).
-    def assert(value: Object?, message: String? = nil) -> Void
+    def assert(value: Object?, message: String? = nil)
       check(value ? true : false, message) { "<#{value.inspect}> is not true." }
     end
 
     # Passes when `value` is `nil` or `false`.
-    def refute(value: Object?, message: String? = nil) -> Void
+    def refute(value: Object?, message: String? = nil)
       check(value ? false : true, message) { "<#{value.inspect}> is neither nil or false." }
     end
 
     # Passes when `value` is `true`.
-    def assert_true(value: Bool, message: String? = nil) -> Void
+    def assert_true(value: Bool, message: String? = nil)
       check(value == true, message) { "<true> expected but was\n<#{value.inspect}>" }
     end
 
     # Passes when `value` is `false`.
-    def assert_false(value: Bool, message: String? = nil) -> Void
+    def assert_false(value: Bool, message: String? = nil)
       check(value == false, message) { "<false> expected but was\n<#{value.inspect}>" }
     end
 
@@ -62,32 +62,32 @@ module Test
     #   end
     # end
     # ```
-    def assert_equal[T](expected: T, actual: T?, message: String? = nil) -> Void
+    def assert_equal[T](expected: T, actual: T?, message: String? = nil)
       check(expected == actual, message) { Test.equal_failure(expected, actual) }
     end
 
     # Passes when `expected != actual`; typed as [#assert_equal].
-    def refute_equal[T](expected: T, actual: T?, message: String? = nil) -> Void
+    def refute_equal[T](expected: T, actual: T?, message: String? = nil)
       check(expected != actual, message) { "<#{expected.inspect}> was expected to be != to\n<#{actual.inspect}>." }
     end
 
     # Passes when `value` is `nil`.
-    def assert_nil(value: Object?, message: String? = nil) -> Void
+    def assert_nil(value: Object?, message: String? = nil)
       check(value.nil?, message) { "<#{value.inspect}> was expected to be nil." }
     end
 
     # Passes when `value` is not `nil`.
-    def refute_nil(value: Object?, message: String? = nil) -> Void
+    def refute_nil(value: Object?, message: String? = nil)
       check(!value.nil?, message) { "<nil> was expected to not be nil." }
     end
 
     # Passes when `expected` and `actual` are the same object (`equal?`).
-    def assert_same(expected: Object, actual: Object, message: String? = nil) -> Void
+    def assert_same(expected: Object, actual: Object, message: String? = nil)
       check(expected.equal?(actual), message) { "<#{expected.inspect}> expected to be the same object as\n<#{actual.inspect}>." }
     end
 
     # Passes when `actual` is within `delta` of `expected`.
-    def assert_in_delta(expected: Float, actual: Float, delta: Float = 0.001, message: String? = nil) -> Void
+    def assert_in_delta(expected: Float, actual: Float, delta: Float = 0.001, message: String? = nil)
       check((expected - actual).abs <= delta, message) do
         "<#{expected.inspect}> -/+ <#{delta.inspect}> was expected to include\n<#{actual.inspect}>."
       end
@@ -96,7 +96,7 @@ module Test
     # Passes when `actual` is within a relative error `epsilon` of
     # `expected`: their difference is at most `epsilon` times the smaller of
     # the two in magnitude.
-    def assert_in_epsilon(expected: Float, actual: Float, epsilon: Float = 0.001, message: String? = nil) -> Void
+    def assert_in_epsilon(expected: Float, actual: Float, epsilon: Float = 0.001, message: String? = nil)
       bound = (expected.abs < actual.abs ? expected.abs : actual.abs) * epsilon
       check((expected - actual).abs <= bound, message) do
         "<#{expected.inspect}> -/+ (<#{expected.inspect}> * <#{epsilon.inspect}>) was expected to include\n<#{actual.inspect}>."
@@ -104,46 +104,46 @@ module Test
     end
 
     # Passes when `actual` matches `pattern`.
-    def assert_match(pattern: Regexp, actual: String, message: String? = nil) -> Void
+    def assert_match(pattern: Regexp, actual: String, message: String? = nil)
       check(actual.match?(pattern), message) { "<#{pattern.inspect}> was expected to be =~\n<#{actual.inspect}>." }
     end
 
     # Passes when `actual` does not match `pattern`.
-    def refute_match(pattern: Regexp, actual: String, message: String? = nil) -> Void
+    def refute_match(pattern: Regexp, actual: String, message: String? = nil)
       check(!actual.match?(pattern), message) { "<#{pattern.inspect}> was expected to not match\n<#{actual.inspect}>." }
     end
 
     # Passes when `collection` includes `element` (`include?`).
-    def assert_includes[T](collection: Enumerable[T], element: T, message: String? = nil) -> Void
+    def assert_includes[T](collection: Enumerable[T], element: T, message: String? = nil)
       check(collection.include?(element), message) do
         "<#{collection.to_a.inspect}> was expected to include\n<#{element.inspect}>."
       end
     end
 
     # Passes when `collection` does not include `element`.
-    def refute_includes[T](collection: Enumerable[T], element: T, message: String? = nil) -> Void
+    def refute_includes[T](collection: Enumerable[T], element: T, message: String? = nil)
       check(!collection.include?(element), message) do
         "<#{collection.to_a.inspect}> was expected to not include\n<#{element.inspect}>."
       end
     end
 
     # Passes when `collection` has no element.
-    def assert_empty(collection: Enumerable[Object], message: String? = nil) -> Void
+    def assert_empty(collection: Enumerable[Object], message: String? = nil)
       check(collection.to_a.empty?, message) { "<#{collection.to_a.inspect}> was expected to be empty." }
     end
 
     # Passes when `text` is the empty string.
-    def assert_empty(text: String, message: String? = nil) -> Void
+    def assert_empty(text: String, message: String? = nil)
       check(text.empty?, message) { "<#{text.inspect}> was expected to be empty." }
     end
 
     # Passes when `collection` has an element.
-    def refute_empty(collection: Enumerable[Object], message: String? = nil) -> Void
+    def refute_empty(collection: Enumerable[Object], message: String? = nil)
       check(!collection.to_a.empty?, message) { "<[]> was expected to not be empty." }
     end
 
     # Passes when `text` is not the empty string.
-    def refute_empty(text: String, message: String? = nil) -> Void
+    def refute_empty(text: String, message: String? = nil)
       check(!text.empty?, message) { "<\"\"> was expected to not be empty." }
     end
 
@@ -157,7 +157,7 @@ module Test
     #
     # [ArgumentError] for another `op` (an error of the test, not a
     # failure).
-    def assert_compare[T <: Comparable[T]](lhs: T, op: Symbol, rhs: T, message: String? = nil) -> Void
+    def assert_compare[T <: Comparable[T]](lhs: T, op: Symbol, rhs: T, message: String? = nil)
       c = lhs <=> rhs
       ok = case op
            when :< then c < 0
@@ -230,7 +230,7 @@ module Test
 
     # Passes when the block raises nothing; an exception it raises is a
     # failure (not an error), with its class and message.
-    def assert_nothing_raised(message: String? = nil, &: () -> Void) -> Void
+    def assert_nothing_raised(message: String? = nil, &: () -> Void)
       add_assertion
       begin
         yield
@@ -260,7 +260,7 @@ module Test
 
     # The block is known to fail: pending when it does, a failure when it
     # passes (the test can be un-pended).
-    def pend(message: String = "pending", &: () -> Void) -> Void
+    def pend(message: String = "pending", &: () -> Void)
       failed = false
       begin
         yield
@@ -291,12 +291,12 @@ module Test
     #   end
     # end
     # ```
-    def omit_if(condition: Bool, message: String = "omitted") -> Void
+    def omit_if(condition: Bool, message: String = "omitted")
       raise Omitted.new(message) if condition
     end
 
     # Omits the test (as [#omit]) unless `condition` is true.
-    def omit_unless(condition: Bool, message: String = "omitted") -> Void
+    def omit_unless(condition: Bool, message: String = "omitted")
       raise Omitted.new(message) unless condition
     end
 
@@ -307,7 +307,7 @@ module Test
     #
     # The building block of the assertions, for assertions of one's own:
     # `check(n.even?, msg) { "<#{n}> is not even." }`.
-    def check(ok: Bool, message: String?, &: () -> String) -> Void
+    def check(ok: Bool, message: String?, &: () -> String)
       add_assertion
       fail_with(message, yield) unless ok
     end
@@ -370,12 +370,12 @@ module Test
     # The notes [#notify] added, in order.
     def notes -> Array[String] = @notes
 
-    def add_assertion -> Void
+    def add_assertion
       @assertion_count += 1
     end
 
     # A note shown in the report.
-    def notify(message: String) -> Void
+    def notify(message: String)
       @notes = @notes.push(message)
     end
   end
@@ -386,13 +386,13 @@ module Test
   # becomes `doc_expect`, `expr # raises K` becomes `doc_raises`.
   class DocCase < Case
     # `value.inspect` is `expected`; `where` is the line in the comment.
-    def doc_expect(value: Object?, expected: String, where: String) -> Void
+    def doc_expect(value: Object?, expected: String, where: String)
       actual = value.inspect
       check(actual == expected, nil) { "#{where}: expected => #{expected}, was #{actual}" }
     end
 
     # The block raises `klass` or a subclass.
-    def doc_raises(klass: Class, where: String, &: () -> Void) -> Void
+    def doc_raises(klass: Class, where: String, &: () -> Void)
       begin
         assert_raise(klass) { yield }
       rescue AssertionFailed => e
@@ -573,7 +573,7 @@ module Test
     flag   :locked, help: "as for `quarz run`, for a cog's dependencies"
     flag   :offline, help: "as for `quarz run`, for a cog's dependencies"
 
-    override def validate -> Void
+    override def validate
       name.each do |n|
         picked = Test.name_option(n)
         error(picked) if picked.is_a?(String)
@@ -932,7 +932,7 @@ module Test
   # Run items `width` at a time; `done` gets each result as it comes and
   # says whether to stop.
   def self.run_group(items: Array[Item], limit: Duration?, width: Int, options: Options,
-                     &done: (Result) -> Bool) -> Void
+                     &done: (Result) -> Bool)
     if width <= 1
       items.each do |it|
         break if done.call(run_item(it, limit))
@@ -992,7 +992,7 @@ module Test
   end
 
   # :nodoc:
-  def self.report_progress(r: Result, options: Options) -> Void
+  def self.report_progress(r: Result, options: Options)
     if options.verbose
       puts "#{r.item.full_name}: #{r.mark} (#{format("%.3f", r.time.to_f)}s)"
     else
@@ -1002,7 +1002,7 @@ module Test
   end
 
   # :nodoc:
-  def self.report(results: Array[Result], problems: Array[String], elapsed: Duration, options: Options) -> Void
+  def self.report(results: Array[Result], problems: Array[String], elapsed: Duration, options: Options)
     puts unless options.verbose
     puts "Finished in #{format("%.6f", elapsed.to_f)} seconds."
     n = 0
@@ -1046,7 +1046,7 @@ module Test
   end
 
   # :nodoc:
-  def self.write_junit(path: String, results: Array[Result], elapsed: Duration) -> Void
+  def self.write_junit(path: String, results: Array[Result], elapsed: Duration)
     out = String::Builder.new
     out << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
     failures = results.count { |r| r.kind == :failure }

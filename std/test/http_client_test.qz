@@ -64,7 +64,7 @@ class HttpClientTest < Test::Case
   end
 
   # Serves on a port of its own while the block runs.
-  def serving(tls: TLS::ServerConfig? = nil, &: (String) -> Void) -> Void
+  def serving(tls: TLS::ServerConfig? = nil, &: (String) -> Void)
     server = HTTP::Server.new(handler, host: "127.0.0.1", port: 0, tls: tls)
     Task.scope do |scope|
       scope.spawn { server.serve }
@@ -75,7 +75,6 @@ class HttpClientTest < Test::Case
         server.shutdown
       end
     end
-    nil
   end
 
   def client(max_redirects: Int = 10, max_body_bytes: Int = 1_000_000, timeout: Duration? = nil,
@@ -249,7 +248,7 @@ class HttpClientTest < Test::Case
 
   # A server written by hand: answers each connection's requests from
   # `replies` (one per request, then closes), and counts connections.
-  def by_hand(replies: Array[String], &: (String) -> Void) -> Void
+  def by_hand(replies: Array[String], &: (String) -> Void)
     listener = TCPServer.new("127.0.0.1", 0)
     count = @peers
     Task.scope do |scope|
@@ -284,7 +283,6 @@ class HttpClientTest < Test::Case
         listener.close
       end
     end
-    nil
   end
 
   def test_a_kept_connection_found_closed_is_retried
@@ -425,7 +423,7 @@ class HttpClientTest < Test::Case
   # A CONNECT proxy: tunnels to the host asked for when the credentials
   # are `user:secret`, answers 407 otherwise; answers a request in
   # absolute form itself, with the target it got.
-  def proxying(&: (String) -> Void) -> Void
+  def proxying(&: (String) -> Void)
     listener = TCPServer.new("127.0.0.1", 0)
     Task.scope do |scope|
       scope.spawn do
@@ -484,7 +482,6 @@ class HttpClientTest < Test::Case
         listener.close
       end
     end
-    nil
   end
 
   def test_through_a_proxy

@@ -88,7 +88,7 @@ class HttpTraceTest < Test::Case
 
   # Serves `router` while the block runs; the server's tasks are spawned
   # inside the block's task, so the recorder sees them.
-  def serving(trust: Bool = true, &: (String) -> Void) -> Void
+  def serving(trust: Bool = true, &: (String) -> Void)
     server = HTTP::Server.new(router, host: "127.0.0.1", port: 0, trust_trace_context: trust)
     Task.scope do |scope|
       scope.spawn { server.serve }
@@ -99,7 +99,6 @@ class HttpTraceTest < Test::Case
         server.shutdown
       end
     end
-    nil
   end
 
   # The attributes as text, to compare.

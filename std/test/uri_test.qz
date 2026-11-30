@@ -86,7 +86,7 @@ end
 
 class URIParseTest < Test::Case
   # `text`'s scheme, userinfo, host, port, path, query and fragment.
-  def assert_parts(want: Array[String?], text: String) -> Void
+  def assert_parts(want: Array[String?], text: String)
     u = URI.parse(text)
     got: Array[String?] = [u.scheme, u.userinfo, u.host, u.port&.to_s, u.path, u.query, u.fragment]
     assert_equal(want, got, text)

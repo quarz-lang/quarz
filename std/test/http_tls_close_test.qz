@@ -21,7 +21,7 @@ class HttpTlsCloseTest < Test::Case
 
   # Serves one connection on `listener` with `answer` (after reading the
   # request's head), then closes it with close_notify.
-  def self.serve_once(listener: TCPServer, cert: TLS::Testing::Certificate, answer: String) -> Void
+  def self.serve_once(listener: TCPServer, cert: TLS::Testing::Certificate, answer: String)
     config = TLS::ServerConfig.new(certificate: cert.certificate, private_key: cert.private_key)
     tls = TLSSocket.accept(listener.accept, config)
     loop do
@@ -38,7 +38,7 @@ class HttpTlsCloseTest < Test::Case
   # alert's 2, its content type and a 16-byte tag), and every record of
   # this test's data is longer. At the server's end the client's side is
   # closed, as a cut on the path would.
-  def self.cutting_proxy(listener: TCPServer, port: Int) -> Void
+  def self.cutting_proxy(listener: TCPServer, port: Int)
     client = listener.accept
     server = TCPSocket.new("127.0.0.1", port)
     Task.scope do |scope|

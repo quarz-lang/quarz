@@ -159,7 +159,7 @@ class HttpHardeningServerTest < Test::Case
   end
 
   # Serves on a port of its own while the block runs, then shuts down.
-  def serving(&: (Int) -> Void) -> Void
+  def serving(&: (Int) -> Void)
     errors = @errors
     report: shareable (Exception, HTTP::Server::Request?) -> Void = ->(e: Exception, r: HTTP::Server::Request?) { errors.send(e.message); nil }
     server = HTTP::Server.new(handler, host: "127.0.0.1", port: 0, on_error: report, read_timeout: 200.ms)
@@ -178,7 +178,6 @@ class HttpHardeningServerTest < Test::Case
         server.shutdown
       end
     end
-    nil
   end
 
   # Everything the server sends until it closes, without the Date line
@@ -384,7 +383,7 @@ end
 # `read_timeout`, is answered 408 once the total runs out; time the
 # handler spends before reading does not count.
 class HttpRequestTimeoutTest < Test::Case
-  def serving(&: (Int) -> Void) -> Void
+  def serving(&: (Int) -> Void)
     handler = HTTP.handler do |req|
       Task.sleep(900.ms) if req.path == "/slow"
       HTTP::Server::Response.text("ok #{req.body.read}")
@@ -398,7 +397,6 @@ class HttpRequestTimeoutTest < Test::Case
         server.shutdown
       end
     end
-    nil
   end
 
   def test_a_body_dripping_past_the_request_timeout

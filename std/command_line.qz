@@ -239,7 +239,7 @@ class CommandLine
   # :nodoc:
   # Gathers the class's declarations into its [__spec] (the `inherited`
   # hook, docs/14 §5).
-  static def self.inherited -> Void
+  static def self.inherited
     decls = statement_values[Support::Decl](:command_line_decls).values
     commands = statement_values[Support::Cmd](:command_line_commands).values
     program = statement_values[String](:command_line_program).values
@@ -254,24 +254,24 @@ class CommandLine
 
   # The command's name in the usage and error lines (by default the
   # class's name in kebab case).
-  static def self.program(name: String) -> Void
+  static def self.program(name: String)
     Support.once(self, :command_line_program, "program", name)
   end
 
   # The paragraph the help gives under the usage line; its first line is
   # the command's summary in its parent's list of commands.
-  static def self.about(text: String) -> Void
+  static def self.about(text: String)
     Support.once(self, :command_line_about, "about", text)
   end
 
   # A usage text that replaces the generated usage line.
-  static def self.banner(text: String) -> Void
+  static def self.banner(text: String)
     Support.once(self, :command_line_banner, "banner", text)
   end
 
   # A flag: `--name` sets it, `--no-name` clears it, `short:` is its
   # one-character name. Its reader gives [default] when neither is given.
-  static def self.flag(name: Symbol, *, short: String? = nil, long: String? = nil, default: Bool = false, help: String = "") -> Void
+  static def self.flag(name: Symbol, *, short: String? = nil, long: String? = nil, default: Bool = false, help: String = "")
     Support.declare(self, Support::Decl.new(:flag, name, long || Support.long_name(name), short || "", :bool, false,
                                             default ? "on" : "", nil, "", help, 0, nil, false, []))
     def_method(name) do -> Bool
@@ -284,7 +284,7 @@ class CommandLine
   # [Float], [Bool] or an enum whose variants have no fields); `arg:`
   # names the value in the help (by default the long name in upper
   # case).
-  static def self.option[U](name: Symbol, type: Type[U], *, short: String? = nil, long: String? = nil, arg: String? = nil, help: String = "") -> Void
+  static def self.option[U](name: Symbol, type: Type[U], *, short: String? = nil, long: String? = nil, arg: String? = nil, help: String = "")
     lg = long || Support.long_name(name)
     kind = Support.value_kind(type)
     Support.declare(self, Support::Decl.new(:option, name, lg, short || "", kind,
@@ -306,7 +306,7 @@ class CommandLine
   # given. With [bare], the value is optional: the option alone gives
   # [bare], and only an attached value (`--name=value`, `-nvalue`)
   # another.
-  static def self.option[U](name: Symbol, type: Type[U], *, default: U, bare: U? = nil, short: String? = nil, long: String? = nil, arg: String? = nil, help: String = "") -> Void
+  static def self.option[U](name: Symbol, type: Type[U], *, default: U, bare: U? = nil, short: String? = nil, long: String? = nil, arg: String? = nil, help: String = "")
     kind = Support.value_kind(type)
     lg = long || Support.long_name(name)
     Support.declare(self, Support::Decl.new(:option, name, lg, short || "", kind, false,
@@ -328,7 +328,7 @@ class CommandLine
   end
 
   # An option with a value of type [type], nil when it is not given.
-  static def self.option[U](name: Symbol, type: Type[U], *, default: Nil, short: String? = nil, long: String? = nil, arg: String? = nil, help: String = "") -> Void
+  static def self.option[U](name: Symbol, type: Type[U], *, default: Nil, short: String? = nil, long: String? = nil, arg: String? = nil, help: String = "")
     lg = long || Support.long_name(name)
     kind = Support.value_kind(type)
     Support.declare(self, Support::Decl.new(:option, name, lg, short || "", kind,
@@ -350,7 +350,7 @@ class CommandLine
 
   # A repeated option: its reader gives every value, in the order given
   # (empty when none was); at least [min] of them are required.
-  static def self.list[U](name: Symbol, type: Type[U], *, min: Int = 0, short: String? = nil, long: String? = nil, arg: String? = nil, help: String = "") -> Void
+  static def self.list[U](name: Symbol, type: Type[U], *, min: Int = 0, short: String? = nil, long: String? = nil, arg: String? = nil, help: String = "")
     raise ArgumentError, "CommandLine: `min:` of `#{name}` is negative" if min < 0
     lg = long || Support.long_name(name)
     kind = Support.value_kind(type)
@@ -376,7 +376,7 @@ class CommandLine
   # as given: options, `--` and `--help` included, for a command that
   # hands them to another program. Such a class declares nothing else
   # but [program], [about] and [banner], and no commands.
-  static def self.rest(name: Symbol, *, min: Int = 0, max: Int? = nil, raw: Bool = false, arg: String? = nil, help: String = "") -> Void
+  static def self.rest(name: Symbol, *, min: Int = 0, max: Int? = nil, raw: Bool = false, arg: String? = nil, help: String = "")
     Support.declare_rest(self, name, :string, min, max, arg, help, raw, [])
     def_method(name) do -> Array[String]
       __values_of(name).map { |v| String.cast(v) }
@@ -384,7 +384,7 @@ class CommandLine
   end
 
   # The operands, as values of type [type].
-  static def self.rest[U](name: Symbol, type: Type[U], *, min: Int = 0, max: Int? = nil, arg: String? = nil, help: String = "") -> Void
+  static def self.rest[U](name: Symbol, type: Type[U], *, min: Int = 0, max: Int? = nil, arg: String? = nil, help: String = "")
     kind = Support.value_kind(type)
     Support.declare_rest(self, name, kind, min, max, arg, help, false, Support.choices(type))
     if kind == :enum
@@ -409,7 +409,7 @@ class CommandLine
   # typed as [type] (`site.serve -> Serve?`), and nil otherwise;
   # [command] and [command_name] (which gives [reader]) say which one was
   # given whichever it is.
-  static def self.command[U <: CommandLine](reader: Symbol, type: Type[U], *, name: String? = nil, help: String? = nil) -> Void
+  static def self.command[U <: CommandLine](reader: Symbol, type: Type[U], *, name: String? = nil, help: String? = nil)
     word = name || Support.long_name(reader)
     taken = statement_values[Support::Cmd](:command_line_commands).values
     raise ArgumentError, "CommandLine: the command `#{reader}` is declared twice" if taken.any? { |c| c.name == reader }
@@ -570,7 +570,7 @@ class CommandLine
     data Spec = (program: String?, about: String?, banner: String?, decls: Array[Decl], commands: Array[Cmd])
 
     # A statement that may be given once.
-    static def self.once(cls: Meta::ClassDef[CommandLine], key: Symbol, what: String, text: String) -> Void
+    static def self.once(cls: Meta::ClassDef[CommandLine], key: Symbol, what: String, text: String)
       values = cls.statement_values[String](key)
       raise ArgumentError, "CommandLine: `#{what}` is given twice" if values.size > 0
       values.add(text)
@@ -578,7 +578,7 @@ class CommandLine
 
     # Records an option, refusing a name, long name or short name taken,
     # and a name the class's instances already answer.
-    static def self.declare(cls: Meta::ClassDef[CommandLine], d: Decl) -> Void
+    static def self.declare(cls: Meta::ClassDef[CommandLine], d: Decl)
       values = cls.statement_values[Decl](:command_line_decls)
       taken = values.values
       raise ArgumentError, "CommandLine: `--help` is the help's own" if d.long == "help"
@@ -612,7 +612,7 @@ class CommandLine
     end
 
     # Records the operands.
-    static def self.declare_rest(cls: Meta::ClassDef[CommandLine], name: Symbol, kind: Symbol, min: Int, max: Int?, arg: String?, help: String, raw: Bool, choices: Array[String]) -> Void
+    static def self.declare_rest(cls: Meta::ClassDef[CommandLine], name: Symbol, kind: Symbol, min: Int, max: Int?, arg: String?, help: String, raw: Bool, choices: Array[String])
       raise ArgumentError, "CommandLine: `rest` is declared twice" if cls.statement_values[Decl](:command_line_decls).values.any? { |d| d.kind == :rest }
       raise ArgumentError, "CommandLine: a class with commands takes no `rest`" if cls.statement_values[Cmd](:command_line_commands).size > 0
       raise ArgumentError, "CommandLine: `min:` of `#{name}` is negative" if min < 0
@@ -955,7 +955,7 @@ class CommandLine
         i
       end
 
-      def command(name: String, rest: Array[String]) -> Void
+      def command(name: String, rest: Array[String])
         names = @spec.commands.map { |c| c.word }.join(", ")
         c = @spec.commands.find { |x| x.word == name }
         fail("unknown command '#{name}' (one of #{names})") if c.nil?
@@ -963,7 +963,7 @@ class CommandLine
         @values = @values.put(:__command, line).put(:__command_name, c.name)
       end
 
-      def set(d: Decl, value: Object) -> Void
+      def set(d: Decl, value: Object)
         if d.kind == :list
           bucket = @lists[d.name]?
           if bucket
@@ -1000,7 +1000,7 @@ class CommandLine
         end
       end
 
-      def finish -> Void
+      def finish
         @lists.each { |name, values| @values = @values.put(name, values.to_a) }
         if !@spec.commands.empty? && !@values.key?(:__command)
           fail("missing command (one of #{@spec.commands.map { |c| c.word }.join(", ")})")
