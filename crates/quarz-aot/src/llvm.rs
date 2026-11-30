@@ -746,6 +746,14 @@ impl Builder for Ll<'_> {
         self.binop("and", a, b)
     }
 
+    fn ishl(&mut self, a: u32, b: u32) -> u32 {
+        self.binop("shl", a, b)
+    }
+
+    fn sshr(&mut self, a: u32, b: u32) -> u32 {
+        self.binop("ashr", a, b)
+    }
+
     fn bor(&mut self, a: u32, b: u32) -> u32 {
         self.binop("or", a, b)
     }

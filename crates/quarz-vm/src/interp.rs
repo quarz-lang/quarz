@@ -148,6 +148,9 @@ type NameKey = (ClassId, usize, bool, bool);
 #[inline(always)]
 pub fn int_binop(op: FastOp, x: i64, y: i64) -> Option<Value> {
     Some(match op {
+        // (`Int`'s natives do them here, the oracle of compiled code's
+        // inline ones, #1283.)
+        FastOp::BitAnd | FastOp::BitOr | FastOp::BitXor | FastOp::Shl | FastOp::Shr => return None,
         FastOp::Add => Value::Int(x.checked_add(y)?),
         FastOp::Sub => Value::Int(x.checked_sub(y)?),
         FastOp::Mul => Value::Int(x.checked_mul(y)?),
@@ -204,6 +207,8 @@ pub fn int_binop_into(op: FastOp, x: i64, y: i64, slot: &mut Value) -> bool {
         true
     }
     match op {
+        // (`int_binop`'s comment.)
+        FastOp::BitAnd | FastOp::BitOr | FastOp::BitXor | FastOp::Shl | FastOp::Shr => false,
         FastOp::Add => int(slot, x.checked_add(y)),
         FastOp::Sub => int(slot, x.checked_sub(y)),
         FastOp::Mul => int(slot, x.checked_mul(y)),
@@ -243,11 +248,15 @@ pub fn float_operands(a: &Value, b: &Value) -> Option<(f64, f64)> {
     }
 }
 
-/// `fast_binop` on floats, into `slot` (see `int_binop_into`).
+/// `fast_binop` on floats, into `slot` (see `int_binop_into`): false
+/// for a bit operator, which no `Float` has (the method's).
 #[inline(always)]
-pub fn float_binop_into(op: FastOp, x: f64, y: f64, slot: &mut Value) {
+pub fn float_binop_into(op: FastOp, x: f64, y: f64, slot: &mut Value) -> bool {
     use crate::vm::put;
     match op {
+        FastOp::BitAnd | FastOp::BitOr | FastOp::BitXor | FastOp::Shl | FastOp::Shr => {
+            return false
+        }
         FastOp::Add => put(slot, Value::Float(x + y)),
         FastOp::Sub => put(slot, Value::Float(x - y)),
         FastOp::Mul => put(slot, Value::Float(x * y)),
@@ -271,6 +280,7 @@ pub fn float_binop_into(op: FastOp, x: f64, y: f64, slot: &mut Value) {
         FastOp::Ne => put(slot, Value::Bool(x != y)),
         FastOp::Cmp => put(slot, Value::Int(float_order(x, y) as i64)),
     }
+    true
 }
 
 /// Apply an operator to two numbers directly. `None` means the generic
@@ -286,6 +296,9 @@ pub fn fast_binop(op: FastOp, a: &Value, b: &Value) -> Option<Value> {
             // `float_operands`.)
             let (x, y) = float_operands(a, b)?;
             Some(match op {
+                FastOp::BitAnd | FastOp::BitOr | FastOp::BitXor | FastOp::Shl | FastOp::Shr => {
+                    return None
+                }
                 FastOp::Add => Value::Float(x + y),
                 FastOp::Sub => Value::Float(x - y),
                 FastOp::Mul => Value::Float(x * y),

@@ -120,6 +120,10 @@ pub trait Builder {
     fn imul_imm(&mut self, a: Self::Value, imm: i64) -> Self::Value;
     fn ishl_imm(&mut self, a: Self::Value, imm: i64) -> Self::Value;
     fn sshr_imm(&mut self, a: Self::Value, imm: i64) -> Self::Value;
+    /// `a << b` and `a >> b` (arithmetic) by a count the caller has
+    /// clamped to 0..63: a count out of that range is poison in LLVM.
+    fn ishl(&mut self, a: Self::Value, b: Self::Value) -> Self::Value;
+    fn sshr(&mut self, a: Self::Value, b: Self::Value) -> Self::Value;
     /// `(result, overflowed)`.
     fn sadd_overflow(&mut self, a: Self::Value, b: Self::Value) -> (Self::Value, Self::Value);
     fn ssub_overflow(&mut self, a: Self::Value, b: Self::Value) -> (Self::Value, Self::Value);

@@ -3746,6 +3746,7 @@ impl<'a> FnBuilder<'a> {
             FastOp::Le => "<=",
             FastOp::Add => "+",
             FastOp::Sub => "-",
+            FastOp::BitXor => "^",
             _ => return None,
         };
         let int = self.world.builtin.int;
@@ -4542,6 +4543,31 @@ impl<'a> FnBuilder<'a> {
                 // is explicit for that.
                 if matches!(m.synth, quarz_types::Synth::FieldGet(_)) && recv.is_none() {
                     recv = Some(self.self_reg());
+                }
+                // `~x` of `Int`'s native: `x ^ -1` (#1283), the same bits
+                // in two's complement, so it is done as `^` is.
+                if m.is_native
+                    && m.owner == self.world.builtin.int
+                    && m.name == "~"
+                    && a.pos.is_empty()
+                    && !a.splat
+                    && a.kw.is_empty()
+                    && a.kw_splat.is_none()
+                    && a.block.is_none()
+                {
+                    if let Some(xor) = self.int_op(FastOp::BitXor) {
+                        let lhs = recv.unwrap_or_else(|| self.self_reg());
+                        let ones = self.load_const(Constant::Int(-1));
+                        let dst = self.reg();
+                        self.emit(Inst::BinOp {
+                            dst,
+                            op: FastOp::BitXor,
+                            lhs,
+                            rhs: ones,
+                            method: Some(xor),
+                        });
+                        return dst;
+                    }
                 }
                 let fast = m.is_native
                     && (m.owner == self.world.builtin.int || m.owner == self.world.builtin.float)

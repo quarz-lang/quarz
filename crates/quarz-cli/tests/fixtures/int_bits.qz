@@ -1,0 +1,88 @@
+# `Int`'s bit operators, which compiled code does inline on unboxed
+# operands (#1283) and the interpreter by the natives. The expected output
+# is derived from these rules, not by running the program:
+# - `&`, `|`, `^`, `~` are two's complement on 64 bits (`~x == -x - 1`).
+# - `x << n`: for `n >= 0`, `x * 2**n` when it fits in 64 bits, else
+#   `OverflowError` (unlike Ruby, which grows); `0 << n` is 0 for any `n`.
+#   For `n < 0`, `x >> -n`.
+# - `x >> n`: for `n >= 0`, floor(`x / 2**n`), so 0 or -1 once `n >= 63`
+#   (as in Ruby); for `n < 0`, `x << -n` with its `OverflowError`; the
+#   count `-(-2**63)` taken as `2**63 - 1`.
+# The values go through `Int` variables (unboxed in compiled code) and
+# through `Object` ones (the runtime's path); constant counts too.
+
+XS = [0, 1, -1, 5, -7, 0x7f, 9223372036854775807, -9223372036854775808]
+NS = [-64, -63, -1, 0, 1, 7, 62, 63, 64, 9223372036854775807, -9223372036854775808]
+
+def shl(x: Int, n: Int) -> String
+  (x << n).to_s
+rescue OverflowError
+  "overflow"
+end
+
+def shr(x: Int, n: Int) -> String
+  (x >> n).to_s
+rescue OverflowError
+  "overflow"
+end
+
+XS.each do |x|
+  NS.each do |n|
+    puts "#{x} << #{n} = #{shl(x, n)}; #{x} >> #{n} = #{shr(x, n)}"
+  end
+end
+
+XS.each do |x|
+  XS.each do |y|
+    puts "#{x} & #{y} = #{x & y}; | #{x | y}; ^ #{x ^ y}"
+  end
+  puts "~#{x} = #{~x}"
+end
+
+# Constant counts.
+z = 1796009928998293281
+p z >> 7, z & 0x7f, (z & 0x7f) | 0x80, z << 0, z >> 63, -z >> 64, ~z
+p shl(z, 3), shl(1, 62), shl(1, 63), shl(-1, 63), shl(-1, 64), shl(0, 64)
+
+# Through `Object`: the runtime's path.
+def boxed(a: Object, b: Object) -> String
+  if a.is_a?(Int) && b.is_a?(Int)
+    x = a.as(Int)
+    y = b.as(Int)
+    "#{x & y} #{x | y} #{x ^ y} #{shr(x, y)} #{shl(x, y)} #{~x}"
+  else
+    "?"
+  end
+end
+puts boxed(-7, 2), boxed(5, -1), boxed(1, 64)
+
+# Compound assignment.
+w = 0x0f
+w &= 0x3c
+w |= 0x100
+w ^= 1
+w <<= 2
+w >>= 1
+p w
+
+# A receiver whose `&` is not the native's: an extension under `using`
+# (from here to the end of the file), a union, an optional, a type
+# parameter, and a compound assignment, all calling the extension's.
+module BitsX
+  extension Int
+    def &(o: Int) -> Int = 42
+  end
+end
+def before_using(x: Int) -> Int = x & 1
+using BitsX
+p 5 & 1, before_using(5)
+y = 5
+y &= 1
+p y
+def via[T <: Int](x: T) -> Int = x & 1
+p via(5)
+u: Int | Bool = 6
+p u & 3
+v: Int? = ARGV.empty? ? 6 : nil
+p v & 3 if v
+p true & false
