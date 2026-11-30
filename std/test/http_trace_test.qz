@@ -30,6 +30,29 @@ class BadInject
   end
 end
 
+# A subscriber that records, per operation, whether an incoming context
+# was offered and its `traceparent`.
+class ExtractSeen
+  include Trace::Subscriber
+
+  @seen: Atom[Array[[String, String]]] = Atom[Array[[String, String]]].new([])
+
+  def seen -> Array[[String, String]] = @seen.get
+
+  def start(name: String, kind: Symbol, payload: Trace::Payload, extract: Hash[String, String]?) -> Shareable?
+    e = extract
+    entry: [String, String] = [name, e.nil? ? "nil" : (e["traceparent"]? || "-")]
+    @seen.update { |a| a.push(entry) }
+    nil
+  end
+
+  def finish(token: Shareable?, payload: Trace::Payload, error: Exception?) -> Void = nil
+
+  def event(name: String, payload: Trace::Payload) -> Void = nil
+
+  def inject(token: Shareable?) -> Hash[String, String] = {}
+end
+
 class HttpTraceTest < Test::Case
   @gate: Channel[Int] = Channel[Int].new(capacity: 4)
 
@@ -58,8 +81,8 @@ class HttpTraceTest < Test::Case
 
   # Serves `router` while the block runs; the server's tasks are spawned
   # inside the block's task, so the recorder sees them.
-  def serving(&: (String) -> Void) -> Void
-    server = HTTP::Server.new(router, host: "127.0.0.1", port: 0)
+  def serving(trust: Bool = true, &: (String) -> Void) -> Void
+    server = HTTP::Server.new(router, host: "127.0.0.1", port: 0, trust_trace_context: trust)
     Task.scope do |scope|
       scope.spawn { server.serve }
       begin
@@ -77,6 +100,64 @@ class HttpTraceTest < Test::Case
     out: Hash[String, String] = {}
     p.attributes.each { |k, v| out = out.put(k, v.to_s) }
     out
+  end
+
+  # `trust_trace_context: false`: the server's operation is still made,
+  # with no incoming context, so it is a root whatever the client
+  # injected; true (the default) as before.
+  def test_a_listener_that_does_not_trust_trace_context
+    [false, true].each do |trust|
+      records = Trace::Testing.record do
+        serving(trust) do |base|
+          assert_equal("user 7", HTTP::Client.new.get("#{base}/users/7").body.read)
+        end
+      end
+      server = records.select { |r| r.name == "http.server.request" }
+      assert_equal(1, server.size, trust.to_s)
+      client = records.index { |r| r.name == "http.client.request" }
+      assert_equal(trust ? client : nil, server[0].parent, trust.to_s)
+    end
+    # What a subscriber is given: no extract at all on a listener that
+    # does not trust, the request's traceparent otherwise.
+    tp = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+    [false, true].each do |trust|
+      sub = ExtractSeen.new
+      Trace.subscribe(sub)
+      begin
+        serving(trust) do |base|
+          res = Trace.quiet { HTTP::Client.new.get("#{base}/headers", {"traceparent" => tp}) }
+          res.body.read
+        end
+      ensure
+        Trace.unsubscribe(sub)
+      end
+      assert_equal([["http.server.request", trust ? tp : "nil"]], sub.seen, trust.to_s)
+    end
+  end
+
+  # The same on a UNIX socket's server.
+  def test_a_unix_listener_that_does_not_trust_trace_context
+    path = File.join(Dir.tmpdir, "qz-trace-#{Process.pid}-#{Random.rand(1_000_000_000)}.sock")
+    sub = ExtractSeen.new
+    server = HTTP::Server.unix(router, path, trust_trace_context: false)
+    Trace.subscribe(sub)
+    begin
+      Task.scope do |scope|
+        scope.spawn { server.serve }
+        begin
+          sock = Trace.quiet { UNIXSocket.new(path) }
+          sock.write("GET /users/1 HTTP/1.1\r\nHost: x\r\ntraceparent: 00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01\r\nConnection: close\r\n\r\n")
+          assert_true(sock.read.include?("user 1"))
+          sock.close
+        ensure
+          server.shutdown
+        end
+      end
+    ensure
+      Trace.unsubscribe(sub)
+      File.delete(path) if File.exist?(path)
+    end
+    assert_equal([["http.server.request", "nil"]], sub.seen)
   end
 
   def test_a_server_span_with_its_route
