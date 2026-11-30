@@ -1,0 +1,117 @@
+# A method that makes a closure on some paths only, whose captured
+# variables are never written once a closure exists, keeps them in
+# registers and copies them into a frame where it makes the closure
+# (#1296). Nothing of that can be seen: the expected output is main's,
+# generated before the change. `deinitialize` order on every path:
+# the closure not made; made and dying before the method returns; made
+# and kept (stored, returned); made in a loop; a raise leaving the
+# method with the closure alive and without. And shapes that keep the
+# frame: a captured variable written after a closure exists.
+
+class Noisy
+  @name: String
+  def initialize(@name: String); end
+  def name -> String = @name
+  def deinitialize -> Void = puts "  drop #{@name}"
+end
+
+class Keeper
+  var @all: Array[() -> String] = []
+  def add(b: () -> String) -> Void
+    @all = @all.push(b)
+  end
+  def run -> Array[String] = @all.map { |b| b.call }
+  def clear -> Void
+    @all = []
+  end
+end
+
+def keep(into: Keeper, &blk: () -> String) -> String
+  into.add(blk)
+  "kept"
+end
+def call_now(&blk: () -> String) -> String = blk.call
+
+def maybe(on: Bool, into: Keeper) -> String
+  cap = Noisy.new("cap")
+  other = Noisy.new("other")
+  r = on ? keep(into) { "saw #{cap.name}" } : "skipped #{other.name}"
+  puts "  end of maybe"
+  r
+end
+
+def dies(on: Bool) -> String
+  cap = Noisy.new("cap")
+  r = on ? call_now { "now #{cap.name}" } : "none"
+  puts "  end of dies"
+  r
+end
+
+def returned(on: Bool) -> (() -> String)?
+  cap = Noisy.new("cap")
+  on ? -> { "lambda #{cap.name}" } : nil
+end
+
+def looped(into: Keeper) -> Int
+  cap = Noisy.new("cap")
+  i = 0
+  while i < 3
+    keep(into) { "loop #{cap.name}" }
+    i += 1
+  end
+  i
+end
+
+def raises(on: Bool, into: Keeper) -> String
+  cap = Noisy.new("cap")
+  keep(into) { "raised #{cap.name}" } if on
+  raise ArgumentError.new("boom")
+end
+
+def written(on: Bool, into: Keeper) -> String
+  cap = Noisy.new("first")
+  keep(into) { "written #{cap.name}" } if on
+  cap = Noisy.new("second")
+  cap.name
+end
+
+k = Keeper.new
+["maybe off", "maybe on"].each do |label|
+  puts label
+  puts "  => #{maybe(label == "maybe on", k)}"
+  p k.run
+  k.clear
+  puts "  cleared"
+end
+["dies off", "dies on"].each do |label|
+  puts label
+  puts "  => #{dies(label == "dies on")}"
+end
+puts "returned"
+l = returned(true)
+puts "  got it"
+p l.call if l
+l = nil
+puts "  dropped"
+p returned(false)
+puts "looped"
+p looped(k)
+p k.run
+k.clear
+puts "  cleared"
+["raises off", "raises on"].each do |label|
+  puts label
+  begin
+    raises(label == "raises on", k)
+  rescue ArgumentError => e
+    puts "  #{e.message}"
+  end
+  p k.run
+  k.clear
+  puts "  cleared"
+end
+puts "written"
+p written(true, k)
+p k.run
+k.clear
+puts "  cleared"

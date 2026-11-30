@@ -1,0 +1,50 @@
+maybe off
+  end of maybe
+  drop other
+  drop cap
+  => skipped other
+[]
+  cleared
+maybe on
+  end of maybe
+  drop other
+  => kept
+["saw cap"]
+  drop cap
+  cleared
+dies off
+  end of dies
+  drop cap
+  => none
+dies on
+  end of dies
+  drop cap
+  => now cap
+returned
+  got it
+"lambda cap"
+  drop cap
+  dropped
+  drop cap
+nil
+looped
+3
+["loop cap", "loop cap", "loop cap"]
+  drop cap
+  cleared
+raises off
+  drop cap
+  boom
+[]
+  cleared
+raises on
+  boom
+["raised cap"]
+  drop cap
+  cleared
+written
+  drop first
+"second"
+["written second"]
+  drop second
+  cleared
