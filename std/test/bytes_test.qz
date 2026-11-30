@@ -82,3 +82,44 @@ class BytesBuilderStateTest < Test::Case
     assert_true(b"x".frozen?)
   end
 end
+
+# Appending to a builder (`<<`, `push`), by its twin where it answers and
+# by the native where it declines (#1284): every overload, the builder
+# itself as the result, and a byte out of range raising.
+class BytesBuilderAppendTest < Test::Case
+  def build(n: Int) -> Bytes::Builder
+    o = Bytes::Builder.new
+    i = 0
+    while i < n
+      o << (i & 0xff)
+      i += 1
+    end
+    o
+  end
+
+  def test_bytes_strings_and_bytes_in_order
+    o = Bytes::Builder.new
+    r = o << 0 << 255
+    assert_same(o, r)
+    o.push(7)
+    o << Bytes[1, 2]
+    o << "ab"
+    assert_equal(Bytes[0, 255, 7, 1, 2, 0x61, 0x62], o.to_bytes)
+  end
+
+  def test_the_result_outlives_its_variable
+    kept = build(300)
+    assert_equal(300, kept.size)
+    assert_equal(255, kept.to_bytes[255])
+    assert_equal(0, kept.to_bytes[256])
+  end
+
+  def test_a_byte_out_of_range_raises
+    o = Bytes::Builder.new
+    o << 1
+    e = assert_raise(RangeError) { o << -1 }
+    assert_equal("-1 is not a byte (0..255)", e.message)
+    assert_raise(RangeError) { o.push(256) }
+    assert_equal(Bytes[1], o.to_bytes)
+  end
+end

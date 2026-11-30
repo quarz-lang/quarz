@@ -26,6 +26,28 @@ fn declined(i: &crate::interp::Interp, key: &str) -> crate::interp::Flow {
 /// registers its generic form (into the plain registry) and its twin (into
 /// the fast one) from the same line (#1035).
 pub fn register(m: &mut impl super::Sink) {
+    // ----- Bytes::Builder (#1284) -----
+    // One append, every overload by the argument's kind (they share the
+    // key): a byte in 0..255, `Bytes`, a `String`; the builder itself
+    // answered, counted again. A byte out of range, or anything else,
+    // declines to the native, which raises.
+    fast!(m, ["Bytes::Builder#<<", "Bytes::Builder#push"], |_, r, a| match (r, a) {
+        (Value::BytesBuilder(out), [v]) => {
+            match v {
+                Value::Int(n) => {
+                    let byte = u8::try_from(*n).ok()?;
+                    out.borrow_mut().push(byte);
+                }
+                Value::Bytes(data) => out.borrow_mut().extend_from_slice(data),
+                v if v.is_str() => out.borrow_mut().extend_from_slice(v.as_str()?.as_bytes()),
+                _ => return None,
+            }
+            Some(r.clone())
+        }
+        _ => None,
+    },
+        generic: super::bytes::builder_push
+    );
     // By reference (#1215): compiled code calls the twin's entry
     // directly, the same lock and clone without the generic call's
     // argument list. An atom is not allowed at compile time

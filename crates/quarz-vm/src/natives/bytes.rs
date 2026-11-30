@@ -147,8 +147,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
     native!(m, "Bytes::Builder.new", |_, _, _| {
         Ok(Value::BytesBuilder(Rc::new(RefCell::new(Vec::new()))))
     });
-    native!(m, "Bytes::Builder#<<", builder_push);
-    native!(m, "Bytes::Builder#push", builder_push);
+    // (`<<` and `push`: `fast!` in `fast.rs`, #1284.)
     native!(m, "Bytes::Builder#size", |i, r, _| {
         Ok(Value::Int(bb(i, r)?.borrow().len() as i64))
     });
@@ -264,7 +263,11 @@ fn bytes_each(interp: &Interp, recv: &Value, args: Args) -> EvalResult {
     Ok(Value::Nil)
 }
 
-fn builder_push(interp: &Interp, recv: &Value, args: Args) -> EvalResult {
+/// `Bytes::Builder#<<` and `#push`, every overload (a byte, `Bytes`, a
+/// `String`), where its twin (`fast.rs`) declines: what the twin does
+/// not answer raises here (a byte out of 0..255, a receiver of another
+/// kind).
+pub(super) fn builder_push(interp: &Interp, recv: &Value, args: Args) -> EvalResult {
     let builder = bb(interp, recv)?;
     match args.arg(0) {
         Value::Bytes(b) => builder.borrow_mut().extend_from_slice(b),
