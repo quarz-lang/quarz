@@ -64,8 +64,8 @@ pub(crate) const OPS: &[(&str, &[Ty])] = {
         ("qz_op_class_is_a", &[I, I, I]),
         ("qz_op_is_a", &[I, I, P, I, P]),
         ("qz_op_as", &[I, I, P, I, P, I, P, I]),
-        ("qz_op_make_block", &[I, I, I, I]),
-        ("qz_op_make_block_at", &[I, I, I, I, P]),
+        ("qz_op_make_block", &[I, I, I, I, P, I]),
+        ("qz_op_make_block_at", &[I, I, I, I, P, I, P]),
         ("qz_op_end_stack_block", &[I, I]),
         ("qz_op_method_ref", &[I, I, I, I]),
         ("qz_op_symbol_proc", &[I, I, I, I, P, I]),
@@ -3896,12 +3896,14 @@ impl<B: Builder> Gen<'_, B> {
                 func,
                 destructure,
                 is_lambda,
+                frame,
             } if self.stack_block_call(block, index).is_some() => {
                 let slot = self.b.stack_slot(
                     quarz_vm::ffi_ops::STACK_CLOSURE_SIZE,
                     quarz_vm::ffi_ops::STACK_CLOSURE_ALIGN_LOG2,
                 );
                 self.stack_open = Some((block, index));
+                let fp = self.b.data_words(frame);
                 (
                     "qz_op_make_block_at",
                     vec![
@@ -3909,6 +3911,8 @@ impl<B: Builder> Gen<'_, B> {
                         id(self, IdKind::Func, *func),
                         w(self, opt(*destructure)),
                         w(self, u32::from(*is_lambda)),
+                        fp,
+                        w(self, frame.len() as u32),
                         slot,
                     ],
                 )
@@ -3918,15 +3922,21 @@ impl<B: Builder> Gen<'_, B> {
                 func,
                 destructure,
                 is_lambda,
-            } => (
-                "qz_op_make_block",
-                vec![
-                    w(self, *dst),
-                    id(self, IdKind::Func, *func),
-                    w(self, opt(*destructure)),
-                    w(self, u32::from(*is_lambda)),
-                ],
-            ),
+                frame,
+            } => {
+                let fp = self.b.data_words(frame);
+                (
+                    "qz_op_make_block",
+                    vec![
+                        w(self, *dst),
+                        id(self, IdKind::Func, *func),
+                        w(self, opt(*destructure)),
+                        w(self, u32::from(*is_lambda)),
+                        fp,
+                        w(self, frame.len() as u32),
+                    ],
+                )
+            }
             Inst::MethodRef {
                 dst,
                 recv,

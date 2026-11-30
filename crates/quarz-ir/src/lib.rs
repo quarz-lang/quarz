@@ -143,6 +143,19 @@ pub struct FuncInfo {
     pub facts: FrameFacts,
 }
 
+/// What one instruction does with frames (`Inst::frame_access`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FrameAccess {
+    None,
+    /// Reads slot `.1` of the frame `.0` up.
+    Read(u32, u32),
+    /// Writes it (`FrameSet`, or in place, an `OwnedCall` on a frame
+    /// variable).
+    Write(u32, u32),
+    /// Makes a closure of function `.0` over a frame.
+    Closure(FuncId),
+}
+
 /// What the body of a function does with frames, which the runtime
 /// looks at to know what a spawned block reads.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,6 +164,11 @@ pub struct FrameFacts {
     pub uses: Vec<(u32, u32)>,
     /// The functions of the blocks it creates.
     pub blocks: Vec<FuncId>,
+    /// The frame slots (depth, slot) it writes, a subset of `uses`: by
+    /// `FrameSet`, or in place by an `OwnedCall` on a frame variable
+    /// (#1296).
+    #[serde(default)]
+    pub writes: Vec<(u32, u32)>,
     /// `Function::takes`.
     #[serde(default)]
     pub takes: Vec<u32>,
@@ -196,83 +214,22 @@ impl Function {
     pub fn frame_facts(&self) -> FrameFacts {
         let mut facts = FrameFacts::default();
         for inst in self.blocks.iter().flat_map(|b| &b.insts) {
-            match inst {
-                Inst::FrameGet { depth, slot, .. }
-                | Inst::FrameSet { depth, slot, .. }
-                | Inst::OwnedCall {
-                    recv: VarLoc::Frame { depth, slot },
-                    ..
-                } => facts.uses.push((*depth, *slot)),
-                Inst::MakeBlock { func, .. } => facts.blocks.push(*func),
-                // (No wildcard: a new instruction that names a frame, or
-                // makes a closure of it, is added above, and `demote` in
-                // `quarz-lower` rewrites it; the verifier and `demote`'s
-                // own check read frames through this function.)
-                Inst::OwnedCall { .. }
-                | Inst::LoadConst { .. }
-                | Inst::Move { .. }
-                | Inst::Take { .. }
-                | Inst::SelfRef { .. }
-                | Inst::Arg { .. }
-                | Inst::HasArg { .. }
-                | Inst::BlockParam { .. }
-                | Inst::FieldGet { .. }
-                | Inst::FieldTake { .. }
-                | Inst::FieldSet { .. }
-                | Inst::FieldGetByName { .. }
-                | Inst::ConstGet { .. }
-                | Inst::ClassRef { .. }
-                | Inst::VariantSingleton { .. }
-                | Inst::Call { .. }
-                | Inst::IsNil { .. }
-                | Inst::BinOp { .. }
-                | Inst::Not { .. }
-                | Inst::CaseEq { .. }
-                | Inst::Equal { .. }
-                | Inst::ClassIsA { .. }
-                | Inst::ClassIs { .. }
-                | Inst::IsA { .. }
-                | Inst::As { .. }
-                | Inst::MethodRef { .. }
-                | Inst::SymbolProc { .. }
-                | Inst::MakeArray { .. }
-                | Inst::MakeHash { .. }
-                | Inst::MakeRange { .. }
-                | Inst::MakeRegexp { .. }
-                | Inst::Interpolate { .. }
-                | Inst::ToSym { .. }
-                | Inst::IsArray { .. }
-                | Inst::IsHash { .. }
-                | Inst::IsObject { .. }
-                | Inst::ToArray { .. }
-                | Inst::Len { .. }
-                | Inst::ArrayGet { .. }
-                | Inst::ArraySlice { .. }
-                | Inst::ArrayGetReg { .. }
-                | Inst::ArrayNewWords { .. }
-                | Inst::ArrayPushWord { .. }
-                | Inst::ArrayIndex { .. }
-                | Inst::BytesIndex { .. }
-                | Inst::ArrayWords { .. }
-                | Inst::ArrayGetWord { .. }
-                | Inst::ArraySliceReg { .. }
-                | Inst::ArrayPush { .. }
-                | Inst::ClearRegs { .. }
-                | Inst::Release { .. }
-                | Inst::ObjectFields { .. }
-                | Inst::HashGetSym { .. }
-                | Inst::HashRest { .. }
-                | Inst::CatchException { .. }
-                | Inst::CatchAny { .. }
-                | Inst::Rescuing { .. }
-                | Inst::MarkUsable { .. }
-                | Inst::NoMatch { .. } => {}
+            match inst.frame_access() {
+                FrameAccess::Read(d, s) => facts.uses.push((d, s)),
+                FrameAccess::Write(d, s) => {
+                    facts.uses.push((d, s));
+                    facts.writes.push((d, s));
+                }
+                FrameAccess::Closure(func) => facts.blocks.push(func),
+                FrameAccess::None => {}
             }
         }
         facts.uses.sort_unstable();
         facts.uses.dedup();
         facts.blocks.sort_unstable();
         facts.blocks.dedup();
+        facts.writes.sort_unstable();
+        facts.writes.dedup();
         facts
     }
 
@@ -623,9 +580,9 @@ pub enum Inst {
     },
     /// Slot `slot` of the frame `depth` frames up (0: the function's
     /// own, or its closure's for a block without one). An instruction
-    /// naming a frame (this, `FrameSet`, `VarLoc::Frame`) is read by
-    /// `Function::frame_facts`, whose match lists every instruction: a
-    /// new form goes there and into `quarz-lower`'s `demote` (#1285).
+    /// naming a frame (this, `FrameSet`, `VarLoc::Frame`) is decided by
+    /// `Inst::frame_access`, whose match lists every instruction: a new
+    /// form goes there and into `quarz-lower`'s `demote` (#1285).
     FrameGet {
         dst: Reg,
         depth: u32,
@@ -836,6 +793,13 @@ pub enum Inst {
         func: FuncId,
         destructure: Option<u32>,
         is_lambda: bool,
+        /// Where the closure's captured variables come from: empty, the
+        /// activation's frame (`act.frame`); else a frame made here,
+        /// slot `i` a clone of register `frame[i]`'s value, for a method
+        /// whose variables `demote` keeps in registers (#1296). Read,
+        /// never moved: the method keeps its registers to its end.
+        #[serde(default)]
+        frame: Vec<Reg>,
     },
     /// `recv.:name`: a procedure calling `method` on `recv` as a call of
     /// it dispatches (by signature; the method the checker resolved, or a
@@ -1112,6 +1076,81 @@ pub enum Term {
 pub type Regs = smallvec::SmallVec<[Reg; 4]>;
 
 impl Inst {
+    /// What the instruction does with frames: every instruction is listed
+    /// (no wildcard), so one that names a frame, or makes a closure of it,
+    /// is decided here, and `Function::frame_facts`, the verifier and
+    /// `quarz-lower`'s `demote` read frames through it (#1285, #1296).
+    pub fn frame_access(&self) -> FrameAccess {
+        match self {
+            Inst::FrameGet { depth, slot, .. } => FrameAccess::Read(*depth, *slot),
+            Inst::FrameSet { depth, slot, .. }
+            | Inst::OwnedCall {
+                recv: VarLoc::Frame { depth, slot },
+                ..
+            } => FrameAccess::Write(*depth, *slot),
+            Inst::MakeBlock { func, .. } => FrameAccess::Closure(*func),
+            Inst::OwnedCall { .. }
+            | Inst::LoadConst { .. }
+            | Inst::Move { .. }
+            | Inst::Take { .. }
+            | Inst::SelfRef { .. }
+            | Inst::Arg { .. }
+            | Inst::HasArg { .. }
+            | Inst::BlockParam { .. }
+            | Inst::FieldGet { .. }
+            | Inst::FieldTake { .. }
+            | Inst::FieldSet { .. }
+            | Inst::FieldGetByName { .. }
+            | Inst::ConstGet { .. }
+            | Inst::ClassRef { .. }
+            | Inst::VariantSingleton { .. }
+            | Inst::Call { .. }
+            | Inst::IsNil { .. }
+            | Inst::BinOp { .. }
+            | Inst::Not { .. }
+            | Inst::CaseEq { .. }
+            | Inst::Equal { .. }
+            | Inst::ClassIsA { .. }
+            | Inst::ClassIs { .. }
+            | Inst::IsA { .. }
+            | Inst::As { .. }
+            | Inst::MethodRef { .. }
+            | Inst::SymbolProc { .. }
+            | Inst::MakeArray { .. }
+            | Inst::MakeHash { .. }
+            | Inst::MakeRange { .. }
+            | Inst::MakeRegexp { .. }
+            | Inst::Interpolate { .. }
+            | Inst::ToSym { .. }
+            | Inst::IsArray { .. }
+            | Inst::IsHash { .. }
+            | Inst::IsObject { .. }
+            | Inst::ToArray { .. }
+            | Inst::Len { .. }
+            | Inst::ArrayGet { .. }
+            | Inst::ArraySlice { .. }
+            | Inst::ArrayGetReg { .. }
+            | Inst::ArrayNewWords { .. }
+            | Inst::ArrayPushWord { .. }
+            | Inst::ArrayIndex { .. }
+            | Inst::BytesIndex { .. }
+            | Inst::ArrayWords { .. }
+            | Inst::ArrayGetWord { .. }
+            | Inst::ArraySliceReg { .. }
+            | Inst::ArrayPush { .. }
+            | Inst::ClearRegs { .. }
+            | Inst::Release { .. }
+            | Inst::ObjectFields { .. }
+            | Inst::HashGetSym { .. }
+            | Inst::HashRest { .. }
+            | Inst::CatchException { .. }
+            | Inst::CatchAny { .. }
+            | Inst::Rescuing { .. }
+            | Inst::MarkUsable { .. }
+            | Inst::NoMatch { .. } => FrameAccess::None,
+        }
+    }
+
     /// The registers an instruction may write.
     pub fn defs(&self) -> Regs {
         match self {
@@ -1197,11 +1236,15 @@ impl Inst {
             | Inst::ConstGet { .. }
             | Inst::ClassRef { .. }
             | Inst::VariantSingleton { .. }
-            | Inst::MakeBlock { .. }
             | Inst::SymbolProc { .. }
             | Inst::CatchException { .. }
             | Inst::CatchAny { .. }
             | Inst::ClearRegs { .. } => {}
+            Inst::MakeBlock { frame, .. } => {
+                for r in frame {
+                    *r = f(*r);
+                }
+            }
             Inst::Move { src, .. }
             | Inst::Take { src, .. }
             | Inst::Release { src }
@@ -1358,11 +1401,11 @@ impl Inst {
             | Inst::ConstGet { .. }
             | Inst::ClassRef { .. }
             | Inst::VariantSingleton { .. }
-            | Inst::MakeBlock { .. }
             | Inst::SymbolProc { .. }
             | Inst::CatchException { .. }
             | Inst::CatchAny { .. }
             | Inst::ClearRegs { .. } => smallvec::smallvec![],
+            Inst::MakeBlock { frame, .. } => frame.iter().copied().collect(),
             Inst::Move { src, .. }
             | Inst::Take { src, .. }
             | Inst::Release { src }

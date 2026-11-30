@@ -378,9 +378,10 @@ op_entry!(
 );
 
 op_entry!(
-    qz_op_make_block(dst: u32, func: u32, destructure: u32, is_lambda: u32)
+    qz_op_make_block(dst: u32, func: u32, destructure: u32, is_lambda: u32, frame: *const u32, nframe: u32)
     |rt, act, f, pool, regs| {
-        rt.op_make_block(act, regs, dst, func, opt(destructure), is_lambda != 0);
+        let frame = unsafe { words(frame, nframe) };
+        rt.op_make_block(act, regs, dst, func, opt(destructure), is_lambda != 0, frame);
         Ok(())
     }
 );
@@ -388,12 +389,13 @@ op_entry!(
 op_entry!(
     /// `qz_op_make_block` with the closure made in `slot`, the compiled
     /// caller's (`Interp::op_make_block_at`, #1233).
-    qz_op_make_block_at(dst: u32, func: u32, destructure: u32, is_lambda: u32, slot: *mut u8)
+    qz_op_make_block_at(dst: u32, func: u32, destructure: u32, is_lambda: u32, frame: *const u32, nframe: u32, slot: *mut u8)
     |rt, act, f, pool, regs| {
+        let frame = unsafe { words(frame, nframe) };
         // SAFETY: `slot` is the frame's, sized and aligned for it
         // (`STACK_CLOSURE_SIZE`), and `qz_op_end_stack_block` ends the
         // closure when the call it was made for returns.
-        unsafe { rt.op_make_block_at(act, regs, dst, func, opt(destructure), is_lambda != 0, slot) };
+        unsafe { rt.op_make_block_at(act, regs, dst, func, opt(destructure), is_lambda != 0, frame, slot) };
         Ok(())
     }
 );

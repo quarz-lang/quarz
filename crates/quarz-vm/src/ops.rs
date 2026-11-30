@@ -609,6 +609,7 @@ impl Interp {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn op_make_block(
         &self,
         act: &Activation,
@@ -617,10 +618,12 @@ impl Interp {
         func: FuncId,
         destructure: Option<u32>,
         is_lambda: bool,
+        frame: &[Reg],
     ) {
         let tag = self.new_tag();
+        let frame = copied_frame(act, regs, frame);
         regs[dst as usize] = Value::Proc(Rc::new_with(|| {
-            block_closure(act, func, destructure, is_lambda, tag)
+            block_closure(act, frame, func, destructure, is_lambda, tag)
         }));
     }
 
@@ -641,13 +644,15 @@ impl Interp {
         func: FuncId,
         destructure: Option<u32>,
         is_lambda: bool,
+        frame: &[Reg],
         slot: *mut u8,
     ) {
         let tag = self.new_tag();
+        let frame = copied_frame(act, regs, frame);
         // SAFETY: as the caller promises.
         regs[dst as usize] = Value::Proc(unsafe {
             Rc::new_in_place(slot, || {
-                block_closure(act, func, destructure, is_lambda, tag)
+                block_closure(act, frame, func, destructure, is_lambda, tag)
             })
         });
     }
@@ -1150,10 +1155,23 @@ impl Interp {
     }
 }
 
+/// The frame a `MakeBlock` gives its closure: the activation's, or, for
+/// a method whose captured variables live in registers (`MakeBlock`'s
+/// `frame`, #1296), one made here, each slot a clone of its register's
+/// value (the method keeps its own to its end).
+fn copied_frame(act: &Activation, regs: &[Value], frame: &[Reg]) -> Option<Rc<Frame>> {
+    if frame.is_empty() {
+        return act.frame.clone();
+    }
+    let slots = frame.iter().map(|r| regs[*r as usize].clone()).collect();
+    Some(Frame::from_slots(slots, None))
+}
+
 /// The closure a `MakeBlock` makes in activation `act` (`op_make_block`,
-/// `op_make_block_at`).
+/// `op_make_block_at`), over `frame` (`copied_frame`).
 fn block_closure(
     act: &Activation,
+    frame: Option<Rc<Frame>>,
     func: FuncId,
     destructure: Option<u32>,
     is_lambda: bool,
@@ -1161,7 +1179,7 @@ fn block_closure(
 ) -> Closure {
     Closure {
         body: ClosureBody::Func(func),
-        frame: act.frame.clone(),
+        frame,
         self_val: act.self_val.clone(),
         destructure: destructure.map(|n| n as usize),
         is_lambda,

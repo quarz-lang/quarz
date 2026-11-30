@@ -1498,7 +1498,8 @@ impl Interp {
                 func,
                 destructure,
                 is_lambda,
-            } => self.op_make_block(act, regs, *dst, *func, *destructure, *is_lambda),
+                frame,
+            } => self.op_make_block(act, regs, *dst, *func, *destructure, *is_lambda, frame),
             Inst::MethodRef {
                 dst,
                 recv,

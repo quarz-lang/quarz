@@ -1788,6 +1788,7 @@ impl<'a> FnBuilder<'a> {
                     func,
                     destructure: None,
                     is_lambda: true,
+                    frame: Vec::new(),
                 });
                 self.share_proc(e.id, dst)
             }
@@ -3244,6 +3245,7 @@ impl<'a> FnBuilder<'a> {
                 func,
                 destructure,
                 is_lambda: false,
+                frame: Vec::new(),
             });
             a.block = Some(self.block_value(e.id, b, dst));
             a.own_block = true;
@@ -4456,6 +4458,7 @@ impl<'a> FnBuilder<'a> {
                 func,
                 destructure,
                 is_lambda: false,
+                frame: Vec::new(),
             });
             a.block = Some(self.block_value(e.id, b, dst));
             a.own_block = true;
@@ -4863,6 +4866,7 @@ impl<'a> FnBuilder<'a> {
                 func,
                 destructure,
                 is_lambda: false,
+                frame: Vec::new(),
             });
             a.block = Some(self.block_value(e.id, b, dst));
             a.own_block = true;

@@ -498,6 +498,7 @@ fn inline_into(
                         func,
                         destructure: None,
                         is_lambda: false,
+                        ..
                     } = &inst
                     {
                         made.insert(*dst, (cur.insts.len(), *func, i));
@@ -771,6 +772,7 @@ fn inline_into(
                                 func: bf,
                                 destructure: None,
                                 is_lambda: false,
+                                frame: Vec::new(),
                             });
                             nb.lines.push(l);
                         }
@@ -1335,11 +1337,13 @@ pub(crate) fn rewrite_with(
             func,
             destructure,
             is_lambda,
+            frame,
         } => Inst::MakeBlock {
             dst: r(dst),
             func: *func,
             destructure: *destructure,
             is_lambda: *is_lambda,
+            frame: frame.iter().map(&r).collect(),
         },
         Inst::MethodRef {
             dst,

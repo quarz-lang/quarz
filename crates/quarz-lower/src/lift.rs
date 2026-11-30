@@ -18,7 +18,7 @@ use crate::Lowerer;
 /// `skip` frames below the block's, with `own` the block function's own
 /// frame, reads slot `slot` of the frame `depth - own - skip` above the
 /// block's chain (as `captured_slots` counts in the runtime).
-fn captured(depth: u32, own: u32, skip: u32) -> Option<u32> {
+pub(crate) fn captured(depth: u32, own: u32, skip: u32) -> Option<u32> {
     depth.checked_sub(own + skip)
 }
 
@@ -301,11 +301,13 @@ impl Lowerer {
                             func,
                             destructure,
                             is_lambda,
+                            frame,
                         } => b.insts.push(Inst::MakeBlock {
                             dst,
                             func: renamed(func),
                             destructure,
                             is_lambda,
+                            frame,
                         }),
                         other => b.insts.push(other),
                     }

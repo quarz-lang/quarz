@@ -47,6 +47,21 @@
 //! `static` runs and their lifting (`lift`, `Lowerer::handle_uses`) read
 //! the functions as lowered (`Lowerer::done`), before any pass: none of
 //! this reaches them. `QUARZ_NO_DEMOTE=1` turns the pass off.
+//!
+//! **A method that makes blocks (#1296)** keeps its frame only where its
+//! captured variables can change once a closure exists. Otherwise its
+//! slots are registers as above, and each `MakeBlock` makes the closure a
+//! frame of its own from them (`MakeBlock::frame`, cloned, never moved:
+//! the method keeps its registers to their `Release`s at its exits, as
+//! it kept the frame). Two closures with a copy each read the same values
+//! for ever, so a frame's identity is not observable. "Change" is any
+//! `Inst::frame_access` write: the method's own, reachable from a
+//! `MakeBlock`, and any by a block it makes (and theirs) to its frame
+//! (`lift::captured`'s depth arithmetic, on the functions after inlining,
+//! where an inlined block's writes are already the method's own). A
+//! block function keeps its frame (one made at its `MakeBlock` would
+//! have to take its closure's as parent). `QUARZ_NO_FRAME_COPY=1` turns
+//! this part off.
 
 use quarz_ir::*;
 
@@ -58,11 +73,106 @@ pub fn demote_frames(functions: &mut [Function]) {
     if std::env::var_os("QUARZ_NO_DEMOTE").is_some_and(|v| v == "1") {
         return;
     }
-    for f in functions.iter_mut() {
+    // (Decided over the functions as they are, then done.
+    // `QUARZ_NO_FRAME_COPY=1` turns off #1296's part alone.)
+    let copy = !std::env::var_os("QUARZ_NO_FRAME_COPY").is_some_and(|v| v == "1");
+    let copied: Vec<bool> = functions
+        .iter()
+        .map(|f| copy && !demotable(f) && copied_in(f, functions))
+        .collect();
+    for (f, copied) in functions.iter_mut().zip(copied) {
         if demotable(f) {
             demote(f);
+        } else if copied {
+            let regs = demote(f);
+            // Each closure takes a frame made where it is made, from the
+            // registers (`MakeBlock::frame`): one per `MakeBlock`, as
+            // nothing writes them once a closure exists.
+            for blk in &mut f.blocks {
+                for inst in &mut blk.insts {
+                    if let Inst::MakeBlock { frame, .. } = inst {
+                        debug_assert!(frame.is_empty());
+                        *frame = regs.clone();
+                    }
+                }
+            }
         }
     }
+}
+
+/// Whether method `f`, whose frame `demotable` keeps because it makes
+/// blocks, can keep its captured variables in registers and copy them
+/// into a frame at each `MakeBlock` (#1296): nothing writes a slot once
+/// a closure may exist. A write is any `frame_facts` write: `f`'s own,
+/// reachable from a `MakeBlock` (in the same block after it, or in any
+/// block reachable from it, a handler's and a loop's way back included),
+/// and any made by a block it makes (or one those make, and so on) to
+/// `f`'s frame, by `lift::captured`'s depth arithmetic. Methods only: a
+/// block without a frame of its own runs in its closure's, which a frame
+/// made at its `MakeBlock` would have to take as its parent.
+fn copied_in(f: &Function, functions: &[Function]) -> bool {
+    if f.frame_size == 0 || !matches!(f.kind, FuncKind::Method(_)) {
+        return false;
+    }
+    let facts = f.frame_facts();
+    if facts.blocks.is_empty() || !kept_exits(f) {
+        return false;
+    }
+    if facts.uses.iter().any(|&(d, s)| d != 0 || s >= f.frame_size) {
+        return false;
+    }
+    // The blocks it makes, and theirs: no write to `f`'s frame.
+    let mut work: Vec<(FuncId, u32)> = facts.blocks.iter().map(|b| (*b, 0)).collect();
+    let mut seen: Vec<FuncId> = Vec::new();
+    while let Some((fid, skip)) = work.pop() {
+        if seen.contains(&fid) {
+            continue;
+        }
+        seen.push(fid);
+        let Some(b) = functions.get(fid as usize) else {
+            return false;
+        };
+        let own = u32::from(b.frame_size > 0);
+        let bf = b.frame_facts();
+        if bf
+            .writes
+            .iter()
+            .any(|&(d, _)| crate::lift::captured(d, own, skip) == Some(0))
+        {
+            return false;
+        }
+        work.extend(bf.blocks.iter().map(|c| (*c, skip + own)));
+    }
+    // Its own writes: none reachable from a `MakeBlock`.
+    let writes = |blk: &Block, from: usize| {
+        blk.insts[from..]
+            .iter()
+            .any(|i| matches!(i.frame_access(), FrameAccess::Write(..)))
+    };
+    for blk in &f.blocks {
+        let Some(at) = blk
+            .insts
+            .iter()
+            .position(|i| matches!(i, Inst::MakeBlock { .. }))
+        else {
+            continue;
+        };
+        if writes(blk, at) {
+            return false;
+        }
+        let mut seen = vec![false; f.blocks.len()];
+        let mut work: Vec<BlockId> = live::successors(blk);
+        while let Some(b) = work.pop() {
+            if std::mem::replace(&mut seen[b as usize], true) {
+                continue;
+            }
+            if writes(&f.blocks[b as usize], 0) {
+                return false;
+            }
+            work.extend(live::successors(&f.blocks[b as usize]));
+        }
+    }
+    true
 }
 
 /// Whether `f`'s frame can go (the module's doc).
@@ -71,24 +181,7 @@ fn demotable(f: &Function) -> bool {
         return false;
     }
     let facts = f.frame_facts();
-    if !facts.blocks.is_empty() {
-        return false;
-    }
-    // (Its registers are set to nil at the entry block's start, which
-    // nothing may reach again.)
-    let reenters = f.blocks.iter().any(|b| live::successors(b).contains(&0));
-    if reenters {
-        return false;
-    }
-    // (A way out inlining made, `return` in an inlined block or a
-    // callee's `ensure` continuing a flow out, releases none of the
-    // lexical variables before it: they go with the activation, and the
-    // frame went after them, which its registers' `Release`s there could
-    // not keep.)
-    if releasing_exits(f)
-        .iter()
-        .any(|&(bi, _)| f.blocks[bi].term_line & INLINE_LINE_FLAG != 0)
-    {
+    if !facts.blocks.is_empty() || !kept_exits(f) {
         return false;
     }
     // (A method has no frame around it.)
@@ -102,7 +195,26 @@ fn demotable(f: &Function) -> bool {
     })
 }
 
-fn demote(f: &mut Function) {
+/// What `demote` needs of `f`'s entry and exits, whether or not it makes
+/// blocks.
+fn kept_exits(f: &Function) -> bool {
+    // (Its registers are set to nil at the entry block's start, which
+    // nothing may reach again.)
+    let reenters = f.blocks.iter().any(|b| live::successors(b).contains(&0));
+    // (A way out inlining made, `return` in an inlined block or a
+    // callee's `ensure` continuing a flow out, releases none of the
+    // lexical variables before it: they go with the activation, and the
+    // frame went after them, which its registers' `Release`s there could
+    // not keep.)
+    let inlined_exit = releasing_exits(f)
+        .iter()
+        .any(|&(bi, _)| f.blocks[bi].term_line & INLINE_LINE_FLAG != 0);
+    !reenters && !inlined_exit
+}
+
+/// Demote `f`'s frame (the module's doc): the registers its slots now
+/// are, in slot order.
+fn demote(f: &mut Function) -> Vec<Reg> {
     // What the rewrite must leave: the accesses past the function's own
     // frame, one depth down, and no other (`frame_facts` lists every
     // instruction, so a form this pass does not know shows here).
@@ -240,4 +352,5 @@ fn demote(f: &mut Function) {
         "`{}`: a frame access `demote` does not rewrite (#1285)",
         f.name
     );
+    (base..base + n).collect()
 }

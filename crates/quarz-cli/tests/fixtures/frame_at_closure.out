@@ -1,3 +1,7 @@
+stacked
+  after with
+  drop stacked
+  => in stacked 1
 maybe off
   end of maybe
   drop other

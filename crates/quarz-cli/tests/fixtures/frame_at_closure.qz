@@ -4,7 +4,8 @@
 # (#1296). Nothing of that can be seen: the expected output is main's,
 # generated before the change. `deinitialize` order on every path:
 # the closure not made; made and dying before the method returns; made
-# and kept (stored, returned); made in a loop; a raise leaving the
+# and kept (stored, returned); made in a loop; made on the stack for a
+# native that keeps no block (#1275); a raise leaving the
 # method with the closure alive and without. And shapes that keep the
 # frame: a captured variable written after a closure exists.
 
@@ -75,6 +76,19 @@ def written(on: Bool, into: Keeper) -> String
   cap.name
 end
 
+# A closure made on the stack for a native that keeps none (#1275),
+# capturing an observable value, the method going on after the call:
+# the value lives to the method's end, as the frame held it.
+LOCAL = Task::Local[Int].new(0)
+def stacked -> String
+  cap = Noisy.new("stacked")
+  r = LOCAL.with(1) { "in #{cap.name} #{LOCAL.value}" }
+  puts "  after with"
+  r
+end
+
+puts "stacked"
+puts "  => #{stacked}"
 k = Keeper.new
 ["maybe off", "maybe on"].each do |label|
   puts label
