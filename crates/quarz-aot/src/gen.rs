@@ -597,6 +597,7 @@ pub(crate) fn gen_function<B: Builder>(
         builtin,
         callees,
         states: vec![State::NonHeap; nregs_usize],
+        stack_open: None,
         nregs: nregs_usize,
         live: &live,
         last_reads: &last_reads,
@@ -639,9 +640,27 @@ pub(crate) fn gen_function<B: Builder>(
         for (j, inst) in blk.insts.iter().enumerate() {
             g.b.set_line(blk.lines[j]);
             g.set_valid();
+            // (A slot closure is ended by the call right after its
+            // `MakeBlock`, and by nothing else, #1233.)
+            if let Some((b, k)) = g.stack_open {
+                assert!(
+                    b == i as u32 && k + 1 == j as u32,
+                    "internal error: the closure made in a slot at block {b}, instruction {k} is still open at instruction {j} of block {i} (#1233)"
+                );
+            }
             g.inst(i as u32, j as u32, inst, unwinds[i]);
+            if let Some((b, k)) = g.stack_open {
+                assert!(
+                    b == i as u32 && k == j as u32,
+                    "internal error: the call after block {b}'s instruction {k} did not end the closure made in its slot (#1233)"
+                );
+            }
             g.after(inst);
         }
+        assert!(
+            g.stack_open.is_none(),
+            "internal error: a block ends with a closure made in a slot still open (#1233)"
+        );
         g.b.set_line(blk.term_line);
         g.set_valid();
         // A successor reads homes it knows nothing about.
@@ -1475,6 +1494,14 @@ struct Gen<'a, B: Builder> {
     last_reads: &'a [Vec<Vec<Reg>>],
     /// What is known about each register here (see `unbox`).
     states: Vec<State>,
+    /// The `MakeBlock` (block, index) whose closure this frame holds in a
+    /// slot until the call after it ends it (#1233): set when
+    /// `qz_op_make_block_at` is emitted, cleared when
+    /// `qz_op_end_stack_block` is. Code generation fails if any other
+    /// instruction is emitted while one is open, or if the call's
+    /// emission leaves it open: a slot closure never ended would be
+    /// freed by its register's ordinary release, in the frame.
+    stack_open: Option<(u32, u32)>,
     nregs: usize,
     /// The typed entries of every function (see `unbox::typed_sigs`).
     typed_all: &'a [Option<unbox::TypedSig>],
@@ -3825,6 +3852,7 @@ impl<B: Builder> Gen<'_, B> {
                     quarz_vm::ffi_ops::STACK_CLOSURE_SIZE,
                     quarz_vm::ffi_ops::STACK_CLOSURE_ALIGN_LOG2,
                 );
+                self.stack_open = Some((block, index));
                 (
                     "qz_op_make_block_at",
                     vec![
@@ -4084,6 +4112,15 @@ impl<B: Builder> Gen<'_, B> {
     /// Nothing runs between the block's making and the call, so no exit
     /// path finds the frame's closure in its home before the call ends
     /// it.
+    ///
+    /// The block is never moved into the call: `qz_call_static` hands the
+    /// native a clone of the register's value (which the native drops),
+    /// the register keeping its own count, the one the closure was made
+    /// with (`Rc::new_in_place`); `Call::moved` names only arguments, the
+    /// receiver and keywords, never the block. A call that passes the
+    /// block's register as one of those too does not qualify (it could be
+    /// moved there, leaving the native the last reference: a free of
+    /// this frame's memory).
     fn stack_block_call(&self, block: u32, index: u32) -> Option<(Reg, MethodId)> {
         let insts = &self.f.blocks[block as usize].insts;
         let Inst::MakeBlock { dst, .. } = insts.get(index as usize)? else {
@@ -4094,11 +4131,22 @@ impl<B: Builder> Gen<'_, B> {
             kind: CallKind::Method(mid),
             block: Some(b),
             own_block: true,
+            recv,
+            args,
+            kw,
+            kw_splat,
             ..
         } = call
         else {
             return None;
         };
+        if *recv == Some(*dst)
+            || args.contains(dst)
+            || kw.iter().any(|(_, r)| r == dst)
+            || *kw_splat == Some(*dst)
+        {
+            return None;
+        }
         let m = self.methods.get(*mid as usize)?;
         let listed = m
             .native_key
@@ -4121,6 +4169,11 @@ impl<B: Builder> Gen<'_, B> {
     /// the native, which gave its reference back as the stack unwound,
     /// ever held another.)
     fn end_stack_block(&mut self, block: u32, index: u32, reg: Reg, mid: MethodId) {
+        assert_eq!(
+            self.stack_open.take(),
+            Some((block, index - 1)),
+            "internal error: a slot closure ended that this call did not open (#1233)"
+        );
         let entry = self.h.ops[op_index("qz_op_end_stack_block")];
         let fid = self.b.world_id(IdKind::Func, self.fid);
         let line = self
