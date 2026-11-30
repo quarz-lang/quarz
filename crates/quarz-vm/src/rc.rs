@@ -226,6 +226,19 @@ impl<T> Rc<T> {
     }
 }
 
+impl<T: ?Sized + Target> Rc<T> {
+    /// A reference to no allocation, which must never be read, cloned or
+    /// dropped (`std::mem::forget` it): for a test that only looks at the
+    /// tag of the `Value` holding it (`value::tests`).
+    #[cfg(test)]
+    pub(crate) fn dangling() -> Rc<T> {
+        Rc {
+            ptr: NonNull::dangling(),
+            _owns: PhantomData,
+        }
+    }
+}
+
 impl<T> Rc<T> {
     /// The size of what `new_in_place` writes: the counts and the value.
     pub const IN_PLACE_SIZE: usize = std::mem::size_of::<Inner<T>>();

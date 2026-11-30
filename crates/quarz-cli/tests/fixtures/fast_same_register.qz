@@ -1,0 +1,31 @@
+# A by-reference native's answer stored where the value it answers with
+# already is (#1227): the entry reads its operands, then the home's old
+# value is released and the answer, which may be that very value, stored.
+# `s = s.to_s` returns the receiver into the receiver's own variable;
+# `e = xs[0]` again stores the element `e` already holds.
+
+s = "hello"
+s = s.to_s
+p s
+long = "a fairly long string, past a short string's bytes"
+long = long.to_s
+long = long + ""
+p long.size
+xs = [[1, 2], [3]]
+e = xs[0]
+e = xs[0]
+p e, xs
+# Many times, so that a count gone wrong shows.
+i = 0
+total = 0
+while i < 10_000
+  t = "#{i} long enough to live on the heap, not short"
+  t = t.to_s
+  total += t.size
+  ys = [[i, i + 1], [i]]
+  f = ys[0]
+  f = ys[0]
+  total += f[1]
+  i += 1
+end
+p total

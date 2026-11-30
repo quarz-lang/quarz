@@ -4559,8 +4559,122 @@ pub fn regexp_literal(source: &str, flags: &str) -> String {
 mod tests {
     use super::acyclic_type;
 
+    /// Every `Value` variant's tag, its actual discriminant read from a
+    /// value of it, is at most `fast_call::LAST_TAG`, so that no value has
+    /// `TAG_DECLINED` (a `qzfc.` entry's decline, #1227). The match makes a
+    /// new variant fail to compile here until it is listed; the values
+    /// must cover every arm. (A heap variant's reference is dangling, never
+    /// read: only the tag byte is, then the value is forgotten.)
+    #[test]
+    fn every_tag_is_at_most_last_tag() {
+        use super::{Symbol, Value};
+        use crate::rc::Rc;
+        fn index(v: &Value) -> usize {
+            match v {
+                Value::Nil => 0,
+                Value::Bool(_) => 1,
+                Value::Int(_) => 2,
+                Value::Float(_) => 3,
+                Value::Symbol(_) => 4,
+                Value::Class(_) => 5,
+                Value::Duration(_) => 6,
+                Value::Short(_) => 7,
+                Value::BigInt(_) => 8,
+                Value::Str(_) => 9,
+                Value::Array(_) => 10,
+                Value::Hash(_) => 11,
+                Value::Set(_) => 12,
+                Value::Range(_) => 13,
+                Value::Regexp(_) => 14,
+                Value::MatchData(_) => 15,
+                Value::Object(_) => 16,
+                Value::Proc(_) => 17,
+                Value::ArrayBuilder(_) => 18,
+                Value::HashBuilder(_) => 19,
+                Value::SetBuilder(_) => 20,
+                Value::StringBuilder(_) => 21,
+                Value::Channel(_) => 22,
+                Value::Task(_) => 23,
+                Value::Scope(_) => 24,
+                Value::Atom(_) => 25,
+                Value::Selector(_) => 26,
+                Value::Enumerator(_) => 27,
+                Value::Io(_) => 28,
+                Value::Bytes(_) => 29,
+                Value::BytesBuilder(_) => 30,
+                Value::Time(_) => 31,
+                Value::Random(_) => 32,
+                Value::Secret(_) => 33,
+                Value::Flow(_) => 34,
+                Value::Native(_) => 35,
+            }
+        }
+        let Value::Short(short) = Value::str("x") else {
+            unreachable!("a one-byte string is short")
+        };
+        let values = vec![
+            Value::Nil,
+            Value::Bool(true),
+            Value::Int(0),
+            Value::Float(0.0),
+            Value::Symbol(Symbol(0)),
+            Value::Class(0),
+            Value::Duration(0),
+            Value::Short(short),
+            Value::BigInt(Rc::dangling()),
+            Value::Str(Rc::dangling()),
+            Value::Array(Rc::dangling()),
+            Value::Hash(Rc::dangling()),
+            Value::Set(Rc::dangling()),
+            Value::Range(Rc::dangling()),
+            Value::Regexp(Rc::dangling()),
+            Value::MatchData(Rc::dangling()),
+            Value::Object(Rc::dangling()),
+            Value::Proc(Rc::dangling()),
+            Value::ArrayBuilder(Rc::dangling()),
+            Value::HashBuilder(Rc::dangling()),
+            Value::SetBuilder(Rc::dangling()),
+            Value::StringBuilder(Rc::dangling()),
+            Value::Channel(Rc::dangling()),
+            Value::Task(Rc::dangling()),
+            Value::Scope(Rc::dangling()),
+            Value::Atom(Rc::dangling()),
+            Value::Selector(Rc::dangling()),
+            Value::Enumerator(Rc::dangling()),
+            Value::Io(Rc::dangling()),
+            Value::Bytes(Rc::dangling()),
+            Value::BytesBuilder(Rc::dangling()),
+            Value::Time(Rc::dangling()),
+            Value::Random(Rc::dangling()),
+            Value::Secret(Rc::dangling()),
+            Value::Flow(Rc::dangling()),
+            Value::Native(Rc::dangling()),
+        ];
+        let mut seen = vec![false; 36];
+        // (Each value forgotten before anything can panic: a dangling
+        // reference must never be dropped.)
+        let mut tags = Vec::new();
+        for v in values {
+            let at = index(&v);
+            seen[at] = true;
+            tags.push((at, v.type_tag()));
+            std::mem::forget(v);
+        }
+        assert!(
+            seen.iter().all(|s| *s),
+            "a variant without a value: {seen:?}"
+        );
+        for (at, tag) in tags {
+            assert!(
+                tag <= crate::natives::fast_call::LAST_TAG,
+                "variant {at} has tag {tag}, past LAST_TAG"
+            );
+        }
+    }
+
     /// A short string's length and bytes are where `layout` says, for
     /// every length (what compiled code's inline compare reads, #795).
+
     #[test]
     fn short_string_layout() {
         use crate::layout::{SHORT_BYTES_OFF, SHORT_LEN_OFF, SHORT_MAX, TAG_SHORT};

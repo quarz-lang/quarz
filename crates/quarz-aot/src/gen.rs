@@ -6005,23 +6005,56 @@ impl<B: Builder> Gen<'_, B> {
                     let eq_cont =
                         literal_eq.map(|(text, other)| self.short_literal_eq(&text, other, dst));
                     let cont = fast.map(|entry| {
-                        let empty = !self.states[dst as usize].needs_release();
-                        let (word, ops0, ops1) = quarz_vm::natives::fast_call::pack(
-                            recv.unwrap_or(u32::MAX),
-                            &args,
-                            dst,
-                            empty,
+                        // The homes by address (`fast_call`, #1227): the
+                        // receiver's (the caller's `self` in its
+                        // activation), the arguments' (at most three),
+                        // the unused slots the receiver's again (read by
+                        // nothing), and the count.
+                        assert!(
+                            args.len() <= 3,
+                            "a fast entry takes at most three arguments"
                         );
-                        let word = self.i32(word);
-                        let ops0 = self.b.iconst(Ty::I64, ops0 as i64);
-                        let ops1 = self.b.iconst(Ty::I64, ops1 as i64);
-                        let answered = self
+                        let home = |g: &mut Self, r: Reg| -> B::Value {
+                            assert!((r as usize) < g.nregs, "register {r} beyond the frame");
+                            g.b.iadd_imm(g.regs, i64::from(reg_off(r)))
+                        };
+                        let recv_p = match recv {
+                            Some(r) => home(self, r),
+                            None => self.b.iadd_imm(self.act, L::ACT_SELF as i64),
+                        };
+                        let mut slots = [recv_p; 3];
+                        for (k, r) in args.iter().enumerate() {
+                            slots[k] = home(self, *r);
+                        }
+                        let n = self.i32(args.len() as u32);
+                        let out = self
                             .b
-                            .call(entry, &[self.rt, self.act, self.regs, word, ops0, ops1])[0];
+                            .call(entry, &[self.rt, recv_p, slots[0], slots[1], slots[2], n]);
+                        let (w0, w1) = (out[0], out[1]);
+                        // A decline: `w0`'s first byte `TAG_DECLINED`.
+                        let mask = self.b.iconst(Ty::I64, 0xFF);
+                        let tag = self.b.band(w0, mask);
+                        let declined_v = self.b.icmp_imm(
+                            IntCC::Equal,
+                            tag,
+                            i64::from(quarz_vm::natives::fast_call::TAG_DECLINED),
+                        );
                         let cont = self.b.create_block();
+                        let answered = self.b.create_block();
                         let declined = self.b.create_block();
                         self.b.set_cold(declined);
-                        self.b.brif(answered, cont, &[], declined, &[]);
+                        self.b.brif(declined_v, declined, &[], answered, &[]);
+                        // Answered: the destination's old value released
+                        // (after the entry read every operand; register
+                        // sharing never gives `dst` an operand's register,
+                        // and an operand that is the same variable was read
+                        // before), then the two words stored.
+                        self.b.switch_to_block(answered);
+                        self.release(dst);
+                        let p = self.b.iadd_imm(self.regs, i64::from(reg_off(dst)));
+                        self.b.store(w0, p, 0);
+                        self.b.store(w1, p, 8);
+                        self.b.jump(cont, &[]);
                         self.b.switch_to_block(declined);
                         for (k, r) in args.iter().enumerate() {
                             let v = self.i32(*r);

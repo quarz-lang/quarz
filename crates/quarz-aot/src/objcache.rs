@@ -30,7 +30,7 @@ use sha2::{Digest, Sha256};
 
 /// Changed when what an object depends on beyond its key's inputs
 /// changes: a new value makes every older entry a miss.
-const KEY_VERSION: &str = "quarz-obj-1";
+const KEY_VERSION: &str = "quarz-obj-2";
 
 /// Entries unused for this long are removed.
 pub const UNUSED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
