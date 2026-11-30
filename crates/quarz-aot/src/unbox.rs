@@ -874,9 +874,12 @@ fn pure_inst(
                 && free(*dst)
         }
         Inst::ClearRegs { from, to } => (*from..*to).all(free),
-        // (`from_bits32`'s slow path writes back what is live, on its own
-        // path.)
-        Inst::Call { .. } => num_conv(inst, methods, st).is_some_and(|(_, _, d)| free(d)),
+        // (Not `from_bits32`: out of range it calls the native, a runtime
+        // call, which the region, run before the frame is set up, never
+        // makes.)
+        Inst::Call { .. } => {
+            num_conv(inst, methods, st).is_some_and(|(c, _, d)| c != Conv::FromBits32 && free(d))
+        }
         _ => false,
     }
 }

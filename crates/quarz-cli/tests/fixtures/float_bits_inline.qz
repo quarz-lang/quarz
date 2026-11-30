@@ -2,7 +2,8 @@
 # does inline (a typed method's parameters and results): the same bits as
 # the natives, NaNs included (quiet, signalling, signed, with payloads,
 # both ways), ties to even, overflow and underflow; `from_bits32` out of
-# range raising through the native; a receiver held in a variable; and,
+# range raising through the native, also in the middle of work on other
+# unboxed values read after the rescue; a receiver held in a variable; and,
 # at the end, an extension's `to_bits` under `using`. The expected output
 # is the natives' (the VM's on main).
 
@@ -31,6 +32,39 @@ end
 rescue ArgumentError => e
   puts "32 #{n}: #{e.message}"
 end
+
+# `from_bits32` out of range in the middle of work on other unboxed
+# values, which are read after the rescue.
+def summed(ns: Array[Int]) -> String
+  sum = 0.5
+  count = 0
+  begin
+    ns.each do |n|
+      sum += Float.from_bits32(n) * 2.0
+      count += 1
+    end
+  rescue ArgumentError => e
+    return "#{sum} #{count} #{e.message}"
+  end
+  "#{sum} #{count}"
+end
+def counted(lo: Int, hi: Int) -> String
+  sum = 0.25
+  count = 0
+  i = lo
+  begin
+    while i <= hi
+      sum += Float.from_bits32(i)
+      count += 1
+      i += 1073741824
+    end
+  rescue ArgumentError
+    return "#{sum} #{count} at #{i}"
+  end
+  "#{sum} #{count}"
+end
+puts summed([1069547520, 1065353216, -5, 1069547520])
+puts counted(1065353216, 6000000000)
 
 # A receiver held in a variable: the class object is not evaluated twice,
 # and the call answers as `Float.from_bits` does.
