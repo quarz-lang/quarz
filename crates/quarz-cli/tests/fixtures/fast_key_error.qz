@@ -1,0 +1,39 @@
+# A key whose `==` raises, met inside a table lookup a `fast!` native
+# makes (`Hash#[]`, `Hash#key?`, `Set#include?`): the exception reaches
+# the program, interpreted and compiled (`keys::pending`, #1227).
+
+class K
+  @n: Int
+  def initialize(@n: Int); end
+  def n -> Int = @n
+  override def hash -> Int = 1
+  override def ==(other: Object) -> Bool
+    o = other.as?(K)
+    if o
+      raise ArgumentError, "compared #{@n} with #{o.n}" if o.n == 2 || @n == 2
+      o.n == @n
+    else
+      false
+    end
+  end
+end
+
+h = {K.new(1) => "one"}
+begin
+  p h[K.new(2)]
+rescue ArgumentError => e
+  p ["Hash#[]", e.message]
+end
+begin
+  p h.key?(K.new(2))
+rescue ArgumentError => e
+  p ["Hash#key?", e.message]
+end
+s = Set[K.new(1)]
+begin
+  p s.include?(K.new(2))
+rescue ArgumentError => e
+  p ["Set#include?", e.message]
+end
+# And a lookup that compares without raising answers as usual.
+p h[K.new(1)]
