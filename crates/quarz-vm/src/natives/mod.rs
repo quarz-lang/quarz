@@ -119,15 +119,21 @@ pub mod fast_call {
     /// in the first byte), or a decline, `w0`'s first byte
     /// `TAG_DECLINED`.
     ///
-    /// Returned in two registers on both targets we build for: the
+    /// The words are `MaybeUninit`: a `Value`'s variants leave padding
+    /// (a `Bool`'s bytes after its flag, an `Int`'s after the tag), which
+    /// is uninitialised, and an integer made from it would be undefined
+    /// behaviour. Compiled code reads only the tag byte, always
+    /// initialised, and stores the words as they are. `MaybeUninit<u64>`
+    /// is `repr(transparent)`, so the struct is still two eightbytes,
+    /// returned in two registers on both targets we build for: the
     /// x86-64 System V ABI returns an aggregate of two INTEGER
     /// eightbytes in RAX:RDX, and AAPCS64 a composite of at most 16
     /// bytes in X0:X1; LLVM lowers the `{ i64, i64 }` return of
     /// `RETURN_LLVM` to the same registers.
     #[repr(C)]
     pub struct FastOut {
-        pub w0: u64,
-        pub w1: u64,
+        pub w0: std::mem::MaybeUninit<u64>,
+        pub w1: std::mem::MaybeUninit<u64>,
     }
 
     /// `FastOut` as compiled code's LLVM text names it.
@@ -158,8 +164,8 @@ pub mod fast_call {
         #[inline(always)]
         pub fn declined() -> FastOut {
             FastOut {
-                w0: u64::from(TAG_DECLINED),
-                w1: 0,
+                w0: std::mem::MaybeUninit::new(u64::from(TAG_DECLINED)),
+                w1: std::mem::MaybeUninit::uninit(),
             }
         }
     }
@@ -214,6 +220,37 @@ pub mod fast_call {
     /// with (`quarz-aot`'s `llvm.rs`): derived from the type, so the two
     /// sides read one definition.
     pub const ENTRY_PARAMS: [Param; 6] = <Entry as Shape>::PARAMS;
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// The tag byte, all compiled code reads of an answer before it
+        /// stores the words: initialised whatever the value's padding.
+        fn tag(out: &FastOut) -> u8 {
+            // SAFETY: `w0`'s first byte is the tag, always written.
+            unsafe { *(out as *const FastOut).cast::<u8>() }
+        }
+
+        /// An answer keeps its value's tag, and its words are the value
+        /// (moved back to drop it); a decline's tag is `TAG_DECLINED`.
+        #[test]
+        fn an_answer_is_its_value_and_a_decline_is_marked() {
+            for v in [
+                Value::Bool(true),
+                Value::Int(7),
+                Value::str("a heap string, long enough"),
+            ] {
+                let t = v.type_tag();
+                let out = FastOut::answer(v);
+                assert_eq!(tag(&out), t);
+                // SAFETY: the same 16 bytes `answer` moved in.
+                let back = unsafe { std::mem::transmute::<FastOut, Value>(out) };
+                assert_eq!(back.type_tag(), t);
+            }
+            assert_eq!(tag(&FastOut::declined()), TAG_DECLINED);
+        }
+    }
 }
 
 /// `native!` for a by-reference native (`qzf.`), with the entry compiled
