@@ -932,7 +932,7 @@ module Test
   # Run items `width` at a time; `done` gets each result as it comes and
   # says whether to stop.
   def self.run_group(items: Array[Item], limit: Duration?, width: Int, options: Options,
-                     &done: (Result) -> Bool) -> Void
+                     &done: (Result) -> Bool)
     if width <= 1
       items.each do |it|
         break if done.call(run_item(it, limit))

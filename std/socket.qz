@@ -516,7 +516,7 @@ module Socket
   # with no address, or to STDERR, and the loop accepts again 100 ms
   # later.
   def self.tcp_server_loop(port: Int, on_error: (shareable (Exception, Address?) -> Void)? = nil,
-                           &handler: shareable (TCPSocket, Address) -> Void) -> Void
+                           &handler: shareable (TCPSocket, Address) -> Void)
     tcp_server_loop("0.0.0.0", port, on_error: on_error, &handler)
   end
 
@@ -530,7 +530,7 @@ module Socket
   # ```
   def self.tcp_server_loop(host: String, port: Int,
                            on_error: (shareable (Exception, Address?) -> Void)? = nil,
-                           &handler: shareable (TCPSocket, Address) -> Void) -> Void
+                           &handler: shareable (TCPSocket, Address) -> Void)
     accept_loop(TCPServer.new(host, port), on_error: on_error, &handler)
   end
 
@@ -538,7 +538,7 @@ module Socket
   # before the first connection: `TCPServer.new(0)`). The server is
   # closed when the loop ends.
   def self.accept_loop(server: TCPServer, on_error: (shareable (Exception, Address?) -> Void)? = nil,
-                       &handler: shareable (TCPSocket, Address) -> Void) -> Void
+                       &handler: shareable (TCPSocket, Address) -> Void)
     begin
       Task.scope do |scope|
         loop do
@@ -577,7 +577,7 @@ module Socket
 
   # The same on a UNIX socket server, whose peers have no address.
   def self.accept_loop(server: UNIXServer, on_error: (shareable (Exception) -> Void)? = nil,
-                       &handler: shareable (UNIXSocket) -> Void) -> Void
+                       &handler: shareable (UNIXSocket) -> Void)
     begin
       Task.scope do |scope|
         loop do
@@ -622,7 +622,7 @@ module Socket
   # As `tcp_server_loop`, on a UNIX socket at `path` (removed when the
   # server closes).
   def self.unix_server_loop(path: String, on_error: (shareable (Exception) -> Void)? = nil,
-                            &handler: shareable (UNIXSocket) -> Void) -> Void
+                            &handler: shareable (UNIXSocket) -> Void)
     accept_loop(UNIXServer.new(path), on_error: on_error, &handler)
   end
 

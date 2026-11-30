@@ -203,7 +203,7 @@ class HttpShutdownTest < Test::Case
   end
 
   # The server's errors, for the tests that expect none.
-  def reporting(errors: Channel[String]) -> shareable (Exception, HTTP::Server::Request?)
+  def reporting(errors: Channel[String]) -> shareable (Exception, HTTP::Server::Request?) -> Void
     ->(e: Exception, _: HTTP::Server::Request?) { errors.send("#{e.class.name}: #{e.message}"); nil }
   end
 

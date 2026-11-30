@@ -1069,7 +1069,7 @@ module HTTP
   # (when `send_body`, chunked when `chunked`) to `io`, under `timeout`
   # per write: a server's response or a client's request.
   def self.write_message(io: IO, head: String, body: Content, chunked: Bool, send_body: Bool,
-                         timeout: Duration) -> Void
+                         timeout: Duration)
     case body
     in Content::Stream(write:)
       Task.timeout(timeout) { io.write(head) }
@@ -2409,7 +2409,7 @@ module HTTP
   # A shorthand for [HTTP::Server.new] with a handler from the block
   # ([HTTP.handler]) and [HTTP::Server#serve].
   def self.serve(port: Int = 8080, host: String = "0.0.0.0",
-                 &handler: shareable (Server::Request) -> Server::Response) -> Void
+                 &handler: shareable (Server::Request) -> Server::Response)
     Server.new(ProcHandler.new(handler), host: host, port: port).serve
   end
 
