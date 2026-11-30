@@ -14,8 +14,9 @@
 # - reread: read by the inlined block, then assigned, then read again;
 # - builder: a captured collection updated in place;
 # - drops: `deinitialize` order of captured and other variables at every
-#   way out (value, `return`, `break`, `next`, a rescued and an
-#   unrescued raise, `retry`, `ensure`), and none left alive at the end.
+#   way out (value, `return`, a `return` in an inlined block, `break`,
+#   `next`, a rescued and an unrescued raise, `retry`, `ensure`), and
+#   none left alive at the end.
 
 class W
   var @count: Int = 0
@@ -150,4 +151,31 @@ end
     puts "  raised #{e.message}"
   end
 end
+# A `return` in an inlined block, outside any handler.
+def early(w: W, out: Bool) -> String
+  plain = Noisy.new("plain")
+  cap = Noisy.new("cap")
+  w.bare { return "early #{cap.name}" if out }
+  "late #{plain.name}"
+end
+puts "inret"
+puts "  => #{early(w, true)}"
+puts "  => #{early(w, false)}"
+
+# A raise out of the function, no handler, after the block's last use
+# of the captured value, which it passes to a call.
+def consume(n: Noisy) -> Void = puts "  use #{n.name}"
+def raising(w: W) -> String
+  plain = Noisy.new("plain")
+  cap = Noisy.new("cap")
+  w.bare { consume(cap) }
+  raise ArgumentError.new("raised #{plain.name}")
+end
+puts "unhandled"
+begin
+  raising(w)
+rescue ArgumentError => e
+  puts "  #{e.message}"
+end
+
 p ALIVE.get

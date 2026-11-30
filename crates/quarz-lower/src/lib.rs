@@ -16,6 +16,7 @@ mod capture;
 pub use capture::call_sites;
 mod cha;
 mod copyprop;
+mod demote;
 mod devirt;
 mod func;
 mod inline;
@@ -1900,6 +1901,10 @@ pub fn lower_checked_with(mut lw: Lowerer, checked: &Checked, files: &[SourceFil
         .any(|c| !c.classes.is_empty());
     inline::inline_calls(&mut functions, &delta.world.methods, native_objects, 2);
     check(&functions, verify::Stage::Inline);
+    // (A function no block needs a frame for any more keeps its captured
+    // variables in registers, #1285.)
+    demote::demote_frames(&mut functions);
+    check(&functions, verify::Stage::Demote);
     sroa::scalar_replace(&mut functions, &delta.world.methods, &delta.world.classes);
     check(&functions, verify::Stage::Sroa);
     let before = verify::enabled().then(|| functions.clone());

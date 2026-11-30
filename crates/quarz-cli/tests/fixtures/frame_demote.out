@@ -66,4 +66,16 @@ raise
   drop cap
   drop cap2
   raised boom
+inret
+  drop plain
+  drop cap
+  => early cap
+  drop plain
+  drop cap
+  => late plain
+unhandled
+  use cap
+  drop plain
+  drop cap
+  raised plain
 0
