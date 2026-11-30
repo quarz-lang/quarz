@@ -36,36 +36,6 @@ total.map { |word, count| WordCount.new(word, count) }
 
 Parameters and results carry their types (`text: String`, `-> Hash[String, Int]`), `data` declares an immutable record, and `Task.scope`, `spawn` and `await` read the files concurrently.
 
-```crystal
-enum Shape
-  variant Circle(radius: Float)
-  variant Rect(width: Float, height: Float)
-
-  def area -> Float
-    case self                       # exhaustiveness is checked at compile time
-    in Circle(radius:) then Math::PI * radius ** 2
-    in Rect(width:, height:) then width * height
-    end
-  end
-end
-
-class Account
-  @id: Int                 # immutable field (assigned only in initialize)
-  var @balance: Int = 0    # mutable field → this class is not Shareable
-  attr_reader :id, :balance
-  def initialize(@id: Int); end
-  def deposit(amount: Int) -> Void
-    @balance += amount
-  end
-end
-
-counter = Atom.new(0)
-Task.scope do |scope|
-  100.times { scope.spawn { counter.update { |n| n + 1 } } }
-end
-puts counter.value        # => 100
-```
-
 ## Design documents
 
 For a short introduction to the language, see the [guide at quarz.dev](https://quarz.dev/guide/); the standard library's API reference is at [api.quarz.dev](https://api.quarz.dev/).
