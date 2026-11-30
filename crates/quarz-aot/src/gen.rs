@@ -858,9 +858,12 @@ pub(crate) fn gen_function<B: Builder>(
     // What the registers held is finalized as the function ends (as the
     // interpreter does when a function returns), on a flow's way out too:
     // the function's scope has ended (docs/03 §4, #1232). `qz_finalize`
-    // sets the parked flow aside meanwhile.
+    // sets the parked flow aside meanwhile. It is called only when some
+    // thread has objects queued (`deinit::QUEUED`, #1301): this thread's
+    // own are counted before this read, and `qz_finalize` makes the exact
+    // decision.
     if let Some(finalize) = finalize_fn {
-        b.call(finalize, &[rt]);
+        emit_finalize(b, finalize, rt);
     }
     match typed_exit {
         Some((te, ..)) => b.jump(te, &[status]),
@@ -1328,6 +1331,24 @@ fn emit_typed_pop<B: Builder>(b: &mut B, rt: B::Value, act: B::Value, pop_call: 
 /// undefined but in a short string), as an `I64`.
 fn load_tag<B: Builder>(b: &mut B, p: B::Value, off: i32) -> B::Value {
     b.uload8(p, off)
+}
+
+/// Call `qz_finalize`, which runs the `deinitialize` of what this thread
+/// released, only when some thread has objects queued (`deinit::QUEUED`,
+/// read through `Hot::deinit_queued`, #1301): this thread's own are
+/// counted before this read, and `qz_finalize` decides exactly.
+fn emit_finalize<B: Builder>(b: &mut B, finalize: B::Func, rt: B::Value) {
+    let cell = b.load(Ty::Ptr, rt, L::HOT_DEINIT_QUEUED as i32);
+    let queued = b.load_relaxed(Ty::I32, cell, 0);
+    let any = b.icmp_imm(IntCC::NotEqual, queued, 0);
+    let call = b.create_block();
+    let after = b.create_block();
+    b.brif(any, call, &[], after, &[]);
+    b.switch_to_block(call);
+    b.set_cold(call);
+    b.call(finalize, &[rt]);
+    b.jump(after, &[]);
+    b.switch_to_block(after);
 }
 
 /// Release the value at `p` and leave nil there: a heap value's count is
@@ -1875,7 +1896,7 @@ impl<B: Builder> Gen<'_, B> {
     /// defines one).
     fn finalize(&mut self) {
         if let Some(finalize) = self.h.finalize {
-            self.b.call(finalize, &[self.rt]);
+            emit_finalize(self.b, finalize, self.rt);
         }
     }
 

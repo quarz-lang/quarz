@@ -53,6 +53,9 @@ pub const RC_SHARED_COUNT_OFF: usize = offset_of!(crate::rc::Inner<()>, shared);
 pub const RC_IMMORTAL: u64 = crate::rc::IMMORTAL as u64;
 /// `Hot::const_ready`: the table a compiled constant read loads from.
 pub const HOT_CONST_READY: usize = offset_of!(Interp, hot) + offset_of!(Hot, const_ready);
+/// `Hot::deinit_queued`: the count a compiled function's way out reads
+/// before calling `qz_finalize` (#1301).
+pub const HOT_DEINIT_QUEUED: usize = offset_of!(Interp, hot) + offset_of!(Hot, deinit_queued);
 /// Where an object's fields start, from its allocation (after the counts
 /// and the header: see `value::Object`).
 pub const OBJECT_FIELDS_OFF: usize =
@@ -176,6 +179,7 @@ pub const SIGNATURE: u64 = {
         HOT_LIMIT_PTR,
         HOT_TYPED_STATUS,
         HOT_CONST_READY,
+        HOT_DEINIT_QUEUED,
         CURRENT_TASK,
         RC_SHARED_COUNT_OFF,
         RC_IMMORTAL as usize,

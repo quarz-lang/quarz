@@ -9,7 +9,7 @@
 //! released on a worker is finalized on it.
 
 use std::cell::{Cell, RefCell};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::rc::Rc;
 use crate::value::Object;
@@ -20,11 +20,62 @@ use quarz_ir::ClassId;
 /// thread-local is dearer in a static library).
 static ANY: AtomicBool = AtomicBool::new(false);
 
+/// How many objects wait in any thread's queue for their `deinitialize`
+/// (`QUEUE`s' lengths summed, #1301): compiled code's way out of a
+/// function calls `qz_finalize` only when it is not 0 (`Hot`'s
+/// `deinit_queued`). A thread's own queued objects are counted before
+/// its own exits read it, so it never misses its own; another thread's
+/// only make it call, as it did before, for `pending`'s exact answer. On
+/// a line of its own: every thread that queues writes it.
+#[repr(align(64))]
+pub struct Queued(pub AtomicU32);
+pub static QUEUED: Queued = Queued(AtomicU32::new(0));
+
+/// A thread's queue, counted in `QUEUED`: an object entering adds one,
+/// one leaving (run, or left to leak with a program's), takes one, and
+/// what is left at the thread's end is taken off with it.
+struct Queue(Vec<Rc<Object>>);
+
+impl Queue {
+    fn push(&mut self, obj: Rc<Object>) {
+        self.0.push(obj);
+        QUEUED.0.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Everything queued, now out of the count.
+    fn take(&mut self) -> Vec<Rc<Object>> {
+        let all = std::mem::take(&mut self.0);
+        uncount(all.len());
+        all
+    }
+
+    /// The objects `keep` answers false for, out of the count.
+    fn take_unless(&mut self, keep: impl Fn(&Rc<Object>) -> bool) -> Vec<Rc<Object>> {
+        let (kept, out): (Vec<_>, Vec<_>) = std::mem::take(&mut self.0).into_iter().partition(keep);
+        self.0 = kept;
+        uncount(out.len());
+        out
+    }
+}
+
+impl Drop for Queue {
+    fn drop(&mut self) {
+        uncount(self.0.len());
+    }
+}
+
+fn uncount(n: usize) {
+    if n != 0 {
+        let before = QUEUED.0.fetch_sub(n as u32, Ordering::Relaxed);
+        debug_assert!(before as usize >= n, "deinit::QUEUED below zero");
+    }
+}
+
 thread_local! {
     /// Per class id: whether it (or an ancestor) defines `deinitialize`
     /// (set by this thread's interpreter; empty on other threads).
     static CLASSES: RefCell<Vec<bool>> = const { RefCell::new(Vec::new()) };
-    static QUEUE: RefCell<Vec<Rc<Object>>> = const { RefCell::new(Vec::new()) };
+    static QUEUE: RefCell<Queue> = const { RefCell::new(Queue(Vec::new())) };
     static PENDING: Cell<bool> = const { Cell::new(false) };
     /// The queue is being run (one that runs deinitializers does not
     /// start another run from inside one).
@@ -58,7 +109,7 @@ pub fn set_classes(classes: Vec<bool>, program: u64) {
             // (What that leaves listed is live for good: the next program
             // starts the collector afresh, #502.)
             crate::cycles::forget_all();
-            let stale = QUEUE.with(|q| std::mem::take(&mut *q.borrow_mut()));
+            let stale = QUEUE.with(|q| q.borrow_mut().take());
             std::mem::forget(stale);
             PENDING.with(|p| p.set(false));
         }
@@ -77,14 +128,8 @@ pub fn forget_classes_from(classes: usize) {
     if crate::cycles::candidates() != 0 {
         crate::cycles::collect_now();
     }
-    QUEUE.with(|q| {
-        let mut q = q.borrow_mut();
-        let (keep, stale): (Vec<_>, Vec<_>) = std::mem::take(&mut *q)
-            .into_iter()
-            .partition(|o| (o.class as usize) < classes);
-        *q = keep;
-        std::mem::forget(stale);
-    });
+    let stale = QUEUE.with(|q| q.borrow_mut().take_unless(|o| (o.class as usize) < classes));
+    std::mem::forget(stale);
 }
 
 /// Whether releasing an instance of `class` must run its `deinitialize`
@@ -125,7 +170,7 @@ pub fn run(mut f: impl FnMut(Rc<Object>)) {
         return;
     }
     loop {
-        let batch = QUEUE.with(|q| std::mem::take(&mut *q.borrow_mut()));
+        let batch = QUEUE.with(|q| q.borrow_mut().take());
         if batch.is_empty() {
             break;
         }

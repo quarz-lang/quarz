@@ -1,0 +1,38 @@
+# Objects with a `deinitialize` released by tasks on four workers, a task
+# suspended in a channel receive between a release and its next way out
+# of a function (it may resume on another worker): every deinitializer
+# runs once, whichever worker's queue it was on (#1301: compiled code
+# checks a process-wide count before calling into the runtime at a
+# function's exit, and the runtime's own check is unchanged).
+
+DONE = Atom[Int].new(0)
+
+class Noisy
+  @n: Int
+  def initialize(@n: Int); end
+  def n -> Int = @n
+  def deinitialize -> Void
+    DONE.update { |d| d + 1 }
+  end
+end
+
+def make(k: Int) -> Int
+  x = Noisy.new(k)
+  x.n
+end
+
+def worker(ch: Channel[Int], k: Int) -> Int
+  s = make(k)
+  got = ch.receive
+  s + make(got) + make(k + 1)
+end
+
+chans = (0...8).map { |_| Channel[Int].new }
+tasks = chans.each_with_index.map do |ch, i|
+  Task.spawn { worker(ch, i * 10) }
+end
+chans.each_with_index do |ch, i|
+  ch.send(i)
+end
+p tasks.map(&:await)
+p DONE.get
