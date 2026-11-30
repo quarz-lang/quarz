@@ -3,7 +3,7 @@
 data Job = (id: Int, payload: String)
 data Done = (id: Int, result: String, worker: Int)
 
-def worker(id: Int, jobs: Channel[Job], results: Channel[Done]) -> Void
+def worker(id: Int, jobs: Channel[Job], results: Channel[Done])
   jobs.each do |job|                      # receives until jobs is closed
     Task.sleep(10.ms)                     # stands for heavy work
     results.send(Done.new(job.id, job.payload.upcase, id))

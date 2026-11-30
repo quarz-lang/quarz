@@ -36,7 +36,7 @@ module TestOptions
 end
 
 class TestOptionsTest < Test::Case
-  def check(argv: Array[String], expected: String) -> Void
+  def check(argv: Array[String], expected: String)
     assert_equal(expected, TestOptions.show(argv), "for #{argv}")
   end
 

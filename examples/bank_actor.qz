@@ -7,7 +7,7 @@ enum Msg
   variant Stop
 end
 
-def account_actor(inbox: Channel[Msg]) -> Void
+def account_actor(inbox: Channel[Msg])
   balance = 0
   inbox.each do |msg|
     case msg

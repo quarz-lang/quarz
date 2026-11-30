@@ -21,7 +21,7 @@ module Describing
   end
 end
 
-def show(x: Describable) -> Void
+def show(x: Describable)
   puts x.describe
 end
 

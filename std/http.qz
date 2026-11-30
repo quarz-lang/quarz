@@ -202,7 +202,7 @@ module HTTP
     end
 
     # Yields each field's name (lowercased) and value, in order.
-    def each(&: (String, String) -> Void) -> Void
+    def each(&: (String, String) -> Void)
       entries.each { |e| yield e.name, e.value }
     end
 
@@ -260,13 +260,13 @@ module HTTP
     # How many bytes have come from the connection.
     def received -> Int = @received
 
-    def read_timeout=(d: Duration?) -> Void
+    def read_timeout=(d: Duration?)
       @read_timeout = d
     end
 
     # The time the reads from here may wait for the connection in all
     # (`408` past it); nil: no such bound.
-    def budget=(d: Duration?) -> Void
+    def budget=(d: Duration?)
       @budget = d
     end
 
@@ -394,7 +394,7 @@ module HTTP
     # :nodoc:
     # `f` runs when the body has been read to its end (at once if it has),
     # with true, or with false when it is given up (`discard`).
-    def on_end=(f: (Bool) -> Void) -> Void
+    def on_end=(f: (Bool) -> Void)
       if @done
         f.call(true)
       else
@@ -405,7 +405,7 @@ module HTTP
     # :nodoc:
     # Read what is left when it is at most `max` bytes; otherwise give the
     # body up. A failed read gives it up too.
-    def discard(max: Int) -> Void
+    def discard(max: Int)
       whole = begin
         !@failed && drain(max)
       rescue StandardError
@@ -470,7 +470,7 @@ module HTTP
       raise HTTP.client_error(e)
     end
 
-    private def ended -> Void
+    private def ended
       @done = true
       cb = @on_end
       @on_end = nil
@@ -527,7 +527,7 @@ module HTTP
     # ## Raises
     #
     # [ArgumentError] for a negative `max`.
-    def each_chunk(max: Int? = nil, &: (Bytes) -> Void) -> Void
+    def each_chunk(max: Int? = nil, &: (Bytes) -> Void)
       cap = cap_of(max)
       if cap
         too_large(cap) if over?(cap)
@@ -631,12 +631,12 @@ module HTTP
     # `n` more bytes of extensions or trailers: past the body's limit
     # with them alone, too large whatever the read (a read with a limit
     # also counts them with the data, `@extra`).
-    private def count_extra(n: Int) -> Void
+    private def count_extra(n: Int)
       @extra += n
       too_large(@limit) if @extra > @limit
     end
 
-    private def next_chunk -> Void
+    private def next_chunk
       line = begin
         @reader.read_line(1024, true)
       rescue HeadersTooLarge
@@ -952,7 +952,7 @@ module HTTP
     def write(data: String) -> Void = write(data.to_bytes)
 
     # :ditto:
-    def write(data: Bytes) -> Void
+    def write(data: Bytes)
       return nil if @head || data.empty?
       io = @io
       chunked = @chunked
@@ -968,13 +968,13 @@ module HTTP
     end
 
     # Flushes what has been written to the connection.
-    def flush -> Void
+    def flush
       @io.flush
     end
 
     # Ends a chunked body (the last, empty chunk). The server calls it when
     # the [Content::Stream] procedure returns.
-    def finish -> Void
+    def finish
       return nil if @head
       io = @io
       Task.timeout(@timeout) { io.write("0\r\n\r\n") } if @chunked
@@ -1057,7 +1057,7 @@ module HTTP
 
   # :nodoc:
   # Write `res` for `req` to `io` under `timeout` per write.
-  def self.write_response(io: IO, req: Server::Request?, res: Server::Response, keep_alive: Bool, timeout: Duration) -> Void
+  def self.write_response(io: IO, req: Server::Request?, res: Server::Response, keep_alive: Bool, timeout: Duration)
     head, chunked = response_head(req, res, keep_alive)
     status = res.status
     send_body = !(req && req.method == "HEAD") && !(status >= 100 && status < 200) && status != 204 && status != 304
@@ -1626,7 +1626,7 @@ module HTTP
     #
     # It returns at once when the server is already serving or was shut
     # down.
-    def serve -> Void
+    def serve
       return nil unless @state.compare_and_set(0, 1)
       begin
         Task.scope do |scope|
@@ -1676,7 +1676,7 @@ module HTTP
     #
     # [shutdown] itself returns at once (so a handler may call it);
     # [#wait] waits for [#serve] to return.
-    def shutdown(timeout: Duration = 30.seconds) -> Void
+    def shutdown(timeout: Duration = 30.seconds)
       loop do
         was = @state.value
         if was == 0
@@ -1696,14 +1696,14 @@ module HTTP
     end
 
     # Waits until [#serve] has returned (after a [#shutdown]).
-    def wait -> Void
+    def wait
       @done.receive?
     end
 
     # Whether [#shutdown] has been called.
     def stopping? -> Bool = @state.value == 2
 
-    private def close_listener -> Void
+    private def close_listener
       begin
         tcp = @tcp
         tcp.close if tcp && !tcp.closed?
@@ -1714,7 +1714,7 @@ module HTTP
       end
     end
 
-    private def close_idle -> Void
+    private def close_idle
       @idle.value.each do |_, io|
         begin
           io.close
@@ -1726,7 +1726,7 @@ module HTTP
       @handshakes.value.each { |_, s| s.cancel }
     end
 
-    protected def accept_loop(scope: Task::Scope) -> Void
+    protected def accept_loop(scope: Task::Scope)
       server = self
       loop do
         @tokens.send(nil)
@@ -1769,7 +1769,7 @@ module HTTP
       [unix.accept, nil]
     end
 
-    protected def end_connection(id: Int, conn: IO) -> Void
+    protected def end_connection(id: Int, conn: IO)
       begin
         conn.close unless conn.closed?
       rescue IOError, SystemCallError
@@ -1780,7 +1780,7 @@ module HTTP
       @drained.try_send(nil) if left == 0 && stopping?
     end
 
-    private def report(e: Exception, req: Request?) -> Void
+    private def report(e: Exception, req: Request?)
       cb = @options.on_error
       # The path as sent, without the query, which may carry a token.
       # Not `req.path`: decoded, it may hold a CR, an LF or an escape,
@@ -1801,7 +1801,7 @@ module HTTP
 
     # The requests of one connection, one after another. Whatever goes
     # wrong ends this connection only.
-    protected def serve_connection(id: Int, raw: IO, peer: Socket::Address?) -> Void
+    protected def serve_connection(id: Int, raw: IO, peer: Socket::Address?)
       opts = @options
       started = Time.monotonic
       conn = raw
@@ -2213,7 +2213,7 @@ module HTTP
 
     # Calls the block with each route's method, pattern and value, in the
     # order they were added.
-    def each(&: (String, Pattern, T) -> Void) -> Void
+    def each(&: (String, Pattern, T) -> Void)
       entries.each { |e| yield e.method, e.pattern, e.value }
     end
 
@@ -2315,12 +2315,11 @@ module HTTP
 
     # :nodoc:
     # The `http.server.route` event of a match.
-    def self.report(found: Routes::Found[Handler]) -> Void
+    def self.report(found: Routes::Found[Handler])
       case found
       in Routes::Found::Match(pattern:) then Trace.event("http.server.route", RouteEvent.new(pattern))
       else nil
       end
-      nil
     end
   end
 
@@ -2343,12 +2342,12 @@ module HTTP
     # Routes `method` requests matching `pattern` to `handler`. Raises
     # [ArgumentError] for a pattern that does not parse ([Pattern.parse]),
     # or one conflicting with a route already added ([Routes#add]).
-    def handle(method: String, pattern: String, handler: Handler) -> Void
+    def handle(method: String, pattern: String, handler: Handler)
       @routes = @routes.add(method, pattern, handler)
     end
 
     # The same, with a handler from the block.
-    def handle(method: String, pattern: String, &blk: shareable (Server::Request) -> Server::Response) -> Void
+    def handle(method: String, pattern: String, &blk: shareable (Server::Request) -> Server::Response)
       handle(method, pattern, ProcHandler.new(blk))
     end
 
@@ -2382,7 +2381,7 @@ module HTTP
     def options(pattern: String, &blk: shareable (Server::Request) -> Server::Response) -> Void = handle("OPTIONS", pattern, ProcHandler.new(blk))
 
     # Another router's routes under `prefix`.
-    def mount(prefix: String, router: Router) -> Void
+    def mount(prefix: String, router: Router)
       pre = Pattern.parse(prefix)
       raise ArgumentError, "a mount prefix has no {name...}" if pre.segments.any? { |s| s.is_a?(Pattern::Segment::Rest) }
       router.routes.each do |method, pattern, handler|
@@ -2391,12 +2390,12 @@ module HTTP
     end
 
     # The handler of a path no route has (by default, [Server::Response.not_found]).
-    def not_found(handler: Handler) -> Void
+    def not_found(handler: Handler)
       @fallback = handler
     end
 
     # :ditto:
-    def not_found(&blk: shareable (Server::Request) -> Server::Response) -> Void
+    def not_found(&blk: shareable (Server::Request) -> Server::Response)
       @fallback = ProcHandler.new(blk)
     end
 
@@ -2885,7 +2884,7 @@ module HTTP
       # Done with the body: what is left is read when it is little (64
       # KiB), so that the connection can be kept; otherwise the
       # connection is closed.
-      def close -> Void
+      def close
         body.discard(65_536)
       end
     end
@@ -2911,7 +2910,7 @@ module HTTP
 
       # The body ended (`whole`: read to its end, else given up): the
       # connection is kept if it can be.
-      def finish(whole: Bool) -> Void
+      def finish(whole: Bool)
         return nil if @done
         @done = true
         if whole && @keep && @reader.buffered == 0
@@ -2921,7 +2920,7 @@ module HTTP
         end
       end
 
-      private def close_io -> Void
+      private def close_io
         begin
           @io.close unless @io.closed?
         rescue IOError, SystemCallError
@@ -3125,7 +3124,7 @@ module HTTP
     # Closes the kept connections and keeps no more: those in use are
     # closed when their responses are done. The client can still send
     # requests, each on a connection of its own.
-    def close -> Void
+    def close
       @closed.set(true)
       old = @pool.get
       until @pool.compare_and_set(old, {})
@@ -3135,7 +3134,7 @@ module HTTP
     end
 
     # :nodoc:
-    def self.close_quietly(io: IO) -> Void
+    def self.close_quietly(io: IO)
       begin
         io.close unless io.closed?
       rescue IOError, SystemCallError
@@ -3472,7 +3471,7 @@ module HTTP
     # :nodoc:
     # `CONNECT host:port` on `sock` to the proxy; `ProxyError` when it
     # does not answer 2xx.
-    def self.tunnel(sock: TCPSocket, host: String, port: Int, proxy_url: URI, max_header_bytes: Int) -> Void
+    def self.tunnel(sock: TCPSocket, host: String, port: Int, proxy_url: URI, max_header_bytes: Int)
       authority = host.include?(":") ? "[#{host}]:#{port}" : "#{host}:#{port}"
       out = String::Builder.new
       out << "CONNECT #{authority} HTTP/1.1\r\nHost: #{authority}\r\n"
@@ -3514,7 +3513,7 @@ module HTTP
 
     # :nodoc:
     # Keep `io` for `key`, or close it when the pool has enough.
-    def give_back(key: String, io: IO) -> Void
+    def give_back(key: String, io: IO)
       return nil if io.closed?
       if @closed.value
         Client.close_quietly(io)

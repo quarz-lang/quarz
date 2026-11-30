@@ -41,7 +41,7 @@ def keywords(a: Int, *, b: Int? = nil, c: Bool = false) -> Int = c ? a : a + 1
 def defaults(a: Int, b: Int = 2, c: Int = 3) -> Int = a + b + c
 def each_of(xs: Array[Int], &blk: (Int) -> Void) -> Void = xs.each(&blk)
 # An iteration written in Quarz, over the size and an indexed read.
-def each_in(xs: Array[Int], &blk: (Int) -> Void) -> Void
+def each_in(xs: Array[Int], &blk: (Int) -> Void)
   k = 0
   size = xs.size
   while k < size

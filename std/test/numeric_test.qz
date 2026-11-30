@@ -260,7 +260,7 @@ class ExactIntFloatTest < Test::Case
     end
   end
 
-  def bits_round_trip(x: Float, bits: Int) -> Void
+  def bits_round_trip(x: Float, bits: Int)
     assert_equal(bits, x.to_bits)
     assert_equal(bits, Float.from_bits(bits).to_bits)
     assert_equal(x, Float.from_bits(bits))

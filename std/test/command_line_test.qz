@@ -34,7 +34,7 @@ class Copy < CommandLine
   option :from, String
   option :to, String
 
-  override def validate -> Void
+  override def validate
     error("--from and --to are the same file") if from == to
   end
 end

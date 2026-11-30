@@ -4099,7 +4099,7 @@ module Enumerable[out T]
   def inject[U](initial: U, &: (U, T) -> U) -> U = reduce(initial) { |a, x| yield(a, x) }
 
   # Calls the block with each element and its index, from 0.
-  def each_with_index(&: (T, Int) -> Void) -> Void
+  def each_with_index(&: (T, Int) -> Void)
     i = 0
     each do |x|
       yield x, i
@@ -4337,7 +4337,7 @@ module Enumerable[out T]
 
   # Calls the block with consecutive slices of `n` elements; the last one may
   # be shorter. Nothing is yielded for an empty collection.
-  def each_slice(n: Int, &: (Array[T]) -> Void) -> Void
+  def each_slice(n: Int, &: (Array[T]) -> Void)
     raise ArgumentError, "invalid size" if n <= 0
     chunk = Array::Builder[T].new
     each do |x|
@@ -4502,7 +4502,7 @@ module Enumerable[out T]
   def find_index(value: Object) -> Int? = find_index { |x| x == value }
 
   # Calls the block with each element, last first. Collects them first.
-  def reverse_each(&: (T) -> Void) -> Void
+  def reverse_each(&: (T) -> Void)
     to_a.reverse_each { |x| yield(x) }
   end
 
@@ -4516,7 +4516,7 @@ module Enumerable[out T]
   # ```
   # (1..4).each_cons(2).to_a   # => [[1, 2], [2, 3], [3, 4]]
   # ```
-  def each_cons(n: Int, &: (Array[T]) -> Void) -> Void
+  def each_cons(n: Int, &: (Array[T]) -> Void)
     raise ArgumentError, "invalid size" if n <= 0
     window = Array::Builder[T].new
     each do |x|
@@ -4613,7 +4613,7 @@ module Enumerable[out T]
 
   # Calls the block with each element, `n` times over. Collects the
   # elements first; does nothing when there are none.
-  def cycle(n: Int, &: (T) -> Void) -> Void
+  def cycle(n: Int, &: (T) -> Void)
     items = to_a
     return nil if items.empty?
     n.times { items.each { |x| yield(x) } }
@@ -4621,7 +4621,7 @@ module Enumerable[out T]
 
   # Calls the block with each element, over and over, until the block
   # breaks or raises. Returns `nil` at once when there are no elements.
-  def cycle(&: (T) -> Void) -> Void
+  def cycle(&: (T) -> Void)
     items = to_a
     return nil if items.empty?
     while true
@@ -7795,7 +7795,7 @@ module Signal
   def self.trap(name: Symbol, &handler: shareable () -> Void) -> Void = trap(name.to_s, &handler)
 
   # :ditto:
-  def self.trap(name: String, &handler: shareable () -> Void) -> Void
+  def self.trap(name: String, &handler: shareable () -> Void)
     signo = number(name)
     raise ArgumentError, "unsupported signal: #{name}" if signo.nil?
     raise ArgumentError, "SIG#{name.delete_prefix("SIG")} cannot be trapped" if ["KILL", "STOP"].include?(name.delete_prefix("SIG"))
@@ -7818,7 +7818,7 @@ module Signal
   def self.trap(name: Symbol, action: Symbol) -> Void = trap(name.to_s, action)
 
   # :ditto:
-  def self.trap(name: String, action: Symbol) -> Void
+  def self.trap(name: String, action: Symbol)
     signo = number(name)
     raise ArgumentError, "unsupported signal: #{name}" if signo.nil?
     raise ArgumentError, "SIG#{name.delete_prefix("SIG")} cannot be trapped" if ["KILL", "STOP"].include?(name.delete_prefix("SIG"))
@@ -7831,7 +7831,7 @@ module Signal
 
   # :nodoc:
   # Internal to `trap`: runs the traps of the signals read from `io`.
-  def self.dispatch(io: IO) -> Void
+  def self.dispatch(io: IO)
     loop do
       got = io.read_bytes(16)
       break if got.empty?
