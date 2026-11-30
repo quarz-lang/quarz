@@ -228,6 +228,22 @@ pub enum Synth {
 }
 
 impl MethodInfo {
+    /// Whether the method may keep the block it is given beyond its call:
+    /// its block parameter is named (`&blk`). An anonymous one (`&:`) is
+    /// only yielded to, passed on to methods that do not keep it either
+    /// (the checker refuses the rest), and an override or an extension
+    /// hiding such a method may not name its own (`declare`), so a call
+    /// resolved to it reaches no method that keeps its block.
+    ///
+    /// For a native, the name is a convention of its declaration ("a
+    /// native that keeps its block names it"), not checked against its
+    /// Rust code: a native declared `&:` that kept its block anyway would
+    /// be answered `false` wrongly, accepting more than the exact rule
+    /// (#1299).
+    pub fn may_keep_block(&self) -> bool {
+        self.block.as_ref().is_some_and(|(n, _)| n != "&")
+    }
+
     /// The key under which the runtime registers a native implementation:
     /// `Int#+` for instance methods, `Int.parse` for singleton methods.
     pub fn native_key(&self, world: &World) -> String {
