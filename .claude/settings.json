@@ -9,6 +9,7 @@
   },
   "enabledPlugins": {
     "long-jobs@quarz-lang": true,
-    "cog@quarz-lang": true
+    "cog@quarz-lang": true,
+    "workflow@quarz-lang": true
   }
 }
