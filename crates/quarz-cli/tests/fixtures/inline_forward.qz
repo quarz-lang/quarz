@@ -1,0 +1,95 @@
+# A method that forwards its block (`&`) on some paths, inlined with the
+# literal block it is given (#1278): each `yield` is the block's body, and
+# the block's closure is made only on the path that forwards it, once per
+# call, in the caller's context, as the forward's own block.
+# - `counts`: the captured variable is one storage for the inlined copies
+#   and the closure, in each order; the forwarded callee (`body`, a yielding
+#   method) is inlined in turn, so no call is left.
+# - `stored`: a named block the forwarded callee keeps, called later, sees
+#   the same variable.
+# - `local`: a forward to `Task::Local#with`, which compiled code makes on
+#   the stack (#1275), its guard finding the closure not kept.
+# - `looped`: a callee forwarding in a loop is not inlined: the call makes
+#   one closure, the same one each time round.
+# - `breaks`: a block that `break`s is not inlined at that call site.
+
+def body(&: () -> Int) -> Int = yield
+def front(on: Bool, &: () -> Int) -> Int = on ? body(&) : yield
+
+class Keeper
+  var @all: Array[() -> Int] = []
+  def all -> Array[() -> Int] = @all
+  def add(b: () -> Int) -> Void
+    @all = @all.push(b)
+  end
+end
+def keep(into: Keeper, &blk: () -> Int) -> Int
+  into.add(blk)
+  0
+end
+# (A block a callee may keep is named: `&` cannot be passed to `keep`.)
+def front_keep(on: Bool, into: Keeper, &blk: () -> Int) -> Int = on ? keep(into, &blk) : yield
+
+K = Task::Local[Int].new(0)
+def front_local(on: Bool, &: () -> Int) -> Int = on ? K.with(5, &) : yield
+
+def counts -> Array[Int]
+  x = 0
+  a = front(false) { x += 1; x }
+  b = front(true) { x += 10; x }
+  c = front(false) { x += 100; x }
+  [a, b, c, x]
+end
+p counts
+
+def stored -> Array[Int]
+  y = 1
+  into = Keeper.new
+  front_keep(true, into) { y *= 2; y }
+  front_keep(false, into) { y += 1; y }
+  k = into.all[0]
+  r1 = k.call
+  r2 = k.call
+  [y, r1, r2, into.all.size]
+end
+p stored
+
+def local -> Array[Int]
+  z = 0
+  u = front_local(true) { z += K.value; z }
+  v = front_local(false) { z += 1; z }
+  [u, v, z]
+end
+p local
+
+def twice(into: Keeper, &blk: () -> Int) -> Int
+  i = 0
+  while i < 2
+    keep(into, &blk)
+    i += 1
+  end
+  yield
+end
+def looped -> Array[Int | Bool]
+  w = 0
+  into = Keeper.new
+  r = twice(into) { w += 1; w }
+  [r, into.all.size, into.all[0] == into.all[1]]
+end
+p looped
+
+# A block that breaks: that call site keeps its call.
+def breaks -> Int
+  front(true) { break 42 }
+end
+p breaks
+p front(false) { break 7 }
+
+# Many calls, both paths.
+s = 0
+i = 0
+while i < 10_000
+  s += front(i.even?) { i }
+  i += 1
+end
+p s

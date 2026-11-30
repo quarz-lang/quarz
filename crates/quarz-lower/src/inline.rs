@@ -191,35 +191,17 @@ fn yield_callee(f: &Function) -> bool {
     }
     // Its block parameter, and the registers it is copied into (the
     // `&blk` variable), are read by these copies and their scope's
-    // `Release` only: the block is used by `yield` alone.
-    let mut params: Vec<Reg> = f
-        .blocks
-        .iter()
-        .flat_map(|b| b.insts.iter())
-        .filter_map(|i| match i {
-            Inst::BlockParam { dst } => Some(*dst),
-            _ => None,
-        })
-        .collect();
-    loop {
-        let before = params.len();
-        for i in f.blocks.iter().flat_map(|b| b.insts.iter()) {
-            if let Inst::Move { dst, src } | Inst::Take { dst, src } = i {
-                if params.contains(src) && !params.contains(dst) {
-                    params.push(*dst);
-                }
-            }
-        }
-        if params.len() == before {
-            break;
-        }
-    }
-    let only_released = f.blocks.iter().all(|b| {
-        b.insts.iter().all(|i| match i {
+    // `Release` only, but for one call it may forward it to (`forward_of`,
+    // #1278): the block is otherwise used by `yield` alone.
+    let params = block_param_regs(f);
+    let forward = forward_of(f, &params);
+    let only_released = f.blocks.iter().enumerate().all(|(bi, b)| {
+        b.insts.iter().enumerate().all(|(ii, i)| match i {
             Inst::Release { .. } => true,
             Inst::Move { dst, src } | Inst::Take { dst, src } if params.contains(src) => {
                 params.contains(dst)
             }
+            _ if forward == Some((bi, ii)) => true,
             _ => i.uses().iter().all(|r| !params.contains(r)),
         }) && b.term.uses().is_none_or(|r| !params.contains(&r))
     });
@@ -252,6 +234,91 @@ fn yield_callee(f: &Function) -> bool {
                 ),
             })
     })
+}
+
+/// The registers holding callee `f`'s block: its `BlockParam`'s and those
+/// it is copied into (the `&blk` variable).
+fn block_param_regs(f: &Function) -> Vec<Reg> {
+    let mut params: Vec<Reg> = f
+        .blocks
+        .iter()
+        .flat_map(|b| b.insts.iter())
+        .filter_map(|i| match i {
+            Inst::BlockParam { dst } => Some(*dst),
+            _ => None,
+        })
+        .collect();
+    loop {
+        let before = params.len();
+        for i in f.blocks.iter().flat_map(|b| b.insts.iter()) {
+            if let Inst::Move { dst, src } | Inst::Take { dst, src } = i {
+                if params.contains(src) && !params.contains(dst) {
+                    params.push(*dst);
+                }
+            }
+        }
+        if params.len() == before {
+            break;
+        }
+    }
+    params
+}
+
+/// The call (its block and index in `f`) that forwards callee `f`'s block
+/// on (`&`, #1278), when there is exactly one, reading the block as its
+/// block alone (no argument, receiver or keyword of it), and not in a
+/// loop (no path from its block back to it): so a run of the inlined copy
+/// makes the literal block's closure at most once, as the call did
+/// (`inline_into`). `None` otherwise, and the callee then forwards
+/// nothing it may be inlined with.
+fn forward_of(f: &Function, params: &[Reg]) -> Option<(usize, usize)> {
+    let mut found = None;
+    for (bi, b) in f.blocks.iter().enumerate() {
+        for (ii, i) in b.insts.iter().enumerate() {
+            let Inst::Call {
+                kind,
+                block: Some(br),
+                recv,
+                args,
+                kw,
+                kw_splat,
+                ..
+            } = i
+            else {
+                continue;
+            };
+            if matches!(kind, CallKind::Yield) || !params.contains(br) {
+                continue;
+            }
+            let other = recv.is_some_and(|r| params.contains(&r))
+                || args.iter().any(|r| params.contains(r))
+                || kw.iter().any(|(_, r)| params.contains(r))
+                || kw_splat.is_some_and(|r| params.contains(&r));
+            if other || found.is_some() {
+                return None;
+            }
+            found = Some((bi, ii));
+        }
+    }
+    let (fb, _) = found?;
+    // (Not in a loop: `fb` reaches no block that reaches it back.)
+    let mut seen = vec![false; f.blocks.len()];
+    let succ = |b: &Block| -> Vec<usize> {
+        quarz_ir::live::successors(b)
+            .into_iter()
+            .map(|t| t as usize)
+            .collect()
+    };
+    let mut work: Vec<usize> = succ(&f.blocks[fb]);
+    while let Some(b) = work.pop() {
+        if b == fb {
+            return None;
+        }
+        if !std::mem::replace(&mut seen[b], true) {
+            work.extend(succ(&f.blocks[b]));
+        }
+    }
+    found
 }
 
 /// Whether block `b` can be copied at each `yield` of callee `f`
@@ -438,7 +505,13 @@ fn inline_into(
                             // (A callee's `ensure` runs on no jump out.)
                             && !(yield_under_ensure(f)
                                 && (breaks_out(&orig[bf as usize])
-                                    || returns_out(&orig[bf as usize]))) =>
+                                    || returns_out(&orig[bf as usize])))
+                            // (A callee that forwards it makes its closure
+                            // on that path, #1278: a `break` out of it would
+                            // come back through the forwarded call, where
+                            // nothing of the inlined copy catches it.)
+                            && !(forward_of(f, &block_param_regs(f)).is_some()
+                                && breaks_out(&orig[bf as usize])) =>
                     {
                         Some((br, at, bf))
                     }
@@ -487,7 +560,14 @@ fn inline_into(
                 to: base_reg + f.nregs,
             });
             cur.lines.push(line);
-            for cb in &f.blocks {
+            // The callee's forward of its block (#1278): with a literal
+            // block, that block's closure is made there, right before the
+            // forwarded call, in the caller's context as the call site's
+            // `MakeBlock` would have made it (its frame, `self` and method
+            // block are the caller's), and only on that path: at most once
+            // per run, `forward_of` being in no loop.
+            let fwd = literal.and(forward_of(f, &block_param_regs(f)));
+            for (cbi, cb) in f.blocks.iter().enumerate() {
                 // A line of the callee becomes an origin entry here; a line
                 // the callee itself inlined (flagged) becomes a chain of them.
                 let term_line = map_line(g, &mut origins, f, s.fid, cb.term_line, line);
@@ -646,7 +726,25 @@ fn inline_into(
                         slot = Some(ycont);
                         continue;
                     }
-                    let copied = match ci {
+                    if let (
+                        Some((cfb, cfi)),
+                        Some((_, _, bf)),
+                        Inst::Call {
+                            block: Some(fr), ..
+                        },
+                    ) = (fwd, literal, ci)
+                    {
+                        if (cfb, cfi) == (cbi, k) {
+                            nb.insts.push(Inst::MakeBlock {
+                                dst: base_reg + fr,
+                                func: bf,
+                                destructure: None,
+                                is_lambda: false,
+                            });
+                            nb.lines.push(l);
+                        }
+                    }
+                    let mut copied = match ci {
                         Inst::Arg { dst, index } => Inst::Move {
                             dst: base_reg + dst,
                             src: s.args[*index as usize],
@@ -695,6 +793,34 @@ fn inline_into(
                             copied
                         }
                     };
+                    // The forward, given the closure just made, is the call
+                    // the caller would have written with the literal block
+                    // (`body(&)` inlined is `body { … }` at the call site):
+                    // its own block (`own_block`, #1237). That equivalence
+                    // has one premise, that the block has no `break`, the
+                    // one construct whose meaning depends on the call it is
+                    // written at (a non-local `return` and `next` mean the
+                    // same in both programs). It is decided here, by
+                    // `breaks_out` on the block's own blocks, which is
+                    // complete: the block makes no block of its own
+                    // (`block_inlinable`), so every `break` aimed at its call
+                    // is one of its own terminators. The call site refused a
+                    // block that breaks (above). What the equivalent program
+                    // allows downstream follows: a later pass may inline the
+                    // forwarded callee with this block, and compiled code may
+                    // make it on the stack for a native that keeps none
+                    // (#1275), both as for a call written so.
+                    if let (Some((cfb, cfi)), Some((_, _, bf)), Inst::Call { own_block, .. }) =
+                        (fwd, literal, &mut copied)
+                    {
+                        if (cfb, cfi) == (cbi, k) {
+                            assert!(
+                                !breaks_out(&orig[bf as usize]),
+                                "a forwarded literal block that breaks (#1278)"
+                            );
+                            *own_block = true;
+                        }
+                    }
                     nb.insts.push(copied);
                     nb.lines.push(l);
                 }
