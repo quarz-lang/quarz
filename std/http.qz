@@ -2278,16 +2278,6 @@ module HTTP
     # path, its parameters merged into `params`. HEAD is served by a GET
     # route; a path only other methods have is answered `405` with Allow; a
     # path with no route goes to the fallback (`404`).
-    # :nodoc:
-    # The `http.server.route` event of a match.
-    def self.report(found: Routes::Found[Handler]) -> Void
-      case found
-      in Routes::Found::Match(pattern:) then Trace.event("http.server.route", RouteEvent.new(pattern))
-      else nil
-      end
-      nil
-    end
-
     def call(req: Server::Request) -> Server::Response
       segments = req.path_segments
       return fallback.call(req) if segments.nil?
@@ -2303,6 +2293,16 @@ module HTTP
       in Routes::Found::NotFound
         fallback.call(req)
       end
+    end
+
+    # :nodoc:
+    # The `http.server.route` event of a match.
+    def self.report(found: Routes::Found[Handler]) -> Void
+      case found
+      in Routes::Found::Match(pattern:) then Trace.event("http.server.route", RouteEvent.new(pattern))
+      else nil
+      end
+      nil
     end
   end
 
