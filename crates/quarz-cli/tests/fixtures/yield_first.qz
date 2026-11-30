@@ -1,0 +1,54 @@
+# A method's first `yield` makes its block's caller on its own stack, the
+# second on builds it in a box and reuses it (#1278): every way out of the
+# block, out of the first and out of the second, and a block that calls
+# the same method again while the first caller is still on the stack.
+
+def once(&: (Int) -> Int) -> Int = yield(1)
+def twice(&: (Int) -> Int) -> Int = yield(1) + yield(10)
+
+def outer -> Int
+  # A non-local `return` from the block, out of the first and the second.
+  a = once { |x| return x * 100 }
+  a + 1
+end
+def outer2 -> Int
+  b = twice { |x| return x * 100 if x == 10; x }
+  b + 1
+end
+
+p once { |x| x + 1 }
+p twice { |x| x + 1 }
+p once { |x| break 42 }
+p twice { |x| break x * 7 if x == 10; x }
+p once { |x| next x * 3 }
+p twice { |x| next x * 3 }
+begin
+  once { |x| raise ArgumentError, "first #{x}" }
+rescue ArgumentError => e
+  p e.message
+end
+begin
+  twice { |x| raise ArgumentError, "second #{x}" if x == 10; x }
+rescue ArgumentError => e
+  p e.message
+end
+p outer
+p outer2
+
+# Re-entering: the block calls `once` again, whose first `yield` runs
+# while the outer call's caller is on the stack.
+def depth(n: Int) -> Int
+  return n if n == 0
+  once { |x| depth(n - 1) + x }
+end
+p depth(5)
+
+# Many calls of each, so that a caller made wrongly would show.
+s = 0
+i = 0
+while i < 10_000
+  s += once { |x| x + i }
+  s += twice { |x| x + i }
+  i += 1
+end
+p s

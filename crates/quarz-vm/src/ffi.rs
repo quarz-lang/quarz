@@ -1069,14 +1069,36 @@ pub unsafe extern "C" fn qz_yield(
         let r = *arg_regs.add(i);
         args.push((*regs.add(r as usize)).fast_clone());
     }
-    // The block's caller is built on the first yield and reused (`None`
-    // when the block needs the general path).
-    let caller = act
-        .yield_caller
-        .get_or_init(|| rt.block_caller_into(block, crate::vm::YieldCache::place));
-    let r = match caller {
-        Some(c) => c.call(&args),
-        None => rt.call_block(block, args),
+    // The first yield's caller is made on this stack and dropped after
+    // the call (#1278): a method yielding once per call pays no box. From
+    // the second on, it is built in a box and reused (`None` when the
+    // block needs the general path).
+    let r = if act.yield_caller.take_first() {
+        // (Its owner drops it however this frame is left: returned from,
+        // or unwound with a task dropped while suspended in the block.)
+        let mut caller = StackCaller::new();
+        let place = caller.slot.as_mut_ptr();
+        match rt.block_caller_into(block, || place) {
+            Some(c) => {
+                caller.written = true;
+                // SAFETY: `block_caller_into` wrote the caller at `place`,
+                // which `caller` owns; nothing keeps its address past this
+                // call.
+                (*c).call(&args)
+            }
+            None => {
+                act.yield_caller.set_generic();
+                rt.call_block(block, args)
+            }
+        }
+    } else {
+        match act
+            .yield_caller
+            .get_or_init(|| rt.block_caller_into(block, crate::vm::YieldCache::place))
+        {
+            Some(c) => c.call(&args),
+            None => rt.call_block(block, args),
+        }
     };
     match r {
         Ok(v) => {
@@ -1084,6 +1106,32 @@ pub unsafe extern "C" fn qz_yield(
             STATUS_OK
         }
         Err(flow) => rt.park_flow(flow),
+    }
+}
+
+/// The caller of an activation's first `yield`, made in `qz_yield`'s own
+/// frame (#1278): dropped when the frame is left, returned from or
+/// unwound, once `written` says `block_caller_into` made it there.
+struct StackCaller {
+    slot: std::mem::MaybeUninit<crate::vm::BlockCaller>,
+    written: bool,
+}
+
+impl StackCaller {
+    fn new() -> StackCaller {
+        StackCaller {
+            slot: std::mem::MaybeUninit::uninit(),
+            written: false,
+        }
+    }
+}
+
+impl Drop for StackCaller {
+    fn drop(&mut self) {
+        if self.written {
+            // SAFETY: written by `block_caller_into`, dropped once here.
+            unsafe { self.slot.assume_init_drop() }
+        }
     }
 }
 

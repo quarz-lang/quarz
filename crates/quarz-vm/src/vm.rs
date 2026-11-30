@@ -147,12 +147,17 @@ pub struct Activation {
     /// False when the view borrows someone else's values (a native
     /// handing a block an array's elements).
     pub args_owned: Cell<bool>,
-    /// The block's caller, built on the first `yield` and reused.
+    /// The block's caller: made on the stack for the first `yield`,
+    /// built in a box on the second and reused (`YieldCache`).
     pub yield_caller: YieldCache,
 }
 
 /// A lazily built `BlockCaller` for an activation's block: null until
-/// the first `yield`, `GENERIC` when the block needs the general path.
+/// the first `yield`; `SEEN` after it, which built its caller on its own
+/// stack (`qz_yield`, #1278), so that a method yielding once per call
+/// pays no box; a box from the second `yield` on, reused; `GENERIC` when
+/// the block needs the general path. The block of an activation never
+/// changes, so a cached caller is always its block's.
 #[repr(transparent)]
 pub struct YieldCache(Cell<*mut BlockCaller>);
 
@@ -162,8 +167,31 @@ impl Default for YieldCache {
     }
 }
 
+// (The sentinels differ: `GENERIC` is `BlockCaller`'s alignment, more
+// than 1.)
+const _: () = assert!(std::mem::align_of::<BlockCaller>() > 1);
+
 impl YieldCache {
     const GENERIC: *mut BlockCaller = std::ptr::dangling_mut::<BlockCaller>();
+    /// A first `yield` happened, its caller made on the stack: the next
+    /// one builds the box.
+    const SEEN: *mut BlockCaller = std::ptr::without_provenance_mut(1);
+
+    /// Whether no `yield` happened yet; marks one as happening (`SEEN`)
+    /// if so. Its caller is then the yield's to make, on its stack, and
+    /// never stored here.
+    pub fn take_first(&self) -> bool {
+        let first = self.0.get().is_null();
+        if first {
+            self.0.set(Self::SEEN);
+        }
+        first
+    }
+
+    /// The block needs the general path: no caller is made again.
+    pub fn set_generic(&self) {
+        self.0.set(Self::GENERIC);
+    }
 
     /// Room for a caller in a box of its own, which `drop` frees once
     /// the caller is written there.
@@ -179,7 +207,7 @@ impl YieldCache {
         build: impl FnOnce() -> Option<*mut BlockCaller>,
     ) -> Option<&BlockCaller> {
         let p = self.0.get();
-        if p.is_null() {
+        if p.is_null() || p == Self::SEEN {
             self.0.set(build().unwrap_or(Self::GENERIC));
         }
         let p = self.0.get();
@@ -196,7 +224,7 @@ impl YieldCache {
 impl Drop for YieldCache {
     fn drop(&mut self) {
         let p = self.0.get();
-        if !p.is_null() && p != Self::GENERIC {
+        if !p.is_null() && p != Self::GENERIC && p != Self::SEEN {
             // SAFETY: see `get_or_init`.
             drop(unsafe { Box::from_raw(p) });
         }
