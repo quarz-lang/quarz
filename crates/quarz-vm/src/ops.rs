@@ -619,18 +619,37 @@ impl Interp {
         is_lambda: bool,
     ) {
         let tag = self.new_tag();
-        regs[dst as usize] = Value::Proc(Rc::new_with(|| Closure {
-            body: ClosureBody::Func(func),
-            frame: act.frame.clone(),
-            self_val: act.self_val.clone(),
-            destructure: destructure.map(|n| n as usize),
-            is_lambda,
-            tag,
-            method_block: (!act.block.is_nil()).then(|| act.block.clone()),
-            method_tag: if is_lambda { tag } else { act.method_tag },
-            file: act.file,
-            shareable: false,
+        regs[dst as usize] = Value::Proc(Rc::new_with(|| {
+            block_closure(act, func, destructure, is_lambda, tag)
         }));
+    }
+
+    /// `op_make_block` with the closure made in `slot`, memory of the
+    /// compiled caller's frame (`Rc::new_in_place`, #1233), for a call of
+    /// a native that keeps no reference to its block
+    /// (`natives::BLOCK_ONLY_DURING_CALL`).
+    ///
+    /// # Safety
+    /// As `Rc::new_in_place`: `qz_op_end_stack_block` ends it before the
+    /// frame goes.
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn op_make_block_at(
+        &self,
+        act: &Activation,
+        regs: &mut [Value],
+        dst: Reg,
+        func: FuncId,
+        destructure: Option<u32>,
+        is_lambda: bool,
+        slot: *mut u8,
+    ) {
+        let tag = self.new_tag();
+        // SAFETY: as the caller promises.
+        regs[dst as usize] = Value::Proc(unsafe {
+            Rc::new_in_place(slot, || {
+                block_closure(act, func, destructure, is_lambda, tag)
+            })
+        });
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1128,5 +1147,28 @@ impl Interp {
                 "internal error: unreachable code executed",
             )),
         })
+    }
+}
+
+/// The closure a `MakeBlock` makes in activation `act` (`op_make_block`,
+/// `op_make_block_at`).
+fn block_closure(
+    act: &Activation,
+    func: FuncId,
+    destructure: Option<u32>,
+    is_lambda: bool,
+    tag: u64,
+) -> Closure {
+    Closure {
+        body: ClosureBody::Func(func),
+        frame: act.frame.clone(),
+        self_val: act.self_val.clone(),
+        destructure: destructure.map(|n| n as usize),
+        is_lambda,
+        tag,
+        method_block: (!act.block.is_nil()).then(|| act.block.clone()),
+        method_tag: if is_lambda { tag } else { act.method_tag },
+        file: act.file,
+        shareable: false,
     }
 }

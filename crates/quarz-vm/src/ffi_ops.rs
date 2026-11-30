@@ -385,6 +385,58 @@ op_entry!(
     }
 );
 
+op_entry!(
+    /// `qz_op_make_block` with the closure made in `slot`, the compiled
+    /// caller's (`Interp::op_make_block_at`, #1233).
+    qz_op_make_block_at(dst: u32, func: u32, destructure: u32, is_lambda: u32, slot: *mut u8)
+    |rt, act, f, pool, regs| {
+        // SAFETY: `slot` is the frame's, sized and aligned for it
+        // (`STACK_CLOSURE_SIZE`), and `qz_op_end_stack_block` ends the
+        // closure when the call it was made for returns.
+        unsafe { rt.op_make_block_at(act, regs, dst, func, opt(destructure), is_lambda != 0, slot) };
+        Ok(())
+    }
+);
+
+op_entry!(
+    /// The call that block `reg` (made by `qz_op_make_block_at`) was
+    /// given to has returned, however (a value, or a `Flow`): the guard
+    /// of #1233, in every build. When nothing else holds the closure, its
+    /// fields are dropped in place and `reg` left `nil`; otherwise native
+    /// `method` kept it, against `natives::BLOCK_ONLY_DURING_CALL`, and
+    /// the program stops before the frame the reference points into goes
+    /// (an exception would unwind that very frame).
+    qz_op_end_stack_block(reg: u32, method: u32)
+    |rt, act, f, pool, regs| {
+        let block = std::mem::replace(&mut regs[reg as usize], Value::Nil);
+        let kept = match block {
+            // SAFETY: `qz_op_make_block_at` made it, for this call.
+            Value::Proc(c) => unsafe { crate::rc::Rc::end_in_place(c) }.err(),
+            other => {
+                // (Never: the register holds the block until here.)
+                std::mem::forget(other);
+                None
+            }
+        };
+        if let Some(c) = kept {
+            std::mem::forget(c);
+            let key = rt.program.method(method).native_key.clone().unwrap_or_default();
+            eprintln!(
+                "internal error: `{key}` kept the block it is registered to call only during the call (#1233); please report"
+            );
+            std::process::abort();
+        }
+        Ok(())
+    }
+);
+
+/// What compiled code reserves in its frame for a closure
+/// `qz_op_make_block_at` makes (`gen.rs` reads them).
+pub const STACK_CLOSURE_SIZE: u32 = crate::rc::Rc::<crate::value::Closure>::IN_PLACE_SIZE as u32;
+/// Its alignment, as a power of two.
+pub const STACK_CLOSURE_ALIGN_LOG2: u8 =
+    crate::rc::Rc::<crate::value::Closure>::IN_PLACE_ALIGN.trailing_zeros() as u8;
+
 op_entry!(qz_op_method_ref(dst: u32, recv: u32, name: u32, method: u32) |rt, act, f, pool, regs| {
     rt.op_method_ref(f, act, regs, dst, recv, name, opt(method));
     Ok(())
