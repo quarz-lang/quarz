@@ -3262,7 +3262,10 @@ impl<'ast> Declarer<'ast> {
                     let m = self.world.method(*mid);
                     let Some((name, _)) = &m.block else { continue };
                     // (A constructor is never called through a parent's.)
-                    if name == "&" || m.file == 0 || (m.name == "initialize" && !m.singleton) {
+                    if !m.may_keep_block()
+                        || m.file == 0
+                        || (m.name == "initialize" && !m.singleton)
+                    {
                         continue;
                     }
                     let hidden = ancestors.iter().find_map(|a| {
@@ -3276,7 +3279,8 @@ impl<'ast> Declarer<'ast> {
                                 let o = self.world.method(*o);
                                 o.singleton == m.singleton
                                     && arities_meet(&o.params, &m.params)
-                                    && o.block.as_ref().is_some_and(|(n, _)| n == "&")
+                                    && o.block.is_some()
+                                    && !o.may_keep_block()
                             })
                     });
                     if let Some(o) = hidden {
@@ -4849,7 +4853,7 @@ impl<'ast> Declarer<'ast> {
         for mid in mine {
             let m = self.world.method(mid);
             let Some((name, _)) = &m.block else { continue };
-            if name == "&" || m.owner != id || (m.name == "initialize" && !m.singleton) {
+            if !m.may_keep_block() || m.owner != id || (m.name == "initialize" && !m.singleton) {
                 continue;
             }
             let overridden = ancestors.iter().find_map(|a| {
@@ -4863,7 +4867,8 @@ impl<'ast> Declarer<'ast> {
                         let o = self.world.method(*o);
                         o.singleton == m.singleton
                             && arities_meet(&o.params, &m.params)
-                            && o.block.as_ref().is_some_and(|(n, _)| n == "&")
+                            && o.block.is_some()
+                            && !o.may_keep_block()
                     })
             });
             if let Some(o) = overridden {

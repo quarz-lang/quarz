@@ -15838,7 +15838,7 @@ impl Checker {
                 }
                 // A named `&block` may be kept (an anonymous one is only
                 // yielded to; a native that keeps its block names it).
-                self.env.next_block_escapes = m.block.as_ref().is_some_and(|(n, _)| n != "&");
+                self.env.next_block_escapes = m.may_keep_block();
                 self.env.next_block_elsewhere = (Self::runs_block_in_task(&self.world, m)
                     || (m.name == "timeout" && m.owner == self.world.builtin.task))
                     .then(|| {
@@ -16276,7 +16276,7 @@ impl Checker {
                     // closure that may run later.
                     ExprKind::Local(name)
                         if name == "&"
-                            && (m.block.as_ref().is_some_and(|(n, _)| n != "&")
+                            && (m.may_keep_block()
                                 || self.in_late_closure()
                                 || Self::runs_block_in_task(&self.world, m)) =>
                     {
