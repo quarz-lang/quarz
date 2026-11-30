@@ -240,6 +240,66 @@ class ExactIntFloatTest < Test::Case
     assert_equal("false true false false true true 1 false true false -1", order(BIG, -Float::INFINITY))
   end
 
+  def test_float_bits_round_trip_every_value
+    # The zeros, the infinities, the extremes, with their binary64 bits.
+    bits_round_trip(0.0, 0)
+    bits_round_trip(-0.0, -9223372036854775808)
+    bits_round_trip(1.0, 0x3FF0_0000_0000_0000)
+    bits_round_trip(-1.0, -4616189618054758400)
+    bits_round_trip(Float::INFINITY, 0x7FF0_0000_0000_0000)
+    bits_round_trip(-Float::INFINITY, -4503599627370496)
+    bits_round_trip(Float::MAX, 9218868437227405311)
+    bits_round_trip(Float::MIN, 4503599627370496)
+    bits_round_trip(5.0e-324, 1)
+    assert_equal("-0.0", Float.from_bits(-0.0.to_bits).to_s)
+    # NaNs, quiet and signalling, signed, with payloads: compared through
+    # their bits (a NaN is equal to nothing).
+    [0x7FF8_0000_0000_0000, 0x7FF0_0000_0000_0001, -2251796077756689, 0x7FFF_FFFF_FFFF_FFFF].each do |bits|
+      assert(Float.from_bits(bits).nan?)
+      assert_equal(bits, Float.from_bits(bits).to_bits)
+    end
+  end
+
+  def bits_round_trip(x: Float, bits: Int) -> Void
+    assert_equal(bits, x.to_bits)
+    assert_equal(bits, Float.from_bits(bits).to_bits)
+    assert_equal(x, Float.from_bits(bits))
+  end
+
+  def test_float_bits32_round_to_nearest_even
+    assert_equal(0x3FC0_0000, 1.5.to_bits32)
+    assert_equal(0xBF80_0000, -1.0.to_bits32)
+    assert_equal(0x8000_0000, -0.0.to_bits32)
+    assert_equal(0x3DCC_CCCD, 0.1.to_bits32)
+    # Ties go to the even pattern; others to the nearest.
+    assert_equal(0x3F80_0000, (1.0 + 2.0 ** -24).to_bits32)
+    assert_equal(0x3F80_0002, (1.0 + 3.0 * 2.0 ** -24).to_bits32)
+    # Past the range: an infinity; below it: a subnormal or a zero.
+    assert_equal(0x7F7F_FFFF, 3.4028234663852886e38.to_bits32)
+    assert_equal(0x7F80_0000, 3.5e38.to_bits32)
+    assert_equal(0xFF80_0000, -1.0e39.to_bits32)
+    assert_equal(0x7F80_0000, Float::INFINITY.to_bits32)
+    assert_equal(1, 1.0e-45.to_bits32)
+    assert_equal(0, 1.0e-46.to_bits32)
+    assert_equal(0x8000_0000, -1.0e-50.to_bits32)
+    # A NaN: quiet, its sign, its payload's top 22 bits.
+    assert_equal(0x7FC0_0000, Float.from_bits(0x7FF0_0000_0000_0001).to_bits32)
+    assert_equal(0xFFE0_0000, Float.from_bits(-3377699720527872).to_bits32)
+  end
+
+  def test_float_from_bits32_widens_exactly
+    [0, 0x8000_0000, 0x3FC0_0000, 0x7F7F_FFFF, 1, 0x7F80_0000, 0xFF80_0000].each do |bits|
+      assert_equal(bits, Float.from_bits32(bits).to_bits32)
+    end
+    assert_equal(1.5, Float.from_bits32(0x3FC0_0000))
+    assert_equal(0.10000000149011612, Float.from_bits32(0.1.to_bits32))
+    # A signalling NaN is made quiet, its payload kept.
+    assert_equal(9221120237577961472, Float.from_bits32(0x7F80_0001).to_bits)
+    assert_equal(0x7FC0_0001, Float.from_bits32(0x7FC0_0001).to_bits32)
+    assert_raise(ArgumentError) { Float.from_bits32(-1) }
+    assert_raise(ArgumentError) { Float.from_bits32(0x1_0000_0000) }
+  end
+
   def test_integer_against_float
     b19 = 10000000000000000000
     b30 = 1000000000000000000000000000000

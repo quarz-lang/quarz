@@ -190,6 +190,32 @@ fn cmp_num(interp: &Interp, recv: &Value, args: &Args) -> Result<std::cmp::Order
     interp.compare(recv, other)
 }
 
+/// `x`'s binary32 bits, rounded to nearest, ties to even (`as f32`). A
+/// NaN is made here rather than by the conversion, whose payload Rust
+/// leaves unspecified: a quiet NaN of `x`'s sign with its payload's top
+/// 22 bits.
+fn f64_to_bits32(x: f64) -> u32 {
+    if x.is_nan() {
+        let b = x.to_bits();
+        let sign = ((b >> 63) as u32) << 31;
+        sign | 0x7FC0_0000 | (((b >> 29) as u32) & 0x003F_FFFF)
+    } else {
+        (x as f32).to_bits()
+    }
+}
+
+/// The `f64` of binary32 bits `b`, widened exactly (`f64::from`); a NaN
+/// made here as `f64_to_bits32`'s inverse: its sign and payload, quiet.
+fn f64_from_bits32(b: u32) -> f64 {
+    let x = f32::from_bits(b);
+    if x.is_nan() {
+        let sign = u64::from(b >> 31) << 63;
+        f64::from_bits(sign | 0x7FF8_0000_0000_0000 | (u64::from(b & 0x003F_FFFF) << 29))
+    } else {
+        f64::from(x)
+    }
+}
+
 pub fn register(m: &mut super::Registry<NativeFn>) {
     native!(m, ["Int#+", "Float#+", "Integer#+"], |i, r, a| arith(
         i, r, &a, "+"
@@ -443,6 +469,26 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
     });
     native!(m, "Float#finite?", |i, r, _| {
         Ok(Value::Bool(float(i, r, "Float")?.is_finite()))
+    });
+    native!(m, "Float#to_bits", |i, r, _| {
+        Ok(Value::Int(float(i, r, "Float")?.to_bits() as i64))
+    });
+    native!(m, "Float.from_bits", |i, _, a| {
+        Ok(Value::Float(f64::from_bits(
+            int(i, a.arg(0), "bits")? as u64
+        )))
+    });
+    native!(m, "Float#to_bits32", |i, r, _| {
+        Ok(Value::Int(i64::from(f64_to_bits32(float(i, r, "Float")?))))
+    });
+    native!(m, "Float.from_bits32", |i, _, a| {
+        let bits = int(i, a.arg(0), "bits")?;
+        match u32::try_from(bits) {
+            Ok(b) => Ok(Value::Float(f64_from_bits32(b))),
+            Err(_) => Err(i.err_arg(&format!(
+                "{bits} is not a binary32 pattern: it must be from 0 to 0xFFFF_FFFF"
+            ))),
+        }
     });
     native!(m, "Float#round", float_round);
     native!(m, "Float#to_i", |i, r, _| {
