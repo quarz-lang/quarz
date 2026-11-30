@@ -2,9 +2,9 @@
 
 Quarz is a programming language that feels like Ruby, but is built on static typing, immutability, and concurrency.
 
-- **Ruby-like syntax and built-in classes** — `def ... end`, blocks and `yield`, `case/in`, `#{}`, `Enumerable`/`Comparable` and exception handling are kept as they are.
+- **A syntax and core library in Ruby's tradition** — `def ... end`, blocks and `yield`, `case/in`, `#{}`, `Enumerable`/`Comparable` and exception handling will look familiar to a Ruby programmer. Their rules are Quarz's own: [docs/07-ruby-diff.md](docs/07-ruby-diff.md) lists where they differ from Ruby's.
 - **Static class and method definitions** — there is no class reopening, no `define_method`, no `method_missing`, no `eval`. Method calls are resolved at compile time and the class hierarchy is fixed for the whole program. Additions to existing types are made with `extension`/`using`, which are confined to a lexical scope.
-- **Immutable built-in data by default** — `String`/`Array`/`Hash`/`Set` are immutable: updates return new values and leave the old ones unchanged. When a reference is unique the update happens in place, so a straightforward loop is about as fast as one over a mutable array. Where mutation is needed, Builder types with the same API as Ruby are available.
+- **Immutable built-in data by default** — `String`/`Array`/`Hash`/`Set` are immutable: updates return new values and leave the old ones unchanged. When a reference is unique the update happens in place, so a straightforward loop is about as fast as one over a mutable array. Where mutation is needed, Builder types, which are updated in place, are available.
 - **Lightweight tasks** — `Task`s scheduled M:N like goroutines / Erlang processes, typed `Channel`s, structured concurrency (`Task.scope`) and `Atom`s that share immutable values. The type system (`Shareable`) checks that mutable objects never cross task boundaries, eliminating data races at compile time.
 - **Interpreter and AOT compiler together** — one intermediate representation (QIR), lowered from the type-checked program, and one runtime (libquarz) are shared: `quarz run` executes on the spot and gives you a REPL, `quarz build` produces machine code. The behavior of both is identical; only the performance differs.
 
@@ -34,7 +34,7 @@ total.map { |word, count| WordCount.new(word, count) }
      .each { |wc| puts "#{wc.word}: #{wc.count}" }
 ```
 
-The differences from Ruby show up in only three places: parameter types (`text: String`) and return types (`-> Hash[String, Int]`), immutable records via `data`, and `Task.scope`/`Task.spawn`/`await`. The rest is Ruby itself.
+Parameters and results carry their types (`text: String`, `-> Hash[String, Int]`), `data` declares an immutable record, and `Task.scope`, `spawn` and `await` read the files concurrently.
 
 ```crystal
 enum Shape
