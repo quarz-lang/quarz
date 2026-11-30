@@ -332,13 +332,45 @@ pub fn call_num(inst: &Inst, methods: &[RtMethod], typed: &[Option<TypedSig>]) -
     (sig.params.len() == args.len()).then_some(sig.ret)
 }
 
-/// A call to `Int#to_f` with an unboxed receiver: the conversion is
-/// done inline (the receiver and the result register).
-pub fn int_to_f(inst: &Inst, methods: &[RtMethod], st: &[State]) -> Option<(Reg, Reg)> {
+/// A conversion between machine numbers that compiled code does inline
+/// (`num_conv`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Conv {
+    /// `Int#to_f`.
+    IntToF,
+    /// `Float#to_bits`: the bits as they are.
+    ToBits,
+    /// `Float.from_bits`: as they are.
+    FromBits,
+    /// `Float#to_bits32`: rounded to binary32, a NaN made as the native
+    /// makes it.
+    ToBits32,
+    /// `Float.from_bits32`: widened, a NaN made as the native makes it;
+    /// out of 0..0xFFFF_FFFF, the call itself (the native raises).
+    FromBits32,
+}
+
+impl Conv {
+    /// The state its result is left in.
+    pub fn result(self) -> State {
+        match self {
+            Conv::ToBits | Conv::ToBits32 => State::Int,
+            Conv::IntToF | Conv::FromBits | Conv::FromBits32 => State::Float,
+        }
+    }
+}
+
+/// A call of one of the natives `Conv` names, its operand unboxed: the
+/// conversion, its operand and its result register. The one place that
+/// decides it, for the state analysis, the write-back test and `gen.rs`.
+/// Only the natives themselves, by their key (an extension's method of
+/// the same name has none); a class method's receiver (the class object,
+/// in whatever register holds it) is not read.
+pub fn num_conv(inst: &Inst, methods: &[RtMethod], st: &[State]) -> Option<(Conv, Reg, Reg)> {
     let Inst::Call {
         dst,
         kind: CallKind::Method(mid),
-        recv: Some(recv),
+        recv,
         args,
         splat: false,
         kw,
@@ -349,12 +381,19 @@ pub fn int_to_f(inst: &Inst, methods: &[RtMethod], st: &[State]) -> Option<(Reg,
     else {
         return None;
     };
+    if !kw.is_empty() {
+        return None;
+    }
     let m = methods.get(*mid as usize)?;
-    (args.is_empty()
-        && kw.is_empty()
-        && m.native_key.as_deref() == Some("Int#to_f")
-        && st[*recv as usize] == State::Int)
-        .then_some((*recv, *dst))
+    let (conv, operand, wants) = match (m.native_key.as_deref()?, recv, args.as_slice()) {
+        ("Int#to_f", Some(r), []) => (Conv::IntToF, *r, State::Int),
+        ("Float#to_bits", Some(r), []) => (Conv::ToBits, *r, State::Float),
+        ("Float#to_bits32", Some(r), []) => (Conv::ToBits32, *r, State::Float),
+        ("Float.from_bits", _, [a]) => (Conv::FromBits, *a, State::Int),
+        ("Float.from_bits32", _, [a]) => (Conv::FromBits32, *a, State::Int),
+        _ => return None,
+    };
+    (st[operand as usize] == wants).then_some((conv, operand, *dst))
 }
 
 /// The declared type of a method's positional, non-defaulted parameter,
@@ -438,8 +477,9 @@ pub fn transfer(
         Inst::Call { dst, .. } if call_num(inst, methods, typed).is_some() => {
             st[*dst as usize] = call_num(inst, methods, typed).map_or(State::Unknown, Mach::state);
         }
-        Inst::Call { dst, .. } if int_to_f(inst, methods, st).is_some() => {
-            st[*dst as usize] = State::Float;
+        Inst::Call { dst, .. } if num_conv(inst, methods, st).is_some() => {
+            st[*dst as usize] =
+                num_conv(inst, methods, st).map_or(State::Unknown, |c| c.0.result());
         }
         Inst::ClearRegs { from, to } => {
             for r in *from..*to {
@@ -834,7 +874,12 @@ fn pure_inst(
                 && free(*dst)
         }
         Inst::ClearRegs { from, to } => (*from..*to).all(free),
-        Inst::Call { .. } => int_to_f(inst, methods, st).is_some_and(|(_, d)| free(d)),
+        // (Not `from_bits32`: out of range it calls the native, a runtime
+        // call, which the region, run before the frame is set up, never
+        // makes.)
+        Inst::Call { .. } => {
+            num_conv(inst, methods, st).is_some_and(|(c, _, d)| c != Conv::FromBits32 && free(d))
+        }
         _ => false,
     }
 }

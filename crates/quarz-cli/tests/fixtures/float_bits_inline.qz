@@ -1,0 +1,82 @@
+# `Float`'s bit methods (#1290) on unboxed operands, which compiled code
+# does inline (a typed method's parameters and results): the same bits as
+# the natives, NaNs included (quiet, signalling, signed, with payloads,
+# both ways), ties to even, overflow and underflow; `from_bits32` out of
+# range raising through the native, also in the middle of work on other
+# unboxed values read after the rescue; a receiver held in a variable; and,
+# at the end, an extension's `to_bits` under `using`. The expected output
+# is the natives' (the VM's on main).
+
+def rt64(n: Int) -> Int = Float.from_bits(n).to_bits
+def bits(x: Float) -> Int = x.to_bits
+def to32(x: Float) -> Int = x.to_bits32
+def from32(n: Int) -> Int = Float.from_bits32(n).to_bits
+def round32(n: Int) -> Int = Float.from_bits(n).to_bits32
+def scaled(x: Float, k: Float) -> Int = (x * k).to_bits
+
+[0, -9223372036854775808, 4607182418800017408, 9218868437227405312,
+ -4503599627370496, 1, 9221120237041090560, 9218868437227405313,
+ -2251796077756689, 9223372036854775807, 9221120237578452992].each do |n|
+  puts "#{n}: #{rt64(n)} #{round32(n)}"
+end
+[0, 2147483648, 1069547520, 2139095039, 1, 2139095040, 4286578688,
+ 2139095041, 2143289345, 4290772993, 4294967295].each do |n|
+  puts "32 #{n}: #{from32(n)}"
+end
+[1.5, -1.0, 0.1, 1.0000000596046448, 1.0000001788139343, 3.5e38, -1.0e39,
+ 1.0e-45, 1.0e-46, -1.0e-50, 3.4028234663852886e38].each do |x|
+  puts "#{x}: #{bits(x)} #{to32(x)} #{scaled(x, 2.0)}"
+end
+[-1, 4294967296].each do |n|
+  puts "32 #{n}: #{from32(n)}"
+rescue ArgumentError => e
+  puts "32 #{n}: #{e.message}"
+end
+
+# `from_bits32` out of range in the middle of work on other unboxed
+# values, which are read after the rescue.
+def summed(ns: Array[Int]) -> String
+  sum = 0.5
+  count = 0
+  begin
+    ns.each do |n|
+      sum += Float.from_bits32(n) * 2.0
+      count += 1
+    end
+  rescue ArgumentError => e
+    return "#{sum} #{count} #{e.message}"
+  end
+  "#{sum} #{count}"
+end
+def counted(lo: Int, hi: Int) -> String
+  sum = 0.25
+  count = 0
+  i = lo
+  begin
+    while i <= hi
+      sum += Float.from_bits32(i)
+      count += 1
+      i += 1073741824
+    end
+  rescue ArgumentError
+    return "#{sum} #{count} at #{i}"
+  end
+  "#{sum} #{count}"
+end
+puts summed([1069547520, 1065353216, -5, 1069547520])
+puts counted(1065353216, 6000000000)
+
+# A receiver held in a variable: the class object is not evaluated twice,
+# and the call answers as `Float.from_bits` does.
+k = Float
+p k.from_bits(4607182418800017408), k.from_bits32(1069547520)
+
+module FloatBitsX
+  extension Float
+    def to_bits -> Int = 42
+  end
+end
+def before_using(x: Float) -> Int = x.to_bits
+using FloatBitsX
+def after_using(x: Float) -> Int = x.to_bits
+p before_using(1.0), after_using(1.0)

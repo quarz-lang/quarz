@@ -2634,6 +2634,115 @@ impl<B: Builder> Gen<'_, B> {
         }
     }
 
+    /// A conversion `unbox::num_conv` found, from unboxed `src` into
+    /// `dst` (#1290's natives, `Int#to_f`). A binary32 NaN is made here,
+    /// bit by bit as the natives make it, and chosen by `select` over the
+    /// converted value: on the path that `select` takes for a NaN,
+    /// nothing `fptrunc` or `fpext` gave is used, so their NaN payloads,
+    /// which LLVM leaves to the target, never reach the result.
+    fn num_conv(
+        &mut self,
+        conv: unbox::Conv,
+        src: Reg,
+        dst: Reg,
+        block: u32,
+        index: u32,
+        unwind: B::Block,
+    ) {
+        use unbox::Conv;
+        // Whether the masked bits `m` of `v` are all `on`.
+        let all = |g: &mut Self, v: B::Value, m: i64, on: i64| {
+            let c = g.b.iconst(Ty::I64, m);
+            let x = g.b.band(v, c);
+            g.b.icmp_imm(IntCC::Equal, x, on)
+        };
+        match conv {
+            Conv::IntToF => {
+                let i = self.b.use_var(self.ivar(src));
+                let f = self.b.fcvt_from_sint(i);
+                self.store_float(dst, f);
+            }
+            Conv::ToBits => {
+                let x = self.b.use_var(self.fvar(src));
+                let b = self.b.bitcast(Ty::I64, x);
+                self.store_int(dst, b);
+            }
+            Conv::FromBits => {
+                let i = self.b.use_var(self.ivar(src));
+                let f = self.b.bitcast(Ty::F64, i);
+                self.store_float(dst, f);
+            }
+            Conv::ToBits32 => {
+                let x = self.b.use_var(self.fvar(src));
+                let b = self.b.bitcast(Ty::I64, x);
+                // A NaN: all exponent bits, a nonzero fraction.
+                let exp = all(self, b, 0x7FF0_0000_0000_0000, 0x7FF0_0000_0000_0000);
+                let frac = all(self, b, 0x000F_FFFF_FFFF_FFFF, 0);
+                let one = self.b.iconst(Ty::I8, 1);
+                let has_frac = self.b.bxor(frac, one);
+                let nan = self.b.band(exp, has_frac);
+                // Its binary32: quiet, its sign, its payload's top 22 bits.
+                let sign = self.b.sshr_imm(b, 63);
+                let c1 = self.b.iconst(Ty::I64, 1);
+                let sign = self.b.band(sign, c1);
+                let sign = self.b.ishl_imm(sign, 31);
+                let payload = self.b.sshr_imm(b, 29);
+                let mask = self.b.iconst(Ty::I64, 0x003F_FFFF);
+                let payload = self.b.band(payload, mask);
+                let quiet = self.b.iconst(Ty::I64, 0x7FC0_0000);
+                let made = self.b.bor(sign, quiet);
+                let made = self.b.bor(made, payload);
+                let rounded = self.b.f64_to_f32_bits(x);
+                let r = self.b.select(nan, made, rounded);
+                self.store_int(dst, r);
+            }
+            Conv::FromBits32 => {
+                let n = self.b.use_var(self.ivar(src));
+                // Out of 0..0xFFFF_FFFF: the call itself, whose native
+                // raises (its message and class in one place), on a path
+                // of its own that writes back what is live first.
+                let low = self.b.icmp_imm(IntCC::SignedLessThan, n, 0);
+                let high = self.b.icmp_imm(IntCC::SignedGreaterThan, n, 0xFFFF_FFFF);
+                let out = self.b.bor(low, high);
+                let ok = self.b.create_block();
+                let slow = self.b.create_block();
+                self.b.brif(out, slow, &[], ok, &[]);
+                self.b.switch_to_block(slow);
+                self.b.set_cold(slow);
+                let live = self.live[block as usize][index as usize].clone();
+                let (stale, states) = (self.stale.clone(), self.states.clone());
+                self.flush_live_aside(&live);
+                self.exec(block, index, unwind);
+                // (The native raised: it answers nothing out of range.)
+                self.raise_here(L::RAISE_UNSOUND, block, index, unwind);
+                self.stale = stale;
+                self.states = states;
+                self.b.switch_to_block(ok);
+                // A NaN: all exponent bits, a nonzero fraction.
+                let exp = all(self, n, 0x7F80_0000, 0x7F80_0000);
+                let frac = all(self, n, 0x007F_FFFF, 0);
+                let one = self.b.iconst(Ty::I8, 1);
+                let has_frac = self.b.bxor(frac, one);
+                let nan = self.b.band(exp, has_frac);
+                // Its binary64: quiet, its sign, its payload.
+                let sign = self.b.sshr_imm(n, 31);
+                let c1 = self.b.iconst(Ty::I64, 1);
+                let sign = self.b.band(sign, c1);
+                let sign = self.b.ishl_imm(sign, 63);
+                let mask = self.b.iconst(Ty::I64, 0x003F_FFFF);
+                let payload = self.b.band(n, mask);
+                let payload = self.b.ishl_imm(payload, 29);
+                let quiet = self.b.iconst(Ty::I64, 0x7FF8_0000_0000_0000);
+                let made = self.b.bor(sign, quiet);
+                let made = self.b.bor(made, payload);
+                let made = self.b.bitcast(Ty::F64, made);
+                let widened = self.b.f32_bits_to_f64(n);
+                let r = self.b.select(nan, made, widened);
+                self.store_float(dst, r);
+            }
+        }
+    }
+
     /// Write back every unboxed register that is live (and the nil of a
     /// cleared one whose home was never written).
     fn flush_live(&mut self, live: &[bool]) {
@@ -4281,7 +4390,7 @@ impl<B: Builder> Gen<'_, B> {
         let has_handler = self.f.blocks[block as usize].handler.is_some();
         // A call through a typed entry reads homes only on its fallback
         // paths, which write back there (see `typed_call`).
-        let to_f = unbox::int_to_f(inst, self.methods, &self.states);
+        let conv = unbox::num_conv(inst, self.methods, &self.states);
         // A store into a word field: its slow path writes back the source
         // itself.
         let word_store = matches!(inst, Inst::FieldSet { index, class, .. }
@@ -4300,7 +4409,7 @@ impl<B: Builder> Gen<'_, B> {
                 | Inst::ArrayPushWord { .. }
         ) || matches!(inst, Inst::OwnedCall { kw, .. } if kw.is_empty());
         let lazy =
-            typed || to_f.is_some() || word_store || array_op || self.typed_callee(inst).is_some();
+            typed || conv.is_some() || word_store || array_op || self.typed_callee(inst).is_some();
         // A handler reads the homes of whatever is live: anything that may
         // reach the runtime writes them back first.
         let unwinds_to_handler =
@@ -4309,10 +4418,8 @@ impl<B: Builder> Gen<'_, B> {
             let live = self.live[block as usize][index as usize].clone();
             self.flush_live(&live);
         }
-        if let Some((recv, dst)) = to_f {
-            let i = self.b.use_var(self.ivar(recv));
-            let f = self.b.fcvt_from_sint(i);
-            self.store_float(dst, f);
+        if let Some((conv, src, dst)) = conv {
+            self.num_conv(conv, src, dst, block, index, unwind);
             return;
         }
         match inst {
