@@ -31,15 +31,22 @@ class BadInject
 end
 
 # A subscriber that records, per operation, whether an incoming context
-# was offered and its `traceparent`.
+# was offered and its `traceparent`; only in the tasks that bind its
+# mark (and the tasks they spawn, a server's connections included), as
+# other tests' servers run in the same process under the parallel
+# runner.
 class ExtractSeen
   include Trace::Subscriber
 
   @seen: Atom[Array[[String, String]]] = Atom[Array[[String, String]]].new([])
+  @mark: Task::Local[Bool] = Task::Local[Bool].new(false)
 
   def seen -> Array[[String, String]] = @seen.get
 
+  def mark -> Task::Local[Bool] = @mark
+
   def start(name: String, kind: Symbol, payload: Trace::Payload, extract: Hash[String, String]?) -> Shareable?
+    return nil unless @mark.value
     e = extract
     entry: [String, String] = [name, e.nil? ? "nil" : (e["traceparent"]? || "-")]
     @seen.update { |a| a.push(entry) }
@@ -124,9 +131,11 @@ class HttpTraceTest < Test::Case
       sub = ExtractSeen.new
       Trace.subscribe(sub)
       begin
-        serving(trust) do |base|
-          res = Trace.quiet { HTTP::Client.new.get("#{base}/headers", {"traceparent" => tp}) }
-          res.body.read
+        sub.mark.with(true) do
+          serving(trust) do |base|
+            res = Trace.quiet { HTTP::Client.new.get("#{base}/headers", {"traceparent" => tp}) }
+            res.body.read
+          end
         end
       ensure
         Trace.unsubscribe(sub)
@@ -163,15 +172,17 @@ class HttpTraceTest < Test::Case
     server = HTTP::Server.unix(router, path, trust_trace_context: false)
     Trace.subscribe(sub)
     begin
-      Task.scope do |scope|
-        scope.spawn { server.serve }
-        begin
-          sock = Trace.quiet { UNIXSocket.new(path) }
-          sock.write("GET /users/1 HTTP/1.1\r\nHost: x\r\ntraceparent: 00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01\r\nConnection: close\r\n\r\n")
-          assert_true(sock.read.include?("user 1"))
-          sock.close
-        ensure
-          server.shutdown
+      sub.mark.with(true) do
+        Task.scope do |scope|
+          scope.spawn { server.serve }
+          begin
+            sock = Trace.quiet { UNIXSocket.new(path) }
+            sock.write("GET /users/1 HTTP/1.1\r\nHost: x\r\ntraceparent: 00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01\r\nConnection: close\r\n\r\n")
+            assert_true(sock.read.include?("user 1"))
+            sock.close
+          ensure
+            server.shutdown
+          end
         end
       end
     ensure
