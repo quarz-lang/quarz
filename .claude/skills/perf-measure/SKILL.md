@@ -10,10 +10,11 @@ description: Measure Quarz's performance: instruction and cycle counts with perf
   hybrid CPU, pin to a performance core and read its (`cpu_core`) line.
   When several sessions share the machine, measurements go one at a
   time on the core kept free for them.
-- Compare against a build of the previous commit in a separate
-  `git worktree` with its own `CARGO_TARGET_DIR` (and
+- Compare against a build of the previous commit (for a branch of
+  several commits, the commit it is based on, not whatever main is now)
+  in a separate `git worktree` with its own `CARGO_TARGET_DIR` (and
   `QUARZ_RT_LIB=<that target>/release/libquarz_vm.a` for its AOT
-  builds). The baseline is the branch's base, not whatever main is now.
+  builds).
 - Measure compiled programs built by an installed or directly run
   `quarz` (`target/release/quarz build`, as `bench/` does), or with
   `QUARZ_AOT_OPT=2`: through `cargo run` they are compiled at -O0.

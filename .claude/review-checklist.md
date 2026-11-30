@@ -1,6 +1,6 @@
 # Review checklist
 
-For the fresh subagent that reviews a branch's diff before the pull
+For the agent that reviews a branch's diff before the pull
 request leaves draft (the `pull-requests` skill, "Review"). Report each
 finding as a program with the two answers (the checker's and the
 runtime's, the VM's and the compiled program's, or the branch's and

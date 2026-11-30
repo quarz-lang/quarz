@@ -48,8 +48,9 @@ a CI failure. The pull request says which case it was.
    tests, touching no other crate) runs locally the area's binaries
    (`cargo test -p quarz-cli --test diagnostics` and
    `cargo test -p quarz-types`), clippy, rustfmt and the MSRV check.
-   - A change of a diagnostic's wording runs every `quarz-cli` test
-     binary, and greps for the old text, before a head is sent.
+   - When the text of an existing diagnostic changes, the other
+     `quarz-cli` binaries run too, and the old text is grepped for:
+     their fixtures and expected outputs quote diagnostics.
 3. **Any other change that alters a path existing programs run** (an
    edited function or match arm in a shared file, `value.rs`, the
    checker, lowering or the IR passes) runs locally every test binary of

@@ -27,16 +27,17 @@ is in doubt and why.
 
 ## What to load, and when
 
-The rules of each activity are in a skill. Load it before the activity,
-every time: none of what follows is a summary of one.
+The rules of each activity are in a skill: load it before the activity,
+every time. The bullets after the table are the rules that cannot wait
+for a skill to be loaded; they do not replace one.
 
-| Before | Skill |
+| When | Skill |
 |---|---|
-| committing or pushing a change, choosing which tests to run, adding or changing a test or a fixture | `local-checks` |
-| the first commit of a branch, `gh pr create`, asking for or doing a review, marking a pull request ready, and after one is merged or closed | `pull-requests` |
-| filing an issue, recording a decision on one, finding a bug outside the pull request's scope | `issues` |
+| before committing or pushing a change (which checks it runs locally); choosing which tests to run; adding or changing a test or a fixture; a test that fails only in CI or only compiled | `local-checks` |
+| a branch's first commit; opening, describing or updating a pull request (a rebase, a force-push, a changed body); asking for a review, doing one or receiving its findings; marking a pull request ready; after one is merged or closed | `pull-requests` |
+| filing an issue; recording a decision on one; finding a bug outside the pull request's scope | `issues` |
 | starting or waiting for a long command (tests, builds, CI) | `long-jobs` |
-| taking a measurement or writing numbers into a message | `perf-measure` |
+| taking a measurement; writing numbers into a message; two builds with different cycles for the same instructions | `perf-measure` |
 | creating a cog | `new-cog` |
 
 What holds whatever the activity:
@@ -45,20 +46,41 @@ What holds whatever the activity:
   `target/debug/libquarz_vm.a`), then clippy
   (`--all-targets -- -D warnings`), rustfmt (`--all -- --check`) and the
   MSRV check. The full `cargo test` is CI's, which must be green before a
-  pull request leaves draft; locally a change runs the test binaries of
-  the crates it touches and the areas it reaches, and the pull request
-  says which case of `local-checks` it was.
-- Every pull request opens as a draft, and is reviewed by an agent other
-  than its author before it leaves draft, against
-  `.claude/review-checklist.md`.
-- Stage files by explicit path. No `Claude-Session:` line in a commit
-  message, no Claude session URL in a pull request's description.
+  pull request leaves draft; what a change runs locally depends on its
+  case (`local-checks`: one std module's own tests; the checker's
+  binaries for a small checker fix; otherwise every test binary of the
+  crates it touches and of the areas it reaches), and the pull request
+  says which case it was.
+- Every pull request opens as a draft, and its diff is reviewed by an
+  agent other than its author before it leaves draft, against
+  `.claude/review-checklist.md`; once it is ready, every change is
+  reviewed before it is pushed. Fix the findings that need no decision
+  from the user; keep the ones that do (a change of the language or its
+  specification, a trade-off, more scope), go on, and ask about them
+  together when the work is done. When two review rounds of one pull
+  request have each found a soundness hole, stop patching and report the
+  holes and the options to the user.
+- A bug found while implementing or reviewing that is outside the pull
+  request's scope is filed as an issue that says which pull request
+  found it, not fixed in that pull request nor left in a comment.
+- Stage files by explicit path. A commit message says what changed and
+  why, with measured numbers for performance work. No `Claude-Session:`
+  line in a commit message, no Claude session URL in a pull request's
+  description.
+- When a pull request is merged or closed, remove what it left behind at
+  once (its worktree and target directory, its branches, the scratch
+  directories): `pull-requests`, section 6.
 - Never print secrets (tokens, credentials). Leave credential commands to
   the user (`! command`) unless they ask.
 - Regenerate a fixture's `.out` only after checking the new output by
   hand. A violation the verifiers report (`QUARZ_VERIFY`, the QIR
   verifier) is a bug in the checker or a pass, to fix there, not by
   loosening the check.
+- A native's declaration in `std/*.qz` names, in its result or block
+  type, every class whose values the native makes (beyond the literals'
+  classes and exceptions): `quarz_ir::shake` drops the methods of a class
+  it thinks has no values, in compiled programs only. The other
+  invariants of the Rust code are in `crates/CLAUDE.md`.
 - A cog defines no version constant (`Foo::VERSION`): its version is
   `Cog.toml`'s, and a fetched cog's is its tag's (docs/10).
 
