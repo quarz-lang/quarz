@@ -982,8 +982,9 @@ impl Interp {
                             } else if let Some((x, y)) =
                                 float_operands(&regs[*lhs as usize], &regs[*rhs as usize])
                             {
-                                float_binop_into(*op, x, y, &mut regs[*dst as usize]);
-                                continue;
+                                if float_binop_into(*op, x, y, &mut regs[*dst as usize]) {
+                                    continue;
+                                }
                             }
                         }
                         _ => {}

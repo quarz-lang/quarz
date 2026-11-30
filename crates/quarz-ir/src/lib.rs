@@ -417,10 +417,19 @@ pub enum FastOp {
     Eq,
     Ne,
     Cmp,
+    /// `Int`'s bit operators (#1283), last so that the numbers of the
+    /// others, which compiled code passes to the runtime, stay. Only
+    /// compiled code does them inline, on unboxed `Int`s; the interpreter
+    /// calls the natives for them (`interp::int_binop`), as the oracle.
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
 }
 
 impl FastOp {
-    const ALL: [FastOp; 12] = [
+    const ALL: [FastOp; 17] = [
         FastOp::Add,
         FastOp::Sub,
         FastOp::Mul,
@@ -433,6 +442,11 @@ impl FastOp {
         FastOp::Eq,
         FastOp::Ne,
         FastOp::Cmp,
+        FastOp::BitAnd,
+        FastOp::BitOr,
+        FastOp::BitXor,
+        FastOp::Shl,
+        FastOp::Shr,
     ];
 
     /// Its number, as compiled code passes it to the runtime.
@@ -458,6 +472,11 @@ impl FastOp {
             "==" => FastOp::Eq,
             "!=" => FastOp::Ne,
             "<=>" => FastOp::Cmp,
+            "&" => FastOp::BitAnd,
+            "|" => FastOp::BitOr,
+            "^" => FastOp::BitXor,
+            "<<" => FastOp::Shl,
+            ">>" => FastOp::Shr,
             _ => return None,
         })
     }
@@ -476,6 +495,11 @@ impl FastOp {
             FastOp::Eq => "==",
             FastOp::Ne => "!=",
             FastOp::Cmp => "<=>",
+            FastOp::BitAnd => "&",
+            FastOp::BitOr => "|",
+            FastOp::BitXor => "^",
+            FastOp::Shl => "<<",
+            FastOp::Shr => ">>",
         }
     }
 }

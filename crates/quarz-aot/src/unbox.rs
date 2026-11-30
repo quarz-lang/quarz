@@ -105,6 +105,14 @@ pub fn bin_types(inst: &Inst, methods: &[RtMethod], builtin: &RtBuiltin) -> Opti
             }
         }
         FastOp::Lt | FastOp::Le | FastOp::Gt | FastOp::Ge | FastOp::Eq | FastOp::Ne => None,
+        // `Int`'s own natives alone (#1283): not a method of another
+        // name's, such as an extension's `Int#&`, which a compound
+        // assignment's `BinOp` may name.
+        FastOp::BitAnd | FastOp::BitOr | FastOp::BitXor | FastOp::Shl | FastOp::Shr
+            if lhs == Num::Int && rhs == Num::Int && m.native_key.is_some() =>
+        {
+            Some(Num::Int)
+        }
         _ => return None,
     };
     Some(BinTypes { lhs, rhs, result })

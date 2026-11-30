@@ -2333,6 +2333,55 @@ impl<B: Builder> Gen<'_, B> {
         }
     }
 
+    /// `x << n` (`left`) or `x >> n` on two unboxed `Int`s, as the
+    /// natives do them (`Int#<<`'s `int_shl`, `Int#>>`): `(result,
+    /// overflowed)`, the result meaningful when not overflowed. Both are
+    /// a shift by a "left count" `l`: `n` for `<<`, `-n` for `>>` (a
+    /// negative count shifts the other way; `-i64::MIN` saturates to
+    /// `i64::MAX`, as the natives' `checked_neg().unwrap_or(MAX)`):
+    /// - `l >= 0`: `x << l`, overflowing when shifting it back does not
+    ///   give `x`, or when `l >= 64` and `x != 0` (0 shifted is 0);
+    /// - `l < 0`: `x >> -l`, arithmetic, `-l` past 63 giving what 63
+    ///   gives (0 or -1).
+    ///
+    /// No shift instruction sees a count outside 0..63 on any path,
+    /// selected or not (LLVM's out-of-range shift is poison): each count
+    /// is clamped first, as its comment says.
+    fn int_shift(&mut self, left: bool, x: B::Value, n: B::Value) -> (B::Value, B::Value) {
+        let zero = self.b.iconst(Ty::I64, 0);
+        let max = self.b.iconst(Ty::I64, i64::MAX);
+        let c63 = self.b.iconst(Ty::I64, 63);
+        let sat_neg = |g: &mut Self, v: B::Value| {
+            let neg = g.b.isub(zero, v);
+            let is_min = g.b.icmp_imm(IntCC::Equal, v, i64::MIN);
+            g.b.select(is_min, max, neg)
+        };
+        let l = if left { n } else { sat_neg(self, n) };
+        let l_neg = self.b.icmp_imm(IntCC::SignedLessThan, l, 0);
+        let l_big = self.b.icmp_imm(IntCC::SignedGreaterThan, l, 63);
+        // The left shift's count: `l` clamped to 0..63 (0 when `l < 0`,
+        // 63 past it; `l_big` is checked apart).
+        let lc = self.b.select(l_big, c63, l);
+        let lc = self.b.select(l_neg, zero, lc);
+        let shifted = self.b.ishl(x, lc);
+        // (Shifted back by the same clamped count.)
+        let back = self.b.sshr(shifted, lc);
+        let lost = self.b.icmp(IntCC::NotEqual, back, x);
+        let x_nonzero = self.b.icmp_imm(IntCC::NotEqual, x, 0);
+        let too_far = self.b.band(l_big, x_nonzero);
+        let left_bad = self.b.bor(lost, too_far);
+        let l_pos = self.b.icmp_imm(IntCC::SignedGreaterThanOrEqual, l, 0);
+        let overflow = self.b.band(l_pos, left_bad);
+        // The right shift's count: `-l` clamped to 0..63 (0 when
+        // `l >= 0`, 63 past it).
+        let r = sat_neg(self, l);
+        let r_big = self.b.icmp_imm(IntCC::SignedGreaterThan, r, 63);
+        let rc = self.b.select(r_big, c63, r);
+        let rc = self.b.select(l_pos, zero, rc);
+        let right = self.b.sshr(x, rc);
+        (self.b.select(l_neg, right, shifted), overflow)
+    }
+
     /// Raise `kind` (`layout::RAISE_*`) at instruction `index` of `block`,
     /// as the instruction would: through the block's handler, if any
     /// (which reads the homes of what is live), or out of the function.
@@ -4422,6 +4471,21 @@ impl<B: Builder> Gen<'_, B> {
                             }
                             FastOp::Mul => {
                                 let (r, overflow) = self.b.smul_overflow(x, y);
+                                let ok = self.b.create_block();
+                                let bad = self.b.create_block();
+                                self.b.brif(overflow, bad, &[], ok, &[]);
+                                self.b.switch_to_block(bad);
+                                self.raise_here(L::RAISE_OVERFLOW, block, index, unwind);
+                                self.b.switch_to_block(ok);
+                                r
+                            }
+                            // `Int`'s bit operators (#1283): they cannot
+                            // overflow.
+                            FastOp::BitAnd => self.b.band(x, y),
+                            FastOp::BitOr => self.b.bor(x, y),
+                            FastOp::BitXor => self.b.bxor(x, y),
+                            FastOp::Shl | FastOp::Shr => {
+                                let (r, overflow) = self.int_shift(*op == FastOp::Shl, x, y);
                                 let ok = self.b.create_block();
                                 let bad = self.b.create_block();
                                 self.b.brif(overflow, bad, &[], ok, &[]);
