@@ -1,0 +1,31 @@
+# A block suspended inside a method's first `yield`, whose caller is on
+# that call's stack (#1278), resumed perhaps on another worker, and the
+# same method re-entered from inside the block: each task's sum is its
+# own, however the tasks are scheduled.
+
+def once(&: (Int) -> Int) -> Int = yield(1)
+
+def depth(n: Int) -> Int
+  return n if n == 0
+  once do |x|
+    Task.yield
+    depth(n - 1) + x
+  end
+end
+
+tasks = (1..8).map do |t|
+  Task.spawn do
+    s = 0
+    i = 0
+    while i < 100
+      s += once do |x|
+        Task.yield
+        x + t
+      end
+      s += depth(3)
+      i += 1
+    end
+    s
+  end
+end
+p tasks.map(&:await)

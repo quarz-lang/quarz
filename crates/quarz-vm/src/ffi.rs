@@ -1069,14 +1069,33 @@ pub unsafe extern "C" fn qz_yield(
         let r = *arg_regs.add(i);
         args.push((*regs.add(r as usize)).fast_clone());
     }
-    // The block's caller is built on the first yield and reused (`None`
-    // when the block needs the general path).
-    let caller = act
-        .yield_caller
-        .get_or_init(|| rt.block_caller_into(block, crate::vm::YieldCache::place));
-    let r = match caller {
-        Some(c) => c.call(&args),
-        None => rt.call_block(block, args),
+    // The first yield's caller is made on this stack and dropped after
+    // the call (#1278): a method yielding once per call pays no box. From
+    // the second on, it is built in a box and reused (`None` when the
+    // block needs the general path).
+    let r = if act.yield_caller.take_first() {
+        let mut slot = std::mem::MaybeUninit::<crate::vm::BlockCaller>::uninit();
+        match rt.block_caller_into(block, || slot.as_mut_ptr()) {
+            Some(c) => {
+                // SAFETY: `block_caller_into` wrote the caller in `slot`;
+                // nothing keeps its address past this call.
+                let r = (*c).call(&args);
+                std::ptr::drop_in_place(c);
+                r
+            }
+            None => {
+                act.yield_caller.set_generic();
+                rt.call_block(block, args)
+            }
+        }
+    } else {
+        match act
+            .yield_caller
+            .get_or_init(|| rt.block_caller_into(block, crate::vm::YieldCache::place))
+        {
+            Some(c) => c.call(&args),
+            None => rt.call_block(block, args),
+        }
     };
     match r {
         Ok(v) => {
