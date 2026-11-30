@@ -204,7 +204,69 @@ impl Function {
                     ..
                 } => facts.uses.push((*depth, *slot)),
                 Inst::MakeBlock { func, .. } => facts.blocks.push(*func),
-                _ => {}
+                // (No wildcard: a new instruction that names a frame, or
+                // makes a closure of it, is added above, and `demote` in
+                // `quarz-lower` rewrites it; the verifier and `demote`'s
+                // own check read frames through this function.)
+                Inst::OwnedCall { .. }
+                | Inst::LoadConst { .. }
+                | Inst::Move { .. }
+                | Inst::Take { .. }
+                | Inst::SelfRef { .. }
+                | Inst::Arg { .. }
+                | Inst::HasArg { .. }
+                | Inst::BlockParam { .. }
+                | Inst::FieldGet { .. }
+                | Inst::FieldTake { .. }
+                | Inst::FieldSet { .. }
+                | Inst::FieldGetByName { .. }
+                | Inst::ConstGet { .. }
+                | Inst::ClassRef { .. }
+                | Inst::VariantSingleton { .. }
+                | Inst::Call { .. }
+                | Inst::IsNil { .. }
+                | Inst::BinOp { .. }
+                | Inst::Not { .. }
+                | Inst::CaseEq { .. }
+                | Inst::Equal { .. }
+                | Inst::ClassIsA { .. }
+                | Inst::ClassIs { .. }
+                | Inst::IsA { .. }
+                | Inst::As { .. }
+                | Inst::MethodRef { .. }
+                | Inst::SymbolProc { .. }
+                | Inst::MakeArray { .. }
+                | Inst::MakeHash { .. }
+                | Inst::MakeRange { .. }
+                | Inst::MakeRegexp { .. }
+                | Inst::Interpolate { .. }
+                | Inst::ToSym { .. }
+                | Inst::IsArray { .. }
+                | Inst::IsHash { .. }
+                | Inst::IsObject { .. }
+                | Inst::ToArray { .. }
+                | Inst::Len { .. }
+                | Inst::ArrayGet { .. }
+                | Inst::ArraySlice { .. }
+                | Inst::ArrayGetReg { .. }
+                | Inst::ArrayNewWords { .. }
+                | Inst::ArrayPushWord { .. }
+                | Inst::ArrayIndex { .. }
+                | Inst::BytesIndex { .. }
+                | Inst::ArrayWords { .. }
+                | Inst::ArrayGetWord { .. }
+                | Inst::ArraySliceReg { .. }
+                | Inst::ArrayPush { .. }
+                | Inst::ClearRegs { .. }
+                | Inst::Release { .. }
+                | Inst::ObjectFields { .. }
+                | Inst::HashGetSym { .. }
+                | Inst::HashRest { .. }
+                | Inst::CatchException { .. }
+                | Inst::CatchAny { .. }
+                | Inst::Rescuing { .. }
+                | Inst::MarkUsable { .. }
+                | Inst::NoMatch { .. } => {}
             }
         }
         facts.uses.sort_unstable();
@@ -535,6 +597,11 @@ pub enum Inst {
     BlockParam {
         dst: Reg,
     },
+    /// Slot `slot` of the frame `depth` frames up (0: the function's
+    /// own, or its closure's for a block without one). An instruction
+    /// naming a frame (this, `FrameSet`, `VarLoc::Frame`) is read by
+    /// `Function::frame_facts`, whose match lists every instruction: a
+    /// new form goes there and into `quarz-lower`'s `demote` (#1285).
     FrameGet {
         dst: Reg,
         depth: u32,

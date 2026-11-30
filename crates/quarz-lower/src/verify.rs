@@ -90,6 +90,15 @@ pub fn check_from(functions: &[Function], base: FuncId, world: &RtWorld, stage: 
     let nfuncs = base as usize + functions.len();
     for (i, f) in functions.iter().enumerate() {
         let id = base as usize + i;
+        if let Some(what) = frame_violation(f) {
+            let mut dump = String::new();
+            quarz_ir::dump::dump_function(&mut dump, id as u32, f);
+            panic!(
+                "QIR verifier: {} after {}: {what}\n{dump}",
+                f.name,
+                stage.name()
+            );
+        }
         let found = verify(f, world, nfuncs, stage);
         if let Some(v) = found.first() {
             let mut dump = String::new();
@@ -450,12 +459,6 @@ impl Checker<'_> {
         match inst {
             Inst::LoadConst { idx, .. } if *idx as usize >= f.consts.len() => {
                 bad.push(format!("constant {idx} out of range"))
-            }
-            // (A function without a frame of its own uses its creator's.)
-            Inst::FrameGet { depth: 0, slot, .. } | Inst::FrameSet { depth: 0, slot, .. }
-                if f.frame_size > 0 && *slot >= f.frame_size =>
-            {
-                bad.push(format!("frame slot {slot} of {}", f.frame_size))
             }
             Inst::FieldGet {
                 class: c, index, ..
@@ -1215,6 +1218,27 @@ impl<'a> Defs<'a> {
         out.dedup();
         out
     }
+}
+
+/// A frame access `f` cannot make, whatever instruction carries it
+/// (`Function::frame_facts` lists them all): a slot of its own frame
+/// past its size, or one at all in a method without a frame (a method
+/// has no frame around it; a block without one uses its closure's, and
+/// a REPL input the session's). What a pass that drops a frame
+/// (`demote`) must not leave behind.
+fn frame_violation(f: &Function) -> Option<String> {
+    let method = matches!(f.kind, FuncKind::Method(_));
+    f.frame_facts().uses.into_iter().find_map(|(depth, slot)| {
+        if depth != 0 {
+            None
+        } else if f.frame_size > 0 && slot >= f.frame_size {
+            Some(format!("frame slot {slot} of {}", f.frame_size))
+        } else if f.frame_size == 0 && method {
+            Some(format!("frame slot {slot} of a method without a frame"))
+        } else {
+            None
+        }
+    })
 }
 
 /// Whether running `inst` may end in a flow a handler catches: anything

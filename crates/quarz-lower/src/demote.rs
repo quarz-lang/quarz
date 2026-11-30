@@ -17,7 +17,8 @@
 //!
 //! **The rewrite**, all or nothing per function: slot `s` gets register
 //! `r_s`, above the function's (in slot order),
-//! - set to nil on entry, as the frame's slots are made: so every
+//! - set to nil on entry (after its leading `Arg`s), as the frame's
+//!   slots are made: so every
 //!   `Release` of it reads a defined value on every path (a function
 //!   whose entry block is reached again, by a jump or a handler, keeps
 //!   its frame);
@@ -102,6 +103,18 @@ fn demotable(f: &Function) -> bool {
 }
 
 fn demote(f: &mut Function) {
+    // What the rewrite must leave: the accesses past the function's own
+    // frame, one depth down, and no other (`frame_facts` lists every
+    // instruction, so a form this pass does not know shows here).
+    let mut expected: Vec<(u32, u32)> = f
+        .frame_facts()
+        .uses
+        .into_iter()
+        .filter(|&(d, _)| d > 0)
+        .map(|(d, s)| (d - 1, s))
+        .collect();
+    expected.sort_unstable();
+    expected.dedup();
     let base = f.nregs;
     let n = f.frame_size;
     f.nregs += n;
@@ -194,16 +207,37 @@ fn demote(f: &mut Function) {
             (f.consts.len() - 1) as u32
         }
     };
+    // (After the entry's leading argument reads, which the lowering puts
+    // first: no reader of the prologue then sees anything new before
+    // them, and each register is still set before any instruction that
+    // could read it, a frame slot being written only after its
+    // parameter's `Arg`.)
     let entry = &mut f.blocks[0];
-    let line = entry.lines.first().copied().unwrap_or(entry.term_line);
+    let at = entry
+        .insts
+        .iter()
+        .take_while(|i| {
+            matches!(
+                i,
+                Inst::Arg { .. } | Inst::HasArg { .. } | Inst::BlockParam { .. }
+            )
+        })
+        .count();
+    let line = entry.lines.get(at).copied().unwrap_or(entry.term_line);
     for slot in (0..n).rev() {
         entry.insts.insert(
-            0,
+            at,
             Inst::LoadConst {
                 dst: reg(slot),
                 idx: nil,
             },
         );
-        entry.lines.insert(0, line);
+        entry.lines.insert(at, line);
     }
+    assert_eq!(
+        f.frame_facts().uses,
+        expected,
+        "`{}`: a frame access `demote` does not rewrite (#1285)",
+        f.name
+    );
 }
