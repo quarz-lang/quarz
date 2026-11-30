@@ -1,0 +1,4 @@
+["Hash#[]", "compared 2 with 1"]
+["Hash#key?", "compared 2 with 1"]
+["Set#include?", "compared 2 with 1"]
+"one"
