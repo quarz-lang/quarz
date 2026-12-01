@@ -485,6 +485,154 @@ pub enum StrPiece {
 pub const BLOCK_ONLY_DURING_CALL: &[&str] =
     &["Task.uncancellable", "Task::Local#with", "Atom#update"];
 
+/// The standard library's natives declared with an anonymous block (`&:`),
+/// each read and found to keep no reference to its block beyond its call
+/// (#1299; a cog's are not here, #1323): it
+/// stores it in no value, receiver, error, registry or task that outlives
+/// the call, and hands it only to code that keeps none either. The
+/// checker trusts a `&:` native not to keep its block
+/// (`MethodInfo::may_keep_block`); a test (`quarz-cli`'s `builtins.rs`,
+/// over the methods the checker declares) fails
+/// for a native declared `&:` that is not here, and for one here that is
+/// not declared so. `BLOCK_ONLY_DURING_CALL` (below, the stricter list
+/// compiled code's stack closures need) is a subset.
+///
+/// A native added here is read for every road first: a store, a task
+/// (`spawn_task`), a lazy value it returns (an `Enumerator` is made from
+/// the receiver, method name and arguments, never the block), an error,
+/// and every function it hands the block to.
+pub const KEEPS_NO_BLOCK: &[&str] = &[
+    // Iterators over the receiver's elements (or a counter, a channel, a
+    // directory, a file's lines, `loop`): the block is called through
+    // `repeated_block` or `each_value`, both bound to the call; without a
+    // block the native returns an `Enumerator` of the receiver, the
+    // method's name and its arguments, which holds no block.
+    "Array#each",
+    "Array#reverse_each",
+    "Array::Builder#each_with_index",
+    "Array#each_index",
+    "Array::Builder#each",
+    "Bytes#each",
+    "Bytes#each_byte",
+    "Channel#each",
+    "Dir.each_child",
+    "Enumerable#each_with_index_pairs",
+    "File.each_line",
+    "File.foreach",
+    "Float#step",
+    "Hash#each",
+    "Hash#each_key",
+    "Hash#each_pair",
+    "Hash#each_value",
+    "Hash::Builder#each",
+    "Hash::Builder#each_key",
+    "Hash::Builder#each_pair",
+    "Hash::Builder#each_value",
+    "IO#each_line",
+    "Int#downto",
+    "Int#step",
+    "Int#times",
+    "Int#upto",
+    "Kernel#loop",
+    "Range#each",
+    "Range#reverse_each",
+    "Range#step",
+    "Set#each",
+    "Set::Builder#each",
+    "String#each_byte",
+    "String#each_char",
+    "String#each_grapheme",
+    "String#each_line",
+    "String#upto",
+    // An enumerator's iteration: the block is handed to the method the
+    // enumerator was made from (`Interp::send`), which is one of the
+    // natives above or a method `Enumerable` declares `&:` (`each`,
+    // `map`, `each_with_index`, `each_slice`, `each_cons`), whose
+    // overrides may not name their block.
+    "Enumerator#each",
+    "Enumerator#with_index",
+    // Searching and ordering: the block is called during the call (once,
+    // or through `repeated_block` in a search or a sort) and its results
+    // compared; nothing of it is kept.
+    "Array#bsearch",
+    "Array#fetch",
+    "Array#index",
+    "Array#rindex",
+    "Array::Builder#sort!",
+    "Array::Builder#sort_by!",
+    "Enumerable#max",
+    "Enumerable#min",
+    "Enumerable#sort",
+    "Hash#fetch",
+    "Hash::Builder#fetch",
+    // Text rewriting and scanning: the block is called per match through
+    // `repeated_block` (`scan` clones the block's value into a local,
+    // dropped at the return).
+    "Bytes#gsub",
+    "Bytes#scan",
+    "Bytes#sub",
+    "String#gsub",
+    "String#scan",
+    "String#sub",
+    // Builders: the block is called once with a fresh builder, whose
+    // contents are the result; the builder never holds the block.
+    "Array.build",
+    "Bytes.build",
+    "Hash.build",
+    "Set.build",
+    "String.build",
+    // Collections and builders filled or filtered by the block: it is
+    // called per element through `repeated_block`, and its results, not
+    // the block, are stored (in the receiver for the `!` forms).
+    "Array#map",
+    "Array#select",
+    "Array.new",
+    "Array::Builder#delete_if",
+    "Array::Builder#keep_if",
+    "Array::Builder#map!",
+    "Array::Builder#reject!",
+    "Array::Builder#select!",
+    "Hash#merge",
+    "Hash#reject",
+    "Hash#select",
+    "Hash#transform_keys",
+    "Hash#transform_values",
+    "Hash#update",
+    "Hash::Builder#delete_if",
+    "Hash::Builder#keep_if",
+    "Hash::Builder#merge!",
+    "Hash::Builder#reject!",
+    "Hash::Builder#select!",
+    "Hash::Builder#transform_values!",
+    "Hash::Builder#update",
+    "Set::Builder#delete_if",
+    "Set::Builder#keep_if",
+    "Set::Builder#reject!",
+    "Set::Builder#select!",
+    "Set#reject",
+    "Set#select",
+    // A resource or a receiver for the block's run: called once
+    // (`call_block`, `call_block_on`), the resource closed or the
+    // directory restored after it.
+    "Dir.chdir",
+    "File.open",
+    "Object#instance_exec",
+    "UNIXSocket.open",
+    // Concurrency: the block runs during the call, in the calling task
+    // (`Channel.select`'s handler blocks are named, and the selector lets
+    // them go when the select is over); `Task.timeout` runs it in a task
+    // of its own whose coroutine alone holds it, and waits that task out,
+    // timed out or not, before it returns.
+    "Atom#update",
+    "Channel.select",
+    "Channel.select_loop",
+    "Task.__contain",
+    "Task.scope",
+    "Task.timeout",
+    "Task.uncancellable",
+    "Task::Local#with",
+];
+
 /// Operators of `Int` and `Float` with an inline implementation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FastOp {

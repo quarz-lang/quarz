@@ -301,6 +301,54 @@ fn impure_twins_decline_at_compile_time() {
     }
 }
 
+/// #1299: the checker trusts a native declared with an anonymous block
+/// (`&:`) not to keep it (`MethodInfo::may_keep_block`). Every such
+/// native of the prelude and the standard library, as the checker
+/// declares them (overrides, extensions and every modifier included),
+/// was read for it and is listed in `quarz_ir::KEEPS_NO_BLOCK`; every
+/// key listed there is such a native, registered; and
+/// `BLOCK_ONLY_DURING_CALL` is a subset.
+#[test]
+fn every_native_declared_with_an_anonymous_block_was_read_for_it() {
+    let prelude = quarz_syntax::parse(quarz_types::PRELUDE_SOURCE).program;
+    let all_std: Vec<&str> = quarz_types::STD_MODULES.iter().map(|(n, _)| *n).collect();
+    let (state, _) = quarz_types::std_state(&prelude, &all_std);
+    let world = &state.world;
+    let mut declared: Vec<String> = world
+        .methods
+        .iter()
+        .filter(|m| m.is_native && m.block.as_ref().is_some_and(|(n, _)| n == "&"))
+        .map(|m| m.native_key(world))
+        .collect();
+    declared.sort();
+    declared.dedup();
+    let unread: Vec<&String> = declared
+        .iter()
+        .filter(|k| !quarz_ir::KEEPS_NO_BLOCK.contains(&k.as_str()))
+        .collect();
+    assert!(
+        unread.is_empty(),
+        "a native declared with an anonymous block (`&:`) is trusted to keep no reference to it: read its code for every road (a store, a task, a lazy value, an error, what it hands the block to) and list it in `quarz_ir::KEEPS_NO_BLOCK`, or name its block (`&blk`) if it keeps it: {unread:?}"
+    );
+    let registered: Vec<&str> = quarz_vm::natives::symbols()
+        .iter()
+        .flat_map(|m| m.keys().copied())
+        .collect();
+    for k in quarz_ir::KEEPS_NO_BLOCK {
+        assert!(registered.contains(k), "{k} in KEEPS_NO_BLOCK is no native");
+        assert!(
+            declared.iter().any(|d| d == k),
+            "{k} in KEEPS_NO_BLOCK is not declared with an anonymous block"
+        );
+    }
+    for k in quarz_ir::BLOCK_ONLY_DURING_CALL {
+        assert!(
+            quarz_ir::KEEPS_NO_BLOCK.contains(k),
+            "{k} is in BLOCK_ONLY_DURING_CALL but not in KEEPS_NO_BLOCK"
+        );
+    }
+}
+
 /// Each native of `quarz_ir::live::NE_NEGATES_EQ` answers `Value::eq`'s
 /// answer for a receiver of its class, and `Object#!=` (`obj_ne`) there is
 /// its negation (#795): what lets the lowering rewrite `x != y` into that
