@@ -1913,6 +1913,14 @@ impl Checker {
         };
         match (given, &s.block) {
             (None, Some(_)) if !s.block_optional => return false,
+            // `init` only yields to the block it takes (`&:`), so a caller
+            // passes one it trusts not to be kept: an `initialize` that may
+            // keep it does not take it (#1328).
+            (Some(_), Some(_))
+                if init.is_some_and(|p| !p.may_keep_block()) && s.may_keep_block() =>
+            {
+                return false
+            }
             (Some((_, a)), Some((_, b)))
                 if !(a == b || self.world.is_subtype(a, b))
                     || (given_optional && !s.block_optional) =>
@@ -2525,6 +2533,16 @@ impl Checker {
                                 cname.clone()
                             }
                         });
+                    // (Refused for keeping a block `init` only yields to,
+                    // #1328: said so.)
+                    let kept = match (init.map(|i| self.world.method(i)), &s.block) {
+                        (Some(p), Some((name, _)))
+                            if p.block.is_some() && !p.may_keep_block() && s.may_keep_block() =>
+                        {
+                            format!(" (it keeps its block, `&{name}`, which `{iname}#initialize` only yields to, `&:`, and `new` passes it as such: take it `&:`)")
+                        }
+                        _ => String::new(),
+                    };
                     // (Generated, docs/14 §5: reported at the statement.)
                     let what = {
                         let oname = &self.world.class(s.owner).name;
@@ -2546,13 +2564,13 @@ impl Checker {
                             if from_extension && !via_extension && !pinned {
                                 // (Bound statically: a class method of the
                                 // class's own does not replace it, #526.)
-                                format!("{what} does not take the arguments of {new_in} in the extension's `{cname}{sep}{mname}`, which runs for `{sname}` wherever it is called (an extension's method is bound statically, so a class method of `{sname}`'s own does not replace it): keep the parameters of `{iname}#initialize`, their names and whether they are optional (adding only optional ones), or build `{sname}` outside the extension")
+                                format!("{what}{kept} does not take the arguments of {new_in} in the extension's `{cname}{sep}{mname}`, which runs for `{sname}` wherever it is called (an extension's method is bound statically, so a class method of `{sname}`'s own does not replace it): keep the parameters of `{iname}#initialize`, their names and whether they are optional (adding only optional ones), or build `{sname}` outside the extension")
                             } else if via_extension || pinned {
                                 // (Witnesses are fixed: a subclass's own class
                                 // method does not replace one, #504.)
-                                format!("{what} does not take the arguments of {new_in} in `{cname}{sep}{mname}`, which runs for `{sname}` through its conformance by an extension: keep the parameters of `{iname}#initialize`, their names and whether they are optional (adding only optional ones), or make `{sname}` conform on its own (its own `include` of the module)")
+                                format!("{what}{kept} does not take the arguments of {new_in} in `{cname}{sep}{mname}`, which runs for `{sname}` through its conformance by an extension: keep the parameters of `{iname}#initialize`, their names and whether they are optional (adding only optional ones), or make `{sname}` conform on its own (its own `include` of the module)")
                             } else {
-                                format!("{what} does not take the arguments of {new_in} in `{cname}{sep}{mname}`, which `{sname}` inherits: keep the parameters of `{iname}#initialize`, their names and whether they are optional (adding only optional ones), or override `{}{mname}` in `{sname}`", if singleton { "self." } else { "" })
+                                format!("{what}{kept} does not take the arguments of {new_in} in `{cname}{sep}{mname}`, which `{sname}` inherits: keep the parameters of `{iname}#initialize`, their names and whether they are optional (adding only optional ones), or override `{}{mname}` in `{sname}`", if singleton { "self." } else { "" })
                             },
                             s.span,
                         ),
