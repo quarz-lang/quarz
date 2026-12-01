@@ -2135,6 +2135,29 @@ impl<'src> Parser<'src> {
                     span,
                 );
             }
+            // `|@x|` would read as assigning the field, as a method's
+            // `@x` parameter does; it never did (#1320).
+            if p.assigns_ivar {
+                let span = p.span;
+                let (what, form) = if block {
+                    (
+                        "a block's",
+                        format!("`|{}| @{} = {}`", p.name, p.name, p.name),
+                    )
+                } else {
+                    (
+                        "a lambda's",
+                        format!("`->({}) {{ @{} = {} }}`", p.name, p.name, p.name),
+                    )
+                };
+                self.error_at(
+                    format!(
+                        "{what} parameter cannot be `@{}`: a field is assigned from a method's parameter only; write {form}",
+                        p.name
+                    ),
+                    span,
+                );
+            }
         }
     }
 

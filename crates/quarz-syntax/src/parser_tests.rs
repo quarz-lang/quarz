@@ -923,6 +923,35 @@ fn block_parameter_defaults_end_at_the_pipe() {
     assert_eq!(sexp("a | b"), "(call (call _ a) | (call _ b))");
 }
 
+#[test]
+fn a_block_or_lambda_parameter_cannot_be_a_field() {
+    // `@x` on a parameter assigns the field in a method's parameter list
+    // only (#1320): a block's or a lambda's, a `def_initialize` block's
+    // included, is an error at the parameter.
+    let block = |x: &str| {
+        format!("a block's parameter cannot be `@{x}`: a field is assigned from a method's parameter only; write `|{x}| @{x} = {x}`")
+    };
+    for (src, x) in [
+        ("f { |@x| x }", "x"),
+        ("f { |@x: Int| x }", "x"),
+        ("f do |a, @k| a end", "k"),
+        ("class C\n  static def self.gen -> Void\n    def_initialize(:n) do |@m: String|\n    end\n  end\nend", "m"),
+    ] {
+        let errs = errors(src);
+        assert!(errs.len() == 1 && errs[0].contains(&block(x)), "{src}: {errs:?}");
+    }
+    // (`-> @x { }` is no lambda at all: its parameters without
+    // parentheses are names.)
+    let errs = errors("l = ->(@x: Int) { x }");
+    assert!(
+        errs.len() == 1
+            && errs[0].contains("a lambda's parameter cannot be `@x`: a field is assigned from a method's parameter only; write `->(x) { @x = x }`"),
+        "{errs:?}"
+    );
+    // A method's `@x` parameter is as before.
+    assert!(errors("class C\n  var @x: Int = 0\n  def set(@x: Int); end\nend").is_empty());
+}
+
 fn warnings(src: &str) -> Vec<String> {
     parse(src)
         .diagnostics
