@@ -487,23 +487,23 @@ fn decimal_mixes_with_no_float_and_orders_only_decimals() {
     assert!(!err.contains("mix.qz:5:"), "{err}");
 }
 
-/// `JSON.generate`'s protocol (#1333, decided 2026-12-01): warned, a
+/// `JSON.generate`'s protocol (#1333, decided 2026-12-01). Warned: a
 /// `to_json` a class or module declares itself, taking no required
-/// argument, that is no class's witness for the generator (a class not
-/// including `JSON::Serializable`; a module not including it; a `Decimal`
-/// subclass, written as a `Decimal`), and a class conforming that the
-/// generator does not write by `to_json` (a conditional extension's
-/// conformance, or witness over an inherited conformance, #1340; a
-/// built-in value class). Not warned: an including class's
-/// optional-parameter `to_json` (it implements the requirement), a
-/// module's `to_json` that is an including class's witness, a superclass's
-/// that is a subclass's, an including module, a `to_json` with a required
-/// argument, a class method, an extension's own `to_json` (it takes no
-/// part in dynamic dispatch), a module's reached by `super` from a called
-/// one, a generated `to_json` that is a witness (a generated one that is
-/// not is warned at the statement), a subclass of a conditionally
-/// conforming class whose arguments meet the bound, nor anything without
-/// `json`. Each warning is in the file of what it names.
+/// argument, whose owner is not a `JSON::Serializable` (a class not
+/// including it, a module not including it, a `Decimal` subclass, a module
+/// an including class includes, a superclass of an including class: the
+/// generator calls it only through a class including the module); and a
+/// class conforming that the generator does not write by `to_json` (a
+/// conditional extension's conformance, or witness over an inherited
+/// conformance, #1340; a built-in value class). Not warned: an including
+/// class's optional-parameter `to_json` (it implements the requirement),
+/// an including module's (reached by `super` or not), an including
+/// abstract-free module, a `to_json` with a required argument, a class
+/// method, an extension's own `to_json` (it takes no part in dynamic
+/// dispatch), a generated `to_json` of an including class (one of a class
+/// not including it is warned at the statement), a subclass of a
+/// conditionally conforming class whose arguments meet the bound, nor
+/// anything without `json`. Each warning is in the file of what it names.
 #[test]
 fn a_to_json_json_generate_does_not_call_is_warned() {
     let dir = std::env::temp_dir().join(format!("quarz-json-hooks-{}", std::process::id()));
@@ -593,16 +593,18 @@ end
 "#,
     );
     for expected in [
-        "hooks.qz:3:3: warning: `Plain#to_json` is not called by `JSON.generate`, which calls `to_json` only on objects of classes including the standard library's `JSON::Serializable`: include it in `Plain` to have it called",
-        "hooks.qz:6:12: warning: `Loose#to_json` is not called by `JSON.generate`, which calls `to_json` only on objects of classes including the standard library's `JSON::Serializable`: include it in `Loose` to have it called",
-        "hooks.qz:9:12: warning: `D2#to_json` is not called by `JSON.generate`, which writes `D2` objects as `Decimal`s: include the standard library's `JSON::Serializable` in `D2` to have it called",
+        "hooks.qz:3:3: warning: `Plain#to_json`: `Plain` is not a `JSON::Serializable`, so `JSON.generate` does not call it on `Plain` objects (it is called only through a class that includes the standard library's `JSON::Serializable`); include it in `Plain`",
+        "hooks.qz:6:12: warning: `Loose#to_json`: `Loose` is not a `JSON::Serializable`",
+        "hooks.qz:9:12: warning: `D2#to_json`: `D2` is not a `JSON::Serializable`",
+        "hooks.qz:33:3: warning: `Shown#to_json`: `Shown` is not a `JSON::Serializable`",
+        "hooks.qz:40:3: warning: `Sup#to_json`: `Sup` is not a `JSON::Serializable`",
         "hooks.qz:15:1: warning: `JSON.generate` does not call `to_json` on `G` objects: whether one is a `JSON::Serializable`, or which `to_json` it has, depends on a conditional extension's bounds, which the run time does not test",
         "hooks.qz:58:1: warning: `JSON.generate` does not call `to_json` on `Q` objects: whether one is a `JSON::Serializable`, or which `to_json` it has, depends on a conditional extension's bounds, which the run time does not test",
         "hooks.qz:62:1: warning: `JSON.generate` writes `Int` values itself whatever they include: it does not call `to_json` on them",
     ] {
         assert!(err.contains(expected), "{expected}\n{err}");
     }
-    assert_eq!(err.matches("warning:").count(), 6, "{err}");
+    assert_eq!(err.matches("warning:").count(), 8, "{err}");
     // In the file of what they name (a required one), a `to_json` a
     // `static` statement generates as a written one, and one reached by
     // `super` from an including class's not warned.
@@ -641,8 +643,8 @@ end
 "#,
     );
     for expected in [
-        "lib.qz:2:3: warning: `LibNo#to_json` is not called by `JSON.generate`",
-        "main.qz:4:3: warning: `GenNo#to_json` is not called by `JSON.generate`",
+        "lib.qz:2:3: warning: `LibNo#to_json`: `LibNo` is not a `JSON::Serializable`",
+        "main.qz:4:3: warning: `GenNo#to_json`: `GenNo` is not a `JSON::Serializable`",
     ] {
         assert!(err.contains(expected), "{expected}\n{err}");
     }

@@ -1198,6 +1198,23 @@ fn generate(
                 out.push_str(&interp.to_s(&r)?);
                 return Ok(());
             }
+            // In a compile-time run, a class that is a `JSON::Serializable`
+            // by its declarations but whose `to_json` a later statement is
+            // still to generate (its witness row has none yet): an error,
+            // as a call of a method without its body is, never its fields.
+            if interp.reflect.borrow().is_some() {
+                if let Some(req) = (quarz_ir::STD_METHOD_IDS.iter())
+                    .position(|e| e.0 == "JSON::Serializable#to_json")
+                    .and_then(|i| world.std_method_ids.get(i).copied().flatten())
+                {
+                    if world.witness_row(o.class, req) == Some(None) {
+                        return Err(interp.err_compile_time(&format!(
+                            "`to_json` of `{}` has no body at compile time: `JSON.generate` writes a `JSON::Serializable` by it, which a later `static` statement generates (docs/14)",
+                            class.name
+                        )));
+                    }
+                }
+            }
             // The standard library's classes the generator writes itself
             // (`quarz_ir::JSON_STD_CLASSES`): a `Date` (#884) as
             // `JSON.decode` reads it back, its ISO 8601 text; a `Decimal`
@@ -1239,7 +1256,7 @@ fn generate(
             ));
         }
     }
-    if crate::verify::enabled() && !matches!(v, Value::Object(_)) {
+    if crate::verify::enabled() {
         verify_std_class(interp, v, quarz_ir::JsonWrite::Itself);
     }
     Ok(())
@@ -1250,10 +1267,27 @@ fn generate(
 /// class `quarz_ir::JSON_STD_CLASSES` gives that outcome (or of a cog's
 /// `native class`, refused), the rule the checker reads
 /// (`World::json_written_as`, #1333); else a violation, so that the table
-/// and this match cannot drift apart.
+/// and this match cannot drift apart. An object (written as one) is of
+/// no class the table gives as `Itself` or `Refused`, whose values the
+/// runtime holds itself: one is an object made by an argument-less `new`
+/// of such a class (#1342).
 fn verify_std_class(interp: &Interp, v: &Value, done: quarz_ir::JsonWrite) {
     let world = &interp.program.world;
     let c = interp.class_of(v);
+    if matches!(v, Value::Object(_)) {
+        let listed = (quarz_ir::JSON_STD_CLASSES.iter())
+            .zip(&world.json_native_classes)
+            .find(|(e, id)| {
+                **id == Some(c) && e.2 != quarz_ir::JsonWrite::ItselfUnlessSerializable
+            });
+        if let Some((e, _)) = listed {
+            interp.violated(format!(
+                "`JSON.generate` wrote an object of `{}`, whose values quarz_ir::JSON_STD_CLASSES gives as {:?}, never objects (#1342)",
+                e.1, e.2
+            ));
+        }
+        return;
+    }
     let listed = (quarz_ir::JSON_STD_CLASSES.iter())
         .zip(&world.json_native_classes)
         .find(|(_, id)| **id == Some(c))

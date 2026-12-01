@@ -5349,14 +5349,15 @@ impl<'ast> Declarer<'ast> {
     /// - a method `to_json` a class or a module declares itself (not an
     ///   extension's own method: it takes no part in dynamic dispatch, and
     ///   the generator never called one), an instance method taking no
-    ///   required argument (what could implement the requirement), that
-    ///   no class's witness for the generator (`World::json_witness` over
-    ///   `json_serializable_classes`) is or reaches by `super` (the
-    ///   witness's overridden methods, `World::overrides`, transitively).
-    ///   Not an abstract one in a module conforming itself (it re-declares
-    ///   the requirement), nor one of a class the generator writes by
-    ///   itself unless it includes the module (`Decimal#to_json`, for
-    ///   direct calls; a subclass's is warned).
+    ///   required argument (what could implement the requirement), whose
+    ///   owner is not a `JSON::Serializable`: for a class, for every value
+    ///   (`class_is_a_at_run_time` and `runtime_test_exact`, as the set
+    ///   reads); for a module, one that does not include it. A rule about
+    ///   the owner (decided on #1333 after three rounds of a rule about
+    ///   witnesses), true whoever calls the method: the generator calls a
+    ///   `to_json` only through a class including the module. Not one of a
+    ///   class the generator writes by itself unless it includes the module
+    ///   (`Decimal#to_json`, for direct calls; a subclass's is warned).
     ///
     /// `only`: after a `static` statement generated methods into these
     /// classes (`recheck_classes`), their generated `to_json` methods only
@@ -5370,17 +5371,6 @@ impl<'ast> Declarer<'ast> {
         };
         let std = |w: &World, file: u32| file == 0 || w.std_files.contains(&file);
         let hooked = self.world.json_serializable_classes();
-        // (The witnesses, and what they reach by `super`.)
-        let mut reached: HashSet<MethodId> = HashSet::default();
-        let mut todo: Vec<MethodId> = hooked
-            .iter()
-            .filter_map(|&c| self.world.json_witness(c))
-            .collect();
-        while let Some(m) = todo.pop() {
-            if reached.insert(m) {
-                todo.extend(self.world.overrides(m));
-            }
-        }
         let module = "the standard library's `JSON::Serializable`";
         let mut warnings: Vec<(String, Span, u32)> = Vec::new();
         if only.is_none() {
@@ -5442,6 +5432,9 @@ impl<'ast> Declarer<'ast> {
                     None => places.push((span, file, written, vec![c.name.clone()])),
                 }
             }
+            // (Spans are distinct across files: each unit's positions start
+            // at its own base, `load::unit_base(n) = (n + 1) << 22`, so one
+            // span names one place in one file.)
             for (span, file, written, names) in places {
                 let list = names
                     .iter()
@@ -5462,7 +5455,7 @@ impl<'ast> Declarer<'ast> {
                 warnings.push((message, span, file));
             }
         }
-        // `to_json` methods that no class's witness is or reaches.
+        // `to_json` methods whose owner is not a `JSON::Serializable`.
         for m in &self.world.methods {
             let required = m.params.iter().any(|p| {
                 matches!(p.kind, ParamKind::Positional | ParamKind::KeywordOnly)
@@ -5474,33 +5467,32 @@ impl<'ast> Declarer<'ast> {
                 || m.extension.is_some()
                 || std(&self.world, m.file)
                 || m.owner == ser
-                || reached.contains(&m.id)
                 || only.is_some_and(|cs| m.generated.is_none() || !cs.contains(&m.owner))
             {
                 continue;
             }
             let owner = self.world.class(m.owner);
-            let name = owner.name.clone();
-            let conforms = self.world.ancestor_ids_at_run_time(m.owner).contains(&ser);
-            if m.is_abstract && conforms {
+            let conforms = if matches!(owner.kind, ClassKind::Module) {
+                self.world.ancestor_ids_at_run_time(m.owner).contains(&ser)
+            } else {
+                self.world.class_is_a_at_run_time(m.owner, ser)
+                    && self
+                        .world
+                        .runtime_test_exact(m.owner, &self.world.own_args(m.owner), ser)
+            };
+            let native_own = matches!(
+                self.world.json_written_as(m.owner),
+                Some((n, quarz_ir::JsonWrite::ItselfUnlessSerializable)) if n == m.owner
+            );
+            if conforms || native_own {
                 continue;
             }
-            let as_class = match self.world.json_written_as(m.owner) {
-                Some((n, quarz_ir::JsonWrite::ItselfUnlessSerializable)) if n == m.owner => {
-                    continue
-                }
-                Some((n, _)) if !matches!(owner.kind, ClassKind::Module) => Some(n),
-                _ => None,
-            };
-            let message = if let Some(n) = as_class {
-                let n = self.world.class(n).name.clone();
-                format!("`{name}#to_json` is not called by `JSON.generate`, which writes `{name}` objects as `{n}`s: include {module} in `{name}` to have it called")
-            } else if conforms {
-                format!("`{name}#to_json` is not called by `JSON.generate`: no class's objects are written by it")
-            } else {
-                format!("`{name}#to_json` is not called by `JSON.generate`, which calls `to_json` only on objects of classes including {module}: include it in `{name}` to have it called")
-            };
-            warnings.push((message, m.span, m.file));
+            let name = owner.name.clone();
+            warnings.push((
+                format!("`{name}#to_json`: `{name}` is not a `JSON::Serializable`, so `JSON.generate` does not call it on `{name}` objects (it is called only through a class that includes {module}); include it in `{name}`"),
+                m.span,
+                m.file,
+            ));
         }
         for (message, span, file) in warnings {
             self.diagnostics
