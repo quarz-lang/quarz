@@ -12,7 +12,7 @@ end
 module ScopeE
   extension Coll
     include Enumerable[Int]
-    def each(&blk: (Int) -> Void) -> Void
+    def each(&: (Int) -> Void) -> Void
       yield 3
       yield 1
       yield 2
@@ -54,7 +54,7 @@ end
 extension G[T <: Int]
   include EMG
   include Enumerable[T]
-  def each(&blk: (T) -> Void) -> Void
+  def each(&: (T) -> Void) -> Void
     yield @v
     yield @v
   end

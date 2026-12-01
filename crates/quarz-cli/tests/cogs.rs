@@ -730,19 +730,22 @@ fn a_cog_class_keeping_its_block_implements_no_anonymous_method_elsewhere() {
     );
     let err = w.fails("app", &["check"]);
     assert!(
-        err.contains("main.qz:6:1: error: `each` cannot keep its block (`&blk`): `Enumerable#each`, which it overrides, only yields to it (`&:`), and callers rely on that (through this extension's `include`)"),
+        err.contains("main.qz:6:1: error: this extension makes `Box::Holder#each`, which keeps its block (`&blk`), run for `Enumerable#each` on `Box::Holder`, which only yields to it (`&:`), and callers rely on that"),
         "the extension's include: {err}"
     );
-    // (`Sub`'s include adds nothing once the extension made `Box::Holder`
-    // an `Enumerable`: the one error is the extension's.)
-    assert_eq!(err.matches(": error:").count(), 1, "{err}");
+    // (`Sub`'s own include makes the pair too, whatever the extension.)
+    assert!(
+        err.contains("main.qz:1:1: error: `Sub` gets `Enumerable#each`"),
+        "{err}"
+    );
+    assert_eq!(err.matches(": error:").count(), 2, "{err}");
     w.write(
         "app/src/main.qz",
         "class Sub < Box::Holder\n  include Enumerable[Int]\nend\n",
     );
     let err = w.fails("app", &["check"]);
     assert!(
-        err.contains("main.qz:1:1: error: `Sub` gets `Enumerable#each`, which only yields to its block (`&:`), and its implementation is the inherited `Box::Holder#each`, which keeps it (`&blk`)"),
+        err.contains("main.qz:1:1: error: `Sub` gets `Enumerable#each`, which only yields to its block (`&:`), and its implementation is `Box::Holder#each`, which keeps it (`&blk`)"),
         "{err}"
     );
 }

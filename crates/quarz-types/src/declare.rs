@@ -1349,7 +1349,6 @@ impl<'ast> Declarer<'ast> {
             self.check_conformance(p);
             self.check_shareable_promise(p.id);
             self.check_variance(p.id);
-            self.check_kept_blocks(p.id);
             self.check_quoted_overrides(p.id);
             self.check_override_returns(p.id);
             self.check_partial_includes(p.id);
@@ -1372,33 +1371,7 @@ impl<'ast> Declarer<'ast> {
         self.check_cog_root_includes();
         self.mark_includer_methods(&modules);
         self.check_extensions_kept_blocks();
-        // An extension's `include` gives its target, and the target's
-        // subclasses, the module's `&:` methods wherever it is active: a
-        // class whose own group does not see the extension (another
-        // cog's) was checked above without it, so it is checked here, with
-        // the extension's group active, at the extension (#1322).
-        for e in &pending_ext {
-            let info = &self.world.extensions[e.id as usize];
-            if info.includes.is_empty() {
-                continue;
-            }
-            let (target, span) = (info.target, info.span);
-            self.file = e.file;
-            *self.world.active_extensions.get_mut() = self.world.group_extensions(e.file);
-            let reached: Vec<ClassId> = (0..self.world.classes.len() as ClassId)
-                .filter(|c| {
-                    self.world.class_is_a(*c, target)
-                        && !self
-                            .world
-                            .group_extensions(self.world.class(*c).file)
-                            .contains(&e.id)
-                })
-                .collect();
-            for c in reached {
-                self.check_kept_blocks_at(c, Some(span));
-            }
-            self.world.active_extensions.get_mut().clear();
-        }
+        self.check_kept_block_pairs();
         self.check_extensions_overrides();
         self.check_extensions_duplicates();
         self.check_extensions_deinitialize();
@@ -3283,9 +3256,11 @@ impl<'ast> Declarer<'ast> {
         (subst, mine_subst)
     }
 
-    /// `check_kept_blocks` for the methods of extensions: an extension's
-    /// method found before its target's own may not keep a block the one
-    /// it hides only yields to.
+    /// The other half of `check_kept_block_pairs`' rule: an extension's
+    /// own method is bound statically, never dispatched (docs/01 §7), so it
+    /// is in no dispatch pair; found before its target's own where the
+    /// extension is active, it may not keep a block the one it hides only
+    /// yields to.
     fn check_extensions_kept_blocks(&mut self) {
         let mut errors = Vec::new();
         for e in &self.world.extensions {
@@ -4873,127 +4848,125 @@ impl<'ast> Declarer<'ast> {
     /// Whether a method may keep its block is part of its signature: an
     /// anonymous block (`&:`) is only yielded to, and a caller relies on
     /// it (a narrowing holds across a call given a block that cannot run
-    /// later). An override cannot name the block (`&blk`) to keep it.
-    fn check_kept_blocks(&mut self, id: ClassId) {
-        self.check_kept_blocks_at(id, None)
-    }
-
-    /// `check_kept_blocks` of a class an extension of another unit makes
-    /// include a module (#1322): reported at the extension, `at`, since
-    /// the pairing is made there.
-    fn check_kept_blocks_at(&mut self, id: ClassId, at: Option<Span>) {
-        let through = if at.is_some() {
-            " (through this extension's `include`)"
-        } else {
-            ""
-        };
-        let class = self.world.class(id);
-        let mine: Vec<MethodId> = class.methods.values().flatten().copied().collect();
-        let ancestors: Vec<ClassId> = self
-            .world
-            .ancestor_ids(id)
-            .into_iter()
-            .filter(|a| *a != id)
+    /// later). So no method that may keep its block (`&blk`) runs in the
+    /// place of one declared `&:` by a dynamic dispatch (#1322): over every
+    /// pair the run time can dispatch by, `World::dispatch_pairs_over`
+    /// (the override table, the include pairs of both sides, the class
+    /// side's extension witnesses) and the witness record (an abstract
+    /// method's dispatch, `World::witness_record`). A pair is reported
+    /// where it is made: at the method when the override table pairs it
+    /// (its owner made it), else at the extension whose conformance it
+    /// is, else at each class that has it and whose ancestors do not. It
+    /// runs once, after the declarations: the `static` statements add no
+    /// pair (they make no class and no include, and a method they generate
+    /// takes no block, docs/14 §5). The other half of the rule, an
+    /// extension's own method merely hiding another, is bound statically,
+    /// never dispatched: `check_extensions_kept_blocks`.
+    fn check_kept_block_pairs(&mut self) {
+        let w = &self.world;
+        let keeping: HashSet<MethodId> = (w.methods.iter())
+            .filter(|m| m.may_keep_block() && !(m.name == "initialize" && !m.singleton))
+            .map(|m| m.id)
             .collect();
-        for mid in mine {
-            let m = self.world.method(mid);
-            let Some((name, _)) = &m.block else { continue };
-            if !m.may_keep_block() || m.owner != id || (m.name == "initialize" && !m.singleton) {
-                continue;
-            }
-            let overridden = ancestors.iter().find_map(|a| {
-                self.world
-                    .class(*a)
-                    .methods
-                    .get(&m.name)?
-                    .iter()
-                    .copied()
-                    .find(|o| {
-                        let o = self.world.method(*o);
-                        o.singleton == m.singleton
-                            && arities_meet(&o.params, &m.params)
-                            && o.block.is_some()
-                            && !o.may_keep_block()
-                    })
-            });
-            if let Some(o) = overridden {
-                let owner = self.world.class(self.world.method(o).owner).name.clone();
-                let (mname, span) = (m.name.clone(), m.span);
-                self.error(
-                    format!(
-                        "`{mname}` cannot keep its block (`&{name}`): `{owner}#{mname}`, which it overrides, only yields to it (`&:`), and callers rely on that{through}"
-                    ),
-                    at.unwrap_or(span),
-                );
+        // (Only the standard library's methods and extensions: its own
+        // pairs are none, and the tables are not built for nothing.)
+        let std = |f: u32| f == 0 || w.std_files.contains(&f);
+        let relevant = keeping.iter().any(|&m| !std(w.method(m).file))
+            || (w.extensions.iter()).any(|e| !e.includes.is_empty() && !std(e.file));
+        if !relevant {
+            return;
+        }
+        let table = w.override_table();
+        let mut all =
+            w.dispatch_pairs_over(&table, &w.include_overrides(), &w.class_include_overrides());
+        for (c, r, wit, ext) in w.witness_record() {
+            if let Some(wit) = wit {
+                all.push(DispatchPair {
+                    by: wit,
+                    replaced: r,
+                    class: Some(c),
+                    ext,
+                });
             }
         }
-        // A method inherited from a superclass is this class's
-        // implementation of a `&:` method that only this class's ancestors
-        // bring (a module it includes, #1322): the pairing is made here,
-        // so it is checked here, at the class. (One the superclass's own
-        // ancestors bring was checked at the superclass.)
-        let chain = self.world.superclass_chain(id);
-        for (k, &sup) in chain.iter().enumerate().skip(1) {
-            let seen_by_sup: Vec<ClassId> = self.world.ancestor_ids(sup);
-            let inherited: Vec<MethodId> = self
-                .world
-                .class(sup)
-                .methods
-                .values()
-                .flatten()
-                .copied()
+        all.retain(|p| {
+            let d = w.method(p.replaced);
+            keeping.contains(&p.by) && d.block.is_some() && !d.may_keep_block()
+        });
+        let mut keys: Vec<(MethodId, MethodId)> = all.iter().map(|p| (p.by, p.replaced)).collect();
+        keys.sort();
+        keys.dedup();
+        let mut errors: Vec<(u32, Span, String)> = Vec::new();
+        for (i, d) in keys {
+            let (im, dm) = (w.method(i), w.method(d));
+            let here: Vec<&DispatchPair> = all
+                .iter()
+                .filter(|p| (p.by, p.replaced) == (i, d))
                 .collect();
-            for mid in inherited {
-                let m = self.world.method(mid);
-                let Some((name, _)) = &m.block else { continue };
-                if !m.may_keep_block() || m.owner != sup || (m.name == "initialize" && !m.singleton)
-                {
-                    continue;
-                }
-                // (A class between this one and `sup` that defines the
-                // method takes the calls instead: its own check applies.)
-                let hidden = chain[..k].iter().any(|c| {
-                    self.world.class(*c).methods.get(&m.name).is_some_and(|ms| {
-                        ms.iter().any(|x| {
-                            let x = self.world.method(*x);
-                            x.singleton == m.singleton && arities_meet(&x.params, &m.params)
-                        })
-                    })
-                });
-                if hidden {
-                    continue;
-                }
-                let required = ancestors
-                    .iter()
-                    .filter(|a| !seen_by_sup.contains(a))
-                    .find_map(|a| {
-                        self.world
-                            .class(*a)
-                            .methods
-                            .get(&m.name)?
-                            .iter()
-                            .copied()
-                            .find(|o| {
-                                let o = self.world.method(*o);
-                                o.singleton == m.singleton
-                                    && arities_meet(&o.params, &m.params)
-                                    && o.block.is_some()
-                                    && !o.may_keep_block()
+            let name = im
+                .block
+                .as_ref()
+                .map(|(n, _)| n.clone())
+                .unwrap_or_default();
+            let sep = |m: &MethodInfo| if m.singleton { "." } else { "#" };
+            let dname = format!("{}{}{}", w.class(dm.owner).name, sep(dm), dm.name);
+            let iname = format!("{}{}{}", w.class(im.owner).name, sep(im), im.name);
+            // (The override table is asked with every extension's
+            // conformance: a pair whose declaration only an extension's
+            // include brings to the method's owner is that extension's.)
+            let own =
+                (w.ancestors_with_no_extensions(im.owner).into_iter()).any(|(c, _)| c == dm.owner);
+            let by_ext: Vec<ExtensionId> = if own {
+                Vec::new()
+            } else {
+                (0..w.extensions.len() as ExtensionId)
+                    .filter(|&e| {
+                        let x = &w.extensions[e as usize];
+                        w.class_is_a(im.owner, x.target)
+                            && x.includes.iter().any(|t| {
+                                matches!(t, Type::Class(m, _) if w.ancestor_ids(*m).contains(&dm.owner))
                             })
-                    });
-                if let Some(o) = required {
-                    let class = self.world.class(id).name.clone();
-                    let req = self.world.class(self.world.method(o).owner).name.clone();
-                    let sup_name = self.world.class(sup).name.clone();
-                    let (mname, span) = (m.name.clone(), self.world.class(id).span);
-                    self.error(
-                        format!(
-                            "`{class}` gets `{req}#{mname}`, which only yields to its block (`&:`), and its implementation is the inherited `{sup_name}#{mname}`, which keeps it (`&{name}`): callers of `{req}#{mname}` rely on that; define `{mname}` in `{class}` without keeping the block{through}"
-                        ),
-                        at.unwrap_or(span),
-                    );
+                    })
+                    .collect()
+            };
+            if here.iter().any(|p| p.class.is_none()) && by_ext.is_empty() {
+                {
+                    errors.push((im.file, im.span, format!("`{}` cannot keep its block (`&{name}`): `{dname}`, which it overrides, only yields to it (`&:`), and callers rely on that", im.name)));
+                }
+                continue;
+            }
+            let mut exts: Vec<ExtensionId> =
+                here.iter().filter_map(|p| p.ext).chain(by_ext).collect();
+            exts.sort();
+            exts.dedup();
+            for e in exts {
+                let x = &w.extensions[e as usize];
+                {
+                    let class = w.class(x.target).name.clone();
+                    errors.push((x.file, x.span, format!("this extension makes `{iname}`, which keeps its block (`&{name}`), run for `{dname}` on `{class}`, which only yields to it (`&:`), and callers rely on that")));
                 }
             }
+            let classes: Vec<ClassId> = here
+                .iter()
+                .filter(|p| p.ext.is_none())
+                .filter_map(|p| p.class)
+                .collect();
+            for &c in &classes {
+                let above = w
+                    .ancestor_ids(c)
+                    .into_iter()
+                    .any(|a| a != c && classes.contains(&a));
+                if above || errors.iter().any(|e| e.1 == w.class(c).span) {
+                    continue;
+                }
+                let cl = w.class(c);
+                errors.push((cl.file, cl.span, format!("`{}` gets `{dname}`, which only yields to its block (`&:`), and its implementation is `{iname}`, which keeps it (`&{name}`): callers of `{dname}` rely on that; define `{}` in `{}` without keeping the block", cl.name, dm.name, cl.name)));
+            }
+        }
+        for (file, span, msg) in errors {
+            let saved = std::mem::replace(&mut self.file, file);
+            self.error(msg, span);
+            self.file = saved;
         }
     }
 
@@ -5591,7 +5564,6 @@ impl<'ast> Declarer<'ast> {
             }
             self.check_shareable_promise(id);
             self.check_variance(id);
-            self.check_kept_blocks(id);
             self.check_quoted_overrides(id);
             self.check_override_returns(id);
             self.check_partial_includes(id);
@@ -5605,6 +5577,9 @@ impl<'ast> Declarer<'ast> {
             self.check_duplicate_methods(id);
             self.world.active_extensions.get_mut().clear();
         }
+        // (No `check_kept_block_pairs` here: a `static` statement makes no
+        // class and no include, and a method it generates takes no block,
+        // docs/14 §5, so it makes no pair a method keeping its block is in.)
     }
 
     fn check_conformance(&mut self, p: &PendingClass<'ast>) {
