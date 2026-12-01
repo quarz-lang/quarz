@@ -307,7 +307,9 @@ fn impure_twins_decline_at_compile_time() {
 /// declares them (overrides, extensions and every modifier included),
 /// was read for it and is listed in `quarz_ir::KEEPS_NO_BLOCK`; every
 /// key listed there is such a native, registered; and
-/// `BLOCK_ONLY_DURING_CALL` is a subset.
+/// `BLOCK_ONLY_DURING_CALL` is a subset. (Since #1323 the declarer also
+/// refuses `&:` on an unlisted native, so every program fails first on
+/// the prelude or the module; this test is the one that lists them all.)
 #[test]
 fn every_native_declared_with_an_anonymous_block_was_read_for_it() {
     let prelude = quarz_syntax::parse(quarz_types::PRELUDE_SOURCE).program;

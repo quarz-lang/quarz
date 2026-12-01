@@ -235,13 +235,11 @@ impl MethodInfo {
     /// hiding such a method may not name its own (`declare`), so a call
     /// resolved to it reaches no method that keeps its block.
     ///
-    /// For a native, the name is its declaration's. The standard
-    /// library's natives declared `&:` were read for it and are listed in
-    /// `quarz_ir::KEEPS_NO_BLOCK`, which a test (`builtins.rs`) keeps in
-    /// step with the declarations (#1299). A cog's native declared `&:`
-    /// is trusted by its declaration alone, which its code could break
-    /// (the ABI lets it return or store its block's handle): an
-    /// approximation accepting more than the exact rule, #1323.
+    /// For a native, the name is its declaration's, and only a native
+    /// read for it, listed in `quarz_ir::KEEPS_NO_BLOCK`, may declare
+    /// `&:` (the declarer refuses any other, a cog's included, #1323): a
+    /// test (`builtins.rs`) keeps the list in step with the standard
+    /// library's declarations (#1299).
     pub fn may_keep_block(&self) -> bool {
         self.block.as_ref().is_some_and(|(n, _)| n != "&")
     }

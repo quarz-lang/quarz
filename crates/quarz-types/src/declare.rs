@@ -7668,7 +7668,8 @@ impl<'ast> Declarer<'ast> {
                 );
             }
         }
-        self.world.add_method(MethodInfo {
+        let anonymous_block = block.as_ref().is_some_and(|(n, _)| n == "&");
+        let mid = self.world.add_method(MethodInfo {
             id: 0,
             name: def.name.clone(),
             owner,
@@ -7700,6 +7701,26 @@ impl<'ast> Declarer<'ast> {
             needs_includer: None,
             file: self.file,
         });
+        // A native's anonymous block (`&:`) is a promise the checker
+        // trusts (`MethodInfo::may_keep_block`): it is allowed only for
+        // the standard natives read for it, `quarz_ir::KEEPS_NO_BLOCK`,
+        // declared by the standard library itself (the prelude or a std
+        // module's file, not a cog's: a key alone is a name). Any other
+        // (a cog's) names its block (#1323).
+        if def.is_native && anonymous_block {
+            let key = self.world.method(mid).native_key(&self.world);
+            if cog_native || !quarz_ir::KEEPS_NO_BLOCK.contains(&key.as_str()) {
+                let span = (def.params.list.iter())
+                    .find(|p| p.kind == ParamKind::Block)
+                    .map_or(def.span, |p| p.span);
+                self.error(
+                    format!(
+                        "`{key}`: a native method cannot take an anonymous block (`&:`), which would promise its callers that the block is not kept after the call; name it (`&blk: ...`)"
+                    ),
+                    span,
+                );
+            }
+        }
     }
 
     fn literal_type(&self, expr: &Expr) -> Option<Type> {
