@@ -240,6 +240,43 @@ fn block_and_lambda_parameters_take_no_default() {
     assert!(!out.contains("expected"), "{out}");
 }
 
+/// #513: what the declarer records of the `@` parameters it declared
+/// fields for is keyed by span, and spans of different files never collide
+/// (each unit's are offset, `load::unit_base`): a `data` type's
+/// `initialize(@x: Int, @z: Int)` at the same text positions as a class's
+/// `initialize(@z: Int)` in another file is still refused for `@z`.
+#[test]
+fn a_parameter_field_record_is_per_file() {
+    let dir = std::env::temp_dir().join(format!("quarz-513-files-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // (The same offsets for `@z` in both files: `a.qz`'s first line as long
+    // as `main.qz`'s `require_relative`, `class Q` padded to `data P(x: Int)`.)
+    std::fs::write(
+        dir.join("a.qz"),
+        "# xxxxxxxxxxxxxxxxxx\nclass Q       \n  def initialize(@x: Int, @z: Int); end\nend\n",
+    )
+    .unwrap();
+    let main = dir.join("main.qz");
+    std::fs::write(
+        &main,
+        "require_relative \"a\"\ndata P(x: Int)\n  def initialize(@x: Int, @z: Int); end\nend\n",
+    )
+    .unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+        .arg("check")
+        .arg(&main)
+        .env("QUARZ_NO_CACHE", "1")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{err}");
+    assert!(
+        err.contains("main.qz:3:27: error: no field `@z` to assign"),
+        "{err}"
+    );
+}
+
 /// #1320: a block's or a lambda's parameter cannot be `@x` (it assigned
 /// nothing): an error at the parameter, the program refused.
 #[test]

@@ -45,7 +45,9 @@ pub struct InitCheck<'a> {
     /// Whether `method`'s result type is `Nothing`: control does not get
     /// past a call of it.
     pub diverges: &'a dyn Fn(MethodId) -> bool,
-    pub errors: Vec<(String, Span)>,
+    /// The errors, each with the field it says is unassigned, if one (for
+    /// the checker's note naming the field's declaration, #513).
+    pub errors: Vec<(String, Span, Option<String>)>,
     /// The assignments and `super` calls after which the object becomes
     /// usable (every required field assigned) on some path, and whether
     /// it is from the start (after the parameters).
@@ -184,7 +186,8 @@ impl<'a> InitCheck<'a> {
 
     fn check_complete(&mut self, st: &St, span: Span, what: &str) {
         if let Some(f) = self.missing(st, self.required) {
-            self.errors.push((format!("field `@{f}` {what}"), span));
+            self.errors
+                .push((format!("field `@{f}` {what}"), span, Some(f.clone())));
         }
     }
 
@@ -195,8 +198,11 @@ impl<'a> InitCheck<'a> {
         if self.in_default {
             if st.is_some() {
                 self.reported.insert("self");
-                self.errors
-                    .push(("a field's default cannot use the object".to_string(), span));
+                self.errors.push((
+                    "a field's default cannot use the object".to_string(),
+                    span,
+                    None,
+                ));
             }
             return;
         }
@@ -205,6 +211,7 @@ impl<'a> InitCheck<'a> {
             self.errors.push((
                 format!("the object is used before field `@{f}` is assigned"),
                 span,
+                None,
             ));
         }
     }
@@ -436,6 +443,7 @@ impl<'a> InitCheck<'a> {
                     self.errors.push((
                         format!("field `@{name}` is read before it is assigned"),
                         e.span,
+                        None,
                     ));
                 }
                 st
@@ -526,6 +534,7 @@ impl<'a> InitCheck<'a> {
                     self.errors.push((
                         format!("`super` runs the parent's `{}` once: {why}", self.what),
                         e.span,
+                        None,
                     ));
                 }
                 let st = st.map(|mut s| {
@@ -536,6 +545,7 @@ impl<'a> InitCheck<'a> {
                     self.errors.push((
                         format!("field `@{f}` must be assigned before `super`"),
                         e.span,
+                        None,
                     ));
                 }
                 if let Some(b) = block {
@@ -755,8 +765,7 @@ impl<'a> InitCheck<'a> {
                             "`super` runs the parent's `{}` once: `retry` runs the `begin` body and this clause, which call it, again",
                             self.what
                         ),
-                        e.span,
-                    ));
+                        e.span, None));
                 }
                 // Control goes back to the `begin`, not past it.
                 None

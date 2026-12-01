@@ -750,6 +750,28 @@ fn a_cog_class_keeping_its_block_implements_no_anonymous_method_elsewhere() {
     );
 }
 
+/// #513: a superclass declared in a file after its subclass's, in one
+/// cog (files are declared in name order): its parameter-declared field is
+/// still an inherited field of the subclass (the parameter fields are
+/// declared superclass first).
+#[test]
+fn a_parameter_field_of_a_superclass_in_a_later_file_is_inherited() {
+    let w = World::new();
+    w.write(
+        "lib/Cog.toml",
+        "[cog]\nname = \"lib\"\nversion = \"0.1.0\"\n",
+    );
+    w.write(
+        "lib/src/a_sub.qz",
+        "class Sub < Base\n  def initialize(@x, @y: Int); end\n  def sum -> Int = @x + @y\nend\n",
+    );
+    w.write(
+        "lib/src/z_base.qz",
+        "class Base\n  def initialize(@x: Int); end\nend\n",
+    );
+    w.ok("lib", &["check"]);
+}
+
 /// An inherited `new` from another cog (docs/01 §9, #1065): a class
 /// method of a library's class calls `new` with no block; a subclass in
 /// the application whose `initialize` requires one is refused at that

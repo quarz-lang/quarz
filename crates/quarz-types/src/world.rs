@@ -42,6 +42,10 @@ pub struct FieldInfo {
     /// expression.
     pub baked_default: Option<Baked>,
     pub span: Span,
+    /// Declared by an `@x` parameter of `initialize` (#513), `span` being
+    /// the parameter's: what an error naming the declaration says.
+    #[serde(default)]
+    pub by_param: bool,
 }
 
 impl FieldInfo {

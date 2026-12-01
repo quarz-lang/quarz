@@ -918,6 +918,115 @@ fn a_field_parameter_takes_a_type_its_field_holds() {
     );
 }
 
+/// #513: an `@` parameter of `initialize` declares the field when nothing
+/// else does; what it may not do, and how the errors name the declaring
+/// parameter.
+#[test]
+fn an_initialize_parameter_declares_its_field() {
+    // Declared, read, inherited; `var @x` a mutable one.
+    ok("class A\n  def initialize(@x: Int, var @n: Int); end\n  def x -> Int = @x\n  def bump -> Int\n    @n += 1\n    @n\n  end\nend\nclass B < A\n  def initialize(@x, @n, @t: String); end\nend\np A.new(1, 2).x, B.new(1, 2, \"t\").bump");
+    // No type and nothing declaring the field.
+    err_at(
+        "class A\n  def initialize(@x); end\nend",
+        "the parameter `@x` declares the field `@x`, which nothing else declares: give it a type (`@x: T`), or declare `@x` in the class body",
+        2,
+    );
+    // `initialize`'s own type parameter.
+    err(
+        "class A\n  def initialize[U](@x: U); end\nend",
+        "the parameter `@x` declares a field, whose type cannot use `initialize`'s own type parameters (U)",
+    );
+    // `var` on an immutable field, and on a method other than `initialize`.
+    err(
+        "class A\n  @x: Int\n  def initialize(var @x: Int); end\nend",
+        "`var @x`: the field `@x` (declared in `A`) is immutable, and a parameter does not change that",
+    );
+    err(
+        "class A\n  var @x: Int = 0\n  def set(var @x: Int); end\nend",
+        "`var @x` declares a mutable field, which only a parameter of `initialize` does: write `@x`",
+    );
+    ok("class A\n  var @x: Int = 0\n  def initialize(var @x: Int); end\nend\nA.new(1)");
+    // Overloads: the first declares; a later wider type is refused, naming
+    // the declaring parameter; one without the parameter must assign it.
+    err(
+        "class A\n  def initialize(@x: Int); end\n  def initialize(@x: Int?, y: Int); end\nend",
+        "cannot assign Int? to `@x` of type Int (declared by the `@x` parameter of an earlier `initialize` of `A`, the first to name it); to give the field another type, declare it in the class body: `@x: Int?`",
+    );
+    // A subclass's parameter of another type: where the field is
+    // declared, without the overload's advice (a body declaration there
+    // would redeclare it).
+    err(
+        "class A\n  def initialize(@x: Int); end\nend\nclass B < A\n  def initialize(@x: String); super(1); end\nend",
+        "cannot assign String to `@x` of type Int (declared by the `@x` parameter of `A#initialize`)",
+    );
+    assert!(
+        !diagnostics("class A\n  def initialize(@x: Int); end\nend\nclass B < A\n  def initialize(@x: String); super(1); end\nend")
+            .iter()
+            .any(|e| e.contains("declare it in the class body")),
+        "no body advice in a subclass"
+    );
+    err(
+        "class A\n  def initialize(@x: Int); end\n  def initialize(s: String); end\nend",
+        "field `@x` is not assigned on every path through `initialize` (declared by the `@x` parameter of an `initialize` of `A`)",
+    );
+    // A misspelt parameter beside a body field: the hint.
+    err(
+        "class A\n  @name: String\n  def initialize(@nmae: String); end\nend",
+        "field `@name` is not assigned on every path through `initialize`; the parameter `@nmae` declares a new field `@nmae`: did you mean `@name`?",
+    );
+    // Kinds whose `initialize` declares no field: an `@` parameter naming
+    // none is refused as before (#1334's review), and only once for a
+    // class (a parameter's literal default giving no type).
+    err(
+        "data P(x: Int)\n  def initialize(@x: Int, @z: Int); end\nend",
+        "no field `@z` to assign",
+    );
+    err(
+        "class A\n  def self.initialize(@z: Int); end\nend",
+        "no field `@z` to assign",
+    );
+    assert_eq!(
+        diagnostics("class A\n  def initialize(@c = nil); end\nend").len(),
+        1,
+        "one error for an `@` parameter declaring nothing"
+    );
+    // `initialize`'s own type parameter in a keyword of a procedure type.
+    err(
+        "class A\n  def initialize[U](@f: (Int, *, k: U) -> Void); end\nend",
+        "whose type cannot use `initialize`'s own type parameters (U)",
+    );
+    // The immutable-field errors say where `var` goes.
+    err(
+        "class A\n  attr_writer :a\n  def initialize(@a: Int); end\nend",
+        "`@a` is immutable; write `var @a` on the `@a` parameter of `A#initialize` that declares it to add a writer",
+    );
+    err(
+        "class A\n  def initialize(@a: Int); end\n  def set\n    @a = 2\n  end\nend",
+        "field `@a` is immutable; write `var @a` on the `@a` parameter of `A#initialize` that declares it or assign it in `initialize`",
+    );
+    // What is computed from the fields sees a parameter's: Shareable, and
+    // which `initialize` an inherited `new` takes.
+    err(
+        "class C\n  include Shareable\n  def initialize(var @n: Int); end\nend",
+        "`C` must be Shareable, since it includes `Shareable`, but its field `@n` is `var`",
+    );
+    err(
+        "class C\n  include Shareable\n  def initialize(@b: Array::Builder[Int]); end\nend",
+        "its field `@b` has the non-shareable type Array::Builder[Int]",
+    );
+    ok("class C\n  include Shareable\n  def initialize(@n: Int); end\nend\np C.new(1)");
+    err(
+        "class A\n  def initialize; end\n  def self.make -> Self = new\nend\nclass B < A\n  def initialize(@t: Int); end\nend",
+        "`B#initialize` does not take the arguments of `new` in `A.make`, which `B` inherits",
+    );
+    // A subclass's body field of a name a superclass's parameter declared:
+    // the redeclaration refused (#1312).
+    err(
+        "class A\n  def initialize(@x: Int); end\nend\nclass B < A\n  @x: Int\n  def initialize; super(1); end\nend",
+        "field `@x` is already declared in `A`, which this class inherits",
+    );
+}
+
 /// #1312: a field a class declares that a superclass declares already is
 /// an error naming the superclass: an object has one slot per name.
 #[test]

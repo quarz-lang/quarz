@@ -2580,6 +2580,55 @@ impl Checker {
         }
     }
 
+    /// An unassigned field's message (`init.rs`) with what #513 adds: the
+    /// `@x` parameter that declared the field, when one did; and, when a
+    /// parameter of this `initialize` declared a field whose name is close
+    /// to the unassigned one, that it may be a misspelling.
+    fn unassigned_field_note(
+        &self,
+        owner: ClassId,
+        params: &[ParamInfo],
+        msg: String,
+        field: Option<String>,
+    ) -> String {
+        let Some(name) = field else {
+            return msg;
+        };
+        let mut msg = msg;
+        if let Some((f, _)) = self.world.find_field(owner, &name) {
+            if f.by_param {
+                let declarer = &self
+                    .world
+                    .class(self.world.field_declarer(owner, &name))
+                    .name;
+                msg.push_str(&format!(
+                    " (declared by the `@{name}` parameter of an `initialize` of `{declarer}`)"
+                ));
+            }
+        }
+        let near = params.iter().find(|p| {
+            p.assigns_ivar
+                && p.name != name
+                // (Declared by this very parameter: of this class, at its
+                // span; spans of different files never collide.)
+                && self.world.field_declarer(owner, &p.name) == owner
+                && self
+                    .world
+                    .find_field(owner, &p.name)
+                    .is_some_and(|(f, _)| f.by_param && f.span == p.span)
+                // (Short names are all near one another: no hint there.)
+                && p.name.chars().count().min(name.chars().count()) >= 4
+                && edit_distance(&p.name, &name) <= 2
+        });
+        if let Some(p) = near {
+            msg.push_str(&format!(
+                "; the parameter `@{0}` declares a new field `@{0}`: did you mean `@{name}`?",
+                p.name
+            ));
+        }
+        msg
+    }
+
     /// Where the first `super` in `m`'s body is, if any.
     fn first_super(m: &MethodInfo) -> Option<Span> {
         let body = m.body.as_ref()?.body.as_ref()?;
@@ -2636,7 +2685,7 @@ impl Checker {
             c.lifted_block(&block.body, block.span);
             (c.errors, c.usable_after, c.usable_on_entry)
         };
-        for (msg, span) in errors {
+        for (msg, span, _) in errors {
             self.error(msg, span);
         }
         self.out.usable_after.extend(usable_after);
@@ -2780,7 +2829,7 @@ impl Checker {
         // In the class's own file, not the unit being checked (a required
         // standard library's, #405).
         let file = self.world.class(cid).file;
-        for (msg, span) in errors {
+        for (msg, span, _) in errors {
             self.error_in(file, msg, span);
         }
     }
@@ -4346,9 +4395,30 @@ impl Checker {
                             .class(self.world.field_declarer(cid, &p.name))
                             .name
                             .clone();
+                        // (A field an earlier `@x` parameter declared,
+                        // #513: its type is that parameter's.)
+                        // (Of this class: an earlier overload's, and the
+                        // body may widen it. A superclass's: where it is,
+                        // since a body declaration here would redeclare
+                        // it, #1312.)
+                        let own = self.world.field_declarer(cid, &p.name) == cid;
+                        let declared = if field.by_param && own {
+                            format!(
+                                "declared by the `@{0}` parameter of an earlier `initialize` of `{owner}`, the first to name it); to give the field another type, declare it in the class body: `@{0}: {1}`",
+                                p.name,
+                                self.name(&pty)
+                            )
+                        } else if field.by_param {
+                            format!(
+                                "declared by the `@{}` parameter of `{owner}#initialize`)",
+                                p.name
+                            )
+                        } else {
+                            format!("the field `{owner}` declares)")
+                        };
                         self.error(
                             format!(
-                                "cannot assign {} to `@{}` of type {} (the field `{owner}` declares){}",
+                                "cannot assign {} to `@{}` of type {} ({declared}{}",
                                 self.name(&pty),
                                 p.name,
                                 self.name(&fty),
@@ -4402,7 +4472,7 @@ impl Checker {
                 c.method(&[], &body, info.span);
                 c.errors
             };
-            for (msg, span) in errors {
+            for (msg, span, _) in errors {
                 self.error(msg, span);
             }
         }
@@ -4428,7 +4498,8 @@ impl Checker {
                 (c.errors, c.usable_after, c.usable_on_entry)
             };
             let (errors, usable_after, usable_on_entry) = errors;
-            for (msg, span) in errors {
+            for (msg, span, field) in errors {
+                let msg = self.unassigned_field_note(owner, &info.params, msg, field);
                 self.error(msg, span);
             }
             self.out.usable_after.extend(usable_after);
@@ -10002,11 +10073,18 @@ impl Checker {
                     return self.check_expr(value, None);
                 };
                 if !field.mutable && (!self.env.in_initialize || self.in_late_closure()) {
+                    // (Declared by an `@` parameter, #513: where `var` goes.)
+                    let how = if field.by_param {
+                        let owner = &self.world.class(self.world.field_declarer(cid, name)).name;
+                        format!("write `var @{name}` on the `@{name}` parameter of `{owner}#initialize` that declares it")
+                    } else {
+                        "declare it with `var`".to_string()
+                    };
                     self.error(
                         if self.env.in_initialize {
-                            format!("field `@{name}` is immutable: a closure that may run later, after `initialize`, cannot assign it; declare it with `var`")
+                            format!("field `@{name}` is immutable: a closure that may run later, after `initialize`, cannot assign it; {how}")
                         } else {
-                            format!("field `@{name}` is immutable; declare it with `var` or assign it in `initialize`")
+                            format!("field `@{name}` is immutable; {how} or assign it in `initialize`")
                         },
                         expr.span,
                     );
@@ -12786,11 +12864,18 @@ impl Checker {
                     return Some(vt);
                 };
                 if !field.mutable && (!self.env.in_initialize || self.in_late_closure()) {
+                    // (Declared by an `@` parameter, #513: where `var` goes.)
+                    let how = if field.by_param {
+                        let owner = &self.world.class(self.world.field_declarer(cid, name)).name;
+                        format!("write `var @{name}` on the `@{name}` parameter of `{owner}#initialize` that declares it")
+                    } else {
+                        "declare it with `var`".to_string()
+                    };
                     self.error(
                         if self.env.in_initialize {
-                            format!("field `@{name}` is immutable: a closure that may run later, after `initialize`, cannot assign it; declare it with `var`")
+                            format!("field `@{name}` is immutable: a closure that may run later, after `initialize`, cannot assign it; {how}")
                         } else {
-                            format!("field `@{name}` is immutable; declare it with `var` or assign it in `initialize`")
+                            format!("field `@{name}` is immutable; {how} or assign it in `initialize`")
                         },
                         expr.span,
                     );
@@ -20654,4 +20739,20 @@ fn snake_case(name: &str) -> String {
 /// The last segment of a class's full name (`Logger::Format::Json`).
 fn short_name(full: &str) -> &str {
     full.rsplit("::").next().unwrap_or(full)
+}
+
+/// The edit distance between `a` and `b` (insertions, deletions,
+/// substitutions), for a misspelling hint.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut cur = vec![i + 1];
+        for (j, cb) in b.iter().enumerate() {
+            let sub = prev[j] + usize::from(ca != cb);
+            cur.push(sub.min(prev[j + 1] + 1).min(cur[j] + 1));
+        }
+        prev = cur;
+    }
+    prev[b.len()]
 }

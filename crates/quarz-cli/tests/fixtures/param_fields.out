@@ -1,0 +1,15 @@
+5
+"alice"
+#<Account @balance=5, @id=1, @owner="alice">
+42
+"2,3"
+"4,nil"
+#<Pair @a=1, @b="x">
+#<Pair @a=2, @b="###">
+"s"
+8
+:x
+"bob"
+#<Tagged @balance=0, @id=2, @owner="bob", @tag=:x>
+3
+5

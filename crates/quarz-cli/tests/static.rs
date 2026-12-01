@@ -102,6 +102,26 @@ fn a_static_statement_runs_at_compile_time() {
     );
 }
 
+/// #513: the fields `initialize`'s `@` parameters declare are the class's
+/// before any `static` statement runs, after the body's, in order: the
+/// reflection lists them, and finds a target's parameter-declared field.
+#[test]
+fn a_static_statement_sees_the_fields_parameters_declare() {
+    let d = dir();
+    write(&d.0, "lib.qz", LIB);
+    let app = write(
+        &d.0,
+        "app.qz",
+        "require_relative \"lib\"\nclass Comment < Model\n  def initialize(@post_id: Int); end\nend\nclass Post < Model\n  @kind: Symbol = :note\n  def initialize(@title: String, var @views: Int); end\n  has_many Comment\nend\n",
+    );
+    let (ok, _, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &[]);
+    assert!(ok, "{err}");
+    assert!(
+        err.contains("Post has many Comment: [:kind, :title, :views]"),
+        "{err}"
+    );
+}
+
 /// #704: a compile-time run takes a `data` value's field from its only
 /// holder as a run does (`FieldTake`), and gets the same value.
 #[test]

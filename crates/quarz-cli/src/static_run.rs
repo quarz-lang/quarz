@@ -542,6 +542,7 @@ impl Runner {
                         default: None,
                         baked_default: Some(f.default),
                         span: stmt.span,
+                        by_param: false,
                     };
                     host.add_generated_field(f.class, field)
                         .map_err(|why| fail(format!("{at}: {why}")))?;

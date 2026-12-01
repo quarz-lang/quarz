@@ -342,6 +342,41 @@ fn a_cached_file_sees_its_dependencys_change() {
     assert_eq!(out, "2\n");
 }
 
+/// #513: a field a superclass's `initialize` parameter declares, in
+/// another file, is part of the layout a cached subclass file was
+/// checked against: adding one (no body declaration changes) checks the
+/// dependant again, with the cache off, cold and warm alike.
+#[test]
+fn a_cached_file_sees_a_parameter_declared_field_added() {
+    let d = dir();
+    write(
+        &d.0,
+        "lib.qz",
+        "class Base\n  def initialize(@x: Int); end\nend\n",
+    );
+    write(
+        &d.0,
+        "app.qz",
+        "require_relative \"lib\"\nclass Sub < Base\n  def initialize(@x, @s: String); end\nend\np Sub.new(1, \"s\")\n",
+    );
+    let cache = d.0.join("cache");
+    let env = [("QUARZ_CACHE_DIR", cache.to_str().unwrap())];
+    let (ok, out, err) = quarz(&d.0, &["run", "app.qz"], &env);
+    assert!(ok, "{err}");
+    assert_eq!(out, "#<Sub @x=1, @s=\"s\">\n");
+    // (A field declared by a new parameter, before the subclass's own.)
+    write(
+        &d.0,
+        "lib.qz",
+        "class Base\n  def initialize(@x: Int, var @y: Int? = 7); end\nend\n",
+    );
+    for env in [&env[..], &env[..], &[("QUARZ_NO_CACHE", "1")][..]] {
+        let (ok, out, err) = quarz(&d.0, &["run", "app.qz"], env);
+        assert!(ok, "{err}");
+        assert_eq!(out, "#<Sub @x=1, @y=nil, @s=\"s\">\n");
+    }
+}
+
 #[test]
 fn only_data_of_shareable_fields_is_baked() {
     // docs/14 §5: every bakeable value is Shareable, so a `Lit`'s

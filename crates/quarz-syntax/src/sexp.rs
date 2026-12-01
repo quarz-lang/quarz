@@ -108,7 +108,11 @@ fn params(out: &mut String, ps: &Params) {
                 ParamKind::KeywordRest => "**",
                 ParamKind::Block => "&",
             };
-            let ivar = if p.assigns_ivar { "@" } else { "" };
+            let ivar = match (p.mutable, p.assigns_ivar) {
+                (true, _) => "var @",
+                (false, true) => "@",
+                (false, false) => "",
+            };
             let _ = write!(o, "{prefix}{ivar}{}", p.name);
             if let Some(ty) = &p.ty {
                 o.push(':');
