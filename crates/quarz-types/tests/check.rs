@@ -3632,7 +3632,8 @@ fn inheritance_cycles_are_errors() {
 /// (`Checker::members_clash`): a call, a block checked once per member
 /// type, `&:name`, a compound assignment's operator, an interpolation's
 /// `to_s`; in either order, through a module the classes include, and
-/// for a covariant parameter. The accepted cells run in the fixture
+/// for a covariant parameter; a type parameter by its bound; an override
+/// against an extension's method. The accepted cells run in the fixture
 /// `union_subclass_members`.
 #[test]
 fn a_member_below_another_at_other_arguments_is_refused() {
@@ -3656,7 +3657,7 @@ fn a_member_below_another_at_other_arguments_is_refused() {
     // An interpolation's `to_s`.
     err(
         "class P[T]\n  @v: T\n  def initialize(@v: T); end\nend\nextension P[T]\n  def to_s -> String = \"P\"\nend\nclass Q[T] < P[T]\nend\nextension Q[T <: Int]\n  def to_s -> String = \"Q #{@v + 1}\"\nend\ndef h(x: Q[Int] | P[String]) -> String = \"#{x}\"",
-        "cannot tell at run time which `to_s` the interpolation calls for Q and P: a `Q` may be a P[String] that is not a Q[Int]",
+        "cannot tell at run time which `to_s` the interpolation calls for Q[Int] and P[String]: a `Q` may be a P[String] that is not a Q[Int]",
     );
     // A compound assignment's operator, in a block checked per type
     // (refused before #1344 too, by the operator's own check of two
@@ -3669,6 +3670,32 @@ fn a_member_below_another_at_other_arguments_is_refused() {
     err(
         "module M[T]\nend\nclass R[T]\n  include M[T]\n  @v: T\n  def initialize(@v: T); end\nend\nextension M[T]\n  def tj -> String = \"M\"\nend\nextension R[T <: Int]\n  def tj -> String = \"R #{@v + 1}\"\nend\ndef f(v: R[Int] | M[String]) -> String = v.tj",
         "a `R` may be a M[String] that is not a R[Int]",
+    );
+    // A type parameter bounded by the lower class: compared by its bound,
+    // never the class with no arguments (#1345's review).
+    err(
+        &format!("{lib}def f[A <: Q[Int]](v: A | P[String]) -> String = v.tj"),
+        "a `Q` may be a P[String] that is not a A (bounded by Q[Int])",
+    );
+    err(
+        &format!("{lib}def f[A <: Q[Int]](v: P[String] | A) -> String = v.tj"),
+        "a `Q` may be a P[String] that is not a A (bounded by Q[Int])",
+    );
+    err(
+        &format!("{lib}def f[A <: Q[Int], B <: P[String]](v: A | B) -> String = v.tj"),
+        "a `Q` may be a B (bounded by P[String]) that is not a A (bounded by Q[Int])",
+    );
+    // An override against an extension's method: the extension's is chosen
+    // statically for the other member, which dynamic dispatch never
+    // reaches; for a call and an interpolation alike.
+    let ext = "class P3[T]\n  @v: T\n  def initialize(@v: T); end\nend\nextension P3[T <: String]\n  def to_s -> String = \"P3s\"\nend\nclass Q3[T] < P3[T]\n  override def to_s -> String = \"Q3own\"\nend\n";
+    err(
+        &format!("{ext}def h(x: Q3[Int] | P3[String]) -> String = x.to_s"),
+        "a `Q3` may be a P3[String] that is not a Q3[Int]",
+    );
+    err(
+        &format!("{ext}def h(x: Q3[Int] | P3[String]) -> String = \"#{{x}}\""),
+        "a `Q3` may be a P3[String] that is not a Q3[Int]",
     );
     // A covariant parameter: a `CQ[Nothing]` is a `CP[Int]`.
     err(

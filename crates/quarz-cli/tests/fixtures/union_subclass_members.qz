@@ -5,8 +5,9 @@
 # lower member's method is what dynamic dispatch from the other's reaches
 # (an override). The refused cells (`Q[Int] | P[String]` through a call, a
 # block checked per type, `&:name`, a compound assignment, an
-# interpolation, a module, a covariant parameter, either order) are in
-# tests/diagnostics.rs. (Not cells: a member below another at the same
+# interpolation, a module, a covariant parameter, either order, a type
+# parameter by its bound, an override against an extension's method) are in
+# quarz-types' tests/check.rs. (Not cells: a member below another at the same
 # instantiation, `Q[Int] | P[Int]` or `S | P[String]`, which the union
 # keeps as the upper one alone, so no table is made.)
 class P[T]
@@ -45,3 +46,30 @@ xs.each { |x| puts x.tj }
 puts xs.map(&:tj).join(",")
 ys: Array[S] | Array[P[Int]] = [P.new(4)]
 puts ys.map(&:tj).join(",")
+
+# The subclass's own bound: no `QB[String]` exists, so no `QB` is a
+# `P[String]`.
+class QB[T <: Int] < P[T]
+end
+extension QB[T <: Int]
+  def tj -> String = "QB #{@v + 1}"
+end
+def bounded(v: QB[Int] | P[String]) -> String = v.tj
+puts bounded(QB.new(1)), bounded(P.new("p"))
+
+# Three members: the subclass at the other arguments is itself a member,
+# with the same method, so a test choosing it is right.
+class Q4[T] < P[T]
+end
+extension Q4[T]
+  def tj -> String = "Q4"
+end
+class Cell[T]
+  @x: T
+  def initialize(@x: T); end
+  def with(&b: (T) -> String) -> String = b.call(@x)
+end
+def three(v: Cell[Q4[Int]] | Cell[Q4[String]] | Cell[P[String]]) -> String = v.with { |x| x.tj }
+def up(q: Q4[String]) -> P[String] = q
+def cp(c: Cell[P[String]]) -> Cell[P[String]] = c
+puts three(Cell.new(Q4.new(1))), three(cp(Cell.new(up(Q4.new("s"))))), three(cp(Cell.new(P.new("p"))))

@@ -747,7 +747,16 @@ enum TableUndo {
     Union(NodeId, Option<Vec<(Type, MethodId)>>, bool),
     /// A node's `Output::union_methods` before a change.
     UnionMethods(NodeId, Option<Vec<MethodId>>),
-    Interp(NodeId, Option<Vec<(ClassId, Option<MethodId>)>>),
+    /// A node's members noted for `subclass_clash`
+    /// (`Checker::union_member_types`) before a change.
+    UnionMembers(NodeId, Option<Vec<(ClassId, Type, Type, MethodId)>>),
+    /// A node's `Output::interp_to_s` and the member types noted for it
+    /// (`Checker::interp_member_types`) before a change.
+    Interp(
+        NodeId,
+        Option<Vec<(ClassId, Option<MethodId>)>>,
+        Option<Vec<(ClassId, Type)>>,
+    ),
     /// A compound assignment's reader or operator (`note_op_method`):
     /// what the checks saw, whether it was given up, what was recorded.
     Op(
@@ -1234,6 +1243,10 @@ pub struct Checker {
     /// class (`note_interp_to_s`, read by `members_clash`; the table keeps
     /// classes only).
     interp_member_types: HashMap<NodeId, Vec<(ClassId, Type)>>,
+    /// The members a call's table was noted for, every one (the table
+    /// keeps one per class): test class, type compared, type written,
+    /// method (`note_union_table_in`, read by `subclass_clash`).
+    union_member_types: HashMap<NodeId, Vec<(ClassId, Type, Type, MethodId)>>,
     op_given_up: rustc_hash::FxHashSet<(NodeId, bool)>,
     /// `&:name` nodes some check of which had a class object for the
     /// receiver: found differently by another check, they cannot be called
@@ -1458,6 +1471,7 @@ impl Checker {
             recording_span: Span::empty(0),
             untestable_memo: Default::default(),
             interp_member_types: Default::default(),
+            union_member_types: Default::default(),
             op_given_up: Default::default(),
             symbol_on_class_object: Default::default(),
             world,
@@ -3111,6 +3125,12 @@ impl Checker {
                         None => self.out.union_calls.remove(&id),
                     };
                 }
+                TableUndo::UnionMembers(id, before) => {
+                    match before {
+                        Some(b) => self.union_member_types.insert(id, b),
+                        None => self.union_member_types.remove(&id),
+                    };
+                }
                 TableUndo::Op(key, seen, given_up, recorded) => {
                     match seen {
                         Some(f) => self.op_seen.insert(key, f),
@@ -3280,11 +3300,15 @@ impl Checker {
                         None => self.out.union_methods.remove(&id),
                     };
                 }
-                TableUndo::Interp(id, t) => {
+                TableUndo::Interp(id, t, types) => {
                     self.out.interp_conflicts.remove(&id);
                     match t {
                         Some(t) => self.out.interp_to_s.insert(id, t),
                         None => self.out.interp_to_s.remove(&id),
+                    };
+                    match types {
+                        Some(types) => self.interp_member_types.insert(id, types),
+                        None => self.interp_member_types.remove(&id),
                     };
                 }
             }
@@ -5134,7 +5158,11 @@ impl Checker {
             return;
         }
         let mut by_class: Vec<(ClassId, Type, MethodId)> = Vec::new();
+        // (Every member, for `subclass_clash`: its test class, the type to
+        // compare, the type as written, its method.)
+        let mut members: Vec<(ClassId, Type, Type, Found)> = Vec::new();
         for (t, m) in &merged {
+            let written = t.clone();
             // A member a class test cannot tell (a type parameter) is
             // tested by the class whose method it found (its bound's).
             let tested;
@@ -5187,9 +5215,48 @@ impl Checker {
                 self.ambiguous_call(id, &u, t, n, *m, span);
                 return;
             }
+            // (A type parameter is compared by its bound: the values it
+            // stands for, never the class with no arguments.)
+            let compared = match &written {
+                Type::Param(p) => self.param_member_type(*p, c),
+                _ => t.clone(),
+            };
+            members.push((c, compared, written, found(*m)));
             if !by_class.iter().any(|(d, _, _)| *d == c) {
                 by_class.push((c, t.clone(), *m));
             }
+        }
+        // (With the members earlier checks of this node noted: the table
+        // keeps one per class.)
+        let before = self.union_member_types.get(&id).cloned();
+        self.table_journal
+            .push(TableUndo::UnionMembers(id, before.clone()));
+        let mut all = before.unwrap_or_default();
+        for (c, t, w, f) in &members {
+            let k = f.id.expect("a call's method");
+            if !all
+                .iter()
+                .any(|(c2, t2, _, k2)| c2 == c && t2 == t && *k2 == k)
+            {
+                all.push((*c, t.clone(), w.clone(), k));
+            }
+        }
+        self.union_member_types.insert(id, all.clone());
+        let found = |k: MethodId| Found {
+            id: Some(k),
+            statically: self.world.method(k).extension.is_some(),
+        };
+        let members: Vec<(ClassId, Type, Type, Found)> = (all.into_iter())
+            .map(|(c, t, w, k)| (c, t, w, found(k)))
+            .collect();
+        if let Some((i, j)) = self.subclass_clash(&members) {
+            let (sub, sup) = (members[i].clone(), members[j].clone());
+            let (n, m) = (
+                sub.3.id.expect("a call's method"),
+                sup.3.id.expect("a call's method"),
+            );
+            self.ambiguous_call_between(id, (&sub.2, &sub.1), (&sup.2, &sup.1), n, m, span);
+            return;
         }
         self.subclasses_first(&mut by_class, |e| e.0);
         let merged = by_class.into_iter().map(|(_, t, m)| (t, m)).collect();
@@ -5225,38 +5292,65 @@ impl Checker {
         } else {
             format!("for {} and {}", self.name(a), self.name(b))
         };
-        let advice = self.subclass_member_advice(a, b);
         let d = Diagnostic::error(
-            format!("cannot tell at run time which `{name}` to call {what}: {wm} or {wn}{advice}"),
+            format!(
+                "cannot tell at run time which `{name}` to call {what}: {wm} or {wn} (give the value one type first)"
+            ),
             span,
         );
         self.ambiguous
             .push((self.env.file, AmbiguousKey::Node(id), d));
     }
 
-    /// The end of a "cannot tell at run time" message for members `a` and
-    /// `b` (#1344): when one's class is below the other's, why no test can
-    /// tell (a value of the lower class may be of the other member's type
-    /// without being of its own, and its class is all a test sees) and what
-    /// to write; else the general advice.
-    fn subclass_member_advice(&self, a: &Type, b: &Type) -> String {
-        let (Some(c), Some(d)) = (self.test_class(a), self.test_class(b)) else {
-            return " (give the value one type first)".to_string();
+    /// A call a class test cannot choose for because one member's class is
+    /// below another's (`subclass_clash`, #1344): members `sub` and `sup`,
+    /// each as written and as compared, found `n` and `m`.
+    fn ambiguous_call_between(
+        &mut self,
+        id: NodeId,
+        sub: (&Type, &Type),
+        sup: (&Type, &Type),
+        n: MethodId,
+        m: MethodId,
+        span: Span,
+    ) {
+        self.out.union_conflicts.insert(id);
+        let name = self.world.method(m).name.clone();
+        let (wn, wm) = (self.method_label(n), self.method_label(m));
+        let advice = self.subclass_member_advice(sub, sup);
+        let d = Diagnostic::error(
+            format!(
+                "cannot tell at run time which `{name}` to call for {} and {}: {wn} or {wm}{advice}",
+                self.name(sub.0),
+                self.name(sup.0)
+            ),
+            span,
+        );
+        self.ambiguous
+            .push((self.env.file, AmbiguousKey::Node(id), d));
+    }
+
+    /// The end of a "cannot tell at run time" message for a member `sub`
+    /// whose class is below member `sup`'s (#1344), each as written and as
+    /// compared (a type parameter by its bound): why no test can tell (a
+    /// value of the lower class may be of the other member's type without
+    /// being of its own, and its class is all a test sees) and what to
+    /// write.
+    fn subclass_member_advice(&self, sub: (&Type, &Type), sup: (&Type, &Type)) -> String {
+        let class = match self.test_class(sub.1) {
+            Some(c) => self.world.class(c).name.clone(),
+            None => self.name(sub.1),
         };
-        let (sub, sup) = if c != d && self.world.class_is_a(c, d) {
-            (a, b)
-        } else if c != d && self.world.class_is_a(d, c) {
-            (b, a)
-        } else {
-            return " (give the value one type first)".to_string();
+        let describe = |t: (&Type, &Type)| match t.0 {
+            Type::Param(_) => format!("{} (bounded by {})", self.name(t.0), self.name(t.1)),
+            _ => self.name(t.0),
         };
-        let class = self.world.class(self.test_class(sub).unwrap()).name.clone();
         format!(
             ": a `{class}` may be a {} that is not a {}, and a test sees its class only; keep the two apart (a parameter or variable of type {} and one of type {}, not their union)",
-            self.name(sup),
-            self.name(sub),
-            self.name(sub),
-            self.name(sup)
+            describe(sup),
+            describe(sub),
+            self.name(sub.0),
+            self.name(sup.0)
         )
     }
 
@@ -5453,21 +5547,15 @@ impl Checker {
     }
 
     /// Whether two members of a union, of the classes `d` and `c` a run-time
-    /// test sees, of types `ta` and `tb`, with the methods found for each,
-    /// are ones a class test cannot choose between: the one decider of the
-    /// call tables (`note_union_table_in`) and of interpolation's
-    /// (`note_interp_to_s`), which each had a copy of the first two clauses.
-    /// They clash when their methods differ and:
-    /// - they are of one class (two instances of a generic class, two
-    ///   tuples);
-    /// - one is a module's and the other a class unrelated to it, and one
-    ///   of the methods is chosen statically (an extension's): a value may
-    ///   be both;
-    /// - one's class is below the other's, and a value of it may be of the
-    ///   other member's type without being of its own (`Q[Int] | P[String]`
-    ///   with `Q[T] < P[T]`: a `Q[String]`), its method chosen statically
-    ///   rather than one dynamic dispatch reaches from the other's (the
-    ///   other's own or an override of it, `World::overrides`), #1344.
+    /// test sees, with the methods found for each, are ones a class test
+    /// cannot choose between: the one pairwise decider of the call tables
+    /// (`note_union_table_in`) and of interpolation's (`note_interp_to_s`),
+    /// which each had a copy of it. They clash when their methods differ
+    /// and they are of one class (two instances of a generic class, two
+    /// tuples), or one is a module's and the other a class unrelated to it
+    /// with one of the methods chosen statically (an extension's): a value
+    /// may be both. Members whose classes are related by subclassing are
+    /// decided over all the members together (`subclass_clash`, #1344).
     fn members_clash(&self, a: (ClassId, &Type, Found), b: (ClassId, &Type, Found)) -> bool {
         let ((d, _, n), (c, _, m)) = (a, b);
         if n.id == m.id {
@@ -5477,64 +5565,108 @@ impl Checker {
             return true;
         }
         let module = |k: ClassId| self.world.class(k).kind == ClassKind::Module;
-        if (module(d) || module(c))
+        (module(d) || module(c))
             && (n.statically || m.statically)
             && !self.world.class_is_a(d, c)
             && !self.world.class_is_a(c, d)
-        {
-            return true;
-        }
-        self.below_at_other_args(a, b) || self.below_at_other_args(b, a)
     }
 
-    /// `members_clash`'s third clause for `sub` below `sup`: a value of
-    /// `sub`'s class may be of `sup`'s type without being of `sub`'s, and
-    /// `sub`'s method is not what dynamic dispatch from `sup`'s reaches. The
-    /// values: `sub`'s class's instantiation of `sup`'s over its own
-    /// parameters (`ancestors`), matched against `sup`'s type
-    /// (`World::match_class_params`, #602's matcher); `never` is no clash, a
-    /// match whose arguments make `sub`'s class a subtype of `sub`'s type is
-    /// none either. An approximation that refuses more, never less: an
-    /// `unsure` match, or a parameter of `sup`'s class that is not
-    /// invariant where `sub`'s parameters appear (a covariant `P[out T]`
-    /// holds a `Q[Nothing]` as a `P[Int]`), counts as a clash (#1344 makes it
-    /// exact if one is ever refused for nothing).
-    fn below_at_other_args(
-        &self,
-        sub: (ClassId, &Type, Found),
-        sup: (ClassId, &Type, Found),
-    ) -> bool {
-        let ((d, ta, n), (c, tb, m)) = (sub, sup);
-        if d == c || !self.world.class_is_a(d, c) {
-            return false;
-        }
-        // (Class values, `Type[...]` and a `static def`'s `Meta::ClassDef`,
-        // are told apart as class objects, `dispatch_type`, which the
-        // other clauses and `class_object_base` rule: not instances of a
-        // class below another.)
+    /// The type a union member that is a type parameter `p` stands for, to
+    /// compare (`subclass_clash`): its bound whose class is `c` or below it
+    /// (the class its method was found on), with its arguments; else `c`
+    /// with its own parameters, which no other member's instantiation is a
+    /// subtype of (so the values it stands for cover nothing). Never `c`
+    /// with no arguments, which would cover every instantiation (#1344).
+    fn param_member_type(&self, p: TypeParamId, c: ClassId) -> Type {
+        (self.world.param_bounds(p).into_iter())
+            .find(|b| matches!(b, Type::Class(k, _) if self.world.class_is_a(*k, c)))
+            .unwrap_or_else(|| Type::Class(c, self.world.own_args(c)))
+    }
+
+    /// Two members of a union a class test cannot choose between because
+    /// one's class is below the other's (#1344), as indices into `members`
+    /// (test class, type compared, type written, method): `(sub, sup)`. A
+    /// member `sup` of class `c` and a class `d` below it whose members'
+    /// method differs from `sup`'s: the values of `d` that are of `sup`'s
+    /// type (`d`'s instantiation of `c` over its own parameters, matched
+    /// against `sup`'s by `World::match_class_params`, #602's matcher,
+    /// within `d`'s parameters' bounds, `World::class_args_meet_bounds`) and
+    /// of none of `d`'s members (which all have one method: two of one
+    /// class with different methods clash in `members_clash`). A test sees
+    /// `d` and runs `d`'s members' method for them; `sup`'s type chose
+    /// another. Not when both methods are reached by dynamic dispatch (the
+    /// classes' own methods, neither an extension's) and `d`'s overrides
+    /// `sup`'s (`World::overrides`, transitively): the table gives what a
+    /// typed call does. Class values (`Type[...]`, a `static def`'s
+    /// `Meta::ClassDef`, cogs) are told apart as class objects
+    /// (`dispatch_type`, `class_object_base`): not here.
+    ///
+    /// An approximation that refuses more, never less (#1346 makes it
+    /// exact): a match the matcher cannot tell (`unsure`: a parameter bound
+    /// twice to different types, `Q[T] < P[T, T]` against `P[String, Int]`,
+    /// or under a union), and a parameter of `c` that is not invariant where
+    /// `d`'s parameters appear (a covariant `P[out T]` holds a `Q[Nothing]`
+    /// as a `P[Int]`), count as such values.
+    fn subclass_clash(&self, members: &[(ClassId, Type, Type, Found)]) -> Option<(usize, usize)> {
         let b = &self.world.builtin;
-        if [b.class_, b.meta_classdef, b.cog].contains(&d)
-            || [b.class_, b.meta_classdef, b.cog].contains(&c)
-        {
-            return false;
-        }
-        // (Dynamic dispatch from `sup`'s method reaches `sub`'s: the table
-        // gives what a typed call would.)
-        if !n.statically {
-            if let (Some(n), Some(m)) = (n.id, m.id) {
-                let mut todo = vec![n];
-                let mut seen: Vec<MethodId> = Vec::new();
-                while let Some(k) = todo.pop() {
-                    if k == m {
-                        return false;
-                    }
-                    if !seen.contains(&k) {
-                        seen.push(k);
-                        todo.extend(self.world.overrides(k));
-                    }
+        let class_values = [b.class_, b.meta_classdef, b.cog];
+        for (j, (c, tb, _, m)) in members.iter().enumerate() {
+            if class_values.contains(c) {
+                continue;
+            }
+            for (i, (d, _, _, n)) in members.iter().enumerate() {
+                if d == c
+                    || class_values.contains(d)
+                    || !self.world.class_is_a(*d, *c)
+                    || n.id == m.id
+                {
+                    continue;
+                }
+                if !n.statically && !m.statically && self.dispatch_reaches(n.id, m.id) {
+                    continue;
+                }
+                if self.values_of_below_uncovered(*d, tb, n, members) {
+                    return Some((i, j));
                 }
             }
         }
+        None
+    }
+
+    /// Whether method `n` overrides `m` (`World::overrides`, transitively):
+    /// both being the classes' own methods, dynamic dispatch from `m` on a
+    /// value of `n`'s class reaches `n` (`subclass_clash`).
+    fn dispatch_reaches(&self, n: Option<MethodId>, m: Option<MethodId>) -> bool {
+        let (Some(n), Some(m)) = (n, m) else {
+            return false;
+        };
+        let mut todo = vec![n];
+        let mut seen: Vec<MethodId> = Vec::new();
+        while let Some(k) = todo.pop() {
+            if k == m {
+                return true;
+            }
+            if !seen.contains(&k) {
+                seen.push(k);
+                todo.extend(self.world.overrides(k));
+            }
+        }
+        false
+    }
+
+    /// `subclass_clash`'s question for class `d` and a member of type `tb`
+    /// of a class above it: may a value of `d` be a `tb` and of none of
+    /// `d`'s members found with method `n`?
+    fn values_of_below_uncovered(
+        &self,
+        d: ClassId,
+        tb: &Type,
+        n: &Found,
+        members: &[(ClassId, Type, Type, Found)],
+    ) -> bool {
+        let Type::Class(c, _) = tb else {
+            return true;
+        };
         let params: Vec<TypeParamId> = self
             .world
             .class(d)
@@ -5543,11 +5675,11 @@ impl Checker {
             .map(|p| p.id)
             .collect();
         let own = self.world.own_args(d);
-        let Some((_, inst)) = (self.world.ancestors(d, &own).into_iter()).find(|(k, _)| *k == c)
+        let Some((_, inst)) = (self.world.ancestors(d, &own).into_iter()).find(|(k, _)| k == c)
         else {
             return true;
         };
-        let cps = &self.world.class(c).type_params;
+        let cps = &self.world.class(*c).type_params;
         let varies = inst.iter().enumerate().any(|(i, a)| {
             params.iter().any(|p| a.mentions_param(*p))
                 && cps
@@ -5557,16 +5689,26 @@ impl Checker {
         if varies {
             return true;
         }
-        match self
+        let sigma = match self
             .world
-            .match_class_params(&Type::Class(c, inst), tb, &params)
+            .match_class_params(&Type::Class(*c, inst), tb, &params)
         {
-            None => false,
-            Some(None) => true,
-            Some(Some(sigma)) => !self
-                .world
-                .is_subtype(&Type::Class(d, own).subst(&sigma), ta),
+            None => return false,
+            Some(None) => return true,
+            Some(Some(sigma)) => sigma,
+        };
+        // (No value of `d` has arguments outside its parameters' bounds.)
+        if !self.world.class_args_meet_bounds(d, &sigma, None) {
+            return false;
         }
+        let value = Type::Class(d, own).subst(&sigma);
+        let generic = !params.is_empty();
+        !members.iter().any(|(k, a, _, f)| {
+            *k == d
+                && f.id == n.id
+                && !(generic && matches!(a, Type::Class(_, args) if args.is_empty()))
+                && self.world.is_subtype(&value, a)
+        })
     }
 
     /// The class a run-time class test sees for a value of type `t`.
@@ -5613,7 +5755,9 @@ impl Checker {
             return;
         }
         let before = self.out.interp_to_s.get(&id).cloned();
-        self.table_journal.push(TableUndo::Interp(id, before));
+        let types_before = self.interp_member_types.get(&id).cloned();
+        self.table_journal
+            .push(TableUndo::Interp(id, before, types_before));
         let mut table = self.out.interp_to_s.remove(&id).unwrap_or_default();
         // As for a call (`note_union_table`, `members_clash`): a `to_s`
         // recorded here is chosen statically (an extension's, or one the run
@@ -5623,39 +5767,51 @@ impl Checker {
             id: k,
             statically: k.is_some(),
         };
-        let types = self.interp_member_types.entry(id).or_default();
-        types.retain(|(c, _)| *c != cid);
-        types.push((cid, ty.clone()));
-        let types = types.clone();
-        let type_of = |c: ClassId| {
-            (types.iter())
-                .find(|(k, _)| *k == c)
-                .map(|(_, t)| t.clone())
-                .unwrap_or_else(|| Type::Class(c, self.world.own_args(c)))
-        };
         let clash = table
             .iter()
-            .find(|(d, n)| self.members_clash((*d, &type_of(*d), found(*n)), (cid, ty, found(m))));
+            .find(|(d, n)| self.members_clash((*d, ty, found(*n)), (cid, ty, found(m))));
+        let report = |me: &mut Self, what: String, advice: String| {
+            me.out.interp_conflicts.insert(id);
+            let d = Diagnostic::error(
+                format!("cannot tell at run time which `to_s` the interpolation calls for {what}{advice}"),
+                span,
+            );
+            me.ambiguous.push((me.env.file, AmbiguousKey::Node(id), d));
+        };
         if let Some((d, _)) = clash {
             let (a, b) = (
                 self.world.class(*d).name.clone(),
                 self.world.class(cid).name.clone(),
             );
-            self.out.interp_conflicts.insert(id);
             let what = if a == b { a } else { format!("{a} and {b}") };
-            let advice = self.subclass_member_advice(&type_of(*d), ty);
-            let d = Diagnostic::error(
-                format!(
-                    "cannot tell at run time which `to_s` the interpolation calls for {what}{advice}"
-                ),
-                span,
-            );
-            self.ambiguous
-                .push((self.env.file, AmbiguousKey::Node(id), d));
+            report(self, what, " (give the value one type first)".to_string());
             return;
         }
+        // (Every member's type, each class's method: `subclass_clash`.)
+        let types = self.interp_member_types.entry(id).or_default();
+        if !types.iter().any(|(c, t)| *c == cid && t == ty) {
+            types.push((cid, ty.clone()));
+        }
+        let types = types.clone();
         if !table.iter().any(|(d, _)| *d == cid) {
             table.push((cid, m));
+        }
+        let members: Vec<(ClassId, Type, Type, Found)> = (types.iter())
+            .filter_map(|(c, t)| {
+                let (_, k) = table.iter().find(|(d, _)| d == c)?;
+                let compared = match t {
+                    Type::Param(p) => self.param_member_type(*p, *c),
+                    _ => t.clone(),
+                };
+                Some((*c, compared, t.clone(), found(*k)))
+            })
+            .collect();
+        if let Some((i, j)) = self.subclass_clash(&members) {
+            let (sub, sup) = (members[i].clone(), members[j].clone());
+            let what = format!("{} and {}", self.name(&sub.2), self.name(&sup.2));
+            let advice = self.subclass_member_advice((&sub.2, &sub.1), (&sup.2, &sup.1));
+            report(self, what, advice);
+            return;
         }
         self.subclasses_first(&mut table, |e| e.0);
         self.out.interp_to_s.insert(id, table);

@@ -4978,7 +4978,7 @@ impl World {
     /// (a parameter `sigma` leaves out taken as meeting them), and, for a
     /// conditional extension's include, the extension's bounds on the
     /// class's arguments so made.
-    fn class_args_meet_bounds(
+    pub(crate) fn class_args_meet_bounds(
         &self,
         class: ClassId,
         sigma: &HashMap<TypeParamId, Type>,
