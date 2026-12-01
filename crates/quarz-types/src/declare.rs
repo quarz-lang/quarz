@@ -82,6 +82,11 @@ pub struct Declarer<'ast> {
     file: u32,
     pending: Vec<PendingClass<'ast>>,
     pending_ext: Vec<PendingExtension<'ast>>,
+    /// The `@` parameters `declare_param_fields` saw, by span: each
+    /// declared its field or was reported there (#513), so
+    /// `declare_method` says nothing more of one. The one record of what
+    /// the pass covered, not a second copy of its conditions.
+    param_fields_seen: HashSet<Span>,
     /// The (method, overridden method) pairs already checked, so that a
     /// pair of the override table (`World::overrides`, the include tables)
     /// is checked and reported once among the passes that walk it: the
@@ -280,6 +285,7 @@ impl<'ast> Declarer<'ast> {
             deferred: Vec::new(),
             collecting: None,
             final_pass: false,
+            param_fields_seen: HashSet::default(),
         }
     }
 
@@ -6858,6 +6864,7 @@ impl<'ast> Declarer<'ast> {
                 }
                 let own: Vec<&str> = def.type_params.iter().map(|t| t.name.as_str()).collect();
                 for param in def.params.list.iter().filter(|p| p.assigns_ivar) {
+                    self.param_fields_seen.insert(param.span);
                     if self.world.find_field(id, &param.name).is_some() {
                         continue;
                     }
@@ -7739,13 +7746,9 @@ impl<'ast> Declarer<'ast> {
                 }
                 continue;
             }
-            // The `@x` parameters `declare_param_fields` saw (#513): a
-            // class's own `initialize`, not singleton, not native. Each
-            // either declared its field or was reported there.
-            let param_fields_seen = def.name == "initialize"
-                && !def.singleton
-                && !def.is_native
-                && self.world.class(owner).kind == ClassKind::Class;
+            // Seen by `declare_param_fields` (#513): it declared the field
+            // or reported why not.
+            let param_fields_seen = self.param_fields_seen.contains(&p.span);
             // An `@x` parameter without a type takes the declared field's
             // (#513): the class's type arguments applied.
             let field_ty = (p.assigns_ivar && p.ty.is_none() && p.default.is_none())

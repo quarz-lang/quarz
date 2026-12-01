@@ -4394,11 +4394,21 @@ impl Checker {
                             .clone();
                         // (A field an earlier `@x` parameter declared,
                         // #513: its type is that parameter's.)
-                        let declared = if field.by_param {
+                        // (Of this class: an earlier overload's, and the
+                        // body may widen it. A superclass's: where it is,
+                        // since a body declaration here would redeclare
+                        // it, #1312.)
+                        let own = self.world.field_declarer(cid, &p.name) == cid;
+                        let declared = if field.by_param && own {
                             format!(
                                 "declared by the `@{0}` parameter of an earlier `initialize` of `{owner}`, the first to name it); to give the field another type, declare it in the class body: `@{0}: {1}`",
                                 p.name,
                                 self.name(&pty)
+                            )
+                        } else if field.by_param {
+                            format!(
+                                "declared by the `@{}` parameter of `{owner}#initialize`)",
+                                p.name
                             )
                         } else {
                             format!("the field `{owner}` declares)")

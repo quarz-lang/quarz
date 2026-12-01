@@ -952,6 +952,19 @@ fn an_initialize_parameter_declares_its_field() {
         "class A\n  def initialize(@x: Int); end\n  def initialize(@x: Int?, y: Int); end\nend",
         "cannot assign Int? to `@x` of type Int (declared by the `@x` parameter of an earlier `initialize` of `A`, the first to name it); to give the field another type, declare it in the class body: `@x: Int?`",
     );
+    // A subclass's parameter of another type: where the field is
+    // declared, without the overload's advice (a body declaration there
+    // would redeclare it).
+    err(
+        "class A\n  def initialize(@x: Int); end\nend\nclass B < A\n  def initialize(@x: String); super(1); end\nend",
+        "cannot assign String to `@x` of type Int (declared by the `@x` parameter of `A#initialize`)",
+    );
+    assert!(
+        !diagnostics("class A\n  def initialize(@x: Int); end\nend\nclass B < A\n  def initialize(@x: String); super(1); end\nend")
+            .iter()
+            .any(|e| e.contains("declare it in the class body")),
+        "no body advice in a subclass"
+    );
     err(
         "class A\n  def initialize(@x: Int); end\n  def initialize(s: String); end\nend",
         "field `@x` is not assigned on every path through `initialize` (declared by the `@x` parameter of an `initialize` of `A`)",
