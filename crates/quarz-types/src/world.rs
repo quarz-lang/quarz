@@ -235,10 +235,9 @@ impl MethodInfo {
     /// hiding such a method may not name its own (`declare`), so a call
     /// resolved to it reaches no method that keeps its block.
     ///
-    /// For a native, the name is a convention of its declaration ("a
-    /// native that keeps its block names it"), not checked against its
-    /// Rust code: a native declared `&:` that kept its block anyway would
-    /// be answered `false` wrongly, accepting more than the exact rule
+    /// For a native, the name is its declaration's: each one declared
+    /// `&:` was read and is listed in `quarz_ir::KEEPS_NO_BLOCK`, which a
+    /// test of `quarz_vm::natives` keeps in step with the declarations
     /// (#1299).
     pub fn may_keep_block(&self) -> bool {
         self.block.as_ref().is_some_and(|(n, _)| n != "&")

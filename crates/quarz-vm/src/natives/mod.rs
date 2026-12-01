@@ -1117,6 +1117,104 @@ mod compile_time_tests {
         }
     }
 
+    /// The keys of the natives the std sources declare with an anonymous
+    /// block (`native def m(&: ...)`), read from the declarations by
+    /// their enclosing `class`/`module` lines.
+    fn natives_declared_anonymous() -> Vec<(String, String)> {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+        let mut out = Vec::new();
+        let mut files: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|x| x == "qz"))
+            .collect();
+        files.sort();
+        for path in files {
+            let text = std::fs::read_to_string(&path).unwrap();
+            let file = path.file_name().unwrap().to_string_lossy().to_string();
+            // (Indentation, name) of the classes and modules open here.
+            let mut open: Vec<(usize, String)> = Vec::new();
+            for (n, line) in text.lines().enumerate() {
+                let indent = line.len() - line.trim_start().len();
+                let t = line.trim_start();
+                let head = t
+                    .trim_start_matches("abstract ")
+                    .trim_start_matches("native ");
+                let opened = ["class ", "module ", "data ", "enum "]
+                    .iter()
+                    .find_map(|kw| head.strip_prefix(kw));
+                if let Some(rest) = opened {
+                    let name: String = rest
+                        .chars()
+                        .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == ':')
+                        .collect();
+                    if name.starts_with(|c: char| c.is_ascii_uppercase()) {
+                        open.retain(|(i, _)| *i < indent);
+                        open.push((indent, name));
+                        continue;
+                    }
+                }
+                if t == "end" {
+                    if open.last().is_some_and(|(i, _)| *i == indent) {
+                        open.pop();
+                    }
+                    continue;
+                }
+                let decl = t
+                    .trim_start_matches("private ")
+                    .trim_start_matches("protected ");
+                let Some(rest) = decl.strip_prefix("native def ") else {
+                    continue;
+                };
+                if !line.contains("&:") {
+                    continue;
+                }
+                open.retain(|(i, _)| *i < indent);
+                let (sep, rest) = match rest.strip_prefix("self.") {
+                    Some(r) => (".", r),
+                    None => ("#", rest),
+                };
+                let name: String = rest.chars().take_while(|c| !"([ ".contains(*c)).collect();
+                let class: Vec<&str> = open.iter().map(|(_, c)| c.as_str()).collect();
+                let key = format!("{}{sep}{name}", class.join("::"));
+                out.push((key, format!("std/{file}:{}", n + 1)));
+            }
+        }
+        out
+    }
+
+    /// Every native declared `&:` was read and found to keep no block
+    /// (`quarz_ir::KEEPS_NO_BLOCK`, #1299), which the checker trusts
+    /// (`MethodInfo::may_keep_block`); and every native listed there is
+    /// one, declared `&:`. `BLOCK_ONLY_DURING_CALL` is a subset.
+    #[test]
+    fn every_native_declared_with_an_anonymous_block_was_read_for_it() {
+        let declared = natives_declared_anonymous();
+        let keys = every_key();
+        let unread: Vec<String> = declared
+            .iter()
+            .filter(|(k, _)| !quarz_ir::KEEPS_NO_BLOCK.contains(&k.as_str()))
+            .map(|(k, at)| format!("{k} ({at})"))
+            .collect();
+        assert!(
+            unread.is_empty(),
+            "a native declared with an anonymous block (`&:`) is trusted to keep no reference to it: read its code for every road (a store, a task, a lazy value, an error, what it hands the block to) and list it in `quarz_ir::KEEPS_NO_BLOCK`, or name its block (`&blk`) if it keeps it: {unread:?}"
+        );
+        for k in quarz_ir::KEEPS_NO_BLOCK {
+            assert!(keys.contains(k), "{k} in KEEPS_NO_BLOCK is no native");
+            assert!(
+                declared.iter().any(|(d, _)| d == k),
+                "{k} in KEEPS_NO_BLOCK is not declared with an anonymous block"
+            );
+        }
+        for k in super::BLOCK_ONLY_DURING_CALL {
+            assert!(
+                quarz_ir::KEEPS_NO_BLOCK.contains(k),
+                "{k} is in BLOCK_ONLY_DURING_CALL but not in KEEPS_NO_BLOCK"
+            );
+        }
+    }
+
     /// What each native may call by name on the values it is given is
     /// decided on purpose (#394): an arm of `shake::native_calls_decided`
     /// takes it (a class's row, a key's, `CALLS_ANY_CLASSES`), so a new
