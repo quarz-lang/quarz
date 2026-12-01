@@ -3281,6 +3281,14 @@ fn an_anonymous_block_is_not_kept() {
         "class A\n  def run(&: () -> Void) -> Void = yield\nend\nclass B < A\n  override def run(&blk: () -> Void) -> Void = nil\nend",
         "`run` cannot keep its block",
     );
+    // A class that keeps the block of the `each` `Enumerable` yields to,
+    // with `Enumerable` included by an extension of the class (#1299's
+    // review): refused at the method. (Included by a subclass over the
+    // inherited `each`, it is not yet: #1322.)
+    err(
+        "class C\n  def each(&blk: (Int) -> Void)\n    blk.call(1)\n  end\nend\nextension C\n  include Enumerable[Int]\nend",
+        "`each` cannot keep its block (`&blk`): `Enumerable#each`, which it overrides, only yields to it (`&:`), and callers rely on that",
+    );
 }
 
 #[test]

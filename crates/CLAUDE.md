@@ -45,10 +45,10 @@ to every change here).
   every class whose values it makes (beyond the literals' classes and
   exceptions, which are always live): a value of a class shake thought
   dead finds its methods dropped, in compiled programs only.
-- A native declared with an anonymous block (`&:`) is trusted to keep
-  no reference to it: read its code for every road (a store, a task, a
-  lazy value, an error, what it hands the block to) and list it in
-  `quarz_ir::KEEPS_NO_BLOCK`, or name its block (`&blk`).
+- A standard native declared with an anonymous block (`&:`) is trusted
+  to keep no reference to it: read its code for every road (a store, a
+  task, a lazy value, an error, what it hands the block to) and list it
+  in `quarz_ir::KEEPS_NO_BLOCK`, or name its block (`&blk`).
 - In register sharing, a result never shares with its own operands (the
   AOT may release a destination before reading operands), counted and
   non-counted registers stay apart (`live::heap_possible`, shared with

@@ -485,12 +485,14 @@ pub enum StrPiece {
 pub const BLOCK_ONLY_DURING_CALL: &[&str] =
     &["Task.uncancellable", "Task::Local#with", "Atom#update"];
 
-/// The natives declared with an anonymous block (`&:`), each read and
-/// found to keep no reference to its block beyond its call (#1299): it
+/// The standard library's natives declared with an anonymous block (`&:`),
+/// each read and found to keep no reference to its block beyond its call
+/// (#1299; a cog's are not here, #1323): it
 /// stores it in no value, receiver, error, registry or task that outlives
 /// the call, and hands it only to code that keeps none either. The
 /// checker trusts a `&:` native not to keep its block
-/// (`MethodInfo::may_keep_block`); a test in `quarz_vm::natives` fails
+/// (`MethodInfo::may_keep_block`); a test (`quarz-cli`'s `builtins.rs`,
+/// over the methods the checker declares) fails
 /// for a native declared `&:` that is not here, and for one here that is
 /// not declared so. `BLOCK_ONLY_DURING_CALL` (below, the stricter list
 /// compiled code's stack closures need) is a subset.
@@ -506,6 +508,8 @@ pub const KEEPS_NO_BLOCK: &[&str] = &[
     // block the native returns an `Enumerator` of the receiver, the
     // method's name and its arguments, which holds no block.
     "Array#each",
+    "Array#reverse_each",
+    "Array::Builder#each_with_index",
     "Array#each_index",
     "Array::Builder#each",
     "Bytes#each",
@@ -531,6 +535,7 @@ pub const KEEPS_NO_BLOCK: &[&str] = &[
     "Int#upto",
     "Kernel#loop",
     "Range#each",
+    "Range#reverse_each",
     "Range#step",
     "Set#each",
     "Set::Builder#each",
@@ -579,6 +584,8 @@ pub const KEEPS_NO_BLOCK: &[&str] = &[
     // Collections and builders filled or filtered by the block: it is
     // called per element through `repeated_block`, and its results, not
     // the block, are stored (in the receiver for the `!` forms).
+    "Array#map",
+    "Array#select",
     "Array.new",
     "Array::Builder#delete_if",
     "Array::Builder#keep_if",
@@ -602,6 +609,8 @@ pub const KEEPS_NO_BLOCK: &[&str] = &[
     "Set::Builder#keep_if",
     "Set::Builder#reject!",
     "Set::Builder#select!",
+    "Set#reject",
+    "Set#select",
     // A resource or a receiver for the block's run: called once
     // (`call_block`, `call_block_on`), the resource closed or the
     // directory restored after it.
