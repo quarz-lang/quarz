@@ -961,6 +961,51 @@ fn an_initialize_parameter_declares_its_field() {
         "class A\n  @name: String\n  def initialize(@nmae: String); end\nend",
         "field `@name` is not assigned on every path through `initialize`; the parameter `@nmae` declares a new field `@nmae`: did you mean `@name`?",
     );
+    // Kinds whose `initialize` declares no field: an `@` parameter naming
+    // none is refused as before (#1334's review), and only once for a
+    // class (a parameter's literal default giving no type).
+    err(
+        "data P(x: Int)\n  def initialize(@x: Int, @z: Int); end\nend",
+        "no field `@z` to assign",
+    );
+    err(
+        "class A\n  def self.initialize(@z: Int); end\nend",
+        "no field `@z` to assign",
+    );
+    assert_eq!(
+        diagnostics("class A\n  def initialize(@c = nil); end\nend").len(),
+        1,
+        "one error for an `@` parameter declaring nothing"
+    );
+    // `initialize`'s own type parameter in a keyword of a procedure type.
+    err(
+        "class A\n  def initialize[U](@f: (Int, *, k: U) -> Void); end\nend",
+        "whose type cannot use `initialize`'s own type parameters (U)",
+    );
+    // The immutable-field errors say where `var` goes.
+    err(
+        "class A\n  attr_writer :a\n  def initialize(@a: Int); end\nend",
+        "`@a` is immutable; write `var @a` on the `@a` parameter of `A#initialize` that declares it to add a writer",
+    );
+    err(
+        "class A\n  def initialize(@a: Int); end\n  def set\n    @a = 2\n  end\nend",
+        "field `@a` is immutable; write `var @a` on the `@a` parameter of `A#initialize` that declares it or assign it in `initialize`",
+    );
+    // What is computed from the fields sees a parameter's: Shareable, and
+    // which `initialize` an inherited `new` takes.
+    err(
+        "class C\n  include Shareable\n  def initialize(var @n: Int); end\nend",
+        "`C` must be Shareable, since it includes `Shareable`, but its field `@n` is `var`",
+    );
+    err(
+        "class C\n  include Shareable\n  def initialize(@b: Array::Builder[Int]); end\nend",
+        "its field `@b` has the non-shareable type Array::Builder[Int]",
+    );
+    ok("class C\n  include Shareable\n  def initialize(@n: Int); end\nend\np C.new(1)");
+    err(
+        "class A\n  def initialize; end\n  def self.make -> Self = new\nend\nclass B < A\n  def initialize(@t: Int); end\nend",
+        "`B#initialize` does not take the arguments of `new` in `A.make`, which `B` inherits",
+    );
     // A subclass's body field of a name a superclass's parameter declared:
     // the redeclaration refused (#1312).
     err(

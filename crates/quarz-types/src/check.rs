@@ -2584,12 +2584,14 @@ impl Checker {
     /// `@x` parameter that declared the field, when one did; and, when a
     /// parameter of this `initialize` declared a field whose name is close
     /// to the unassigned one, that it may be a misspelling.
-    fn unassigned_field_note(&self, owner: ClassId, params: &[ParamInfo], msg: String) -> String {
-        let Some(name) = msg
-            .strip_prefix("field `@")
-            .and_then(|r| r.split('`').next())
-            .map(str::to_string)
-        else {
+    fn unassigned_field_note(
+        &self,
+        owner: ClassId,
+        params: &[ParamInfo],
+        msg: String,
+        field: Option<String>,
+    ) -> String {
+        let Some(name) = field else {
             return msg;
         };
         let mut msg = msg;
@@ -2680,7 +2682,7 @@ impl Checker {
             c.lifted_block(&block.body, block.span);
             (c.errors, c.usable_after, c.usable_on_entry)
         };
-        for (msg, span) in errors {
+        for (msg, span, _) in errors {
             self.error(msg, span);
         }
         self.out.usable_after.extend(usable_after);
@@ -2824,7 +2826,7 @@ impl Checker {
         // In the class's own file, not the unit being checked (a required
         // standard library's, #405).
         let file = self.world.class(cid).file;
-        for (msg, span) in errors {
+        for (msg, span, _) in errors {
             self.error_in(file, msg, span);
         }
     }
@@ -4457,7 +4459,7 @@ impl Checker {
                 c.method(&[], &body, info.span);
                 c.errors
             };
-            for (msg, span) in errors {
+            for (msg, span, _) in errors {
                 self.error(msg, span);
             }
         }
@@ -4483,8 +4485,8 @@ impl Checker {
                 (c.errors, c.usable_after, c.usable_on_entry)
             };
             let (errors, usable_after, usable_on_entry) = errors;
-            for (msg, span) in errors {
-                let msg = self.unassigned_field_note(owner, &info.params, msg);
+            for (msg, span, field) in errors {
+                let msg = self.unassigned_field_note(owner, &info.params, msg, field);
                 self.error(msg, span);
             }
             self.out.usable_after.extend(usable_after);
@@ -10058,11 +10060,18 @@ impl Checker {
                     return self.check_expr(value, None);
                 };
                 if !field.mutable && (!self.env.in_initialize || self.in_late_closure()) {
+                    // (Declared by an `@` parameter, #513: where `var` goes.)
+                    let how = if field.by_param {
+                        let owner = &self.world.class(self.world.field_declarer(cid, name)).name;
+                        format!("write `var @{name}` on the `@{name}` parameter of `{owner}#initialize` that declares it")
+                    } else {
+                        "declare it with `var`".to_string()
+                    };
                     self.error(
                         if self.env.in_initialize {
-                            format!("field `@{name}` is immutable: a closure that may run later, after `initialize`, cannot assign it; declare it with `var`")
+                            format!("field `@{name}` is immutable: a closure that may run later, after `initialize`, cannot assign it; {how}")
                         } else {
-                            format!("field `@{name}` is immutable; declare it with `var` or assign it in `initialize`")
+                            format!("field `@{name}` is immutable; {how} or assign it in `initialize`")
                         },
                         expr.span,
                     );
@@ -12842,11 +12851,18 @@ impl Checker {
                     return Some(vt);
                 };
                 if !field.mutable && (!self.env.in_initialize || self.in_late_closure()) {
+                    // (Declared by an `@` parameter, #513: where `var` goes.)
+                    let how = if field.by_param {
+                        let owner = &self.world.class(self.world.field_declarer(cid, name)).name;
+                        format!("write `var @{name}` on the `@{name}` parameter of `{owner}#initialize` that declares it")
+                    } else {
+                        "declare it with `var`".to_string()
+                    };
                     self.error(
                         if self.env.in_initialize {
-                            format!("field `@{name}` is immutable: a closure that may run later, after `initialize`, cannot assign it; declare it with `var`")
+                            format!("field `@{name}` is immutable: a closure that may run later, after `initialize`, cannot assign it; {how}")
                         } else {
-                            format!("field `@{name}` is immutable; declare it with `var` or assign it in `initialize`")
+                            format!("field `@{name}` is immutable; {how} or assign it in `initialize`")
                         },
                         expr.span,
                     );

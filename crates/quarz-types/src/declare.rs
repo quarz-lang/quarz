@@ -7161,7 +7161,17 @@ impl<'ast> Declarer<'ast> {
                         }
                         if matches!(kind, AttrKind::Writer | AttrKind::Accessor) {
                             if !field.mutable {
-                                self.error(format!("`@{name}` is immutable; declare it with `var` to add a writer"), expr.span);
+                                let how = if field.by_param {
+                                    let owner =
+                                        &self.world.class(self.world.field_declarer(id, name)).name;
+                                    format!("write `var @{name}` on the `@{name}` parameter of `{owner}#initialize` that declares it")
+                                } else {
+                                    "declare it with `var`".to_string()
+                                };
+                                self.error(
+                                    format!("`@{name}` is immutable; {how} to add a writer"),
+                                    expr.span,
+                                );
                                 continue;
                             }
                             let param = ParamInfo {
@@ -7729,6 +7739,13 @@ impl<'ast> Declarer<'ast> {
                 }
                 continue;
             }
+            // The `@x` parameters `declare_param_fields` saw (#513): a
+            // class's own `initialize`, not singleton, not native. Each
+            // either declared its field or was reported there.
+            let param_fields_seen = def.name == "initialize"
+                && !def.singleton
+                && !def.is_native
+                && self.world.class(owner).kind == ClassKind::Class;
             // An `@x` parameter without a type takes the declared field's
             // (#513): the class's type arguments applied.
             let field_ty = (p.assigns_ivar && p.ty.is_none() && p.default.is_none())
@@ -7738,9 +7755,12 @@ impl<'ast> Declarer<'ast> {
             let ty = match &p.ty {
                 Some(t) => self.resolve_type(t, &scope).unwrap_or(Type::Nothing),
                 None if field_ty.is_some() => field_ty.unwrap(),
-                // (An `initialize`'s untyped `@x` declaring nothing was
-                // reported where parameter fields are declared.)
-                None if p.assigns_ivar && def.name == "initialize" && p.default.is_none() => {
+                // (An `@x` that declared nothing was reported where
+                // parameter fields are declared: once.)
+                None if p.assigns_ivar
+                    && param_fields_seen
+                    && self.world.find_field(owner, &p.name).is_none() =>
+                {
                     Type::Nothing
                 }
                 None => match &p.default {
@@ -7772,9 +7792,9 @@ impl<'ast> Declarer<'ast> {
                 .assigns_ivar
                 .then(|| self.world.find_field(owner, &p.name))
                 .flatten();
-            // (An `initialize`'s `@x` that declares nothing was reported
-            // where parameter fields are declared, with why.)
-            if p.assigns_ivar && field.is_none() && def.name != "initialize" {
+            // (Unless `declare_param_fields` saw it: it declared the field
+            // or said why not.)
+            if p.assigns_ivar && field.is_none() && !param_fields_seen {
                 self.error(format!("no field `@{}` to assign", p.name), p.span);
             }
             // `var @x` (#513): declares a mutable field, or names one
@@ -8514,12 +8534,18 @@ fn type_names_any(t: &TypeExpr, names: &[&str]) -> bool {
         K::Nilable(a) => type_names_any(a, names),
         K::Union(ts) | K::Tuple(ts) => ts.iter().any(|a| type_names_any(a, names)),
         K::Proc {
-            recv, params, ret, ..
+            recv,
+            params,
+            ret,
+            shareable: _,
+            keywords,
         } => {
             recv.as_deref().is_some_and(|r| type_names_any(r, names))
                 || params.iter().any(|a| type_names_any(a, names))
                 || type_names_any(ret, names)
+                || keywords.iter().any(|k| type_names_any(&k.ty, names))
         }
-        _ => false,
+        // (No name in these; a new variant is a compile error here.)
+        K::SelfType | K::Nothing | K::Void => false,
     }
 }
