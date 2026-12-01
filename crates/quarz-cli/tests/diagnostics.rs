@@ -499,8 +499,11 @@ fn decimal_mixes_with_no_float_and_orders_only_decimals() {
 /// module's `to_json` that is an including class's witness, a superclass's
 /// that is a subclass's, an including module, a `to_json` with a required
 /// argument, a class method, an extension's own `to_json` (it takes no
-/// part in dynamic dispatch), a subclass of a conditionally conforming
-/// class whose arguments meet the bound, nor anything without `json`.
+/// part in dynamic dispatch), a module's reached by `super` from a called
+/// one, a generated `to_json` that is a witness (a generated one that is
+/// not is warned at the statement), a subclass of a conditionally
+/// conforming class whose arguments meet the bound, nor anything without
+/// `json`. Each warning is in the file of what it names.
 #[test]
 fn a_to_json_json_generate_does_not_call_is_warned() {
     let dir = std::env::temp_dir().join(format!("quarz-json-hooks-{}", std::process::id()));
@@ -593,13 +596,57 @@ end
         "hooks.qz:3:3: warning: `Plain#to_json` is not called by `JSON.generate`, which calls `to_json` only on objects of classes including the standard library's `JSON::Serializable`: include it in `Plain` to have it called",
         "hooks.qz:6:12: warning: `Loose#to_json` is not called by `JSON.generate`, which calls `to_json` only on objects of classes including the standard library's `JSON::Serializable`: include it in `Loose` to have it called",
         "hooks.qz:9:12: warning: `D2#to_json` is not called by `JSON.generate`, which writes `D2` objects as `Decimal`s: include the standard library's `JSON::Serializable` in `D2` to have it called",
-        "hooks.qz:15:1: warning: `JSON.generate` does not call `to_json` on `G` objects: whether one is a `JSON::Serializable`, or which `to_json` it has, depends on its type arguments (a conditional extension's bounds), which the run time does not see",
-        "hooks.qz:58:1: warning: `JSON.generate` does not call `to_json` on `Q` objects: whether one is a `JSON::Serializable`, or which `to_json` it has, depends on its type arguments (a conditional extension's bounds), which the run time does not see",
-        "hooks.qz:62:1: warning: `JSON.generate` writes `Int` values itself: it does not call `to_json` on them, whatever `Int` includes",
+        "hooks.qz:15:1: warning: `JSON.generate` does not call `to_json` on `G` objects: whether one is a `JSON::Serializable`, or which `to_json` it has, depends on a conditional extension's bounds, which the run time does not test",
+        "hooks.qz:58:1: warning: `JSON.generate` does not call `to_json` on `Q` objects: whether one is a `JSON::Serializable`, or which `to_json` it has, depends on a conditional extension's bounds, which the run time does not test",
+        "hooks.qz:62:1: warning: `JSON.generate` writes `Int` values itself whatever they include: it does not call `to_json` on them",
     ] {
         assert!(err.contains(expected), "{expected}\n{err}");
     }
     assert_eq!(err.matches("warning:").count(), 6, "{err}");
+    // In the file of what they name (a required one), a `to_json` a
+    // `static` statement generates as a written one, and one reached by
+    // `super` from an including class's not warned.
+    std::fs::write(
+        dir.join("lib.qz"),
+        r#"class LibNo
+  def to_json -> String = "1"
+end
+abstract class Base
+  static def self.gen_json(text: String) -> Void
+    def_method(:to_json) { text }
+  end
+end
+module M1
+  include JSON::Serializable
+  def to_json -> String = "2"
+end
+"#,
+    )
+    .unwrap();
+    let err = check(
+        "main.qz",
+        r#"require "json"
+require_relative "lib"
+class GenNo < Base
+  gen_json "3"
+end
+class GenSer < Base
+  include JSON::Serializable
+  gen_json "4"
+end
+class C1
+  include M1
+  override def to_json -> String = "[" + super + "]"
+end
+"#,
+    );
+    for expected in [
+        "lib.qz:2:3: warning: `LibNo#to_json` is not called by `JSON.generate`",
+        "main.qz:4:3: warning: `GenNo#to_json` is not called by `JSON.generate`",
+    ] {
+        assert!(err.contains(expected), "{expected}\n{err}");
+    }
+    assert_eq!(err.matches("warning:").count(), 2, "{err}");
     // (Without `json`, nothing is warned.)
     let err = check(
         "plain.qz",

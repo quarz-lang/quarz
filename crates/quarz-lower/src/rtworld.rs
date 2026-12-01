@@ -1052,13 +1052,13 @@ pub fn std_method_ids(world: &World) -> Vec<Option<MethodId>> {
         .collect()
 }
 
-/// `quarz_ir::JSON_NATIVE_CLASSES` resolved over the standard library's
+/// `quarz_ir::JSON_STD_CLASSES` resolved over the standard library's
 /// own declarations: the one class of the name in its module's file
 /// (`World::std_module_file`), `None` when the program does not load the
 /// module; in a loaded one, any other count is an internal error naming it.
 pub fn json_native_classes(world: &World) -> Vec<Option<ClassId>> {
-    (quarz_ir::JSON_NATIVE_CLASSES.iter())
-        .map(|&(module, name)| {
+    (quarz_ir::JSON_STD_CLASSES.iter())
+        .map(|&(module, name, ..)| {
             let file = world.std_module_file(module)?;
             let found: Vec<ClassId> = (world.std_classes(name).into_iter())
                 .filter(|&c| world.class(c).file == file)
@@ -1066,7 +1066,7 @@ pub fn json_native_classes(world: &World) -> Vec<Option<ClassId>> {
             match found.as_slice() {
                 [c] => Some(*c),
                 _ => panic!(
-                    "internal error: {} class(es) `{name}` in the std module `{module}`, not one (quarz_ir::JSON_NATIVE_CLASSES)",
+                    "internal error: {} class(es) `{name}` in the std module `{module}`, not one (quarz_ir::JSON_STD_CLASSES)",
                     found.len()
                 ),
             }
@@ -1089,7 +1089,7 @@ mod std_table_tests {
                 "`{key}` names the std module `{module}`, which does not exist"
             );
         }
-        for (module, name) in quarz_ir::JSON_NATIVE_CLASSES {
+        for (module, name, ..) in quarz_ir::JSON_STD_CLASSES {
             assert!(
                 known(module),
                 "`{name}` names the std module `{module}`, which does not exist"

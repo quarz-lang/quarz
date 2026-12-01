@@ -1201,6 +1201,7 @@ impl Lowerer {
             w.override_rows = kept.rt.override_rows.clone();
             w.witness_rows = kept.rt.witness_rows.clone();
             w.class_override_rows = kept.rt.class_override_rows.clone();
+            w.json_serializable = kept.rt.json_serializable.clone();
             rtworld::fill_classes(w, world, self, Some(&dirty));
             rtworld::fill_rest(w, world, self, file_names.clone());
         }

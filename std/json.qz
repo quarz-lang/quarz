@@ -80,8 +80,9 @@ module JSON
   # object, whatever `to_json` it defines (the checker warns of such a
   # method); a [Decimal] or a [Date] is written by the generator itself,
   # unless its class includes this module, and a built-in value (an
-  # [Int], a [String], an [Array], ...) always is, whatever its class
-  # includes.
+  # [Int], a [String], an [Array], ...) always is, or is refused with
+  # [JSON::GeneratorError] (an [IO], a [Proc], a builder, ...), whatever
+  # its class includes.
   #
   # ```
   # require "json"
