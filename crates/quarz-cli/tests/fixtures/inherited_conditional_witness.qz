@@ -1,0 +1,100 @@
+# #1340 (decided 2026-12-01; docs/01 §7): a conformance that holds for
+# every value of a class (its own, an unconditional extension's, a
+# conditional one's whose bounds its values all meet) is the one a call
+# through the module dispatches to, before a nearer conditional
+# extension's whose bounds the class's values may not meet; that one is
+# chosen only when nothing else gives the module. Where the static type
+# meets the bound, the conditional extension's method is chosen, lexically.
+# (Not a cell: a superclass's own include re-included by a subclass's
+# conditional extension, which the checker refuses, "an extension cannot
+# include it again".)
+module Ser
+  abstract def tj -> String
+end
+def call(x: Ser) -> String = x.tj
+
+# A superclass's unconditional extension and a subclass's conditional one.
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T]
+  include Ser
+  def tj -> String = "P"
+end
+class Q[T] < P[T]
+end
+extension Q[T <: Int]
+  include Ser
+  def tj -> String = "Q #{@v + 1}"
+end
+puts call(P.new("a")), call(Q.new(1)), call(Q.new("abc"))
+puts Q.new(1).tj
+
+# Conditional extensions only: a superclass's whose bound every value of
+# the subclass meets (`Mid < G[Int]`), and the subclass's own conditional.
+class G[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension G[T <: Int]
+  include Ser
+  def tj -> String = "G #{@v + 1}"
+end
+class Mid < G[Int]
+end
+class Leaf[U] < Mid
+  @u: U
+  def initialize(v: Int, @u: U)
+    super(v)
+  end
+end
+extension Leaf[U <: String]
+  include Ser
+  def tj -> String = "Leaf #{@u.size}"
+end
+puts call(Mid.new(1)), call(Leaf.new(1, 7)), call(Leaf.new(1, "ab"))
+puts Leaf.new(1, "ab").tj
+
+# Bounds over the subclass's own parameters: `B[U] < A[U]`'s values may
+# not meet `A`'s `T <: Int` (the unconditional extension of `Base` runs);
+# `BI[U <: Int] < A[U]`'s all do (`A`'s runs).
+module Ser3
+  abstract def tj3 -> String
+end
+class Base
+end
+extension Base
+  include Ser3
+  def tj3 -> String = "Base"
+end
+class A[T] < Base
+  @v: T
+  def initialize(@v: T); end
+end
+extension A[T <: Int]
+  include Ser3
+  def tj3 -> String = "A #{@v + 1}"
+end
+class B[U] < A[U]
+end
+class BI[U <: Int] < A[U]
+end
+def call3(x: Ser3) -> String = x.tj3
+puts call3(A.new(1)), call3(A.new("s")), call3(B.new(1)), call3(B.new("s")), call3(BI.new(1))
+
+# Nothing else gives the module: the conditional extension's, as before
+# (a value outside its bound cannot be typed as the module).
+module Ser4
+  abstract def tj4 -> String
+end
+class Only[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension Only[T <: Int]
+  include Ser4
+  def tj4 -> String = "Only #{@v + 1}"
+end
+def call4(x: Ser4) -> String = x.tj4
+puts call4(Only.new(1))
