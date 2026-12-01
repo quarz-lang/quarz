@@ -7,7 +7,8 @@
 # extension, a scoped one, a conditional one, its own include and a
 # conditional extension together) x a plain and a generic class x a
 # subclass of each x `generate`, `pretty_generate` and `Logger`'s JSON
-# format; and the `Decimal` rows. Skipped cells: a plain class has no
+# format; and the `Decimal` rows. (A witness a `static` statement
+# generates: tests/static.rs, `a_generated_to_json_is_called_by_json_generate`.) Skipped cells: a plain class has no
 # conditional extension (it has no type parameters to bound); a conditional
 # extension that is also scoped is `extension_optional_hook`'s; a class
 # including the module and also given it by an extension is refused (an
