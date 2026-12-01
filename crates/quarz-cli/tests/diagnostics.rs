@@ -487,6 +487,88 @@ fn decimal_mixes_with_no_float_and_orders_only_decimals() {
     assert!(!err.contains("mix.qz:5:"), "{err}");
 }
 
+/// `JSON.generate`'s protocol (#1333, decided 2026-12-01): a `to_json`
+/// taking no required argument that the generator will not call is
+/// warned, naming `JSON::Serializable` (a class not including it, written
+/// from its fields; a module not including it; a `Decimal` subclass,
+/// written as a `Decimal`), and so is a conditional extension's include,
+/// whose bound the run time cannot test. Not warned: an including class
+/// or module, an optional-parameter `to_json` there (it implements the
+/// requirement), one with a required argument (it could not), a class
+/// method, a subclass of a conditionally conforming class whose arguments
+/// meet the bound, nor anything without `json` loaded.
+#[test]
+fn a_to_json_json_generate_does_not_call_is_warned() {
+    let dir = std::env::temp_dir().join(format!("quarz-json-hooks-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let check = |name: &str, src: &str| -> String {
+        std::fs::write(dir.join(name), src).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+            .args(["check", name])
+            .current_dir(&dir)
+            .env("QUARZ_NO_CACHE", "1")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let err = check(
+        "hooks.qz",
+        r#"require "json"
+class Plain
+  def to_json -> String = "1"
+end
+module Loose
+  abstract def to_json -> String
+end
+class D2 < Decimal
+  override def to_json -> String = "2"
+end
+class G[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension G[T <: Int]
+  include JSON::Serializable
+  def to_json -> String = (@v + 1).to_s
+end
+class GInt < G[Int]
+end
+class Ser
+  include JSON::Serializable
+  def to_json(indent: Int = 2) -> String = "3"
+end
+module Tight
+  include JSON::Serializable
+end
+class Other
+  def to_json(indent: Int) -> String = "4"
+  def self.to_json -> String = "5"
+end
+"#,
+    );
+    for expected in [
+        "hooks.qz:3:3: warning: `Plain#to_json` is not called by `JSON.generate`, which writes `Plain` objects from their fields: include `JSON::Serializable` in `Plain` to have it called",
+        "hooks.qz:6:12: warning: `Loose#to_json` is not called by `JSON.generate`, which calls `to_json` only on objects of classes including `JSON::Serializable`: include `JSON::Serializable` in `Loose` to have it called",
+        "hooks.qz:9:12: warning: `D2#to_json` is not called by `JSON.generate`, which writes `D2` objects as `Decimal`s: include `JSON::Serializable` in `D2` to have it called",
+        "hooks.qz:15:1: warning: `JSON.generate` does not call `to_json` on `G` objects: whether one is a `JSON::Serializable` depends on its type arguments (this extension's bounds), which the run time does not see; it writes them from their fields",
+    ] {
+        assert!(err.contains(expected), "{expected}\n{err}");
+    }
+    assert_eq!(err.matches("warning:").count(), 4, "{err}");
+    // (Without `json`, nothing is warned.)
+    let err = check(
+        "plain.qz",
+        "class Plain\n  def to_json -> String = \"1\"\nend\n",
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!err.contains("warning:"), "{err}");
+}
+
 /// `CommandLine`'s declarations (std/command_line.qz, #1089) refuse at
 /// the statement a name, long name or short name taken, a name the
 /// instances already answer or one starting with `__`, the help's own

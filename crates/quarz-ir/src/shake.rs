@@ -28,7 +28,7 @@ use crate::*;
 /// Names the runtime calls by itself (interpolation, `p`, hashing,
 /// sorting, iteration, ranges, JSON, exceptions, construction, the
 /// enumerators natives build). A new by-name call in the runtime
-/// (`Interp::send`, `call_named`, `has_user_method`, an enumerator)
+/// (`Interp::send`, `call_named`, a call by an id of `STD_METHOD_IDS`)
 /// must add its name here (and, for a native's, to `NATIVE_NAMES`).
 pub const RUNTIME_NAMES: &[&str] = &[
     "to_s",
@@ -76,10 +76,10 @@ pub const RUNTIME_NAMES: &[&str] = &[
 
 /// The names natives call methods of the values they are given by: what
 /// `Interp::to_s`, `inspect`, `values_equal`, `compare` and the keys'
-/// `==` and `hash` look up, and what `Interp::send` and
-/// `has_user_method` are given in the natives (an `Enumerable`'s `each`,
-/// `next` and `rewind`, `to_json`, and the methods enumerators made by
-/// natives call on their receiver). A native that calls another name
+/// `==` and `hash` look up, what `Interp::send` is given in the natives,
+/// and what they call by an id of `STD_METHOD_IDS` (an `Enumerable`'s
+/// `each`, `next` and `rewind`, `JSON::Serializable#to_json`, and the
+/// methods enumerators made by natives call on their receiver). A native that calls another name
 /// must add it here (and to `RUNTIME_NAMES`).
 pub const NATIVE_NAMES: &[&str] = &[
     "to_s",
@@ -110,9 +110,9 @@ pub const NATIVE_NAMES: &[&str] = &[
 /// `compare`, the keys' `==` and `hash`, `natives::collect`'s `each`).
 /// The other names of `NATIVE_NAMES` are sent from a few places only,
 /// each attributed to the natives that reach it (#394, decided
-/// 2026-11-22): `status` (`Process::Output#success?`), `to_json`
-/// (`JSON.generate`, `pretty_generate`); and, called by id (#1333),
-/// `next` and `rewind` (the `Enumerator` natives, `natives/steps.rs`),
+/// 2026-11-22): `status` (`Process::Output#success?`); and, called by
+/// id (#1333), `to_json` (`JSON.generate`, `pretty_generate`), `next` and
+/// `rewind` (the `Enumerator` natives, `natives/steps.rs`),
 /// `succ` (a range of dates stepped: the `Range` natives, `Enumerable`'s
 /// ordering ones and the `Enumerator` ones, `natives/collections.rs`'
 /// `date_next`) and the methods enumerators are made for (the

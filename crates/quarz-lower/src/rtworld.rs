@@ -676,6 +676,12 @@ fn declared_rest(
             None => world.include_overrides(),
         },
         std_method_ids: std_method_ids(world),
+        json_native_classes: json_native_classes(world),
+        json_serializable: {
+            let mut s = world.json_serializable_classes();
+            s.sort_unstable();
+            s
+        },
         top,
         builtin,
         file_names: Vec::new(),
@@ -1013,23 +1019,20 @@ fn classes_in(t: &Type, self_class: Option<ClassId>, out: &mut Vec<ClassId>) {
 /// `quarz_ir::STD_METHOD_IDS` resolved over the standard library's own
 /// declarations (the prelude's and the std modules', not an extension's
 /// or a program's): each key names exactly one method of its owner, of
-/// the name, taking a block or not as it says. An entry of a std module
-/// other than the prelude whose owner is no class of the standard library
-/// here is absent (`None`: the program does not load the module); any
-/// other count than one is an internal error naming the key (#1333): the
-/// run time calls these by id, never by name.
+/// the name, taking a block or not as it says, its owner a class of the
+/// module's file (`World::std_module_file`). An entry of a std module
+/// the program does not load is absent (`None`); in a loaded one, any
+/// other count than one (a misnamed owner included) is an internal error
+/// naming the key (#1333): the run time calls these by id, never by name.
 pub fn std_method_ids(world: &World) -> Vec<Option<MethodId>> {
     let std = |file: u32| file == 0 || world.std_files.contains(&file);
     quarz_ir::STD_METHOD_IDS
         .iter()
         .map(|&(key, module, owner, name, block)| {
-            let owners: Vec<ClassId> = (world.classes.iter())
-                .filter(|c| c.name == owner && std(c.file))
-                .map(|c| c.id)
+            let file = world.std_module_file(module)?;
+            let owners: Vec<ClassId> = (world.std_classes(owner).into_iter())
+                .filter(|&c| world.class(c).file == file)
                 .collect();
-            if owners.is_empty() && module != "prelude" {
-                return None;
-            }
             let found: Vec<MethodId> = (owners.iter())
                 .flat_map(|&c| world.class(c).methods.get(name).into_iter().flatten().copied())
                 .filter(|&m| {
@@ -1047,4 +1050,50 @@ pub fn std_method_ids(world: &World) -> Vec<Option<MethodId>> {
             }
         })
         .collect()
+}
+
+/// `quarz_ir::JSON_NATIVE_CLASSES` resolved over the standard library's
+/// own declarations: the one class of the name in its module's file
+/// (`World::std_module_file`), `None` when the program does not load the
+/// module; in a loaded one, any other count is an internal error naming it.
+pub fn json_native_classes(world: &World) -> Vec<Option<ClassId>> {
+    (quarz_ir::JSON_NATIVE_CLASSES.iter())
+        .map(|&(module, name)| {
+            let file = world.std_module_file(module)?;
+            let found: Vec<ClassId> = (world.std_classes(name).into_iter())
+                .filter(|&c| world.class(c).file == file)
+                .collect();
+            match found.as_slice() {
+                [c] => Some(*c),
+                _ => panic!(
+                    "internal error: {} class(es) `{name}` in the std module `{module}`, not one (quarz_ir::JSON_NATIVE_CLASSES)",
+                    found.len()
+                ),
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod std_table_tests {
+    /// Every module the tables of std names give is the prelude or a std
+    /// module (`quarz_types::load::STD_MODULES`): an entry naming no module
+    /// would read as one the program never loads, and stay absent.
+    #[test]
+    fn the_tables_name_std_modules() {
+        let known =
+            |m: &str| m == "prelude" || quarz_types::load::STD_MODULES.iter().any(|(n, _)| *n == m);
+        for (key, module, ..) in quarz_ir::STD_METHOD_IDS {
+            assert!(
+                known(module),
+                "`{key}` names the std module `{module}`, which does not exist"
+            );
+        }
+        for (module, name) in quarz_ir::JSON_NATIVE_CLASSES {
+            assert!(
+                known(module),
+                "`{name}` names the std module `{module}`, which does not exist"
+            );
+        }
+    }
 }

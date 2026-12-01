@@ -5,6 +5,7 @@ require "test"
 data JsonTestPoint = (x: Int, y: Int)
 
 class JsonTestTemp
+  include JSON::Serializable
   @celsius: Float
 
   def initialize(celsius: Float)

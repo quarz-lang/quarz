@@ -1,16 +1,16 @@
-# #536 (docs/01 §7): a native's optional hook found by name on any value
-# (`JSON.generate`'s `to_json`) finds what `RtClass::lookup` has: not the
-# witness of a scoped extension (lexical, outside its scope here) nor of a
-# conditional one (whose bound the value may not meet), which only a call
-# conformance gates reaches.
+# #536, #1333 (docs/06 `json`): `JSON.generate` calls `to_json` on an
+# object whose class conforms to `JSON::Serializable` as a run-time test
+# sees it (`World::json_serializable_classes`): a scoped extension's
+# include counts, wherever the value is generated (dynamic dispatch reaches
+# its method everywhere: the conformance is the extension author's); a
+# conditional extension's does not, since whether a value meets its bound
+# depends on type arguments the run time does not see (a warning at the
+# extension), and the value is written from its fields.
 # Dropped cell (#559, `Range[T <: Comparable[T]]`): a range of a class
 # comparable only through a scoped extension not active where the range is
 # made (`case R.new(2) when R.new(1)..R.new(3)` outside `using`) is refused
 # now; the gated `<=>` of a range in its scope is #559's fixture.
 require "json"
-module ToJ
-  abstract def to_json -> String
-end
 class C
   @v: Int
   def initialize(@v: Int)
@@ -19,8 +19,8 @@ class C
 end
 module Scope
   extension C
-    include ToJ
-    def to_json -> String = "scoped #{v}"
+    include JSON::Serializable
+    def to_json -> String = "\"scoped #{v}\""
   end
 end
 puts JSON.generate(C.new(1))
@@ -32,8 +32,9 @@ class G[T]
 end
 module ScopeG
   extension G[T <: Int]
-    include ToJ
+    include JSON::Serializable
     def to_json -> String = (@v + 1).to_s
   end
 end
 puts JSON.generate(G.new("abc"))
+puts JSON.generate(G.new(1))

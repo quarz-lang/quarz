@@ -1,0 +1,139 @@
+# #1333 (PR 2b, decided 2026-12-01): `JSON.generate` calls `to_json`, by
+# `JSON::Serializable`'s id, on an object whose class conforms as a
+# run-time test sees it for every value of the class
+# (`World::json_serializable_classes`), and writes any other object from
+# its fields, a `Decimal` (or a subclass's value) as a number.
+# Axes: how the class conforms (its own include, an unconditional
+# extension, a scoped one, a conditional one, its own include and a
+# conditional extension together) x a plain and a generic class x a
+# subclass of each x `generate`, `pretty_generate` and `Logger`'s JSON
+# format; and the `Decimal` rows. Skipped cells: a plain class has no
+# conditional extension (it has no type parameters to bound); a conditional
+# extension that is also scoped is `extension_optional_hook`'s; a class
+# including the module and also given it by an extension is refused (an
+# extension cannot include what the class includes).
+require "json"
+require "decimal"
+require "logger"
+
+# Its own include.
+class POwn
+  include JSON::Serializable
+  def to_json -> String = "\"POwn\""
+end
+class POwnSub < POwn
+end
+class GOwn[T]
+  include JSON::Serializable
+  @v: T
+  def initialize(@v: T); end
+  def to_json -> String = "\"GOwn\""
+end
+class GOwnSub < GOwn[Int]
+end
+
+# An unconditional extension.
+class PU
+end
+extension PU
+  include JSON::Serializable
+  def to_json -> String = "\"PU\""
+end
+class PUSub < PU
+end
+class GU[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension GU[T]
+  include JSON::Serializable
+  def to_json -> String = "\"GU\""
+end
+class GUSub < GU[String]
+end
+
+# A scoped extension, never activated: dynamic dispatch reaches it.
+class PS
+end
+class GS[T]
+  @v: T
+  def initialize(@v: T); end
+end
+module Sc
+  extension PS
+    include JSON::Serializable
+    def to_json -> String = "\"PS\""
+  end
+  extension GS[T]
+    include JSON::Serializable
+    def to_json -> String = "\"GS\""
+  end
+end
+class PSSub < PS
+end
+class GSSub < GS[Int]
+end
+
+# A conditional extension: not called for the class (a warning there),
+# called for a subclass whose arguments meet the bound (every value of it
+# conforms), not for one whose arguments do not.
+class GC[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension GC[T <: Int]
+  include JSON::Serializable
+  def to_json -> String = "\"GC #{@v + 1}\""
+end
+class GCInt < GC[Int]
+end
+class GCStr < GC[String]
+end
+
+# Its own include beside a conditional extension's (an extension cannot
+# include it again in the same class): a subclass of `GC[String]`
+# including it itself conforms for every value.
+class GB < GC[String]
+  include JSON::Serializable
+  def to_json -> String = "\"GB\""
+end
+class GBSub < GB
+end
+
+puts JSON.generate([POwn.new, POwnSub.new, GOwn.new(1), GOwnSub.new(2)])
+puts JSON.generate([PU.new, PUSub.new, GU.new(1), GUSub.new("s")])
+puts JSON.generate([PS.new, PSSub.new, GS.new("s"), GSSub.new(1)])
+puts JSON.generate([GC.new(1), GC.new("s"), GCInt.new(1), GCStr.new("s")])
+puts JSON.generate([GB.new("s"), GBSub.new("t")])
+puts JSON.pretty_generate([POwnSub.new, GC.new(1), GCInt.new(2)])
+
+# `Decimal`: written by the generator, a subclass's `to_json` too, unless
+# the subclass includes the module.
+class D2 < Decimal
+  override def to_json -> String = "\"D2\""
+end
+class D3 < Decimal
+  include JSON::Serializable
+  override def to_json -> String = "\"D3\""
+end
+puts JSON.generate([Decimal.parse("19.990"), Decimal.parse("-0.05"), Decimal.parse("0"), D2.new(15, scale: 1), D3.new(15, scale: 1)])
+
+# `Logger`'s JSON format writes a field's value as `JSON.generate` does.
+class LS
+  include Shareable
+  include JSON::Serializable
+  def to_json -> String = "\"LS\""
+end
+class LP
+  include Shareable
+end
+path = File.join(Dir.tmpdir, "quarz-json-serializable-#{Process.pid}")
+begin
+  File.open(path, "w") do |io|
+    Logger.new(io, format: Logger::Format::Json).info("m", a: LS.new, b: LP.new, d: Decimal.parse("1.50"))
+  end
+  # (Without the record's time.)
+  puts File.read(path).chomp.split(",\"level\"", 2)[1]
+ensure
+  File.delete(path) if File.exist?(path)
+end

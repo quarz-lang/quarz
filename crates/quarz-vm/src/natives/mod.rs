@@ -1195,6 +1195,8 @@ mod compile_time_tests {
             "Comparable#<=>",
             "Date#<=>",
             "Date#succ",
+            "JSON::Serializable#to_json",
+            "Decimal#to_s",
         ];
         for k in keys.iter().filter(|k| !not_makers.contains(k)) {
             assert!(
@@ -1220,16 +1222,15 @@ mod compile_time_tests {
     /// called by the id `quarz_ir::STD_METHOD_IDS` gives (`send_by_id`,
     /// #1333), reaching the overrides of those methods, whose names
     /// `ENUMERATOR_CALLS` keeps for the `Enumerator` natives.
-    /// `Interp::invoke` takes a `MethodId`, found by one of these
-    /// (`has_user_method`), so it carries no name of its own.
+    /// So are `Object`'s hooks (`own_override`) and `JSON.generate`'s
+    /// `to_json` (`JSON::Serializable`'s). `Interp::invoke` takes a
+    /// `MethodId`, so it carries no name of its own.
     /// `call_named` is given the name a method object holds (`vm.rs`, a
     /// closure's `BoundMethod`), never a native's literal.
     #[test]
     fn a_rare_name_is_sent_only_from_its_places() {
-        const PLACES: &[(&str, &str, &str)] = &[
-            ("status", "natives/io.rs", "Process::Output#success?"),
-            ("to_json", "natives/json.rs", "generate"),
-        ];
+        const PLACES: &[(&str, &str, &str)] =
+            &[("status", "natives/io.rs", "Process::Output#success?")];
         let common = quarz_ir::shake::COMMON_CALLS;
         let rare: Vec<&str> = quarz_ir::shake::NATIVE_NAMES
             .iter()
@@ -1345,12 +1346,9 @@ mod compile_time_tests {
         "send_kw",
         "send_with",
         "send_requirement",
-        "has_user_method",
         "call_named",
         "binary_op",
         "find_method",
-        // (A module's requirement, `each` or `<=>`, for `send_requirement`.)
-        "requirement",
         // (A class's generated `==` or `hash`, for the keys.)
         "generated_key_method",
     ];

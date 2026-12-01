@@ -2101,7 +2101,7 @@ fn first_difference(fresh: &RtWorld, kept: &RtWorld) -> Option<String> {
             ));
         }
     }
-    let tables: [(&str, bool); 11] = [
+    let tables: [(&str, bool); 14] = [
         ("consts", fresh.consts == kept.consts),
         ("extensions", fresh.extensions == kept.extensions),
         (
@@ -2121,6 +2121,18 @@ fn first_difference(fresh: &RtWorld, kept: &RtWorld) -> Option<String> {
         (
             "include_overrides",
             fresh.include_overrides == kept.include_overrides,
+        ),
+        (
+            "std_method_ids",
+            fresh.std_method_ids == kept.std_method_ids,
+        ),
+        (
+            "json_native_classes",
+            fresh.json_native_classes == kept.json_native_classes,
+        ),
+        (
+            "json_serializable",
+            fresh.json_serializable == kept.json_serializable,
         ),
         ("top", fresh.top == kept.top),
         ("builtin", fresh.builtin == kept.builtin),

@@ -704,7 +704,28 @@ pub const STD_METHOD_IDS: &[(&str, &str, &str, &str, bool)] = &[
     ("Comparable#<=>", "prelude", "Comparable", "<=>", false),
     ("Date#<=>", "prelude", "Date", "<=>", false),
     ("Date#succ", "prelude", "Date", "succ", false),
+    // What `JSON.generate` calls (#1333, PR 2b): an object's `to_json`
+    // when its class conforms to `JSON::Serializable`, and a `Decimal`'s
+    // own text, which it writes itself (`JSON_NATIVE_CLASSES`).
+    (
+        "JSON::Serializable#to_json",
+        "json",
+        "JSON::Serializable",
+        "to_json",
+        false,
+    ),
+    ("Decimal#to_s", "decimal", "Decimal", "to_s", false),
 ];
+
+/// The standard library's classes `JSON.generate` writes itself, unless
+/// the object's class includes `JSON::Serializable` (#1333, decided
+/// 2026-12-01): `(the std module declaring it, its name)`, a `Date` as
+/// `YYYY-MM-DD` and a `Decimal` (or a value of a subclass) as a number,
+/// its scale kept. The one list: the lowering resolves it over the
+/// standard library's own declarations (`World::std_classes`) and ships
+/// the ids (`RtWorld::json_native_classes`), which `natives/json.rs`
+/// reads, and the checker's `to_json` warning skips these classes.
+pub const JSON_NATIVE_CLASSES: &[(&str, &str)] = &[("prelude", "Date"), ("decimal", "Decimal")];
 
 /// Operators of `Int` and `Float` with an inline implementation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2316,6 +2337,16 @@ pub struct RtWorld {
     /// entry of a std module the program does not load.
     #[serde(default)]
     pub std_method_ids: Vec<Option<MethodId>>,
+    /// The ids of `JSON_NATIVE_CLASSES`, in its order: `None` for a class
+    /// of a std module the program does not load.
+    #[serde(default)]
+    pub json_native_classes: Vec<Option<ClassId>>,
+    /// The classes whose objects `JSON.generate` writes by their
+    /// `to_json` (`quarz_types::World::json_serializable_classes`,
+    /// #1333), sorted: the conformance to `JSON::Serializable` a run-time
+    /// test answers exactly.
+    #[serde(default)]
+    pub json_serializable: Vec<ClassId>,
     /// Top-level classes and modules by name.
     #[serde(serialize_with = "sorted")]
     pub top: HashMap<String, ClassId>,

@@ -12,9 +12,11 @@
 # [JSON.generate] accepts `nil`, booleans, numbers, strings, symbols, arrays,
 # hashes, sets, `data` values and [JSON::Value], a [Time] as an RFC 3339
 # string in UTC and [Bytes] as standard Base64 (what [JSON.decode] reads
-# back). Other objects are generated from their fields, unless they define
-# `to_json -> String`. `JSON.decode[T]` decodes into a type written at the
-# call: `JSON.decode[Args](text)`.
+# back), a [Date] as `YYYY-MM-DD` and a [Decimal] as a number, its scale
+# kept. Other objects are generated from their fields, unless their class
+# includes [JSON::Serializable], whose `to_json` then writes them.
+# `JSON.decode[T]` decodes into a type written at the call:
+# `JSON.decode[Args](text)`.
 module JSON
   # The version of the library.
   VERSION = "0.1.0"
@@ -68,6 +70,34 @@ module JSON
     # nil when the error names no expectation (a `Decimal` past its
     # limits) or a program made it itself.
     def expected -> String? = @expected
+  end
+
+  # What a class includes to choose how [JSON.generate] and
+  # [JSON.pretty_generate] write its objects: they call its [#to_json],
+  # by the requirement (an override, never another method of the name),
+  # and write the text it returns as it is, which must be one JSON value.
+  # An object of a class that does not include it is written from its
+  # fields, whatever `to_json` it defines (the checker warns of such a
+  # method); a [Decimal] or a [Date] is written by the generator itself,
+  # unless its class includes this module.
+  #
+  # ```
+  # require "json"
+  # class Celsius
+  #   include JSON::Serializable
+  #   @degrees: Float
+  #   def initialize(@degrees: Float); end
+  #   def to_json -> String = JSON.generate({ unit: "C", value: @degrees })
+  # end
+  # JSON.generate([Celsius.new(21.5)])   # => "[{\"unit\":\"C\",\"value\":21.5}]"
+  # ```
+  #
+  # A class conforming through an extension is written by its `to_json`
+  # only where dynamic dispatch reaches the extension's method: an
+  # extension that is neither scoped nor conditional.
+  module Serializable
+    # The object as the text of one JSON value.
+    abstract def to_json -> String
   end
 
   # A parsed JSON document, its variants named as Rust's serde_json
@@ -472,10 +502,14 @@ module JSON
   # 1 to 100 still raises [ArgumentError].
   native def self.decode?[T](text: String, *, max_nesting: Int = 100) -> T?
 
-  # The compact JSON text of a value.
+  # The compact JSON text of a value: an object whose class includes
+  # [JSON::Serializable] as its `to_json` gives it, another as the
+  # library's header says.
   native def self.generate(value: Object) -> String
 
-  # Indented JSON text (two spaces per level).
+  # Indented JSON text (two spaces per level), as [.generate] writes the
+  # values (the text a [JSON::Serializable]'s `to_json` gives is kept as
+  # it is).
   native def self.pretty_generate(value: Object) -> String
 
   # The compact JSON text of a value: [JSON.generate] under Ruby's other

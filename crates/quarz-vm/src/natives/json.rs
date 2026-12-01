@@ -1178,13 +1178,36 @@ fn generate(
                     };
                 }
             }
-            // A `Date` (#884) as `JSON.decode` reads it back: its ISO 8601
-            // text, `Date#to_s`.
-            if class.name == "Date" && Some(o.class) == interp.program.world.class_by_name("Date") {
+            // An object whose class conforms to `JSON::Serializable` as a
+            // run-time test sees it, for every value of the class
+            // (`RtWorld::json_serializable`, #1333): its `to_json`,
+            // dispatched by the requirement's id, the text kept as it is.
+            // Not a class conforming only through a conditional extension,
+            // whose bound this value may not meet.
+            let world = &interp.program.world;
+            if world.json_serializable.binary_search(&o.class).is_ok() {
+                let req = interp.std_method("JSON::Serializable#to_json");
+                let r = interp.send_by_id(v, req, smallvec![], None)?;
+                out.push_str(&interp.to_s(&r)?);
+                return Ok(());
+            }
+            // The standard library's classes the generator writes itself
+            // (`quarz_ir::JSON_NATIVE_CLASSES`, by their ids, never a
+            // program's class of the name): a `Date` (#884) as
+            // `JSON.decode` reads it back, its ISO 8601 text; a `Decimal`
+            // or a value of a subclass of it as a number, its scale kept,
+            // by `Decimal#to_s` itself (an override does not change it).
+            let native = |name: &str| {
+                (quarz_ir::JSON_NATIVE_CLASSES.iter())
+                    .position(|e| e.1 == name)
+                    .and_then(|i| world.json_native_classes.get(i).copied().flatten())
+            };
+            if Some(o.class) == native("Date") {
                 escape(&interp.to_s(v)?, out);
                 return Ok(());
             }
-            if let Some(mid) = interp.has_user_method(v, "to_json", 0)? {
+            if native("Decimal").is_some_and(|d| world.class_is_a(o.class, d)) {
+                let mid = interp.std_method("Decimal#to_s");
                 let r = interp.invoke(mid, v.clone(), smallvec![], vec![], None)?;
                 out.push_str(&interp.to_s(&r)?);
                 return Ok(());
