@@ -4323,10 +4323,11 @@ impl Checker {
                     let fty = field.ty.subst(&subst);
                     if !self.coerce_noting(&pty, &fty) {
                         let cid = self.env.class_id.unwrap();
-                        let owner = (self.world.superclass_chain(cid).into_iter())
-                            .find(|c| self.world.class(*c).fields.iter().any(|f| f.name == p.name))
-                            .map(|c| self.world.class(c).name.clone())
-                            .unwrap_or_default();
+                        let owner = self
+                            .world
+                            .class(self.world.field_declarer(cid, &p.name))
+                            .name
+                            .clone();
                         self.error(
                             format!(
                                 "cannot assign {} to `@{}` of type {} (the field `{owner}` declares){}",

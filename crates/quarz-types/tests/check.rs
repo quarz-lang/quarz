@@ -918,6 +918,39 @@ fn a_field_parameter_takes_a_type_its_field_holds() {
     );
 }
 
+/// #1312: a field a class declares that a superclass declares already is
+/// an error naming the superclass: an object has one slot per name.
+#[test]
+fn a_class_cannot_redeclare_an_inherited_field() {
+    // The same type, and another.
+    err_at(
+        "class A\n  @x: Int\n  def initialize(@x: Int); end\nend\nclass B < A\n  @x: Int\n  def initialize(@x: Int); super(x); end\nend",
+        "field `@x` is already declared in `A`, which this class inherits",
+        6,
+    );
+    err(
+        "class A\n  @x: Int\n  def initialize(@x: Int); end\nend\nclass B < A\n  @x: String\n  def initialize; super(1); end\nend",
+        "field `@x` is already declared in `A`, which this class inherits",
+    );
+    // `var` against an immutable one, the subclass written first.
+    err(
+        "class B < A\n  var @x: Int\n  def initialize; super(1); @x = 2; end\nend\nclass A\n  @x: Int\n  def initialize(@x: Int); end\nend",
+        "field `@x` is already declared in `A`, which this class inherits",
+    );
+    // From further up, and from a generic superclass (by name, whatever
+    // its arguments).
+    err(
+        "class A\n  @x: Int\n  def initialize(@x: Int); end\nend\nclass B < A\nend\nclass C < B\n  @x: Int\n  def initialize; super(1); end\nend",
+        "field `@x` is already declared in `A`, which this class inherits",
+    );
+    err(
+        "class G[T]\n  @v: T\n  def initialize(@v: T); end\nend\nclass H < G[Int]\n  @v: Int\n  def initialize; super(1); end\nend",
+        "field `@v` is already declared in `G`, which this class inherits",
+    );
+    // Another name, and a sibling's field of the same name, are fine.
+    ok("class A\n  @x: Int\n  def initialize(@x: Int); end\nend\nclass B < A\n  @y: Int\n  def initialize(@y: Int); super(y); end\nend\nclass C < A\n  @y: String\n  def initialize(@y: String); super(1); end\nend\nB.new(1)\nC.new(\"s\")");
+}
+
 #[test]
 fn protected_methods() {
     // As in Ruby: callable on another receiver only from an instance of
