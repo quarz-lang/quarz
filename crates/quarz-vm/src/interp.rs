@@ -3395,9 +3395,7 @@ impl Interp {
     /// for `sort_by`'s keys, #579), `Comparable#clamp` (`self` conforms);
     /// `Symbol#<=>` and numbers' `<=>` reach only symbols and numbers.
     ///
-    /// `false`: `has_user_method`, for `JSON.generate`'s `to_json` only
-    /// (until `JSON::Serializable`, #1333); the block fast path's first
-    /// lookup.
+    /// `false`: the block fast path's first lookup.
     pub fn find_method(
         &self,
         cid: ClassId,
@@ -3645,30 +3643,6 @@ impl Interp {
             self.refuse_generated_over(recv, mid)?;
         }
         self.invoke(mid, recv.clone(), args, kw, block)
-    }
-
-    /// Whether the receiver's class defines `name` itself (not via Object's
-    /// native default).
-    /// (In a compile-time run, a method this statement generated that
-    /// would answer is refused: `refuse_generated_over`.)
-    pub fn has_user_method(
-        &self,
-        recv: &Value,
-        name: &str,
-        argc: usize,
-    ) -> Result<Option<MethodId>, Flow> {
-        let cid = self.class_of(recv);
-        let Some(mid) = self.find_method(cid, name, argc, false, false) else {
-            return Ok(None);
-        };
-        if self.generated_any.get() {
-            self.refuse_generated_over(recv, mid)?;
-        }
-        let m = self.program.method(mid);
-        if m.owner == self.program.world.builtin.object && m.native_key.is_some() {
-            return Ok(None);
-        }
-        Ok(Some(mid))
     }
 
     /// The method `recv`'s class has in place of the standard method `key`

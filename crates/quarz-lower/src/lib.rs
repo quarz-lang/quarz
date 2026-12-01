@@ -1201,6 +1201,7 @@ impl Lowerer {
             w.override_rows = kept.rt.override_rows.clone();
             w.witness_rows = kept.rt.witness_rows.clone();
             w.class_override_rows = kept.rt.class_override_rows.clone();
+            w.json_serializable = kept.rt.json_serializable.clone();
             rtworld::fill_classes(w, world, self, Some(&dirty));
             rtworld::fill_rest(w, world, self, file_names.clone());
         }
@@ -2101,7 +2102,7 @@ fn first_difference(fresh: &RtWorld, kept: &RtWorld) -> Option<String> {
             ));
         }
     }
-    let tables: [(&str, bool); 11] = [
+    let tables: [(&str, bool); 14] = [
         ("consts", fresh.consts == kept.consts),
         ("extensions", fresh.extensions == kept.extensions),
         (
@@ -2121,6 +2122,18 @@ fn first_difference(fresh: &RtWorld, kept: &RtWorld) -> Option<String> {
         (
             "include_overrides",
             fresh.include_overrides == kept.include_overrides,
+        ),
+        (
+            "std_method_ids",
+            fresh.std_method_ids == kept.std_method_ids,
+        ),
+        (
+            "json_native_classes",
+            fresh.json_native_classes == kept.json_native_classes,
+        ),
+        (
+            "json_serializable",
+            fresh.json_serializable == kept.json_serializable,
         ),
         ("top", fresh.top == kept.top),
         ("builtin", fresh.builtin == kept.builtin),

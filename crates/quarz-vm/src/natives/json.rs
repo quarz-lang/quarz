@@ -1164,9 +1164,17 @@ fn generate(
         Value::Duration(_) | Value::Range(_) | Value::Regexp(_) => escape(&interp.to_s(v)?, out),
         Value::Object(o) => {
             let class = interp.program.world.class(o.class);
+            let world = &interp.program.world;
+            // The ids of `quarz_ir::JSON_STD_CLASSES`' objects, never a
+            // program's class of the name.
+            let native = |name: &str| {
+                (quarz_ir::JSON_STD_CLASSES.iter())
+                    .position(|e| e.1 == name)
+                    .and_then(|i| world.json_native_classes.get(i).copied().flatten())
+            };
             // `JSON::Value` is generated as the document it represents.
             if let Some(value_class) = class.variant_of {
-                if interp.program.world.class(value_class).name == "JSON::Value" {
+                if Some(value_class) == native("JSON::Value") {
                     let field = o.field(0);
                     return match (class.short_name(), field) {
                         ("Null", _) => {
@@ -1178,13 +1186,46 @@ fn generate(
                     };
                 }
             }
-            // A `Date` (#884) as `JSON.decode` reads it back: its ISO 8601
-            // text, `Date#to_s`.
-            if class.name == "Date" && Some(o.class) == interp.program.world.class_by_name("Date") {
+            // An object whose class conforms to `JSON::Serializable` as a
+            // run-time test sees it, for every value of the class
+            // (`RtWorld::json_serializable`, #1333): its `to_json`,
+            // dispatched by the requirement's id, the text kept as it is.
+            // Not a class conforming only through a conditional extension,
+            // whose bound this value may not meet.
+            if world.json_serializable.binary_search(&o.class).is_ok() {
+                let req = interp.std_method("JSON::Serializable#to_json");
+                let r = interp.send_by_id(v, req, smallvec![], None)?;
+                out.push_str(&interp.to_s(&r)?);
+                return Ok(());
+            }
+            // In a compile-time run, a class that is a `JSON::Serializable`
+            // by its declarations but whose `to_json` a later statement is
+            // still to generate (its witness row has none yet): an error,
+            // as a call of a method without its body is, never its fields.
+            if interp.reflect.borrow().is_some() {
+                if let Some(req) = (quarz_ir::STD_METHOD_IDS.iter())
+                    .position(|e| e.0 == "JSON::Serializable#to_json")
+                    .and_then(|i| world.std_method_ids.get(i).copied().flatten())
+                {
+                    if world.witness_row(o.class, req) == Some(None) {
+                        return Err(interp.err_compile_time(&format!(
+                            "`to_json` of `{}` has no body at compile time: `JSON.generate` writes a `JSON::Serializable` by it, which a later `static` statement generates (docs/14)",
+                            class.name
+                        )));
+                    }
+                }
+            }
+            // The standard library's classes the generator writes itself
+            // (`quarz_ir::JSON_STD_CLASSES`): a `Date` (#884) as
+            // `JSON.decode` reads it back, its ISO 8601 text; a `Decimal`
+            // or a value of a subclass of it as a number, its scale kept,
+            // by `Decimal#to_s` itself (an override does not change it).
+            if Some(o.class) == native("Date") {
                 escape(&interp.to_s(v)?, out);
                 return Ok(());
             }
-            if let Some(mid) = interp.has_user_method(v, "to_json", 0)? {
+            if native("Decimal").is_some_and(|d| world.class_is_a(o.class, d)) {
+                let mid = interp.std_method("Decimal#to_s");
                 let r = interp.invoke(mid, v.clone(), smallvec![], vec![], None)?;
                 out.push_str(&interp.to_s(&r)?);
                 return Ok(());
@@ -1206,13 +1247,67 @@ fn generate(
             generate_map(interp, &members, indent, out, depth)?;
         }
         other => {
+            if crate::verify::enabled() {
+                verify_std_class(interp, other, quarz_ir::JsonWrite::Refused);
+            }
             return Err(generator_error(
                 interp,
                 &format!("cannot generate JSON for {}", interp.class_name(other)),
-            ))
+            ));
         }
     }
+    if crate::verify::enabled() {
+        verify_std_class(interp, v, quarz_ir::JsonWrite::Itself);
+    }
     Ok(())
+}
+
+/// Under `QUARZ_VERIFY`: a value that is not an object, which the
+/// generator wrote (`Itself`) or refused (`Refused`) by its kind, is of a
+/// class `quarz_ir::JSON_STD_CLASSES` gives that outcome (or of a cog's
+/// `native class`, refused), the rule the checker reads
+/// (`World::json_written_as`, #1333); else a violation, so that the table
+/// and this match cannot drift apart. An object (written as one) is of
+/// no class the table gives as `Itself` or `Refused`, whose values the
+/// runtime holds itself: one is an object made by an argument-less `new`
+/// of such a class (#1342).
+fn verify_std_class(interp: &Interp, v: &Value, done: quarz_ir::JsonWrite) {
+    let world = &interp.program.world;
+    let c = interp.class_of(v);
+    if matches!(v, Value::Object(_)) {
+        let listed = (quarz_ir::JSON_STD_CLASSES.iter())
+            .zip(&world.json_native_classes)
+            .find(|(e, id)| {
+                **id == Some(c) && e.2 != quarz_ir::JsonWrite::ItselfUnlessSerializable
+            });
+        if let Some((e, _)) = listed {
+            interp.violated(format!(
+                "`JSON.generate` wrote an object of `{}`, whose values quarz_ir::JSON_STD_CLASSES gives as {:?}, never objects (#1342)",
+                e.1, e.2
+            ));
+        }
+        return;
+    }
+    let listed = (quarz_ir::JSON_STD_CLASSES.iter())
+        .zip(&world.json_native_classes)
+        .find(|(_, id)| **id == Some(c))
+        .map(|(e, _)| e.2);
+    let native = matches!(v, Value::Native(_));
+    let ok = match listed {
+        Some(w) => w == done,
+        None => native && done == quarz_ir::JsonWrite::Refused,
+    };
+    if !ok {
+        interp.violated(format!(
+            "`JSON.generate` {} a `{}`, which quarz_ir::JSON_STD_CLASSES gives as {listed:?}",
+            if done == quarz_ir::JsonWrite::Refused {
+                "refused"
+            } else {
+                "wrote"
+            },
+            world.class(c).name
+        ));
+    }
 }
 
 fn generate_seq<'a>(

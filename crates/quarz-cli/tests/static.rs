@@ -4116,3 +4116,100 @@ fn a_statement_that_generates_nothing_rebuilds_nothing() {
         "{lines}"
     );
 }
+
+/// #1333: a `to_json` a `static` statement generates is the witness
+/// `JSON.generate` calls for a class including `JSON::Serializable` (into
+/// the class, below it, into a subclass of an abstract class including the
+/// module, above a subclass including it; a macro of a superclass or of an
+/// included module), on the VM and compiled: the generator's set of
+/// classes follows the rows the run time dispatches on, after the
+/// statements. One whose class is not a `JSON::Serializable` is warned at
+/// the statement (the owner rule), called through a subclass or not.
+#[test]
+fn a_generated_to_json_is_called_by_json_generate() {
+    let d = dir();
+    write(
+        &d.0,
+        "macros.qz",
+        "abstract class GenBase\n  static def self.gen_json(text: String) -> Void\n    def_method(:to_json) { text }\n  end\nend\nmodule GenMac\n  static def self.gen_json2(text: String) -> Void\n    def_method(:to_json) { text }\n  end\nend\n",
+    );
+    let app = write(
+        &d.0,
+        "app.qz",
+        r#"require "json"
+require_relative "macros"
+class Gen2 < GenBase
+  include JSON::Serializable
+  gen_json "\"Gen2\""
+end
+class Gen2Sub < Gen2
+end
+class Gen3
+  include GenMac
+  include JSON::Serializable
+  gen_json2 "\"Gen3\""
+end
+abstract class GenA4 < GenBase
+  include JSON::Serializable
+end
+class Gen4 < GenA4
+  gen_json "\"Gen4\""
+end
+class Gen5 < GenBase
+  gen_json "\"Gen5\""
+end
+class Gen5Sub < Gen5
+  include JSON::Serializable
+end
+class Gen6 < GenBase
+  gen_json "\"Gen6\""
+end
+puts JSON.generate([Gen2.new, Gen2Sub.new, Gen3.new, Gen4.new, Gen5.new, Gen5Sub.new, Gen6.new])
+"#,
+    );
+    let expected = "[\"Gen2\",\"Gen2\",\"Gen3\",\"Gen4\",{},\"Gen5\",{}]\n";
+    let (ok, out, err) = quarz(&d.0, &["run", app.to_str().unwrap()], &[]);
+    assert!(ok, "{err}");
+    assert_eq!(out, expected);
+    for expected in [
+        "app.qz:21:3: warning: `Gen5#to_json`: `Gen5` is not a `JSON::Serializable`",
+        "app.qz:27:3: warning: `Gen6#to_json`: `Gen6` is not a `JSON::Serializable`",
+    ] {
+        assert!(err.contains(expected), "{expected}\n{err}");
+    }
+    assert_eq!(err.matches("warning:").count(), 2, "{err}");
+    let exe = d.0.join("app-bin");
+    let (ok, _, err) = quarz(
+        &d.0,
+        &["build", app.to_str().unwrap(), "-o", exe.to_str().unwrap()],
+        &[],
+    );
+    assert!(ok, "{err}");
+    let run = Command::new(&exe).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&run.stdout), expected);
+}
+
+/// #1333: in a compile-time run, `JSON.generate` of an object whose class
+/// is a `JSON::Serializable` by its declarations but whose `to_json` a
+/// later statement generates is an error naming the missing `to_json`, as a
+/// call of a method without its body is, never the object's fields.
+#[test]
+fn json_generate_before_the_generated_to_json_is_an_error() {
+    let d = dir();
+    write(
+        &d.0,
+        "macros.qz",
+        "require \"json\"\nabstract class GenBase\n  static def self.gen_json(text: String) -> Void\n    def_method(:to_json) { text }\n  end\n  static def self.snap(v: Object) -> Void\n    s = JSON.generate(v)\n    def_method(:snapped) { s }\n  end\nend\n",
+    );
+    let app = write(
+        &d.0,
+        "app.qz",
+        "require \"json\"\nrequire_relative \"macros\"\nclass X0 < GenBase\n  snap US.new\nend\nclass U < GenBase\n  gen_json \"1\"\nend\nclass US < U\n  include JSON::Serializable\nend\n",
+    );
+    let (ok, _, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &[]);
+    assert!(!ok);
+    assert!(
+        err.contains("app.qz:4:3: error: `snap` raised Meta::CompileTimeError: `to_json` of `US` has no body at compile time"),
+        "{err}"
+    );
+}

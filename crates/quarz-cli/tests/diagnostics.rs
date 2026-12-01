@@ -487,6 +487,177 @@ fn decimal_mixes_with_no_float_and_orders_only_decimals() {
     assert!(!err.contains("mix.qz:5:"), "{err}");
 }
 
+/// `JSON.generate`'s protocol (#1333, decided 2026-12-01). Warned: a
+/// `to_json` a class or module declares itself, taking no required
+/// argument, whose owner is not a `JSON::Serializable` (a class not
+/// including it, a module not including it, a `Decimal` subclass, a module
+/// an including class includes, a superclass of an including class: the
+/// generator calls it only through a class including the module); and a
+/// class conforming that the generator does not write by `to_json` (a
+/// conditional extension's conformance, or witness over an inherited
+/// conformance, #1340; a built-in value class). Not warned: an including
+/// class's optional-parameter `to_json` (it implements the requirement),
+/// an including module's (reached by `super` or not), an including
+/// abstract-free module, a `to_json` with a required argument, a class
+/// method, an extension's own `to_json` (it takes no part in dynamic
+/// dispatch), a generated `to_json` of an including class (one of a class
+/// not including it is warned at the statement), a subclass of a
+/// conditionally conforming class whose arguments meet the bound, nor
+/// anything without `json`. Each warning is in the file of what it names.
+#[test]
+fn a_to_json_json_generate_does_not_call_is_warned() {
+    let dir = std::env::temp_dir().join(format!("quarz-json-hooks-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let check = |name: &str, src: &str| -> String {
+        std::fs::write(dir.join(name), src).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+            .args(["check", name])
+            .current_dir(&dir)
+            .env("QUARZ_NO_CACHE", "1")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let err = check(
+        "hooks.qz",
+        r#"require "json"
+class Plain
+  def to_json -> String = "1"
+end
+module Loose
+  abstract def to_json -> String
+end
+class D2 < Decimal
+  override def to_json -> String = "2"
+end
+class G[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension G[T <: Int]
+  include JSON::Serializable
+  def to_json -> String = (@v + 1).to_s
+end
+class GInt < G[Int]
+end
+class Ser
+  include JSON::Serializable
+  def to_json(indent: Int = 2) -> String = "3"
+end
+module Tight
+  include JSON::Serializable
+end
+class Other
+  def to_json(indent: Int) -> String = "4"
+  def self.to_json -> String = "5"
+end
+module Shown
+  def to_json -> String = "6"
+end
+class ShownSer
+  include JSON::Serializable
+  include Shown
+end
+class Sup
+  def to_json -> String = "7"
+end
+class SubSer < Sup
+  include JSON::Serializable
+end
+extension Other
+  def to_json -> String = "8"
+end
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T]
+  include JSON::Serializable
+  def to_json -> String = "9"
+end
+class Q[T] < P[T]
+end
+extension Q[T <: Int]
+  include JSON::Serializable
+  def to_json -> String = (@v + 1).to_s
+end
+extension Int
+  include JSON::Serializable
+  def to_json -> String = "10"
+end
+"#,
+    );
+    for expected in [
+        "hooks.qz:3:3: warning: `Plain#to_json`: `Plain` is not a `JSON::Serializable`, so `JSON.generate` does not call it on `Plain` objects (it is called only through a class that includes the standard library's `JSON::Serializable`); include it in `Plain`",
+        "hooks.qz:6:12: warning: `Loose#to_json`: `Loose` is not a `JSON::Serializable`",
+        "hooks.qz:9:12: warning: `D2#to_json`: `D2` is not a `JSON::Serializable`",
+        "hooks.qz:33:3: warning: `Shown#to_json`: `Shown` is not a `JSON::Serializable`",
+        "hooks.qz:40:3: warning: `Sup#to_json`: `Sup` is not a `JSON::Serializable`",
+        "hooks.qz:15:1: warning: `JSON.generate` does not call `to_json` on `G` objects: whether one is a `JSON::Serializable`, or which `to_json` it has, depends on a conditional extension's bounds, which the run time does not test",
+        "hooks.qz:58:1: warning: `JSON.generate` does not call `to_json` on `Q` objects: whether one is a `JSON::Serializable`, or which `to_json` it has, depends on a conditional extension's bounds, which the run time does not test",
+        "hooks.qz:62:1: warning: `JSON.generate` writes `Int` values itself whatever they include: it does not call `to_json` on them",
+    ] {
+        assert!(err.contains(expected), "{expected}\n{err}");
+    }
+    assert_eq!(err.matches("warning:").count(), 8, "{err}");
+    // In the file of what they name (a required one), a `to_json` a
+    // `static` statement generates as a written one, and one reached by
+    // `super` from an including class's not warned.
+    std::fs::write(
+        dir.join("lib.qz"),
+        r#"class LibNo
+  def to_json -> String = "1"
+end
+abstract class Base
+  static def self.gen_json(text: String) -> Void
+    def_method(:to_json) { text }
+  end
+end
+module M1
+  include JSON::Serializable
+  def to_json -> String = "2"
+end
+"#,
+    )
+    .unwrap();
+    let err = check(
+        "main.qz",
+        r#"require "json"
+require_relative "lib"
+class GenNo < Base
+  gen_json "3"
+end
+class GenSer < Base
+  include JSON::Serializable
+  gen_json "4"
+end
+class C1
+  include M1
+  override def to_json -> String = "[" + super + "]"
+end
+"#,
+    );
+    for expected in [
+        "lib.qz:2:3: warning: `LibNo#to_json`: `LibNo` is not a `JSON::Serializable`",
+        "main.qz:4:3: warning: `GenNo#to_json`: `GenNo` is not a `JSON::Serializable`",
+    ] {
+        assert!(err.contains(expected), "{expected}\n{err}");
+    }
+    assert_eq!(err.matches("warning:").count(), 2, "{err}");
+    // (Without `json`, nothing is warned.)
+    let err = check(
+        "plain.qz",
+        "class Plain\n  def to_json -> String = \"1\"\nend\n",
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!err.contains("warning:"), "{err}");
+}
+
 /// `CommandLine`'s declarations (std/command_line.qz, #1089) refuse at
 /// the statement a name, long name or short name taken, a name the
 /// instances already answer or one starting with `__`, the help's own

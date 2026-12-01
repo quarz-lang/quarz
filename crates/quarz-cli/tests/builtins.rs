@@ -420,3 +420,116 @@ fn ne_negates_eq() {
         }
     }
 }
+
+/// `JSON.generate` and `quarz_ir::JSON_STD_CLASSES` agree (#1333): a value
+/// of each class the table lists is of that class and is written
+/// (`Itself`) or refused (`Refused`) as the table says, so that the rule the
+/// checker reads (`World::json_written_as`) and the generator cannot drift
+/// apart. (Under `QUARZ_VERIFY`, the generator also checks every value it
+/// writes or refuses that is not an object against the table.) A class
+/// without a sample here says why; a new entry needs one or a reason.
+#[test]
+fn json_generate_follows_its_table_of_std_classes() {
+    let samples: &[(&str, &str)] = &[
+        ("Nil", "nil"),
+        ("Bool", "true"),
+        ("Int", "1"),
+        ("Integer", "10.to_integer ** 30"),
+        ("Float", "1.5"),
+        ("String", "\"s\""),
+        ("Symbol", ":s"),
+        ("Array", "[1]"),
+        ("Hash", "{\"a\" => 1}"),
+        ("Set", "Set[1]"),
+        ("Range", "1..2"),
+        ("Regexp", "/x/"),
+        ("Type", "Int"),
+        ("Duration", "1.second"),
+        ("Bytes", "\"x\".to_bytes"),
+        ("Time", "Time.now"),
+        ("MatchData", "\"ab\".match(/a/).as(MatchData)"),
+        (
+            "Bytes::MatchData",
+            "\"ab\".to_bytes.match(/a/).as(Bytes::MatchData)",
+        ),
+        ("Proc", "-> { 1 }"),
+        ("Array::Builder", "Array::Builder[Int].new"),
+        ("Hash::Builder", "Hash::Builder[String, Int].new"),
+        ("Set::Builder", "Set::Builder[Int].new"),
+        ("String::Builder", "String::Builder.new"),
+        ("Bytes::Builder", "Bytes::Builder.new"),
+        ("Channel", "Channel[Int].new(1)"),
+        ("Task", "Task.spawn { 1 }"),
+        ("Atom", "Atom.new(1)"),
+        ("Enumerator", "[1].each"),
+        ("IO", "STDOUT"),
+        ("Random", "Random.new(1)"),
+        ("Bytes::Secret", "Bytes::Secret.of(\"k\".to_bytes)"),
+        ("TCPServer", "TCPServer.new(\"127.0.0.1\", 0)"),
+        ("UDPSocket", "UDPSocket.new"),
+        ("Date", "Date.new(2026, 1, 1)"),
+        ("Decimal", "Decimal.parse(\"1.50\")"),
+        ("JSON::Value", "JSON.parse(\"[1]\")"),
+    ];
+    // (No value is made here: a cog's class, a task scope or selector
+    // (only inside their blocks), a `File` (a file is an `IO`), a child
+    // process, the other sockets and the keys (a peer, a path or a key's
+    // generation each).)
+    let unsampled = [
+        "Cog",
+        "Task::Scope",
+        "Channel::Selector",
+        "File",
+        "Process::Child",
+        "TCPSocket",
+        "UNIXSocket",
+        "UNIXServer",
+        "TLSSocket",
+        "Crypto::RSA::PrivateKey",
+        "Crypto::AES::GCM",
+    ];
+    for (_, name, ..) in quarz_ir::JSON_STD_CLASSES {
+        assert!(
+            samples.iter().any(|(n, _)| n == name) || unsampled.contains(name),
+            "`{name}` in JSON_STD_CLASSES has no sample value here, nor a reason"
+        );
+    }
+    let mut src = String::from(
+        "require \"json\"\nrequire \"decimal\"\nrequire \"socket\"\nvals: Array[Object] = [\n",
+    );
+    for (_, e) in samples {
+        src.push_str(&format!("  {e},\n"));
+    }
+    src.push_str(
+        "]\nvals.each do |v|\n  r = begin\n    JSON.generate(v)\n    \"written\"\n  rescue JSON::GeneratorError\n    \"refused\"\n  end\n  c = v.class.name\n  c = \"JSON::Value\" if c.start_with?(\"JSON::Value::\")\n  puts \"#{c} #{r}\"\nend\n",
+    );
+    let dir = std::env::temp_dir().join(format!("quarz-json-table-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("t.qz"), &src).unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+        .args(["run", "t.qz"])
+        .current_dir(&dir)
+        .env("QUARZ_NO_CACHE", "1")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{}\n{stdout}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.len(), samples.len(), "{stdout}");
+    for ((name, _), line) in samples.iter().zip(lines) {
+        let (_, _, write, _) = quarz_ir::JSON_STD_CLASSES
+            .iter()
+            .find(|e| e.1 == *name)
+            .unwrap_or_else(|| panic!("`{name}` is not in JSON_STD_CLASSES"));
+        let expected = match write {
+            quarz_ir::JsonWrite::Refused => "refused",
+            _ => "written",
+        };
+        assert_eq!(line, format!("{name} {expected}"), "{stdout}");
+    }
+}

@@ -538,6 +538,18 @@ impl Kept {
         if self.rt.methods.len() < world.methods.len() {
             self.table.resize(world.methods.len(), Vec::new());
         }
+        // (The classes the generator writes by `to_json` among those
+        // rebuilt: a generated `to_json` may make a class's witness, #1333.)
+        for &c in dirty {
+            let s = &mut self.rt.json_serializable;
+            match (s.binary_search(&c), world.json_serializable(c)) {
+                (Err(at), true) => s.insert(at, c),
+                (Ok(at), false) => {
+                    s.remove(at);
+                }
+                _ => {}
+            }
+        }
         for &c in dirty {
             self.rt.classes[c as usize] = rtworld::class_row(world, out, c);
             self.pairs[c as usize] = world

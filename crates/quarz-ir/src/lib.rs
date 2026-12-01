@@ -704,7 +704,101 @@ pub const STD_METHOD_IDS: &[(&str, &str, &str, &str, bool)] = &[
     ("Comparable#<=>", "prelude", "Comparable", "<=>", false),
     ("Date#<=>", "prelude", "Date", "<=>", false),
     ("Date#succ", "prelude", "Date", "succ", false),
+    // What `JSON.generate` calls (#1333, PR 2b): an object's `to_json`
+    // when its class conforms to `JSON::Serializable`, and a `Decimal`'s
+    // own text, which it writes itself (`JSON_STD_CLASSES`).
+    (
+        "JSON::Serializable#to_json",
+        "json",
+        "JSON::Serializable",
+        "to_json",
+        false,
+    ),
+    ("Decimal#to_s", "decimal", "Decimal", "to_s", false),
 ];
+
+/// What `JSON.generate` does with a value of a standard-library class it
+/// does not ask (#1333, decided 2026-12-01).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum JsonWrite {
+    /// Written by the generator itself, whatever the class includes.
+    Itself,
+    /// Written by the generator itself, unless the object's class conforms
+    /// to `JSON::Serializable` (`RtWorld::json_serializable`): then its
+    /// `to_json`.
+    ItselfUnlessSerializable,
+    /// Refused: `JSON::GeneratorError`, whatever the class includes.
+    Refused,
+}
+
+/// The standard library's classes `JSON.generate` writes or refuses by
+/// itself (#1333): `(the std module declaring it, its name, what the
+/// generator does, whether its subclasses and variants count too)`. The
+/// values of the built-in classes are the runtime's own, never objects
+/// (`Interp::class_of`'s other arms): the generator writes or refuses them
+/// by their kind, and never consults `JSON::Serializable` for them. `Date`
+/// and `Decimal` are objects it writes itself unless their class includes
+/// the module; `JSON::Value` (its variants) is the document, always
+/// written as it is. The one list: the lowering resolves it over the
+/// standard library's own declarations and ships the ids
+/// (`RtWorld::json_native_classes`), `natives/json.rs` reads them (and,
+/// under `QUARZ_VERIFY`, checks every value it writes or refuses that is
+/// not an object against this table), and the checker reads it
+/// (`World::json_written_as`) for the set and its warnings. A cog's
+/// `native class` is refused too (`Value::Native`), known by its
+/// declaration.
+pub const JSON_STD_CLASSES: &[(&str, &str, JsonWrite, bool)] = {
+    use JsonWrite::*;
+    &[
+        ("prelude", "Nil", Itself, false),
+        ("prelude", "Bool", Itself, false),
+        ("prelude", "Int", Itself, false),
+        ("prelude", "Integer", Itself, false),
+        ("prelude", "Float", Itself, false),
+        ("prelude", "String", Itself, false),
+        ("prelude", "Symbol", Itself, false),
+        ("prelude", "Array", Itself, false),
+        ("prelude", "Hash", Itself, false),
+        ("prelude", "Set", Itself, false),
+        ("prelude", "Range", Itself, false),
+        ("prelude", "Regexp", Itself, false),
+        ("prelude", "Type", Itself, false),
+        ("prelude", "Cog", Itself, false),
+        ("prelude", "Duration", Itself, false),
+        ("prelude", "Bytes", Itself, false),
+        ("prelude", "Time", Itself, false),
+        ("prelude", "MatchData", Refused, false),
+        ("prelude", "Bytes::MatchData", Refused, false),
+        ("prelude", "Proc", Refused, false),
+        ("prelude", "Array::Builder", Refused, false),
+        ("prelude", "Hash::Builder", Refused, false),
+        ("prelude", "Set::Builder", Refused, false),
+        ("prelude", "String::Builder", Refused, false),
+        ("prelude", "Bytes::Builder", Refused, false),
+        ("prelude", "Channel", Refused, false),
+        ("prelude", "Channel::Selector", Refused, false),
+        ("prelude", "Task", Refused, false),
+        ("prelude", "Task::Scope", Refused, false),
+        ("prelude", "Atom", Refused, false),
+        ("prelude", "Enumerator", Refused, false),
+        ("prelude", "IO", Refused, false),
+        ("prelude", "File", Refused, false),
+        ("prelude", "Random", Refused, false),
+        ("prelude", "Bytes::Secret", Refused, false),
+        ("prelude", "Process::Child", Refused, false),
+        ("socket", "TCPSocket", Refused, false),
+        ("socket", "TCPServer", Refused, false),
+        ("socket", "UDPSocket", Refused, false),
+        ("socket", "UNIXSocket", Refused, false),
+        ("socket", "UNIXServer", Refused, false),
+        ("tls", "TLSSocket", Refused, false),
+        ("crypto", "Crypto::RSA::PrivateKey", Refused, false),
+        ("crypto", "Crypto::AES::GCM", Refused, false),
+        ("prelude", "Date", ItselfUnlessSerializable, false),
+        ("decimal", "Decimal", ItselfUnlessSerializable, true),
+        ("json", "JSON::Value", Itself, true),
+    ]
+};
 
 /// Operators of `Int` and `Float` with an inline implementation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2316,6 +2410,16 @@ pub struct RtWorld {
     /// entry of a std module the program does not load.
     #[serde(default)]
     pub std_method_ids: Vec<Option<MethodId>>,
+    /// The ids of `JSON_STD_CLASSES`, in its order: `None` for a class of
+    /// a std module the program does not load.
+    #[serde(default)]
+    pub json_native_classes: Vec<Option<ClassId>>,
+    /// The classes whose objects `JSON.generate` writes by their
+    /// `to_json` (`quarz_types::World::json_serializable_classes`,
+    /// #1333), sorted: the conformance to `JSON::Serializable` a run-time
+    /// test answers exactly.
+    #[serde(default)]
+    pub json_serializable: Vec<ClassId>,
     /// Top-level classes and modules by name.
     #[serde(serialize_with = "sorted")]
     pub top: HashMap<String, ClassId>,

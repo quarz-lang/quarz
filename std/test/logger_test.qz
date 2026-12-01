@@ -79,6 +79,7 @@ end
 data Point = (x: Int, y: Int)
 
 class RaisingJson
+  include JSON::Serializable
   def to_json -> String = raise "boom"
 end
 

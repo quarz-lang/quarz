@@ -7179,6 +7179,125 @@ impl World {
         }
     }
 
+    /// The standard library's classes and modules called `name` (a full
+    /// name, `JSON::Serializable`), declared by the prelude or a std
+    /// module's file, never a program's or a cog's class of that name
+    /// (#1333): what the tables of std names (`quarz_ir::STD_METHOD_IDS`,
+    /// `JSON_STD_CLASSES`) are resolved over.
+    pub fn std_classes(&self, name: &str) -> Vec<ClassId> {
+        (self.classes.iter())
+            .filter(|c| c.name == name && (c.file == 0 || self.std_files.contains(&c.file)))
+            .map(|c| c.id)
+            .collect()
+    }
+
+    /// The file of the std module `module` (`json`; `prelude` is file 0),
+    /// if the program loads it: where the tables of std names
+    /// (`quarz_ir::STD_METHOD_IDS`, `JSON_STD_CLASSES`) find their
+    /// classes, so that a class the table misnames is an error once its
+    /// module is loaded, never read as "not loaded".
+    pub fn std_module_file(&self, module: &str) -> Option<u32> {
+        match module {
+            "prelude" => Some(0),
+            _ => self.std_module_files.get(module).copied(),
+        }
+    }
+
+    /// The standard library's one class or module called `name`
+    /// (`std_classes`), if its module is loaded.
+    pub fn std_class(&self, name: &str) -> Option<ClassId> {
+        match self.std_classes(name).as_slice() {
+            [c] => Some(*c),
+            _ => None,
+        }
+    }
+
+    /// What `JSON.generate` does with a value of class `c` without asking
+    /// it (#1333): the class of `quarz_ir::JSON_STD_CLASSES` it is (or is
+    /// below, for an entry whose subclasses and variants count) with the
+    /// table's outcome; a cog's `native class` refused (`Value::Native`);
+    /// `None` for any other class, whose values are objects the generator
+    /// writes by `to_json` when the class conforms
+    /// (`json_serializable_classes`), else as an object. The one rule
+    /// `natives/json.rs` follows (by the value's kind, and by
+    /// `RtWorld::json_native_classes` for the objects), checked against it
+    /// under `QUARZ_VERIFY`.
+    pub fn json_written_as(&self, c: ClassId) -> Option<(ClassId, quarz_ir::JsonWrite)> {
+        if self.class(c).is_native {
+            return Some((c, quarz_ir::JsonWrite::Refused));
+        }
+        (quarz_ir::JSON_STD_CLASSES.iter()).find_map(|&(module, name, write, below)| {
+            let file = self.std_module_file(module)?;
+            let k = (self.std_classes(name).into_iter()).find(|&k| self.class(k).file == file)?;
+            (c == k || below && self.class_is_a(c, k)).then_some((k, write))
+        })
+    }
+
+    /// The witness the run time dispatches `JSON::Serializable#to_json` to
+    /// for every value of class `c`, when there is one (#1333): the witness
+    /// record's entry for `c` (`witnesses_of`), unless the conformance it
+    /// comes from is a conditional extension's whose bounds do not hold for
+    /// every value of `c` (`extension_bounds_hold` over `c`'s own
+    /// instantiation of the extension's target, `ancestors`): the row is
+    /// by class, and the run time cannot test the bound (#1340).
+    pub fn json_witness(&self, c: ClassId) -> Option<MethodId> {
+        let ser = self.std_class("JSON::Serializable")?;
+        let req = *self.class(ser).methods.get("to_json")?.first()?;
+        let (_, _, wit, ext) = self.witnesses_of(c).into_iter().find(|e| e.1 == req)?;
+        let wit = wit?;
+        let exts = [ext, self.method(wit).extension];
+        for e in exts.into_iter().flatten() {
+            let e = &self.extensions[e as usize];
+            let args = (self.ancestors(c, &self.own_args(c)).into_iter())
+                .find(|(k, _)| *k == e.target)
+                .map(|(_, a)| a)?;
+            if !self.extension_bounds_hold(e, &args) {
+                return None;
+            }
+        }
+        Some(wit)
+    }
+
+    /// The classes whose objects `JSON.generate` writes by their
+    /// `to_json` (#1333, decided 2026-12-01): those a run-time test "is a
+    /// `JSON::Serializable`" answers yes for exactly, every value of the
+    /// class whatever its type arguments (`class_is_a_at_run_time` and
+    /// `runtime_test_exact` over the class's own parameters, the
+    /// computation `check_testable` makes), whose witness is the same for
+    /// every value too (`json_witness`), and whose values the generator
+    /// does not write or refuse by itself whatever they include
+    /// (`json_written_as`: the built-in values, `JSON::Value`). A class conforming
+    /// only through a conditional extension is not one: the run time sees
+    /// the class, not the arguments its bound needs. Empty when the `json`
+    /// library is not loaded. The lowering ships it
+    /// (`RtWorld::json_serializable`); the checker's `to_json` warnings
+    /// read it.
+    pub fn json_serializable_classes(&self) -> Vec<ClassId> {
+        (self.classes.iter())
+            .map(|c| c.id)
+            .filter(|&c| self.json_serializable(c))
+            .collect()
+    }
+
+    /// Whether class `c` is one of `json_serializable_classes` (for the
+    /// classes a `static` statement's generation rebuilt, `Kept::sync`).
+    pub fn json_serializable(&self, c: ClassId) -> bool {
+        let Some(ser) = self.std_class("JSON::Serializable") else {
+            return false;
+        };
+        !matches!(self.class(c).kind, ClassKind::Module | ClassKind::Main)
+            && self.class_is_a_at_run_time(c, ser)
+            && self.runtime_test_exact(c, &self.own_args(c), ser)
+            && self.json_witness(c).is_some()
+            && !matches!(
+                self.json_written_as(c),
+                Some((
+                    _,
+                    quarz_ir::JsonWrite::Itself | quarz_ir::JsonWrite::Refused
+                ))
+            )
+    }
+
     /// The top-level class or module called `name`, if any.
     pub fn top_class(&self, name: &str) -> Option<ClassId> {
         match self.top.get(name).copied() {
