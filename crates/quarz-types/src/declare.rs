@@ -82,7 +82,9 @@ pub struct Declarer<'ast> {
     file: u32,
     pending: Vec<PendingClass<'ast>>,
     pending_ext: Vec<PendingExtension<'ast>>,
-    /// The `@` parameters `declare_param_fields` saw, by span: each
+    /// The `@` parameters `declare_param_fields` saw, by span (spans of
+    /// different files never collide: each unit's are offset,
+    /// `load::unit_base`): each
     /// declared its field or was reported there (#513), so
     /// `declare_method` says nothing more of one. The one record of what
     /// the pass covered, not a second copy of its conditions.

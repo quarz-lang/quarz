@@ -2609,6 +2609,9 @@ impl Checker {
         let near = params.iter().find(|p| {
             p.assigns_ivar
                 && p.name != name
+                // (Declared by this very parameter: of this class, at its
+                // span; spans of different files never collide.)
+                && self.world.field_declarer(owner, &p.name) == owner
                 && self
                     .world
                     .find_field(owner, &p.name)
