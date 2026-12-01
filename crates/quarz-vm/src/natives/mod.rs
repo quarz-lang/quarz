@@ -1229,8 +1229,9 @@ mod compile_time_tests {
     /// closure's `BoundMethod`), never a native's literal.
     #[test]
     fn a_rare_name_is_sent_only_from_its_places() {
-        const PLACES: &[(&str, &str, &str)] =
-            &[("status", "natives/io.rs", "Process::Output#success?")];
+        // (None left: `Process::Output#success?` reads its `status` field,
+        // #1333.)
+        const PLACES: &[(&str, &str, &str)] = &[];
         let common = quarz_ir::shake::COMMON_CALLS;
         let rare: Vec<&str> = quarz_ir::shake::NATIVE_NAMES
             .iter()
@@ -1347,7 +1348,6 @@ mod compile_time_tests {
         "send_with",
         "send_requirement",
         "call_named",
-        "binary_op",
         "find_method",
         // (A class's generated `==` or `hash`, for the keys.)
         "generated_key_method",

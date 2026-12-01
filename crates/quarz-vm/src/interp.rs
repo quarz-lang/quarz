@@ -3369,13 +3369,17 @@ impl Interp {
     ///
     /// `true`, through `send`/`send_kw` (`send_with(.., true)`):
     /// - `ops.rs` `CallOp::Send` and compound-assignment operators: a call
-    ///   the checker typed on the receiver (and the lowering's own by-name
-    ///   calls: `__snapshot`/`__copy_captures`, attribute writers in a
-    ///   multiple assignment, found by name on the receiver's own class);
+    ///   the checker typed on the receiver whose members' checks found
+    ///   different natives (and the lowering's own by-name calls: attribute
+    ///   writers in a multiple assignment, found by name on the receiver's
+    ///   own class);
     /// - `vm.rs` `BoundMethod` (`.:name`, the checker's method reference),
     ///   the block fast path's fallback (`&:name`, typed for the block's
-    ///   parameter), interpolation's `<<` on a non-builder (typed);
-    /// - `Process::Output#success?`: `status` of a `Process::Output`.
+    ///   parameter), interpolation's `<<` on a non-builder (typed).
+    ///
+    /// (No longer by name, #1333: `__snapshot`/`__copy_captures`, by
+    /// `Proc`'s ids; an operator's fallback, by its `BinOp`'s method;
+    /// `Process::Output#success?`, by its field's slot.)
     ///
     /// (Not by name any more, #1333: an enumerator's source, `next` and
     /// `rewind`, `Object`'s `==`/`===`/`to_s`/`inspect`, a date's `<=>`
@@ -4623,16 +4627,6 @@ impl Interp {
             }
         }
         Ok(true)
-    }
-
-    /// Apply a binary operator by name with fast paths for numbers.
-    pub fn binary_op(&self, lhs: &Value, name: &str, rhs: Value) -> EvalResult {
-        if let Some(op) = FastOp::from_name(name) {
-            if let Some(v) = fast_binop(op, lhs, &rhs) {
-                return Ok(v);
-            }
-        }
-        self.send(lhs, name, smallvec![rhs], None)
     }
 
     // ----- conversions ---------------------------------------------------------------------------

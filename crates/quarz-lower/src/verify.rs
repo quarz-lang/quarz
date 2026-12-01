@@ -492,9 +492,7 @@ impl Checker<'_> {
             Inst::OwnedCall { method: m, .. } | Inst::BytesIndex { method: m, .. } => {
                 method(*m, &mut bad)
             }
-            Inst::BinOp {
-                method: Some(m), ..
-            } => method(*m, &mut bad),
+            Inst::BinOp { method: m, .. } => method(*m, &mut bad),
             Inst::ClassRef { class: c, .. }
             | Inst::ClassIsA { class: c, .. }
             | Inst::ClassIs { class: c, .. }

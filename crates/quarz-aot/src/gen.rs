@@ -3964,7 +3964,7 @@ impl<B: Builder> Gen<'_, B> {
                     w(self, op.index()),
                     w(self, *lhs),
                     w(self, *rhs),
-                    id(self, IdKind::Method, opt(*method)),
+                    id(self, IdKind::Method, *method),
                 ],
             ),
             Inst::CaseEq {

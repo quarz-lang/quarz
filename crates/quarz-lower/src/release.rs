@@ -35,9 +35,7 @@ fn transparent(inst: &Inst, methods: &[RtMethod], builtin: &RtBuiltin) -> bool {
         | Inst::Len { .. }
         | Inst::ClearRegs { .. } => true,
         // Arithmetic and comparisons the runtime does itself.
-        Inst::BinOp {
-            method: Some(m), ..
-        } => methods
+        Inst::BinOp { method: m, .. } => methods
             .get(*m as usize)
             .is_some_and(|m| m.owner == builtin.int || m.owner == builtin.float),
         _ => false,

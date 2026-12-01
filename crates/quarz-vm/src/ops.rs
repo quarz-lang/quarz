@@ -532,20 +532,15 @@ impl Interp {
         op: FastOp,
         lhs: Reg,
         rhs: Reg,
-        method: Option<MethodId>,
+        method: MethodId,
     ) -> Result<(), Flow> {
         let v = match fast_binop(op, &regs[lhs as usize], &regs[rhs as usize]) {
             Some(v) => v,
             None => {
                 let l = regs[lhs as usize].clone();
                 let r = regs[rhs as usize].clone();
-                match method {
-                    Some(mid) => {
-                        let mid = self.resolve_dynamic(&l, mid)?;
-                        self.invoke(mid, l, smallvec![r], Vec::new(), None)?
-                    }
-                    None => self.send(&l, op.name(), smallvec![r], None)?,
-                }
+                let mid = self.resolve_dynamic(&l, method)?;
+                self.invoke(mid, l, smallvec![r], Vec::new(), None)?
             }
         };
         regs[dst as usize] = v;

@@ -1170,12 +1170,14 @@ impl Interp {
         let Some(b) = into else {
             return self.interpolate(f, regs, parts);
         };
-        let target = &regs[b as usize];
-        if !matches!(target, Value::StringBuilder(_)) {
-            // Not a builder after all: `<<` by name.
-            let s = self.interpolate(f, regs, parts)?;
-            return self.send(target, "<<", smallvec![s], None);
-        }
+        // (Only a call the checker resolved to `String::Builder`'s `<<`
+        // for a receiver of that one type has a target,
+        // `Lowerer::builder_append`: a builder, whose class has no
+        // subclass, #1333.)
+        assert!(
+            matches!(regs[b as usize], Value::StringBuilder(_)),
+            "internal error: an interpolation appended into what is not a `String::Builder`"
+        );
         self.append_interpolation(f, regs, parts, b)?;
         Ok(regs[b as usize].clone())
     }

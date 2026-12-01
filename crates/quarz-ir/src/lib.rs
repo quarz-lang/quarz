@@ -1121,9 +1121,13 @@ pub enum Inst {
         op: FastOp,
         lhs: Reg,
         rhs: Reg,
-        /// The method to call when the operands are not numbers; `None`
-        /// means look it up by the operator's name.
-        method: Option<MethodId>,
+        /// The method to call when the inline path does not apply (the
+        /// operands are not numbers, or an `Int` operation overflows): the
+        /// checker's for the operands' types, or, for an operation the
+        /// lowering makes on `Int`s itself (a range loop's counter),
+        /// `Int`'s (`Lowerer::int_op`). Always one: a by-name fallback is
+        /// gone (#1333).
+        method: MethodId,
     },
     Not {
         dst: Reg,

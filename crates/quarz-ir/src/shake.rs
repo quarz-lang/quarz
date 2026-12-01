@@ -45,10 +45,7 @@ pub const RUNTIME_NAMES: &[&str] = &[
     "next",
     "rewind",
     "succ",
-    "status",
     "to_json",
-    // An interpolation into what turns out not to be a builder.
-    "<<",
     "initialize",
     // Run when an object's last reference goes.
     "deinitialize",
@@ -93,7 +90,6 @@ pub const NATIVE_NAMES: &[&str] = &[
     // A range of dates steps by `Date#succ` (#884).
     "succ",
     "to_json",
-    "status",
     "each_with_index_pairs",
     "each_slice",
     "each_cons",
@@ -110,8 +106,7 @@ pub const NATIVE_NAMES: &[&str] = &[
 /// `compare`, the keys' `==` and `hash`, `natives::collect`'s `each`).
 /// The other names of `NATIVE_NAMES` are sent from a few places only,
 /// each attributed to the natives that reach it (#394, decided
-/// 2026-11-22): `status` (`Process::Output#success?`); and, called by
-/// id (#1333), `to_json` (`JSON.generate`, `pretty_generate`), `next` and
+/// 2026-11-22), all called by id since #1333: `to_json` (`JSON.generate`, `pretty_generate`), `next` and
 /// `rewind` (the `Enumerator` natives, `natives/steps.rs`),
 /// `succ` (a range of dates stepped: the `Range` natives, `Enumerable`'s
 /// ordering ones and the `Enumerator` ones, `natives/collections.rs`'
@@ -423,8 +418,9 @@ pub fn native_calls_decided(key: &str) -> Option<&'static [&'static str]> {
         ("Enumerator", "each" | "next" | "peek" | "rewind" | "size" | "with_index") => {
             ENUMERATOR_CALLS
         }
-        // (Its receiver's `status`, by name: `natives/io.rs`.)
-        ("Process::Output", "success?") => &["status"],
+        // (Its receiver's `status` field, read by its slot, no call:
+        // `natives/io.rs`, #1333.)
+        ("Process::Output", "success?") => &[],
         (c, _) if CALLS_ANY_CLASSES.contains(&c) => COMMON_CALLS,
         _ => return None,
     })
@@ -694,7 +690,7 @@ fn refs_in<'a>(f: &'a Function, exact: bool, visit: &mut dyn FnMut(Ref<'a>)) {
         match c {
             // A symbol is a method's name only where a call says so: the
             // instructions that call by name (`CallKind::Send`, `&:name`
-            // and `.:name` without a method, `BinOp`) carry their names
+            // and `.:name` without a method) carry their names
             // themselves, and no native calls a method a `Symbol` value
             // names (`Meta::Method#bind` in a generated body is replaced
             // by the call of its method; the runtime's own calls by name,
@@ -808,19 +804,14 @@ fn refs_in<'a>(f: &'a Function, exact: bool, visit: &mut dyn FnMut(Ref<'a>)) {
                 // that class, and `Int` and `Float` have no subclasses;
                 // not every method of the operator's name, nor the
                 // implementations of `Comparable`'s it overrides (docs/14
-                // §8, #1173). Shake keeps the name all the same.
-                Inst::BinOp {
-                    method: Some(m), ..
-                } if exact => visit(Ref::Exact {
-                    method: *m,
+                // §8, #1173). Otherwise the method and what overrides it:
+                // the fallback dispatches it by id, never by the operator's
+                // name (#1333).
+                Inst::BinOp { method, .. } if exact => visit(Ref::Exact {
+                    method: *method,
                     on_self: false,
                 }),
-                Inst::BinOp { method, op, .. } => {
-                    visit(Ref::Name(op.name()));
-                    if let Some(m) = method {
-                        visit(Ref::Method(*m));
-                    }
-                }
+                Inst::BinOp { method, .. } => visit(Ref::Method(*method)),
                 Inst::SymbolProc {
                     method: Some(m),
                     among,
