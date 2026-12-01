@@ -5941,6 +5941,48 @@ fn an_inherited_new_is_checked_against_each_initialize_in_full() {
     );
 }
 
+/// #1328: a `new` on `Self` (in a class method a subclass inherits, or
+/// `Self.new` in an instance method) passing a block the written class's
+/// `initialize` takes as `&:` reaches a subclass's `initialize`: one that
+/// may keep the block does not take it.
+#[test]
+fn an_inherited_new_reaches_no_initialize_keeping_its_block() {
+    let base = |make: &str| {
+        format!("class P\n  def initialize(&: () -> Void)\n    yield\n  end\n{make}end\n")
+    };
+    let keeper = "  var @kept: (() -> Void)? = nil\n  def initialize(&blk: () -> Void)\n    @kept = blk\n  end\n";
+    let why = "(it keeps its block, `&blk`, which `P#initialize` only yields to, `&:`, and `new` passes it as such: take it `&:`)";
+    for make in [
+        "  def self.make(&: () -> Void) -> Self\n    new(&)\n  end\n",
+        "  def self.make(&: () -> Void) -> Self\n    new { yield }\n  end\n",
+        "  def again(&: () -> Void) -> Self\n    Self.new(&)\n  end\n",
+    ] {
+        // A subclass, and one two levels down.
+        err_at(
+            &format!("{}class Q < P\n{keeper}end", base(make)),
+            why,
+            base(make).lines().count() + 3,
+        );
+        err(
+            &format!("{}class M < P\nend\nclass Q < M\n{keeper}end", base(make)),
+            why,
+        );
+    }
+    // A generic class.
+    err(
+        "class P[T]\n  def initialize(&: (T) -> Void); end\n  def self.make(&: (T) -> Void) -> Self\n    new(&)\n  end\nend\nclass Q[T] < P[T]\n  var @kept: ((T) -> Void)? = nil\n  def initialize(&blk: (T) -> Void)\n    @kept = blk\n  end\nend",
+        "`Q#initialize` (it keeps its block, `&blk`, which `P#initialize` only yields to",
+    );
+    let make = "  def self.make(&: () -> Void) -> Self\n    new(&)\n  end\n";
+    // Accepted: the subclass's `initialize` only yields to it; or the
+    // written class's names it (a caller then gives a block it may keep).
+    ok(&format!(
+        "{}class Q < P\n  def initialize(&: () -> Void)\n    yield\n  end\nend\nQ.make {{ }}",
+        base(make)
+    ));
+    ok(&format!("class P\n  var @k: (() -> Void)? = nil\n  def initialize(&blk: () -> Void)\n    @k = blk\n  end\n  def self.make(&blk: () -> Void) -> Self\n    new(&blk)\n  end\nend\nclass Q < P\n{keeper}end\nQ.make {{ }}"));
+}
+
 #[test]
 fn built_in_values_are_not_built_with_new() {
     // `new` built an object of the class, no value of it (`Int.new` an

@@ -1672,6 +1672,39 @@ puts f(R) + " " + f(X)
     assert_eq!(out.matches("error:").count(), 1, "{out}");
 }
 
+/// #1328: the subclass whose `initialize` keeps the block `new` on `Self`
+/// passes may be in another file than the class making it: refused at
+/// the subclass's `initialize`, in its file.
+#[test]
+fn an_inherited_new_reaches_no_keeping_initialize_in_another_file() {
+    let dir = std::env::temp_dir().join(format!("quarz-1328-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("base.qz"),
+        "class P\n  def initialize(&: () -> Void)\n    yield\n  end\n  def self.make(&: () -> Void) -> Self\n    new(&)\n  end\nend\n",
+    )
+    .unwrap();
+    let main = dir.join("main.qz");
+    std::fs::write(
+        &main,
+        "require_relative \"base\"\nclass Q < P\n  var @kept: (() -> Void)? = nil\n  def initialize(&blk: () -> Void)\n    @kept = blk\n  end\nend\nQ.make { }\n",
+    )
+    .unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+        .arg("check")
+        .arg(&main)
+        .env("QUARZ_NO_CACHE", "1")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{err}");
+    assert!(
+        err.contains("main.qz:4:3: error: `Q#initialize` (it keeps its block, `&blk`, which `P#initialize` only yields to, `&:`, and `new` passes it as such: take it `&:`) does not take the arguments of `new` in `P.make`, which `Q` inherits"),
+        "{err}"
+    );
+}
+
 #[test]
 fn a_siblings_extension_leaves_the_inherited_new_running() {
     // #768: the same classes, with `R` taking `new`'s arguments, run.
