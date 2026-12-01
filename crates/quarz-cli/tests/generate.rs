@@ -1453,6 +1453,15 @@ fn what_cannot_be_a_field_or_a_callee() {
   static def self.clash -> Void
     def_field(:id2, Int, 0, reader: true)
   end
+  static def self.again2 -> Void
+    def_field(:extra, Int, 0)
+  end
+  static def self.deep2 -> Void
+    def_field(:deep, String, "")
+  end
+  static def self.sib2 -> Void
+    def_field(:sib, Int, 0)
+  end
 end
 data Point = (x: Int, y: Int)
 "##,
@@ -1472,6 +1481,46 @@ data Point = (x: Int, y: Int)
     ] {
         assert!(err.contains(expected), "missing {expected:?} in\n{err}");
     }
+    // #1316: a field generated into a class that a subclass declares
+    // already would give the subclass two slots of one name: refused at
+    // the statement. A subclass written after it; two levels below; below
+    // a generic class; in another file. A sibling's field of the name,
+    // or the generating class's subclasses without it, are fine.
+    let app = write(
+        &d.0,
+        "below.qz",
+        "require_relative \"lib\"\nclass A < Model\n  again2\n  deep2\n  sib2\nend\nclass B < A\n  @extra: Int\n  def initialize; @extra = 2; super(1); end\nend\nclass C < A\nend\nclass D < C\n  @deep: String\n  def initialize; @deep = \"d\"; super(1); end\nend\nclass G[T] < Model\n  again2\nend\nclass H < G[Int]\n  @extra: Int\n  def initialize; @extra = 2; super(1); end\nend\nclass Other < Model\n  @sib: Int\n  def initialize; @sib = 3; super(1); end\nend\n",
+    );
+    let (ok, _, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &[]);
+    assert!(!ok);
+    for expected in [
+        "below.qz:3:3: error: `def_field(:extra)`: `A` cannot have a field `@extra`: its subclass `B` declares one already",
+        "below.qz:4:3: error: `def_field(:deep)`: `A` cannot have a field `@deep`: its subclass `D` declares one already",
+        "below.qz:18:3: error: `def_field(:extra)`: `G` cannot have a field `@extra`: its subclass `H` declares one already",
+    ] {
+        assert!(err.contains(expected), "missing {expected:?} in\n{err}");
+    }
+    assert!(
+        !err.contains("def_field(:sib)"),
+        "a sibling's field is fine:\n{err}"
+    );
+    // The subclass in a file that requires the generating one.
+    write(
+        &d.0,
+        "sup.qz",
+        "require_relative \"lib\"\nclass S < Model\n  again2\nend\n",
+    );
+    let app = write(
+        &d.0,
+        "sub.qz",
+        "require_relative \"sup\"\nclass T < S\n  @extra: Int\n  def initialize; @extra = 2; super(1); end\nend\n",
+    );
+    let (ok, _, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &[]);
+    assert!(!ok);
+    assert!(
+        err.contains("sup.qz:3:3: error: `def_field(:extra)`: `S` cannot have a field `@extra`: its subclass `T` declares one already"),
+        "{err}"
+    );
     // A module's macro is a class method (#494).
     let app = write(
         &d.0,

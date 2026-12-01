@@ -20419,6 +20419,31 @@ impl crate::StaticHost for Checker {
                 info.name, field.name
             ));
         }
+        // A subclass that declares the name already would get a second
+        // slot of it, every `@x` of its own reaching this one (#1316, the
+        // rule of #1312 for a field added after the declarations). The
+        // subclasses are the classes `class_is_a` puts under it. This is
+        // the only check needed after the declarations: a `static`
+        // statement makes no class, and a later `def_field` on a subclass
+        // meets `all_fields` above.
+        let below = (0..self.world.classes.len() as ClassId).find(|&c| {
+            c != class
+                && self.world.class_is_a(c, class)
+                && self
+                    .world
+                    .class(c)
+                    .fields
+                    .iter()
+                    .any(|f| f.name == field.name)
+        });
+        if let Some(sub) = below {
+            return Err(format!(
+                "`{}` cannot have a field `@{}`: its subclass `{}` declares one already",
+                info.name,
+                field.name,
+                self.world.class(sub).name
+            ));
+        }
         self.world.class_mut(class).fields.push(field);
         self.world.static_events.push(StaticEvent::Field(class));
         // The field comes after the class's own, so what was checked so
