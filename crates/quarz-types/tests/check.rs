@@ -3633,7 +3633,10 @@ fn inheritance_cycles_are_errors() {
 /// type, `&:name`, a compound assignment's operator, an interpolation's
 /// `to_s`; in either order, through a module the classes include, and
 /// for a covariant parameter; a type parameter by its bound; an override
-/// against an extension's method. The accepted cells run in the fixture
+/// against an extension's method; and, by the blunt rule decided on
+/// 2026-12-02, without asking which values exist (a non-generic subclass
+/// of a generic class, a subclass's own bound, a parameter at the other
+/// member's arguments). The accepted cells run in the fixture
 /// `union_subclass_members`.
 #[test]
 fn a_member_below_another_at_other_arguments_is_refused() {
@@ -3696,6 +3699,29 @@ fn a_member_below_another_at_other_arguments_is_refused() {
     err(
         &format!("{ext}def h(x: Q3[Int] | P3[String]) -> String = \"#{{x}}\""),
         "a `Q3` may be a P3[String] that is not a Q3[Int]",
+    );
+    // What the rule refuses without reasoning about which values exist
+    // (decided 2026-12-02; #1346 makes it exact): a non-generic subclass of
+    // a generic class, a subclass's own bound that rules the other values
+    // out, three members one of which covers the rest.
+    err(
+        "class P[T]\n  @v: T\n  def initialize(@v: T); end\nend\nextension P[T]\n  def tj -> String = \"P\"\nend\nclass S < P[String]\nend\nextension S\n  def tj -> String = \"S\"\nend\ndef f(v: S | P[Int]) -> String = v.tj",
+        "cannot tell at run time which `tj` to call for S and P[Int]",
+    );
+    err(
+        "class P[T]\n  @v: T\n  def initialize(@v: T); end\nend\nextension P[T]\n  def tj -> String = \"P\"\nend\nclass QB[T <: Int] < P[T]\nend\nextension QB[T <: Int]\n  def tj -> String = \"QB\"\nend\ndef f(v: QB[Int] | P[String]) -> String = v.tj",
+        "cannot tell at run time which `tj` to call for QB[Int] and P[String]",
+    );
+    // A parameter at the upper member's arguments (round two's holes): a
+    // call and an interpolation.
+    let lib2 = "class Base\nend\nclass D1 < Base\n  @n: Int\n  def initialize(@n: Int); end\n  def one -> Int = @n + 1\nend\nclass P[T]\n  @v: T\n  def initialize(@v: T); end\nend\nextension P[T]\n  def tj -> String = \"P\"\n  def to_s -> String = \"Ps\"\nend\nclass Q[T <: Base] < P[T]\nend\nextension Q[T <: D1]\n  def tj -> String = \"Q #{@v.one}\"\n  def to_s -> String = \"Qs #{@v.one}\"\nend\n";
+    err(
+        &format!("{lib2}def f[A](v: Q[D1] | P[A]) -> String = v.tj"),
+        "cannot tell at run time which `tj` to call for Q[D1] and P[A]",
+    );
+    err(
+        &format!("{lib2}def f[A](v: Q[D1] | P[A]) -> String = \"#{{v}}\""),
+        "cannot tell at run time which `to_s` the interpolation calls for Q[D1] and P[A]",
     );
     // A covariant parameter: a `CQ[Nothing]` is a `CP[Int]`.
     err(

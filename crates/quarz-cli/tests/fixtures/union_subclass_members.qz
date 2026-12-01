@@ -1,31 +1,12 @@
-# #1344: a union whose member's class is below another member's is
-# dispatched by a class test only where that test cannot be wrong: where no
-# value of the lower class is of the other member's type without being of
-# its own (a non-generic `S < P[String]` against `P[Int]`), or where the
-# lower member's method is what dynamic dispatch from the other's reaches
-# (an override). The refused cells (`Q[Int] | P[String]` through a call, a
-# block checked per type, `&:name`, a compound assignment, an
-# interpolation, a module, a covariant parameter, either order, a type
-# parameter by its bound, an override against an extension's method) are in
-# quarz-types' tests/check.rs. (Not cells: a member below another at the same
-# instantiation, `Q[Int] | P[Int]` or `S | P[String]`, which the union
-# keeps as the upper one alone, so no table is made.)
-class P[T]
-  @v: T
-  def initialize(@v: T); end
-end
-extension P[T]
-  def tj -> String = "P"
-end
-
-# A non-generic subclass at other arguments: no `S` is a `P[Int]`.
-class S < P[String]
-end
-extension S
-  def tj -> String = "S"
-end
-def other(v: S | P[Int]) -> String = v.tj
-puts other(S.new("s")), other(P.new(3))
+# #1344 (decided 2026-12-02): a union whose members' classes are related
+# by subclassing, with methods of one name that differ and are not a pair
+# dynamic dispatch makes, is refused when either class is generic or
+# either member a type parameter (tests/check.rs in quarz-types). The cells
+# here are the accepted ones: an override (a dispatch pair), a non-generic
+# pair (tested in order, the subclass first), interpolations whose members
+# are answered by dynamic dispatch (a collection beside a module it
+# includes), and a compound assignment's reader and writer, each compared
+# with its own.
 
 # An override: dynamic dispatch reaches it from the superclass's method,
 # whichever member a test picks.
@@ -38,38 +19,59 @@ class Q2[T] < P2[T]
   override def tj -> String = "Q2"
 end
 def dispatched(v: Q2[Int] | P2[String]) -> String = v.tj
-puts dispatched(Q2.new(1)), dispatched(Q2.new("s")), dispatched(P2.new("p"))
+def up2(q: Q2[String]) -> P2[String] = q
+puts dispatched(Q2.new(1)), dispatched(up2(Q2.new("s"))), dispatched(P2.new("p"))
 
-# In a block checked once per member type, and through `&:name`.
-xs: Array[S] | Array[P[Int]] = [S.new("t")]
-xs.each { |x| puts x.tj }
-puts xs.map(&:tj).join(",")
-ys: Array[S] | Array[P[Int]] = [P.new(4)]
-puts ys.map(&:tj).join(",")
-
-# The subclass's own bound: no `QB[String]` exists, so no `QB` is a
-# `P[String]`.
-class QB[T <: Int] < P[T]
+# A non-generic pair with extensions' methods: tested in order, the
+# subclass first.
+class Foo
 end
-extension QB[T <: Int]
-  def tj -> String = "QB #{@v + 1}"
+class Sub < Foo
 end
-def bounded(v: QB[Int] | P[String]) -> String = v.tj
-puts bounded(QB.new(1)), bounded(P.new("p"))
-
-# Three members: the subclass at the other arguments is itself a member,
-# with the same method, so a test choosing it is right.
-class Q4[T] < P[T]
+extension Foo
+  def tag -> String = "Foo"
 end
-extension Q4[T]
-  def tj -> String = "Q4"
+extension Sub
+  def tag -> String = "Sub"
 end
-class Cell[T]
+# (In an invariant holder, so the union keeps both members: an
+# `Array[Foo] | Array[Sub]` is an `Array[Foo]`.)
+class Bx[T]
   @x: T
   def initialize(@x: T); end
   def with(&b: (T) -> String) -> String = b.call(@x)
 end
-def three(v: Cell[Q4[Int]] | Cell[Q4[String]] | Cell[P[String]]) -> String = v.with { |x| x.tj }
-def up(q: Q4[String]) -> P[String] = q
-def cp(c: Cell[P[String]]) -> Cell[P[String]] = c
-puts three(Cell.new(Q4.new(1))), three(cp(Cell.new(up(Q4.new("s"))))), three(cp(Cell.new(P.new("p"))))
+def tagged(v: Bx[Foo] | Bx[Sub]) -> String = v.with { |x| x.tag }
+def as_foo(b: Bx[Foo]) -> Bx[Foo] = b
+puts tagged(Bx.new(Sub.new)), tagged(as_foo(Bx.new(Foo.new)))
+
+# Interpolations whose members go by dynamic dispatch: no clash.
+def shown(v: Array[Int] | Enumerable[String]) -> String = "<#{v}>"
+def shown_set(v: Set[Int] | Enumerable[String]) -> String = "<#{v}>"
+puts shown([1, 2]), shown_set(Set[3])
+
+# A compound assignment on a union: the reader with the reader, the writer
+# with the writer (overrides, so dispatch pairs).
+class P3[T]
+  @v: T
+  var @n: Int
+  def initialize(@v: T)
+    @n = 0
+  end
+  def n -> Int = @n
+  def n=(x: Int) -> Int
+    @n = x
+  end
+end
+class Q3[T] < P3[T]
+  override def n -> Int = @n + 100
+  override def n=(x: Int) -> Int
+    @n = x * 2
+  end
+end
+def up3(q: Q3[String]) -> P3[String] = q
+def bump(v: Q3[Int] | P3[String]) -> Int
+  v.n += 1
+  v.n
+end
+puts bump(up3(Q3.new("s"))), bump(P3.new("p")), bump(Q3.new(1))

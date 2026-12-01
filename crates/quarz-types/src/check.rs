@@ -5584,40 +5584,40 @@ impl Checker {
     }
 
     /// Two members of a union a class test cannot choose between because
-    /// one's class is below the other's (#1344), as indices into `members`
-    /// (test class, type compared, type written, method): `(sub, sup)`. A
-    /// member `sup` of class `c` and a class `d` below it whose members'
-    /// method differs from `sup`'s: the values of `d` that are of `sup`'s
-    /// type (`d`'s instantiation of `c` over its own parameters, matched
-    /// against `sup`'s by `World::match_class_params`, #602's matcher,
-    /// within `d`'s parameters' bounds, `World::class_args_meet_bounds`) and
-    /// of none of `d`'s members (which all have one method: two of one
-    /// class with different methods clash in `members_clash`). A test sees
-    /// `d` and runs `d`'s members' method for them; `sup`'s type chose
-    /// another. Not when both methods are reached by dynamic dispatch (the
-    /// classes' own methods, neither an extension's) and `d`'s overrides
-    /// `sup`'s (`World::overrides`, transitively): the table gives what a
-    /// typed call does. Class values (`Type[...]`, a `static def`'s
-    /// `Meta::ClassDef`, cogs) are told apart as class objects
-    /// (`dispatch_type`, `class_object_base`): not here.
-    ///
-    /// An approximation that refuses more, never less (#1346 makes it
-    /// exact): a match the matcher cannot tell (`unsure`: a parameter bound
-    /// twice to different types, `Q[T] < P[T, T]` against `P[String, Int]`,
-    /// or under a union), and a parameter of `c` that is not invariant where
-    /// `d`'s parameters appear (a covariant `P[out T]` holds a `Q[Nothing]`
-    /// as a `P[Int]`), count as such values.
+    /// one's class is below the other's (#1344, decided 2026-12-02), as
+    /// indices into `members` (test class, type compared, type written,
+    /// method): `(sub, sup)`. They clash when their classes are related by
+    /// subclassing (a type parameter by its bound's class), their methods,
+    /// of one name, differ and are not a pair dynamic dispatch makes (both
+    /// the classes' own, `sub`'s overriding `sup`'s, `World::overrides`),
+    /// and either class is generic or either member a type parameter: a
+    /// value of the lower class may then be of the upper member's type at
+    /// other arguments, and a test sees its class only. No reasoning about
+    /// which values exist: a non-generic pair (`Array[Foo] | Array[Sub]`)
+    /// is tested in order, a subclass first. An approximation that refuses
+    /// more, never less: #1346 makes it exact. Class values (`Type[...]`, a
+    /// `static def`'s `Meta::ClassDef`, cogs) are told apart as class
+    /// objects (`dispatch_type`, `class_object_base`): not here.
     fn subclass_clash(&self, members: &[(ClassId, Type, Type, Found)]) -> Option<(usize, usize)> {
         let b = &self.world.builtin;
         let class_values = [b.class_, b.meta_classdef, b.cog];
-        for (j, (c, tb, _, m)) in members.iter().enumerate() {
-            if class_values.contains(c) {
+        // (A member's class: a type parameter's by its bound's, else the
+        // class a test sees.)
+        let class_of = |c: ClassId, t: &Type| match t {
+            Type::Class(k, _) => *k,
+            _ => c,
+        };
+        let generic = |k: ClassId| !self.world.class(k).type_params.is_empty();
+        for (j, (c0, tb, wb, m)) in members.iter().enumerate() {
+            let c = class_of(*c0, tb);
+            if class_values.contains(&c) {
                 continue;
             }
-            for (i, (d, _, _, n)) in members.iter().enumerate() {
+            for (i, (d0, ta, wa, n)) in members.iter().enumerate() {
+                let d = class_of(*d0, ta);
                 if d == c
-                    || class_values.contains(d)
-                    || !self.world.class_is_a(*d, *c)
+                    || class_values.contains(&d)
+                    || !self.world.class_is_a(d, c)
                     || n.id == m.id
                 {
                     continue;
@@ -5625,7 +5625,17 @@ impl Checker {
                 if !n.statically && !m.statically && self.dispatch_reaches(n.id, m.id) {
                     continue;
                 }
-                if self.values_of_below_uncovered(*d, tb, n, members) {
+                // (A compound assignment's reader and writer share the
+                // node: one name with one name.)
+                // (`None` is a value's own `to_s` by dynamic dispatch, of the
+                // interpolation's one name.)
+                if let (Some(a), Some(b)) = (n.id, m.id) {
+                    if self.world.method(a).name != self.world.method(b).name {
+                        continue;
+                    }
+                }
+                let param = matches!(wa, Type::Param(_)) || matches!(wb, Type::Param(_));
+                if generic(d) || generic(c) || param {
                     return Some((i, j));
                 }
             }
@@ -5652,63 +5662,6 @@ impl Checker {
             }
         }
         false
-    }
-
-    /// `subclass_clash`'s question for class `d` and a member of type `tb`
-    /// of a class above it: may a value of `d` be a `tb` and of none of
-    /// `d`'s members found with method `n`?
-    fn values_of_below_uncovered(
-        &self,
-        d: ClassId,
-        tb: &Type,
-        n: &Found,
-        members: &[(ClassId, Type, Type, Found)],
-    ) -> bool {
-        let Type::Class(c, _) = tb else {
-            return true;
-        };
-        let params: Vec<TypeParamId> = self
-            .world
-            .class(d)
-            .type_params
-            .iter()
-            .map(|p| p.id)
-            .collect();
-        let own = self.world.own_args(d);
-        let Some((_, inst)) = (self.world.ancestors(d, &own).into_iter()).find(|(k, _)| k == c)
-        else {
-            return true;
-        };
-        let cps = &self.world.class(*c).type_params;
-        let varies = inst.iter().enumerate().any(|(i, a)| {
-            params.iter().any(|p| a.mentions_param(*p))
-                && cps
-                    .get(i)
-                    .is_some_and(|p| p.variance != Variance::Invariant)
-        });
-        if varies {
-            return true;
-        }
-        let sigma = match self
-            .world
-            .match_class_params(&Type::Class(*c, inst), tb, &params)
-        {
-            None => return false,
-            Some(None) => return true,
-            Some(Some(sigma)) => sigma,
-        };
-        // (No value of `d` has arguments outside its parameters' bounds.)
-        if !self.world.class_args_meet_bounds(d, &sigma, None) {
-            return false;
-        }
-        let value = Type::Class(d, own).subst(&sigma);
-        let generic = !params.is_empty();
-        !members.iter().any(|(k, a, _, f)| {
-            *k == d
-                && f.id == n.id
-                && !(generic && matches!(a, Type::Class(_, args) if args.is_empty()))
-                && self.world.is_subtype(&value, a)
-        })
     }
 
     /// The class a run-time class test sees for a value of type `t`.
@@ -5759,17 +5712,29 @@ impl Checker {
         self.table_journal
             .push(TableUndo::Interp(id, before, types_before));
         let mut table = self.out.interp_to_s.remove(&id).unwrap_or_default();
-        // As for a call (`note_union_table`, `members_clash`): a `to_s`
-        // recorded here is chosen statically (an extension's, or one the run
-        // time's lookup does not reach); `None` is the value's own, by
-        // dynamic dispatch.
-        let found = |k: Option<MethodId>| Found {
-            id: k,
-            statically: k.is_some(),
+        // As for a call (`note_union_table`, `members_clash`): a `to_s` is
+        // chosen statically when it is an extension's or one the run time's
+        // lookup does not reach from its class; any other is the value's
+        // own, by dynamic dispatch, and stands as `None` here, so that two
+        // members both answered by dynamic dispatch never clash (#1344).
+        let found_for = |me: &Self, c: ClassId, k: Option<MethodId>| {
+            // (`Object`'s are reached by every value's lookup: a module
+            // member's values are of classes, all of which have it.)
+            let statically = k.is_some_and(|k| {
+                let mi = me.world.method(k);
+                mi.extension.is_some()
+                    || (mi.owner != me.world.builtin.object
+                        && !me.world.lookup_ancestors(c).contains(&mi.owner))
+            });
+            Found {
+                id: if statically { k } else { None },
+                statically,
+            }
         };
-        let clash = table
-            .iter()
-            .find(|(d, n)| self.members_clash((*d, ty, found(*n)), (cid, ty, found(m))));
+        let found = |k: Option<MethodId>| found_for(self, cid, k);
+        let clash = table.iter().find(|(d, n)| {
+            self.members_clash((*d, ty, found_for(self, *d, *n)), (cid, ty, found(m)))
+        });
         let report = |me: &mut Self, what: String, advice: String| {
             me.out.interp_conflicts.insert(id);
             let d = Diagnostic::error(
@@ -5803,7 +5768,7 @@ impl Checker {
                     Type::Param(p) => self.param_member_type(*p, *c),
                     _ => t.clone(),
                 };
-                Some((*c, compared, t.clone(), found(*k)))
+                Some((*c, compared, t.clone(), found_for(self, *c, *k)))
             })
             .collect();
         if let Some((i, j)) = self.subclass_clash(&members) {
