@@ -240,6 +240,24 @@ fn block_and_lambda_parameters_take_no_default() {
     assert!(!out.contains("expected"), "{out}");
 }
 
+/// #1320: a block's or a lambda's parameter cannot be `@x` (it assigned
+/// nothing): an error at the parameter, the program refused.
+#[test]
+fn a_block_or_lambda_parameter_cannot_be_a_field() {
+    let out = common::diagnostics(
+        "class A\n  var @k: Int = 0\n  def f -> Int\n    [5].each { |@k| }\n    l = ->(@q: Int) { q }\n    @k\n  end\nend\n",
+    )
+    .join("\n");
+    assert!(
+        out.contains("4:17: error: a block's parameter cannot be `@k`: a field is assigned from a method's parameter only; write `|k| @k = k`"),
+        "{out}"
+    );
+    assert!(
+        out.contains("5:12: error: a lambda's parameter cannot be `@q`: a field is assigned from a method's parameter only; write `->(q) { @q = q }`"),
+        "{out}"
+    );
+}
+
 /// #1002: a default on a parameter past the 64th is an error at its
 /// declaration, positional or keyword-only, in a method or `initialize`
 /// (an activation's `provided` mask has 64 bits). More than 64 parameters

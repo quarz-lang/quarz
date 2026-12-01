@@ -102,7 +102,7 @@ Differences from Ruby:
 - **Visibility is checked statically, as in Ruby.** A `private` method is called only on `self` (implicitly or as `self.`); a `protected` one also on another receiver, but only from code whose `self` is an instance of the class or module that defines it, or of a descendant (`def richer?(o: Account) -> Bool = balance > o.balance`). A class method's `self` is a class, so it cannot call an instance's protected method. A method reference (`obj.:name`) follows the same rule as a call (#582), and `&:name` calls only public methods. `private`/`protected`/`public` apply to the methods after them, to the one they prefix (`private def f`), or to the ones they name (`protected :f`).
 - **The standard library keeps its `__` methods.** A method whose name starts with `__` and that is declared in the prelude or a standard library module is the library's own: a program or a cog may not call it (with a receiver or without, or through `super`) nor refer to it (`obj.:__name`, `&:__name`, `method_ref`, `class_method_ref`), whatever its visibility (#1224). What decides is where the method is declared, not its name: a program's or a cog's own `__` methods are theirs, called and defined as any other.
 - `attr_reader`/`attr_writer`/`attr_accessor` are built-in declarations that generate accessor methods for declared fields (`attr_writer`/`attr_accessor` can only be used on `var` fields).
-- Prefixing an `initialize` parameter with `@` also assigns the field (same as Crystal):
+- Prefixing an `initialize` parameter with `@` also assigns the field (same as Crystal). Only a method's parameter can be `@x`: a block's or a lambda's cannot (`|@x|` is an error; write `|x| @x = x`):
 
 ```crystal
 class Account
