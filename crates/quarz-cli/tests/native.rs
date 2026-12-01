@@ -1641,7 +1641,19 @@ fn a_cogs_native_def_is_checked() {
         // (`quarz_ir::KEEPS_NO_BLOCK`) may declare one.
         (
             "module Bad\n  native def self.f(&: (Int) -> Void) -> Void\nend\n",
-            "`Bad.f` is a native with an anonymous block (`&:`), which only the standard natives read for it may declare (`quarz_ir::KEEPS_NO_BLOCK`): name the block (`&blk`), so that callers treat it as one the native may keep",
+            "`Bad.f`: a native method cannot take an anonymous block (`&:`), which would promise its callers that the block is not kept after the call; name it (`&blk: ...`)",
+        ),
+        // A key a listed standard native has is no exception: a cog cannot
+        // reopen the class, and an extension's native of the name is an
+        // overload of the standard one; a class of the name in the cog's
+        // own namespace has another key.
+        (
+            "extension Array[T]\n  native def each_index(&: (Int) -> Void) -> Void\nend\n",
+            "a cog's native method has no overloads: `Array#each_index` is declared twice",
+        ),
+        (
+            "module Bad\n  class Array\n    native def each(&: (Int) -> Void) -> Void\n  end\nend\n",
+            "`Bad::Array#each`: a native method cannot take an anonymous block (`&:`)",
         ),
         // Named, it is one the native may keep: a method declared `&:`
         // cannot pass its own on to it, nor implement a `&:` method by it.

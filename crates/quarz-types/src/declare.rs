@@ -7703,17 +7703,19 @@ impl<'ast> Declarer<'ast> {
         });
         // A native's anonymous block (`&:`) is a promise the checker
         // trusts (`MethodInfo::may_keep_block`): it is allowed only for
-        // the standard natives read for it, `quarz_ir::KEEPS_NO_BLOCK`.
-        // Any other (a cog's) names its block (#1323).
+        // the standard natives read for it, `quarz_ir::KEEPS_NO_BLOCK`,
+        // declared by the standard library itself (the prelude or a std
+        // module's file, not a cog's: a key alone is a name). Any other
+        // (a cog's) names its block (#1323).
         if def.is_native && anonymous_block {
             let key = self.world.method(mid).native_key(&self.world);
-            if !quarz_ir::KEEPS_NO_BLOCK.contains(&key.as_str()) {
+            if cog_native || !quarz_ir::KEEPS_NO_BLOCK.contains(&key.as_str()) {
                 let span = (def.params.list.iter())
                     .find(|p| p.kind == ParamKind::Block)
                     .map_or(def.span, |p| p.span);
                 self.error(
                     format!(
-                        "`{key}` is a native with an anonymous block (`&:`), which only the standard natives read for it may declare (`quarz_ir::KEEPS_NO_BLOCK`): name the block (`&blk`), so that callers treat it as one the native may keep"
+                        "`{key}`: a native method cannot take an anonymous block (`&:`), which would promise its callers that the block is not kept after the call; name it (`&blk: ...`)"
                     ),
                     span,
                 );
