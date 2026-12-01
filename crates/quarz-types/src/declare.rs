@@ -1302,6 +1302,12 @@ impl<'ast> Declarer<'ast> {
             &pending.iter().map(|p| p.id).collect::<Vec<_>>(),
             &pending_ext.iter().map(|e| e.id).collect::<Vec<_>>(),
         );
+        // (Once every class's own fields are known: a superclass's header
+        // may come after its subclass's.)
+        for p in &pending {
+            self.file = self.pending_file(p);
+            self.check_redeclared_fields(p.id);
+        }
         for p in &pending {
             self.file = self.pending_file(p);
             self.resolve_class_members(p);
@@ -6723,6 +6729,28 @@ impl<'ast> Declarer<'ast> {
                     }
                 }
                 _ => {}
+            }
+        }
+    }
+
+    /// A field a class declares that an ancestor declares already is an
+    /// error naming that ancestor (#1312): an object has one slot per
+    /// name, and every `@x` of the class reaches the inherited one.
+    fn check_redeclared_fields(&mut self, id: ClassId) {
+        let Some(Type::Class(sup, _)) = self.world.class(id).superclass.clone() else {
+            return;
+        };
+        let own: Vec<(String, Span)> = (self.world.class(id).fields.iter())
+            .map(|f| (f.name.clone(), f.span))
+            .collect();
+        for (name, span) in own {
+            if self.world.find_field(sup, &name).is_some() {
+                let owner = self.world.field_declarer(sup, &name);
+                let owner = self.world.class(owner).name.clone();
+                self.error(
+                    format!("field `@{name}` is already declared in `{owner}`, which this class inherits"),
+                    span,
+                );
             }
         }
     }
