@@ -4315,6 +4315,30 @@ impl Checker {
             }
             // (A field parameter of a class method has no object to go to.)
             if p.assigns_ivar && self.check_ivar_access(p.span) {
+                // The parameter's value is stored in the field: its type
+                // must be one the field holds, as for `@x = x` (#1311).
+                let field = (self.env.class_id).and_then(|cid| self.find_field_here(cid, &p.name));
+                if let Some((field, subst)) = field {
+                    let pty = p.ty.subst(&self_subst);
+                    let fty = field.ty.subst(&subst);
+                    if !self.coerce_noting(&pty, &fty) {
+                        let cid = self.env.class_id.unwrap();
+                        let owner = (self.world.superclass_chain(cid).into_iter())
+                            .find(|c| self.world.class(*c).fields.iter().any(|f| f.name == p.name))
+                            .map(|c| self.world.class(c).name.clone())
+                            .unwrap_or_default();
+                        self.error(
+                            format!(
+                                "cannot assign {} to `@{}` of type {} (the field `{owner}` declares){}",
+                                self.name(&pty),
+                                p.name,
+                                self.name(&fty),
+                                self.bound_note(),
+                            ),
+                            p.span,
+                        );
+                    }
+                }
                 self.env.assigned_fields.insert(p.name.clone());
             }
         }
