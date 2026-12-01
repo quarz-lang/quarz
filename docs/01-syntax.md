@@ -90,7 +90,7 @@ puts acct          # => alice: 100
 
 Differences from Ruby:
 
-- **Fields must be declared.** They are declared with `@name: Type`, and the object layout is fixed at compile time. Assigning to an undeclared instance variable is a compile error. They are declared in a class's body; a `data` type's and an enum variant's are those of its header, and a module, an enum (whose variants are constructed from their headers alone) and a file's top level declare none.
+- **Fields must be declared.** They are declared with `@name: Type` (or `var @name: Type`), and the object layout is fixed at compile time. Assigning to an undeclared instance variable is a compile error. They are declared in a class's body, or by an `@` parameter of `initialize` (below); a `data` type's and an enum variant's are those of its header, and a module, an enum (whose variants are constructed from their headers alone) and a file's top level declare none.
 - **Fields are immutable by default.** They must be assigned inside `initialize` (definite assignment analysis), where they may be reassigned, though not from a closure that may run after it (a lambda, a block a method may keep, §9). With an initializer (`@tags: Array[String] = []`) the assignment can be omitted.
 - **A field is never seen before it is assigned.** A field whose type does not admit `nil` and that has no initializer (`var` or not) must be assigned on every path through `initialize`, and the object may not be used until all such fields are: no `self`, no read of a field not yet assigned, no call on the implicit receiver but to `Kernel`'s built-in functions (`puts`, `p`, `print`, ..., also written `::puts`) and to functions (top-level `def`s, which have no `self`, §2), and no block that does one of these. A method of the class or of a module it includes and an `Object` method (`inspect`, `hash`, `class`, `nil?`) receive the object, so calling one counts as a use. `raise`, and a method call whose result type is `Nothing` (`exit`, `abort`), ends a path; a `return` must come after the assignments. A subclass assigns its own such fields *before* calling `super` (so a method the superclass's `initialize` calls, and the subclass overrides, sees them), and `super` assigns the inherited ones (so what was narrowed of those before `super` is not after it). A class with such a field of its own must define `initialize`. Field initializers run first, in declaration order, and may read the fields declared before them but not use the object otherwise. Hence a field always holds a value of its declared type (`@x: Float` is a `Float`, never `nil`), which compiled code relies on.
 - **Mutable fields are declared with `var`.** A class with a `var` field, or with a field of a non-Shareable type, is not Shareable ([03-data-model.md](03-data-model.md)).
@@ -102,15 +102,27 @@ Differences from Ruby:
 - **Visibility is checked statically, as in Ruby.** A `private` method is called only on `self` (implicitly or as `self.`); a `protected` one also on another receiver, but only from code whose `self` is an instance of the class or module that defines it, or of a descendant (`def richer?(o: Account) -> Bool = balance > o.balance`). A class method's `self` is a class, so it cannot call an instance's protected method. A method reference (`obj.:name`) follows the same rule as a call (#582), and `&:name` calls only public methods. `private`/`protected`/`public` apply to the methods after them, to the one they prefix (`private def f`), or to the ones they name (`protected :f`).
 - **The standard library keeps its `__` methods.** A method whose name starts with `__` and that is declared in the prelude or a standard library module is the library's own: a program or a cog may not call it (with a receiver or without, or through `super`) nor refer to it (`obj.:__name`, `&:__name`, `method_ref`, `class_method_ref`), whatever its visibility (#1224). What decides is where the method is declared, not its name: a program's or a cog's own `__` methods are theirs, called and defined as any other.
 - `attr_reader`/`attr_writer`/`attr_accessor` are built-in declarations that generate accessor methods for declared fields (`attr_writer`/`attr_accessor` can only be used on `var` fields).
-- Prefixing an `initialize` parameter with `@` also assigns the field (same as Crystal). Only a method's parameter can be `@x`: a block's or a lambda's cannot (`|@x|` is an error; write `|x| @x = x`):
+- Prefixing an `initialize` parameter with `@` assigns the field, and declares it when nothing else does (as Crystal does, #513). Only a method's parameter can be `@x`: a block's or a lambda's cannot (`|@x|` is an error; write `|x| @x = x`).
+  - **Declaring.** An `@x: T` parameter of an `initialize` declares an immutable field `@x: T` when neither the class body, a superclass, nor an earlier parameter declares `@x`; `var @x: T` declares a mutable one. The type may come from a literal default, as for any parameter (`@n = 3`), but `@x: Int = 0` is the parameter's default, not a field initializer: another `initialize` must still assign `@x`. Without a type, or with one that uses `initialize`'s own type parameters, a parameter declaring a field is an error.
+  - **Assigning a declared field.** Where `@x` is declared (in the body, inherited, or by an earlier parameter), the parameter assigns it: its type, if written, must be one the field holds (a subtype), and it may be omitted (`def initialize(@x)`), the field's type then being the parameter's. `var @x` on an immutable field is an error; on a `var` field it says again what is declared.
+  - **Several `initialize`s.** The first `@x` parameter in text order declares the field, with its type; a later one must take a subtype of it (to give the field a wider type, declare it in the body), and an `initialize` without the parameter assigns `@x` in its body (definite assignment, above).
+  - **Order and inheritance.** The parameter-declared fields come after the body's, in order of appearance (the `initialize`s in text order, parameters in order). A parameter naming a field a superclass declares assigns the inherited field; one naming no declared field declares a new field of the subclass. `data` types and enum variants are unchanged (their fields are their header), and an `initialize` a `static` statement generates declares none (`def_initialize`'s block takes no `@` parameter).
+  - **Which form.** Declare a field in the body when it has an initializer or the class has several `initialize`s, so that the layout is read in one place; the parameter form suits a class with one `initialize` that takes each field.
 
 ```crystal
 class Account
-  @id: Int
-  @owner: String
   var @balance: Int = 0
 
-  def initialize(@id: Int, @owner: String); end
+  def initialize(@id: Int, @owner: String); end   # declares @id and @owner
+end
+
+class Point
+  @x: Int
+  @y: Int
+  def initialize(@x, @y); end                     # declared: the parameters take their types
+  def initialize(@x)
+    @y = 0
+  end
 end
 ```
 
@@ -286,6 +298,7 @@ def name(a: Int, b: String = "x", *rest: Int, *, flag: Bool, limit: Int? = nil, 
 |---|---|
 | `a: Int` | Required parameter. Can be passed positionally or by keyword (`name(a: 1)`) |
 | `b: String = "x"` / `b = "x"` | Optional parameter. The type may be omitted if it can be inferred from the default value |
+| `@x` / `@x: Int` / `var @x: Int` (`initialize`) | Assigns the field `@x`, declaring it when nothing else does (§3); the type may be omitted when the field is declared |
 | `*rest: Int` | Variadic parameter. The type of `rest` is `Array[Int]` |
 | `*` | Everything after this is keyword-only (the same holds after `*rest`) |
 | `flag: Bool` (after `*`) | Required keyword parameter |

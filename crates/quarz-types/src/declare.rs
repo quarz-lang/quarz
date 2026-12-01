@@ -1302,6 +1302,9 @@ impl<'ast> Declarer<'ast> {
             &pending.iter().map(|p| p.id).collect::<Vec<_>>(),
             &pending_ext.iter().map(|e| e.id).collect::<Vec<_>>(),
         );
+        // The fields `initialize`'s `@x` parameters declare (#513): after
+        // every body's, before the redeclaration check, which sees them.
+        self.declare_param_fields(&pending);
         // (Once every class's own fields are known: a superclass's header
         // may come after its subclass's.)
         for p in &pending {
@@ -6733,6 +6736,7 @@ impl<'ast> Declarer<'ast> {
                         default: f.default.as_ref().map(|d| Rc::new(d.clone())),
                         baked_default: None,
                         span: f.span,
+                        by_param: false,
                     });
                 }
             }
@@ -6814,10 +6818,91 @@ impl<'ast> Declarer<'ast> {
                             default: f.default.as_ref().map(|d| Rc::new(d.clone())),
                             baked_default: None,
                             span: f.span,
+                            by_param: false,
                         });
                     }
                 }
                 _ => {}
+            }
+        }
+    }
+
+    /// The fields an `@x` parameter of a class's `initialize` declares
+    /// (#513, docs/01 §3): one that names a field neither the class's
+    /// body, a superclass, nor an earlier parameter declares, the
+    /// `initialize`s in text order and parameters in order, declares it
+    /// with the parameter's type (or its literal default's) and `var`,
+    /// after the body's fields. The classes are taken superclass first
+    /// (`World::superclass_chain`'s length), so that a superclass's
+    /// parameter fields are inherited fields of its subclasses. A
+    /// parameter of a field declared already only assigns it, its type
+    /// checked against the field's (`Checker`, #1311); one without a type
+    /// declaring nothing is an error, and so is a type that uses the
+    /// method's own type parameters (a field's type is the class's).
+    fn declare_param_fields(&mut self, pending: &[PendingClass<'ast>]) {
+        let mut order: Vec<&PendingClass<'ast>> = (pending.iter())
+            .filter(|p| self.world.class(p.id).kind == ClassKind::Class)
+            .collect();
+        order.sort_by_key(|p| self.world.superclass_chain(p.id).len());
+        for p in order {
+            self.file = self.pending_file(p);
+            let id = p.id;
+            let mut scope = self.class_scope(id);
+            scope.self_type = None;
+            for expr in p.body {
+                let ExprKind::MethodDef(def) = &expr.kind else {
+                    continue;
+                };
+                if def.name != "initialize" || def.singleton || def.is_native {
+                    continue;
+                }
+                let own: Vec<&str> = def.type_params.iter().map(|t| t.name.as_str()).collect();
+                for param in def.params.list.iter().filter(|p| p.assigns_ivar) {
+                    if self.world.find_field(id, &param.name).is_some() {
+                        continue;
+                    }
+                    if let Some(why) = reserved_field_name(&param.name) {
+                        self.error(why, param.span);
+                        continue;
+                    }
+                    let ty = match &param.ty {
+                        Some(t) if type_names_any(t, &own) => {
+                            self.error(
+                                format!(
+                                    "the parameter `@{}` declares a field, whose type cannot use `initialize`'s own type parameters ({}): declare `@{}` in the class body, or use the class's type parameters",
+                                    param.name,
+                                    own.join(", "),
+                                    param.name
+                                ),
+                                param.span,
+                            );
+                            continue;
+                        }
+                        Some(t) => self.resolve_type(t, &scope),
+                        None => param.default.as_ref().and_then(|d| self.literal_type(d)),
+                    };
+                    let Some(ty) = ty else {
+                        if param.ty.is_none() {
+                            self.error(
+                                format!(
+                                    "the parameter `@{0}` declares the field `@{0}`, which nothing else declares: give it a type (`@{0}: T`), or declare `@{0}` in the class body",
+                                    param.name
+                                ),
+                                param.span,
+                            );
+                        }
+                        continue;
+                    };
+                    self.world.class_mut(id).fields.push(FieldInfo {
+                        name: param.name.clone(),
+                        ty,
+                        mutable: param.mutable,
+                        default: None,
+                        baked_default: None,
+                        span: param.span,
+                        by_param: true,
+                    });
+                }
             }
         }
     }
@@ -7644,8 +7729,20 @@ impl<'ast> Declarer<'ast> {
                 }
                 continue;
             }
+            // An `@x` parameter without a type takes the declared field's
+            // (#513): the class's type arguments applied.
+            let field_ty = (p.assigns_ivar && p.ty.is_none() && p.default.is_none())
+                .then(|| self.world.find_field(owner, &p.name))
+                .flatten()
+                .map(|(f, subst)| f.ty.subst(&subst));
             let ty = match &p.ty {
                 Some(t) => self.resolve_type(t, &scope).unwrap_or(Type::Nothing),
+                None if field_ty.is_some() => field_ty.unwrap(),
+                // (An `initialize`'s untyped `@x` declaring nothing was
+                // reported where parameter fields are declared.)
+                None if p.assigns_ivar && def.name == "initialize" && p.default.is_none() => {
+                    Type::Nothing
+                }
                 None => match &p.default {
                     Some(d) => match self.literal_type(d) {
                         Some(t) => t,
@@ -7671,8 +7768,32 @@ impl<'ast> Declarer<'ast> {
                 ParamKind::KeywordRest => self.world.hash_of(self.world.symbol(), ty),
                 _ => ty,
             };
-            if p.assigns_ivar && self.world.find_field(owner, &p.name).is_none() {
+            let field = p
+                .assigns_ivar
+                .then(|| self.world.find_field(owner, &p.name))
+                .flatten();
+            // (An `initialize`'s `@x` that declares nothing was reported
+            // where parameter fields are declared, with why.)
+            if p.assigns_ivar && field.is_none() && def.name != "initialize" {
                 self.error(format!("no field `@{}` to assign", p.name), p.span);
+            }
+            // `var @x` (#513): declares a mutable field, or names one
+            // declared mutable; only `initialize` declares.
+            if p.mutable {
+                match &field {
+                    _ if def.name != "initialize" => self.error(
+                        format!("`var @{0}` declares a mutable field, which only a parameter of `initialize` does: write `@{0}`", p.name),
+                        p.span,
+                    ),
+                    Some((f, _)) if !f.mutable => {
+                        let owner_name = self.world.class(self.world.field_declarer(owner, &p.name)).name.clone();
+                        self.error(
+                            format!("`var @{0}`: the field `@{0}` (declared in `{owner_name}`) is immutable, and a parameter does not change that: declare it `var @{0}` where it is declared, or drop `var`", p.name),
+                            p.span,
+                        );
+                    }
+                    _ => {}
+                }
             }
             params.push(ParamInfo {
                 name: p.name.clone(),
@@ -8377,4 +8498,28 @@ fn check_std_words() -> bool {
     static ENV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     CHECK_STD_WORDS.load(std::sync::atomic::Ordering::Relaxed)
         || *ENV.get_or_init(|| std::env::var_os("QUARZ_CHECK_STD_WORDS").is_some_and(|v| v == "1"))
+}
+
+/// Whether type `t` names any of `names` (a method's type parameters).
+fn type_names_any(t: &TypeExpr, names: &[&str]) -> bool {
+    use quarz_syntax::ast::TypeExprKind as K;
+    if names.is_empty() {
+        return false;
+    }
+    match &t.kind {
+        K::Named { path, args } => {
+            (path.names.len() == 1 && !path.absolute && names.contains(&path.names[0].as_str()))
+                || args.iter().any(|a| type_names_any(a, names))
+        }
+        K::Nilable(a) => type_names_any(a, names),
+        K::Union(ts) | K::Tuple(ts) => ts.iter().any(|a| type_names_any(a, names)),
+        K::Proc {
+            recv, params, ret, ..
+        } => {
+            recv.as_deref().is_some_and(|r| type_names_any(r, names))
+                || params.iter().any(|a| type_names_any(a, names))
+                || type_names_any(ret, names)
+        }
+        _ => false,
+    }
 }

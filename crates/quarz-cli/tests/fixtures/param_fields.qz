@@ -1,0 +1,80 @@
+# #513: an `@` parameter of `initialize` declares the field when nothing
+# else does, and takes its type from the declaration when one exists. The
+# matrix (docs/01 §3): where the field is declared (the body, the
+# parameter, an inherited body field, an inherited parameter field, an
+# earlier overload's parameter) x `var` or not x the type at the
+# parameter (written equal, a subtype, omitted) x the class (plain,
+# generic, a subclass adding its own) x overloads (one, two with the
+# parameter, one assigning in its body); read by `attr_reader` and
+# `inspect` (the layout: body fields first, then parameter fields in
+# order of appearance). Skipped: modules and extensions (no fields),
+# `data` types and variants (unchanged), `Meta::ClassDef`'s field list
+# (a `static` statement needs another file: `tests/static.rs`).
+
+# Declared by the parameters, after the body's fields.
+class Account
+  var @balance: Int = 0
+  attr_reader :owner
+  def initialize(@id: Int, @owner: String); end
+  def deposit(n: Int) -> Int
+    @balance += n
+    @balance
+  end
+end
+a = Account.new(1, "alice")
+p a.deposit(5), a.owner, a
+
+# A mutable field a parameter declares.
+class Counter
+  def initialize(var @count: Int); end
+  def bump -> Int
+    @count += 1
+    @count
+  end
+end
+p Counter.new(41).bump
+
+# Declared in the body: the parameters assign, their types omitted or a
+# subtype; two overloads, one assigning in its body.
+class Point
+  @x: Int
+  @y: Int?
+  def initialize(@x, @y: Int); end
+  def initialize(@x)
+    @y = nil
+  end
+  def show -> String = "#{@x},#{@y.inspect}"
+end
+p Point.new(2, 3).show, Point.new(4).show
+
+# Declared by the first overload's parameter: a later one assigns it.
+class Pair
+  def initialize(@a: Int, @b: String); end
+  def initialize(@a, n: Int)
+    @b = "#" * n
+  end
+end
+p Pair.new(1, "x"), Pair.new(2, 3)
+
+# A generic class: the parameter's type uses the class's parameter.
+class Box[T]
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+p Box.new("s").v, Box.new(7).v + 1
+
+# A subclass: inherited fields assigned (types omitted), its own declared
+# after them.
+class Tagged < Account
+  def initialize(@id, @owner, @tag: Symbol); end
+  def tag -> Symbol = @tag
+end
+t = Tagged.new(2, "bob", :x)
+p t.tag, t.owner, t
+
+# A parameter's literal default gives the declared field its type.
+class Retry
+  def initialize(@tries = 3); end
+  def tries -> Int = @tries
+end
+p Retry.new.tries, Retry.new(5).tries

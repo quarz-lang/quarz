@@ -612,6 +612,10 @@ pub struct Param {
     pub default: Option<Expr>,
     /// `def initialize(@x: Int)`: also assigns the field.
     pub assigns_ivar: bool,
+    /// `def initialize(var @x: Int)`: the field the parameter declares is
+    /// mutable (#513).
+    #[serde(default)]
+    pub mutable: bool,
     /// `&: (A) -> R using M`: extensions active inside a block literal
     /// passed for this (block) parameter.
     pub usings: Vec<ConstPath>,

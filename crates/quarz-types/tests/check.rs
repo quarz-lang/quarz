@@ -918,6 +918,57 @@ fn a_field_parameter_takes_a_type_its_field_holds() {
     );
 }
 
+/// #513: an `@` parameter of `initialize` declares the field when nothing
+/// else does; what it may not do, and how the errors name the declaring
+/// parameter.
+#[test]
+fn an_initialize_parameter_declares_its_field() {
+    // Declared, read, inherited; `var @x` a mutable one.
+    ok("class A\n  def initialize(@x: Int, var @n: Int); end\n  def x -> Int = @x\n  def bump -> Int\n    @n += 1\n    @n\n  end\nend\nclass B < A\n  def initialize(@x, @n, @t: String); end\nend\np A.new(1, 2).x, B.new(1, 2, \"t\").bump");
+    // No type and nothing declaring the field.
+    err_at(
+        "class A\n  def initialize(@x); end\nend",
+        "the parameter `@x` declares the field `@x`, which nothing else declares: give it a type (`@x: T`), or declare `@x` in the class body",
+        2,
+    );
+    // `initialize`'s own type parameter.
+    err(
+        "class A\n  def initialize[U](@x: U); end\nend",
+        "the parameter `@x` declares a field, whose type cannot use `initialize`'s own type parameters (U)",
+    );
+    // `var` on an immutable field, and on a method other than `initialize`.
+    err(
+        "class A\n  @x: Int\n  def initialize(var @x: Int); end\nend",
+        "`var @x`: the field `@x` (declared in `A`) is immutable, and a parameter does not change that",
+    );
+    err(
+        "class A\n  var @x: Int = 0\n  def set(var @x: Int); end\nend",
+        "`var @x` declares a mutable field, which only a parameter of `initialize` does: write `@x`",
+    );
+    ok("class A\n  var @x: Int = 0\n  def initialize(var @x: Int); end\nend\nA.new(1)");
+    // Overloads: the first declares; a later wider type is refused, naming
+    // the declaring parameter; one without the parameter must assign it.
+    err(
+        "class A\n  def initialize(@x: Int); end\n  def initialize(@x: Int?, y: Int); end\nend",
+        "cannot assign Int? to `@x` of type Int (declared by the `@x` parameter of an earlier `initialize` of `A`, the first to name it); to give the field another type, declare it in the class body: `@x: Int?`",
+    );
+    err(
+        "class A\n  def initialize(@x: Int); end\n  def initialize(s: String); end\nend",
+        "field `@x` is not assigned on every path through `initialize` (declared by the `@x` parameter of an `initialize` of `A`)",
+    );
+    // A misspelt parameter beside a body field: the hint.
+    err(
+        "class A\n  @name: String\n  def initialize(@nmae: String); end\nend",
+        "field `@name` is not assigned on every path through `initialize`; the parameter `@nmae` declares a new field `@nmae`: did you mean `@name`?",
+    );
+    // A subclass's body field of a name a superclass's parameter declared:
+    // the redeclaration refused (#1312).
+    err(
+        "class A\n  def initialize(@x: Int); end\nend\nclass B < A\n  @x: Int\n  def initialize; super(1); end\nend",
+        "field `@x` is already declared in `A`, which this class inherits",
+    );
+}
+
 /// #1312: a field a class declares that a superclass declares already is
 /// an error naming the superclass: an object has one slot per name.
 #[test]

@@ -529,6 +529,7 @@ impl<'src> Parser<'src> {
                     ty: None,
                     default: None,
                     assigns_ivar: false,
+                    mutable: false,
                     usings: Vec::new(),
                     span,
                     implicit: true,
@@ -2879,6 +2880,7 @@ impl<'src> Parser<'src> {
                         ty: None,
                         default: None,
                         assigns_ivar: false,
+                        mutable: false,
                         implicit: false,
                         usings: Vec::new(),
                         span: *span,
@@ -2972,6 +2974,7 @@ impl<'src> Parser<'src> {
                         ty: None,
                         default: None,
                         assigns_ivar: false,
+                        mutable: false,
                         implicit: false,
                         usings: Vec::new(),
                         span: *span,
@@ -4824,6 +4827,12 @@ impl<'src> Parser<'src> {
 
     fn parse_param(&mut self, keyword_only: &mut bool) -> PResult<Option<Param>> {
         let start = self.peek().span;
+        // `var @x`: a mutable field the parameter declares (#513).
+        let mutable = matches!(self.kind(), T::Ident(n) if n == "var")
+            && matches!(self.kind_at(1), T::IVar(_));
+        if mutable {
+            self.bump();
+        }
         let (kind, name, assigns_ivar) = match self.kind().clone() {
             T::Star => {
                 self.bump();
@@ -4938,6 +4947,7 @@ impl<'src> Parser<'src> {
             ty,
             default,
             assigns_ivar,
+            mutable,
             usings,
             span,
             implicit: false,
