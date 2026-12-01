@@ -4948,6 +4948,32 @@ impl World {
         }
     }
 
+    /// `match_params` at the top of `a` (a type over `params`) against `b`,
+    /// for the checker's union tables (#1344): `None` when no arguments of
+    /// `params` make them meet (`never`), `Some(None)` when the matcher
+    /// cannot tell (`unsure`), else the arguments it bound.
+    pub(crate) fn match_class_params(
+        &self,
+        a: &Type,
+        b: &Type,
+        params: &[TypeParamId],
+    ) -> Option<Option<HashMap<TypeParamId, Type>>> {
+        let mut found = Matched {
+            sigma: HashMap::default(),
+            lower_only: HashMap::default(),
+            unsure: false,
+            never: false,
+        };
+        self.match_params(a, b, params, &mut found, Side602::Top);
+        if found.never {
+            None
+        } else if found.unsure {
+            Some(None)
+        } else {
+            Some(Some(found.sigma))
+        }
+    }
+
     /// Whether `sigma`'s arguments meet class `class`'s parameters' bounds
     /// (a parameter `sigma` leaves out taken as meeting them), and, for a
     /// conditional extension's include, the extension's bounds on the

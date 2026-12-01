@@ -3624,6 +3624,59 @@ fn inheritance_cycles_are_errors() {
     );
 }
 
+/// #1344: a member whose class is below another member's, at other type
+/// arguments, with a method chosen statically for it (an extension's): a
+/// value of the lower class may be of the other member's type without
+/// being of its own (`Q[Int] | P[String]`: a `Q[String]`), and a class test
+/// sees its class only. Refused wherever a class-tested table is made
+/// (`Checker::members_clash`): a call, a block checked once per member
+/// type, `&:name`, a compound assignment's operator, an interpolation's
+/// `to_s`; in either order, through a module the classes include, and
+/// for a covariant parameter. The accepted cells run in the fixture
+/// `union_subclass_members`.
+#[test]
+fn a_member_below_another_at_other_arguments_is_refused() {
+    let lib = "class P[T]\n  @v: T\n  def initialize(@v: T); end\nend\nextension P[T]\n  def tj -> String = \"P\"\nend\nclass Q[T] < P[T]\nend\nextension Q[T <: Int]\n  def tj -> String = \"Q #{@v + 1}\"\nend\n";
+    let msg = "a `Q` may be a P[String] that is not a Q[Int], and a test sees its class only; keep the two apart";
+    // A call, in either order.
+    err(
+        &format!("{lib}def f(v: Q[Int] | P[String]) -> String = v.tj"),
+        msg,
+    );
+    err(
+        &format!("{lib}def f(v: P[String] | Q[Int]) -> String = v.tj"),
+        msg,
+    );
+    // A block checked once per member type, and `&:name`.
+    err(&format!("{lib}def f(v: Array[Q[Int]] | Array[P[String]]) -> Void\n  v.each {{ |x| puts x.tj }}\nend"), msg);
+    err(
+        &format!("{lib}def f(v: Array[Q[Int]] | Array[P[String]]) -> String = v.map(&:tj).join"),
+        "cannot tell at run time which `tj` `&:tj` calls",
+    );
+    // An interpolation's `to_s`.
+    err(
+        "class P[T]\n  @v: T\n  def initialize(@v: T); end\nend\nextension P[T]\n  def to_s -> String = \"P\"\nend\nclass Q[T] < P[T]\nend\nextension Q[T <: Int]\n  def to_s -> String = \"Q #{@v + 1}\"\nend\ndef h(x: Q[Int] | P[String]) -> String = \"#{x}\"",
+        "cannot tell at run time which `to_s` the interpolation calls for Q and P: a `Q` may be a P[String] that is not a Q[Int]",
+    );
+    // A compound assignment's operator, in a block checked per type
+    // (refused before #1344 too, by the operator's own check of two
+    // extensions' methods).
+    err(
+        "class P[T]\n  @v: T\n  def initialize(@v: T); end\nend\nextension P[T]\n  def +(o: Int) -> Self = self\nend\nclass Q[T] < P[T]\nend\nextension Q[T <: Int]\n  def +(o: Int) -> Self\n    puts @v + o\n    self\n  end\nend\ndef f(v: Array[Q[Int]] | Array[P[String]]) -> Void\n  v.each do |x|\n    y = x\n    y += 1\n  end\nend",
+        "cannot tell at run time which `+` to call: extension Q[T <: Int]#+(Int) or extension P[T]#+(Int)",
+    );
+    // Through a module the classes include.
+    err(
+        "module M[T]\nend\nclass R[T]\n  include M[T]\n  @v: T\n  def initialize(@v: T); end\nend\nextension M[T]\n  def tj -> String = \"M\"\nend\nextension R[T <: Int]\n  def tj -> String = \"R #{@v + 1}\"\nend\ndef f(v: R[Int] | M[String]) -> String = v.tj",
+        "a `R` may be a M[String] that is not a R[Int]",
+    );
+    // A covariant parameter: a `CQ[Nothing]` is a `CP[Int]`.
+    err(
+        "class CP[out T]\nend\nextension CP[T]\n  def tj -> String = \"P\"\nend\nclass CQ[out T] < CP[T]\nend\nextension CQ[T <: Int]\n  def tj -> String = \"Q\"\nend\ndef f(v: CQ[Int] | CP[String]) -> String = v.tj",
+        "a `CQ` may be a CP[String] that is not a CQ[Int]",
+    );
+}
+
 #[test]
 fn calls_a_class_test_cannot_choose_are_errors() {
     // Members of one class differing only in type arguments.

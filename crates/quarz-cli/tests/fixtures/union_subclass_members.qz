@@ -1,0 +1,47 @@
+# #1344: a union whose member's class is below another member's is
+# dispatched by a class test only where that test cannot be wrong: where no
+# value of the lower class is of the other member's type without being of
+# its own (a non-generic `S < P[String]` against `P[Int]`), or where the
+# lower member's method is what dynamic dispatch from the other's reaches
+# (an override). The refused cells (`Q[Int] | P[String]` through a call, a
+# block checked per type, `&:name`, a compound assignment, an
+# interpolation, a module, a covariant parameter, either order) are in
+# tests/diagnostics.rs. (Not cells: a member below another at the same
+# instantiation, `Q[Int] | P[Int]` or `S | P[String]`, which the union
+# keeps as the upper one alone, so no table is made.)
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T]
+  def tj -> String = "P"
+end
+
+# A non-generic subclass at other arguments: no `S` is a `P[Int]`.
+class S < P[String]
+end
+extension S
+  def tj -> String = "S"
+end
+def other(v: S | P[Int]) -> String = v.tj
+puts other(S.new("s")), other(P.new(3))
+
+# An override: dynamic dispatch reaches it from the superclass's method,
+# whichever member a test picks.
+class P2[T]
+  @v: T
+  def initialize(@v: T); end
+  def tj -> String = "P2"
+end
+class Q2[T] < P2[T]
+  override def tj -> String = "Q2"
+end
+def dispatched(v: Q2[Int] | P2[String]) -> String = v.tj
+puts dispatched(Q2.new(1)), dispatched(Q2.new("s")), dispatched(P2.new("p"))
+
+# In a block checked once per member type, and through `&:name`.
+xs: Array[S] | Array[P[Int]] = [S.new("t")]
+xs.each { |x| puts x.tj }
+puts xs.map(&:tj).join(",")
+ys: Array[S] | Array[P[Int]] = [P.new(4)]
+puts ys.map(&:tj).join(",")
