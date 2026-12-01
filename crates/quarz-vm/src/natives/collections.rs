@@ -1852,7 +1852,12 @@ pub(super) fn date_steps(
 
 /// Whether date `d` is within a range ending at `last`.
 fn date_within(interp: &Interp, d: &Value, last: &Value, exclusive: bool) -> Result<bool, Flow> {
-    let c = match interp.send(d, "<=>", smallvec![last.clone()], None)? {
+    let c = match interp.send_by_id(
+        d,
+        interp.std_method("Date#<=>"),
+        smallvec![last.clone()],
+        None,
+    )? {
         Value::Int(c) => c,
         _ => return Err(interp.err_type("Date#<=> gave no Int")),
     };
@@ -1869,13 +1874,18 @@ pub(super) fn date_next(
     // (The last date of all has no next: the range ends there.)
     if !exclusive
         && matches!(
-            interp.send(d, "<=>", smallvec![last.clone()], None)?,
+            interp.send_by_id(
+                d,
+                interp.std_method("Date#<=>"),
+                smallvec![last.clone()],
+                None
+            )?,
             Value::Int(0)
         )
     {
         return Ok(None);
     }
-    let next = interp.send(d, "succ", smallvec![], None)?;
+    let next = interp.send_by_id(d, interp.std_method("Date#succ"), smallvec![], None)?;
     Ok(date_within(interp, &next, last, exclusive)?.then_some(next))
 }
 

@@ -1184,7 +1184,18 @@ mod compile_time_tests {
             );
         }
         // (The table's other keys are what the run time calls by id itself.)
-        let not_makers = ["Enumerable#each", "Enumerator#next", "Enumerator#rewind"];
+        let not_makers = [
+            "Enumerable#each",
+            "Enumerator#next",
+            "Enumerator#rewind",
+            "Object#==",
+            "Object#===",
+            "Object#to_s",
+            "Object#inspect",
+            "Comparable#<=>",
+            "Date#<=>",
+            "Date#succ",
+        ];
         for k in keys.iter().filter(|k| !not_makers.contains(k)) {
             assert!(
                 used.iter().any(|u| u == k),
@@ -1217,7 +1228,6 @@ mod compile_time_tests {
     fn a_rare_name_is_sent_only_from_its_places() {
         const PLACES: &[(&str, &str, &str)] = &[
             ("status", "natives/io.rs", "Process::Output#success?"),
-            ("succ", "natives/collections.rs", "date_next"),
             ("to_json", "natives/json.rs", "generate"),
         ];
         let common = quarz_ir::shake::COMMON_CALLS;

@@ -1063,7 +1063,7 @@ pub struct Interp {
     name_cache: RefCell<FxHashMap<NameKey, FxHashMap<String, Option<MethodId>>>>,
     /// What `case_eq`'s object arm runs for a pattern of a class: its own
     /// `===`, else its own `==`, else the default comparison
-    /// (`has_user_method` for each), by class: one map lookup a `when`
+    /// (`own_override` for each), by class: one map lookup a `when`
     /// instead of two, the second by name (#1075, #1088). As
     /// `name_cache`, kept for the interpreter's life; not used in a
     /// compile-time run, whose `refuse_generated_over` applies to each
@@ -1381,13 +1381,18 @@ impl Interp {
             consts,
             singletons,
         });
-        let req_cmp = requirement(&program, program.world.builtin.comparable, "<=>");
+        // (By its id, as the lowering resolved it, #1333; `None` when
+        // `shake` dropped it, as `req_each`.)
+        let req_cmp = (quarz_ir::STD_METHOD_IDS.iter())
+            .position(|e| e.0 == "Comparable#<=>")
+            .and_then(|i| program.world.std_method_ids.get(i).copied().flatten())
+            .filter(|&m| !program.method(m).name.is_empty());
         // (By its id, as the lowering resolved it, #1333; `None` when
         // `shake` dropped it, its record emptied: no class with values
         // includes `Enumerable` then, so no gated send can reach it.)
         let req_each = (quarz_ir::STD_METHOD_IDS.iter())
             .position(|e| e.0 == "Enumerable#each")
-            .and_then(|i| program.world.std_method_ids.get(i).copied())
+            .and_then(|i| program.world.std_method_ids.get(i).copied().flatten())
             .filter(|&m| !program.method(m).name.is_empty());
         let mut hot = Hot::new();
         hot.const_ready = program.const_ready.as_ptr();
@@ -3370,17 +3375,17 @@ impl Interp {
     /// - `vm.rs` `BoundMethod` (`.:name`, the checker's method reference),
     ///   the block fast path's fallback (`&:name`, typed for the block's
     ///   parameter), interpolation's `<<` on a non-builder (typed);
-    /// - `Enumerator#each` (`enumerator_each`): the source method of an
-    ///   enumerator, a built-in's or an `Enumerable` native's (`times`,
-    ///   `Range#each`, `Array#each`, `map`, `each_slice`, `to_enum`, ...);
-    /// - `steps.rs` `next`: on an `Enumerator` subclass (typed);
-    ///   `rewind`: only after `has_user_method` (`false`) found it;
     /// - `Process::Output#success?`: `status` of a `Process::Output`.
+    ///
+    /// (Not by name any more, #1333: an enumerator's source, `next` and
+    /// `rewind`, `Object`'s `==`/`===`/`to_s`/`inspect`, a date's `<=>`
+    /// and `succ`, which go by the ids of `quarz_ir::STD_METHOD_IDS`,
+    /// `send_by_id` and `own_override`.)
     ///
     /// Not here: the sends of a module's requirement, which dispatch it
     /// as a typed call does (`send_requirement`, #599): `each` on an
     /// `Enumerable` (`natives::collect`, `Enumerable#each_with_index_pairs`)
-    /// and `<=>` through `compare` (`compare_with(.., true)`), the element
+    /// and `<=>` through `compare` (`compare_with`), the element
     /// type bounded by `Comparable`: `Enumerable#sort`/`min`/`max`/`minmax`
     /// (`extension Enumerable[T <: Comparable[T]]`), `Array#<=>`
     /// (`extension Array[T <: Comparable[T]]`), `Array::Builder#sort!`
@@ -3390,11 +3395,9 @@ impl Interp {
     /// for `sort_by`'s keys, #579), `Comparable#clamp` (`self` conforms);
     /// `Symbol#<=>` and numbers' `<=>` reach only symbols and numbers.
     ///
-    /// `false`: `has_user_method`, natives' optional hooks on any value
-    /// (`to_s`, `inspect`, `==` in `values_equal`, `JSON.generate`'s
-    /// `to_json`, `Enumerator#rewind`'s `rewind`); `range_covers`
-    /// (`Range[T]` takes any `T`, #559); the hash-key probe of
-    /// `==`/`hash`; the block fast path's first lookup.
+    /// `false`: `has_user_method`, for `JSON.generate`'s `to_json` only
+    /// (until `JSON::Serializable`, #1333); the block fast path's first
+    /// lookup.
     pub fn find_method(
         &self,
         cid: ClassId,
@@ -3510,8 +3513,9 @@ impl Interp {
         let i = (quarz_ir::STD_METHOD_IDS.iter())
             .position(|e| e.0 == key)
             .unwrap_or_else(|| panic!("internal error: `{key}` is not in STD_METHOD_IDS"));
-        let id = *self.program.world.std_method_ids.get(i).unwrap_or_else(|| {
-            panic!("internal error: no id shipped for `{key}` (RtWorld::std_method_ids)")
+        let module = quarz_ir::STD_METHOD_IDS[i].1;
+        let id = self.program.world.std_method_ids.get(i).copied().flatten().unwrap_or_else(|| {
+            panic!("internal error: no id shipped for `{key}` (RtWorld::std_method_ids; the `{module}` module not loaded?)")
         });
         // (A method `shake` dropped has an empty record: what calls it by
         // id keeps its name, so reaching one is a bug.)
@@ -3657,6 +3661,25 @@ impl Interp {
         let Some(mid) = self.find_method(cid, name, argc, false, false) else {
             return Ok(None);
         };
+        if self.generated_any.get() {
+            self.refuse_generated_over(recv, mid)?;
+        }
+        let m = self.program.method(mid);
+        if m.owner == self.program.world.builtin.object && m.native_key.is_some() {
+            return Ok(None);
+        }
+        Ok(Some(mid))
+    }
+
+    /// The method `recv`'s class has in place of the standard method `key`
+    /// names (`std_method`: `Object#==`, `#===`, `#to_s`, `#inspect`), as a
+    /// typed call of it dispatches (`resolve_dynamic`, #1333): its own
+    /// override, never a method of the name the checker did not pair with
+    /// it (an overload); `None` when that is `Object`'s native default.
+    /// (In a compile-time run, a method this statement generated that
+    /// would answer is refused: `refuse_generated_over`.)
+    pub fn own_override(&self, recv: &Value, key: &str) -> Result<Option<MethodId>, Flow> {
+        let mid = self.resolve_dynamic(recv, self.std_method(key))?;
         if self.generated_any.get() {
             self.refuse_generated_over(recv, mid)?;
         }
@@ -4570,11 +4593,11 @@ impl Interp {
 
     /// What an object pattern runs (`CaseEq`): its class's own `===`,
     /// else its own `==` (`values_equal`'s), else the default, each by
-    /// `has_user_method`; cached by class outside a compile-time run
+    /// `own_override` (by id, #1333); cached by class outside a compile-time run
     /// (`case_eq_methods`).
     fn object_case_eq(&self, pattern: &Value) -> Result<CaseEq, Flow> {
         let find = || -> Result<CaseEq, Flow> {
-            Ok(match self.has_user_method(pattern, "===", 1)? {
+            Ok(match self.own_override(pattern, "Object#===")? {
                 Some(mid) => CaseEq::Own(mid),
                 None => match self.user_eq(pattern)? {
                     Some(mid) => CaseEq::Eq(mid),
@@ -4611,14 +4634,14 @@ impl Interp {
     pub fn range_covers(&self, r: &RangeVal, v: &Value) -> Result<bool, Flow> {
         use std::cmp::Ordering;
         if !r.lo.is_nil() {
-            match self.compare_with(&r.lo, v, true) {
+            match self.compare_with(&r.lo, v) {
                 Ok(Ordering::Greater) => return Ok(false),
                 Ok(_) => {}
                 Err(_) => return Ok(false),
             }
         }
         if !r.hi.is_nil() {
-            match self.compare_with(v, &r.hi, true) {
+            match self.compare_with(v, &r.hi) {
                 Ok(Ordering::Greater) => return Ok(false),
                 Ok(Ordering::Equal) if r.exclusive => return Ok(false),
                 Ok(_) => {}
@@ -4663,7 +4686,7 @@ impl Interp {
             Value::Str(s) => Ok(Cow::Borrowed(s)),
             Value::Short(s) => Ok(Cow::Borrowed(s.as_str())),
             Value::Object(_) => {
-                if let Some(mid) = self.has_user_method(v, "to_s", 0)? {
+                if let Some(mid) = self.own_override(v, "Object#to_s")? {
                     let r = self.invoke(mid, v.clone(), smallvec![], vec![], None)?;
                     return Ok(Cow::Owned(self.to_s(&r)?.into_owned()));
                 }
@@ -4695,7 +4718,7 @@ impl Interp {
 
     pub fn inspect(&self, v: &Value) -> Result<String, Flow> {
         if let Value::Object(_) = v {
-            if let Some(mid) = self.has_user_method(v, "inspect", 0)? {
+            if let Some(mid) = self.own_override(v, "Object#inspect")? {
                 let r = self.invoke(mid, v.clone(), smallvec![], vec![], None)?;
                 return Ok(self.to_s(&r)?.to_string());
             }
@@ -4965,7 +4988,7 @@ impl Interp {
     /// `values_equal`'s lookup: `a`'s class's own `==`, for an object.
     pub(crate) fn user_eq(&self, a: &Value) -> Result<Option<MethodId>, Flow> {
         if let Value::Object(_) = a {
-            return self.has_user_method(a, "==", 1);
+            return self.own_override(a, "Object#==");
         }
         Ok(None)
     }
@@ -5003,7 +5026,7 @@ impl Interp {
 
     /// `a <=> b` as an ordering, raising when incomparable.
     pub fn compare(&self, a: &Value, b: &Value) -> Result<std::cmp::Ordering, Flow> {
-        self.compare_with(a, b, true)
+        self.compare_with(a, b)
     }
 
     /// The order of two built-in values `compare_with` orders natively:
@@ -5071,17 +5094,12 @@ impl Interp {
         result
     }
 
-    /// `compare`, saying whether a `<=>` found by name may be a witness
-    /// (`find_method`): `true` for the sorting natives, whose element type
-    /// is bounded by `Comparable` (the checker allows them only on
-    /// conforming values), and for `range_covers` (`Range[T <:
-    /// Comparable[T]]`, #559); `false` for a comparison by name.
-    pub(crate) fn compare_with(
-        &self,
-        a: &Value,
-        b: &Value,
-        witness: bool,
-    ) -> Result<std::cmp::Ordering, Flow> {
+    /// `compare`: an object's order is its `Comparable#<=>`, by the
+    /// requirement's id (`send_requirement`, #1333). Every caller's element
+    /// type is bounded by `Comparable` (the sorting natives, `range_covers`
+    /// for `Range[T <: Comparable[T]]`, #559): no `<=>` is looked up by
+    /// name.
+    pub(crate) fn compare_with(&self, a: &Value, b: &Value) -> Result<std::cmp::Ordering, Flow> {
         use std::cmp::Ordering;
         if crate::sched::stack_exhausted() {
             return Err(self.too_deep("compare"));
@@ -5094,18 +5112,14 @@ impl Interp {
         }
         if let (Value::Array(x), Value::Array(y)) = (a, b) {
             for (p, q) in x.iter().zip(y.iter()) {
-                let o = self.compare_with(&p, &q, witness)?;
+                let o = self.compare_with(&p, &q)?;
                 if o != Ordering::Equal {
                     return Ok(o);
                 }
             }
             return Ok(x.len().cmp(&y.len()));
         }
-        let r = if witness {
-            self.send_requirement(a, self.req_cmp, "<=>", smallvec![b.clone()], None)?
-        } else {
-            self.send_with(a, "<=>", smallvec![b.clone()], Vec::new(), None, false)?
-        };
+        let r = self.send_requirement(a, self.req_cmp, "<=>", smallvec![b.clone()], None)?;
         match r {
             Value::Int(i) => Ok(i.cmp(&0)),
             _ => Err(self.err_arg(&format!(
@@ -5304,25 +5318,6 @@ pub fn check_gated_key<'m>(
             world.class(cid).name
         );
     }
-}
-
-/// The abstract method `name` the prelude module `module` declares (a
-/// requirement a gated send dispatches, `Interp::send_requirement`):
-/// `None` when `shake` dropped it (its name cleared), which happens only
-/// when no class with values includes the module, so that no gated send
-/// can reach one.
-fn requirement(program: &Program, module: ClassId, name: &str) -> Option<MethodId> {
-    program
-        .world
-        .class(module)
-        .methods
-        .get(name)?
-        .iter()
-        .copied()
-        .find(|&m| {
-            let m = program.method(m);
-            m.owner == module && m.name == name && m.is_abstract
-        })
 }
 
 /// The parameters a call gave (`Interp::bind_params`): the first 64 as the
