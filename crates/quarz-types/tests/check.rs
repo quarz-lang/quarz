@@ -3291,6 +3291,48 @@ fn an_anonymous_block_is_not_kept() {
     );
 }
 
+/// #1322: a method inherited from a superclass that keeps its block is
+/// refused as the implementation of a `&:` method that only the class's
+/// own ancestors bring (a module it includes), at the class: the pairing
+/// is made there. General over every `&:` method, `Enumerable#each` or a
+/// module of the program's.
+#[test]
+fn an_inherited_method_keeping_its_block_implements_no_anonymous_one() {
+    let keeps = "class A\n  def each(&blk: (Int) -> Void)\n    blk.call(1)\n  end\nend\n";
+    let msg = |c: &str, req: &str, sup: &str| {
+        format!("`{c}` gets `{req}#each`, which only yields to its block (`&:`), and its implementation is the inherited `{sup}#each`, which keeps it (`&blk`): callers of `{req}#each` rely on that; define `each` in `{c}` without keeping the block")
+    };
+    // The issue's shape, at the including class's line.
+    err_at(
+        &format!("{keeps}class B < A\n  include Enumerable[Int]\nend"),
+        &msg("B", "Enumerable", "A"),
+        6,
+    );
+    // Two levels up.
+    err(
+        &format!("{keeps}class M < A\nend\nclass N < M\n  include Enumerable[Int]\nend"),
+        &msg("N", "Enumerable", "A"),
+    );
+    // A generic superclass.
+    err(
+        "class G[T]\n  def each(&blk: (T) -> Void); end\nend\nclass H < G[Int]\n  include Enumerable[Int]\nend",
+        &msg("H", "Enumerable", "G"),
+    );
+    // A module of the program's, and one that includes it.
+    err(
+        "module Walk\n  abstract def each(&: (Int) -> Void)\nend\nmodule Walk2\n  include Walk\nend\nclass A\n  def each(&blk: (Int) -> Void)\n    blk.call(1)\n  end\nend\nclass B < A\n  include Walk\nend\nclass C < A\n  include Walk2\nend",
+        &msg("B", "Walk", "A"),
+    );
+    err(
+        "module Walk\n  abstract def each(&: (Int) -> Void)\nend\nmodule Walk2\n  include Walk\nend\nclass A\n  def each(&blk: (Int) -> Void)\n    blk.call(1)\n  end\nend\nclass C < A\n  include Walk2\nend",
+        &msg("C", "Walk", "A"),
+    );
+    // Accepted: the inherited method yields (`&:`); or a class in between
+    // overrides it with one that yields.
+    ok("class A\n  def each(&: (Int) -> Void)\n    yield 1\n  end\nend\nclass B < A\n  include Enumerable[Int]\nend\np B.new.to_a");
+    ok(&format!("{keeps}class M < A\n  override def each(&: (Int) -> Void)\n    yield 2\n  end\nend\nclass N < M\n  include Enumerable[Int]\nend\np N.new.to_a"));
+}
+
 #[test]
 fn array_literals_take_the_union_member_they_fit() {
     ok("def f(t: [Int, String] | Array[Int]) -> Int = 1\np f([1, \"a\"]), f([1, 2])");

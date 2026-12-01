@@ -1372,6 +1372,33 @@ impl<'ast> Declarer<'ast> {
         self.check_cog_root_includes();
         self.mark_includer_methods(&modules);
         self.check_extensions_kept_blocks();
+        // An extension's `include` gives its target, and the target's
+        // subclasses, the module's `&:` methods wherever it is active: a
+        // class whose own group does not see the extension (another
+        // cog's) was checked above without it, so it is checked here, with
+        // the extension's group active, at the extension (#1322).
+        for e in &pending_ext {
+            let info = &self.world.extensions[e.id as usize];
+            if info.includes.is_empty() {
+                continue;
+            }
+            let (target, span) = (info.target, info.span);
+            self.file = e.file;
+            *self.world.active_extensions.get_mut() = self.world.group_extensions(e.file);
+            let reached: Vec<ClassId> = (0..self.world.classes.len() as ClassId)
+                .filter(|c| {
+                    self.world.class_is_a(*c, target)
+                        && !self
+                            .world
+                            .group_extensions(self.world.class(*c).file)
+                            .contains(&e.id)
+                })
+                .collect();
+            for c in reached {
+                self.check_kept_blocks_at(c, Some(span));
+            }
+            self.world.active_extensions.get_mut().clear();
+        }
         self.check_extensions_overrides();
         self.check_extensions_duplicates();
         self.check_extensions_deinitialize();
@@ -4848,6 +4875,18 @@ impl<'ast> Declarer<'ast> {
     /// it (a narrowing holds across a call given a block that cannot run
     /// later). An override cannot name the block (`&blk`) to keep it.
     fn check_kept_blocks(&mut self, id: ClassId) {
+        self.check_kept_blocks_at(id, None)
+    }
+
+    /// `check_kept_blocks` of a class an extension of another unit makes
+    /// include a module (#1322): reported at the extension, `at`, since
+    /// the pairing is made there.
+    fn check_kept_blocks_at(&mut self, id: ClassId, at: Option<Span>) {
+        let through = if at.is_some() {
+            " (through this extension's `include`)"
+        } else {
+            ""
+        };
         let class = self.world.class(id);
         let mine: Vec<MethodId> = class.methods.values().flatten().copied().collect();
         let ancestors: Vec<ClassId> = self
@@ -4882,10 +4921,78 @@ impl<'ast> Declarer<'ast> {
                 let (mname, span) = (m.name.clone(), m.span);
                 self.error(
                     format!(
-                        "`{mname}` cannot keep its block (`&{name}`): `{owner}#{mname}`, which it overrides, only yields to it (`&:`), and callers rely on that"
+                        "`{mname}` cannot keep its block (`&{name}`): `{owner}#{mname}`, which it overrides, only yields to it (`&:`), and callers rely on that{through}"
                     ),
-                    span,
+                    at.unwrap_or(span),
                 );
+            }
+        }
+        // A method inherited from a superclass is this class's
+        // implementation of a `&:` method that only this class's ancestors
+        // bring (a module it includes, #1322): the pairing is made here,
+        // so it is checked here, at the class. (One the superclass's own
+        // ancestors bring was checked at the superclass.)
+        let chain = self.world.superclass_chain(id);
+        for (k, &sup) in chain.iter().enumerate().skip(1) {
+            let seen_by_sup: Vec<ClassId> = self.world.ancestor_ids(sup);
+            let inherited: Vec<MethodId> = self
+                .world
+                .class(sup)
+                .methods
+                .values()
+                .flatten()
+                .copied()
+                .collect();
+            for mid in inherited {
+                let m = self.world.method(mid);
+                let Some((name, _)) = &m.block else { continue };
+                if !m.may_keep_block() || m.owner != sup || (m.name == "initialize" && !m.singleton)
+                {
+                    continue;
+                }
+                // (A class between this one and `sup` that defines the
+                // method takes the calls instead: its own check applies.)
+                let hidden = chain[..k].iter().any(|c| {
+                    self.world.class(*c).methods.get(&m.name).is_some_and(|ms| {
+                        ms.iter().any(|x| {
+                            let x = self.world.method(*x);
+                            x.singleton == m.singleton && arities_meet(&x.params, &m.params)
+                        })
+                    })
+                });
+                if hidden {
+                    continue;
+                }
+                let required = ancestors
+                    .iter()
+                    .filter(|a| !seen_by_sup.contains(a))
+                    .find_map(|a| {
+                        self.world
+                            .class(*a)
+                            .methods
+                            .get(&m.name)?
+                            .iter()
+                            .copied()
+                            .find(|o| {
+                                let o = self.world.method(*o);
+                                o.singleton == m.singleton
+                                    && arities_meet(&o.params, &m.params)
+                                    && o.block.is_some()
+                                    && !o.may_keep_block()
+                            })
+                    });
+                if let Some(o) = required {
+                    let class = self.world.class(id).name.clone();
+                    let req = self.world.class(self.world.method(o).owner).name.clone();
+                    let sup_name = self.world.class(sup).name.clone();
+                    let (mname, span) = (m.name.clone(), self.world.class(id).span);
+                    self.error(
+                        format!(
+                            "`{class}` gets `{req}#{mname}`, which only yields to its block (`&:`), and its implementation is the inherited `{sup_name}#{mname}`, which keeps it (`&{name}`): callers of `{req}#{mname}` rely on that; define `{mname}` in `{class}` without keeping the block{through}"
+                        ),
+                        at.unwrap_or(span),
+                    );
+                }
             }
         }
     }

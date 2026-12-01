@@ -708,6 +708,45 @@ fn an_inherited_hook_runs_only_from_another_cog() {
     );
 }
 
+/// #1322: a class of another cog whose method keeps its block cannot be
+/// made the implementation of a `&:` method there by an `include`: in a
+/// subclass in the application (another file, another cog), refused at
+/// the subclass; nor through an extension of the class there.
+#[test]
+fn a_cog_class_keeping_its_block_implements_no_anonymous_method_elsewhere() {
+    let w = World::new();
+    w.write(
+        "box/Cog.toml",
+        "[cog]\nname = \"box\"\nversion = \"0.1.0\"\n",
+    );
+    w.write(
+        "box/src/box.qz",
+        "class Holder\n  def each(&blk: (Int) -> Void)\n    blk.call(1)\n  end\nend\n",
+    );
+    w.commit("box", Some("v0.1.0"));
+    w.app(
+        &format!("Box = {{ git = \"{}\", tag = \"v0.1.0\" }}\n", w.url("box")),
+        "class Sub < Box::Holder\n  include Enumerable[Int]\nend\nclass Other\nend\nextension Box::Holder\n  include Enumerable[Int]\nend\n",
+    );
+    let err = w.fails("app", &["check"]);
+    assert!(
+        err.contains("main.qz:6:1: error: `each` cannot keep its block (`&blk`): `Enumerable#each`, which it overrides, only yields to it (`&:`), and callers rely on that (through this extension's `include`)"),
+        "the extension's include: {err}"
+    );
+    // (`Sub`'s include adds nothing once the extension made `Box::Holder`
+    // an `Enumerable`: the one error is the extension's.)
+    assert_eq!(err.matches(": error:").count(), 1, "{err}");
+    w.write(
+        "app/src/main.qz",
+        "class Sub < Box::Holder\n  include Enumerable[Int]\nend\n",
+    );
+    let err = w.fails("app", &["check"]);
+    assert!(
+        err.contains("main.qz:1:1: error: `Sub` gets `Enumerable#each`, which only yields to its block (`&:`), and its implementation is the inherited `Box::Holder#each`, which keeps it (`&blk`)"),
+        "{err}"
+    );
+}
+
 /// An inherited `new` from another cog (docs/01 §9, #1065): a class
 /// method of a library's class calls `new` with no block; a subclass in
 /// the application whose `initialize` requires one is refused at that
