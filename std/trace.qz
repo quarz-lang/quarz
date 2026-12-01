@@ -233,8 +233,10 @@ module Trace
   def self.span[R](name: String, payload: Payload, *, kind: Symbol = :internal,
                    extract: Hash[String, String]? = nil, &: (Span) -> R) -> R
     # (A front: the check first, the operation's body in a method of its
-    # own, so that the untraced path does not enter it, #1279. The
-    # forwarding still costs the block's closure on entry until #1278.)
+    # own, so that the untraced path does not enter it, #1279. It is
+    # inlined where it is called, keywords and block included (#1286,
+    # #1295): untraced, a call costs `on?` and the block's body; traced,
+    # the block's closure is made there, once, for `traced_span`.)
     Trace.on? ? Trace.traced_span(name, payload, kind, extract, &) : yield(Span::NONE)
   end
 
