@@ -3283,12 +3283,133 @@ fn an_anonymous_block_is_not_kept() {
     );
     // A class that keeps the block of the `each` `Enumerable` yields to,
     // with `Enumerable` included by an extension of the class (#1299's
-    // review): refused at the method. (Included by a subclass over the
-    // inherited `each`, it is not yet: #1322.)
-    err(
+    // review): refused at the extension, which makes the pair (#1322).
+    err_at(
         "class C\n  def each(&blk: (Int) -> Void)\n    blk.call(1)\n  end\nend\nextension C\n  include Enumerable[Int]\nend",
-        "`each` cannot keep its block (`&blk`): `Enumerable#each`, which it overrides, only yields to it (`&:`), and callers rely on that",
+        "this extension makes `C#each`, which keeps its block (`&blk`), run for `Enumerable#each` on `C`, which only yields to it (`&:`), and callers rely on that",
+        6,
     );
+}
+
+/// #1322: a method inherited from a superclass that keeps its block is
+/// refused as the implementation of a `&:` method that only the class's
+/// own ancestors bring (a module it includes), at the class: the pairing
+/// is made there. General over every `&:` method, `Enumerable#each` or a
+/// module of the program's.
+#[test]
+fn an_inherited_method_keeping_its_block_implements_no_anonymous_one() {
+    let keeps = "class A\n  def each(&blk: (Int) -> Void)\n    blk.call(1)\n  end\nend\n";
+    let msg = |c: &str, req: &str, sup: &str| {
+        format!("`{c}` gets `{req}#each`, which only yields to its block (`&:`), and its implementation is `{sup}#each`, which keeps it (`&blk`): callers of `{req}#each` rely on that; define `each` in `{c}` without keeping the block")
+    };
+    // The issue's shape, at the including class's line.
+    err_at(
+        &format!("{keeps}class B < A\n  include Enumerable[Int]\nend"),
+        &msg("B", "Enumerable", "A"),
+        6,
+    );
+    // Two levels up.
+    err(
+        &format!("{keeps}class M < A\nend\nclass N < M\n  include Enumerable[Int]\nend"),
+        &msg("N", "Enumerable", "A"),
+    );
+    // A generic superclass.
+    err(
+        "class G[T]\n  def each(&blk: (T) -> Void); end\nend\nclass H < G[Int]\n  include Enumerable[Int]\nend",
+        &msg("H", "Enumerable", "G"),
+    );
+    // A module of the program's, and one that includes it.
+    err(
+        "module Walk\n  abstract def each(&: (Int) -> Void)\nend\nmodule Walk2\n  include Walk\nend\nclass A\n  def each(&blk: (Int) -> Void)\n    blk.call(1)\n  end\nend\nclass B < A\n  include Walk\nend\nclass C < A\n  include Walk2\nend",
+        &msg("B", "Walk", "A"),
+    );
+    err(
+        "module Walk\n  abstract def each(&: (Int) -> Void)\nend\nmodule Walk2\n  include Walk\nend\nclass A\n  def each(&blk: (Int) -> Void)\n    blk.call(1)\n  end\nend\nclass C < A\n  include Walk2\nend",
+        &msg("C", "Walk", "A"),
+    );
+    // A requirement whose block takes `Self`: the same pairing.
+    err(
+        "module Req\n  abstract def each(&: (Self) -> Void) -> Void\nend\nclass P\n  def each(&blk: (Self) -> Void)\n    blk.call(self)\n  end\nend\nclass T < P\n  include Req\nend",
+        &msg("T", "Req", "P"),
+    );
+    // Accepted: the inherited method yields (`&:`); or a class in between
+    // overrides it with one that yields.
+    ok("class A\n  def each(&: (Int) -> Void)\n    yield 1\n  end\nend\nclass B < A\n  include Enumerable[Int]\nend\np B.new.to_a");
+    ok(&format!("{keeps}class M < A\n  override def each(&: (Int) -> Void)\n    yield 2\n  end\nend\nclass N < M\n  include Enumerable[Int]\nend\np N.new.to_a"));
+}
+
+/// #1322's matrix: a method that may keep its block (`&blk`) never runs in
+/// the place of one declared `&:`, over the axes the pairs come from:
+/// where the keeping method is (the class itself, a superclass, a module
+/// the class includes, a superclass's module, a module included through
+/// another module, the class's own method under an extension's include)
+/// x the `&:` declaration (abstract, concrete) x the side (instance,
+/// class). The expected verdict is derived from the order of resolution,
+/// not from a run: a concrete `&:` method that comes first is the
+/// implementation (accepted); otherwise the keeping method implements it
+/// (refused). Skipped here, tested elsewhere: the keeper being the
+/// standard library's, a class's or a module's (`diagnostics.rs`,
+/// `a_standard_keeper_under_a_programs_anonymous_declaration_is_refused`,
+/// which loads a std module); an extension in another
+/// cog, and a subclass in another cog (`cogs.rs`,
+/// `a_cog_class_keeping_its_block_implements_no_anonymous_method_elsewhere`);
+/// a `static`-generated method, which cannot take a block (`def_method`'s
+/// signatures have none, docs/14 §5), so cannot keep one.
+#[test]
+fn kept_block_pairs_matrix() {
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Owner {
+        Own,
+        Super,
+        Module,
+        SuperModule,
+        Nested,
+        Extension,
+    }
+    use Owner::*;
+    for side in ["", "self."] {
+        for abstract_decl in [true, false] {
+            for owner in [Own, Super, Module, SuperModule, Nested, Extension] {
+                let req = if abstract_decl {
+                    format!(
+                        "module Req\n  abstract def {side}each(&: (Int) -> Void) -> Void\nend\n"
+                    )
+                } else {
+                    format!(
+                        "module Req\n  def {side}each(&: (Int) -> Void)\n    yield 1\n  end\nend\n"
+                    )
+                };
+                // (An own method replacing a concrete one says `override`.)
+                let kw = if !abstract_decl && matches!(owner, Own | Extension) {
+                    "override "
+                } else {
+                    ""
+                };
+                let keeper =
+                    format!("  {kw}def {side}each(&blk: (Int) -> Void)\n    blk.call(1)\n  end\n");
+                let classes = match owner {
+                    Own => format!("class T\n  include Req\n{keeper}end\n"),
+                    Super => format!("class P\n{keeper}end\nclass T < P\n  include Req\nend\n"),
+                    Module => format!("module Keeper\n{keeper}end\nclass T\n  include Req\n  include Keeper\nend\n"),
+                    SuperModule => format!("module Keeper\n{keeper}end\nclass P\n  include Keeper\nend\nclass T < P\n  include Req\nend\n"),
+                    Nested => format!("module Keeper\n{keeper}end\nmodule K2\n  include Keeper\nend\nclass T\n  include Req\n  include K2\nend\n"),
+                    Extension => format!("class T\n{}end\nextension T\n  include Req\nend\n", keeper.replace("override ", "")),
+                };
+                let src = format!("{req}{classes}");
+                // A concrete `&:` method of `T`'s include, before the
+                // superclass in the order, is `T`'s implementation itself.
+                let refused = abstract_decl || !matches!(owner, Super | SuperModule);
+                let errs = diagnostics(&src);
+                let flagged = errs
+                    .iter()
+                    .any(|e| e.contains("only yields to") && e.contains("`&blk`"));
+                assert_eq!(
+                    flagged, refused,
+                    "side {side:?}, abstract {abstract_decl}, {owner:?}:\n{src}\n{errs:?}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

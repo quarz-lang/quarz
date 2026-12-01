@@ -4645,6 +4645,85 @@ fn a_bare_super_passes_nothing() {
     }
 }
 
+/// #1322: the programs whose block outlived a `&:` method's call (run on
+/// the VM and compiled before the fix: `local 2` printed after the call
+/// returned) are refused by `quarz run` and `quarz build` alike, so the
+/// late call cannot happen: shape D (two modules' concrete `each`s paired
+/// by a class) and shape 2 (a superclass's module keeping the block under
+/// a subclass's `include Enumerable`).
+#[test]
+fn a_kept_block_pair_stops_the_program_before_it_runs() {
+    let keeper = "module Keeper\n  abstract def stash(b: (Int) -> Int) -> Void\n  def each(&blk: (Int) -> Void)\n    stash(->(n: Int) { blk.call(n); n })\n    blk.call(1)\n  end\nend\n";
+    let holder = "  var @kept: ((Int) -> Int)? = nil\n  def kept -> ((Int) -> Int)? = @kept\n  def stash(b: (Int) -> Int)\n    @kept = b\n  end\n";
+    let d = format!("module Yields\n  def each(&: (Int) -> Void)\n    yield 1\n  end\nend\n{keeper}class D\n  include Yields\n  include Keeper\n{holder}end\ndef run(y: Yields)\n  acc = \"local\"\n  y.each {{ |x| puts \"#{{acc}} #{{x}}\" }}\nend\nd = D.new\nrun(d)\nk = d.kept\nk.call(2) if k\n");
+    let two = format!("{keeper}class A2\n  include Keeper\n{holder}end\nclass B2 < A2\n  include Enumerable[Int]\nend\ndef run(b: B2)\n  acc = \"local\"\n  b.map {{ |x| puts \"#{{acc}} #{{x}}\"; x }}\n  nil\nend\nb = B2.new\nrun(b)\nk = b.kept\nk.call(2) if k\n");
+    let dir = std::env::temp_dir().join(format!("quarz-1322-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, src, class) in [("d.qz", d, "D"), ("two.qz", two, "B2")] {
+        let path = dir.join(name);
+        std::fs::write(&path, &src).unwrap();
+        for args in [
+            vec!["run"],
+            vec!["build", "-o", dir.join("out").to_str().unwrap()],
+        ] {
+            let out = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+                .args(&args)
+                .arg(&path)
+                .env("QUARZ_NO_CACHE", "1")
+                .output()
+                .unwrap();
+            let (stdout, stderr) = (
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr),
+            );
+            assert!(!out.status.success(), "{name} {args:?}: {stdout}");
+            assert!(!stdout.contains("local"), "{name} {args:?} ran: {stdout}");
+            assert!(
+                stderr.contains(&format!("error: `{class}` gets `")),
+                "{name} {args:?}: {stderr}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #1322, the third review's hole: the method that keeps its block is the
+/// standard library's (a class's, `Logger#with_fields`, from a module;
+/// a module's class method, `Signal.trap`), and the `&:` declaration and
+/// the class pairing them are the program's. Refused by `quarz check`
+/// (the check runs whatever the program declares itself).
+#[test]
+fn a_standard_keeper_under_a_programs_anonymous_declaration_is_refused() {
+    let dir = std::env::temp_dir().join(format!("quarz-1322-std-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, src, want) in [
+        (
+            "log.qz",
+            "require \"logger\"\nmodule Req\n  abstract def with_fields(&: shareable () -> Hash[Symbol, Object]) -> Logger\nend\nclass MyLog < Logger\n  include Req\nend\n",
+            "log.qz:5:1: error: `MyLog` gets `Req#with_fields`, which only yields to its block (`&:`), and its implementation is `Logger#with_fields`, which keeps it (`&blk`)",
+        ),
+        (
+            "trap.qz",
+            "module Req\n  abstract def self.trap(name: String, &: shareable () -> Void) -> Void\nend\nclass C\n  include Req\n  include Signal\nend\n",
+            "trap.qz:4:1: error: `C` gets `Req.trap`, which only yields to its block (`&:`), and its implementation is `Signal.trap`, which keeps it (`&handler`)",
+        ),
+    ] {
+        let path = dir.join(name);
+        std::fs::write(&path, src).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+            .arg("check")
+            .arg(&path)
+            .current_dir(&dir)
+            .env("QUARZ_NO_CACHE", "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{name}: {stderr}");
+        assert!(stderr.contains(want), "{name}: {stderr}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// #1075, #1085: `when p` is `p === subject`. A class's `===` takes one
 /// `Object` and returns `Bool`, the class side's cannot be defined, an
 /// extension's is not what `when` (or `in`) calls, and a procedure-typed

@@ -666,6 +666,18 @@ const SUBTYPE_DEPTH: u32 = 256;
 /// include), the module, and its arguments in the class's parameters.
 pub type Conformance = (Option<(ExtensionId, usize)>, ClassId, Vec<Type>);
 
+/// One pair of `World::dispatch_pairs_over`: method `by` runs in the
+/// place of `replaced`, for the values of `class` (none: wherever the
+/// override table says, `by`'s owner and below) through extension `ext`'s
+/// conformance (none: the class's own).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DispatchPair {
+    pub by: MethodId,
+    pub replaced: MethodId,
+    pub class: Option<ClassId>,
+    pub ext: Option<ExtensionId>,
+}
+
 /// A class-side witness of an extension's conformance
 /// (`World::class_ext_impls`).
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -5599,18 +5611,58 @@ impl World {
         pairs: &[(ClassId, MethodId, MethodId)],
         class_pairs: &[(ClassId, MethodId, MethodId)],
     ) -> HashSet<MethodId> {
-        let mut out: HashSet<MethodId> = table.iter().flatten().copied().collect();
-        // (Not an extension's method: one is bound statically, docs/01 §7,
-        // and no reader of the slot looks at it.)
-        out.retain(|m| self.method(*m).extension.is_none());
-        out.extend(pairs.iter().map(|(_, o, _)| *o));
-        out.extend(class_pairs.iter().map(|(_, o, _)| *o));
-        out.extend(
-            self.class_ext_impls
-                .iter()
-                .filter(|w| w.by != w.method)
-                .map(|w| w.method),
-        );
+        self.dispatch_pairs_over(table, pairs, class_pairs)
+            .into_iter()
+            .map(|p| p.replaced)
+            .collect()
+    }
+
+    /// The pairs a dynamic dispatch can put one method in the place of
+    /// another by, as the run time ships them (`overridden_methods_over`
+    /// is their replaced methods): the override table's (`table`, both
+    /// sides; an extension's method is bound statically, docs/01 §7, so
+    /// none is replaced), the include pairs of both sides (`pairs`,
+    /// `class_pairs`, as `include_overrides` and
+    /// `class_include_overrides` give them), and the class side's
+    /// extension witnesses (`class_ext_impls`). The other road, an
+    /// abstract method's dispatch, is the witness record's
+    /// (`witness_record`). A reader that needs every pair takes them
+    /// here (#1322), not from the sources.
+    pub fn dispatch_pairs_over(
+        &self,
+        table: &[Vec<MethodId>],
+        pairs: &[(ClassId, MethodId, MethodId)],
+        class_pairs: &[(ClassId, MethodId, MethodId)],
+    ) -> Vec<DispatchPair> {
+        let mut out = Vec::new();
+        for (by, replaced) in table.iter().enumerate() {
+            for &o in replaced {
+                if self.method(o).extension.is_none() {
+                    out.push(DispatchPair {
+                        by: by as MethodId,
+                        replaced: o,
+                        class: None,
+                        ext: None,
+                    });
+                }
+            }
+        }
+        for &(c, o, by) in pairs.iter().chain(class_pairs) {
+            out.push(DispatchPair {
+                by,
+                replaced: o,
+                class: Some(c),
+                ext: None,
+            });
+        }
+        for w in self.class_ext_impls.iter().filter(|w| w.by != w.method) {
+            out.push(DispatchPair {
+                by: w.by,
+                replaced: w.method,
+                class: Some(w.class),
+                ext: Some(w.ext),
+            });
+        }
         out
     }
 
