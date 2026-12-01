@@ -1,0 +1,104 @@
+# An `each` whose block's own variables are captured by inner blocks that
+# do not outlive their call (#1292): each iteration's variables are its
+# own, and what an iteration captured is released at every way out of it.
+# Shapes: an inner block given to a method that only yields; two levels;
+# a forward of the anonymous block; `next` and `break` from the inner
+# block; a captured variable reassigned inside the inner block and read
+# after it; and the release of an iteration's captured object at every
+# way out of the iteration (its end, `next`, `break`, a `return` out, a
+# raise rescued in the loop, outside it, unrescued), none left alive.
+# Whatever the lowering (a call with a frame per iteration, or the body
+# lowered in place), the output stays the same.
+
+class W
+  var @log: Array[String] = []
+  def log -> Array[String] = @log
+  def add(s: String) -> Void
+    @log = @log.push(s)
+  end
+  def bare(&: () -> Void) -> Void = yield
+  def give(&: () -> Int) -> Int = yield
+  def via(&: () -> Void) -> Void = bare(&)
+end
+
+ALIVE = Atom[Int].new(0)
+class Noisy
+  @name: String
+  def initialize(@name: String)
+    ALIVE.update { |n| n + 1 }
+  end
+  def name -> String = @name
+  def deinitialize -> Void
+    ALIVE.update { |n| n - 1 }
+    puts "  drop #{@name}"
+  end
+end
+
+def simple(w: W) -> Array[String]
+  [1, 2, 3].each { |x| w.bare { w.add("x#{x}") } }
+  w.log
+end
+
+def twice(w: W) -> Array[String]
+  [1, 2].each { |x| w.bare { w.bare { w.add("y#{x}") } } }
+  w.log
+end
+
+def forwarded(w: W) -> Array[String]
+  [7, 8].each { |x| w.via { w.add("f#{x}") } }
+  w.log
+end
+
+def reassigned(w: W) -> Array[Int]
+  out: Array[Int] = []
+  [1, 2, 3].each do |x|
+    t = x
+    w.bare { t = t * 10 }
+    out = out.push(t)
+  end
+  out
+end
+
+def flows(w: W) -> Array[Int]
+  seen: Array[Int] = []
+  [1, 2, 3, 4].each do |x|
+    next if x == 2
+    break if x == 4
+    seen = seen.push(w.give { x * 100 })
+  end
+  seen
+end
+
+def drops(w: W, kind: String) -> String
+  [1, 2].each do |i|
+    n = Noisy.new("#{kind}#{i}")
+    w.bare { w.add(n.name) }
+    next if kind == "next" && i == 1
+    break if kind == "break" && i == 1
+    return "returned #{n.name}" if kind == "return" && i == 2
+    raise ArgumentError.new("boom #{i}") if kind == "raise" && i == 2
+    begin
+      raise ArgumentError.new("inner") if kind == "rescued" && i == 1
+    rescue ArgumentError
+      puts "  rescued in #{n.name}"
+    end
+    puts "  end of #{n.name}"
+  end
+  "done #{kind}"
+end
+
+w = W.new
+p simple(w)
+p twice(W.new)
+p forwarded(W.new)
+p reassigned(W.new)
+p flows(W.new)
+["plain", "next", "break", "return", "rescued", "raise"].each do |kind|
+  puts kind
+  begin
+    puts "  => #{drops(W.new, kind)}"
+  rescue ArgumentError => e
+    puts "  raised #{e.message}"
+  end
+end
+p ALIVE.get
