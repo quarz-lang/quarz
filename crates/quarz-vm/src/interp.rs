@@ -1382,10 +1382,13 @@ impl Interp {
             singletons,
         });
         let req_cmp = requirement(&program, program.world.builtin.comparable, "<=>");
-        // (By its id, as the lowering resolved it, #1333.)
+        // (By its id, as the lowering resolved it, #1333; `None` when
+        // `shake` dropped it, its record emptied: no class with values
+        // includes `Enumerable` then, so no gated send can reach it.)
         let req_each = (quarz_ir::STD_METHOD_IDS.iter())
             .position(|e| e.0 == "Enumerable#each")
-            .and_then(|i| program.world.std_method_ids.get(i).copied());
+            .and_then(|i| program.world.std_method_ids.get(i).copied())
+            .filter(|&m| !program.method(m).name.is_empty());
         let mut hot = Hot::new();
         hot.const_ready = program.const_ready.as_ptr();
         let interp = std::rc::Rc::new(Interp {
@@ -3507,9 +3510,15 @@ impl Interp {
         let i = (quarz_ir::STD_METHOD_IDS.iter())
             .position(|e| e.0 == key)
             .unwrap_or_else(|| panic!("internal error: `{key}` is not in STD_METHOD_IDS"));
-        *self.program.world.std_method_ids.get(i).unwrap_or_else(|| {
+        let id = *self.program.world.std_method_ids.get(i).unwrap_or_else(|| {
             panic!("internal error: no id shipped for `{key}` (RtWorld::std_method_ids)")
-        })
+        });
+        // (A method `shake` dropped has an empty record: what calls it by
+        // id keeps its name, so reaching one is a bug.)
+        if self.program.method(id).name.is_empty() {
+            panic!("internal error: `{key}`'s method was dropped from the program");
+        }
+        id
     }
 
     /// Call method `source` (an id, such as `std_method`'s) on `recv`, as a
@@ -3522,6 +3531,20 @@ impl Interp {
         args: ArgVec,
         block: Option<Value>,
     ) -> EvalResult {
+        // (A requirement, `Enumerable#each`: only a key of its witness rows
+        // dispatches it, as `send_requirement` checks; a class without a
+        // row is an internal error, not a fallback to the abstract method.)
+        if self.program.method(source).is_abstract {
+            let method = |id: MethodId| self.program.method(id);
+            let name = self.program.method(source).name.clone();
+            check_gated_key(
+                &self.program.world,
+                &method,
+                self.class_of(recv),
+                source,
+                &name,
+            );
+        }
         let mid = self.resolve_dynamic(recv, source)?;
         self.invoke(mid, recv.clone(), args, Vec::new(), block)
     }
@@ -3574,8 +3597,9 @@ impl Interp {
         self.invoke(mid, recv.clone(), args, Vec::new(), block)
     }
 
-    /// Call a method by name with dynamic lookup (used by `&:sym`,
-    /// enumerators, `to_s`, operators in compound assignment).
+    /// Call a method by name with dynamic lookup (used by `&:sym`, `to_s`,
+    /// operators in compound assignment; an enumerator calls its source by
+    /// id, `send_by_id`, #1333).
     pub fn send(&self, recv: &Value, name: &str, args: ArgVec, block: Option<Value>) -> EvalResult {
         self.send_kw(recv, name, args, Vec::new(), block)
     }

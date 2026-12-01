@@ -14,6 +14,9 @@ use crate::value::*;
 /// The state for the first element of `method` (with `args`) on `recv`,
 /// or `None` when it cannot be stepped; a step the method refuses raises
 /// as it does.
+/// The stepper for `recv`'s source `method`: the name of the source's id
+/// (`EnumeratorVal::method`, from `STD_METHOD_IDS`, #1333), never a name
+/// from elsewhere, so the choice is the id's.
 pub(super) fn start(
     interp: &Interp,
     recv: &Value,

@@ -7,6 +7,7 @@ false
 [50, 50]
 [3, 2, 1]
 3
+[1, 2]
 1 2 1 #<Enumerator each>
 1 2 1 #<Enumerator each>
 1 3 1 #<Enumerator step>

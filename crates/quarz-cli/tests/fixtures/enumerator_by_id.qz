@@ -93,6 +93,23 @@ p cd.to_a
 cd.rewind
 p cd.next
 
+# A plain `Enumerable` with a method named `rewind`: rewinding an
+# enumerator over it does not call it (only a subclass of `Enumerator`
+# overriding `rewind` is rewound, the maintainer's decision on #1333).
+class Tape
+  include Enumerable[Int]
+  def each(&: (Int) -> Void)
+    yield 1
+    yield 2
+  end
+  def rewind
+    puts "Tape#rewind called"
+  end
+end
+te = Tape.new.to_enum
+te.rewind
+p te.to_a
+
 # `next`, `peek` and `rewind` on an enumerator of each kind of maker.
 [[1, 2].each, (1..3).each, (1..5).step(2), 3.times, 1.upto(2), 3.downto(2), 1.step(5, 2), "ab".each_char, [4, 5].to_enum, [6, 7].map, [8, 9].each_with_index, [1, 2, 3].each_slice(2), [1, 2, 3].each_cons(2)].each do |e|
   first = e.next

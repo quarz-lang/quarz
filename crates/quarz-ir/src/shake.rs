@@ -120,13 +120,14 @@ pub const NATIVE_NAMES: &[&str] = &[
 /// one of them anywhere else.
 pub const COMMON_CALLS: &[&str] = &["to_s", "inspect", "==", "hash", "<=>", "each"];
 
-/// What an enumerator's natives call by name: the method it was made for,
-/// one of the first nine, the only ones natives make enumerators of
-/// (`natives::numeric::enumerator`, the one place that makes one; a native
-/// that makes an enumerator of another name adds it here), `next` and
-/// `rewind` on a source that defines them (`natives/steps.rs`), and, over
-/// a range of dates, `succ` and `<=>` (`natives/steps.rs`' `start` and
-/// `step`, `collections::date_next`).
+/// What an enumerator's natives reach: the method it was made for, one of
+/// the first nine, the only ones natives make enumerators of
+/// (`natives::numeric::enumerator`, the one place that makes one), and
+/// `Enumerator#next`/`#rewind` on a subclass of `Enumerator`, all called
+/// by id (`crate::STD_METHOD_IDS`, #1333) and kept here by name with
+/// their overrides (`tests::the_names_called_by_id_are_kept`); and, over
+/// a range of dates, `succ` and `<=>`, still sent by name
+/// (`natives/steps.rs`' `start` and `step`, `collections::date_next`).
 const ENUMERATOR_CALLS: &[&str] = &[
     "each",
     "each_char",
