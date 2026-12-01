@@ -1736,7 +1736,7 @@ impl<'ast> Declarer<'ast> {
             }
             // (Never a module: `ExtensionInfo::includes` only, which an
             // extension of a module does not have, rule B, #689.)
-            if !self.check_not_included_already(target, module, span)
+            if !self.check_not_included_already(ext, target, module, span)
                 || !self.check_one_conformance(ext, target, module, &margs, span)
                 || !self.check_conforms_once(ext, target, module, &margs, span)
             {
@@ -2059,9 +2059,55 @@ impl<'ast> Declarer<'ast> {
     /// its own or a superclass's own `include` (the user's decision on
     /// #504): the class conforms already, and overrides the module's
     /// methods with its own by ordinary dispatch. A superclass's
-    /// conformance through an extension does not count (a subclass may
-    /// conform on its own, #517). Whether the include may stand.
-    fn check_not_included_already(&mut self, target: ClassId, module: ClassId, span: Span) -> bool {
+    /// conformance through an extension does not count for an
+    /// unconditional extension (a subclass may conform on its own, #517);
+    /// it does for a conditional one (#1340, decided 2026-12-02): a
+    /// conditional extension cannot include a module an ancestor's
+    /// conformance already gives the class, conditionally or not
+    /// (`World::conformances`, the candidates the witness record chooses
+    /// from), since the class's row would hold the conditional extension's
+    /// witness for values outside its bounds, which the run time cannot
+    /// test. A conditional extension that is the only source is unchanged.
+    /// Whether the include may stand.
+    fn check_not_included_already(
+        &mut self,
+        ext: ExtensionId,
+        target: ClassId,
+        module: ClassId,
+        span: Span,
+    ) -> bool {
+        if self.world.extensions[ext as usize]
+            .type_params
+            .iter()
+            .any(|tp| !tp.bounds.is_empty())
+        {
+            let inherited =
+                (self.world.conformances(target).into_iter()).find_map(|(src, m, _)| {
+                    let gives = m == module || self.world.ancestor_ids(m).contains(&module);
+                    match src {
+                        _ if !gives => None,
+                        Some((e2, _)) if e2 == ext => None,
+                        Some((e2, _)) if self.world.extensions[e2 as usize].target == target => {
+                            None
+                        }
+                        Some((e2, _)) => Some(self.world.extension_label(e2)),
+                        None => Some(format!("`{}`'s ancestry", self.world.class(target).name)),
+                    }
+                });
+            if let Some(by) = inherited {
+                let (cname, mname) = (
+                    self.world.class(target).name.clone(),
+                    self.world.class(module).name.clone(),
+                );
+                self.error(
+                    format!(
+                        "`{cname}` already conforms to `{mname}` through {by}: a conditional extension cannot include it again, as a value of `{cname}` outside its bounds would run its methods through `{mname}` (docs/01 §7); give `{cname}` the methods itself, or narrow the call's type"
+                    ),
+                    span,
+                );
+                return false;
+            }
+        }
         // (The module itself: one it brings that the class includes is
         // the class's own conformance, whose methods go by ordinary
         // dispatch through `Type[M]`, #504.)

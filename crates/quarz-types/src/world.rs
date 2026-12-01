@@ -2559,16 +2559,13 @@ impl World {
     /// rules, each from the decision it comes from (S2 makes this the run
     /// time's rule):
     ///
-    /// 1. **One conformance per module.** Among those that hold for every
-    ///    value of `C`: `C`'s own if it has `M` on its own side (an own
-    ///    include, a superclass's, or a top-level unconditional extension's
-    ///    module in its dispatch); else the extension's whose target is
-    ///    nearest `C` up its chain. A conditional extension whose bounds
-    ///    `C`'s values may not meet only when nothing else gives `M` (#1340:
-    ///    the row is by class, and the run time cannot test a bound).
-    ///    (D2 of 2026-11-12 and rule A, #636: for a module the class has
-    ///    itself, the class's own conformance holds; an extension's method
-    ///    is then an extension method, chosen statically.)
+    /// 1. **One conformance per module.** `C`'s own if it has `M` on its
+    ///    own side (an own include, a superclass's, or a top-level
+    ///    unconditional extension's module in its dispatch); else the
+    ///    extension's whose target is nearest `C` up its chain. (D2 of
+    ///    2026-11-12 and rule A, #636: for a module the class has itself,
+    ///    the class's own conformance holds; an extension's method is then
+    ///    an extension method, chosen statically.)
     /// 2. **Below the conformance's class**, in `C`'s dispatch by name
     ///    (`View::Lookup`: a top-level unconditional extension's modules
     ///    included, as rule 1's own side, #672), a method that the override
@@ -2795,19 +2792,12 @@ impl World {
     }
 
     /// The conformance that holds for class `c`, one per module (the
-    /// witness record's rule 1): among those that hold for every value of
-    /// `c` (`every_value`), `c`'s own if it has the module on its own side
-    /// (D2, rule A), else the extension's whose target is nearest `c` up
-    /// its dispatch by name (`View::Lookup`); a conditional extension's
-    /// whose bounds `c`'s values may not meet only when no other gives the
-    /// module, nearest first again (#1340, decided 2026-12-01: docs/01 §7,
-    /// "through a supertype the class's or superclass's method runs; where
-    /// the static type meets the bound, the module's is chosen", the row
-    /// being by class and the run time unable to test a bound). An
-    /// extension's own method is a witness only of the conformance it
-    /// chooses (#665's decision (α)): a subclass conforming through its own
-    /// extension (#517's per-class rule) takes that one, not its
-    /// superclass's extension's, when its own holds for every value.
+    /// witness record's rule 1): `c`'s own if it has the module on its own
+    /// side (D2, rule A), else the extension's whose target is nearest `c`
+    /// up its dispatch by name (`View::Lookup`). An extension's own method
+    /// is a witness only of the conformance it chooses (#665's decision
+    /// (α)): a subclass conforming through its own extension (#517's
+    /// per-class rule) takes that one, not its superclass's extension's.
     pub fn chosen_conformances(&self, c: ClassId) -> Vec<Conformance> {
         let conformances = self.conformances(c);
         if conformances.is_empty() {
@@ -2818,37 +2808,21 @@ impl World {
     }
 
     /// `chosen_conformances` from `c`'s conformances and its dispatch by
-    /// name (`View::Lookup`), already computed. `every_value`: whether a
-    /// conformance holds for every value of `c` (its own; an extension's
-    /// whose bounds hold over `c`'s own instantiation of its target, the
-    /// one `lookup` gives, `extension_bounds_hold`, so an unconditional
-    /// extension's always), ranked before one that does not (#1340).
+    /// name (`View::Lookup`), already computed.
     fn chosen_conformances_in(
         &self,
         conformances: Vec<Conformance>,
         lookup: &[(ClassId, Vec<Type>)],
     ) -> Vec<Conformance> {
-        let every_value = |s: &Option<(ExtensionId, usize)>| match s {
-            None => true,
+        let pos = |s: &Option<(ExtensionId, usize)>| match s {
+            None => 0,
             Some((e, _)) => {
-                let ext = &self.extensions[*e as usize];
-                (lookup.iter())
-                    .find(|(k, _)| *k == ext.target)
-                    .is_some_and(|(_, args)| self.extension_bounds_hold(ext, args))
+                let t = self.extensions[*e as usize].target;
+                lookup
+                    .iter()
+                    .position(|(k, _)| *k == t)
+                    .map_or(usize::MAX, |p| p + 1)
             }
-        };
-        let pos = |s: &Option<(ExtensionId, usize)>| {
-            let near = match s {
-                None => 0,
-                Some((e, _)) => {
-                    let t = self.extensions[*e as usize].target;
-                    lookup
-                        .iter()
-                        .position(|(k, _)| *k == t)
-                        .map_or(usize::MAX, |p| p + 1)
-                }
-            };
-            (!every_value(s), near)
         };
         let mut chosen: Vec<Conformance> = Vec::new();
         for (src, m, margs) in conformances {
