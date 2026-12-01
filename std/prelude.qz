@@ -4769,8 +4769,10 @@ end
 # element: [#each], [#with_index] and the [Enumerable] methods then call
 # its [#next] (from where it is), and [#peek], [#rewind] and [#size]
 # raise [NotImplementedError] unless it defines them too. Rewinding an
-# enumerator also rewinds its source when that is an object defining
-# [rewind] (such a subclass, say), as Ruby's does.
+# enumerator also rewinds its source when that is such a subclass
+# overriding [#rewind], and only then: unlike Ruby's, it does not call a
+# `rewind` that another source happens to define (the source's method is
+# called by its id, never by name).
 #
 # ```
 # e = [1, 2].each

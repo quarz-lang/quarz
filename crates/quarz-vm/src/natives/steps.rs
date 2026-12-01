@@ -14,6 +14,9 @@ use crate::value::*;
 /// The state for the first element of `method` (with `args`) on `recv`,
 /// or `None` when it cannot be stepped; a step the method refuses raises
 /// as it does.
+/// The stepper for `recv`'s source `method`: the name of the source's id
+/// (`EnumeratorVal::method`, from `STD_METHOD_IDS`, #1333), never a name
+/// from elsewhere, so the choice is the id's.
 pub(super) fn start(
     interp: &Interp,
     recv: &Value,
@@ -208,7 +211,12 @@ pub(super) fn step(interp: &Interp, st: &mut Stepper, recv: &Value) -> Result<Op
             Value::Enumerator(inner) => step(interp, base, &inner.recv)?,
             _ => None,
         },
-        Stepper::ByNext => match interp.send(recv, "next", smallvec::smallvec![], None) {
+        Stepper::ByNext => match interp.send_by_id(
+            recv,
+            interp.std_method("Enumerator#next"),
+            smallvec::smallvec![],
+            None,
+        ) {
             Ok(x) => Some(x),
             Err(Flow::Raise(e)) if interp.exception_is_a(&e, interp.program.exc.stop_iteration) => {
                 None
@@ -344,11 +352,21 @@ pub(super) fn rewind(interp: &Interp, recv: &Value) -> EvalResult {
     while let Value::Enumerator(inner) = source {
         source = &inner.recv;
     }
-    let own = interp
-        .has_user_method(source, "rewind", 0)?
-        .is_some_and(|m| interp.program.method(m).owner != interp.program.rt.enumerator);
-    if matches!(source, Value::Object(_)) && own {
-        interp.send(source, "rewind", smallvec::smallvec![], None)?;
+    // (A subclass of `Enumerator` that defines `rewind`: its own, found as
+    // a call of `Enumerator#rewind` dispatches, #1333; not any method of
+    // the name another class has.)
+    let enumerator = interp.program.rt.enumerator;
+    if matches!(source, Value::Object(_))
+        && interp
+            .program
+            .world
+            .class_is_a(interp.class_of(source), enumerator)
+    {
+        let rewind = interp.std_method("Enumerator#rewind");
+        let mid = interp.resolve_dynamic(source, rewind)?;
+        if interp.program.method(mid).owner != enumerator {
+            interp.send_by_id(source, rewind, smallvec::smallvec![], None)?;
+        }
     }
     Ok(recv.clone())
 }
@@ -356,7 +374,12 @@ pub(super) fn rewind(interp: &Interp, recv: &Value) -> EvalResult {
 /// `Enumerator#each` on a subclass: its `next` until `StopIteration`.
 pub(super) fn each_by_next(interp: &Interp, recv: &Value, block: &Value) -> EvalResult {
     loop {
-        let x = match interp.send(recv, "next", smallvec::smallvec![], None) {
+        let x = match interp.send_by_id(
+            recv,
+            interp.std_method("Enumerator#next"),
+            smallvec::smallvec![],
+            None,
+        ) {
             Ok(x) => x,
             Err(Flow::Raise(e)) if interp.exception_is_a(&e, interp.program.exc.stop_iteration) => {
                 return Ok(Value::Nil)

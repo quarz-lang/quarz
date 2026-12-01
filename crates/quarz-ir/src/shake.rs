@@ -120,13 +120,14 @@ pub const NATIVE_NAMES: &[&str] = &[
 /// one of them anywhere else.
 pub const COMMON_CALLS: &[&str] = &["to_s", "inspect", "==", "hash", "<=>", "each"];
 
-/// What an enumerator's natives call by name: the method it was made for,
-/// one of the first nine, the only ones natives make enumerators of
-/// (`natives::numeric::enumerator`, the one place that makes one; a native
-/// that makes an enumerator of another name adds it here), `next` and
-/// `rewind` on a source that defines them (`natives/steps.rs`), and, over
-/// a range of dates, `succ` and `<=>` (`natives/steps.rs`' `start` and
-/// `step`, `collections::date_next`).
+/// What an enumerator's natives reach: the method it was made for, one of
+/// the first nine, the only ones natives make enumerators of
+/// (`natives::numeric::enumerator`, the one place that makes one), and
+/// `Enumerator#next`/`#rewind` on a subclass of `Enumerator`, all called
+/// by id (`crate::STD_METHOD_IDS`, #1333) and kept here by name with
+/// their overrides (`tests::the_names_called_by_id_are_kept`); and, over
+/// a range of dates, `succ` and `<=>`, still sent by name
+/// (`natives/steps.rs`' `start` and `step`, `collections::date_next`).
 const ENUMERATOR_CALLS: &[&str] = &[
     "each",
     "each_char",
@@ -408,14 +409,15 @@ pub fn native_calls_decided(key: &str) -> Option<&'static [&'static str]> {
             &["each", "<=>", "succ"]
         }
         // (An enumerator drives the method it was made for on its
-        // receiver, by name: one of `ENUMERATOR_CALLS`' first nine, the
-        // only ones natives make enumerators of.
+        // receiver, by id (`STD_METHOD_IDS`, #1333): one of
+        // `ENUMERATOR_CALLS`' first nine, the only ones natives make
+        // enumerators of, or an override of it, which this keeps by name.
         // `natives/collections.rs`' `enumerator_each`:
-        // `interp.send(&e.recv, &e.method, ..)`; `next`, `peek`, `rewind`
-        // and `size` the same through `natives/steps.rs` and `collect`,
-        // which also send `next` and `rewind` to a source that defines
-        // them (a subclass of `Enumerator`); `with_index` also calls its
-        // block, #394.)
+        // `interp.send_by_id(&e.recv, e.source, ..)`; `next`, `peek`,
+        // `rewind` and `size` the same through `natives/steps.rs` and
+        // `collect`, which also call `Enumerator#next` and `#rewind` by id
+        // on a subclass of `Enumerator` (its overrides); `with_index` also
+        // calls its block, #394.)
         ("Enumerator", "each" | "next" | "peek" | "rewind" | "size" | "with_index") => {
             ENUMERATOR_CALLS
         }
@@ -1062,6 +1064,21 @@ pub fn shake(module: &mut Module) -> usize {
 
 #[cfg(test)]
 mod tests {
+    /// What the run time calls by id (`crate::STD_METHOD_IDS`, #1333) is
+    /// kept by name here: every name of the table is one the `Enumerator`
+    /// natives keep (`ENUMERATOR_CALLS`), so an override of a source
+    /// survives in a compiled program; a source added to the table without
+    /// its name here fails.
+    #[test]
+    fn the_names_called_by_id_are_kept() {
+        for (key, _, name, _) in crate::STD_METHOD_IDS {
+            assert!(
+                super::ENUMERATOR_CALLS.contains(name),
+                "`{key}` calls `{name}` by id, which ENUMERATOR_CALLS does not keep"
+            );
+        }
+    }
+
     use super::native_calls;
 
     #[test]

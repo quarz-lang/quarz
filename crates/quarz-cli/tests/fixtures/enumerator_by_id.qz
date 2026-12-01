@@ -1,0 +1,128 @@
+# #1333: an `Enumerator` iterates the method it was made from by id (the
+# standard source of its maker, `quarz_ir::STD_METHOD_IDS`), dispatched
+# as a typed call is: an override is reached, a class's own overload of
+# the name that the checker did not choose is not.
+
+# An overload of `each_slice` beside `Enumerable`'s: never called by the
+# enumerator `each_slice(2)` made (it used to get the Int 2 as `s`).
+class C
+  include Enumerable[Int]
+  def each(&: (Int) -> Void)
+    yield 1
+    yield 2
+    yield 3
+  end
+  def each_slice(s: String, &: (Array[Int]) -> Void)
+    puts "overload #{s}"
+  end
+end
+C.new.each_slice(2).each { |a| p a }
+
+# One that keeps the block (accepted since #1324: no override): not
+# reached either, so the block runs within the call only.
+class K
+  include Enumerable[Int]
+  var @kept: ((Array[Int]) -> Void)? = nil
+  def each(&: (Int) -> Void)
+    yield 1
+  end
+  def each_slice(s: String, &blk: (Array[Int]) -> Void)
+    @kept = blk
+  end
+  def kept? -> Bool = !@kept.nil?
+end
+k = K.new
+k.each_slice(2).each { |a| p a }
+p k.kept?
+
+# `to_enum` with an `each` overload of another signature: the one
+# `Enumerable` requires runs.
+class E
+  include Enumerable[Int]
+  def each(extra: String = "x", &: (String) -> Void)
+    yield "overload"
+  end
+  def each(&: (Int) -> Void)
+    yield 7
+  end
+end
+E.new.to_enum.each { |x| p x }
+
+# A typed override is what runs.
+class O
+  include Enumerable[Int]
+  def each(&: (Int) -> Void)
+    yield 1
+  end
+  override def each_slice(n: Int, &: (Array[Int]) -> Void)
+    yield [n, n]
+  end
+end
+O.new.each_slice(4).each { |a| p a }
+
+# An `Enumerable` through a conditional extension.
+class G[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension G[T <: Int]
+  include Enumerable[T]
+  def each(&: (T) -> Void)
+    yield @v
+    yield @v
+  end
+end
+p G.new(5).to_enum.map { |x| x * 10 }
+
+# A subclass of `Enumerator` with its own `next` and `rewind`.
+class Countdown < Enumerator[Int]
+  var @n: Int = 3
+  def initialize; end
+  override def next -> Int
+    raise StopIteration.new("done") if @n == 0
+    @n -= 1
+    @n + 1
+  end
+  override def rewind -> Self
+    @n = 3
+    self
+  end
+end
+cd = Countdown.new
+p cd.to_a
+cd.rewind
+p cd.next
+
+# A plain `Enumerable` with a method named `rewind`: rewinding an
+# enumerator over it does not call it (only a subclass of `Enumerator`
+# overriding `rewind` is rewound, the maintainer's decision on #1333).
+class Tape
+  include Enumerable[Int]
+  def each(&: (Int) -> Void)
+    yield 1
+    yield 2
+  end
+  def rewind
+    puts "Tape#rewind called"
+  end
+end
+te = Tape.new.to_enum
+te.rewind
+p te.to_a
+
+# `next`, `peek` and `rewind` on an enumerator of each kind of maker.
+[[1, 2].each, (1..3).each, (1..5).step(2), 3.times, 1.upto(2), 3.downto(2), 1.step(5, 2), "ab".each_char, [4, 5].to_enum, [6, 7].map, [8, 9].each_with_index, [1, 2, 3].each_slice(2), [1, 2, 3].each_cons(2)].each do |e|
+  first = e.next
+  peeked = e.peek
+  e.rewind
+  print first.inspect, " ", peeked.inspect, " ", e.next.inspect, " ", e.inspect, "\n"
+end
+
+# An extension of `Array` with an `each` of another signature: the
+# enumerator still iterates the standard `Array#each`.
+extension Array[T]
+  def each(n: Int, &: (T) -> Void)
+    puts "extension each"
+  end
+end
+[10, 20].each.each { |x| p x }

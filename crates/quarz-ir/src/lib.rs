@@ -545,11 +545,13 @@ pub const KEEPS_NO_BLOCK: &[&str] = &[
     "String#each_grapheme",
     "String#each_line",
     "String#upto",
-    // An enumerator's iteration: the block is handed to the method the
-    // enumerator was made from (`Interp::send`), which is one of the
-    // natives above or a method `Enumerable` declares `&:` (`each`,
-    // `map`, `each_with_index`, `each_slice`, `each_cons`), whose
-    // overrides may not name their block.
+    // An enumerator's iteration: the block is handed, by id, to the
+    // method the enumerator was made from (`Interp::send_by_id`,
+    // `STD_METHOD_IDS`, #1333): one of the natives above or a method
+    // `Enumerable` declares `&:` (`each`, `each_with_index_pairs`,
+    // `each_slice`, `each_cons`), dispatched as a typed call is, so only
+    // an override of it runs, which may not name its block (#1322); a
+    // class's own overload of the name is never reached.
     "Enumerator#each",
     "Enumerator#with_index",
     // Searching and ordering: the block is called during the call (once,
@@ -632,6 +634,45 @@ pub const KEEPS_NO_BLOCK: &[&str] = &[
     "Task.timeout",
     "Task.uncancellable",
     "Task::Local#with",
+];
+
+/// What the run time calls by method id where it used to call by name
+/// (#1333): for each key, the standard library's method `(owner, name,
+/// whether it takes a block)` it stands for. A maker of an `Enumerator`
+/// (`Array#each` without a block, `Enumerable#each_slice(n)`, ...) iterates
+/// its source by that method's id, dispatched as a typed call is
+/// (`Interp::resolve_dynamic`), never by name: a class's own overload of
+/// the name, which the checker did not choose, is never reached. The
+/// lowering resolves each entry once over the standard library's own
+/// declarations (`quarz_lower::rtworld::std_method_ids`): exactly one
+/// method, or the lowering fails naming the key; and ships the ids
+/// (`RtWorld::std_method_ids`). `Enumerator#next`/`#rewind` and
+/// `Enumerable#each` (the requirement natives iterate an `Enumerable`
+/// through) are here for the same reason.
+pub const STD_METHOD_IDS: &[(&str, &str, &str, bool)] = &[
+    // The makers of an `Enumerator`: the method it iterates.
+    ("Array#each", "Array", "each", true),
+    ("Range#each", "Range", "each", true),
+    ("Range#step", "Range", "step", true),
+    ("Int#times", "Int", "times", true),
+    ("Int#upto", "Int", "upto", true),
+    ("Int#downto", "Int", "downto", true),
+    ("Int#step", "Int", "step", true),
+    ("String#each_char", "String", "each_char", true),
+    ("Enumerable#to_enum", "Enumerable", "each", true),
+    ("Enumerable#map", "Enumerable", "each", true),
+    (
+        "Enumerable#each_with_index",
+        "Enumerable",
+        "each_with_index_pairs",
+        true,
+    ),
+    ("Enumerable#each_slice", "Enumerable", "each_slice", true),
+    ("Enumerable#each_cons", "Enumerable", "each_cons", true),
+    // What the run time calls on an `Enumerable` or an `Enumerator`.
+    ("Enumerable#each", "Enumerable", "each", true),
+    ("Enumerator#next", "Enumerator", "next", false),
+    ("Enumerator#rewind", "Enumerator", "rewind", false),
 ];
 
 /// Operators of `Int` and `Float` with an inline implementation.
@@ -2240,6 +2281,9 @@ pub struct RtWorld {
     /// module with what implements it later.
     #[serde(default)]
     pub include_overrides: Vec<(ClassId, MethodId, MethodId)>,
+    /// The ids of `STD_METHOD_IDS`, in its order (#1333).
+    #[serde(default)]
+    pub std_method_ids: Vec<MethodId>,
     /// Top-level classes and modules by name.
     #[serde(serialize_with = "sorted")]
     pub top: HashMap<String, ClassId>,

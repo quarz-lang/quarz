@@ -2550,6 +2550,12 @@ impl MatchDataVal {
 #[derive(Debug)]
 pub struct EnumeratorVal {
     pub recv: Value,
+    /// The method its iteration calls, by id (#1333): the standard
+    /// library's source of its maker (`quarz_ir::STD_METHOD_IDS`),
+    /// dispatched for `recv` as a typed call is.
+    pub source: MethodId,
+    /// That method's name: for messages, `inspect` and the choice of a
+    /// stepper (a function of `source`, which only the table gives).
     pub method: Rc<str>,
     pub args: Vec<Value>,
     /// The element `peek` took, which `next` returns. (Not Shareable: an
@@ -2631,9 +2637,10 @@ impl Stepper {
 }
 
 impl EnumeratorVal {
-    pub fn new(recv: Value, method: Rc<str>, args: Vec<Value>) -> EnumeratorVal {
+    pub fn new(recv: Value, source: MethodId, method: Rc<str>, args: Vec<Value>) -> EnumeratorVal {
         EnumeratorVal {
             recv,
+            source,
             method,
             args,
             peeked: RefCell::new(None),
