@@ -5334,52 +5334,105 @@ impl<'ast> Declarer<'ast> {
 
     /// What `JSON.generate` will not call (#1333, decided 2026-12-01): a
     /// migration aid tied to the `JSON::Serializable` protocol, a check of
-    /// a name, not a type rule (docs/06's `json`). Warned:
-    /// - an instance method `to_json` taking no required argument (what
-    ///   could implement the requirement) of a class whose objects the
-    ///   generator does not write by it (`World::json_serializable_classes`)
-    ///   or of a module that does not include `JSON::Serializable`; not
-    ///   `JSON::Serializable` itself, `JSON::Value`, nor a class the
-    ///   generator writes itself (`quarz_ir::JSON_NATIVE_CLASSES`; a
-    ///   subclass of one is warned, as written as that class), nor a
-    ///   method of a conditional extension the next rule warns;
-    /// - a conditional extension bringing `JSON::Serializable`: the run
-    ///   time cannot see whether a value meets its bound, so the
-    ///   generator never calls the `to_json` it brings.
+    /// a name, not a type rule (docs/06's `json`). Warned, in the
+    /// program's files (not the standard library's):
+    /// - a class that conforms to `JSON::Serializable` at run time but
+    ///   whose objects the generator does not write by `to_json`
+    ///   (`World::json_serializable_classes`): a built-in value class,
+    ///   written by the generator itself; a conformance, or a witness,
+    ///   that a conditional extension makes and the run time cannot test
+    ///   (#1340). Said once per place: the extension bringing the module
+    ///   or the witness, else the class;
+    /// - a method `to_json` a class or a module declares itself (not an
+    ///   extension's own method: it takes no part in dynamic dispatch, and
+    ///   the generator never called one), an instance method taking no
+    ///   required argument (what could implement the requirement), that
+    ///   is the witness (`World::json_witness`) of no class the generator
+    ///   writes by it. Not an abstract one in a module conforming itself
+    ///   (it re-declares the requirement), `JSON::Value`'s, nor a class
+    ///   of `quarz_ir::JSON_NATIVE_CLASSES`' own (`Decimal#to_json`, for
+    ///   direct calls).
     ///
     /// Nothing without the `json` library loaded.
     fn check_json_hooks(&mut self) {
         let Some(ser) = self.world.std_class("JSON::Serializable") else {
             return;
         };
+        let std = |w: &World, file: u32| file == 0 || w.std_files.contains(&file);
         let value = self.world.std_class("JSON::Value");
+        let hooked = self.world.json_serializable_classes();
+        let witnesses: HashSet<MethodId> = hooked
+            .iter()
+            .filter_map(|&c| self.world.json_witness(c))
+            .collect();
+        let module = "the standard library's `JSON::Serializable`";
+        let mut warnings: Vec<(String, Span)> = Vec::new();
+        // Classes conforming that are not written by `to_json`.
+        let mut seen_spans = HashSet::default();
+        for c in &self.world.classes {
+            if matches!(c.kind, ClassKind::Module | ClassKind::Main)
+                || std(&self.world, c.file)
+                    && self
+                        .world
+                        .extensions
+                        .iter()
+                        .all(|e| e.target != c.id || std(&self.world, e.file))
+                || hooked.contains(&c.id)
+                || !self.world.class_is_a_at_run_time(c.id, ser)
+            {
+                continue;
+            }
+            let name = c.name.clone();
+            // (Where to say it: the program's extension of `c` or of a
+            // class above it bringing the module, a conditional one first.)
+            let brings = |e: &ExtensionInfo| {
+                !std(&self.world, e.file)
+                    && self.world.class_is_a(c.id, e.target)
+                    && e.includes.iter().any(|inc| match inc {
+                        Type::Class(k, _) => {
+                            *k == ser || self.world.ancestor_ids_at_run_time(*k).contains(&ser)
+                        }
+                        _ => false,
+                    })
+            };
+            let conditional =
+                |e: &ExtensionInfo| e.type_params.iter().any(|tp| !tp.bounds.is_empty());
+            let builtin = self.world.json_written_as(c.id) == Some(c.id);
+            // (A class with no witness at all is refused for the missing
+            // implementation; one whose conformance or witness no
+            // conditional extension makes is not this case.)
+            let by_conditional = (self.world.extensions.iter())
+                .any(|e| brings(e) && conditional(e))
+                || (self.world.witnesses_of(c.id).into_iter())
+                    .filter(|w| self.world.method(w.1).owner == ser)
+                    .any(|(_, _, wit, ext)| {
+                        [ext, wit.and_then(|w| self.world.method(w).extension)]
+                            .into_iter()
+                            .flatten()
+                            .any(|e| conditional(&self.world.extensions[e as usize]))
+                    });
+            if !builtin && !by_conditional {
+                continue;
+            }
+            let place = (self.world.extensions.iter())
+                .filter(|e| brings(e))
+                .max_by_key(|e| conditional(e))
+                .map(|e| e.span)
+                .unwrap_or(c.span);
+            if !seen_spans.insert(place) {
+                continue;
+            }
+            let message = if builtin {
+                format!("`JSON.generate` writes `{name}` values itself: it does not call `to_json` on them, whatever `{name}` includes")
+            } else {
+                format!("`JSON.generate` does not call `to_json` on `{name}` objects: whether one is a `JSON::Serializable`, or which `to_json` it has, depends on its type arguments (a conditional extension's bounds), which the run time does not see")
+            };
+            warnings.push((message, place));
+        }
+        // `to_json` methods that are no class's witness.
         let natives: Vec<ClassId> = (quarz_ir::JSON_NATIVE_CLASSES.iter())
             .filter_map(|(_, name)| self.world.std_class(name))
             .collect();
-        let hooked = self.world.json_serializable_classes();
-        let brings = |w: &World, inc: &Type| match inc {
-            Type::Class(k, _) => *k == ser || w.ancestor_ids_at_run_time(*k).contains(&ser),
-            _ => false,
-        };
-        let mut warnings = Vec::new();
-        let conditional: Vec<ExtensionId> = (self.world.extensions.iter())
-            .filter(|e| e.type_params.iter().any(|tp| !tp.bounds.is_empty()))
-            .filter(|e| e.includes.iter().any(|inc| brings(&self.world, inc)))
-            .map(|e| e.id)
-            .collect();
-        for &eid in &conditional {
-            let e = &self.world.extensions[eid as usize];
-            // (Not where the class conforms for every value anyway, by its
-            // own include or an unconditional extension's.)
-            if e.file == 0 || self.world.std_files.contains(&e.file) || hooked.contains(&e.target) {
-                continue;
-            }
-            let name = self.world.class(e.target).name.clone();
-            warnings.push((
-                format!("`JSON.generate` does not call `to_json` on `{name}` objects: whether one is a `JSON::Serializable` depends on its type arguments (this extension's bounds), which the run time does not see; it writes them from their fields"),
-                e.span,
-            ));
-        }
         for m in &self.world.methods {
             let required = m.params.iter().any(|p| {
                 matches!(p.kind, ParamKind::Positional | ParamKind::KeywordOnly)
@@ -5388,32 +5441,31 @@ impl<'ast> Declarer<'ast> {
             if m.name != "to_json"
                 || m.singleton
                 || required
-                || m.file == 0
-                || self.world.std_files.contains(&m.file)
+                || m.extension.is_some()
+                || std(&self.world, m.file)
                 || m.owner == ser
                 || Some(m.owner) == value
                 || natives.contains(&m.owner)
-                || m.extension.is_some_and(|e| conditional.contains(&e))
+                || witnesses.contains(&m.id)
             {
                 continue;
             }
             let owner = self.world.class(m.owner);
             let name = owner.name.clone();
-            let advice = format!("include `JSON::Serializable` in `{name}` to have it called");
-            let message = if matches!(owner.kind, ClassKind::Module) {
-                if self.world.ancestor_ids_at_run_time(m.owner).contains(&ser) {
-                    continue;
-                }
-                format!("`{name}#to_json` is not called by `JSON.generate`, which calls `to_json` only on objects of classes including `JSON::Serializable`: {advice}")
+            let conforms = self.world.ancestor_ids_at_run_time(m.owner).contains(&ser);
+            if m.is_abstract && conforms {
+                continue;
+            }
+            let message = if conforms {
+                format!("`{name}#to_json` is not called by `JSON.generate`: no class's objects are written by it")
+            } else if let Some(n) = (!matches!(owner.kind, ClassKind::Module))
+                .then(|| self.world.json_written_as(m.owner))
+                .flatten()
+            {
+                let n = self.world.class(n).name.clone();
+                format!("`{name}#to_json` is not called by `JSON.generate`, which writes `{name}` objects as `{n}`s: include {module} in `{name}` to have it called")
             } else {
-                if hooked.contains(&m.owner) {
-                    continue;
-                }
-                let written = match natives.iter().find(|&&n| self.world.class_is_a(m.owner, n)) {
-                    Some(&n) => format!("as `{}`s", self.world.class(n).name),
-                    None => "from their fields".to_string(),
-                };
-                format!("`{name}#to_json` is not called by `JSON.generate`, which writes `{name}` objects {written}: {advice}")
+                format!("`{name}#to_json` is not called by `JSON.generate`, which calls `to_json` only on objects of classes including {module}: include it in `{name}` to have it called")
             };
             warnings.push((message, m.span));
         }

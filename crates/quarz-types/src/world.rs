@@ -7212,14 +7212,68 @@ impl World {
         }
     }
 
+    /// The class whose values `JSON.generate` writes itself, as which, for
+    /// a class `c` (#1333): a built-in value class (`is_value_class`,
+    /// `Integer`, `Proc`: values the runtime holds, never objects) as
+    /// itself, whatever it includes; a class of `quarz_ir::JSON_NATIVE_CLASSES`
+    /// or below it (a `Decimal` subclass) as that class, unless its own
+    /// objects are written by their `to_json` (`json_serializable_classes`
+    /// comes first). The one rule `natives/json.rs` follows by the value's
+    /// kind and by `RtWorld::json_native_classes`, and the warnings read.
+    pub fn json_written_as(&self, c: ClassId) -> Option<ClassId> {
+        if self.json_builtin_value(c) {
+            return Some(c);
+        }
+        (quarz_ir::JSON_NATIVE_CLASSES.iter())
+            .filter_map(|&(module, name)| {
+                let file = self.std_module_file(module)?;
+                (self.std_classes(name).into_iter()).find(|&k| self.class(k).file == file)
+            })
+            .find(|&n| self.class_is_a(c, n))
+    }
+
+    /// `json_written_as`'s first case: a class whose values the runtime
+    /// holds itself, never objects.
+    fn json_builtin_value(&self, c: ClassId) -> bool {
+        let b = &self.builtin;
+        self.is_value_class(c) || c == b.integer || c == b.proc_
+    }
+
+    /// The witness the run time dispatches `JSON::Serializable#to_json` to
+    /// for every value of class `c`, when there is one (#1333): the witness
+    /// record's entry for `c` (`witnesses_of`), unless the conformance it
+    /// comes from is a conditional extension's whose bounds do not hold for
+    /// every value of `c` (`extension_bounds_hold` over `c`'s own
+    /// instantiation of the extension's target, `ancestors`): the row is
+    /// by class, and the run time cannot test the bound (#1340).
+    pub fn json_witness(&self, c: ClassId) -> Option<MethodId> {
+        let ser = self.std_class("JSON::Serializable")?;
+        let req = *self.class(ser).methods.get("to_json")?.first()?;
+        let (_, _, wit, ext) = self.witnesses_of(c).into_iter().find(|e| e.1 == req)?;
+        let wit = wit?;
+        let exts = [ext, self.method(wit).extension];
+        for e in exts.into_iter().flatten() {
+            let e = &self.extensions[e as usize];
+            let args = (self.ancestors(c, &self.own_args(c)).into_iter())
+                .find(|(k, _)| *k == e.target)
+                .map(|(_, a)| a)?;
+            if !self.extension_bounds_hold(e, &args) {
+                return None;
+            }
+        }
+        Some(wit)
+    }
+
     /// The classes whose objects `JSON.generate` writes by their
     /// `to_json` (#1333, decided 2026-12-01): those a run-time test "is a
     /// `JSON::Serializable`" answers yes for exactly, every value of the
     /// class whatever its type arguments (`class_is_a_at_run_time` and
     /// `runtime_test_exact` over the class's own parameters, the
-    /// computation `check_testable` makes). A class conforming only
-    /// through a conditional extension is not one: the run time sees the
-    /// class, not the arguments its bound needs. Empty when the `json`
+    /// computation `check_testable` makes), whose witness is the same for
+    /// every value too (`json_witness`), and whose values are objects (not
+    /// a built-in value class, `json_written_as`). A class conforming
+    /// only through a conditional extension is not one: the run time sees
+    /// the class, not the arguments its bound needs. Empty when the `json`
     /// library is not loaded. The lowering ships it
     /// (`RtWorld::json_serializable`); the checker's `to_json` warnings
     /// read it.
@@ -7232,6 +7286,8 @@ impl World {
             .filter(|c| {
                 self.class_is_a_at_run_time(c.id, ser)
                     && self.runtime_test_exact(c.id, &self.own_args(c.id), ser)
+                    && self.json_witness(c.id).is_some()
+                    && !self.json_builtin_value(c.id)
             })
             .map(|c| c.id)
             .collect()

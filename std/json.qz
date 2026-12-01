@@ -76,10 +76,12 @@ module JSON
   # [JSON.pretty_generate] write its objects: they call its [#to_json],
   # by the requirement (an override, never another method of the name),
   # and write the text it returns as it is, which must be one JSON value.
-  # An object of a class that does not include it is written from its
-  # fields, whatever `to_json` it defines (the checker warns of such a
+  # An object of a class that does not include it is written as any other
+  # object, whatever `to_json` it defines (the checker warns of such a
   # method); a [Decimal] or a [Date] is written by the generator itself,
-  # unless its class includes this module.
+  # unless its class includes this module, and a built-in value (an
+  # [Int], a [String], an [Array], ...) always is, whatever its class
+  # includes.
   #
   # ```
   # require "json"
@@ -92,9 +94,11 @@ module JSON
   # JSON.generate([Celsius.new(21.5)])   # => "[{\"unit\":\"C\",\"value\":21.5}]"
   # ```
   #
-  # A class conforming through an extension is written by its `to_json`
-  # only where dynamic dispatch reaches the extension's method: an
-  # extension that is neither scoped nor conditional.
+  # A class conforming through an extension, a scoped one too, is written
+  # by its `to_json` wherever the value goes, as dynamic dispatch reaches
+  # the extension's method; not through a conditional extension, whose
+  # bounds the run time cannot test for a value: neither when it makes
+  # the conformance nor when it gives the `to_json` (the checker warns).
   module Serializable
     # The object as the text of one JSON value.
     abstract def to_json -> String
