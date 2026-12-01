@@ -262,7 +262,7 @@ impl Interp {
             Inst::BinOp {
                 lhs,
                 rhs,
-                method: Some(m),
+                method: m,
                 ..
             } => {
                 let world = &self.program.world;

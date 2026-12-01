@@ -76,9 +76,7 @@ pub struct BinTypes {
 /// Int's or Float's arithmetic or comparison methods.
 pub fn bin_types(inst: &Inst, methods: &[RtMethod], builtin: &RtBuiltin) -> Option<BinTypes> {
     let Inst::BinOp {
-        op,
-        method: Some(mid),
-        ..
+        op, method: mid, ..
     } = inst
     else {
         return None;

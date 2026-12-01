@@ -930,7 +930,7 @@ impl<'a> FnBuilder<'a> {
             let proc_reg = if self.out.shareable_procs.contains(&call_id) {
                 proc_reg
             } else {
-                self.send(proc_reg, "__snapshot", Vec::new())
+                self.call_proc_native(proc_reg, "__snapshot")
             };
             let q = self.quoted(call_id, b, proc_reg);
             self.quoted_regs.push((call_id, q));
@@ -2414,10 +2414,18 @@ impl<'a> FnBuilder<'a> {
 
     /// `b << "text #{x}"` on a `String::Builder`: the interpolation is
     /// appended to the builder as it is built (no string is made, no
-    /// call is dispatched); the result is the builder, as `<<`'s.
+    /// call is dispatched); the result is the builder, as `<<`'s. Only for
+    /// a call the checker resolved to `String::Builder`'s native for one
+    /// receiver type (not a union's members, `dynamic_calls` or a table):
+    /// the receiver is then a `String::Builder`, a class of values the
+    /// runtime holds itself, with no subclass, which the interpreter's
+    /// `Inst::Interpolate` relies on (#1333).
     fn builder_append(&mut self, e: &'a Expr, call: &'a ast::Call) -> Option<Reg> {
         let recv = call.recv.as_ref()?;
         if call.safe_nav || call.block.is_some() || call.args.len() != 1 {
+            return None;
+        }
+        if self.dynamic_of(e.id) || self.table_of(e.id).is_some() {
             return None;
         }
         let ast::Arg::Positional(arg) = &call.args[0] else {
@@ -3710,26 +3718,26 @@ impl<'a> FnBuilder<'a> {
     }
 
     /// The `Int` operator method `op` (for a typed `BinOp`).
-    fn int_op(&self, op: FastOp) -> Option<MethodId> {
-        let name = match op {
-            FastOp::Lt => "<",
-            FastOp::Le => "<=",
-            FastOp::Add => "+",
-            FastOp::Sub => "-",
-            FastOp::BitXor => "^",
-            _ => return None,
-        };
+    /// `Int`'s method for operator `op` on an `Int` operand (`==`/`!=`
+    /// take any object): what a `BinOp` the lowering makes on `Int`s itself
+    /// (a range loop's counter, a pattern's length) calls when its inline
+    /// path does not apply, by id (#1333). The prelude declares every one.
+    fn int_op(&self, op: FastOp) -> MethodId {
+        let name = op.name();
         let int = self.world.builtin.int;
+        let object = self.world.builtin.object;
         self.world
             .methods
             .iter()
             .find(|m| {
                 m.owner == int
                     && m.name == name
+                    && !m.singleton
                     && m.params.len() == 1
-                    && matches!(&m.params[0].ty, Type::Class(c, a) if *c == int && a.is_empty())
+                    && matches!(&m.params[0].ty, Type::Class(c, a) if (*c == int || *c == object) && a.is_empty())
             })
             .map(|m| m.id)
+            .unwrap_or_else(|| panic!("internal error: the prelude has no `Int#{name}(Int)`"))
     }
 
     /// Whether the checker types `e` an array whose elements are all
@@ -4525,7 +4533,8 @@ impl<'a> FnBuilder<'a> {
                     && a.kw_splat.is_none()
                     && a.block.is_none()
                 {
-                    if let Some(xor) = self.int_op(FastOp::BitXor) {
+                    {
+                        let xor = self.int_op(FastOp::BitXor);
                         let lhs = recv.unwrap_or_else(|| self.self_reg());
                         let ones = self.load_const(Constant::Int(-1));
                         let dst = self.reg();
@@ -4534,7 +4543,7 @@ impl<'a> FnBuilder<'a> {
                             op: FastOp::BitXor,
                             lhs,
                             rhs: ones,
-                            method: Some(xor),
+                            method: xor,
                         });
                         return dst;
                     }
@@ -4556,7 +4565,7 @@ impl<'a> FnBuilder<'a> {
                         op: FastOp::from_name(&m.name).unwrap(),
                         lhs,
                         rhs: a.pos[0],
-                        method: Some(*method),
+                        method: *method,
                     });
                     return dst;
                 }
@@ -5141,6 +5150,48 @@ impl<'a> FnBuilder<'a> {
         dst
     }
 
+    /// A call of `Proc`'s native `name` (`__snapshot`, `__copy_captures`)
+    /// on `recv`, a procedure the lowering made: by the prelude's method
+    /// id, never by name (#1333). `Proc` has no subclass, so the id is the
+    /// method that runs.
+    fn call_proc_native(&mut self, recv: Reg, name: &str) -> Reg {
+        let proc_ = self.world.builtin.proc_;
+        let found: Vec<MethodId> = (self
+            .world
+            .class(proc_)
+            .methods
+            .get(name)
+            .into_iter()
+            .flatten())
+        .copied()
+        .filter(|&m| !self.world.method(m).singleton)
+        .collect();
+        let [mid] = found.as_slice() else {
+            panic!(
+                "internal error: `Proc#{name}` is {} method(s) of the prelude, not one",
+                found.len()
+            )
+        };
+        let dst = self.reg();
+        self.emit(Inst::Call {
+            dst,
+            kind: CallKind::Method(*mid),
+            recv: Some(recv),
+            args: Vec::new(),
+            splat: false,
+            kw: Vec::new(),
+            kw_splat: None,
+            block: None,
+            own_block: false,
+            moved: 0,
+            kw_moved: 0,
+            recv_classes: None,
+            recv_class_objects: None,
+            on_self: false,
+        });
+        dst
+    }
+
     /// A call by name with positional arguments only.
     fn send(&mut self, recv: Reg, name: &str, args: Vec<Reg>) -> Reg {
         let dst = self.reg();
@@ -5376,8 +5427,12 @@ impl<'a> FnBuilder<'a> {
                 let by_type = method.is_none()
                     && matches!(place, Place::Local(_) | Place::IVar(_))
                     && self.out.union_calls.contains_key(&e.id);
+                // (Checks that found different natives, which the checker
+                // allows and records no method for: by name, as a union
+                // variable's, until #1333's PR 3b gives them one.)
+                let natives_varied = method.is_none() && FastOp::from_name(&name).is_some();
                 let v = match FastOp::from_name(&name) {
-                    _ if by_type => {
+                    _ if by_type || natives_varied => {
                         let dst = self.reg();
                         self.emit_call(
                             e.id,
@@ -5402,6 +5457,8 @@ impl<'a> FnBuilder<'a> {
                     }
                     Some(fop) => {
                         let dst = self.reg();
+                        let method =
+                            method.expect("a fast operator without a method is sent by name above");
                         self.emit(Inst::BinOp {
                             dst,
                             op: fop,
@@ -5490,7 +5547,7 @@ impl<'a> FnBuilder<'a> {
         if !self.out.shareable_procs.contains(&id) {
             return block;
         }
-        self.send(block, "__copy_captures", Vec::new())
+        self.call_proc_native(block, "__copy_captures")
     }
 
     /// `a && b` (or `x ||= b`) as the call of the type's own operator the
@@ -5845,7 +5902,7 @@ impl<'a> FnBuilder<'a> {
                     op: FastOp::Sub,
                     lhs: len,
                     rhs: m,
-                    method: None,
+                    method: self.int_op(FastOp::Sub),
                 });
                 // for i in 0..=limit
                 let i = self.load_const(Constant::Int(0));
@@ -5861,7 +5918,7 @@ impl<'a> FnBuilder<'a> {
                     op: FastOp::Le,
                     lhs: i,
                     rhs: limit,
-                    method: None,
+                    method: self.int_op(FastOp::Le),
                 });
                 self.term(Term::Branch {
                     cond: c,
@@ -5877,7 +5934,7 @@ impl<'a> FnBuilder<'a> {
                         op: FastOp::Add,
                         lhs: i,
                         rhs: jr,
-                        method: None,
+                        method: self.int_op(FastOp::Add),
                     });
                     let elem = self.reg();
                     self.emit(Inst::ArrayGetReg {
@@ -5907,7 +5964,7 @@ impl<'a> FnBuilder<'a> {
                         op: FastOp::Add,
                         lhs: i,
                         rhs: m,
-                        method: None,
+                        method: self.int_op(FastOp::Add),
                     });
                     let dst = self.reg();
                     self.emit(Inst::ArraySliceReg {
@@ -5927,7 +5984,7 @@ impl<'a> FnBuilder<'a> {
                     op: FastOp::Add,
                     lhs: i,
                     rhs: one,
-                    method: None,
+                    method: self.int_op(FastOp::Add),
                 });
                 self.emit(Inst::Move { dst: i, src: inc });
                 self.term(Term::Jump(head));
@@ -6008,7 +6065,7 @@ impl<'a> FnBuilder<'a> {
                             op: FastOp::Eq,
                             lhs: len,
                             rhs: n,
-                            method: None,
+                            method: self.int_op(FastOp::Eq),
                         });
                         self.check(t, fail);
                     }
@@ -6049,16 +6106,17 @@ impl<'a> FnBuilder<'a> {
         });
         let n = self.load_const(Constant::Int(fixed));
         let t = self.reg();
+        let op = if ap.rest.is_none() {
+            FastOp::Eq
+        } else {
+            FastOp::Ge
+        };
         self.emit(Inst::BinOp {
             dst: t,
-            op: if ap.rest.is_none() {
-                FastOp::Eq
-            } else {
-                FastOp::Ge
-            },
+            op,
             lhs: len,
             rhs: n,
-            method: None,
+            method: self.int_op(op),
         });
         self.check(t, fail);
         for (i, p) in ap.pre.iter().enumerate() {

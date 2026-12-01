@@ -62,8 +62,17 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         command.arg("-c").arg(script);
         run_command(i, command, "sh")
     });
+    // (Its `status` field, by the slot the lowering ships
+    // (`Interp::field_index`): a `data` type, which no subclass overrides,
+    // and whose field the reader is, #1333.)
     native!(m, "Process::Output#success?", |i, r, _| {
-        let status = i.send(r, "status", smallvec![], None)?;
+        let Value::Object(o) = r else {
+            unreachable!("internal error: a `Process::Output` that is not an object")
+        };
+        let at = i
+            .field_index(o.class, "status")
+            .expect("internal error: `Process::Output` has no field `status`");
+        let status = i.logical_get(o, at);
         Ok(Value::Bool(matches!(status, Value::Int(0))))
     });
 

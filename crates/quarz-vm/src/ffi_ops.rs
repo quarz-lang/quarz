@@ -335,7 +335,7 @@ op_entry!(
 
 op_entry!(
     qz_op_binop(dst: u32, op: u32, lhs: u32, rhs: u32, method: u32) |rt, act, f, pool, regs| {
-        rt.op_binop(regs, dst, FastOp::from_index(op), lhs, rhs, opt(method))
+        rt.op_binop(regs, dst, FastOp::from_index(op), lhs, rhs, method)
     }
 );
 

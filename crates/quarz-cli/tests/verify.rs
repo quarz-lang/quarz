@@ -122,6 +122,10 @@ fn a_counted_value_in_a_register_heap_possible_leaves_out_stops_the_program() {
             // (`X#<` itself is inlined at the program's call, and
             // register sharing may give a register to an object too).
             let x = class_id(&module, "X");
+            // (`X#<`, by id: a `BinOp` always names its method, #1333.)
+            let lt = (module.world.methods.iter())
+                .position(|m| m.owner == x && m.name == "<")
+                .expect("X#<") as u32;
             let main = module.units.last().unwrap().body as usize;
             let f = &mut module.functions[main];
             let fresh = f.nregs;
@@ -143,7 +147,7 @@ fn a_counted_value_in_a_register_heap_possible_leaves_out_stops_the_program() {
                                     op: quarz_ir::FastOp::Lt,
                                     lhs: obj,
                                     rhs: obj,
-                                    method: None,
+                                    method: lt,
                                 },
                             );
                             let line = b.lines[i];
@@ -405,10 +409,7 @@ fn an_int_operator_on_a_float_stops_the_program() {
         let methods = module.world.methods.clone();
         let mut changed = false;
         for inst in insts(&mut module) {
-            if let Inst::BinOp {
-                method: Some(m), ..
-            } = inst
-            {
+            if let Inst::BinOp { method: m, .. } = inst {
                 if methods[*m as usize].owner == float {
                     *m = int_plus;
                     changed = true;
