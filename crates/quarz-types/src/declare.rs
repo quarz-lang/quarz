@@ -6705,8 +6705,15 @@ impl<'ast> Declarer<'ast> {
                 ExprKind::FieldDecl(f) => {
                     if matches!(
                         self.world.class(id).kind,
-                        ClassKind::Data | ClassKind::Variant | ClassKind::Module | ClassKind::Main
+                        ClassKind::Data
+                            | ClassKind::Enum
+                            | ClassKind::Variant
+                            | ClassKind::Module
+                            | ClassKind::Main
                     ) {
+                        // (An enum has no fields, docs/01 §4: its variants'
+                        // constructors assign their headers' fields only,
+                        // #1314.)
                         self.error("fields can only be declared in classes", f.span);
                         continue;
                     }
