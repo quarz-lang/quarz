@@ -125,7 +125,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
     });
     native!(m, "String#each_char", |i, r, a| {
         if a.block.is_none() {
-            return enumerator(i, r, "each_char", vec![]);
+            return enumerator(i, r, "String#each_char", vec![]);
         }
         super::string::string_each_char(i, r, a)
     });

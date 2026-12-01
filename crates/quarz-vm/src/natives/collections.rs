@@ -184,7 +184,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
     native!(m, "Array.build", array_build);
     native!(m, "Array#each", |i, r, a| {
         if a.block.is_none() {
-            return super::numeric::enumerator(i, r, "each", vec![]);
+            return super::numeric::enumerator(i, r, "Array#each", vec![]);
         }
         array_each(i, r, a)
     });
@@ -951,7 +951,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
     // Range
     native!(m, "Range#each", |i, r, a| {
         if a.block.is_none() {
-            return super::numeric::enumerator(i, r, "each", vec![]);
+            return super::numeric::enumerator(i, r, "Range#each", vec![]);
         }
         range_each(i, r, a)
     });
@@ -1001,7 +1001,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
     });
     native!(m, "Range#step", |i, r, a| {
         if a.block.is_none() {
-            return super::numeric::enumerator(i, r, "step", a.pos.to_vec());
+            return super::numeric::enumerator(i, r, "Range#step", a.pos.to_vec());
         }
         range_step(i, r, a)
     });
@@ -1977,7 +1977,9 @@ fn enumerator_each(interp: &Interp, recv: &Value, args: Args) -> EvalResult {
         // A subclass's: by its `next`.
         return super::steps::each_by_next(interp, recv, &b);
     };
-    interp.send(&e.recv, &e.method, e.args.clone().into(), Some(b))
+    // (The method it was made from, by id: never another of the name,
+    // #1333.)
+    interp.send_by_id(&e.recv, e.source, e.args.clone().into(), Some(b))
 }
 
 fn enumerator_next(interp: &Interp, recv: &Value, _: Args) -> EvalResult {

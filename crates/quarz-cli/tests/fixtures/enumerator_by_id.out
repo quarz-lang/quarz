@@ -1,0 +1,24 @@
+[1, 2]
+[3]
+[1]
+false
+7
+[4, 4]
+[50, 50]
+[3, 2, 1]
+3
+1 2 1 #<Enumerator each>
+1 2 1 #<Enumerator each>
+1 3 1 #<Enumerator step>
+0 1 0 #<Enumerator times>
+1 2 1 #<Enumerator upto>
+3 2 3 #<Enumerator downto>
+1 3 1 #<Enumerator step>
+"a" "b" "a" #<Enumerator each_char>
+4 5 4 #<Enumerator each>
+6 7 6 #<Enumerator each>
+[8, 0] [9, 1] [8, 0] #<Enumerator each_with_index_pairs>
+[1, 2] [3] [1, 2] #<Enumerator each_slice>
+[1, 2] [2, 3] [1, 2] #<Enumerator each_cons>
+10
+20

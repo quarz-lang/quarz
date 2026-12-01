@@ -1382,7 +1382,10 @@ impl Interp {
             singletons,
         });
         let req_cmp = requirement(&program, program.world.builtin.comparable, "<=>");
-        let req_each = requirement(&program, program.world.builtin.enumerable, "each");
+        // (By its id, as the lowering resolved it, #1333.)
+        let req_each = (quarz_ir::STD_METHOD_IDS.iter())
+            .position(|e| e.0 == "Enumerable#each")
+            .and_then(|i| program.world.std_method_ids.get(i).copied());
         let mut hot = Hot::new();
         hot.const_ready = program.const_ready.as_ptr();
         let interp = std::rc::Rc::new(Interp {
@@ -3493,6 +3496,34 @@ impl Interp {
     /// `Enumerable#each`, the requirement `natives::collect` dispatches.
     pub(crate) fn req_each(&self) -> Option<MethodId> {
         self.req_each
+    }
+
+    /// The standard method `quarz_ir::STD_METHOD_IDS` names by `key`, as
+    /// the lowering resolved it (`RtWorld::std_method_ids`, #1333): what
+    /// the run time calls by id where it would otherwise look a name up. A
+    /// key the table does not have, or a module shipped without the ids,
+    /// is an internal error.
+    pub fn std_method(&self, key: &str) -> MethodId {
+        let i = (quarz_ir::STD_METHOD_IDS.iter())
+            .position(|e| e.0 == key)
+            .unwrap_or_else(|| panic!("internal error: `{key}` is not in STD_METHOD_IDS"));
+        *self.program.world.std_method_ids.get(i).unwrap_or_else(|| {
+            panic!("internal error: no id shipped for `{key}` (RtWorld::std_method_ids)")
+        })
+    }
+
+    /// Call method `source` (an id, such as `std_method`'s) on `recv`, as a
+    /// typed call through it dispatches (`resolve_dynamic`: the override
+    /// table and the witness record), never by name (#1333).
+    pub fn send_by_id(
+        &self,
+        recv: &Value,
+        source: MethodId,
+        args: ArgVec,
+        block: Option<Value>,
+    ) -> EvalResult {
+        let mid = self.resolve_dynamic(recv, source)?;
+        self.invoke(mid, recv.clone(), args, Vec::new(), block)
     }
 
     /// A conformance-gated send of a module's requirement (#599): `<=>`

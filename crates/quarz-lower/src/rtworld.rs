@@ -675,6 +675,7 @@ fn declared_rest(
             }
             None => world.include_overrides(),
         },
+        std_method_ids: std_method_ids(world),
         top,
         builtin,
         file_names: Vec::new(),
@@ -1007,4 +1008,38 @@ fn classes_in(t: &Type, self_class: Option<ClassId>, out: &mut Vec<ClassId>) {
         Type::Param(p) if *p == types::declare::SELF_PARAM => out.extend(self_class),
         Type::Nothing | Type::Void | Type::Param(_) | Type::Var(_) => {}
     }
+}
+
+/// `quarz_ir::STD_METHOD_IDS` resolved over the standard library's own
+/// declarations (the prelude's and the std modules', not an extension's
+/// or a program's): each key names exactly one method of its owner, of
+/// the name, taking a block or not as it says. Zero or several is an
+/// internal error naming the key (#1333): the run time calls these by id,
+/// never by name.
+pub fn std_method_ids(world: &World) -> Vec<MethodId> {
+    let std = |file: u32| file == 0 || world.std_files.contains(&file);
+    quarz_ir::STD_METHOD_IDS
+        .iter()
+        .map(|&(key, owner, name, block)| {
+            let owners: Vec<ClassId> = (world.classes.iter())
+                .filter(|c| c.name == owner && std(c.file))
+                .map(|c| c.id)
+                .collect();
+            let found: Vec<MethodId> = (owners.iter())
+                .flat_map(|&c| world.class(c).methods.get(name).into_iter().flatten().copied())
+                .filter(|&m| {
+                    let m = world.method(m);
+                    !m.singleton && m.extension.is_none() && std(m.file) && m.block.is_some() == block
+                })
+                .collect();
+            match found.as_slice() {
+                [m] => *m,
+                _ => panic!(
+                    "internal error: `{key}` stands for {} method(s) `{owner}#{name}`{} of the standard library, not one",
+                    found.len(),
+                    if block { " taking a block" } else { "" }
+                ),
+            }
+        })
+        .collect()
 }

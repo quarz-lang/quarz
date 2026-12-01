@@ -408,14 +408,15 @@ pub fn native_calls_decided(key: &str) -> Option<&'static [&'static str]> {
             &["each", "<=>", "succ"]
         }
         // (An enumerator drives the method it was made for on its
-        // receiver, by name: one of `ENUMERATOR_CALLS`' first nine, the
-        // only ones natives make enumerators of.
+        // receiver, by id (`STD_METHOD_IDS`, #1333): one of
+        // `ENUMERATOR_CALLS`' first nine, the only ones natives make
+        // enumerators of, or an override of it, which this keeps by name.
         // `natives/collections.rs`' `enumerator_each`:
-        // `interp.send(&e.recv, &e.method, ..)`; `next`, `peek`, `rewind`
-        // and `size` the same through `natives/steps.rs` and `collect`,
-        // which also send `next` and `rewind` to a source that defines
-        // them (a subclass of `Enumerator`); `with_index` also calls its
-        // block, #394.)
+        // `interp.send_by_id(&e.recv, e.source, ..)`; `next`, `peek`,
+        // `rewind` and `size` the same through `natives/steps.rs` and
+        // `collect`, which also call `Enumerator#next` and `#rewind` by id
+        // on a subclass of `Enumerator` (its overrides); `with_index` also
+        // calls its block, #394.)
         ("Enumerator", "each" | "next" | "peek" | "rewind" | "size" | "with_index") => {
             ENUMERATOR_CALLS
         }

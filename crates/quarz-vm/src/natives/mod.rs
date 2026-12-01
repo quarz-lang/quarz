@@ -1149,10 +1149,11 @@ mod compile_time_tests {
     /// The scan sees a name written as a literal in a call of one of
     /// `BY_NAME`, the `Interp` methods that dispatch, or look up to
     /// dispatch, by a name given as `&str`. It does not see a name passed
-    /// through a `const` or a variable: the two places that send such a
-    /// name are the methods enumerators are made for, which an enumerator
-    /// holds (`collections::enumerator_each`, `steps::start`), reached only
-    /// from the `Enumerator` natives, which `ENUMERATOR_CALLS` covers.
+    /// through a `const` or a variable, nor a call by id: an enumerator's
+    /// source, and `next`/`rewind` on a subclass of `Enumerator`, are
+    /// called by the id `quarz_ir::STD_METHOD_IDS` gives (`send_by_id`,
+    /// #1333), reaching the overrides of those methods, whose names
+    /// `ENUMERATOR_CALLS` keeps for the `Enumerator` natives.
     /// `Interp::invoke` takes a `MethodId`, found by one of these
     /// (`has_user_method`), so it carries no name of its own.
     /// `call_named` is given the name a method object holds (`vm.rs`, a
@@ -1161,9 +1162,6 @@ mod compile_time_tests {
     fn a_rare_name_is_sent_only_from_its_places() {
         const PLACES: &[(&str, &str, &str)] = &[
             ("status", "natives/io.rs", "Process::Output#success?"),
-            ("next", "natives/steps.rs", "step"),
-            ("next", "natives/steps.rs", "each_by_next"),
-            ("rewind", "natives/steps.rs", "rewind"),
             ("succ", "natives/collections.rs", "date_next"),
             ("to_json", "natives/json.rs", "generate"),
         ];

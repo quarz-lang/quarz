@@ -18,16 +18,16 @@ use super::{block, collect, int, string};
 pub fn register(m: &mut super::Registry<NativeFn>) {
     // Enumerable: enumerators for the blockless forms.
     native!(m, "Enumerable#to_enum", |i, r, _| {
-        enumerator(i, r, "each", vec![])
+        enumerator(i, r, "Enumerable#to_enum", vec![])
     });
     native!(m, "Enumerable#map", |i, r, _| enumerator(
         i,
         r,
-        "each",
+        "Enumerable#map",
         vec![]
     ));
     native!(m, "Enumerable#each_with_index", |i, r, _| {
-        enumerator(i, r, "each_with_index_pairs", vec![])
+        enumerator(i, r, "Enumerable#each_with_index", vec![])
     });
     native!(
         m,
@@ -50,13 +50,13 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         if int(i, a.arg(0), "size")? <= 0 {
             return Err(i.err_arg("invalid size"));
         }
-        enumerator(i, r, "each_slice", a.pos.to_vec())
+        enumerator(i, r, "Enumerable#each_slice", a.pos.to_vec())
     });
     native!(m, "Enumerable#each_cons", |i, r, a| {
         if int(i, a.arg(0), "size")? <= 0 {
             return Err(i.err_arg("invalid size"));
         }
-        enumerator(i, r, "each_cons", a.pos.to_vec())
+        enumerator(i, r, "Enumerable#each_cons", a.pos.to_vec())
     });
 
     // Enumerator

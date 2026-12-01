@@ -762,13 +762,16 @@ pub(super) fn int_pow_mod(interp: &Interp, recv: &Value, args: Args) -> EvalResu
 pub(super) fn enumerator(
     interp: &Interp,
     recv: &Value,
-    method: &str,
+    maker: &str,
     args: Vec<Value>,
 ) -> EvalResult {
-    let _ = interp;
+    // (The method it iterates, by id: its maker's standard source, #1333.)
+    let source = interp.std_method(maker);
+    let name: Rc<str> = Rc::from(interp.program.method(source).name.as_str());
     Ok(Value::Enumerator(Rc::new(EnumeratorVal::new(
         recv.clone(),
-        Rc::from(method),
+        source,
+        name,
         args,
     ))))
 }
@@ -776,7 +779,7 @@ pub(super) fn enumerator(
 fn int_times(interp: &Interp, recv: &Value, args: Args) -> EvalResult {
     let n = int(interp, recv, "Int")?;
     let Some(b) = args.block else {
-        return enumerator(interp, recv, "times", vec![]);
+        return enumerator(interp, recv, "Int#times", vec![]);
     };
     super::each_value(interp, (0..n).map(Value::Int), &b)?;
     Ok(Value::Nil)
@@ -784,7 +787,7 @@ fn int_times(interp: &Interp, recv: &Value, args: Args) -> EvalResult {
 
 fn int_upto(interp: &Interp, recv: &Value, args: Args) -> EvalResult {
     if args.block.is_none() {
-        return enumerator(interp, recv, "upto", args.pos.to_vec());
+        return enumerator(interp, recv, "Int#upto", args.pos.to_vec());
     }
     let from = int(interp, recv, "Int")?;
     let to = int(interp, args.arg(0), "limit")?;
@@ -795,7 +798,7 @@ fn int_upto(interp: &Interp, recv: &Value, args: Args) -> EvalResult {
 
 fn int_downto(interp: &Interp, recv: &Value, args: Args) -> EvalResult {
     if args.block.is_none() {
-        return enumerator(interp, recv, "downto", args.pos.to_vec());
+        return enumerator(interp, recv, "Int#downto", args.pos.to_vec());
     }
     let from = int(interp, recv, "Int")?;
     let to = int(interp, args.arg(0), "limit")?;
@@ -806,7 +809,7 @@ fn int_downto(interp: &Interp, recv: &Value, args: Args) -> EvalResult {
 
 fn int_step(interp: &Interp, recv: &Value, args: Args) -> EvalResult {
     if args.block.is_none() {
-        return enumerator(interp, recv, "step", args.pos.to_vec());
+        return enumerator(interp, recv, "Int#step", args.pos.to_vec());
     }
     let from = int(interp, recv, "Int")?;
     let limit = int(interp, args.arg(0), "limit")?;
