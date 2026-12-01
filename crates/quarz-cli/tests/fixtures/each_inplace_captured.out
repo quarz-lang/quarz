@@ -1,0 +1,37 @@
+["x1", "x2", "x3"]
+["y1", "y2"]
+["f7", "f8"]
+[10, 20, 30]
+[100, 300]
+plain
+  end of plain1
+  drop plain1
+  end of plain2
+  drop plain2
+  => done plain
+next
+  drop next1
+  end of next2
+  drop next2
+  => done next
+break
+  drop break1
+  => done break
+return
+  end of return1
+  drop return1
+  drop return2
+  => returned return2
+rescued
+  rescued in rescued1
+  end of rescued1
+  drop rescued1
+  end of rescued2
+  drop rescued2
+  => done rescued
+raise
+  end of raise1
+  drop raise1
+  drop raise2
+  raised boom 2
+0
