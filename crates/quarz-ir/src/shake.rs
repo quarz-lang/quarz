@@ -1063,6 +1063,21 @@ pub fn shake(module: &mut Module) -> usize {
 
 #[cfg(test)]
 mod tests {
+    /// What the run time calls by id (`crate::STD_METHOD_IDS`, #1333) is
+    /// kept by name here: every name of the table is one the `Enumerator`
+    /// natives keep (`ENUMERATOR_CALLS`), so an override of a source
+    /// survives in a compiled program; a source added to the table without
+    /// its name here fails.
+    #[test]
+    fn the_names_called_by_id_are_kept() {
+        for (key, _, name, _) in crate::STD_METHOD_IDS {
+            assert!(
+                super::ENUMERATOR_CALLS.contains(name),
+                "`{key}` calls `{name}` by id, which ENUMERATOR_CALLS does not keep"
+            );
+        }
+    }
+
     use super::native_calls;
 
     #[test]

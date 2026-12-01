@@ -1138,6 +1138,61 @@ mod compile_time_tests {
         }
     }
 
+    /// Every maker of an `Enumerator` (a call of `numeric::enumerator` with
+    /// its native's key) names a key of `quarz_ir::STD_METHOD_IDS`, whose
+    /// id it iterates (#1333), and every maker key of the table is used:
+    /// a new maker fails here until it is listed with its source.
+    #[test]
+    fn every_enumerator_maker_is_in_the_table() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/natives");
+        let mut used: Vec<String> = Vec::new();
+        for e in std::fs::read_dir(&dir).unwrap() {
+            let path = e.unwrap().path();
+            let text = std::fs::read_to_string(&path).unwrap();
+            // (`enumerator(i, r, "Key", ...)`, the key the first string.)
+            for (at, _) in text.match_indices("enumerator(") {
+                // (Not a definition, nor a comment's mention.)
+                let line_start = text[..at].rfind('\n').map_or(0, |n| n + 1);
+                if text[..at].ends_with("fn ")
+                    || text[line_start..at].trim_start().starts_with("//")
+                {
+                    continue;
+                }
+                // (A call: `enumerator(` after no identifier character, then
+                // two plain arguments and the key, `enumerator(i, r, "Key"`.)
+                let before = text[..at].chars().last();
+                if before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '"') {
+                    continue;
+                }
+                let rest = &text[at + "enumerator(".len()..];
+                let Some(q) = rest.find('"') else { continue };
+                let args = &rest[..q];
+                if q > 60 || args.matches(',').count() != 2 || args.contains(['(', ')', '"', '\''])
+                {
+                    continue;
+                }
+                let key: String = rest[q + 1..].chars().take_while(|c| *c != '"').collect();
+                used.push(key);
+            }
+        }
+        assert!(!used.is_empty(), "no maker found: the scan is wrong");
+        let keys: Vec<&str> = quarz_ir::STD_METHOD_IDS.iter().map(|e| e.0).collect();
+        for k in &used {
+            assert!(
+                keys.contains(&k.as_str()),
+                "`{k}` makes an enumerator but is not in quarz_ir::STD_METHOD_IDS: list it with the method it iterates"
+            );
+        }
+        // (The table's other keys are what the run time calls by id itself.)
+        let not_makers = ["Enumerable#each", "Enumerator#next", "Enumerator#rewind"];
+        for k in keys.iter().filter(|k| !not_makers.contains(k)) {
+            assert!(
+                used.iter().any(|u| u == k),
+                "`{k}` in STD_METHOD_IDS makes no enumerator"
+            );
+        }
+    }
+
     /// The names of `shake::NATIVE_NAMES` beyond the common ones
     /// (`COMMON_CALLS`, which any native not read key by key is taken to
     /// call) are sent from these places only, by a literal name, and
