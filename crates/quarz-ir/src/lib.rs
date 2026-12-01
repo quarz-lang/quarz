@@ -637,42 +637,73 @@ pub const KEEPS_NO_BLOCK: &[&str] = &[
 ];
 
 /// What the run time calls by method id where it used to call by name
-/// (#1333): for each key, the standard library's method `(owner, name,
-/// whether it takes a block)` it stands for. A maker of an `Enumerator`
+/// (#1333): for each key, the standard library's method `(the std module
+/// declaring it, owner, name, whether it takes a block)` it stands for. A maker of an `Enumerator`
 /// (`Array#each` without a block, `Enumerable#each_slice(n)`, ...) iterates
 /// its source by that method's id, dispatched as a typed call is
 /// (`Interp::resolve_dynamic`), never by name: a class's own overload of
 /// the name, which the checker did not choose, is never reached. The
 /// lowering resolves each entry once over the standard library's own
 /// declarations (`quarz_lower::rtworld::std_method_ids`): exactly one
-/// method, or the lowering fails naming the key; and ships the ids
-/// (`RtWorld::std_method_ids`). `Enumerator#next`/`#rewind` and
+/// method, or the lowering fails naming the key; none at all only for an
+/// entry of a std module the program does not load (no class of the
+/// owner's name in the standard library), which is absent; and ships the
+/// ids (`RtWorld::std_method_ids`). `Enumerator#next`/`#rewind` and
 /// `Enumerable#each` (the requirement natives iterate an `Enumerable`
 /// through) are here for the same reason.
-pub const STD_METHOD_IDS: &[(&str, &str, &str, bool)] = &[
+pub const STD_METHOD_IDS: &[(&str, &str, &str, &str, bool)] = &[
     // The makers of an `Enumerator`: the method it iterates.
-    ("Array#each", "Array", "each", true),
-    ("Range#each", "Range", "each", true),
-    ("Range#step", "Range", "step", true),
-    ("Int#times", "Int", "times", true),
-    ("Int#upto", "Int", "upto", true),
-    ("Int#downto", "Int", "downto", true),
-    ("Int#step", "Int", "step", true),
-    ("String#each_char", "String", "each_char", true),
-    ("Enumerable#to_enum", "Enumerable", "each", true),
-    ("Enumerable#map", "Enumerable", "each", true),
+    ("Array#each", "prelude", "Array", "each", true),
+    ("Range#each", "prelude", "Range", "each", true),
+    ("Range#step", "prelude", "Range", "step", true),
+    ("Int#times", "prelude", "Int", "times", true),
+    ("Int#upto", "prelude", "Int", "upto", true),
+    ("Int#downto", "prelude", "Int", "downto", true),
+    ("Int#step", "prelude", "Int", "step", true),
+    ("String#each_char", "prelude", "String", "each_char", true),
+    ("Enumerable#to_enum", "prelude", "Enumerable", "each", true),
+    ("Enumerable#map", "prelude", "Enumerable", "each", true),
     (
         "Enumerable#each_with_index",
+        "prelude",
         "Enumerable",
         "each_with_index_pairs",
         true,
     ),
-    ("Enumerable#each_slice", "Enumerable", "each_slice", true),
-    ("Enumerable#each_cons", "Enumerable", "each_cons", true),
+    (
+        "Enumerable#each_slice",
+        "prelude",
+        "Enumerable",
+        "each_slice",
+        true,
+    ),
+    (
+        "Enumerable#each_cons",
+        "prelude",
+        "Enumerable",
+        "each_cons",
+        true,
+    ),
     // What the run time calls on an `Enumerable` or an `Enumerator`.
-    ("Enumerable#each", "Enumerable", "each", true),
-    ("Enumerator#next", "Enumerator", "next", false),
-    ("Enumerator#rewind", "Enumerator", "rewind", false),
+    ("Enumerable#each", "prelude", "Enumerable", "each", true),
+    ("Enumerator#next", "prelude", "Enumerator", "next", false),
+    (
+        "Enumerator#rewind",
+        "prelude",
+        "Enumerator",
+        "rewind",
+        false,
+    ),
+    // What the run time calls on an object or a value of a module (#1333,
+    // PR 2): `Object`'s methods an override replaces, `Comparable`'s
+    // requirement, and a date's order and successor over a date range.
+    ("Object#==", "prelude", "Object", "==", false),
+    ("Object#===", "prelude", "Object", "===", false),
+    ("Object#to_s", "prelude", "Object", "to_s", false),
+    ("Object#inspect", "prelude", "Object", "inspect", false),
+    ("Comparable#<=>", "prelude", "Comparable", "<=>", false),
+    ("Date#<=>", "prelude", "Date", "<=>", false),
+    ("Date#succ", "prelude", "Date", "succ", false),
 ];
 
 /// Operators of `Int` and `Float` with an inline implementation.
@@ -2281,9 +2312,10 @@ pub struct RtWorld {
     /// module with what implements it later.
     #[serde(default)]
     pub include_overrides: Vec<(ClassId, MethodId, MethodId)>,
-    /// The ids of `STD_METHOD_IDS`, in its order (#1333).
+    /// The ids of `STD_METHOD_IDS`, in its order (#1333): `None` for an
+    /// entry of a std module the program does not load.
     #[serde(default)]
-    pub std_method_ids: Vec<MethodId>,
+    pub std_method_ids: Vec<Option<MethodId>>,
     /// Top-level classes and modules by name.
     #[serde(serialize_with = "sorted")]
     pub top: HashMap<String, ClassId>,

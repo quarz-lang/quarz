@@ -1,0 +1,53 @@
+# #1333 (PR 2): what the run time calls on an object (`==`, `===`, `<=>`,
+# `to_s`, `inspect`) and over a range of dates (`<=>`, `succ`) is the
+# standard method's override, by id, never a method of the name the
+# checker did not pair with it (an overload), whatever their order.
+
+# `==` (and `===`) take one `Object` parameter (an overload of another
+# type is refused by the checker): the override is what `values_equal`
+# (array equality, `include?`) and a `case`/`when` run.
+class Pt
+  @x: Int
+  def initialize(@x: Int); end
+  def x -> Int = @x
+  override def ==(other: Object) -> Bool = other.is_a?(Pt) && other.x == @x
+  override def hash -> Int = @x
+end
+p [Pt.new(1)] == [Pt.new(1)], [Pt.new(2)].include?(Pt.new(2))
+
+class Even
+  override def ===(other: Object) -> Bool = other.is_a?(Int) && other % 2 == 0
+end
+[3, 4].each do |n|
+  case n
+  when Even.new then puts "#{n} even"
+  else puts "#{n} odd"
+  end
+end
+
+# `<=>`: sorting a `Comparable` uses its requirement's implementation.
+class Ver
+  include Comparable[Ver]
+  @n: Int
+  def initialize(@n: Int); end
+  def n -> Int = @n
+  def <=>(s: String) -> Int
+    puts "overload <=> called"
+    0
+  end
+  def <=>(other: Ver) -> Int = @n <=> other.n
+  override def to_s -> String = "v#{@n}"
+end
+puts [Ver.new(3), Ver.new(1), Ver.new(2)].sort.join(",")
+
+# `to_s` and `inspect`: an override is used.
+class Named
+  override def to_s -> String = "named"
+  override def inspect -> String = "<Named>"
+end
+puts "#{Named.new}"
+p Named.new
+
+# A range of dates steps and covers as before.
+r = Date.parse("2026-02-27")..Date.parse("2026-03-02")
+p r.to_a.map(&:to_s), r.include?(Date.parse("2026-03-01"))

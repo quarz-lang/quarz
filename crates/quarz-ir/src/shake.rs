@@ -110,14 +110,15 @@ pub const NATIVE_NAMES: &[&str] = &[
 /// `compare`, the keys' `==` and `hash`, `natives::collect`'s `each`).
 /// The other names of `NATIVE_NAMES` are sent from a few places only,
 /// each attributed to the natives that reach it (#394, decided
-/// 2026-11-22): `status` (`Process::Output#success?`), `next` and
-/// `rewind` (the `Enumerator` natives, `natives/steps.rs`), `succ` (a
-/// range of dates stepped: the `Range` natives, `Enumerable`'s ordering
-/// ones and the `Enumerator` ones, `natives/collections.rs`' `date_next`),
-/// `to_json` (`JSON.generate`, `pretty_generate`) and the methods
-/// enumerators are made for (the `Enumerator` natives). quarz-vm's
-/// `natives::a_rare_name_is_sent_only_from_its_places` refuses a send of
-/// one of them anywhere else.
+/// 2026-11-22): `status` (`Process::Output#success?`), `to_json`
+/// (`JSON.generate`, `pretty_generate`); and, called by id (#1333),
+/// `next` and `rewind` (the `Enumerator` natives, `natives/steps.rs`),
+/// `succ` (a range of dates stepped: the `Range` natives, `Enumerable`'s
+/// ordering ones and the `Enumerator` ones, `natives/collections.rs`'
+/// `date_next`) and the methods enumerators are made for (the
+/// `Enumerator` natives). quarz-vm's
+/// `natives::a_rare_name_is_sent_only_from_its_places` refuses a send by
+/// name of one of them anywhere else.
 pub const COMMON_CALLS: &[&str] = &["to_s", "inspect", "==", "hash", "<=>", "each"];
 
 /// What an enumerator's natives reach: the method it was made for, one of
@@ -126,8 +127,9 @@ pub const COMMON_CALLS: &[&str] = &["to_s", "inspect", "==", "hash", "<=>", "eac
 /// `Enumerator#next`/`#rewind` on a subclass of `Enumerator`, all called
 /// by id (`crate::STD_METHOD_IDS`, #1333) and kept here by name with
 /// their overrides (`tests::the_names_called_by_id_are_kept`); and, over
-/// a range of dates, `succ` and `<=>`, still sent by name
-/// (`natives/steps.rs`' `start` and `step`, `collections::date_next`).
+/// a range of dates, `Date#succ` and `#<=>`, by id too
+/// (`collections::date_within`/`date_next`, which `natives/steps.rs`'
+/// `start` and `step` reach).
 const ENUMERATOR_CALLS: &[&str] = &[
     "each",
     "each_char",
@@ -1065,16 +1067,17 @@ pub fn shake(module: &mut Module) -> usize {
 #[cfg(test)]
 mod tests {
     /// What the run time calls by id (`crate::STD_METHOD_IDS`, #1333) is
-    /// kept by name here: every name of the table is one the `Enumerator`
-    /// natives keep (`ENUMERATOR_CALLS`), so an override of a source
-    /// survives in a compiled program; a source added to the table without
-    /// its name here fails.
+    /// kept by name here: every name of the table is one the run time's
+    /// own calls (`RUNTIME_NAMES`) or the `Enumerator` natives
+    /// (`ENUMERATOR_CALLS`) keep, so an override of it survives in a
+    /// compiled program; an entry added to the table without its name in
+    /// either fails.
     #[test]
     fn the_names_called_by_id_are_kept() {
-        for (key, _, name, _) in crate::STD_METHOD_IDS {
+        for (key, _, _, name, _) in crate::STD_METHOD_IDS {
             assert!(
-                super::ENUMERATOR_CALLS.contains(name),
-                "`{key}` calls `{name}` by id, which ENUMERATOR_CALLS does not keep"
+                super::RUNTIME_NAMES.contains(name) || super::ENUMERATOR_CALLS.contains(name),
+                "`{key}` calls `{name}` by id, which neither RUNTIME_NAMES nor ENUMERATOR_CALLS keeps"
             );
         }
     }
