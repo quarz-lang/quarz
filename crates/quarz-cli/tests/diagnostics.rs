@@ -4636,6 +4636,43 @@ fn a_kept_block_pair_stops_the_program_before_it_runs() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// #1322, the third review's hole: the method that keeps its block is the
+/// standard library's (a class's, `Logger#with_fields`, from a module;
+/// a module's class method, `Signal.trap`), and the `&:` declaration and
+/// the class pairing them are the program's. Refused by `quarz check`
+/// (the check runs whatever the program declares itself).
+#[test]
+fn a_standard_keeper_under_a_programs_anonymous_declaration_is_refused() {
+    let dir = std::env::temp_dir().join(format!("quarz-1322-std-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, src, want) in [
+        (
+            "log.qz",
+            "require \"logger\"\nmodule Req\n  abstract def with_fields(&: shareable () -> Hash[Symbol, Object]) -> Logger\nend\nclass MyLog < Logger\n  include Req\nend\n",
+            "log.qz:5:1: error: `MyLog` gets `Req#with_fields`, which only yields to its block (`&:`), and its implementation is `Logger#with_fields`, which keeps it (`&blk`)",
+        ),
+        (
+            "trap.qz",
+            "module Req\n  abstract def self.trap(name: String, &: shareable () -> Void) -> Void\nend\nclass C\n  include Req\n  include Signal\nend\n",
+            "trap.qz:4:1: error: `C` gets `Req.trap`, which only yields to its block (`&:`), and its implementation is `Signal.trap`, which keeps it (`&handler`)",
+        ),
+    ] {
+        let path = dir.join(name);
+        std::fs::write(&path, src).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+            .arg("check")
+            .arg(&path)
+            .current_dir(&dir)
+            .env("QUARZ_NO_CACHE", "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{name}: {stderr}");
+        assert!(stderr.contains(want), "{name}: {stderr}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// #1075, #1085: `when p` is `p === subject`. A class's `===` takes one
 /// `Object` and returns `Bool`, the class side's cannot be defined, an
 /// extension's is not what `when` (or `in`) calls, and a procedure-typed

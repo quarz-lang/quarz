@@ -3347,7 +3347,10 @@ fn an_inherited_method_keeping_its_block_implements_no_anonymous_one() {
 /// class). The expected verdict is derived from the order of resolution,
 /// not from a run: a concrete `&:` method that comes first is the
 /// implementation (accepted); otherwise the keeping method implements it
-/// (refused). Skipped here, tested elsewhere: an extension in another
+/// (refused). Skipped here, tested elsewhere: the keeper being the
+/// standard library's, a class's or a module's (`diagnostics.rs`,
+/// `a_standard_keeper_under_a_programs_anonymous_declaration_is_refused`,
+/// which loads a std module); an extension in another
 /// cog, and a subclass in another cog (`cogs.rs`,
 /// `a_cog_class_keeping_its_block_implements_no_anonymous_method_elsewhere`);
 /// a `static`-generated method, which cannot take a block (`def_method`'s

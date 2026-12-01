@@ -4857,25 +4857,25 @@ impl<'ast> Declarer<'ast> {
     /// where it is made: at the method when the override table pairs it
     /// (its owner made it), else at the extension whose conformance it
     /// is, else at each class that has it and whose ancestors do not. It
-    /// runs once, after the declarations: the `static` statements add no
+    /// runs once, after the declarations, always (no skip is exact, see
+    /// below): the `static` statements add no
     /// pair (they make no class and no include, and a method they generate
     /// takes no block, docs/14 §5). The other half of the rule, an
     /// extension's own method merely hiding another, is bound statically,
     /// never dispatched: `check_extensions_kept_blocks`.
     fn check_kept_block_pairs(&mut self) {
         let w = &self.world;
+        // (An instance `initialize` is never dispatched in the place of
+        // another; what `new` on `Self` reaches is `initialize_fits`' rule,
+        // #1328.) No skip: the standard library always has methods that may
+        // keep their block, which a program's class may pair with its own
+        // `&:` declaration (a `Logger` subclass including a module whose
+        // `with_fields` only yields), so no cheaper exact test exists; #1329
+        // makes the standard library's part of the tables once.
         let keeping: HashSet<MethodId> = (w.methods.iter())
             .filter(|m| m.may_keep_block() && !(m.name == "initialize" && !m.singleton))
             .map(|m| m.id)
             .collect();
-        // (Only the standard library's methods and extensions: its own
-        // pairs are none, and the tables are not built for nothing.)
-        let std = |f: u32| f == 0 || w.std_files.contains(&f);
-        let relevant = keeping.iter().any(|&m| !std(w.method(m).file))
-            || (w.extensions.iter()).any(|e| !e.includes.is_empty() && !std(e.file));
-        if !relevant {
-            return;
-        }
         let table = w.override_table();
         let mut all =
             w.dispatch_pairs_over(&table, &w.include_overrides(), &w.class_include_overrides());
