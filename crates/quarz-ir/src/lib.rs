@@ -487,11 +487,12 @@ pub const BLOCK_ONLY_DURING_CALL: &[&str] =
 
 /// The standard library's natives declared with an anonymous block (`&:`),
 /// each read and found to keep no reference to its block beyond its call
-/// (#1299; a cog's are not here, #1323): it
+/// (#1299): it
 /// stores it in no value, receiver, error, registry or task that outlives
 /// the call, and hands it only to code that keeps none either. The
 /// checker trusts a `&:` native not to keep its block
-/// (`MethodInfo::may_keep_block`); a test (`quarz-cli`'s `builtins.rs`,
+/// (`MethodInfo::may_keep_block`), and refuses `&:` on any native not
+/// listed here, a cog's included (#1323); a test (`quarz-cli`'s `builtins.rs`,
 /// over the methods the checker declares) fails
 /// for a native declared `&:` that is not here, and for one here that is
 /// not declared so. `BLOCK_ONLY_DURING_CALL` (below, the stricter list

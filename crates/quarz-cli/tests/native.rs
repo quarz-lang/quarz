@@ -1637,6 +1637,26 @@ fn a_cogs_native_def_is_checked() {
             "module Bad\n  native def self.f(x: Int) -> Int\n  native def self.f(x: String) -> Int\nend\n",
             "a cog's native method has no overloads: `Bad.f` is declared twice",
         ),
+        // An anonymous block (#1323): only the standard natives read for it
+        // (`quarz_ir::KEEPS_NO_BLOCK`) may declare one.
+        (
+            "module Bad\n  native def self.f(&: (Int) -> Void) -> Void\nend\n",
+            "`Bad.f` is a native with an anonymous block (`&:`), which only the standard natives read for it may declare (`quarz_ir::KEEPS_NO_BLOCK`): name the block (`&blk`), so that callers treat it as one the native may keep",
+        ),
+        // Named, it is one the native may keep: a method declared `&:`
+        // cannot pass its own on to it, nor implement a `&:` method by it.
+        (
+            "module Ok\n  native def self.walk(&blk: (Int) -> Void) -> Void\nend\ndef fwd(&: (Int) -> Void) -> Void = Ok.walk(&)\n",
+            "the method's block (`&`) cannot be passed to `walk`, which may keep it",
+        ),
+        (
+            "class Box\n  include Enumerable[Int]\n  native def each(&blk: (Int) -> Void) -> Void\nend\n",
+            "`each` cannot keep its block (`&blk`): `Enumerable#each`, which it overrides, only yields to it (`&:`), and callers rely on that",
+        ),
+        (
+            "module Ok\n  native def self.walk(&blk: (Int) -> Void) -> Void\nend\nclass Box\n  include Enumerable[Int]\n  def each(&: (Int) -> Void)\n    Ok.walk { |x| yield(x) }\n  end\nend\n",
+            "`yield` in a closure that may run later",
+        ),
     ] {
         let dir = fixture("decl", &[("bad.qz", decl)]);
         let (ok, _, err) = quarz(&dir, &["check"], &[]);
@@ -1750,4 +1770,16 @@ fn a_cogs_native_def_is_checked() {
         err.contains("`native def` is for the standard library: a method of a program or a cog is written in Quarz, with a body"),
         "{err}"
     );
+    // Accepted: a named block given a literal block, and an `Enumerable`
+    // whose `each` yields what a native returns (the form docs/15 gives).
+    let dir = fixture(
+        "decl-ok",
+        &[(
+            "ok.qz",
+            "module Ok\n  native def self.walk(&blk: (Int) -> Void) -> Void\n  native def self.items -> Array[Int]\nend\ndef use\n  Ok.walk { |x| p x }\nend\nclass Box\n  include Enumerable[Int]\n  def each(&: (Int) -> Void)\n    Ok.items.each { |x| yield(x) }\n  end\nend\n",
+        )],
+    );
+    let (ok, _, err) = quarz(&dir, &["check"], &[]);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(ok, "{err}");
 }
