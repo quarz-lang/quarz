@@ -951,6 +951,33 @@ fn a_class_cannot_redeclare_an_inherited_field() {
     ok("class A\n  @x: Int\n  def initialize(@x: Int); end\nend\nclass B < A\n  @y: Int\n  def initialize(@y: Int); super(y); end\nend\nclass C < A\n  @y: String\n  def initialize(@y: String); super(1); end\nend\nB.new(1)\nC.new(\"s\")");
 }
 
+/// #1314: an enum has no fields (docs/01 §3): its variants' constructors
+/// assign their headers' fields only, so a field in its body would be
+/// left unassigned, ahead of theirs. Refused as in a module or `data`.
+#[test]
+fn an_enum_declares_no_field() {
+    err_at(
+        "enum E\n  @e: Int\n  variant A(x: Int)\nend",
+        "fields can only be declared in classes",
+        2,
+    );
+    // With an initializer, or `var`, alike; and with field-less variants.
+    err(
+        "enum E\n  @e: Int = 7\n  variant A(x: Int)\nend",
+        "fields can only be declared in classes",
+    );
+    err(
+        "enum E\n  var @n: Int = 0\n  variant A(x: Int)\nend",
+        "fields can only be declared in classes",
+    );
+    err(
+        "enum E\n  @e: Int = 0\n  variant A\n  variant B\nend",
+        "fields can only be declared in classes",
+    );
+    // The variants' own fields, and methods reading them, are fine.
+    ok("enum E\n  variant A(x: Int)\n  variant B\n  def size -> Int\n    case self\n    in A(x:) then x\n    else 0\n    end\n  end\nend\np E::A.new(5).size");
+}
+
 #[test]
 fn protected_methods() {
     // As in Ruby: callable on another receiver only from an instance of
