@@ -875,6 +875,49 @@ fn classes_and_fields() {
     );
 }
 
+/// #1311: an `@x` parameter of `initialize` stores its value in the field,
+/// so its type must be one the field holds, as for `@x = x`: a subtype is
+/// accepted, another type refused at the parameter.
+#[test]
+fn a_field_parameter_takes_a_type_its_field_holds() {
+    // The issue's reproducer: a `String` into an `Int` field.
+    err_at(
+        "class A\n  @x: Int\n  def initialize(@x: String); end\n  def x -> Int = @x\nend\np A.new(\"hi\").x + 1",
+        "cannot assign String to `@x` of type Int (the field `A` declares)",
+        3,
+    );
+    // A subtype: `Int` into `Int?`, a subclass into its superclass, a
+    // class into a module it includes, a generic class's parameter type.
+    ok("module Named\n  def label -> String = \"n\"\nend\nclass Shape\nend\nclass Circle < Shape\n  include Named\nend\nclass A\n  @a: Int?\n  @s: Shape\n  @n: Named\n  def initialize(@a: Int, @s: Circle, @n: Circle); end\nend\nclass Box[T]\n  @v: T\n  @w: Array[T]\n  def initialize(@v: T, @w: Array[T]); end\nend\nA.new(1, Circle.new, Circle.new)\nBox.new(1, [2])");
+    // Not a subtype: a wider type, a concrete type for a type parameter.
+    err(
+        "class N\n  @c: Int\n  def initialize(@c: Int?); end\nend",
+        "cannot assign Int? to `@c` of type Int (the field `N` declares)",
+    );
+    err(
+        "class Box[T]\n  @v: T\n  def initialize(@v: Int); end\nend",
+        "cannot assign Int to `@v` of type T (the field `Box` declares)",
+    );
+    // An inherited field, with the superclass's type arguments: the
+    // message names the class that declares it.
+    ok("class Base\n  @x: Int?\n  def initialize(@x: Int?); end\nend\nclass Sub < Base\n  def initialize(@x: Int); end\nend\nSub.new(3)");
+    err(
+        "class Base\n  @x: Int\n  def initialize(@x: Int); end\nend\nclass Sub < Base\n  def initialize(@x: String); super(1); end\nend",
+        "cannot assign String to `@x` of type Int (the field `Base` declares)",
+    );
+    ok("class Base[T]\n  @x: T\n  def initialize(@x: T); end\nend\nclass Sub < Base[Int]\n  def initialize(@x: Int); end\nend\nSub.new(3)");
+    err(
+        "class Base[T]\n  @x: T\n  def initialize(@x: T); end\nend\nclass Sub < Base[Int]\n  def initialize(@x: String); end\nend",
+        "cannot assign String to `@x` of type Int (the field `Base` declares)",
+    );
+    // A parameter without a type takes its default's literal type, which
+    // is checked the same way (one with neither is refused already).
+    err(
+        "class D\n  @s: String\n  def initialize(@s = 3); end\nend",
+        "cannot assign Int to `@s` of type String (the field `D` declares)",
+    );
+}
+
 #[test]
 fn protected_methods() {
     // As in Ruby: callable on another receiver only from an instance of
