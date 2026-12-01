@@ -13,7 +13,7 @@
 class W
   var @log: Array[String] = []
   def log -> Array[String] = @log
-  def add(s: String) -> Void
+  def add(s: String)
     @log = @log.push(s)
   end
   def bare(&: () -> Void) -> Void = yield
@@ -28,7 +28,7 @@ class Noisy
     ALIVE.update { |n| n + 1 }
   end
   def name -> String = @name
-  def deinitialize -> Void
+  def deinitialize
     ALIVE.update { |n| n - 1 }
     puts "  drop #{@name}"
   end
