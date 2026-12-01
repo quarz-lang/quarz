@@ -1226,6 +1226,73 @@ fn an_abstract_method_reached_without_verify_is_a_type_error() {
     );
 }
 
+/// #1279: `Trace.span`'s front (`on? ? traced_span(..., &) : yield`) is
+/// inlined at a call with keywords and a literal block (#1286, #1295): the
+/// calling function calls no `span`, and makes the block's closure once,
+/// on the traced path, for `traced_span`.
+#[test]
+fn trace_span_is_inlined_at_its_call() {
+    let src = "require \"trace\"
+data Fetch(path: String)
+  include Trace::Payload
+  override def attributes -> Hash[String, Trace::Value] = {\"path\" => path}
+end
+def get(path: String) -> Int = path.size
+def fetch(path: String, payload: Fetch) -> Int
+  Trace.span(\"demo.fetch\", payload, kind: :client) { |_| get(path) }
+end
+p fetch(\"/a\", Fetch.new(\"/a\"))
+";
+    // (Through `quarz ir`, which loads the required module.)
+    let dir = std::env::temp_dir().join(format!("quarz-1279-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("fetch.qz");
+    std::fs::write(&path, src).unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+        .args(["ir", path.to_str().unwrap()])
+        .output()
+        .expect("quarz ir");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let dump = String::from_utf8(out.stdout).unwrap();
+    // The ids of `Trace.span` and `Trace.traced_span` (`method N Trace.span ...`).
+    let id = |name: &str| -> String {
+        dump.lines()
+            .find_map(|l| {
+                let mut w = l.split_whitespace();
+                (w.next() == Some("method") && l.split_whitespace().nth(2) == Some(name))
+                    .then(|| w.next().unwrap().to_string())
+            })
+            .unwrap_or_else(|| panic!("no method {name}"))
+    };
+    let (span, traced) = (id("Trace.span"), id("Trace.traced_span"));
+    let body: Vec<&str> = dump
+        .lines()
+        .skip_while(|l| !(l.starts_with("fn ") && l.contains("\"main#fetch\"")))
+        .skip(1)
+        .take_while(|l| !l.starts_with("fn "))
+        .collect();
+    assert!(!body.is_empty(), "no main#fetch in the dump");
+    let calls = |m: &str| {
+        body.iter()
+            .any(|l| l.contains(&format!("kind: Method({m})")))
+    };
+    assert!(!calls(&span), "`Trace.span` is still called from `fetch`");
+    assert!(calls(&traced), "the traced path calls `traced_span`");
+    let blocks = body
+        .iter()
+        .filter(|l| l.trim_start().starts_with("MakeBlock"))
+        .count();
+    assert_eq!(
+        blocks, 1,
+        "the block's closure, made once on the traced path"
+    );
+}
+
 /// Whether function `name` of the program still makes a block: a call
 /// with a literal block the inliner left a call (#1223).
 fn makes_block(src: &str, name: &str) -> bool {
