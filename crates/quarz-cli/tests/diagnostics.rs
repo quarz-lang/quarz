@@ -5103,6 +5103,22 @@ fn compound_assignment_and_union_symbols_are_ambiguous() {
     }
 }
 
+/// #1348: `!=` over a union whose members' `==` a class test cannot choose
+/// between (two instances of one generic class, each with an extension's
+/// `==`) reports the ambiguity, as `==` does, where the checker panicked.
+#[test]
+fn a_not_equal_over_an_ambiguous_union_is_refused() {
+    let out = common::diagnostics(
+        "class B[T]\n  @v: T\n  def initialize(@v: T); end\nend\nextension B[T <: Int]\n  def ==(o: Int) -> Bool = @v == o\nend\nextension B[T <: String]\n  def ==(o: Int) -> Bool = @v.size == o\nend\ndef f(v: B[Int] | B[String]) -> Bool = v != 1\nputs f(B.new(1))\n",
+    );
+    assert!(
+        out.iter()
+            .any(|d| d
+                .contains("cannot tell at run time which `==` to call for B[Int] and B[String]")),
+        "{out:?}"
+    );
+}
+
 /// #577 (quarz-manager's review): a class object of a type parameter, two
 /// top-level conditional extensions, and a method reference whose rival
 /// modules' overloads differ in parameters (no arguments to choose with)
