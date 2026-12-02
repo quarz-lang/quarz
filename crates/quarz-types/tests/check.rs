@@ -2178,6 +2178,16 @@ fn a_tuple_comparison_compares_its_members_as_comparables() {
         "t: [Int, Float] = [1, 2.0]\nu: [Int, Float] = [1, 1.5]\nx = t < u\n",
         "t: [A, B] = [A.new(1), B.new(2)]\nx = t < [A.new(1), B.new(3)]\n",
         "t: [[Int, String], Int] = [[1, \"a\"], 1]\nx = t < [[1, \"b\"], 2]\n",
+        // Nested tuples of one length, member by member as the outer pair
+        // (#1377's review): numbers mixed (`b34`, `h10`), a subclass
+        // inheriting its comparison (`c01`).
+        "def f(t: [[Int, Float], Int], u: [[Float, Int], Int]) -> Bool = t < u\n",
+        "t: [[Int, Integer], Int] = [[5, 5], 1]\nu: [[Integer, Int], Int] = [[5, 5], 2]\nx = t < u\n",
+        "def f(t: [[B, B], Int], u: [[B, B], Int]) -> Bool = t < u\n",
+        // A parameter bounded by a number class is a number (`c29`–`c31`).
+        "def f[X <: Int, Y <: Float](t: [X, Y], u: [Y, X]) -> Bool = t < u\n",
+        "def f[X <: Int](t: [X, Int], u: [Float, Int]) -> Bool = t < u\n",
+        "def f[X <: Int](t: [Float, Int], u: [X, Int]) -> Bool = t < u\n",
     ] {
         ok(&run(body));
     }
@@ -2187,6 +2197,11 @@ fn a_tuple_comparison_compares_its_members_as_comparables() {
         "t: [C, Int] = [C.new, 1]\nu: [D, Int] = [D.new, 1]\nx = t < u\n",
         "x = [C.new, 1] <=> [D.new, 1]\n",
         "t: [A, Int] = [A.new(1), 1]\nu: [A, Int] = [A.new(2), 2]\nx = [t, 1] < [[A.new(1), 1], 1]\ny = [t] <=> [1]\n",
+        // Kept refused (costs, #1377's review): nested tuples of other
+        // lengths whose join does not compare (`b33`, #1360's reading), an
+        // `Array[B]` with `B` comparable through `A` only (`b39`, #1362).
+        "def f(t: [[Int, String], Int], u: [[Int, String, Int], Int]) -> Bool = t < u\n",
+        "def f(t: [Array[B], Int], u: [Array[B], Int]) -> Bool = t < u\n",
     ] {
         err(&run(body), "cannot compare");
     }
