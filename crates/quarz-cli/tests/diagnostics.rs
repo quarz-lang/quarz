@@ -2182,10 +2182,100 @@ end
         "14:11: error: `Q` already conforms to `Ser` through a top-level `extension P`: a conditional extension cannot include it again",
         "34:11: error: `Leaf` already conforms to `Ser` through a top-level `extension G`",
         "48:11: error: `B` already conforms to `Ser` through a top-level `extension A`",
-        "63:11: error: `CQ` already conforms to `Maker` through a top-level `extension CP`",
+        "63:11: error: `CQ` already conforms to `Maker[T]` through a top-level `extension CP`",
     ] {
         assert!(out.contains(expected), "{expected}\n{out}");
     }
+    assert_eq!(out.matches("error:").count(), 4, "{out}");
+}
+
+/// #1340's completed rule (i′): every module the conditional extension's
+/// include brings is compared, not only the one written (a module that
+/// includes `M`, a module whose default body calls the extension's
+/// method), and "conditional" is "bounds that do not hold for every
+/// value" (`extension_bounds_hold` over the target's own parameters): a
+/// bound the class's own implies (`QI[T <: Int]`), or `T <: Object`, is
+/// #517's unconditional re-include, accepted (the fixture
+/// `inherited_conditional_witness`). An ancestor's conditional conformance
+/// counts even where its bounds cannot hold at the subclass's arguments:
+/// an approximation that refuses more (`Sub < P[String]` under
+/// `extension P[T <: Int]`).
+#[test]
+fn a_conditional_extension_cannot_bring_an_inherited_conformance() {
+    let out = common::diagnostics(
+        r#"module M
+  abstract def tj -> String
+end
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+module M2
+  include M
+  abstract def k -> Int
+end
+extension P[T]
+  include M
+  def tj -> String = "P"
+end
+class Q[T] < P[T]
+end
+extension Q[T <: Int]
+  include M2
+  def tj -> String = "Q #{@v + 1}"
+  def k -> Int = 1
+end
+module N
+  abstract def m -> String
+end
+module N2
+  include N
+  def m -> String = "N2 #{extra}"
+  abstract def extra -> Int
+end
+class R[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension R[T]
+  include N
+  def m -> String = "R"
+end
+class S[T] < R[T]
+end
+extension S[T <: Int]
+  include N2
+  def extra -> Int = @v + 1
+end
+module L
+  abstract def l -> String
+end
+class U[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension U[T <: Int]
+  include L
+  def l -> String = "U"
+end
+class Sub[V] < U[String]
+end
+extension Sub[V <: Int]
+  include L
+  def l -> String = "Sub"
+end
+"#,
+    )
+    .join("\n");
+    for expected in [
+        "`Q` already conforms to `M` through a top-level `extension P`: a conditional extension cannot include it again",
+        "`S` already conforms to `N` through a top-level `extension R`: a conditional extension cannot include it again",
+        "`Sub` already conforms to `L` through a top-level `extension U`: a conditional extension cannot include it again",
+        "define the methods in `Q`'s body instead",
+    ] {
+        assert!(out.contains(expected), "{expected}\n{out}");
+    }
+    // (And `S` then lacks `m`, which only the refused include gave.)
     assert_eq!(out.matches("error:").count(), 4, "{out}");
 }
 

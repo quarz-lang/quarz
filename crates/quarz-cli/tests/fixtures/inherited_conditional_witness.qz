@@ -5,7 +5,8 @@
 # conditional extension that is the only source is unchanged: a value is
 # typed as the module only where the bound holds, a subclass whose
 # arguments meet the bound conforms for every value, and the static call
-# where the static type meets the bound runs the extension's method.
+# where the static type meets the bound runs the extension's method. A
+# bound every value of the class meets is no condition.
 module Ser
   abstract def tj -> String
 end
@@ -27,3 +28,31 @@ class GI[U <: Int] < G[U]
 end
 puts call(G.new(1)), call(Mid.new(2)), call(GI.new(3))
 puts G.new(4).tj, Mid.new(5).tj
+
+# A bound every value of the class meets is no condition (#517's
+# re-include, accepted): the class's own bound, and `T <: Object`.
+module Ser2
+  abstract def tj2 -> String
+end
+class B[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension B[T]
+  include Ser2
+  def tj2 -> String = "B"
+end
+class BI[T <: Int] < B[T]
+end
+extension BI[T <: Int]
+  include Ser2
+  def tj2 -> String = "BI #{@v + 1}"
+end
+class BO[T] < B[T]
+end
+extension BO[T <: Object]
+  include Ser2
+  def tj2 -> String = "BO"
+end
+def call2(x: Ser2) -> String = x.tj2
+puts call2(B.new("b")), call2(BI.new(1)), call2(BO.new(2))
