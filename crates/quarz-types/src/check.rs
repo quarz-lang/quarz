@@ -13870,6 +13870,8 @@ impl Checker {
                 ": write a lambda, `->(x: Int) { ... }`".to_string()
             } else if cid == b.integer {
                 ": write a number where an `Integer` is expected, or `to_integer`".to_string()
+            } else if class.file == 0 && class.name == "Bytes::Secret" {
+                ": `Bytes::Secret.of(bytes)`, `Crypto.random_secret(n)` or `Base64.decode_secret(text)` make one".to_string()
             } else {
                 String::new()
             };
