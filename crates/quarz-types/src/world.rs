@@ -437,6 +437,16 @@ pub struct ExtensionInfo {
     pub file: u32,
 }
 
+/// What a tuple is against a class (`World::tuple_reading`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum TupleReading {
+    /// Member by member, against these compared types (a `Comparable`
+    /// of a tuple of its length).
+    Elementwise(Vec<Type>),
+    /// As this `Array` of its members' join.
+    AsArray(Type),
+}
+
 /// The files a file belongs with (`World::file_groups`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum UnitGroup {
@@ -4411,42 +4421,14 @@ impl World {
             (Type::Tuple(xs), Type::Tuple(ys)) => {
                 xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| self.is_subtype(x, y))
             }
-            (Type::Tuple(xs), Type::Class(b, bargs)) if *b == self.builtin.array => {
-                let elem = self.tuple_element(xs);
-                bargs.len() == 1 && self.is_subtype(&elem, &bargs[0])
-            }
-            // Tuples compare element by element (`[2, "a"] < [2, "b"]`).
-            (Type::Tuple(xs), Type::Class(b, bargs)) if *b == self.builtin.comparable => {
-                match bargs.as_slice() {
-                    [Type::Tuple(ys)] => {
-                        xs.len() == ys.len()
-                            && xs
-                                .iter()
-                                .zip(ys)
-                                .all(|(x, y)| self.is_subtype(x, &Type::Class(*b, vec![y.clone()])))
-                    }
-                    _ => false,
-                }
-            }
-            // Seen as the `Array` of its elements' join (`tuple_element`, as
-            // its methods are found), #1351: `[Int, Int]` is an
-            // `Enumerable[Int]`, not an `Enumerable[String]`; also for the
-            // Shareable promise (`[counter, 1]` is no `Shareable`).
-            // `Comparable` of anything but a tuple of its shape: by the class
-            // relation whatever the argument, as before #1351. An
-            // approximation that accepts more than the exact rule (`[Int,
-            // Int]` is taken for a `Comparable[String]`, and `<=>` on members
-            // that do not compare can raise): left so by the maintainer's
-            // decision (2026-12-02) until #1360 decides what `Comparable` a
-            // tuple is.
-            (Type::Tuple(xs), Type::Class(b, _)) if *b == self.builtin.comparable => {
-                self.class_is_a(self.builtin.array, *b)
-                    && self.keeps_shareable(self.builtin.array, &[Type::union_of(xs.clone())], *b)
-            }
-            (Type::Tuple(xs), Type::Class(..)) => {
-                let array = Type::Class(self.builtin.array, vec![self.tuple_element(xs)]);
-                self.is_subtype(&array, sup)
-            }
+            // What a tuple is against a class: `tuple_reading` (#1360).
+            (Type::Tuple(xs), Type::Class(b, bargs)) => match self.tuple_reading(xs, *b, bargs) {
+                TupleReading::Elementwise(ys) => xs
+                    .iter()
+                    .zip(&ys)
+                    .all(|(x, y)| self.is_subtype(x, &Type::Class(*b, vec![y.clone()]))),
+                TupleReading::AsArray(array) => self.is_subtype(&array, sup),
+            },
             (Type::Proc(ra, ps, r, sa, ka), Type::Proc(rb, qs, s, sb, kb)) => {
                 // A shareable procedure is a procedure; not the reverse.
                 if *sb && !*sa {
@@ -6420,6 +6402,29 @@ impl World {
     /// supertypes, otherwise forms a union.
     /// The element type of a tuple used as an array: the join of its
     /// element types (`[Circle, Rect]` is an `Array[Shape]`).
+    /// What a tuple of members `xs` is against class `c` at arguments
+    /// `args`, the one place that says it (#1360, decided 2026-12-02),
+    /// which `is_subtype` and the checker's `coerce` both ask: against a
+    /// `Comparable` of a tuple of its length, member by member (`[A, B]` a
+    /// `Comparable[[C, D]]` when `A` is a `Comparable[C]` and `B` a
+    /// `Comparable[D]`); against any other class (another `Comparable`
+    /// included), the `Array` of its members' join (`tuple_element`), by
+    /// `Array`'s own rule: `[Int, Int]` an `Enumerable[Int]` and a
+    /// `Comparable[Array[Int]]`, `[Int, String]` no `Comparable` but of a
+    /// tuple. A run-time test reads a tuple as the same `Array`
+    /// (`Checker::classes_a_value_may_hold`, `split_by_type`).
+    pub fn tuple_reading(&self, xs: &[Type], c: ClassId, args: &[Type]) -> TupleReading {
+        match args {
+            [Type::Tuple(ys)] if c == self.builtin.comparable && ys.len() == xs.len() => {
+                TupleReading::Elementwise(ys.clone())
+            }
+            _ => TupleReading::AsArray(Type::Class(
+                self.builtin.array,
+                vec![self.tuple_element(xs)],
+            )),
+        }
+    }
+
     pub fn tuple_element(&self, ts: &[Type]) -> Type {
         ts.iter().fold(Type::Nothing, |acc, t| self.join(&acc, t))
     }

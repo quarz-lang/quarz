@@ -4676,7 +4676,34 @@ impl Checker {
             };
             format!("`{shown}` is not {article} `{bound}`")
         };
-        format!("`{param} <: {written}`: {what}{note}")
+        // Tuples of different lengths compare only as arrays (#1360): the
+        // members' join, when it is comparable, is the type to write.
+        let hint = match rt {
+            Type::Union(ms)
+                if ms.len() > 1
+                    && ms.iter().all(|m| matches!(m, Type::Tuple(_)))
+                    && ms.iter().any(|m| matches!((m, &ms[0]), (Type::Tuple(a), Type::Tuple(b)) if a.len() != b.len())) =>
+            {
+                let elems: Vec<Type> = (ms.iter())
+                    .flat_map(|m| match m {
+                        Type::Tuple(xs) => xs.clone(),
+                        _ => Vec::new(),
+                    })
+                    .collect();
+                let e = self.world.tuple_element(&elems);
+                let comparable = Type::Class(self.world.builtin.comparable, vec![e.clone()]);
+                if self.world.is_subtype(&e, &comparable) {
+                    format!(
+                        "; tuples of different lengths compare only as arrays: type the elements `Array[{}]`",
+                        self.name(&e)
+                    )
+                } else {
+                    String::new()
+                }
+            }
+            _ => String::new(),
+        };
+        format!("`{param} <: {written}`: {what}{hint}{note}")
     }
 
     /// What a mismatch that `coerce_noting` found adds when a conditional
@@ -4834,47 +4861,37 @@ impl Checker {
                 let (xs, ys) = (xs.clone(), ys.clone());
                 xs.iter().zip(ys.iter()).all(|(x, y)| self.coerce(x, y))
             }
-            // Tuples compare element by element (`[2, "a"] < [2, "b"]`):
-            // `[A, B]` is a `Comparable[[C, D]]` when `A` is a
-            // `Comparable[C]` and `B` a `Comparable[D]`.
-            (Type::Tuple(xs), Type::Class(eid, eargs))
-                if *eid == self.world.builtin.comparable
-                    && matches!(eargs.as_slice(), [Type::Tuple(ys)] if ys.len() == xs.len()) =>
-            {
-                let (xs, eid) = (xs.clone(), *eid);
-                let [Type::Tuple(ys)] = eargs.as_slice() else {
-                    unreachable!()
-                };
-                let ys = ys.clone();
-                xs.iter()
-                    .zip(ys.iter())
-                    .all(|(x, y)| self.coerce(x, &Type::Class(eid, vec![y.clone()])))
-            }
-            // Any other class: as the `Array` of its members' join
-            // (`World::tuple_element`, as its methods are found), #1351: so
-            // that `[Int, Int]` is an `Enumerable[Int]` and no
-            // `Enumerable[String]`, and the Shareable promise holds
-            // (`[counter, 1]` is no `Shareable`).
-            // `Comparable` of anything but a tuple of its shape: by the class
-            // relation whatever the argument, as before #1351. An
-            // approximation that accepts more than the exact rule (`[Int,
-            // Int]` is taken for a `Comparable[String]`, and `<=>` on members
-            // that do not compare can raise): left so by the maintainer's
-            // decision (2026-12-02) until #1360 decides what `Comparable` a
-            // tuple is.
-            (Type::Tuple(xs), Type::Class(eid, _)) if *eid == self.world.builtin.comparable => {
-                let array = self.world.builtin.array;
-                self.decide_literals_for(*eid, &[Type::union_of(xs.clone())]);
-                let elems = self.infer.resolve(&Type::union_of(xs.clone()));
-                self.world.class_is_a(array, *eid)
-                    && self.world.keeps_shareable(array, &[elems], *eid)
-            }
-            (Type::Tuple(xs), Type::Class(..)) => {
+            // What a tuple is against a class: `World::tuple_reading`
+            // (#1360). A `Comparable` of an unbound variable (`d[T](a:
+            // Comparable[T], b: T)` given a tuple) tries the general reading
+            // first, its bindings undone if it fails, then binds the variable
+            // to the tuple itself, compared member by member.
+            (Type::Tuple(xs), Type::Class(eid, eargs)) => {
+                let (xs, eid, eargs) = (xs.clone(), *eid, eargs.clone());
                 let xs: Vec<Type> = xs.iter().map(|x| self.infer.resolve(x)).collect();
-                let elem = self.world.tuple_element(&xs);
-                let array = Type::Class(self.world.builtin.array, vec![elem]);
-                let expected = expected.clone();
-                self.coerce(&array, &expected)
+                let unbound = matches!(
+                    eargs.as_slice(),
+                    [v @ Type::Var(_)] if matches!(self.infer.resolve(v), Type::Var(_))
+                ) && eid == self.world.builtin.comparable;
+                let reading = self.world.tuple_reading(&xs, eid, &eargs);
+                let elementwise = |me: &mut Self, ys: &[Type]| {
+                    xs.iter()
+                        .zip(ys)
+                        .all(|(x, y)| me.coerce(x, &Type::Class(eid, vec![y.clone()])))
+                };
+                match reading {
+                    TupleReading::Elementwise(ys) => elementwise(self, &ys),
+                    TupleReading::AsArray(array) if unbound => {
+                        let saved = self.infer.save();
+                        if self.coerce(&array, expected) {
+                            return true;
+                        }
+                        self.infer.restore(saved);
+                        let tuple = Type::Tuple(xs.clone());
+                        self.coerce(&tuple, &eargs[0]) && elementwise(self, &xs)
+                    }
+                    TupleReading::AsArray(array) => self.coerce(&array, expected),
+                }
             }
             (Type::Proc(ra, ps, r, sa, ka), Type::Proc(rb, qs, s, sb, kb)) => {
                 // A shareable procedure is a procedure; not the reverse.
@@ -20017,8 +20034,11 @@ impl Checker {
             // a test of it against a module a bounded extension brings
             // `Array` passed unrefused).
             Type::Tuple(ts) => {
-                let array =
-                    Type::Class(self.world.builtin.array, vec![self.world.tuple_element(ts)]);
+                // (As `World::tuple_reading` reads it against `Array`.)
+                let array = match self.world.tuple_reading(ts, self.world.builtin.array, &[]) {
+                    TupleReading::AsArray(array) => array,
+                    TupleReading::Elementwise(_) => unreachable!("a tuple against `Array`"),
+                };
                 self.classes_a_value_may_hold(&array)
             }
             Type::Proc(..) => {
