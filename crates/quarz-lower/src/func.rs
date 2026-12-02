@@ -1886,8 +1886,11 @@ impl<'a> FnBuilder<'a> {
                 // class, natives finding their own overload.)
                 let method = match self.out.calls.get(&e.id) {
                     _ if self.class_object_base(e.id).is_some() => self.class_object_base(e.id),
+                    // (Checks that chose overloads one native serves and
+                    // tells apart: that native, by either id, #1333.)
                     Some(CallTarget::Method { method })
-                        if !self.out.union_conflicts.contains(&e.id) =>
+                        if !self.out.union_conflicts.contains(&e.id)
+                            || self.world.native_overloads_told_apart(*method) =>
                     {
                         Some(*method)
                     }
@@ -2087,7 +2090,7 @@ impl<'a> FnBuilder<'a> {
                 // members of a union have different ones).
                 if let Some(CallTarget::Method { method }) = self.out.calls.get(&e.id) {
                     let kind = if self.out.dynamic_calls.contains(&e.id) {
-                        CallKind::Send("!".to_string())
+                        CallKind::Refused("!".to_string())
                     } else {
                         CallKind::Method(*method)
                     };
@@ -2928,7 +2931,9 @@ impl<'a> FnBuilder<'a> {
                                     self.class_object_base(e.id)
                                 }
                                 Some(quarz_types::BlockPass::Symbol(_, m, _))
-                                    if !self.out.varied_symbols.contains(&e.id) =>
+                                    if !self.out.varied_symbols.contains(&e.id)
+                                        || (self.out.union_conflicts.contains(&e.id)
+                                            && self.world.native_overloads_told_apart(*m)) =>
                                 {
                                     Some(*m)
                                 }
@@ -3261,7 +3266,7 @@ impl<'a> FnBuilder<'a> {
         // by name (`foo`, without the `!`).
         let dynamic = self.out.dynamic_calls.contains(&e.id);
         let kind = if dynamic {
-            CallKind::Send(call.name.trim_end_matches('!').to_string())
+            CallKind::Refused(call.name.trim_end_matches('!').to_string())
         } else {
             CallKind::Method(method)
         };
@@ -3404,7 +3409,7 @@ impl<'a> FnBuilder<'a> {
         // methods: on `self`, tested as any receiver is. (Not a function,
         // `Kernel`'s or a top-level `def`, which has no receiver.)
         if let Inst::Call {
-            kind: CallKind::Method(m),
+            kind: kind @ (CallKind::Method(_) | CallKind::Refused(_)),
             recv: recv @ None,
             ..
         } = &mut inst
@@ -3412,14 +3417,16 @@ impl<'a> FnBuilder<'a> {
             let several = table
                 .as_ref()
                 .is_some_and(|t| t.iter().any(|(_, m)| *m != t[0].1));
-            let function = self.world.takes_no_self(*m);
+            // (A call `dynamic_of` made by name is a method's, never a
+            // function's: its checks found methods of the members.)
+            let function = matches!(kind, CallKind::Method(m) if self.world.takes_no_self(*m));
             if (base.is_some() || conflict || several) && !function {
                 *recv = Some(self.self_reg());
             }
         }
         let name = match &inst {
             Inst::Call {
-                kind: CallKind::Send(n),
+                kind: CallKind::Refused(n),
                 recv: Some(_),
                 ..
             } => n.clone(),
@@ -3443,10 +3450,27 @@ impl<'a> FnBuilder<'a> {
             return;
         }
         // Checks of the call (a block's, once per type) that disagree, or
-        // members a class test cannot tell apart: by name, as before.
+        // members a class test cannot tell apart: only natives the checker
+        // let through (`ambiguous_call`), one native serving them.
         if conflict {
+            // (Overloads one native serves, which the checks of a block
+            // chose by the arguments' types: a call of either id, which the
+            // native resolves from the arguments it receives, #1333.)
+            let natives = match &inst {
+                Inst::Call {
+                    kind: CallKind::Method(m),
+                    ..
+                } => Some(*m),
+                _ => None,
+            }
+            .filter(|m| self.world.native_overloads_told_apart(*m));
+            if let (Some(m), Inst::Call { kind, .. }) = (natives, &mut inst) {
+                *kind = CallKind::Method(m);
+                self.emit(inst);
+                return;
+            }
             if let Inst::Call { kind, .. } = &mut inst {
-                *kind = CallKind::Send(name);
+                *kind = CallKind::Refused(name);
             }
             self.emit(inst);
             return;
@@ -3537,6 +3561,30 @@ impl<'a> FnBuilder<'a> {
             dst,
             kind: CallKind::Method(mid),
             recv: Some(recv),
+            args: Vec::new(),
+            splat: false,
+            kw: Vec::new(),
+            kw_splat: None,
+            block: None,
+            own_block: false,
+            moved: 0,
+            kw_moved: 0,
+            recv_classes: None,
+            recv_class_objects: None,
+            on_self: false,
+        });
+    }
+
+    /// Where a call the checker refused would be (#1333): a call that is
+    /// never made (`CallKind::Refused`). The checker reported its error,
+    /// so only a compile-time run of the refused program reaches it, and
+    /// stops there.
+    fn refused_call(&mut self, name: &str) {
+        let dst = self.reg();
+        self.emit(Inst::Call {
+            dst,
+            kind: CallKind::Refused(name.to_string()),
+            recv: None,
             args: Vec::new(),
             splat: false,
             kw: Vec::new(),
@@ -4475,7 +4523,7 @@ impl<'a> FnBuilder<'a> {
         let varies = self.varies(e.id);
         let kind = match target {
             Some(CallTarget::Method { .. }) if self.dynamic_of(e.id) => {
-                CallKind::Send(call.name.clone())
+                CallKind::Refused(call.name.clone())
             }
             Some(CallTarget::Method { method }) if varies => CallKind::Method(*method),
             // A class written by name whose class method the checker found
@@ -4700,7 +4748,15 @@ impl<'a> FnBuilder<'a> {
             Some(CallTarget::IsA(_)) | Some(CallTarget::As { .. }) => {
                 unreachable!()
             }
-            None => CallKind::Send(call.name.clone()),
+            // A call the checker refused (no overload matched, an error
+            // reported): never made by name, which would run a method on
+            // arguments none accepts. Reached only by a compile-time run of
+            // a refused program (#1333).
+            None if self.table_of(e.id).is_none() && !self.conflict_of(e.id) => {
+                self.refused_call(&call.name);
+                return self.nil();
+            }
+            None => CallKind::Refused(call.name.clone()),
         };
         let recv_classes = match (&kind, &call.recv) {
             (CallKind::Method(_), Some(r)) if recv.is_some() => self.recv_classes(r.id),
@@ -5120,7 +5176,7 @@ impl<'a> FnBuilder<'a> {
             Some(CallTarget::Method { method }) if !self.out.dynamic_calls.contains(&id) => {
                 CallKind::Method(*method)
             }
-            _ => CallKind::Send(name.to_string()),
+            _ => CallKind::Refused(name.to_string()),
         }
     }
 
@@ -5197,7 +5253,7 @@ impl<'a> FnBuilder<'a> {
         let dst = self.reg();
         self.emit(Inst::Call {
             dst,
-            kind: CallKind::Send(name.to_string()),
+            kind: CallKind::Refused(name.to_string()),
             recv: Some(recv),
             args,
             splat: false,
@@ -5264,7 +5320,7 @@ impl<'a> FnBuilder<'a> {
     fn op_read(&mut self, id: u32, recv: Reg, name: &str, args: Vec<Reg>, splat: bool) -> Reg {
         let kind = match self.out.op_getters.get(&id) {
             Some(m) => CallKind::Method(*m),
-            None => CallKind::Send(name.to_string()),
+            None => CallKind::Refused(name.to_string()),
         };
         let dst = self.reg();
         // On a union whose members answer differently: by the receiver's
@@ -5438,7 +5494,7 @@ impl<'a> FnBuilder<'a> {
                             e.id,
                             Inst::Call {
                                 dst,
-                                kind: CallKind::Send(name.clone()),
+                                kind: CallKind::Refused(name.clone()),
                                 recv: Some(current),
                                 args: vec![rhs],
                                 splat: false,

@@ -143,7 +143,7 @@ pub const STATUS_BOXED: u32 = 8;
 /// The operand tag of a call's kind in `qz_op_call`'s descriptor:
 /// `CallKind`, written by the generator and decoded by `ffi_ops`.
 pub const CALL_METHOD: u32 = 0;
-pub const CALL_SEND: u32 = 1;
+pub const CALL_REFUSED: u32 = 1;
 pub const CALL_CONSTRUCT: u32 = 2;
 pub const CALL_CONSTRUCT_RECV: u32 = 3;
 pub const CALL_PROC: u32 = 4;
@@ -218,7 +218,7 @@ pub const SIGNATURE: u64 = {
         STATUS_DONE as usize,
         STATUS_BOXED as usize,
         CALL_METHOD as usize,
-        CALL_SEND as usize,
+        CALL_REFUSED as usize,
         CALL_CONSTRUCT as usize,
         CALL_CONSTRUCT_RECV as usize,
         CALL_PROC as usize,

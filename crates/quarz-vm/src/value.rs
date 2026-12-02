@@ -1963,26 +1963,20 @@ fn no_field(i: usize, n: usize) -> ! {
 pub type NativeBlock =
     std::rc::Rc<dyn Fn(&crate::interp::Interp, crate::interp::ArgVec) -> crate::interp::EvalResult>;
 
-/// An `&:name` procedure's method for the last (class, argument count)
-/// it was called with.
-pub type MethodCache = Cell<Option<(ClassId, usize, MethodId)>>;
-
 /// The body a closure runs: a QIR function, a method reference
 /// (`&:name`), or a native function.
 #[derive(Clone)]
 pub enum ClosureBody {
     Func(FuncId),
-    /// `&:name`: call `name` on the first argument. The cache holds the
-    /// method found for the last (class, argument count); the method is
-    /// the checker's resolution for the parameter's static type (an
-    /// extension method is only reachable through it). With `true`, the
+    /// `&:name`: call `name` on the first argument: the method is the
+    /// checker's resolution for the parameter's static type, dispatched
+    /// on the argument (never looked up by name, #1333). With `true`, the
     /// call's value is discarded: the procedure gives nil (`&:name` for a
     /// `Void` block).
     /// With a table (the checks of a block found different methods by the
     /// argument's type), the method of the first type the argument is.
     MethodName(
         Rc<str>,
-        MethodCache,
         Option<MethodId>,
         bool,
         Option<Rc<Vec<(quarz_ir::RtType, MethodId)>>>,
@@ -2012,7 +2006,7 @@ impl std::fmt::Debug for ClosureBody {
 // The `shareable` flag sits in the padding: a closure keeps its size
 // (#706).
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<Closure>() == 136);
+const _: () = assert!(std::mem::size_of::<Closure>() <= 136);
 
 /// A block, lambda or procedure value.
 #[derive(Debug)]
@@ -3547,7 +3541,7 @@ impl Value {
                         if mark_rc(immortal, r) {
                             match &r.body {
                                 ClosureBody::Func(_) | ClosureBody::Native(_) => {}
-                                ClosureBody::MethodName(name, _, _, _, among) => {
+                                ClosureBody::MethodName(name, _, _, among) => {
                                     mark_rc(immortal, name);
                                     if let Some(among) = among {
                                         mark_rc(immortal, among);

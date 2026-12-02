@@ -142,6 +142,34 @@ fn a_compile_time_run_takes_a_field_as_a_run_does() {
     assert_eq!(out, "[0, 1, 2, 3, 4]\n[0, 1, 2, 3, 4]\n");
 }
 
+/// #1333: a call the checker refused (no overload matched) in a block a
+/// `static` statement runs is never made: the run stops there, and the
+/// check reports the checker's error only. On main the call was made by
+/// name, running a method of that name on arguments no overload accepts
+/// (here `col` with an `Int` or a `Float` type given a `Type[String]`).
+#[test]
+fn a_refused_call_in_a_static_run_is_not_made() {
+    let d = dir();
+    write(
+        &d.0,
+        "tbl.qz",
+        "class S\n  @n: Int\n  def initialize; @n = 0; end\n  def col(name: Symbol, type: Type[Int]) -> Void\n    puts \"RAN col #{name}\"\n  end\n  def col(name: Symbol, type: Type[Float]) -> Void\n    puts \"RAN fcol #{name}\"\n  end\nend\nclass M\n  static def self.tbl(&b: S.() -> Void)\n    S.new.instance_exec(&b)\n  end\nend\n",
+    );
+    let app = write(
+        &d.0,
+        "refused.qz",
+        "require_relative \"tbl\"\nclass Acc < M\n  tbl do\n    col :a, String\n  end\nend\n",
+    );
+    let (ok, out, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &[]);
+    assert!(!ok);
+    assert!(!out.contains("RAN") && !err.contains("RAN"), "{out}{err}");
+    assert!(
+        err.contains("refused.qz:4:5: error: no overload of `col`"),
+        "{err}"
+    );
+    assert_eq!(err.matches("error:").count(), 1, "{err}");
+}
+
 #[test]
 fn what_a_static_statement_may_not_do() {
     let d = dir();

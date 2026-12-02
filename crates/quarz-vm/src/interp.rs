@@ -137,11 +137,6 @@ pub type FastNativeFn = fn(&Interp, &Value, &[&Value]) -> Option<Value>;
 /// back so the caller can restore it.
 pub type OwnedNativeFn = fn(&Interp, Value, Args) -> Result<Value, (Flow, Value)>;
 
-/// Key of the by-name method cache: class, arity, block given, and whether
-/// the witness fallback applies (`Interp::find_method`); the name is the
-/// inner key, so lookups do not allocate.
-type NameKey = (ClassId, usize, bool, bool);
-
 /// `fast_binop` on two Ints: inlined where the interpreter runs a block,
 /// the commonest case (None: overflow or a division by zero, for the
 /// method to handle).
@@ -1060,12 +1055,11 @@ pub struct Interp {
     /// The program image for helper threads, keyed by the number of
     /// functions loaded when it was taken.
     pub(crate) image_cache: RefCell<Option<(usize, std::sync::Arc<crate::transfer::ProgramImage>)>>,
-    name_cache: RefCell<FxHashMap<NameKey, FxHashMap<String, Option<MethodId>>>>,
     /// What `case_eq`'s object arm runs for a pattern of a class: its own
     /// `===`, else its own `==`, else the default comparison
     /// (`own_override` for each), by class: one map lookup a `when`
-    /// instead of two, the second by name (#1075, #1088). As
-    /// `name_cache`, kept for the interpreter's life; not used in a
+    /// instead of two, the second by name (#1075, #1088). Kept for the
+    /// interpreter's life; not used in a
     /// compile-time run, whose `refuse_generated_over` applies to each
     /// dispatch.
     case_eq_methods: RefCell<FxHashMap<ClassId, CaseEq>>,
@@ -1414,7 +1408,6 @@ impl Interp {
             spawn_captures: RefCell::new(FxHashMap::default()),
             class_method_cache: RefCell::new(FxHashMap::default()),
             image_cache: RefCell::new(None),
-            name_cache: RefCell::new(FxHashMap::default()),
             case_eq_methods: RefCell::new(FxHashMap::default()),
             next_tag: state.next_tag,
             current_task_id: Cell::new(0),
@@ -3325,182 +3318,6 @@ impl Interp {
         found
     }
 
-    /// The witness of abstract method `abs` for class `cid` that a call by
-    /// name reaches (`find_method`): the row of `RtWorld::witness_rows`.
-    /// Every key `find_method` passes is one `RtWorld::in_witness_rows`
-    /// admits (a module's requirement on a class whose values exist): an
-    /// abstract class's requirement is implemented before it in the lookup
-    /// (#687's option 1), so a call by name never stops at one; a key
-    /// outside the rows, or one with no row, is an internal error.
-    fn witness_for(&self, cid: ClassId, abs: MethodId) -> Option<MethodId> {
-        let world = &self.program.world;
-        let method = |id: MethodId| self.program.method(id);
-        if !world.in_witness_rows(&method, cid, abs) {
-            panic!(
-                "internal error: `{}` on `{}` reached an abstract class's requirement by name (#687: implemented before it in the lookup)",
-                self.program.method(abs).name,
-                world.class(cid).name
-            )
-        }
-        world.witness_row(cid, abs).unwrap_or_else(|| {
-            panic!(
-                "internal error: no witness row for `{}` on `{}`",
-                self.program.method(abs).name,
-                world.class(cid).name
-            )
-        })
-    }
-
-    /// Find a method by name on a class (first match in resolution order
-    /// that accepts `argc` positional arguments), in `RtClass::lookup`: the
-    /// modules of scoped and conditional extensions are not searched, so
-    /// none of their methods is found by name (docs/01 §7) — except an
-    /// abstract method of such a module, which resolves through the
-    /// witness its conformance recorded (the witness rows), conformance holding
-    /// wherever the value goes (natives calling `each` or `<=>` by name on
-    /// a class conforming to `Enumerable` or `Comparable` through a scoped
-    /// extension).
-    ///
-    /// `witness`: whether that fallback to a witness applies: only where
-    /// the call is gated by the receiver's conformance (a bound, or a call
-    /// the checker typed on that receiver), since a scoped or conditional
-    /// extension's witness must not run outside it. Every caller, with its
-    /// gate (keep this list complete when adding one):
-    ///
-    /// `true`, through `send`/`send_kw` (`send_with(.., true)`):
-    /// - `ops.rs` `CallOp::Send` and compound-assignment operators: a call
-    ///   the checker typed on the receiver whose members' checks found
-    ///   different natives (and the lowering's own by-name calls: attribute
-    ///   writers in a multiple assignment, found by name on the receiver's
-    ///   own class);
-    /// - `vm.rs` `BoundMethod` (`.:name`, the checker's method reference),
-    ///   the block fast path's fallback (`&:name`, typed for the block's
-    ///   parameter), interpolation's `<<` on a non-builder (typed).
-    ///
-    /// (No longer by name, #1333: `__snapshot`/`__copy_captures`, by
-    /// `Proc`'s ids; an operator's fallback, by its `BinOp`'s method;
-    /// `Process::Output#success?`, by its field's slot.)
-    ///
-    /// (Not by name any more, #1333: an enumerator's source, `next` and
-    /// `rewind`, `Object`'s `==`/`===`/`to_s`/`inspect`, a date's `<=>`
-    /// and `succ`, which go by the ids of `quarz_ir::STD_METHOD_IDS`,
-    /// `send_by_id` and `own_override`.)
-    ///
-    /// Not here: the sends of a module's requirement, which dispatch it
-    /// as a typed call does (`send_requirement`, #599): `each` on an
-    /// `Enumerable` (`natives::collect`, `Enumerable#each_with_index_pairs`)
-    /// and `<=>` through `compare` (`compare_with`), the element
-    /// type bounded by `Comparable`: `Enumerable#sort`/`min`/`max`/`minmax`
-    /// (`extension Enumerable[T <: Comparable[T]]`), `Array#<=>`
-    /// (`extension Array[T <: Comparable[T]]`), `Array::Builder#sort!`
-    /// without a block (`extension Array::Builder[T <: Comparable[T]]`,
-    /// #560), `Array::Builder#sort_by!`
-    /// (`U <: Comparable[U]`), `Enumerable#sort_pairs` (`K <: Comparable[K]`,
-    /// for `sort_by`'s keys, #579), `Comparable#clamp` (`self` conforms);
-    /// `Symbol#<=>` and numbers' `<=>` reach only symbols and numbers.
-    ///
-    /// `false`: the block fast path's first lookup.
-    pub fn find_method(
-        &self,
-        cid: ClassId,
-        name: &str,
-        argc: usize,
-        with_block: bool,
-        witness: bool,
-    ) -> Option<MethodId> {
-        let key = (cid, argc, with_block, witness);
-        if let Some(found) = self.name_cache.borrow().get(&key).and_then(|m| m.get(name)) {
-            return *found;
-        }
-        let mut found = None;
-        let mut fallback = None;
-        // (By name: `lookup`, which leaves out the modules of scoped and
-        // conditional extensions; `ancestors` is membership, docs/01 §7.)
-        'outer: for anc in &self.program.world.class(cid).lookup {
-            let anc = *anc;
-            // A file's top-level `def`s are functions, which nothing finds
-            // by name on its top-level object (docs/01 §1).
-            if self.program.world.class(anc).kind == quarz_ir::RtClassKind::Main {
-                continue;
-            }
-            let mut ext_lists: Vec<Vec<MethodId>> = Vec::new();
-            let mut lists: Vec<&Vec<MethodId>> = Vec::new();
-            // Always-active extensions on this ancestor come first (a
-            // module's extension applies only where `using` makes it
-            // visible, which is resolved statically).
-            for ext in &self.program.world.extensions {
-                if ext.always_active && ext.target == anc {
-                    if let Some(ids) = ext.methods.get(name) {
-                        // (A send by name on a value: the instance side; an
-                        // extension keeps both sides in one table, #590.)
-                        ext_lists.push(
-                            ids.iter()
-                                .copied()
-                                .filter(|i| !self.program.method(*i).singleton)
-                                .collect(),
-                        );
-                    }
-                }
-            }
-            lists.extend(ext_lists.iter());
-            if let Some(ids) = self.program.world.class(anc).methods.get(name) {
-                lists.push(ids);
-            }
-            for ids in lists {
-                for id in ids {
-                    let m = self.program.method(*id);
-                    let (min, max) = m.positional_arity();
-                    if min <= argc && argc <= max && (m.has_block == with_block) {
-                        found = Some(*id);
-                        break 'outer;
-                    }
-                    fallback.get_or_insert(*id);
-                }
-            }
-        }
-        // Not found by name: an abstract method of a module only an
-        // extension's include brings (in `ancestors`, not in `lookup`),
-        // when a witness implements it for the class; nothing else.
-        if found.is_none() && witness {
-            let rc = self.program.world.class(cid);
-            'mods: for anc in &rc.ancestors {
-                if rc.lookup.contains(anc) {
-                    continue;
-                }
-                let Some(ids) = self.program.world.class(*anc).methods.get(name) else {
-                    continue;
-                };
-                for id in ids {
-                    let m = self.program.method(*id);
-                    let (min, max) = m.positional_arity();
-                    if m.is_abstract
-                        && min <= argc
-                        && argc <= max
-                        && m.has_block == with_block
-                        && self.witness_for(cid, *id).is_some()
-                    {
-                        found = Some(*id);
-                        break 'mods;
-                    }
-                }
-            }
-        }
-        // An abstract method (a module's) that an extension implements for
-        // the class: conformance holds wherever the value goes.
-        if let Some(abs) = found.filter(|m| self.program.method(*m).is_abstract) {
-            if let Some(i) = self.witness_for(cid, abs) {
-                found = Some(i);
-            }
-        }
-        let result = found.or(fallback);
-        self.name_cache
-            .borrow_mut()
-            .entry(key)
-            .or_default()
-            .insert(name.to_string(), result);
-        result
-    }
-
     /// `Enumerable#each`, the requirement `natives::collect` dispatches.
     pub(crate) fn req_each(&self) -> Option<MethodId> {
         self.req_each
@@ -3601,52 +3418,6 @@ impl Interp {
         check_gated_key(&self.program.world, &method, cid, req, name);
         let mid = self.resolve_dynamic(recv, req)?;
         self.invoke(mid, recv.clone(), args, Vec::new(), block)
-    }
-
-    /// Call a method by name with dynamic lookup (used by `&:sym`, `to_s`,
-    /// operators in compound assignment; an enumerator calls its source by
-    /// id, `send_by_id`, #1333).
-    pub fn send(&self, recv: &Value, name: &str, args: ArgVec, block: Option<Value>) -> EvalResult {
-        self.send_kw(recv, name, args, Vec::new(), block)
-    }
-
-    /// `send` with keyword arguments.
-    pub fn send_kw(
-        &self,
-        recv: &Value,
-        name: &str,
-        args: ArgVec,
-        kw: Vec<(Symbol, Value)>,
-        block: Option<Value>,
-    ) -> EvalResult {
-        self.send_with(recv, name, args, kw, block, true)
-    }
-
-    /// `send_kw`, saying whether the witness fallback applies
-    /// (`find_method`).
-    fn send_with(
-        &self,
-        recv: &Value,
-        name: &str,
-        args: ArgVec,
-        kw: Vec<(Symbol, Value)>,
-        block: Option<Value>,
-        witness: bool,
-    ) -> EvalResult {
-        let cid = self.class_of(recv);
-        let Some(mid) = self.find_method(cid, name, args.len(), block.is_some(), witness) else {
-            return Err(self.raise(
-                self.program.exc.runtime_error,
-                &format!(
-                    "undefined method `{name}` for {}",
-                    self.program.world.class(cid).name
-                ),
-            ));
-        };
-        if self.generated_any.get() {
-            self.refuse_generated_over(recv, mid)?;
-        }
-        self.invoke(mid, recv.clone(), args, kw, block)
     }
 
     /// The method `recv`'s class has in place of the standard method `key`

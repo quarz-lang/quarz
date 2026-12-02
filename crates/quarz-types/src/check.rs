@@ -3586,6 +3586,11 @@ impl Checker {
 
     /// A statement's failure, reported at it with its notes.
     fn static_failure(&mut self, stmt: &StaticStmt, failure: crate::StaticFailure) {
+        // (A run stopped at a call the checker refused: its error is
+        // reported already, #1333.)
+        if failure.message.is_empty() {
+            return;
+        }
         let mut message = failure.message;
         for note in failure.notes {
             message.push('\n');
@@ -13128,6 +13133,12 @@ impl Checker {
             Some(m) => seen.method = Some(m),
             None => seen.builtin = true,
         }
+        // Each check's method by the class a test sees, as a union call's
+        // (#1333): two types' own methods are then called by that test,
+        // never by name.
+        if let (Some(m), false) = (method, self.env.blocks.is_empty()) {
+            self.note_union_table(expr.id, vec![(lhs.clone(), m)], expr.span);
+        }
         if !seen.settled {
             let message = if seen.builtin && seen.method.is_some() {
                 Some(format!(
@@ -13145,7 +13156,8 @@ impl Checker {
                         self.method_label(m)
                     ))
                 } else {
-                    // The classes' own: found by name.
+                    // The classes' own: told apart by a class test, from
+                    // the table noted above.
                     self.out.dynamic_calls.insert(expr.id);
                     seen.settled = true;
                     None
@@ -16422,7 +16434,13 @@ impl Checker {
                                 // procedure chooses by its argument's class,
                                 // which reaches an extension's method too;
                                 // otherwise it goes by name, which does not.
-                                let tabled = (!self.env.blocks.is_empty()
+                                let tabled = (self.union_testable(&recv)
+                                    && self.out.union_calls.contains_key(&e.id))
+                                    || union_table.is_some();
+                                // (Class objects: only a block's checks table
+                                // them, the instances' table holding none of
+                                // their methods, #1333.)
+                                let tabled_class_objects = (!self.env.blocks.is_empty()
                                     && self.union_testable(&recv)
                                     && self.out.union_calls.contains_key(&e.id))
                                     || union_table.is_some();
@@ -16432,7 +16450,9 @@ impl Checker {
                                 // apart either): as the block `{ |c| c.name }`
                                 // on them is.
                                 let class_methods = self.symbol_on_class_object.contains(&e.id);
-                                if (ext(before) || ext(mid) || class_methods) && !tabled {
+                                if ((ext(before) || ext(mid)) && !tabled)
+                                    || (class_methods && !tabled_class_objects)
+                                {
                                     let (wb, wm) =
                                         (self.method_label(before), self.method_label(mid));
                                     let d = Diagnostic::error(
@@ -16461,7 +16481,16 @@ impl Checker {
                             if union_varied && self.out.varied_symbols.insert(e.id) {
                                 self.table_journal.push(TableUndo::VariedSymbol(e.id));
                             }
-                        } else if !self.env.blocks.is_empty() && self.union_testable(&recv) {
+                        } else if self.union_testable(&recv)
+                            && (!self.env.blocks.is_empty()
+                                || !self.symbol_on_class_object.contains(&e.id))
+                        {
+                            // (Also where the checks are a union receiver's
+                            // members, `pu.map(&:hi)` on `Array[Ma] |
+                            // Array[Mb]`, not a block's: the procedure then
+                            // chooses by class, never by name, #1333; not on
+                            // class objects, which no class test tells
+                            // apart.)
                             self.note_union_table(e.id, vec![(recv.clone(), mid)], e.span);
                         }
                         // (Class objects: what each member found, which no

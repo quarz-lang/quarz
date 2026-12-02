@@ -3954,11 +3954,10 @@ fn calls_a_class_test_cannot_choose_are_errors() {
         "class Ma\n  def &&(&blk: () -> Bool) -> String = \"Ma&&\"\nend\nclass Mb\nend\ndef u(i: Int) -> Array[Ma] | Array[Mb] = [Ma.new]\nu(0).each { |x| p(x && true) }",
         "cannot tell at run time whether `&&` is a method of",
     );
-    // `&:name` resolved to two extensions' methods.
-    err(
-        "class Ma\nend\nclass Mb\nend\nextension Ma\n  def hi -> String = \"ma\"\nend\nextension Mb\n  def hi -> String = \"mb\"\nend\ndef u(i: Int) -> Array[Ma] | Array[Mb] = [Ma.new]\np u(0).map(&:hi)",
-        "cannot tell at run time which `hi` `&:hi` calls",
-    );
+    // `&:name` resolved to two extensions' methods of classes a test tells
+    // apart: chosen by the argument's class (#1333; a call by name, before,
+    // could not find an extension's method, so this was refused).
+    ok("class Ma\nend\nclass Mb\nend\nextension Ma\n  def hi -> String = \"ma\"\nend\nextension Mb\n  def hi -> String = \"mb\"\nend\ndef u(i: Int) -> Array[Ma] | Array[Mb] = [Ma.new]\np u(0).map(&:hi)");
     // A module and a class that includes it.
     ok("module M\nend\nclass A\n  include M\nend\nextension A\n  def ext -> String = \"A\"\nend\nextension M\n  def ext -> String = \"M\"\nend\ndef pk(i: Int) -> A | M = A.new\nputs pk(1).ext");
 }

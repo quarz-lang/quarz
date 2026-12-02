@@ -6431,6 +6431,91 @@ impl World {
         }
     }
 
+    /// Whether natives `a` and `b`, overloads of one name served by one
+    /// native (one `native_key`), are told apart by that native from the
+    /// call it receives (#1339, #1333), so that either id reaches the
+    /// right overload: their positional parameters differ in number, or
+    /// at some position they are classes no value is both (`Int`/`Float`,
+    /// `Int`/`Range`: not `Object`, a module, a parameter or a union); or
+    /// they differ by a block or by a required keyword, which the native
+    /// sees; or the native is listed as reading the values' contents
+    /// (`quarz_ir::OVERLOADS_TOLD_BY_VALUES`). Overloads told apart only
+    /// by the static type have natives of their own (`OVERLOAD_KEYS`).
+    /// The checker calls it for overloads two checks of one call chose
+    /// (one id serves both), and a test of every standard native's
+    /// overloads (quarz-cli's `builtins.rs`).
+    /// Whether native `m` is told apart by its native from every other
+    /// overload served by it (`natives_told_apart`), so that a call of
+    /// `m` reaches whichever of them the arguments are for: what checks
+    /// of one call that chose different ones of them are lowered as
+    /// (#1333).
+    pub fn native_overloads_told_apart(&self, m: MethodId) -> bool {
+        let mi = self.method(m);
+        if !mi.is_native {
+            return false;
+        }
+        let key = mi.native_key(self);
+        let side = if mi.singleton {
+            &self.class(mi.owner).singleton_methods
+        } else {
+            &self.class(mi.owner).methods
+        };
+        (side.get(&mi.name).into_iter().flatten())
+            .filter(|&&o| self.method(o).is_native && self.method(o).native_key(self) == key)
+            .all(|&o| self.natives_told_apart(m, o))
+    }
+
+    pub fn natives_told_apart(&self, a: MethodId, b: MethodId) -> bool {
+        let (ma, mb) = (self.method(a), self.method(b));
+        if !ma.is_native || !mb.is_native || ma.owner != mb.owner || ma.name != mb.name {
+            return false;
+        }
+        let key = ma.native_key(self);
+        if key != mb.native_key(self) {
+            return false;
+        }
+        if a == b || quarz_ir::OVERLOADS_TOLD_BY_VALUES.contains(&key.as_str()) {
+            return true;
+        }
+        let positional = |m: &MethodInfo| -> Vec<Type> {
+            (m.params.iter())
+                .filter(|p| p.kind == ParamKind::Positional)
+                .map(|p| p.ty.clone())
+                .collect()
+        };
+        let keywords = |m: &MethodInfo| -> Vec<String> {
+            let mut ks: Vec<String> = (m.params.iter())
+                .filter(|p| p.kind == ParamKind::KeywordOnly && p.default.is_none())
+                .map(|p| p.name.clone())
+                .collect();
+            ks.sort();
+            ks
+        };
+        if ma.block.is_some() != mb.block.is_some() || keywords(ma) != keywords(mb) {
+            return true;
+        }
+        let (pa, pb) = (positional(ma), positional(mb));
+        if pa.len() != pb.len() {
+            return true;
+        }
+        let class_of = |t: &Type| match t {
+            Type::Class(c, _) if self.class(*c).kind != ClassKind::Module => Some(*c),
+            Type::Tuple(_) => Some(self.builtin.array),
+            _ => None,
+        };
+        pa.iter()
+            .zip(&pb)
+            .any(|(x, y)| match (class_of(x), class_of(y)) {
+                (Some(x), Some(y)) => {
+                    x != self.builtin.object
+                        && y != self.builtin.object
+                        && !self.class_is_a(x, y)
+                        && !self.class_is_a(y, x)
+                }
+                _ => false,
+            })
+    }
+
     pub fn tuple_element(&self, ts: &[Type]) -> Type {
         ts.iter().fold(Type::Nothing, |acc, t| self.join(&acc, t))
     }

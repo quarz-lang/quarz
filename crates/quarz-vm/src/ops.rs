@@ -4,7 +4,7 @@
 //! executable carries no instructions), so both run the same code.
 
 use crate::rc::Rc;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 
 use quarz_ir::*;
 use smallvec::{smallvec, SmallVec};
@@ -17,7 +17,7 @@ use crate::vm::Activation;
 #[derive(Clone, Copy, Debug)]
 pub enum CallOp<'a> {
     Method(MethodId),
-    Send(&'a str),
+    Refused(&'a str),
     Construct {
         class: ClassId,
         init: Option<MethodId>,
@@ -39,7 +39,7 @@ impl<'a> CallOp<'a> {
     pub fn of(kind: &'a CallKind) -> CallOp<'a> {
         match kind {
             CallKind::Method(m) => CallOp::Method(*m),
-            CallKind::Send(name) => CallOp::Send(name),
+            CallKind::Refused(name) => CallOp::Refused(name),
             CallKind::Construct { class, init } => CallOp::Construct {
                 class: *class,
                 init: *init,
@@ -337,9 +337,20 @@ impl Interp {
                 let r = self.invoke(mid, recv, pos, kw, block.clone());
                 self.catch_own_break(c.own_block, &block, r)
             }
-            CallOp::Send(name) => {
-                let r = self.send_kw(&recv, name, pos, kw, block.clone());
-                self.catch_own_break(c.own_block, &block, r)
+            // A call the checker refused: never made (#1333). A static run
+            // of the refused program records it and stops; anywhere else
+            // it is an internal error.
+            CallOp::Refused(name) => {
+                let _ = (recv, pos, kw, block);
+                let in_static_run =
+                    (self.reflect.borrow().as_ref()).is_some_and(|r| r.refused_call(name));
+                return Err(if in_static_run {
+                    self.err_runtime(&format!("a call the checker refused (`{name}`)"))
+                } else {
+                    self.err_runtime(&format!(
+                        "internal error: a call the checker refused (`{name}`) was made; please report"
+                    ))
+                });
             }
             CallOp::Construct { class, init } => {
                 let r = self.construct(class, init, pos, kw, block.clone());
@@ -693,7 +704,6 @@ impl Interp {
         regs[dst as usize] = Value::Proc(Rc::new(Closure {
             body: ClosureBody::MethodName(
                 Rc::from(self.str_const(f, name)),
-                Cell::new(None),
                 method,
                 discard,
                 among,
