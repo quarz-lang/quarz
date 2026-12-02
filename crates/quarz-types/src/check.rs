@@ -4940,6 +4940,21 @@ impl Checker {
                 self.coerce(&r, &s)
             }
             (Type::Proc(..), Type::Class(eid, _)) => *eid == self.world.builtin.proc_,
+            (Type::Param(p), _) if e.has_vars() => {
+                if self.world.is_subtype(&a, &e) {
+                    return true;
+                }
+                // (`is_subtype`'s arm, binding: a parameter is what one of
+                // its bounds is, #1365.)
+                for b in self.world.param_bounds(*p) {
+                    let saved = self.infer.save();
+                    if self.coerce(&b, &e) {
+                        return true;
+                    }
+                    self.infer.restore(saved);
+                }
+                false
+            }
             (Type::Param(_), _) | (_, Type::Param(_)) => self.world.is_subtype(&a, &e),
             _ => false,
         }
@@ -11665,7 +11680,11 @@ impl Checker {
         self.record(arg.id, &Type::Tuple(rhs.clone()));
         let op = if call.name == "<=>" { "<=>" } else { "==" };
         let spans: Vec<Span> = xs.iter().map(|x| x.span()).collect();
-        self.check_elementwise(op, &lhs, &rhs, &spans);
+        if op == "<=>" {
+            self.check_members_compare(&lhs, &rhs, &spans);
+        } else {
+            self.check_members_equal(&lhs, &rhs, &spans);
+        }
         // The runtime compares arrays element-wise.
         let arr = self.world.array_of(self.world.object());
         if let Some((mid, _)) = self.world.lookup_methods(&arr, &call.name).first() {
@@ -11690,7 +11709,7 @@ impl Checker {
         match &at {
             Type::Tuple(rhs) if rhs.len() == lhs.len() => {
                 let rhs = rhs.clone();
-                self.check_elementwise("<=>", &lhs, &rhs, &vec![arg.span; lhs.len()]);
+                self.check_members_compare(&lhs, &rhs, &vec![arg.span; lhs.len()]);
             }
             _ => self.error(
                 format!(
@@ -11717,7 +11736,11 @@ impl Checker {
         }
     }
 
-    fn check_elementwise(&mut self, op: &str, lhs: &[Type], rhs: &[Type], spans: &[Span]) {
+    /// The members of two tuple literals compared with `==`, position by
+    /// position: each pair by the left member's own `==` (#1365 left `==`
+    /// as it was).
+    fn check_members_equal(&mut self, lhs: &[Type], rhs: &[Type], spans: &[Span]) {
+        let op = "==";
         for ((lt, rt), span) in lhs.iter().zip(rhs.iter()).zip(spans.iter()) {
             let cands = self.world.lookup_methods(lt, op);
             let mut ok = false;
@@ -11751,6 +11774,47 @@ impl Checker {
                     *span,
                 );
             }
+        }
+    }
+
+    /// The members of two tuples compared (`<=>`, and so `<`, `<=`, `>`,
+    /// `>=`) position by position (#1365, decided 2026-12-02): each pair
+    /// as the run time compares it, `Array#<=>` calling the left member's
+    /// `Comparable` witness with the right member. The left member is a
+    /// `Comparable[X]` for some `X` the right member is a subtype of (a
+    /// fresh `X`, the trial undone on failure): what a direct `x < y` on
+    /// one member accepts, a tuple member read by `World::tuple_reading`.
+    /// (Not `Comparable[rt]`: `Comparable` is invariant, #1367, and a
+    /// `B < A` inheriting `A`'s comparison is no `Comparable[B]`.) Or two
+    /// numbers (`World::numeric_class`), whose shared `<=>` native
+    /// compares them across classes: what the run time does, not an
+    /// approximation. A member whose own `<=>` is outside `Comparable` is
+    /// refused: the run time's gated comparison never calls it.
+    fn check_members_compare(&mut self, lhs: &[Type], rhs: &[Type], spans: &[Span]) {
+        for ((lt, rt), span) in lhs.iter().zip(rhs.iter()).zip(spans.iter()) {
+            let numbers = matches!(
+                (self.resolve(lt), self.resolve(rt)),
+                (Type::Class(a, _), Type::Class(b, _))
+                    if self.world.numeric_class(a) && self.world.numeric_class(b)
+            );
+            if numbers {
+                continue;
+            }
+            let saved = self.infer.save();
+            let x = self.infer.fresh();
+            let comparable = Type::Class(self.world.builtin.comparable, vec![x.clone()]);
+            if self.coerce(lt, &comparable) && self.coerce(rt, &x) {
+                continue;
+            }
+            self.infer.restore(saved);
+            self.error(
+                format!(
+                    "cannot compare {} with {} using `<=>`",
+                    self.name(lt),
+                    self.name(rt)
+                ),
+                *span,
+            );
         }
     }
 
