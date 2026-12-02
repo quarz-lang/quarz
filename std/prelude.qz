@@ -3008,6 +3008,11 @@ class String
   # %X %o %b %c %%`, with the flags `-`, `0`, [+] and space, a width and
   # a precision. A conversion without a value formats `nil`.
   #
+  # Chosen when the argument's static type is an array (a literal, a
+  # tuple, an `Array` variable); any other type chooses `%(arg)`, which
+  # formats the value as one, an `Array` held as an `Object` included
+  # (unlike Ruby, where any array is the list of values).
+  #
   # ## Raises
   #
   # [ArgumentError] for a conversion it does not know (`%p`).
@@ -3436,6 +3441,11 @@ class String
   native def oct -> Int
   # The string as a format with one value, `arg`, as `%(args)` formats
   # an array of values.
+  #
+  # Chosen when the argument's static type is not an array: the value is
+  # one value even when it is an `Array` at run time, as an `Object` or a
+  # union: in `def f(o: Object) -> String = "%s" % o`, `f([6, 7])` is
+  # `"[6, 7]"`, where Ruby gives `"6"`.
   #
   # ```
   # "%d items" % 3          # => "3 items"

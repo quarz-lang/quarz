@@ -24,6 +24,7 @@ A summary of the things someone who knows Ruby will first stumble on when starti
 | `nil` | Fits in any variable | Only fits in types written as `T?`. Narrow with `if x` etc. |
 | Arrays, hashes, strings | Mutable | Immutable. `push`/`put` return new values. Use `Array::Builder` etc. when mutation is needed |
 | `arr << x`, `h[k] = v`, `str << "a"`, `sort!` | Destructive update | Not available on immutable types. `arr = arr.push(x)`, `h = h.put(k, v)`, Builders |
+| `str % values` | An `Array` argument is the list of values, whatever the variable holding it is (`"%s" % o` with `o = [6, 7]` is `"6"`) | Chosen from the static type: an `Array[...]` (a literal, a tuple, an array variable) is the list of values, any other type one value, so `def f(o: Object) = "%s" % o` gives `"[6, 7]"` for `f([6, 7])` (std `String#%`) |
 | `arr[i]`, `h[k]` | `nil` when out of range / missing | Raise. Use `arr[i]?`, `h[k]?` if you want `nil` |
 | `gets`, `IO#read` | `nil` at EOF | `gets?` returns `nil`; `gets` raises `EOFError` |
 | `Integer` | Arbitrary precision; literals are `Integer`s | `Int` is 64-bit and integer literals are `Int`s: `2 ** 70` raises `OverflowError`. `Integer` is arbitrary precision (`2.to_integer ** 70`), with no implicit conversion from `Int`. Fixed-width `Int32` etc. are planned |

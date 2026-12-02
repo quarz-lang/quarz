@@ -1,0 +1,12 @@
+# #1339 (decided 2026-12-02): `String#%` formats what the checker chose
+# from the static type. An array type (a literal, a tuple, an `Array`
+# variable) is the list of values; any other type is one value, an
+# `Array` held as an `Object`, a union or a nilable tuple included.
+def fo(o: Object) -> String = "<%s>" % o
+def fu(u: Int | Array[Int]) -> String = "<%s>" % u
+def fn(n: [Int, Int]?) -> String = "<%s>" % n
+def ft(t: [Int, Int]) -> String = "<%s|%s>" % t
+def fa(a: Array[Int]) -> String = "<%s|%s>" % a
+p fo([6, 7]), fu([6, 7]), fn([6, 7])
+p "<%s|%s>" % [6, 7], ft([6, 7]), fa([6, 7])
+p fo(5), fu(5), fn(nil), "<%05d>" % 42

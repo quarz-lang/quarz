@@ -253,7 +253,13 @@ impl MethodInfo {
     pub fn native_key(&self, world: &World) -> String {
         let owner = &world.classes[self.owner as usize].name;
         let sep = if self.singleton { "." } else { "#" };
-        format!("{owner}{sep}{}", self.name)
+        let key = format!("{owner}{sep}{}", self.name);
+        // (An overload served by a native of its own, #1339.)
+        let first = self.params.first().map(|p| p.name.as_str());
+        match (quarz_ir::OVERLOAD_KEYS.iter()).find(|(k, p, _)| *k == key && Some(*p) == first) {
+            Some((_, _, own)) => own.to_string(),
+            None => key,
+        }
     }
 
     /// Whether this method takes every keyword call `other` takes (as an
