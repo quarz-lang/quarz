@@ -5,8 +5,9 @@
 # These cells run: mixed member types compared member by member (`sort`,
 # a `sort_by` key, `<`, `<=>`, `min`), literals only, an `Int` beside a
 # `Float`, and `Comparable[T]` inferred both ways. Refused, in quarz-types'
-# tests: tuples of different lengths sorted together, members comparable
-# only through a superclass, members whose types do not compare.
+# tests: tuples of different lengths sorted together, an array of tuples
+# whose members compare only through a superclass (#1362), members whose
+# types do not compare.
 data U = (age: Int, name: String)
 us = [U.new(age: 3, name: "b"), U.new(age: 3, name: "a"), U.new(age: 1, name: "z")]
 p us.sort_by { |u| [u.age, u.name] }.map(&:name)

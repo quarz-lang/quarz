@@ -4678,9 +4678,11 @@ impl Checker {
         };
         // Tuples of different lengths compare only as arrays (#1360): the
         // members' join, when it is comparable, is the type to write.
+        let comparable = matches!(b, Type::Class(id, _) if *id == self.world.builtin.comparable);
         let hint = match rt {
             Type::Union(ms)
-                if ms.len() > 1
+                if comparable
+                    && ms.len() > 1
                     && ms.iter().all(|m| matches!(m, Type::Tuple(_)))
                     && ms.iter().any(|m| matches!((m, &ms[0]), (Type::Tuple(a), Type::Tuple(b)) if a.len() != b.len())) =>
             {
@@ -4882,13 +4884,25 @@ impl Checker {
                 match reading {
                     TupleReading::Elementwise(ys) => elementwise(self, &ys),
                     TupleReading::AsArray(array) if unbound => {
+                        // (What a failed trial changed is undone: the
+                        // bindings and the counts of refusals an undecided
+                        // bound made, as `resolve_pretyped`'s trial does.)
                         let saved = self.infer.save();
+                        let refusals = self.world.undecided_refusals.get();
+                        let bound_refusals = self.world.undecided_bound_refusals.get();
                         if self.coerce(&array, expected) {
                             return true;
                         }
                         self.infer.restore(saved);
-                        let tuple = Type::Tuple(xs.clone());
-                        self.coerce(&tuple, &eargs[0]) && elementwise(self, &xs)
+                        self.world.undecided_refusals.set(refusals);
+                        self.world.undecided_bound_refusals.set(bound_refusals);
+                        // A tuple of fresh variables, each bound by its
+                        // member's `Comparable` (`[C, Int]` with `C` a
+                        // `Comparable[String]` compares with `[String,
+                        // Int]`), not the tuple's own type.
+                        let fresh: Vec<Type> = xs.iter().map(|_| self.infer.fresh()).collect();
+                        self.coerce(&Type::Tuple(fresh.clone()), &eargs[0])
+                            && elementwise(self, &fresh)
                     }
                     TupleReading::AsArray(array) => self.coerce(&array, expected),
                 }

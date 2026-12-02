@@ -2055,11 +2055,28 @@ fn a_tuple_compares_member_by_member_or_as_its_array() {
         &run("u: [[Int, String], [String, Int]] = [[1, \"a\"], [\"b\", 2]]\ny = mx(u)\n"),
         "does not satisfy the bound",
     );
+    // (Through `Comparable[T]`, a tuple of members comparable through a
+    // superclass binds `T` to a tuple of that superclass, `[A, A]`: the
+    // fallback's fresh variables. `Array`'s `T <: Comparable[T]` bound
+    // still refuses them, #1362.)
+    ok(&run("t: [B, B] = [B.new(1), B.new(2)]\nx = d(t, t)\n"));
     err(
-        &run("t: [B, B] = [B.new(1), B.new(2)]\nx = d(t, t)\n"),
-        "expects Comparable",
+        &run("xs: Array[[B, B]] = [[B.new(1), B.new(2)]]\ny = xs.sort\n"),
+        "is not a `Comparable",
     );
     err(&run("t: [Int, Int] = [1, 2]\nx = t < \"s\"\n"), "");
+    // (#1364's review.) The hint only where the bound is a `Comparable`;
+    // a member comparable with another type binds a fresh variable, so
+    // `[C, Int]` with `C` a `Comparable[String]` compares with `[String,
+    // Int]` through `Comparable[T]` too.
+    let ds = diagnostics(&run(
+        "t: [Int, Int] = [1, 2]\nv: [Int, Int, Int] = [1, 2, 3]\ny = [t, v].sum\n",
+    ));
+    assert!(
+        !ds.is_empty() && !ds.iter().any(|d| d.contains("compare only as arrays")),
+        "{ds:?}"
+    );
+    ok(&run("class C\n  include Comparable[String]\n  def <=>(other: String) -> Int = other.size <=> 1\nend\nt: [C, Int] = [C.new, 1]\nu: [String, Int] = [\"a\", 1]\nx = d(t, u)\n"));
 }
 
 #[test]
