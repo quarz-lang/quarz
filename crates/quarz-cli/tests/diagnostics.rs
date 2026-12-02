@@ -2279,6 +2279,46 @@ end
     assert_eq!(out.matches("error:").count(), 4, "{out}");
 }
 
+/// #1340's third review: a superclass's include counts as "elsewhere" (a
+/// `Bx` held as an `Enumerable` outside the bounds ran `Summable#count`,
+/// and its `total`, on a `String`: a QIR fact violated on main), named as
+/// whose `include` and through which written module; the class's own
+/// include does not (the fixture `conditional_own_include`), nor does a
+/// marker module both sides bring.
+#[test]
+fn a_superclass_include_counts_for_a_conditional_extension() {
+    let out = common::diagnostics(
+        r#"module Summable[T]
+  include Enumerable[T]
+  abstract def total -> Int
+  override def count -> Int = total
+end
+class Bx0[T]
+  include Enumerable[T]
+  @v: T
+  def initialize(@v: T); end
+  def each(&: (T) -> Void) -> Void
+    yield(@v)
+  end
+end
+class Bx[T] < Bx0[T]
+end
+extension Bx[T <: Int]
+  include Summable[T]
+  def total -> Int = @v + 1
+end
+"#,
+    )
+    .join("\n");
+    let expected = "`Bx` already conforms to `Enumerable[T]` through `Bx0`'s `include`: a conditional extension cannot include it again (`Summable[T]` brings it)";
+    assert!(out.contains(expected), "{expected}\n{out}");
+    assert!(
+        out.contains("define the methods in `Bx`'s body instead"),
+        "{out}"
+    );
+    assert_eq!(out.matches("error:").count(), 1, "{out}");
+}
+
 #[test]
 fn what_an_extensions_include_brings_counts_for_the_rules() {
     // #514's review: the one-arguments rule covers the generic modules an

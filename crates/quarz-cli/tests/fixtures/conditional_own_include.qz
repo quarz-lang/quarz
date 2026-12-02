@@ -1,0 +1,63 @@
+# #1340 (decided 2026-12-02): a conditional extension may include a
+# module that brings one the class includes itself. The class's own
+# include comes before its extensions' modules in its dispatch, so every
+# value runs the class's own `Enumerable` methods: `count` is
+# `Enumerable#count` inside the bounds too (`Summable`'s override is
+# behind it), and none runs the extension's method outside them. A marker
+# module (no method) both sides bring is no conformance to get wrong.
+# Skipped cells: a superclass's include is refused (tests/diagnostics.rs).
+module Summable[T]
+  include Enumerable[T]
+  abstract def total -> Int
+  override def count -> Int = total
+  def total_twice -> Int = total * 2 + count
+end
+extension Array[T <: Int]
+  include Summable[T]
+  def total -> Int = sum
+end
+class Bx[T]
+  include Enumerable[T]
+  @v: T
+  def initialize(@v: T); end
+  def each(&: (T) -> Void) -> Void
+    yield(@v)
+  end
+end
+extension Bx[T <: Int]
+  include Summable[T]
+  def total -> Int = @v + 1
+end
+def cn[X](s: Enumerable[X]) -> Int = s.count
+def tt[X](s: Summable[X]) -> Int = s.total_twice
+p cn(["abc"]), cn([1, 5]), tt([1, 2, 3])
+p cn(Bx.new("abc")), cn(Bx.new(1)), Bx.new(1).count, Bx.new("abc").count
+e: Enumerable[Int] = Bx.new(5)
+p e.count
+
+module Tag
+end
+module N
+  include Tag
+  abstract def nj -> String
+end
+module M3
+  include Tag
+  abstract def mj -> String
+end
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+class Q[T] < P[T]
+end
+extension P[T]
+  include N
+  def nj -> String = "P"
+end
+extension Q[T <: Int]
+  include M3
+  def mj -> String = "Q #{@v + 1}"
+end
+def c3(x: M3) -> String = x.mj
+puts c3(Q.new(1))
