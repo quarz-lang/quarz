@@ -924,6 +924,41 @@ fn block_parameter_defaults_end_at_the_pipe() {
 }
 
 #[test]
+fn a_list_names_each_parameter_once() {
+    // #1335, #1352: the later of two parameters of one name would silently
+    // win; an error at it, whatever the list and the parameters' kinds.
+    for (src, name) in [
+        ("def initialize(@a: Int, @a: Int); end", "parameter `a`"),
+        ("def f(x: Int, x: Int) -> Int = x", "parameter `x`"),
+        ("def f(x: Int, *, x: Int) -> Int = x", "parameter `x`"),
+        ("def f(x: Int, *x: Int) -> Int = 1", "parameter `x`"),
+        ("def f(x: Int, **x: Int) -> Int = 1", "parameter `x`"),
+        (
+            "def f(b: Int, &b: (Int) -> Int) -> Int = 1",
+            "parameter `b`",
+        ),
+        ("def f a, a\n  a\nend", "parameter `a`"),
+        ("f { |a, a| a }", "parameter `a`"),
+        ("l = ->(x: Int, x: Int) { x }", "parameter `x`"),
+        ("def m[T, T](x: T) -> T = x", "type parameter `T`"),
+        ("class P[A, A]\nend", "type parameter `A`"),
+        ("module M[A, out A]\nend", "type parameter `A`"),
+        ("extension P[T, T]\nend", "type parameter `T`"),
+        ("extension P[T, T <: Int]\nend", "type parameter `T`"),
+    ] {
+        let errs = errors(src);
+        let expected = format!("the {name} is named twice in one list: give each its own name");
+        assert!(
+            errs.len() == 1 && errs[0].contains(&expected),
+            "{src}: {errs:?}"
+        );
+    }
+    // Different names, and one name in two lists, are as before.
+    assert!(errors("def f[T](x: T, y: T) -> T = x").is_empty());
+    assert!(errors("def f(x: Int) -> Int = [1].map { |x| x }.first").is_empty());
+}
+
+#[test]
 fn a_block_or_lambda_parameter_cannot_be_a_field() {
     // `@x` on a parameter assigns the field in a method's parameter list
     // only (#1320): a block's or a lambda's, a `def_initialize` block's
