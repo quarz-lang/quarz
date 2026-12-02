@@ -10,7 +10,7 @@ pub mod sexp;
 pub mod source;
 pub mod token;
 
-pub use diagnostic::{Diagnostic, Severity};
+pub use diagnostic::{Diagnostic, Note, Severity};
 pub use lexer::{tokenize, Lexed, Lexer, LocalTable};
 pub use parser::{parse, parse_repl, parse_with_bases, Parsed, Parser};
 pub use source::{LineCol, SourceFile, Span};

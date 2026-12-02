@@ -14,6 +14,10 @@ use quarz_syntax::{Diagnostic, Span};
 use crate::types::*;
 use crate::world::*;
 
+/// An error at a place (`file`, `span`) with an optional note at another
+/// declaration (#1354).
+type Located = (String, Span, u32, Option<(String, u32, Span)>);
+
 /// Reserved type parameter id standing for the receiver's type in method
 /// signatures (`-> Self`).
 pub const SELF_PARAM: TypeParamId = u32::MAX;
@@ -435,6 +439,29 @@ impl<'ast> Declarer<'ast> {
     fn error(&mut self, message: impl Into<String>, span: Span) {
         self.diagnostics
             .push((self.file, Diagnostic::error(message, span)));
+    }
+
+    /// `error`, with a note at another declaration (#1354): not one of
+    /// the prelude, whose place is in no file of the program.
+    fn error_noting(&mut self, message: impl Into<String>, span: Span, note: (String, u32, Span)) {
+        let (text, file, at) = note;
+        let mut d = Diagnostic::error(message, span);
+        if file != 0 {
+            d = d.with_note(text, file, at);
+        }
+        self.diagnostics.push((self.file, d));
+    }
+
+    /// A note at extension `k`'s declaration.
+    fn extension_note(&self, k: ExtensionId) -> (String, u32, Span) {
+        let e = &self.world.extensions[k as usize];
+        ("the other extension is here".to_string(), e.file, e.span)
+    }
+
+    /// A note at class `c`'s declaration, `what` saying why.
+    fn class_note(&self, c: ClassId, what: String) -> (String, u32, Span) {
+        let info = self.world.class(c);
+        (what, info.file, info.span)
     }
 
     // ----- phase 1 ---------------------------------------------------------
@@ -1173,7 +1200,8 @@ impl<'ast> Declarer<'ast> {
                         ),
                         _ => format!("`{written}` is already defined"),
                     };
-                    self.error(message, span);
+                    let note = self.class_note(id, "the first definition is here".to_string());
+                    self.error_noting(message, span, note);
                 }
                 _ => self.error(format!("`{short}` is already defined"), span),
             }
@@ -2169,6 +2197,7 @@ impl<'ast> Declarer<'ast> {
                     None if elsewhere => {
                         let tname = self.world.class(target).name.clone();
                         let label = self.world.extension_label(ext);
+                        let (_, file, at) = self.extension_note(ext);
                         self.diagnostics.push((
                             cfile,
                             Diagnostic::error(
@@ -2176,15 +2205,20 @@ impl<'ast> Declarer<'ast> {
                                     "`{cname}` conforms to `{other}` (its own include) and, through `{tname}`, to `{written}`{through} by an extension ({label}): a generic module `{mname}` is included with one set of arguments"
                                 ),
                                 cspan,
-                            ),
+                            )
+                            .with_note("the extension is here", file, at),
                         ));
                     }
-                    None => self.error(
-                        format!(
-                            "`{cname}` already conforms to `{other}` (its own include): this extension cannot include `{written}`{through}, a generic module `{mname}` is included with one set of arguments"
-                        ),
-                        span,
-                    ),
+                    None => {
+                        let note = self.class_note(c, format!("`{cname}` is declared here"));
+                        self.error_noting(
+                            format!(
+                                "`{cname}` already conforms to `{other}` (its own include): this extension cannot include `{written}`{through}, a generic module `{mname}` is included with one set of arguments"
+                            ),
+                            span,
+                            note,
+                        )
+                    }
                     Some((k, _)) => {
                         let whose = self
                             .world
@@ -2194,14 +2228,20 @@ impl<'ast> Declarer<'ast> {
                         let via = if *k == ext {
                             "through an earlier `include` of this extension".to_string()
                         } else {
-                            format!("through another extension ({})", self.world.extension_label(*k))
-                        };
-                        self.error(
                             format!(
-                                "`{whose}` already conforms to `{other}` {via}: this extension cannot make `{cname}` conform to `{written}`{through}, a generic module `{mname}` is included with one set of arguments"
-                            ),
-                            span,
+                                "through another extension ({})",
+                                self.world.extension_label(*k)
+                            )
+                        };
+                        let message = format!(
+                            "`{whose}` already conforms to `{other}` {via}: this extension cannot make `{cname}` conform to `{written}`{through}, a generic module `{mname}` is included with one set of arguments"
                         );
+                        if *k == ext {
+                            self.error(message, span);
+                        } else {
+                            let note = self.extension_note(*k);
+                            self.error_noting(message, span, note);
+                        }
                     }
                 }
                 return false;
@@ -2247,11 +2287,13 @@ impl<'ast> Declarer<'ast> {
             format!("bring it again through `{include}`")
         };
         let label = self.world.extension_label(k);
-        self.error(
+        let note = self.extension_note(k);
+        self.error_noting(
             format!(
                 "`{cname}` already conforms to `{mname}` through another extension ({label}): this extension cannot {again}; a class conforms to a module once"
             ),
             span,
+            note,
         );
         false
     }
@@ -2349,8 +2391,12 @@ impl<'ast> Declarer<'ast> {
         };
         let cname = self.world.class(target).name.clone();
         let mname = self.world.type_name(&Type::Class(m, args));
+        let note;
         let by = match src {
-            Some((k, _)) => self.world.extension_label(k),
+            Some((k, _)) => {
+                note = self.extension_note(k);
+                self.world.extension_label(k)
+            }
             None => {
                 let whose = (self.world.superclass_chain(target).into_iter())
                     .filter(|&x| x != target)
@@ -2359,8 +2405,10 @@ impl<'ast> Declarer<'ast> {
                             matches!(t, Type::Class(i, _) if *i == m || self.world.ancestor_ids(*i).contains(&m))
                         })
                     })
-                    .map(|x| self.world.class(x).name.clone())
-                    .unwrap_or_else(|| cname.clone());
+                    .unwrap_or(target);
+                let name = self.world.class(whose).name.clone();
+                note = self.class_note(whose, format!("`{name}` is declared here"));
+                let whose = name;
                 format!("`{whose}`'s `include`")
             }
         };
@@ -2384,12 +2432,10 @@ impl<'ast> Declarer<'ast> {
         } else {
             String::new()
         };
-        self.error(
-            format!(
-                "`{cname}` already conforms to `{mname}` through {by}: a conditional extension cannot include it again{through}{runs}{advice}"
-            ),
-            span,
+        let message = format!(
+            "`{cname}` already conforms to `{mname}` through {by}: a conditional extension cannot include it again{through}{runs}{advice}"
         );
+        self.error_noting(message, span, note);
         false
     }
 
@@ -3045,7 +3091,7 @@ impl<'ast> Declarer<'ast> {
     /// apart, so one is an error (a `def` beside an accessor `attr_*`
     /// makes, or two `def`s). Other parameters make an overload (docs/01
     /// §9).
-    fn duplicate_errors(&self, ids: &[MethodId], errors: &mut Vec<(String, Span, u32)>) {
+    fn duplicate_errors(&self, ids: &[MethodId], errors: &mut Vec<Located>) {
         for (i, later) in ids.iter().enumerate() {
             let b = self.world.method(*later);
             // (Of the same side: an extension keeps its class methods and
@@ -3057,11 +3103,20 @@ impl<'ast> Declarer<'ast> {
                 // Reported at the one the user wrote (a data type's
                 // generated methods are declared after its own).
                 let a = self.world.method(*earlier);
-                let at = if b.synth != Synth::None { a } else { b };
+                let (at, other) = if b.synth != Synth::None {
+                    (a, b)
+                } else {
+                    (b, a)
+                };
                 errors.push((
                     format!("`{}` is already defined with the same parameters", b.name),
                     at.span,
                     at.file,
+                    Some((
+                        "the other definition is here".to_string(),
+                        other.file,
+                        other.span,
+                    )),
                 ));
             }
         }
@@ -3116,6 +3171,7 @@ impl<'ast> Declarer<'ast> {
                             format!("`{name}` is already defined with the same parameters in {other}: the top-level `def`s a file sees are one set"),
                             mq.span,
                             mq.file,
+                            Some(("the other definition is here".to_string(), mp.file, mp.span)),
                         ));
                     }
                 }
@@ -3145,11 +3201,14 @@ impl<'ast> Declarer<'ast> {
         self.report_at(errors);
     }
 
-    fn report_at(&mut self, errors: Vec<(String, Span, u32)>) {
-        for (msg, span, file) in errors {
+    fn report_at(&mut self, errors: Vec<Located>) {
+        for (msg, span, file, note) in errors {
             let saved = self.file;
             self.file = file;
-            self.error(msg, span);
+            match note {
+                Some(note) => self.error_noting(msg, span, note),
+                None => self.error(msg, span),
+            }
             self.file = saved;
         }
     }
@@ -4735,12 +4794,37 @@ impl<'ast> Declarer<'ast> {
             });
             let saved = std::mem::replace(&mut self.world.self_bound, bound);
             let saved_self = self.self_opaque_class.replace(c);
+            let before = self.diagnostics.len();
+            let at = (om.file, om.span);
             let ok = self.check_override_pair_in(&subst, &mine_subst, within, m, om);
+            self.note_overridden(before, at);
             self.self_opaque_class = saved_self;
             self.world.self_bound = saved;
             return ok;
         }
-        self.check_override_pair_in(subst, mine_subst, within, m, om)
+        let before = self.diagnostics.len();
+        let at = (om.file, om.span);
+        let ok = self.check_override_pair_in(subst, mine_subst, within, m, om);
+        self.note_overridden(before, at);
+        ok
+    }
+
+    /// The errors from `before` on, an override's, with a note at the
+    /// method it overrides (#1354): not a prelude method's, whose place is
+    /// no file of the program.
+    fn note_overridden(&mut self, before: usize, (file, span): (u32, Span)) {
+        if file == 0 {
+            return;
+        }
+        for (_, d) in &mut self.diagnostics[before..] {
+            if d.is_error() && d.notes.is_empty() {
+                d.notes.push(quarz_syntax::Note {
+                    message: "the overridden method is here".to_string(),
+                    file,
+                    span,
+                });
+            }
+        }
     }
 
     fn check_override_pair_in(
