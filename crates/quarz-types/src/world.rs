@@ -1885,7 +1885,10 @@ impl World {
             (Type::Tuple(xs), Type::Tuple(ys)) => {
                 xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| deeper(x, y))
             }
-            // A tuple is an array at run time.
+            // A tuple is an array at run time. (Against another class only
+            // by the class relation, whatever the arguments: an
+            // over-approximation of "may be equal", which can only keep a
+            // comparison the exact rule would drop.)
             (Type::Tuple(xs), Type::Class(c, args)) | (Type::Class(c, args), Type::Tuple(xs)) => {
                 if *c == array {
                     let elem = args.first().cloned().unwrap_or(Type::Nothing);
@@ -4409,27 +4412,28 @@ impl World {
                 xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| self.is_subtype(x, y))
             }
             (Type::Tuple(xs), Type::Class(b, bargs)) if *b == self.builtin.array => {
-                let elem = Type::union_of(xs.clone());
+                let elem = self.tuple_element(xs);
                 bargs.len() == 1 && self.is_subtype(&elem, &bargs[0])
             }
-            // Tuples compare element by element (`[2, "a"] < [2, "b"]`).
-            (Type::Tuple(xs), Type::Class(b, bargs)) if *b == self.builtin.comparable => {
-                match bargs.as_slice() {
-                    [Type::Tuple(ys)] => {
-                        xs.len() == ys.len()
-                            && xs
-                                .iter()
-                                .zip(ys)
-                                .all(|(x, y)| self.is_subtype(x, &Type::Class(*b, vec![y.clone()])))
-                    }
-                    _ => false,
-                }
+            // Tuples compare element by element (`[2, "a"] < [2, "b"]`);
+            // another compared type falls to the general rule below.
+            (Type::Tuple(xs), Type::Class(b, bargs))
+                if *b == self.builtin.comparable
+                    && matches!(bargs.as_slice(), [Type::Tuple(ys)] if ys.len() == xs.len()) =>
+            {
+                let [Type::Tuple(ys)] = bargs.as_slice() else {
+                    unreachable!()
+                };
+                xs.iter()
+                    .zip(ys)
+                    .all(|(x, y)| self.is_subtype(x, &Type::Class(*b, vec![y.clone()])))
             }
-            // Seen as an array of its elements (#1351): `[Int, Int]` is an
+            // Seen as the `Array` of its elements' join (`tuple_element`, as
+            // its methods are found), #1351: `[Int, Int]` is an
             // `Enumerable[Int]`, not an `Enumerable[String]`; also for the
             // Shareable promise (`[counter, 1]` is no `Shareable`).
             (Type::Tuple(xs), Type::Class(..)) => {
-                let array = Type::Class(self.builtin.array, vec![Type::union_of(xs.clone())]);
+                let array = Type::Class(self.builtin.array, vec![self.tuple_element(xs)]);
                 self.is_subtype(&array, sup)
             }
             (Type::Proc(ra, ps, r, sa, ka), Type::Proc(rb, qs, s, sb, kb)) => {

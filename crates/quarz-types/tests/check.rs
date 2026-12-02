@@ -1994,6 +1994,35 @@ fn a_tuple_is_the_array_of_its_members() {
     );
 }
 
+/// #1355's review: a tuple's run-time test is its `Array`'s (of the
+/// members' join), which a bounded extension may make a `Tot` or not:
+/// refused as for an `Array[Int | String]`, in every form (`is_a?`, `in`,
+/// `as`, `as?`, nilable, beside another member), with no "never" warning.
+/// A tuple is compared with tuples of its shape (`Comparable[T]` binds
+/// `T` to the tuple), and is the `Array` of its members' join (`[Ci, Sq]`
+/// an `Sz[Sh]`).
+#[test]
+fn a_tuple_is_tested_as_its_array() {
+    let tot = "module Tot\n  abstract def tot -> Int\nend\nextension Array[T <: Int]\n  include Tot\n  def tot -> Int = self.sum\nend\n";
+    let refused = "cannot check at run time that a value of type Array[T] is a Tot";
+    for body in [
+        "def g(v: [Int, String] | Tot) -> Int\n  if v.is_a?(Tot)\n    v.tot\n  else\n    0\n  end\nend\n",
+        "def g(v: [Int, String] | Tot) -> Int\n  case v\n  in Tot then v.tot\n  else 0\n  end\nend\n",
+        "def g(v: [Int, String] | Int) -> Bool = v.is_a?(Tot)\n",
+        "def g(v: [Int, String]) -> Int\n  case v\n  in Tot then v.tot\n  else 0\n  end\nend\n",
+        "def g(v: [Int, String]?) -> Bool = v.is_a?(Tot)\n",
+        "def g(v: [Int, String]) -> Int = v.as(Tot).tot\n",
+        "def g(v: [Int, String]) -> Tot? = v.as?(Tot)\n",
+    ] {
+        let src = format!("{tot}{body}");
+        err(&src, refused);
+        let ds = diagnostics(&src);
+        assert!(!ds.iter().any(|d| d.contains("never")), "{src}: {ds:?}");
+    }
+    ok("def d[T](a: Comparable[T], b: T) -> Bool = a < b\nt: [Int, String] = [1, \"a\"]\nx = d(t, t)\n");
+    ok("enum Sh\n  variant Ci(r: Int)\n  variant Sq(s: Int)\nend\nmodule Sz[T]\n  abstract def at0 -> T\nend\nextension Array[T]\n  include Sz[T]\n  def at0 -> T = self[0]\nend\ndef f(s: Sz[Sh]) -> Sh = s.at0\nt: [Sh::Ci, Sh::Sq] = [Sh::Ci.new(r: 1), Sh::Sq.new(s: 2)]\nx = f(t)\n");
+}
+
 #[test]
 fn self_type_positions() {
     // `Self` where the method hands a value out is fine.

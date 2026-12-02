@@ -4837,25 +4837,42 @@ impl Checker {
             // Tuples compare element by element (`[2, "a"] < [2, "b"]`):
             // `[A, B]` is a `Comparable[[C, D]]` when `A` is a
             // `Comparable[C]` and `B` a `Comparable[D]`.
+            // An inference variable for the compared type (`Comparable[T]`
+            // given a tuple) is the tuple itself, a tuple being compared with
+            // tuples of its shape.
             (Type::Tuple(xs), Type::Class(eid, eargs))
                 if *eid == self.world.builtin.comparable
-                    && matches!(eargs.as_slice(), [Type::Tuple(ys)] if ys.len() == xs.len()) =>
+                    && (matches!(eargs.as_slice(), [Type::Tuple(ys)] if ys.len() == xs.len())
+                        || matches!(
+                            eargs.as_slice(),
+                            [v @ Type::Var(_)] if matches!(self.infer.resolve(v), Type::Var(_))
+                        )) =>
             {
                 let (xs, eid) = (xs.clone(), *eid);
-                let [Type::Tuple(ys)] = eargs.as_slice() else {
-                    unreachable!()
+                let ys = match eargs.as_slice() {
+                    [Type::Tuple(ys)] => ys.clone(),
+                    [v] => {
+                        let v = v.clone();
+                        if !self.coerce(&Type::Tuple(xs.clone()), &v) {
+                            return false;
+                        }
+                        xs.clone()
+                    }
+                    _ => unreachable!(),
                 };
-                let ys = ys.clone();
                 xs.iter()
                     .zip(ys.iter())
                     .all(|(x, y)| self.coerce(x, &Type::Class(eid, vec![y.clone()])))
             }
-            // Any other class: as the `Array` of its members' union (#1351),
-            // so that `[Int, Int]` is an `Enumerable[Int]` and no
+            // Any other class: as the `Array` of its members' join
+            // (`World::tuple_element`, as its methods are found), #1351: so
+            // that `[Int, Int]` is an `Enumerable[Int]` and no
             // `Enumerable[String]`, and the Shareable promise holds
             // (`[counter, 1]` is no `Shareable`).
             (Type::Tuple(xs), Type::Class(..)) => {
-                let array = Type::Class(self.world.builtin.array, vec![Type::union_of(xs.clone())]);
+                let xs: Vec<Type> = xs.iter().map(|x| self.infer.resolve(x)).collect();
+                let elem = self.world.tuple_element(&xs);
+                let array = Type::Class(self.world.builtin.array, vec![elem]);
                 let expected = expected.clone();
                 self.coerce(&array, &expected)
             }
@@ -9363,6 +9380,18 @@ impl Checker {
                 // `Cog` being a `Type[Object]`, #744, with the same sides;
                 // this one serves `Type[M]` and `Type[T]`.)
                 yes.push(tgt.clone());
+                no.push(m);
+            } else if let Type::Tuple(ts) = &m {
+                // A tuple not of the target type: what its `Array` (of the
+                // members' join) may be of it, as the run time sees an
+                // `Array` (#1355's review: a tuple was never a `Tot` that
+                // `Array` gets by a bounded extension).
+                let array =
+                    Type::Class(self.world.builtin.array, vec![self.world.tuple_element(ts)]);
+                let (y, _) = self.split_by_type(&array, &tgt);
+                if !y.is_nothing() {
+                    yes.push(y);
+                }
                 no.push(m);
             } else if let (Type::Class(mid, _), Type::Class(tid, _)) = (&m, &tgt) {
                 // Unrelated classes may still overlap via a module.
@@ -19975,7 +20004,21 @@ impl Checker {
                     })
                     .collect()
             }
-            _ => Vec::new(),
+            // A tuple is an `Array` of its members' join at run time, a
+            // procedure a `Proc` (#1355's review: a tuple was "no class", so
+            // a test of it against a module a bounded extension brings
+            // `Array` passed unrefused).
+            Type::Tuple(ts) => {
+                let array =
+                    Type::Class(self.world.builtin.array, vec![self.world.tuple_element(ts)]);
+                self.classes_a_value_may_hold(&array)
+            }
+            Type::Proc(..) => {
+                self.classes_a_value_may_hold(&Type::Class(self.world.builtin.proc_, Vec::new()))
+            }
+            // A class value: told by `check_testable`'s class-object rules,
+            // no instance class here. No value at all: no class.
+            Type::ClassObject(..) | Type::TypeOf(_) | Type::Nothing | Type::Void => Vec::new(),
         }
     }
 
