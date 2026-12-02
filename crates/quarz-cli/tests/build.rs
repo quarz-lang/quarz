@@ -1393,6 +1393,60 @@ fn a_data_construction_with_literal_defaults_has_every_field() {
     assert_eq!(construct_args("interp"), (1, 0));
 }
 
+/// A file with a warning is read back from the checker's cache, its
+/// warning printed as when it was checked (#1354: a diagnostic's notes
+/// are encoded with bincode, which is not self-describing; a field
+/// written only when it has notes was read back shifted, and the file
+/// checked afresh every time).
+#[test]
+fn a_file_with_a_warning_is_read_back_from_the_cache() {
+    let dir = std::env::temp_dir().join(format!("quarz-warncache-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let cache = dir.join("cache");
+    fs::write(
+        dir.join("lib.qz"),
+        "def lib_f(x: Int) -> Int\n  return x\n  x + 1\nend\n",
+    )
+    .unwrap();
+    fs::write(dir.join("app.qz"), "require_relative \"lib\"\np lib_f(1)\n").unwrap();
+    let build = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_quarz"))
+            .args(["build", "app.qz", "-o"])
+            .arg(dir.join("app"))
+            .current_dir(&dir)
+            .env("QUARZ_CACHE_DIR", &cache)
+            .env_remove("QUARZ_NO_CACHE")
+            .env("QUARZ_BUILD_TIMINGS", "1")
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{err}");
+        let hits = err
+            .split_whitespace()
+            .find_map(|w| w.strip_prefix("cache_hits="))
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or_else(|| panic!("no cache_hits in {err}"));
+        let warnings: Vec<String> = err
+            .lines()
+            .filter(|l| !l.starts_with("quarz-build-timing"))
+            .map(str::to_string)
+            .collect();
+        (hits, warnings)
+    };
+    let (cold_hits, cold) = build();
+    let (warm_hits, warm) = build();
+    let _ = fs::remove_dir_all(&dir);
+    assert_eq!(cold_hits, 0);
+    assert!(
+        cold.iter()
+            .any(|l| l.contains("lib.qz:3:3: warning: unreachable code")),
+        "{cold:?}"
+    );
+    assert_eq!(warm_hits, 2, "both files read back: {warm:?}");
+    assert_eq!(cold, warm);
+}
+
 /// #921 across files: the default's node is the declaring file's, lowered
 /// in the constructing file's function with the checker's tables for it.
 /// Filled, and the same output, interpreted and compiled, with both files

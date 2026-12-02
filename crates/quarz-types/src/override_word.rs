@@ -9,6 +9,7 @@ use crate::types::{Type, TypeParamId};
 use crate::world::{MethodInfo, World};
 use quarz_ir::MethodId;
 use quarz_syntax::ast::ParamKind;
+use quarz_syntax::{Diagnostic, Span};
 use rustc_hash::FxHashMap;
 
 /// An inherited method, with its owner's type arguments as `m`'s class
@@ -253,6 +254,23 @@ impl World {
             self.shown_override_def(m),
             misfits.join("; ")
         )
+    }
+
+    /// `replaces_nothing_message` at `span` as an error, with a note at each
+    /// inherited method it would overload (#1354): not a prelude method's,
+    /// whose place is in no file of the program.
+    pub fn replaces_nothing_error(&self, m: MethodId, span: Span) -> Diagnostic {
+        let mut d = Diagnostic::error(self.replaces_nothing_message(m), span);
+        for (o, _) in self.inherited_of_name(m) {
+            let om = self.method(o);
+            if om.file == 0 {
+                continue;
+            }
+            let sep = if om.singleton { "." } else { "#" };
+            let name = format!("{}{sep}{}", self.class(om.owner).name, om.name);
+            d = d.with_note(format!("`{name}` is declared here"), om.file, om.span);
+        }
+        d
     }
 
     /// How method `m` was written, as far as `override` is concerned:

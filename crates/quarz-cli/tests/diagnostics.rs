@@ -191,8 +191,9 @@ fn a_type_parameter_error_in_a_required_file() {
 /// An error about two declarations names the other one's place in a note
 /// (#1354), in its own file: the other extension (one conformance per
 /// class, a conditional re-include), the first definition (a class, a
-/// top-level `def`, a method), the overridden method. None at a prelude
-/// declaration, which is in no file of the program.
+/// top-level `def`, a method), the overridden method, the inherited method
+/// an `override` would only overload. None at a prelude declaration, which
+/// is in no file of the program.
 #[test]
 fn an_error_notes_the_other_declaration_in_its_file() {
     let dir = std::env::temp_dir().join(format!("quarz-notes-{}", std::process::id()));
@@ -204,7 +205,7 @@ fn an_error_notes_the_other_declaration_in_its_file() {
     .unwrap();
     std::fs::write(
         dir.join("app.qz"),
-        "require_relative \"lib\"\nclass Q[T] < P[T]\nend\nextension Q[T <: Int]\n  include M\nend\nextension R\n  include N\nend\nclass B < A\n  override def f(x: Int) -> String = \"a\"\nend\nclass D\nend\nclass Int\nend\nclass E\n  def g -> Int = 1\n  def g -> Int = 2\nend\n",
+        "require_relative \"lib\"\nclass Q[T] < P[T]\nend\nextension Q[T <: Int]\n  include M\nend\nextension R\n  include N\nend\nclass B < A\n  override def f(x: Int) -> String = \"a\"\nend\nclass D\nend\nclass Int\nend\nclass E\n  def g -> Int = 1\n  def g -> Int = 2\nend\nclass F < A\n  override def f(x: String) -> Int = 1\nend\n",
     )
     .unwrap();
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
@@ -245,6 +246,10 @@ fn an_error_notes_the_other_declaration_in_its_file() {
         (
             "app.qz:19:3: error: `g` is already defined with the same parameters",
             "app.qz:18:3: note: the other definition is here",
+        ),
+        (
+            "app.qz:22:12: error: `override def f(x: String)` replaces no inherited method",
+            "lib.qz:18:3: note: `A#f` is declared here",
         ),
     ] {
         let found = note_after(error);

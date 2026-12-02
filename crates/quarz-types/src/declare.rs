@@ -3885,6 +3885,7 @@ impl<'ast> Declarer<'ast> {
             if !word || mi.generated.is_some() {
                 continue;
             }
+            let mut replaces_nothing = false;
             let message = if main {
                 format!(
                     "{}: a top-level `def` is a function, which replaces nothing (docs/01 §1)",
@@ -3899,22 +3900,25 @@ impl<'ast> Declarer<'ast> {
             } else if !replaced.is_empty() {
                 continue;
             } else {
+                replaces_nothing = true;
                 self.world.replaces_nothing_message(m)
             };
             // ("Replaces nothing" waits for the statements, #1257: a
             // method one generates later may be what it replaces.)
+            let error = if replaces_nothing {
+                self.world.replaces_nothing_error(m, span)
+            } else {
+                Diagnostic::error(message, span)
+            };
             if replaced.is_empty()
                 && !main
                 && mi.name != "initialize"
                 && self.world.defer_override_words
             {
-                self.world
-                    .override_word_errors
-                    .insert(m, (file, Diagnostic::error(message, span)));
+                self.world.override_word_errors.insert(m, (file, error));
                 continue;
             }
-            self.diagnostics
-                .push((file, Diagnostic::error(message, span)));
+            self.diagnostics.push((file, error));
         }
     }
 

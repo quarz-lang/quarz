@@ -15,8 +15,9 @@ pub struct Diagnostic {
     pub message: String,
     pub span: Span,
     /// Other places the message is about (another declaration), printed
-    /// after it (#1354).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// after it (#1354). Always written: the checker's cache encodes
+    /// diagnostics with bincode, which is not self-describing, so a field
+    /// left out is still read back.
     pub notes: Vec<Note>,
 }
 
