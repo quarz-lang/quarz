@@ -5103,6 +5103,679 @@ fn compound_assignment_and_union_symbols_are_ambiguous() {
     }
 }
 
+/// #1344 (decided 2026-12-02): every hole the three review rounds of #1345
+/// found, and the two counterexamples to the rules weighed before (`cx`:
+/// unconditional extensions' methods whose results depend on the
+/// arguments; `ce2`: a parameter bounded by a module the other member's
+/// class includes), is refused by the one rule (`subclass_clash` over
+/// `may_overlap`): each ran a method typed for other arguments on main.
+#[test]
+fn every_hole_of_the_union_reviews_is_refused() {
+    let cases: &[(&str, &str)] = &[
+        (
+            "u2",
+            r#"module Ser
+  abstract def tj -> String
+end
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T]
+  include Ser
+  def tj -> String = "P"
+end
+class Q[T] < P[T]
+end
+extension Q[T <: Int]
+  include Ser
+  def tj -> String = "Q #{@v + 1}"
+end
+def f(v: Q[Int] | P[String]) -> String = v.tj
+puts f(Q.new("s"))
+"#,
+        ),
+        (
+            "u4",
+            r#"module Ser
+  abstract def tj -> String
+end
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T]
+  include Ser
+  def tj -> String = "P"
+end
+class Q[T] < P[T]
+end
+extension Q[T <: Int]
+  include Ser
+  def tj -> String = "Q #{@v + 1}"
+end
+def f(vs: Array[Q[Int] | P[String]]) -> Array[String] = vs.map { |v| v.tj }
+p: P[String] = Q.new("s")
+puts f([p, Q.new(1), P.new("z")])
+def g(v: Q[Int] | Ser) -> String = v.tj
+puts g(p), g(Q.new(1))
+"#,
+        ),
+        (
+            "t1",
+            r#"class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+extension P[T]
+  def tj -> String = "P"
+end
+class Q[T] < P[T]
+end
+extension Q[T <: Int]
+  def tj -> String = "Q #{@v + 1}"
+end
+def up(q: Q[String]) -> P[String] = q
+def f[A <: Q[Int]](v: A | P[String]) -> String = v.tj
+puts f[Q[Int]](up(Q.new("s")))
+"#,
+        ),
+        (
+            "t1b",
+            r#"class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+extension P[T]
+  def tj -> String = "P"
+end
+class Q[T] < P[T]
+end
+extension Q[T <: Int]
+  def tj -> String = "Q #{@v + 1}"
+end
+def up(q: Q[String]) -> P[String] = q
+def f[A <: Q[Int]](v: P[String] | A) -> String = v.tj
+puts f[Q[Int]](up(Q.new("s")))
+"#,
+        ),
+        (
+            "t4",
+            r#"class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+extension P[T]
+  def tj -> String = "P"
+end
+class Q[T] < P[T]
+end
+extension Q[T <: Int]
+  def tj -> String = "Q #{@v + 1}"
+end
+def up(q: Q[String]) -> P[String] = q
+def f[A <: Q[Int]](v: Array[A] | Array[P[String]]) -> String = v.map { |x| x.tj }.join
+puts f[Q[Int]]([up(Q.new("s"))])
+"#,
+        ),
+        (
+            "t5",
+            r##"class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+extension P[T]
+  def tj -> String = "P"
+end
+class Q[T] < P[T]
+end
+extension Q[T <: Int]
+  def tj -> String = "Q #{@v + 1}"
+end
+def up(q: Q[String]) -> P[String] = q
+class W[A <: Q[Int]]
+  @x: A | P[String]
+  def initialize(@x: A | P[String]); end
+  def go -> String = @x.tj
+  def gi -> String = "#{@x}"
+end
+puts W[Q[Int]].new(up(Q.new("s"))).go
+"##,
+        ),
+        (
+            "c1",
+            r#"class Base
+end
+class D1 < Base
+  @n: Int
+  def initialize(@n: Int); end
+  def one -> Int = @n + 1
+end
+class D2 < Base
+  @s: String
+  def initialize(@s: String); end
+end
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+extension P[T]
+  def tj -> String = "P"
+  def to_s -> String = "Ps"
+end
+class Q[T <: Base] < P[T]
+end
+extension Q[T <: D1]
+  def tj -> String = "Q #{@v.one}"
+  def to_s -> String = "Qs #{@v.one}"
+end
+def up(q: Q[D2]) -> P[D2] = q
+def f[A](v: Q[D1] | P[A]) -> String = v.tj
+puts f[D2](up(Q.new(D2.new("s"))))
+"#,
+        ),
+        (
+            "c2",
+            r##"class Base
+end
+class D1 < Base
+  @n: Int
+  def initialize(@n: Int); end
+  def one -> Int = @n + 1
+end
+class D2 < Base
+  @s: String
+  def initialize(@s: String); end
+end
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+extension P[T]
+  def tj -> String = "P"
+  def to_s -> String = "Ps"
+end
+class Q[T <: Base] < P[T]
+end
+extension Q[T <: D1]
+  def tj -> String = "Q #{@v.one}"
+  def to_s -> String = "Qs #{@v.one}"
+end
+def up(q: Q[D2]) -> P[D2] = q
+def f[A](v: Q[D1] | P[A]) -> String = "#{v}"
+puts f[D2](up(Q.new(D2.new("s"))))
+"##,
+        ),
+        (
+            "c3",
+            r#"class Base
+end
+class D1 < Base
+  @n: Int
+  def initialize(@n: Int); end
+  def one -> Int = @n + 1
+end
+class D2 < Base
+  @s: String
+  def initialize(@s: String); end
+end
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+extension P[T]
+  def tj -> String = "P"
+  def to_s -> String = "Ps"
+end
+class Q[T <: Base] < P[T]
+end
+extension Q[T <: D1]
+  def tj -> String = "Q #{@v.one}"
+  def to_s -> String = "Qs #{@v.one}"
+end
+def up(q: Q[D2]) -> P[D2] = q
+class W[A]
+  @x: Q[D1] | P[A]
+  def initialize(@x: Q[D1] | P[A]); end
+  def go -> String = @x.tj
+end
+puts W[D2].new(up(Q.new(D2.new("s")))).go
+"#,
+        ),
+        (
+            "c4",
+            r#"class Base
+end
+class D1 < Base
+  @n: Int
+  def initialize(@n: Int); end
+  def one -> Int = @n + 1
+end
+class D2 < Base
+  @s: String
+  def initialize(@s: String); end
+end
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+extension P[T]
+  def tj -> String = "P"
+  def to_s -> String = "Ps"
+end
+class Q[T <: Base] < P[T]
+end
+extension Q[T <: D1]
+  def tj -> String = "Q #{@v.one}"
+  def to_s -> String = "Qs #{@v.one}"
+end
+def up(q: Q[D2]) -> P[D2] = q
+def f[A](vs: Array[Q[D1] | P[A]]) -> Array[String] = vs.map(&:tj)
+puts f[D2]([up(Q.new(D2.new("s")))])
+"#,
+        ),
+        (
+            "c5",
+            r#"class Base
+end
+class D1 < Base
+  @n: Int
+  def initialize(@n: Int); end
+  def one -> Int = @n + 1
+end
+class D2 < Base
+  @s: String
+  def initialize(@s: String); end
+end
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+extension P[T]
+  def tj -> String = "P"
+  def to_s -> String = "Ps"
+end
+class Q[T <: Base] < P[T]
+end
+extension Q[T <: D1]
+  def tj -> String = "Q #{@v.one}"
+  def to_s -> String = "Qs #{@v.one}"
+end
+def up(q: Q[D2]) -> P[D2] = q
+module Mk; end
+class D3 < Base
+  include Mk
+  @s: String
+  def initialize(@s: String); end
+end
+def up3(q: Q[D3]) -> P[D3] = q
+def f[A <: Mk](v: Q[D1] | P[A]) -> String = v.tj
+puts f[D3](up3(Q.new(D3.new("s"))))
+"#,
+        ),
+        (
+            "c6",
+            r#"class Base
+end
+class D1 < Base
+  @n: Int
+  def initialize(@n: Int); end
+  def one -> Int = @n + 1
+end
+class D2 < Base
+  @s: String
+  def initialize(@s: String); end
+end
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+extension P[T]
+  def tj -> String = "P"
+  def to_s -> String = "Ps"
+end
+class Q[T <: Base] < P[T]
+end
+extension Q[T <: D1]
+  def tj -> String = "Q #{@v.one}"
+  def to_s -> String = "Qs #{@v.one}"
+end
+def up(q: Q[D2]) -> P[D2] = q
+def f[A, B <: A](v: Q[D1] | P[B]) -> String = v.tj
+puts f[Base, D2](up(Q.new(D2.new("s"))))
+"#,
+        ),
+        (
+            "c7",
+            r#"class Base
+end
+class D1 < Base
+  @n: Int
+  def initialize(@n: Int); end
+  def one -> Int = @n + 1
+end
+class D2 < Base
+  @s: String
+  def initialize(@s: String); end
+end
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+extension P[T]
+  def tj -> String = "P"
+  def to_s -> String = "Ps"
+end
+class Q[T <: Base] < P[T]
+end
+extension Q[T <: D1]
+  def tj -> String = "Q #{@v.one}"
+  def to_s -> String = "Qs #{@v.one}"
+end
+def up(q: Q[D2]) -> P[D2] = q
+def f[B, A <: P[B]](v: Q[D1] | A) -> String = v.tj
+puts f[D2, P[D2]](up(Q.new(D2.new("s"))))
+"#,
+        ),
+        (
+            "e13",
+            r#"class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+class Q[T] < P[T]
+end
+extension P[T]
+  def tj -> String = "P"
+end
+extension Q[T <: String]
+  def tj -> String = "Qstr #{@v.size}"
+end
+def f[A <: Q[Int]](v: A | Q[String]) -> String = v.tj
+puts f[Q[Int]](Q.new(1))
+"#,
+        ),
+        (
+            "e10",
+            r#"class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T <: String]
+  def hash -> Int = @v.size
+end
+def c[B, A <: P[B]](v: A | P[String]) -> Int = v.hash
+puts c[Int, P[Int]](P.new(1))
+"#,
+        ),
+        (
+            "e11",
+            r##"class Base
+  def m -> String = "Base"
+end
+class P[T] < Base
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T <: String]
+  def m -> String = "Pstr #{@v.size}"
+end
+def c[B, A <: P[B]](v: A | P[String]) -> String = v.m
+def c2[A <: P[Int]](v: A | P[String]) -> String = v.m
+def c3[A <: P[Int]](v: A | P[String]) -> String = "#{v.m}"
+puts c[Int, P[Int]](P.new(1))
+"##,
+        ),
+        (
+            "e11b",
+            r##"class Base
+  def m -> String = "Base"
+end
+class P[T] < Base
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T <: String]
+  def m -> String = "Pstr #{@v.size}"
+end
+def c[B, A <: P[B]](v: A | P[String]) -> String = v.m
+def c2[A <: P[Int]](v: A | P[String]) -> String = v.m
+def c3[A <: P[Int]](v: A | P[String]) -> String = "#{v.m}"
+puts c2[P[Int]](P.new(1))
+"##,
+        ),
+        (
+            "e8",
+            r##"class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T <: String]
+  def to_s -> String = "Ps #{@v.size}"
+  def hash -> Int = @v.size
+end
+module Mk
+end
+class PC[T] < P[T]
+  include Mk
+end
+def a[A <: Mk](v: A | P[String]) -> String = "#{v}"
+def b[A <: Mk](v: A | P[String]) -> String = v.to_s
+def c[A <: Mk](v: A | P[String]) -> Int = v.hash
+def d[A <: Mk](v: Array[A | P[String]]) -> Array[Int] = v.map(&:hash)
+puts c[PC[Int]](PC.new(1))
+"##,
+        ),
+        (
+            "e8b",
+            r##"class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T <: String]
+  def to_s -> String = "Ps #{@v.size}"
+  def hash -> Int = @v.size
+end
+module Mk
+end
+class PC[T] < P[T]
+  include Mk
+end
+def a[A <: Mk](v: A | P[String]) -> String = "#{v}"
+def b[A <: Mk](v: A | P[String]) -> String = v.to_s
+def c[A <: Mk](v: A | P[String]) -> Int = v.hash
+def d[A <: Mk](v: Array[A | P[String]]) -> Array[Int] = v.map(&:hash)
+puts b[PC[Int]](PC.new(1))
+"##,
+        ),
+        (
+            "e8d",
+            r##"class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T <: String]
+  def to_s -> String = "Ps #{@v.size}"
+  def hash -> Int = @v.size
+end
+module Mk
+end
+class PC[T] < P[T]
+  include Mk
+end
+def a[A <: Mk](v: A | P[String]) -> String = "#{v}"
+def b[A <: Mk](v: A | P[String]) -> String = v.to_s
+def c[A <: Mk](v: A | P[String]) -> Int = v.hash
+def d[A <: Mk](v: Array[A | P[String]]) -> Array[Int] = v.map(&:hash)
+p d[PC[Int]]([PC.new(1)])
+"##,
+        ),
+        (
+            "e4",
+            r#"class Foo
+  def initialize; end
+  def own -> String = "Foo-own"
+end
+class Mid < Foo
+end
+class Sub < Mid
+  override def own -> String = "Sub-own"
+end
+class Other < Foo
+end
+extension Foo
+  def tj -> String = "Foo"
+  def to_s -> String = "Foos"
+end
+extension Sub
+  def tj -> String = "Sub"
+  def to_s -> String = "Subs"
+end
+extension Mid
+  def tk -> String = "Mid"
+end
+extension Foo
+  def tk -> String = "Fook"
+end
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+class Q[T] < P[T]
+end
+extension P[T <: String]
+  def inspect -> String = "Pi #{@v.size}"
+  def hash -> Int = @v.size
+  def ==(o: Object) -> Bool = @v.size == 1
+  def tj -> String = "Pstr #{@v.size}"
+end
+def up(q: Q[String]) -> P[String] = q
+qs = up(Q.new("s"))
+class PC[T] < P[T]
+  include Comparable[PC[T]]
+  def <=>(o: PC[T]) -> Int = 0
+end
+def h[A <: Comparable[A]](v: A | P[String]) -> String = v.inspect
+puts h[PC[Int]](PC.new(1))
+"#,
+        ),
+        (
+            "i1",
+            r##"class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T <: String]
+  def to_s -> String = "Ps #{@v.size}"
+end
+def c[A](v: A | P[String]) -> String = "#{v}"
+puts c[Int](1)
+puts c[P[Int]](P.new(1))
+"##,
+        ),
+        (
+            "i2b",
+            r##"class Cell[T]
+  @c: T
+  def initialize(@c: T); end
+  def with[R](&: (T) -> R) -> R = yield(@c)
+end
+extension Array[T <: String]
+  def to_s -> String = "AS #{self[0].size}"
+end
+def f(v: Cell[[Int, Int]] | Cell[Array[String]]) -> String = v.with { |x| "#{x}" }
+t: [Int, Int] = [1, 2]
+puts f(Cell.new(["ab"]))
+puts f(Cell.new(t))
+"##,
+        ),
+        (
+            "i3b",
+            r##"class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+class Q[T] < P[T]
+end
+extension Q[T <: String]
+  def to_s -> String = "Qs #{@v.size}"
+end
+def c[A <: P[Int]](v: A | Q[String]) -> String = "#{v}"
+puts c[Q[Int]](Q.new(1))
+"##,
+        ),
+        (
+            "cx",
+            r#"class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+extension P[T]
+  def g -> Int = 1
+end
+class Q[T] < P[T]
+end
+extension Q[T]
+  def g -> T = @v
+end
+def up(q: Q[String]) -> P[String] = q
+def f(v: Q[Int] | P[String]) -> Int = v.g
+x = f(up(Q.new("s")))
+p x + 1
+"#,
+        ),
+        (
+            "ce2",
+            r#"module M[X]
+end
+extension M[X]
+  def g -> Int = 1
+end
+class Q[T]
+  include M[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension Q[T]
+  def g -> T = @v
+end
+def f[A <: M[String]](v: A | Q[Int]) -> Int = v.g
+p f[Q[String]](Q.new("s")) + 1
+"#,
+        ),
+    ];
+    let dir = std::env::temp_dir().join(format!("quarz-union-holes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, src) in cases {
+        std::fs::write(dir.join("t.qz"), src).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+            .args(["check", "t.qz"])
+            .current_dir(&dir)
+            .env("QUARZ_NO_CACHE", "1")
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && err.contains("cannot tell at run time which"),
+            "{name} is not refused:\n{err}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// #577 (quarz-manager's review): a class object of a type parameter, two
 /// top-level conditional extensions, and a method reference whose rival
 /// modules' overloads differ in parameters (no arguments to choose with)

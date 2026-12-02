@@ -5583,64 +5583,109 @@ impl Checker {
             .unwrap_or_else(|| Type::Class(c, self.world.own_args(c)))
     }
 
-    /// Two members of a union a class test cannot choose between because
-    /// one's class is below the other's (#1344, decided 2026-12-02), as
-    /// indices into `members` (test class, type compared, type written,
-    /// method): `(sub, sup)`. They clash when their classes are related by
-    /// subclassing (a type parameter by its bound's class), their methods,
-    /// of one name, differ and are not a pair dynamic dispatch makes (both
-    /// the classes' own, `sub`'s overriding `sup`'s, `World::overrides`),
-    /// and either class is generic or either member a type parameter: a
-    /// value of the lower class may then be of the upper member's type at
-    /// other arguments, and a test sees its class only. No reasoning about
-    /// which values exist: a non-generic pair (`Array[Foo] | Array[Sub]`)
-    /// is tested in order, a subclass first. An approximation that refuses
-    /// more, never less: #1346 makes it exact. Class values (`Type[...]`, a
-    /// `static def`'s `Meta::ClassDef`, cogs) are told apart as class
-    /// objects (`dispatch_type`, `class_object_base`): not here.
+    /// Two members of a union a class test cannot choose between (#1344,
+    /// decided 2026-12-02), as indices into `members` (test class, type
+    /// compared, type written, method): members that may overlap
+    /// (`may_overlap` over `member_key`: classes related by subclassing, a
+    /// module and a class including it, or a type parameter whose bound is a
+    /// module, `Object` or none, whose values may be of any class), whose
+    /// methods of one name differ and are not a pair dynamic dispatch makes
+    /// (both the classes' own, one overriding the other, either way), and of
+    /// which either class is generic or either member a type parameter. A
+    /// value may then be of one member's type at other arguments while a
+    /// test sees only its class, and a method chosen for another member's
+    /// arguments (an extension's, whose signature may depend on them) would
+    /// run. A non-generic pair (`Array[Foo] | Array[Sub]`) is tested in
+    /// order, a subclass first; a tuple is the `Array` a test sees, a
+    /// procedure the `Proc`. An approximation that refuses more, never less:
+    /// #1346 makes it exact. Class values (`Type[...]`, a `static def`'s
+    /// `Meta::ClassDef`, cogs) are told apart as class objects
+    /// (`dispatch_type`, `class_object_base`), unless a parameter is among
+    /// the members.
     fn subclass_clash(&self, members: &[(ClassId, Type, Type, Found)]) -> Option<(usize, usize)> {
-        let b = &self.world.builtin;
-        let class_values = [b.class_, b.meta_classdef, b.cog];
-        // (A member's class: a type parameter's by its bound's, else the
-        // class a test sees.)
         let class_of = |c: ClassId, t: &Type| match t {
             Type::Class(k, _) => *k,
             _ => c,
         };
         let generic = |k: ClassId| !self.world.class(k).type_params.is_empty();
+        // (A type parameter: its values may be of any class below its
+        // bound. A tuple or a procedure is the class a test sees, `Array`
+        // or `Proc`.)
+        let loose = |w: &Type| matches!(w, Type::Param(_));
+        let b = &self.world.builtin;
+        let class_values = [b.class_, b.meta_classdef, b.cog];
         for (j, (c0, tb, wb, m)) in members.iter().enumerate() {
             let c = class_of(*c0, tb);
-            if class_values.contains(&c) {
-                continue;
-            }
             for (i, (d0, ta, wa, n)) in members.iter().enumerate() {
+                if i == j || n.id == m.id {
+                    continue;
+                }
                 let d = class_of(*d0, ta);
-                if d == c
-                    || class_values.contains(&d)
-                    || !self.world.class_is_a(d, c)
-                    || n.id == m.id
+                if (class_values.contains(&c) || class_values.contains(&d))
+                    && !loose(wa)
+                    && !loose(wb)
                 {
                     continue;
                 }
-                if !n.statically && !m.statically && self.dispatch_reaches(n.id, m.id) {
-                    continue;
-                }
-                // (A compound assignment's reader and writer share the
-                // node: one name with one name.)
-                // (`None` is a value's own `to_s` by dynamic dispatch, of the
-                // interpolation's one name.)
-                if let (Some(a), Some(b)) = (n.id, m.id) {
-                    if self.world.method(a).name != self.world.method(b).name {
+                if let (Some(x), Some(y)) = (n.id, m.id) {
+                    if self.world.method(x).name != self.world.method(y).name {
                         continue;
                     }
                 }
-                let param = matches!(wa, Type::Param(_)) || matches!(wb, Type::Param(_));
-                if generic(d) || generic(c) || param {
+                if !n.statically
+                    && !m.statically
+                    && (self.dispatch_reaches(n.id, m.id) || self.dispatch_reaches(m.id, n.id))
+                {
+                    continue;
+                }
+                let either_loose = loose(wa) || loose(wb);
+                if !self.may_overlap(self.member_key(*d0, wa), self.member_key(*c0, wb)) {
+                    continue;
+                }
+                if generic(d) || generic(c) || either_loose {
+                    // (The lower member first, as the message says "a `D`
+                    // may be a C that is not a D".)
+                    if d != c && self.world.class_is_a(c, d) {
+                        return Some((j, i));
+                    }
                     return Some((i, j));
                 }
             }
         }
         None
+    }
+
+    /// The class a union member's values are of or below, for
+    /// `may_overlap`: a type parameter's class bound (not `Object`), else
+    /// none (`None`: of any class); another member's test class (a tuple
+    /// an `Array`, a procedure a `Proc`).
+    fn member_key(&self, c: ClassId, written: &Type) -> Option<ClassId> {
+        match written {
+            Type::Param(p) => (self.world.param_bounds(*p).into_iter()).find_map(|b| match b {
+                Type::Class(k, _)
+                    if k != self.world.builtin.object
+                        && self.world.class(k).kind != ClassKind::Module =>
+                {
+                    Some(k)
+                }
+                _ => None,
+            }),
+            _ => Some(c),
+        }
+    }
+
+    /// Whether two union members may hold one value (#1344, decided
+    /// 2026-12-02), the one definition of overlap for the class-tested
+    /// tables (`subclass_clash`): one of any class
+    /// (`member_key` `None`), or classes related by subclassing (a module
+    /// and a class including it among them).
+    fn may_overlap(&self, d: Option<ClassId>, c: Option<ClassId>) -> bool {
+        match (d, c) {
+            (Some(d), Some(c)) => {
+                d == c || self.world.class_is_a(d, c) || self.world.class_is_a(c, d)
+            }
+            _ => true,
+        }
     }
 
     /// Whether method `n` overrides `m` (`World::overrides`, transitively):
@@ -8695,6 +8740,23 @@ impl Checker {
                 let t = self.resolve(&t);
                 // Each class the value may be of (`Foo?`, a union).
                 for m in t.members() {
+                    // (Every member, #1344: a parameter through its class
+                    // bound, `Object` without one; a tuple as an `Array` of
+                    // its members, a procedure as a `Proc`; each recorded as
+                    // written, which `subclass_clash` reads.)
+                    let written = m.clone();
+                    let m = match m {
+                        Type::Param(p) => match (self.world.param_bounds(p).into_iter())
+                            .find(|b| matches!(b, Type::Class(..)))
+                        {
+                            Some(b) => b,
+                            None => Type::class(self.world.builtin.object),
+                        },
+                        Type::Tuple(ts) => {
+                            Type::Class(self.world.builtin.array, vec![Type::union_of(ts)])
+                        }
+                        other => other,
+                    };
                     let Type::Class(cid, _) = m else { continue };
                     // (Those an interpolation can call: no argument nor block.)
                     let cands: Vec<_> = self
@@ -8728,7 +8790,7 @@ impl Checker {
                         mi.extension.is_some()
                             || !self.world.lookup_ancestors(cid).contains(&mi.owner)
                     });
-                    self.note_interp_to_s(e.id, cid, &m, found, e.span);
+                    self.note_interp_to_s(e.id, cid, &written, found, e.span);
                 }
             }
         }

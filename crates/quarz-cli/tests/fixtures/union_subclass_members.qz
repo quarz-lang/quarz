@@ -1,12 +1,14 @@
-# #1344 (decided 2026-12-02): a union whose members' classes are related
-# by subclassing, with methods of one name that differ and are not a pair
-# dynamic dispatch makes, is refused when either class is generic or
-# either member a type parameter (tests/check.rs in quarz-types). The cells
-# here are the accepted ones: an override (a dispatch pair), a non-generic
-# pair (tested in order, the subclass first), interpolations whose members
-# are answered by dynamic dispatch (a collection beside a module it
-# includes), and a compound assignment's reader and writer, each compared
-# with its own.
+# #1344 (decided 2026-12-02): a union whose members may overlap (classes
+# related by subclassing, or a type parameter with a module, `Object` or no
+# bound), with methods of one name that differ and are not a pair dynamic
+# dispatch makes, is refused when either class is generic or either member
+# a type parameter (quarz-types' tests/check.rs; the review rounds' holes
+# in tests/diagnostics.rs). The cells here are the accepted ones: an
+# override (a dispatch pair), a non-generic pair (tested in order, the
+# subclass first), interpolations whose members are answered by dynamic
+# dispatch, a compound assignment's reader and writer, each compared with
+# its own, ordinary unions with a type parameter, unrelated generic
+# classes, a tuple (the `Array` a test sees).
 
 # An override: dynamic dispatch reaches it from the superclass's method,
 # whichever member a test picks.
@@ -75,3 +77,39 @@ def bump(v: Q3[Int] | P3[String]) -> Int
   v.n
 end
 puts bump(up3(Q3.new("s"))), bump(P3.new("p")), bump(Q3.new(1))
+
+# Ordinary unions with a type parameter: the methods are dispatch pairs
+# (`String#to_s` overrides `Object#to_s`), or both go by dynamic dispatch.
+def show[T](x: T | Nil) -> String = "<#{x}>"
+def show_s[T](x: T | String) -> String = x.to_s
+def show_a[T](x: Array[T] | T) -> String = "#{x}"
+def same[T](x: T | String, y: Object) -> Bool = x == y
+puts show(1), show[Int](nil), show_s[Int](2), show_s[Int]("s"), show_a([3]), show_a[Int](4), same[Int](5, 5)
+
+# Unrelated generic classes: no value of one is of the other, whatever the
+# methods' signatures at their arguments.
+class AU[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension AU[T]
+  def g -> T = @v
+end
+class BU[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension BU[T]
+  def g -> Int = 1
+end
+def unrelated(v: AU[Int] | BU[String]) -> Int = v.g
+puts unrelated(AU.new(5)) + 1, unrelated(BU.new("s")) + 1
+
+# A tuple is the `Array` a test sees, and a per-type block over a hash and
+# an `Enumerable` of another element type is unrelated by class.
+extension Array[T]
+  def firsty -> T = self[0]
+end
+def tup(v: [Int, String] | Array[Int]) -> Int | String = v.firsty
+def keys(v: Hash[String, Int] | Enumerable[Int]) -> Array[String] = v.map { |x| x.to_s }
+puts tup([1, "a"]), tup([2]), keys({"k" => 1}).join(","), keys([7]).join(",")
