@@ -1,0 +1,4 @@
+# #1333 (PR 3b's first review, F5_generic): a call whose method varies per check of a block (or per member of a union receiver), served by a class test, one native's id, or an argument's class test; never by name.
+def twice[T](x: T, &b: (T) -> Float) -> Float = b.call(x)
+p twice(2) { |x| y = 1.5; y *= x; y }
+p twice(2.5) { |x| y = 1.5; y *= x; y }

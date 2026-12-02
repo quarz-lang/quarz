@@ -817,7 +817,9 @@ fn inline_into(
                                 Some(r),
                                 Inst::Call {
                                     kind:
-                                        CallKind::Method(_) | CallKind::Send(_) | CallKind::Function(_),
+                                        CallKind::Method(_)
+                                        | CallKind::Refused(_)
+                                        | CallKind::Function(_),
                                     recv: recv @ None,
                                     ..
                                 },

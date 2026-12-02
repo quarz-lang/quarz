@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
 # Compares the checker's verdicts of two quarz binaries.
 #
-#   tools/check-diff.sh OLD_QUARZ NEW_QUARZ [DIR...]
+#   tools/check-diff.sh [--lower] OLD_QUARZ NEW_QUARZ [DIR...]
+#
+# With --lower, a program or a cog is run with `quarz ir` (checked and
+# lowered, its QIR discarded; only the exit status and the diagnostics
+# are compared) instead of `quarz check`: a program both binaries accept
+# whose lowering fails with the new one (an internal error, #1333) is
+# listed as "accepted, now crashed". Test lists are compared as without.
 #
 # Runs `quarz check` with each binary over every tracked `.qz` file of
 # this repository, and over the cog checkouts given as DIRs, and prints
@@ -46,8 +52,13 @@ fail() {
   exit 2
 }
 
+lower=
+if [ "${1:-}" = --lower ]; then
+  lower=1
+  shift
+fi
 if [ "$#" -lt 2 ]; then
-  echo "usage: tools/check-diff.sh OLD_QUARZ NEW_QUARZ [DIR...]" >&2
+  echo "usage: tools/check-diff.sh [--lower] OLD_QUARZ NEW_QUARZ [DIR...]" >&2
   exit 2
 fi
 
@@ -103,7 +114,7 @@ trap 'exit 2' ERR
 
 export QUARZ_NO_CACHE=1 QUARZ_THREADS=1 QUARZ_VERIFY=moves
 export CHECK_DIFF_OLD=$old CHECK_DIFF_NEW=$new CHECK_DIFF_TMP=$tmp
-export CHECK_DIFF_TIMEOUT=$timeout_s
+export CHECK_DIFF_TIMEOUT=$timeout_s CHECK_DIFF_LOWER=$lower
 
 # The pattern of sed's s|...|...| that matches $1 literally.
 literal() { printf '%s' "$1" | sed 's/[][\\.*^$|]/\\&/g'; }
@@ -205,12 +216,16 @@ run_job() {
     if ! cd "$dir" 2>"$out"; then
       rc=126
     else
-      case "$kind" in
-        check) timeout -k 10 "$CHECK_DIFF_TIMEOUT" "$bin" check "$target" \
+      case "$kind,$CHECK_DIFF_LOWER" in
+        check,) timeout -k 10 "$CHECK_DIFF_TIMEOUT" "$bin" check "$target" \
           >"$out" 2>&1 </dev/null || rc=$? ;;
-        cog) timeout -k 10 "$CHECK_DIFF_TIMEOUT" "$bin" check --locked --offline \
+        check,1) timeout -k 10 "$CHECK_DIFF_TIMEOUT" "$bin" ir "$target" \
+          2>"$out" >/dev/null </dev/null || rc=$? ;;
+        cog,) timeout -k 10 "$CHECK_DIFF_TIMEOUT" "$bin" check --locked --offline \
           >"$out" 2>&1 </dev/null || rc=$? ;;
-        test) timeout -k 10 "$CHECK_DIFF_TIMEOUT" "$bin" test --list --locked --offline \
+        cog,1) timeout -k 10 "$CHECK_DIFF_TIMEOUT" "$bin" ir --locked --offline \
+          2>"$out" >/dev/null </dev/null || rc=$? ;;
+        test,*) timeout -k 10 "$CHECK_DIFF_TIMEOUT" "$bin" test --list --locked --offline \
           2>"$out" >/dev/null </dev/null || rc=$? ;;
       esac
     fi

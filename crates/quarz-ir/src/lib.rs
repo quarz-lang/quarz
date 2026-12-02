@@ -411,8 +411,12 @@ pub enum CallKind {
     /// A statically resolved method (dispatched on the receiver's class
     /// for overrides).
     Method(MethodId),
-    /// A method looked up by name at run time.
-    Send(String),
+    /// A call the checker refused (no method chose for it, an error
+    /// reported), named for the messages: never made. Only a compile-time
+    /// run of a refused program reaches one, which stops there; anywhere
+    /// else it is an internal error. Nothing calls a method by name at run
+    /// time (#1333).
+    Refused(String),
     /// `Class.new(...)`.
     Construct {
         class: ClassId,
@@ -1989,8 +1993,7 @@ pub struct RtClass {
     /// name may find (`World::lookup_ancestors`): `ancestors` without the
     /// modules of scoped or conditional extensions, which override none
     /// of the class's or its ancestors' methods (docs/01 §7). For
-    /// `Interp::find_method` (natives' calls by name: `puts`, `hash`, `==`)
-    /// and `deinitialize`.
+    /// `deinitialize`.
     pub lookup: Vec<ClassId>,
     /// The physical fields, in layout order (inherited first): a data
     /// value held by value contributes its own physical fields.

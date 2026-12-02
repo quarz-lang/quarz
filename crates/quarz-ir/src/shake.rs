@@ -688,10 +688,9 @@ pub fn reach_refs<'a>(f: &'a Function, visit: &mut dyn FnMut(Ref<'a>)) {
 fn refs_in<'a>(f: &'a Function, exact: bool, visit: &mut dyn FnMut(Ref<'a>)) {
     for c in &f.consts {
         match c {
-            // A symbol is a method's name only where a call says so: the
-            // instructions that call by name (`CallKind::Send`, `&:name`
-            // and `.:name` without a method) carry their names
-            // themselves, and no native calls a method a `Symbol` value
+            // A symbol is a method's name only where a call says so (and
+            // no instruction calls by name, #1333), and no native calls a
+            // method a `Symbol` value
             // names (`Meta::Method#bind` in a generated body is replaced
             // by the call of its method; the runtime's own calls by name,
             // `RUNTIME_NAMES`, use names of its own). So what a run
@@ -778,7 +777,9 @@ fn refs_in<'a>(f: &'a Function, exact: bool, visit: &mut dyn FnMut(Ref<'a>)) {
                     CallKind::Method(m) | CallKind::Super(m) | CallKind::Function(m) => {
                         visit(Ref::Method(*m))
                     }
-                    CallKind::Send(name) => visit(Ref::Name(name)),
+                    // (A call the checker refused reaches nothing: it is
+                    // never made, #1333.)
+                    CallKind::Refused(_) => {}
                     // By name: the receiver's class may be a subclass,
                     // with an `initialize` of its own.
                     CallKind::Construct { init, class }
@@ -812,36 +813,21 @@ fn refs_in<'a>(f: &'a Function, exact: bool, visit: &mut dyn FnMut(Ref<'a>)) {
                     on_self: false,
                 }),
                 Inst::BinOp { method, .. } => visit(Ref::Method(*method)),
-                Inst::SymbolProc {
-                    method: Some(m),
-                    among,
-                    ..
-                } => {
-                    visit(Ref::Method(*m));
-                    for (_, m) in among {
+                // (Its method, or the table choosing one by the argument's
+                // class; never by name, #1333.)
+                Inst::SymbolProc { method, among, .. } => {
+                    if let Some(m) = method {
                         visit(Ref::Method(*m));
                     }
-                }
-                // Called by name (the checks found different methods).
-                Inst::SymbolProc {
-                    method: None, name, ..
-                } => {
-                    if let Some(Constant::Str(n)) = f.consts.get(*name as usize) {
-                        visit(Ref::Name(n));
+                    for (_, m) in among {
+                        visit(Ref::Method(*m));
                     }
                 }
                 Inst::MethodRef {
                     method: Some(m), ..
                 } => visit(Ref::Method(*m)),
-                // `.:name` the checks could not choose a method for: by
-                // name at run time.
-                Inst::MethodRef {
-                    method: None, name, ..
-                } => {
-                    if let Some(Constant::Str(n)) = f.consts.get(*name as usize) {
-                        visit(Ref::Name(n));
-                    }
-                }
+                // (Without a method: an internal error if made, #1333.)
+                Inst::MethodRef { method: None, .. } => {}
                 Inst::MakeBlock { func, .. } => visit(Ref::Func(*func)),
                 Inst::ConstGet { id, .. } => visit(Ref::Const(*id)),
                 Inst::ClassRef { class, .. } | Inst::VariantSingleton { class, .. } => {

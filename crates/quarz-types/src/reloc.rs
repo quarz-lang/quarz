@@ -220,6 +220,20 @@ impl Remap for Output {
                 method(m, x);
             }
         });
+        values(&mut self.op_operator_tables, |(t, _, _)| {
+            for (ty, x) in t {
+                ty.remap(m);
+                method(m, x);
+            }
+        });
+        values(&mut self.arg_tables, |t| {
+            for (tys, x) in t {
+                for ty in tys {
+                    ty.remap(m);
+                }
+                method(m, x);
+            }
+        });
         values(&mut self.interp_to_s, |t| {
             for (c, x) in t {
                 class(m, c);

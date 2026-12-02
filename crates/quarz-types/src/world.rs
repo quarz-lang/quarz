@@ -6404,10 +6404,6 @@ impl World {
             })
     }
 
-    /// Least upper bound used for joining branches: absorbs subtypes into
-    /// supertypes, otherwise forms a union.
-    /// The element type of a tuple used as an array: the join of its
-    /// element types (`[Circle, Rect]` is an `Array[Shape]`).
     /// What a tuple of members `xs` is against class `c` at arguments
     /// `args`, the one place that says it (#1360, decided 2026-12-02),
     /// which `is_subtype` and the checker's `coerce` both ask: against a
@@ -6431,10 +6427,97 @@ impl World {
         }
     }
 
+    /// Whether `a` and `b` are served by one native function: both
+    /// native, with one key (`MethodInfo::native_key`; an overload with
+    /// a key of its own in `quarz_ir::OVERLOAD_KEYS` is another native).
+    /// That function receives whatever a call of either gives it and
+    /// serves the overload the arguments are for, so a call of either id
+    /// is right whichever the checks chose (#1333). Holds for a cog's
+    /// natives as for the standard library's: a native is one function
+    /// per key. The checker's `note_union_table_in` asks it, and records
+    /// the call (`Output::native_entries`); the guard of the standard
+    /// natives is `natives_told_apart`.
+    pub fn one_native(&self, a: MethodId, b: MethodId) -> bool {
+        let (ma, mb) = (self.method(a), self.method(b));
+        ma.is_native
+            && mb.is_native
+            && ma.synth == Synth::None
+            && mb.synth == Synth::None
+            && ma.native_key(self) == mb.native_key(self)
+    }
+
+    /// Whether natives `a` and `b`, overloads of one name served by one
+    /// native (one `native_key`), are told apart by that native from the
+    /// call it receives (#1339, #1333), so that either id reaches the
+    /// right overload: their positional parameters differ in number, or
+    /// at some position they are classes no value is both (`Int`/`Float`,
+    /// `Int`/`Range`: not `Object`, a module, a parameter or a union); or
+    /// they differ by a block or by a required keyword, which the native
+    /// sees; or the native is listed as reading the values' contents
+    /// (`quarz_ir::OVERLOADS_TOLD_BY_VALUES`). Overloads told apart only
+    /// by the static type have natives of their own (`OVERLOAD_KEYS`).
+    /// The guard of the standard natives (quarz-cli's `builtins.rs`): a
+    /// native serving overloads tells them apart from what it receives,
+    /// which is what makes a call of either id right (`one_native`).
+    pub fn natives_told_apart(&self, a: MethodId, b: MethodId) -> bool {
+        let (ma, mb) = (self.method(a), self.method(b));
+        if !ma.is_native || !mb.is_native || ma.owner != mb.owner || ma.name != mb.name {
+            return false;
+        }
+        let key = ma.native_key(self);
+        if key != mb.native_key(self) {
+            return false;
+        }
+        if a == b || quarz_ir::OVERLOADS_TOLD_BY_VALUES.contains(&key.as_str()) {
+            return true;
+        }
+        let positional = |m: &MethodInfo| -> Vec<Type> {
+            (m.params.iter())
+                .filter(|p| p.kind == ParamKind::Positional)
+                .map(|p| p.ty.clone())
+                .collect()
+        };
+        let keywords = |m: &MethodInfo| -> Vec<String> {
+            let mut ks: Vec<String> = (m.params.iter())
+                .filter(|p| p.kind == ParamKind::KeywordOnly && p.default.is_none())
+                .map(|p| p.name.clone())
+                .collect();
+            ks.sort();
+            ks
+        };
+        if ma.block.is_some() != mb.block.is_some() || keywords(ma) != keywords(mb) {
+            return true;
+        }
+        let (pa, pb) = (positional(ma), positional(mb));
+        if pa.len() != pb.len() {
+            return true;
+        }
+        let class_of = |t: &Type| match t {
+            Type::Class(c, _) if self.class(*c).kind != ClassKind::Module => Some(*c),
+            Type::Tuple(_) => Some(self.builtin.array),
+            _ => None,
+        };
+        pa.iter()
+            .zip(&pb)
+            .any(|(x, y)| match (class_of(x), class_of(y)) {
+                (Some(x), Some(y)) => {
+                    x != self.builtin.object
+                        && y != self.builtin.object
+                        && !self.class_is_a(x, y)
+                        && !self.class_is_a(y, x)
+                }
+                _ => false,
+            })
+    }
+
+    /// The element type of a tuple used as an array: the join of its
+    /// element types (`[Circle, Rect]` is an `Array[Shape]`).
     pub fn tuple_element(&self, ts: &[Type]) -> Type {
         ts.iter().fold(Type::Nothing, |acc, t| self.join(&acc, t))
     }
 
+    /// Least upper bound used for joining branches: absorbs subtypes into
+    /// supertypes, otherwise forms a union.
     pub fn join(&self, a: &Type, b: &Type) -> Type {
         if a.is_nothing() {
             return b.clone();

@@ -458,7 +458,7 @@ fn export_value(
             };
             let body = match &c.body {
                 ClosureBody::Func(id) => ProcBody::Func(*id),
-                ClosureBody::MethodName(n, _, m, d, among) => ProcBody::MethodName(
+                ClosureBody::MethodName(n, m, d, among) => ProcBody::MethodName(
                     n.to_string(),
                     *m,
                     *d,
@@ -1017,7 +1017,6 @@ fn import_node(interp: &Interp, node: Node, built: &mut [Option<Built>]) -> Valu
                     ProcBody::Func(id) => ClosureBody::Func(id),
                     ProcBody::MethodName(n, m, d, among) => ClosureBody::MethodName(
                         Rc::from(n),
-                        std::cell::Cell::new(None),
                         m,
                         d,
                         (!among.is_empty()).then(|| Rc::new(among)),

@@ -1,0 +1,7 @@
+# #1333 (PR 3b's first review, G2_builder_elem_opassign): a call whose method varies per check of a block (or per member of a union receiver), served by a class test, one native's id, or an argument's class test; never by name.
+def pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [1, 2] : [1.5]
+h = Hash::Builder[String, Float].new
+h["a"] = 1.5
+pk(0).each { |y| h["a"] += y }
+pk(1).each { |y| h["a"] += y }
+p h.to_h

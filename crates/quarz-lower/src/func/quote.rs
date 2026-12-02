@@ -576,11 +576,9 @@ impl<'a> FnBuilder<'a> {
     /// the receiver's class tries them), or, where no table says (a call
     /// by name, `&:name` on class objects), `Output::union_methods`.
     fn call_methods(&self, id: u32) -> Option<Vec<MethodId>> {
-        let table = self
-            .out
-            .union_calls
-            .get(&id)
-            .filter(|_| !self.out.union_conflicts.contains(&id));
+        let table = self.out.union_calls.get(&id).filter(|_| {
+            !self.out.union_conflicts.contains(&id) && !self.out.native_entries.contains(&id)
+        });
         let ms: Vec<MethodId> = match table {
             Some(table) => {
                 let mut ms: Vec<MethodId> = Vec::new();

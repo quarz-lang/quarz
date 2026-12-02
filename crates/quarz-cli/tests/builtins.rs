@@ -318,23 +318,6 @@ fn overloads_sharing_a_native_are_told_apart_by_class() {
     let all_std: Vec<&str> = quarz_types::STD_MODULES.iter().map(|(n, _)| *n).collect();
     let (state, _) = quarz_types::std_state(&prelude, &all_std);
     let world = &state.world;
-    // (A class test tells two types apart when each is a class and
-    // neither class is the other's: not `Object`, a module, a parameter
-    // or a union, which a value of either class may be.)
-    let class_of = |t: &Type| match t {
-        Type::Class(c, _) if world.class(*c).kind != quarz_types::ClassKind::Module => Some(*c),
-        Type::Tuple(_) => Some(world.builtin.array),
-        _ => None,
-    };
-    let apart = |a: &Type, b: &Type| match (class_of(a), class_of(b)) {
-        (Some(x), Some(y)) => {
-            x != world.builtin.object
-                && y != world.builtin.object
-                && !world.class_is_a(x, y)
-                && !world.class_is_a(y, x)
-        }
-        _ => false,
-    };
     let positional = |m: &quarz_types::MethodInfo| -> Vec<Type> {
         (m.params.iter())
             .filter(|p| p.kind == ParamKind::Positional)
@@ -350,40 +333,25 @@ fn overloads_sharing_a_native_are_told_apart_by_class() {
             {
                 continue;
             }
+            // (The rule is `World::natives_told_apart`'s, which the
+            // checker calls too; overloads of the same parameter types
+            // are another matter, the checker's own.)
             let (pa, pb) = (positional(a), positional(b));
-            if pa.len() != pb.len() || pa == pb {
+            if pa == pb || world.natives_told_apart(a.id, b.id) {
                 continue;
             }
-            // (A block or a keyword the native sees tells them apart; a
-            // native listed as reading the values' contents, too.)
-            let keywords = |m: &quarz_types::MethodInfo| -> Vec<String> {
-                let mut ks: Vec<String> = (m.params.iter())
-                    .filter(|p| p.kind == ParamKind::KeywordOnly && p.default.is_none())
-                    .map(|p| p.name.clone())
-                    .collect();
-                ks.sort();
-                ks
-            };
-            if a.block.is_some() != b.block.is_some()
-                || keywords(a) != keywords(b)
-                || quarz_ir::OVERLOADS_TOLD_BY_VALUES.contains(&a.native_key(world).as_str())
-            {
-                continue;
-            }
-            if !pa.iter().zip(&pb).any(|(x, y)| apart(x, y)) {
-                confused.push(format!(
-                    "{} ({}) / ({})",
-                    a.native_key(world),
-                    pa.iter()
-                        .map(|t| world.type_name(t))
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                    pb.iter()
-                        .map(|t| world.type_name(t))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ));
-            }
+            confused.push(format!(
+                "{} ({}) / ({})",
+                a.native_key(world),
+                pa.iter()
+                    .map(|t| world.type_name(t))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                pb.iter()
+                    .map(|t| world.type_name(t))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
         }
     }
     confused.sort();

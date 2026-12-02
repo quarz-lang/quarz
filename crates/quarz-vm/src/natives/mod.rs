@@ -1227,6 +1227,37 @@ mod compile_time_tests {
     /// `MethodId`, so it carries no name of its own.
     /// `call_named` is given the name a method object holds (`vm.rs`, a
     /// closure's `BoundMethod`), never a native's literal.
+    /// #1333: nothing calls a method by name at run time. Every call the
+    /// checker accepted carries its method, or a table choosing one by the
+    /// receiver's class; a call it refused is `CallKind::Refused`, never
+    /// made. So the run time has no lookup by name (`find_method`) and no
+    /// call by name (`send`, `send_kw`, `send_with`); this fails if one is
+    /// defined again.
+    #[test]
+    fn no_method_is_found_or_called_by_name() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = vec![root];
+        let mut found = Vec::new();
+        while let Some(f) = files.pop() {
+            if f.is_dir() {
+                files.extend(std::fs::read_dir(&f).unwrap().map(|e| e.unwrap().path()));
+            } else if f.extension().is_some_and(|e| e == "rs") {
+                let text = std::fs::read_to_string(&f).unwrap();
+                for name in ["find_method", "send", "send_kw", "send_with"] {
+                    for def in [format!("fn {name}("), format!("fn {name}<")] {
+                        if text.contains(&def) {
+                            found.push(format!("{} defines `{name}`", f.display()));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            found.is_empty(),
+            "a method found or called by name at run time (#1333: calls carry their method): {found:?}"
+        );
+    }
+
     #[test]
     fn a_rare_name_is_sent_only_from_its_places() {
         // (None left: `Process::Output#success?` reads its `status` field,
@@ -1343,12 +1374,8 @@ mod compile_time_tests {
     /// The methods of `Interp` that dispatch, or look up to dispatch, by
     /// a name given as `&str` (`a_rare_name_is_sent_only_from_its_places`).
     const BY_NAME: &[&str] = &[
-        "send",
-        "send_kw",
-        "send_with",
         "send_requirement",
         "call_named",
-        "find_method",
         // (A class's generated `==` or `hash`, for the keys.)
         "generated_key_method",
     ];

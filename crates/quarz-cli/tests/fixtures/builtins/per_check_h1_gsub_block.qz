@@ -1,0 +1,4 @@
+# #1333 (PR 3b's first review, H1_gsub_block): a call whose method varies per check of a block (or per member of a union receiver), served by a class test, one native's id, or an argument's class test; never by name.
+def sr(i: Int) -> Array[String] | Array[Regexp] = i > 0 ? ["l"] : [/l+/]
+sr(0).each { |x| p("hello".gsub(x) { |m| m.upcase }) }
+sr(1).each { |x| p("hello".gsub(x) { |m| m.upcase }) }
