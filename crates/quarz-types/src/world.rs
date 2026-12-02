@@ -1885,7 +1885,10 @@ impl World {
             (Type::Tuple(xs), Type::Tuple(ys)) => {
                 xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| deeper(x, y))
             }
-            // A tuple is an array at run time.
+            // A tuple is an array at run time. (Against another class only
+            // by the class relation, whatever the arguments: an
+            // over-approximation of "may be equal", which can only keep a
+            // comparison the exact rule would drop.)
             (Type::Tuple(xs), Type::Class(c, args)) | (Type::Class(c, args), Type::Tuple(xs)) => {
                 if *c == array {
                     let elem = args.first().cloned().unwrap_or(Type::Nothing);
@@ -4409,7 +4412,7 @@ impl World {
                 xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| self.is_subtype(x, y))
             }
             (Type::Tuple(xs), Type::Class(b, bargs)) if *b == self.builtin.array => {
-                let elem = Type::union_of(xs.clone());
+                let elem = self.tuple_element(xs);
                 bargs.len() == 1 && self.is_subtype(&elem, &bargs[0])
             }
             // Tuples compare element by element (`[2, "a"] < [2, "b"]`).
@@ -4425,11 +4428,24 @@ impl World {
                     _ => false,
                 }
             }
-            // (Seen as an array of its elements, also for the Shareable
-            // promise: `[counter, 1]` is no `Shareable`.)
-            (Type::Tuple(xs), Type::Class(b, _)) => {
+            // Seen as the `Array` of its elements' join (`tuple_element`, as
+            // its methods are found), #1351: `[Int, Int]` is an
+            // `Enumerable[Int]`, not an `Enumerable[String]`; also for the
+            // Shareable promise (`[counter, 1]` is no `Shareable`).
+            // `Comparable` of anything but a tuple of its shape: by the class
+            // relation whatever the argument, as before #1351. An
+            // approximation that accepts more than the exact rule (`[Int,
+            // Int]` is taken for a `Comparable[String]`, and `<=>` on members
+            // that do not compare can raise): left so by the maintainer's
+            // decision (2026-12-02) until #1360 decides what `Comparable` a
+            // tuple is.
+            (Type::Tuple(xs), Type::Class(b, _)) if *b == self.builtin.comparable => {
                 self.class_is_a(self.builtin.array, *b)
                     && self.keeps_shareable(self.builtin.array, &[Type::union_of(xs.clone())], *b)
+            }
+            (Type::Tuple(xs), Type::Class(..)) => {
+                let array = Type::Class(self.builtin.array, vec![self.tuple_element(xs)]);
+                self.is_subtype(&array, sup)
             }
             (Type::Proc(ra, ps, r, sa, ka), Type::Proc(rb, qs, s, sb, kb)) => {
                 // A shareable procedure is a procedure; not the reverse.

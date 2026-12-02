@@ -4850,17 +4850,31 @@ impl Checker {
                     .zip(ys.iter())
                     .all(|(x, y)| self.coerce(x, &Type::Class(eid, vec![y.clone()])))
             }
-            (Type::Tuple(xs), Type::Class(eid, eargs)) => {
-                if *eid == self.world.builtin.array && eargs.len() == 1 {
-                    let elem = Type::union_of(xs.clone());
-                    let target = eargs[0].clone();
-                    return self.coerce(&elem, &target);
-                }
+            // Any other class: as the `Array` of its members' join
+            // (`World::tuple_element`, as its methods are found), #1351: so
+            // that `[Int, Int]` is an `Enumerable[Int]` and no
+            // `Enumerable[String]`, and the Shareable promise holds
+            // (`[counter, 1]` is no `Shareable`).
+            // `Comparable` of anything but a tuple of its shape: by the class
+            // relation whatever the argument, as before #1351. An
+            // approximation that accepts more than the exact rule (`[Int,
+            // Int]` is taken for a `Comparable[String]`, and `<=>` on members
+            // that do not compare can raise): left so by the maintainer's
+            // decision (2026-12-02) until #1360 decides what `Comparable` a
+            // tuple is.
+            (Type::Tuple(xs), Type::Class(eid, _)) if *eid == self.world.builtin.comparable => {
                 let array = self.world.builtin.array;
                 self.decide_literals_for(*eid, &[Type::union_of(xs.clone())]);
                 let elems = self.infer.resolve(&Type::union_of(xs.clone()));
                 self.world.class_is_a(array, *eid)
                     && self.world.keeps_shareable(array, &[elems], *eid)
+            }
+            (Type::Tuple(xs), Type::Class(..)) => {
+                let xs: Vec<Type> = xs.iter().map(|x| self.infer.resolve(x)).collect();
+                let elem = self.world.tuple_element(&xs);
+                let array = Type::Class(self.world.builtin.array, vec![elem]);
+                let expected = expected.clone();
+                self.coerce(&array, &expected)
             }
             (Type::Proc(ra, ps, r, sa, ka), Type::Proc(rb, qs, s, sb, kb)) => {
                 // A shareable procedure is a procedure; not the reverse.
@@ -19998,7 +20012,21 @@ impl Checker {
                     })
                     .collect()
             }
-            _ => Vec::new(),
+            // A tuple is an `Array` of its members' join at run time, a
+            // procedure a `Proc` (#1355's review: a tuple was "no class", so
+            // a test of it against a module a bounded extension brings
+            // `Array` passed unrefused).
+            Type::Tuple(ts) => {
+                let array =
+                    Type::Class(self.world.builtin.array, vec![self.world.tuple_element(ts)]);
+                self.classes_a_value_may_hold(&array)
+            }
+            Type::Proc(..) => {
+                self.classes_a_value_may_hold(&Type::Class(self.world.builtin.proc_, Vec::new()))
+            }
+            // A class value: told by `check_testable`'s class-object rules,
+            // no instance class here. No value at all: no class.
+            Type::ClassObject(..) | Type::TypeOf(_) | Type::Nothing | Type::Void => Vec::new(),
         }
     }
 
