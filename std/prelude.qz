@@ -4764,6 +4764,10 @@ end
 # position of [#next]. An enumerator is not [Shareable]: it stays in the
 # task that made it.
 #
+# The class is abstract (#1342): an enumerator comes from a method above
+# called without its block, from [Enumerable#to_enum], or from a subclass
+# of its own; `Enumerator.new` is refused.
+#
 # A class of its own is an external iterator when it subclasses
 # [Enumerator] and defines [#next], raising [StopIteration] past the last
 # element: [#each], [#with_index] and the [Enumerable] methods then call
@@ -4795,7 +4799,7 @@ end
 # end
 # Countdown.new(3).to_a   # => [3, 2, 1]
 # ```
-class Enumerator[out T]
+abstract class Enumerator[out T]
   # It has a position, and its receiver may be a mutable object: it
   # stays in its task.
   include Unshareable

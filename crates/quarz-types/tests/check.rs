@@ -6220,6 +6220,14 @@ fn built_in_values_are_not_built_with_new() {
     // them.
     for (src, hint) in [
         ("p Int.new", "`Int` is not built with `new`: write `0`"),
+        // #1342: a secret is made from bytes or the system's random source,
+        // and `Enumerator` is abstract (its values come from a method
+        // called without its block, `to_enum`, or a subclass).
+        (
+            "p Bytes::Secret.new",
+            "`Bytes::Secret` is not built with `new`: `Bytes::Secret.of(bytes)`, `Crypto.random_secret(n)` or `Base64.decode_secret(text)` make one",
+        ),
+        ("p Enumerator[Int].new", "cannot instantiate `Enumerator`"),
         (
             "p Float.new",
             "`Float` is not built with `new`: write `0.0`",

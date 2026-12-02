@@ -533,3 +533,41 @@ fn json_generate_follows_its_table_of_std_classes() {
         assert_eq!(line, format!("{name} {expected}"), "{stdout}");
     }
 }
+
+/// #1342: no class whose values the runtime holds itself
+/// (`quarz_ir::JSON_STD_CLASSES`' `Itself` and `Refused` entries) makes a
+/// plain object with an argument-less `new`: it is refused at compile time
+/// (`World::built_by_runtime`, an abstract class, a missing argument), or
+/// its native `self.new` makes a real value. A plain object would reach
+/// `JSON.generate`, whose check under `QUARZ_VERIFY` stops the program
+/// (`verify_std_class`).
+#[test]
+fn no_runtime_held_class_makes_a_plain_object_with_new() {
+    let dir = std::env::temp_dir().join(format!("quarz-new-table-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (_, name, write, _) in quarz_ir::JSON_STD_CLASSES {
+        if !matches!(
+            write,
+            quarz_ir::JsonWrite::Itself | quarz_ir::JsonWrite::Refused
+        ) {
+            continue;
+        }
+        let src = format!(
+            "require \"json\"\nrequire \"socket\"\nrequire \"tls\"\nrequire \"crypto\"\nbegin\n  JSON.generate({name}.new)\nrescue JSON::GeneratorError\nend\n"
+        );
+        std::fs::write(dir.join("t.qz"), &src).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+            .args(["run", "t.qz"])
+            .current_dir(&dir)
+            .env("QUARZ_NO_CACHE", "1")
+            .env("QUARZ_VERIFY", "1")
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !err.contains("QIR fact violated"),
+            "`{name}.new` made a plain object:\n{err}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

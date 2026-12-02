@@ -7637,7 +7637,8 @@ impl World {
     /// `class MyR < Random`: their objects need the runtime's state too),
     /// is not (a built-in value, `is_value_class`; a class
     /// object; `Proc`, `Integer`; the prelude's `IO`, `File`,
-    /// `Channel::Selector`, `Process::Child`; and any class with a native
+    /// `Channel::Selector`, `Process::Child`, `Bytes::Secret` (#1342); and
+    /// any class with a native
     /// `self.new`: a module's `new` reaching `Array` built "an Array that is
     /// not one", reaching `Random` a `Random` without its state, the
     /// probes behind that arm). The one rule the checker's refusal of
@@ -7656,8 +7657,14 @@ impl World {
         let class = self.class(id);
         let runtime_made = [b.proc_, b.integer].contains(&id)
             || (class.file == 0
-                && ["IO", "File", "Channel::Selector", "Process::Child"]
-                    .contains(&class.name.as_str()));
+                && [
+                    "IO",
+                    "File",
+                    "Channel::Selector",
+                    "Process::Child",
+                    "Bytes::Secret",
+                ]
+                .contains(&class.name.as_str()));
         // (And a class whose `self.new` is native: its values are the
         // runtime's, `Array`, `Random`, ...)
         let native_new = class.singleton_methods.get("new").is_some_and(|ids| {
