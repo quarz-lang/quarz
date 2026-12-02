@@ -5242,20 +5242,27 @@ impl Checker {
             }
         }
         self.union_member_types.insert(id, all.clone());
-        let found = |k: MethodId| Found {
-            id: Some(k),
-            statically: self.world.method(k).extension.is_some(),
-        };
-        let members: Vec<(ClassId, Type, Type, Found)> = (all.into_iter())
-            .map(|(c, t, w, k)| (c, t, w, found(k)))
+        // (Scratch (S): every member, as written, with whether its method
+        // is chosen statically.)
+        let members: Vec<(Type, Found)> = (all.into_iter())
+            .map(|(c, _, w, k)| {
+                let statically = !self.dynamic_for(&w, c, k);
+                (
+                    w,
+                    Found {
+                        id: Some(k),
+                        statically,
+                    },
+                )
+            })
             .collect();
-        if let Some((i, j)) = self.subclass_clash(&members) {
-            let (sub, sup) = (members[i].clone(), members[j].clone());
+        if let Some((i, j)) = self.static_choice_clash(&members) {
+            let (a, b) = (members[i].clone(), members[j].clone());
             let (n, m) = (
-                sub.3.id.expect("a call's method"),
-                sup.3.id.expect("a call's method"),
+                a.1.id.expect("a call's method"),
+                b.1.id.expect("a call's method"),
             );
-            self.ambiguous_call_between(id, (&sub.2, &sub.1), (&sup.2, &sup.1), n, m, span);
+            self.ambiguous_call(id, &a.0, &b.0, n, m, span);
             return;
         }
         self.subclasses_first(&mut by_class, |e| e.0);
@@ -5655,6 +5662,83 @@ impl Checker {
         None
     }
 
+    /// (Scratch (S).) Whether method `k`, found for a member written `w`
+    /// (tested as class `c`), is reached by the run time's lookup from the
+    /// member's values' classes: the class's or a module's own method found
+    /// through the class's own ancestry (`lookup_ancestors`), not an
+    /// extension's, nor a module a conditional or scoped extension brings.
+    /// A type parameter's values are of classes below its class bounds
+    /// (`Object` without one).
+    fn dynamic_for(&self, w: &Type, c: ClassId, k: MethodId) -> bool {
+        let mi = self.world.method(k);
+        if mi.extension.is_some() {
+            return false;
+        }
+        let object = self.world.builtin.object;
+        if mi.owner == object {
+            return true;
+        }
+        // (A class method: the class object's own, found from the class the
+        // member stands for, `Type[K]`'s `K`.)
+        let class_object;
+        let w = match w {
+            Type::TypeOf(t) if mi.singleton => &**t,
+            Type::ClassObject(k, args) if mi.singleton => {
+                class_object = Type::Class(*k, args.clone());
+                &class_object
+            }
+            _ => w,
+        };
+        let roots: Vec<ClassId> = match w {
+            Type::Param(p) => {
+                let bs: Vec<ClassId> = (self.world.param_bounds(*p).into_iter())
+                    .filter_map(|b| match b {
+                        Type::Class(k, _) => Some(k),
+                        _ => None,
+                    })
+                    .collect();
+                if bs.is_empty() {
+                    vec![object]
+                } else {
+                    bs
+                }
+            }
+            _ => vec![c],
+        };
+        (roots.iter()).any(|&r| r == mi.owner || self.world.lookup_ancestors(r).contains(&mi.owner))
+    }
+
+    /// (Scratch (S).) A union's members (as written, with their methods)
+    /// whose methods differ with one chosen statically, unless every member
+    /// is a plain class without type parameters (not a module, a type
+    /// parameter, a tuple, a procedure or a class value): the indices of a
+    /// member that is not plain and one whose method differs.
+    fn static_choice_clash(&self, members: &[(Type, Found)]) -> Option<(usize, usize)> {
+        let first = members.first()?;
+        if members.iter().all(|(_, f)| f.id == first.1.id) {
+            return None;
+        }
+        if !members.iter().any(|(_, f)| f.statically) {
+            return None;
+        }
+        let b = &self.world.builtin;
+        let plain = |w: &Type| match w {
+            Type::Class(k, args) => {
+                args.is_empty()
+                    && self.world.class(*k).type_params.is_empty()
+                    && self.world.class(*k).kind != ClassKind::Module
+                    && ![b.class_, b.meta_classdef, b.cog].contains(k)
+            }
+            _ => false,
+        };
+        let i = members.iter().position(|(w, _)| !plain(w))?;
+        let j = (members.iter().enumerate())
+            .filter(|(j, (_, f))| *j != i && f.id != members[i].1.id)
+            .max_by_key(|(_, (_, f))| f.statically)
+            .map(|(j, _)| j)?;
+        Some((i, j))
+    }
+
     /// The class a union member's values are of or below, for
     /// `may_overlap`: a type parameter's class bound (not `Object`), else
     /// none (`None`: of any class); another member's test class (a tuple
@@ -5806,21 +5890,27 @@ impl Checker {
         if !table.iter().any(|(d, _)| *d == cid) {
             table.push((cid, m));
         }
-        let members: Vec<(ClassId, Type, Type, Found)> = (types.iter())
+        // (Scratch (S): the same function as a call's table.)
+        let members: Vec<(Type, Found)> = (types.iter())
             .filter_map(|(c, t)| {
                 let (_, k) = table.iter().find(|(d, _)| d == c)?;
-                let compared = match t {
-                    Type::Param(p) => self.param_member_type(*p, *c),
-                    _ => t.clone(),
-                };
-                Some((*c, compared, t.clone(), found_for(self, *c, *k)))
+                let statically = k.is_some_and(|k| !self.dynamic_for(t, *c, k));
+                Some((
+                    t.clone(),
+                    Found {
+                        id: if statically { *k } else { None },
+                        statically,
+                    },
+                ))
             })
             .collect();
-        if let Some((i, j)) = self.subclass_clash(&members) {
-            let (sub, sup) = (members[i].clone(), members[j].clone());
-            let what = format!("{} and {}", self.name(&sub.2), self.name(&sup.2));
-            let advice = self.subclass_member_advice((&sub.2, &sub.1), (&sup.2, &sup.1));
-            report(self, what, advice);
+        if let Some((i, j)) = self.static_choice_clash(&members) {
+            let what = format!(
+                "{} and {}",
+                self.name(&members[i].0),
+                self.name(&members[j].0)
+            );
+            report(self, what, " (give the value one type first)".to_string());
             return;
         }
         self.subclasses_first(&mut table, |e| e.0);
