@@ -1973,10 +1973,12 @@ fn a_tuple_is_the_array_of_its_members() {
         refused("[A, Int]", &of("A"));
         fine("[A, Int]", &of("A | Int"));
     }
-    // Element by element for a tuple-comparable. (Another `Comparable`
-    // is as on main, by the class relation: what `Comparable` a tuple is
-    // waits for its own decision.)
+    // Element by element for a tuple-comparable; another `Comparable` as
+    // the `Array` (#1360).
     fine("[Int, String]", "Comparable[[Int, String]]");
+    fine("[Int, Int]", "Comparable[Array[Int]]");
+    refused("[Int, Int]", "Comparable[Int]");
+    refused("[Int, Int]", "Comparable[String]");
     // Every tuple is an `Object`; a `Shareable` with Shareable members.
     fine("[A, C]", "Object");
     fine("[Int, String]", "Shareable");
@@ -2000,6 +2002,79 @@ fn a_tuple_is_the_array_of_its_members() {
 /// narrowing gives beside some are the narrowing issue's, filed apart.) A
 /// tuple is the `Array` of its members' join (`[Ci, Sq]` an `Sz[Sh]`), and
 /// `Comparable[T]` given tuples is as on main.
+/// #1360 (decided 2026-12-02): what `Comparable` a tuple is, from
+/// `World::tuple_reading`. Lengths equal or not × members equal, one a
+/// subtype, unrelated, comparable only through a superclass × the target
+/// (a tuple, an `Array`, an inference variable, a union of shapes) × the
+/// use (`<`, `sort`/`max`, a generic bound). Expected from the rule: member
+/// by member against a tuple of its length; else as the `Array` of the
+/// members' join, which `Array`'s rule makes a `Comparable` when the join
+/// is one of itself.
+#[test]
+fn a_tuple_compares_member_by_member_or_as_its_array() {
+    let decls = "class A\n  include Comparable[A]\n  @n: Int\n  def initialize(n: Int)\n    @n = n\n  end\n  def n -> Int = @n\n  def <=>(other: A) -> Int = @n <=> other.n\nend\nclass B < A\nend\ndef d[T](a: Comparable[T], b: T) -> Bool = a < b\ndef mx[T <: Comparable[T]](a: Enumerable[T]) -> T? = a.max\n";
+    let run = |body: &str| format!("{decls}{body}");
+    // Same length, member by member: equal, a subtype (`B` beside `A`, each
+    // a `Comparable[A]`), unrelated but each comparable (`Int`, `String`).
+    for body in [
+        "t: [Int, Int] = [1, 2]\nx = t < [1, 3]\n",
+        "t: [Int, String] = [1, \"a\"]\nx = t < [1, \"b\"]\n",
+        "t: [A, A] = [A.new(1), B.new(2)]\nx = t < [A.new(1), B.new(3)]\n",
+        // (A direct `<` of members comparable through a superclass: `B`'s
+        // `<=>` takes an `A`. Only a `Comparable[B]` bound refuses them,
+        // #1362.)
+        "t: [A, B] = [A.new(1), B.new(2)]\nx = t < [A.new(1), B.new(3)]\n",
+        "xs: Array[[Int, String]] = [[2, \"b\"], [1, \"a\"]]\ny = xs.sort\nz = xs.max\n",
+        "xs: Array[[Int, String]] = [[2, \"b\"]]\ny = mx(xs)\n",
+        "t: [Int, String] = [1, \"a\"]\nx = d(t, t)\n",
+        "t: [Int, Int] = [1, 2]\nar: Array[Int] = [1]\nx = d(t, ar)\n",
+        "x = [1, 2.0] <=> [1, 2]\n",
+    ] {
+        ok(&run(body));
+    }
+    // Lengths differing, as the `Array`: one element type compares; a
+    // union of shapes is not a `Comparable` of itself, with the hint.
+    // (A tuple's own `<` takes its own shape, as before: a different
+    // length is compared through `Comparable[T]`, `d(t, ar)` above.)
+    err(
+        &run("t: [Int, Int] = [1, 2]\nx = t < [1, 2, 3]\n"),
+        "cannot compare [Int, Int] with Array[Int]",
+    );
+    err(
+        &run("t: [Int, Int] = [1, 2]\nv: [Int, Int, Int] = [1, 2, 3]\nys = [t, v].sort\n"),
+        "tuples of different lengths compare only as arrays: type the elements `Array[Int]`",
+    );
+    // Members whose join is no `Comparable` of itself: unrelated (`Int |
+    // String` against another shape), or comparable only through a
+    // superclass (`B`, a `Comparable[A]`), refused as arrays of them are.
+    err(
+        &run("xs = [[1, \"a\"], [\"b\", 2]]\ny = xs.max\n"),
+        "is not a `Comparable[[Int, String] | [String, Int]]`",
+    );
+    err(
+        &run("u: [[Int, String], [String, Int]] = [[1, \"a\"], [\"b\", 2]]\ny = mx(u)\n"),
+        "does not satisfy the bound",
+    );
+    // (Through `Comparable[T]` too, members comparable only through a
+    // superclass are refused, as `Array[[B, B]]#sort` is, #1362.)
+    err(
+        &run("t: [B, B] = [B.new(1), B.new(2)]\nx = d(t, t)\n"),
+        "expects Comparable",
+    );
+    err(&run("t: [Int, Int] = [1, 2]\nx = t < \"s\"\n"), "");
+    // (#1364's review.) The hint only where the bound is a `Comparable`;
+    // generics over tuples of bounded parameters compare them, directly,
+    // through `T <: Comparable[T]`, `Array#max` and `Comparable[T]`.
+    let ds = diagnostics(&run(
+        "t: [Int, Int] = [1, 2]\nv: [Int, Int, Int] = [1, 2, 3]\ny = [t, v].sum\n",
+    ));
+    assert!(
+        !ds.is_empty() && !ds.iter().any(|d| d.contains("compare only as arrays")),
+        "{ds:?}"
+    );
+    ok(&run("def m[T <: Comparable[T]](a: T, b: T) -> T = a < b ? b : a\ndef pair_max[X <: Comparable[X], Y <: Comparable[Y]](a: [X, Y], b: [X, Y]) -> [X, Y] = a < b ? b : a\ndef pm2[X <: Comparable[X], Y <: Comparable[Y]](a: [X, Y], b: [X, Y]) -> [X, Y] = m(a, b)\ndef pm3[X <: Comparable[X], Y <: Comparable[Y]](a: [X, Y], b: [X, Y]) -> [X, Y]? = [a, b].max\ndef pm4[X <: Comparable[X], Y <: Comparable[Y]](a: [X, Y], b: [X, Y]) -> Bool = d(a, b)\nx = [pair_max([1, \"a\"], [1, \"b\"]), pm2([1, \"a\"], [1, \"b\"])]\ny = pm3([1, \"a\"], [1, \"b\"])\nz = pm4([1, \"a\"], [1, \"b\"])\n"));
+}
+
 #[test]
 fn a_tuple_is_tested_as_its_array() {
     let tot = "module Tot\n  abstract def tot -> Int\nend\nextension Array[T <: Int]\n  include Tot\n  def tot -> Int = self.sum\nend\n";

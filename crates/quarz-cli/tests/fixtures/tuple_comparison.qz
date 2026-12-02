@@ -1,0 +1,23 @@
+# #1360 (decided 2026-12-02): a tuple is a `Comparable` of a tuple of its
+# length, member by member; against any other `Comparable` it is the
+# `Array` of its members' join, by `Array`'s own rule. `Comparable[T]`
+# given a tuple binds `T` by that rule first, else to the tuple itself.
+# These cells run: mixed member types compared member by member (`sort`,
+# a `sort_by` key, `<`, `<=>`, `min`), literals only, an `Int` beside a
+# `Float`, and `Comparable[T]` inferred both ways. Refused, in quarz-types'
+# tests: tuples of different lengths sorted together, an array of tuples
+# whose members compare only through a superclass (#1362), members whose
+# types do not compare.
+data U = (age: Int, name: String)
+us = [U.new(age: 3, name: "b"), U.new(age: 3, name: "a"), U.new(age: 1, name: "z")]
+p us.sort_by { |u| [u.age, u.name] }.map(&:name)
+p [[2, "b"], [1, "a"]].sort
+p [1, 2] < [1, 3], [1, 2.0] <=> [1, 2], [[1, 2.0], [1, 1.5]].min
+
+def d[T](a: Comparable[T], b: T) -> Bool = a < b
+t: [Int, Int] = [1, 2]
+ar: Array[Int] = [1, 2, 3]
+u: [Int, String] = [1, "a"]
+p d(t, ar), d(u, u), d(t, t)
+xs: Array[[Int, Int]] = [[2, 1], [1, 5]]
+p xs.sort, xs.max
