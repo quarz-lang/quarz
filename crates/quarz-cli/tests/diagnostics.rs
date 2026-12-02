@@ -4050,6 +4050,99 @@ w: Summ = Bx.new(mk)
     );
 }
 
+/// #1358: a test narrows a tuple member as its `Array` and a procedure
+/// member as a `Proc` (`World::runtime_reading`): a tuple or a procedure
+/// a test lets into a branch is in it, so a method only the other member
+/// has is refused there (on main the branch was typed as the other member
+/// alone, and its method ran on an `Array` or a `Proc`), and no false
+/// "never" warning is given.
+#[test]
+fn a_test_lets_a_tuple_or_a_procedure_into_its_branch() {
+    for (src, expected) in [
+        (
+            r#"module Sz[T]
+  abstract def one -> T
+end
+extension Array[T]
+  include Sz[T]
+  def one -> T = self[0]
+end
+class Us
+  include Sz[Int]
+  @n: Int
+  def initialize(n: Int)
+    @n = n
+  end
+  def one -> Int = 9
+  def only -> Int = @n + 1
+end
+def g(v: [Int, Int] | Us) -> Int
+  case v
+  in Sz then v.only
+  else v[0]
+  end
+end
+p g([1, 2])
+"#,
+            "undefined method `only` for [Int, Int]",
+        ),
+        (
+            r#"module Cl
+  abstract def cl -> Int
+end
+extension Proc
+  include Cl
+  def cl -> Int = 3
+end
+class Us
+  include Cl
+  @n: Int
+  def initialize(n: Int)
+    @n = n
+  end
+  def cl -> Int = 9
+  def only -> Int = @n + 1
+end
+def f(v: ((Int) -> Int) | Us) -> Int
+  if v.is_a?(Cl)
+    v.only
+  else
+    v.call(1)
+  end
+end
+p f(Us.new(1))
+p f(->(x: Int) { x + 1 })
+"#,
+            "undefined method `only` for (Int) -> Int",
+        ),
+    ] {
+        let out = common::diagnostics(src).join("\n");
+        assert!(out.contains(expected), "{expected}\n{out}");
+    }
+    let out = common::diagnostics(
+        r#"module Sz[T]
+  abstract def one -> T
+end
+extension Array[T]
+  include Sz[T]
+  def one -> T = self[0]
+end
+t: [Int, String] = [1, "a"]
+case t
+in Sz then p "sz"
+else p "not"
+end
+a: Array[Int | String] = [1, "a"]
+case a
+in Sz then p "sz"
+else p "not"
+end
+"#,
+    )
+    .join("\n");
+    assert!(!out.contains("never"), "{out}");
+}
+
 #[test]
 fn a_rescue_class_is_a_run_time_test() {
     // #533: a `rescue` class goes through the testability check as
