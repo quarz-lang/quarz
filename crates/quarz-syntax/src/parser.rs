@@ -2109,6 +2109,33 @@ impl<'src> Parser<'src> {
         r
     }
 
+    /// A parameter list names each parameter once, whatever its kind
+    /// (positional, `@` field, keyword, `*rest`, `**opts`, `&block`), in a
+    /// method's, a block's or a lambda's list (#1335): the later one would
+    /// silently win.
+    fn refuse_repeated_params(&mut self, list: &[Param]) {
+        let names: Vec<(String, Span)> = (list.iter())
+            .filter(|p| !p.implicit)
+            .map(|p| (p.name.clone(), p.span))
+            .collect();
+        self.refuse_repeated("parameter", &names);
+    }
+
+    /// An error at each name of a list that repeats an earlier one, naming
+    /// the list's kind (`parameter`, `type parameter`).
+    fn refuse_repeated(&mut self, what: &str, names: &[(String, Span)]) {
+        for (i, (name, span)) in names.iter().enumerate() {
+            if names[..i].iter().any(|(n, _)| n == name) {
+                self.error_at(
+                    format!(
+                        "the {what} `{name}` is named twice in one list: give each its own name"
+                    ),
+                    *span,
+                );
+            }
+        }
+    }
+
     /// A block's or a lambda's parameters take no default but its
     /// keyword-only ones: the procedure type it is given for decides how
     /// many arguments it gets, and of which types (docs/01 §9).
@@ -4140,6 +4167,8 @@ impl<'src> Parser<'src> {
             }
         }
         self.expect(&T::RBracket, "`,` or `]`")?;
+        let names: Vec<(String, Span)> = params.iter().map(|p| (p.name.clone(), p.span)).collect();
+        self.refuse_repeated("type parameter", &names);
         Ok(params)
     }
 
@@ -4807,6 +4836,7 @@ impl<'src> Parser<'src> {
                 break;
             }
         }
+        self.refuse_repeated_params(&list);
         Ok(Params { list })
     }
 
@@ -4822,6 +4852,7 @@ impl<'src> Parser<'src> {
                 break;
             }
         }
+        self.refuse_repeated_params(&list);
         Ok(Params { list })
     }
 
