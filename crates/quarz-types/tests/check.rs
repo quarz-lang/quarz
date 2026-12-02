@@ -1942,6 +1942,58 @@ fn tuple_inference() {
     );
 }
 
+/// #1351 (decided 2026-12-02): a tuple to any class but a tuple-comparable
+/// is the `Array` of its members' union (`World::is_subtype`, `coerce`).
+/// Targets: `Array`, `Enumerable`, a module `Array` gets by extension,
+/// `Comparable`, `Object`, `Shareable`; members: equal, one a subtype,
+/// unrelated, mixed with a built-in class.
+#[test]
+fn a_tuple_is_the_array_of_its_members() {
+    let decls = "class A\nend\nclass B < A\nend\nclass C\nend\nmodule Sz[T]\n  abstract def sz -> Int\nend\nextension Array[T]\n  include Sz[T]\n  def sz -> Int = size\nend\nclass Ctr\n  var @n: Int\n  def initialize\n    @n = 0\n  end\nend\n";
+    let fine = |t: &str, target: &str| ok(&format!("{decls}def f(t: {t}) -> {target} = t\n"));
+    let refused = |t: &str, target: &str| {
+        err(
+            &format!("{decls}def f(t: {t}) -> {target} = t\n"),
+            &format!("returns {target} but its body has type {t}"),
+        )
+    };
+    for target in ["Array", "Enumerable", "Sz"] {
+        let of = |x: &str| format!("{target}[{x}]");
+        fine("[A, A]", &of("A"));
+        fine("[B, A]", &of("A"));
+        refused("[A, B]", &of("B"));
+        refused("[A, C]", &of("A"));
+        fine("[A, C]", &of("A | C"));
+        // (`Sz[T]` is invariant: an `Sz[A | C]` is no `Sz[Object]`.)
+        if target == "Sz" {
+            refused("[A, C]", &of("Object"));
+        } else {
+            fine("[A, C]", &of("Object"));
+        }
+        refused("[A, Int]", &of("A"));
+        fine("[A, Int]", &of("A | Int"));
+    }
+    // Element by element for a tuple-comparable; no `Comparable` of one
+    // element type.
+    fine("[Int, String]", "Comparable[[Int, String]]");
+    refused("[Int, Int]", "Comparable[Int]");
+    refused("[Int, Int]", "Comparable[String]");
+    // Every tuple is an `Object`; a `Shareable` with Shareable members.
+    fine("[A, C]", "Object");
+    fine("[Int, String]", "Shareable");
+    refused("[Int, Ctr]", "Shareable");
+    // The reproducers (#1351): `[Int, Int]` is no `Enumerable[String]`,
+    // `[Int, String]` no `Enumerable[Int]`.
+    err(
+        "def up(t: [Int, Int]) -> Enumerable[String] = t\ndef tot(e: Enumerable[String]) -> Int = e.map { |s| s.size }.sum\nputs tot(up([1, 2]))\n",
+        "returns Enumerable[String] but its body has type [Int, Int]",
+    );
+    err(
+        "def up(t: [Int, Int]) -> Enumerable[Int] = t\ndef up2(t: [Int, String]) -> Enumerable[Int | String] = t\ndef up3(t: [Int, String]) -> Enumerable[Int] = t\n",
+        "returns Enumerable[Int] but its body has type [Int, String]",
+    );
+}
+
 #[test]
 fn self_type_positions() {
     // `Self` where the method hands a value out is fine.

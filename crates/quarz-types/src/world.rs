@@ -4425,11 +4425,12 @@ impl World {
                     _ => false,
                 }
             }
-            // (Seen as an array of its elements, also for the Shareable
-            // promise: `[counter, 1]` is no `Shareable`.)
-            (Type::Tuple(xs), Type::Class(b, _)) => {
-                self.class_is_a(self.builtin.array, *b)
-                    && self.keeps_shareable(self.builtin.array, &[Type::union_of(xs.clone())], *b)
+            // Seen as an array of its elements (#1351): `[Int, Int]` is an
+            // `Enumerable[Int]`, not an `Enumerable[String]`; also for the
+            // Shareable promise (`[counter, 1]` is no `Shareable`).
+            (Type::Tuple(xs), Type::Class(..)) => {
+                let array = Type::Class(self.builtin.array, vec![Type::union_of(xs.clone())]);
+                self.is_subtype(&array, sup)
             }
             (Type::Proc(ra, ps, r, sa, ka), Type::Proc(rb, qs, s, sb, kb)) => {
                 // A shareable procedure is a procedure; not the reverse.

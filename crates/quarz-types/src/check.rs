@@ -4850,17 +4850,14 @@ impl Checker {
                     .zip(ys.iter())
                     .all(|(x, y)| self.coerce(x, &Type::Class(eid, vec![y.clone()])))
             }
-            (Type::Tuple(xs), Type::Class(eid, eargs)) => {
-                if *eid == self.world.builtin.array && eargs.len() == 1 {
-                    let elem = Type::union_of(xs.clone());
-                    let target = eargs[0].clone();
-                    return self.coerce(&elem, &target);
-                }
-                let array = self.world.builtin.array;
-                self.decide_literals_for(*eid, &[Type::union_of(xs.clone())]);
-                let elems = self.infer.resolve(&Type::union_of(xs.clone()));
-                self.world.class_is_a(array, *eid)
-                    && self.world.keeps_shareable(array, &[elems], *eid)
+            // Any other class: as the `Array` of its members' union (#1351),
+            // so that `[Int, Int]` is an `Enumerable[Int]` and no
+            // `Enumerable[String]`, and the Shareable promise holds
+            // (`[counter, 1]` is no `Shareable`).
+            (Type::Tuple(xs), Type::Class(..)) => {
+                let array = Type::Class(self.world.builtin.array, vec![Type::union_of(xs.clone())]);
+                let expected = expected.clone();
+                self.coerce(&array, &expected)
             }
             (Type::Proc(ra, ps, r, sa, ka), Type::Proc(rb, qs, s, sb, kb)) => {
                 // A shareable procedure is a procedure; not the reverse.
