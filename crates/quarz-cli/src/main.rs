@@ -439,12 +439,17 @@ fn load_and_check_timed(
     });
     report("declare", start, &[]);
     for (file_index, diag) in &diagnostics {
-        let f = if *file_index == 0 {
-            &prelude_file
-        } else {
-            &sources[*file_index as usize - 1]
+        let file_at = |i: u32| {
+            if i == 0 {
+                Some(&prelude_file)
+            } else {
+                sources.get(i as usize - 1)
+            }
         };
-        eprint!("{}", diag.render(f));
+        eprint!(
+            "{}",
+            diag.render_with(file_at(*file_index).expect("a diagnostic's file"), &file_at)
+        );
     }
     checked.map(|c| (c, files, lowerer, natives))
 }

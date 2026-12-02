@@ -188,6 +188,87 @@ fn a_type_parameter_error_in_a_required_file() {
     );
 }
 
+/// An error about two declarations names the other one's place in a note
+/// (#1354), in its own file: the other extension (one conformance per
+/// class, a conditional re-include), the first definition (a class, a
+/// top-level `def`, a method), the overridden method, the inherited method
+/// an `override` would only overload. None at a prelude declaration, which
+/// is in no file of the program.
+#[test]
+fn an_error_notes_the_other_declaration_in_its_file() {
+    let dir = std::env::temp_dir().join(format!("quarz-notes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("lib.qz"),
+        "module M\n  def hi -> Int = 1\nend\nmodule N\n  def ho -> Int = 2\nend\nclass P[T]\nend\nextension P[T]\n  include M\nend\nclass R\nend\nextension R\n  include N\nend\nclass A\n  def f(x: Int) -> Int = x\nend\nclass D\nend\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.qz"),
+        "require_relative \"lib\"\nclass Q[T] < P[T]\nend\nextension Q[T <: Int]\n  include M\nend\nextension R\n  include N\nend\nclass B < A\n  override def f(x: Int) -> String = \"a\"\nend\nclass D\nend\nclass Int\nend\nclass E\n  def g -> Int = 1\n  def g -> Int = 2\nend\nclass F < A\n  override def f(x: String) -> Int = 1\nend\n",
+    )
+    .unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+        .args(["check", "app.qz"])
+        .current_dir(&dir)
+        .env("QUARZ_NO_CACHE", "1")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    // Each error, then its note: the line after the error's caret.
+    let lines: Vec<&str> = err.lines().collect();
+    let note_after = |error: &str| -> Option<String> {
+        let at = lines.iter().position(|l| l.contains(error))?;
+        lines
+            .get(at + 3)
+            .filter(|l| l.contains(": note: "))
+            .map(|l| l.to_string())
+    };
+    for (error, note) in [
+        (
+            "app.qz:4:11: error: `Q` already conforms to `M` through a top-level `extension P`",
+            "lib.qz:9:1: note: the other extension is here",
+        ),
+        (
+            "app.qz:7:11: error: `R` already conforms to `N` through another extension",
+            "lib.qz:14:1: note: the other extension is here",
+        ),
+        (
+            "app.qz:11:12: error: `f` returns String but `A#f`, which it overrides",
+            "lib.qz:18:3: note: the overridden method is here",
+        ),
+        (
+            "app.qz:13:1: error: `D` is already defined",
+            "lib.qz:20:1: note: the first definition is here",
+        ),
+        (
+            "app.qz:19:3: error: `g` is already defined with the same parameters",
+            "app.qz:18:3: note: the other definition is here",
+        ),
+        (
+            "app.qz:22:12: error: `override def f(x: String)` replaces no inherited method",
+            "lib.qz:18:3: note: `A#f` is declared here",
+        ),
+    ] {
+        let found = note_after(error);
+        assert!(
+            found.as_deref().is_some_and(|l| l.contains(note)),
+            "{error}\n{note}\n{err}"
+        );
+    }
+    assert!(
+        err.contains("app.qz:15:1: error: `Int` is already defined"),
+        "{err}"
+    );
+    assert_eq!(
+        note_after("app.qz:15:1: error: `Int` is already defined"),
+        None,
+        "{err}"
+    );
+}
+
 /// A 63-deep covariant coercion (the subtype checks' defensive depth
 /// limit is far above it).
 #[test]

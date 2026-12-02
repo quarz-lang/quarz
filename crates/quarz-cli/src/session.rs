@@ -412,23 +412,19 @@ impl Repl {
     }
 
     fn render(&self, diags: &[FileDiagnostic], input: &SourceFile) -> Vec<String> {
+        let file_at = |index: u32| match index {
+            0 => Some(&self.prelude_file),
+            1 => Some(input),
+            other => self.session.source(other).or_else(|| {
+                self.failed_sources
+                    .iter()
+                    .find(|(i, _)| *i == other)
+                    .map(|(_, f)| f)
+            }),
+        };
         diags
             .iter()
-            .map(|(index, d)| match *index {
-                0 => d.render(&self.prelude_file),
-                1 => d.render(input),
-                other => d.render(
-                    self.session
-                        .source(other)
-                        .or_else(|| {
-                            self.failed_sources
-                                .iter()
-                                .find(|(i, _)| *i == other)
-                                .map(|(_, f)| f)
-                        })
-                        .unwrap_or(input),
-                ),
-            })
+            .map(|(index, d)| d.render_with(file_at(*index).unwrap_or(input), &file_at))
             .collect()
     }
 }

@@ -91,7 +91,11 @@ pub fn run_path(path: &std::path::Path, argv: &[&str]) -> (i32, String) {
     let errors: Vec<String> = diags
         .iter()
         .filter(|(_, d)| d.is_error())
-        .map(|(f, d)| d.render(&sources[(*f as usize).saturating_sub(1)]))
+        .map(|(f, d)| {
+            d.render_with(&sources[(*f as usize).saturating_sub(1)], &|i| {
+                sources.get((i as usize).checked_sub(1)?)
+            })
+        })
         .collect();
     assert!(errors.is_empty(), "check errors:\n{}", errors.join("\n"));
     let argv = argv.iter().map(|s| s.to_string()).collect();

@@ -638,3 +638,29 @@ pub fn store_set(set: &str, stamp: &str, body: &[u8]) -> bool {
     }
     true
 }
+
+#[cfg(test)]
+mod tests {
+    use quarz_syntax::{Diagnostic, Span};
+
+    /// A diagnostic, with notes and without, reads back as written, and so
+    /// does what the cache encodes after it (#1354: bincode is not
+    /// self-describing, so every field is written).
+    #[test]
+    fn a_diagnostic_reads_back_as_written() {
+        let config = bincode::config::standard();
+        let plain = Diagnostic::warning("unreachable code", Span::new(3, 8));
+        let noted = Diagnostic::error("`D` is already defined", Span::new(0, 7)).with_note(
+            "the first definition is here",
+            2,
+            Span::new(6, 13),
+        );
+        for d in [plain, noted] {
+            let bytes = bincode::serde::encode_to_vec((&d, 7u32), config).unwrap();
+            let ((back, after), _): ((Diagnostic, u32), usize) =
+                bincode::serde::decode_from_slice(&bytes, config).unwrap();
+            assert_eq!(back, d);
+            assert_eq!(after, 7);
+        }
+    }
+}

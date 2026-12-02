@@ -1607,7 +1607,13 @@ fn an_include_pair_an_applications_extension_makes_is_reported_there() {
         err.contains("src/main.qz:1:1: error: `Mlib::M#m` returns Int but `Mlib::N#m`, which it overrides in `Mlib::K`, which includes `Mlib::M`, returns String"),
         "{err}"
     );
-    assert!(!err.contains("m.qz"), "{err}");
+    // (Reported at the application; the library's declaration is named
+    // by a note only, #1354.)
+    assert!(
+        !err.lines()
+            .any(|l| l.contains("m.qz:") && l.contains(": error:")),
+        "{err}"
+    );
     // The same pair made in the file that declares the methods is
     // reported at the overriding method, as before.
     w.app(
@@ -3802,5 +3808,11 @@ fn a_refused_row_of_an_applications_extension_is_reported_there() {
         err.contains("main.qz:10:11: error: this extension includes `Baselib::M` but nothing here implements `get`"),
         "{err}"
     );
-    assert!(!err.contains("base.qz"), "{err}");
+    // (Reported at the application; the library's declaration is named
+    // by a note only, #1354.)
+    assert!(
+        !err.lines()
+            .any(|l| l.contains("base.qz:") && l.contains(": error:")),
+        "{err}"
+    );
 }

@@ -810,8 +810,7 @@ fn flush_override_word_errors(world: &mut World, diagnostics: &mut Vec<FileDiagn
         if world.dispatched_overrides(m).is_empty() {
             // (Its message again, as the statements left the world: one
             // may have generated an overload of the name meanwhile.)
-            let message = world.replaces_nothing_message(m);
-            diagnostics.push((file, Diagnostic::error(message, error.span)));
+            diagnostics.push((file, world.replaces_nothing_error(m, error.span)));
         }
     }
 }
