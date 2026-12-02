@@ -1,0 +1,6 @@
+# #1333 (PR 3b's first review, G3_index_union): a call whose method varies per check of a block (or per member of a union receiver), served by a class test, one native's id, or an argument's class test; never by name.
+def pr(i: Int) -> Array[Int] | Array[Range[Int]] = i > 0 ? [1] : [(0..1)]
+def sa(i: Int) -> String | Array[Int] = i > 0 ? "ab" : [1, 2]
+x = sa(1)
+pr(0).each { |y| p(x[y]) }
+pr(1).each { |y| p(x[y]) }

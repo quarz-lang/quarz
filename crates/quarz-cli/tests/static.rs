@@ -170,6 +170,35 @@ fn a_refused_call_in_a_static_run_is_not_made() {
     assert_eq!(err.matches("error:").count(), 1, "{err}");
 }
 
+/// #1333 (PR 3b's first review, `st/e9`): the stop at a refused call is
+/// no exception: a `rescue` around it does not catch it, and nothing
+/// after it in the statement runs.
+#[test]
+fn a_refused_call_stops_a_static_run_past_a_rescue() {
+    let d = dir();
+    write(
+        &d.0,
+        "tbl.qz",
+        "class S\n  @n: Int\n  def initialize; @n = 0; end\n  def col(name: Symbol, type: Type[Int]) -> Void\n    puts \"RAN col #{name}\"\n  end\n  def col(name: Symbol, type: Type[Float]) -> Void\n    puts \"RAN fcol #{name}\"\n  end\nend\nclass M\n  static def self.tbl(&b: S.() -> Void)\n    S.new.instance_exec(&b)\n  end\nend\n",
+    );
+    let app = write(
+        &d.0,
+        "rescued.qz",
+        "require_relative \"tbl\"\nclass Acc < M\n  tbl do\n    begin\n      col :a, String\n    rescue => e\n      puts \"block rescued #{e.message}\"\n    end\n    puts \"after\"\n  end\nend\n",
+    );
+    let (ok, out, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &[]);
+    assert!(!ok);
+    for never in ["RAN", "block rescued", "after"] {
+        assert!(
+            !out.contains(never) && !err.contains(never),
+            "{never}: {out}{err}"
+        );
+    }
+    // (Exactly the checker's error: unless a later statement uses what the
+    // stopped one would have generated, which adds its own.)
+    assert_eq!(err.matches("error:").count(), 1, "{err}");
+}
+
 #[test]
 fn what_a_static_statement_may_not_do() {
     let d = dir();

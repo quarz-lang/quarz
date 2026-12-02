@@ -3949,6 +3949,22 @@ fn calls_a_class_test_cannot_choose_are_errors() {
         "class Foo\n  @s: String\n  def initialize(o: Int)\n    @s = \"int\"\n  end\n  def initialize(o: String)\n    @s = \"str\"\n  end\nend\ndef pk(i: Int) -> Array[Int] | Array[String] = i > 0 ? [1] : [\"a\"]\npk(1).each { |x| Foo.new(x) }",
         "cannot tell at run time which `initialize` to call",
     );
+    // `String#%`'s two overloads (natives of different keys) chosen per
+    // check by an argument no class test tells apart (a `T` against an
+    // `Array[T]`): refused (#1333, decided 2026-12-02); an argument a test
+    // does tell apart (`Int` against `Array[Int]`) is dispatched by it.
+    err(
+        "def pg[T](i: Int, a: T) -> Array[T] | Array[Array[T]] = i > 0 ? [[a]] : [a]\ndef f[T](i: Int, a: T) -> Void\n  pg(i, a).each { |x| p(\"%s|\" % x) }\nend\n",
+        "cannot tell at run time which `%` to call on String",
+    );
+    ok("def pk(i: Int) -> Array[Int] | Array[Array[Int]] = i > 0 ? [[1, 2]] : [7]\npk(0).each { |x| p(\"%s|\" % x) }\n");
+    // Two types' own `&&` settle a call by class; a third check bringing
+    // the built-in is an error all the same (#1333, decided 2026-12-02;
+    // the run time raised "undefined method `&&` for Bool").
+    err(
+        "class NA\n  def &&(&blk: () -> Bool) -> String = \"NA&&\"\nend\nclass NB\n  def &&(&blk: () -> Bool) -> String = \"NB&&\"\nend\ndef nl(i: Int) -> Array[NA] | Array[NB] | Array[Bool] = i > 1 ? [true] : (i > 0 ? [NB.new] : [NA.new])\nnl(0).each { |x| p(x && true) }",
+        "cannot tell at run time whether `&&` is a method of",
+    );
     // A type's own `&&` for one check of a block, the built-in for another.
     err(
         "class Ma\n  def &&(&blk: () -> Bool) -> String = \"Ma&&\"\nend\nclass Mb\nend\ndef u(i: Int) -> Array[Ma] | Array[Mb] = [Ma.new]\nu(0).each { |x| p(x && true) }",

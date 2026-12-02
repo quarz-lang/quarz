@@ -59,6 +59,15 @@ const BARE_SUPER_BOTH: &str = "a bare `super` passes nothing here, but `super(..
 const BARE_SUPER_HINT: &str =
     " (a bare `super` passes nothing: write `super(...)` to pass the method's arguments)";
 
+/// A node's call table, conflict flag and one-native flag
+/// (`union_calls`, `union_conflicts`, `native_entries`), set aside and put
+/// back (`take_union_record`).
+type UnionRecord = (Option<Vec<(Type, MethodId)>>, bool, bool);
+
+/// A compound assignment's operator table, conflict flag and one-native
+/// flag (`Output::op_operator_tables`).
+pub type OperatorTable = (Vec<(Type, MethodId)>, bool, bool);
+
 /// A call's record kept apart from its node's own (`calls`,
 /// `union_calls`, `union_conflicts`, `dynamic_calls`): a compound
 /// assignment's logical call (`o.c ||= v` through the value's own `||`),
@@ -69,6 +78,9 @@ pub struct CallRecord {
     pub table: Option<Vec<(Type, MethodId)>>,
     pub conflict: bool,
     pub dynamic: bool,
+    /// One native's overloads (`Output::native_entries`), #1333.
+    #[serde(default)]
+    pub native: bool,
 }
 
 /// What a call expression was resolved to.
@@ -178,6 +190,31 @@ pub struct Output {
     /// receiver's union) gave tables that disagree, or members that a
     /// test of the class cannot tell apart: called by name.
     pub union_conflicts: rustc_hash::FxHashSet<NodeId>,
+    /// Calls whose checks chose overloads one native serves
+    /// (`World::one_native`), recorded as one entry of that native: the
+    /// lowering calls its id as it is, never specialized by it (a `BinOp`
+    /// for `Int#+(Int)` given a `Float`), and the native tells the
+    /// overloads apart from what it receives (#1333).
+    #[serde(default)]
+    pub native_entries: rustc_hash::FxHashSet<NodeId>,
+    /// The positional argument types each check of a call in a block saw,
+    /// with the method it chose (#1333): what `arg_dispatch` reads.
+    #[serde(default)]
+    pub arg_tables: HashMap<NodeId, Vec<(Vec<Type>, MethodId)>>,
+    /// Calls whose checks chose, for one receiver type, natives of
+    /// different keys (`String#%`'s two overloads) that the class of the
+    /// argument at this position tells apart: called by a test of that
+    /// argument's class over `arg_tables` (#1333).
+    #[serde(default)]
+    pub arg_dispatch: HashMap<NodeId, usize>,
+    /// Calls the checker refused (an error reported while checking it,
+    /// and no method, table or conflict recorded for it), or found on a
+    /// dead path (its result `Nothing`): the lowering makes them
+    /// `CallKind::Refused`, never made (a compile-time run of a refused
+    /// program stops at one). Any other call without a method or table is
+    /// an internal error of the lowering (#1333).
+    #[serde(default)]
+    pub refused_calls: rustc_hash::FxHashSet<NodeId>,
     /// The methods a call's checks found, each once, in the order found,
     /// where `union_calls` holds no table that says so: a call in
     /// `union_conflicts` (called by name), `&:name` on a union of class
@@ -211,6 +248,13 @@ pub struct Output {
     /// `Cat | Dog`): its table and conflict flag, as `union_calls` and
     /// `union_conflicts` are for a call (which hold the writer's).
     pub op_getter_tables: HashMap<NodeId, (Vec<(Type, MethodId)>, bool)>,
+    /// A compound assignment's operator on an attribute or an index
+    /// (`o.w += x`, `h[k] += x`), where the node's `union_calls` record is
+    /// the writer's: the operator's table by the type of the value read,
+    /// its conflict flag and its one-native flag (#1333). The lowering
+    /// never takes the writer's record for the operator.
+    #[serde(default)]
+    pub op_operator_tables: HashMap<NodeId, OperatorTable>,
     /// A compound assignment's logical call (`o.c ||= v` through the
     /// value's own `||`): its record, apart from the writer's.
     pub op_logical_calls: HashMap<NodeId, CallRecord>,
@@ -744,7 +788,13 @@ type KeptFirst = (Type, Vec<Option<Type>>, usize, (usize, usize));
 /// flag before a change.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 enum TableUndo {
-    Union(NodeId, Option<Vec<(Type, MethodId)>>, bool),
+    Union(NodeId, Option<Vec<(Type, MethodId)>>, bool, bool),
+    /// A call noted as refused (`Output::refused_calls`).
+    Refused(NodeId),
+    /// `Output::arg_tables` and `arg_dispatch` of a node before a check.
+    ArgTable(NodeId, Option<Vec<(Vec<Type>, MethodId)>>, Option<usize>),
+    /// `Output::op_operator_tables` of a node before a check changed it.
+    OpOperatorTable(NodeId, Option<OperatorTable>),
     /// A node's `Output::union_methods` before a change.
     UnionMethods(NodeId, Option<Vec<MethodId>>),
     Interp(NodeId, Option<Vec<(ClassId, Option<MethodId>)>>),
@@ -3067,11 +3117,68 @@ impl Checker {
 
     /// Report the ambiguous calls found (`Checker::ambiguous`).
     /// Record a node's union table and conflict flag before a change.
+    /// Record call `id` as never made (`Output::refused_calls`) when an
+    /// error was reported while checking it (`errors` the count before) or
+    /// it is dead, and no method, table or conflict stands for it.
+    fn note_refused(&mut self, id: NodeId, errors: usize, dead: bool) {
+        let unserved = !self.out.calls.contains_key(&id)
+            && !self.out.union_calls.contains_key(&id)
+            && !self.out.union_conflicts.contains(&id);
+        if unserved
+            && (dead || self.error_count() > errors)
+            && !self.out.refused_calls.contains(&id)
+        {
+            self.out.refused_calls.insert(id);
+            self.table_journal.push(TableUndo::Refused(id));
+        }
+    }
+
+    fn journal_args(&mut self, id: NodeId) {
+        let before = self.out.arg_tables.get(&id).cloned();
+        let at = self.out.arg_dispatch.get(&id).copied();
+        self.table_journal.push(TableUndo::ArgTable(id, before, at));
+    }
+
+    /// The position of a positional argument whose class a run-time test
+    /// tells apart between the checks of call `id` that chose native `n`
+    /// and those that chose native `m` (natives of different keys), as
+    /// `Output::arg_tables` recorded them: each type testable, and no
+    /// class of one side's related to one of the other's (#1333).
+    fn arg_position(&self, id: NodeId, n: MethodId, m: MethodId) -> Option<usize> {
+        let (ni, mi) = (self.world.method(n), self.world.method(m));
+        if !ni.is_native || !mi.is_native || ni.owner != mi.owner || ni.name != mi.name {
+            return None;
+        }
+        let entries = self.out.arg_tables.get(&id)?;
+        let side = |k: MethodId| -> Vec<&Vec<Type>> {
+            entries
+                .iter()
+                .filter(|(_, x)| *x == k)
+                .map(|(a, _)| a)
+                .collect()
+        };
+        let (a, b) = (side(n), side(m));
+        let arity = a.first()?.len();
+        (0..arity).find(|&i| {
+            a.iter().chain(&b).all(|args| args.len() == arity)
+                && a.iter().all(|x| {
+                    b.iter()
+                        .all(|y| match (self.test_class(&x[i]), self.test_class(&y[i])) {
+                            (Some(c), Some(d)) => {
+                                !self.world.class_is_a(c, d) && !self.world.class_is_a(d, c)
+                            }
+                            _ => false,
+                        })
+                })
+        })
+    }
+
     fn journal_union(&mut self, id: NodeId) {
         let before = self.out.union_calls.get(&id).cloned();
         let conflict = self.out.union_conflicts.contains(&id);
+        let native = self.out.native_entries.contains(&id);
         self.table_journal
-            .push(TableUndo::Union(id, before, conflict));
+            .push(TableUndo::Union(id, before, conflict, native));
     }
 
     /// Where the call tables and the ambiguous calls stand, for
@@ -3084,7 +3191,33 @@ impl Checker {
     fn discard_tables(&mut self, mark: (usize, usize)) {
         while self.table_journal.len() > mark.0 {
             match self.table_journal.pop().unwrap() {
-                TableUndo::Union(id, t, conflict) => {
+                TableUndo::Refused(id) => {
+                    self.out.refused_calls.remove(&id);
+                }
+                TableUndo::ArgTable(id, table, at) => {
+                    match table {
+                        Some(t) => self.out.arg_tables.insert(id, t),
+                        None => self.out.arg_tables.remove(&id),
+                    };
+                    match at {
+                        Some(i) => self.out.arg_dispatch.insert(id, i),
+                        None => self.out.arg_dispatch.remove(&id),
+                    };
+                }
+                TableUndo::OpOperatorTable(id, before) => match before {
+                    Some(b) => {
+                        self.out.op_operator_tables.insert(id, b);
+                    }
+                    None => {
+                        self.out.op_operator_tables.remove(&id);
+                    }
+                },
+                TableUndo::Union(id, t, conflict, native) => {
+                    if native {
+                        self.out.native_entries.insert(id);
+                    } else {
+                        self.out.native_entries.remove(&id);
+                    }
                     if conflict {
                         self.out.union_conflicts.insert(id);
                     } else {
@@ -5108,7 +5241,9 @@ impl Checker {
             .map(|(_, m)| *m)
             .collect();
         self.note_union_table_in(id, table, span);
-        if self.out.union_conflicts.contains(&id) {
+        // (One native's overloads too: each is one the checks found, as a
+        // quoted call lists them, `Meta::Expr::Call#methods`.)
+        if self.out.union_conflicts.contains(&id) || self.out.native_entries.contains(&id) {
             self.note_union_methods(id, found);
         }
     }
@@ -5136,6 +5271,17 @@ impl Checker {
         let mut merged = self.out.union_calls.remove(&id).unwrap_or_default();
         for (t, m) in table {
             match merged.iter().find(|(u, _)| *u == t) {
+                // (Overloads one native serves: one entry, #1333.)
+                Some((_, n)) if *n != m && self.world.one_native(*n, m) => {
+                    self.out.native_entries.insert(id);
+                }
+                // (Natives of different keys a class test of an argument
+                // tells apart, by the types each check saw: by that test.)
+                Some((_, n)) if *n != m && self.arg_position(id, *n, m).is_some() => {
+                    let at = self.arg_position(id, *n, m).unwrap();
+                    self.journal_args(id);
+                    self.out.arg_dispatch.insert(id, at);
+                }
                 Some((_, n)) if *n != m => {
                     // (Overloads chosen by the arguments' types.)
                     let n = *n;
@@ -5205,6 +5351,15 @@ impl Checker {
                 }
             };
             let ext = |k: MethodId| self.world.method(k).extension.is_some();
+            // (Overloads one native serves, by members of one class: one
+            // entry, #1333.)
+            if by_class
+                .iter()
+                .any(|(d, _, n)| *d == c && n != m && self.world.one_native(*n, *m))
+            {
+                self.out.native_entries.insert(id);
+                continue;
+            }
             let clash = by_class.iter().find(|(d, _, n)| {
                 n != m
                     && (*d == c
@@ -5245,8 +5400,13 @@ impl Checker {
         // extension's method (not found by name) or user overloads (the
         // first a lookup finds).
         let (mi, ni) = (self.world.method(m), self.world.method(n));
-        let wrong =
-            mi.extension.is_some() || ni.extension.is_some() || (!mi.is_native && !ni.is_native);
+        // (Natives of different keys, `String#%`'s two overloads, that no
+        // class test of an argument tells apart: no one native serves
+        // both, #1333, decided 2026-12-02.)
+        let wrong = mi.extension.is_some()
+            || ni.extension.is_some()
+            || (!mi.is_native && !ni.is_native)
+            || (mi.is_native && ni.is_native && !self.world.one_native(m, n));
         if !wrong {
             return;
         }
@@ -5546,7 +5706,7 @@ impl Checker {
         self.table_journal
             .push(TableUndo::OpLogicalCall(id, before.clone()));
         if let Some(r) = &before {
-            self.restore_union_record(id, (r.table.clone(), r.conflict));
+            self.restore_union_record(id, (r.table.clone(), r.conflict, r.native));
             if let Some(t) = &r.target {
                 self.out.calls.insert(id, t.clone());
             }
@@ -5557,12 +5717,13 @@ impl Checker {
         let t = self
             .logical_method(expr, name, current, value, None)
             .unwrap_or(Type::Nothing);
-        let (table, conflict) = self.take_union_record(id);
+        let (table, conflict, native) = self.take_union_record(id);
         let record = CallRecord {
             target: self.out.calls.remove(&id),
             table,
             conflict,
             dynamic: self.out.dynamic_calls.remove(&id),
+            native,
         };
         self.out.op_logical_calls.insert(id, record);
         self.restore_union_record(id, writer);
@@ -5585,10 +5746,12 @@ impl Checker {
         self.table_journal
             .push(TableUndo::OpGetterTable(id, before.clone()));
         if let Some((table, conflict)) = before {
-            self.restore_union_record(id, ((!table.is_empty()).then_some(table), conflict));
+            self.restore_union_record(id, ((!table.is_empty()).then_some(table), conflict, false));
         }
         let t = self.check_call_with_types(expr, getter, None, true);
-        let (table, conflict) = self.take_union_record(id);
+        // (One native's overloads among the reader's: one entry of the
+        // table, which the lowering calls as it is.)
+        let (table, conflict, _native) = self.take_union_record(id);
         if table.is_some() || conflict {
             self.out
                 .op_getter_tables
@@ -5618,23 +5781,28 @@ impl Checker {
 
     /// The writer's union record of a compound assignment's node, set
     /// aside while its reader (on the same node) is checked.
-    fn take_union_record(&mut self, id: NodeId) -> (Option<Vec<(Type, MethodId)>>, bool) {
+    fn take_union_record(&mut self, id: NodeId) -> UnionRecord {
         self.journal_union(id);
         (
             self.out.union_calls.remove(&id),
             self.out.union_conflicts.remove(&id),
+            self.out.native_entries.remove(&id),
         )
     }
 
-    fn restore_union_record(&mut self, id: NodeId, saved: (Option<Vec<(Type, MethodId)>>, bool)) {
+    fn restore_union_record(&mut self, id: NodeId, saved: UnionRecord) {
         self.journal_union(id);
         self.out.union_calls.remove(&id);
         self.out.union_conflicts.remove(&id);
+        self.out.native_entries.remove(&id);
         if let Some(t) = saved.0 {
             self.out.union_calls.insert(id, t);
         }
         if saved.1 {
             self.out.union_conflicts.insert(id);
+        }
+        if saved.2 {
+            self.out.native_entries.insert(id);
         }
     }
 
@@ -7510,6 +7678,7 @@ impl Checker {
             return t.clone();
         }
         let unused = std::mem::take(&mut self.stmt_unused);
+        let errors = self.error_count();
         let t = match &expr.kind {
             ExprKind::For(f) => self.check_for(expr, f, expected, unused),
             // An `if` whose value is not used: its branches' types are not
@@ -7520,6 +7689,10 @@ impl Checker {
             }
             _ => self.check_expr_inner(expr, expected),
         };
+        // (A `.:name` the checker refused: never made, #1333.)
+        if matches!(expr.kind, ExprKind::MethodRef { .. }) {
+            self.note_refused(expr.id, errors, false);
+        }
         self.recording_span = expr.span;
         self.record(expr.id, &t);
         if unused {
@@ -10392,13 +10565,57 @@ impl Checker {
             _ => {
                 let name = op.as_str().trim_end_matches('=').to_string();
                 let vt = self.check_expr(value, None);
+                // (An attribute's or an index's operator: checked with the
+                // writer's record set aside, its own put there from earlier
+                // checks, and kept apart after, #1333.)
+                let apart = !matches!(target, LValue::Local { .. } | LValue::IVar(_));
+                let writer = apart.then(|| self.take_union_record(expr.id));
+                if let Some((table, conflict, native)) = apart
+                    .then(|| self.out.op_operator_tables.get(&expr.id).cloned())
+                    .flatten()
+                {
+                    self.restore_union_record(
+                        expr.id,
+                        ((!table.is_empty()).then_some(table), conflict, native),
+                    );
+                }
                 self.out.calls.remove(&expr.id);
+                let errors = self.error_count();
                 let t = self.check_operator_call(expr, &current, &name, &vt, value);
                 let found = match self.out.calls.get(&expr.id) {
                     Some(CallTarget::Method { method }) => Some(*method),
                     _ => None,
                 };
+                // (An operator the checker refused: its node's lowering
+                // emits a refused call, #1333.)
+                if found.is_none()
+                    && self.error_count() > errors
+                    && !self.out.refused_calls.contains(&expr.id)
+                {
+                    self.out.refused_calls.insert(expr.id);
+                    self.table_journal.push(TableUndo::Refused(expr.id));
+                }
                 self.note_op_method(expr.id, true, found, expr.span);
+                if let Some(writer) = writer {
+                    // (In a block checked once per type, each check's
+                    // operator by the type it read.)
+                    if let Some(m) = found {
+                        let ct = self.resolve(&current);
+                        if !self.env.blocks.is_empty() && self.test_class(&ct).is_some() {
+                            self.note_union_table(expr.id, vec![(ct, m)], expr.span);
+                        }
+                    }
+                    let before = self.out.op_operator_tables.get(&expr.id).cloned();
+                    self.table_journal
+                        .push(TableUndo::OpOperatorTable(expr.id, before));
+                    let (table, conflict, native) = self.take_union_record(expr.id);
+                    if table.is_some() || conflict || native {
+                        self.out
+                            .op_operator_tables
+                            .insert(expr.id, (table.unwrap_or_default(), conflict, native));
+                    }
+                    self.restore_union_record(expr.id, writer);
+                }
                 // A variable's operator in a block checked once per type: by
                 // the type each check saw (the node's table is free, which
                 // an attribute's or an index's writer takes).
@@ -11009,7 +11226,25 @@ impl Checker {
     }
 
     fn check_call(&mut self, expr: &Expr, call: &Call, expected: Option<&Type>) -> Type {
+        let errors = self.error_count();
         let t = self.check_call_with_types(expr, call, expected, false);
+        // (A call on a dead path, its receiver `Nothing` (`x && x.size`
+        // with `x` narrowed to `Nil`): never made either.)
+        let dead = self.resolve(&t).is_nothing();
+        self.note_refused(expr.id, errors, dead);
+        // (Its `&:name`, checked within the call: refused with it.)
+        if self.error_count() > errors {
+            for a in &call.args {
+                if let Arg::BlockPass(b) = a {
+                    if matches!(b.kind, ExprKind::Symbol(_))
+                        && !self.out.refused_calls.contains(&b.id)
+                    {
+                        self.out.refused_calls.insert(b.id);
+                        self.table_journal.push(TableUndo::Refused(b.id));
+                    }
+                }
+            }
+        }
         // A class method called on an abstract class written as its
         // receiver (`J.run`): refused at the end of the check if the
         // method calls `new` on its receiver (#423), which may be checked
@@ -11339,8 +11574,11 @@ impl Checker {
         // check of it as `!(a == b)` starts from.)
         let ne_before = (call.name == "!=").then(|| {
             (
-                self.out.union_calls.get(&expr.id).cloned(),
-                self.out.union_conflicts.contains(&expr.id),
+                (
+                    self.out.union_calls.get(&expr.id).cloned(),
+                    self.out.union_conflicts.contains(&expr.id),
+                    self.out.native_entries.contains(&expr.id),
+                ),
                 self.out.dynamic_calls.contains(&expr.id),
             )
         });
@@ -11348,7 +11586,7 @@ impl Checker {
         // `==`'s, which this check's `!=` must not be merged into; they
         // are restored for its own check as `==`.)
         if ne_before.is_some() && self.out.ne_negated.get(&expr.id) == Some(&true) {
-            self.restore_union_record(expr.id, (None, false));
+            self.restore_union_record(expr.id, (None, false, false));
             self.out.dynamic_calls.remove(&expr.id);
         }
         let result = self.check_call_on(expr, call, &recv_ty, implicit_self, expected);
@@ -11392,6 +11630,19 @@ impl Checker {
                 (self.out.calls.get(&expr.id), dynamic)
             {
                 let m = *method;
+                let args: Vec<Type> = (call.args.iter())
+                    .filter_map(|a| match a {
+                        Arg::Positional(e) => {
+                            self.out.node_types.get(&e.id).map(|t| self.resolve(t))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                self.journal_args(expr.id);
+                let entries = self.out.arg_tables.entry(expr.id).or_default();
+                if !entries.iter().any(|(a, k)| *a == args && *k == m) {
+                    entries.push((args, m));
+                }
                 self.note_union_table(expr.id, vec![(rt, m)], expr.span);
             }
         }
@@ -11415,7 +11666,7 @@ impl Checker {
         recv_ty: &Type,
         arg: &Expr,
         result: Type,
-        records: (Option<Vec<(Type, MethodId)>>, bool, bool),
+        records: (UnionRecord, bool),
     ) -> Type {
         // (Only where an extension in scope defines an `==` of its own.)
         let any = self.world.active_extension_ids().iter().any(|e| {
@@ -11498,8 +11749,8 @@ impl Checker {
         // (The node's records as earlier checks left them: this check's
         // `!=` is replaced, theirs kept, as a block checked once per type
         // needs.)
-        let (table, conflict, dynamic) = records;
-        self.restore_union_record(expr.id, (table, conflict));
+        let (record, dynamic) = records;
+        self.restore_union_record(expr.id, record);
         if dynamic {
             self.out.dynamic_calls.insert(expr.id);
         } else {
@@ -13139,8 +13390,12 @@ impl Checker {
         if let (Some(m), false) = (method, self.env.blocks.is_empty()) {
             self.note_union_table(expr.id, vec![(lhs.clone(), m)], expr.span);
         }
-        if !seen.settled {
-            let message = if seen.builtin && seen.method.is_some() {
+        // (The built-in and a type's own method reaching one expression
+        // across the checks: an error even after two methods settled it,
+        // a third check bringing the built-in, #1333, decided 2026-12-02.)
+        let mixed = seen.builtin && seen.method.is_some();
+        if mixed || !seen.settled {
+            let message = if mixed {
                 Some(format!(
                     "cannot tell at run time whether `{name}` is a method of {} or the built-in operator (give the value one type first)",
                     self.name(lhs)
@@ -16481,16 +16736,13 @@ impl Checker {
                             if union_varied && self.out.varied_symbols.insert(e.id) {
                                 self.table_journal.push(TableUndo::VariedSymbol(e.id));
                             }
-                        } else if self.union_testable(&recv)
-                            && (!self.env.blocks.is_empty()
-                                || !self.symbol_on_class_object.contains(&e.id))
-                        {
+                        } else if self.union_testable(&recv) {
                             // (Also where the checks are a union receiver's
                             // members, `pu.map(&:hi)` on `Array[Ma] |
                             // Array[Mb]`, not a block's: the procedure then
-                            // chooses by class, never by name, #1333; not on
-                            // class objects, which no class test tells
-                            // apart.)
+                            // chooses by class, never by name, #1333.
+                            // Class objects keep their refusal below,
+                            // `tabled_class_objects`.)
                             self.note_union_table(e.id, vec![(recv.clone(), mid)], e.span);
                         }
                         // (Class objects: what each member found, which no

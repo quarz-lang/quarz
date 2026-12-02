@@ -1890,12 +1890,19 @@ impl<'a> FnBuilder<'a> {
                     // tells apart: that native, by either id, #1333.)
                     Some(CallTarget::Method { method })
                         if !self.out.union_conflicts.contains(&e.id)
-                            || self.world.native_overloads_told_apart(*method) =>
+                            || self.out.native_entries.contains(&e.id) =>
                     {
                         Some(*method)
                     }
                     _ => None,
                 };
+                if method.is_none() {
+                    let n = match &e.kind {
+                        MethodRef { name, .. } => name.clone(),
+                        _ => String::new(),
+                    };
+                    self.assert_refused(e.id, &n);
+                }
                 self.emit(Inst::MethodRef {
                     dst,
                     recv: r,
@@ -2932,8 +2939,7 @@ impl<'a> FnBuilder<'a> {
                                 }
                                 Some(quarz_types::BlockPass::Symbol(_, m, _))
                                     if !self.out.varied_symbols.contains(&e.id)
-                                        || (self.out.union_conflicts.contains(&e.id)
-                                            && self.world.native_overloads_told_apart(*m)) =>
+                                        || self.out.native_entries.contains(&e.id) =>
                                 {
                                     Some(*m)
                                 }
@@ -2944,6 +2950,9 @@ impl<'a> FnBuilder<'a> {
                             // Found differently by the checks of a block: by
                             // the argument's class at run time.
                             let among = self.varied_table(e.id).unwrap_or_default();
+                            if method.is_none() && among.is_empty() {
+                                self.assert_refused(e.id, name);
+                            }
                             let name = self.str_const(name);
                             let dst = self.reg();
                             self.emit(Inst::SymbolProc {
@@ -3135,7 +3144,10 @@ impl<'a> FnBuilder<'a> {
     /// it is given, or a union receiver's members) found different
     /// methods: the recorded one is the last check's.
     fn varies(&self, id: u32) -> bool {
+        // (Overloads one native serves, `Output::native_entries`: a call of
+        // the id as it is, never specialized by it, #1333.)
         self.conflict_of(id)
+            || self.native_of(id)
             || self
                 .table_of(id)
                 .is_some_and(|t| t.iter().any(|(_, m)| *m != t[0].1))
@@ -3147,6 +3159,15 @@ impl<'a> FnBuilder<'a> {
         match self.record_for {
             Some((r, rec)) if r == id => rec.table.as_ref(),
             _ => self.out.union_calls.get(&id),
+        }
+    }
+
+    /// Whether the checks of node `id` chose overloads one native serves
+    /// (`Output::native_entries`, or the record it is lowered with).
+    fn native_of(&self, id: u32) -> bool {
+        match self.record_for {
+            Some((r, rec)) if r == id => rec.native,
+            _ => self.out.native_entries.contains(&id),
         }
     }
 
@@ -3387,16 +3408,64 @@ impl<'a> FnBuilder<'a> {
     /// the call is, would not be found by name at run time, nor through
     /// a common ancestor's method.
     fn emit_call(&mut self, id: u32, inst: Inst) {
+        // Natives of different keys the checks chose by an argument's
+        // class (`Output::arg_dispatch`, `String#%`'s two overloads): a
+        // test of that argument's class per entry (#1333).
+        if let (Some(&at), Some(entries)) =
+            (self.out.arg_dispatch.get(&id), self.out.arg_tables.get(&id))
+        {
+            let entries = entries.clone();
+            if let Inst::Call { args, .. } = &inst {
+                if let Some(&arg) = args.get(at) {
+                    let join = self.new_block();
+                    for (types, m) in &entries {
+                        let Some(t) = types.get(at) else { continue };
+                        let mut call = inst.clone();
+                        if let Inst::Call { kind, .. } = &mut call {
+                            *kind = CallKind::Method(*m);
+                        }
+                        let test = self.reg();
+                        self.emit(Inst::IsA {
+                            dst: test,
+                            src: arg,
+                            ty: self.dispatch_type(t),
+                        });
+                        let (yes, no) = (self.new_block(), self.new_block());
+                        self.term(Term::Branch {
+                            cond: test,
+                            then: yes,
+                            els: no,
+                        });
+                        self.switch(yes);
+                        self.emit(call);
+                        self.term(Term::Jump(join));
+                        self.switch(no);
+                    }
+                    let name = match &inst {
+                        Inst::Call {
+                            kind: CallKind::Method(m),
+                            ..
+                        } => self.world.method(*m).name.clone(),
+                        _ => String::new(),
+                    };
+                    self.unchecked_receiver(arg, &name);
+                    self.term(Term::Jump(join));
+                    self.switch(join);
+                    return;
+                }
+            }
+        }
         let base = self.class_object_base(id);
         let conflict = self.conflict_of(id);
         let table = self.table_of(id).cloned();
-        self.emit_call_by(base, conflict, table, inst);
+        self.emit_call_by(id, base, conflict, table, inst);
     }
 
     /// `emit_call` with the node's record given: the common class method
     /// of class objects, whether the checks conflict, and the table.
     fn emit_call_by(
         &mut self,
+        id: u32,
         base: Option<MethodId>,
         conflict: bool,
         table: Option<Vec<(Type, MethodId)>>,
@@ -3453,22 +3522,7 @@ impl<'a> FnBuilder<'a> {
         // members a class test cannot tell apart: only natives the checker
         // let through (`ambiguous_call`), one native serving them.
         if conflict {
-            // (Overloads one native serves, which the checks of a block
-            // chose by the arguments' types: a call of either id, which the
-            // native resolves from the arguments it receives, #1333.)
-            let natives = match &inst {
-                Inst::Call {
-                    kind: CallKind::Method(m),
-                    ..
-                } => Some(*m),
-                _ => None,
-            }
-            .filter(|m| self.world.native_overloads_told_apart(*m));
-            if let (Some(m), Inst::Call { kind, .. }) = (natives, &mut inst) {
-                *kind = CallKind::Method(m);
-                self.emit(inst);
-                return;
-            }
+            self.assert_refused(id, &name);
             if let Inst::Call { kind, .. } = &mut inst {
                 *kind = CallKind::Refused(name);
             }
@@ -3476,6 +3530,15 @@ impl<'a> FnBuilder<'a> {
             return;
         }
         let Some(table) = table else {
+            if matches!(
+                &inst,
+                Inst::Call {
+                    kind: CallKind::Refused(_),
+                    ..
+                }
+            ) {
+                self.assert_refused(id, &name);
+            }
             self.emit(inst);
             return;
         };
@@ -3575,11 +3638,24 @@ impl<'a> FnBuilder<'a> {
         });
     }
 
+    /// A call the lowering would make `CallKind::Refused` at node `id`:
+    /// one the checker refused (`Output::refused_calls`), else an internal
+    /// error here, at lowering time: an accepted call always has its
+    /// method or a table (#1333).
+    fn assert_refused(&self, id: u32, name: &str) {
+        if !self.out.refused_calls.contains(&id) {
+            panic!(
+                "internal error: the call `{name}` the checker accepted has no method or table to call (#1333); please report"
+            );
+        }
+    }
+
     /// Where a call the checker refused would be (#1333): a call that is
     /// never made (`CallKind::Refused`). The checker reported its error,
     /// so only a compile-time run of the refused program reaches it, and
     /// stops there.
-    fn refused_call(&mut self, name: &str) {
+    fn refused_call(&mut self, id: u32, name: &str) {
+        self.assert_refused(id, name);
         let dst = self.reg();
         self.emit(Inst::Call {
             dst,
@@ -4753,7 +4829,7 @@ impl<'a> FnBuilder<'a> {
             // arguments none accepts. Reached only by a compile-time run of
             // a refused program (#1333).
             None if self.table_of(e.id).is_none() && !self.conflict_of(e.id) => {
-                self.refused_call(&call.name);
+                self.refused_call(e.id, &call.name);
                 return self.nil();
             }
             None => CallKind::Refused(call.name.clone()),
@@ -5248,7 +5324,8 @@ impl<'a> FnBuilder<'a> {
         dst
     }
 
-    /// A call by name with positional arguments only.
+    /// A refused call with positional arguments only (`CallKind::Refused`,
+    /// checked by `assert_refused` where the node is known).
     fn send(&mut self, recv: Reg, name: &str, args: Vec<Reg>) -> Reg {
         let dst = self.reg();
         self.emit(Inst::Call {
@@ -5331,6 +5408,7 @@ impl<'a> FnBuilder<'a> {
                 .flatten();
             let table = (!table.is_empty()).then_some(table);
             self.emit_call_by(
+                id,
                 base,
                 conflict,
                 table,
@@ -5352,6 +5430,9 @@ impl<'a> FnBuilder<'a> {
                 },
             );
             return dst;
+        }
+        if matches!(kind, CallKind::Refused(_)) {
+            self.assert_refused(id, name);
         }
         self.emit(Inst::Call {
             dst,
@@ -5487,7 +5568,43 @@ impl<'a> FnBuilder<'a> {
                 // allows and records no method for: by name, as a union
                 // variable's, until #1333's PR 3b gives them one.)
                 let natives_varied = method.is_none() && FastOp::from_name(&name).is_some();
+                // An attribute's or an index's operator with a table of its
+                // own (`Output::op_operator_tables`): by the value read's
+                // class, never by the writer's record of the node (#1333).
+                let op_table = self.out.op_operator_tables.get(&e.id).cloned();
                 let v = match FastOp::from_name(&name) {
+                    _ if op_table.is_some() => {
+                        let (table, conflict, _) = op_table.unwrap();
+                        let first = table.first().map(|(_, m)| *m).or(method);
+                        let dst = self.reg();
+                        let kind = match first {
+                            Some(m) => CallKind::Method(m),
+                            None => CallKind::Refused(name.clone()),
+                        };
+                        self.emit_call_by(
+                            e.id,
+                            None,
+                            conflict,
+                            (!table.is_empty()).then_some(table),
+                            Inst::Call {
+                                dst,
+                                kind,
+                                recv: Some(current),
+                                args: vec![rhs],
+                                splat: false,
+                                kw: Vec::new(),
+                                kw_splat: None,
+                                block: None,
+                                own_block: false,
+                                moved: 0,
+                                kw_moved: 0,
+                                recv_classes: None,
+                                recv_class_objects: None,
+                                on_self: false,
+                            },
+                        );
+                        dst
+                    }
                     _ if by_type || natives_varied => {
                         let dst = self.reg();
                         self.emit_call(
@@ -5545,7 +5662,10 @@ impl<'a> FnBuilder<'a> {
                             });
                             dst
                         }
-                        None => self.send(current, &name, vec![rhs]),
+                        None => {
+                            self.assert_refused(e.id, &name);
+                            self.send(current, &name, vec![rhs])
+                        }
                     },
                 };
                 self.emit(Inst::Move { dst: res, src: v });
@@ -5686,6 +5806,9 @@ impl<'a> FnBuilder<'a> {
                 let class = self.class_id.unwrap_or(u32::MAX);
                 self.field_set(obj, class, index, v);
             }
+            // (The checker refuses an attribute or an index as a target of a
+            // multiple assignment: only a compile-time run of the refused
+            // program gets here, which stops at the refused call.)
             LValue::Attr { recv, name, .. } => {
                 let r = self.expr(recv);
                 self.send(r, &format!("{name}="), vec![v]);

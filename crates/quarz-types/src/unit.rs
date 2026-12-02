@@ -210,6 +210,11 @@ pub(crate) fn unit_output(world: &World, out: &Output, base: u32, file: u32) -> 
         lexical_class_calls: set!(lexical_class_calls),
         union_calls: map!(union_calls),
         union_conflicts: set!(union_conflicts),
+        native_entries: set!(native_entries),
+        op_operator_tables: map!(op_operator_tables),
+        arg_tables: map!(arg_tables),
+        arg_dispatch: map!(arg_dispatch),
+        refused_calls: set!(refused_calls),
         union_methods: map!(union_methods),
         varied_types: set!(varied_types),
         varied_symbols: set!(varied_symbols),
@@ -352,6 +357,11 @@ pub(crate) fn merge_output(out: &mut Output, o: Output) {
     out.lexical_class_calls.extend(o.lexical_class_calls);
     out.union_calls.extend(o.union_calls);
     out.union_conflicts.extend(o.union_conflicts);
+    out.native_entries.extend(o.native_entries);
+    out.op_operator_tables.extend(o.op_operator_tables);
+    out.arg_tables.extend(o.arg_tables);
+    out.arg_dispatch.extend(o.arg_dispatch);
+    out.refused_calls.extend(o.refused_calls);
     out.union_methods.extend(o.union_methods);
     out.varied_types.extend(o.varied_types);
     out.varied_symbols.extend(o.varied_symbols);

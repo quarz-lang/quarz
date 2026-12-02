@@ -344,8 +344,10 @@ impl Interp {
                 let _ = (recv, pos, kw, block);
                 let in_static_run =
                     (self.reflect.borrow().as_ref()).is_some_and(|r| r.refused_call(name));
+                // (In a static run: an end no `rescue` catches, which the
+                // run reports as nothing more, its record set.)
                 return Err(if in_static_run {
-                    self.err_runtime(&format!("a call the checker refused (`{name}`)"))
+                    Flow::Exit(1)
                 } else {
                     self.err_runtime(&format!(
                         "internal error: a call the checker refused (`{name}`) was made; please report"

@@ -1,0 +1,5 @@
+# #1333 (PR 3b's first review, b02): a call whose method varies per check of a block (or per member of a union receiver), served by a class test, one native's id, or an argument's class test; never by name.
+def pk2(i: Int) -> Array[Array[Int]] | Array[Int] = i > 0 ? [[1, 2]] : [7]
+pk2(0).each { |x| p("%s|" % x) }
+pk2(1).each { |x| p("%s|" % x) }
+pk2(1).each { |x| p("%s|%s" % x) }

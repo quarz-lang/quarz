@@ -6404,10 +6404,6 @@ impl World {
             })
     }
 
-    /// Least upper bound used for joining branches: absorbs subtypes into
-    /// supertypes, otherwise forms a union.
-    /// The element type of a tuple used as an array: the join of its
-    /// element types (`[Circle, Rect]` is an `Array[Shape]`).
     /// What a tuple of members `xs` is against class `c` at arguments
     /// `args`, the one place that says it (#1360, decided 2026-12-02),
     /// which `is_subtype` and the checker's `coerce` both ask: against a
@@ -6431,6 +6427,25 @@ impl World {
         }
     }
 
+    /// Whether `a` and `b` are served by one native function: both
+    /// native, with one key (`MethodInfo::native_key`; an overload with
+    /// a key of its own in `quarz_ir::OVERLOAD_KEYS` is another native).
+    /// That function receives whatever a call of either gives it and
+    /// serves the overload the arguments are for, so a call of either id
+    /// is right whichever the checks chose (#1333). Holds for a cog's
+    /// natives as for the standard library's: a native is one function
+    /// per key. The checker's `note_union_table_in` asks it, and records
+    /// the call (`Output::native_entries`); the guard of the standard
+    /// natives is `natives_told_apart`.
+    pub fn one_native(&self, a: MethodId, b: MethodId) -> bool {
+        let (ma, mb) = (self.method(a), self.method(b));
+        ma.is_native
+            && mb.is_native
+            && ma.synth == Synth::None
+            && mb.synth == Synth::None
+            && ma.native_key(self) == mb.native_key(self)
+    }
+
     /// Whether natives `a` and `b`, overloads of one name served by one
     /// native (one `native_key`), are told apart by that native from the
     /// call it receives (#1339, #1333), so that either id reaches the
@@ -6441,30 +6456,9 @@ impl World {
     /// sees; or the native is listed as reading the values' contents
     /// (`quarz_ir::OVERLOADS_TOLD_BY_VALUES`). Overloads told apart only
     /// by the static type have natives of their own (`OVERLOAD_KEYS`).
-    /// The checker calls it for overloads two checks of one call chose
-    /// (one id serves both), and a test of every standard native's
-    /// overloads (quarz-cli's `builtins.rs`).
-    /// Whether native `m` is told apart by its native from every other
-    /// overload served by it (`natives_told_apart`), so that a call of
-    /// `m` reaches whichever of them the arguments are for: what checks
-    /// of one call that chose different ones of them are lowered as
-    /// (#1333).
-    pub fn native_overloads_told_apart(&self, m: MethodId) -> bool {
-        let mi = self.method(m);
-        if !mi.is_native {
-            return false;
-        }
-        let key = mi.native_key(self);
-        let side = if mi.singleton {
-            &self.class(mi.owner).singleton_methods
-        } else {
-            &self.class(mi.owner).methods
-        };
-        (side.get(&mi.name).into_iter().flatten())
-            .filter(|&&o| self.method(o).is_native && self.method(o).native_key(self) == key)
-            .all(|&o| self.natives_told_apart(m, o))
-    }
-
+    /// The guard of the standard natives (quarz-cli's `builtins.rs`): a
+    /// native serving overloads tells them apart from what it receives,
+    /// which is what makes a call of either id right (`one_native`).
     pub fn natives_told_apart(&self, a: MethodId, b: MethodId) -> bool {
         let (ma, mb) = (self.method(a), self.method(b));
         if !ma.is_native || !mb.is_native || ma.owner != mb.owner || ma.name != mb.name {
@@ -6516,10 +6510,14 @@ impl World {
             })
     }
 
+    /// The element type of a tuple used as an array: the join of its
+    /// element types (`[Circle, Rect]` is an `Array[Shape]`).
     pub fn tuple_element(&self, ts: &[Type]) -> Type {
         ts.iter().fold(Type::Nothing, |acc, t| self.join(&acc, t))
     }
 
+    /// Least upper bound used for joining branches: absorbs subtypes into
+    /// supertypes, otherwise forms a union.
     pub fn join(&self, a: &Type, b: &Type) -> Type {
         if a.is_nothing() {
             return b.clone();

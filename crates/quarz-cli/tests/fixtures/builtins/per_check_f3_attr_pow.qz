@@ -1,0 +1,14 @@
+# #1333 (PR 3b's first review, F3_attr_pow): a call whose method varies per check of a block (or per member of a union receiver), served by a class test, one native's id, or an argument's class test; never by name.
+class Pt
+  var @x: Int = 3
+  def x -> Int = @x
+  def x=(v: Int) -> Int = @x = v
+end
+class Pu
+  var @x: Float = 0.5
+  def x -> Float = @x
+  def x=(v: Float) -> Float = @x = v
+end
+def pps(i: Int) -> Array[Pt] | Array[Pu] = i > 0 ? [Pt.new] : [Pu.new]
+pps(0).each { |q| q.x **= 2; p q.x }
+pps(1).each { |q| q.x **= 2; p q.x }
