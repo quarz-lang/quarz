@@ -1,0 +1,28 @@
+# #1351 (decided 2026-12-02): a tuple to any class but `Comparable` is
+# the `Array` of its members' join; what `Comparable` a tuple is stays as
+# it was (#1360). These cells pin that: `Comparable[T]` inferred from a
+# tuple and an array, members comparable through a superclass, and
+# arrays of tuples of different lengths sorted.
+def d[T](a: Comparable[T], b: T) -> Bool = a < b
+
+t: [Int, Int] = [1, 2]
+ar: Array[Int] = [1, 2, 3]
+p d(t, ar)
+
+class A
+  include Comparable[A]
+  @n: Int
+  def initialize(n: Int)
+    @n = n
+  end
+  def n -> Int = @n
+  def <=>(other: A) -> Int = @n <=> other.n
+end
+class B < A
+end
+bs: [B, B] = [B.new(1), B.new(2)]
+p d(bs, bs)
+
+v: [Int, Int, Int] = [1, 2, 3]
+ps: Array[[Int, Int] | [Int, Int, Int]] = [v, t]
+p ps.sort, ps.min, ps.sort_by { |x| x }, ps.max_by { |x| x }

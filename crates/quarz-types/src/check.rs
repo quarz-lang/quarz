@@ -4837,29 +4837,15 @@ impl Checker {
             // Tuples compare element by element (`[2, "a"] < [2, "b"]`):
             // `[A, B]` is a `Comparable[[C, D]]` when `A` is a
             // `Comparable[C]` and `B` a `Comparable[D]`.
-            // An inference variable for the compared type (`Comparable[T]`
-            // given a tuple) is the tuple itself, a tuple being compared with
-            // tuples of its shape.
             (Type::Tuple(xs), Type::Class(eid, eargs))
                 if *eid == self.world.builtin.comparable
-                    && (matches!(eargs.as_slice(), [Type::Tuple(ys)] if ys.len() == xs.len())
-                        || matches!(
-                            eargs.as_slice(),
-                            [v @ Type::Var(_)] if matches!(self.infer.resolve(v), Type::Var(_))
-                        )) =>
+                    && matches!(eargs.as_slice(), [Type::Tuple(ys)] if ys.len() == xs.len()) =>
             {
                 let (xs, eid) = (xs.clone(), *eid);
-                let ys = match eargs.as_slice() {
-                    [Type::Tuple(ys)] => ys.clone(),
-                    [v] => {
-                        let v = v.clone();
-                        if !self.coerce(&Type::Tuple(xs.clone()), &v) {
-                            return false;
-                        }
-                        xs.clone()
-                    }
-                    _ => unreachable!(),
+                let [Type::Tuple(ys)] = eargs.as_slice() else {
+                    unreachable!()
                 };
+                let ys = ys.clone();
                 xs.iter()
                     .zip(ys.iter())
                     .all(|(x, y)| self.coerce(x, &Type::Class(eid, vec![y.clone()])))
@@ -4869,6 +4855,20 @@ impl Checker {
             // that `[Int, Int]` is an `Enumerable[Int]` and no
             // `Enumerable[String]`, and the Shareable promise holds
             // (`[counter, 1]` is no `Shareable`).
+            // `Comparable` of anything but a tuple of its shape: by the class
+            // relation whatever the argument, as before #1351. An
+            // approximation that accepts more than the exact rule (`[Int,
+            // Int]` is taken for a `Comparable[String]`, and `<=>` on members
+            // that do not compare can raise): left so by the maintainer's
+            // decision (2026-12-02) until #1360 decides what `Comparable` a
+            // tuple is.
+            (Type::Tuple(xs), Type::Class(eid, _)) if *eid == self.world.builtin.comparable => {
+                let array = self.world.builtin.array;
+                self.decide_literals_for(*eid, &[Type::union_of(xs.clone())]);
+                let elems = self.infer.resolve(&Type::union_of(xs.clone()));
+                self.world.class_is_a(array, *eid)
+                    && self.world.keeps_shareable(array, &[elems], *eid)
+            }
             (Type::Tuple(xs), Type::Class(..)) => {
                 let xs: Vec<Type> = xs.iter().map(|x| self.infer.resolve(x)).collect();
                 let elem = self.world.tuple_element(&xs);
@@ -9380,18 +9380,6 @@ impl Checker {
                 // `Cog` being a `Type[Object]`, #744, with the same sides;
                 // this one serves `Type[M]` and `Type[T]`.)
                 yes.push(tgt.clone());
-                no.push(m);
-            } else if let Type::Tuple(ts) = &m {
-                // A tuple not of the target type: what its `Array` (of the
-                // members' join) may be of it, as the run time sees an
-                // `Array` (#1355's review: a tuple was never a `Tot` that
-                // `Array` gets by a bounded extension).
-                let array =
-                    Type::Class(self.world.builtin.array, vec![self.world.tuple_element(ts)]);
-                let (y, _) = self.split_by_type(&array, &tgt);
-                if !y.is_nothing() {
-                    yes.push(y);
-                }
                 no.push(m);
             } else if let (Type::Class(mid, _), Type::Class(tid, _)) = (&m, &tgt) {
                 // Unrelated classes may still overlap via a module.
