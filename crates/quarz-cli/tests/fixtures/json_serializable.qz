@@ -101,31 +101,11 @@ end
 class GBSub < GB
 end
 
-# A conformance every value has through a superclass's extension, and a
-# subclass's conditional extension giving its own `to_json` (#1340): the
-# subclass's objects are not written by `to_json` (its witness would be
-# the conditional one for every value); the superclass's are.
-class IP[T]
-  @v: T
-  def initialize(@v: T); end
-end
-extension IP[T]
-  include JSON::Serializable
-  def to_json -> String = "\"IP\""
-end
-class IQ[T] < IP[T]
-end
-extension IQ[T <: Int]
-  include JSON::Serializable
-  def to_json -> String = "\"IQ #{@v + 1}\""
-end
-
 puts JSON.generate([POwn.new, POwnSub.new, GOwn.new(1), GOwnSub.new(2)])
 puts JSON.generate([PU.new, PUSub.new, GU.new(1), GUSub.new("s")])
 puts JSON.generate([PS.new, PSSub.new, GS.new("s"), GSSub.new(1)])
 puts JSON.generate([GC.new(1), GC.new("s"), GCInt.new(1), GCStr.new("s")])
 puts JSON.generate([GB.new("s"), GBSub.new("t")])
-puts JSON.generate([IP.new("s"), IQ.new(1), IQ.new("s")])
 puts JSON.pretty_generate([POwnSub.new, GC.new(1), GCInt.new(2)])
 
 # `Decimal`: written by the generator, a subclass's `to_json` too, unless

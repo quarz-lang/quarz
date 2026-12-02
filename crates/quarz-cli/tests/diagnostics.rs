@@ -494,8 +494,9 @@ fn decimal_mixes_with_no_float_and_orders_only_decimals() {
 /// an including class includes, a superclass of an including class: the
 /// generator calls it only through a class including the module); and a
 /// class conforming that the generator does not write by `to_json` (a
-/// conditional extension's conformance, or witness over an inherited
-/// conformance, #1340; a built-in value class). Not warned: an including
+/// conditional extension's conformance; a built-in value class; a
+/// subclass's conditional extension re-including the module is refused
+/// since #1340). Not warned: an including
 /// class's optional-parameter `to_json` (it implements the requirement),
 /// an including module's (reached by `super` or not), an including
 /// abstract-free module, a `to_json` with a required argument, a class
@@ -572,20 +573,6 @@ end
 extension Other
   def to_json -> String = "8"
 end
-class P[T]
-  @v: T
-  def initialize(@v: T); end
-end
-extension P[T]
-  include JSON::Serializable
-  def to_json -> String = "9"
-end
-class Q[T] < P[T]
-end
-extension Q[T <: Int]
-  include JSON::Serializable
-  def to_json -> String = (@v + 1).to_s
-end
 extension Int
   include JSON::Serializable
   def to_json -> String = "10"
@@ -599,12 +586,11 @@ end
         "hooks.qz:33:3: warning: `Shown#to_json`: `Shown` is not a `JSON::Serializable`",
         "hooks.qz:40:3: warning: `Sup#to_json`: `Sup` is not a `JSON::Serializable`",
         "hooks.qz:15:1: warning: `JSON.generate` does not call `to_json` on `G` objects: whether one is a `JSON::Serializable`, or which `to_json` it has, depends on a conditional extension's bounds, which the run time does not test",
-        "hooks.qz:58:1: warning: `JSON.generate` does not call `to_json` on `Q` objects: whether one is a `JSON::Serializable`, or which `to_json` it has, depends on a conditional extension's bounds, which the run time does not test",
-        "hooks.qz:62:1: warning: `JSON.generate` writes `Int` values itself whatever they include: it does not call `to_json` on them",
+        "hooks.qz:48:1: warning: `JSON.generate` writes `Int` values itself whatever they include: it does not call `to_json` on them",
     ] {
         assert!(err.contains(expected), "{expected}\n{err}");
     }
-    assert_eq!(err.matches("warning:").count(), 8, "{err}");
+    assert_eq!(err.matches("warning:").count(), 7, "{err}");
     // In the file of what they name (a required one), a `to_json` a
     // `static` statement generates as a written one, and one reached by
     // `super` from an including class's not warned.
@@ -2110,6 +2096,227 @@ end
         "{out}"
     );
     assert_eq!(out.matches("error:").count(), 2, "{out}");
+}
+
+/// #1340 (decided 2026-12-02): a conditional extension cannot include a
+/// module an ancestor's conformance already gives the class, conditionally
+/// or not: through a superclass's unconditional extension (h4), a
+/// superclass's conditional one whose bound the subclass meets (h6b), two
+/// conditional ones up a chain, and on the class side. Its witness would
+/// stand for every value of the class at run time. An unconditional
+/// re-include stays (#517, the test above), and a conditional extension
+/// that is the only source is the fixture `inherited_conditional_witness`.
+#[test]
+fn a_conditional_extension_cannot_reinclude_an_inherited_conformance() {
+    let out = common::diagnostics(
+        r#"module Ser
+  abstract def tj -> String
+end
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T]
+  include Ser
+  def tj -> String = "P"
+end
+class Q[T] < P[T]
+end
+extension Q[T <: Int]
+  include Ser
+  def tj -> String = "Q #{@v + 1}"
+end
+class G[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension G[T <: Int]
+  include Ser
+  def tj -> String = "G"
+end
+class Mid < G[Int]
+end
+class Leaf[U] < Mid
+  @u: U
+  def initialize(v: Int, @u: U)
+    super(v)
+  end
+end
+extension Leaf[U <: String]
+  include Ser
+  def tj -> String = "Leaf #{@u.size}"
+end
+class A[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension A[T <: Int]
+  include Ser
+  def tj -> String = "A"
+end
+class B[T] < A[T]
+end
+extension B[T <: Int]
+  include Ser
+  def tj -> String = "B"
+end
+module Maker[X]
+  abstract def self.mk(v: X) -> String
+end
+class CP[T]
+end
+extension CP[T]
+  include Maker[T]
+  def self.mk(v: T) -> String = "P"
+end
+class CQ[T] < CP[T]
+end
+extension CQ[T <: Int]
+  include Maker[T]
+  def self.mk(v: T) -> String = "Q #{v + 1}"
+end
+"#,
+    )
+    .join("\n");
+    for expected in [
+        "14:11: error: `Q` already conforms to `Ser` through a top-level `extension P`: a conditional extension cannot include it again",
+        "34:11: error: `Leaf` already conforms to `Ser` through a top-level `extension G`",
+        "48:11: error: `B` already conforms to `Ser` through a top-level `extension A`",
+        "63:11: error: `CQ` already conforms to `Maker[T]` through a top-level `extension CP`",
+    ] {
+        assert!(out.contains(expected), "{expected}\n{out}");
+    }
+    assert_eq!(out.matches("error:").count(), 4, "{out}");
+}
+
+/// #1340's completed rule (i′): every module the conditional extension's
+/// include brings is compared, not only the one written (a module that
+/// includes `M`, a module whose default body calls the extension's
+/// method), and "conditional" is "bounds that do not hold for every
+/// value" (`extension_bounds_hold` over the target's own parameters): a
+/// bound the class's own implies (`QI[T <: Int]`), or `T <: Object`, is
+/// #517's unconditional re-include, accepted (the fixture
+/// `inherited_conditional_witness`). An ancestor's conditional conformance
+/// counts even where its bounds cannot hold at the subclass's arguments:
+/// an approximation that refuses more (`Sub < P[String]` under
+/// `extension P[T <: Int]`).
+#[test]
+fn a_conditional_extension_cannot_bring_an_inherited_conformance() {
+    let out = common::diagnostics(
+        r#"module M
+  abstract def tj -> String
+end
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+module M2
+  include M
+  abstract def k -> Int
+end
+extension P[T]
+  include M
+  def tj -> String = "P"
+end
+class Q[T] < P[T]
+end
+extension Q[T <: Int]
+  include M2
+  def tj -> String = "Q #{@v + 1}"
+  def k -> Int = 1
+end
+module N
+  abstract def m -> String
+end
+module N2
+  include N
+  def m -> String = "N2 #{extra}"
+  abstract def extra -> Int
+end
+class R[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension R[T]
+  include N
+  def m -> String = "R"
+end
+class S[T] < R[T]
+end
+extension S[T <: Int]
+  include N2
+  def extra -> Int = @v + 1
+end
+module L
+  abstract def l -> String
+end
+class U[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension U[T <: Int]
+  include L
+  def l -> String = "U"
+end
+class Sub[V] < U[String]
+end
+extension Sub[V <: Int]
+  include L
+  def l -> String = "Sub"
+end
+"#,
+    )
+    .join("\n");
+    for expected in [
+        "`Q` already conforms to `M` through a top-level `extension P`: a conditional extension cannot include it again",
+        "`S` already conforms to `N` through a top-level `extension R`: a conditional extension cannot include it again",
+        "`Sub` already conforms to `L` through a top-level `extension U`: a conditional extension cannot include it again",
+        "define the methods in `Q`'s body instead",
+    ] {
+        assert!(out.contains(expected), "{expected}\n{out}");
+    }
+    // (And `S` then lacks `m`, which only the refused include gave.)
+    assert_eq!(out.matches("error:").count(), 4, "{out}");
+}
+
+/// #1340's third review: a superclass's include counts as "elsewhere" (a
+/// `Bx` held as an `Enumerable` outside the bounds ran `Summable#count`,
+/// and its `total`, on a `String`: a QIR fact violated on main), named as
+/// whose `include` and through which written module; the class's own
+/// include does not (the fixture `conditional_own_include`), nor does a
+/// marker module both sides bring.
+#[test]
+fn a_superclass_include_counts_for_a_conditional_extension() {
+    let out = common::diagnostics(
+        r#"module Summable[T]
+  include Enumerable[T]
+  abstract def total -> Int
+  override def count -> Int = total
+end
+class Bx0[T]
+  include Enumerable[T]
+  @v: T
+  def initialize(@v: T); end
+  def each(&: (T) -> Void) -> Void
+    yield(@v)
+  end
+end
+class Bx[T] < Bx0[T]
+end
+extension Bx[T <: Int]
+  include Summable[T]
+  def total -> Int = @v + 1
+end
+"#,
+    )
+    .join("\n");
+    let expected = "`Bx` already conforms to `Enumerable[T]` through `Bx0`'s `include`: a conditional extension cannot include it again (`Summable[T]` brings it)";
+    assert!(out.contains(expected), "{expected}\n{out}");
+    assert!(
+        out.contains("define the methods in `Bx`'s body instead"),
+        "{out}"
+    );
+    assert_eq!(out.matches("error:").count(), 1, "{out}");
 }
 
 #[test]
@@ -5140,10 +5347,12 @@ fn a_discarded_trials_ambiguity_leaves_a_for_loop_alone() {
 /// #577: a module credited to a top-level conditional extension only where
 /// its bound holds for the receiver: an extension of the superclass that
 /// does not apply does not hide the rivalry of the class's own one with a
-/// scoped one.
+/// scoped one. (`Sub`'s includes a module of its own: re-including `A`,
+/// which `Base`'s conditional extension gives a `Sub[String]`, is refused
+/// since #1340.)
 #[test]
 fn an_inapplicable_conditional_extension_hides_no_rivalry() {
-    let src = "module A\n  def foo -> String = \"A\"\nend\nmodule M2\n  def foo -> String = \"M2\"\nend\nclass Base[T]\n  def initialize(v: T); end\nend\nclass Sub[T] < Base[T]\n  def initialize(v: T); end\nend\nextension Base[T <: String]\n  include A\nend\nextension Sub[T <: Int]\n  include A\nend\nmodule S\n  extension Sub[T]\n    include M2\n  end\nend\ndef r1\n  using S\n  puts Sub.new(1).foo\nend\nr1\n";
+    let src = "module A\n  def foo -> String = \"A\"\nend\nmodule A2\n  def foo -> String = \"A2\"\nend\nmodule M2\n  def foo -> String = \"M2\"\nend\nclass Base[T]\n  def initialize(v: T); end\nend\nclass Sub[T] < Base[T]\n  def initialize(v: T); end\nend\nextension Base[T <: String]\n  include A\nend\nextension Sub[T <: Int]\n  include A2\nend\nmodule S\n  extension Sub[T]\n    include M2\n  end\nend\ndef r1\n  using S\n  puts Sub.new(1).foo\nend\nr1\n";
     let out = common::diagnostics(src);
     assert!(
         out.iter()

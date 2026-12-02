@@ -1,0 +1,58 @@
+# #1340 (decided 2026-12-02, docs/01 §7): a conditional extension cannot
+# include a module an ancestor's conformance already gives the class, so a
+# class's row never holds a conditional extension's witness for values
+# outside its bounds (the refused forms are in tests/diagnostics.rs). A
+# conditional extension that is the only source is unchanged: a value is
+# typed as the module only where the bound holds, a subclass whose
+# arguments meet the bound conforms for every value, and the static call
+# where the static type meets the bound runs the extension's method. A
+# bound every value of the class meets is no condition.
+module Ser
+  abstract def tj -> String
+end
+def call(x: Ser) -> String = x.tj
+
+class G[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension G[T <: Int]
+  include Ser
+  def tj -> String = "G #{@v + 1}"
+end
+# A subclass at an argument that meets the bound, and one whose own bound
+# does.
+class Mid < G[Int]
+end
+class GI[U <: Int] < G[U]
+end
+puts call(G.new(1)), call(Mid.new(2)), call(GI.new(3))
+puts G.new(4).tj, Mid.new(5).tj
+
+# A bound every value of the class meets is no condition (#517's
+# re-include, accepted): the class's own bound, and `T <: Object`.
+module Ser2
+  abstract def tj2 -> String
+end
+class B[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension B[T]
+  include Ser2
+  def tj2 -> String = "B"
+end
+class BI[T <: Int] < B[T]
+end
+extension BI[T <: Int]
+  include Ser2
+  def tj2 -> String = "BI #{@v + 1}"
+end
+class BO[T] < B[T]
+end
+extension BO[T <: Object]
+  include Ser2
+  def tj2 -> String = "BO"
+end
+def call2(x: Ser2) -> String = x.tj2
+puts call2(B.new("b")), call2(BI.new(1)), call2(BO.new(2))
