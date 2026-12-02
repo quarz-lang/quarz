@@ -2758,6 +2758,35 @@ fn reraise_block_params_narrowing() {
         "class B[in T]\n  def get -> T = raise \"x\"\nend",
         "`T` appears in a result position of `get`",
     );
+    // The hint follows the variance (#1375): a covariant `T` where values
+    // go in takes a `U >: T`, a contravariant one where they come out a
+    // `U <: T`, and the form it advises is accepted. (An invariant
+    // position takes the same, as `Range[T]` does.)
+    err(
+        "class B[out T]\n  def put(x: T) -> Void = nil\nend",
+        "against its variance in B (take a method type parameter such as `[U >: T]` instead)",
+    );
+    ok("class B[out T]\n  def put[U >: T](x: U) -> Void = nil\nend");
+    err(
+        "class B[out T]\n  def put(r: Range[T]) -> Void = nil\nend",
+        "`T` appears in an invariant position of `put`, against its variance in B (take a method type parameter such as `[U >: T]` instead)",
+    );
+    ok("class B[out T]\n  def put[U >: T](r: Range[U]) -> Void = nil\nend");
+    err(
+        "module C[in T]\n  abstract def cmp(o: T) -> Int\n  def clamp(a: T, b: T) -> Self | T = self\nend",
+        "`T` appears in a result position of `clamp`, against its variance in C (take a method type parameter such as `[U <: T]` instead)",
+    );
+    ok("module C[in T]\n  abstract def cmp(o: T) -> Int\n  def clamp[U <: T](a: U, b: U) -> Self | U = self\nend");
+    err(
+        "module C[in T]\n  def clamp(r: Range[T]) -> Self = self\nend",
+        "`T` appears in an invariant position of `clamp`, against its variance in C (take a method type parameter such as `[U <: T]` instead)",
+    );
+    ok("module C[in T]\n  def clamp[U <: T](r: Range[U]) -> Self | U = self\nend");
+    // The old advice, `[U >: T]` for a contravariant `T`, is refused.
+    err(
+        "module C[in T]\n  def clamp[U >: T](a: U, b: U) -> Self | U = self\nend",
+        "`T` appears in a result position of `clamp`",
+    );
     err(
         "class B[out T]\n  var @x: T\n  def initialize(@x: T)\n  end\nend",
         "`T` appears in the `var` field `@x`",
