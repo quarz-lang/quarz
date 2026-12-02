@@ -9317,9 +9317,13 @@ impl Checker {
         let mut yes = Vec::new();
         let mut no = Vec::new();
         for m in self.expand_members(&t) {
+            // (Decided by what a run-time test sees: a tuple as its `Array`,
+            // a procedure as a `Proc`, `World::runtime_reading`, #1358; the
+            // member as written is what the branches keep.)
+            let seen = self.world.runtime_reading(&m);
             let tgt = match open {
                 Some(id) => self
-                    .class_type_from(id, &m)
+                    .class_type_from(id, &seen)
                     .or_else(|| self.guessed_args(id)),
                 None => Some(target.clone()),
             };
@@ -9334,7 +9338,7 @@ impl Checker {
                 // Arguments unknown: the member, unnarrowed, if it may be
                 // one.
                 let id = open.unwrap();
-                let may = match &m {
+                let may = match &seen {
                     Type::Class(mid, _) => {
                         self.world.class_is_a(id, *mid)
                             || self.world.class(id).kind == ClassKind::Module
@@ -9354,7 +9358,7 @@ impl Checker {
                 no.push(m);
                 continue;
             };
-            if self.world.is_subtype(&m, &tgt) {
+            if self.world.is_subtype(&seen, &tgt) {
                 yes.push(m);
             } else if let Type::Param(p) = m {
                 // A type parameter may be anything: still a `T`, and a
@@ -9362,19 +9366,19 @@ impl Checker {
                 yes.push(self.world.narrowed_param(p, &tgt));
                 no.push(m);
             } else if open.is_some()
-                && matches!((&m, &tgt), (Type::Class(mid, _), Type::Class(tid, _))
+                && matches!((&seen, &tgt), (Type::Class(mid, _), Type::Class(tid, _))
                     if *mid != *tid && self.world.class_is_a(*tid, *mid)
-                        && !self.world.is_subtype(&tgt, &m))
+                        && !self.world.is_subtype(&tgt, &seen))
             {
                 // A `Base[Int]` that may be a `Box` whose arguments it does
                 // not give: unnarrowed.
                 yes.push(m.clone());
                 no.push(m);
-            } else if self.world.is_subtype(&tgt, &m) {
+            } else if self.world.is_subtype(&tgt, &seen) {
                 // `Object` narrowed to `Int`: the member is a supertype.
                 yes.push(tgt);
                 no.push(m);
-            } else if matches!((&m, &tgt), (Type::Class(mid, margs), Type::Class(tid, _))
+            } else if matches!((&seen, &tgt), (Type::Class(mid, margs), Type::Class(tid, _))
                 if self.world.class_is_a(*tid, *mid)
                     && margs.iter().any(|a| a.mentions_any_param() || a.has_vars()))
             {
@@ -9383,15 +9387,15 @@ impl Checker {
                 // test can succeed, the value then being a `tgt`.
                 yes.push(tgt);
                 no.push(m);
-            } else if matches!(&tgt, Type::ClassObject(tid, _) if self.class_value_may_be(&m, *tid))
+            } else if matches!(&tgt, Type::ClassObject(tid, _) if self.class_value_may_be(&seen, *tid))
                 || matches!(&tgt, Type::Class(tid, _)
                 if matches!(m, Type::ClassObject(..) | Type::TypeOf(_))
                     && *tid != self.world.builtin.class_
                     && self.world.class_is_a(*tid, self.world.builtin.class_)
-                    && (self.class_value_may_be(&m, *tid)
+                    && (self.class_value_may_be(&seen, *tid)
                         || self.world.is_subtype(
                             &Type::type_of(Type::class(self.world.builtin.object)),
-                            &m,
+                            &seen,
                         )))
             {
                 // A class value that may be of the class: a `Type[M]` of a
@@ -9407,7 +9411,7 @@ impl Checker {
                 // this one serves `Type[M]` and `Type[T]`.)
                 yes.push(tgt.clone());
                 no.push(m);
-            } else if let (Type::Class(mid, _), Type::Class(tid, _)) = (&m, &tgt) {
+            } else if let (Type::Class(mid, _), Type::Class(tid, _)) = (&seen, &tgt) {
                 // Unrelated classes may still overlap via a module.
                 if self.world.class(*tid).kind == ClassKind::Module
                     || self.world.class(*mid).kind == ClassKind::Module
@@ -20038,20 +20042,11 @@ impl Checker {
                     })
                     .collect()
             }
-            // A tuple is an `Array` of its members' join at run time, a
-            // procedure a `Proc` (#1355's review: a tuple was "no class", so
-            // a test of it against a module a bounded extension brings
-            // `Array` passed unrefused).
-            Type::Tuple(ts) => {
-                // (As `World::tuple_reading` reads it against `Array`.)
-                let array = match self.world.tuple_reading(ts, self.world.builtin.array, &[]) {
-                    TupleReading::AsArray(array) => array,
-                    TupleReading::Elementwise(_) => unreachable!("a tuple against `Array`"),
-                };
-                self.classes_a_value_may_hold(&array)
-            }
-            Type::Proc(..) => {
-                self.classes_a_value_may_hold(&Type::Class(self.world.builtin.proc_, Vec::new()))
+            // A tuple or a procedure: as a run-time test sees it, its
+            // `Array` or a `Proc` (`World::runtime_reading`, #1358).
+            Type::Tuple(_) | Type::Proc(..) => {
+                let seen = self.world.runtime_reading(t);
+                self.classes_a_value_may_hold(&seen)
             }
             // A class value: told by `check_testable`'s class-object rules,
             // no instance class here. No value at all: no class.

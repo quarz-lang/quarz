@@ -2075,6 +2075,60 @@ fn a_tuple_compares_member_by_member_or_as_its_array() {
     ok(&run("def m[T <: Comparable[T]](a: T, b: T) -> T = a < b ? b : a\ndef pair_max[X <: Comparable[X], Y <: Comparable[Y]](a: [X, Y], b: [X, Y]) -> [X, Y] = a < b ? b : a\ndef pm2[X <: Comparable[X], Y <: Comparable[Y]](a: [X, Y], b: [X, Y]) -> [X, Y] = m(a, b)\ndef pm3[X <: Comparable[X], Y <: Comparable[Y]](a: [X, Y], b: [X, Y]) -> [X, Y]? = [a, b].max\ndef pm4[X <: Comparable[X], Y <: Comparable[Y]](a: [X, Y], b: [X, Y]) -> Bool = d(a, b)\nx = [pair_max([1, \"a\"], [1, \"b\"]), pm2([1, \"a\"], [1, \"b\"])]\ny = pm3([1, \"a\"], [1, \"b\"])\nz = pm4([1, \"a\"], [1, \"b\"])\n"));
 }
 
+/// #1358 (decided 2026-12-02): narrowing by a run-time test decides a
+/// tuple member as its `Array` and a procedure member as a `Proc`
+/// (`World::runtime_reading`), the member as written kept in the branch.
+/// Each tuple cell has the verdict of its `Array` twin; targets: a closed
+/// class, an open generic module `Array` gets by extension, `Object`;
+/// forms: `is_a?`, `case`/`in`, `as`, `as?`, `case`/`when`. No "never"
+/// warning for a member a test may let in.
+#[test]
+fn a_test_narrows_a_tuple_or_a_procedure_as_the_run_time_sees_it() {
+    let decls = "module Sz[T]\n  abstract def one -> T\nend\nextension Array[T]\n  include Sz[T]\n  def one -> T = self[0]\nend\nmodule Cl\n  abstract def cl -> Int\nend\nextension Proc\n  include Cl\n  def cl -> Int = 3\nend\nclass Us\n  include Sz[Int]\n  include Cl\n  @n: Int\n  def initialize(n: Int)\n    @n = n\n  end\n  def one -> Int = 9\n  def cl -> Int = 4\n  def only -> Int = @n + 1\nend\n";
+    let bodies = [
+        // (The branch reaches a method `Us` has and an `Array` lacks:
+        // refused when the member may be there.)
+        "def g(v: MEMBER | Us) -> Int\n  if v.is_a?(TARGET)\n    v.only\n  else\n    0\n  end\nend\n",
+        "def g(v: MEMBER | Us) -> Int\n  case v\n  in TARGET then v.only\n  else 0\n  end\nend\n",
+        "def g(v: MEMBER | Us) -> Int\n  case v\n  when TARGET then v.only\n  else 0\n  end\nend\n",
+        // (A method both have: accepted.)
+        "def g(v: MEMBER | Us) -> Int\n  case v\n  in TARGET then 1\n  else 0\n  end\nend\n",
+        "def g(v: MEMBER) -> Int\n  y = v.as?(TARGET)\n  y ? 1 : 0\nend\n",
+        "def g(v: MEMBER) -> Object = v.as(TARGET)\n",
+    ];
+    for target in ["Array", "Sz", "Object"] {
+        for body in bodies {
+            let tuple = format!(
+                "{decls}{}",
+                body.replace("MEMBER", "[Int, Int]")
+                    .replace("TARGET", target)
+            );
+            let twin = format!(
+                "{decls}{}",
+                body.replace("MEMBER", "Array[Int]")
+                    .replace("TARGET", target)
+            );
+            let (dt, dw) = (diagnostics(&tuple), diagnostics(&twin));
+            let errors = |ds: &[String]| ds.iter().filter(|d| !d.contains("warning")).count() > 0;
+            assert_eq!(errors(&dt), errors(&dw), "{tuple}\n{dt:?}\n{dw:?}");
+            assert!(!dt.iter().any(|d| d.contains("never")), "{tuple}\n{dt:?}");
+        }
+    }
+    // A procedure, as a `Proc`: `Cl` (which `Proc` includes by
+    // extension) lets it in, so the branch cannot call `Us`'s own method.
+    err(
+        &format!("{decls}def g(v: ((Int) -> Int) | Us) -> Int\n  if v.is_a?(Cl)\n    v.only\n  else\n    0\n  end\nend\n"),
+        "undefined method `only` for (Int) -> Int",
+    );
+    ok(&format!("{decls}def g(v: ((Int) -> Int) | Us) -> Int\n  if v.is_a?(Cl)\n    v.cl\n  else\n    0\n  end\nend\n"));
+    // (As before: a `Proc` test does not see a procedure's parameter
+    // types, so the `else` branch keeps it.)
+    err(
+        &format!("{decls}def g(v: ((Int) -> Int) | Us) -> Int\n  case v\n  in Proc then 1\n  else v.only\n  end\nend\n"),
+        "undefined method `only` for (Int) -> Int",
+    );
+}
+
 #[test]
 fn a_tuple_is_tested_as_its_array() {
     let tot = "module Tot\n  abstract def tot -> Int\nend\nextension Array[T <: Int]\n  include Tot\n  def tot -> Int = self.sum\nend\n";

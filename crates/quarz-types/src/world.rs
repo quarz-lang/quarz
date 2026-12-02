@@ -6404,10 +6404,6 @@ impl World {
             })
     }
 
-    /// Least upper bound used for joining branches: absorbs subtypes into
-    /// supertypes, otherwise forms a union.
-    /// The element type of a tuple used as an array: the join of its
-    /// element types (`[Circle, Rect]` is an `Array[Shape]`).
     /// What a tuple of members `xs` is against class `c` at arguments
     /// `args`, the one place that says it (#1360, decided 2026-12-02),
     /// which `is_subtype` and the checker's `coerce` both ask: against a
@@ -6431,10 +6427,30 @@ impl World {
         }
     }
 
+    /// What a run-time class test sees of a value of type `t` (#1358): a
+    /// tuple as the `Array` of its members' join (`tuple_reading` against
+    /// `Array`), a procedure as a `Proc`; any other type as itself. The
+    /// one reading both a test's narrowing (`Checker::split_by_type`) and
+    /// its testability (`Checker::classes_a_value_may_hold`) take.
+    pub fn runtime_reading(&self, t: &Type) -> Type {
+        match t {
+            Type::Tuple(ts) => match self.tuple_reading(ts, self.builtin.array, &[]) {
+                TupleReading::AsArray(array) => array,
+                TupleReading::Elementwise(_) => unreachable!("a tuple against `Array`"),
+            },
+            Type::Proc(..) => Type::Class(self.builtin.proc_, Vec::new()),
+            _ => t.clone(),
+        }
+    }
+
+    /// The element type of a tuple used as an array: the join of its
+    /// element types (`[Circle, Rect]` is an `Array[Shape]`).
     pub fn tuple_element(&self, ts: &[Type]) -> Type {
         ts.iter().fold(Type::Nothing, |acc, t| self.join(&acc, t))
     }
 
+    /// Least upper bound used for joining branches: absorbs subtypes into
+    /// supertypes, otherwise forms a union.
     pub fn join(&self, a: &Type, b: &Type) -> Type {
         if a.is_nothing() {
             return b.clone();
