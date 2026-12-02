@@ -2129,6 +2129,49 @@ fn a_test_narrows_a_tuple_or_a_procedure_as_the_run_time_sees_it() {
     );
 }
 
+/// #1368's review: the run-time reading applies where the target is a
+/// class or a module (a test the run time decides by class); a tuple-type,
+/// procedure-type or union-alias target is decided on the member as
+/// written, as on main, a union alias per alternative. Expected values
+/// from main for those targets; from the `Array` twin for class targets.
+#[test]
+fn a_test_against_a_tuple_or_procedure_type_narrows_as_before() {
+    let decls = "class Us\n  @n: Int\n  def initialize(n: Int)\n    @n = n\n  end\n  def only -> Int = @n + 1\nend\ntype W = [Object, Object]\ntype P = [Int, String]\ntype PN = [Int, String] | Nil\ntype FU = ((Int) -> Int) | Nil\n";
+    // A tuple-type target: the member that is one is in the branch.
+    err(
+        &format!("{decls}def g(v: [Int, String] | Us) -> Int\n  if v.is_a?(W)\n    v.only\n  else\n    7\n  end\nend\n"),
+        "undefined method `only` for [Int, String]",
+    );
+    // Its `else` branch narrows the tuple away, as on main.
+    ok(&format!("{decls}def g(v: [Int, String] | String) -> String\n  if v.is_a?(P)\n    \"t\"\n  else\n    v.upcase\n  end\nend\n"));
+    ok(&format!("{decls}def g(v: [Int, String]?) -> Int\n  if v.is_a?(P)\n    1\n  else\n    v.nil? ? 0 : 2\n  end\nend\n"));
+    // A union alias, per alternative: the tuple alternative takes the
+    // tuple, `Nil` the nil.
+    err(
+        &format!("{decls}def g(v: [Int, String] | Us | Nil) -> Int\n  if v.is_a?(PN)\n    v.only\n  else\n    0\n  end\nend\n"),
+        "undefined method `only` for",
+    );
+    err(
+        &format!("{decls}def g(v: ((Int) -> Int) | Us | Nil) -> Int\n  if v.is_a?(FU)\n    v.only\n  else\n    0\n  end\nend\n"),
+        "undefined method `only` for",
+    );
+    // No false "never": `as` to a union alias the member is.
+    let ds = diagnostics(&format!(
+        "{decls}def g(v: [Int, String]) -> Object = v.as(PN)\n"
+    ));
+    assert!(!ds.iter().any(|d| d.contains("never")), "{ds:?}");
+    // `Hash#include?` of a pair, and a `Const[...]` pattern, as on main.
+    ok("def g(h: Hash[String, Int?], pr: [String, Int]) -> Bool = h.include?(pr)\n");
+    ok("module Sz[T]\n  abstract def one -> T\nend\nextension Array[T]\n  include Sz[T]\n  def one -> T = self[0]\nend\nclass Us2\n  include Sz[Int]\n  @n: Int\n  def initialize(n: Int)\n    @n = n\n  end\n  def one -> Int = 9\nend\ndef g(v: [Int, Int] | Us2) -> Int\n  case v\n  in Sz[Int] then 1\n  else 0\n  end\nend\n");
+    // (Decision pending, #1371: a module only the other member includes
+    // lets the tuple in by the "may overlap via a module" rule, as its
+    // `Array` twin; main accepted the tuple form.)
+    err(
+        "module Named\n  def tag -> String = \"n\"\nend\nclass User\n  include Named\n  def initialize; end\n  def email -> String = \"u\"\nend\ndef label(v: [String, Int] | User) -> String\n  if v.is_a?(Named)\n    v.email\n  else\n    v[0]\n  end\nend\n",
+        "undefined method `email` for Named",
+    );
+}
+
 #[test]
 fn a_tuple_is_tested_as_its_array() {
     let tot = "module Tot\n  abstract def tot -> Int\nend\nextension Array[T <: Int]\n  include Tot\n  def tot -> Int = self.sum\nend\n";

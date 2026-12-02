@@ -9295,6 +9295,14 @@ impl Checker {
     /// wrong value with `Object` arguments narrows (`guessed_args`), and
     /// other members stay as they are.
     pub fn split_by_type(&mut self, t: &Type, target: &Type) -> (Type, Type) {
+        self.split_by_type_as(t, target, true)
+    }
+
+    /// `split_by_type`, deciding a tuple or procedure member by what a
+    /// class test sees (`reading`, `World::runtime_reading`) or, for a
+    /// deconstruction pattern (`in Sz[x]`, `in Sz(a:)`, decided by shape
+    /// and fields as well as class), on the member as written.
+    pub fn split_by_type_as(&mut self, t: &Type, target: &Type, reading: bool) -> (Type, Type) {
         let t = self.resolve(t);
         // `in Type` (or `Type[X]`): the class values, `Type[Object]` when
         // no argument is given.
@@ -9306,6 +9314,27 @@ impl Checker {
             ),
             t => t.clone(),
         };
+        // A union target (an alias `type PN = [Int, String] | Nil`): each
+        // alternative takes its own path on what the earlier ones left, so
+        // that a class alternative tests by class and a tuple or procedure
+        // alternative by its own type (#1368's review).
+        if let Type::Union(alts) = target {
+            let mut yes = Vec::new();
+            let mut rest = t.clone();
+            for alt in alts {
+                let (y, n) = self.split_by_type_as(&rest, alt, reading);
+                yes.push(y);
+                rest = n;
+            }
+            return (Type::union_of(yes), rest);
+        }
+        // (A class or a module is a test the run time decides by class:
+        // a member is decided as that test sees it. A tuple or procedure
+        // target is decided on the member as written.)
+        // (Only a target written without arguments is a test by class
+        // alone: one with arguments checks the elements too, where a
+        // tuple's own members say more than its `Array` does.)
+        let by_class = reading && matches!(target, Type::Class(_, args) if args.is_empty());
         let open = match target {
             Type::Class(id, args)
                 if args.is_empty() && !self.world.class(*id).type_params.is_empty() =>
@@ -9317,10 +9346,14 @@ impl Checker {
         let mut yes = Vec::new();
         let mut no = Vec::new();
         for m in self.expand_members(&t) {
-            // (Decided by what a run-time test sees: a tuple as its `Array`,
-            // a procedure as a `Proc`, `World::runtime_reading`, #1358; the
+            // (Decided by what a class test sees: a tuple as its `Array`, a
+            // procedure as a `Proc`, `World::runtime_reading`, #1358; the
             // member as written is what the branches keep.)
-            let seen = self.world.runtime_reading(&m);
+            let seen = if by_class {
+                self.world.runtime_reading(&m)
+            } else {
+                m.clone()
+            };
             let tgt = match open {
                 Some(id) => self
                     .class_type_from(id, &seen)

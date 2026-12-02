@@ -116,7 +116,8 @@ impl Checker {
                     return Type::Nothing;
                 };
                 let target = self.open_class(cid);
-                let (yes, _) = self.split_by_type(&value_ty, &target);
+                // (Deconstructed by shape too: the members as written.)
+                let (yes, _) = self.split_by_type_as(&value_ty, &target, false);
                 let narrowed = if yes.is_nothing() {
                     self.dead_arm_type(cid, &value_ty)
                 } else {
@@ -137,7 +138,8 @@ impl Checker {
                     return Type::Nothing;
                 };
                 let target = self.open_class(cid);
-                let (yes, _) = self.split_by_type(&value_ty, &target);
+                // (Deconstructed by fields too: the members as written.)
+                let (yes, _) = self.split_by_type_as(&value_ty, &target, false);
                 let narrowed = if yes.is_nothing() {
                     self.dead_arm_type(cid, &value_ty)
                 } else {
