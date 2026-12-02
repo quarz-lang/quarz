@@ -11463,6 +11463,26 @@ impl Checker {
         self.out.calls.remove(&expr.id);
         let eq_ty = self.check_call_on(expr, &call, &recv_ty, false, None);
         self.op_values = saved;
+        // Members a class test cannot choose between (`ambiguous_call`):
+        // never called by name, which would be `!=`, then negated, so an
+        // error even where `ambiguous_call` leaves natives found by name
+        // alone (#1348).
+        if self.out.union_conflicts.contains(&expr.id) {
+            let reported = (self.ambiguous.iter())
+                .any(|(f, k, _)| *f == self.env.file && *k == AmbiguousKey::Node(expr.id));
+            if !reported {
+                let d = Diagnostic::error(
+                    format!(
+                        "cannot tell at run time which `==` the `!=` on {} negates (give the value one type first)",
+                        self.name(&recv_ty)
+                    ),
+                    expr.span,
+                );
+                self.ambiguous
+                    .push((self.env.file, AmbiguousKey::Node(expr.id), d));
+            }
+            return result;
+        }
         // (Never called by name: that would be `!=`, then negated.)
         debug_assert!(
             !self.out.dynamic_calls.contains(&expr.id)
