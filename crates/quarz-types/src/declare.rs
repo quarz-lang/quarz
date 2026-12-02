@@ -5289,7 +5289,9 @@ impl<'ast> Declarer<'ast> {
             return;
         }
         let class_name = class.name.clone();
-        let mut found: Vec<(String, Span)> = Vec::new();
+        // (Each with the method type parameter to take instead, where one
+        // serves: for a method, by the class parameter's variance.)
+        let mut found: Vec<(String, Span, Option<String>)> = Vec::new();
         // A value is one of its superclass and of the modules it includes:
         // their arguments are results (an upcast must keep it sound).
         let span = class.span;
@@ -5302,6 +5304,7 @@ impl<'ast> Declarer<'ast> {
                 found.push((
                     format!("`{p}` appears in the type arguments of `{owner}`"),
                     span,
+                    None,
                 ))
             });
         }
@@ -5314,7 +5317,11 @@ impl<'ast> Declarer<'ast> {
                 (1, "a result position of the field")
             };
             self.variance_walk(&f.ty, pol, &params, &mut |p, _| {
-                found.push((format!("`{p}` appears in {what} `@{}`", f.name), f.span))
+                found.push((
+                    format!("`{p}` appears in {what} `@{}`", f.name),
+                    f.span,
+                    None,
+                ))
             });
         }
         let methods: Vec<MethodId> = class.methods.values().flatten().copied().collect();
@@ -5335,7 +5342,19 @@ impl<'ast> Declarer<'ast> {
                 } else {
                     "an invariant position"
                 };
-                found.push((format!("`{p}` appears in {place} of `{}`", m.name), m.span));
+                // A covariant `T` where values go in takes a `U >: T`; a
+                // contravariant one where they come out, a `U <: T`
+                // (#1375).
+                let hint = match params.iter().find(|(_, _, n)| n == p).map(|x| x.1) {
+                    Some(Variance::Covariant) => Some(format!("`[U >: {p}]`")),
+                    Some(Variance::Contravariant) => Some(format!("`[U <: {p}]`")),
+                    _ => None,
+                };
+                found.push((
+                    format!("`{p}` appears in {place} of `{}`", m.name),
+                    m.span,
+                    hint,
+                ));
             };
             for p in &m.params {
                 self.variance_walk(&p.ty, -1, &params, &mut report);
@@ -5353,18 +5372,14 @@ impl<'ast> Declarer<'ast> {
                 }
             }
         }
-        found.sort_by_key(|(_, span)| span.start);
+        found.sort_by_key(|(_, span, _)| span.start);
         found.dedup();
-        for (what, span) in found {
+        for (what, span, hint) in found {
+            let hint = hint
+                .map(|h| format!(" (take a method type parameter such as {h} instead)"))
+                .unwrap_or_default();
             self.error(
-                format!(
-                    "{what}, against its variance in {class_name}{}",
-                    if what.contains(" of `") && !what.contains("type arguments") {
-                        " (take a method type parameter such as `[U >: T]` instead)"
-                    } else {
-                        ""
-                    }
-                ),
+                format!("{what}, against its variance in {class_name}{hint}"),
                 span,
             );
         }
