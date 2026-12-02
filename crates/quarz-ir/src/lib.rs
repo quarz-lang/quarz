@@ -485,6 +485,27 @@ pub enum StrPiece {
 pub const BLOCK_ONLY_DURING_CALL: &[&str] =
     &["Task.uncancellable", "Task::Local#with", "Atom#update"];
 
+/// Native overloads served by natives of their own (#1339): a native's
+/// key is its owner and name (`MethodInfo::native_key`), shared by every
+/// overload of the name, unless its first parameter's name is listed here
+/// with the key of its own. The checker chose the overload from the
+/// static types, and the native it reaches serves that overload only,
+/// never telling them apart by the value's class (`String#%` given an
+/// `Array` typed `Object` formats it as one value).
+pub const OVERLOAD_KEYS: &[(&str, &str, &str)] = &[("String#%", "arg", "String#%:one")];
+
+/// Natives serving overloads of one name whose parameters a class test of
+/// the arguments does not tell apart, but the native does from what the
+/// values hold, never from the static type (#1339). `quarz-cli`'s
+/// `builtins.rs` fails for a shared native that is neither here nor in
+/// `OVERLOAD_KEYS`, and for overloads differing by a block or keywords,
+/// which the native sees, it needs neither.
+///
+/// - `rand(range: Range[Int])` and `rand(range: Range[Float])`: a range's
+///   endpoints are the `Int`s or `Float`s its type says, so the native
+///   reads their class.
+pub const OVERLOADS_TOLD_BY_VALUES: &[&str] = &["Kernel#rand", "Random#rand", "Random.rand"];
+
 /// The standard library's natives declared with an anonymous block (`&:`),
 /// each read and found to keep no reference to its block beyond its call
 /// (#1299): it

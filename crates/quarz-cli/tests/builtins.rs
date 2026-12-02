@@ -301,6 +301,99 @@ fn impure_twins_decline_at_compile_time() {
     }
 }
 
+/// #1339: overloads of one name served by one native (one `native_key`)
+/// are told apart by the native from the values' classes at run time, so
+/// for every pair of them some positional parameter's types must be of
+/// classes no value is of both (`Int`/`Range`, `String`/`Regexp`). A pair
+/// told apart only statically (`String#%(args: Array[Object])` against
+/// `%(arg: Object)`) gets a native of its own through
+/// `quarz_ir::OVERLOAD_KEYS`; one the native tells apart from what the
+/// values hold is listed in `quarz_ir::OVERLOADS_TOLD_BY_VALUES` with its
+/// reason. This test fails for one in neither.
+#[test]
+fn overloads_sharing_a_native_are_told_apart_by_class() {
+    use quarz_syntax::ast::ParamKind;
+    use quarz_types::Type;
+    let prelude = quarz_syntax::parse(quarz_types::PRELUDE_SOURCE).program;
+    let all_std: Vec<&str> = quarz_types::STD_MODULES.iter().map(|(n, _)| *n).collect();
+    let (state, _) = quarz_types::std_state(&prelude, &all_std);
+    let world = &state.world;
+    // (A class test tells two types apart when each is a class and
+    // neither class is the other's: not `Object`, a module, a parameter
+    // or a union, which a value of either class may be.)
+    let class_of = |t: &Type| match t {
+        Type::Class(c, _) if world.class(*c).kind != quarz_types::ClassKind::Module => Some(*c),
+        Type::Tuple(_) => Some(world.builtin.array),
+        _ => None,
+    };
+    let apart = |a: &Type, b: &Type| match (class_of(a), class_of(b)) {
+        (Some(x), Some(y)) => {
+            x != world.builtin.object
+                && y != world.builtin.object
+                && !world.class_is_a(x, y)
+                && !world.class_is_a(y, x)
+        }
+        _ => false,
+    };
+    let positional = |m: &quarz_types::MethodInfo| -> Vec<Type> {
+        (m.params.iter())
+            .filter(|p| p.kind == ParamKind::Positional)
+            .map(|p| p.ty.clone())
+            .collect()
+    };
+    let natives: Vec<&quarz_types::MethodInfo> =
+        world.methods.iter().filter(|m| m.is_native).collect();
+    let mut confused = Vec::new();
+    for (i, a) in natives.iter().enumerate() {
+        for b in &natives[i + 1..] {
+            if a.owner != b.owner || a.name != b.name || a.native_key(world) != b.native_key(world)
+            {
+                continue;
+            }
+            let (pa, pb) = (positional(a), positional(b));
+            if pa.len() != pb.len() || pa == pb {
+                continue;
+            }
+            // (A block or a keyword the native sees tells them apart; a
+            // native listed as reading the values' contents, too.)
+            let keywords = |m: &quarz_types::MethodInfo| -> Vec<String> {
+                let mut ks: Vec<String> = (m.params.iter())
+                    .filter(|p| p.kind == ParamKind::KeywordOnly && p.default.is_none())
+                    .map(|p| p.name.clone())
+                    .collect();
+                ks.sort();
+                ks
+            };
+            if a.block.is_some() != b.block.is_some()
+                || keywords(a) != keywords(b)
+                || quarz_ir::OVERLOADS_TOLD_BY_VALUES.contains(&a.native_key(world).as_str())
+            {
+                continue;
+            }
+            if !pa.iter().zip(&pb).any(|(x, y)| apart(x, y)) {
+                confused.push(format!(
+                    "{} ({}) / ({})",
+                    a.native_key(world),
+                    pa.iter()
+                        .map(|t| world.type_name(t))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    pb.iter()
+                        .map(|t| world.type_name(t))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+        }
+    }
+    confused.sort();
+    confused.dedup();
+    assert!(
+        confused.is_empty(),
+        "overloads served by one native that no run-time class test tells apart: give one a native of its own in `quarz_ir::OVERLOAD_KEYS` (#1339): {confused:#?}"
+    );
+}
+
 /// #1299: the checker trusts a native declared with an anonymous block
 /// (`&:`) not to keep it (`MethodInfo::may_keep_block`). Every such
 /// native of the prelude and the standard library, as the checker

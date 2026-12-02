@@ -219,13 +219,29 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         (Value::Int(_), 2) => string_slice(i, r, a),
         _ => super::string::string_index(i, r, a),
     });
+    // The two overloads of `%`, each served by its own native: the
+    // checker chose from the static type (#1339), so an `Array` typed
+    // `Object` is one value here.
     native!(m, "String#%", |i, r, a| {
         let fmt = s(i, r)?;
         let values: Vec<Value> = match a.arg(0) {
             Value::Array(items) => items.to_values(),
-            other => vec![other.clone()],
+            other => {
+                return Err(i.err_type(&format!(
+                    "internal error: `String#%(args: Array[Object])` given {}",
+                    i.class_name(other)
+                )))
+            }
         };
         Ok(Value::string(super::core::format_values(i, fmt, &values)?))
+    });
+    native!(m, "String#%:one", |i, r, a| {
+        let fmt = s(i, r)?;
+        Ok(Value::string(super::core::format_values(
+            i,
+            fmt,
+            &[a.arg(0).clone()],
+        )?))
     });
 
     // String::Builder
