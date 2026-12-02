@@ -2055,20 +2055,16 @@ fn a_tuple_compares_member_by_member_or_as_its_array() {
         &run("u: [[Int, String], [String, Int]] = [[1, \"a\"], [\"b\", 2]]\ny = mx(u)\n"),
         "does not satisfy the bound",
     );
-    // (Through `Comparable[T]`, a tuple of members comparable through a
-    // superclass binds `T` to a tuple of that superclass, `[A, A]`: the
-    // fallback's fresh variables. `Array`'s `T <: Comparable[T]` bound
-    // still refuses them, #1362.)
-    ok(&run("t: [B, B] = [B.new(1), B.new(2)]\nx = d(t, t)\n"));
+    // (Through `Comparable[T]` too, members comparable only through a
+    // superclass are refused, as `Array[[B, B]]#sort` is, #1362.)
     err(
-        &run("xs: Array[[B, B]] = [[B.new(1), B.new(2)]]\ny = xs.sort\n"),
-        "is not a `Comparable",
+        &run("t: [B, B] = [B.new(1), B.new(2)]\nx = d(t, t)\n"),
+        "expects Comparable",
     );
     err(&run("t: [Int, Int] = [1, 2]\nx = t < \"s\"\n"), "");
     // (#1364's review.) The hint only where the bound is a `Comparable`;
-    // a member comparable with another type binds a fresh variable, so
-    // `[C, Int]` with `C` a `Comparable[String]` compares with `[String,
-    // Int]` through `Comparable[T]` too.
+    // generics over tuples of bounded parameters compare them, directly,
+    // through `T <: Comparable[T]`, `Array#max` and `Comparable[T]`.
     let ds = diagnostics(&run(
         "t: [Int, Int] = [1, 2]\nv: [Int, Int, Int] = [1, 2, 3]\ny = [t, v].sum\n",
     ));
@@ -2076,7 +2072,7 @@ fn a_tuple_compares_member_by_member_or_as_its_array() {
         !ds.is_empty() && !ds.iter().any(|d| d.contains("compare only as arrays")),
         "{ds:?}"
     );
-    ok(&run("class C\n  include Comparable[String]\n  def <=>(other: String) -> Int = other.size <=> 1\nend\nt: [C, Int] = [C.new, 1]\nu: [String, Int] = [\"a\", 1]\nx = d(t, u)\n"));
+    ok(&run("def m[T <: Comparable[T]](a: T, b: T) -> T = a < b ? b : a\ndef pair_max[X <: Comparable[X], Y <: Comparable[Y]](a: [X, Y], b: [X, Y]) -> [X, Y] = a < b ? b : a\ndef pm2[X <: Comparable[X], Y <: Comparable[Y]](a: [X, Y], b: [X, Y]) -> [X, Y] = m(a, b)\ndef pm3[X <: Comparable[X], Y <: Comparable[Y]](a: [X, Y], b: [X, Y]) -> [X, Y]? = [a, b].max\ndef pm4[X <: Comparable[X], Y <: Comparable[Y]](a: [X, Y], b: [X, Y]) -> Bool = d(a, b)\nx = [pair_max([1, \"a\"], [1, \"b\"]), pm2([1, \"a\"], [1, \"b\"])]\ny = pm3([1, \"a\"], [1, \"b\"])\nz = pm4([1, \"a\"], [1, \"b\"])\n"));
 }
 
 #[test]

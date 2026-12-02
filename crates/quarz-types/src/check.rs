@@ -4896,13 +4896,8 @@ impl Checker {
                         self.infer.restore(saved);
                         self.world.undecided_refusals.set(refusals);
                         self.world.undecided_bound_refusals.set(bound_refusals);
-                        // A tuple of fresh variables, each bound by its
-                        // member's `Comparable` (`[C, Int]` with `C` a
-                        // `Comparable[String]` compares with `[String,
-                        // Int]`), not the tuple's own type.
-                        let fresh: Vec<Type> = xs.iter().map(|_| self.infer.fresh()).collect();
-                        self.coerce(&Type::Tuple(fresh.clone()), &eargs[0])
-                            && elementwise(self, &fresh)
+                        let tuple = Type::Tuple(xs.clone());
+                        self.coerce(&tuple, &eargs[0]) && elementwise(self, &xs)
                     }
                     TupleReading::AsArray(array) => self.coerce(&array, expected),
                 }
