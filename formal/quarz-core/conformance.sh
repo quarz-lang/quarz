@@ -9,7 +9,16 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 quarz=${QUARZ:-$root/target/debug/quarz}
 conf=$here/.lake/build/bin/conformance
-agree=0 out=0 bad=0 forged=0
+agree=0 out=0 bad=0 forged=0 refused=0
+err=$(mktemp)
+# Whether the checker refuses a program: `quarz check --tree` exits with
+# status 1 and an `error:` line on its standard error, no other way (a
+# crash, a missing binary and a signal are not refusals). Leaves the
+# tree in `tree` and the status in `st`.
+refuses() {
+  tree=$("$quarz" check --tree "$1" 2>"$err"); st=$?
+  [ "$st" -eq 1 ] && grep -q 'error:' "$err"
+}
 for f in "$here"/corpus/*.qz $(find "$root/crates/quarz-cli/tests/fixtures" "$root/examples" -name '*.qz' | sort); do
   tree=$("$quarz" check --tree "$f" 2>/dev/null) || {
     # The corpus checks, by design.
@@ -30,21 +39,39 @@ done
 # so, to be moved to corpus/.
 for f in "$here"/known/*.qz; do
   [ -e "$f" ] || continue
-  r=$("$quarz" check --tree "$f" 2>/dev/null | "$conf")
+  if refuses "$f"; then
+    # (Reported, not failed: the pull request that fixes the checker
+    # moves it, README.)
+    echo "${f#$root/}: no longer disagrees (the checker refuses it): move it"
+    continue
+  elif [ "$st" -ne 0 ]; then
+    bad=$((bad + 1)); echo "${f#$root/}: quarz check exited with status $st"
+    continue
+  fi
+  r=$(printf '%s' "$tree" | "$conf")
   case $r in
     disagrees*) echo "${f#$root/}: known disagreement ($(grep -o 'quarz#[0-9]*' "$f" | head -1))" ;;
-    *) echo "${f#$root/}: no longer disagrees (${r:-does not check}): move it" ;;
+    *) echo "${f#$root/}: no longer disagrees (${r:-no answer}): move it" ;;
   esac
 done
 # targets/: one program per kind of type a run-time test can name (README,
 # the allow-list), each saying on its first line what the translator must
 # answer: `agrees`, or the reason it is out of range. (And programs kept
 # whole for a later stage, with the reason they are out of range now.)
+# `# expect: refused`: a program the Rust checker must refuse
+# (`refuses` above), which was a known disagreement until the checker's
+# fix; counted apart. Any other failure of `quarz` fails the run.
 for f in "$here"/targets/*.qz; do
   want=$(sed -n '1s/^# expect: //p' "$f")
-  r=$("$quarz" check --tree "$f" 2>/dev/null | "$conf" | head -1)
+  if refuses "$f"; then
+    r=refused
+  elif [ "$st" -ne 0 ]; then
+    r="quarz check exited with status $st"
+  else
+    r=$(printf '%s' "$tree" | "$conf" | head -1)
+  fi
   if [ -n "$want" ] && [ "$r" = "$want" ]; then
-    case $r in agrees) agree=$((agree + 1)) ;; *) out=$((out + 1)) ;; esac
+    case $r in agrees) agree=$((agree + 1)) ;; refused) refused=$((refused + 1)) ;; *) out=$((out + 1)) ;; esac
   else
     bad=$((bad + 1)); echo "${f#$root/}: ${r:-does not check}, expected: $want"
   fi
@@ -109,5 +136,7 @@ else
   diff "$tmp/out" "$tmp/expect" | head -20
 fi
 rm -rf "$tmp"
+rm -f "$err"
+[ "$refused" -eq 0 ] || echo "refused: $refused programs the checker refuses, as their targets expect"
 echo "conformance: $agree agree, $out out of range, $bad disagree"
 [ "$bad" -eq 0 ]

@@ -297,7 +297,19 @@ stricter, not unsound.
   `known/` holds the programs the model is known to disagree on, each
   naming its issue: the run lists them without failing, and says when one
   stops disagreeing (quarz#1344's, a call on a union receiver; quarz#1380's is in `targets/`, its test
-  of a `Range` out of range until the model has that rule). A call the Rust checker left unresolved because its
+  of a `Range` out of range until the model has that rule). When the
+  Rust checker is fixed to refuse a known program, the run says "no
+  longer disagrees (the checker refuses it): move it" and does not
+  fail; the pull request that fixes the checker (or the next one in
+  `formal/`) moves the file to `targets/` with `# expect: refused` as
+  its first line, above the header naming the issue, so that the
+  refusal is then tested: a target expecting `refused` fails the run
+  if `quarz check --tree` gives a tree again. A refusal is the
+  checker's own error: exit status 1 with an `error:` line on its
+  standard error; any other failure of the command (a crash, a missing
+  binary) fails the run, in `targets/` and in `known/`. A target expecting an out-of-range reason that the
+  checker comes to refuse fails the run until its first line says
+  `refused`. A call the Rust checker left unresolved because its
   receiver is typed `Nothing` (a point it found dead) is `absurd`: the
   model must find the point dead too, so a branch the Rust checker
   narrowed to nothing that the model's rules let a value into disagrees.
