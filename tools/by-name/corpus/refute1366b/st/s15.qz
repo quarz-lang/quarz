@@ -1,0 +1,8 @@
+require_relative "tbl"
+class Acc < M
+  tbl do
+    spawn { col :a, String }
+    ok :c
+  end
+end
+puts "main ran"

@@ -1,0 +1,8 @@
+require_relative "tbl"
+class Acc < M
+  tbl do
+    [1].map(&:nosuch).each { |q| ok :d }
+    ok :c
+  end
+end
+puts "main ran"

@@ -1,0 +1,39 @@
+class NA
+  def &&(&blk: () -> Bool) -> String = "NA&&"
+  def ||(&blk: () -> Bool) -> String = "NA||"
+end
+class NB
+  def &&(&blk: () -> Bool) -> String = "NB&&"
+  def ||(&blk: () -> Bool) -> String = "NB||"
+end
+class NC < NA
+  override def &&(&blk: () -> Bool) -> String = "NC&&"
+end
+def nu(i: Int) -> NA | NB = i > 1 ? NC.new : (i > 0 ? NB.new : NA.new)
+def nn(i: Int) -> (NA | NB)? = i > 2 ? nil : nu(i)
+[0, 1, 2].each do |i|
+  x = nu(i)
+  p(x && true)
+  p(x || false)
+  y = nn(i)
+  if y
+    p(y && true)
+  end
+end
+def nl(i: Int) -> Array[NA] | Array[NB] = i > 0 ? [NB.new] : [NA.new, NC.new]
+nl(0).each { |x| p(x && true); p(x || true) }
+nl(1).each { |x| p(x && true); p(x || true) }
+def gen[T](x: T, &b: (T) -> (String | Bool)) -> String | Bool = b.call(x)
+p gen(nu(0)) { |x| x && true }
+p gen(nu(2)) { |x| x && true }
+def meth(x: NA | NB) -> String | Bool
+  x && true
+end
+p meth(nu(1))
+class H
+  def go(x: NA | NB) -> String | Bool = x && false
+  def self.go(x: NA | NB) -> String | Bool | NA | NB = x || false
+end
+p H.new.go(nu(2)), H.go(nu(1))
+l = ->(x: NA | NB) { x && true }
+p l.call(nu(0))

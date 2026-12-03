@@ -1,0 +1,5 @@
+def pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [3, 2] : [1.5]
+p pk(0).inject(1.5, &:-)
+p pk(1).inject(1.5, &:-)
+p pk(0).inject(10.0) { |a, x| a - x }
+p pk(1).inject(10.0) { |a, x| a - x }

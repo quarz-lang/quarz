@@ -1,0 +1,30 @@
+def ar(i: Int) -> Int | Range[Int] = i > 0 ? 1 : (0..1)
+def ars(i: Int) -> Array[Int] | Array[Range[Int]] = i > 0 ? [1] : [(0..1)]
+a = [10, 20, 30]
+s = "hello"
+[0, 1].each do |i|
+  x = ar(i)
+  p a[x], s[x]
+  ars(i).each { |y| p a[y], s[y] }
+  ars(i).each { |y| b = [1, 2, 3]; p b.slice(y) }
+end
+def rr(i: Int) -> Range[Int] | Range[Float] = i > 0 ? (1..1) : (1.5..1.5)
+def rrs(i: Int) -> Array[Range[Int]] | Array[Range[Float]] = i > 0 ? [(1..1)] : [(1.5..1.5)]
+[0, 1].each do |i|
+  p rand(rr(i))
+  rrs(i).each { |r| p rand(r); p Random.rand(r) }
+  rrs(i).each { |r| p r.first, r.min, r.include?(1), r.to_s, r.size }
+end
+def sx(i: Int) -> Array[String] | Array[Int] = i > 0 ? ["s"] : [2]
+[0, 1].each do |i|
+  sx(i).each { |x| p "ab" + x.to_s, [x] + [x], [x] * 2, "#{x}" * 2 }
+  sx(i).each { |x| p [1, 2, 3].take(x.to_s.size), "a,b".split(x.to_s), "abc".index(x.to_s) }
+  sx(i).each { |x| p "abc".start_with?(x.to_s), "a2s".include?(x.to_s), "a2s".count(x.to_s), "a2s".delete(x.to_s) }
+  sx(i).each { |x| p [1, "s", 2].index(x), [1, "s", 2].include?(x), [1, "s", 2].count(x), [1, "s", 2].delete(x) }
+  sx(i).each { |x| h = {1 => "a", "s" => "b"}; p h.key?(x), h.fetch(x, "z"), h.size }
+  sx(i).each { |x| p x * 2 }
+end
+def ys(i: Int) -> Array[String] | Array[Symbol] = i > 0 ? ["s"] : [:t]
+[0, 1].each do |i|
+  ys(i).each { |x| p x.to_s, x.size, x <=> x, x == x, x.to_sym, "#{x}", x.upcase, x[0], x.length }
+end

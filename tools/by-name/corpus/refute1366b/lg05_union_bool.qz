@@ -1,0 +1,17 @@
+class NA
+  def &&(&blk: () -> Bool) -> String = "NA&&"
+  def ||(&blk: () -> Bool) -> String = "NA||"
+end
+class NB
+  def &&(&blk: () -> Bool) -> String = "NB&&"
+  def ||(&blk: () -> Bool) -> String = "NB||"
+end
+class NC < NA
+  override def &&(&blk: () -> Bool) -> String = "NC&&"
+end
+class ND < NA
+end
+def ab(i: Int) -> NA | NB = i > 0 ? NA.new : NB.new
+def abl(i: Int) -> Array[NA] | Array[NB] = i > 0 ? [NA.new, NC.new, ND.new] : [NB.new]
+def anb(i: Int) -> NA | Bool = i > 0 ? NA.new : true
+2.times { |i| x = anb(i); p(x && true) }

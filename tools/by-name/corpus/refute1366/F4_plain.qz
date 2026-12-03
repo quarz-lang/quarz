@@ -1,0 +1,7 @@
+def pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [1, 2] : [1.5]
+def tot(i: Int) -> Float
+  sum = 0.0
+  pk(i).each { |x| sum += x }
+  sum
+end
+p tot(0), tot(1)

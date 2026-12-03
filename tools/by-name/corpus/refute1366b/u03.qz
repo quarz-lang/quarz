@@ -1,0 +1,11 @@
+class V
+  def +(o: V) -> V = self
+  override def inspect -> String = "V"
+end
+def pt(i: Int) -> Array[[V, V]] | Array[[Float, Int]] | Array[[Float, Float]]  = i > 1 ? [[1.5, 2.5]] : (i > 0 ? [[1.5, 2]] : [[V.new, V.new]])
+p pt(0).map { |a, b| a + b }
+p pt(1).map { |a, b| a + b }
+p pt(2).map { |a, b| a + b }
+pt(0).each { |a, b| c = a; c += b; p c; f = a.:+; p f.call(b) }
+pt(1).each { |a, b| c = a; c += b; p c; f = a.:+; p f.call(b) }
+pt(2).each { |a, b| c = a; c += b; p c; f = a.:+; p f.call(b) }

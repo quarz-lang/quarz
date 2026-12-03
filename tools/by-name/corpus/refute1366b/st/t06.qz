@@ -1,0 +1,8 @@
+require_relative "tbl"
+class Acc < M
+  tbl do
+    ok :a
+    each2 { |i| i.nosuch { |z| z + 1 } }
+  end
+end
+puts "main ran"

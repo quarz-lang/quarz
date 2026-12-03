@@ -1,0 +1,8 @@
+require_relative "tbl"
+class Acc < M
+  tbl do
+    self.n += undefined_thing
+    puts "after"
+  end
+end
+puts "main ran"

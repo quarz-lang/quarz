@@ -1,0 +1,3 @@
+def pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [1, 2] : [1.5]
+pk(0).each { |x| y = 2.5; y += x; p y }
+pk(1).each { |x| y = 2.5; y += x; p y }

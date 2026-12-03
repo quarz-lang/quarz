@@ -1,0 +1,29 @@
+class P
+  def foo -> String = "P"
+  def bar(x: Int) -> String = "Pbar#{x}"
+  def baz=(x: Int) -> Int = x
+  def +(o: Int) -> String = "P+"
+end
+class Q
+  def foo -> String = "Q"
+  def bar(x: Int) -> String = "Qbar#{x}"
+  def bar(x: String) -> String = "Qbars#{x}"
+  def baz=(x: Int) -> Int = x * 2
+  def +(o: Int) -> String = "Q+"
+end
+type PQ = P | Q
+def onu(x: PQ, &b: PQ.() -> String) -> String = x.instance_exec(&b)
+def ong[T](x: T, &b: T.() -> String) -> String = x.instance_exec(&b)
+[P.new, Q.new].each do |v|
+  x: P | Q = v
+  puts onu(x) { foo }
+  puts onu(x) { bar(1) }
+  puts onu(x) { foo + bar(2) }
+  puts onu(x) { self.foo }
+  puts onu(x) { self + 1 }
+  puts onu(x) { [1].map { |i| bar(i) }.join }
+  puts onu(x) { [1, 2].map { |i| foo }.join }
+  puts ong(x) { bar(3) }
+  puts ong(x) { "#{foo}!" }
+  puts onu(x) { g = ->() { foo }; g.call }
+end

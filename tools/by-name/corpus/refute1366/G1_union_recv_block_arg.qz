@@ -1,0 +1,5 @@
+def pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [1, 2] : [1.5]
+def nf(i: Int) -> Int | Float = i > 0 ? 2 : 2.5
+x = nf(1)
+pk(0).each { |y| p(x + y) }
+pk(1).each { |y| p(x < y) }

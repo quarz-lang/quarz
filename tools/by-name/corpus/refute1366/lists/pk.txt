@@ -1,0 +1,64 @@
+[0, 1].each { |i| pk(i).each { |x| p(1 + x, 1 - x, 3 * x, 7 / x, 7 % x, 2 ** x) } }
+[0, 1].each { |i| pk(i).each { |x| p(1 < x, 1 <= x, 1 > x, 1 >= x, 1 == x, 1 != x, 1 <=> x) } }
+[0, 1].each { |i| pk(i).each { |x| p(1.5 + x, 1.5 - x, 3.5 * x, 7.5 / x, 7.5 % x, 2.5 ** x, 1.5 < x, 1.5 <=> x, 1.5 == x) } }
+[0, 1].each { |i| pk(i).each { |x| p(big + x, big - x, big * x, big / x, big % x, big < x, big <=> x, big == x) } }
+[0, 1].each { |i| pk(i).each { |x| p(big ** x) } }
+[0, 1].each { |i| pk(i).each { |x| p(x + 1, x - 1, x * 3, x / 7, x % 7, x ** 2, x < 1, x <=> 1, x == 1, -x, x.abs) } }
+[0, 1].each { |i| pk(i).each { |x| p(x + x, x * x, x <=> x, x == x, x - x, x / x, x % x, x ** x, x < x) } }
+[0, 1].each { |i| pk(i).each { |x| p(x + 1.5, x * 2.5, x < 2.5, x + big, x * big, x < big, x == big, x <=> big) } }
+[0, 1].each { |i| pk(i).each { |x| p(x.to_s, x.inspect, "#{x}", x.hash == x.hash, [x].sum, [x, x].max, x.clamp(x, x)) } }
+[0, 1].each { |i| pk(i).each { |x| p("ab" * x.to_i, [1, 2, 3].first(x.to_i), [1, 2, 3][x.to_i], 1.0.round(x.to_i)) } }
+[0, 1].each { |i| pk(i).each { |x| y = 10;; y += x;; p y;; z = 2.5;; z *= x;; p z } }
+[0, 1].each { |i| pk(i).each { |x| y = x;; y += 1;; y *= 2;; y -= x;; p y } }
+[0, 1].each { |i| pk(i).each { |x| y = x;; y += x;; y *= x;; y **= 2;; p y } }
+[0, 1].each { |i| p pk(i).map { |x| x + 1 }, pk(i).sum, pk(i).max, pk(i).min, pk(i).sort }
+[0, 1].each { |i| p pk(i).map(&:to_s), pk(i).map(&:-@), pk(i).map(&:abs), pk(i).map(&:to_f), pk(i).map(&:to_i) }
+[0, 1].each { |i| p pk(i).inject { |a, b| a + b } }
+[0, 1].each { |i| p pk(i).reduce(0.5) { |a, b| a + b } }
+[0, 1].each { |i| p pk(i).reduce(1) { |a, b| a + b.to_i } }
+[0, 1].each { |i| p pk(i).each_with_index.map { |x, j| x * j } }
+[0, 1].each { |i| p pk(i).each_with_index.map { |x, j| j * x } }
+[0, 1].each { |i| p pk(i).zip(pk(i)).map { |a, b| a + b } }
+[0, 1].each { |i| p pk(i).map { |x| 7.divmod(x) } }
+[0, 1].each { |i| p pk(i).map { |x| 7.fdiv(x) } }
+[0, 1].each { |i| p pk(i).map { |x| 7.pow(x) } }
+[0, 1].each { |i| p pk(i).map { |x| x.divmod(2) } }
+[0, 1].each { |i| p pk(i).map { |x| 7.0.divmod(x) } }
+[0, 1].each { |i| p pk(i).map { |x| [1, 2].sum(x) } }
+[0, 1].each { |i| p pk(i).map { |x| [1.5].sum(x) } }
+[0, 1].each { |i| p pk(i).map { |x| Math.sqrt(x) } }
+[0, 1].each { |i| p pk(i).map { |x| x.round } }
+[0, 1].each { |i| p pk(i).map { |x| x.zero? } }
+[0, 1].each { |i| p pk(i).map { |x| x.between?(1, 2) } }
+[0, 1].each { |i| p pk(i).map { |x| 1.between?(x, x) } }
+[0, 1].each { |i| p pk(i).map { |x| [3, 1].min(x.to_i) } }
+[0, 1].each { |i| p pk(i).map { |x| (1..x.to_i).to_a } }
+[0, 1].each { |i| p pk(i).map { |x| (x..x).to_a } }
+[0, 1].each { |i| p pk(i).map { |x| (x..x).include?(x) } }
+[0, 1].each { |i| p pk(i).map { |x| (0..3).include?(x) } }
+[0, 1].each { |i| p pk(i).map { |x| (0..3) === x } }
+[0, 1].each { |i| p pk(i).map { |x| case x;; when 1 then "one";; when 1.5 then "f";; else "o";; end } }
+[0, 1].each { |i| p pk(i).map { |x| case 1;; when x then "one";; else "o";; end } }
+[0, 1].each { |i| p pk(i).map { |x| 1.step(5, x).to_a } }
+[0, 1].each { |i| p pk(i).map { |x| 1.coerce(x) } }
+[0, 1].each { |i| p pk(i).map { |x| x.step(5, 2).to_a } }
+[0, 1].each { |i| p pk(i).map { |x| [x, 1].max } }
+[0, 1].each { |i| p pk(i).map { |x| 1.eql?(x) } }
+[0, 1].each { |i| p pk(i).map { |x| 1.equal?(x) } }
+[0, 1].each { |i| p pk(i).map { |x| x === 1 } }
+[0, 1].each { |i| p pk(i).map { |x| 1 === x } }
+[0, 1].each { |i| p pk(i).map { |x| f = 1.:+;; f.call(x) } }
+[0, 1].each { |i| p pk(i).map { |x| f = x.:+;; f.call(1) } }
+[0, 1].each { |i| p pk(i).map { |x| f = x.:+;; f.call(x) } }
+[0, 1].each { |i| p pk(i).map { |x| [1, 2].map(&x.:+) } }
+[0, 1].each { |i| p pk(i).map { |x| [x].map(&1.:+) } }
+[0, 1].each { |i| p pk(i).map { |x| [x].map(&:succ) } }
+[0, 1, 2].each { |i| pb(i).each { |x| p(1 + x, 1 - x, 3 * x, 7 % x, 1 < x, 1 == x, 1 <=> x) } }
+[0, 1, 2].each { |i| pb(i).each { |x| p(1.5 + x, 3.5 * x, 1.5 < x, 1.5 <=> x, 1.5 == x) } }
+[0, 1, 2].each { |i| pb(i).each { |x| p(big + x, big - x, big * x, big < x, big <=> x, big == x) } }
+[0, 1, 2].each { |i| pb(i).each { |x| p(x + 1, x - 1, x * 3, x % 7, x < 1, x <=> 1, x == 1, -x, x.abs) } }
+[0, 1, 2].each { |i| pb(i).each { |x| p(x + x, x * x, x <=> x, x == x) } }
+[0, 1, 2].each { |i| pb(i).each { |x| pb(i).each { |y| p(x + y, x * y, x < y, x == y, x <=> y) } } }
+[0, 1, 2].each { |i| pb(i).each { |x| pb(2 - i).each { |y| p(x + y, x * y, x < y, x == y, x <=> y) } } }
+[0, 1, 2].each { |i| pb(i).each { |x| pb(2 - i).each { |y| z = x;; z += y;; p z } } }
+[0, 1, 2].each { |i| pb(i).each { |x| pb(2 - i).each { |y| p [x].map(&y.:+) } } }

@@ -1,0 +1,10 @@
+def pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [3, 2] : [1.5]
+def pa(i: Int) -> Array[String] | Array[Int] = i > 0 ? ["ab"] : [7]
+def psy(i: Int) -> Array[String] | Array[Symbol] = i > 0 ? ["ab"] : [:cd]
+def pia(i: Int) -> Array[Int] | Array[Array[Int]] = i > 0 ? [[1, 2]] : [7]
+class Fmt
+  def run(xs: Array[Int] | Array[Array[Int]]) -> Array[String] = xs.map { |x| fmt % x }
+  def fmt -> String = "[%s]"
+end
+p Fmt.new.run([1, 2])
+p Fmt.new.run([[1], [2]])

@@ -1,0 +1,10 @@
+class Hd
+  def a -> Array[Int] = [1]
+  def hi -> String = "hi"
+end
+def show(d: Hd?) -> String
+  return d&.hi.to_s + "!" if d.nil?
+  d.hi
+end
+p show(nil)
+p show(Hd.new)

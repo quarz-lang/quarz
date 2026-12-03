@@ -1,0 +1,11 @@
+require_relative "tbl"
+class Acc < M
+  tbl do
+    ok :first
+    v: Int | String = 1
+    x = v.nosuch
+    y = v + 1
+    ok :second
+  end
+  plain(1 + "a")
+end

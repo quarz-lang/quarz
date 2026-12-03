@@ -1,0 +1,35 @@
+class Hd
+  var @f: Float = 0.5
+  def f -> Float = @f
+  def f=(v: Float) -> Float = @f = v
+  def [](k: Int) -> Float = @f
+  def []=(k: Int, v: Float) -> Float = @f = v
+end
+def pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [3, 2] : [1.5]
+def pia(i: Int) -> Array[Int] | Array[Array[Int]] = i > 0 ? [[1, 2]] : [7]
+def nf(i: Int) -> Int | Float = i > 0 ? 2 : 2.5
+class Lib
+  def self.run(i: Int) -> Void
+    h = Hd.new
+    sum = 0.0
+    x0 = nf(i)
+    pk(i).each do |x|
+      sum += x
+      h.f += x
+      h.f *= x
+      h[0] -= x
+      p(3 + x)
+      p(x0 + x)
+      p(x0 < x)
+      p(Math.sqrt(x))
+      y = 2.5
+      y **= x
+      p y
+    end
+    p sum
+    p h.f
+    pia(i).each { |x| p("<%s>" % x) }
+    p pk(i).map(&:abs)
+    p pk(i).map(&:to_s)
+  end
+end

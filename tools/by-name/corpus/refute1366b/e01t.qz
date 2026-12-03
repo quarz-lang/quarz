@@ -1,0 +1,5 @@
+a = Array::Builder[Float].new
+a << 1.5
+a << 2.5
+[1.5].each { |x| a[0] += x; p a.to_a }
+[1, 2].each { |x| a[0] += x; p a.to_a }

@@ -1,0 +1,12 @@
+require_relative "tbl"
+class Acc < M
+  tbl do
+    begin
+      col :a, String
+    rescue Exception => e
+      puts "RESCUED"
+    end
+    puts "after"
+  end
+end
+puts "main ran"

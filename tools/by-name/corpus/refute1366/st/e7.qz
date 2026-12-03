@@ -1,0 +1,14 @@
+require_relative "tbl"
+class Acc < M
+  tbl do
+    ok :first
+    [1].each { |i| col :b, i }
+    nosuch 1
+    ok :second
+  end
+  plain 2
+end
+class Acc2 < M
+  plain 3
+end
+p Acc.new.gen1, Acc2.new.gen4

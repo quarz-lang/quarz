@@ -1,0 +1,10 @@
+class NA
+  def &&(&blk: () -> Bool) -> String = "NA&&"
+end
+class NB
+  def &&(&blk: () -> Bool) -> String = "NB&&"
+end
+def nl(i: Int) -> Array[NA] | Array[NB] | Array[Bool] = i > 1 ? [true] : (i > 0 ? [NB.new] : [NA.new])
+nl(0).each { |x| p(x && true) }
+nl(1).each { |x| p(x && true) }
+nl(2).each { |x| p(x && true) }

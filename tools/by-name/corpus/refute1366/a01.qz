@@ -1,0 +1,66 @@
+class NA
+  def ! -> String = "a"
+  def &&(&blk: () -> Bool) -> String = "NA&&"
+  def ||(&blk: () -> Bool) -> String = "NA||"
+  def +(o: Int) -> String = "NA+#{o}"
+  def -@ -> String = "NA-@"
+  def [](i: Int) -> String = "NA[#{i}]"
+  override def ==(o: Object) -> Bool = true
+  override def hash -> Int = 1
+  def <=>(o: NA) -> Int = 0
+  def call(x: Int) -> String = "NAcall#{x}"
+  override def to_s -> String = "NAs"
+  def hi -> String = "NAhi"
+end
+class NB
+  def ! -> String = "b"
+  def &&(&blk: () -> Bool) -> String = "NB&&"
+  def ||(&blk: () -> Bool) -> String = "NB||"
+  def +(o: Int) -> String = "NB+#{o}"
+  def -@ -> String = "NB-@"
+  def [](i: Int) -> String = "NB[#{i}]"
+  override def ==(o: Object) -> Bool = false
+  override def hash -> Int = 2
+  def <=>(o: NB) -> Int = 1
+  def call(x: Int) -> String = "NBcall#{x}"
+  override def to_s -> String = "NBs"
+  def hi -> String = "NBhi"
+end
+def nu(i: Int) -> NA | NB = i > 0 ? NB.new : NA.new
+[0, 1].each do |i|
+  x = nu(i)
+  p(!x)
+  p(x && true)
+  p(x || true)
+  p(x + 1)
+  p(-x)
+  p(x[2])
+  p(x.call(3))
+  p(x.(4))
+  p("#{x}")
+  p(x.hi)
+  p [x].map(&:hi)
+  p [x].map(&:to_s)
+  p [x].map(&:!)
+end
+[0, 1].each do |i|
+  x = nu(i)
+  p(x == x)
+  p(x != x)
+  p(x.to_s)
+  case x
+  when x then p "eqq"
+  else p "no"
+  end
+  s = "a"
+  s += x.hi
+  p s
+  p [x, x].uniq.size
+  p({x => 1}.size)
+  p [x].include?(x)
+  p x.inspect.size > 0
+  puts x
+  p [x].join(",")
+  p x.to_s + "!"
+  p x.nil?, x.is_a?(NA), x.hash
+end

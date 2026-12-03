@@ -1,0 +1,12 @@
+require_relative "tbl"
+class Helper
+  def self.bad(s: S) -> Void
+    s.nosuch { |q| q + 1 }
+  end
+end
+class Acc < M
+  tbl do
+    Helper.bad(self)
+    ok :c
+  end
+end

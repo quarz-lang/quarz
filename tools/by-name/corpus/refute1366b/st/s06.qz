@@ -1,0 +1,8 @@
+require_relative "tbl"
+class Acc < M
+  tbl do
+    p [1, 2].map(&:nosuch)
+    puts "after"
+  end
+end
+puts "main ran"

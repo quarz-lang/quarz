@@ -1,0 +1,8 @@
+require_relative "tbl"
+class Acc < M
+  tbl do
+    puts "v=#{col(:a, String)}"
+    puts "after"
+  end
+end
+puts "main ran"

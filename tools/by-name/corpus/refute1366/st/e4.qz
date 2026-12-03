@@ -1,0 +1,7 @@
+require_relative "tbl"
+class Acc < M
+  withval helper(:sym)
+  plain 1
+end
+p Acc.new.gen4
+p Acc.new.gen5

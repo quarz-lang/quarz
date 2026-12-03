@@ -1,0 +1,3 @@
+def twice[T](x: T, &b: (T) -> Float) -> Float = b.call(x)
+p twice(2) { |x| y = 1.5; y *= x; y }
+p twice(2.5) { |x| y = 1.5; y *= x; y }

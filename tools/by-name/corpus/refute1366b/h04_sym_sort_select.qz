@@ -1,0 +1,17 @@
+def pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [3, 2] : [1.5]
+def pa(i: Int) -> Array[String] | Array[Int] = i > 0 ? ["ab"] : [7]
+def psy(i: Int) -> Array[String] | Array[Symbol] = i > 0 ? ["ab"] : [:cd]
+class Ma
+  def hi -> String = "Ma"
+  def add(o: Int) -> Int = o + 1
+  def +(o: Ma) -> Ma = self
+end
+class Mb
+  def hi -> String = "Mb"
+  def add(o: Int) -> Int = o + 2
+  def +(o: Mb) -> Mb = self
+end
+def pm(i: Int) -> Array[Ma] | Array[Mb] = i > 0 ? [Ma.new] : [Mb.new]
+def um(i: Int) -> Ma | Mb = i > 0 ? Ma.new : Mb.new
+p pk(0).sort_by(&:abs); p pk(1).sort_by(&:abs); p pk(1).select(&:zero?); p pk(0).reject(&:zero?); p pk(1).max_by(&:-@); p pk(0).min_by(&:-@)
+p pa(0).sort_by(&:to_s); p pa(1).group_by(&:to_s); p pa(0).each_with_object([0]) { |x, acc| p acc }; p pa(1).count(&:nil?)

@@ -1,0 +1,41 @@
+class NA
+  def &&(&blk: () -> Bool) -> String = "NA&&"
+  def ||(&blk: () -> Bool) -> String = "NA||"
+  def ! -> String = "NA!"
+end
+class NB
+  def &&(&blk: () -> Bool) -> String = "NB&&"
+  def ||(&blk: () -> Bool) -> String = "NB||"
+  def ! -> String = "NB!"
+end
+def nl(i: Int) -> Array[NA] | Array[NB] = i > 0 ? [NB.new] : [NA.new]
+nl(0).each { |x| p(x && true, x || true, !x) }
+nl(1).each { |x| p(x && true, x || true, !x) }
+class Ma
+end
+class Mb
+end
+extension Ma
+  def hi -> String = "ma"
+  def only_sym -> String = "ma-sym"
+end
+extension Mb
+  def hi -> String = "mb"
+  def only_sym -> String = "mb-sym"
+end
+def u(i: Int) -> Array[Ma] | Array[Mb] = i > 0 ? [Mb.new] : [Ma.new]
+p u(0).map(&:only_sym), u(1).map(&:only_sym)
+class P
+  def foo -> String = "P"
+  def only_p(x: Int) -> String = "P#{x}"
+end
+class Q
+  def foo -> String = "Q"
+  def only_p(x: Int) -> String = "Q#{x}"
+end
+type PQ = P | Q
+def onu(x: PQ, &b: PQ.() -> String) -> String = x.instance_exec(&b)
+a: P | Q = P.new
+b: P | Q = Q.new
+puts onu(a) { only_p(1) }, onu(b) { only_p(2) }
+puts onu(a) { [1].map { |i| only_p(i) }.join }

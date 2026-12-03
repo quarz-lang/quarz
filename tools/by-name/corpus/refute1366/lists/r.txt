@@ -1,0 +1,40 @@
+[0, 1].each { |i| x = is(i);; p x.to_s, x.inspect, x == 1, x == "s", x != 1, x.hash == x.hash, x.nil?, x.is_a?(Int), "#{x}", x.class }
+[0, 1].each { |i| x = is(i);; puts x;; print x, "\n";; p x;; p [x, x].uniq, [x].include?(x), {x => 1}[x] }
+[0, 1].each { |i| x = is(i);; case x;; when Int then p x + 1;; when String then p x + "!";; end }
+[0, 1].each { |i| x = is(i);; case x;; in Int then p x + 1;; in String then p x.size;; end }
+[0, 1].each { |i| x = is(i);; if x.is_a?(Int);; p x + 1;; else;; p x.upcase;; end }
+[0, 1].each { |i| x = is(i);; p(x * 2) }
+[0, 1].each { |i| x = nf(i);; p x + 1, x - 1, x * 2, x / 2, x ** 2, x % 2, -x, x.abs, x < 2, x <= 2, x > 0, x >= 0, x == 1, x <=> 1, x.to_i, x.to_f, x.round, x.zero? }
+[0, 1].each { |i| x = nf(i);; p x + 1.5, x * 2.5, x < 1.5, x == 1.5, x.to_s, [x, x].sum, [x, 3].max, x.clamp(0, 1) }
+[0, 1].each { |i| x = nf(i);; y = nf(1 - i);; p x.to_f + y.to_f }
+[0, 1].each { |i| x = ais(i);; p x.size, x.first, x.last, x.empty?, x.inspect, x.to_s, x.reverse, x[0], x[0..0], x.first(1), x.include?(1), x.join("-") }
+[0, 1].each { |i| x = ais(i);; p x.map { |e| e.to_s }, x.map(&:to_s), x.map(&:inspect), x.each { |e| print e }, x.each_with_index.to_a, x.to_a }
+[0, 1].each { |i| x = ais(i);; p x + x, x * 2, x == x, x != x, x.hash == x.hash, x.uniq, x.sort.size, x.min, x.max }
+[0, 1].each { |i| x = ais(i);; p x.select { |e| e == 1 }, x.reject { |e| e == 1 }, x.find { |e| e == "a" }, x.count { |e| e == 1 }, x.index(1), x.take(1), x.drop(1) }
+[0, 1].each { |i| x = ais(i);; p x.map { |e| e * 2 }, x.inject { |a, b| a + b }, x.sum, x.zip(x), x.each_slice(1).to_a, x.group_by { |e| e.to_s } }
+[0, 1].each { |i| x = ais(i);; for e in x;; p e;; end;; a, b = x;; p a, b }
+[0, 1].each { |i| x = ais(i);; s = "";; x.each { |e| s += e.to_s };; p s }
+[0, 1].each { |i| x = ais(i);; n = 0;; x.each { |e| n += e.to_s.size };; p n }
+[0, 1].each { |i| x = ha(i);; p x.size, x.empty?, x.inspect, x.to_s, x.to_a, x.count, x.any?, x.first, x.include?(1), x.hash == x.hash }
+[0, 1].each { |i| x = ha(i);; p x.map { |e| e.to_s }, x.each { |e| p e }, x.select { |e| true }.size, x.to_a.size }
+[0, 1].each { |i| x = ni(i);; p x&.to_s, x&.+(1), x&.abs, x.nil?, x.to_s, x.inspect, x || 5, (x && 2), x == nil, x == 1 }
+[0, 1].each { |i| x = ns(i);; p x&.size, x&.upcase&.downcase&.size, x&.[](0), x&.start_with?("a"), x&.+("z"), x.to_s, x || "d" }
+[0, 1].each { |i| x = ns(i);; y = x;; y ||= "dflt";; p y;; z = ni(i);; z ||= 7;; z += 1;; p z }
+[Sh::Circle.new(1), Sh::Sq.new(2), Sh::Pt].each { |s| p s.area, s.to_s, s.inspect, s == s, s.hash == s.hash }
+v: Sh::Circle | Sh::Sq = Sh::Sq.new(3);; p v.area, v.to_s, v == v, [v].map(&:area)
+[0, 1].each { |i| begin;; raise(i > 0 ? MyErrA.new("a") : MyErrB.new("b"));; rescue MyErrA, MyErrB => e;; p e.message, e.class, e.to_s, e.inspect, e.backtrace.nil?;; end }
+[0, 1].each { |i| begin;; raise(i > 0 ? ArgumentError.new("a") : TypeError.new("b"));; rescue ArgumentError, TypeError => e;; p e.message, e.full_message.size > 0;; end }
+v = JSON.parse("{\"a\": [1, 2.5, \"s\", null, true], \"b\": {\"c\": 1}}");; p v["a"][0], v["a"][2].as_s, v["b"]["c"].as_i, v.to_json, v["a"].as_a.size, v["b"].as_h.keys
+v = JSON.parse("[1, 2.5, \"s\", null, true, {\"k\": []}]");; v.as_a.each { |e| p e, e.to_s, e.inspect, e.to_json, e == e, e.nil? };; p v.as_a.map(&:to_json), v.as_a.map(&:to_s)
+v = JSON.parse("[1, 2.5]");; p v.as_a.map { |e| e.as_f? || e.as_i.to_f }, v[0] == v[0], v.dig(0), v.as_a.first, v.to_s, "#{v}"
+d = Dsl.build { item "a";; item "b";; [1, 2].each { |i| item i.to_s } };; p d.items
+d = Dsl.build { item("x" + "y");; s = "q";; item s;; items.each { |it| item it + "!" } if items.size > 5 };; p d.items
+p [1, "a"].map(&:to_s), [1, "a"].map(&:inspect), [1, "a", nil].select(&:nil?), [1, "a"].map(&:hash).size, [1, "a"].map(&:class)
+p [1, "a"].map { |x| x.to_s }, [1, "a"].each { |x| p x }, [1, "a"].first, [1, "a"].size, [1, "a"].include?("a"), [1, "a"] == [1, "a"], [1, "a"].to_a.reverse
+v: Array[String | Array[Int]] = ["ab", [1]];; p v.sum(&:size), v.map(&:size), v.map(&:empty?), v.map(&:inspect), v.map { |e| e.size }, v.map { |e| e.reverse }, v.map { |e| e + e }
+v: Array[Int | String] = [1, "a"];; p v.map(&:to_s), v.map(&:inspect), v.select(&:nil?), v.map { |e| e * 2 }, v.map { |e| e.to_s + "!" }, v.sort_by(&:to_s), v.uniq, v.join(",")
+v: Array[Int | Float] = [1, 2.5];; p v.map(&:to_s), v.map(&:abs), v.map(&:-@), v.map { |e| e + 1 }, v.map { |e| e * 2.5 }, v.map(&:round), v.map(&:to_f).sum
+v: Array[Int | Float] = [1, 2.5];; t = 0.0;; v.each { |e| t += e.to_f };; p t;; w = v.map { |e| e < 2 };; p w
+v: Hash[Symbol, Int | String] = {a: 1, b: "s"};; p v[:a], v[:b].to_s, v.values.map(&:to_s), v.map { |k, e| "#{k}=#{e}" }, v.transform_values(&:to_s), v.to_a, v.inspect
+f = 1.:+;; g = "a".:upcase;; h = [1, 2].:size;; p f.call(2), g.call, h.call, [1, 2].map(&3.:+), ["a"].map(&:upcase), [[1], [2, 3]].map(&:size).sum
+f = :upcase.to_proc;; p f.call("a"), [:a, :b].map(&:to_s), %w[a b].map(&:to_sym), [1, 2].each_slice(1).map(&:first), [[1, 2]].map(&:last)

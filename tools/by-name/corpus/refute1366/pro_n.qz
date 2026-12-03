@@ -1,0 +1,14 @@
+require "digest"
+require "base64"
+def pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [1, 2] : [1.5]
+def pb(i: Int) -> Array[Int] | Array[Float] | Array[Integer] = i > 1 ? [2.to_integer ** 70] : pk(i)
+def sr(i: Int) -> Array[String] | Array[Regexp] = i > 0 ? ["l"] : [/l+/]
+def td(i: Int) -> Array[Time] | Array[Duration] = i > 0 ? [Time.at(1000)] : [(5).seconds]
+def ir(i: Int) -> Array[Int] | Array[Range[Int]] = i > 0 ? [1] : [(0..1)]
+def sb(i: Int) -> Array[String] | Array[Bytes] = i > 0 ? ["l"] : [Bytes[108]]
+def rr(i: Int) -> Array[Range[Int]] | Array[Range[Float]] = i > 0 ? [(1..1)] : [(1.5..1.5)]
+def sa(i: Int) -> Array[String] | Array[Array[String]] = i > 0 ? ["*.qz"] : [["*.qz"]]
+def ih(i: Int) -> Array[Int] | Array[Hash[String, String]] = i > 0 ? [1] : [{"l" => "L"}]
+def ss(i: Int) -> Array[String] | Array[Symbol] = i > 0 ? ["l"] : [:l]
+t0 = Time.at(5000)
+big = 2.to_integer ** 70

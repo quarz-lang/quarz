@@ -1,0 +1,9 @@
+def pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [3, 2] : [1.5]
+def pa(i: Int) -> Array[String] | Array[Int] = i > 0 ? ["ab"] : [7]
+def psy(i: Int) -> Array[String] | Array[Symbol] = i > 0 ? ["ab"] : [:cd]
+def pia(i: Int) -> Array[Int] | Array[Array[Int]] = i > 0 ? [[1, 2]] : [7]
+f = "%05d".:%
+p f.call(3)
+p [1, 2].map(&"%03d".:%)
+pia(0).each { |x| g = "<%s>".:%; p g.call(x) }
+pia(1).each { |x| g = "<%s>".:%; p g.call(x) }

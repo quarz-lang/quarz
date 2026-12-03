@@ -1,0 +1,10 @@
+require_relative "tbl"
+class Acc < M
+  tbl do
+    if n > 100
+      col :a, String
+    end
+    ok :c
+  end
+end
+puts "main ran"

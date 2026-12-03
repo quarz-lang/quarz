@@ -1,0 +1,9 @@
+class Hd
+  def hi -> String = "hi"
+end
+def mk(i: Int) -> Hd? = i > 0 ? Hd.new : nil
+d = mk(0)
+if d.nil?
+  p d&.hi
+end
+p "done"

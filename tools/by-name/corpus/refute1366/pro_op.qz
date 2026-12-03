@@ -1,0 +1,38 @@
+class Pt
+  var @x: Int = 0
+  var @y: Int = 0
+  var @a: Array[Int] = [1]
+  var @n: Int? = nil
+  var @u: Int | Float = 1
+  def x -> Int = @x
+  def y -> Int = @y
+  def a -> Array[Int] = @a
+  def n -> Int? = @n
+  def u -> Int | Float = @u
+  def x=(v: Int) -> Int = @x = v
+  def y=(v: Int) -> Int = @y = v
+  def a=(v: Array[Int]) -> Array[Int] = @a = v
+  def n=(v: Int?) -> Int? = @n = v
+  def u=(v: Int | Float) -> Int | Float = @u = v
+  def [](i: Int) -> Int = @a[i]
+  def []=(i: Int, v: Int) -> Int
+    @a = [v]
+    v
+  end
+  def bump -> Int
+    @x += 1
+    @x
+  end
+end
+class Pu
+  var @x: Float = 0.5
+  def x -> Float = @x
+  def x=(v: Float) -> Float = @x = v
+  def [](i: Int) -> Float = @x
+  def []=(i: Int, v: Float) -> Float
+    @x = v
+  end
+end
+def pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [1, 2] : [1.5]
+def pp(i: Int) -> Pt | Pu = i > 0 ? Pt.new : Pu.new
+def pps(i: Int) -> Array[Pt] | Array[Pu] = i > 0 ? [Pt.new] : [Pu.new]

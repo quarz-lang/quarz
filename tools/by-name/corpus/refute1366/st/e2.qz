@@ -1,0 +1,9 @@
+require_relative "tbl"
+class Acc < M
+  tbl_rescue do
+    ok :first
+    col :a, String
+    ok :second
+  end
+end
+p Acc.new.gen2

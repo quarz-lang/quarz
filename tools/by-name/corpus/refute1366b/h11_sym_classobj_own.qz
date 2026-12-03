@@ -1,0 +1,25 @@
+def pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [3, 2] : [1.5]
+def pa(i: Int) -> Array[String] | Array[Int] = i > 0 ? ["ab"] : [7]
+def psy(i: Int) -> Array[String] | Array[Symbol] = i > 0 ? ["ab"] : [:cd]
+class Ma
+  def hi -> String = "Ma"
+  def add(o: Int) -> Int = o + 1
+  def +(o: Ma) -> Ma = self
+end
+class Mb
+  def hi -> String = "Mb"
+  def add(o: Int) -> Int = o + 2
+  def +(o: Mb) -> Mb = self
+end
+def pm(i: Int) -> Array[Ma] | Array[Mb] = i > 0 ? [Ma.new] : [Mb.new]
+def um(i: Int) -> Ma | Mb = i > 0 ? Ma.new : Mb.new
+class Ca
+  def self.nm -> String = "Ca"
+end
+class Cb
+  def self.nm -> String = "Cb"
+end
+def pc(i: Int) -> Array[Type[Ca]] | Array[Type[Cb]] = i > 0 ? [Ca] : [Cb]
+pc(0).each { |c| p c.nm }
+pc(1).each { |c| p c.nm }
+p pc(0).map(&:nm)

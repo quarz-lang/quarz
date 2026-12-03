@@ -1,0 +1,8 @@
+require_relative "tbl"
+class Acc < M
+  tbl do
+    x = [1].map { |q| q.nosuch }
+    puts "after #{x}"
+  end
+end
+puts "main ran"

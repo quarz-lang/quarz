@@ -1,0 +1,15 @@
+module Mo
+end
+class K
+  include Mo
+  override def to_s -> String = "K"
+end
+class L < K
+  include Enumerable[Int]
+  def each(&b: (Int) -> Void) -> Void
+    yield 1
+  end
+end
+def pt(i: Int) -> Array[[K, Int]] | Array[[Array[Int], String]] = i > 0 ? [[[1, 2], "s"]] : [[K.new, 1], [L.new, 2]]
+pt(0).each { |a, b| p("<%s|%s>" % a) }
+pt(1).each { |a, b| p("<%s|%s>" % a) }

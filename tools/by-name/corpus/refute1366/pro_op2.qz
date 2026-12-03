@@ -1,0 +1,48 @@
+class Pt
+  var @x: Int = 3
+  def x -> Int = @x
+  def x=(v: Int) -> Int = @x = v
+  def [](i: Int) -> Int = @x
+  def []=(i: Int, v: Int) -> Int
+    @x = v
+  end
+  def +(o: Int) -> Pt = self
+  def name -> String = "pt"
+end
+class Pu
+  var @x: Float = 0.5
+  def x -> Float = @x
+  def x=(v: Float) -> Float = @x = v
+  def [](i: Int) -> Float = @x
+  def []=(i: Int, v: Float) -> Float
+    @x = v
+  end
+  def +(o: Int) -> Pu = self
+  def name -> String = "pu"
+end
+class Acc
+  var @sum: Float = 0.0
+  var @n: Int = 0
+  var @s: String = ""
+  def add(i: Int) -> Float
+    pk(i).each { |x| @sum += x }
+    @sum
+  end
+  def cnt(i: Int) -> Int
+    pk(i).each { |x| @n += x.to_i }
+    @n
+  end
+  def str(i: Int) -> String
+    pk(i).each { |x| @s += x.to_s }
+    @s
+  end
+  def mul(i: Int) -> Float
+    @sum = 1.0
+    pk(i).each { |x| @sum *= x; @sum -= x; @sum /= x }
+    @sum
+  end
+end
+def pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [1, 2] : [1.5]
+def pp(i: Int) -> Pt | Pu = i > 0 ? Pt.new : Pu.new
+def pps(i: Int) -> Array[Pt] | Array[Pu] = i > 0 ? [Pt.new] : [Pu.new]
+def ps(i: Int) -> Array[Int] | Array[String] = i > 0 ? [1] : ["s"]

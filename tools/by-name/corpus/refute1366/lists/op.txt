@@ -1,0 +1,59 @@
+q = Pt.new;; q.x, q.y = 1, 2;; p q.x, q.y
+q = Pt.new;; r = Pt.new;; q.x, r.x = 3, 4;; p q.x, r.x
+q = Pt.new;; q.x, z = 3, 4;; p q.x, z
+q = Pt.new;; q.x, q[0] = 3, 4;; p q.x, q[0]
+q = Pt.new;; q[0], q.y = [3, 4];; p q.y, q[0]
+q = Pt.new;; q.x, *rest = [3, 4, 5];; p q.x, rest
+q = Pt.new;; (q.x, q.y), w = [[3, 4], 5];; p q.x, q.y, w
+q = pp(1);; if q.is_a?(Pt);; q.x, q.y = 5, 6;; p q.x;; end
+q = Pt.new;; q.x += 1;; q.y -= 1;; q.x *= 3;; p q.x, q.y
+q = Pt.new;; q.a += [2];; q.a <<= 3;; p q.a
+q = Pt.new;; q.a <<= 3;; p q.a
+q = Pt.new;; q.n ||= 5;; q.n ||= 6;; p q.n
+q = Pt.new;; q.u += 1;; q.u *= 1.5;; p q.u
+q = Pt.new;; q.u += 1;; p q.u
+q = Pt.new;; p q.bump
+q = Pt.new;; q[0] += 1;; q[0] *= 5;; p q[0]
+q = Pt.new;; q.a[0] += 1;; p q.a
+v: Int | Float = 1;; v += 1;; p v
+v: Int | Float = 1.5;; v += 1;; v *= 2;; v -= 1;; v /= 2;; v **= 2;; v %= 5;; p v
+v: Int | Float = 1.5;; v += 1.5;; p v
+v: Int | String = 1;; v *= 2;; p v
+v: String | Array[Int] = [1];; v += v;; p v
+v: String | Array[Int] = [1];; v *= 2;; p v
+v: String | Array[String] = ["a"];; v <<= "b";; p v
+v: Array[Int] | Set[Int] = [1];; v <<= 2;; p v
+v: Array[Int] | Set[Int] = [1];; v |= [2];; v &= [2];; v -= [5];; p v
+v: Int | Integer = 1;; v <<= 2;; v >>= 1;; v |= 4;; v &= 7;; v ^= 1;; p v
+[0, 1].each { |i| pk(i).each { |x| y = 10;; y += x;; p y } }
+[0, 1].each { |i| pk(i).each { |x| y = 10;; y -= x;; y *= x;; p y } }
+[0, 1].each { |i| pk(i).each { |x| y = 10;; y **= x;; p y } }
+[0, 1].each { |i| pk(i).each { |x| y = 10;; y %= x;; p y } }
+[0, 1].each { |i| pk(i).each { |x| y = 10;; y /= x;; p y } }
+[0, 1].each { |i| pk(i).each { |x| y = 2.5;; y += x;; y **= x;; y %= x;; p y } }
+[0, 1].each { |i| pk(i).each { |x| y = 2.to_integer;; y += x;; p y } }
+[0, 1].each { |i| pk(i).each { |x| y = 2.to_integer;; y **= x;; p y } }
+[0, 1].each { |i| pk(i).each { |x| y = x;; y += 1;; y *= 2;; y -= x;; y **= 2;; y %= 3;; p y } }
+[0, 1].each { |i| pk(i).each { |x| y = x;; y <<= 1;; p y } }
+[0, 1].each { |i| pk(i).each { |x| y = [x];; y += [x];; y <<= x;; y *= 2;; p y } }
+[0, 1].each { |i| pk(i).each { |x| y = "a";; y += x.to_s;; y *= x.to_i;; y <<= "b";; p y } }
+[0, 1].each { |i| pk(i).each { |x| q = Pt.new;; q.x += x.to_i;; p q.x } }
+[0, 1].each { |i| pk(i).each { |x| q = Pt.new;; q.u += x;; p q.u } }
+[0, 1].each { |i| pk(i).each { |x| q = Pt.new;; q.u = x;; q.u += x;; q.u *= x;; p q.u } }
+[0, 1].each { |i| pk(i).each { |x| a = [1.5];; a[0] += x;; p a } }
+[0, 1].each { |i| pk(i).each { |x| a = [x];; a[0] += x;; a[0] *= 2;; p a } }
+[0, 1].each { |i| pk(i).each { |x| a = [x];; a[0] += 1;; a[0] **= 2;; p a } }
+[0, 1].each { |i| pk(i).each { |x| h = {1 => x};; h[1] += x;; h[1] *= 2;; p h } }
+[0, 1].each { |i| pk(i).each { |x| h = {x => 1};; h[x] += 1;; p h } }
+[0, 1].each { |i| pk(i).each { |x| h = Hash[Int, Float].new;; h[1] ||= 2.5;; h[1] += x;; p h } }
+[0, 1].each { |i| q = pp(i);; q.x += 1;; p q.x }
+[0, 1].each { |i| q = pp(i);; q.x *= 2;; q.x -= 1;; p q.x }
+[0, 1].each { |i| q = pp(i);; q.x **= 2;; p q.x }
+[0, 1].each { |i| q = pp(i);; q[0] += 1;; p q[0] }
+[0, 1].each { |i| q = pp(i);; q[0] **= 2;; p q[0] }
+[0, 1].each { |i| pps(i).each { |q| q.x += 1;; p q.x } }
+[0, 1].each { |i| pps(i).each { |q| q.x **= 2;; q.x %= 5;; p q.x } }
+[0, 1].each { |i| pps(i).each { |q| q[0] += 1;; q[0] **= 2;; p q[0] } }
+[0, 1].each { |i| pps(i).each { |q| q.x, z = q.x, 1;; p q.x } }
+[0, 1].each { |i| pps(i).each { |q| a = q.x;; a += 1;; a **= 2;; p a } }
+[0, 1].each { |i| pps(i).each { |q| a = q.x;; b = 1.5;; b += a;; b **= a;; p b } }

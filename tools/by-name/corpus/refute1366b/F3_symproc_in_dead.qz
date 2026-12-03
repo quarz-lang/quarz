@@ -1,0 +1,9 @@
+class Hd
+  def a -> Array[Int] = [1]
+end
+def mk(i: Int) -> Hd? = i > 0 ? Hd.new : nil
+d = mk(0)
+if d.nil?
+  p(d && d.a.map(&:to_s))
+end
+p "done"

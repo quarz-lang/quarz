@@ -1,0 +1,11 @@
+require_relative "tbl"
+class Acc < M
+  tbl do
+    while n < 1
+      self.n += 1
+      col :a, String
+    end
+    ok :c
+  end
+end
+puts "main ran"

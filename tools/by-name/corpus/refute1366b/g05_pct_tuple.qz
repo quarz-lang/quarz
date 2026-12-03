@@ -1,0 +1,7 @@
+def pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [3, 2] : [1.5]
+def pa(i: Int) -> Array[String] | Array[Int] = i > 0 ? ["ab"] : [7]
+def psy(i: Int) -> Array[String] | Array[Symbol] = i > 0 ? ["ab"] : [:cd]
+def pia(i: Int) -> Array[Int] | Array[Array[Int]] = i > 0 ? [[1, 2]] : [7]
+def pt(i: Int) -> Array[[Int, String]] | Array[Int] = i > 0 ? [5] : [[1, "a"]]
+pt(0).each { |x| p("%s-%s" % x) }
+pt(1).each { |x| p("%s-" % x) }

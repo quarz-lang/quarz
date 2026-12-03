@@ -1,0 +1,8 @@
+require_relative "lib"
+Lib.run(0)
+Lib.run(1)
+pk(0).each { |x| p(1 + x) }
+pk(1).each { |x| p(1 + x) }
+pia(0).each { |x| p("[%s]" % x) }
+pia(1).each { |x| p("[%s]" % x) }
+# c

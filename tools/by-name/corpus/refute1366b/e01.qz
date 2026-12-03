@@ -1,0 +1,6 @@
+def pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [1, 2] : [1.5]
+a = Array::Builder[Float].new
+a << 1.5
+a << 2.5
+pk(0).each { |x| a[0] += x; p a.to_a }
+pk(1).each { |x| a[0] += x; p a.to_a }

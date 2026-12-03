@@ -1,0 +1,19 @@
+class NA
+  def &&(&blk: () -> Bool) -> String = "NA&&"
+end
+class NB
+  def &&(&blk: () -> Bool) -> String = "NB&&"
+end
+class NC < NA
+  override def &&(&blk: () -> Bool) -> String = "NC&&"
+end
+class Box[T]
+  @v: T
+  def initialize(@v: T); end
+  def &&(&blk: () -> Bool) -> String = "Box&&"
+end
+def nl(i: Int) -> Array[NC] | Array[NB] | Array[NA] | Array[Box[Int]] | Array[Box[String]] = i > 3 ? [Box.new("s")] : (i > 2 ? [Box.new(1)] : (i > 1 ? [NA.new, NC.new] : (i > 0 ? [NB.new] : [NC.new])))
+5.times { |i| nl(i).each { |x| p(x && true) } }
+def nn(i: Int) -> Array[NA?] | Array[NB?] = i > 0 ? [NB.new, nil] : [NA.new, nil]
+2.times { |i| nn(i).each { |x| p(x && true) } }
+2.times { |i| nn(i).each { |x| y = x; y &&= x; p y.nil? } }

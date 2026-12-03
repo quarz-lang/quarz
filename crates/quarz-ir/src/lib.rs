@@ -3331,6 +3331,7 @@ pub fn decode_method(bytes: &[u8]) -> Result<RtMethod, String> {
         .map_err(|e| e.to_string())
 }
 
+pub mod by_name;
 pub mod dump;
 pub mod live;
 pub mod shake;

@@ -1,0 +1,9 @@
+def len(s: String?) -> Int
+  if s
+    s.size
+  else
+    s&.size || 0
+  end
+end
+p len("ab")
+p len(nil)

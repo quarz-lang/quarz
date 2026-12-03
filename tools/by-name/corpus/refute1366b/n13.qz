@@ -1,0 +1,6 @@
+class R2 < Random
+  def rand(max: String) -> String = "str:" + max
+end
+r = R2.new
+p r.rand("s")
+p r.rand(1)

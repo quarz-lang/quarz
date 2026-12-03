@@ -1,0 +1,24 @@
+def pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [3, 2] : [1.5]
+def pa(i: Int) -> Array[String] | Array[Int] = i > 0 ? ["ab"] : [7]
+def psy(i: Int) -> Array[String] | Array[Symbol] = i > 0 ? ["ab"] : [:cd]
+class Ma
+  def hi -> String = "Ma"
+  def add(o: Int) -> Int = o + 1
+  def +(o: Ma) -> Ma = self
+end
+class Mb
+  def hi -> String = "Mb"
+  def add(o: Int) -> Int = o + 2
+  def +(o: Mb) -> Mb = self
+end
+def pm(i: Int) -> Array[Ma] | Array[Mb] = i > 0 ? [Ma.new] : [Mb.new]
+def um(i: Int) -> Ma | Mb = i > 0 ? Ma.new : Mb.new
+extension Ma
+  def size -> Int = 99
+end
+def px(i: Int) -> Array[Ma] | Array[String] = i > 0 ? [Ma.new] : ["abc"]
+p px(0).map(&:size); p px(1).map(&:size)
+px(0).each { |v| p v.size; f = v.:size; p f.call }
+px(1).each { |v| p v.size; f = v.:size; p f.call }
+mx: Array[Ma | String] = [Ma.new, "abcd"]
+p mx.map(&:size)

@@ -1,0 +1,69 @@
+[0, 1].each { |j| x = nf(j);; p x + 1, x * 2, x - 1, x / 2, x % 2, x ** 2, x < 1, x <=> 1, x == 1, -x, x.abs, x.to_s }
+[0, 1].each { |j| x = nf(j);; p x + 1.5, x * 2.5, x < 1.5, x <=> 1.5, x == 1.5 }
+[0, 1].each { |j| x = nf(j);; [0, 1].each { |i| pk(i).each { |y| p(x + y) } } }
+[0, 1].each { |j| x = nf(j);; [0, 1].each { |i| pk(i).each { |y| p(x - y, x * y, x / y) } } }
+[0, 1].each { |j| x = nf(j);; [0, 1].each { |i| pk(i).each { |y| p(x ** y) } } }
+[0, 1].each { |j| x = nf(j);; [0, 1].each { |i| pk(i).each { |y| p(x % y) } } }
+[0, 1].each { |j| x = nf(j);; [0, 1].each { |i| pk(i).each { |y| p(x < y, x <= y, x > y, x >= y) } } }
+[0, 1].each { |j| x = nf(j);; [0, 1].each { |i| pk(i).each { |y| p(x <=> y) } } }
+[0, 1].each { |j| x = nf(j);; [0, 1].each { |i| pk(i).each { |y| p(x == y, x != y) } } }
+[0, 1].each { |j| x = nf(j);; [0, 1].each { |i| pk(i).each { |y| p(x.divmod(y)) } } }
+[0, 1].each { |j| x = nf(j);; [0, 1].each { |i| pk(i).each { |y| p(x.fdiv(y)) } } }
+[0, 1].each { |j| x = nf(j);; [0, 1].each { |i| pk(i).each { |y| p(x.pow(y)) } } }
+[0, 1].each { |j| x = nf(j);; [0, 1].each { |i| pk(i).each { |y| p(x.clamp(y, y)) } } }
+[0, 1].each { |j| x = nf(j);; [0, 1].each { |i| pk(i).each { |y| p(x.between?(y, y)) } } }
+[0, 1].each { |j| x = nf(j);; [0, 1].each { |i| pk(i).each { |y| p(x.step(y, y).to_a) } } }
+[0, 1].each { |j| x = nf(j);; [0, 1].each { |i| pk(i).each { |y| p(x.coerce(y)) } } }
+[0, 1].each { |j| x = nf(j);; [0, 1].each { |i| pk(i).each { |y| p(x.eql?(y), x.equal?(y), x === y) } } }
+[0, 1].each { |j| x = nf(j);; [0, 1].each { |i| pk(i).each { |y| f = x.:+;; p f.call(y) } } }
+[0, 1].each { |j| x = nf(j);; [0, 1].each { |i| pk(i).each { |y| z = x;; z += y;; p z } } }
+[0, 1].each { |j| x = nf(j);; [0, 1].each { |i| pk(i).each { |y| p [y].map { |w| x + w } } } }
+[0, 1].each { |j| x = nf(j);; [0, 1].each { |i| pk(i).each { |y| p(y + x) } } }
+[0, 1].each { |j| x = nf(j);; [0, 1].each { |i| pk(i).each { |y| p((x + y).to_s, (x * y).abs, -(x - y)) } } }
+[0, 1].each { |j| x = nf(j);; [0, 1].each { |i| pk(i).each { |y| p(x&.+(y)) } } }
+[0, 1].each { |j| x = ni(j);; [0, 1].each { |i| pk(i).each { |y| p(x + y, x * y, x < y, x == y, x <=> y) } } }
+[0, 1].each { |j| x = ni(j);; [0, 1].each { |i| pk(i).each { |y| p(x - y, x % y) } } }
+[0, 1].each { |j| x = ni(j);; [0, 1].each { |i| pk(i).each { |y| p(x ** y.to_i) } } }
+[0, 1].each { |j| x = ni(j);; p x + 1, x * 2, x << 1, x >> 1, x & 3, x | 1, x ^ 1, ~x, x.to_s, x.bit_length, x.even? }
+[0, 1].each { |j| x = sa(j);; p x.size, x.empty?, x.reverse, x * 2, x + x, x[0], x[0..0], x.first, x.include?(1) }
+[0, 1].each { |j| x = sa(j);; [0, 1].each { |i| pr(i).each { |y| p(x[y]) } } }
+[0, 1].each { |j| x = sa(j);; [0, 1].each { |i| pr(i).each { |y| p(x.slice(y)) } } }
+[0, 1].each { |j| x = sa(j);; [0, 1].each { |i| ps(i).each { |y| p(x.include?(y)) } } }
+[0, 1].each { |j| x = sa(j);; [0, 1].each { |i| ps(i).each { |y| p(x.index(y)) } } }
+[0, 1].each { |j| x = sa(j);; [0, 1].each { |i| ps(i).each { |y| p(x.count(y)) } } }
+[0, 1].each { |j| x = sa(j);; [0, 1].each { |i| ps(i).each { |y| p(x == y, x != y) } } }
+[0, 1].each { |j| x = sa(j);; [0, 1].each { |i| pk(i).each { |y| p(x * y.to_i) } } }
+[0, 1].each { |j| x = sa(j);; [0, 1].each { |i| pk(i).each { |y| p(x.first(y.to_i)) } } }
+[0, 1].each { |j| x = ss(j);; p x.to_s, x.size, x.length, x.upcase, x[0], x <=> x, x == x, x.to_sym, x.empty?, x.start_with?("a") }
+[0, 1].each { |j| x = ss(j);; [0, 1].each { |i| ps(i).each { |y| p(x == y, x.to_s + y.to_s) } } }
+[0, 1].each { |j| x = ss(j);; [0, 1].each { |i| pr(i).each { |y| p(x[y]) } } }
+[0, 1].each { |i| pr(i).each { |y| p("hello"[y], [5, 6, 7][y], "hello".slice(y), [5, 6, 7].slice(y)) } }
+[0, 1].each { |i| pr(i).each { |y| p("hello".byteslice(y)) } }
+[0, 1].each { |i| pr(i).each { |y| p([5, 6, 7].first(2)[y]) } }
+[0, 1].each { |i| pr(i).each { |y| p([5, 6, 7].values_at(y)) } }
+[0, 1].each { |i| pr(i).each { |y| p([5, 6, 7].fetch(y)) } }
+[0, 1].each { |i| pr(i).each { |y| p([5, 6, 7].take(y)) } }
+[0, 1].each { |i| pr(i).each { |y| p(rand(y) >= 0) } }
+[0, 1].each { |i| pr(i).each { |y| p([5, 6, 7].sample(random: Random.new(1)).nil?, Random.new(1).rand(y) >= 0) } }
+[0, 1].each { |i| pr(i).each { |y| b = Bytes.new([1, 2, 3]);; p b[y] } }
+[0, 1].each { |i| pr(i).each { |y| p "hello".delete_at(y) } }
+[0, 1].each { |i| pr(i).each { |y| p [5, 6, 7].delete_at(y), [5, 6, 7].insert(0, y).size, [5, 6, 7].rotate(1)[y] } }
+[0, 1].each { |i| pr(i).each { |y| p [5, 6, 7].set(0, 9)[y] } }
+[0, 1].each { |i| ps(i).each { |y| p "a1s".sub(y.to_s, "x"), "a1s".split(y.to_s), "a,b".center(5, y.to_s) } }
+[0, 1].each { |i| ps(i).each { |y| p "abc".ljust(5, y.to_s), "%s" % [y], "x: %s" % y.to_s, "a" + y.to_s, "a" * y.to_s.size } }
+[0, 1].each { |i| ps(i).each { |y| p Integer(y) } }
+[0, 1].each { |i| ps(i).each { |y| p Float(y) } }
+[0, 1].each { |i| ps(i).each { |y| p String(y) } }
+[0, 1].each { |i| ps(i).each { |y| p Array(y) } }
+[0, 1].each { |i| ps(i).each { |y| p y.to_s.to_i, y.to_s.to_f, y.to_s.to_sym, y.inspect.size } }
+[0, 1].each { |i| ps(i).each { |y| p [y].pack("a") } }
+[0, 1].each { |i| ps(i).each { |y| puts y;; print y;; p y;; pp y;; warn y } }
+[0, 1].each { |i| ps(i).each { |y| raise y.to_s if y == 5;; p y } }
+[0, 1].each { |i| ps(i).each { |y| p format("%s", y) } }
+[0, 1].each { |i| ps(i).each { |y| s = String::Builder.new;; s << y.to_s;; s << "!";; p s.to_s } }
+[0, 1].each { |i| ps(i).each { |y| a = Array::Builder[String].new;; a << y.to_s;; p a.to_a } }
+[0, 1].each { |i| ps(i).each { |y| h = Hash::Builder[String, Int].new;; h[y.to_s] = 1;; h[y.to_s] += 1;; p h.to_h } }
+[0, 1].each { |i| pk(i).each { |y| h = Hash::Builder[String, Float].new;; h["a"] = 1.5;; h["a"] += y;; p h.to_h } }
+[0, 1].each { |i| pk(i).each { |y| a = Array::Builder[Float].new;; a << 1.5;; a[0] += y;; a[0] *= y;; p a.to_a } }
+[0, 1].each { |i| pk(i).each { |y| a = Array::Builder[Float].new;; a << 1.5;; a[0] = a[0] + y;; p a.to_a } }
+[0, 1].each { |i| pk(i).each { |y| a = Array::Builder[Int].new;; a << 1;; a[0] += y.to_i;; p a.to_a } }

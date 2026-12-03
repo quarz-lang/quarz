@@ -1,0 +1,20 @@
+class Foo
+  def hi -> String = "foo"
+end
+def ps(i: Int) -> Array[Int] | Array[String] = i > 0 ? [1] : ["s"]
+def pn(i: Int) -> Array[Int] | Array[Nil] = i > 0 ? [1] : [nil]
+def pa(i: Int) -> Array[Int] | Array[Array[Int]] = i > 0 ? [1] : [[1]]
+def pf(i: Int) -> Array[Float] | Array[Foo] = i > 0 ? [1.0] : [Foo.new]
+def py(i: Int) -> Array[Symbol] | Array[String] = i > 0 ? [:s] : ["s"]
+def pm(i: Int) -> Array[Int] | Array[String] | Array[Float] | Array[Symbol] | Array[Foo] | Array[Array[Int]] | Array[Nil] | Array[Bool] | Array[Range[Int]] | Array[Hash[Int, Int]]
+  return [1] if i == 0
+  return ["s"] if i == 1
+  return [1.0] if i == 2
+  return [:s] if i == 3
+  return [Foo.new] if i == 4
+  return [[1]] if i == 5
+  return [nil] if i == 6
+  return [true] if i == 7
+  return [(1..2)] if i == 8
+  [{1 => 1}]
+end

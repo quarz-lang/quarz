@@ -209,7 +209,6 @@ fn a_deadlock_ends_the_program_with_1() {
 /// own (which `setup` may fill first): (status, stdout, stderr). A run
 /// past 20 seconds is killed and reported as status -2: a hang fails the
 /// test rather than holding up the run.
-#[cfg(debug_assertions)]
 fn run_with_env_in(
     name: &str,
     src: &str,
@@ -260,9 +259,67 @@ fn run_with_env_in(
     (code, out, err)
 }
 
-#[cfg(debug_assertions)]
 fn run_with_env(name: &str, src: &str, env: &[(&str, &str)]) -> (i32, String, String) {
     run_with_env_in(name, src, env, |_| {})
+}
+
+/// #1333's count (`QUARZ_BY_NAME`, `quarz_ir::by_name`): with
+/// `report:<path>`, a lowering appends what it saw and each call it makes
+/// by name, with its category, and the program runs as without it; with
+/// `strict`, such a call is an error and nothing runs; without the
+/// variable nothing is written. A dead call (`x && x.abs` with `x`
+/// narrowed to `Nil`), its `&:name` and its block are dead contexts.
+#[test]
+fn the_calls_made_by_name_are_counted_on_request() {
+    let src = "x: Int? = nil\ny: Array[Int]? = nil\nif x.nil? && y.nil?\n  p(x && x.abs)\n  p(y && y.map(&:abs))\n  p(y && y.map { |e| e + 1 })\nend\nputs \"ran\"\n";
+    let report = std::env::temp_dir().join(format!("quarz-by-name-{}.jsonl", std::process::id()));
+    let _ = std::fs::remove_file(&report);
+    let spec = format!("report:{}", report.display());
+    let (code, out, err) = run_with_env(
+        "by-name-report",
+        src,
+        &[("QUARZ_BY_NAME", &spec), ("QUARZ_NO_CACHE", "1")],
+    );
+    assert_eq!((code, out.as_str()), (0, "nil\nnil\nnil\nran\n"), "{err}");
+    let lines = std::fs::read_to_string(&report).unwrap_or_default();
+    let _ = std::fs::remove_file(&report);
+    assert!(
+        lines.lines().any(
+            |l| l.starts_with(r#"{"kind":"lowered","files":"1","main":""#)
+                && l.ends_with(r#"main.qz"}"#)
+        ),
+        "{lines}"
+    );
+    for name in ["abs", "map", "+"] {
+        assert!(
+            lines.lines().any(|l| l.contains(r#""kind":"site""#)
+                && l.contains(&format!(r#""name":"{name}""#))
+                && l.contains(r#""why":"dead-context""#)),
+            "{name}: {lines}"
+        );
+    }
+    assert!(!lines.contains(r#""why":"unresolved""#), "{lines}");
+    // `strict`: each site an error at its line, and nothing runs.
+    let (code, out, err) = run_with_env(
+        "by-name-strict",
+        src,
+        &[("QUARZ_BY_NAME", "strict"), ("QUARZ_NO_CACHE", "1")],
+    );
+    assert_eq!((code, out.as_str()), (1, ""), "{err}");
+    assert!(
+        err.contains(
+            "main.qz:4:10: error: the call of `abs` would be made by name (#1333): dead-context"
+        ),
+        "{err}"
+    );
+    // A value that says no mode is an error at start-up, not "off".
+    let (code, _, err) = run_with_env("by-name-bogus", src, &[("QUARZ_BY_NAME", "bogus")]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("QUARZ_BY_NAME"), "{err}");
+    // Without the variable: nothing written, the same run.
+    let (code, out, _) = run_with_env("by-name-off", src, &[("QUARZ_NO_CACHE", "1")]);
+    assert_eq!((code, out.as_str()), (0, "nil\nnil\nnil\nran\n"));
+    assert!(!report.exists());
 }
 
 /// Six lookups at once, each made to take 400 ms (a debug build's
