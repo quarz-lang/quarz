@@ -412,18 +412,16 @@ stricter, not unsound.
   rule (`verifiable`) says whether the arguments follow from the
   static type, and the model's type of a local or a field is the Rust
   checker's annotation, where its type of another expression is its
-  own (a call's result in a copy of a method with a bounded type
-  parameter can be narrower than the Rust checker's). A receiver of
+  own. A receiver of
   a module's type is out of range there too (the model has the classes
   that include it, the Rust checker any class that might). The
   invariant, for every stage that gives the model a test: each input
   of the decision whether a test may be made is the translation of one
   Rust annotation, or the program is out of range. What a test narrows
   is not covered by it: the model narrows its own type of the tested
-  local (the limitation on generic methods below, quarz#1387). Any other kind is out of
+  local, which it computed itself where the local was assigned. Any other kind is out of
   range, whatever the Rust checker made of the test: a type parameter
-  (the run time does not test it, and the translator replaces a
-  method's by an instance's argument), `Shareable` and a class object's
+  (the run time does not test it), `Shareable` and a class object's
   type (the model's `Object`), `Void` (the model's `Nil`), a
   `shareable` procedure type among a generic class's arguments (the
   model's procedure type), any of these in the receiver's type of a
@@ -433,7 +431,8 @@ stricter, not unsound.
   generic class with arguments (the Rust checker allows it where the
   static type fixes them). `targets/` holds one program per kind, each
   saying on its first line what the translator must answer, which
-  `conformance.sh` checks.
+  `conformance.sh` checks (and `generic_methods.qz`, the corpus's
+  program on generic methods, kept there until they are in range).
   Out of range too: tuple types of more than six members, destructuring, array and tuple
   patterns, `as`. `Set`, `Hash` and `Range`, which the run time also
   tests by their elements, have no such rule in the model yet: a test
@@ -589,20 +588,15 @@ stricter, not unsound.
   statically, as Quarz's `super` (design §20); a bare one passes the
   method's parameters. Out of range: a target in a module, a built-in
   target, `super` in a class method or with a block.
-  A generic method (its own type parameters) is translated once for each
-  instantiation the checker gave its calls (`calls[id].type_args` in the
-  tree, taken as given): a copy `name@t<i>` with the type parameters
-  bound, in each class that has a method of its model name (design §21).
-  A limitation, not yet closed: the model's verdict on such a method is
-  "sound for the instantiations the program makes", not "for every
-  argument within the bounds" as the Rust checker's must be. In a copy
-  a call on a value of a bounded parameter's type is resolved on the
-  argument's class, where the Rust checker resolves it on the bound, so
-  the model can type its result more narrowly and agree where the Rust
-  checker's obligation fails.
-  Out of range: a call checked more than once (with different types) or
-  on a union receiver (the tree keeps one instantiation), an open
-  instantiation, a generic method with a default.
+  A generic method of the program's (its own type parameters) is out
+  of range, with its calls: the model has no method type parameters.
+  (Until quarz#1387 the translator made a copy for each instantiation
+  the checker gave its calls, design §21. The model then checked the
+  body at each instance, where the Rust checker checks it once with the
+  parameter abstract: `def id[T](x: T) -> T = 1` called on an `Int`
+  passed as `-> Int = 1`, so the verdict was about the instances the
+  program makes and could agree where the Rust checker's obligation
+  fails. They return when the model has method type parameters.)
   A block pass to a built-in (design §22): `&:name` is the block calling
   the method the name finds on the block parameter's class (the
   program's by its model name, so by dispatch; a built-in one a built-in

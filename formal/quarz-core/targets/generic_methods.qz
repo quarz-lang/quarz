@@ -1,6 +1,9 @@
-# Generic methods (design §21): each instantiation the checker gave a call
-# has a copy with the type parameters bound, checked as such; an override
-# has its copies too, so a call through the base type dispatches as usual.
+# expect: out of range: a generic method
+# (This was corpus/generic_methods.qz, translated as a copy for each
+# instantiation until quarz#1387. Kept here whole: it goes back to
+# corpus/ when the model has method type parameters.)
+# Generic methods: an instantiation for each call, an override with its
+# own, a call through the base type dispatching as usual.
 class Box
   def wrap[T](x: T) -> Array[T] = [x]
   def pick[T](a: T, b: T, first: Bool) -> T = first ? a : b
