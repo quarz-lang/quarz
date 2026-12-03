@@ -4120,6 +4120,69 @@ fn closures_that_may_run_later_in_more_places() {
     );
 }
 
+/// #1399: a body a `retry` runs again is checked as a loop's body: what
+/// it and its clauses assign is widened before it. Over where the local is
+/// assigned (the body, the clause, an inner `begin`'s `ensure`, a `while`
+/// in the body, a field in `initialize`) × where it is read (the body's
+/// start, the clause, `else`, `ensure`, after the `begin`), the read
+/// `y: Nil = x` is refused wherever an earlier run may have assigned an
+/// `A`; without the `retry` the body's start still sees `nil`.
+#[test]
+fn a_retried_body_widens_what_it_assigns() {
+    let assigns = [
+        ("x = A.new\n", ""),
+        ("", "x = A.new\n"),
+        ("begin\np 1\nensure\nx = A.new\nend\n", ""),
+        ("m = 0\nwhile m < 1\nm += 1\nx = A.new\nend\n", ""),
+    ];
+    for (in_body, in_clause) in assigns {
+        let prog = |read_start: &str, read_clause: &str, retry: &str| {
+            format!(
+                "class A\nend\ndef f -> Int\nx: A? = nil\nn = 0\nbegin\nn += 1\n{read_start}{in_body}raise \"e\" if n < 2\nrescue\n{read_clause}{in_clause}{retry}\nend\n0\nend\n"
+            )
+        };
+        let read = "y: Nil = x\n";
+        // At the body's start: refused only because of the retry.
+        err(&prog(read, "", "retry"), "Nil");
+        ok(&prog(read, "", "p 0"));
+    }
+    // In the clause, after an assignment in the clause on an earlier run.
+    err(
+        "class A\nend\ndef f -> Int\nx: A? = nil\nn = 0\nbegin\nn += 1\nraise \"e\" if n < 3\nrescue\ny: Nil = x\nx = A.new\nretry\nend\n0\nend\n",
+        "Nil",
+    );
+    ok("class A\nend\ndef f -> Int\nx: A? = nil\nn = 0\nbegin\nn += 1\nraise \"e\" if n < 3\nrescue\ny: Nil = x\nx = A.new\nend\n0\nend\n");
+    // In `else`, `ensure` and after the `begin`, assigned only in the
+    // clause: a later run's body ends normally with what an earlier
+    // clause assigned.
+    for (read_else, read_ensure, read_after) in [
+        ("y: Nil = x\n", "", ""),
+        ("", "y: Nil = x\n", ""),
+        ("", "", "y: Nil = x\n"),
+    ] {
+        let prog = |retry: &str| {
+            format!(
+                "class A\nend\ndef f -> Int\nx: A? = nil\nn = 0\nbegin\nn += 1\nraise \"e\" if n < 2\nrescue\nx = A.new\n{retry}\nelse\n{read_else}p 1\nensure\n{read_ensure}p 2\nend\n{read_after}0\nend\n"
+            )
+        };
+        err(&prog("retry"), "Nil");
+    }
+    // `else` without the retry: the clause did not run before it.
+    ok("class A\nend\ndef f -> Int\nx: A? = nil\nn = 0\nbegin\nn += 1\nraise \"e\" if n < 2\nrescue\nx = A.new\nelse\ny: Nil = x\nend\n0\nend\n");
+    // A field `initialize` assigns, read at the body's start.
+    err(
+        "class A\nend\nclass C\n  @x: A?\n  def initialize\n    @x = nil\n    n = 0\n    begin\n      n += 1\n      y: Nil = @x\n      @x = A.new\n      raise \"e\" if n < 2\n    rescue\n      retry\n    end\n  end\nend\n",
+        "Nil",
+    );
+    // A `retry` of an inner `begin` runs the inner body again, not the
+    // outer: the outer body's assignment before it is not an earlier run.
+    ok("class A\nend\ndef f -> Int\nx: A? = nil\nn = 0\nbegin\ny: Nil = x\nx = A.new\nbegin\nn += 1\nraise \"e\" if n < 2\nrescue\nretry\nend\nend\n0\nend\n");
+    err(
+        "class A\nend\ndef f -> Int\nx: A? = nil\nn = 0\nbegin\nbegin\nn += 1\ny: Nil = x\nraise \"e\" if n < 2\nrescue\nx = A.new\nretry\nend\nend\n0\nend\n",
+        "Nil",
+    );
+}
+
 #[test]
 fn inheritance_cycles_are_errors() {
     err(

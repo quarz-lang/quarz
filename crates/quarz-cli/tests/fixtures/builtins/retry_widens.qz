@@ -1,0 +1,129 @@
+# A body a `retry` runs again sees, on the later run, what the earlier run
+# assigned (#1399): the checker widens what the body and its clauses
+# assign before the body, as for a loop's body. Each cell reads `x` where
+# an earlier run may have assigned it, and prints `nil` on the first run
+# and the `A` on the later one. Cells: where it is assigned (the body, the
+# clause, an inner `begin`'s `ensure`, a `while` in the body, a field in
+# `initialize`) × where it is read (the body's start, the clause, `else`,
+# `ensure`, after the `begin`); a `retry` of an inner `begin`, which runs
+# only the inner body again. (A `retry` in a block is refused: it must be
+# directly in a clause.)
+class A
+  def take(n: Int) -> String = "A:#{n}"
+end
+
+def body_at_start -> Void
+  x: A? = nil
+  n = 0
+  begin
+    n += 1
+    p x&.take(n)
+    x = A.new
+    raise "e" if n < 2
+  rescue
+    retry
+  end
+end
+body_at_start
+
+def clause_in_clause -> Void
+  x: A? = nil
+  n = 0
+  begin
+    n += 1
+    raise "e" if n < 3
+  rescue
+    p x&.take(n)
+    x = A.new
+    retry
+  end
+end
+clause_in_clause
+
+def clause_at_start_else_ensure_after -> Void
+  x: A? = nil
+  n = 0
+  begin
+    n += 1
+    p x&.take(n)
+    raise "e" if n < 2
+  rescue
+    x = A.new
+    retry
+  else
+    p x&.take(n + 10)
+  ensure
+    p x&.take(n + 20)
+  end
+  p x&.take(n + 30)
+end
+clause_at_start_else_ensure_after
+
+def inner_ensure_at_start -> Void
+  x: A? = nil
+  n = 0
+  begin
+    n += 1
+    p x&.take(n)
+    begin
+      raise "e" if n < 2
+    ensure
+      x = A.new
+    end
+  rescue
+    retry
+  end
+end
+inner_ensure_at_start
+
+def while_at_start -> Void
+  x: A? = nil
+  n = 0
+  begin
+    n += 1
+    p x&.take(n)
+    m = 0
+    while m < 1
+      m += 1
+      x = A.new
+    end
+    raise "e" if n < 2
+  rescue
+    retry
+  end
+end
+while_at_start
+
+class C
+  @x: A?
+  def initialize
+    @x = nil
+    n = 0
+    begin
+      n += 1
+      p @x&.take(n)
+      @x = A.new
+      raise "e" if n < 2
+    rescue
+      retry
+    end
+  end
+end
+C.new
+
+def inner_retry -> Void
+  x: A? = nil
+  n = 0
+  begin
+    p x&.take(0)
+    x = A.new
+    begin
+      n += 1
+      p x.take(n)
+      raise "e" if n < 2
+    rescue
+      retry
+    end
+  end
+end
+inner_retry

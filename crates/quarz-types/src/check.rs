@@ -9975,7 +9975,13 @@ impl Checker {
                     .any(|(name, method)| self.bang_may_assign(name, method))
         }) as u32;
         self.env.loop_exits.ensures += ensures;
-        // A body a rescue retries runs again, as a loop's does.
+        // A body a rescue retries runs again, as a loop's does: what the
+        // body and its clauses assign is widened before the body, as a
+        // loop's body is (`widen_assigned`; a clause's own variable is not
+        // the outer local), and closures made there are prescanned (#1399).
+        // (`mentions_retry` also sees a `retry` of a `begin` nested in a
+        // clause, which retries that one: this one is then widened too,
+        // which only narrows less.)
         if block.rescues.iter().any(|r| Self::mentions_retry(&r.body)) {
             self.prescan_repeated(
                 block
@@ -9984,6 +9990,10 @@ impl Checker {
                     .chain(block.rescues.iter().flat_map(|r| r.body.iter())),
                 false,
             );
+            self.widen_assigned(&block.body);
+            for r in &block.rescues {
+                self.widen_assigned_except(&r.body, r.var.as_deref());
+            }
         }
         let before = self.snapshot();
         let bt = self.check_body(&block.body, expected);
