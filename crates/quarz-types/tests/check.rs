@@ -4237,6 +4237,12 @@ fn a_retried_body_widens_what_it_assigns() {
     ] {
         ok(&format!("{pre}def f -> Int\nx: A? = nil\nn = 0\ns = 0\nbegin\nn += 1\n{read}{arm}raise \"e\" if n < 2\nrescue\nretry\nend\ns\nend\n"));
     }
+    // A field's own `foo!` (its type has it) rebinds nothing, in
+    // `initialize` or elsewhere; nor does any bang outside `initialize`,
+    // where a field cannot be assigned (#1406's review: g01, g02, g03).
+    ok("class Out\n  var @n: Int\n  def initialize; @n = 0; end\n  def write!(s: String) -> Int\n    @n += s.size\n    @n\n  end\n  def n -> Int = @n\nend\nclass Log\n  @out: Out?\n  @items: Array[String]\n  def initialize(out: Out?, items: Array[String])\n    @out = out\n    @items = items\n  end\n  def flush -> Int\n    if @out\n      @items.each { |i| @out.write!(i) }\n      return @out.n\n    end\n    0\n  end\n  def flush2 -> Int\n    return 0 if @out.nil?\n    i = 0\n    while i < @items.size\n      @out.write!(@items[i])\n      i += 1\n    end\n    @out.n\n  end\n  def ok? -> Bool = !@out.nil? && @out.write!(\"x\") > 0 && @out.n > 0\nend\np Log.new(Out.new, [\"a\", \"bc\"]).flush\np Log.new(Out.new, [\"a\", \"bc\"]).flush2\np Log.new(Out.new, [\"a\", \"bc\"]).ok?\np Log.new(nil, [\"a\"]).flush\n");
+    ok("class Out\n  var @n: Int\n  def initialize; @n = 0; end\n  def write!(s: String) -> Int\n    @n += s.size\n    @n\n  end\n  def n -> Int = @n\nend\nclass Log\n  @out: Out?\n  def initialize(out: Out?, items: Array[String])\n    @out = out\n    if @out\n      items.each { |i| @out.write!(i) }\n      p @out.n\n    end\n  end\nend\nLog.new(Out.new, [\"a\", \"bc\"])\n");
+    ok("class Out\n  var @n: Int\n  def initialize; @n = 0; end\n  def write!(s: String) -> Int\n    @n += s.size\n    @n\n  end\n  def n -> Int = @n\nend\ndef flush(out0: Out?, items: Array[String]) -> Int\n  out = out0\n  return 0 if out.nil?\n  items.each { |i| out.write!(i) }\n  out.n\nend\np flush(Out.new, [\"a\", \"bc\"])\n");
     // The cost, as for a loop: a retried body widens to the declared type,
     // so a nilable local assigned there is nilable at the body's start
     // (declare it `x: A`, or test it before use).

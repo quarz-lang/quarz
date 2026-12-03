@@ -876,6 +876,12 @@ struct Assigned {
     /// The fields assigned (`@x = v`), and whether a `super` was seen
     /// (in `initialize`, it assigns the inherited fields).
     ivars: HashSet<String>,
+    /// The fields a bang is called on (`@x.foo!`), with the method: an
+    /// assignment only in `initialize`, the one place a field is assigned
+    /// (elsewhere an immutable field cannot be rebound and a `var` field is
+    /// never narrowed), and only when the field's type has no `foo!`;
+    /// read with `Checker::fields_assigned`.
+    ivar_bangs: Vec<(String, String)>,
     supers: bool,
     /// Where the first `super` is (`Checker::first_super`).
     super_span: Option<Span>,
@@ -985,6 +991,14 @@ impl Assigned {
                 .map(|p| a.counts.get(p).copied().unwrap_or(0))
                 .collect();
             let bangs = a.bangs.len();
+            // (A keyword-only parameter's default runs when the block
+            // does, in its scope; no other parameter takes one, the
+            // parser's `refuse_defaults`.)
+            for p in &block.params.list {
+                if let Some(d) = &p.default {
+                    Checker::assigned_names_expr(d, a);
+                }
+            }
             Checker::assigned_names_scope(&block.body, a);
             for (p, before) in params.iter().zip(counts) {
                 if a.counts.get(p).copied().unwrap_or(0) > before
@@ -6778,13 +6792,11 @@ impl Checker {
                                     out.repeated.insert(name.clone());
                                 }
                             }
-                            // `@x.foo!` may rebind the field `@x` (in
-                            // `initialize`, or a `var` field), #1406: counted
-                            // as an assignment of it whatever the field's
-                            // type has (an over-approximation: a `foo!` of
-                            // its own only un-narrows the field).
+                            // `@x.foo!` may rebind the field `@x` in
+                            // `initialize` (#1406), when the field's type
+                            // has no `foo!` (`Checker::fields_assigned`).
                             ExprKind::IVar(name) => {
-                                out.ivars.insert(name.clone());
+                                out.ivar_bangs.push((name.clone(), call.name.clone()));
                             }
                             _ => {}
                         }
@@ -7173,14 +7185,49 @@ impl Checker {
     /// not narrowed from here on; a `super` there assigns the inherited
     /// ones.
     fn widen_fields(&mut self, assigned: &Assigned) {
-        for name in &assigned.ivars {
-            self.env.ivar_narrow.remove(name);
+        for name in self.fields_assigned(assigned) {
+            self.env.ivar_narrow.remove(&name);
         }
         if assigned.supers && self.env.in_initialize {
             for name in self.inherited_fields() {
                 self.env.ivar_narrow.remove(&name);
             }
         }
+    }
+
+    /// The fields the code scanned into `assigned` may assign: those it
+    /// assigns, and in `initialize` those a bang rebinds (the field's type
+    /// has no such method, as `bang_may_assign` decides for a local).
+    fn fields_assigned(&self, assigned: &Assigned) -> HashSet<String> {
+        let mut out = assigned.ivars.clone();
+        if self.env.in_initialize {
+            for (name, method) in &assigned.ivar_bangs {
+                if self.field_bang_may_assign(name, method) {
+                    out.insert(name.clone());
+                }
+            }
+        }
+        out
+    }
+
+    /// `bang_may_assign` for a field of the class being checked: whether
+    /// some member of its declared type (not `nil`) has no `method`.
+    fn field_bang_may_assign(&self, name: &str, method: &str) -> bool {
+        let Some(cid) = self.env.class_id else {
+            return true;
+        };
+        let Some((field, _)) = self.world.find_field(cid, name) else {
+            return true;
+        };
+        let t = self.infer.resolve(&field.ty);
+        let members = match &t {
+            Type::Union(ms) => ms.clone(),
+            t => vec![t.clone()],
+        };
+        let nil = self.world.nil();
+        members
+            .iter()
+            .any(|m| *m != nil && self.world.lookup_methods(m, method).is_empty())
     }
 
     /// The names of the fields the current method's owner inherits (which
@@ -7215,14 +7262,15 @@ impl Checker {
         } else {
             Vec::new()
         };
-        if assigned.names.is_empty() && assigned.ivars.is_empty() && inherited.is_empty() {
+        let fields = self.fields_assigned(&assigned);
+        if assigned.names.is_empty() && fields.is_empty() && inherited.is_empty() {
             return facts;
         }
         facts
             .into_iter()
             .filter(|(key, _)| match key {
                 VarKey::Local(n) => !assigned.names.contains(n),
-                VarKey::IVar(n) => !assigned.ivars.contains(n) && !inherited.contains(n),
+                VarKey::IVar(n) => !fields.contains(n) && !inherited.contains(n),
             })
             .collect()
     }
@@ -10081,7 +10129,10 @@ impl Checker {
         let ensures = block.ensure.as_ref().is_some_and(|e| {
             let mut assigned = Assigned::default();
             Self::assigned_names(e, &mut assigned);
+            // (Fields too, #1406's review: a `break` through it leaves
+            // with what it assigns to them as well.)
             !assigned.names.is_empty()
+                || !self.fields_assigned(&assigned).is_empty()
                 || assigned
                     .bangs
                     .iter()
