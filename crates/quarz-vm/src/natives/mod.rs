@@ -1370,6 +1370,9 @@ mod compile_time_tests {
         "check_gated_key",
         // (For the message of a TypeError; the methods are given by id.)
         "among_method",
+        // (#1333's count: writes the name a call by name was made with to
+        // the report, `quarz_ir::by_name`; it dispatches nothing.)
+        "count_by_name",
     ];
 
     /// Each line of the tables names natives that exist (with the
