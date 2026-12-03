@@ -3321,6 +3321,65 @@ impl<'a> FnBuilder<'a> {
         }
     }
 
+    /// The method to call for `methods`, what the checks of one call (or a
+    /// compound assignment's operator) found, when they are overloads of
+    /// one native of the name `name` the instruction sends (#1333's
+    /// conflict (a)): every one of that name and a native, none an
+    /// extension's, of one owner and one `native_key` that is not an
+    /// overload's own (`quarz_ir::OVERLOAD_KEYS`), and no method of the
+    /// name on the owner or an extension of it that is not such a native.
+    /// The native tells the overloads apart from the values' classes or
+    /// contents, which `quarz-cli`'s `builtins.rs` guards (#1339); the
+    /// first found is the one named (the result check accepts the union
+    /// of the overloads' results, `RtMethod::result_union`). `None` for
+    /// anything else, which stays a call by name.
+    fn one_native(&self, name: &str, methods: &[MethodId]) -> Option<MethodId> {
+        let first = *methods.first()?;
+        let f = self.world.method(first);
+        // (Every method is of the name the instruction sends: a compound
+        // assignment's node may record its writer's or its reader's,
+        // #1415's review.)
+        if methods.iter().any(|m| self.world.method(*m).name != name) {
+            return None;
+        }
+        let key = f.native_key(self.world);
+        // (An overload's own native, `quarz_ir::OVERLOAD_KEYS`.)
+        if quarz_ir::OVERLOAD_KEYS
+            .iter()
+            .any(|(_, _, own)| *own == key)
+        {
+            return None;
+        }
+        let name = f.name.clone();
+        let (owner, singleton) = (f.owner, f.singleton);
+        let native_here = |m: MethodId| {
+            let i = self.world.method(m);
+            i.is_native
+                && i.extension.is_none()
+                && i.owner == owner
+                && i.singleton == singleton
+                && i.native_key(self.world) == key
+        };
+        if !methods.iter().all(|m| native_here(*m)) {
+            return None;
+        }
+        let class = self.world.class(owner);
+        let table = if singleton {
+            &class.singleton_methods
+        } else {
+            &class.methods
+        };
+        let others_native = table
+            .get(&name)
+            .is_none_or(|ms| ms.iter().all(|m| native_here(*m)));
+        let extended = self
+            .world
+            .extensions
+            .iter()
+            .any(|e| e.target == owner && e.methods.contains_key(&name));
+        (others_native && !extended).then_some(first)
+    }
+
     fn conflict_of(&self, id: u32) -> bool {
         match self.record_for {
             Some((r, rec)) if r == id => rec.conflict,
@@ -3559,9 +3618,33 @@ impl<'a> FnBuilder<'a> {
     /// for each member and calls its method: an extension's, active where
     /// the call is, would not be found by name at run time, nor through
     /// a common ancestor's method.
-    fn emit_call(&mut self, id: u32, inst: Inst) {
+    fn emit_call(&mut self, id: u32, mut inst: Inst) {
         let base = self.class_object_base(id);
         let conflict = self.conflict_of(id);
+        // Checks that found overloads of one native (#1333's conflict (a)):
+        // that native, which tells them apart from the values.
+        if conflict && base.is_none() && self.record_for.is_none_or(|(r, _)| r != id) {
+            let sent = match &inst {
+                Inst::Call {
+                    kind: CallKind::Send(n),
+                    ..
+                } => Some(n.clone()),
+                Inst::Call {
+                    kind: CallKind::Method(m),
+                    ..
+                } => Some(self.world.method(*m).name.clone()),
+                _ => None,
+            };
+            if let Some(m) = sent.and_then(|n| {
+                (self.out.union_methods.get(&id)).and_then(|ms| self.one_native(&n, ms))
+            }) {
+                if let Inst::Call { kind, .. } = &mut inst {
+                    *kind = CallKind::Method(m);
+                }
+                self.emit(inst);
+                return;
+            }
+        }
         if conflict && base.is_none() {
             let name = match &inst {
                 Inst::Call {
@@ -5644,7 +5727,35 @@ impl<'a> FnBuilder<'a> {
                 // allows and records no method for: by name, as a union
                 // variable's, until #1333's PR 3b gives them one.)
                 let natives_varied = method.is_none() && FastOp::from_name(&name).is_some();
+                // (Overloads of one native: that native, as a call, never
+                // the typed `BinOp`, #1333's conflict (a).)
+                let one = if method.is_none() {
+                    (self.out.op_operator_methods.get(&e.id))
+                        .and_then(|ms| self.one_native(&name, ms))
+                } else {
+                    None
+                };
                 let v = match FastOp::from_name(&name) {
+                    _ if one.is_some() && !by_type => {
+                        let dst = self.reg();
+                        self.emit(Inst::Call {
+                            dst,
+                            kind: CallKind::Method(one.expect("checked")),
+                            recv: Some(current),
+                            args: vec![rhs],
+                            splat: false,
+                            kw: Vec::new(),
+                            kw_splat: None,
+                            block: None,
+                            own_block: false,
+                            moved: 0,
+                            kw_moved: 0,
+                            recv_classes: None,
+                            recv_class_objects: None,
+                            on_self: false,
+                        });
+                        dst
+                    }
                     _ if by_type || natives_varied => {
                         let dst = self.reg();
                         self.note_by_name(e.id, &name, crate::by_name::ByName::OpOperator);

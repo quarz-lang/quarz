@@ -1,0 +1,30 @@
+# Checks of one call (a block checked once per type) that found
+# overloads of one native: that native, which tells them apart from the
+# values, is called, never by name and never through the typed operator
+# (#1333's conflict (a)): `Int#+(Int)` and `Int#+(Float)`, a compound
+# operator on a `Float`, a class method native told apart by its
+# argument's contents (`Random.rand`), `Integer` mixes. Each result is the
+# overload's, which the native's result check accepts as one of the
+# overloads' (`RtMethod::result_union`, a class method's too).
+def pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [3, 2] : [1.5]
+# A call per type: Int#+(Int) and Int#+(Float), results Int and Float.
+pk(1).each { |x| z = 7; p(z + x, z - x, z * x, z ** 1, z <=> x, z == x) }
+pk(0).each { |x| z = 7; p(z + x, z - x, z * x, z ** 1, z <=> x, z == x) }
+# A compound operator per type, on a Float and on an Int.
+pk(1).each { |x| y = 2.5; y += x; y -= x; y *= x; y **= x; p y }
+pk(0).each { |x| y = 2.5; y += x; y -= x; y *= x; y **= x; p y }
+pk(1).each { |x| w = 7; p(w + x) }
+pk(0).each { |x| w = 7; p(w + x) }
+# A class method native told apart by values (#1366's q01).
+def pr(i: Int) -> Array[Range[Int]] | Array[Range[Float]] = i > 0 ? [1..3] : [1.0..2.0]
+pr(1).each { |r| p(Random.rand(r) < 99) }
+pr(0).each { |r| p(Random.rand(r) < 99) }
+# Integer mixes.
+def pi(i: Int) -> Array[Int] | Array[Integer] = i > 0 ? [3] : [2.to_integer ** 70]
+pi(1).each { |x| q = 5.to_integer; p(q + x) }
+pi(0).each { |x| q = 5.to_integer; p(q + x) }
+# A nested class's native (`Bytes::Secret.of`, its key `Bytes::Secret.of`):
+# one native too, over `Bytes` and `Bytes::Builder` (#1415's review `k01`;
+# main: "undefined method `of` for Type").
+def bbs(i: Int) -> Array[Bytes] | Array[Bytes::Builder] = i > 0 ? ["sec".encode] : [Bytes::Builder.new << 65]
+2.times { |i| bbs(i).each { |x| k = Bytes::Secret.of(x); p k.class } }
