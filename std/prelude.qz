@@ -8182,8 +8182,9 @@ module Kernel
   # standard output (flushing standard output first).
   native def warn(*args: Object) -> Void
   # Runs the block again and again, until a `break` (or a `return` or an
-  # exception) leaves it. A [StopIteration] raised in the block ends the
-  # loop, so `loop { e.next }` stops at the end of an enumerator. As no
+  # exception) leaves it. A [StopIteration] raised in the block is an
+  # exception like any other, which leaves the loop and goes on: drain an
+  # enumerator with `each`, or `rescue StopIteration` around the loop. As no
   # loop does, it neither lets other tasks run nor checks for a
   # cancellation by itself: one that only computes calls [Task.yield].
   #

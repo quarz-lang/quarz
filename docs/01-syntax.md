@@ -462,7 +462,7 @@ Different from Ruby:
 - Truthiness is as in Ruby: only `nil` and `false` are falsy. However, a condition that is known from its type to be always true / always false (`if 3`, `if some_int`) produces a warning.
 - Variable types are narrowed by `while` and `if` conditions ([02-types.md](02-types.md) §6).
 - `break v` in a `while`/`until` loop ends it with the value `v`: the loop's type is `Nil` (its value when the condition ends it) joined with the types of its breaks, and a loop with no normal exit (`while true`) has only the breaks' types (`Nothing` without any).
-- `break v` in a block ends the call that the block was given to, with the value `v`: the call's type includes the types of its block's breaks (`xs.map! { break v }`, which is `xs = xs.map { break v }`, stores `v`). `loop { }` without a `break` never returns; with one, it may also end with `nil` at a `StopIteration`. `break` and `next` in a block or a lambda leave it, not a loop around it; `break` in a lambda is an error (use `next` or `return`).
+- `break v` in a block ends the call that the block was given to, with the value `v`: the call's type includes the types of its block's breaks (`xs.map! { break v }`, which is `xs = xs.map { break v }`, stores `v`). `loop { }` ends only by a `break` (or a `return` or an exception leaving it), never at a `StopIteration`, which propagates as any exception (#1400): without a `break` it never returns, and with one its value is the breaks' values. `break` and `next` in a block or a lambda leave it, not a loop around it; `break` in a lambda is an error (use `next` or `return`).
 
 ### `for` comprehensions
 

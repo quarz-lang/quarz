@@ -3474,13 +3474,16 @@ fn breaks_inside_expressions_and_blocks() {
         "while true\n  f = ->(x: Int) -> Int { break }\nend",
         "`break` outside of a loop or block",
     );
-    // A block's `break` gives the call its value.
-    // `loop` also ends, with nil, at a StopIteration.
+    // A block's `break` gives the call its value. `loop` ends only by a
+    // `break`, never at a StopIteration (#1400): its value is the breaks'.
+    ok("x = loop do\n  break 5\nend\np x + 1");
+    ok("x = loop do\n  break 5\nend\np x + 1 if x");
     err(
-        "x = loop do\n  break 5\nend\np x + 1",
+        "x = loop do\n  break 5 if gets?\n  break\nend\np x + 1",
         "undefined method `+` for Nil",
     );
-    ok("x = loop do\n  break 5\nend\np x + 1 if x");
+    // Without a `break` it never returns.
+    ok("def f(e: Enumerator[Int]) -> Int\n  loop do\n    p e.next\n  end\nend");
     // A `break` in the block of a `foo!` call skips the store.
     // A `break` in the block of a `foo!` call gives the value stored.
     err(

@@ -15315,14 +15315,12 @@ impl Checker {
         } else {
             ret
         };
-        // `loop { }` without `break` never returns.
+        // `loop { }` ends only by a `break` (never at a `StopIteration`,
+        // #1400): without one it never returns; with one, it has the
+        // breaks' types alone.
         let broken = self.breaking_blocks.get(&expr.id).cloned();
-        if m.name == "loop"
-            && m.owner == self.world.builtin.kernel
-            && call.block.is_some()
-            && broken.is_none()
-        {
-            return Type::Nothing;
+        if m.name == "loop" && m.owner == self.world.builtin.kernel && call.block.is_some() {
+            return broken.unwrap_or(Type::Nothing);
         }
         // A `break` in the block gives the call its value.
         if let Some(t) = broken {
