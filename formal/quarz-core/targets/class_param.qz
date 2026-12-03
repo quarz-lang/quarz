@@ -1,0 +1,18 @@
+# expect: out of range: a test of a param type
+class Us
+  @n: Int
+  def initialize(n: Int)
+    @n = n
+  end
+  def only -> Int = @n + 1
+end
+class Box[T]
+  def m(v: Array[T] | Us) -> Int
+    if v.is_a?(Array[T])
+      v.size
+    else
+      v.only
+    end
+  end
+end
+puts Box[Int].new.m(Us.new(1))

@@ -1,0 +1,23 @@
+# expect: agrees
+class Us
+  @n: Int
+  def initialize(n: Int)
+    @n = n
+  end
+  def only -> Int = @n + 1
+end
+class Box[T]
+  @v: T
+  def initialize(v: T)
+    @v = v
+  end
+  def get -> T = @v
+end
+def f(v: Box[Int] | Us) -> Int
+  if v.is_a?(Box[Int])
+    v.get
+  else
+    v.only
+  end
+end
+puts f(Us.new(1))

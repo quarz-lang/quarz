@@ -1,0 +1,14 @@
+# expect: out of range: a test of a generic class on a receiver that is not a local or a field
+class Box[out T]
+end
+class Foo
+  def get -> Box[Int] | Nil = nil
+end
+def f(x: Foo) -> Int
+  if x.get.is_a?(Box[Int])
+    1
+  else
+    2
+  end
+end
+puts f(Foo.new)

@@ -1,0 +1,9 @@
+# expect: out of range: a test of a Set, a Hash or a Range with arguments
+def f(o: Object) -> Int
+  if o.is_a?(Set[Int])
+    1
+  else
+    2
+  end
+end
+puts f(1)
