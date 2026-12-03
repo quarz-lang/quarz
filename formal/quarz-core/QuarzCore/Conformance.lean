@@ -103,6 +103,12 @@ structure Tables where
   /-- The methods a `super` outside `initialize` reaches (by Rust id): each
   has an alias `name@of<id>` in its class, which nothing overrides. -/
   superTargets : List Nat := []
+  /-- A call on a union receiver (by its node's id) ↦ the checker's table:
+  each tested member's type and its method, in the order the run time
+  tests them (format 9). -/
+  unionCalls : Json := Json.null
+  /-- The calls on a union receiver that go by name at run time. -/
+  unionConflicts : Array Json := #[]
 
 def Tables.cls (T : Tables) (id : Nat) : M Json := do
   match T.classes.find? fun c => (c.getObjValAs? Nat "id").toOption == some id with
@@ -1403,6 +1409,123 @@ partial def fieldsPat (T : Tables) (base : String) (rd : Ty → Expr) (st : Json
 end
 
 
+/-- The kind of each node of a piece of the tree, by its id. -/
+partial def nodeKinds : Json → List (Nat × String)
+  | .obj kvs =>
+    (match (kvs.get? "id").bind (·.getNat?.toOption), kvs.get? "kind" with
+      | some i, some (.obj ks) => (ks.toList.head?.map fun (k, _) => (i, k)).toList
+      | some i, some (.str k) => [(i, k)]
+      | _, _ => []) ++ kvs.toList.flatMap fun (_, v) => nodeKinds v
+  | .arr xs => xs.toList.flatMap nodeKinds
+  | _ => []
+
+/-- A call on a union receiver whose members answer with different
+methods (quarz#1344, design §25): what the run time does with the
+checker's table (`emit_call_by`), a chain of tests of the receiver's
+class, in the table's order, each calling its member's method on the
+receiver as the member's type, and a `TypeError` when none passes.
+The model then checks each test (`testable`: that a value passing the
+class test is of the member's type) and each call.
+- The test is of the class alone, as the table's is (`rt_type`): an
+  entry of an array's or a tuple's type, which the model's test would
+  also test by its elements, is out of range.
+- An entry's method is called as the run time calls it: an extension's
+  by its own name (`name@ext<k>`, static), a class's own by its name on
+  the member's class, where it must be the one the lookup finds (no
+  nearer method of the name), or the entry is out of range.
+- Out of range: a type parameter's entry (the checker keys it by its
+  method's owner class without arguments), a built-in method, a
+  block, keyword arguments, defaults, arguments that are not plain
+  (each branch has its copy). -/
+def unionCall (T : Tables) (id : Nat) (name : String) (recvJ : Json) (recv : Option Expr)
+    (as : List Expr) (tbl : List Json) : CM Expr := do
+  let some r := recv | throw s!"a call of {name} on self as a union"
+  let rty ← T.nodeTy (← nat (← field recvJ "id"))
+  -- (A type parameter among the members: the checker keys its entry by
+  -- its method's owner class, which a non-generic class's entry cannot
+  -- be told from.)
+  if rty.any (·.isParam) then throw s!"a call of {name} on a union with a type parameter"
+  let plain : Expr → Bool := fun x => match x with
+    | .var .. | .self | .nil | .tru | .fls | .int _ | .str _ | .flt _ => true
+    | _ => false
+  unless as.all plain do throw s!"a call of {name} on a union with arguments that are not plain"
+  let (pre, rd) : Option Expr × (Ty → Expr) ← match r with
+    | .var x _ => pure (none, fun t => Expr.var x t)
+    | _ => do
+      let tmp := s!"@u{id}"
+      modify (addLocal · tmp rty)
+      pure (some (Expr.assign tmp r), fun t => Expr.var tmp t)
+  let some eid ← T.classId "TypeError" | throw "no TypeError"
+  let some eq := T.qclass eid | throw "TypeError out of range"
+  let mut chain : Expr := .raise (.prim "new" [] [] [.cls eq []])
+  -- (Each test reads the receiver at what is left of its type: the model
+  -- judges a test against the type its read is given, and checks that
+  -- type against its own narrowing, so a wrong one is refused, not
+  -- believed. What is left is written here as the receiver's type
+  -- without the earlier entries' own types; where the model's narrowing
+  -- leaves less, the test is only judged more strictly.)
+  let atoms ← tbl.mapM fun e => do
+    match ← T.ty (← field e "type") with
+    | [a] => pure a
+    | _ => throw s!"a call of {name} on a union: an entry of several classes"
+  for (e, i) in tbl.zipIdx.reverse do
+    let left := rty.filter fun b => !(atoms.take i).contains b
+    let tj ← field e "type"
+    let mj ← T.method (← nat (← field e "method"))
+    unless (← str (← field tj "t")) == "class" do throw s!"a call of {name} on a union: an entry that is not a class"
+    let cid ← nat (← field tj "id")
+    let cj ← T.cls cid
+    if (← arr (← field tj "args")).size != (← arr (← field cj "type_params")).size then
+      throw s!"a call of {name} on a union: a type parameter's entry"
+    let a ← match ← T.ty tj with
+      | [a] => pure a
+      | _ => throw s!"a call of {name} on a union: an entry of several classes"
+    match a with
+    | .cls k _ => if isElems k then throw s!"a call of {name} on a union: an array's or a tuple's entry"
+    | _ => throw s!"a call of {name} on a union: an entry that is not a class"
+    let owner ← nat (← field mj "owner")
+    if (← field mj "native") == .bool true || !(T.qclass owner).any (· ≥ 2) || T.builtins.contains owner ||
+        T.excIds.contains owner || (← str (← field mj "synth")) != "None" then
+      throw s!"a call of {name} on a union: a built-in or generated method"
+    unless (← arr (← field mj "type_params")).isEmpty do throw s!"a call of a generic method {name}"
+    if (← field mj "singleton") == .bool true then throw s!"a call of {name} on a union: a class method"
+    unless (← field mj "block") == .null do throw s!"a call of {name} on a union: a method with a block"
+    let ps := (← arr (← field mj "params")).toList
+    unless ps.length == as.length do throw s!"a call of {name} on a union leaving or naming parameters"
+    for p in ps do
+      unless (← str (← field p "kind")) == "Positional" do
+        throw s!"a call of {name} on a union: a parameter not positional"
+    -- (A class's own method: the run time's call dispatches on the
+    -- value's class, as the model's call by name does; that the lookup
+    -- from the member's class finds this method is checked here.)
+    -- (A conditional extension's method, valid only under a bound on the
+    -- class's arguments or for some of them: the model has the method
+    -- for every instantiation, so whether it applies is not checked.
+    -- Out of range until the model has a method-level bound.)
+    if let .ok k := (← field mj "extension").getNat? then
+      let some ej := T.extensions.find? fun x => (x.getObjValAs? Nat "id").toOption == some k
+        | throw s!"extension {k}"
+      for tp in ← arr (← field ej "type_params") do
+        unless (← arr (← field tp "bounds")).isEmpty && (← field tp "lower") == .null do
+          throw s!"a call of {name} on a union: a conditional extension's method"
+      for ta in ← arr (← field ej "target_args") do
+        unless (← str (← field ta "t")) == "param" do
+          throw s!"a call of {name} on a union: a conditional extension's method"
+    if (← field mj "extension") == .null then
+      let mut found := false
+      for an in (← arr (← field cj "ancestors")).toList do
+        let aid ← nat (← field an "id")
+        if aid == owner then
+          found := true
+          break
+        let names ← (← arr (← field (← T.cls aid) "method_names")).toList.mapM fun x => str x
+        if names.contains name then break
+      unless found do throw s!"a call of {name} on a union: an entry's method is not the one its class finds"
+    chain := .ite (.isA (rd left) a) (.call (rd [a]) (← T.modelName mj) as) chain
+  pure (match pre with
+    | some p => .seq p chain
+    | none => chain)
+
 mutual
 
 partial def expr (T : Tables) (e : Json) : CM Expr := do
@@ -1568,6 +1691,11 @@ partial def expr (T : Tables) (e : Json) : CM Expr := do
         | .ok t => pure t
         | .error _ => throw "an op-assign not resolved"
       unless (← str (← field target "t")) == "method" do throw "an op-assign not to a method"
+      -- (On a union receiver, by a table or by name: out of range.)
+      if T.unionConflicts.contains (.num id) then throw "an op-assign on a union receiver, by name"
+      if let .ok (.arr tbl) := T.unionCalls.getObjVal? (toString id) then
+        let mids ← tbl.toList.mapM fun e => do nat (← field e "method")
+        if mids.eraseDups.length > 1 then throw "an op-assign on a union receiver"
       let m ← T.method (← nat (← field target "method"))
       let name ← str (← field m "name")
       let mname ← T.modelName m
@@ -2333,6 +2461,22 @@ partial def call (T : Tables) (id : Nat) (c : Json) : CM Expr := do
     return .new q targs ((← args.mapM (expr T)) ++ extra)
   | "method" =>
     let m ← T.method (← nat (← field target "method"))
+    -- A call on a union receiver: by name at run time (out of range), or
+    -- by the checker's table when its members' methods differ.
+    if T.unionConflicts.contains (.num id) then throw s!"a call of {name} on a union that goes by name"
+    if let .ok (.arr tbl) := T.unionCalls.getObjVal? (toString id) then
+      let mids ← tbl.toList.mapM fun e => do nat (← field e "method")
+      -- (Built-in methods only: a built-in call, typed by its
+      -- declaration as on any receiver, below.)
+      let builtin (mid : Nat) : CM Bool := do
+        let mj ← T.method mid
+        let o ← nat (← field mj "owner")
+        pure ((← field mj "native") == .bool true || !(T.qclass o).any (· ≥ 2) || T.builtins.contains o ||
+          T.excIds.contains o)
+      if mids.eraseDups.length > 1 && !(← mids.allM builtin) then
+        if blk != .null || bpass.isSome || !kws.isEmpty then
+          throw s!"a call of {name} on a union with a block or keyword arguments"
+        return ← unionCall T id name recvJ recv (← args.mapM (expr T)) tbl.toList
     -- (On a class's object: its class methods (its metaclass's) or a
     -- built-in one; an included module's, out of range, design §19.)
     let classMeth := (← field m "singleton") == .bool true && (T.metaOf (← nat (← field m "owner"))).isSome
@@ -3285,7 +3429,32 @@ def program (j : Json) : M Program := do
     fun id => (narrowedList.find? (·.1 == id)).map (·.2), selfParam, excIds,
     (j.getObjVal? "op_targets").toOption.getD Json.null,
     (j.getObjVal? "block_results").toOption.getD Json.null, [], ← arr (← field j "extensions"), modCopies,
-    builtIds, metaOf, [], []⟩
+    builtIds, metaOf, [], [], Json.null, #[]⟩
+  let T := { T with
+    unionCalls := (j.getObjVal? "union_calls").toOption.getD Json.null,
+    unionConflicts := ((j.getObjValAs? (Array Json) "union_conflicts").toOption.getD #[]) }
+  -- (A table of differing methods, or a call by name, anywhere but at a
+  -- call or a compound assignment, which the translation handles: a
+  -- block checked for each member, `&:name`, an interpolation. Out of
+  -- range, whatever the translation of that node would make of it.)
+  let tabled : List Nat ← do
+    let mut out : List Nat := T.unionConflicts.toList.filterMap (·.getNat?.toOption)
+    if let .obj kvs := T.unionCalls then
+      for (k, v) in kvs.toList do
+        let ms := ((v.getArr?.toOption.getD #[]).toList.filterMap fun e => (e.getObjValAs? Nat "method").toOption)
+        if ms.eraseDups.length > 1 then out := out ++ k.toNat?.toList
+    pure out
+  unless tabled.isEmpty do
+    let kinds := nodeKinds (Json.arr #[← field j "units", ← field j "definitions",
+      (j.getObjVal? "consts").toOption.getD Json.null, (j.getObjVal? "field_defaults").toOption.getD Json.null])
+    for i in tabled do
+      match kinds.lookup i with
+      | some "OpAssign" => pure ()
+      | some "Call" =>
+        unless ((T.calls.getObjVal? (toString i)).toOption.bind fun c => (c.getObjValAs? String "t").toOption) ==
+            some "method" do
+          throw "a union receiver's table at a call that is not a method's"
+      | k => throw s!"a union receiver's table at a {k.getD "node not found"}"
   -- The program's overloaded names (but `initialize`, which `new` and
   -- `super` take the nearest of).
   let mine ← (← arr (← field j "methods")).toList.filterM fun m => do

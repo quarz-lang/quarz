@@ -10,7 +10,10 @@
 //! different types, the type of an op-assignment's target's current
 //! value (`op_targets`), the result type a block literal declares
 //! (`block_results`, by its call's id), the expansion each `for` was checked as, what each call resolved to and
-//! each constant read names, every class (the
+//! each constant read names, the table of a call on a union receiver
+//! (`union_calls`: each tested member's type and its method, in the order
+//! the run time tests them; `union_conflicts`: the calls that go by name
+//! instead), every class (the
 //! built-in ones included: types refer to classes by id, with the names
 //! of their instance methods and their linearization), and the
 //! methods the units define or call, with their type parameters (and the
@@ -27,7 +30,7 @@ use quarz_types::world::{ClassInfo, TypeParamInfo, World};
 use quarz_types::Checked;
 
 /// The version of the format, bumped when it changes.
-const FORMAT: u32 = 8;
+const FORMAT: u32 = 9;
 
 /// An AST node as JSON, a block's implicit `it` (docs/01 §9) shown as the
 /// parameter it is.
@@ -166,6 +169,7 @@ pub fn tree(checked: &Checked) -> Value {
     let mut op_targets = Map::new();
     let mut block_results = Map::new();
     let mut calls = Map::new();
+    let mut union_calls = Map::new();
     let mut const_targets = Map::new();
     let mut methods: Vec<MethodId> = Vec::new();
     for &id in &ids {
@@ -188,6 +192,18 @@ pub fn tree(checked: &Checked) -> Value {
             }
             calls.insert(id.to_string(), v);
         }
+        // A call on a union receiver: the checker's table as it stands,
+        // the order included (the lowering tests the entries in it).
+        if let Some(table) = out.union_calls.get(&id32) {
+            let entries: Vec<Value> = table
+                .iter()
+                .map(|(t, m)| {
+                    methods.push(*m);
+                    json!({ "type": ty(t), "method": m })
+                })
+                .collect();
+            union_calls.insert(id.to_string(), Value::Array(entries));
+        }
         if let Some(t) = out.const_targets.get(&id32) {
             let (kind, n) = match t {
                 ConstTarget::Const(n) => ("const", *n),
@@ -204,6 +220,7 @@ pub fn tree(checked: &Checked) -> Value {
     // A `for` holds both its expansions; these were checked as `each`,
     // the others as `comprehension` (the other's nodes have no types).
     let for_each = among(&|id| out.for_loops.contains(&id));
+    let union_conflicts = among(&|id| out.union_conflicts.contains(&id));
     let definitions: Vec<Value> = defined
         .iter()
         .zip(defs)
@@ -231,6 +248,8 @@ pub fn tree(checked: &Checked) -> Value {
         "varied_types": varied,
         "for_each": for_each,
         "calls": calls,
+        "union_calls": union_calls,
+        "union_conflicts": union_conflicts,
         "const_targets": const_targets,
         "classes": classes(world),
         "methods": methods.iter().map(|m| method(world, *m)).collect::<Vec<_>>(),
