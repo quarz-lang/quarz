@@ -1915,10 +1915,7 @@ impl World {
                 }
             }
             (Type::Class(c, xs), Type::Class(d, ys)) => {
-                let numeric = |k: ClassId| {
-                    [self.builtin.int, self.builtin.float, self.builtin.integer].contains(&k)
-                };
-                if numeric(*c) && numeric(*d) {
+                if self.numeric_class(*c) && self.numeric_class(*d) {
                     return true;
                 }
                 if !(self.class_is_a(*c, *d) || self.class_is_a(*d, *c)) {
@@ -6441,6 +6438,15 @@ impl World {
             Type::Proc(..) => Type::Class(self.builtin.proc_, Vec::new()),
             _ => t.clone(),
         }
+    }
+
+    /// Whether `c` is one of the numbers whose values compare and equal
+    /// across classes at run time (`Int`, `Float`, `Integer`): their `==`
+    /// and `<=>` natives serve every pair of them, told apart by the
+    /// argument's class. The one definition `may_equal_at` (`1 == 1.0`
+    /// may hold) and a tuple comparison's member pairs (#1365) read.
+    pub fn numeric_class(&self, c: ClassId) -> bool {
+        [self.builtin.int, self.builtin.float, self.builtin.integer].contains(&c)
     }
 
     /// The element type of a tuple used as an array: the join of its

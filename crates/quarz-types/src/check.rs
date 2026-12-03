@@ -4884,18 +4884,10 @@ impl Checker {
                 match reading {
                     TupleReading::Elementwise(ys) => elementwise(self, &ys),
                     TupleReading::AsArray(array) if unbound => {
-                        // (What a failed trial changed is undone: the
-                        // bindings and the counts of refusals an undecided
-                        // bound made, as `resolve_pretyped`'s trial does.)
-                        let saved = self.infer.save();
-                        let refusals = self.world.undecided_refusals.get();
-                        let bound_refusals = self.world.undecided_bound_refusals.get();
-                        if self.coerce(&array, expected) {
+                        // (What a failed trial changed is undone, `trial`.)
+                        if self.trial(|me| me.coerce(&array, expected)) {
                             return true;
                         }
-                        self.infer.restore(saved);
-                        self.world.undecided_refusals.set(refusals);
-                        self.world.undecided_bound_refusals.set(bound_refusals);
                         let tuple = Type::Tuple(xs.clone());
                         self.coerce(&tuple, &eargs[0]) && elementwise(self, &xs)
                     }
@@ -4940,6 +4932,19 @@ impl Checker {
                 self.coerce(&r, &s)
             }
             (Type::Proc(..), Type::Class(eid, _)) => *eid == self.world.builtin.proc_,
+            (Type::Param(p), _) if e.has_vars() => {
+                if self.world.is_subtype(&a, &e) {
+                    return true;
+                }
+                // (`is_subtype`'s arm, binding: a parameter is what one of
+                // its bounds is, #1365.)
+                for b in self.world.param_bounds(*p) {
+                    if self.trial(|me| me.coerce(&b, &e)) {
+                        return true;
+                    }
+                }
+                false
+            }
             (Type::Param(_), _) | (_, Type::Param(_)) => self.world.is_subtype(&a, &e),
             _ => false,
         }
@@ -11665,7 +11670,11 @@ impl Checker {
         self.record(arg.id, &Type::Tuple(rhs.clone()));
         let op = if call.name == "<=>" { "<=>" } else { "==" };
         let spans: Vec<Span> = xs.iter().map(|x| x.span()).collect();
-        self.check_elementwise(op, &lhs, &rhs, &spans);
+        if op == "<=>" {
+            self.check_members_compare(&lhs, &rhs, &spans);
+        } else {
+            self.check_members_equal(&lhs, &rhs, &spans);
+        }
         // The runtime compares arrays element-wise.
         let arr = self.world.array_of(self.world.object());
         if let Some((mid, _)) = self.world.lookup_methods(&arr, &call.name).first() {
@@ -11690,7 +11699,7 @@ impl Checker {
         match &at {
             Type::Tuple(rhs) if rhs.len() == lhs.len() => {
                 let rhs = rhs.clone();
-                self.check_elementwise("<=>", &lhs, &rhs, &vec![arg.span; lhs.len()]);
+                self.check_members_compare(&lhs, &rhs, &vec![arg.span; lhs.len()]);
             }
             _ => self.error(
                 format!(
@@ -11717,7 +11726,11 @@ impl Checker {
         }
     }
 
-    fn check_elementwise(&mut self, op: &str, lhs: &[Type], rhs: &[Type], spans: &[Span]) {
+    /// The members of two tuple literals compared with `==`, position by
+    /// position: each pair by the left member's own `==` (#1365 left `==`
+    /// as it was).
+    fn check_members_equal(&mut self, lhs: &[Type], rhs: &[Type], spans: &[Span]) {
+        let op = "==";
         for ((lt, rt), span) in lhs.iter().zip(rhs.iter()).zip(spans.iter()) {
             let cands = self.world.lookup_methods(lt, op);
             let mut ok = false;
@@ -11752,6 +11765,89 @@ impl Checker {
                 );
             }
         }
+    }
+
+    /// The members of two tuples compared (`<=>`, and so `<`, `<=`, `>`,
+    /// `>=`) position by position (#1365, decided 2026-12-02): each pair
+    /// as the run time compares it (`members_compare`).
+    fn check_members_compare(&mut self, lhs: &[Type], rhs: &[Type], spans: &[Span]) {
+        for ((lt, rt), span) in lhs.iter().zip(rhs.iter()).zip(spans.iter()) {
+            if !self.members_compare(lt, rt) {
+                self.error(
+                    format!(
+                        "cannot compare {} with {} using `<=>`",
+                        self.name(lt),
+                        self.name(rt)
+                    ),
+                    *span,
+                );
+            }
+        }
+    }
+
+    /// Whether a member `lt` of a tuple compares with `rt` as the run time
+    /// compares them, `Array#<=>` calling the left member's `Comparable`
+    /// witness with the right member:
+    /// - two tuples of one length, member by member by this same rule:
+    ///   the run time compares them as the outer pair. This is the direct
+    ///   form of what `World::tuple_reading`'s element-wise arm states
+    ///   (`[A, B]` a `Comparable[[C, D]]`); it cannot be asked as
+    ///   `Comparable[rt]`, which is invariant (#1367), so a `B < A`
+    ///   inheriting `A`'s comparison would be refused against another `B`;
+    /// - two numbers (`numeric`), whose shared `<=>` native compares them
+    ///   across classes: what the run time does, not an approximation;
+    /// - otherwise the left member a `Comparable[X]` for some `X` the right
+    ///   member is a subtype of (a fresh `X`, the trial undone on failure):
+    ///   what a direct `x < y` on one member accepts; another tuple member
+    ///   is read by `World::tuple_reading`.
+    ///
+    /// A member whose own `<=>` is outside `Comparable` is refused: the run
+    /// time's gated comparison never calls it.
+    fn members_compare(&mut self, lt: &Type, rt: &Type) -> bool {
+        let (l, r) = (self.resolve(lt), self.resolve(rt));
+        if let (Type::Tuple(xs), Type::Tuple(ys)) = (&l, &r) {
+            if xs.len() == ys.len() {
+                let (xs, ys) = (xs.clone(), ys.clone());
+                return self.trial(|me| xs.iter().zip(&ys).all(|(x, y)| me.members_compare(x, y)));
+            }
+        }
+        if self.numeric(&l, 0) && self.numeric(&r, 0) {
+            return true;
+        }
+        self.trial(|me| {
+            let x = me.infer.fresh();
+            let comparable = Type::Class(me.world.builtin.comparable, vec![x.clone()]);
+            me.coerce(&l, &comparable) && me.coerce(&r, &x)
+        })
+    }
+
+    /// Whether a value of type `t` is a number at run time: a number class
+    /// (`World::numeric_class`), or a type parameter one of whose bounds is
+    /// (`World::param_bounds`, as `is_subtype` reads a parameter).
+    fn numeric(&self, t: &Type, depth: usize) -> bool {
+        match self.resolve(t) {
+            Type::Class(c, _) => self.world.numeric_class(c),
+            Type::Param(p) if depth < 8 => {
+                (self.world.param_bounds(p).iter()).any(|b| self.numeric(b, depth + 1))
+            }
+            _ => false,
+        }
+    }
+
+    /// `f`, with what it binds undone when it fails: the inference
+    /// variables and the counts of refusals an undecided bound made (as
+    /// the tuple arm of `coerce` does, and `resolve_pretyped`'s trial).
+    fn trial(&mut self, f: impl FnOnce(&mut Self) -> bool) -> bool {
+        let saved = self.infer.save();
+        let refusals = self.world.undecided_refusals.get();
+        let bound_refusals = self.world.undecided_bound_refusals.get();
+        if f(self) {
+            return true;
+        }
+        self.infer.restore(saved);
+        self.world.undecided_refusals.set(refusals);
+        self.world.undecided_bound_refusals.set(bound_refusals);
+        false
     }
 
     fn check_args_blindly(&mut self, call: &Call) {

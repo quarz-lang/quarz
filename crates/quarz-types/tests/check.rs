@@ -2075,6 +2075,138 @@ fn a_tuple_compares_member_by_member_or_as_its_array() {
     ok(&run("def m[T <: Comparable[T]](a: T, b: T) -> T = a < b ? b : a\ndef pair_max[X <: Comparable[X], Y <: Comparable[Y]](a: [X, Y], b: [X, Y]) -> [X, Y] = a < b ? b : a\ndef pm2[X <: Comparable[X], Y <: Comparable[Y]](a: [X, Y], b: [X, Y]) -> [X, Y] = m(a, b)\ndef pm3[X <: Comparable[X], Y <: Comparable[Y]](a: [X, Y], b: [X, Y]) -> [X, Y]? = [a, b].max\ndef pm4[X <: Comparable[X], Y <: Comparable[Y]](a: [X, Y], b: [X, Y]) -> Bool = d(a, b)\nx = [pair_max([1, \"a\"], [1, \"b\"]), pm2([1, \"a\"], [1, \"b\"])]\ny = pm3([1, \"a\"], [1, \"b\"])\nz = pm4([1, \"a\"], [1, \"b\"])\n"));
 }
 
+/// #1365 (decided 2026-12-03, (a)): `coerce` takes a type parameter to
+/// an expected type holding inference variables through its bounds, as
+/// `is_subtype`'s parameter arm does, binding them. The inference matrix:
+/// - bounds: a class including `Comparable[A]` (and its subclass), a
+///   generic class (`Array[Int]`), a module, two bounds (`A & Named`), a
+///   parameter bounded by another;
+/// - expected: `Comparable[U]`, `Enumerable[U]`, `Array[U]`, a union
+///   with a variable (`Array[U]?`);
+/// - results: the variable bound to the bound's argument (`U` = `A`, not
+///   `X`), seen through the result's declared type;
+/// - overloads: a generic overload now applies to a bounded parameter as
+///   to a value of its bound (main took `Object`'s for `X`, the generic
+///   for `B`), and a call ambiguous for the bound is ambiguous for the
+///   parameter too (main took the concrete overload for `X <: B`);
+/// - refused as before: a bound that is no instance of the expected
+///   class, a parameter without bounds, a result typed narrower than the
+///   bound's argument.
+#[test]
+fn a_bounded_parameter_is_inferred_through_its_bounds() {
+    let decls = "class A\n  include Comparable[A]\n  @n: Int\n  def initialize(n: Int)\n    @n = n\n  end\n  def n -> Int = @n\n  def <=>(other: A) -> Int = @n <=> other.n\nend\nclass B < A\nend\nmodule Named\n  def name -> String = \"n\"\nend\nclass C < A\n  include Named\nend\ndef unc[U](c: Comparable[U]) -> U? = nil\ndef firstof[U](xs: Enumerable[U]) -> U? = xs.first\ndef head[U](xs: Array[U]) -> U? = xs.first\ndef headn[U](xs: Array[U]?) -> U? = xs&.first\ndef named[U](x: U) -> String = \"any\"\ndef pick[U](c: Comparable[U]) -> U? = nil\ndef pick(x: Object) -> String = \"object\"\ndef best[U](c: Comparable[U]) -> String = \"generic\"\ndef best(c: B) -> String = \"b\"\n";
+    let run = |body: &str| format!("{decls}{body}");
+    for body in [
+        // Comparable through a class bound, and a subclass's.
+        "def g[X <: A](x: X) -> A? = unc(x)\n",
+        "def g[X <: B](x: X) -> A? = unc(x)\n",
+        "def g[X <: A](x: X) -> Int = unc(x)&.n || 0\n",
+        // Enumerable and Array through a generic class bound.
+        "def g[X <: Array[Int]](x: X) -> Int? = firstof(x)\n",
+        "def g[X <: Array[Int]](x: X) -> Int? = head(x)\n",
+        "def g[X <: Array[Int]](x: X) -> Int? = headn(x)\n",
+        // `Array[Int]` is a `Comparable[Array[Int]]` (by its extension).
+        "def g[X <: Array[Int]](x: X) -> Array[Int]? = unc(x)\n",
+        // Two bounds: the one that fits.
+        "def g[X <: A & Named](x: X) -> A? = unc(x)\n",
+        // A parameter bounded by another, bounded by a class.
+        "def g[Y <: A, X <: Y](x: X) -> A? = unc(x)\n",
+        // A variable alone still binds to the parameter itself.
+        "def g[X <: A](x: X) -> String = named(x)\n",
+        // Overloads: the generic one applies (result `U?` = `A?`).
+        "def g[X <: A](x: X) -> A? = pick(x)\n",
+        // The tuple rule it serves (#1365).
+        "def f[X <: A](a: [X, Int], b: [B, Int]) -> Bool = a < b\n",
+    ] {
+        ok(&run(body));
+    }
+    for (body, msg) in [
+        // The result is the bound's argument, not the parameter.
+        (
+            "def g[X <: A](x: X) -> X? = unc(x)\n",
+            "returns X? but its body has type A?",
+        ),
+        (
+            "def g[X <: A](x: X) -> B? = unc(x)\n",
+            "returns B? but its body has type A?",
+        ),
+        // No bound, or a bound that is no `Comparable`.
+        (
+            "def g[X](x: X) -> Object? = unc(x)\n",
+            "expects Comparable[?",
+        ),
+        (
+            "def g[X <: Named](x: X) -> Object? = unc(x)\n",
+            "expects Comparable[?",
+        ),
+        (
+            "def g[X <: Array[Named]](x: X) -> Object? = unc(x)\n",
+            "expects Comparable[?",
+        ),
+        // `pick`'s generic overload chosen: its result is no `String`.
+        (
+            "def g[X <: A](x: X) -> String = pick(x)\n",
+            "returns String but its body has type A?",
+        ),
+        // As ambiguous as for its bound: `best(B.new(1))` is on main too
+        // (main took `best(c: B)` for `X`, the generic not applying).
+        (
+            "def g[X <: B](x: X) -> String = best(x)\n",
+            "the call of `best` is ambiguous",
+        ),
+        ("x = best(B.new(1))\n", "the call of `best` is ambiguous"),
+    ] {
+        err(&run(body), msg);
+    }
+}
+
+/// #1365 (decided 2026-12-02): a direct comparison of tuples compares
+/// member pairs by the relation the run time goes by, `lt <:
+/// Comparable[rt]` (a tuple member through `World::tuple_reading`), or two
+/// numbers (`World::numeric_class`), whose shared native compares them.
+/// Members: equal, a subtype, unrelated, nilable, nested tuples, numbers
+/// mixed, a `<=>` outside `Comparable` (main panicked: the run time's
+/// gated comparison never calls it); literal and typed, `<` and `<=>`.
+#[test]
+fn a_tuple_comparison_compares_its_members_as_comparables() {
+    let decls = "class A\n  include Comparable[A]\n  @n: Int\n  def initialize(n: Int)\n    @n = n\n  end\n  def n -> Int = @n\n  def <=>(other: A) -> Int = @n <=> other.n\nend\nclass B < A\nend\nclass D\nend\nclass C\n  def <=>(o: D) -> Int = -1\nend\n";
+    let run = |body: &str| format!("{decls}{body}");
+    for body in [
+        "x = [1, \"a\"] < [1, \"b\"]\n",
+        "t: [Int, String] = [1, \"a\"]\nx = t <=> [2, \"b\"]\n",
+        "x = [1, 2.0] <=> [1, 2]\n",
+        "t: [Int, Float] = [1, 2.0]\nu: [Int, Float] = [1, 1.5]\nx = t < u\n",
+        "t: [A, B] = [A.new(1), B.new(2)]\nx = t < [A.new(1), B.new(3)]\n",
+        "t: [[Int, String], Int] = [[1, \"a\"], 1]\nx = t < [[1, \"b\"], 2]\n",
+        // Nested tuples of one length, member by member as the outer pair
+        // (#1377's review): numbers mixed (`b34`, `h10`), a subclass
+        // inheriting its comparison (`c01`).
+        "def f(t: [[Int, Float], Int], u: [[Float, Int], Int]) -> Bool = t < u\n",
+        "t: [[Int, Integer], Int] = [[5, 5], 1]\nu: [[Integer, Int], Int] = [[5, 5], 2]\nx = t < u\n",
+        "def f(t: [[B, B], Int], u: [[B, B], Int]) -> Bool = t < u\n",
+        // A parameter bounded by a number class is a number (`c29`–`c31`).
+        "def f[X <: Int, Y <: Float](t: [X, Y], u: [Y, X]) -> Bool = t < u\n",
+        "def f[X <: Int](t: [X, Int], u: [Float, Int]) -> Bool = t < u\n",
+        "def f[X <: Int](t: [Float, Int], u: [X, Int]) -> Bool = t < u\n",
+    ] {
+        ok(&run(body));
+    }
+    for body in [
+        "a: [[Int, String], Int] = [[1, \"a\"], 1]\nb: [[String, Int], Int] = [[\"a\", 1], 1]\nx = a < b\n",
+        "x: [Int?, Int] = [nil, 1]\ny: [Int?, Int] = [3, 1]\nz = [x, 1] < [y, 1]\n",
+        "t: [C, Int] = [C.new, 1]\nu: [D, Int] = [D.new, 1]\nx = t < u\n",
+        "x = [C.new, 1] <=> [D.new, 1]\n",
+        "t: [A, Int] = [A.new(1), 1]\nu: [A, Int] = [A.new(2), 2]\nx = [t, 1] < [[A.new(1), 1], 1]\ny = [t] <=> [1]\n",
+        // Kept refused (costs, #1377's review): nested tuples of other
+        // lengths whose join does not compare (`b33`, #1360's reading), an
+        // `Array[B]` with `B` comparable through `A` only (`b39`, #1362).
+        "def f(t: [[Int, String], Int], u: [[Int, String, Int], Int]) -> Bool = t < u\n",
+        "def f(t: [Array[B], Int], u: [Array[B], Int]) -> Bool = t < u\n",
+    ] {
+        err(&run(body), "cannot compare");
+    }
+}
+
 /// #1358 (decided 2026-12-02): narrowing by a run-time test decides a
 /// tuple member as its `Array` and a procedure member as a `Proc`
 /// (`World::runtime_reading`), the member as written kept in the branch.

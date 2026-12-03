@@ -1,0 +1,37 @@
+# #1365 (decided 2026-12-03, (a)): a type parameter meets an expected
+# type with inference variables through its bounds, as a value of its
+# bound does. The overload a bounded parameter's call runs is its bound's
+# (main ran `Object`'s for `X`, the generic one for `B`), and the
+# variables bind to the bound's arguments.
+class A
+  include Comparable[A]
+  @n: Int
+  def initialize(n: Int)
+    @n = n
+  end
+  def n -> Int = @n
+  def <=>(other: A) -> Int = @n <=> other.n
+end
+class B < A
+end
+
+def pick[U](c: Comparable[U]) -> String = "generic"
+def pick(x: Object) -> String = "object"
+def least[U](a: Comparable[U], b: U) -> Bool = a < b
+def firstof[U](xs: Enumerable[U]) -> U? = xs.first
+
+def via_a[X <: A](x: X) -> String = pick(x)
+def via_int[X <: Int](x: X) -> String = pick(x)
+def lt[X <: A](x: X, y: B) -> Bool = least(x, y)
+def first_int[X <: Array[Int]](xs: X) -> Int = (firstof(xs) || 0) + 1
+def tuples[X <: A](a: [X, Int], b: [B, Int]) -> Bool = a < b
+
+p pick(B.new(1))
+p via_a(B.new(1))
+p pick(3)
+p via_int(3)
+p lt(B.new(1), B.new(2))
+p lt(A.new(3), B.new(2))
+p first_int([41, 1])
+p tuples([A.new(1), 5], [B.new(1), 6])
+p tuples([B.new(2), 5], [B.new(1), 6])
