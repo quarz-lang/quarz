@@ -3323,7 +3323,8 @@ impl<'a> FnBuilder<'a> {
 
     /// The method to call for `methods`, what the checks of one call (or a
     /// compound assignment's operator) found, when they are overloads of
-    /// one native (#1333's conflict (a)): every one a native, none an
+    /// one native of the name `name` the instruction sends (#1333's
+    /// conflict (a)): every one of that name and a native, none an
     /// extension's, of one owner and one `native_key` that is not an
     /// overload's own (`quarz_ir::OVERLOAD_KEYS`), and no method of the
     /// name on the owner or an extension of it that is not such a native.
@@ -3332,11 +3333,21 @@ impl<'a> FnBuilder<'a> {
     /// first found is the one named (the result check accepts the union
     /// of the overloads' results, `RtMethod::result_union`). `None` for
     /// anything else, which stays a call by name.
-    fn one_native(&self, methods: &[MethodId]) -> Option<MethodId> {
+    fn one_native(&self, name: &str, methods: &[MethodId]) -> Option<MethodId> {
         let first = *methods.first()?;
         let f = self.world.method(first);
+        // (Every method is of the name the instruction sends: a compound
+        // assignment's node may record its writer's or its reader's,
+        // #1415's review.)
+        if methods.iter().any(|m| self.world.method(*m).name != name) {
+            return None;
+        }
         let key = f.native_key(self.world);
-        if key.contains(':') {
+        // (An overload's own native, `quarz_ir::OVERLOAD_KEYS`.)
+        if quarz_ir::OVERLOAD_KEYS
+            .iter()
+            .any(|(_, _, own)| *own == key)
+        {
             return None;
         }
         let name = f.name.clone();
@@ -3613,7 +3624,20 @@ impl<'a> FnBuilder<'a> {
         // Checks that found overloads of one native (#1333's conflict (a)):
         // that native, which tells them apart from the values.
         if conflict && base.is_none() && self.record_for.is_none_or(|(r, _)| r != id) {
-            if let Some(m) = (self.out.union_methods.get(&id)).and_then(|ms| self.one_native(ms)) {
+            let sent = match &inst {
+                Inst::Call {
+                    kind: CallKind::Send(n),
+                    ..
+                } => Some(n.clone()),
+                Inst::Call {
+                    kind: CallKind::Method(m),
+                    ..
+                } => Some(self.world.method(*m).name.clone()),
+                _ => None,
+            };
+            if let Some(m) = sent.and_then(|n| {
+                (self.out.union_methods.get(&id)).and_then(|ms| self.one_native(&n, ms))
+            }) {
                 if let Inst::Call { kind, .. } = &mut inst {
                     *kind = CallKind::Method(m);
                 }
@@ -5706,7 +5730,8 @@ impl<'a> FnBuilder<'a> {
                 // (Overloads of one native: that native, as a call, never
                 // the typed `BinOp`, #1333's conflict (a).)
                 let one = if method.is_none() {
-                    (self.out.op_operator_methods.get(&e.id)).and_then(|ms| self.one_native(ms))
+                    (self.out.op_operator_methods.get(&e.id))
+                        .and_then(|ms| self.one_native(&name, ms))
                 } else {
                     None
                 };

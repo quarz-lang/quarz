@@ -23,3 +23,8 @@ pr(0).each { |r| p(Random.rand(r) < 99) }
 def pi(i: Int) -> Array[Int] | Array[Integer] = i > 0 ? [3] : [2.to_integer ** 70]
 pi(1).each { |x| q = 5.to_integer; p(q + x) }
 pi(0).each { |x| q = 5.to_integer; p(q + x) }
+# A nested class's native (`Bytes::Secret.of`, its key `Bytes::Secret.of`):
+# one native too, over `Bytes` and `Bytes::Builder` (#1415's review `k01`;
+# main: "undefined method `of` for Type").
+def bbs(i: Int) -> Array[Bytes] | Array[Bytes::Builder] = i > 0 ? ["sec".encode] : [Bytes::Builder.new << 65]
+2.times { |i| bbs(i).each { |x| k = Bytes::Secret.of(x); p k.class } }
