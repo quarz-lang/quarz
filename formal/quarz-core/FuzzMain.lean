@@ -10,6 +10,7 @@ def main (args : List String) : IO UInt32 := do
   let mut inits := 0
   let mut boxes := 0
   let mut variance := 0
+  let mut bounded := 0
   let mut ended := 0
   for i in [0:n] do
     let body ← Gen.run (genExpr 5) (i % 30 + 5)
@@ -26,6 +27,7 @@ def main (args : List String) : IO UInt32 := do
       if i % 4 == 1 then inits := inits + 1
       if i % 4 == 2 then boxes := boxes + 1
       if i % 4 == 3 then variance := variance + 1
+      if ((toString (repr P.main.body)).splitOn "\"inc\"").length > 1 then bounded := bounded + 1
       match run P oracle 500 with
       | .stuck =>
         IO.eprintln s!"stuck: {repr P.main.body}\n{repr ((P.methods.find? (·.owner == 4)).map (·.body))}"
@@ -35,5 +37,5 @@ def main (args : List String) : IO UInt32 := do
         IO.eprintln s!"a break out of the program: {repr P.main.body}"
         return 1
       | .timeout => pure ()
-  IO.println s!"{n} programs, {checked} checked ({inits} with a generated initialize, {boxes} with the boxes, {variance} variance scenarios), {ended} of them ended; none stuck"
+  IO.println s!"{n} programs, {checked} checked ({inits} with a generated initialize, {boxes} with the boxes, {variance} variance scenarios, {bounded} with a call of a method with bounds of its own), {ended} of them ended; none stuck"
   return 0

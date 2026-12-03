@@ -52,7 +52,8 @@ theorem Program.checkMethod_typed {mt : Method} (h : P.checkMethod mt = true) :
     ∃ o, Typed ⟨P, mt, false, false, none, none⟩ (mt.params.map (fun (x, t) => (.local x, t)) ++
         (if mt.name == "initialize" then Program.heldEnv P.classes (Ctx.fields ⟨P, mt, false, false, none, none⟩) else []))
       mt.body o ∧
-      (mt.name ≠ "initialize" → o.out = none ∨ o.ty.le P.classes (P.classes.boundsOf mt.owner) mt.ret = true) ∧
+      (mt.name ≠ "initialize" → o.out = none ∨
+        o.ty.le P.classes (Ctx.bounds ⟨P, mt, false, false, none, none⟩) mt.ret = true) ∧
       (mt.name = "initialize" → o.out.all (Ctx.allSet ⟨P, mt, false, false, none, none⟩ ·) = true) := by
   unfold Program.checkMethod at h
   dsimp only at h
@@ -97,13 +98,13 @@ theorem Program.check_wf (h : P.check = true) :
       P.main.params = [] ∧ P.main.block = none ∧
       (P.classes.kindOf P.main.owner ≠ .enumC ∧ P.classes.kindOf P.main.owner ≠ .proc ∧
         P.classes.kindOf P.main.owner ≠ .builtin) ∧
-      P.wfMethod P.main = true ∧
+      P.wfMethod P.main = true ∧ P.wfBounds P.main = true ∧
       ∃ o, Typed ⟨P, P.main, false, false, none, none⟩ [] P.main.body o ∧
         (P.main.name ≠ "initialize" → o.out = none ∨
-          o.ty.le P.classes (P.classes.boundsOf P.main.owner) P.main.ret = true) := by
+          o.ty.le P.classes (Ctx.bounds ⟨P, P.main, false, false, none, none⟩) P.main.ret = true) := by
   simp only [Program.check, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true,
     List.isEmpty_iff, Option.isNone_iff_eq_none, List.mem_range, bne_iff_ne, ne_eq] at h
-  obtain ⟨⟨⟨hc, ⟨⟨⟨⟨⟨⟨⟨hown, hf⟩, hmp⟩, hp⟩, hb⟩, hke⟩, hkp⟩, hkb⟩⟩, hall⟩, hcls⟩ := h
+  obtain ⟨⟨⟨⟨hc, ⟨⟨⟨⟨⟨⟨⟨hown, hf⟩, hmp⟩, hp⟩, hb⟩, hke⟩, hkp⟩, hkb⟩⟩, hall⟩, hcls⟩, hbn⟩ := h
   have hm := hall P.main (List.mem_cons_self ..)
   obtain ⟨o, ho, hret, _⟩ := Program.checkMethod_typed hm.2
   rw [hp] at ho
@@ -116,8 +117,9 @@ theorem Program.check_wf (h : P.check = true) :
   exact ⟨⟨Program.wfClasses_sound hc, fun mt hmt =>
       ⟨(hall mt (List.mem_cons_of_mem _ hmt)).1,
         Program.checkMethod_typed (hall mt (List.mem_cons_of_mem _ hmt)).2⟩,
+      fun mt hmt => hbn mt (List.mem_cons_of_mem _ hmt),
       fun k hk => (hcls k hk).1.1, fun k hk => Program.checkDefaults_typed (hcls k hk).1.2⟩,
-    hown, by simpa using hf, hmp, hp, hb, ⟨hke, hkp, hkb⟩, hm.1, o, ho, hret⟩
+    hown, by simpa using hf, hmp, hp, hb, ⟨hke, hkp, hkb⟩, hm.1, hbn P.main (List.mem_cons_self ..), o, ho, hret⟩
 
 /-- **Soundness** (design §4): a checked program, run with any fuel and
 any oracle giving values of the types asked for, never gets stuck. In
@@ -129,7 +131,7 @@ are what compiled code relies on. (Writes are not checked by `eval`: an
 ill-typed write would show at its read.) -/
 theorem run_sound (h : P.check = true) (horc : OracleOK P orc) (fuel : Nat) :
     run P orc fuel ≠ .stuck := by
-  obtain ⟨hP, hown, hnf, hmp, hpar, hblk, hke, hwfm, o, ho, _⟩ := Program.check_wf h
+  obtain ⟨hP, hown, hnf, hmp, hpar, hblk, hke, hwfm, hwb, o, ho, _⟩ := Program.check_wf h
   have hwf := hP.classes
   simp only [List.isEmpty_iff] at hnf
   simp only [Program.wfMethod, Bool.and_eq_true, decide_eq_true_eq] at hwfm
@@ -149,6 +151,16 @@ theorem run_sound (h : P.check = true) (horc : OracleOK P orc) (fuel : Nat) :
       simp [hk] at hmp
       rw [hmp] at hb
       simp [ClassTable.boundsOf, hk, List.eq_nil_of_length_eq_zero (Nat.le_zero.mp hb)]
+  -- Nor has the top level bounds of its own to hold.
+  have hbmain : Ctx.bounds ⟨P, P.main, false, false, none, none⟩ = [] := by
+    cases hb : P.main.bounds with
+    | none => rw [Ctx.bounds_of_none hb]; exact hbm
+    | some bs =>
+      rw [Ctx.bounds_of_some hb]
+      simp only [Program.wfBounds, hb, Bool.and_eq_true, decide_eq_true_eq] at hwb
+      have := hwb.1.1.1.1
+      simp [ClassTable.variances, hmp] at this
+      exact this
   have hw : WfStore P Λ (s0.alloc names P.main.body.procAssigned).1 := ⟨by simp [Store.alloc, Λ, names, s0],
     by simp [Store.alloc, s0], fun l o ho => by
     have : (s0.alloc names P.main.body.procAssigned).1.objs = [⟨P.main.owner, [], [], []⟩] := rfl
@@ -189,7 +201,7 @@ theorem run_sound (h : P.check = true) (horc : OracleOK P orc) (fuel : Nat) :
           rw [ClassTable.allFieldsAt_length] at this
           simp [hnf] at this⟩,
       ⟨0, rfl, by simp [Store.argsFor, Store.alloc, s0, ClassTable.ancestorArgs_self hwf]⟩, rfl,
-      by show ArgsIn P.classes (P.classes.boundsOf P.main.owner) []; rw [hbm]; exact ArgsIn.nil hwf _,
+      by rw [hbmain]; exact ArgsIn.nil hwf _,
       fun x l hl => (fresh_pins (s := s0) (by simp [s0]) rfl hl).1,
       fun x l hl => (fresh_pins (s := s0) (by simp [s0]) rfl hl).2⟩
     · obtain ⟨j, hj⟩ := hcl x d hd

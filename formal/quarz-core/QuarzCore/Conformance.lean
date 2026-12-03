@@ -3036,12 +3036,12 @@ def accessor (T : Tables) (owner : Nat) (m : Json) : M (Option Method) := do
   unless synth.startsWith "Field" || synth == "DataInit" do return none
   let ret ← T.ty (← field m "ret")
   if synth.startsWith "FieldGet(\"" then
-    pure (some ⟨owner, name, [], ret, none, [], .field (fieldOf "FieldGet(\"") ret⟩)
+    pure (some ⟨owner, name, [], ret, none, [], .field (fieldOf "FieldGet(\"") ret, none⟩)
   else if synth.startsWith "FieldSet(\"" then
     let [p] := (← arr (← field m "params")).toList | throw "a writer's parameters"
     let t ← T.ty (← field p "type")
     pure (some ⟨owner, name, [("v", t)], ret, none, [("v", t)],
-      .setField (fieldOf "FieldSet(\"") (.var "v" t)⟩)
+      .setField (fieldOf "FieldSet(\"") (.var "v" t), none⟩)
   else if synth == "DataInit" then
     -- A `data` type's `initialize`: each field from the parameter of its
     -- name, in order.
@@ -3049,7 +3049,7 @@ def accessor (T : Tables) (owner : Nat) (m : Json) : M (Option Method) := do
       if (← field p "default") == .bool true then throw "a data field with a default"
       pure (← str (← field p "name"), ← T.ty (← field p "type"))
     let bd := ps.foldr (fun (x, t) acc => .seq (.setField x (.var x t)) acc) .nil
-    pure (some ⟨owner, name, ps, [.nil], none, ps, bd⟩)
+    pure (some ⟨owner, name, ps, [.nil], none, ps, bd, none⟩)
   else pure none
 
 /-- A Rust method as a QCore one. -/
@@ -3149,7 +3149,7 @@ def method (T : Tables) (owner : Nat) (m : Json) (d : Json) : M Method := do
       pure (some (← str (← field p "name"), ← T.ty (← field p "type")))
     else pure none
   let bd := ivars.foldr (fun (x, t) b => .seq (.setField x (.var x t)) b) bd
-  pure ⟨owner, name, params, ret, block, ls, bd⟩
+  pure ⟨owner, name, params, ret, block, ls, bd, none⟩
 
 /-- A method's wrappers for the calls that leave its parameters with
 defaults: `name@d<k>` takes the first `k`, gives each other its default
@@ -3194,7 +3194,7 @@ def defaultWrappers (T : Tables) (owner : Nat) (m : Json) (d : Json) : M (List M
         throw "a test in a default in a class with a bounded parameter"
     -- (Its locals: its parameters first.)
     let mine := given.filterMap (ps[·]?)
-    pure ⟨owner, name ++ suffix, mine, ret, none, mine ++ ps.filter (!mine.contains ·), body⟩
+    pure ⟨owner, name ++ suffix, mine, ret, none, mine ++ ps.filter (!mine.contains ·), body, none⟩
 
 /-- A block given to a built-in method (`callBlk` of a `#builtin` call,
 scoped as a block: design §14), made a loop: the call first (its result
@@ -3737,7 +3737,7 @@ def program (j : Json) : M Program := do
     | .null => throw "a constant with no initializer"
     | v =>
       let (bd, ls) ← ((expr T v).run ⟨true, none, none, none, none, [], none, [], [], false, false, false, false, false, false⟩).run []
-      pure (some (⟨1, "const " ++ (← str (← field k "name")), [], ty, none, ls, bd⟩ : Method))
+      pure (some (⟨1, "const " ++ (← str (← field k "name")), [], ty, none, ls, bd, none⟩ : Method))
   -- The program's files' top-level statements, those of a required file
   -- first (in the order the checker gives: dependencies first), each
   -- file's locals its own (renamed apart: `x@f<i>` but the last file's).
@@ -3803,10 +3803,10 @@ def program (j : Json) : M Program := do
       newSigs := newSigs ++ [(cid, tys)]
       let ps := tys.zipIdx.map fun (t, i) => (s!"a{i}", t)
       metaMethods := metaMethods ++ [⟨mk, "new@meta", ps, [.cls q []], none, ps,
-        .new q [] (ps.map fun (x, t) => .var x t)⟩]
+        .new q [] (ps.map fun (x, t) => .var x t), none⟩]
   let own := methods ++ accessors ++ metaMethods
   let P : Program := ⟨allClasses, own ++ consts,
-    ⟨1, "<main>", [], all, none, mainLocals, mainBody⟩, defaults, elemsIdx⟩
+    ⟨1, "<main>", [], all, none, mainLocals, mainBody, none⟩, defaults, elemsIdx⟩
   for m in P.main :: P.methods do localsInRange (m.params.map (·.1)) m.body
   -- The runtime takes a subclass's method for an override of an
   -- ancestor's of other parameters when it accepts them (as many, the

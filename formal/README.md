@@ -168,6 +168,44 @@ So that these do not show as disagreements, the conformance translator
 puts out of range a method of a class with a bounded parameter that
 tests or loops, and a field default that tests or loops in a program
 with a bounded parameter.
+A method may have bounds of its own for its class's parameters
+(`Method.bounds`; a conditional extension's method, `extension Box[T <:
+Int]`: the translator does not make any yet, so no program's verdict
+changes with it). Its body is checked with those bounds in place of the
+class's (`Ctx.bounds`), and a call of it checks them on the receiver's
+type: the arguments that type gives the method's class are within the
+method's bounds, for every class the receiver may be
+(`Program.boundsOkAt`, in `Program.resolve`). What makes the body's
+assumption hold when it runs (`Program.wfBounds`, part of `check`): the
+class's parameters are invariant, so the arguments the call checked
+are the object's own; the method is not `initialize` nor `==`, which
+run without a call's check; and it is the only method of its name in
+the program, so the method the call found for the receiver's type is
+the one the object's class runs and no override stands between, and
+every entry into the body is a call that checked the bounds (the model
+runs a method only by a call, by name). `run_sound`'s statement is as
+it was; `check` has the one conjunct more, which asks nothing of a
+method without bounds, and for a program without such methods each of
+the three places is what it was before (`Ctx.bounds_of_none`,
+`Program.resolve_of_no_bounds`, `Program.wfBounds_of_none`). The
+method's list stands in place of the class's, not beside it: a
+parameter it gives no bound, or a list shorter than the parameters,
+has `Object` for the body, so a translator restates the class's bounds
+in it. As for a class's bounds, one that is not closed or whose atoms
+take arguments is read as `Object`, by the body and by the call alike
+(never more assumed than checked); keeping such a method out of range
+is the translator's. Not in the
+model: bounds naming a parameter, a variant class's method with
+bounds (for a covariant parameter the object's argument is below the
+checked one, so it may be added, not proved here; for a
+contravariant one it is above, so never), an exact
+argument (`extension Box[Animal]`, which is a lower and an upper
+bound). A method's own type parameters, when the model has them
+(quarz#1388), are to be numbered after the class's, with their bounds
+in a list of their own (they need neither the invariance nor the
+unique name asked here): checked at the call, assumed in the body, as
+here. (The narrowing rules above compare without
+bounds, a method's own included.)
 A union bound is compared atom by atom (a `T` is below `X | Y` when the
 whole bound is below `X`, or below `Y`), as the Rust checker does. The variance
 check applies to every method of the model, where the Rust checker
@@ -225,7 +263,8 @@ stricter, not unsound.
   with generic classes (`Box[T]`, `IntBox < Box[Int]`, `Pair[S, T]`,
   `OBox[out T]` with `each`, `Cell[T]` with a `var` field and `set`,
   `Sink[in T]`, `IntOBox < OBox[Int]`, `AHold[T <: A]` calling `A#get`
-  through its bound, `data` types `DPt` and `DEq` (the latter with its
+  through its bound, `Box#inc` with a bound of its own (`T <: Int`),
+  called on a `Box[Int]`, an `IntBox` and (refused) a `Box[String]`, `data` types `DPt` and `DEq` (the latter with its
   own `==`), an enum `Sh` with variants `Ci` and `Pt`, a built-in `Arr[out T]`
   and `Tup2[out A, out B]` below `Arr[A | B]`; one program in
   four with a generated `initialize` assigning a field and calling
