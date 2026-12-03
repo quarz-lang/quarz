@@ -909,7 +909,9 @@ pub trait StaticHost {
     fn refused_constructors(&self) -> &[(ClassId, Option<MethodId>, String)];
 }
 
-/// Why a `static` statement could not run: reported at its position.
+/// Why a `static` statement could not run: reported at its position; one
+/// with an empty message reports nothing (a run stopped at a call the
+/// checker refused, already reported, #1333).
 pub struct StaticFailure {
     pub message: String,
     pub notes: Vec<String>,

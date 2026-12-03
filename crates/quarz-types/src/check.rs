@@ -188,6 +188,12 @@ pub struct Output {
     /// typed them differently: `node_types` holds the last one's, so
     /// nothing is specialized for it.
     pub varied_types: rustc_hash::FxHashSet<NodeId>,
+    /// Calls the checker refused: an error reported at the call, and no
+    /// method, table or conflict recorded for it. The lowering makes each
+    /// a call that is never made (`CallKind::Refused`), its receiver,
+    /// arguments and block not lowered: only a compile-time run of the
+    /// refused program reaches one, and stops there (#1333).
+    pub refused_calls: rustc_hash::FxHashSet<NodeId>,
     /// `&:name` symbols, and `recv.:name` references, whose checks (a
     /// block's, once per type of what it is given) found different
     /// methods: called by name.
@@ -745,6 +751,8 @@ type KeptFirst = (Type, Vec<Option<Type>>, usize, (usize, usize));
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 enum TableUndo {
     Union(NodeId, Option<Vec<(Type, MethodId)>>, bool),
+    /// A call noted as refused (`Output::refused_calls`).
+    Refused(NodeId),
     /// A node's `Output::union_methods` before a change.
     UnionMethods(NodeId, Option<Vec<MethodId>>),
     Interp(NodeId, Option<Vec<(ClassId, Option<MethodId>)>>),
@@ -3080,10 +3088,29 @@ impl Checker {
         (self.table_journal.len(), self.ambiguous.len())
     }
 
+    /// Record call `id` as refused (`Output::refused_calls`) when its
+    /// check reported an error (among the diagnostics from `reported` on)
+    /// and recorded no method, table or conflict for it: a call that is
+    /// never made, whose compile-time run stops there (#1333). Journaled,
+    /// as the tables are, so that a check thrown away takes it back.
+    fn note_refused(&mut self, id: NodeId, reported: usize) {
+        let unserved = !self.out.calls.contains_key(&id)
+            && !self.out.union_calls.contains_key(&id)
+            && !self.out.union_conflicts.contains(&id);
+        let errors = (self.diagnostics.get(reported..))
+            .is_some_and(|new| new.iter().any(|(_, d)| d.is_error()));
+        if unserved && errors && self.out.refused_calls.insert(id) {
+            self.table_journal.push(TableUndo::Refused(id));
+        }
+    }
+
     /// Undo what the checks since `mark` recorded in the call tables.
     fn discard_tables(&mut self, mark: (usize, usize)) {
         while self.table_journal.len() > mark.0 {
             match self.table_journal.pop().unwrap() {
+                TableUndo::Refused(id) => {
+                    self.out.refused_calls.remove(&id);
+                }
                 TableUndo::Union(id, t, conflict) => {
                     if conflict {
                         self.out.union_conflicts.insert(id);
@@ -3586,12 +3613,22 @@ impl Checker {
 
     /// A statement's failure, reported at it with its notes.
     fn static_failure(&mut self, stmt: &StaticStmt, failure: crate::StaticFailure) {
+        self.report_static_failure(stmt.file, stmt.span, failure);
+    }
+
+    /// A compile-time run's failure, reported at `span` of `file` with its
+    /// notes; one with no message (a run stopped at a call the checker
+    /// refused, whose error is reported already, #1333) reports nothing.
+    fn report_static_failure(&mut self, file: u32, span: Span, failure: crate::StaticFailure) {
+        if failure.message.is_empty() {
+            return;
+        }
         let mut message = failure.message;
         for note in failure.notes {
             message.push('\n');
             message.push_str(&note);
         }
-        self.error_in(stmt.file, message, stmt.span);
+        self.error_in(file, message, span);
     }
 
     /// The statements `stmts` (in file name order, then text order) in
@@ -3711,14 +3748,7 @@ impl Checker {
                 Ok(v) => {
                     self.out.static_values.insert(id, v);
                 }
-                Err(failure) => {
-                    let mut message = failure.message;
-                    for note in failure.notes {
-                        message.push('\n');
-                        message.push_str(&note);
-                    }
-                    self.error_in(file, message, span);
-                }
+                Err(failure) => self.report_static_failure(file, span, failure),
             }
         }
     }
@@ -11075,7 +11105,9 @@ impl Checker {
     }
 
     fn check_call(&mut self, expr: &Expr, call: &Call, expected: Option<&Type>) -> Type {
+        let reported = self.diagnostics.len();
         let t = self.check_call_with_types(expr, call, expected, false);
+        self.note_refused(expr.id, reported);
         // A class method called on an abstract class written as its
         // receiver (`J.run`): refused at the end of the check if the
         // method calls `new` on its receiver (#423), which may be checked

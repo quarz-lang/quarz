@@ -3879,6 +3879,7 @@ impl<B: Builder> Gen<'_, B> {
                 let (tag, a, b2, name): (u32, u32, u32, &str) = match kind {
                     CallKind::Method(m) => (L::CALL_METHOD, *m, 0, ""),
                     CallKind::Send(n) => (L::CALL_SEND, 0, 0, n),
+                    CallKind::Refused(n) => (L::CALL_REFUSED, 0, 0, n),
                     CallKind::Construct { class, init } => {
                         (L::CALL_CONSTRUCT, *class, opt(*init), "")
                     }

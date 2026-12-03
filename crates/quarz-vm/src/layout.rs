@@ -152,6 +152,7 @@ pub const CALL_SUPER: u32 = 6;
 pub const CALL_RAISE: u32 = 7;
 pub const CALL_INSTANCE_EXEC: u32 = 8;
 pub const CALL_FUNCTION: u32 = 9;
+pub const CALL_REFUSED: u32 = 10;
 
 /// Everything above, folded into one number.
 pub const SIGNATURE: u64 = {
@@ -227,6 +228,7 @@ pub const SIGNATURE: u64 = {
         CALL_RAISE as usize,
         CALL_INSTANCE_EXEC as usize,
         CALL_FUNCTION as usize,
+        CALL_REFUSED as usize,
     ];
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let mut i = 0;

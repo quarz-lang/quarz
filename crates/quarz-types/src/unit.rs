@@ -212,6 +212,7 @@ pub(crate) fn unit_output(world: &World, out: &Output, base: u32, file: u32) -> 
         union_conflicts: set!(union_conflicts),
         union_methods: map!(union_methods),
         varied_types: set!(varied_types),
+        refused_calls: set!(refused_calls),
         varied_symbols: set!(varied_symbols),
         interp_conflicts: set!(interp_conflicts),
         interp_to_s: map!(interp_to_s),
@@ -354,6 +355,7 @@ pub(crate) fn merge_output(out: &mut Output, o: Output) {
     out.union_conflicts.extend(o.union_conflicts);
     out.union_methods.extend(o.union_methods);
     out.varied_types.extend(o.varied_types);
+    out.refused_calls.extend(o.refused_calls);
     out.varied_symbols.extend(o.varied_symbols);
     out.interp_conflicts.extend(o.interp_conflicts);
     out.interp_to_s.extend(o.interp_to_s);

@@ -779,6 +779,9 @@ fn refs_in<'a>(f: &'a Function, exact: bool, visit: &mut dyn FnMut(Ref<'a>)) {
                         visit(Ref::Method(*m))
                     }
                     CallKind::Send(name) => visit(Ref::Name(name)),
+                    // (A call the checker refused reaches nothing: it is
+                    // never made, #1333.)
+                    CallKind::Refused(_) => {}
                     // By name: the receiver's class may be a subclass,
                     // with an `initialize` of its own.
                     CallKind::Construct { init, class }
