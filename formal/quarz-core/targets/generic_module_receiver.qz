@@ -1,4 +1,4 @@
-# expect: out of range: a test of a generic class on a receiver of a type parameter, a module, Shareable, Void or a class object
+# expect: out of range: a class test beside a value of a program's module's type
 class Box[out T]
 end
 module M

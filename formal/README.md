@@ -420,7 +420,11 @@ stricter, not unsound.
   Rust annotation, or the program is out of range. What a test narrows
   is not covered by it: the model narrows its own type of the tested
   local, which it computed itself where the local was assigned. Any other kind is out of
-  range, whatever the Rust checker made of the test: a type parameter
+  range, whatever the Rust checker made of the test: a program's module
+  (the test would narrow to an including class's copy, which is below
+  that class's superclass, where the Rust checker narrows to the
+  module: the copies' view again; the test as the run time makes it,
+  of every including class at once, is quarz#1392), a type parameter
   (the run time does not test it), `Shareable` and a class object's
   type (the model's `Object`), `Void` (the model's `Nil`), a
   `shareable` procedure type among a generic class's arguments (the
@@ -456,21 +460,34 @@ stricter, not unsound.
   modules' methods); an include whose module declares a name a program
   superclass defines (the module's comes first); an extension that
   includes a module; a block with a receiver of its own
-  (`instance_exec`); a prelude module's type
+  (`instance_exec`), and a method whose block parameter's type has a
+  receiver, named or not; a prelude module's type
   as a value. A module the program declares (stage 6a-2, design §16.4)
   is copied into each class that includes it: the copy, a class of the
   model with the class's parameters and no fields, goes between the
   class and its superclass, in the order of the checker's linearization
   (the tree's `ancestors`, format 8), so a call dispatches as Quarz's
-  does, and the module's type is the union of its copies. Each copy's
-  methods are checked with the class's view of the module, once per
-  class: stricter than the Rust checker's one check of a module's
-  body, so an agreement there is sound, and a disagreement where the
-  model refuses a copy is looked at as a Rust hole (a body accepted
-  for every class that the check of one class refuses) before it is
-  put down to the model's strictness. Out of range there: a generic
-  module, a field or an `initialize` in a module, a module no class
-  includes, or one a generic class includes, used as a type, an enum
+  does. A copy is not the Rust checker's view of the module: its
+  `self` is below the including class's superclass and the copies of
+  the modules included before it, so a body calling a method of those
+  passes in the copy where the Rust checker, whose `self` is the
+  module, refuses it. So the module has one class more, its own view
+  (`M@self`): below `Object`, the copies of the modules it includes
+  above it, the module's methods in it, no object ever of it. The
+  model checks a module's method there with the Rust checker's `self`
+  (but for class tests, out of range: below), and in each copy
+  besides; and the module's type is the union of its
+  copies and its own view, so a call on a value of the module's type,
+  or its use as a value of another type, must hold for the module
+  alone, as in Quarz. (Found by the audit after quarz#1387: until then
+  the copies alone were checked, and "stricter than the Rust checker's
+  one check" was claimed of them, which held for signatures and
+  overrides, not for `self`.) A disagreement where the model refuses a
+  copy that the own view passes is looked at as a Rust hole (a body
+  accepted for every class that the check of one class refuses) before
+  it is put down to the model's strictness. Out of range there: a generic
+  module, a field or an `initialize` in a module, a module
+  a generic class includes, used as a type, an enum
   including one, a class with both a program's module and a prelude's
   in its chain (its own or a superclass's), a program's module defining
   a name a prelude class or module in the chain defines (`to_s`,
@@ -595,8 +612,11 @@ stricter, not unsound.
   body at each instance, where the Rust checker checks it once with the
   parameter abstract: `def id[T](x: T) -> T = 1` called on an `Int`
   passed as `-> Int = 1`, so the verdict was about the instances the
-  program makes and could agree where the Rust checker's obligation
-  fails. They return when the model has method type parameters.)
+  program makes: safe for the program, as each instance was checked,
+  but not the Rust checker's obligation, and the copies' names and
+  which class got which copy were an encoding whose fidelity nothing
+  tested. They return when the model has method type parameters,
+  quarz#1388.)
   A block pass to a built-in (design §22): `&:name` is the block calling
   the method the name finds on the block parameter's class (the
   program's by its model name, so by dispatch; a built-in one a built-in
@@ -614,6 +634,87 @@ stricter, not unsound.
   it out of range).
   `x.m!` that the checker resolved to `m` (the sugar for `x = x.m`,
   docs/01 §10, on a local) is that assignment.
+  What the conformance test shows, and what it cannot. The model's
+  theorem is about a whole program: one that `check` accepts does not
+  go wrong when run (`run_sound`). The test runs the model on programs
+  the Rust checker accepts, so an agreement says: this program, as the
+  translator read it, is safe. It says nothing of a program the Rust
+  checker refuses, which gives no tree; so it cannot show that the Rust
+  checker refuses enough where its rule asks more than the safety of
+  the program at hand. Such rules are modular obligations, each about
+  code or uses the program does not have:
+  - a generic method's body, for every argument within the bounds (the
+    model, when it had such methods, checked the instances the program
+    makes; quarz#1388);
+  - a module's body and a value of its type, for every class that may
+    include it, the unseen ones too (the model has the classes that
+    do);
+  - a branch that cannot run (`x.nil?` of a value that is never nil,
+    `x == V` of a value that cannot be `V`, the `else` of an `if` on
+    one that is always true): the Rust checker checks it, the model
+    proves it dead and does not (quarz#1394);
+  - that a concrete class implements its abstract methods (an abstract
+    method is a method that raises in the model; quarz#1390), and
+    visibility (`private`).
+  A program breaking one of these does not go wrong when run, only
+  when extended by a class, a call or an instantiation. A tree forged
+  to break one can agree, and that is neither a hole in the model nor
+  evidence of one in the Rust checker.
+  The line for putting a program out of range (decided on quarz#333):
+  if a program breaking a rule of the Rust checker can be written so
+  that it goes wrong when RUN, the model must see what the checker saw
+  or the program is out of range, since the agreement would otherwise
+  be about another program than the one that runs. That is a matter of
+  live code: which method a call runs (the order of the ancestors, the
+  entries of a union call's table: quarz#1344), what a run-time test
+  tests (`elements`, the allow-list), what a built-in returns. If it
+  goes wrong only once extended, it is not the model's to check.
+  Where the translator can give the model the Rust checker's view at
+  no cost in range, it does, so that fewer of the first kind pass
+  unseen; these are alignments, not a claim that the model checks
+  every modular obligation, and not a proof that nothing else of the
+  kind is left:
+  - a program's generic method is out of range rather than copied for
+    each instantiation (quarz#1387: the copies, their names and which
+    class got which were an encoding whose fidelity nothing tested);
+  - a module's method is checked in the module's own view (the Rust
+    checker's `self`) and in each including class's copy, and the
+    module's type is the union of the copies and the own view;
+  - a class test that the model's closed reading of a module would
+    make dead is out of range: one in a module's method (`self`, or a
+    local holding it, is of no class in the own view), one in a body
+    (a method's, a file's top level) where any expression's Rust type
+    names a program's module (the whole body, so that the rule does
+    not rest on how the Rust checker types a local such a value was
+    assigned to), and a test or a pattern naming a module; the model
+    reading a module as open is quarz#1392;
+  - `x == V`, a variant, is a class test only where the model's type
+    of `x` has the variant, its enum or `Object`; elsewhere it is out
+    of range.
+  The other things the translator writes more than once or elsewhere
+  than Quarz has them are checked at the Rust checker's view, once or
+  again: a field's default (in the declaring class, and in each
+  inheriting class), a parameter's default, a `super` target's alias,
+  an extension's method (`name@ext<k>`, a method of the extended
+  class), a top-level function (`name@fn` in each class right below
+  `Object`, where nothing reads `self`), a task's or a lambda's body,
+  a block given to a built-in (a loop at the declared block type), a
+  generic class's method (once, its parameters abstract, a call on a
+  bounded parameter's value resolved on the bound).
+  `forged/` holds tests of the module's own view: a program the Rust
+  checker refuses gives no tree, so the test is a tree forged from an
+  accepted program's (`forge.py`: a call made to name a method its
+  receiver does not have for the Rust checker), on which the model
+  must disagree; `conformance.sh` checks that the program as written
+  agrees and that its forged tree gets the answer its `# expect:` line
+  says, and fails when a forgery no longer applies to the tree.
+  Smaller things of the same standing: `new` of an abstract class
+  through a class method on a class value that holds it raises
+  `TypeError` at run time (quarz#423), where the model builds the
+  object; and an argument of a built-in method whose parameter's type
+  the model has no type for (a module's type, a built-in enum, a type
+  parameter the result does not fix) is not checked, as a built-in's
+  declaration is not.
   What the translator takes from the Rust checker as given, the model
   checking only what follows from it: which method a call resolves to,
   which extension's method a call resolves to, with the `using`s in

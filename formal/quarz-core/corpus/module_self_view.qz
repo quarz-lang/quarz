@@ -1,0 +1,48 @@
+# A module's own view (the audit after quarz#1387): a module's method is
+# checked with `self` the module, as the Rust checker checks it, and in
+# each including class's copy. An includer with a program superclass, two
+# modules, a module including a module, `self` passed and returned at the
+# module's type, an abstract method the includers define, a module's type
+# in a union and as another module's. (No class test of a module's value
+# and none in a module's method: out of range.)
+module Named
+  def label -> String = "named"
+end
+module Sized
+  include Named
+  abstract def size -> Int
+  def double -> Int = size + size
+  def me -> Sized = self
+  def tag -> String = label
+end
+module Loud
+  def shout -> String = "!"
+end
+class Base
+  def only_in_base -> Int = 1
+end
+class Crate < Base
+  include Sized
+  include Loud
+  def size -> Int = only_in_base + 1
+end
+class Bag
+  include Sized
+  def size -> Int = 3
+end
+class Lone
+end
+module Unused
+  def idle -> Int = 0
+end
+
+def total(x: Sized) -> Int = x.double + x.me.size
+def name_of(x: Sized) -> Named = x
+def pick(x: Sized | Lone) -> Object = x
+
+puts total(Crate.new)
+puts total(Bag.new)
+puts name_of(Bag.new).label
+puts Crate.new.tag
+puts Crate.new.shout
+pick(Lone.new)

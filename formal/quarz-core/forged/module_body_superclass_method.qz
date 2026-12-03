@@ -1,0 +1,18 @@
+# forge: own_one only_in_base
+# expect: disagrees
+# A module's method calling a method of an including class's superclass:
+# `def f -> Int = only_in_base`, which the Rust checker refuses (a
+# module's `self` has the module's methods only). The copy of the module
+# in `Crate` is below `Base` and would resolve it; the module's own view
+# does not (the audit after quarz#1387).
+class Base
+  def only_in_base -> Int = 1
+end
+module Sized
+  def own_one -> Int = 1
+  def f -> Int = own_one
+end
+class Crate < Base
+  include Sized
+end
+puts Crate.new.f

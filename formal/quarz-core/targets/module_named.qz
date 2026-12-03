@@ -1,0 +1,18 @@
+# expect: out of range: a test of a program's module
+# (The test names a module; no value of its type is about.)
+class Us
+end
+module M
+  def m -> Int = 1
+end
+class K
+  include M
+end
+def f(v: K | Us) -> Int
+  if v.is_a?(M)
+    1
+  else
+    2
+  end
+end
+puts f(Us.new)

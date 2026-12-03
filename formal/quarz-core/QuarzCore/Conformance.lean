@@ -197,10 +197,11 @@ partial def Tables.tyIn (T : Tables) (env : List (Nat × Ty)) (j : Json) : M Ty 
       | some k => pure [.cls k (← args.toList.mapM (T.tyIn env))]
       | none => match T.modCopies id with
         -- A module the program declares: the union of its copies (its
-        -- values are objects of the classes that include it).
+        -- values are objects of the classes that include it) and of its
+        -- own view, which no object is of: what holds of the type must
+        -- hold of the module alone, as for the Rust checker.
         | some copies =>
           unless args.isEmpty do throw "a generic module"
-          if copies.isEmpty then throw s!"a module no class includes"
           if copies.any (·.2) then throw s!"a module a generic class includes"
           pure (copies.map fun (k, _) => Atom.cls k [])
         | none => throw s!"type {← T.className id}"
@@ -252,6 +253,41 @@ partial def Tables.tyIn (T : Tables) (env : List (Nat × Ty)) (j : Json) : M Ty 
   | t => throw s!"a {t} type"
 
 def Tables.ty (T : Tables) (j : Json) : M Ty := T.tyIn [] j
+
+/-- A type of the Rust checker's that names a module the program declares,
+at any depth. The Rust checker takes such a type as open (a class it does
+not know may include the module), the model as the classes that include
+it: a class test of such a value can be dead in the model where the Rust
+checker checks its branch, so the test is out of range. -/
+partial def Tables.namesModule (T : Tables) : Json → Bool
+  | .obj kvs =>
+    ((kvs.get? "t") == some (.str "class") &&
+      (((kvs.get? "id").bind fun i => (i.getNat?).toOption).bind T.modCopies).isSome) ||
+    kvs.toList.any fun (_, v) => T.namesModule v
+  | .arr xs => xs.any T.namesModule
+  | _ => false
+
+/-- The node ids in a piece of the tree. -/
+partial def nodeIds : Json → List Nat
+  | .obj kvs =>
+    (match (kvs.get? "id").bind fun i => (i.getNat?).toOption with
+      | some i => [i]
+      | none => []) ++ kvs.toList.flatMap fun (_, v) => nodeIds v
+  | .arr xs => xs.toList.flatMap nodeIds
+  | _ => []
+
+/-- A body with a class test (`is_a?`, a pattern) and, anywhere in it, an
+expression whose Rust type names a program's module: out of range
+(`namesModule`). The test's own receiver is looked at where it is
+translated; this is so that the rule does not rest on how the Rust
+checker types a local a module's value was assigned to. -/
+def Tables.testBesideModule (T : Tables) (body : Json) : Bool :=
+  let text := body.compress
+  (["\"is_a?\"", "\"CaseIn\"", "\"MatchPattern\""].any fun k => (text.splitOn k).length > 1) &&
+    (nodeIds body).any fun i =>
+      match T.nodeTypes.getObjVal? (toString i) with
+      | .ok t => T.namesModule t
+      | .error _ => false
 
 /-- Whether a type names, at any depth, one the model does not have as
 the Rust checker does: `Shareable` and a class object's type (the model's
@@ -318,6 +354,10 @@ partial def Tables.testTarget (T : Tables) (top : Bool) (j : Json)
     let id ← nat (← field j "id")
     let args := (← arr (← field j "args")).toList
     if (← T.className id) == "Shareable" then throw "a test of Shareable"
+    -- (A program's module: the test would narrow to an including class's
+    -- copy, which is below that class's superclass, where the Rust
+    -- checker narrows to the module: quarz#1392.)
+    if (T.modCopies id).isSome then throw "a test of a program's module"
     if args.isEmpty then return
     if T.qclass id == some arrIdx then
       args.forM (T.testTarget false)
@@ -1159,6 +1199,8 @@ def classNamed (T : Tables) (full : String) : M Json := do
   pure c
 
 def classAtom (T : Tables) (cid : Nat) : M Atom := do
+  -- (As `testTarget` refuses it.)
+  if (T.modCopies cid).isSome then throw "a test of a program's module"
   match ← T.ty (Json.mkObj [("t", "class"), ("id", cid), ("args", Json.arr #[])]) with
   | [a] => pure a
   | _ => throw s!"pattern class {cid}"
@@ -1883,6 +1925,7 @@ one raises `NoMatchingPatternError`. -/
 partial def caseIn (T : Tables) (id : Nat) (v : Json) : CM Expr := do
   let subjJ ← field v "subject"
   let st ← field T.nodeTypes (toString (← nat (← field subjJ "id")))
+  if T.namesModule st then throw "a test of a value of a program's module's type"
   let stTy ← T.ty st
   let before ← get
   -- A name no program can spell.
@@ -1947,6 +1990,7 @@ pattern` (a `Bool`, the bindings made where it is true). -/
 partial def matchPattern (T : Tables) (id : Nat) (v : Json) : CM Expr := do
   let valJ ← field v "value"
   let st ← field T.nodeTypes (toString (← nat (← field valJ "id")))
+  if T.namesModule st then throw "a test of a value of a program's module's type"
   let stTy ← T.ty st
   let before ← get
   let (pre, rd, subjLocal) ← subject T s!"match#{id}" valJ stTy
@@ -2098,6 +2142,19 @@ partial def call (T : Tables) (id : Nat) (c : Json) : CM Expr := do
           | .ok t => pure t
           | .error _ => throw "a constant read not resolved"
         let some q := T.qclass (← nat (← field target "id")) | throw "a variant out of range"
+        -- (Only where the value can be the variant for the model: its
+        -- type has the variant, its enum or `Object`. Elsewhere the test
+        -- is false for the model, which would leave the branch dead and
+        -- unchecked, where the Rust checker, which only warns that the
+        -- two are never equal, checks it.)
+        let parent ← match ← field (← T.cls (← nat (← field target "id"))) "superclass" with
+          | .null => pure none
+          | t => do pure (T.qclass (← nat (← field t "id")))
+        let xt ← T.nodeTy (← nat (← field x "id"))
+        unless xt.any (fun a => match a with
+            | .cls k _ => k == q || k == 0 || some k == parent
+            | _ => false) do
+          throw "a comparison with a variant the value cannot be"
         let test := Expr.isA (← expr T x) (.cls q [])
         return if name == "==" then test else .not test
   -- (`==`/`!=` against `nil`, `true`, `false` of a built-in class's value:
@@ -2144,6 +2201,9 @@ partial def call (T : Tables) (id : Nat) (c : Json) : CM Expr := do
   | "is_a" =>
     let some r := recv | throw "is_a? without a receiver"
     let tj ← field target "type"
+    if let .ok rid := recvJ.getObjValAs? Nat "id" then
+      if let .ok rt := T.nodeTypes.getObjVal? (toString rid) then
+        if T.namesModule rt then throw "a test of a value of a program's module's type"
     -- (Only a target the model's test sees as the run time's does:
     -- `Tables.testTarget`. An array's or a tuple's elements are tested by
     -- both (docs/02 §7; `Atom.elemChecked` in the model); another class's
@@ -2824,6 +2884,7 @@ def accessor (T : Tables) (owner : Nat) (m : Json) : M (Option Method) := do
 
 /-- A Rust method as a QCore one. -/
 def method (T : Tables) (owner : Nat) (m : Json) (d : Json) : M Method := do
+  if T.testBesideModule d then throw "a class test beside a value of a program's module's type"
   -- (A class method: its class's metaclass's, design §19.)
   let classSide := (← field m "singleton") == .bool true
   if classSide && ((T.metaOf (← nat (← field m "owner"))).isNone || (← field m "extension") != .null) then
@@ -2873,6 +2934,9 @@ def method (T : Tables) (owner : Nat) (m : Json) (d : Json) : M Method := do
       unless (← str (← field t "t")) == "proc" do throw "a block type"
       match ← field b "name" with
       | .null | .str "&" =>
+        -- (As a named one's, which `tyIn` refuses: a block that runs
+        -- with another `self` than the one it is written under.)
+        unless (← field t "recv") == .null do throw "a block parameter with a receiver"
         let ps ← (← arr (← field t "params")).toList.mapM T.ty
         pure (some ⟨ps, ← T.ty (← field t "ret")⟩, none)
       | .str n =>
@@ -3132,6 +3196,23 @@ def program (j : Json) : M Program := do
             !(← arr (← field aj "method_names")).isEmpty then
           throw "a program's module and a prelude's"
     pure (cid, out)
+  -- Each program's module's own view (quarz#1387's audit): the Rust
+  -- checker checks a module's method once, with `self` the module, which
+  -- has the module's methods, its included modules' and `Object`'s. A copy
+  -- in an includer is below the includer's superclass and sees more. So
+  -- the module is its own includer too: a class `M@self` below `Object`
+  -- with the copies of the modules it includes above it, never
+  -- instantiated, whose methods are checked as the Rust checker's are,
+  -- and which is one of the classes the type `M` stands for.
+  let modOwn ← progModIds.mapM fun mid => do
+    let mut out : List Nat := [mid]
+    for a in (← arr (← field (← classById mid) "ancestors")).toList.drop 1 do
+      let aid ← nat (← field a "id")
+      unless (← str (← field (← classById aid) "kind")) == "Module" do break
+      if progModIds.contains aid then
+        unless (← arr (← field a "args")).isEmpty do throw "a generic module"
+        out := out ++ [aid]
+    pure (mid, out)
   -- (An extension the program declares may include a program's module in
   -- a class the copies do not cover: out of range.)
   -- (An extension of the program's that includes a module: a later
@@ -3141,7 +3222,8 @@ def program (j : Json) : M Program := do
       throw "an include in an extension"
   -- The user classes, each after its copies (a superclass comes first).
   let seq : List (Nat × Option Nat) := excIds.map (·, none) ++ builtIds.map (·, none) ++
-    ownMods.flatMap fun (cid, ms) => ms.reverse.map (·, some cid) ++ [(cid, none)]
+    (ownMods.flatMap fun (cid, ms) => ms.reverse.map (·, some cid) ++ [(cid, none)]) ++
+    modOwn.flatMap fun (mid, ms) => ms.reverse.map (·, some mid)
   -- `Object` is 0, the files' main classes (the top level and its
   -- methods) 1, the user classes from 2.
   let arrayId ← match classes.find? fun c => (c.getObjValAs? String "name").toOption == some "Array" with
@@ -3164,7 +3246,7 @@ def program (j : Json) : M Program := do
   let metaOf : Nat → Option Nat := fun id => (metaIds.idxOf? id).map (· + metaBase)
   let modCopies : Nat → Option (List (Nat × Bool)) := fun mid =>
     if progModIds.contains mid then
-      some (ownMods.filterMap fun (cid, ms) =>
+      some ((ownMods ++ modOwn).filterMap fun (cid, ms) =>
         if ms.contains mid then (copyOf mid cid).map (·, generic.contains cid) else none)
     else none
   let fdefs ← arr (← field j "field_defaults")
@@ -3368,7 +3450,16 @@ def program (j : Json) : M Program := do
         pbs.map (·.2), .cls⟩]
       above := (k, selfArgs)
     pure (copies ++ [⟨← str (← field c "name"), some above.1, fields, params, above.2, pbs.map (·.2), kind⟩])
-  let qclasses := qclasses.flatten
+  -- (The modules' own views, after the user classes, as `seq` has them.)
+  let selfViews ← modOwn.mapM fun (mid, ms) => do
+    let mut above : Nat := 0
+    let mut copies : List Class := []
+    for m in ms.reverse do
+      let some k := copyOf m mid | throw "a module's own view"
+      copies := copies ++ [⟨← str (← field (← classById m) "name"), some above, [], [], [], [], .cls⟩]
+      above := k
+    pure copies
+  let qclasses := qclasses.flatten ++ selfViews.flatten
   -- (Each metaclass below its nearest ancestor's; a class without one in
   -- between, generic, with class methods of its own: out of range.)
   let metaSuper (c : Json) : M (Option Nat) := do
@@ -3405,6 +3496,12 @@ def program (j : Json) : M Program := do
     -- A program's module's method: one for each copy (no fields to read).
     if let some copies := modCopies owner then
       if ((def_.compress.splitOn "\"IVar\"").length > 1) then throw "a field in a module"
+      -- (A class test in a module's method: `self`, or a local holding
+      -- it, is the module's own view there, which is of no class, so the
+      -- branch would be dead in the one check that has the Rust
+      -- checker's `self` and live only in the copies.)
+      if ["\"is_a?\"", "\"CaseIn\"", "\"MatchPattern\""].any fun k => (def_.compress.splitOn k).length > 1 then
+        throw "a class test in a module's method"
       -- (`new` and `super` reach a module's `initialize` otherwise than the
       -- model's chain of copies would.)
       if (← str (← field m "name")) == "initialize" then throw "an initialize in a module"
@@ -3446,6 +3543,8 @@ def program (j : Json) : M Program := do
   let mut mainLocals : Locals := []
   let mut first := true
   for (u, i) in units.toList.zipIdx do
+    if T.testBesideModule (← field u "body") then
+      throw "a class test beside a value of a program's module's type"
     let (b, ls) ← ((body T (← arr (← field u "body"))).run ⟨true, none, none, none, none, [], none, [], [], true, false, false, false, false, false⟩).run []
     let last := i + 1 == units.size
     -- (A `return` at a required file's top level ends that file only.)

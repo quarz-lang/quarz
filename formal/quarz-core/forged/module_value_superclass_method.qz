@@ -1,0 +1,17 @@
+# forge: own_one only_in_base
+# expect: disagrees
+# A call on a value of a module's type of a method of an including
+# class's superclass: `x.only_in_base`, which the Rust checker refuses.
+# Every class the type stood for (the copies) had it; the module's own
+# view, one of them now, does not.
+class Base
+  def only_in_base -> Int = 1
+end
+module Sized
+  def own_one -> Int = 1
+end
+class Crate < Base
+  include Sized
+end
+def h(x: Sized) -> Int = x.own_one
+puts h(Crate.new)
