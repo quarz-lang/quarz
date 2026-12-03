@@ -304,8 +304,10 @@ stricter, not unsound.
   `formal/`) moves the file to `targets/` with `# expect: refused` as
   its first line, above the header naming the issue, so that the
   refusal is then tested: a target expecting `refused` fails the run
-  if `quarz check --tree` gives a tree again (decided by the command's
-  exit status). A target expecting an out-of-range reason that the
+  if `quarz check --tree` gives a tree again. A refusal is the
+  checker's own error: exit status 1 with an `error:` line on its
+  standard error; any other failure of the command (a crash, a missing
+  binary) fails the run, in `targets/` and in `known/`. A target expecting an out-of-range reason that the
   checker comes to refuse fails the run until its first line says
   `refused`. A call the Rust checker left unresolved because its
   receiver is typed `Nothing` (a point it found dead) is `absurd`: the
