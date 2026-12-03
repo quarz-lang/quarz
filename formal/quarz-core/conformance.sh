@@ -9,7 +9,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 quarz=${QUARZ:-$root/target/debug/quarz}
 conf=$here/.lake/build/bin/conformance
-agree=0 out=0 bad=0 forged=0
+agree=0 out=0 bad=0 forged=0 refused=0
 for f in "$here"/corpus/*.qz $(find "$root/crates/quarz-cli/tests/fixtures" "$root/examples" -name '*.qz' | sort); do
   tree=$("$quarz" check --tree "$f" 2>/dev/null) || {
     # The corpus checks, by design.
@@ -30,21 +30,31 @@ done
 # so, to be moved to corpus/.
 for f in "$here"/known/*.qz; do
   [ -e "$f" ] || continue
-  r=$("$quarz" check --tree "$f" 2>/dev/null | "$conf")
+  r=
+  if tree=$("$quarz" check --tree "$f" 2>/dev/null); then r=$(printf '%s' "$tree" | "$conf"); fi
   case $r in
     disagrees*) echo "${f#$root/}: known disagreement ($(grep -o 'quarz#[0-9]*' "$f" | head -1))" ;;
-    *) echo "${f#$root/}: no longer disagrees (${r:-does not check}): move it" ;;
+    # (Reported, not failed: the pull request that fixes the checker
+    # moves it, README.)
+    *) echo "${f#$root/}: no longer disagrees (${r:-the checker refuses it}): move it" ;;
   esac
 done
 # targets/: one program per kind of type a run-time test can name (README,
 # the allow-list), each saying on its first line what the translator must
 # answer: `agrees`, or the reason it is out of range. (And programs kept
 # whole for a later stage, with the reason they are out of range now.)
+# `# expect: refused`: a program the Rust checker must refuse (`quarz
+# check --tree` exits with an error and prints no tree), which was a
+# known disagreement until the checker's fix; counted apart.
 for f in "$here"/targets/*.qz; do
   want=$(sed -n '1s/^# expect: //p' "$f")
-  r=$("$quarz" check --tree "$f" 2>/dev/null | "$conf" | head -1)
+  if tree=$("$quarz" check --tree "$f" 2>/dev/null); then
+    r=$(printf '%s' "$tree" | "$conf" | head -1)
+  else
+    r=refused
+  fi
   if [ -n "$want" ] && [ "$r" = "$want" ]; then
-    case $r in agrees) agree=$((agree + 1)) ;; *) out=$((out + 1)) ;; esac
+    case $r in agrees) agree=$((agree + 1)) ;; refused) refused=$((refused + 1)) ;; *) out=$((out + 1)) ;; esac
   else
     bad=$((bad + 1)); echo "${f#$root/}: ${r:-does not check}, expected: $want"
   fi
@@ -109,5 +119,6 @@ else
   diff "$tmp/out" "$tmp/expect" | head -20
 fi
 rm -rf "$tmp"
+[ "$refused" -eq 0 ] || echo "refused: $refused programs the checker refuses, as their targets expect"
 echo "conformance: $agree agree, $out out of range, $bad disagree"
 [ "$bad" -eq 0 ]
