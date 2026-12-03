@@ -438,14 +438,12 @@ pub(super) fn atom<'a>(
 fn kernel_loop(interp: &Interp, _: &Value, args: Args) -> EvalResult {
     let b = block(interp, &args)?;
     let rb = interp.repeated_block(&b);
+    // It ends only by a `break` (or a `return` or an exception) leaving
+    // the block: a `StopIteration` is an exception like any other
+    // (#1400, docs/07), so a `loop` without `break` never returns, as its
+    // `Nothing` type says.
     loop {
-        match rb.call(interp, smallvec![]) {
-            Ok(_) => {}
-            Err(Flow::Raise(e)) if interp.exception_is_a(&e, interp.program.exc.stop_iteration) => {
-                return Ok(Value::Nil)
-            }
-            Err(e) => return Err(e),
-        }
+        rb.call(interp, smallvec![])?;
         // No loop yields or checks for a cancellation by itself (as in
         // Kotlin): one that only computes calls `Task.yield`.
     }

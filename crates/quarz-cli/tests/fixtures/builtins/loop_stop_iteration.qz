@@ -1,0 +1,81 @@
+# `loop` ends only by a `break` (or a `return` or an exception leaving
+# it), never at a `StopIteration`, which propagates as any exception
+# (#1400). A `loop` without `break` never returns and is typed `Nothing`;
+# one with `break` has the breaks' values. On main the loop ended with
+# `nil` at the enumerator's end, which reached code typed for no value:
+# "undefined method `succ` for Nil", "QIR fact violated: BinOp Int#+ on
+# nil", `A#take` run on nil. Each cell is one of #1391's review's probes
+# (`y1`, `y3`, `y4`, `y5`): the exception now leaves the loop.
+class A
+  def take(n: Int) -> String = "A:#{n}"
+end
+
+# y1: a `-> Nothing` method draining an enumerator.
+def drain(e: Enumerator[Int]) -> Nothing
+  loop do
+    p e.next
+  end
+end
+begin
+  drain([1, 2].each).succ
+rescue => e
+  p e.class, e.message
+end
+
+# y3: a call on the loop's value.
+def drain3(e: Enumerator[Int]) -> Int
+  (loop do
+    p e.next
+  end).succ
+end
+begin
+  p drain3([1, 2].each)
+rescue => e
+  p e.class, e.message
+end
+
+# y4: an `Int` method whose body is the loop.
+def f(e: Enumerator[Int]) -> Int
+  loop do
+    p e.next
+  end
+end
+begin
+  v = f([1].each)
+  p v + 1
+rescue => e
+  p e.class, e.message
+end
+
+# y5: the loop as the right operand of `||`.
+def pick(e: Enumerator[Int], a: A?) -> String
+  x = a || loop do
+    p e.next
+  end
+  x.take(1)
+end
+begin
+  p pick([1].each, A.new)
+  p pick([1].each, nil)
+rescue => e
+  p e.class, e.message
+end
+
+# A `loop` with a `break` has the breaks' values, with no `nil`.
+n = 0
+x = loop do
+  n += 1
+  break n * 10 if n == 3
+end
+p x + 1
+
+# Draining written without `loop`'s old catch.
+e = [1, 2].each
+got = Array::Builder[Int].new
+begin
+  loop do
+    got.push(e.next)
+  end
+rescue StopIteration
+end
+p got.to_a
