@@ -3061,6 +3061,14 @@ impl Runner {
                 notes: Vec::new(),
             });
         }
+        // A call the checker refused stops the run with nothing more to
+        // say: the checker reported it (an empty message, #1333).
+        if reflect.refused_call.borrow_mut().take().is_some() {
+            return Err(StaticFailure {
+                message: String::new(),
+                notes: Vec::new(),
+            });
+        }
         // So does a construction the check refused: the code it would run
         // is not the program's (#870).
         if let Some(why) = reflect.refused_construction.borrow_mut().take() {
@@ -3282,6 +3290,9 @@ struct WorldReflect {
     /// fails the statement as `refused` does: it did not run (#870).
     refused_inits: Vec<(ClassId, Option<MethodId>, String)>,
     refused_construction: RefCell<Option<String>>,
+    /// A call the checker refused that the run reached (#1333): the run
+    /// stops, and the statement reports nothing more.
+    refused_call: RefCell<Option<String>>,
     /// The `data` types and enums with a field that is not Shareable,
     /// whose values cannot be baked (`bake`).
     unshareable: rustc_hash::FxHashMap<ClassId, String>,
@@ -3988,6 +3999,7 @@ impl WorldReflect {
             refused: RefCell::new(None),
             refused_inits: Vec::new(),
             refused_construction: RefCell::new(None),
+            refused_call: RefCell::new(None),
             ends: Default::default(),
             context: EndContext::default(),
             site_types: HashMap::new(),
@@ -4171,6 +4183,12 @@ fn mentions_class(t: &Type, cid: ClassId) -> bool {
 }
 
 impl Reflect for WorldReflect {
+    fn refused_call(&self, name: &str) -> bool {
+        self.refused_call
+            .borrow_mut()
+            .get_or_insert_with(|| name.to_string());
+        true
+    }
     fn refused_construction(&self, class: ClassId, init: Option<MethodId>) -> Option<String> {
         let (_, _, why) = self
             .refused_inits

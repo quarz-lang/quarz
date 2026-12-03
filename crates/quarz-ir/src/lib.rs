@@ -413,6 +413,11 @@ pub enum CallKind {
     Method(MethodId),
     /// A method looked up by name at run time.
     Send(String),
+    /// A call the checker refused (an error reported, no method chosen for
+    /// it), named for the messages: never made. Only a compile-time run of
+    /// a refused program reaches one, which stops there; anywhere else it
+    /// is an internal error (#1333).
+    Refused(String),
     /// `Class.new(...)`.
     Construct {
         class: ClassId,

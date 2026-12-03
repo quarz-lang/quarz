@@ -118,6 +118,11 @@ pub trait Reflect {
     /// not run, whatever the run rescues; `None` leaves the internal
     /// error.
     fn refused_construction(&self, class: ClassId, init: Option<MethodId>) -> Option<String>;
+    /// Records that the run reached a call the checker refused
+    /// (`CallKind::Refused`, #1333): the run then stops, whatever it
+    /// rescues, and its statement reports nothing more (the checker
+    /// reported the call). True in a compile-time run.
+    fn refused_call(&self, name: &str) -> bool;
 }
 
 /// A field `def_field` asks for: its type is a class (without type

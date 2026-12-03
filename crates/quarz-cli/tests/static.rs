@@ -142,6 +142,123 @@ fn a_compile_time_run_takes_a_field_as_a_run_does() {
     assert_eq!(out, "[0, 1, 2, 3, 4]\n[0, 1, 2, 3, 4]\n");
 }
 
+/// The library of the refused-call tests: `col` takes an `Int` or a
+/// `Float` type, `ok` a symbol; each says it ran.
+const TBL: &str = "class S\n  @n: Int\n  def initialize; @n = 0; end\n  def col(name: Symbol, type: Type[Int]) -> Void\n    puts \"RAN col #{name}\"\n  end\n  def col(name: Symbol, type: Type[Float]) -> Void\n    puts \"RAN fcol #{name}\"\n  end\n  def ok(name: Symbol) -> String\n    puts \"RAN ok #{name}\"\n    \"ok\"\n  end\nend\nclass M\n  static def self.tbl(&b: S.() -> Void)\n    S.new.instance_exec(&b)\n  end\nend\n";
+
+/// #1333 (i): a call the checker refused (no overload matched) in code a
+/// `static` statement runs is never made: the run stops there, and the
+/// check reports the checker's error only. On main the call was made by
+/// name, running a method of that name on arguments no overload accepts
+/// (`col` with an `Int` or a `Float` type given a `Type[String]`), and the
+/// run went on.
+#[test]
+fn a_refused_call_in_a_static_run_is_not_made() {
+    let d = dir();
+    write(&d.0, "tbl.qz", TBL);
+    let app = write(
+        &d.0,
+        "refused.qz",
+        "require_relative \"tbl\"\nclass Acc < M\n  tbl do\n    ok :first\n    col :a, String\n    ok :second\n  end\nend\n",
+    );
+    let (ok, out, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &[]);
+    assert!(!ok);
+    // (What ran before it ran, its output on stderr as a check's; nothing
+    // of it or after it.)
+    assert!(err.contains("RAN ok first"), "{out}{err}");
+    for never in ["RAN col", "RAN fcol", "RAN ok second"] {
+        assert!(
+            !out.contains(never) && !err.contains(never),
+            "{never}: {out}{err}"
+        );
+    }
+    assert!(
+        err.contains("refused.qz:5:5: error: no overload of `col`"),
+        "{err}"
+    );
+    assert_eq!(err.matches("error:").count(), 1, "{err}");
+}
+
+/// #1333 (i), `st/e9` of #1366's review: the stop at a refused call is no
+/// exception: a `rescue` around it does not catch it, and nothing after it
+/// in the statement runs.
+#[test]
+fn a_refused_call_stops_a_static_run_past_a_rescue() {
+    let d = dir();
+    write(&d.0, "tbl.qz", TBL);
+    let app = write(
+        &d.0,
+        "rescued.qz",
+        "require_relative \"tbl\"\nclass Acc < M\n  tbl do\n    begin\n      col :a, String\n    rescue => e\n      puts \"block rescued #{e.message}\"\n    end\n    puts \"after\"\n  end\nend\n",
+    );
+    let (ok, out, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &[]);
+    assert!(!ok);
+    for never in ["RAN", "block rescued", "after"] {
+        assert!(
+            !out.contains(never) && !err.contains(never),
+            "{never}: {out}{err}"
+        );
+    }
+    assert_eq!(err.matches("error:").count(), 1, "{err}");
+}
+
+/// #1333 (i), `st/t11` of #1366's review: a refused call with a block, in
+/// a method the run calls: nothing of the call is lowered, its block
+/// included (which the checker may not have typed), and the run stops
+/// there. The PR 3b branch panicked in the lowering here.
+#[test]
+fn a_refused_call_with_a_block_is_not_lowered() {
+    let d = dir();
+    write(&d.0, "tbl.qz", TBL);
+    let app = write(
+        &d.0,
+        "blocked.qz",
+        "require_relative \"tbl\"\nclass Helper\n  def self.bad(s: S) -> Void\n    s.nosuch { |q| q + 1 }\n  end\nend\nclass Acc < M\n  tbl do\n    Helper.bad(self)\n    ok :c\n  end\nend\n",
+    );
+    let (ok, out, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &[]);
+    assert!(!ok);
+    assert!(
+        !err.contains("panicked") && !err.contains("internal error"),
+        "{err}"
+    );
+    assert!(!out.contains("RAN ok c"), "{out}{err}");
+    assert!(
+        err.contains("blocked.qz:4:5: error: undefined method `nosuch` for S"),
+        "{err}"
+    );
+}
+
+/// #1333 (i): a `static(...)` expression reaching a refused call stops
+/// too, and reports nothing beyond the checker's error.
+#[test]
+fn a_refused_call_in_a_static_expression_is_not_made() {
+    let d = dir();
+    write(&d.0, "tbl.qz", TBL);
+    write(
+        &d.0,
+        "lib.qz",
+        "require_relative \"tbl\"\nmodule Lib\n  def self.make -> String\n    s = S.new\n    s.col(:a, String)\n    s.ok(:after)\n  end\nend\n",
+    );
+    let app = write(
+        &d.0,
+        "expr.qz",
+        "require_relative \"lib\"\nX = static(Lib.make)\np X\n",
+    );
+    let (ok, out, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &[]);
+    assert!(!ok);
+    for never in ["RAN col", "RAN fcol", "RAN ok after"] {
+        assert!(
+            !out.contains(never) && !err.contains(never),
+            "{never}: {out}{err}"
+        );
+    }
+    assert!(
+        err.contains("lib.qz:5:5: error: no overload of `col`"),
+        "{err}"
+    );
+    assert_eq!(err.matches("error:").count(), 1, "{err}");
+}
+
 #[test]
 fn what_a_static_statement_may_not_do() {
     let d = dir();

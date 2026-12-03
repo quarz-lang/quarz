@@ -18,6 +18,7 @@ use crate::vm::Activation;
 pub enum CallOp<'a> {
     Method(MethodId),
     Send(&'a str),
+    Refused(&'a str),
     Construct {
         class: ClassId,
         init: Option<MethodId>,
@@ -40,6 +41,7 @@ impl<'a> CallOp<'a> {
         match kind {
             CallKind::Method(m) => CallOp::Method(*m),
             CallKind::Send(name) => CallOp::Send(name),
+            CallKind::Refused(name) => CallOp::Refused(name),
             CallKind::Construct { class, init } => CallOp::Construct {
                 class: *class,
                 init: *init,
@@ -340,6 +342,21 @@ impl Interp {
             CallOp::Send(name) => {
                 let r = self.send_kw(&recv, name, pos, kw, block.clone());
                 self.catch_own_break(c.own_block, &block, r)
+            }
+            // A call the checker refused: never made (#1333). A compile-time
+            // run of the refused program records it and stops, with an end
+            // no `rescue` catches; anywhere else it is an internal error.
+            CallOp::Refused(name) => {
+                let _ = (recv, pos, kw, block);
+                let in_static_run =
+                    (self.reflect.borrow().as_ref()).is_some_and(|r| r.refused_call(name));
+                return Err(if in_static_run {
+                    Flow::Exit(1)
+                } else {
+                    self.err_runtime(&format!(
+                        "internal error: a call the checker refused (`{name}`) was made; please report"
+                    ))
+                });
             }
             CallOp::Construct { class, init } => {
                 let r = self.construct(class, init, pos, kw, block.clone());

@@ -2978,6 +2978,30 @@ impl<'a> FnBuilder<'a> {
     }
 
     fn call(&mut self, e: &'a Expr, call: &'a ast::Call) -> Reg {
+        // A call the checker refused (`Output::refused_calls`): never made,
+        // and nothing of it lowered, its receiver, arguments and block
+        // included (a block the checker may not have typed). Only a
+        // compile-time run of the refused program reaches it (#1333).
+        if self.out.refused_calls.contains(&e.id) {
+            let dst = self.reg();
+            self.emit(Inst::Call {
+                dst,
+                kind: CallKind::Refused(call.name.clone()),
+                recv: None,
+                args: Vec::new(),
+                splat: false,
+                kw: Vec::new(),
+                kw_splat: None,
+                block: None,
+                own_block: false,
+                moved: 0,
+                kw_moved: 0,
+                recv_classes: None,
+                recv_class_objects: None,
+                on_self: false,
+            });
+            return dst;
+        }
         // `xs.map! { }` stores what `map` returns, whatever its shape.
         if self.out.bang_assign.contains(&e.id) {
             return self.bang_assign(e, call);
