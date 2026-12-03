@@ -1797,6 +1797,21 @@ impl World {
 
     /// Whether `sub_id` is `sup_id` or inherits from / includes it
     /// (nominally, ignoring type arguments).
+    /// Whether one class may be both `c` and `d`, at the level of classes
+    /// (whatever their type arguments): one is the other or inherits from
+    /// it, or either is a module, which a class (or a subclass of the
+    /// other) may include, an extension's `include` too. The class-level
+    /// relation of a run-time class test (`Checker::may_be_of_class`) and
+    /// of two class values (`may_equal`, #1380). Open-world toward "may"
+    /// for a module: a module no class includes with the other still
+    /// answers "may".
+    pub fn classes_may_meet(&self, c: ClassId, d: ClassId) -> bool {
+        self.class_is_a(c, d)
+            || self.class_is_a(d, c)
+            || self.class(c).kind == ClassKind::Module
+            || self.class(d).kind == ClassKind::Module
+    }
+
     pub fn class_is_a(&self, sub_id: ClassId, sup_id: ClassId) -> bool {
         if self.is_a_by_itself(sub_id).contains(&sup_id) {
             return true;
@@ -1881,13 +1896,15 @@ impl World {
         }
         // Class values: equal only as one class (`Value::Class`), whatever
         // the type arguments. Two whose classes are both known overlap if
-        // one inherits from the other (a `Type[A]` holds `A` or a subclass
-        // of it); one of an unknown class (`Type[T]`, `Type[Object]`'s
-        // `Object` overlaps all) may be any.
+        // a class may be both (`classes_may_meet`: one inherits from the
+        // other, or one is a module a subclass may include, #1380: a
+        // `Type[M]` and a `Type[C]` hold `D < C` including `M`); one of an
+        // unknown class (`Type[T]`, `Type[Object]`'s `Object` overlaps
+        // all) may be any.
         match (self.class_value(&a), self.class_value(&b)) {
             (Some(x), Some(y)) => {
                 return match (x, y) {
-                    (Some(c), Some(d)) => self.class_is_a(c, d) || self.class_is_a(d, c),
+                    (Some(c), Some(d)) => self.classes_may_meet(c, d),
                     _ => true,
                 };
             }
@@ -1918,7 +1935,7 @@ impl World {
                 if self.numeric_class(*c) && self.numeric_class(*d) {
                     return true;
                 }
-                if !(self.class_is_a(*c, *d) || self.class_is_a(*d, *c)) {
+                if !self.classes_may_meet(*c, *d) {
                     return false;
                 }
                 if *c == self.builtin.range && *d == self.builtin.range {
