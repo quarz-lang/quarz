@@ -955,11 +955,9 @@ theorem obj_of_hasTy_cls (hwf : WfClasses P.classes) {Λ : List Ty} {s : Store} 
     rcases hab with ⟨h0, _⟩ | ⟨_, hab, _⟩
     · exact absurd h0 hk.1
     · have hmem := ClassTable.ancestorArgs_mem hwf _ _ _ _ hab
-      rw [builtin_ancestors hwf hkp] at hmem
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at hmem
-      rcases hmem with rfl | rfl
-      · exact absurd hkp hk.2.2
+      rcases builtin_ancestors hwf _ hkp _ hmem with rfl | hb
       · exact absurd rfl hk.1
+      · exact absurd hb hk.2.2
   | _ => simp [Store.typeOf] at ha; subst ha; simp [Atom.le] at hab; exact absurd hab.1 hk.1
 
 /-- A value of a procedures' class: a procedure, of that class with
@@ -1011,11 +1009,9 @@ theorem proc_of_hasTy (hwf : WfClasses P.classes) {Λ : List Ty} {s : Store} (hw
     rcases hab with ⟨h0, _⟩ | ⟨x, hx, _⟩
     · exact hk0 h0
     have hmem := ClassTable.ancestorArgs_mem hwf _ _ _ _ hx
-    rw [builtin_ancestors hwf hkp] at hmem
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hmem
-    rcases hmem with rfl | rfl
-    · rw [hkp] at hk; cases hk
+    rcases builtin_ancestors hwf _ hkp _ hmem with rfl | hb
     · exact hk0 rfl
+    · rw [hb] at hk; cases hk
   | _ => simp [Store.typeOf] at ha; subst ha; simp [Atom.le] at hab; exact absurd hab.1 hk0
 
 /-- The receiver of a call (through the frame's arguments `σ`): of the
@@ -1842,43 +1838,6 @@ theorem argsWf_in (hwf : WfClasses P.classes) {c : Ctx} (hc : c.prog = P) {k : N
       have := Ty.subst_leK hwf σ hσ (hall (t, i) (List.mem_zipIdx_iff_getElem?.mpr hi))
       rwa [Ty.subst_closed_id σ _ (Ty.boundOf_closed _ _)] at this
 
-/-- A built-in call's result of a built-in generic class, through the
-frame's arguments: a class, its arguments as many as its parameters and
-within their bounds. -/
-theorem builtinOk_facts (hwf : WfClasses P.classes) {c : Ctx} (hc : c.prog = P) {k : Nat}
-    {targs : List Ty} (h : c.builtinOk [.cls k targs] = true) (hkb : P.classes.kindOf k = .builtin)
-    {σ : List Ty} (hσ : ArgsIn P.classes c.bounds σ) :
-    k < P.classes.length ∧
-      (Ty.substArgs σ targs).length = (((P.classes[k]?).map (·.params)).getD []).length ∧
-      ArgsIn P.classes (P.classes.boundsOf k) (Ty.substArgs σ targs) := by
-  subst hc
-  unfold Ctx.builtinOk at h
-  simp only [hkb, bne_self_eq_false, Bool.false_or] at h
-  cases hk : c.ct[k]? with
-  | none => rw [hk] at h; cases h
-  | some cl =>
-    rw [hk] at h
-    simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at h
-    obtain ⟨⟨hlen, _⟩, hall⟩ := h
-    have hk' : c.prog.classes[k]? = some cl := hk
-    refine ⟨(List.getElem?_eq_some_iff.mp hk').1, by rw [Ty.substArgs_length]; simp [hk', hlen], ?_⟩
-    have hb : c.prog.classes.boundsOf k = cl.bounds := by simp [ClassTable.boundsOf, hk']
-    rw [hb]
-    intro i
-    cases hi : targs[i]? with
-    | none =>
-      have : (Ty.substArgs σ targs)[i]? = none := by rw [Ty.substArgs_getElem?, hi]; rfl
-      rw [this, Ty.boundOf_out]
-      · exact Ty.le_top hwf _
-      · have hbl := hwf.boundsLen k cl (by simpa [Ctx.ct] using hk)
-        have := List.getElem?_eq_none_iff.mp hi
-        omega
-    | some t =>
-      rw [Ty.substArgs_getElem?, hi]
-      simp only [Option.map_some, Option.getD_some]
-      have := Ty.subst_leK hwf σ hσ (hall (t, i) (List.mem_zipIdx_iff_getElem?.mpr hi))
-      rwa [Ty.subst_closed_id σ _ (Ty.boundOf_closed _ _)] at this
-
 /-- `new` makes no object of an `enum` itself, nor of a procedures'
 class, nor of a built-in one. -/
 theorem argsWf_kind {c : Ctx} {k : Nat} {targs : List Ty} (h : c.argsWf k targs = true) :
@@ -2504,23 +2463,13 @@ theorem eval_succ : EvalGood P orc (n + 1) := by
       obtain ⟨tys', Δ', hao, Λ1, hw1, he1, hf1, hs1, _⟩ := this
       cases hao
       dsimp only
-      cases hbt : c.prog.builtinOf ret with
+      cases hfr : orc.fresh n s1 _ with
       | some kas =>
         -- A value of a built-in generic class: made here.
-        obtain ⟨k, targs⟩ := kas
-        simp only
-        have hret : ret = [.cls k targs] ∧ c.prog.classes.kindOf k = .builtin := by
-          unfold Program.builtinOf at hbt
-          split at hbt
-          · split at hbt
-            · rename_i hkb; cases hbt; exact ⟨rfl, by simpa using hkb⟩
-            · cases hbt
-          · cases hbt
-        obtain ⟨hr0, hkb⟩ := hret
-        subst hr0
-        simp only [primOut, List.isEmpty_cons, Bool.false_eq_true, if_false]
-        obtain ⟨hklt, hlenk, hin⟩ := builtinOk_facts hwf rfl hbo hkb hf1.core.bounded
-        let s2 : Store := { s1 with builts := s1.builts ++ [(k, Ty.substArgs fr.selfArgs targs)] }
+        obtain ⟨uk, uas⟩ := kas
+        obtain ⟨gk, gl, gc, gn, gi, b, hb, gle⟩ := horc.2 _ _ _ _ _ hfr
+        dsimp only
+        let s2 : Store := { s1 with builts := s1.builts ++ [(uk, uas)] }
         have he2 : Ext c.prog (fun _ => False) (fun _ => False) Λ1 Λ1 s1 s2 :=
           ⟨List.prefix_refl _, fun _ v h => ⟨v, h, .inl rfl⟩, ObjsGrow.refl s1,
             fun _ o1 o2 h1 h2 _ _ _ _ _ => by simp only [s2] at h2; rw [h1] at h2; cases h2; rfl,
@@ -2541,17 +2490,20 @@ theorem eval_succ : EvalGood P orc (n + 1) := by
                 subst this
                 simp [s2] at h'
                 obtain ⟨rfl, rfl⟩ := h'
-                exact ⟨hklt, hkb, Ty.substArgs_closed _ hf1.core.closed _, hlenk, hin⟩⟩
+                exact ⟨gk, gl, gc, gn, gi⟩⟩
         have hs2 := (hs1.reset (xs := c.pinned)).stable_locs he2 (fun _ _ h => h) hf1.core rfl
-        refine ⟨Λ1, hw2, (he1.transF he2 hw).monoW (fun l h => h.elim
-            (evalWs_mono (by simp [Expr.assigned]) l) False.elim),
-          hf1.stable he2 (fun _ _ h => h) (fun _ h => h.elim), ?_,
-          ⟨_, rfl, hs2⟩, fun _ => ⟨_, rfl, hs2⟩, fun _ => ⟨_, rfl, hs2⟩⟩
-        show s2.hasTy c.prog (.builtin s1.builts.length) (Ty.subst fr.selfArgs [.cls k targs])
-        simp only [Ty.subst, Atom.subst, List.flatMap_cons, List.flatMap_nil, List.append_nil]
-        refine hasTy_iff.mpr ⟨.cls k (Ty.substArgs fr.selfArgs targs), ?_, _, List.mem_singleton.mpr rfl,
-          Atom.le_refl hwf _⟩
-        simp [Store.typeOf, s2]
+        have hv : s2.hasTy c.prog (.builtin s1.builts.length) (Ty.subst fr.selfArgs ret) :=
+          hasTy_iff.mpr ⟨.cls uk uas, by simp [Store.typeOf, s2], b, hb, gle⟩
+        unfold primOut
+        split
+        · -- (`Nothing`: no value of it.)
+          rename_i he
+          rw [List.isEmpty_iff.mp he] at hb
+          simp [Ty.subst] at hb
+        · exact ⟨Λ1, hw2, (he1.transF he2 hw).monoW (fun l h => h.elim
+              (evalWs_mono (by simp [Expr.assigned]) l) False.elim),
+            hf1.stable he2 (fun _ _ h => h) (fun _ h => h.elim), hv,
+            ⟨_, rfl, hs2⟩, fun _ => ⟨_, rfl, hs2⟩, fun _ => ⟨_, rfl, hs2⟩⟩
       | none =>
       simp only
       cases ho : orc n s1 _ with
@@ -2559,11 +2511,11 @@ theorem eval_succ : EvalGood P orc (n + 1) := by
         dsimp only
         split
         · rename_i e he
-          exact ⟨Λ1, hw1, he1.monoW (evalWs_mono (by simp [Expr.assigned])), hf1, horc _ _ _ _ he⟩
+          exact ⟨Λ1, hw1, he1.monoW (evalWs_mono (by simp [Expr.assigned])), hf1, horc.1 _ _ _ _ he⟩
         · trivial
       | some v =>
         dsimp only
-        have hv := horc _ _ _ _ ho
+        have hv := horc.1 _ _ _ _ ho
         unfold primOut
         split
         · -- (`Nothing`: no value of it.)
@@ -2896,7 +2848,7 @@ theorem eval_succ : EvalGood P orc (n + 1) := by
         by rw [testOut_ty]; exact hasTy_lit_bool, h1,
         fun h => h2 (by rwa [truthy_bool] at h), fun h => h3 (by rwa [truthy_bool] at h)⟩
     cases u <;> cases a <;> first
-      | exact tail _ (isA_class_test hwf hw1 hv1 hu hver)
+      | exact tail _ (isA_test hwf hw1 hv1 hu hver)
       | exact tail _ rfl
   | testDead he hout hform =>
     rcases hform with rfl | ⟨a, rfl⟩ | rfl | rfl | rfl | rfl <;>

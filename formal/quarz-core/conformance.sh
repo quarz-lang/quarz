@@ -35,5 +35,19 @@ for f in "$here"/known/*.qz; do
     *) echo "${f#$root/}: no longer disagrees (${r:-does not check}): move it" ;;
   esac
 done
+# The run time's tests of arrays against the model's (README, what is
+# trusted): the program `elements qz` prints, run, must answer each test
+# as `elements expect` says.
+elems=$here/.lake/build/bin/elements
+tmp=$(mktemp -d)
+"$elems" qz > "$tmp/elements.qz" && "$elems" expect > "$tmp/expect" &&
+  QUARZ_NO_CACHE=1 "$quarz" run "$tmp/elements.qz" > "$tmp/out" 2>&1
+if cmp -s "$tmp/out" "$tmp/expect" && [ -s "$tmp/expect" ]; then
+  echo "elements: $(wc -l < "$tmp/expect") tests of arrays answer as the model says"
+else
+  bad=$((bad + 1)); echo "elements: the run time's tests of arrays differ from the model's"
+  diff "$tmp/out" "$tmp/expect" | head -20
+fi
+rm -rf "$tmp"
 echo "conformance: $agree agree, $out out of range, $bad disagree"
 [ "$bad" -eq 0 ]
