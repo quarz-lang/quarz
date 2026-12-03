@@ -2,6 +2,7 @@
 """Forge a tree the Rust checker would never print (README, forged/).
 
 usage: forge.py FROM TO < tree.json > forged.json
+       forge.py table swap|reverse|drop < tree.json > forged.json
 
 Every call the checker resolved to the method named FROM is made a call
 of the method named TO: the call's recorded target and the name the node
@@ -13,6 +14,26 @@ import sys
 
 frm, to = sys.argv[1], sys.argv[2]
 tree = json.load(sys.stdin)
+if frm == "table":
+    # `table swap`: the methods of each table's first two entries change
+    # places (a member's value runs another member's method); `table
+    # reverse`: each table's entries in the opposite order (a superclass
+    # tested before its subclass); `table drop`: each table without its
+    # last entry (a member no test is for). `union_calls`, format 9.
+    tables = [t for t in tree["union_calls"].values() if len({e["method"] for e in t}) > 1]
+    if not tables:
+        sys.exit("forge: no table")
+    for t in tables:
+        if to == "swap":
+            t[0]["method"], t[1]["method"] = t[1]["method"], t[0]["method"]
+        elif to == "reverse":
+            t.reverse()
+        elif to == "drop":
+            t.pop()
+        else:
+            sys.exit(f"forge: table {to}")
+    json.dump(tree, sys.stdout)
+    sys.exit(0)
 ids = {}
 for m in tree["methods"]:
     if m.get("name") in (frm, to):

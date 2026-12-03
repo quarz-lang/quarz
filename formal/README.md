@@ -257,7 +257,7 @@ stricter, not unsound.
   design) and every fixture and example (mostly out of range for now).
   `known/` holds the programs the model is known to disagree on, each
   naming its issue: the run lists them without failing, and says when one
-  stops disagreeing (none now: quarz#1380's is in `targets/`, its test
+  stops disagreeing (quarz#1344's, a call on a union receiver; quarz#1380's is in `targets/`, its test
   of a `Range` out of range until the model has that rule). A call the Rust checker left unresolved because its
   receiver is typed `Nothing` (a point it found dead) is `absurd`: the
   model must find the point dead too, so a branch the Rust checker
@@ -617,6 +617,86 @@ stricter, not unsound.
   which class got which copy were an encoding whose fidelity nothing
   tested. They return when the model has method type parameters,
   quarz#1388.)
+  A call on a union receiver whose members answer with different
+  methods (quarz#1344): the Rust checker records a table for it, each
+  tested member's type and its method in the order the run time tests
+  them (`union_calls` in the tree, format 9: one entry for each class,
+  a subclass before its superclass), and the run time tests the
+  receiver's class against each entry and calls that entry's method,
+  with a `TypeError` when none passes. The translator writes exactly
+  that: a chain of class tests of the receiver, in the table's order,
+  each calling its entry's method on the receiver read at the entry's
+  type. The model then has to accept each test, by its own rule for a
+  test (`testable`: of what is left of the receiver's type, a value
+  passing the class test is of the entry's type), and each call. So an
+  agreement says the table's choice of a method by class is right for
+  every value the receiver can be; `known/union_extension_1344.qz` is
+  the case where it is not, which the model refuses and main runs into
+  an internal error on. This is live code (which method runs), so
+  every piece of the translation is to be what the run time does:
+  - the entries and their order are the checker's record itself, which
+    the lowering reads (`tests/tree.rs` has the order for a subclass
+    written after its superclass);
+  - the test is of the class alone, as the table's is for a class: an
+    entry of an array's or a tuple's type (which the run time tests by
+    length for a tuple, and the model's test by its elements) is out
+    of range;
+  - each later test reads the receiver at what is left of its type,
+    written as the receiver's type without the earlier entries' own
+    types: the model judges a test against the type its read is given
+    and checks that type against its own narrowing, so this is a hint
+    the model verifies, not something it believes;
+  - an entry's method is called as the run time calls it: an
+    extension's by its own name (`name@ext<k>`, static), a class's own
+    by name on the entry's class, and the translator checks that the
+    lookup from that class finds that method (no nearer method of the
+    name), or the call is out of range;
+  - the chain ends in the run time's `TypeError`, which the model
+    accepts anywhere, so the translator itself checks that every
+    member of the receiver's type has its entry: a table without one
+    is a disagreement (`forged/union_table_entry_dropped.qz`; not for
+    a table whose entries all name one method, where the run time
+    makes one call and no test);
+  - a call the run time makes by name instead (`union_conflicts`) is
+    out of range, and a table whose entries all name one method is a
+    plain call of it, as at run time.
+  A comparison with `nil` on such a receiver keeps its own
+  translation (the model's test of `nil`, or a call by name narrowing
+  nothing where a member's class defines `==`): its table holds only
+  the classes' own `==`, which the call by name dispatches to as the
+  table does (`corpus/data.qz`).
+  Out of range too: two members of one class (`Box[Int] |
+  Box[String]`: one entry, typed as the first), a program's module
+  named in the receiver's type or a module's method in the table, a
+  conditional extension's method in the table
+  (`extension Q[T <: Int]`, `extension Box[Int]`: the model has an
+  extension's method for every instantiation of its class, so whether
+  it applies would not be checked; quarz#1344's first reproducer is
+  one, in `targets/` until the model has a method-level bound), a type
+  parameter among the members (the checker keys its entry by its
+  method's owner class, without arguments) or inside one (`Box[T] |
+  Cat` in a generic class), a
+  built-in or generated method beside a program's in the table (a
+  table of built-in methods only is a built-in call typed by its
+  declaration, as before), a class method, a block, keyword arguments,
+  defaults, arguments that are not plain (each branch has its copy), a
+  compound assignment on such a receiver, and the other things the
+  checker makes tables for and the tree prints at their node (a block
+  checked for each member, `&:name`, a setter). The tables the tree
+  does not print (an interpolation's `to_s`, a compound assignment's
+  getter and `&&=`/`||=`) are out of range by other rules only: an
+  extension's `to_s`, an attribute's compound assignment. Two tests of the chain itself: `chain/` holds
+  programs with `# run:` expressions, each evaluated by the run time
+  and by the model's evaluator on the translated program
+  (`conformance --run`, built-in calls answering nothing), which must
+  give the same value, so the chain picks, for a value of each
+  member's class, the method the run time runs (extensions of
+  unrelated classes, of a class and its subclass that stay a union, of
+  generic classes, own methods and an override); and `forged/` has a
+  table with two entries' methods exchanged and one in the opposite
+  order, which the model must refuse (`forge.py table swap|reverse`).
+  What stays read, not tested: that the lowering tests the entries in
+  the record's order (`emit_call_by`).
   A block pass to a built-in (design §22): `&:name` is the block calling
   the method the name finds on the block parameter's class (the
   program's by its model name, so by dispatch; a built-in one a built-in

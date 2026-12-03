@@ -1,0 +1,21 @@
+# quarz#1344: a known disagreement, on main. The call goes by the
+# checker's table, which tests the class `Q` first and calls `Q`'s
+# extension's `g` typed at `Q[Int]`; a `Q[String]` held as a `P[String]`
+# passes that test, and its `g` returns a `String` typed `Int`. The model
+# refuses the first test: of a `Q[Int] | P[String]`, a value of class `Q`
+# need not be a `Q[Int]`. (Run: "internal error: QIR fact violated".)
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+class Q[T] < P[T]
+end
+extension P[T]
+  def g -> Int = 1
+end
+extension Q[T]
+  def g -> T = @v
+end
+def up(q: Q[String]) -> P[String] = q
+def f(v: Q[Int] | P[String]) -> Int = v.g
+puts f(Q.new(5))

@@ -1,0 +1,21 @@
+# forge: table reverse
+# expect: disagrees
+# The table of a call on a union receiver in the opposite order, the
+# superclass's entry before its subclass's: an `S`, which is a
+# `P[String]`, would pass the test of `P` first and run `P`'s
+# extension's method typed at `P[Int]`. The model refuses the first
+# test: of an `S | P[Int]`, a value of class `P` need not be a `P[Int]`.
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+class S < P[String]
+end
+extension P[T]
+  def g -> T = @v
+end
+extension S
+  def g -> Int = 1
+end
+def f(v: P[Int] | S) -> Int = v.g
+puts f(S.new("s"))

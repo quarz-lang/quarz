@@ -3,7 +3,7 @@ import QuarzCore.Conformance
 
 open QuarzCore
 
-/-- `quarz check --tree FILE | lake exe conformance [--dump]`: whether the model
+/-- `quarz check --tree FILE | lake exe conformance [--dump | --run]`: whether the model
 accepts the program the Rust checker accepted (exit 1 if not), or why it
 is outside the model's range (exit 0, "out of range"). -/
 def main (args : List String) : IO UInt32 := do
@@ -20,6 +20,16 @@ def main (args : List String) : IO UInt32 := do
     return 0
   | .ok P =>
     if P.check then
+      -- `--run`: what the program's top level evaluates to in the model,
+      -- with built-in calls answering nothing (so only a program whose
+      -- last expression is an `Int` literal reached through the
+      -- program's own calls says anything; the model's strings have no
+      -- contents): which method a call ran (README, `chain/`).
+      if args.contains "--run" then
+        match run P ⟨fun _ _ _ => none, fun _ _ _ => none⟩ 100000 with
+        | .ok (.int n) _ => IO.println s!"{n}"
+        | r => IO.println s!"no value: {repr r}"
+        return 0
       IO.println "agrees"
       return 0
     else

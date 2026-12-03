@@ -1,0 +1,79 @@
+# A call on a union receiver whose members answer with different methods
+# (quarz#1344's stage): the checker's table (`union_calls`, format 9) as
+# the run time uses it, a chain of tests of the receiver's class, each
+# calling its member's method. Extensions' methods of unrelated classes,
+# of unrelated generic classes, of a generic class beside a plain one;
+# the classes' own methods; an argument; a receiver that is not a local.
+class Cat
+  def name -> String = "cat"
+end
+class Dog
+  def name -> String = "dog"
+  def fetch(n: Int) -> Int = n + 1
+end
+class Robot
+  def fetch(n: Int) -> Int = n * 2
+end
+extension Cat
+  def speak -> String = "meow"
+end
+extension Dog
+  def speak -> String = "woof"
+end
+
+class Box[T]
+  @v: T
+  def initialize(@v: T); end
+end
+class Bag[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension Box[T]
+  def item -> T = @v
+end
+extension Bag[T]
+  def item -> T = @v
+end
+
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+class Q[T] < P[T]
+end
+class Other
+end
+extension P[T]
+  def g -> Int = 1
+end
+extension Q[T]
+  def g -> T = @v
+end
+extension Other
+  def g -> Int = 0
+end
+
+def speak(v: Cat | Dog) -> String = v.speak
+def name(v: Cat | Dog) -> String = v.name
+def fetch(v: Dog | Robot, n: Int) -> Int = v.fetch(n)
+def item(v: Box[Int] | Bag[String]) -> Int | String = v.item
+def g_q(v: Q[Int] | Other) -> Int = v.g
+def g_p(v: P[String] | Other) -> Int = v.g
+def pick(b: Bool) -> Cat | Dog
+  if b
+    Cat.new
+  else
+    Dog.new
+  end
+end
+
+puts speak(Cat.new)
+puts speak(Dog.new)
+puts name(Dog.new)
+puts fetch(Robot.new, 3)
+puts item(Box.new(5))
+puts item(Bag.new("s"))
+puts g_q(Q.new(5))
+puts g_p(Q.new("s"))
+puts pick(true).speak

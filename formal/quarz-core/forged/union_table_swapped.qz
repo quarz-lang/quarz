@@ -1,0 +1,20 @@
+# forge: table swap
+# expect: disagrees
+# The table of a call on a union receiver with the methods of its first
+# two entries exchanged: a `Cat` would run `Dog`'s extension's method,
+# typed for a `Dog`. The translated chain calls each entry's method on
+# the receiver read at the entry's type, so the model refuses it.
+class Cat
+  def name -> String = "cat"
+end
+class Dog
+  def age -> Int = 3
+end
+extension Cat
+  def tag -> String = name
+end
+extension Dog
+  def tag -> Int = age
+end
+def f(v: Cat | Dog) -> String | Int = v.tag
+puts f(Cat.new)

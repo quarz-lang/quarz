@@ -1,0 +1,75 @@
+# Which method a call on a union receiver runs, for a value of each
+# member's class: each `# run:` line is evaluated by the run time and by
+# the model's evaluator on the translated chain (conformance.sh). (A
+# `Puppy | Dog` is a `Dog`, so a `Puppy` there runs `Dog`'s extension's
+# method; `S | P[Int]` stays a union, tested `S` first.)
+class Cat
+end
+class Dog
+end
+class Puppy < Dog
+end
+class Robot
+  def tag -> Int = 30
+end
+extension Cat
+  def tag -> Int = 10
+end
+extension Dog
+  def tag -> Int = 20
+end
+extension Puppy
+  def tag -> Int = 21
+end
+class Box[T]
+  @v: T
+  def initialize(@v: T); end
+end
+class Bag[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension Box[T]
+  def tag -> Int = 40
+end
+extension Bag[T]
+  def tag -> Int = 50
+end
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+class S < P[String]
+end
+extension P[T]
+  def tag -> Int = 60
+end
+extension S
+  def tag -> Int = 61
+end
+class Own
+  def tag -> Int = 70
+end
+class Sub < Own
+  override def tag -> Int = 71
+end
+def ps(v: P[Int] | S) -> Int = v.tag
+def own(v: Own | Cat) -> Int = v.tag
+def pets(v: Dog | Cat | Puppy) -> Int = v.tag
+def any(v: Robot | Puppy | Cat | Dog) -> Int = v.tag
+def boxes(v: Bag[String] | Box[Int] | Cat) -> Int = v.tag
+# run: pets(Cat.new)
+# run: pets(Dog.new)
+# run: pets(Puppy.new)
+# run: any(Robot.new)
+# run: any(Puppy.new)
+# run: any(Dog.new)
+# run: any(Cat.new)
+# run: boxes(Box.new(1))
+# run: boxes(Bag.new("s"))
+# run: boxes(Cat.new)
+# run: ps(P.new(1))
+# run: ps(S.new("s"))
+# run: own(Own.new)
+# run: own(Sub.new)
+# run: own(Cat.new)

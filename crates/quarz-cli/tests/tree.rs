@@ -53,7 +53,7 @@ fn a_narrowed_read_has_the_narrowed_type() {
         "def f(x: Int?) -> Int\n  if x\n    x + 1\n  else\n    0\n  end\nend\np f(1)\n",
     );
     assert!(ok);
-    assert_eq!(v["format"], 8);
+    assert_eq!(v["format"], 9);
     let mut all = Vec::new();
     nodes(&v["definitions"], &mut all);
     let int = class_id(&v, "Int");
@@ -490,4 +490,56 @@ fn a_union_call_with_an_extension_member_records_no_common_method() {
         .find(|c| c["name"] == "Animal")
         .unwrap();
     assert_ne!(m["owner"], animal["id"], "{m}");
+}
+
+#[test]
+fn a_union_calls_table_is_in_the_order_it_is_tested() {
+    // The members' extension methods differ, so the call goes by the
+    // checker's table: one entry for each tested class, with the
+    // member's type and its method, a subclass before its superclass
+    // whatever the order the union is written in (the lowering tests the
+    // entries in this order).
+    let (ok, out, v) = tree(
+        "union_table",
+        "class P[T]\nend\nclass Q[T] < P[T]\nend\nclass Other\nend\nextension P[T]\n  def g -> Int = 1\nend\nextension Q[T]\n  def g -> Int = 2\nend\nextension Other\n  def g -> Int = 3\nend\ndef f(x: Other | P[String] | Q[Int]) -> Int = x.g\nputs f(Other.new)\n",
+    );
+    assert!(ok, "{out}");
+    assert_eq!(v["format"], 9);
+    let mut all = Vec::new();
+    nodes(&v["definitions"], &mut all);
+    let id = all
+        .iter()
+        .find(|(_, n)| n["kind"]["Call"]["name"] == "g")
+        .map(|(id, _)| id.to_string())
+        .unwrap();
+    let table = v["union_calls"][id.as_str()].as_array().unwrap();
+    let (p, q, other) = (class_id(&v, "P"), class_id(&v, "Q"), class_id(&v, "Other"));
+    let tested: Vec<u64> = table
+        .iter()
+        .map(|e| e["type"]["id"].as_u64().unwrap())
+        .collect();
+    assert_eq!(tested.len(), 3, "{table:?}");
+    let at = |c: u64| tested.iter().position(|t| *t == c).unwrap();
+    assert!(at(q) < at(p), "{table:?}");
+    assert!(tested.contains(&other), "{table:?}");
+    // Each entry's method is its member's own extension's, and is among
+    // the tree's methods.
+    let mut methods: Vec<u64> = table
+        .iter()
+        .map(|e| e["method"].as_u64().unwrap())
+        .collect();
+    for m in &methods {
+        let info = v["methods"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["id"].as_u64() == Some(*m))
+            .unwrap();
+        assert_eq!(info["name"], "g", "{info}");
+        assert!(!info["extension"].is_null(), "{info}");
+    }
+    methods.sort_unstable();
+    methods.dedup();
+    assert_eq!(methods.len(), 3, "{table:?}");
+    assert!(v["union_conflicts"].as_array().unwrap().is_empty());
 }
