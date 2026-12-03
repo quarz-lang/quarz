@@ -249,6 +249,12 @@ stricter, not unsound.
 - `./conformance.sh` turns what `quarz check --tree` prints (docs/05 §1)
   into QCore and checks it with the model, for `corpus/` (in range by
   design) and every fixture and example (mostly out of range for now).
+  `known/` holds the programs the model is known to disagree on, each
+  naming its issue: the run lists them without failing, and says when one
+  stops disagreeing. A call the Rust checker left unresolved because its
+  receiver is typed `Nothing` (a point it found dead) is `absurd`: the
+  model must find the point dead too, so a branch the Rust checker
+  narrowed to nothing that the model's rules let a value into disagrees.
   The program's generic classes are in range when each parameter has at
   most one bound, closed and of atoms taking no arguments, and their
   superclass's arguments take no arguments; methods

@@ -1,0 +1,22 @@
+# A known disagreement (quarz#1380, its second reproducer): the Rust
+# checker types the branch as one no value reaches, and `(nil..nil)`
+# reaches it (`undefined method `only` for Range`). The model refuses the
+# test itself: it has no rule yet for a test the run time decides on a
+# `Range`'s bounds, so it is stricter than the language here. It moves to
+# corpus/ when both the issue and that rule (the stage after arrays and
+# tuples) are done.
+class Us
+  def initialize; end
+  def only -> Int = 1
+end
+
+def pick(c: Bool) -> Int
+  x = c ? (nil..nil) : Us.new
+  if x.is_a?(Range[Int])
+    x.only
+  else
+    0
+  end
+end
+
+p pick(false)
