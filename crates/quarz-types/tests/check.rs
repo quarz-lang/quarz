@@ -2295,12 +2295,82 @@ fn a_test_against_a_tuple_or_procedure_type_narrows_as_before() {
     // `Hash#include?` of a pair, and a `Const[...]` pattern, as on main.
     ok("def g(h: Hash[String, Int?], pr: [String, Int]) -> Bool = h.include?(pr)\n");
     ok("module Sz[T]\n  abstract def one -> T\nend\nextension Array[T]\n  include Sz[T]\n  def one -> T = self[0]\nend\nclass Us2\n  include Sz[Int]\n  @n: Int\n  def initialize(n: Int)\n    @n = n\n  end\n  def one -> Int = 9\nend\ndef g(v: [Int, Int] | Us2) -> Int\n  case v\n  in Sz[Int] then 1\n  else 0\n  end\nend\n");
-    // (Decision pending, #1371: a module only the other member includes
-    // lets the tuple in by the "may overlap via a module" rule, as its
-    // `Array` twin; main accepted the tuple form.)
+    // (Decided 2026-12-03, on #1358: a module only the other member
+    // includes lets the tuple in by the "may overlap via a module" rule,
+    // refused as its `Array` twin is, until #1371's exact rule; main
+    // accepted the tuple form.)
     err(
         "module Named\n  def tag -> String = \"n\"\nend\nclass User\n  include Named\n  def initialize; end\n  def email -> String = \"u\"\nend\ndef label(v: [String, Int] | User) -> String\n  if v.is_a?(Named)\n    v.email\n  else\n    v[0]\n  end\nend\n",
         "undefined method `email` for Named",
+    );
+}
+
+/// #1372 (decided 2026-12-03): a member and the target of a run-time test
+/// that may hold one value (`World::may_equal`) put the target on the
+/// "yes" side, though neither is a subtype of the other: the run time
+/// tests the elements, and an empty collection passes any element test.
+/// Axes: member (`Array`, `Hash`, tuple, through an alias); target
+/// (`Array[B]`, `Hash[K, V]`, tuple type, alias); relation (overlapping
+/// elements, element-disjoint, tuples of another length, unrelated
+/// classes); form (`is_a?` and its negation, `as`; `in C[...]` is a
+/// deconstruction pattern, decided by shape). The branch calls a method
+/// only `Us` has: refused where the member may be there. (`when C[args]`
+/// tests by class alone, #1370's note; #1359's `tb8` is the empty-array
+/// case.)
+#[test]
+fn a_test_lets_in_a_member_whose_elements_may_pass_it() {
+    let decls = "class Us\n  @n: Int\n  def initialize(n: Int)\n    @n = n\n  end\n  def only -> Int = @n + 1\nend\ntype W = [Object, Object]\ntype Q = [Int, Object]\ntype I2 = [Int, Int]\ntype I3 = [Int, Int, Int]\n";
+    let forms = [
+        "def g(v: MEMBER | Us) -> Int\n  if v.is_a?(TARGET)\n    v.only\n  else\n    0\n  end\nend\n",
+        "def g(v: MEMBER | Us) -> Int\n  unless v.is_a?(TARGET)\n    return 0\n  end\n  v.only\nend\n",
+    ];
+    // (member, target, may hold one value)
+    let cells = [
+        ("Array[Int | String]", "Array[Int | Symbol]", true),
+        ("Array[String]", "Array[Int]", true),
+        ("Array[[Object, Int]]", "Array[[Int, Object]]", true),
+        (
+            "Hash[String, Int | String]",
+            "Hash[String, Int | Symbol]",
+            true,
+        ),
+        ("Hash[String, String]", "Hash[String, Int]", true),
+        ("[Object, Object]", "Array[Int]", true),
+        ("W", "Array[Int]", true),
+        ("[Object, Int]", "Q", true),
+        ("Array[Int]", "I2", true),
+        ("[Int, Int]", "I3", false),
+        ("[String, Int]", "I2", false),
+        ("Array[Int]", "Hash[Int, Int]", false),
+    ];
+    for (member, target, may) in cells {
+        for form in forms {
+            let src = format!(
+                "{decls}{}",
+                form.replace("MEMBER", member).replace("TARGET", target)
+            );
+            if may {
+                err(&src, "undefined method `only`");
+            } else {
+                ok(&src);
+            }
+        }
+    }
+    // No false "`as` will always raise" for a member that may pass.
+    for (member, target) in [("W", "Array[Int]"), ("Array[String]", "Array[Int]")] {
+        let ds = diagnostics(&format!(
+            "{decls}def g(v: {member}) -> Object = v.as({target})\n"
+        ));
+        assert!(
+            !ds.iter().any(|d| d.contains("always raise")),
+            "{member} {target}: {ds:?}"
+        );
+    }
+    // #1359: an empty `Array[String]` passes `is_a?(Array[Int])`; the branch
+    // destructuring it as a tuple is refused (main: a QIR fact at run time).
+    err(
+        "def f(v: [Int, Int] | Array[String]) -> Int\n  if v.is_a?(Array[Int])\n    a, b = v\n    a + b\n  else\n    v.size\n  end\nend\n",
+        "cannot destructure [Int, Int] | Array[Int]",
     );
 }
 

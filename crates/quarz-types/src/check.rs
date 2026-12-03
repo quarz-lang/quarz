@@ -9450,12 +9450,32 @@ impl Checker {
                 yes.push(tgt.clone());
                 no.push(m);
             } else if let (Type::Class(mid, _), Type::Class(tid, _)) = (&seen, &tgt) {
-                // Unrelated classes may still overlap via a module.
+                // Unrelated classes may still overlap via a module. One
+                // class with arguments neither of which subsumes the other
+                // may hold one value (`World::may_equal`, #1372: an
+                // `Array[Int | String]` an `Array[Int | Symbol]` test lets
+                // in). Two `Array`s or `Hash`es always may: the run time's
+                // element test passes an empty collection whatever its
+                // element types (#1359 is the same fact seen from the other
+                // side).
                 if self.world.class(*tid).kind == ClassKind::Module
                     || self.world.class(*mid).kind == ClassKind::Module
+                    || (mid == tid && self.world.may_equal(&seen, &tgt))
                 {
                     yes.push(tgt.clone());
                 }
+                no.push(m);
+            } else if (matches!(seen, Type::Tuple(_)) || matches!(tgt, Type::Tuple(_)))
+                && self.world.may_equal(&seen, &tgt)
+            {
+                // A tuple member or target, by the same relation (#1372):
+                // a tuple and an `Array` element by element, two tuples of
+                // one length. An approximation toward "may": numbers are
+                // one class to `may_equal` (#888), so a `[Float]` member
+                // tested by `is_a?(Array[Int])` gets the target on its yes
+                // side; only that side, typed as the target, gains, which
+                // is the safe direction.
+                yes.push(tgt.clone());
                 no.push(m);
             } else {
                 no.push(m);
