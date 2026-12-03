@@ -350,14 +350,17 @@ impl Interp {
             // no `rescue` catches; anywhere else it is an internal error.
             // A call on a path the checker found never reached (#1333):
             // reaching it is the checker's or the lowering's bug.
+            // A call on a path the checker found never reached (#1333):
+            // reaching it is the checker's or the lowering's bug, which the
+            // program must not go on past, nor rescue: it ends as a violated
+            // fact does (exit 101, no `ensure`), interpreted and compiled.
             CallOp::Dead(name) => {
                 let _ = (pos, kw, block);
                 if quarz_ir::by_name::reporting() {
                     self.count_by_name(&recv, name, "dead-reached");
                 }
-                return Err(self.err_runtime(&format!(
-                    "internal error: a call the checker found unreachable (`{name}`) was made; please report it with the program (#1333)"
-                )));
+                self.unreachable_call(name);
+                return Err(self.err_runtime("unreachable"));
             }
             CallOp::Refused(name) => {
                 let _ = (recv, pos, kw, block);

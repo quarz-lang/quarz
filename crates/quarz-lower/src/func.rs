@@ -781,15 +781,16 @@ impl<'a> FnBuilder<'a> {
     }
 
     fn emit(&mut self, inst: Inst) {
-        if self.dead {
-            return;
-        }
-        // (A call takes the pending reason a site noted, whatever the mode:
-        // one left behind must not reach a later call of the same name.)
+        // (A call takes the pending reason a site noted, whatever the mode,
+        // and whether it is emitted or not: one left behind must not reach
+        // a later call of the same name.)
         let pending = match inst {
             Inst::Call { .. } => self.by_name.take(),
             _ => None,
         };
+        if self.dead {
+            return;
+        }
         let inst = self.never_reached(inst, &pending);
         if quarz_ir::by_name::reporting() || quarz_ir::by_name::strict() {
             self.count_by_name(&inst, pending);
@@ -906,7 +907,11 @@ impl<'a> FnBuilder<'a> {
         // (The call's own reason first: a dead call is lowered with
         // `dead_depth` raised, and is still counted as what made it dead.)
         if let Some(call) = call {
-            let recv = (call.recv.as_ref()).and_then(|r| self.out.node_types.get(&r.id));
+            // (Through `node_type`: a receiver the checks of a block typed
+            // differently, `Output::varied_types`, has no one type, and is
+            // never dead: dead in the last check is not dead in every one,
+            // and the record keeps the last check's type only.)
+            let recv = (call.recv.as_ref()).and_then(|r| self.node_type(r.id));
             if recv.is_some_and(|t| t.is_nothing()) {
                 return Some(Dead::Recv);
             }
@@ -941,6 +946,9 @@ impl<'a> FnBuilder<'a> {
     ) -> crate::by_name::ByName {
         match self.dead_call(id, Some(call)) {
             Some(d) => crate::by_name::ByName::DeadContext(d),
+            None if (call.recv.as_ref()).is_some_and(|r| self.out.varied_types.contains(&r.id)) => {
+                crate::by_name::ByName::VariedReceiver
+            }
             None => why,
         }
     }

@@ -1,0 +1,27 @@
+# #1391's review (e3): a dead form in a block checked once per type, where another
+# check of the block is live: never a trap (the receiver's type varies).
+class P
+  def foo -> String = "P"
+end
+class Q
+  def foo -> String = "Q"
+end
+type PQ = P | Q
+def onu(x: PQ, &b: PQ.() -> String) -> String = x.instance_exec(&b)
+class A
+  def take(n: String) -> String = "A:#{n}"
+  def each_s(&b: (String) -> String) -> String = b.call("e")
+end
+def pk(i: Int) -> Array[A] | Array[Nil]
+  if i == 0
+    [A.new]
+  else
+    [nil]
+  end
+end
+puts onu(P.new) {
+  pk(0).each do |x|
+    p(x && x.take(foo))
+  end
+  "r"
+}

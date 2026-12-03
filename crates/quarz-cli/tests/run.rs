@@ -362,6 +362,24 @@ fn the_calls_made_by_name_are_counted_on_request() {
     assert!(!report.exists());
 }
 
+/// #1333: a call the checker found never reached (`CallKind::Dead`) that a
+/// run reaches ends the program as a violated fact does: exit 101, the
+/// message to report, no `rescue` catching it, no `ensure` run, nothing
+/// after it. Reached here through #1380 (`(nil..nil)` passes a
+/// `Range[Int]` test that the checker's `may_equal` says it cannot): the
+/// branch is typed `Nothing`, so `x.inspect` is never made.
+#[test]
+fn a_call_found_unreachable_that_is_reached_ends_the_program() {
+    let src = "def pick(c: Bool) -> String\n  x = c ? (nil..nil) : nil\n  if x.is_a?(Range[Int])\n    x.inspect\n  else\n    \"else\"\n  end\nend\nbegin\n  p pick(true)\nrescue => e\n  puts \"rescued\"\nensure\n  puts \"ensure\"\nend\nputs \"after\"\n";
+    let (code, out, err) = run_with_env("dead-reached", src, &[("QUARZ_NO_CACHE", "1")]);
+    assert_eq!(code, 101, "{out}{err}");
+    assert_eq!(out, "", "{err}");
+    assert!(
+        err.contains("internal error: a call the checker found unreachable (`inspect`) was made; please report it"),
+        "{err}"
+    );
+}
+
 /// Six lookups at once, each made to take 400 ms (a debug build's
 /// `QUARZ_TEST_SLOW_LOOKUP`): with two lookup threads they run two at a
 /// time, so they take three rounds; with six, one (#1128).

@@ -1,0 +1,25 @@
+# #1391's review (e9): a dead form in a block checked once per type, where another
+# check of the block is live: never a trap (the receiver's type varies).
+class A
+  def take(n: Float) -> String = "A:#{n}"
+  def blk(&b: () -> Float) -> Float = b.call
+end
+def pk(i: Int) -> Array[A] | Array[Nil]
+  if i == 0
+    [A.new]
+  else
+    [nil]
+  end
+end
+def pn(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [3, 2] : [1.5]
+2.times do |i|
+  pk(i).each do |x|
+    pn(i).each do |y|
+      acc = 2.5
+      p x&.take(acc += y)
+      p x&.blk { acc *= y; acc }
+      p(x && x.take(acc -= y))
+      p acc
+    end
+  end
+end

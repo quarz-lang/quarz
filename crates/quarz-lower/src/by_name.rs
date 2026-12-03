@@ -9,6 +9,10 @@ pub enum ByName {
     /// The call is on a dead path, by the checker's records
     /// (`FnBuilder::dead_call`, the one predicate): see `Dead`.
     DeadContext(Dead),
+    /// The call's receiver was typed differently by the checks of a block
+    /// (`Output::varied_types`): dead in some checks perhaps, not in every
+    /// one, so never taken as dead.
+    VariedReceiver,
     /// The call's node has no type recorded, and it is on no dead path the
     /// records show: unchecked for another reason, so not taken as dead.
     Unchecked,
@@ -45,6 +49,7 @@ impl ByName {
             ByName::DeadContext(Dead::Recv) => "dead-context:receiver-nothing",
             ByName::DeadContext(Dead::SafeNil) => "dead-context:safe-nav-on-nil",
             ByName::Unchecked => "unchecked",
+            ByName::VariedReceiver => "varied-receiver",
             ByName::Dynamic => "dynamic",
             ByName::Conflict => "conflict",
             ByName::Unresolved => "unresolved",
