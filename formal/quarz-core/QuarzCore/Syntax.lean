@@ -116,17 +116,18 @@ structure Program where
   /-- The fields' defaults (`Field.default`), each run with `self` the
   object being made, before its `initialize`. -/
   defaults : List Expr := []
+  /-- The classes whose values the run time tests by their elements
+  (docs/02 §7; design §24): `Array` and the tuple types' classes. -/
+  elems : List Nat := []
   deriving Repr, Inhabited
+
+/-- A class whose values the run time tests by their elements. -/
+def Program.elemTested (P : Program) (d : Nat) : Bool := P.elems.contains d
 
 /-- The class every exception is of: the one named `Exception`, or
 `Object` in a program without it. -/
 def Program.exn (P : Program) : Nat :=
   (P.classes.findIdx? (·.name == "Exception")).getD 0
-
-/-- A type that is one built-in generic class's (design §14). -/
-def Program.builtinOf (P : Program) : List Atom → Option (Nat × List Ty)
-  | [.cls k as] => if P.classes.kindOf k == .builtin then some (k, as) else none
-  | _ => none
 
 /-- The class of procedures of `n` parameters (`ProcN[in A1, .., in An,
 out R]`): the first of kind `proc` with `n + 1` parameters. -/

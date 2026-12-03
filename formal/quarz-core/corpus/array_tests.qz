@@ -1,0 +1,82 @@
+# Tests the run time decides on an array's elements (docs/02 §7). A
+# member that may hold a value the test lets in comes into the yes side
+# as the target, and stays on the no side (quarz#1372, #1369, #1359).
+class Us
+  @n: Int
+  def initialize(n: Int)
+    @n = n
+  end
+  def only -> Int = @n + 1
+end
+
+type P2 = [Int, Int]
+type Q = [Int, Object]
+
+# Overlapping element types: `[1]` is both.
+def g(v: Array[Int | String] | Us) -> Int
+  if v.is_a?(Array[Int | Symbol])
+    v.size
+  else
+    7
+  end
+end
+
+# The no side keeps the array member: `["a"]` is not let in.
+def h(v: Array[Int | String] | Us) -> Int
+  if v.is_a?(Array[Int | Symbol])
+    0
+  elsif v.is_a?(Us)
+    v.only
+  else
+    v.size
+  end
+end
+
+# A tuple against an array type, and an empty array against a tuple
+# member's union: the yes side is the target, never the tuple's shape.
+def f(v: [Int, Int] | Array[String]) -> Int
+  if v.is_a?(Array[Int])
+    v.size
+  else
+    v.size + 10
+  end
+end
+
+# An array of another length is not let into a tuple type's branch.
+def k(v: Array[Int] | Us) -> Int
+  if v.is_a?(P2)
+    v.size
+  elsif v.is_a?(Us)
+    v.only
+  else
+    v.size + 20
+  end
+end
+
+# Two overlapping tuple types.
+def q(v: [Object, Int] | Us) -> Int
+  if v.is_a?(Q)
+    v.size
+  elsif v.is_a?(Us)
+    v.only
+  else
+    30
+  end
+end
+
+x: Array[Int | String] = [1]
+p g(x)
+p g(Us.new(1))
+s: Array[Int | String] = ["a"]
+p h(s)
+p h(Us.new(2))
+e: Array[String] = []
+p f(e)
+p f([1, 2])
+p f(["a"])
+p k([1, 2])
+p k([1, 2, 3])
+p k(Us.new(3))
+o: [Object, Int] = [1, 2]
+p q(o)
+p q(Us.new(4))

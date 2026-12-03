@@ -10,13 +10,13 @@ namespace QuarzCore.Examples
 def object : Class := ⟨"Object", none, [], [], [], [], .cls⟩
 
 /-- No built-in method returns. -/
-def noPrim : Oracle := fun _ _ _ => none
+def noPrim : Oracle := { val := fun _ _ _ => none }
 
 /-- `x: Int? = nil; if x then x else 0 end`, the read in the `then`
 branch annotated `Int`. -/
 def narrowed : Program :=
   ⟨[object], [], ⟨0, "<main>", [], [.int, .nil], none, [("x", [.int, .nil])],
-    .seq (.assign "x" .nil) (.ite (.var "x" [.int, .nil]) (.var "x" [.int]) (.int 0))⟩, []⟩
+    .seq (.assign "x" .nil) (.ite (.var "x" [.int, .nil]) (.var "x" [.int]) (.int 0))⟩, [], []⟩
 
 #guard narrowed.check
 #guard match run narrowed noPrim 100 with | .ok (.int 0) _ => true | _ => false
@@ -24,7 +24,7 @@ def narrowed : Program :=
 /-- The same read, but not narrowed: annotating it `Int` is rejected. -/
 def unnarrowed : Program :=
   ⟨[object], [], ⟨0, "<main>", [], [.int, .nil], none, [("x", [.int, .nil])],
-    .seq (.assign "x" .nil) (.var "x" [.int])⟩, []⟩
+    .seq (.assign "x" .nil) (.var "x" [.int])⟩, [], []⟩
 
 #guard !unnarrowed.check
 -- (Run anyway, the read is stuck: the value is `nil`.)
@@ -40,7 +40,7 @@ def eqMethod : Method :=
 def equalNil (ann : Ty) : Program :=
   ⟨[object, eqClass], [eqMethod], ⟨0, "<main>", [], [.cls 1 [], .nil], none, [("c", [.cls 1 [], .nil])],
     .seq (.assign "c" (.new 1 [] []))
-      (.ite (.eqNil (.var "c" [.cls 1 [], .nil])) (.var "c" ann) .nil)⟩, []⟩
+      (.ite (.eqNil (.var "c" [.cls 1 [], .nil])) (.var "c" ann) .nil)⟩, [], []⟩
 
 #guard (equalNil [.cls 1 [], .nil]).check
 #guard !(equalNil [.nil]).check
@@ -51,7 +51,7 @@ test (docs/02 §6). -/
 def loop (ann : Ty) : Program :=
   ⟨[object], [], ⟨0, "<main>", [], [.nil], none, [("x", [.int, .nil])],
     .seq (.assign "x" (.int 1))
-      (.while (.var "x" ann) (.assign "x" .nil))⟩, []⟩
+      (.while (.var "x" ann) (.assign "x" .nil))⟩, [], []⟩
 
 #guard (loop [.int, .nil]).check
 #guard !(loop [.int]).check
@@ -74,7 +74,7 @@ def initProg (body : Expr) (main : Expr := .call (.new 1 [] [.int 3]) "getx" [])
     (extra : List Method := []) (fields : List Field := []) (defaults : List Expr := [.str "p"]) :
     Program :=
   ⟨[object, initClass fields], [initMethod body, getx] ++ extra,
-    ⟨0, "<main>", [], [.nil, .bool, .int, .str, .cls 0 []], none, [], main⟩, defaults⟩
+    ⟨0, "<main>", [], [.nil, .bool, .int, .str, .cls 0 []], none, [], main⟩, defaults, []⟩
 
 def assignX : Expr := .setField "x" (.var "v" [.int])
 
@@ -106,7 +106,7 @@ def defaultProg (default : Expr) : Program :=
   ⟨[object, ⟨"Q", some 0, [⟨"a", [.int], true, some 0⟩], [], [], [], .cls⟩],
     [⟨1, "geta", [], [.int], none, [], .field "a" [.int]⟩],
     ⟨0, "<main>", [], [.nil, .bool, .int, .str, .cls 0 []], none, [], .call (.new 1 [] []) "geta" []⟩,
-    [default]⟩
+    [default], []⟩
 
 -- A default never uses the object, even once it has set every field.
 #guard (defaultProg (.seq (.setField "a" (.int 1)) (.int 2))).check
@@ -124,7 +124,7 @@ def superProg (body : Expr) : Program :=
      ⟨1, "who", [], [.int], none, [], .field "x" [.int]⟩,
      ⟨2, "initialize", [("w", [.int])], [.nil], none, [("w", [.int])], body⟩,
      ⟨2, "who", [], [.int], none, [], .field "y" [.int]⟩],
-    ⟨0, "<main>", [], [.nil, .bool, .int, .str, .cls 0 []], none, [], .call (.new 2 [] [.int 5]) "who" []⟩, []⟩
+    ⟨0, "<main>", [], [.nil, .bool, .int, .str, .cls 0 []], none, [], .call (.new 2 [] [.int 5]) "who" []⟩, [], []⟩
 
 def assignY : Expr := .setField "y" (.var "w" [.int])
 
@@ -169,7 +169,7 @@ def boxProg (body : Expr) (locals : List (String × Ty) := []) : Program :=
     ⟨3, "initialize", [("a", [.param 0]), ("b", [.param 1])], [.nil], none,
       [("a", [.param 0]), ("b", [.param 1])],
       .seq (.setField "a" (.var "a" [.param 0])) (.setField "b" (.var "b" [.param 1]))⟩],
-   ⟨0, "<main>", [], [.nil, .bool, .int, .str, .cls 0 []], none, locals, body⟩, []⟩
+   ⟨0, "<main>", [], [.nil, .bool, .int, .str, .cls 0 []], none, locals, body⟩, [], []⟩
 
 -- `Box[Int].new(3).get` is an `Int`; `IntBox.new(4).get` runs the
 -- override, reading the inherited field at `Int`.
@@ -240,7 +240,7 @@ def varProg (body : Expr) (locals : List (String × Ty) := []) (extra : List Met
     ⟨2, "initialize", [("v", [.param 0])], [.nil], none, [("v", [.param 0])],
       .setField "v" (.var "v" [.param 0])⟩,
     ⟨3, "put", [("x", [.param 0])], [.nil], none, [("x", [.param 0])], .nil⟩] ++ extra,
-   ⟨0, "<main>", [], [.nil, .bool, .int, .str, .cls 0 []], none, locals, body⟩, []⟩
+   ⟨0, "<main>", [], [.nil, .bool, .int, .str, .cls 0 []], none, locals, body⟩, [], []⟩
 
 -- Covariant: an `OBox[Int]` is an `OBox[Int?]` and an `OBox[Object]`;
 -- what it gives is then an `Int?`.
@@ -272,9 +272,9 @@ def varProg (body : Expr) (locals : List (String × Ty) := []) (extra : List Met
   [("o", [.cls 0 []])]).check
 -- The model's range: a superclass's arguments take no arguments.
 #guard !(Program.wfClasses ⟨varClasses ++ [⟨"Deep", some 1, [], [], [[.cls 1 [[.int]]]], [], .cls⟩],
-  [], ⟨0, "<main>", [], [.nil], none, [], .nil⟩, []⟩)
+  [], ⟨0, "<main>", [], [.nil], none, [], .nil⟩, [], []⟩)
 #guard (Program.wfClasses ⟨varClasses ++ [⟨"IntOBox", some 1, [], [], [[.int, .nil]], [], .cls⟩],
-  [], ⟨0, "<main>", [], [.nil], none, [], .nil⟩, []⟩)
+  [], ⟨0, "<main>", [], [.nil], none, [], .nil⟩, [], []⟩)
 
 /-! ### Bounds (G1c)
 
@@ -298,7 +298,7 @@ def boundProg (body : Expr) (locals : List (String × Ty) := []) (extra : List M
     ⟨3, "get", [], [.param 0], none, [], .field "v" [.param 0]⟩,
     ⟨3, "shape", [], [.cls 1 []], none, [], .field "v" [.param 0]⟩,
     ⟨3, "sides", [], [.int], none, [], .call (.field "v" [.param 0]) "sides" []⟩] ++ extra,
-   ⟨0, "<main>", [], [.nil, .bool, .int, .str, .cls 0 []], none, locals, body⟩, []⟩
+   ⟨0, "<main>", [], [.nil, .bool, .int, .str, .cls 0 []], none, locals, body⟩, [], []⟩
 
 -- `Hold[Sq].new(Sq.new(1)).sides` runs `Sq#sides` through the bound.
 #guard (boundProg (.call (.new 3 [[.cls 2 []]] [.new 2 [] [.int 1]]) "sides" [])).check
@@ -326,7 +326,7 @@ def dataProg (body : Expr) (locals : List (String × Ty) := []) (cls : ClassTabl
    [⟨1, "initialize", [("n", [.int])], [.nil], none, [("n", [.int])], .setField "n" (.var "n" [.int])⟩,
     ⟨1, "n", [], [.int], none, [], .field "n" [.int]⟩,
     ⟨2, "==", [("o", [.nil, .bool, .cls 0 []])], [.bool], none, [("o", [.nil, .bool, .cls 0 []])], .tru⟩],
-   ⟨0, "<main>", [], [.nil, .bool, .int, .str, .cls 0 []], none, locals, body⟩, []⟩
+   ⟨0, "<main>", [], [.nil, .bool, .int, .str, .cls 0 []], none, locals, body⟩, [], []⟩
 
 -- `p == nil` narrows a `DP?`: `p.n` in the false branch.
 #guard (dataProg (withLocal "p" [.cls 1 [], .nil]
@@ -354,7 +354,7 @@ def enumClasses : ClassTable :=
 def enumProg (body : Expr) (locals : List (String × Ty) := []) (cls : ClassTable := enumClasses) : Program :=
   ⟨cls,
    [⟨2, "initialize", [("n", [.int])], [.nil], none, [("n", [.int])], .setField "n" (.var "n" [.int])⟩],
-   ⟨0, "<main>", [], [.nil, .bool, .int, .str, .cls 0 []], none, locals, body⟩, []⟩
+   ⟨0, "<main>", [], [.nil, .bool, .int, .str, .cls 0 []], none, locals, body⟩, [], []⟩
 
 def caseBoth : Expr := .seq (.assign "e" (.new 3 [] []))
   (.ite (.isA (.var "e" [.cls 1 []]) (.cls 2 [])) (.int 1)
@@ -380,7 +380,7 @@ def excClasses : ClassTable :=
 
 def excProg (body : Expr) : Program :=
   ⟨excClasses, [], ⟨0, "<main>", [], [.nil, .bool, .int, .str, .cls 0 []], none,
-    [("e", [.cls 1 []]), ("r", [.int, .nil])], body⟩, []⟩
+    [("e", [.cls 1 []]), ("r", [.int, .nil])], body⟩, [], []⟩
 
 def raiseMy : Expr := .raise (.new 2 [] [])
 
@@ -414,7 +414,7 @@ def procClasses : ClassTable :=
   [object, ⟨"Proc1", some 0, [], [.contra, .co], [], [], .proc⟩]
 
 def procProg (body : Expr) (locals : List (String × Ty)) (cls : ClassTable := procClasses) : Program :=
-  ⟨cls, [], ⟨0, "<main>", [], [.nil, .bool, .int, .str, .cls 0 []], none, locals, body⟩, []⟩
+  ⟨cls, [], ⟨0, "<main>", [], [.nil, .bool, .int, .str, .cls 0 []], none, locals, body⟩, [], []⟩
 
 def incr : Expr := .lambda [("x", [.int])] [] [.int] (.var "x" [.int])
 
@@ -446,7 +446,7 @@ def incr : Expr := .lambda [("x", [.int])] [] [.int] (.var "x" [.int])
 locals `x: Int?` and `y: Int`; `b` a built-in `Bool`. -/
 
 def loopProg (body : Expr) (ret : Ty := [.int, .nil]) : Program :=
-  ⟨[object], [], ⟨0, "<main>", [], ret, none, [("x", [.int, .nil]), ("y", [.int])], body⟩, []⟩
+  ⟨[object], [], ⟨0, "<main>", [], ret, none, [("x", [.int, .nil]), ("y", [.int])], body⟩, [], []⟩
 
 def someBool : Expr := .prim "b" [] [] [.bool]
 
@@ -495,7 +495,7 @@ def sumProg (blk : Expr) : Program :=
   ⟨[object, ⟨"A", some 0, [], [], [], [], .cls⟩],
     [⟨1, "sum", [("n", [.int])], [.int], some ⟨[[.int]], [.int]⟩, [("n", [.int]), ("t", [.int])],
       .seq (.assign "t" (.yield [.var "n" [.int]])) (.var "t" [.int])⟩],
-    ⟨0, "<main>", [], [.int], none, [("k", [.int])], .callBlk (.new 1 [] []) "sum" [.int 3] ["k"] blk⟩, []⟩
+    ⟨0, "<main>", [], [.int], none, [("k", [.int])], .callBlk (.new 1 [] []) "sum" [.int 3] ["k"] blk⟩, [], []⟩
 
 #guard (sumProg (.seq (.ite someBool (.nxt (.int 1)) .nil) (.var "k" [.int]))).check
 #guard !(sumProg (.seq (.ite someBool (.nxt (.str "s")) .nil) (.var "k" [.int]))).check

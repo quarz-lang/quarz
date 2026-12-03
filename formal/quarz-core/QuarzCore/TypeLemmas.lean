@@ -51,12 +51,13 @@ structure WfClasses (ct : ClassTable) : Prop where
   procShape : ∀ (i : Nat) (k : Class), ct[i]? = some k → k.kind = .proc →
     k.super = some 0 ∧ k.fields = [] ∧ k.superArgs = [] ∧
     k.params = List.replicate (k.params.length - 1) .contra ++ [.co]
-  /-- A built-in generic class: no subclasses, right below `Object`,
-  without fields. -/
+  /-- A built-in generic class: only built-in ones below it; without
+  fields, right below `Object` or below another built-in one (a tuple
+  type's class below `Array`). -/
   builtinLeaf : ∀ (i : Nat) (k : Class) (d : Nat), ct[i]? = some k → k.super = some d →
-    ct.kindOf d ≠ .builtin
+    ct.kindOf d = .builtin → k.kind = .builtin
   builtinShape : ∀ (i : Nat) (k : Class), ct[i]? = some k → k.kind = .builtin →
-    k.super = some 0 ∧ k.fields = [] ∧ k.superArgs = []
+    k.fields = [] ∧ (k.super = some 0 ∨ ∃ d, k.super = some d ∧ ct.kindOf d = .builtin)
 
 /-- What `wfClasses` says of a class other than the root. -/
 theorem Program.wfClasses_class {P : Program} (h : P.wfClasses = true) {i : Nat} {k : Class}
@@ -137,13 +138,17 @@ theorem Program.wfClasses_sound {P : Program} (h : P.wfClasses = true) : WfClass
       and_true] at this
     exact ⟨this.2.1.1.1.1, this.2.1.1.1.2, this.2.1.1.2, this.2.2⟩
   · have := hkind i (List.getElem?_eq_some_iff.mp hk).1
-    simp only [hk, hs, Bool.and_eq_true, bne_iff_ne, ne_eq] at this
-    exact this.1.1.1.1.2
+    simp only [hk, hs, Bool.and_eq_true, bne_iff_ne, ne_eq, Bool.or_eq_true, beq_iff_eq] at this
+    intro hd
+    exact this.1.1.1.1.2.resolve_left (by simp [hd])
   · have := hkind i (List.getElem?_eq_some_iff.mp hk).1
     simp only [hk, hp, Bool.and_eq_true, bne_iff_ne, ne_eq, Bool.or_eq_true, beq_iff_eq,
       List.isEmpty_iff, not_true_eq_false, false_or, reduceCtorEq, not_false_eq_true, true_or,
-      and_true] at this
-    exact ⟨this.2.1.1.1, this.2.1.1.2, this.2.1.2⟩
+      and_true, Option.any_eq_true] at this
+    refine ⟨this.2.1.1, ?_⟩
+    rcases this.2.2 with h | ⟨d, hd, hkd⟩
+    · exact .inl h.1
+    · exact .inr ⟨d, hd, hkd⟩
 
 namespace ClassTable
 

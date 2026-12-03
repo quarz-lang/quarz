@@ -130,6 +130,31 @@ def procMax : Nat := 7
 design §14), right after the procedures' classes. -/
 def arrIdx : Nat := 3 + procMax
 
+/-- The longest tuple type the model has a class for (`Tuple1` to
+`Tuple{tupMax}`, right after `Array`: design §24). -/
+def tupMax : Nat := 6
+
+/-- A class tested by its elements: `Array` or a tuple type's. -/
+def isElems (k : Nat) : Bool := arrIdx ≤ k && k ≤ arrIdx + tupMax
+
+/-- `TupleN[out A1, .., out An]`, below `Array[A1 | .. | An]`. -/
+def tupClassOf (n : Nat) : Class :=
+  ⟨s!"Tuple{n}", some arrIdx, [], List.replicate n .co, [(List.range n).map .param], [], .builtin⟩
+
+/-- `ProcN[in A1, .., in An, out R]` (design §13.7). -/
+def procClassOf (n : Nat) : Class :=
+  ⟨s!"Proc{n}", some 0, [], List.replicate n .contra ++ [.co], [], [], .proc⟩
+
+/-- The classes tested by their elements (`Program.elems`). -/
+def elemsIdx : List Nat := (List.range (tupMax + 1)).map (arrIdx + ·)
+
+/-- The model's first classes, the same for every program: `Object`, the
+top level's, the procedures', `Array` and the tuple types'. -/
+def baseClasses : ClassTable :=
+  ⟨"Object", none, [], [], [], [], .cls⟩ :: ⟨"<main>", some 0, [], [], [], [], .cls⟩ ::
+    ((List.range (procMax + 1)).map procClassOf ++ [⟨"Array", some 0, [], [.co], [], [], .builtin⟩] ++
+      (List.range tupMax).map (fun i => tupClassOf (i + 1)))
+
 /-- `Array`'s Rust id and its parameter's. -/
 def Tables.arrayInfo (T : Tables) : M (Nat × Nat) := do
   let some c := T.classes.find? fun c => (c.getObjValAs? String "name").toOption == some "Array"
@@ -146,10 +171,6 @@ partial def classRefs : Json → List Nat
     here ++ kvs.toList.flatMap fun (_, v) => classRefs v
   | .arr xs => xs.toList.flatMap classRefs
   | _ => []
-
-/-- `ProcN[in A1, .., in An, out R]` (design §13.7). -/
-def procClassOf (n : Nat) : Class :=
-  ⟨s!"Proc{n}", some 0, [], List.replicate n .contra ++ [.co], [], [], .proc⟩
 
 /-- A Rust type as atoms. A user class comes with its arguments; a class
 type parameter is `.param i` (the position in its class: the body of
@@ -230,15 +251,42 @@ partial def Tables.tyIn (T : Tables) (env : List (Nat × Ty)) (j : Json) : M Ty 
     let ps ← (← arr (← field j "params")).toList.mapM (T.tyIn env)
     unless ps.length ≤ procMax do throw "a procedure type of many parameters"
     pure [.cls (2 + ps.length) (ps ++ [← T.tyIn env (← field j "ret")])]
+  -- A tuple type `[A1, .., An]`: `TupleN[A1, .., An]` (design §24).
+  | "tuple" =>
+    let ms ← (← arr (← field j "members")).toList.mapM (T.tyIn env)
+    unless 1 ≤ ms.length && ms.length ≤ tupMax do throw "a tuple type of this length"
+    pure [.cls (arrIdx + ms.length) ms]
   | t => throw s!"a {t} type"
 
 def Tables.ty (T : Tables) (j : Json) : M Ty := T.tyIn [] j
+
+/-- Whether a type names, at any depth, one the model's test would not
+see as the run time's does: one the model has as `Object` though the run
+time tests it (`Shareable`, a class object's type), or a type parameter,
+which the run time does not see and the translator has replaced by an
+instance's argument. -/
+partial def Tables.mentionsAny (T : Tables) (j : Json) : M Bool := do
+  match ← str (← field j "t") with
+  | "class_object" | "type_of" | "param" => pure true
+  | "class" =>
+    if (← T.className (← nat (← field j "id"))) == "Shareable" then return true
+    (← arr (← field j "args")).toList.anyM T.mentionsAny
+  | "union" | "tuple" => (← arr (← field j "members")).toList.anyM T.mentionsAny
+  | _ => pure false
 
 /-- A built-in method's owner's parameters on a receiver of Rust type
 `rj` (one class): the class's own (its arguments), or those of a module
 it includes (`Enumerable[T]`, `Comparable[T]`), as its include gives
 them; and `Self`, the receiver's type. `none` when the owner is neither. -/
-def Tables.receiverEnv (T : Tables) (rj : Json) (owner : Nat) : M (Option (List (Nat × Ty))) := do
+partial def Tables.receiverEnv (T : Tables) (rj : Json) (owner : Nat) : M (Option (List (Nat × Ty))) := do
+  -- (A tuple: an `Array` of its members' union, `Self` the tuple.)
+  if (← str (← field rj "t")) == "tuple" then
+    let (aid, _) ← T.arrayInfo
+    let arrJ := Json.mkObj [("t", "class"), ("id", aid),
+      ("args", Json.arr #[Json.mkObj [("t", "union"), ("members", ← field rj "members")]])]
+    match ← T.receiverEnv arrJ owner with
+    | some env => return some (env.filter (·.1 != T.selfParam) ++ [(T.selfParam, ← T.ty rj)])
+    | none => return none
   unless (← str (← field rj "t")) == "class" do return none
   let cid ← nat (← field rj "id")
   let c ← T.cls cid
@@ -268,6 +316,23 @@ def Tables.receiverEnv (T : Tables) (rj : Json) (owner : Nat) : M (Option (List 
       let sps ← (← arr (← field c "type_params")).toList.mapM fun q => do nat (← field q "id")
       base := sps.zip sargs
   pure none
+
+/-- A union of arrays and tuples as the `Array` of their elements' union
+(each is one, `Array` being covariant): the receiver of an array's
+method the Rust checker resolved once for them all. -/
+def Tables.arrayView (T : Tables) (rj : Json) : M Json := do
+  unless (← str (← field rj "t")) == "union" do return rj
+  let (aid, _) ← T.arrayInfo
+  let mut elems : Array Json := #[]
+  for m in ← arr (← field rj "members") do
+    match ← str (← field m "t") with
+    | "tuple" => elems := elems ++ (← arr (← field m "members"))
+    | "class" =>
+      unless (← nat (← field m "id")) == aid do return rj
+      elems := elems ++ (← arr (← field m "args"))
+    | _ => return rj
+  pure (Json.mkObj [("t", "class"), ("id", aid),
+    ("args", Json.arr #[Json.mkObj [("t", "union"), ("members", Json.arr elems)]])])
 
 /-- The names a module declares, its prelude extensions' included (always
 active: `minmax` on `Enumerable`). -/
@@ -1455,8 +1520,13 @@ partial def expr (T : Tables) (e : Json) : CM Expr := do
     let es ← (← arr v).toList.mapM fun a => do expr T (← positional a)
     match ← T.nodeTy id with
     | [.cls k [e]] =>
-      unless k == arrIdx do throw "an array literal's type"
-      pure (.prim "array" es (es.map fun _ => e) [.cls k [e]])
+      if k == arrIdx then pure (.prim "array" es (es.map fun _ => e) [.cls k [e]])
+      else if k == arrIdx + 1 && es.length == 1 then pure (.prim "array" es [e] [.cls k [e]])
+      else throw "an array literal's type"
+    -- (A tuple: each element of its member's type.)
+    | [.cls k ms] =>
+      unless isElems k && k == arrIdx + ms.length && es.length == ms.length do throw "an array literal's type"
+      pure (.prim "array" es ms [.cls k ms])
     | _ => throw "an array literal's type"
   | "Yield" =>
     let as ← (← arr v).toList.mapM fun a => do expr T (← positional a)
@@ -2011,8 +2081,16 @@ partial def call (T : Tables) (id : Nat) (c : Json) : CM Expr := do
       if (← T.className (← nat (← field tj "id"))) == "Shareable" then throw "is_a? Shareable"
     match ← T.ty tj with
     | [.cls k as] =>
-      -- (The Rust checker tests an array's elements: docs/02 §7.)
-      if k == arrIdx then throw "is_a? of an array type"
+      -- (An array or a tuple: the run time tests the elements, docs/02
+      -- §7, which the model's test does for types it can test
+      -- (`Atom.elemChecked`); another argument follows from the static
+      -- type for the Rust checker, a rule the model does not have for
+      -- these classes. `Shareable` and `Class` inside one are the
+      -- model's `Object`, which the run time's test of them is not; a
+      -- type parameter inside one is not tested by the run time.)
+      if isElems k then
+        unless (Atom.cls k as).elemChecked elemsIdx do throw "is_a? of an array of elements not tested"
+        if ← T.mentionsAny tj then throw "is_a? of an array of Shareable, Class or a type parameter"
       return .isA r (.cls k as)
     | [a] => return .isA r a
     | _ => throw "is_a? of a union"
@@ -2169,7 +2247,7 @@ partial def call (T : Tables) (id : Nat) (c : Json) : CM Expr := do
     -- (`Enumerable[T]`), native or written in Quarz, are built-in calls
     -- typed by their declarations (the prelude's bodies are the Rust
     -- checker's to check, not the model's); `Object`'s are out of range.
-    let onArray (rt : Ty) : Bool := rt.any fun a => match a with | .cls k _ => k == arrIdx | _ => false
+    let onArray (rt : Ty) : Bool := rt.any fun a => match a with | .cls k _ => isElems k | _ => false
     -- (An extension's method: one on a program's class is that class's
     -- method of its own name (`modelName`); a prelude extension's, out of
     -- range. On a union, Rust may choose per member: out of range.)
@@ -2184,23 +2262,24 @@ partial def call (T : Tables) (id : Nat) (c : Json) : CM Expr := do
       | none => pure none
       | some rid => do
         match T.nodeTypes.getObjVal? (toString (← nat rid)) with
-        | .ok rj => T.receiverEnv rj (← nat (← field m "owner"))
+        | .ok rj => T.receiverEnv (← T.arrayView rj) (← nat (← field m "owner"))
         | .error _ => pure none
     let arrayEnv : Option (List (Nat × Ty)) ← match (recvJ.getObjVal? "id").toOption with
       | none => pure none
       | some rj => do
         let rt ← T.nodeTy (← nat rj)
         if !onArray rt then pure none else
-        match rt, recvEnv with
-        | [.cls _ [_]], some env =>
+        unless rt.all (fun a => match a with | .cls k _ => isElems k | _ => false) do
+          throw "an array method on a union"
+        match recvEnv with
+        | some env =>
           -- (Array's own methods, or its includes': not `Object`'s.)
           let owner ← nat (← field m "owner")
           let (aid, _) ← T.arrayInfo
           let incs ← (← arr (← field (← T.cls aid) "includes")).toList.mapM fun i => do nat (← field i "id")
           unless owner == aid || incs.contains owner do throw s!"an array's method {name} of another class"
           pure (some env)
-        | [.cls _ [_]], none => throw s!"an array's method {name} of another class"
-        | _, _ => throw "an array method on a union"
+        | none => throw s!"an array's method {name} of another class"
     let synth ← str (← field m "synth")
     let as ← args.mapM (expr T)
     -- An accessor `attr_*` makes is a method of the model (`accessor`).
@@ -2372,7 +2451,19 @@ partial def call (T : Tables) (id : Nat) (c : Json) : CM Expr := do
         if ← ps.anyM (fun p => do pure ((← str (← field p "kind")) == "Rest" || (← str (← field p "kind")) == "KeywordRest")) then
           throw "an array method's parameters"
         let params ← fillParams ps fun p => do T.tyIn env (← field p "type")
-        return ← withBlock env (.prim name (r :: as ++ (← kwArgs)) (rt :: params) (← T.tyIn env (← field m "ret")))
+        -- (A tuple's element by a literal index: that member of the
+        -- receiver's type, the translator's own rule (docs/02 §6), not
+        -- the Rust checker's answer.)
+        let ret ← match rt, args with
+          | [.cls k ms], [ij] => do
+            match ← variant (← field ij "kind") with
+            | ("Int", n) =>
+              match (n.getObjValAs? Nat "value").toOption.bind (ms[·]?) with
+              | some mt => if k > arrIdx && name == "[]" then pure mt else T.tyIn env (← field m "ret")
+              | none => T.tyIn env (← field m "ret")
+            | _ => T.tyIn env (← field m "ret")
+          | _, _ => T.tyIn env (← field m "ret")
+        return ← withBlock env (.prim name (r :: as ++ (← kwArgs)) (rt :: params) ret)
       -- (A generic one's type parameters: what the call's result type
       -- says, where it says it; a lower bound widens it.)
       let tps ← arr (← field m "type_params")
@@ -3000,8 +3091,8 @@ def program (j : Json) : M Program := do
     if id == objectId then some 0
     else if mainClasses.contains id then some 1
     else if id == arrayId then some arrIdx
-    else (seq.idxOf? (id, none)).map (· + 4 + procMax)
-  let copyOf (mid cid : Nat) : Option Nat := (seq.idxOf? (mid, some cid)).map (· + 4 + procMax)
+    else (seq.idxOf? (id, none)).map (· + 4 + procMax + tupMax)
+  let copyOf (mid cid : Nat) : Option Nat := (seq.idxOf? (mid, some cid)).map (· + 4 + procMax + tupMax)
   let generic ← user.filterMapM fun c => do
     if (← arr (← field c "type_params")).isEmpty then pure none else pure (some (← nat (← field c "id")))
   -- The metaclasses (design §19), after all the other classes: one for each
@@ -3009,7 +3100,7 @@ def program (j : Json) : M Program := do
   let metaJs ← user.filterM fun c => do
     pure ((← str (← field c "kind")) == "Class" && (← arr (← field c "type_params")).isEmpty)
   let metaIds ← metaJs.mapM fun c => do nat (← field c "id")
-  let metaBase := 4 + procMax + seq.length
+  let metaBase := 4 + procMax + tupMax + seq.length
   let metaOf : Nat → Option Nat := fun id => (metaIds.idxOf? id).map (· + metaBase)
   let modCopies : Nat → Option (List (Nat × Bool)) := fun mid =>
     if progModIds.contains mid then
@@ -3257,9 +3348,7 @@ def program (j : Json) : M Program := do
       | some sid => (metaOf sid).getD 0
       | none => 0
     pure (⟨(← str (← field c "name")) ++ ".class", some sup, [], [], [], [], .cls⟩ : Class)
-  let allClasses : ClassTable := ⟨"Object", none, [], [], [], [], .cls⟩ :: ⟨"<main>", some 0, [], [], [], [], .cls⟩ ::
-      ((List.range (procMax + 1)).map procClassOf ++ [⟨"Array", some 0, [], [.co], [], [], .builtin⟩] ++
-        excClasses ++ builtClasses ++ qclasses ++ metaClasses)
+  let allClasses : ClassTable := baseClasses ++ excClasses ++ builtClasses ++ qclasses ++ metaClasses
   -- The classes right below `Object` whose objects may be a method's
   -- `self`: each holds a copy of every function (`modelName`), which a
   -- call reaches from any class (the model's `Object` holds the value
@@ -3397,7 +3486,7 @@ def program (j : Json) : M Program := do
         .new q [] (ps.map fun (x, t) => .var x t)⟩]
   let own := methods ++ accessors ++ metaMethods
   let P : Program := ⟨allClasses, own ++ consts,
-    ⟨1, "<main>", [], all, none, mainLocals, mainBody⟩, defaults⟩
+    ⟨1, "<main>", [], all, none, mainLocals, mainBody⟩, defaults, elemsIdx⟩
   for m in P.main :: P.methods do localsInRange (m.params.map (·.1)) m.body
   -- The runtime takes a subclass's method for an override of an
   -- ancestor's of other parameters when it accepts them (as many, the
@@ -3455,7 +3544,7 @@ def program (j : Json) : M Program := do
     let (d', (_, ls)) := (unblockExpr d).run (0, [])
     unless ls.isEmpty do throw "a block given to a built-in in a field default"
     pure d'
-  let P : Program := ⟨P.classes, methodsU, mainU, defaultsU⟩
+  let P : Program := ⟨P.classes, methodsU, mainU, defaultsU, P.elems⟩
   -- Two methods of one name in a class, or in a class and its ancestor
   -- with other parameters or block, are overloads (one signature twice in
   -- a class is a Rust error): the Rust checker picks the one that fits,

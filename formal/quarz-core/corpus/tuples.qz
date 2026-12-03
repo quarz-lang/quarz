@@ -1,0 +1,36 @@
+# Tuple types (design §24): a tuple is an array of its members' union,
+# an element by a literal index of its member's type.
+type Pair = [Int, String]
+type Rows = Array[[Int, Int]]
+
+def first(t: Pair) -> Int = t[0]
+def second(t: Pair) -> String = t[1]
+
+def len(v: [Int, Int] | Array[String]) -> Int = v.size
+
+def widen(t: Pair) -> Array[Int | String] = t
+
+# A nested target: each element a pair of `Int`s.
+def rows(v: Array[[Int, Object]] | String) -> Int
+  if v.is_a?(Rows)
+    v.size
+  elsif v.is_a?(String)
+    v.size + 100
+  else
+    v.size + 200
+  end
+end
+
+t: Pair = [1, "a"]
+p first(t)
+p second(t)
+p len([1, 2])
+p len(["a"])
+p widen(t).size
+a: Array[[Int, Object]] = [[1, 2], [3, 4]]
+p rows(a)
+b: Array[[Int, Object]] = [[1, "x"]]
+p rows(b)
+c: Array[[Int, Object]] = []
+p rows(c)
+p rows("ab")

@@ -181,7 +181,19 @@ def Result.bind (r : Result) (k : Value → Store → Result) : Result :=
 /-- What the built-in methods (`Expr.prim`) give: a value of the type
 asked for (Soundness.lean assumes no more), or `none`: an exception. The
 fuel left is a seed for random tests. -/
-abbrev Oracle := Nat → Store → Ty → Option Value
+structure Oracle where
+  val : Nat → Store → Ty → Option Value
+  /-- A value of a built-in generic class a built-in call makes, where
+  its result type admits one (design §24): the class and arguments the
+  value is known by, below the type asked for (`OracleOK`), which stand
+  for what it holds: an array of two `Int`s made at `Array[Int | String]`
+  is a `Tuple2[Int, Int]`, an empty one an `Array[Nothing]`. The model
+  keeps no elements: the tests the run time decides on them
+  (`Program.elemTested`) compare this type. `none`: no new value, the
+  call answers with `val`. -/
+  fresh : Nat → Store → Ty → Option (Nat × List Ty) := fun _ _ _ => none
+
+instance : CoeFun Oracle (fun _ => Nat → Store → Ty → Option Value) := ⟨Oracle.val⟩
 
 /-- The arguments' values, or how their evaluation ended. -/
 inductive ArgsResult where
@@ -258,18 +270,18 @@ def eval (P : Program) (orc : Oracle) : Nat → Frame → Store → Expr → Res
     | .prim _ args _ ret => match evalArgs P orc n fr s args with
       | .other r => r
       | .ok _ s =>
-        let ask : Result := match orc n s (ret.subst fr.selfArgs) with
+        -- A value of a built-in generic class (an array): made here,
+        -- known by the type the oracle gives below the one asked for.
+        match orc.fresh n s (ret.subst fr.selfArgs) with
+        | some (k, as) =>
+          .ok (.builtin s.builts.length) { s with builts := s.builts ++ [(k, as)] }
+        | none => match orc n s (ret.subst fr.selfArgs) with
           | some v => .ok v s
           -- It raises: an exception the oracle gives (of the exception
           -- class), or none, as when it runs out.
           | none => match orc (n + 1) s [.cls P.exn []] with
             | some e => .raised e s
             | none => .timeout
-        -- A value of a built-in generic class (an array): made here.
-        match P.builtinOf ret with
-        | some (k, as) =>
-          .ok (.builtin s.builts.length) { s with builts := s.builts ++ [(k, Ty.substArgs fr.selfArgs as)] }
-        | none => ask
     | .seq a b => (eval P orc n fr s a).bind fun _ s => eval P orc n fr s b
     | .ite c t e => (eval P orc n fr s c).bind fun v s =>
       if v.truthy then eval P orc n fr s t else eval P orc n fr s e
@@ -325,10 +337,15 @@ def eval (P : Program) (orc : Oracle) : Nat → Frame → Store → Expr → Res
       | r => r
     | .absurd => .stuck
     | .isNil e => (eval P orc n fr s e).bind fun v s => .ok (.bool (v == .nil)) s
-    -- A class test sees the class, not the arguments (erased).
+    -- A class test sees the class, not the arguments (erased), but
+    -- against a class whose values the run time tests by their elements
+    -- (an array, a tuple: docs/02 §7), where it compares the type the
+    -- value is known by.
     | .isA e a => (eval P orc n fr s e).bind fun v s =>
       match s.typeOf v, a with
-      | some (.cls c _), .cls d _ => .ok (.bool (P.classes.subclass c d)) s
+      | some (.cls c as), .cls d _ =>
+        .ok (.bool (if P.elemTested d then (Atom.cls c as).le P.classes [] a
+          else P.classes.subclass c d)) s
       | some u, _ => .ok (.bool (u.le P.classes [] a)) s
       | none, _ => .stuck
     | .eqNil e => (eval P orc n fr s e).bind fun v s => equal P orc n s v .nil

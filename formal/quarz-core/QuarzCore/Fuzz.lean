@@ -21,7 +21,8 @@ with `@v : T`, `get` and `each` (yields `@v`); Cell[T] with `var @v : T`
 and `set`; Sink[in T] with `put(x: T)`; IntOBox < OBox[Int], overriding
 `get`; AHold[T <: A] with `@v : T` and `ag`, calling `get` through the
 bound; data DPt(n: Int); data DEq whose `==` says yes to anything;
-enum Sh with variants Ci(r: Int) and Pt. -/
+enum Sh with variants Ci(r: Int) and Pt; Arr[out T], built in, and
+Tup2[out A, out B] below Arr[A | B] (a tuple type's class: design §24). -/
 def classes : ClassTable :=
   [⟨"Object", none, [], [], [], [], .cls⟩,
    ⟨"A", some 0, [⟨"a", [.int, .nil], false, none⟩, ⟨"v", [.str], true, none⟩], [], [], [], .cls⟩,
@@ -43,7 +44,8 @@ def classes : ClassTable :=
    ⟨"Pt", some 15, [], [], [], [], .variant⟩,
    ⟨"Proc0", some 0, [], [.co], [], [], .proc⟩,
    ⟨"Proc1", some 0, [], [.contra, .co], [], [], .proc⟩,
-   ⟨"Arr", some 0, [], [.co], [], [], .builtin⟩]
+   ⟨"Arr", some 0, [], [.co], [], [], .builtin⟩,
+   ⟨"Tup2", some 20, [], [.co, .co], [[.param 0, .param 1]], [], .builtin⟩]
 
 /-- The atoms of random types and `is_a?` tests (`Box` without its
 argument is ill formed: the checker rejects a test of it). -/
@@ -137,7 +139,8 @@ def locals : List (String × Ty) :=
    ("dp", [.cls 13 [], .nil]), ("de", [.cls 14 [], .nil]),
    ("sh", [.cls 15 []]), ("cc", [.cls 16 []]), ("ex", [.cls 0 []]),
    ("pf", [.cls 18 [[.nil]]]), ("pg", [.cls 19 [[.int], [.int, .nil]]]),
-   ("xs", [.cls 20 [[.int]], .nil]), ("ys", [.cls 20 [[.int, .nil]], .nil])]
+   ("xs", [.cls 20 [[.int]], .nil]), ("ys", [.cls 20 [[.int, .nil]], .nil]),
+   ("ua", [.cls 20 [[.int, .str]], .cls 1 [], .nil])]
 
 def genTy : Gen Ty := do
   let n ← Gen.choose Nat 0 3 (by omega)
@@ -417,7 +420,42 @@ def varSteps : List Expr :=
    .ite (.isA (.var "sh" [.cls 15 []]) (.cls 16 [])) (.assign "x" .nil) .absurd,
    .ite (.isA (.var "sh" [.cls 15 []]) (.cls 16 []))
      (.seq (.assign "cc" (.var "sh" [.cls 16 []])) (.assign "x" (.call (.var "cc" [.cls 16 []]) "r" [])))
-     (.ite (.isA (.var "sh" [.cls 15 []]) (.cls 17 [])) .nil .absurd)]
+     (.ite (.isA (.var "sh" [.cls 15 []]) (.cls 17 [])) .nil .absurd),
+   -- Tests the run time decides on an array's elements (design §24): an
+   -- `Arr[Int | Str] | A | nil` holding an array (known by any type below
+   -- the declared one: the oracle's choice) or an `A`, tested against
+   -- `Arr[Int]` and `Tup2[Int, Int]`. Where it is true the value is read
+   -- as the target (accepted), or as an `A` (rejected: an array of `Int`s
+   -- gets there); where it is false as what it was but `nil` (accepted),
+   -- or as an `A` (rejected).
+   .assign "ua" (.prim "arr" [] [] [.cls 20 [[.int, .str]]]),
+   .assign "ua" (.new 1 [] [.nil, .str "s"]),
+   .seq (.assign "ua" (.prim "arr" [] [] [.cls 20 [[.int, .str]]]))
+     (.ite (.isA (.var "ua" [.cls 20 [[.int, .str]], .cls 1 [], .nil]) (.cls 20 [[.int]]))
+       (.assign "xs" (.var "ua" [.cls 20 [[.int]]])) .nil),
+   .seq (.assign "ua" (.prim "arr" [] [] [.cls 20 [[.int, .str]]]))
+     (.ite (.isA (.var "ua" [.cls 20 [[.int, .str]], .cls 1 [], .nil]) (.cls 20 [[.int]]))
+       (.assign "y" (.var "ua" [.cls 1 []])) .nil),
+   .seq (.assign "ua" (.prim "arr" [] [] [.cls 20 [[.int, .str]]]))
+     (.ite (.isA (.var "ua" [.cls 20 [[.int, .str]], .cls 1 [], .nil]) (.cls 21 [[.int], [.int]]))
+       (.assign "xs" (.var "ua" [.cls 21 [[.int], [.int]]])) .nil),
+   .seq (.assign "ua" (.prim "arr" [] [] [.cls 20 [[.int, .str]]]))
+     (.ite (.isA (.var "ua" [.cls 20 [[.int, .str]], .cls 1 [], .nil]) (.cls 21 [[.int], [.int]]))
+       (.assign "y" (.var "ua" [.cls 1 []])) .nil),
+   -- (A target that only overlaps the member, `Arr[Int | Float]`: an
+   -- array of `Int`s is both, quarz#1372.)
+   .seq (.assign "ua" (.prim "arr" [] [] [.cls 20 [[.int, .str]]]))
+     (.ite (.isA (.var "ua" [.cls 20 [[.int, .str]], .cls 1 [], .nil]) (.cls 20 [[.int, .float]]))
+       (.seq (.var "ua" [.cls 20 [[.int, .float]]]) .nil) .nil),
+   .seq (.assign "ua" (.prim "arr" [] [] [.cls 20 [[.int, .str]]]))
+     (.ite (.isA (.var "ua" [.cls 20 [[.int, .str]], .cls 1 [], .nil]) (.cls 20 [[.int, .float]]))
+       (.assign "y" (.var "ua" [.cls 1 []])) .nil),
+   .ite (.isNil (.var "ua" [.cls 20 [[.int, .str]], .cls 1 [], .nil])) .nil
+     (.ite (.isA (.var "ua" [.cls 20 [[.int, .str]], .cls 1 []]) (.cls 20 [[.int]])) .nil
+       (.seq (.var "ua" [.cls 20 [[.int, .str]], .cls 1 []]) .nil)),
+   .ite (.isNil (.var "ua" [.cls 20 [[.int, .str]], .cls 1 [], .nil])) .nil
+     (.ite (.isA (.var "ua" [.cls 20 [[.int, .str]], .cls 1 []]) (.cls 20 [[.int]])) .nil
+       (.assign "y" (.var "ua" [.cls 1 []])))]
 
 /-- `n` steps of the variance scenario, in a random order. -/
 def genVarSeq : Nat → Gen Expr
@@ -427,7 +465,8 @@ def genVarSeq : Nat → Gen Expr
 /-- Built-in methods answering at random (seeded by the fuel left): a
 value of one of the type's atoms, an existing object for a class (an
 exception if there is none). -/
-def oracle : Oracle := fun n s t =>
+def oracle : Oracle where
+  val := fun n s t =>
   match t[n % (t.length + 1)]? with
   | some .nil => some .nil
   | some .bool => some (.bool (n % 2 == 0))
@@ -447,11 +486,23 @@ def oracle : Oracle := fun n s t =>
   -- A type parameter: no value here.
   | some (.param _) => none
   | none => none
+  -- A built-in call of an array type makes one, known by a type below
+  -- it: an empty one's, its first element type's alone, a pair's of that,
+  -- or the type asked for; one of a tuple's, a tuple.
+  fresh := fun n _ t =>
+    match t with
+    | [.cls 20 [e]] => some (match n % 4 with
+      | 0 => (20, [[]])
+      | 1 => (20, [e.take 1])
+      | 2 => if e.isEmpty then (20, [e]) else (21, [e.take 1, e.take 1])
+      | _ => (20, [e]))
+    | [.cls 21 ts] => some (21, ts)
+    | _ => none
 
 def program (body : Expr) (init : Expr := .seq (.setField "c" (.var "c" [.int])) (.superInit 1 [.nil, .str "d"])) :
     Program :=
   ⟨classes, methods ++ [⟨4, "initialize", [("c", [.int])], [.nil], none, [("c", [.int]), ("k", [.int])], init⟩,
     ⟨4, "get", [], [.int], none, [], .field "c" [.int]⟩],
-    ⟨0, "<main>", [], [.nil, .bool, .int, .str, .cls 0 []], none, locals, body⟩, []⟩
+    ⟨0, "<main>", [], [.nil, .bool, .int, .str, .cls 0 []], none, locals, body⟩, [], [20, 21]⟩
 
 end QuarzCore.Fuzz

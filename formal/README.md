@@ -45,7 +45,8 @@ A small language with Quarz's core and nothing else (`QuarzCore/`):
   values, and assigning them at their declared types) and
   `callProc f args`, `absurd` (where no value gets: what a `case/in` on a closed
   type reaches when no arm matches), the tests (`nil?`, `is_a?`, `==`/`!=` against `nil`, `true`,
-  `false`, as forms, not calls), `&&`, `||` (`a || b` of `a`'s truthy
+  `false`, as forms, not calls; `is_a?` of a class, its arguments not
+  seen, or of an array or tuple type, decided on the elements: below), `&&`, `||` (`a || b` of `a`'s truthy
   part and `b`'s type, `a && b` of `a`'s falsy part and `b`'s), `!`. An
   assignment's value tested narrows its local too (`if (x = e)`). A read of a local or of
   an immutable field carries the type the checker gave it there.
@@ -225,7 +226,8 @@ stricter, not unsound.
   `OBox[out T]` with `each`, `Cell[T]` with a `var` field and `set`,
   `Sink[in T]`, `IntOBox < OBox[Int]`, `AHold[T <: A]` calling `A#get`
   through its bound, `data` types `DPt` and `DEq` (the latter with its
-  own `==`), an enum `Sh` with variants `Ci` and `Pt`; one program in
+  own `==`), an enum `Sh` with variants `Ci` and `Pt`, a built-in `Arr[out T]`
+  and `Tup2[out A, out B]` below `Arr[A | B]`; one program in
   four with a generated `initialize` assigning a field and calling
   `super` in some order, one in four opening with uses of the boxes:
   boxes of either argument assigned to the box locals, what they give
@@ -245,7 +247,11 @@ stricter, not unsound.
   `E` no `A`, whose `ag` calls `get` on an `E`), and with a `data` type
   taken as final though it defines `==` (a `DEq` read as `nil` after
   `de == nil`), and with an enum expanded to one of its variants only (a
-  `case/in` missing `Pt` reaching `absurd`).
+  `case/in` missing `Pt` reaching `absurd`), and with a test decided on
+  the elements bringing no target into its true side (an array of
+  `Int`s, made at `Arr[Int | Str]`, read as an `A` after a test against
+  `Arr[Int | Float]`: the fuzz's arrays are known by an empty one's
+  type, one element type's, a pair's or the one asked for, at random).
 - `./conformance.sh` turns what `quarz check --tree` prints (docs/05 §1)
   into QCore and checks it with the model, for `corpus/` (in range by
   design) and every fixture and example (mostly out of range for now).
@@ -335,6 +341,74 @@ stricter, not unsound.
   not keep elements: an element read gives a value of the declared
   type, which the theorem assumes of built-in calls (so the variance of
   `Array` is the declaration's, not checked against element reads).
+  A tuple type `[A1, .., An]` is the class `TupleN[out A1, .., out An]`
+  (kind `builtin`, up to six members), below `Array[A1 | .. | An]`.
+  Tests the run time decides on the elements (docs/02 §7; design §24):
+  a built-in value is known to the model by one type. A built-in call
+  whose result type admits a value of a built-in class may make one
+  (whether it does, and of which type, is the oracle's: `Oracle.fresh`),
+  known by a type below the result type and otherwise any (`OracleTyOK`:
+  the theorem holds for every such choice).
+  (`Ctx.builtinOk`, the checker's condition on a built-in declaration's
+  result of a built-in class, stays in `check`, though no proof reads
+  it any more: `OracleTyOK` gives what it gave, and removing it would
+  make `check` accept more for no claim's benefit.)
+  A test against a class tested by its elements (`Program.elems`, which
+  the translator sets to `Array` and the tuples' classes) answers by `≤`
+  on that type; `check` allows it
+  whatever the static type when the target's arguments are types the
+  run time can test (`elemChecked`: value classes, classes without
+  arguments, arrays and tuples of these), and narrows as any class
+  test: where it is true, the members below the target, and the target
+  itself where a member's class is related to it and the member is not
+  below it (an `Array[Int | String]` tested against
+  `Array[Int | Symbol]` is that one on the true side and stays on the
+  false side: quarz#1372, #1369, #1359). A read's annotation, the Rust
+  checker's type, must be at least the model's (not equal: a larger
+  type on the true side agrees).
+  What is trusted here, not proved:
+  - an array literal's type is the Rust checker's: a built-in call of
+    its declared type (each element checked against its member's or the
+    element type); an index is a built-in call giving the declared
+    element type, and on a tuple with a literal index that member of the
+    receiver's type (the translator's own rule, not the checker's
+    answer);
+  - that one test stands for the run time's two: where the Rust checker
+    finds the static type decides a test, the compiled test looks at
+    the class alone (a tuple's: its length), and the model's compares
+    the whole type there too. The two agree when the checker's "decides"
+    (`is_subtype`, `may_be_of_class`) is right, which the model does
+    not check apart from the narrowing that follows;
+  - that the type an array is known by stands for what it holds: the
+    run time's test "every element is an `X`" is `≤ Array[X]` and "`n`
+    elements, the `i`th an `Xi`" is `≤ [X1, .., Xn]` when that type is
+    the tuple of the elements' own types (up to the longest tuple type
+    there is; a longer array the `Array` of their union, an empty one
+    `Array[Nothing]`). The model keeps no elements, so this is an
+    argument about the run time, not a theorem; it relies on the
+    target's arguments being types the run time tests (`elemChecked`,
+    which `check` enforces) and holds through nesting. `lake exe
+    elements` backs it, on the classes every translated program starts
+    with: `elements qz` prints a program testing 26 values (none to
+    seven elements, each kind of element, nested, empty; every other
+    array made at `Array[Object]`, an empty one also at `Array[String]`:
+    types the run time does not see)
+    against 21 array and tuple types, which `conformance.sh` runs with
+    `quarz` and compares, answer by answer, with what `≤` says
+    (`elements expect`).
+  A stage that models element reads replaces this representation by
+  arrays holding their elements: nothing should build on the single
+  type.
+  Out of range there: `is_a?` of an array or a tuple whose arguments
+  the run time does not test (the Rust checker allows it where the
+  static type fixes them) or name `Shareable` or a class object's type
+  (the model's `Object`, which the run time's test of them is not),
+  or a type parameter (not tested by the run time, and replaced by
+  the translator),
+  tuple types of more than six members, destructuring, array and tuple
+  patterns, `as`. `Set`, `Hash` and `Range`, which the run time also
+  tests by their elements, are tested by class alone in the model for
+  now (stricter: the stage after this one; `known/`).
   The methods an array has from the modules `Array` includes
   (`Enumerable[T]`) or that the prelude writes in Quarz are built-in
   calls too, as any built-in method's: the prelude's bodies are the Rust

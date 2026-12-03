@@ -404,6 +404,31 @@ def verifiable (ct : ClassTable) (t : Ty) (a : Atom) : Bool :=
       | _ => true
   | _ => true
 
+-- A type the run time can test a value against (docs/02 §7): a value
+-- class, a class without arguments (tested by class), a class tested by
+-- its elements (`es`) whose arguments are such types.
+mutual
+def Atom.elemChecked (es : List Nat) : Atom → Bool
+  | .param _ => false
+  | .cls d args => args.isEmpty || (es.contains d && Ty.elemCheckedArgs es args)
+  | _ => true
+def Ty.elemChecked (es : List Nat) : Ty → Bool
+  | [] => true
+  | a :: t => a.elemChecked es && Ty.elemChecked es t
+def Ty.elemCheckedArgs (es : List Nat) : List Ty → Bool
+  | [] => true
+  | t :: ts => t.elemChecked es && Ty.elemCheckedArgs es ts
+end
+
+/-- A class test the checker allows. Against a class tested by its
+elements (`es`: an array, a tuple: design §24), whatever the static type:
+the run time decides it, its arguments being types it can test. Against
+any other class the test sees the class only (`verifiable`). -/
+def testable (ct : ClassTable) (es : List Nat) (t : Ty) (a : Atom) : Bool :=
+  match a with
+  | .cls d _ => if es.contains d then a.elemChecked es else verifiable ct t a
+  | _ => verifiable ct t a
+
 /-- `test` gives the types where it is true and false; a test of an
 expression that is not a path narrows nothing. -/
 def testOut (c : Ctx) (e : Expr) (Γ : Env) (tyT tyF : Ty → Ty) : Out :=
@@ -500,9 +525,11 @@ def blockParamsOk (c : Ctx) (ps : List String) (sig : BlockSig) : Bool :=
     | some d => t.le c.ct c.bounds d
     | none => false
 
-/-- A built-in call's result of a built-in generic class `k[targs]` (it
-makes the value: design §14): as many arguments as `k`'s parameters, each
-naming only the class's own parameters and within its bound. -/
+/-- A built-in call's result of a built-in generic class `k[targs]`
+(design §14): as many arguments as `k`'s parameters, each naming only the
+class's own parameters and within its bound. It is what the checker asks
+of the declaration; the proof no longer reads it (the type of the value
+such a call makes is the oracle's, `OracleTyOK`). -/
 def Ctx.builtinOk (c : Ctx) (ret : Ty) : Bool :=
   match ret with
   | [.cls k targs] => c.prog.classes.kindOf k != .builtin || match c.ct[k]? with
@@ -797,8 +824,9 @@ def check (c : Ctx) (Γ : Env) : Expr → Option Out
     | none => some .dead
     | some Δ =>
       -- A class test checks the class only: its arguments must follow
-      -- from the static type (docs/02 §7).
-      guard (a.closed && a.wf c.ct && verifiable c.ct o.ty a)
+      -- from the static type (docs/02 §7), but against a class the run
+      -- time tests by its elements.
+      guard (a.closed && a.wf c.ct && testable c.ct c.prog.elems o.ty a)
       some (testOut c e Δ (isATrue c.ct · a) (isAFalse c.ct · a))
   | .eqNil e => do
     let o ← check c Γ e

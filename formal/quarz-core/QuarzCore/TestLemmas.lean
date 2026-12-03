@@ -178,20 +178,33 @@ theorem proc_ancestors (hwf : WfClasses P.classes) {k : Nat} (hk : P.classes.kin
     | none => exact absurd (List.getElem?_eq_none_iff.mp h0) (by have := hwf.nonempty; omega)
     | some k0 => simp [ClassTable.superOf, h0, hwf.root k0 h0]
 
-/-- A built-in generic class is right below `Object`. -/
-theorem builtin_ancestors (hwf : WfClasses P.classes) {k : Nat} (hk : P.classes.kindOf k = .builtin) :
-    P.classes.ancestors k = [k, 0] := by
-  cases hck : P.classes[k]? with
-  | none => simp [ClassTable.kindOf, hck] at hk
-  | some cl =>
-    have hkind : cl.kind = .builtin := by simpa [ClassTable.kindOf, hck] using hk
-    obtain ⟨hs, _⟩ := hwf.builtinShape k cl hck hkind
-    rw [ClassTable.ancestors_eq hwf k]
-    simp only [ClassTable.superOf, hck, Option.bind_some, hs]
-    rw [ClassTable.ancestors_eq hwf 0]
-    cases h0 : P.classes[0]? with
-    | none => exact absurd (List.getElem?_eq_none_iff.mp h0) (by have := hwf.nonempty; omega)
-    | some k0 => simp [ClassTable.superOf, h0, hwf.root k0 h0]
+/-- Above a built-in generic class: `Object` and built-in generic classes
+(a tuple type's class is below `Array`). -/
+theorem builtin_ancestors (hwf : WfClasses P.classes) : ∀ (k : Nat), P.classes.kindOf k = .builtin →
+    ∀ d ∈ P.classes.ancestors k, d = 0 ∨ P.classes.kindOf d = .builtin := by
+  intro k
+  induction k using Nat.strongRecOn with
+  | _ k ih =>
+    intro hk d hd
+    cases hck : P.classes[k]? with
+    | none => simp [ClassTable.kindOf, hck] at hk
+    | some cl =>
+      have hkind : cl.kind = .builtin := by simpa [ClassTable.kindOf, hck] using hk
+      obtain ⟨_, hs⟩ := hwf.builtinShape k cl hck hkind
+      rw [ClassTable.ancestors_eq hwf k] at hd
+      rcases hs with hs | ⟨e, hs, hke⟩
+      · simp only [ClassTable.superOf, hck, Option.bind_some, hs] at hd
+        rw [ClassTable.ancestors_zero hwf] at hd
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+        rcases hd with rfl | rfl
+        · exact .inr hk
+        · exact .inl rfl
+      · have hsup : ClassTable.superOf P.classes k = some e := by simp [ClassTable.superOf, hck, hs]
+        simp only [hsup] at hd
+        simp only [List.mem_cons] at hd
+        rcases hd with rfl | hd
+        · exact .inr hk
+        · exact ih e (ClassTable.superOf_lt hwf hsup) hke d hd
 
 /-- A built-in value's type: of a built-in generic class. -/
 theorem typeOf_builtin_kind {Λ : List Ty} {s : Store} (hw : WfStore P Λ s) {i : Nat} {u : Atom}
@@ -347,6 +360,25 @@ theorem isA_class_test (hwf : WfClasses P.classes) {Λ : List Ty} {s : Store} (h
     rcases hle with ⟨rfl, _⟩ | ⟨x, hx, _⟩
     · exact (ClassTable.subclass_iff _ _).mpr (ClassTable.root_mem_ancestors hwf _ hcls)
     · exact (ClassTable.subclass_iff _ _).mpr (ClassTable.ancestorArgs_mem hwf _ _ _ _ hx)
+
+/-- The run-time test answers as `≤` on the value's atom does, for a test
+the checker allowed (`testable`): against a class tested by its elements
+it is that comparison; against another, `isA_class_test`. -/
+theorem isA_test (hwf : WfClasses P.classes) {Λ : List Ty} {s : Store} (hw : WfStore P Λ s)
+    {v : Value} {σ : List Ty} {t : Ty} {cu d : Nat} {asu args : List Ty}
+    (hv : s.hasTy P v (t.subst σ)) (hu : s.typeOf v = some (.cls cu asu))
+    (hver : ((Atom.cls d args).closed && (Atom.cls d args).wf P.classes &&
+      testable P.classes P.elems t (.cls d args)) = true) :
+    (if P.elemTested d then (Atom.cls cu asu).le P.classes [] (.cls d args)
+      else P.classes.subclass cu d) = (Atom.cls cu asu).le P.classes [] (.cls d args) := by
+  cases het : P.elemTested d with
+  | true => simp
+  | false =>
+    simp only [Bool.false_eq_true, if_false]
+    refine isA_class_test hwf hw hv hu ?_
+    have het' : ¬ d ∈ P.elems := by
+      simpa [Program.elemTested] using het
+    simpa [testable, het'] using hver
 
 /-- `is_a?` true (through `σ`): the value is of an atom of `t` below the
 class, or of the class itself (which `t` having an atom above it, one of
@@ -573,11 +605,9 @@ theorem enum_variant (hwf : WfClasses P.classes) {Λ : List Ty} {s : Store} (hw 
     rcases hle with ⟨h0, _⟩ | ⟨x, hx, _⟩
     · exact absurd h0 hE0
     have hmem := ClassTable.ancestorArgs_mem hwf _ _ _ _ hx
-    rw [builtin_ancestors hwf hkp] at hmem
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hmem
-    rcases hmem with rfl | rfl
-    · rw [hkp] at hE; cases hE
+    rcases builtin_ancestors hwf _ hkp _ hmem with rfl | hb
     · exact absurd rfl hE0
+    · rw [hb] at hE; cases hE
   all_goals
     simp [Store.typeOf] at hu; subst hu
     simp [Atom.le, hE0] at hle

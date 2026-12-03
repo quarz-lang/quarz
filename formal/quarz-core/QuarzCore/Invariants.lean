@@ -219,8 +219,21 @@ structure FrameOK (c : Ctx) (Λ : List Ty) (fr : Frame) (s : Store) (ws : List (
   /-- `initialize` (`new` gives it no block). -/
   initBlk : c.inInit = true → c.inBlock = false → fr.blk = none
 
-/-- The built-in methods answer with values of the types asked for. -/
-def OracleOK (orc : Oracle) : Prop := ∀ n s t v, orc n s t = some v → s.hasTy P v t
+/-- A built-in value a built-in call makes is known by a type below the
+one asked for, whatever that type is: of a built-in generic class, its
+arguments closed, as many as its parameters and within their bounds. The
+theorem holds for every such choice, the one that stands for what the
+value holds among them. -/
+def OracleTyOK (orc : Oracle) : Prop := ∀ n s t k as, orc.fresh n s t = some (k, as) →
+  k < P.classes.length ∧ P.classes.kindOf k = .builtin ∧ Ty.closedArgs as = true ∧
+    as.length = (((P.classes[k]?).map (·.params)).getD []).length ∧
+    ArgsIn P.classes (P.classes.boundsOf k) as ∧
+    ∃ b ∈ t, (Atom.cls k as).le P.classes [] b = true
+
+/-- The built-in methods answer with values of the types asked for, and
+a built-in value they make is known by a type below the declared one. -/
+def OracleOK (orc : Oracle) : Prop :=
+  (∀ n s t v, orc n s t = some v → s.hasTy P v t) ∧ OracleTyOK P orc
 
 /-- A checked program's methods, as the soundness proof uses them. -/
 structure WfProg : Prop where

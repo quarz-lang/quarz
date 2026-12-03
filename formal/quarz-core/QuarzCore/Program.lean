@@ -44,16 +44,19 @@ def wfClasses (P : Program) : Bool :=
   (List.range P.classes.length).all fun i => match P.classes[i]? with
     | some k => (match k.super with
         | some d => P.classes.kindOf d != .data && P.classes.kindOf d != .variant &&
-            P.classes.kindOf d != .proc && P.classes.kindOf d != .builtin &&
+            P.classes.kindOf d != .proc && (P.classes.kindOf d != .builtin || k.kind == .builtin) &&
             (P.classes.kindOf d != .enumC || (k.kind == .variant && k.params.isEmpty))
         | none => true) && (i != 0 || k.kind == .cls) &&
         -- A procedures' class: right below `Object`, no fields, its
         -- parameters' variances `[in, .., in, out]`.
         (k.kind != .proc || (k.super == some 0 && k.fields.isEmpty && k.superArgs.isEmpty && k.bounds.isEmpty &&
           k.params == List.replicate (k.params.length - 1) .contra ++ [.co])) &&
-        -- A built-in generic class: right below `Object`, no fields.
-        (k.kind != .builtin || (k.super == some 0 && k.fields.isEmpty && k.superArgs.isEmpty &&
-          k.bounds.isEmpty))
+        -- A built-in generic class: no fields, right below `Object` or
+        -- below another built-in one (a tuple type's class below
+        -- `Array`: design §24).
+        (k.kind != .builtin || (k.fields.isEmpty && k.bounds.isEmpty &&
+          ((k.super == some 0 && k.superArgs.isEmpty) ||
+            k.super.any fun d => P.classes.kindOf d == .builtin)))
     | none => true
 
 /-- An override takes at least what it overrides takes, gives at most

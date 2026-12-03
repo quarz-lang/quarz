@@ -179,9 +179,10 @@ inductive Typed : Ctx → Env → Expr → Out → Prop where
   it (`testOut`). -/
   | isNil : Typed c Γ e o → o.out = some Δ →
       Typed c Γ (.isNil e) (testOut c e Δ (nilTy c.ct) (·.remove .nil))
-  /-- A class test: of a class whose arguments follow from the static
-  type (the run-time test sees the class only). -/
-  | isA : Typed c Γ e o → o.out = some Δ → (a.closed && a.wf c.ct && verifiable c.ct o.ty a) = true →
+  /-- A class test (`testable`): of a class whose arguments follow from
+  the static type (the run-time test sees the class only), or of a class
+  the run time tests by its elements. -/
+  | isA : Typed c Γ e o → o.out = some Δ → (a.closed && a.wf c.ct && testable c.ct c.prog.elems o.ty a) = true →
       Typed c Γ (.isA e a) (testOut c e Δ (isATrue c.ct · a) (isAFalse c.ct · a))
   | eqNil : Typed c Γ e o → o.out = some Δ →
       Typed c Γ (.eqNil e) (eqOut c Δ e o.ty (fun t => if finalRead c Δ e then t.keep [.nil] else t)

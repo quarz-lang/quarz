@@ -1,5 +1,5 @@
 name = "QuarzCore"
-defaultTargets = ["QuarzCore", "conformance", "fuzz"]
+defaultTargets = ["QuarzCore", "conformance", "fuzz", "elements"]
 
 [[require]]
 name = "batteries"
@@ -24,3 +24,9 @@ root = "Main"
 [[lean_exe]]
 name = "fuzz"
 root = "FuzzMain"
+
+# The run time's tests of arrays against the model's (README: what is
+# trusted): `elements qz` is run by `quarz`, `elements expect` compared.
+[[lean_exe]]
+name = "elements"
+root = "ElementsMain"
