@@ -1,6 +1,8 @@
 # Conditional extensions (`extension Box[T <: Int]`): methods valid only
 # under bounds on their class's arguments, the model's methods with
-# bounds of their own. The body uses the bound (`@v + 1`), a call checks
+# bounds of their own. The body uses the bound (`me` returns its `T` as
+# an `Int`, `legs` calls the bound's method; `@v + 1` is a built-in
+# operation, which the model takes from the checker), a call checks
 # it on the receiver's type: a `Box[Int]`, a subclass with the argument
 # fixed, another method of the extension on `self`, a class whose own
 # parameter is bounded, and one name in two extensions with different
@@ -15,7 +17,17 @@ class IntBox < Box[Int]
 end
 class Sub[T] < Box[T]
 end
+class Animal
+  def legs -> Int = 4
+end
+class Dog < Animal
+end
+extension Box[T <: Animal]
+  def legs -> Int = @v.legs
+  def pet -> Animal = @v
+end
 extension Box[T <: Int]
+  def me -> Int = @v
   def inc -> Int = @v + 1
   def twice -> Int = inc + inc
   def add(n: Int) -> Int = @v + n
@@ -52,3 +64,6 @@ puts Box.new("abc").len
 puts Holder.new(Box.new(7)).go
 puts Pair.new(1, "x").first_inc
 puts Pair.new(1, "x").second
+puts Box.new(9).me
+puts Box.new(Dog.new).legs
+puts Box.new(Dog.new).pet.legs

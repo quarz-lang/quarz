@@ -181,13 +181,20 @@ parameter has at most one bound, closed, of atoms taking no arguments
 (`T <: Comparable[T]` would be read as `Object` by the model: out of
 range), and no lower bound; the method has no parameter with a default
 (its wrapper would call it without the bounds) and its body neither
-tests nor loops (as a method of a class with a bounded parameter). An
+tests nor loops (as a method of a class with a bounded parameter, and
+by the same check, which does not see the loop a block given to a
+built-in becomes). A body's built-in operation on a value of its
+parameter (`@v + 1`) is taken from the checker as everywhere, so the
+body's use of the bound that the model checks is where the value
+flows (`def me -> Int = @v`) and a call of the bound's own method
+(`forged/conditional_extension_bound_dropped.qz`: the tree without the
+bounds is refused). An
 `include` in an extension is out of range as before. That a conditional
 extension's method is the only one of its name is not the translator's
 word: it names it `name@ext<k>` from the extension's id, and the
 model's `wfBounds` checks the result. Quarz has no extension for
 given arguments (`extension Box[Int]` is a syntax error: the brackets
-declare parameters), no union in an extension's bound, and no `alias`
+declare parameters) and no `alias`
 in an extension nor of an extension's method, so there is no other
 way to such a method than its name. Its body is checked with those bounds in place of the
 class's (`Ctx.bounds`), and a call of it checks them on the receiver's
@@ -702,7 +709,14 @@ stricter, not unsound.
   every value the receiver can be; `known/union_extension_1344.qz` and
   `known/union_conditional_extension_1344.qz` (the issue's reproducer,
   with a conditional extension) are the cases where it is not, which the model refuses and main runs into
-  an internal error on. This is live code (which method runs), so
+  an internal error on. The model's rule for a test is by class: of a
+  `Q[Int] | P[String]` it refuses the test `is_a?(Q[Int])` whatever the
+  two entries' methods are, also where the table is right for every
+  value (the subclass's own method beside an extension's on the
+  superclass). The Rust rule decided for quarz#1344 reads "decidable"
+  the same way; a more exact one (quarz#1396) would show such programs
+  as "Rust accepts, the model disagrees", and that is then the model's
+  `testable` to refine, not a Rust bug. This is live code (which method runs), so
   every piece of the translation is to be what the run time does:
   - the entries and their order are the checker's record itself, which
     the lowering reads (`tests/tree.rs` has the order for a subclass
