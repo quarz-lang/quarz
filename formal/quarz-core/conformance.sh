@@ -25,5 +25,15 @@ for f in "$here"/corpus/*.qz $(find "$root/crates/quarz-cli/tests/fixtures" "$ro
   # The corpus is in range, by design.
   case $f in "$here"/corpus/*) case $r in "out of range"*) bad=$((bad + 1)); echo "${f#$root/}: $r" ;; esac ;; esac
 done
+# known/: programs the model is known to disagree on, each naming its
+# issue. They are reported, not counted: one that stops disagreeing says
+# so, to be moved to corpus/.
+for f in "$here"/known/*.qz; do
+  r=$("$quarz" check --tree "$f" 2>/dev/null | "$conf")
+  case $r in
+    disagrees*) echo "${f#$root/}: known disagreement ($(grep -o 'quarz#[0-9]*' "$f" | head -1))" ;;
+    *) echo "${f#$root/}: no longer disagrees (${r:-does not check}): move it" ;;
+  esac
+done
 echo "conformance: $agree agree, $out out of range, $bad disagree"
 [ "$bad" -eq 0 ]

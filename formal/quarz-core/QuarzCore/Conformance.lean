@@ -1921,7 +1921,16 @@ partial def call (T : Tables) (id : Nat) (c : Json) : CM Expr := do
     | r => if isNew then pure none else pure (some (← expr T r))
   let target ← match T.calls.getObjVal? (toString id) with
     | .ok t => pure t
-    | .error _ => throw s!"call {name} not resolved"
+    | .error _ =>
+      -- A call the checker did not resolve because its receiver has no
+      -- value there (typed `Nothing`: a point it found dead): a point
+      -- the model must find dead too, or the program disagrees (a branch
+      -- the Rust checker narrowed to nothing that a value reaches).
+      if let .ok rid := recvJ.getObjValAs? Nat "id" then
+        if let .ok rtj := T.nodeTypes.getObjVal? (toString rid) then
+          if (rtj.getObjValAs? String "t").toOption == some "nothing" then
+            return .absurd
+      throw s!"call {name} not resolved"
   -- `&p` reaches a program's method only (below).
   if bpass.isSome then
     if (← str (← field target "t")) != "method" || ["nil?", "==", "!=", "is_a?"].contains name then

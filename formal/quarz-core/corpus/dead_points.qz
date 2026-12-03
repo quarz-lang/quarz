@@ -1,0 +1,19 @@
+# A call the checker leaves unresolved because its receiver has no value
+# there (every member is gone): the model must find the point dead too.
+class Us
+  def initialize; end
+  def only -> Int = 1
+end
+
+def f(x: Us | Nil) -> Int
+  if x.nil?
+    0
+  elsif x.is_a?(Us)
+    x.only
+  else
+    x.only
+  end
+end
+
+p f(Us.new)
+p f(nil)
