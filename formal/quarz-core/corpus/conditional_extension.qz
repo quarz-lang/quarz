@@ -1,0 +1,54 @@
+# Conditional extensions (`extension Box[T <: Int]`): methods valid only
+# under bounds on their class's arguments, the model's methods with
+# bounds of their own. The body uses the bound (`@v + 1`), a call checks
+# it on the receiver's type: a `Box[Int]`, a subclass with the argument
+# fixed, another method of the extension on `self`, a class whose own
+# parameter is bounded, and one name in two extensions with different
+# bounds.
+class Box[T]
+  @v: T
+  def initialize(@v: T); end
+  def get -> T = @v
+end
+class IntBox < Box[Int]
+  def initialize(v: Int); super(v); end
+end
+class Sub[T] < Box[T]
+end
+extension Box[T <: Int]
+  def inc -> Int = @v + 1
+  def twice -> Int = inc + inc
+  def add(n: Int) -> Int = @v + n
+end
+extension Box[T <: Float]
+  def show -> String = "float"
+end
+extension Box[T <: String]
+  def show -> String = "str #{@v.size}"
+  def len -> Int = @v.size
+end
+class Holder[T <: Int]
+  @b: Box[T]
+  def initialize(@b: Box[T]); end
+  def go -> Int = @b.inc
+end
+class Pair[A, B]
+  @a: A
+  @b: B
+  def initialize(@a: A, @b: B); end
+end
+extension Pair[A <: Int, B]
+  def first_inc -> Int = @a + 1
+  def second -> B = @b
+end
+puts Box.new(1).inc
+puts Box.new(1).twice
+puts Box.new(2).add(3)
+puts IntBox.new(2).twice
+puts Sub.new(4).inc
+puts Box.new(1.5).show
+puts Box.new("ab").show
+puts Box.new("abc").len
+puts Holder.new(Box.new(7)).go
+puts Pair.new(1, "x").first_inc
+puts Pair.new(1, "x").second
