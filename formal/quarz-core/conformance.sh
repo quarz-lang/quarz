@@ -9,7 +9,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 quarz=${QUARZ:-$root/target/debug/quarz}
 conf=$here/.lake/build/bin/conformance
-agree=0 out=0 bad=0
+agree=0 out=0 bad=0 forged=0
 for f in "$here"/corpus/*.qz $(find "$root/crates/quarz-cli/tests/fixtures" "$root/examples" -name '*.qz' | sort); do
   tree=$("$quarz" check --tree "$f" 2>/dev/null) || {
     # The corpus checks, by design.
@@ -49,6 +49,24 @@ for f in "$here"/targets/*.qz; do
     bad=$((bad + 1)); echo "${f#$root/}: ${r:-does not check}, expected: $want"
   fi
 done
+# forged/: programs the Rust checker refuses, which so give no tree, as
+# trees forged from accepted ones (`# forge: FROM TO`, forge.py): the
+# program as written must agree, and its forged tree must get the answer
+# its `# expect:` line says (a hole the model must not agree on).
+for f in "$here"/forged/*.qz; do
+  [ -e "$f" ] || continue
+  want=$(sed -n 's/^# expect: //p' "$f" | head -1)
+  args=$(sed -n 's/^# forge: //p' "$f" | head -1)
+  tree=$("$quarz" check --tree "$f" 2>/dev/null)
+  plain=$(printf '%s' "$tree" | "$conf" | head -1)
+  # shellcheck disable=SC2086
+  r=$(printf '%s' "$tree" | python3 "$here/forged/forge.py" $args | "$conf" | head -1)
+  case $plain:$r in
+    agrees:"$want"*) [ -n "$want" ] && forged=$((forged + 1)) || bad=$((bad + 1)) ;;
+    *) bad=$((bad + 1)); echo "${f#$root/}: as written: ${plain:-does not check}; forged: ${r:-no tree}, expected: $want" ;;
+  esac
+done
+echo "forged: $forged trees answer as expected"
 # The run time's tests of arrays against the model's (README, what is
 # trusted): the program `elements qz` prints, run, must answer each test
 # as `elements expect` says.

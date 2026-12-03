@@ -1,0 +1,11 @@
+# expect: out of range: a block parameter with a receiver
+# (An anonymous block parameter whose type has a receiver: the block runs
+# with another `self` than the one it is written under.)
+class Page
+  def tag -> Int = 2
+end
+class Site
+  def render(&: Page.() -> Int) -> Int = 0
+  def build -> Int = render { tag }
+end
+puts Site.new.build

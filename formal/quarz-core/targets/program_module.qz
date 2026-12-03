@@ -1,4 +1,4 @@
-# expect: agrees
+# expect: out of range: a class test beside a value of a program's module's type
 class Us
   @n: Int
   def initialize(n: Int)
