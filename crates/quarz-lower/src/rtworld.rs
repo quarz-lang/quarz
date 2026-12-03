@@ -834,7 +834,14 @@ fn native_result_tests(
     let own = test(m);
     let key = m.native_key(world);
     let mut shared: Vec<RtType> = Vec::new();
-    if let Some(ids) = world.class(m.owner).methods.get(&m.name) {
+    // (A class method's overloads are the class's class methods: `Random.rand`.)
+    let class = world.class(m.owner);
+    let table = if m.singleton {
+        &class.singleton_methods
+    } else {
+        &class.methods
+    };
+    if let Some(ids) = table.get(&m.name) {
         for &id in ids {
             let o = world.method(id);
             if o.is_native && o.synth == Synth::None && o.native_key(world) == key {

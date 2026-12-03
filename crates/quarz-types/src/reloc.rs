@@ -199,6 +199,11 @@ impl Remap for Output {
                 method(m, x);
             }
         });
+        values(&mut self.op_operator_methods, |ms| {
+            for x in ms {
+                method(m, x);
+            }
+        });
         values(&mut self.union_calls, |t| {
             for (ty, x) in t {
                 ty.remap(m);

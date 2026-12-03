@@ -213,6 +213,12 @@ pub struct Output {
     /// the `!=` found (false, recorded to tell the checks of a block).
     pub ne_negated: HashMap<NodeId, bool>,
     pub op_operators: HashMap<NodeId, MethodId>,
+    /// The operators a compound assignment's checks found, each once, in
+    /// the order found, where they disagree (`op_operators` then holds
+    /// none): the lowering calls them as one native when they share one
+    /// (#1333's conflict (a), `FnBuilder::one_native`).
+    #[serde(default)]
+    pub op_operator_methods: HashMap<NodeId, Vec<MethodId>>,
     /// A compound assignment's reader on a union receiver (`o.w += 1` on
     /// `Cat | Dog`): its table and conflict flag, as `union_calls` and
     /// `union_conflicts` are for a call (which hold the writer's).
@@ -755,6 +761,8 @@ enum TableUndo {
     Refused(NodeId),
     /// A node's `Output::union_methods` before a change.
     UnionMethods(NodeId, Option<Vec<MethodId>>),
+    /// A node's `Output::op_operator_methods` before a change.
+    OpOperatorMethods(NodeId, Option<Vec<MethodId>>),
     Interp(NodeId, Option<Vec<(ClassId, Option<MethodId>)>>),
     /// A compound assignment's reader or operator (`note_op_method`):
     /// what the checks saw, whether it was given up, what was recorded.
@@ -3291,6 +3299,12 @@ impl Checker {
                         None => self.out.union_methods.remove(&id),
                     };
                 }
+                TableUndo::OpOperatorMethods(id, ms) => {
+                    match ms {
+                        Some(ms) => self.out.op_operator_methods.insert(id, ms),
+                        None => self.out.op_operator_methods.remove(&id),
+                    };
+                }
                 TableUndo::Interp(id, t) => {
                     self.out.interp_conflicts.remove(&id);
                     match t {
@@ -5707,6 +5721,18 @@ impl Checker {
                 );
                 self.ambiguous
                     .push((self.env.file, AmbiguousKey::Node(id), d));
+            }
+        }
+        // (An operator's methods over the checks, journaled: what the
+        // lowering reads when they disagree, `op_operator_methods`.)
+        if let (true, Some(m)) = (operator, found) {
+            let before = self.out.op_operator_methods.get(&id).cloned();
+            if before.as_ref().is_none_or(|b| !b.contains(&m)) {
+                self.table_journal
+                    .push(TableUndo::OpOperatorMethods(id, before.clone()));
+                let mut ms = before.unwrap_or_default();
+                ms.push(m);
+                self.out.op_operator_methods.insert(id, ms);
             }
         }
         let map = if operator {
