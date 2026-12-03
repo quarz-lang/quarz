@@ -1445,6 +1445,18 @@ def unionCall (T : Tables) (id : Nat) (name : String) (recvJ : Json) (recv : Opt
   -- its method's owner class, which a non-generic class's entry cannot
   -- be told from.)
   if rty.any (·.isParam) then throw s!"a call of {name} on a union with a type parameter"
+  -- (A value of a program's module's type: the chain's tests are class
+  -- tests, out of range beside one as a written test is.)
+  if let .ok rt := T.nodeTypes.getObjVal? (toString (← nat (← field recvJ "id"))) then
+    if T.namesModule rt then throw s!"a call of {name} on a union with a program's module"
+  -- (Two members of one class, `Box[Int] | Box[String]`: the table has
+  -- one entry for the class, typed as the first member, where the run
+  -- time's test is of the class for both.)
+  let classes := rty.filterMap fun b => match b with
+    | .cls k _ => some k
+    | _ => none
+  unless classes.eraseDups.length == classes.length do
+    throw s!"a call of {name} on a union with two members of one class"
   let plain : Expr → Bool := fun x => match x with
     | .var .. | .self | .nil | .tru | .fls | .int _ | .str _ | .flt _ => true
     | _ => false
@@ -1468,6 +1480,14 @@ def unionCall (T : Tables) (id : Nat) (name : String) (recvJ : Json) (recv : Opt
     match ← T.ty (← field e "type") with
     | [a] => pure a
     | _ => throw s!"a call of {name} on a union: an entry of several classes"
+  -- (The chain ends in the run time's `TypeError`, which the model
+  -- accepts anywhere: so that every member has its entry is checked
+  -- here, or a table missing one would agree. A member no entry is
+  -- typed as is the checker's table not covering the receiver, to the
+  -- translator's reading: a disagreement to look at, not out of range.)
+  let rest := rty.filter fun b => !atoms.contains b
+  unless rest.isEmpty do
+    throw s!"disagree: the table of {name} has no entry for a member of its receiver's type"
   for (e, i) in tbl.zipIdx.reverse do
     let left := rty.filter fun b => !(atoms.take i).contains b
     let tj ← field e "type"
@@ -1484,6 +1504,8 @@ def unionCall (T : Tables) (id : Nat) (name : String) (recvJ : Json) (recv : Opt
     | .cls k _ => if isElems k then throw s!"a call of {name} on a union: an array's or a tuple's entry"
     | _ => throw s!"a call of {name} on a union: an entry that is not a class"
     let owner ← nat (← field mj "owner")
+    if (← str (← field (← T.cls owner) "kind")) == "Module" then
+      throw s!"a call of {name} on a union: a module's method"
     if (← field mj "native") == .bool true || !(T.qclass owner).any (· ≥ 2) || T.builtins.contains owner ||
         T.excIds.contains owner || (← str (← field mj "synth")) != "None" then
       throw s!"a call of {name} on a union: a built-in or generated method"
@@ -3445,8 +3467,9 @@ def program (j : Json) : M Program := do
         if ms.eraseDups.length > 1 then out := out ++ k.toNat?.toList
     pure out
   unless tabled.isEmpty do
-    let kinds := nodeKinds (Json.arr #[← field j "units", ← field j "definitions",
-      (j.getObjVal? "consts").toOption.getD Json.null, (j.getObjVal? "field_defaults").toOption.getD Json.null])
+    let whole := Json.arr #[← field j "units", ← field j "definitions",
+      (j.getObjVal? "consts").toOption.getD Json.null, (j.getObjVal? "field_defaults").toOption.getD Json.null]
+    let kinds := nodeKinds whole
     for i in tabled do
       match kinds.lookup i with
       | some "OpAssign" => pure ()
@@ -3454,6 +3477,14 @@ def program (j : Json) : M Program := do
         unless ((T.calls.getObjVal? (toString i)).toOption.bind fun c => (c.getObjValAs? String "t").toOption) ==
             some "method" do
           throw "a union receiver's table at a call that is not a method's"
+        -- (The calls the translation writes as the model's own forms
+        -- before it looks at the call's target.)
+        -- (A comparison with `nil` keeps its own translation, written
+        -- before the call's target is looked at: the model's test of
+        -- `nil`, or, where a member's class defines `==`, a call by name
+        -- narrowing nothing. Its table can only hold the classes' own
+        -- `==`, which a call by name dispatches to as the table does: an
+        -- extension's `==` is out of range, named like a prelude's.)
       | k => throw s!"a union receiver's table at a {k.getD "node not found"}"
   -- The program's overloaded names (but `initialize`, which `new` and
   -- `super` take the nearest of).

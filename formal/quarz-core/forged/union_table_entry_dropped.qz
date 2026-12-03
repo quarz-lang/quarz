@@ -1,0 +1,24 @@
+# forge: table drop
+# expect: disagrees
+# The table of a call on a union receiver without its last entry: a
+# value of that member's class would pass no test and reach the run
+# time's `TypeError` in a program the checker accepted. The chain ends
+# in that `TypeError`, which the model accepts anywhere, so the
+# translator itself checks that every member has its entry.
+class Cat
+end
+class Dog
+end
+class Bird
+end
+extension Cat
+  def g -> Int = 1
+end
+extension Dog
+  def g -> Int = 2
+end
+extension Bird
+  def g -> Int = 3
+end
+def f(v: Cat | Dog | Bird) -> Int = v.g
+puts f(Bird.new)

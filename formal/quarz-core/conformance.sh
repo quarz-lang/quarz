@@ -67,6 +67,31 @@ for f in "$here"/forged/*.qz; do
   esac
 done
 echo "forged: $forged trees answer as expected"
+# chain/: which method a call on a union receiver runs. Each `# run:`
+# line of a program there is an expression, evaluated after the
+# program's definitions by the run time (`puts` of it) and by the
+# model's evaluator on the translated program (`conformance --run`):
+# the two must print the same.
+chain=0
+tmp=$(mktemp -d)
+for f in "$here"/chain/*.qz; do
+  [ -e "$f" ] || continue
+  grep -v '^# run: ' "$f" > "$tmp/defs.qz"
+  sed -n 's/^# run: //p' "$f" > "$tmp/cases"
+  while IFS= read -r e; do
+    { cat "$tmp/defs.qz"; printf '%s\n' "$e"; } > "$tmp/model.qz"
+    { cat "$tmp/defs.qz"; printf 'puts(%s)\n' "$e"; } > "$tmp/run.qz"
+    m=$("$quarz" check --tree "$tmp/model.qz" 2>/dev/null | "$conf" --run | head -1)
+    r=$(QUARZ_NO_CACHE=1 "$quarz" run "$tmp/run.qz" 2>&1 | head -1)
+    if [ -n "$m" ] && [ "$m" = "$r" ]; then
+      chain=$((chain + 1))
+    else
+      bad=$((bad + 1)); echo "${f#$root/}: $e: the model's chain gives ${m:-nothing}, the run $r"
+    fi
+  done < "$tmp/cases"
+done
+rm -rf "$tmp"
+echo "chain: $chain calls on a union receiver run the method the model's chain runs"
 # The run time's tests of arrays against the model's (README, what is
 # trusted): the program `elements qz` prints, run, must answer each test
 # as `elements expect` says.

@@ -637,9 +637,10 @@ stricter, not unsound.
   - the entries and their order are the checker's record itself, which
     the lowering reads (`tests/tree.rs` has the order for a subclass
     written after its superclass);
-  - the test is of the class alone, as the table's is: an entry of an
-    array's or a tuple's type, which the model's test would also test
-    by its elements, is out of range;
+  - the test is of the class alone, as the table's is for a class: an
+    entry of an array's or a tuple's type (which the run time tests by
+    length for a tuple, and the model's test by its elements) is out
+    of range;
   - each later test reads the receiver at what is left of its type,
     written as the receiver's type without the earlier entries' own
     types: the model judges a test against the type its read is given
@@ -650,10 +651,21 @@ stricter, not unsound.
     by name on the entry's class, and the translator checks that the
     lookup from that class finds that method (no nearer method of the
     name), or the call is out of range;
+  - the chain ends in the run time's `TypeError`, which the model
+    accepts anywhere, so the translator itself checks that every
+    member of the receiver's type has its entry: a table without one
+    is a disagreement (`forged/union_table_entry_dropped.qz`);
   - a call the run time makes by name instead (`union_conflicts`) is
     out of range, and a table whose entries all name one method is a
     plain call of it, as at run time.
-  Out of range too: a conditional extension's method in the table
+  A comparison with `nil` on such a receiver keeps its own
+  translation (the model's test of `nil`, or a call by name narrowing
+  nothing where a member's class defines `==`): its table holds only
+  the classes' own `==`, which the call by name dispatches to as the
+  table does (`corpus/data.qz`).
+  Out of range too: two members of one class (`Box[Int] |
+  Box[String]`: one entry, typed as the first), a program's module
+  among the members or a module's method in the table, a conditional extension's method in the table
   (`extension Q[T <: Int]`, `extension Box[Int]`: the model has an
   extension's method for every instantiation of its class, so whether
   it applies would not be checked; quarz#1344's first reproducer is
@@ -665,10 +677,22 @@ stricter, not unsound.
   declaration, as before), a class method, a block, keyword arguments,
   defaults, arguments that are not plain (each branch has its copy), a
   compound assignment on such a receiver, and the other things the
-  checker makes tables for (a block checked for each member, `&:name`,
-  an interpolation). Not tested yet by a run: that the model's program
-  prints what the program prints (the corpus program's output is
-  checked by hand).
+  checker makes tables for and the tree prints at their node (a block
+  checked for each member, `&:name`, a setter). The tables the tree
+  does not print (an interpolation's `to_s`, a compound assignment's
+  getter and `&&=`/`||=`) are out of range by other rules only: an
+  extension's `to_s`, an attribute's compound assignment. Two tests of the chain itself: `chain/` holds
+  programs with `# run:` expressions, each evaluated by the run time
+  and by the model's evaluator on the translated program
+  (`conformance --run`, built-in calls answering nothing), which must
+  give the same value, so the chain picks, for a value of each
+  member's class, the method the run time runs (extensions of
+  unrelated classes, of a class and its subclass that stay a union, of
+  generic classes, own methods and an override); and `forged/` has a
+  table with two entries' methods exchanged and one in the opposite
+  order, which the model must refuse (`forge.py table swap|reverse`).
+  What stays read, not tested: that the lowering tests the entries in
+  the record's order (`emit_call_by`).
   A block pass to a built-in (design §22): `&:name` is the block calling
   the method the name finds on the block parameter's class (the
   program's by its model name, so by dispatch; a built-in one a built-in
