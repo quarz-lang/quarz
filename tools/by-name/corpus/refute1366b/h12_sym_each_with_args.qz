@@ -1,0 +1,17 @@
+def pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [3, 2] : [1.5]
+def pa(i: Int) -> Array[String] | Array[Int] = i > 0 ? ["ab"] : [7]
+def psy(i: Int) -> Array[String] | Array[Symbol] = i > 0 ? ["ab"] : [:cd]
+class Ma
+  def hi -> String = "Ma"
+  def add(o: Int) -> Int = o + 1
+  def +(o: Ma) -> Ma = self
+end
+class Mb
+  def hi -> String = "Mb"
+  def add(o: Int) -> Int = o + 2
+  def +(o: Mb) -> Mb = self
+end
+def pm(i: Int) -> Array[Ma] | Array[Mb] = i > 0 ? [Ma.new] : [Mb.new]
+def um(i: Int) -> Ma | Mb = i > 0 ? Ma.new : Mb.new
+p pk(0).map(&:round); p pk(1).map(&:floor); p pk(0).each_slice(1).map(&:first); p pk(1).zip(pk(1)).map(&:first)
+p pk(0).inject(&:+); p pk(1).inject(&:*); p pk(0).inject(1, &:*); p pk(1).inject(1.5, &:-)

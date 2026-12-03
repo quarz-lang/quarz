@@ -1,0 +1,7 @@
+class R2 < Random
+  def rand(max: String) -> String = "str:" + max
+end
+def pk(i: Int) -> Array[Int] | Array[String] = i > 0 ? [1] : ["s"]
+r = R2.new
+pk(0).each { |x| p(r.rand(x)) }
+pk(1).each { |x| p(r.rand(x)) }

@@ -1,0 +1,9 @@
+require_relative "tbl"
+def unrelated(s: S) -> Void
+  s.nosuch { |q| q + 1 }
+end
+class Acc < M
+  tbl do
+    ok :c
+  end
+end

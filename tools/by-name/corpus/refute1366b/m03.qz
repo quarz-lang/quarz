@@ -1,0 +1,14 @@
+class Fm
+  def %(x: Object) -> String = "Fm%#{x}"
+end
+def pf(i: Int) -> Array[String] | Array[Fm] = i > 0 ? ["<%s>"] : [Fm.new]
+def pia(i: Int) -> Array[Int] | Array[Array[Int]] = i > 0 ? [[1]] : [7]
+2.times do |i|
+  2.times do |j|
+    pf(i).each do |f|
+      pia(j).each do |x|
+        p(f % x)
+      end
+    end
+  end
+end

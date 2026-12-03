@@ -1,0 +1,4 @@
+def ob -> Object = [3, 4]
+c: Array[[Object, String]] = [[ob, "s"]]
+c.each { |x, y| p("<%s|%s>" % x) }
+p("<%s|%s>" % ob)

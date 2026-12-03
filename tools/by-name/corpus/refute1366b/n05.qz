@@ -1,0 +1,9 @@
+class U
+  def ===(o: Int) -> Bool = true
+end
+def pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [3] : [1.5]
+u = U.new
+pk(0).each { |x| p(u === x) }
+pk(1).each { |x| p(u === x) }
+pk(0).each { |x| case x; when u then p "hit"; else p "miss"; end }
+pk(1).each { |x| case x; when u then p "hit"; else p "miss"; end }

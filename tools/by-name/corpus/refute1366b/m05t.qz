@@ -1,0 +1,11 @@
+class Fm
+  var @tag: String = "tag"
+  var @n: Int = 41
+  def %(x: Object) -> String
+    @n += 1
+    "Fm(#{@tag},#{@n})%#{x}"
+  end
+end
+[[Fm.new, 5]].each { |f, a| p(f % a) }
+[["<%s>", 7]].each { |f, a| p(f % a) }
+[["<%s|%s>", [1, 2]]].each { |f, a| p(f % a) }

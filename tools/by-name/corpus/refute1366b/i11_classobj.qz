@@ -1,0 +1,34 @@
+def pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [3, 2] : [1.5]
+def pa(i: Int) -> Array[String] | Array[Int] = i > 0 ? ["ab"] : [7]
+def psy(i: Int) -> Array[String] | Array[Symbol] = i > 0 ? ["ab"] : [:cd]
+class Ma
+  def hi -> String = "Ma"
+  def add(o: Int) -> Int = o + 1
+  def +(o: Ma) -> Ma = self
+end
+class Mb
+  def hi -> String = "Mb"
+  def add(o: Int) -> Int = o + 2
+  def +(o: Mb) -> Mb = self
+end
+def pm(i: Int) -> Array[Ma] | Array[Mb] = i > 0 ? [Ma.new] : [Mb.new]
+def um(i: Int) -> Ma | Mb = i > 0 ? Ma.new : Mb.new
+class Ca
+  def self.nm -> String = "Ca"
+  def who -> String = "a"
+end
+class Cb < Ca
+  override def self.nm -> String = "Cb"
+  override def who -> String = "b"
+end
+class Cc
+  def who -> String = "c"
+end
+def pc(i: Int) -> Array[Type[Ca]] | Array[Type[Cc]] = i > 0 ? [Ca, Cb] : [Cc]
+pc(0).each { |c| p c.name; p c.new.who }
+pc(1).each { |c| p c.name; p c.new.who }
+p pc(0).map(&:name); p pc(1).map(&:name); p pc(1).map(&:new).map(&:who)
+def pcb(i: Int) -> Array[Type[Ca]] | Array[Type[Cb]] = i > 0 ? [Ca, Cb] : [Cb]
+pcb(0).each { |c| p c.nm }
+pcb(1).each { |c| p c.nm }
+p pcb(0).map(&:nm); p pcb(1).map(&:nm)

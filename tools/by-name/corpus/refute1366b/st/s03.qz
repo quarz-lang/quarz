@@ -1,0 +1,8 @@
+require_relative "tbl"
+class Acc < M
+  tbl do
+    each2 { |i| col :a, String }
+    puts "after"
+  end
+end
+puts "main ran"

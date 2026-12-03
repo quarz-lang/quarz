@@ -1,0 +1,16 @@
+def pk(i: Int) -> Array[Int] | Array[String] = i > 0 ? [2] : ["-"]
+pk(0).each { |y| p([1, 2] * y) }
+pk(1).each { |y| p([1, 2] * y) }
+def tk(i: Int) -> Array[Time] | Array[Duration] = i > 0 ? [Time.at(5)] : [3.seconds]
+t = Time.at(100)
+tk(0).each { |y| p((t - y).to_s) }
+tk(1).each { |y| p((t - y).to_s) }
+def fk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [4] : [2.25]
+fk(0).each { |y| p(Math.sqrt(y)); p(Time.at(y).to_f) }
+fk(1).each { |y| p(Math.sqrt(y)); p(Time.at(y).to_f) }
+fk(0).each { |y| srand(1); p(rand(y) < 10) }
+fk(1).each { |y| srand(1); p(rand(y) < 10) }
+fk(0).each { |y| p(2.seconds * y) }
+fk(1).each { |y| p(2.seconds * y) }
+fk(0).each { |y| p(2.fdiv(y)); p(2.5.divmod(y)) }
+fk(1).each { |y| p(2.fdiv(y)); p(2.5.divmod(y)) }

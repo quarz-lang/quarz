@@ -199,6 +199,9 @@ pub struct FnBuilder<'a> {
     file: u32,
     /// Source line of the expression being lowered.
     line: u32,
+    /// Why the next call made by name is (`note_by_name`): its node and
+    /// category, read by `emit` when it emits the call (#1333's count).
+    by_name: Option<(u32, String, crate::by_name::ByName)>,
 }
 
 impl<'a> FnBuilder<'a> {
@@ -265,6 +268,7 @@ impl<'a> FnBuilder<'a> {
             is_lambda: false,
             file,
             line: 0,
+            by_name: None,
         }
     }
 
@@ -770,9 +774,118 @@ impl<'a> FnBuilder<'a> {
         if self.dead {
             return;
         }
+        if quarz_ir::by_name::reporting() || quarz_ir::by_name::strict() {
+            self.count_by_name(&inst);
+        }
         let b = &mut self.func.blocks[self.cur as usize];
         b.insts.push(inst);
         b.lines.push(self.line);
+    }
+
+    /// Says why the next call by name of `name` is made (#1333's count): the
+    /// site that chose `CallKind::Send` for node `id`.
+    fn note_by_name(&mut self, id: u32, name: &str, why: crate::by_name::ByName) {
+        if quarz_ir::by_name::reporting() || quarz_ir::by_name::strict() {
+            self.by_name = Some((id, name.to_string(), why));
+        }
+    }
+
+    /// The category of a call by name of node `id` that its site says is
+    /// `why`: a call on a dead path (its node typed `Nothing`) is that
+    /// first, whatever made it by name. The one place that decides it.
+    fn by_name_category(&self, id: u32, why: crate::by_name::ByName) -> crate::by_name::ByName {
+        let dead = self.lw.dead_depth > 0
+            || (self.out.node_types.get(&id)).is_some_and(|t| t.is_nothing());
+        if dead {
+            crate::by_name::ByName::DeadContext
+        } else {
+            why
+        }
+    }
+
+    /// `why` for a call by name, unless its receiver is on a dead path
+    /// (typed `Nothing`: a block's parameter of a dead call, `x.m` with `x`
+    /// narrowed to `Nil` inside `x && ...`): a dead context.
+    fn call_by_name_why(
+        &self,
+        call: &ast::Call,
+        why: crate::by_name::ByName,
+    ) -> crate::by_name::ByName {
+        // (`x&.m` on a receiver typed `Nil`: never made either.)
+        let recv = (call.recv.as_ref()).and_then(|r| self.out.node_types.get(&r.id));
+        let dead = self.lw.dead_depth > 0
+            || recv.is_some_and(|t| t.is_nothing())
+            || (call.safe_nav && recv.is_some_and(|t| *t == self.world.nil()));
+        if dead {
+            crate::by_name::ByName::DeadContext
+        } else {
+            why
+        }
+    }
+
+    /// Counts `inst` if it is a call by name, a `.:name` or an `&:name`
+    /// with no method (`quarz_ir::by_name`): reported as a site, or kept
+    /// for `strict`. A call's pending reason is taken by the next call
+    /// emitted, whichever it is (a site whose `Send` a table replaced
+    /// leaves none behind).
+    fn count_by_name(&mut self, inst: &Inst) {
+        use crate::by_name::ByName;
+        let pending = match inst {
+            Inst::Call { .. } => self.by_name.take(),
+            _ => None,
+        };
+        let (name, why) = match inst {
+            Inst::Call {
+                kind: CallKind::Send(name),
+                ..
+            } => {
+                let why = match pending {
+                    Some((id, n, why)) if n == *name => self.by_name_category(id, why),
+                    _ => ByName::Other,
+                };
+                (name.clone(), why)
+            }
+            Inst::MethodRef {
+                name, method: None, ..
+            } if self.lw.dead_depth > 0 => (self.const_str(*name), ByName::DeadContext),
+            Inst::MethodRef {
+                name, method: None, ..
+            } => (self.const_str(*name), ByName::MethodRef),
+            Inst::SymbolProc {
+                name,
+                method: None,
+                among,
+                ..
+            } if among.is_empty() => {
+                let why = if self.lw.dead_depth > 0 {
+                    ByName::DeadContext
+                } else {
+                    ByName::SymbolProc
+                };
+                (self.const_str(*name), why)
+            }
+            _ => return,
+        };
+        let file = (self.lw.files.get(self.file as usize))
+            .map(|f| f.name.clone())
+            .unwrap_or_default();
+        if quarz_ir::by_name::strict() {
+            self.lw.by_name_sites.push(crate::by_name::Site {
+                file,
+                line: self.line,
+                name,
+                why,
+            });
+        } else {
+            quarz_ir::by_name::report(&[
+                ("kind", "site"),
+                ("file", &file),
+                ("line", &self.line.to_string()),
+                ("name", &name),
+                ("why", why.as_str()),
+                ("in", &self.func.name),
+            ]);
+        }
     }
 
     fn new_block(&mut self) -> BlockId {
@@ -1093,6 +1206,14 @@ impl<'a> FnBuilder<'a> {
 
     fn str_const(&mut self, s: &str) -> u32 {
         self.const_idx(Constant::Str(s.to_string()))
+    }
+
+    /// The string constant `idx` (a name an instruction holds).
+    fn const_str(&self, idx: u32) -> String {
+        match self.func.consts.get(idx as usize) {
+            Some(Constant::Str(s)) => s.clone(),
+            _ => String::new(),
+        }
     }
 
     // ----- leaving protected regions ---------------------------------------------------------
@@ -2087,6 +2208,7 @@ impl<'a> FnBuilder<'a> {
                 // members of a union have different ones).
                 if let Some(CallTarget::Method { method }) = self.out.calls.get(&e.id) {
                     let kind = if self.out.dynamic_calls.contains(&e.id) {
+                        self.note_by_name(e.id, "!", crate::by_name::ByName::Dynamic);
                         CallKind::Send("!".to_string())
                     } else {
                         CallKind::Method(*method)
@@ -3002,6 +3124,21 @@ impl<'a> FnBuilder<'a> {
             });
             return dst;
         }
+        // (#1333's count: a call on a dead path, its node typed `Nothing`
+        // or never checked, makes what it holds a dead context.)
+        if quarz_ir::by_name::reporting() || quarz_ir::by_name::strict() {
+            let dead = (self.out.node_types.get(&e.id)).is_none_or(|t| t.is_nothing());
+            if dead {
+                self.lw.dead_depth += 1;
+                let r = self.call_inner(e, call);
+                self.lw.dead_depth -= 1;
+                return r;
+            }
+        }
+        self.call_inner(e, call)
+    }
+
+    fn call_inner(&mut self, e: &'a Expr, call: &'a ast::Call) -> Reg {
         // `xs.map! { }` stores what `map` returns, whatever its shape.
         if self.out.bang_assign.contains(&e.id) {
             return self.bang_assign(e, call);
@@ -3285,7 +3422,9 @@ impl<'a> FnBuilder<'a> {
         // by name (`foo`, without the `!`).
         let dynamic = self.out.dynamic_calls.contains(&e.id);
         let kind = if dynamic {
-            CallKind::Send(call.name.trim_end_matches('!').to_string())
+            let name = call.name.trim_end_matches('!');
+            self.note_by_name(e.id, name, crate::by_name::ByName::Dynamic);
+            CallKind::Send(name.to_string())
         } else {
             CallKind::Method(method)
         };
@@ -3408,6 +3547,25 @@ impl<'a> FnBuilder<'a> {
     fn emit_call(&mut self, id: u32, inst: Inst) {
         let base = self.class_object_base(id);
         let conflict = self.conflict_of(id);
+        if conflict && base.is_none() {
+            let name = match &inst {
+                Inst::Call {
+                    kind: CallKind::Send(n),
+                    ..
+                } => Some(n.clone()),
+                Inst::Call {
+                    kind: CallKind::Method(m),
+                    ..
+                } => Some(self.world.method(*m).name.clone()),
+                _ => None,
+            };
+            // (A site's own reason, `Dynamic` or another, stands.)
+            if let Some(name) = name {
+                if self.by_name.as_ref().is_none_or(|(i, _, _)| *i != id) {
+                    self.note_by_name(id, &name, crate::by_name::ByName::Conflict);
+                }
+            }
+        }
         let table = self.table_of(id).cloned();
         self.emit_call_by(base, conflict, table, inst);
     }
@@ -4499,6 +4657,8 @@ impl<'a> FnBuilder<'a> {
         let varies = self.varies(e.id);
         let kind = match target {
             Some(CallTarget::Method { .. }) if self.dynamic_of(e.id) => {
+                let why = self.call_by_name_why(call, crate::by_name::ByName::Dynamic);
+                self.note_by_name(e.id, &call.name, why);
                 CallKind::Send(call.name.clone())
             }
             Some(CallTarget::Method { method }) if varies => CallKind::Method(*method),
@@ -4724,7 +4884,11 @@ impl<'a> FnBuilder<'a> {
             Some(CallTarget::IsA(_)) | Some(CallTarget::As { .. }) => {
                 unreachable!()
             }
-            None => CallKind::Send(call.name.clone()),
+            None => {
+                let why = self.call_by_name_why(call, crate::by_name::ByName::Unresolved);
+                self.note_by_name(e.id, &call.name, why);
+                CallKind::Send(call.name.clone())
+            }
         };
         let recv_classes = match (&kind, &call.recv) {
             (CallKind::Method(_), Some(r)) if recv.is_some() => self.recv_classes(r.id),
@@ -5139,12 +5303,19 @@ impl<'a> FnBuilder<'a> {
     /// The call `id` the checker resolved, by its method; by name when it
     /// did not, or when a union's members answer differently (see
     /// `emit_call`).
-    fn resolved_kind(&self, id: u32, name: &str) -> CallKind {
+    fn resolved_kind(&mut self, id: u32, name: &str) -> CallKind {
         match self.out.calls.get(&id) {
             Some(CallTarget::Method { method }) if !self.out.dynamic_calls.contains(&id) => {
                 CallKind::Method(*method)
             }
-            _ => CallKind::Send(name.to_string()),
+            Some(CallTarget::Method { .. }) => {
+                self.note_by_name(id, name, crate::by_name::ByName::Dynamic);
+                CallKind::Send(name.to_string())
+            }
+            _ => {
+                self.note_by_name(id, name, crate::by_name::ByName::Unresolved);
+                CallKind::Send(name.to_string())
+            }
         }
     }
 
@@ -5288,7 +5459,10 @@ impl<'a> FnBuilder<'a> {
     fn op_read(&mut self, id: u32, recv: Reg, name: &str, args: Vec<Reg>, splat: bool) -> Reg {
         let kind = match self.out.op_getters.get(&id) {
             Some(m) => CallKind::Method(*m),
-            None => CallKind::Send(name.to_string()),
+            None => {
+                self.note_by_name(id, name, crate::by_name::ByName::OpReader);
+                CallKind::Send(name.to_string())
+            }
         };
         let dst = self.reg();
         // On a union whose members answer differently: by the receiver's
@@ -5458,6 +5632,7 @@ impl<'a> FnBuilder<'a> {
                 let v = match FastOp::from_name(&name) {
                     _ if by_type || natives_varied => {
                         let dst = self.reg();
+                        self.note_by_name(e.id, &name, crate::by_name::ByName::OpOperator);
                         self.emit_call(
                             e.id,
                             Inst::Call {
@@ -5513,7 +5688,10 @@ impl<'a> FnBuilder<'a> {
                             });
                             dst
                         }
-                        None => self.send(current, &name, vec![rhs]),
+                        None => {
+                            self.note_by_name(e.id, &name, crate::by_name::ByName::OpOperator);
+                            self.send(current, &name, vec![rhs])
+                        }
                     },
                 };
                 self.emit(Inst::Move { dst: res, src: v });
@@ -5656,7 +5834,9 @@ impl<'a> FnBuilder<'a> {
             }
             LValue::Attr { recv, name, .. } => {
                 let r = self.expr(recv);
-                self.send(r, &format!("{name}="), vec![v]);
+                let writer = format!("{name}=");
+                self.note_by_name(u32::MAX, &writer, crate::by_name::ByName::MultiAssignWriter);
+                self.send(r, &writer, vec![v]);
             }
             LValue::Index { recv, args } => {
                 let r = self.expr(recv);

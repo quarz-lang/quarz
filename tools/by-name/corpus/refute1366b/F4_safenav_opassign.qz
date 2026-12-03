@@ -1,0 +1,11 @@
+class Hd
+  var @f: Float = 0.5
+  def f -> Float = @f
+  def f=(v: Float) -> Float = @f = v
+end
+def mk(i: Int) -> Hd? = i > 0 ? Hd.new : nil
+d = mk(0)
+if d.nil?
+  d&.f += 1.5
+end
+p "done"

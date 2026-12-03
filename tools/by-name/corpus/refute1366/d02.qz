@@ -1,0 +1,24 @@
+def nf(i: Int) -> Int | Float = i > 0 ? 2 : 1.5
+def nb(i: Int) -> Int | Float | Integer = i > 1 ? 2 ** 70 : nf(i)
+big = 2 ** 70
+[0, 1].each do |i|
+  x = nf(i)
+  p(1 + x, 1 - x, 3 * x, 7 / x, 7 % x, 2 ** x, 1 < x, 1 <= x, 1 > x, 1 >= x, 1 == x, 1 != x, 1 <=> x)
+  p(1.5 + x, 1.5 - x, 3.5 * x, 7.5 / x, 7.5 % x, 2.5 ** x, 1.5 < x, 1.5 <=> x, 1.5 == x)
+  p(big + x, big - x, big * x, big / x, big % x, big < x, big <=> x, big == x)
+  p(x + 1, x - 1, x * 3, x / 7, x % 7, x ** 2, x < 1, x <=> 1, x == 1, -x, x.abs)
+  p(x + x, x * x, x <=> x, x == x)
+  p(x + 1.5, x * 2.5, x < 2.5, x + big, x * big, x < big, x == big)
+  y = 10; y += x; p y
+  w: Int | Float = 1
+  w += x; w *= 2; w -= 1.5; p w
+end
+[0, 1, 2].each do |i|
+  x = nb(i)
+  p(1 + x, 1 - x, 3 * x, 7 % x, 1 < x, 1 == x, 1 <=> x)
+  p(1.5 + x, 3.5 * x, 1.5 < x, 1.5 <=> x, 1.5 == x)
+  p(big + x, big - x, big * x, big < x, big <=> x, big == x)
+  p(x + 1, x - 1, x * 3, x % 7, x < 1, x <=> 1, x == 1, -x, x.abs)
+  p(x + x, x * x, x <=> x, x == x)
+  [nb(0), nb(1), nb(2)].each { |y| p(x + y, x * y, x < y, x == y, x <=> y) }
+end

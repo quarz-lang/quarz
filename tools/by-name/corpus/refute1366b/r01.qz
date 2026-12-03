@@ -1,0 +1,15 @@
+module Mo
+end
+class K
+  include Mo
+  override def to_s -> String = "K"
+end
+extension Array[T]
+  include Mo
+end
+def pt(i: Int) -> Array[[Mo, Int]] | Array[[Array[Int], String]] = i > 0 ? [[[1, 2], "s"]] : [[K.new, 1]]
+pt(0).each { |a, b| p("<%s|%s>" % a) }
+pt(1).each { |a, b| p("<%s|%s>" % a) }
+p("<%s|%s>" % [1, 2])
+m: Mo = K.new
+p("<%s|%s>" % m)

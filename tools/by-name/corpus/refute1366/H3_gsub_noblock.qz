@@ -1,0 +1,3 @@
+def sr(i: Int) -> Array[String] | Array[Regexp] = i > 0 ? ["l"] : [/l+/]
+sr(0).each { |x| p("hello".gsub(x, "L"), "hello".sub(x, "L"), "hello".index(x), "hello".split(x)) }
+sr(1).each { |x| p("hello".gsub(x, "L"), "hello".sub(x, "L"), "hello".index(x), "hello".split(x)) }

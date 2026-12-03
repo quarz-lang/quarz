@@ -1,0 +1,35 @@
+require "json"
+class Dsl
+  var @items: Array[String] = []
+  def item(s: String) -> Void
+    @items = @items + [s]
+  end
+  def items -> Array[String] = @items
+  def self.build(&b: Dsl.() -> Void) -> Dsl
+    d = Dsl.new
+    d.instance_exec(&b)
+    d
+  end
+end
+class MyErrA < StandardError
+end
+class MyErrB < StandardError
+end
+enum Sh
+  variant Circle(r: Int)
+  variant Sq(s: Int)
+  variant Pt
+  def area -> Int
+    case self
+    in Circle(r:) then r * r * 3
+    in Sq(s:) then s * s
+    in Pt then 0
+    end
+  end
+end
+def is(i: Int) -> Int | String = i > 0 ? 1 : "s"
+def nf(i: Int) -> Int | Float = i > 0 ? 1 : 1.5
+def ais(i: Int) -> Array[Int] | Array[String] = i > 0 ? [1, 2] : ["a", "b"]
+def ha(i: Int) -> Hash[String, Int] | Array[Int] = i > 0 ? {"a" => 1} : [1]
+def ni(i: Int) -> Int? = i > 0 ? 1 : nil
+def ns(i: Int) -> String? = i > 0 ? "abc" : nil

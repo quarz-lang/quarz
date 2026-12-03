@@ -1,0 +1,8 @@
+def pf(i: Int) -> Array[Float] | Array[Array[String]] = i > 0 ? [["s"]] : [1.5]
+p pf(0).map { |x| "<%s>" % x }
+p pf(1).map { |x| "<%s>" % x }
+def g[T](x: T, &b: (T) -> String) -> String = b.call(x)
+v: Int | Array[Int] = [1, 2]
+p g(v) { |x| "<%s>" % x }
+p g(3) { |x| "<%s>" % x }
+p g([3]) { |x| "<%s>" % x }

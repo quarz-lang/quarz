@@ -1,0 +1,56 @@
+class S
+  @n: Int
+  def initialize; @n = 0; end
+  def col(name: Symbol, type: Type[Int]) -> Void
+    puts "RAN col #{name}"
+  end
+  def col(name: Symbol, type: Type[Float]) -> Void
+    puts "RAN fcol #{name}"
+  end
+  def ok(name: Symbol) -> Void
+    puts "ok #{name}"
+  end
+end
+class M
+  static def self.tbl(&b: S.() -> Void)
+    S.new.instance_exec(&b)
+    puts "after tbl block"
+    def_method(:gen1) { 1 }
+  end
+  static def self.tbl_rescue(&b: S.() -> Void)
+    begin
+      S.new.instance_exec(&b)
+    rescue => e
+      puts "rescued: #{e.class}: #{e.message}"
+    end
+    puts "after rescue"
+    def_method(:gen2) { 2 }
+  end
+  static def self.tbl_rescue_exc(&b: S.() -> Void)
+    begin
+      S.new.instance_exec(&b)
+    rescue Exception => e
+      puts "rescuedE: #{e.class}: #{e.message}"
+    ensure
+      puts "ensure ran"
+    end
+    puts "after rescueE"
+    def_method(:gen3) { 3 }
+  end
+  static def self.plain(x: Int) -> Void
+    puts "plain #{x}"
+    def_method(:gen4) { 4 }
+  end
+  static def self.withval(x: Int) -> Void
+    puts "withval #{x}"
+    def_method(:gen5) { x }
+  end
+  def self.helper(x: Int) -> Int
+    puts "RAN helper"
+    x
+  end
+  def self.helper(x: String) -> Int
+    puts "RAN helper s"
+    0
+  end
+end

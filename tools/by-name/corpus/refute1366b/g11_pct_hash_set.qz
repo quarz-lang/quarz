@@ -1,0 +1,8 @@
+def pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [3, 2] : [1.5]
+def pa(i: Int) -> Array[String] | Array[Int] = i > 0 ? ["ab"] : [7]
+def psy(i: Int) -> Array[String] | Array[Symbol] = i > 0 ? ["ab"] : [:cd]
+def pia(i: Int) -> Array[Int] | Array[Array[Int]] = i > 0 ? [[1, 2]] : [7]
+def ph(i: Int) -> Array[Hash[String, Int]] | Array[Array[Int]] | Array[Set[Int]] = i > 1 ? [Set.new([1])] : (i > 0 ? [[1]] : [{"a" => 1}])
+ph(0).each { |x| p("<%s>" % x) }
+ph(1).each { |x| p("<%s>" % x) }
+ph(2).each { |x| p("<%s>" % x) }

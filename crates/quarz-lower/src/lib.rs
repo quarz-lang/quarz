@@ -12,6 +12,7 @@ use quarz_syntax::SourceFile;
 use quarz_types::{Checked, Output, World};
 
 mod borrow;
+pub mod by_name;
 mod capture;
 pub use capture::call_sites;
 mod cha;
@@ -247,6 +248,13 @@ pub struct Lowerer {
     /// (`World::overridden_methods` over the override table): a call of
     /// one may dispatch elsewhere (`RtMethod::overridden`, #715).
     pub(crate) overridden: HashSet<MethodId>,
+    /// The calls made by name, in `QUARZ_BY_NAME=strict` mode
+    /// (`quarz_ir::by_name`): the command reports each as an error.
+    pub by_name_sites: Vec<by_name::Site>,
+    /// How many calls on a dead path enclose what is being lowered (their
+    /// arguments and blocks, nested functions included): every call by
+    /// name there is a dead context (#1333's count).
+    pub(crate) dead_depth: u32,
     /// Where each class's declared fields live (see `layout`).
     pub(crate) layouts: Vec<layout::Layout>,
     /// The prelude's methods are lowered only once something lowered may
@@ -489,6 +497,19 @@ impl Lowerer {
         self.quoted_sites.clear();
         self.pending.clear();
         self.files = std::rc::Rc::new(files);
+        // (#1333's count: which files this lowering saw, so that a part
+        // of the corpus that lowered nothing does not read as zero.)
+        if quarz_ir::by_name::reporting() {
+            let names: Vec<&str> = (self.files.iter())
+                .map(|f| f.name.as_str())
+                .filter(|n| !n.is_empty() && *n != "<prelude>")
+                .collect();
+            quarz_ir::by_name::report(&[
+                ("kind", "lowered"),
+                ("files", &names.len().to_string()),
+                ("main", names.last().copied().unwrap_or("")),
+            ]);
+        }
         self.sync_tables(world, out);
 
         // Methods.
@@ -1883,6 +1904,21 @@ pub fn lower_checked_with(mut lw: Lowerer, checked: &Checked, files: &[SourceFil
     lw.quoted_once = true;
     lw.relower_static_fallbacks();
     let delta = lw.lower(&checked.world, &checked.output, &inputs, all);
+    // `QUARZ_BY_NAME=strict` (#1333's count, for the generator): each call
+    // the lowering made by name is an error, and the command stops. A
+    // switch of the measurement only; without it nothing changes.
+    if quarz_ir::by_name::strict() && !lw.by_name_sites.is_empty() {
+        for site in &lw.by_name_sites {
+            eprintln!(
+                "{}:{}: error: the call of `{}` would be made by name (#1333): {}",
+                site.file,
+                site.line,
+                site.name,
+                site.why.as_str()
+            );
+        }
+        std::process::exit(1);
+    }
     let mut functions = std::mem::take(&mut lw.done);
     assert_eq!(functions.len(), delta.base as usize);
     functions.extend(delta.functions);

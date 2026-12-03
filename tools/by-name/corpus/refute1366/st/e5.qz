@@ -1,0 +1,10 @@
+require_relative "tbl"
+class Acc < M
+  plain 1
+  tbl do
+    ok :first
+  end
+end
+def bad -> Int = "x".nosuch(1)
+p Acc.new.gen4, Acc.new.gen1
+p 1 + "a"

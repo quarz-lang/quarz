@@ -1,0 +1,20 @@
+class NA
+  def &&(&blk: () -> Bool) -> String = "NA&&"
+  def ||(&blk: () -> Bool) -> String = "NA||"
+end
+class NB
+  def &&(&blk: () -> Bool) -> String = "NB&&"
+  def ||(&blk: () -> Bool) -> String = "NB||"
+end
+class NC < NA
+  override def &&(&blk: () -> Bool) -> String = "NC&&"
+end
+class ND < NA
+end
+def ab(i: Int) -> NA | NB = i > 0 ? NA.new : NB.new
+def abl(i: Int) -> Array[NA] | Array[NB] = i > 0 ? [NA.new, NC.new, ND.new] : [NB.new]
+def g[T](x: T, &b: (T) -> Object) -> Object = b.call(x)
+p g(NA.new) { |x| x && true }
+p g(NB.new) { |x| x && true }
+p g(true) { |x| x && true }
+p g(1) { |x| x && true }

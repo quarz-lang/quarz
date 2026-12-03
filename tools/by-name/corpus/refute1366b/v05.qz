@@ -1,0 +1,27 @@
+class V
+  def +(o: V) -> V = self
+  def -(o: V) -> V = self
+  override def inspect -> String = "V"
+end
+def pt(i: Int) -> Array[[V, V]] | Array[[Float, Int]] | Array[[Float, Float]]
+  a: Array[[V, V]] = [[V.new, V.new]]
+  b: Array[[Float, Int]] = [[1.5, 2]]
+  c: Array[[Float, Float]] = [[1.5, 2.5]]
+  return a if i == 0
+  return b if i == 1
+  c
+end
+def pt2(i: Int) -> Array[[Float, Int]] | Array[[Float, Float]] | Array[[V, V]]
+  a: Array[[V, V]] = [[V.new, V.new]]
+  b: Array[[Float, Int]] = [[1.5, 2]]
+  c: Array[[Float, Float]] = [[1.5, 2.5]]
+  return a if i == 0
+  return b if i == 1
+  c
+end
+pt(0).each { |a, b| p a.:+.call(b) }
+pt2(0).each { |a, b| p a.:+.call(b) }
+pt(1).each { |a, b| p a.:+.call(b) }
+pt2(1).each { |a, b| p a.:+.call(b) }
+pt(2).each { |a, b| p a.:+.call(b) }
+pt2(2).each { |a, b| p a.:+.call(b) }

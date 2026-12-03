@@ -1,0 +1,17 @@
+def pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [1, 2] : [1.5]
+big = 2 ** 70
+[0, 1].each do |i|
+  pk(i).each { |x| p(1 + x, 1 - x, 3 * x, 7 / x, 7 % x, 2 ** x, 1 < x, 1 <= x, 1 > x, 1 >= x, 1 == x, 1 != x, 1 <=> x) }
+  pk(i).each { |x| p(1.5 + x, 1.5 - x, 3.5 * x, 7.5 / x, 7.5 % x, 2.5 ** x, 1.5 < x, 1.5 <=> x, 1.5 == x) }
+  pk(i).each { |x| p(big + x, big - x, big * x, big / x, big % x, big < x, big <=> x, big == x) }
+  pk(i).each { |x| p(x + 1, x - 1, x * 3, x / 7, x % 7, x ** 2, x < 1, x <=> 1, x == 1, -x, x.abs) }
+  pk(i).each { |x| p(x + x, x * x, x <=> x, x == x, x.divmod(2), 7.divmod(x), 7.fdiv(x), 7.pow(x)) }
+  pk(i).each { |x| p(x.to_s, x.inspect, "#{x}", x.hash == x.hash, [x].sum, [x, x].max, x.clamp(x, x)) }
+  pk(i).each { |x| p("ab" * x.to_i, [1, 2, 3].first(x.to_i), [1, 2, 3][x.to_i], 1.0.round(x.to_i)) }
+  pk(i).each { |x| y = 10; y += x; p y; z = 2.5; z *= x; p z }
+  p pk(i).map { |x| x + 1 }, pk(i).sum, pk(i).max, pk(i).min, pk(i).sort, pk(i).map(&:to_s), pk(i).map(&:-@), pk(i).map(&:abs)
+  p pk(i).inject { |a, b| a + b }
+  p pk(i).reduce(0) { |a, b| a + b.to_i }
+  p pk(i).each_with_index.map { |x, j| x * j }
+  p pk(i).zip(pk(i)).map { |a, b| a + b }
+end

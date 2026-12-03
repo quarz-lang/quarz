@@ -1,0 +1,11 @@
+class U
+  def equal?(o: Int) -> Bool = true
+  def ===(o: Int) -> Bool = true
+  def !=(o: Int) -> Bool = true
+  def tap(o: Int) -> Int = o
+  def dup(o: Int) -> Int = o
+end
+def pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [3] : [1.5]
+u = U.new
+pk(0).each { |x| p(u != x) }
+pk(1).each { |x| p(u != x) }

@@ -1,0 +1,88 @@
+10.times { |i| pm(i).each { |x| p(1 == x) } }
+10.times { |i| pm(i).each { |x| p(1 != x) } }
+10.times { |i| pm(i).each { |x| p(1 === x) } }
+10.times { |i| pm(i).each { |x| p(1.eql?(x)) } }
+10.times { |i| pm(i).each { |x| p(1.equal?(x)) } }
+10.times { |i| pm(i).each { |x| p(1.0 == x) } }
+10.times { |i| pm(i).each { |x| p(1.0 != x) } }
+10.times { |i| pm(i).each { |x| p(1.0 === x) } }
+10.times { |i| pm(i).each { |x| p("s" == x) } }
+10.times { |i| pm(i).each { |x| p("s" != x) } }
+10.times { |i| pm(i).each { |x| p("s" === x) } }
+10.times { |i| pm(i).each { |x| p(:s == x) } }
+10.times { |i| pm(i).each { |x| p(:s != x) } }
+10.times { |i| pm(i).each { |x| p(nil == x) } }
+10.times { |i| pm(i).each { |x| p(nil != x) } }
+10.times { |i| pm(i).each { |x| p(true == x) } }
+10.times { |i| pm(i).each { |x| p([1] == x) } }
+10.times { |i| pm(i).each { |x| p([1] != x) } }
+10.times { |i| pm(i).each { |x| p((1..2) == x) } }
+10.times { |i| pm(i).each { |x| p((1..2) === x) } }
+10.times { |i| pm(i).each { |x| p({1 => 1} == x) } }
+10.times { |i| pm(i).each { |x| p(Foo.new == x) } }
+10.times { |i| pm(i).each { |x| p(Foo.new != x) } }
+10.times { |i| pm(i).each { |x| p(2.to_integer == x) } }
+10.times { |i| pm(i).each { |x| p(x == 1) } }
+10.times { |i| pm(i).each { |x| p(x != 1) } }
+10.times { |i| pm(i).each { |x| p(x == x) } }
+10.times { |i| pm(i).each { |x| p(x != x) } }
+10.times { |i| pm(i).each { |x| p(x === x) } }
+10.times { |i| pm(i).each { |x| p(x == "s") } }
+10.times { |i| pm(i).each { |x| p(x != "s") } }
+10.times { |i| pm(i).each { |x| p(x.eql?(x)) } }
+10.times { |i| pm(i).each { |x| p(x.equal?(x)) } }
+10.times { |i| pm(i).each { |x| p(!x) } }
+10.times { |i| pm(i).each { |x| p(x.nil?) } }
+10.times { |i| pm(i).each { |x| p(x.to_s) } }
+10.times { |i| pm(i).each { |x| p(x.inspect) } }
+10.times { |i| pm(i).each { |x| p("#{x}") } }
+10.times { |i| pm(i).each { |x| p(x.hash == x.hash) } }
+10.times { |i| pm(i).each { |x| p(x.is_a?(Int)) } }
+10.times { |i| pm(i).each { |x| p(x.class) } }
+10.times { |i| pm(i).each { |x| p(x.dup) } }
+10.times { |i| pm(i).each { |x| p([x].include?(x)) } }
+10.times { |i| pm(i).each { |x| p([1, "s"].include?(x)) } }
+10.times { |i| pm(i).each { |x| p([1, "s"].index(x)) } }
+10.times { |i| pm(i).each { |x| p([1, "s"].count(x)) } }
+10.times { |i| pm(i).each { |x| p([1, "s"] - [x]) } }
+10.times { |i| pm(i).each { |x| p([1, "s"] + [x]) } }
+10.times { |i| pm(i).each { |x| p([1, "s"] << x) } }
+10.times { |i| pm(i).each { |x| p([x] * 2) } }
+10.times { |i| pm(i).each { |x| p({1 => 2}.key?(x)) } }
+10.times { |i| pm(i).each { |x| p({x => 2}.key?(x)) } }
+10.times { |i| pm(i).each { |x| p({x => 2}[x]) } }
+10.times { |i| pm(i).each { |x| p(Set.new([x]).include?(x)) } }
+10.times { |i| pm(i).each { |x| p(x && 1) } }
+10.times { |i| pm(i).each { |x| p(x || 1) } }
+10.times { |i| pm(i).each { |x| y = x;; y ||= x;; p y } }
+10.times { |i| pm(i).each { |x| case x;; when 1 then p "one";; when "s" then p "s";; when Foo then p "foo";; when nil then p "nil";; else p "other";; end } }
+10.times { |i| pm(i).each { |x| case 1;; when x then p "one";; else p "other";; end } }
+10.times { |i| pm(i).each { |x| case "s";; when x then p "one";; else p "other";; end } }
+10.times { |i| pm(i).each { |x| p(x in Int) } }
+10.times { |i| pm(i).each { |x| puts x } }
+10.times { |i| pm(i).each { |x| print x, "\n" } }
+10.times { |i| pm(i).each { |x| p [x, x].uniq } }
+10.times { |i| pm(i).each { |x| p [x].join("-") } }
+10.times { |i| pm(i).each { |x| p [x].to_s } }
+10.times { |i| pm(i).each { |x| p "a" + x.to_s } }
+10.times { |i| pm(i).each { |x| p x.then { |y| y } } }
+10.times { |i| pm(i).each { |x| p x.tap { |y| y }.to_s } }
+10.times { |i| p pm(i).map(&:to_s) }
+10.times { |i| p pm(i).map(&:inspect) }
+10.times { |i| p pm(i).map(&:nil?) }
+10.times { |i| p pm(i).map(&:hash).size }
+10.times { |i| p pm(i).map(&:!) }
+10.times { |i| p pm(i).map(&:class) }
+10.times { |i| p pm(i).map(&:dup) }
+10.times { |i| p pm(i).first, pm(i).size, pm(i).last, pm(i).empty?, pm(i).to_a, pm(i).reverse, pm(i).inspect, pm(i).to_s }
+10.times { |i| p pm(i) + pm(i) }
+10.times { |i| p pm(i) == pm(i), pm(i) != pm(i), pm(i).hash == pm(i).hash, pm(i).include?(1), pm(i).index(1), pm(i).uniq, pm(i).compact }
+10.times { |i| p pm(i).join(","), pm(i).first(1), pm(i)[0], pm(i)[0..0], pm(i).dup, pm(i).each_slice(1).to_a, pm(i).zip([1]) }
+10.times { |i| p pm(i).each_with_index.map { |x, j| x.to_s + j.to_s } }
+10.times { |i| p pm(i).each_with_object([0]) { |x, acc| acc << x.to_s.size } }
+10.times { |i| p pm(i).select { |x| x == 1 }, pm(i).reject { |x| x == 1 }, pm(i).count { |x| x == 1 }, pm(i).any? { |x| x == 1 } }
+10.times { |i| p pm(i).find { |x| x == 1 }, pm(i).partition { |x| x == 1 }, pm(i).group_by { |x| x.to_s }, pm(i).to_h { |x| [x.to_s, x] } }
+10.times { |i| p pm(i).sort_by { |x| x.to_s }, pm(i).min_by { |x| x.to_s }, pm(i).flat_map { |x| [x, x] }, pm(i).each_cons(1).to_a }
+10.times { |i| for x in pm(i);; p x.to_s;; end }
+10.times { |i| a, b = pm(i);; p a, b }
+10.times { |i| x = pm(i);; x <<= x;; p x.size }

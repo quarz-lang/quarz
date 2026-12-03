@@ -1,0 +1,20 @@
+class Foo
+  def call(x: Int) -> Int = x + 100
+  def size -> Int = 99
+  def first -> Int = 98
+  def to_a -> Array[Int] = [97]
+  def [](i: Int) -> Int = 96
+  def name -> String = "foo-inst"
+end
+def mt(i: Int) -> Foo | [Int, String] = i > 0 ? Foo.new : [1, "a"]
+[0, 1].each do |i|
+  x = mt(i)
+  p x.size
+  p x.first
+  p x[0]
+end
+def mc(i: Int) -> Foo | Type[Foo] | Type[Int] = i > 0 ? Foo.new : (i < 0 ? Int : Foo)
+[0, 1, -1].each do |i|
+  x = mc(i)
+  p x.name
+end

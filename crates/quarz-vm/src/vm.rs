@@ -405,6 +405,9 @@ impl Interp {
         // is dispatched as a call would be (an extension method visible
         // there, or a module's method a value conforms to through an
         // extension, is not found by name).
+        if method.is_none() && quarz_ir::by_name::reporting() {
+            self.count_by_name(recv, name, "call_named");
+        }
         let mid = match (method, cache.and_then(Cell::get)) {
             (Some(m), _) => self.resolve_dynamic(recv, m)?,
             (None, Some((c, n, mid))) if c == cid && n == argc => mid,

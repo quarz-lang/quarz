@@ -1,0 +1,8 @@
+require_relative "tbl"
+class Acc < M
+  tbl do
+    ok(:a).nosuch.map { |q| q + 1 }
+    ok :c
+  end
+end
+puts "main ran"

@@ -1,0 +1,12 @@
+def ob -> Object = [3, 4]
+def pt(i: Int) -> Array[[Object, String]] | Array[[Int, Int]] | Array[[Array[Int], Float]]
+  a: Array[[Int, Int]] = [[7, 0]]
+  b: Array[[Array[Int], Float]] = [[[1, 2], 0.5]]
+  c: Array[[Object, String]] = [[ob, "s"]]
+  return a if i == 0
+  return b if i == 1
+  c
+end
+pt(0).each { |x, y| p("<%s|%s>" % x) }
+pt(1).each { |x, y| p("<%s|%s>" % x) }
+pt(2).each { |x, y| p("<%s|%s>" % x) }

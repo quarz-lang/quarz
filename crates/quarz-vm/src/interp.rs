@@ -2785,6 +2785,26 @@ impl Interp {
         }
     }
 
+    /// Reports a call resolved by name at run time (#1333's count,
+    /// `quarz_ir::by_name`): its name, the receiver's class, the innermost
+    /// frame (the site that made it, or a native's caller), and the path
+    /// (`send`, `call_named`).
+    pub fn count_by_name(&self, recv: &Value, name: &str, path: &str) {
+        let class = self.class_name(recv);
+        let at = self
+            .capture_backtrace()
+            .into_iter()
+            .next()
+            .unwrap_or_default();
+        quarz_ir::by_name::report(&[
+            ("kind", "call"),
+            ("name", name),
+            ("class", &class),
+            ("at", &at),
+            ("path", path),
+        ]);
+    }
+
     pub fn class_name(&self, v: &Value) -> String {
         self.program.world.class(self.class_of(v)).name.clone()
     }
@@ -3634,6 +3654,9 @@ impl Interp {
         witness: bool,
     ) -> EvalResult {
         let cid = self.class_of(recv);
+        if quarz_ir::by_name::reporting() {
+            self.count_by_name(recv, name, "send");
+        }
         let Some(mid) = self.find_method(cid, name, args.len(), block.is_some(), witness) else {
             return Err(self.raise(
                 self.program.exc.runtime_error,

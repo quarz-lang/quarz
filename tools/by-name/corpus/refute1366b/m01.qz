@@ -1,0 +1,7 @@
+class Fm
+  def %(x: Object) -> String = "Fm%#{x}"
+end
+def pt(i: Int) -> Array[[String, Int]] | Array[[String, Array[Int]]] | Array[[Fm, Int]] = i > 1 ? [[Fm.new, 5]] : (i > 0 ? [["<%s|%s>", [1, 2]]] : [["<%s>", 7]])
+pt(0).each { |f, a| p(f % a) }
+pt(1).each { |f, a| p(f % a) }
+pt(2).each { |f, a| p(f % a) }

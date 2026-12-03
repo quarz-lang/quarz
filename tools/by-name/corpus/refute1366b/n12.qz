@@ -1,0 +1,11 @@
+class Tm
+  include Comparable[Tm]
+  var @n: Int = 3
+  def n -> Int = @n
+  def <=>(o: Tm) -> Int = @n <=> o.n
+  def clamp(lo: String) -> String = "str:" + lo
+end
+def pk(i: Int) -> Array[Range[Tm]] | Array[String] = i > 0 ? [(Tm.new..Tm.new)] : ["s"]
+t = Tm.new
+pk(0).each { |x| p(t.clamp(x).class.name) }
+pk(1).each { |x| p(t.clamp(x).class.name) }

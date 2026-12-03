@@ -1,0 +1,3 @@
+def pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [3, 2] : [1.5]
+pk(0).each { |x| p(Random.rand(x) < 99) }
+pk(1).each { |x| p(Random.rand(x) < 99) }

@@ -1,0 +1,80 @@
+[0, 1].each { |i| p ab(i).map(&:hi) }
+[0, 1].each { |i| p ab(i).map(&:val) }
+[0, 1].each { |i| p ab(i).map(&:nm) }
+[0, 1].each { |i| p ab(i).map(&:to_s).size, ab(i).map(&:inspect).size, ab(i).map(&:hash).size, ab(i).map(&:class), ab(i).map(&:nil?) }
+[0, 1].each { |i| p ab(i).each(&:hi) }
+[0, 1].each { |i| p ab(i).select(&:nil?), ab(i).reject(&:nil?).size, ab(i).count(&:nil?), ab(i).sort_by(&:hi).size, ab(i).group_by(&:hi).keys, ab(i).min_by(&:hi).nil? }
+[0, 1].each { |i| p ab(i).flat_map(&:hi), ab(i).each_with_index.map { |x, j| x.hi }, ab(i).sum(&:val), ab(i).to_h { |x| [x.hi, x.val] } }
+[0, 1].each { |i| p ab(i).sum(&:val) }
+[0, 1].each { |i| p ab(i).map(&:hi).map(&:size), ab(i).map(&:val).map(&:to_s) }
+[0, 1].each { |i| p ab(i).map(&:val).map(&:abs) }
+[0, 1].each { |i| p ab(i).map(&:val).map(&:-@) }
+[0, 1].each { |i| p ab(i).map(&:val).sum }
+[0, 1].each { |i| p ab(i).map(&:val).map { |v| v + 1 } }
+[0, 1].each { |i| p ab(i).map(&:val).inject { |a, b| a + b } }
+[0, 1].each { |i| p ab(i).map { |x| x.val }.map { |v| 1 + v } }
+[0, 1].each { |i| t = 0.5;; ab(i).map(&:val).each { |v| t = t + v };; p t }
+[0, 1].each { |i| p abn(i).map(&:nil?), abn(i).compact.map(&:hi), abn(i).map(&:to_s).size, abn(i).map { |x| x&.hi } }
+[0, 1].each { |i| p abn(i).map(&:inspect).size }
+[0, 1, 2].each { |i| p abb(i).map(&:hi), abb(i).map(&:val), abb(i).map(&:nm) }
+[0, 1].each { |i| p tup(i).map(&:first).map(&:hi), tup(i).map(&:last), tup(i).map(&:size), tup(i).map { |a, n| a.hi * n } }
+[0, 1].each { |i| p tup(i).map(&:first).size }
+[0, 1].each { |i| p bx(i).map(&:hi), bx(i).map(&:v).map(&:hi), bx(i).map { |b| b.v.hi } }
+[0, 1].each { |i| p bxi(i).map(&:v), bxi(i).map(&:v).map(&:to_s), bxi(i).map { |b| b.v + 1 }, bxi(i).map { |b| 1 + b.v } }
+[0, 1].each { |i| p co(i).map(&:make) }
+[0, 1].each { |i| p co(i).map(&:name) }
+[0, 1].each { |i| p co(i).map(&:new).map(&:hi) }
+[0, 1].each { |i| p co(i).map { |c| c.make } }
+[0, 1].each { |i| p co(i).map { |c| c.new.hi } }
+[0, 1].each { |i| co(i).each { |c| p [c].map(&:make) } }
+[0, 1].each { |i| co(i).each { |c| p [c].map(&:name) } }
+[0, 1].each { |i| p mo(i).map(&:nm) }
+[0, 1].each { |i| p hs(i).map { |k, v| v.hi }, hs(i).values.map(&:hi), hs(i).each_value.map(&:hi), hs(i).keys.map(&:to_s), hs(i).transform_values(&:hi) }
+[0, 1].each { |i| p st(i).map(&:to_s), st(i).map(&:inspect), st(i).size, st(i).to_a.map(&:hash).size }
+5.times { |i| p ar(i).map(&:size) }
+5.times { |i| p ar(i).map(&:to_a) }
+5.times { |i| p ar(i).map(&:first) }
+5.times { |i| p ar(i).map(&:empty?) }
+5.times { |i| p ar(i).map(&:inspect), ar(i).map(&:to_s), ar(i).map(&:hash).size }
+5.times { |i| p ar(i).map(&:length) }
+5.times { |i| p ar(i).map(&:count) }
+5.times { |i| p ar(i).map(&:min) }
+5.times { |i| p ar(i).map(&:sum) }
+5.times { |i| p ar(i).map(&:reverse) }
+5.times { |i| ar(i).each { |x| p x.size, x.empty?, x.inspect } }
+5.times { |i| ar(i).each { |x| f = x.:size;; p f.call } }
+5.times { |i| ar(i).each { |x| p [x].map(&:size) } }
+5.times { |i| ar(i).each { |x| p x.then(&:size) } }
+5.times { |i| ar(i).each { |x| p [x, x].sum(&:size) } }
+[0, 1].each { |i| ab(i).each { |x| f = x.:hi;; p f.call } }
+[0, 1].each { |i| ab(i).each { |x| f = x.:val;; p f.call } }
+[0, 1].each { |i| ab(i).each { |x| f = x.:to_s;; p f.call.size } }
+[0, 1].each { |i| ab(i).each { |x| f = x.:==;; p f.call(x) } }
+[0, 1].each { |i| ab(i).each { |x| fs = [x.:hi, x.:nm];; p fs.map(&:call) } }
+[0, 1].each { |i| ab(i).each { |x| p [1].map { |_| x.hi } } }
+[0, 1].each { |i| ab(i).each { |x| x.each { |e| p e } } }
+[0, 1].each { |i| ab(i).each { |x| x.each { |e| p e.to_s + "!" } } }
+[0, 1].each { |i| ab(i).each { |x| p x.emit { |e| e + e } } }
+[0, 1].each { |i| ab(i).each { |x| p x.emit { |e| e * 2 } } }
+[0, 1].each { |i| ab(i).each { |x| p x.emit(&:succ) } }
+[0, 1].each { |i| ab(i).each { |x| p x.emit(&:itself) } }
+[0, 1].each { |i| ab(i).each { |x| p x.emit { |e| t = e;; t += e;; t } } }
+[0, 1].each { |i| ab(i).each { |x| p x.emit { |e| t = e;; t *= 2;; t } } }
+x: A | C = C.new;; p x.emit { |e| e + e };; p x.emit { |e| e * 2 }
+x: A | C = A.new;; p x.emit { |e| e + e };; p x.emit { |e| t = e;; t += e;; t }
+x: A | C = A.new;; x.each { |e| p e };; x.each { |e| p e.to_s }
+x: A | C = A.new;; p x.emit(&:succ)
+x: A | C = A.new;; p x.emit(&:to_s) rescue 1
+p gen[Int, String]([1]), gen[Int, String](["a"])
+p gen([1]), gen(["a"])
+p genb([A.new]), genb([C.new])
+v: Array[Sh] | Array[A] = [Sh::Circle.new(1)];; p v.map(&:hi)
+v: Array[Sh::Circle] | Array[Sh::Sq] = [Sh::Circle.new(1)];; p v.map(&:hi)
+v: Array[Int | String] = [1, "a"];; p v.map(&:to_s), v.map(&:inspect), v.select(&:nil?), v.map(&:hash).size, v.map(&:size)
+v: Array[String | Array[Int]] = ["ab", [1]];; p v.sum(&:size), v.map(&:size), v.map(&:empty?), v.map(&:reverse), v.map(&:first)
+p [1, "a"].map(&:to_s), [1, "a"].map(&:inspect), [1, "a", nil].select(&:nil?), [1, 2.5].map(&:abs), [1, 2.5].map(&:-@), [1, 2.5].sum
+p [1, 2.5].map(&:to_s), [1, 2.5].map(&:round), [1, 2.5].map(&:to_f), [1, 2.5].max, [1, 2.5].min, [1, 2.5].sort
+p [1, 2.5].map { |x| x + 1 }
+p [1, 2.5].map { |x| 1 + x }
+p [1, 2.5].inject { |a, b| a + b }
+t = 0.5;; [1, 2.5].each { |x| t += x };; p t

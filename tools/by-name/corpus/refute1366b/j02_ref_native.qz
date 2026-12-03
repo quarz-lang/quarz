@@ -1,0 +1,33 @@
+def pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [3, 2] : [1.5]
+def pa(i: Int) -> Array[String] | Array[Int] = i > 0 ? ["ab"] : [7]
+def psy(i: Int) -> Array[String] | Array[Symbol] = i > 0 ? ["ab"] : [:cd]
+class Ma
+  def hi -> String = "Ma"
+  def add(o: Int) -> Int = o + 1
+  def +(o: Ma) -> Ma = self
+end
+class Mb
+  def hi -> String = "Mb"
+  def add(o: Int) -> Int = o + 2
+  def +(o: Mb) -> Mb = self
+end
+def pm(i: Int) -> Array[Ma] | Array[Mb] = i > 0 ? [Ma.new] : [Mb.new]
+def um(i: Int) -> Ma | Mb = i > 0 ? Ma.new : Mb.new
+2.times do |i|
+  pk(i).each do |v|
+    h = v.:abs
+    p h.call
+    k = v.:to_s
+    p k.call
+    p v.:+.call(1)
+    p v.:+.call(1.5)
+    p 3.:+.call(v)
+    p [v].map(&3.:+)
+    p [v].map(&3.:<)
+    p [v].map(&2.5.:-)
+    p [1].map(&v.:+)
+    p [1.5].map(&v.:*)
+    q = 3.:+
+    p q.call(v)
+  end
+end

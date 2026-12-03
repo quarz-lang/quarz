@@ -1,0 +1,11 @@
+require_relative "tbl"
+class Acc < M
+  tbl do
+    ok :first
+    self.n += 1
+    puts "n=#{n}"
+    n.nosuch
+    ok :second
+  end
+end
+puts "main ran"

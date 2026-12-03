@@ -1,0 +1,8 @@
+class U
+  def equal?(o: Int) -> Bool = true
+end
+def pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [3] : [1.5]
+u = U.new
+pk(0).each { |x| p(u.equal?(x)) }
+pk(1).each { |x| p(u.equal?(x)) }
+p(u.equal?(1)); p(u.equal?(1.5))

@@ -1,0 +1,12 @@
+class Fm
+  var @tag: String = "tag"
+  var @n: Int = 41
+  def %(x: Object) -> String
+    @n += 1
+    "Fm(#{@tag},#{@n})%#{x}"
+  end
+end
+def pt(i: Int) -> Array[[Fm, Int]] | Array[[String, Int]] | Array[[String, Array[Int]]] = i > 1 ? [["<%s|%s>", [1, 2]]] : (i > 0 ? [["<%s>", 7]] : [[Fm.new, 5]])
+pt(0).each { |f, a| p(f % a) }
+pt(1).each { |f, a| p(f % a) }
+pt(2).each { |f, a| p(f % a) }

@@ -1,0 +1,6 @@
+class V
+  def +(o: V) -> V = self
+  override def inspect -> String = "V"
+end
+def pt(i: Int) -> Array[[V, V]] | Array[[Float, Int]] | Array[[Float, Float]]  = i > 1 ? [[1.5, 2.5]] : (i > 0 ? [[1.5, 2]] : [[V.new, V.new]])
+pt(0).each { |a, b| p [a].zip([b]).map { |q, r| q + r }; p [a].each_with_object(b).map(&:+) }

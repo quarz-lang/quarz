@@ -1,0 +1,14 @@
+def pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [3, 2] : [1.5]
+def pa(i: Int) -> Array[String] | Array[Int] = i > 0 ? ["ab"] : [7]
+def psy(i: Int) -> Array[String] | Array[Symbol] = i > 0 ? ["ab"] : [:cd]
+def pia(i: Int) -> Array[Int] | Array[Array[Int]] = i > 0 ? [[1, 2]] : [7]
+class MyA
+  override def to_s -> String = "MyA"
+end
+class MyB < MyA
+  override def to_s -> String = "MyB"
+end
+def pm(i: Int) -> Array[MyA] | Array[Array[MyB]] | Array[MyB] = i > 1 ? [MyB.new] : (i > 0 ? [[MyB.new]] : [MyA.new, MyB.new])
+pm(0).each { |x| p("<%s>" % x) }
+pm(1).each { |x| p("<%s>" % x) }
+pm(2).each { |x| p("<%s>" % x) }

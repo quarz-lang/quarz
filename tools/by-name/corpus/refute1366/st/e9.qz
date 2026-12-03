@@ -1,0 +1,12 @@
+require_relative "tbl"
+class Acc < M
+  tbl do
+    ok :first
+    begin
+      col :a, String
+    rescue => e
+      puts "block rescued #{e.message}"
+    end
+    ok :second
+  end
+end

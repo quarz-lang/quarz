@@ -1,0 +1,7 @@
+require_relative "tbl"
+class Acc < M
+  tbl do
+    col :a, nosuch(1 + 2) { |z| z + 1 }
+  end
+end
+puts "main ran"

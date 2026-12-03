@@ -1,0 +1,7 @@
+require_relative "tbl"
+class Acc < M
+  tbl do
+    each2 { |i| i.undefined_a.undefined_b(i + 1) }
+  end
+end
+puts "main ran"

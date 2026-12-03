@@ -1,0 +1,4 @@
+def pk2(i: Int) -> Array[Array[Int]] | Array[Int] = i > 0 ? [[1, 2]] : [7]
+pk2(0).each { |x| p("%s|" % x) }
+pk2(1).each { |x| p("%s|" % x) }
+pk2(1).each { |x| p("%s|%s" % x) }

@@ -1,0 +1,43 @@
+def pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [3, 2] : [1.5]
+def ps(i: Int) -> Array[String] | Array[Array[Int]] = i > 0 ? ["ab"] : [[1, 2]]
+class V
+  var @n: Int = 1
+  def n -> Int = @n
+  def +(o: V) -> V
+    r = V.new
+    r.n = @n + o.n
+    r
+  end
+  def -(o: V) -> V = self
+  def n=(v: Int) -> Int = @n = v
+  override def to_s -> String = "V(#{@n})"
+end
+def pv(i: Int) -> Array[Int] | Array[V] = i > 0 ? [3] : [V.new]
+class Holder
+  var @i: Int = 10
+  var @f: Float = 0.5
+  var @u: Int | Float = 1
+  var @s: String = "s"
+  var @a: Array[Int] = [1, 2, 3]
+  var @h: Hash[String, Int] = {"a" => 1}
+  var @n: Int? = nil
+  def i -> Int = @i
+  def i=(v: Int) -> Int = @i = v
+  def f -> Float = @f
+  def f=(v: Float) -> Float = @f = v
+  def u -> Int | Float = @u
+  def u=(v: Int | Float) -> Int | Float = @u = v
+  def s -> String = @s
+  def s=(v: String) -> String = @s = v
+  def a -> Array[Int] = @a
+  def h -> Hash[String, Int] = @h
+  def n -> Int? = @n
+  def n=(v: Int?) -> Int? = @n = v
+  def bump_all(xs: Array[Int] | Array[Float]) -> Float
+    xs.each { |x| @f += x; @f -= x; @f *= x; @f /= x; @f **= x }
+    @f
+  end
+end
+def p3(i: Int) -> Array[Int] | Array[Float] | Array[Integer] = i > 1 ? [2 ** 70] : (i > 0 ? [3] : [1.5])
+3.times { |i| p3(i).each { |x| p(x + 1); p(1 + x); p(x * x - x); p(2 < x); p(x <=> 2); p(-x); p(x.abs); y = 1; y2 = y + x; p y2 } }
+3.times { |i| p3(i).each { |x| 3.times { |j| p3(j).each { |y| p(x + y) } } } }

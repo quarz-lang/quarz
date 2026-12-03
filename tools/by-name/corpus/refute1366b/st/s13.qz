@@ -1,0 +1,8 @@
+require_relative "tbl"
+class Acc < M
+  tbl do
+    x: Int = "s"
+    ok :after_type_error
+  end
+end
+puts "main ran"

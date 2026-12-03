@@ -1,0 +1,9 @@
+class Fm
+  def %(x: Object) -> String = "Fm%#{x}"
+end
+def sf(i: Int) -> String | Fm = i > 0 ? "<%s>" : Fm.new
+def pia(i: Int) -> Array[Int] | Array[Array[Int]] = i > 0 ? [[1]] : [7]
+s0 = sf(0)
+s1 = sf(1)
+pia(0).each { |x| p(s0 % x); p(s1 % x) }
+pia(1).each { |x| p(s0 % x); p(s1 % x) }

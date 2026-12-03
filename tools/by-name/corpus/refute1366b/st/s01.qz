@@ -1,0 +1,7 @@
+require_relative "tbl"
+class Acc < M
+  tbl do
+    col :a, String
+  end
+end
+puts "main ran"

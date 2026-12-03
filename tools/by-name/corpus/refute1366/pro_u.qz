@@ -1,0 +1,7 @@
+def pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [1, 2] : [1.5]
+def nf(i: Int) -> Int | Float = i > 0 ? 2 : 2.5
+def ni(i: Int) -> Int | Integer = i > 0 ? 2 : 2.to_integer ** 70
+def sa(i: Int) -> String | Array[Int] = i > 0 ? "ab" : [1, 2]
+def ss(i: Int) -> String | Symbol = i > 0 ? "ab" : :ab
+def ps(i: Int) -> Array[Int] | Array[String] = i > 0 ? [1] : ["s"]
+def pr(i: Int) -> Array[Int] | Array[Range[Int]] = i > 0 ? [1] : [(0..1)]

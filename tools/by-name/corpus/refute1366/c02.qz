@@ -1,0 +1,14 @@
+class Foo
+  def call(x: Int) -> Int = x + 100
+  def size -> Int = 99
+  def first -> Int = 98
+  def [](i: Int) -> Int = 96
+end
+def mt(i: Int) -> Array[Foo] | Array[[Int, String]] | Array[Array[Int]] = i > 0 ? [Foo.new] : (i < 0 ? [[5, 6, 7]] : [[1, "a"]])
+[0, 1, -1].each do |i|
+  mt(i).each { |x| p x.size }
+  mt(i).each { |x| p x.first }
+  mt(i).each { |x| p x[0] }
+  p mt(i).map(&:size)
+  p mt(i).map(&:first)
+end

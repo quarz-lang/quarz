@@ -1,0 +1,13 @@
+class Pt
+  var @x: Int = 0
+  def x -> Int = @x
+  def x=(v: Int) -> Int = @x = v
+end
+class Pu
+  var @x: Float = 0.5
+  def x -> Float = @x
+  def x=(v: Float) -> Float = @x = v
+end
+def pps(i: Int) -> Array[Pt] | Array[Pu] = i > 0 ? [Pt.new] : [Pu.new]
+pps(0).each { |q| q.x += 1; p q.x }
+pps(1).each { |q| q.x += 1; p q.x }

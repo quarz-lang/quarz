@@ -1,0 +1,24 @@
+class S
+  var @n: Int = 0
+  def n -> Int = @n
+  def n=(v: Int) -> Int = @n = v
+  def col(name: Symbol, type: Type[Int]) -> Void
+    puts "RAN col #{name}"
+  end
+  def col(name: Symbol, type: Type[Float]) -> Void
+    puts "RAN fcol #{name}"
+  end
+  def ok(name: Symbol) -> String
+    puts "RAN ok #{name}"
+    "ok"
+  end
+  def each2(&b: (Int) -> Void) -> Void
+    b.call(1)
+    b.call(2)
+  end
+end
+class M
+  static def self.tbl(&b: S.() -> Void)
+    S.new.instance_exec(&b)
+  end
+end
