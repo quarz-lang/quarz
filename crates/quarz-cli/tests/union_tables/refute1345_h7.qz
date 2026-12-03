@@ -1,0 +1,31 @@
+module M[T]
+  abstract def mv -> T
+end
+class Q[T]
+  include M[T]
+  @v: T
+  def initialize(@v: T); end
+  def mv -> T = @v
+end
+extension M[T]
+  def tj -> String = "M"
+end
+extension Q[T <: Int]
+  def tj -> String = "Q #{@v + 1}"
+end
+class P2[T]
+  @v: T
+  def initialize(@v: T); end
+end
+class Q2[T] < P2[T]
+  include M[T]
+  def mv -> T = @v
+end
+extension P2[T <: Int]
+  def tj -> String = "P2 #{@v + 1}"
+end
+def upm(q: Q2[String]) -> M[String] = q
+def a(v: Q[Int] | M[String]) -> String = v.tj
+def b(v: P2[Int] | M[String]) -> String = v.tj
+def c(v: M[String] | P2[Int]) -> String = v.tj
+puts b(upm(Q2.new("s")))

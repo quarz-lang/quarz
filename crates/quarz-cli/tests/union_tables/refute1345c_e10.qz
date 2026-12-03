@@ -1,0 +1,9 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T <: String]
+  def hash -> Int = @v.size
+end
+def c[B, A <: P[B]](v: A | P[String]) -> Int = v.hash
+puts c[Int, P[Int]](P.new(1))

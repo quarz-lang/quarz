@@ -8122,6 +8122,95 @@ fn initialize_and_deinitialize_are_not_field_names() {
     err("class K\n  @initialize: Int = 1\nend", i);
 }
 
+/// #1344 (decided 2026-12-03): a call on a union receiver whose members
+/// resolve to different methods, one an extension's, is refused when a
+/// test the run time makes for it cannot be told: the issue's reproducer
+/// (a `Q[String]` held as a `P[String]` would run `Q[Int]`'s method), an
+/// array test told by class alone, a type-parameter member whose bounds
+/// give no class; accepted where each test tells (`String | Array[Int]`,
+/// a subclass with its arguments fixed tested first).
+#[test]
+fn a_union_call_is_refused_where_its_class_tests_cannot_tell() {
+    let pq = "class P[T]\n  @v: T\n  def initialize(@v: T); end\nend\nclass Q[T] < P[T]\nend\nextension P[T]\n  def tj -> String = \"P\"\nend\nextension Q[T <: Int]\n  def tj -> String = \"Q #{@v + 1}\"\nend\n";
+    err(
+        &format!("{pq}def f(v: Q[Int] | P[String]) -> String = v.tj\n"),
+        "cannot tell at run time which `tj` to call: a value of class Q is taken here as Q[Int], and a value of type P[String] may be one at other type arguments, which the run time does not see (give the value one type first)",
+    );
+    err(
+        &format!("{pq}def f[A <: Q[Int], B <: P[String]](v: A | B) -> String = v.tj\n"),
+        "cannot tell at run time which `tj` to call",
+    );
+    err(
+        "extension Array[T <: String]\n  def to_s -> String = \"AS\"\nend\nclass Cell[T]\n  @c: T\n  def initialize(@c: T); end\n  def with[R](&: (T) -> R) -> R = yield(@c)\nend\ndef f(v: Cell[[Int, Int]] | Cell[Array[String]]) -> String = v.with { |x| \"#{x}\" }\n",
+        "cannot tell at run time which `to_s` to call",
+    );
+    err(
+        "extension Proc\n  def tj -> String = \"proc\"\nend\nextension Object\n  def tj -> String = \"object\"\nend\ndef i[A](v: ((Int) -> Int) | A) -> String = v.tj\n",
+        "may be of any class within its bounds",
+    );
+    ok("extension String\n  def blank? -> Bool = empty?\nend\nextension Array[T]\n  def blank? -> Bool = empty?\nend\ndef b(x: String | Array[Int]) -> Bool = x.blank?\n");
+    ok("class Box[T]\n  @v: T\n  def initialize(@v: T); end\nend\nclass IntBox < Box[Int]\n  def initialize; super(1); end\nend\nextension Box[T]\n  def tag -> String = \"box\"\nend\nextension IntBox\n  def tag -> String = \"intbox\"\nend\ndef f(v: Box[String] | IntBox) -> String = v.tag\n");
+}
+
+/// #1344 (decided 2026-12-03): every class-tested table is written only
+/// where its rule checks it (`note_union_table_in`, and `check_str_parts`
+/// through `note_interp_to_s`), or moved or restored from such a table
+/// (`discard_tables`, `restore_union_record`, `check_op_logical`,
+/// `check_op_reader`). A new writer fails here: it must call
+/// `check_table_tests` and be listed.
+#[test]
+fn every_class_tested_table_goes_through_the_rule() {
+    let src =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/check.rs")).unwrap();
+    let allowed = [
+        "note_union_table_in",
+        "note_interp_to_s",
+        "discard_tables",
+        "restore_union_record",
+        "check_op_logical",
+        "check_op_reader",
+    ];
+    let mut f = String::new();
+    let mut stray = Vec::new();
+    let lines: Vec<&str> = src.lines().collect();
+    for (i, line) in lines.iter().enumerate() {
+        let t = line.trim_start();
+        if line.starts_with("    fn ")
+            || line.starts_with("    pub fn ")
+            || line.starts_with("    pub(crate) fn ")
+        {
+            f = t
+                .split("fn ")
+                .nth(1)
+                .unwrap_or("")
+                .split(['(', '<'])
+                .next()
+                .unwrap_or("")
+                .to_string();
+        }
+        let next = lines.get(i + 1).map(|l| l.trim_start()).unwrap_or("");
+        for table in [
+            "union_calls",
+            "interp_to_s",
+            "op_getter_tables",
+            "op_logical_calls",
+        ] {
+            let here = t.contains(&format!("{table}.insert("))
+                || (t.ends_with(&format!(".{table}")) && next.starts_with(".insert("));
+            if here && !allowed.contains(&f.as_str()) {
+                stray.push(format!("{table} in {f}, line {}", i + 1));
+            }
+        }
+    }
+    assert!(stray.is_empty(), "{stray:?}");
+    assert_eq!(src.matches("fn note_interp_to_s(").count(), 1);
+    assert_eq!(
+        src.matches("self.note_interp_to_s(").count(),
+        1,
+        "note_interp_to_s has one caller, check_str_parts"
+    );
+}
+
 #[test]
 fn a_block_whose_receiver_is_a_union_resolves_its_calls_one_way() {
     // A generic `T.()` block with `T` a union: its `self` is a `P` or a

@@ -1,0 +1,15 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def tj -> String = "P"
+end
+class Q[T] < P[T]
+  override def tj -> String = "Qo"
+end
+extension Q[T <: Int]
+  def tj -> String = "Qext #{@v + 1}"
+end
+def up(q: Q[String]) -> P[String] = q
+def a(v: Q[Int] | P[String]) -> String = v.tj
+puts Q.new(1).tj
+puts a(up(Q.new("s")))

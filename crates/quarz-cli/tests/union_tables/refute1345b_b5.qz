@@ -1,0 +1,27 @@
+class Base
+  def initialize; end
+end
+class D1 < Base
+  def one -> Int = 1
+end
+class D2 < Base
+end
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+extension P[T]
+  def tj -> String = "P"
+  def to_s -> String = "Ps"
+end
+class Q[T <: Base] < P[T]
+end
+extension Q[T <: D1]
+  def tj -> String = "Q #{@v.one}"
+  def to_s -> String = "Qs #{@v.one}"
+end
+def up(q: Q[D2]) -> P[D2] = q
+def f[A](v: Q[D1] | P[A?]) -> String = v.tj
+def g[A](v: Q[D1] | P[Array[A]]) -> String = v.tj
+def h(v: Q[D1] | P[D2]) -> String = v.tj

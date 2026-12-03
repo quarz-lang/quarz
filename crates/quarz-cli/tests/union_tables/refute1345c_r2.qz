@@ -1,0 +1,52 @@
+class AppError < StandardError
+end
+class NotFound < AppError
+  override def message -> String = "nf"
+end
+class Fatal < Exception
+end
+def b1 -> String
+  begin
+    raise ArgumentError, "x"
+  rescue ArgumentError, TypeError => e
+    "#{e} #{e.message} #{e.to_s} #{e.inspect} #{e.class}"
+  rescue NotFound, AppError => e
+    "#{e} #{e.message}"
+  rescue StandardError, Fatal => e
+    "#{e} #{e.message} #{e.backtrace.size}"
+  rescue KeyError, IndexError, NotFound => e
+    "#{e.message}"
+  end
+end
+def b2(e: NotFound | AppError | ArgumentError) -> String = "#{e} #{e.message}"
+def b3(e: Exception | Nil) -> String = "#{e} #{e&.message}"
+def b4(e: StandardError | String) -> String = "#{e} #{e.to_s}"
+def b5(es: Array[NotFound | ArgumentError]) -> Array[String] = es.map(&:message)
+def b6(e: Cell[NotFound] | Cell[AppError]) -> String = e.with { |x| "#{x} #{x.message}" }
+class Cell[T]
+  @c: T
+  def initialize(@c: T); end
+  def with[R](&: (T) -> R) -> R = yield(@c)
+end
+class Ctr
+  var @n: Int | Float
+  var @s: String?
+  var @a: Array[Int] | Array[String]
+  var @x: Int | String
+  def initialize
+    @n = 0
+    @s = nil
+    @a = [1]
+    @x = 1
+  end
+  def go -> String
+    @s ||= "a"
+    @x = @x.to_s
+    "#{@n} #{@s} #{@a} #{@x}"
+  end
+end
+def b8(v: Array[Int]? | Hash[String, Int]) -> String = "#{v&.size} #{v&.empty?} #{v&.to_s}"
+def b9(v: Comparable[Int] | Int) -> Bool = v > 1
+def b10(a: Array[Int | Float | String]) -> String = a.map(&:to_s).join + a.map(&:inspect).join + a.map(&:hash).sum.to_s
+def b11(a: Array[Int | Float]) -> Float = a.map(&:to_f).sum + a.sum { |x| x.abs.to_f }
+puts b1, Ctr.new.go

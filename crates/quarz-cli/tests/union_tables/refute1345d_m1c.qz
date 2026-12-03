@@ -1,0 +1,15 @@
+module M[X]
+  abstract def x -> X
+  def get -> X = self.x
+end
+class Base[T]
+  @v: T
+  def initialize(@v: T); end
+  def x -> T = @v
+end
+class D[T] < Base[T]
+  include M[T]
+end
+def up(d: D[Int]) -> Base[Int] = d
+def f(v: M[String] | Base[Int]) -> String | Int = v.x
+puts f(up(D.new(1)))

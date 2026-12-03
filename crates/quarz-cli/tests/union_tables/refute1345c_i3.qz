@@ -1,0 +1,12 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+class Q[T] < P[T]
+end
+extension Q[T <: String]
+  def to_s -> String = "Qs #{@v.size}"
+end
+def c[A <: P[Int]](v: A | Q[String]) -> String = "#{v}"
+def d[A <: P[Int]](v: A | Q[String]) -> String = v.to_s
+puts c[Q[Int]](Q.new(1))

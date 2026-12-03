@@ -1,0 +1,27 @@
+class E1 < Exception; end
+class E2 < E1
+  override def message -> String = "e2"
+end
+class E3 < Exception; end
+def a(e: E1 | E3) -> String = e.message
+def b(e: E2 | Exception) -> String = e.message + "#{e}" + e.to_s
+begin
+  raise E2.new("x")
+rescue E2, E3 => e
+  puts e.message, "#{e}"
+end
+begin
+  raise E2.new("x")
+rescue E1, ArgumentError => e
+  puts e.message, "#{e}", e.to_s, e.inspect
+end
+x: Int | Float | Integer = 1
+puts x.to_s, "#{x}", (x + 1).to_s, x.abs.to_s
+y: Int? = 1
+puts y.to_s, "#{y}", y.inspect
+z: Array[Int | String] | Hash[String, Int] | Nil = [1, "a"]
+puts z.to_s, "#{z}", z.inspect
+r: Result[Int, Exception] | Nil = nil
+puts "#{r}"
+w: Array[Array[Int] | Enumerable[Int]] = [[1]]
+puts w.map { |q| q.to_a.size }.to_s, "#{w[0]}"

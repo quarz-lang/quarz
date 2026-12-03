@@ -1,0 +1,20 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+extension P[T]
+  def tj -> String = "P"
+end
+class Q[T] < P[T]
+end
+extension Q[T <: Int]
+  def tj -> String = "Q #{@v + 1}"
+end
+ps: P[String] = Q.new("s")
+qi: Q[Int] = Q.new(1)
+b = ARGV.size == 0
+x = if b then ps else qi end
+puts x.tj
+y = b ? ps : qi
+puts y.tj

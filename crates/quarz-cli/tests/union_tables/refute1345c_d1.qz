@@ -1,0 +1,52 @@
+class Cell[T]
+  @c: T
+  def initialize(@c: T); end
+  def with[R](&: (T) -> R) -> R = yield(@c)
+end
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+class Q[T] < P[T]
+end
+def up(q: Q[String]) -> P[String] = q
+qs = up(Q.new("s"))
+module Ext
+  extension Q[T <: Int]
+    def to_s -> String = "Qs #{@v + 1}"
+    def tj -> String = "Q #{@v + 1}"
+  end
+end
+def f(v: Q[Int] | P[String]) -> String
+  using Ext
+  "#{v}"
+end
+def g(v: Q[Int] | P[String]) -> String = using Ext { "#{v}" }
+def h(v: Q[Int] | P[String] | Nil) -> String
+  using Ext
+  "x#{v}y"
+end
+def i(v: Cell[Q[Int]] | Cell[P[String]]) -> String
+  using Ext
+  v.with { |x| "#{x}" }
+end
+def j(v: Q[Int] | P[String]) -> String
+  using Ext
+  v.to_s
+end
+def k(v: Q[Int] | P[String]) -> String
+  using Ext
+  [v].map(&:to_s).join
+end
+def l(v: Q[Int] | P[String]) -> String
+  using Ext
+  [v].join(",")
+end
+def m(v: Q[Int] | P[String]) -> String
+  using Ext
+  s = "a"
+  s += "#{v}"
+  s
+end
+puts f(qs), g(qs), h(qs), i(Cell.new(qs)), j(qs), k(qs), l(qs), m(qs)

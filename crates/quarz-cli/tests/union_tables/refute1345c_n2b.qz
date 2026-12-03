@@ -1,0 +1,2 @@
+def up(t: [Int, Int]) -> Array[String] = t
+puts up([1, 2])[0].size

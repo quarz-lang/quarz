@@ -1,0 +1,17 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+class Q[T] < P[T]
+  def tj -> String = "Qown"
+end
+extension P[T <: String]
+  def tj -> String = "Pext #{@v.size}"
+end
+def up(q: Q[String]) -> P[String] = q
+def a(v: Q[Int] | P[String]) -> String = v.tj
+puts a(up(Q.new("s"))), a(Q.new(1)), a(P.new("abc"))
+x = up(Q.new("s"))
+puts x.tj
+def b(v: P[String]) -> String = v.tj
+puts b(Q.new("s"))

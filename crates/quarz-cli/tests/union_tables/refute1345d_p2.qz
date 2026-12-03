@@ -1,0 +1,7 @@
+extension Object
+  def to_s -> String = "Obj"
+end
+def j[A](v: ((String) -> Int) | A) -> String = "#{v}"
+def k[A <: (Int) -> Int](v: ((String) -> Int) | A) -> Int = v.call("a")
+l = ->(x: Int) { x + 1 }
+puts j[Int](l)

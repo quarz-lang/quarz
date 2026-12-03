@@ -1,0 +1,20 @@
+module M
+  def m(x: Int) -> Int = x + 1
+end
+module N
+  def m(x: String) -> String = x + "!"
+end
+class Q
+  include M
+  include N
+  def initialize; end
+end
+def f(v: M | N) -> Int | String
+  if v.is_a?(M)
+    v.m(1)
+  else
+    v.m("a")
+  end
+end
+x: M = Q.new
+puts x.m(1)

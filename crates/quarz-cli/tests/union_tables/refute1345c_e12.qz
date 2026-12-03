@@ -1,0 +1,9 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T <: String]
+  def to_s -> String = "Ps #{@v.size}"
+end
+def c[A <: P[Int]](v: A | P[String]) -> String = "#{v}"
+puts c[P[Int]](P.new(1))

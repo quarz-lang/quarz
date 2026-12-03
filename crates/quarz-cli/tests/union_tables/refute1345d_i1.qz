@@ -1,0 +1,22 @@
+module Mk
+end
+module M[X]
+  include Mk
+  abstract def x -> X
+end
+class Base
+  def initialize; end
+end
+class D[T] < Base
+  include M[T]
+  @v: T
+  def initialize(@v: T); end
+  override def x -> T = @v
+end
+extension M[X <: String]
+  def to_s -> String = "Ms #{self.x.size}"
+end
+def f[A <: Mk & Base](v: M[String] | A) -> String = "#{v}"
+def g[A <: Mk & Base](v: A | M[String]) -> String = "#{v}"
+puts g[D[Int]](D.new(1))
+puts f[D[Int]](D.new(1))

@@ -1,0 +1,4 @@
+def up(t: [Int, Int]) -> Enumerable[Int] = t
+def up2(t: [Int, String]) -> Enumerable[Int | String] = t
+def up3(t: [Int, String]) -> Enumerable[Int] = t
+p up([1, 2]).to_a

@@ -1,0 +1,18 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T <: String]
+  def to_s -> String = "Ps #{@v.size}"
+  def hash -> Int = @v.size
+end
+module Mk
+end
+class PC[T] < P[T]
+  include Mk
+end
+def a[A <: Mk](v: A | P[String]) -> String = "#{v}"
+def b[A <: Mk](v: A | P[String]) -> String = v.to_s
+def c[A <: Mk](v: A | P[String]) -> Int = v.hash
+def d[A <: Mk](v: Array[A | P[String]]) -> Array[Int] = v.map(&:hash)
+puts a[PC[Int]](PC.new(1))

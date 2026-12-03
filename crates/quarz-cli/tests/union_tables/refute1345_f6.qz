@@ -1,0 +1,18 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+class Q[T] < P[T]
+end
+module Ex
+  extension P[T]
+    def tj -> String = "P"
+  end
+  extension Q[T <: Int]
+    def tj -> String = "Q #{@v + 1}"
+  end
+end
+using Ex
+def up(q: Q[String]) -> P[String] = q
+def a(v: Q[Int] | P[String]) -> String = v.tj
+puts a(up(Q.new("s")))

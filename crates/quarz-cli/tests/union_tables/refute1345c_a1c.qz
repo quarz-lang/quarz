@@ -1,0 +1,15 @@
+class Cell[T]
+  @c: T
+  def initialize(@c: T); end
+  def with[R](&: (T) -> R) -> R = yield(@c)
+end
+extension Proc
+  def call(x: Int) -> Int = 0
+  def zz -> Int = 5
+end
+def f(v: Cell[(Int) -> Int] | Cell[Proc]) -> Int = v.with { |g| g.call(1) }
+u: Proc = ->(s: String) { s.size }
+co = Cell[Proc].new(u)
+puts u.zz
+puts f(Cell[(Int) -> Int].new(->(x: Int) { x + 1 }))
+puts f(co)

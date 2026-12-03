@@ -1,0 +1,32 @@
+def a1(v: Int | Float) -> String = "#{v} #{v.to_s} #{v.abs} #{v + 1} #{v.hash} #{v == 1} #{v.inspect}"
+def a2(v: Integer | Int) -> String = "#{v} #{v.to_s} #{v + 1}"
+def a3(v: String | Symbol) -> String = "#{v} #{v.to_s} #{v.size} #{v.inspect}"
+def a4(v: Array[Int] | Hash[String, Int]) -> String = "#{v} #{v.size} #{v.empty?} #{v.to_s} #{v.inspect} #{v.count}"
+def a5(v: Array[Int] | Enumerable[String]) -> String = "#{v} #{v.to_s} #{v.count} #{v.to_a.size} #{v.first} #{v.inspect} #{v.include?(1)}"
+def a6(v: Set[Int] | Enumerable[String]) -> String = "#{v} #{v.count} #{v.to_a.size} #{v.map { |x| x.to_s }}"
+def a7(v: Hash[String, Int] | Enumerable[Int]) -> String = "#{v} #{v.count}"
+def a8(v: Range[Int] | Enumerable[String]) -> String = "#{v} #{v.count} #{v.to_a}"
+def a9(v: Array[Int] | Comparable[String]) -> String = "#{v}"
+def a10(v: Int? ) -> String = "#{v} #{v.to_s} #{v.inspect} #{v&.abs}"
+def a11(v: Array[Int]?) -> String = "#{v} #{v&.size} #{v.to_s}"
+def a12(v: String | Int | Nil | Float | Bool | Symbol) -> String = "#{v} #{v.to_s} #{v.inspect} #{v.hash} #{v == 1}"
+def a14(v: Array[Int | String]) -> String = "#{v.map(&:to_s)} #{v.map { |x| x.inspect }} #{v.map(&:hash)} #{v.sort_by { |x| x.to_s }}"
+def a15(v: Hash[String, Int | String | Nil]) -> String = "#{v.map { |k, x| "#{k}#{x}" }} #{v.values.map(&:to_s)}"
+def a16(v: Result[Int, String]) -> String = "#{v} #{v.to_s} #{v.inspect} #{v.ok?}"
+def a17(v: Array[Int] | Array[String]) -> String = "#{v} #{v.size} #{v.first} #{v.map { |x| x.to_s }} #{v.join(",")} #{v.reverse}"
+def a18(v: Array[Int] | Set[String]) -> String = "#{v} #{v.size} #{v.map { |x| x.to_s }} #{v.to_a} #{v.include?(1)}"
+def a19(v: Comparable[Int] | Comparable[String]) -> String = "#{v}"
+def a20(v: Int | String) -> Bool = v == v && v != 3 && !v.nil? && v.is_a?(Int)
+def a21(v: Enumerable[Int] | Array[Int]) -> Int = v.sum
+def a22(v: Object | Nil) -> String = "#{v} #{v.to_s}"
+def a23(v: Array[Int] | String) -> String = "#{v.size} #{v[0]} #{v.empty?}"
+def a24(v: Float | Int | Integer) -> String = "#{v * 2} #{v - 1} #{-v} #{v <=> 1} #{v < 2}"
+def a25(v: [Int, String] | Array[Int]) -> String = "#{v} #{v.size} #{v[0]}"
+def a26(v: [Int, String] | Nil) -> String = "#{v} #{v&.size}"
+def a27(v: Enumerable[Int] | Nil) -> String = "#{v&.count} #{v.to_s}"
+def a28(v: Array[Array[Int] | Enumerable[String]]) -> String = "#{v.map(&:count)} #{v.map { |x| "#{x}" }} #{v.map(&:to_s)}"
+def a29(v: Time | Date | String) -> String = "#{v} #{v.to_s}"
+def a30(v: Bytes | String) -> String = "#{v.size} #{v}"
+es: Enumerable[String] = ["a"]
+puts a1(1.5), a2(2), a3(:s), a4({"a" => 1}), a5(es), a5([1]), a6(Set[1]), a7({"a" => 1}), a8(1..2), a9([1]), a10(nil), a11([1]), a12(:x), a14([1, "a"])
+puts a15({"a" => nil}), a16(Result::Ok[Int, String].new(1)), a17(["a"]), a18(Set["a"]), a19(1), a20(1), a21([1]), a22(nil), a23("ab"), a24(1.5), a25([1]), a26(nil), a27(nil), a28([es, [1]]), a30("a")

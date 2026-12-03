@@ -1,0 +1,14 @@
+class Base
+  def m -> String = "Base"
+end
+class P[T] < Base
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T <: String]
+  def m -> String = "Pstr #{@v.size}"
+end
+def c[B, A <: P[B]](v: A | P[String]) -> String = v.m
+def c2[A <: P[Int]](v: A | P[String]) -> String = v.m
+def c3[A <: P[Int]](v: A | P[String]) -> String = "#{v.m}"
+puts c2[P[Int]](P.new(1))

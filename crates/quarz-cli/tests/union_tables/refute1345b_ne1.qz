@@ -1,0 +1,12 @@
+class B[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension B[T <: Int]
+  def ==(o: Int) -> Bool = @v == o
+end
+extension B[T <: String]
+  def ==(o: Int) -> Bool = @v.size == o
+end
+def f(v: B[Int] | B[String]) -> Bool = v != 1
+puts f(B.new(1))

@@ -498,10 +498,12 @@ fn a_union_calls_table_is_in_the_order_it_is_tested() {
     // checker's table: one entry for each tested class, with the
     // member's type and its method, a subclass before its superclass
     // whatever the order the union is written in (the lowering tests the
-    // entries in this order).
+    // entries in this order). (`Q` fixes `P`'s argument, so each test
+    // tells its member, #1344: with `Q[T] < P[T]` and `P[String] | Q[Int]`
+    // the call is refused.)
     let (ok, out, v) = tree(
         "union_table",
-        "class P[T]\nend\nclass Q[T] < P[T]\nend\nclass Other\nend\nextension P[T]\n  def g -> Int = 1\nend\nextension Q[T]\n  def g -> Int = 2\nend\nextension Other\n  def g -> Int = 3\nend\ndef f(x: Other | P[String] | Q[Int]) -> Int = x.g\nputs f(Other.new)\n",
+        "class P[T]\nend\nclass Q < P[Int]\nend\nclass Other\nend\nextension P[T]\n  def g -> Int = 1\nend\nextension Q\n  def g -> Int = 2\nend\nextension Other\n  def g -> Int = 3\nend\ndef f(x: Other | P[String] | Q) -> Int = x.g\nputs f(Other.new)\n",
     );
     assert!(ok, "{out}");
     assert_eq!(v["format"], 10);

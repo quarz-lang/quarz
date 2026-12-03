@@ -1,0 +1,20 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def m(x: Int) -> String = "P int"
+  def m(x: String) -> String = "P str"
+end
+class Q[T] < P[T]
+  override def m(x: Int) -> String = "Q int"
+end
+extension Q[T <: Int]
+  def m(x: Bool) -> String = "Q bool #{@v + 1}"
+end
+extension P[T]
+  def m(x: Bool) -> String = "P bool"
+end
+def up(q: Q[String]) -> P[String] = q
+def a(v: Q[Int] | P[String]) -> String = v.m(1)
+def b(v: Q[Int] | P[String]) -> String = v.m("s")
+puts a(up(Q.new("s"))), b(up(Q.new("s")))
+def c(v: Q[Int] | P[String]) -> String = v.m(true)

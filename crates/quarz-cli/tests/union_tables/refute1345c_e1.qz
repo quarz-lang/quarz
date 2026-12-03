@@ -1,0 +1,54 @@
+class Cell[T]
+  @c: T
+  def initialize(@c: T); end
+  def with[R](&: (T) -> R) -> R = yield(@c)
+end
+class Foo
+  def initialize; end
+  def own -> String = "Foo-own"
+end
+class Mid < Foo
+end
+class Sub < Mid
+  override def own -> String = "Sub-own"
+end
+class Other < Foo
+end
+extension Foo
+  def tj -> String = "Foo"
+  def to_s -> String = "Foos"
+end
+extension Sub
+  def tj -> String = "Sub"
+  def to_s -> String = "Subs"
+end
+extension Mid
+  def tk -> String = "Mid"
+end
+extension Foo
+  def tk -> String = "Fook"
+end
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+class Q[T] < P[T]
+end
+extension P[T <: String]
+  def inspect -> String = "Pi #{@v.size}"
+  def hash -> Int = @v.size
+  def ==(o: Object) -> Bool = @v.size == 1
+  def tj -> String = "Pstr #{@v.size}"
+end
+def up(q: Q[String]) -> P[String] = q
+qs = up(Q.new("s"))
+def f[A <: Sub](v: A | Foo) -> String = v.tj
+def g[A <: Sub](v: A | Foo) -> String = "#{v}"
+def h[A <: Sub](v: A | Foo) -> String = v.own
+def i[A <: Sub](v: A | Other) -> String = v.tj
+def j[A <: Sub](v: A | Mid) -> String = v.tk
+def j2[A <: Sub](v: A | Mid) -> String = v.tj
+def k[A <: Foo, B <: Sub](v: A | B) -> String = v.tj
+def k2[A <: Foo, B <: Foo](v: A | B) -> String = v.tj
+puts h[Sub](Foo.new), h[Sub](Sub.new), i[Sub](Other.new), i[Sub](Sub.new), j[Sub](Mid.new), k2[Sub, Mid](Mid.new)

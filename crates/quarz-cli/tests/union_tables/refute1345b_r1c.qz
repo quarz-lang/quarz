@@ -1,0 +1,11 @@
+class Foo[T]
+  include Comparable[Foo[T]]
+  @v: T
+  def initialize(@v: T); end
+  def <=>(o: Foo[T]) -> Int = 0
+  override def to_s -> String = "Foo"
+end
+def d8(v: Foo[Int] | Comparable[Foo[String]]) -> String = "#{v}"
+def d9(v: Foo[Int] | Comparable[Foo[String]]) -> String = v.to_s
+cf: Comparable[Foo[String]] = Foo.new("s")
+puts d8(cf), d9(cf), "#{cf}", d8(Foo.new(1))

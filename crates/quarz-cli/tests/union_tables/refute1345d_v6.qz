@@ -1,0 +1,26 @@
+module M[X]
+  abstract def x -> X
+end
+class Root
+  def initialize; end
+  def own -> String = "Root-own"
+end
+class Base < Root
+end
+class D[T] < Base
+  include M[T]
+  @v: T
+  def initialize(@v: T); end
+  override def x -> T = @v
+end
+# block per type
+class Cell[T]
+  @c: T
+  def initialize(@c: T); end
+  def with[R](&: (T) -> R) -> R = yield(@c)
+end
+extension M[X <: String]
+  def hash -> Int = self.x.size
+end
+def f[A <: Base](v: Cell[M[String]] | Cell[A]) -> Int = v.with { |e| e.hash }
+puts f[D[Int]](Cell[D[Int]].new(D.new(1)))

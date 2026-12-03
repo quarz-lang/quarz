@@ -1,0 +1,20 @@
+class CP[out T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension CP[T]
+  def tj -> String = "P"
+end
+class CQ[out T] < CP[T]
+end
+extension CQ[T <: Int]
+  def tj -> String = "Q #{@v + 1}"
+end
+class CS < CP[String]
+end
+extension CS
+  def tj -> String = "S"
+end
+def a(v: CS | CP[Int]) -> String = v.tj
+puts a(CS.new("s")), a(CP.new(1))
+def b(v: CQ[Int] | CP[String]) -> String = v.tj

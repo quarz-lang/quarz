@@ -1,0 +1,2 @@
+def up(t: [Int, Int]) -> Enumerable[String] = t
+puts 1

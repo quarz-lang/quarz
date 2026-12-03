@@ -1,0 +1,16 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+  def ov(x: T) -> String = "Pov-T"
+  def ov(x: Float) -> String = "Pov-float"
+end
+class Q[T] < P[T]
+  override def ov(x: T) -> String = "Qov-T"
+end
+def up(q: Q[String]) -> P[String] = q
+def up2(q: Q[Float]) -> P[Float] = q
+def i(v: Q[Int] | P[String]) -> String = v.ov(1.5)
+def j(v: Q[Float] | P[String]) -> String = v.ov(1.5)
+puts i(Q.new(1)), i(up(Q.new("s")))
+puts j(Q.new(1.5)), j(up(Q.new("s")))

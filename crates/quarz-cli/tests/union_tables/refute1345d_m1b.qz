@@ -1,0 +1,22 @@
+module M[X]
+  abstract def x -> X
+end
+extension M[X <: String]
+  def tj -> String = "Mstr #{self.x.size}"
+end
+class Base[T]
+  @v: T
+  def initialize(@v: T); end
+  def x -> T = @v
+end
+extension Base[T]
+  def tj -> String = "Base"
+end
+class D[T] < Base[T]
+  include M[T]
+end
+def up(d: D[Int]) -> Base[Int] = d
+def f(v: M[String] | Base[Int]) -> String = v.tj
+def g(v: Base[Int] | M[String]) -> String = "#{v.tj}"
+puts f(up(D.new(1)))
+puts g(up(D.new(1)))

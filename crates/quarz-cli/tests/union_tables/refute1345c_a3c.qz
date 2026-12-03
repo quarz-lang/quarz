@@ -1,0 +1,24 @@
+class Cell[T]
+  @c: T
+  def initialize(@c: T); end
+  def with[R](&: (T) -> R) -> R = yield(@c)
+end
+enum Outcome[T, E]
+  variant Good(value: T)
+  variant Bad(error: E)
+end
+module Sh
+end
+extension Sh
+  def tj -> String = "Sh"
+end
+extension Outcome[T, E]
+  include Sh
+end
+extension Outcome::Good[T <: Int, E]
+  def tj -> String = "G #{value + 1}"
+end
+def f(v: Outcome::Good[Int, String] | Sh) -> String = v.tj
+o: Sh = Outcome::Good[String, String].new("s")
+puts f(Outcome::Good[Int, String].new(1))
+puts f(o)

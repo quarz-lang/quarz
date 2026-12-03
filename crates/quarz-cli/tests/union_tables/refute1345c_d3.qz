@@ -1,0 +1,48 @@
+class Cell[T]
+  @c: T
+  def initialize(@c: T); end
+  def with[R](&: (T) -> R) -> R = yield(@c)
+end
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+class Q[T] < P[T]
+end
+def up(q: Q[String]) -> P[String] = q
+qs = up(Q.new("s"))
+module Ext
+  extension Q[T <: Int]
+    def to_s -> String = "Qs #{@v + 1}"
+    def tj -> String = "Q #{@v + 1}"
+  end
+end
+module Sh[T]
+  abstract def sv -> T
+end
+class W[T]
+  include Sh[T]
+  @v: T
+  def initialize(@v: T); end
+  def sv -> T = @v
+end
+extension Sh[T <: Int]
+  def to_s -> String = "Sh #{sv + 1}"
+end
+extension W[T <: String]
+  def to_s -> String = "W #{@v.size}"
+end
+def f(v: W[String] | Sh[Int]) -> String = "#{v}"
+def g(v: Sh[Int] | Nil) -> String = "#{v}"
+def h(v: Sh[Int] | String) -> String = "#{v}"
+def i(v: W[Int] | String) -> String = "#{v}"
+def j(v: W[String] | Sh[Int] | Nil) -> String = "#{v}"
+def k(v: Sh[Int] | Sh[String]) -> String = "#{v}"
+def l(v: Sh[Int] | Object) -> String = "#{v}"
+def m(v: Cell[Sh[Int]] | Cell[Object]) -> String = v.with { |x| "#{x}" }
+def n(v: Cell[Sh[Int]] | Cell[W[String]]) -> String = v.with { |x| "#{x}" }
+def o(v: Cell[Sh[Int]] | Cell[Enumerable[Int]]) -> String = v.with { |x| "#{x}" }
+si: Sh[Int] = W.new(1)
+ws: Object = W.new("s")
+puts g(si), h(si), i(W.new(1)), k(si), l(si), m(Cell[Object].new(ws))

@@ -1,0 +1,17 @@
+# std only: Comparable-like module at other arguments
+class Base
+  def initialize; end
+end
+class Box[T] < Base
+  include Enumerable[T]
+  @v: T
+  def initialize(@v: T); end
+  override def each(&: (T) -> Void) -> Void
+    yield @v
+  end
+end
+extension Enumerable[T <: String]
+  def hash -> Int = self.map { |s| s.size }.sum
+end
+def f[A <: Base](v: Enumerable[String] | A) -> Int = v.hash
+puts f[Box[Int]](Box.new(1))

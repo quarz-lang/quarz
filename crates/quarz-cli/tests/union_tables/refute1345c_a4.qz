@@ -1,0 +1,8 @@
+class Outer[T]
+  class Inner
+    @v: T
+    def initialize(@v: T); end
+    def v -> T = @v
+  end
+end
+p Outer::Inner.new(1).v

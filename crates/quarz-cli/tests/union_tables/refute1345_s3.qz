@@ -1,0 +1,18 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+extension P[T]
+  def tj -> String = "P"
+end
+class Q[T] < P[T]
+end
+extension Q[T <: Int]
+  def tj -> String = "Q #{@v + 1}"
+end
+def mkv(b: Bool) -> Q[Int] | P[String]
+  ps: P[String] = Q.new("s")
+  b ? Q.new(1) : ps
+end
+puts mkv(false).tj

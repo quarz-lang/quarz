@@ -1,0 +1,12 @@
+class Cell[T]
+  @c: T
+  def initialize(@c: T); end
+  def with[R](&: (T) -> R) -> R = yield(@c)
+end
+extension Array[T <: String]
+  def to_s -> String = "AS #{self[0].size}"
+end
+def f(v: Cell[[Int, Int]] | Cell[Array[String]]) -> String = v.with { |x| "#{x}" }
+t: [Int, Int] = [1, 2]
+puts f(Cell.new(["ab"]))
+puts f(Cell.new(t))

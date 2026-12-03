@@ -1,0 +1,34 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+class S < P[Int]
+  def initialize; super(1); end
+end
+class S2 < S
+end
+extension P[T <: Int]
+  def g -> Int = @v + 1
+end
+extension S2
+  def g -> String = "s2"
+end
+module Mn[X]
+  abstract def x -> X
+end
+class K
+  include Mn[Int]
+  def initialize; end
+  def x -> Int = 1
+end
+extension Mn[X <: String]
+  def tj -> String = "MS #{self.x.size}"
+end
+extension K
+  def tj -> String = "K"
+end
+def f(v: S | S2) -> Int | String = v.g
+def h(v: K | Mn[String]) -> String = v.tj
+puts f(S.new), f(S2.new)
+puts h(K.new)

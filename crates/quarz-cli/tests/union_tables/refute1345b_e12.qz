@@ -1,0 +1,25 @@
+module M[T]
+  abstract def mv -> T
+  def tj -> String = "M #{mv}"
+end
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def tj -> String = "P"
+end
+class Q[T] < P[T]
+  include M[T]
+  def mv -> T = @v
+end
+extension M[T <: Int]
+  def tk -> String = "Mk #{mv + 1}"
+end
+extension P[T]
+  def tk -> String = "Pk"
+end
+def up(q: Q[String]) -> P[String] = q
+qs = up(Q.new("s"))
+def f[A <: M[Int]](v: A | P[String]) -> String = v.tk
+puts f[Q[Int]](qs)
+def g(v: M[Int] | P[String]) -> String = v.tk
+puts g(qs)

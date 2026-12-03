@@ -1,0 +1,10 @@
+def g(v: Enumerable[String] | [Int, Int]) -> Int
+  case v
+  in [Int, Int] then 1
+  in Enumerable[String] then 2
+  end
+end
+t: [Int, Int] = [1, 2]
+puts g(t)
+x: Enumerable[String] | [Int, Int] = t
+puts typeof(x)

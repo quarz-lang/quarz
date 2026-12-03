@@ -1,0 +1,46 @@
+class Foo
+  def initialize; end
+  def own -> String = "Foo-own"
+end
+class Mid < Foo
+end
+class Sub < Mid
+  override def own -> String = "Sub-own"
+end
+class Other < Foo
+end
+extension Foo
+  def tj -> String = "Foo"
+  def to_s -> String = "Foos"
+end
+extension Sub
+  def tj -> String = "Sub"
+  def to_s -> String = "Subs"
+end
+extension Mid
+  def tk -> String = "Mid"
+end
+extension Foo
+  def tk -> String = "Fook"
+end
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+class Q[T] < P[T]
+end
+extension P[T <: String]
+  def inspect -> String = "Pi #{@v.size}"
+  def hash -> Int = @v.size
+  def ==(o: Object) -> Bool = @v.size == 1
+  def tj -> String = "Pstr #{@v.size}"
+end
+def up(q: Q[String]) -> P[String] = q
+qs = up(Q.new("s"))
+def f[A](v: A | P[String]) -> String = v.inspect
+def g[A](v: A | P[String]) -> Int = v.hash
+def i[A](v: A | P[String]) -> String = "#{v}"
+def j[A](v: A | P[String]) -> String = v.to_s
+puts i[Int](1), j[Int](2)
+puts f[P[Int]](P.new(1))

@@ -1,0 +1,9 @@
+def f(v: [Int, Int] | Enumerable[String]) -> Int = 1
+def f2(v: Enumerable[String] | [Int, Int]) -> Int = 1
+def f3(v: [Int, Int] | Array[String]) -> Int = 1
+def f4(v: [Int, Int] | Comparable[String]) -> Int = 1
+t: [Int, Int] = [1, 2]
+puts f(t)
+puts f2(t)
+puts f3(t)
+puts f4(t)

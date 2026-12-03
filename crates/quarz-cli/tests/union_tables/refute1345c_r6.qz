@@ -1,0 +1,39 @@
+class Cell[T]
+  @c: T
+  def initialize(@c: T); end
+  def with[R](&: (T) -> R) -> R = yield(@c)
+end
+class Foo
+  def initialize; end
+end
+class Sub < Foo
+end
+class Gen[T] < Foo
+  @v: T
+  def initialize(@v: T); end
+end
+extension Foo
+  def tag -> String = "Foo"
+  def to_s -> String = "Foos"
+end
+extension Sub
+  def tag -> String = "Sub"
+  def to_s -> String = "Subs"
+end
+class H
+  var @x: Sub | Foo | Nil
+  def initialize
+    @x = nil
+  end
+  def set(v: Sub | Foo) -> Void
+    @x = v
+  end
+  def x -> Sub | Foo | Nil = @x
+end
+def a(v: Array[Sub | Foo]) -> String = "#{v.map(&:tag)} #{v.map { |x| "#{x}" }} #{v.map(&:to_s)}"
+def b(v: Cell[Sub] | Cell[Foo]) -> String = v.with { |x| "#{x.tag} #{x} #{x.to_s}" }
+def c(v: Cell[Sub?] | Cell[Foo]) -> String = v.with { |x| "#{x&.tag} #{x}" }
+def d(v: Cell[Sub] | Cell[Foo] | Cell[Int]) -> String = v.with { |x| "#{x}" }
+def e(v: Cell[Gen[Int]] | Cell[Foo]) -> String = v.with { |x| "#{x.tag} #{x}" }
+def f(v: Cell[Gen[Int]] | Cell[Gen[String]] | Cell[Sub]) -> String = v.with { |x| "#{x.tag} #{x}" }
+puts b(Cell.new(Sub.new)), b(Cell[Foo].new(Sub.new)), c(Cell[Foo].new(Foo.new)), d(Cell.new(1)), e(Cell.new(Gen.new(1))), f(Cell.new(Gen.new("s")))

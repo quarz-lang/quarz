@@ -1,0 +1,28 @@
+class Cell[T]
+  @c: T
+  def initialize(@c: T); end
+  def c -> T = @c
+  def with(&: (T) -> String) -> String = yield(@c)
+end
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T]
+  def tj -> String = "P"
+end
+class Q[T] < P[T?]
+  @w: T
+  def initialize(@w: T)
+    super(nil)
+  end
+end
+extension Q[T <: String]
+  def tj -> String = "Q #{@w.size}"
+end
+def up(q: Q[String?]) -> P[String?] = q
+def cell(c: Cell[P[String?]]) -> Cell[P[String?]] = c
+def f(v: Cell[Q[String]] | Cell[P[String?]]) -> String = v.with { |x| x.tj }
+puts f(Cell.new(Q.new("abc")))
+n: String? = nil
+puts f(cell(Cell.new(up(Q[String?].new(n)))))

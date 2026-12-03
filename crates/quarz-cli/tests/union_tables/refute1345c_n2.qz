@@ -1,0 +1,3 @@
+def up(t: [Int, Int]) -> Enumerable[String] = t
+def tot(e: Enumerable[String]) -> Int = e.map { |s| s.size }.sum
+puts tot(up([1, 2]))
