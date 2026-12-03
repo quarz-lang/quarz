@@ -750,7 +750,11 @@ stricter, not unsound.
   the classes' own `==`, which the call by name dispatches to as the
   table does (`corpus/data.qz`).
   Out of range too: two members of one class (`Box[Int] |
-  Box[String]`: one entry, typed as the first), a program's module
+  Box[String]`: one entry, typed as the first), an array or a tuple
+  among the members (`[Int, Int] | [String, String, String] | Other`:
+  the record keys one entry for the class `Array`, typed as the first
+  such member, and the run time tests that class; matching a member to
+  the entry of its run-time class is for a later stage, quarz#1398), a program's module
   named in the receiver's type or a module's method in the table, a type
   parameter among the members (the checker keys its entry by its
   method's owner class, without arguments) or inside one (`Box[T] |

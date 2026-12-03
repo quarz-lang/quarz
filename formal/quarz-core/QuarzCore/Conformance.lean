@@ -1525,6 +1525,17 @@ def unionCall (T : Tables) (id : Nat) (name : String) (recvJ : Json) (recv : Opt
   -- here, or a table missing one would agree. A member no entry is
   -- typed as is the checker's table not covering the receiver, to the
   -- translator's reading: a disagreement to look at, not out of range.)
+  -- (An array or a tuple among the members or the entries: the checker's
+  -- record keys one entry for the class `Array`, typed as the first such
+  -- member, and the run time tests it by that class; to match a member
+  -- to the entry of its run-time class is a later stage, quarz#1398.
+  -- Before the coverage check, which would read the other tuples as
+  -- members without an entry.)
+  let elems : Atom → Bool := fun a => match a with
+    | .cls k _ => isElems k
+    | _ => false
+  if rty.any elems || atoms.any elems then
+    throw s!"a call of {name} on a union: an array or a tuple among the members"
   let rest := rty.filter fun b => !atoms.contains b
   unless rest.isEmpty do
     throw s!"disagree: the table of {name} has no entry for a member of its receiver's type"
