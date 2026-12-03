@@ -20,6 +20,9 @@ compound assignment's reader and writer on an attribute and an index
 `.:name`, and `&.`. A multiple assignment's writer (`o.v, z = 1, 2`) is
 not generated: the checker refuses an attribute target there ("unsupported
 target in multiple assignment"), so that category has no accepted program.
+The `ext` shape (two extensions' `tot` on `Array[Int] | Array[String]`) is
+refused everywhere by design ("cannot tell at run time which `tot` to
+call"): it stays to show that refusal.
 """
 import os
 import sys

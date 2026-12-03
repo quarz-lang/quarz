@@ -6,9 +6,12 @@
 /// The category of a call made by name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ByName {
-    /// The call is on a dead path: its node typed `Nothing` (`x && x.m`
-    /// with `x` narrowed to `Nil`, a call after `raise`, `&.` on `Nil`).
-    DeadContext,
+    /// The call is on a dead path, by the checker's records
+    /// (`FnBuilder::dead_call`, the one predicate): see `Dead`.
+    DeadContext(Dead),
+    /// The call's node has no type recorded, and it is on no dead path the
+    /// records show: unchecked for another reason, so not taken as dead.
+    Unchecked,
     /// A union receiver whose members answer with different methods
     /// (`Output::dynamic_calls`).
     Dynamic,
@@ -38,7 +41,10 @@ pub enum ByName {
 impl ByName {
     pub fn as_str(self) -> &'static str {
         match self {
-            ByName::DeadContext => "dead-context",
+            ByName::DeadContext(Dead::Inside) => "dead-context:inside-dead-call",
+            ByName::DeadContext(Dead::Recv) => "dead-context:receiver-nothing",
+            ByName::DeadContext(Dead::SafeNil) => "dead-context:safe-nav-on-nil",
+            ByName::Unchecked => "unchecked",
             ByName::Dynamic => "dynamic",
             ByName::Conflict => "conflict",
             ByName::Unresolved => "unresolved",
@@ -51,6 +57,18 @@ impl ByName {
             ByName::Other => "other",
         }
     }
+}
+
+/// Why a call is on a dead path, by the checker's records.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dead {
+    /// Inside a dead call: its arguments or its blocks.
+    Inside,
+    /// Its receiver typed `Nothing` (`x.m` with `x` narrowed to `Nil` in
+    /// `x && ...`, a block parameter of a dead call, `raise(..).m`).
+    Recv,
+    /// `x&.m` with `x` typed `Nil`: the call is never made.
+    SafeNil,
 }
 
 /// A site the lowering made, kept for `QUARZ_BY_NAME=strict`: the file's
