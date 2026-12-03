@@ -81,9 +81,11 @@ for f in "$here"/chain/*.qz; do
   while IFS= read -r e; do
     { cat "$tmp/defs.qz"; printf '%s\n' "$e"; } > "$tmp/model.qz"
     { cat "$tmp/defs.qz"; printf 'puts(%s)\n' "$e"; } > "$tmp/run.qz"
-    m=$("$quarz" check --tree "$tmp/model.qz" 2>/dev/null | "$conf" --run | head -1)
-    r=$(QUARZ_NO_CACHE=1 "$quarz" run "$tmp/run.qz" 2>&1 | head -1)
-    if [ -n "$m" ] && [ "$m" = "$r" ]; then
+    tree=$("$quarz" check --tree "$tmp/model.qz" 2>/dev/null)
+    m=$(printf '%s' "$tree" | "$conf" --run | head -1)
+    r=$(QUARZ_NO_CACHE=1 "$quarz" run "$tmp/run.qz" 2>&1 < /dev/null | head -1)
+    # (A case is a call by a table: the tree has one.)
+    if [ -n "$m" ] && [ "$m" = "$r" ] && ! printf '%s' "$tree" | grep -q '"union_calls": *{}'; then
       chain=$((chain + 1))
     else
       bad=$((bad + 1)); echo "${f#$root/}: $e: the model's chain gives ${m:-nothing}, the run $r"
@@ -91,6 +93,7 @@ for f in "$here"/chain/*.qz; do
   done < "$tmp/cases"
 done
 rm -rf "$tmp"
+[ "$chain" -gt 0 ] || { bad=$((bad + 1)); echo "chain: no case ran"; }
 echo "chain: $chain calls on a union receiver run the method the model's chain runs"
 # The run time's tests of arrays against the model's (README, what is
 # trusted): the program `elements qz` prints, run, must answer each test

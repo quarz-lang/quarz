@@ -1448,7 +1448,11 @@ def unionCall (T : Tables) (id : Nat) (name : String) (recvJ : Json) (recv : Opt
   -- (A value of a program's module's type: the chain's tests are class
   -- tests, out of range beside one as a written test is.)
   if let .ok rt := T.nodeTypes.getObjVal? (toString (← nat (← field recvJ "id"))) then
-    if T.namesModule rt then throw s!"a call of {name} on a union with a program's module"
+    if T.namesModule rt then throw s!"a call of {name} on a union naming a program's module"
+    -- (A type parameter inside a member, `Box[T] | Cat` in a generic
+    -- class: the model's test of `Box[T]` is not decided by the class.)
+    if (rt.compress.splitOn "\"param\"").length > 1 then
+      throw s!"a call of {name} on a union with a type parameter"
   -- (Two members of one class, `Box[Int] | Box[String]`: the table has
   -- one entry for the class, typed as the first member, where the run
   -- time's test is of the class for both.)
@@ -3477,8 +3481,6 @@ def program (j : Json) : M Program := do
         unless ((T.calls.getObjVal? (toString i)).toOption.bind fun c => (c.getObjValAs? String "t").toOption) ==
             some "method" do
           throw "a union receiver's table at a call that is not a method's"
-        -- (The calls the translation writes as the model's own forms
-        -- before it looks at the call's target.)
         -- (A comparison with `nil` keeps its own translation, written
         -- before the call's target is looked at: the model's test of
         -- `nil`, or, where a member's class defines `==`, a call by name

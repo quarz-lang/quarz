@@ -654,7 +654,9 @@ stricter, not unsound.
   - the chain ends in the run time's `TypeError`, which the model
     accepts anywhere, so the translator itself checks that every
     member of the receiver's type has its entry: a table without one
-    is a disagreement (`forged/union_table_entry_dropped.qz`);
+    is a disagreement (`forged/union_table_entry_dropped.qz`; not for
+    a table whose entries all name one method, where the run time
+    makes one call and no test);
   - a call the run time makes by name instead (`union_conflicts`) is
     out of range, and a table whose entries all name one method is a
     plain call of it, as at run time.
@@ -665,13 +667,15 @@ stricter, not unsound.
   table does (`corpus/data.qz`).
   Out of range too: two members of one class (`Box[Int] |
   Box[String]`: one entry, typed as the first), a program's module
-  among the members or a module's method in the table, a conditional extension's method in the table
+  named in the receiver's type or a module's method in the table, a
+  conditional extension's method in the table
   (`extension Q[T <: Int]`, `extension Box[Int]`: the model has an
   extension's method for every instantiation of its class, so whether
   it applies would not be checked; quarz#1344's first reproducer is
   one, in `targets/` until the model has a method-level bound), a type
-  parameter among the members (the checker
-  keys its entry by its method's owner class, without arguments), a
+  parameter among the members (the checker keys its entry by its
+  method's owner class, without arguments) or inside one (`Box[T] |
+  Cat` in a generic class), a
   built-in or generated method beside a program's in the table (a
   table of built-in methods only is a built-in call typed by its
   declaration, as before), a class method, a block, keyword arguments,

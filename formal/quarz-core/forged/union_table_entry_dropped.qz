@@ -1,5 +1,5 @@
 # forge: table drop
-# expect: disagrees
+# expect: disagrees: disagree: the table of g has no entry
 # The table of a call on a union receiver without its last entry: a
 # value of that member's class would pass no test and reach the run
 # time's `TypeError` in a program the checker accepted. The chain ends

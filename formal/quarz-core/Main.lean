@@ -22,13 +22,12 @@ def main (args : List String) : IO UInt32 := do
     if P.check then
       -- `--run`: what the program's top level evaluates to in the model,
       -- with built-in calls answering nothing (so only a program whose
-      -- last expression is a literal reached through the program's own
-      -- calls says anything): which method a call ran (README, `chain/`).
+      -- last expression is an `Int` literal reached through the
+      -- program's own calls says anything; the model's strings have no
+      -- contents): which method a call ran (README, `chain/`).
       if args.contains "--run" then
         match run P ⟨fun _ _ _ => none, fun _ _ _ => none⟩ 100000 with
         | .ok (.int n) _ => IO.println s!"{n}"
-        | .ok (.str x) _ => IO.println x
-        | .raised .. => IO.println "raised"
         | r => IO.println s!"no value: {repr r}"
         return 0
       IO.println "agrees"
