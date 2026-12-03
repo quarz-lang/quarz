@@ -37,5 +37,5 @@ def main (args : List String) : IO UInt32 := do
         IO.eprintln s!"a break out of the program: {repr P.main.body}"
         return 1
       | .timeout => pure ()
-  IO.println s!"{n} programs, {checked} checked ({inits} with a generated initialize, {boxes} with the boxes, {variance} variance scenarios, {bounded} calling a method with bounds of its own), {ended} of them ended; none stuck"
+  IO.println s!"{n} programs, {checked} checked ({inits} with a generated initialize, {boxes} with the boxes, {variance} variance scenarios, {bounded} with a call of a method with bounds of its own), {ended} of them ended; none stuck"
   return 0

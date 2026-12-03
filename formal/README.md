@@ -187,16 +187,24 @@ runs a method only by a call, by name). `run_sound`'s statement is as
 it was; `check` has the one conjunct more, which asks nothing of a
 method without bounds, and for a program without such methods each of
 the three places is what it was before (`Ctx.bounds_of_none`,
-`Program.resolve_of_no_bounds`, `Program.wfBounds_of_none`). Not in the
+`Program.resolve_of_no_bounds`, `Program.wfBounds_of_none`). The
+method's list stands in place of the class's, not beside it: a
+parameter it gives no bound, or a list shorter than the parameters,
+has `Object` for the body, so a translator restates the class's bounds
+in it. As for a class's bounds, one that is not closed or whose atoms
+take arguments is read as `Object`, by the body and by the call alike
+(never more assumed than checked); keeping such a method out of range
+is the translator's. Not in the
 model: bounds naming a parameter, a variant class's method with
 bounds (for a covariant parameter the object's argument is below the
 checked one, so it may be added, not proved here; for a
 contravariant one it is above, so never), an exact
 argument (`extension Box[Animal]`, which is a lower and an upper
 bound). A method's own type parameters, when the model has them
-(quarz#1388), are to be numbered after the class's, their bounds
-following the class's in the same list: checked at the call, assumed
-in the body, as here. (The narrowing rules above compare without
+(quarz#1388), are to be numbered after the class's, with their bounds
+in a list of their own (they need neither the invariance nor the
+unique name asked here): checked at the call, assumed in the body, as
+here. (The narrowing rules above compare without
 bounds, a method's own included.)
 A union bound is compared atom by atom (a `T` is below `X | Y` when the
 whole bound is below `X`, or below `Y`), as the Rust checker does. The variance

@@ -336,6 +336,8 @@ partial def genBox : Nat → Gen Expr
        (2, pure (.seq (.assign "ib" (.new 6 [] [.int 2]))
          (.assign "x" (.call (.var "ib" [.cls 6 []]) "inc" [])))),
        (1, pure (.assign "x" (.call (.var "bs" [.cls 5 [[.str]]]) "inc" []))),
+       (3, pure (.seq (.assign "bs" (.new 5 [[.str]] [.str "s"]))
+         (.assign "x" (.call (.var "bs" [.cls 5 [[.str]]]) "inc" [])))),
        (1, pure (.assign "x" (.call (.var "bi" [.cls 5 [[.int]]]) "put" [.int 3]))),
        (1, pure (.call (.var "bs" [.cls 5 [[.str]]]) "put" [.str "q"])),
        (1, pure (.call (.var "bs" [.cls 5 [[.str]]]) "put" [.int 1])),

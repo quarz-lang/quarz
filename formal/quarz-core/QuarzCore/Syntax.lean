@@ -110,9 +110,9 @@ structure Method where
   method runs, in place of the class's (a conditional extension's
   method: `extension Box[T <: Int]`). A call of the method checks them
   on the receiver's arguments (`Program.boundsOkAt`); the body assumes
-  them (`Ctx.bounds`). `none`: the class's bounds. (A method's own type
-  parameters, when the model has them, are to be numbered after the
-  class's, their bounds following the class's here.) -/
+  them (`Ctx.bounds`). `none`: the class's bounds. (These are
+  about the class's parameters only; a method's own type parameters,
+  when the model has them, get their bounds in a field of their own.) -/
   bounds : Option (List Ty) := none
   deriving Repr, Inhabited
 
