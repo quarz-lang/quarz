@@ -1,0 +1,17 @@
+# A class-tested table keys a tuple member by the class a run-time test
+# sees, its `Array` (#1344, #1398): the entry is tested by that class,
+# never by the tuple's length, so every array reaches it, a tuple of
+# another length too, and one entry serves a tuple beside an `Array[T]`
+# member. On main, `f(["a", "b", "c"])` failed: "an Array is not a
+# receiver `size` was checked for".
+class Other
+  def size -> Int = 7
+end
+def f(v: [Int, Int] | [String, String, String] | Other) -> Int = v.size
+puts f([1, 2])
+puts f(Other.new)
+puts f(["a", "b", "c"])
+def g(v: [Int, Int] | Array[String] | Other) -> Int = v.size
+puts g([1, 2])
+puts g(["a", "b", "c", "d"])
+puts g(Other.new)

@@ -8148,6 +8148,14 @@ fn a_union_call_is_refused_where_its_class_tests_cannot_tell() {
         "extension Proc\n  def tj -> String = \"proc\"\nend\nextension Object\n  def tj -> String = \"object\"\nend\ndef i[A](v: ((Int) -> Int) | A) -> String = v.tj\n",
         "may be of any class within its bounds",
     );
+    // (A tuple member's entry is tested by its class, #1398: every array
+    // reaches it, so a module entry after it sees none, and an
+    // `Enumerable[String]` holding an `Array[String]` would take the
+    // tuple's `Array` method: refused.)
+    err(
+        "extension Array[T]\n  def tj -> String = \"A\"\nend\nextension Enumerable[T <: String]\n  def tj -> String = \"ES\"\nend\ndef f(v: Enumerable[String] | [Int, Int]) -> String = v.tj\n",
+        "cannot tell at run time which `tj` to call",
+    );
     ok("extension String\n  def blank? -> Bool = empty?\nend\nextension Array[T]\n  def blank? -> Bool = empty?\nend\ndef b(x: String | Array[Int]) -> Bool = x.blank?\n");
     ok("class Box[T]\n  @v: T\n  def initialize(@v: T); end\nend\nclass IntBox < Box[Int]\n  def initialize; super(1); end\nend\nextension Box[T]\n  def tag -> String = \"box\"\nend\nextension IntBox\n  def tag -> String = \"intbox\"\nend\ndef f(v: Box[String] | IntBox) -> String = v.tag\n");
 }
@@ -8203,6 +8211,41 @@ fn every_class_tested_table_goes_through_the_rule() {
         }
     }
     assert!(stray.is_empty(), "{stray:?}");
+    // The lowering reads the record as it is: an entry is tested by the
+    // class the record keys it by (`dispatch_type` through
+    // `World::runtime_reading`, #1398), and the table is walked in the
+    // record's order (`subclasses_first`'s), never sorted again: the order
+    // and the tests #1344's rule reasons about are the ones that run.
+    let lower = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../quarz-lower/src/func.rs"
+    ))
+    .unwrap();
+    let body = |name: &str| -> String {
+        let at = lower
+            .find(&format!("fn {name}("))
+            .unwrap_or_else(|| panic!("fn {name}"));
+        let rest = &lower[at..];
+        let end = rest[1..].find("\n    fn ").map_or(rest.len(), |e| e + 1);
+        rest[..end].to_string()
+    };
+    assert!(
+        body("dispatch_type").contains("runtime_reading"),
+        "dispatch_type"
+    );
+    for reader in ["emit_call_by", "varied_table"] {
+        let b = body(reader);
+        assert!(
+            b.contains("dispatch_type("),
+            "{reader} tests by dispatch_type"
+        );
+        // (`methods.sort_unstable()` in `emit_call_by` only asks whether
+        // the entries share one method; the table itself is not sorted.)
+        assert!(
+            !b.contains("table.sort") && !b.contains("subclasses_first"),
+            "{reader} keeps the record's order"
+        );
+    }
     assert_eq!(src.matches("fn note_interp_to_s(").count(), 1);
     assert_eq!(
         src.matches("self.note_interp_to_s(").count(),

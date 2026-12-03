@@ -3888,7 +3888,12 @@ impl<'a> FnBuilder<'a> {
                 _ => RtType::ClassObject,
             },
             Type::ClassObject(of, _) if *of != b.object => RtType::ClassOf(*of),
-            t => rt_type(t),
+            // (By the class the checker's record keys the entry by, as a
+            // run-time class test sees it: a tuple is its `Array`, never
+            // tested by its length, #1398. Every value of the entry's class
+            // goes to the entry, which #1344's rule reads its narrowing
+            // from.)
+            t => rt_type(&self.world.runtime_reading(t)),
         }
     }
 
