@@ -38,7 +38,8 @@ for f in "$here"/known/*.qz; do
 done
 # targets/: one program per kind of type a run-time test can name (README,
 # the allow-list), each saying on its first line what the translator must
-# answer: `agrees`, or the reason it is out of range.
+# answer: `agrees`, or the reason it is out of range. (And programs kept
+# whole for a later stage, with the reason they are out of range now.)
 for f in "$here"/targets/*.qz; do
   want=$(sed -n '1s/^# expect: //p' "$f")
   r=$("$quarz" check --tree "$f" 2>/dev/null | "$conf" | head -1)
