@@ -4120,6 +4120,152 @@ fn closures_that_may_run_later_in_more_places() {
     );
 }
 
+/// #1399: a body a `retry` runs again is checked as a loop's body: what
+/// it and its clauses assign is widened before it. Over where the local is
+/// assigned (the body, the clause, an inner `begin`'s `ensure`, a `while`
+/// in the body, a field in `initialize`) × where it is read (the body's
+/// start, the clause, `else`, `ensure`, after the `begin`), the read
+/// `y: Nil = x` is refused wherever an earlier run may have assigned an
+/// `A`; without the `retry` the body's start still sees `nil`.
+#[test]
+fn a_retried_body_widens_what_it_assigns() {
+    let assigns = [
+        ("x = A.new\n", ""),
+        ("", "x = A.new\n"),
+        ("begin\np 1\nensure\nx = A.new\nend\n", ""),
+        ("m = 0\nwhile m < 1\nm += 1\nx = A.new\nend\n", ""),
+    ];
+    for (in_body, in_clause) in assigns {
+        let prog = |read_start: &str, read_clause: &str, retry: &str| {
+            format!(
+                "class A\nend\ndef f -> Int\nx: A? = nil\nn = 0\nbegin\nn += 1\n{read_start}{in_body}raise \"e\" if n < 2\nrescue\n{read_clause}{in_clause}{retry}\nend\n0\nend\n"
+            )
+        };
+        let read = "y: Nil = x\n";
+        // At the body's start: refused only because of the retry.
+        err(&prog(read, "", "retry"), "Nil");
+        ok(&prog(read, "", "p 0"));
+    }
+    // In the clause, after an assignment in the clause on an earlier run.
+    err(
+        "class A\nend\ndef f -> Int\nx: A? = nil\nn = 0\nbegin\nn += 1\nraise \"e\" if n < 3\nrescue\ny: Nil = x\nx = A.new\nretry\nend\n0\nend\n",
+        "Nil",
+    );
+    ok("class A\nend\ndef f -> Int\nx: A? = nil\nn = 0\nbegin\nn += 1\nraise \"e\" if n < 3\nrescue\ny: Nil = x\nx = A.new\nend\n0\nend\n");
+    // In `else`, `ensure` and after the `begin`, assigned only in the
+    // clause: a later run's body ends normally with what an earlier
+    // clause assigned.
+    for (read_else, read_ensure, read_after) in [
+        ("y: Nil = x\n", "", ""),
+        ("", "y: Nil = x\n", ""),
+        ("", "", "y: Nil = x\n"),
+    ] {
+        let prog = |retry: &str| {
+            format!(
+                "class A\nend\ndef f -> Int\nx: A? = nil\nn = 0\nbegin\nn += 1\nraise \"e\" if n < 2\nrescue\nx = A.new\n{retry}\nelse\n{read_else}p 1\nensure\n{read_ensure}p 2\nend\n{read_after}0\nend\n"
+            )
+        };
+        err(&prog("retry"), "Nil");
+    }
+    // `else` without the retry: the clause did not run before it.
+    ok("class A\nend\ndef f -> Int\nx: A? = nil\nn = 0\nbegin\nn += 1\nraise \"e\" if n < 2\nrescue\nx = A.new\nelse\ny: Nil = x\nend\n0\nend\n");
+    // A field `initialize` assigns, read at the body's start.
+    err(
+        "class A\nend\nclass C\n  @x: A?\n  def initialize\n    @x = nil\n    n = 0\n    begin\n      n += 1\n      y: Nil = @x\n      @x = A.new\n      raise \"e\" if n < 2\n    rescue\n      retry\n    end\n  end\nend\n",
+        "Nil",
+    );
+    // #1406: the walk sees every assignment, wherever it sits: in a method
+    // reference's receiver, a pattern's pin, value or range, `expr in pat`,
+    // an assignment target's receiver; a field rebound by a bang. A
+    // `retry` hidden there is seen too. The same walk serves loops,
+    // blocks, lambdas and what `rescue`/`ensure` see after the body.
+    let pre = "class A\n  def take(n: Int) -> String = \"A:#{n}\"\nend\ndef keep(a: A) -> A = a\ndef idb(b: Int, z: Nil) -> Int = b\nclass H\n  var @v: Int = 0\n  attr_accessor :v\nend\ndef hold(a: A) -> H = H.new\n";
+    let read = "z = x || 5\ns += z + 1\n";
+    let refused = "undefined method `+`";
+    for assign in [
+        "g = keep(x = A.new).:take\n",
+        "case 1\nin ^((x = A.new; 1)) then p :one\nelse p :other\nend\n",
+        "ok = 1 in ^((x = A.new; 1))\n",
+        "hold(x = A.new).v = 1\n",
+        "hold(x = A.new).v, k = 1, 2\n",
+    ] {
+        // Retried.
+        err(
+            &format!("{pre}def f -> Int\nx: A? = nil\nn = 0\ns = 0\nbegin\nn += 1\n{read}{assign}raise \"e\" if n < 2\nrescue\nretry\nend\ns\nend\n"),
+            refused,
+        );
+        // A loop's body.
+        err(
+            &format!("{pre}def f -> Int\nx: A? = nil\nn = 0\ns = 0\nwhile n < 2\nn += 1\n{read}{assign}end\ns\nend\n"),
+            refused,
+        );
+        // A block called again.
+        err(
+            &format!(
+                "{pre}def f -> Int\nx: A? = nil\ns = 0\n2.times do\n{read}{assign}end\ns\nend\n"
+            ),
+            refused,
+        );
+        // A rescue clause after the body assigned.
+        err(
+            &format!("{pre}def f -> Int\nx: A | Int = 1\ns = 0\nbegin\n{assign}raise \"b\"\nrescue\ns += x + 1\nend\ns\nend\n"),
+            refused,
+        );
+    }
+    // A `retry` hidden in a method reference's receiver.
+    err(
+        &format!("{pre}def f -> Int\nx: A? = nil\nn = 0\ns = 0\nbegin\nn += 1\n{read}x = A.new\nraise \"e\" if n < 2\nrescue\ng = idb(1, retry).:to_s\nend\ns\nend\n"),
+        refused,
+    );
+    // A field rebound by a bang, retried and in a loop.
+    for (open, close) in [
+        ("begin\n", "raise \"e\" if n < 2\nrescue\nretry\nend\n"),
+        ("while n < 2\n", "end\n"),
+    ] {
+        err(
+            &format!("extension Int\n  def flip -> Int | String = \"s\"\nend\nclass C\n  @x: Int | String\n  @s: Int\n  def initialize\n    @x = 1\n    n = 0\n    s = 0\n    {open}n += 1\n    s += @x + 1\n    @x.flip!\n    {close}    @s = s\n  end\nend\n"),
+            "expects String but found Int",
+        );
+    }
+    // What a `case/in` arm's pattern binds is the arm's own (docs/01
+    // §11): it assigns no outer local, so nothing is widened for it.
+    // (#1406's review: r04, r06, r07.)
+    for arm in [
+        "case A.new\nin A => x then p 1\nend\n",
+        "case [A.new]\nin [x] then p 1\nelse p 0\nend\n",
+        "case {k: A.new}\nin {k: x} then p 1\nelse p 0\nend\n",
+    ] {
+        ok(&format!("{pre}def f -> Int\nx: A? = nil\nn = 0\ns = 0\nbegin\nn += 1\n{read}{arm}raise \"e\" if n < 2\nrescue\nretry\nend\ns\nend\n"));
+    }
+    // A lambda's keyword-only parameter default runs when it is called:
+    // an assignment there is seen (the one default a procedure may take).
+    err(
+        &format!("{pre}def f -> Int\nx: A? = nil\ns = 0\n2.times do\n{read}g = ->(*, k: Int = (x = A.new; 1)) {{ k }}\ng.call\nend\ns\nend\n"),
+        refused,
+    );
+    // A field's own `foo!` (its type has it) rebinds nothing, in
+    // `initialize` or elsewhere; nor does any bang outside `initialize`,
+    // where a field cannot be assigned (#1406's review: g01, g02, g03).
+    ok("class Out\n  var @n: Int\n  def initialize; @n = 0; end\n  def write!(s: String) -> Int\n    @n += s.size\n    @n\n  end\n  def n -> Int = @n\nend\nclass Log\n  @out: Out?\n  @items: Array[String]\n  def initialize(out: Out?, items: Array[String])\n    @out = out\n    @items = items\n  end\n  def flush -> Int\n    if @out\n      @items.each { |i| @out.write!(i) }\n      return @out.n\n    end\n    0\n  end\n  def flush2 -> Int\n    return 0 if @out.nil?\n    i = 0\n    while i < @items.size\n      @out.write!(@items[i])\n      i += 1\n    end\n    @out.n\n  end\n  def ok? -> Bool = !@out.nil? && @out.write!(\"x\") > 0 && @out.n > 0\nend\np Log.new(Out.new, [\"a\", \"bc\"]).flush\np Log.new(Out.new, [\"a\", \"bc\"]).flush2\np Log.new(Out.new, [\"a\", \"bc\"]).ok?\np Log.new(nil, [\"a\"]).flush\n");
+    ok("class Out\n  var @n: Int\n  def initialize; @n = 0; end\n  def write!(s: String) -> Int\n    @n += s.size\n    @n\n  end\n  def n -> Int = @n\nend\nclass Log\n  @out: Out?\n  def initialize(out: Out?, items: Array[String])\n    @out = out\n    if @out\n      items.each { |i| @out.write!(i) }\n      p @out.n\n    end\n  end\nend\nLog.new(Out.new, [\"a\", \"bc\"])\n");
+    ok("class Out\n  var @n: Int\n  def initialize; @n = 0; end\n  def write!(s: String) -> Int\n    @n += s.size\n    @n\n  end\n  def n -> Int = @n\nend\ndef flush(out0: Out?, items: Array[String]) -> Int\n  out = out0\n  return 0 if out.nil?\n  items.each { |i| out.write!(i) }\n  out.n\nend\np flush(Out.new, [\"a\", \"bc\"])\n");
+    // The cost, as for a loop: a retried body widens to the declared type,
+    // so a nilable local assigned there is nilable at the body's start
+    // (declare it `x: A`, or test it before use).
+    err(
+        "class A\n  def take(n: Int) -> String = \"A:#{n}\"\nend\ndef f -> Int\nx: A? = A.new\nn = 0\nbegin\nn += 1\np x.take(n)\nraise \"e\" if n < 2\nrescue\nx = A.new\nretry\nend\nn\nend\n",
+        "undefined method `take` for Nil",
+    );
+    ok("class A\n  def take(n: Int) -> String = \"A:#{n}\"\nend\ndef f -> Int\nx: A = A.new\nn = 0\nbegin\nn += 1\np x.take(n)\nraise \"e\" if n < 2\nrescue\nx = A.new\nretry\nend\nn\nend\n");
+    // A `retry` of an inner `begin` runs the inner body again, not the
+    // outer: the outer body's assignment before it is not an earlier run.
+    ok("class A\nend\ndef f -> Int\nx: A? = nil\nn = 0\nbegin\ny: Nil = x\nx = A.new\nbegin\nn += 1\nraise \"e\" if n < 2\nrescue\nretry\nend\nend\n0\nend\n");
+    err(
+        "class A\nend\ndef f -> Int\nx: A? = nil\nn = 0\nbegin\nbegin\nn += 1\ny: Nil = x\nraise \"e\" if n < 2\nrescue\nx = A.new\nretry\nend\nend\n0\nend\n",
+        "Nil",
+    );
+}
+
 #[test]
 fn inheritance_cycles_are_errors() {
     err(

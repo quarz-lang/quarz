@@ -876,6 +876,12 @@ struct Assigned {
     /// The fields assigned (`@x = v`), and whether a `super` was seen
     /// (in `initialize`, it assigns the inherited fields).
     ivars: HashSet<String>,
+    /// The fields a bang is called on (`@x.foo!`), with the method: an
+    /// assignment only in `initialize`, the one place a field is assigned
+    /// (elsewhere an immutable field cannot be rebound and a `var` field is
+    /// never narrowed), and only when the field's type has no `foo!`;
+    /// read with `Checker::fields_assigned`.
+    ivar_bangs: Vec<(String, String)>,
     supers: bool,
     /// Where the first `super` is (`Checker::first_super`).
     super_span: Option<Span>,
@@ -985,6 +991,14 @@ impl Assigned {
                 .map(|p| a.counts.get(p).copied().unwrap_or(0))
                 .collect();
             let bangs = a.bangs.len();
+            // (A keyword-only parameter's default runs when the block
+            // does, in its scope; no other parameter takes one, the
+            // parser's `refuse_defaults`.)
+            for p in &block.params.list {
+                if let Some(d) = &p.default {
+                    Checker::assigned_names_expr(d, a);
+                }
+            }
             Checker::assigned_names_scope(&block.body, a);
             for (p, before) in params.iter().zip(counts) {
                 if a.counts.get(p).copied().unwrap_or(0) > before
@@ -6727,12 +6741,7 @@ impl Checker {
                     LValue::IVar(name) => {
                         out.ivars.insert(name.clone());
                     }
-                    LValue::Attr { recv, .. } => Self::assigned_names_expr(recv, out),
-                    LValue::Index { recv, args } => {
-                        Self::assigned_names_expr(recv, out);
-                        Self::assigned_names_args(args, out);
-                    }
-                    _ => {}
+                    target => Self::assigned_names_lvalue(target, out),
                 }
                 Self::assigned_names_expr(value, out);
             }
@@ -6745,8 +6754,11 @@ impl Checker {
                         | MultiTarget::Splat(Some(LValue::IVar(name))) => {
                             out.ivars.insert(name.clone());
                         }
+                        MultiTarget::Single(t) | MultiTarget::Splat(Some(t)) => {
+                            Checker::assigned_names_lvalue(t, out)
+                        }
+                        MultiTarget::Splat(None) => {}
                         MultiTarget::Nested(ts) => ts.iter().for_each(|t| collect(t, out)),
-                        _ => {}
                     }
                 }
                 targets.iter().for_each(|t| collect(t, out));
@@ -6772,12 +6784,21 @@ impl Checker {
                     Self::assigned_names_expr(r, out);
                     // `x.foo!` rebinds `x` when its type has no `foo!`.
                     if call.name.ends_with('!') && call.name != "!=" {
-                        if let ExprKind::Local(name) = &r.kind {
-                            out.bangs.push((name.clone(), call.name.clone()));
-                            out.note_escaping(name);
-                            if out.repeat > 0 {
-                                out.repeated.insert(name.clone());
+                        match &r.kind {
+                            ExprKind::Local(name) => {
+                                out.bangs.push((name.clone(), call.name.clone()));
+                                out.note_escaping(name);
+                                if out.repeat > 0 {
+                                    out.repeated.insert(name.clone());
+                                }
                             }
+                            // `@x.foo!` may rebind the field `@x` in
+                            // `initialize` (#1406), when the field's type
+                            // has no `foo!` (`Checker::fields_assigned`).
+                            ExprKind::IVar(name) => {
+                                out.ivar_bangs.push((name.clone(), call.name.clone()));
+                            }
+                            _ => {}
                         }
                     }
                 }
@@ -6833,13 +6854,29 @@ impl Checker {
             CaseIn { subject, arms, els } => {
                 Self::assigned_names_expr(subject, out);
                 for a in arms {
+                    // (Its values and pins run where the `case` is.)
+                    Self::assigned_names_pattern_exprs(&a.pattern, out);
                     let mut bound = HashSet::default();
                     Self::pattern_names(&a.pattern, &mut bound);
-                    bound.iter().for_each(|n| out.add(n));
-                    if let Some(g) = &a.guard {
-                        Self::assigned_names_expr(&g.cond, out);
+                    let mut bound: Vec<String> = bound.into_iter().collect();
+                    bound.sort();
+                    let mut arm = |out: &mut Assigned| {
+                        bound.iter().for_each(|n| out.add(n));
+                        if let Some(g) = &a.guard {
+                            Self::assigned_names_expr(&g.cond, out);
+                        }
+                        Self::assigned_names_scope(&a.body, out);
+                    };
+                    // (What the arm's pattern binds is the arm's own,
+                    // shadowing an outer local of the name, docs/01 §11:
+                    // the walk for `widen_assigned` leaves it out, as a
+                    // rescue clause's variable; every other walk keeps what
+                    // it learns by name, `assigned_names_scope`.)
+                    if out.widening {
+                        out.scoped_all(&bound, &mut arm);
+                    } else {
+                        arm(out);
                     }
-                    Self::assigned_names_scope(&a.body, out);
                 }
                 if let Some(els) = els {
                     Self::assigned_names(els, out);
@@ -6921,20 +6958,108 @@ impl Checker {
             }
             MatchPattern { value, pattern, .. } => {
                 Self::assigned_names_expr(value, out);
-                let mut bound = HashSet::default();
-                Self::pattern_names(pattern, &mut bound);
-                bound.iter().for_each(|n| out.add(n));
+                Self::assigned_names_pattern(pattern, out);
             }
             Str(parts) | DSymbol(parts) | Regexp { parts, .. } => {
                 for p in parts {
-                    if let StrPart::Interp(x) = p {
-                        Self::assigned_names_expr(x, out);
+                    match p {
+                        StrPart::Interp(x) => Self::assigned_names_expr(x, out),
+                        StrPart::Lit(_) => {}
                     }
                 }
             }
+            MethodRef { recv, .. } => Self::assigned_names_expr(recv, out),
+            ConstAssign { value, .. } => Self::assigned_names_expr(value, out),
             Retry => out.retries = true,
-            _ => {}
+            Return(None) | Break(None) | Next(None) => {}
+            // Nothing to run (a literal, a name read), or a declaration,
+            // whose bodies run elsewhere. (No catch-all arm: a new kind of
+            // expression is placed here or walked, #1406.)
+            Nil
+            | True
+            | False
+            | SelfRef
+            | Int(_)
+            | Float(_)
+            | Bytes(_)
+            | Symbol(_)
+            | Magic(_)
+            | Local(_)
+            | IVar(_)
+            | Const(_)
+            | TypeApp(_)
+            | ClassDef(_)
+            | ModuleDef(_)
+            | DataDef(_)
+            | EnumDef(_)
+            | ExtensionDef(_)
+            | MethodDef(_)
+            | FieldDecl(_)
+            | AttrDecl { .. }
+            | Mixin { .. }
+            | Visibility { .. }
+            | Alias { .. }
+            | TypeAlias { .. }
+            | Using(_)
+            | Require { .. }
+            | Extern { .. } => {}
         }
+    }
+
+    /// An assignment target's own expressions (a receiver, an index's
+    /// arguments); what it assigns is the caller's.
+    fn assigned_names_lvalue(t: &LValue, out: &mut Assigned) {
+        match t {
+            LValue::Attr { recv, .. } => Self::assigned_names_expr(recv, out),
+            LValue::Index { recv, args } => {
+                Self::assigned_names_expr(recv, out);
+                Self::assigned_names_args(args, out);
+            }
+            LValue::Local { .. } | LValue::IVar(_) | LValue::Const(_) => {}
+        }
+    }
+
+    /// What `expr in pattern` / `expr => pattern` binds (into the
+    /// enclosing scope, docs/01 §11), and what the expressions in the
+    /// pattern assign, #1406.
+    fn assigned_names_pattern(p: &Pattern, out: &mut Assigned) {
+        let mut bound = HashSet::default();
+        Self::pattern_names(p, &mut bound);
+        bound.iter().for_each(|n| out.add(n));
+        Self::assigned_names_pattern_exprs(p, out);
+    }
+
+    /// What the expressions in a pattern assign (a value, a pin, a range's
+    /// bounds run when it is tested), #1406.
+    fn assigned_names_pattern_exprs(p: &Pattern, out: &mut Assigned) {
+        fn exprs(p: &Pattern, out: &mut Assigned) {
+            let array = |a: &ArrayPattern, out: &mut Assigned| {
+                a.pre.iter().chain(&a.post).for_each(|p| exprs(p, out))
+            };
+            let hash = |h: &HashPattern, out: &mut Assigned| {
+                h.pairs
+                    .iter()
+                    .filter_map(|pair| pair.pattern.as_ref())
+                    .for_each(|p| exprs(p, out))
+            };
+            match &p.kind {
+                PatternKind::Value(x) | PatternKind::Pin(x) => Checker::assigned_names_expr(x, out),
+                PatternKind::Range { lo, hi, .. } => {
+                    for x in [lo, hi].into_iter().flatten() {
+                        Checker::assigned_names_expr(x, out);
+                    }
+                }
+                PatternKind::Capture(p, _) => exprs(p, out),
+                PatternKind::Alt(ps) => ps.iter().for_each(|p| exprs(p, out)),
+                PatternKind::ConstArray(_, a) => array(a, out),
+                PatternKind::Array(a) => array(a, out),
+                PatternKind::ConstHash(_, h) => hash(h, out),
+                PatternKind::Hash(h) => hash(h, out),
+                PatternKind::Find { middle, .. } => middle.iter().for_each(|p| exprs(p, out)),
+                PatternKind::Bind(_) | PatternKind::Const(_) => {}
+            }
+        }
+        exprs(p, out);
     }
 
     /// Whether `body` calls `new` with no receiver, outside its blocks and
@@ -7060,14 +7185,49 @@ impl Checker {
     /// not narrowed from here on; a `super` there assigns the inherited
     /// ones.
     fn widen_fields(&mut self, assigned: &Assigned) {
-        for name in &assigned.ivars {
-            self.env.ivar_narrow.remove(name);
+        for name in self.fields_assigned(assigned) {
+            self.env.ivar_narrow.remove(&name);
         }
         if assigned.supers && self.env.in_initialize {
             for name in self.inherited_fields() {
                 self.env.ivar_narrow.remove(&name);
             }
         }
+    }
+
+    /// The fields the code scanned into `assigned` may assign: those it
+    /// assigns, and in `initialize` those a bang rebinds (the field's type
+    /// has no such method, as `bang_may_assign` decides for a local).
+    fn fields_assigned(&self, assigned: &Assigned) -> HashSet<String> {
+        let mut out = assigned.ivars.clone();
+        if self.env.in_initialize {
+            for (name, method) in &assigned.ivar_bangs {
+                if self.field_bang_may_assign(name, method) {
+                    out.insert(name.clone());
+                }
+            }
+        }
+        out
+    }
+
+    /// `bang_may_assign` for a field of the class being checked: whether
+    /// some member of its declared type (not `nil`) has no `method`.
+    fn field_bang_may_assign(&self, name: &str, method: &str) -> bool {
+        let Some(cid) = self.env.class_id else {
+            return true;
+        };
+        let Some((field, _)) = self.world.find_field(cid, name) else {
+            return true;
+        };
+        let t = self.infer.resolve(&field.ty);
+        let members = match &t {
+            Type::Union(ms) => ms.clone(),
+            t => vec![t.clone()],
+        };
+        let nil = self.world.nil();
+        members
+            .iter()
+            .any(|m| *m != nil && self.world.lookup_methods(m, method).is_empty())
     }
 
     /// The names of the fields the current method's owner inherits (which
@@ -7102,14 +7262,15 @@ impl Checker {
         } else {
             Vec::new()
         };
-        if assigned.names.is_empty() && assigned.ivars.is_empty() && inherited.is_empty() {
+        let fields = self.fields_assigned(&assigned);
+        if assigned.names.is_empty() && fields.is_empty() && inherited.is_empty() {
             return facts;
         }
         facts
             .into_iter()
             .filter(|(key, _)| match key {
                 VarKey::Local(n) => !assigned.names.contains(n),
-                VarKey::IVar(n) => !assigned.ivars.contains(n) && !inherited.contains(n),
+                VarKey::IVar(n) => !fields.contains(n) && !inherited.contains(n),
             })
             .collect()
     }
@@ -9968,14 +10129,23 @@ impl Checker {
         let ensures = block.ensure.as_ref().is_some_and(|e| {
             let mut assigned = Assigned::default();
             Self::assigned_names(e, &mut assigned);
+            // (Fields too, #1406's review: a `break` through it leaves
+            // with what it assigns to them as well.)
             !assigned.names.is_empty()
+                || !self.fields_assigned(&assigned).is_empty()
                 || assigned
                     .bangs
                     .iter()
                     .any(|(name, method)| self.bang_may_assign(name, method))
         }) as u32;
         self.env.loop_exits.ensures += ensures;
-        // A body a rescue retries runs again, as a loop's does.
+        // A body a rescue retries runs again, as a loop's does: what the
+        // body and its clauses assign is widened before the body, as a
+        // loop's body is (`widen_assigned`; a clause's own variable is not
+        // the outer local), and closures made there are prescanned (#1399).
+        // (`mentions_retry` also sees a `retry` of a `begin` nested in a
+        // clause, which retries that one: this one is then widened too,
+        // which only narrows less.)
         if block.rescues.iter().any(|r| Self::mentions_retry(&r.body)) {
             self.prescan_repeated(
                 block
@@ -9984,6 +10154,10 @@ impl Checker {
                     .chain(block.rescues.iter().flat_map(|r| r.body.iter())),
                 false,
             );
+            self.widen_assigned(&block.body);
+            for r in &block.rescues {
+                self.widen_assigned_except(&r.body, r.var.as_deref());
+            }
         }
         let before = self.snapshot();
         let bt = self.check_body(&block.body, expected);
