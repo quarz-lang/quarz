@@ -1,0 +1,17 @@
+# Two class values a class may be both are not "never equal" (#1380): a
+# `Type[M]` and a `Type[C]` both hold `D < C`, which includes `M`. The
+# comparison and `as` to a tuple of them run as the values say.
+module M
+end
+class C
+  def initialize; end
+end
+class D < C
+  include M
+end
+def eq(a: Type[M], b: Type[C]) -> Bool = a == b
+p eq(D, D)
+p eq(D, C)
+type TC = [Type[C], Int]
+def g(v: [Type[M], Int]) -> Object = v.as(TC)
+p g([D, 1])

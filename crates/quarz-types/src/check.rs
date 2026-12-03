@@ -20506,12 +20506,7 @@ impl Checker {
                     || self.world.class_is_a(*id, self.world.builtin.class_)
             }
             _ => match (class_of(m), class_of(t)) {
-                (Some(mc), Some(tc)) => {
-                    self.world.class_is_a(mc, tc)
-                        || self.world.class_is_a(tc, mc)
-                        || self.world.class(mc).kind == ClassKind::Module
-                        || self.world.class(tc).kind == ClassKind::Module
-                }
+                (Some(mc), Some(tc)) => self.world.classes_may_meet(mc, tc),
                 _ => false,
             },
         }

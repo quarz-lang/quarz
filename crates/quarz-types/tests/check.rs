@@ -2419,6 +2419,44 @@ fn a_test_lets_in_a_member_whose_elements_may_pass_it() {
     );
 }
 
+/// #1380: `World::may_equal` answers "may" for two class values a class may
+/// be both (one inherits from the other, or one is a module a subclass may
+/// include, `World::classes_may_meet`). Its readers here: `==`'s "never
+/// equal", `as`'s "always raise", and a test's yes side (`split_by_type`).
+/// (`when` does not judge a class-value pattern, `never_taken`. Ranges are
+/// #1418's.)
+#[test]
+fn class_values_meeting_in_a_subclass_may_be_equal() {
+    let decls = "module M\nend\nmodule N\nend\nmodule Lone\nend\nclass C\n  def initialize; end\nend\nclass D < C\n  include M\nend\nclass E\n  def initialize; end\nend\nclass Us\n  def initialize; end\n  def only -> Int = 1\nend\n";
+    let never = "they are never equal";
+    // (left, right, may hold one value)
+    for (a, b, may) in [
+        ("Type[M]", "Type[C]", true),
+        ("Type[C]", "Type[D]", true),
+        ("Type[M]", "Type[N]", true),
+        // Open-world: a module no class includes with `C` still may.
+        ("Type[Lone]", "Type[C]", true),
+        ("Type[C]", "Type[E]", false),
+    ] {
+        let ds = warnings(&format!("{decls}def eq(a: {a}, b: {b}) -> Bool = a == b\n"));
+        assert_eq!(
+            !ds.iter().any(|d| d.contains(never)),
+            may,
+            "{a} == {b}: {ds:?}"
+        );
+    }
+    // A test's yes side keeps the member (#1380's `t1`): refused.
+    err(
+        &format!("{decls}type TC = [Type[C], Int]\ndef g(v: [Type[M], Int] | Us) -> Int\n  if v.is_a?(TC)\n    v.only\n  else\n    0\n  end\nend\n"),
+        "undefined method `only` for [Type[C], Int]",
+    );
+    // No false "`as` will always raise" (`t3`).
+    let ds = warnings(&format!(
+        "{decls}type TC = [Type[C], Int]\ndef g(v: [Type[M], Int]) -> Object = v.as(TC)\n"
+    ));
+    assert!(!ds.iter().any(|d| d.contains("always raise")), "{ds:?}");
+}
+
 #[test]
 fn a_tuple_is_tested_as_its_array() {
     let tot = "module Tot\n  abstract def tot -> Int\nend\nextension Array[T <: Int]\n  include Tot\n  def tot -> Int = self.sum\nend\n";
