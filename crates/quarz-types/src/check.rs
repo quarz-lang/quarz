@@ -19871,12 +19871,72 @@ impl Checker {
     }
 }
 
+/// Why a run-time test cannot tell exactly (`Checker::untestable`).
+pub(crate) enum TestGap {
+    /// Against a Shareable-promising module, a member Shareable by what it
+    /// holds.
+    Shareable { tm: Type, m: Type },
+    /// A module a conditional extension brings, at a class whose answer
+    /// the table does not give exactly (#515).
+    Conditional {
+        m: Type,
+        c: ClassId,
+        cargs: Vec<Type>,
+    },
+    /// A target whose type arguments the run time does not check, and a
+    /// member that may be of its class without being of the type.
+    Args { m: Type, tm: Type },
+}
+
 impl Checker {
     /// `x.as(T)`/`x.is_a?(T)` check at run time the class, and the
     /// elements of built-in collections and tuples. Other type arguments
     /// (`Box[Int]`, a procedure's parameters) are not checked, so a value
     /// that may be of the class must already be of the type.
     pub(crate) fn check_testable(&mut self, rt: &Type, target: &Type, op: &str, span: Span) {
+        let rt = self.resolve(rt);
+        let gap = self.untestable(&rt, target);
+        // (A test refused for its Shareable promise or a conditional
+        // extension's module records nothing; one refused for its type
+        // arguments is recorded first, as before.)
+        if !matches!(
+            gap,
+            Some(TestGap::Shareable { .. } | TestGap::Conditional { .. })
+        ) {
+            self.record_runtime_test(&rt, target, &format!("`{op}`"));
+        }
+        match gap {
+            Some(TestGap::Shareable { tm, m }) => self.error(
+                format!(
+                    "`{op}` cannot be checked at run time against {}: whether a value of type {} is Shareable depends on what it holds, which the test does not see",
+                    self.name(&tm),
+                    self.name(&m)
+                ),
+                span,
+            ),
+            Some(TestGap::Conditional { m, c, cargs }) => {
+                self.report_untestable(&format!("`{op}`"), &m, c, &cargs, span, None)
+            }
+            Some(TestGap::Args { m, tm }) => self.error(
+                format!(
+                    "`{op}` cannot check at run time that a value of type {} is a {} (type arguments are not known then)",
+                    self.name(&m),
+                    self.name(&tm)
+                ),
+                span,
+            ),
+            None => {}
+        }
+    }
+
+    /// Whether a run-time test of a value of type `rt` against `target`
+    /// cannot tell exactly, and why: the one relation `check_testable`
+    /// reports from (#1344's evidence: it decides, and neither reports nor
+    /// records). `x.as(T)`/`x.is_a?(T)` check at run time the class, and
+    /// the elements of built-in collections and tuples; other type
+    /// arguments (`Box[Int]`, a procedure's parameters) are not checked,
+    /// so a value that may be of the class must already be of the type.
+    pub(crate) fn untestable(&mut self, rt: &Type, target: &Type) -> Option<TestGap> {
         let rt = self.resolve(rt);
         // Against `Shareable` (or a module that promises it), the run-time
         // test sees the class only: of a value Shareable by its arguments
@@ -19898,15 +19958,7 @@ impl Checker {
                 {
                     continue;
                 }
-                self.error(
-                    format!(
-                        "`{op}` cannot be checked at run time against {}: whether a value of type {} is Shareable depends on what it holds, which the test does not see",
-                        self.name(&tm),
-                        self.name(&m)
-                    ),
-                    span,
-                );
-                return;
+                return Some(TestGap::Shareable { tm: tm.clone(), m });
             }
         }
         // A module a conditional extension brings: whether a value is one
@@ -19914,10 +19966,8 @@ impl Checker {
         // see; refused wherever the value may be of a class whose answer
         // the table does not give exactly (#515).
         if let Some((m, c, cargs)) = self.runtime_untestable(&rt, target) {
-            self.report_untestable(&format!("`{op}`"), &m, c, &cargs, span, None);
-            return;
+            return Some(TestGap::Conditional { m, c, cargs });
         }
-        self.record_runtime_test(&rt, target, &format!("`{op}`"));
         for tm in target.members() {
             if !crate::testable::unverifiable(&self.world, &tm) {
                 continue;
@@ -19926,17 +19976,10 @@ impl Checker {
                 if self.world.is_subtype(&m, &tm) || !self.may_be_of_class(&m, &tm) {
                     continue;
                 }
-                self.error(
-                    format!(
-                        "`{op}` cannot check at run time that a value of type {} is a {} (type arguments are not known then)",
-                        self.name(&m),
-                        self.name(&tm)
-                    ),
-                    span,
-                );
-                return;
+                return Some(TestGap::Args { m, tm: tm.clone() });
             }
         }
+        None
     }
 
     /// For a run-time test of a value of type `rt` against `target`: a
