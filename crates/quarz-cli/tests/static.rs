@@ -181,7 +181,7 @@ fn a_refused_call_in_a_static_run_is_not_made() {
 
 /// #1333 (i), `st/e9` of #1366's review: the stop at a refused call is no
 /// exception: a `rescue` around it does not catch it, and nothing after it
-/// in the statement runs.
+/// in the statement runs; an `ensure` runs, as at `exit`.
 #[test]
 fn a_refused_call_stops_a_static_run_past_a_rescue() {
     let d = dir();
@@ -194,6 +194,26 @@ fn a_refused_call_stops_a_static_run_past_a_rescue() {
     let (ok, out, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &[]);
     assert!(!ok);
     for never in ["RAN", "block rescued", "after"] {
+        assert!(
+            !out.contains(never) && !err.contains(never),
+            "{never}: {out}{err}"
+        );
+    }
+    assert_eq!(err.matches("error:").count(), 1, "{err}");
+    // An `ensure` runs as the run ends (as at `exit`); a `rescue` still
+    // catches nothing, and nothing after the statement runs.
+    let app = write(
+        &d.0,
+        "ensured.qz",
+        "require_relative \"tbl\"\nclass Acc < M\n  tbl do\n    begin\n      col :a, String\n    rescue => e\n      puts \"rescued\"\n    ensure\n      puts \"ENSURE RAN\"\n    end\n    puts \"after\"\n  end\nend\n",
+    );
+    let (ok, out, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &[]);
+    assert!(!ok);
+    assert!(
+        err.contains("ENSURE RAN") || out.contains("ENSURE RAN"),
+        "{out}{err}"
+    );
+    for never in ["RAN col", "rescued", "after"] {
         assert!(
             !out.contains(never) && !err.contains(never),
             "{never}: {out}{err}"
