@@ -4237,6 +4237,12 @@ fn a_retried_body_widens_what_it_assigns() {
     ] {
         ok(&format!("{pre}def f -> Int\nx: A? = nil\nn = 0\ns = 0\nbegin\nn += 1\n{read}{arm}raise \"e\" if n < 2\nrescue\nretry\nend\ns\nend\n"));
     }
+    // A lambda's keyword-only parameter default runs when it is called:
+    // an assignment there is seen (the one default a procedure may take).
+    err(
+        &format!("{pre}def f -> Int\nx: A? = nil\ns = 0\n2.times do\n{read}g = ->(*, k: Int = (x = A.new; 1)) {{ k }}\ng.call\nend\ns\nend\n"),
+        refused,
+    );
     // A field's own `foo!` (its type has it) rebinds nothing, in
     // `initialize` or elsewhere; nor does any bang outside `initialize`,
     // where a field cannot be assigned (#1406's review: g01, g02, g03).
