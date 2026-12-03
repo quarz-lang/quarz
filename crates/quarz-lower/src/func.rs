@@ -199,6 +199,8 @@ pub struct FnBuilder<'a> {
     file: u32,
     /// Source line of the expression being lowered.
     line: u32,
+    /// Its column, for #1333's count (`count_by_name`).
+    col: u32,
     /// Why the next call made by name is (`note_by_name`): its node and
     /// category, read by `emit` when it emits the call (#1333's count).
     by_name: Option<(u32, String, crate::by_name::ByName)>,
@@ -268,6 +270,7 @@ impl<'a> FnBuilder<'a> {
             is_lambda: false,
             file,
             line: 0,
+            col: 0,
             by_name: None,
         }
     }
@@ -284,6 +287,13 @@ impl<'a> FnBuilder<'a> {
                 },
                 s,
             );
+        }
+    }
+
+    fn col_of(&self, span: Span) -> u32 {
+        match self.lw.files.get(self.file as usize) {
+            Some(f) if !f.text.is_empty() => f.line_col(span.start).col as u32,
+            _ => 0,
         }
     }
 
@@ -873,6 +883,7 @@ impl<'a> FnBuilder<'a> {
             self.lw.by_name_sites.push(crate::by_name::Site {
                 file,
                 line: self.line,
+                col: self.col,
                 name,
                 why,
             });
@@ -881,6 +892,7 @@ impl<'a> FnBuilder<'a> {
                 ("kind", "site"),
                 ("file", &file),
                 ("line", &self.line.to_string()),
+                ("col", &self.col.to_string()),
                 ("name", &name),
                 ("why", why.as_str()),
                 ("in", &self.func.name),
@@ -1732,8 +1744,11 @@ impl<'a> FnBuilder<'a> {
     }
 
     fn expr(&mut self, e: &'a Expr) -> Reg {
-        let saved = self.line;
+        let saved = (self.line, self.col);
         self.line = self.line_of(e.span);
+        if quarz_ir::by_name::reporting() || quarz_ir::by_name::strict() {
+            self.col = self.col_of(e.span);
+        }
         let mut r = self.expr_inner(e);
         if self.out.usable_after.contains(&e.id) {
             self.mark_usable();
@@ -1742,7 +1757,7 @@ impl<'a> FnBuilder<'a> {
         if self.out.discarded.contains(&e.id) {
             r = self.nil();
         }
-        self.line = saved;
+        (self.line, self.col) = saved;
         r
     }
 

@@ -209,7 +209,6 @@ fn a_deadlock_ends_the_program_with_1() {
 /// own (which `setup` may fill first): (status, stdout, stderr). A run
 /// past 20 seconds is killed and reported as status -2: a hang fails the
 /// test rather than holding up the run.
-#[cfg(debug_assertions)]
 fn run_with_env_in(
     name: &str,
     src: &str,
@@ -260,7 +259,6 @@ fn run_with_env_in(
     (code, out, err)
 }
 
-#[cfg(debug_assertions)]
 fn run_with_env(name: &str, src: &str, env: &[(&str, &str)]) -> (i32, String, String) {
     run_with_env_in(name, src, env, |_| {})
 }
@@ -271,7 +269,6 @@ fn run_with_env(name: &str, src: &str, env: &[(&str, &str)]) -> (i32, String, St
 /// `strict`, such a call is an error and nothing runs; without the
 /// variable nothing is written. A dead call (`x && x.abs` with `x`
 /// narrowed to `Nil`), its `&:name` and its block are dead contexts.
-#[cfg(debug_assertions)]
 #[test]
 fn the_calls_made_by_name_are_counted_on_request() {
     let src = "x: Int? = nil\ny: Array[Int]? = nil\nif x.nil? && y.nil?\n  p(x && x.abs)\n  p(y && y.map(&:abs))\n  p(y && y.map { |e| e + 1 })\nend\nputs \"ran\"\n";
@@ -311,10 +308,14 @@ fn the_calls_made_by_name_are_counted_on_request() {
     assert_eq!((code, out.as_str()), (1, ""), "{err}");
     assert!(
         err.contains(
-            "main.qz:4: error: the call of `abs` would be made by name (#1333): dead-context"
+            "main.qz:4:10: error: the call of `abs` would be made by name (#1333): dead-context"
         ),
         "{err}"
     );
+    // A value that says no mode is an error at start-up, not "off".
+    let (code, _, err) = run_with_env("by-name-bogus", src, &[("QUARZ_BY_NAME", "bogus")]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("QUARZ_BY_NAME"), "{err}");
     // Without the variable: nothing written, the same run.
     let (code, out, _) = run_with_env("by-name-off", src, &[("QUARZ_NO_CACHE", "1")]);
     assert_eq!((code, out.as_str()), (0, "nil\nnil\nnil\nran\n"));

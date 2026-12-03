@@ -664,6 +664,7 @@ impl Lowerer {
         let mut rt = kept.rt.clone();
         rtworld::declared_symbols(self, world);
         rtworld::fill(&mut rt, world, self, file_names);
+        self.strict_stop();
         Delta {
             world: std::sync::Arc::new(rt),
             base: self.round_base,
@@ -674,6 +675,27 @@ impl Lowerer {
 }
 
 impl Lowerer {
+    /// `QUARZ_BY_NAME=strict` (#1333's count, for the generator): each
+    /// call a lowering made by name is an error, and the command stops, in
+    /// every lowering (a program's, the REPL's, a `static` statement's).
+    /// A switch of the measurement only; without it nothing changes.
+    fn strict_stop(&mut self) {
+        if !quarz_ir::by_name::strict() || self.by_name_sites.is_empty() {
+            return;
+        }
+        for site in &self.by_name_sites {
+            eprintln!(
+                "{}:{}:{}: error: the call of `{}` would be made by name (#1333): {} (QUARZ_BY_NAME=strict counts what a command lowers: `run`, `build`, `ir`, `test`, and the `static` statements `check` runs)",
+                site.file,
+                site.line,
+                site.col,
+                site.name,
+                site.why.as_str()
+            );
+        }
+        std::process::exit(1);
+    }
+
     /// An initializer (a field default) that is a baked value (docs/14
     /// §5): the instructions that make it, returned.
     fn baked_init(&mut self, name: String, file: u32, baked: &quarz_types::Baked) -> Function {
@@ -1453,6 +1475,10 @@ impl Lowerer {
         let file_names = self.files.iter().map(|f| f.name.clone()).collect();
         let rt = self.update_static_world(world, file_names);
         self.static_mode = false;
+        if quarz_ir::by_name::reporting() {
+            quarz_ir::by_name::report(&[("kind", "lowered"), ("files", "0"), ("main", "<static>")]);
+        }
+        self.strict_stop();
         StaticRound {
             delta: Delta {
                 world: rt,
@@ -1904,21 +1930,6 @@ pub fn lower_checked_with(mut lw: Lowerer, checked: &Checked, files: &[SourceFil
     lw.quoted_once = true;
     lw.relower_static_fallbacks();
     let delta = lw.lower(&checked.world, &checked.output, &inputs, all);
-    // `QUARZ_BY_NAME=strict` (#1333's count, for the generator): each call
-    // the lowering made by name is an error, and the command stops. A
-    // switch of the measurement only; without it nothing changes.
-    if quarz_ir::by_name::strict() && !lw.by_name_sites.is_empty() {
-        for site in &lw.by_name_sites {
-            eprintln!(
-                "{}:{}: error: the call of `{}` would be made by name (#1333): {}",
-                site.file,
-                site.line,
-                site.name,
-                site.why.as_str()
-            );
-        }
-        std::process::exit(1);
-    }
     let mut functions = std::mem::take(&mut lw.done);
     assert_eq!(functions.len(), delta.base as usize);
     functions.extend(delta.functions);

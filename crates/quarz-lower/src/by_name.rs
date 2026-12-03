@@ -59,6 +59,7 @@ impl ByName {
 pub struct Site {
     pub file: String,
     pub line: u32,
+    pub col: u32,
     pub name: String,
     pub why: ByName,
 }

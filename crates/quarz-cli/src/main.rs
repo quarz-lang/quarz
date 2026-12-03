@@ -53,6 +53,12 @@ Cog.lock, and --offline fetches nothing.
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // `QUARZ_BY_NAME` (#1333's count): a value that says no mode is an
+    // error, never "off".
+    if let Err(why) = quarz_ir::by_name::check_env() {
+        eprintln!("quarz: {why}");
+        return ExitCode::from(2);
+    }
     // The prelude declared and checked when `quarz` was built (build.rs);
     // `QUARZ_NO_PRELUDE_CACHE=1` checks it from its source instead.
     if std::env::var_os("QUARZ_NO_PRELUDE_CACHE").is_none_or(|v| v == "0") {
