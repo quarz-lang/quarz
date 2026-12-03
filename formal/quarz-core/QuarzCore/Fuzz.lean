@@ -58,73 +58,76 @@ def atoms : List Atom :=
 def methods : List Method :=
   [ -- A#get -> Int?: reads and narrows its field.
     ⟨1, "get", [], [.int, .nil], none, [],
-      .ite (.field "a" [.int, .nil]) (.field "a" [.int]) .nil⟩,
+      .ite (.field "a" [.int, .nil]) (.field "a" [.int]) .nil, none⟩,
     -- B#get: an override.
-    ⟨2, "get", [], [.int], none, [], .int 7⟩,
+    ⟨2, "get", [], [.int], none, [], .int 7, none⟩,
     -- A#each(n: Int) { |Int| }: yields twice.
     ⟨1, "each", [("n", [.int])], [.nil], some ⟨[[.int]], [.int, .nil, .bool, .str, .cls 0 []]⟩,
-      [("n", [.int])], .seq (.yield [.var "n" [.int]]) (.seq (.yield [.int 2]) .nil)⟩,
+      [("n", [.int])], .seq (.yield [.var "n" [.int]]) (.seq (.yield [.int 2]) .nil), none⟩,
     -- A#safe_each(n: Int) { |Int| }: yields, rescuing what the block
     -- raises (the block may stop anywhere: after the call, what it
     -- assigns is un-narrowed).
     ⟨1, "safe_each", [("n", [.int])], [.nil], some ⟨[[.int]], [.int, .nil, .bool, .str, .cls 0 []]⟩,
-      [("n", [.int]), ("ex", [.cls 0 []])], .rescue (.yield [.var "n" [.int]]) "ex" .nil .nil⟩,
+      [("n", [.int]), ("ex", [.cls 0 []])], .rescue (.yield [.var "n" [.int]]) "ex" .nil .nil, none⟩,
     -- A#sum(n: Int) { |Int| -> Int }: what the block gives, read as an
     -- `Int` (a block's `next v`, design §17.7).
     ⟨1, "sum", [("n", [.int])], [.int], some ⟨[[.int]], [.int]⟩,
-      [("n", [.int]), ("t", [.int])], .seq (.assign "t" (.yield [.var "n" [.int]])) (.var "t" [.int])⟩,
+      [("n", [.int]), ("t", [.int])], .seq (.assign "t" (.yield [.var "n" [.int]])) (.var "t" [.int]), none⟩,
     -- A#set(s: Str): assigns the var field.
-    ⟨1, "set", [("s", [.str])], [.str], none, [("s", [.str])], .setField "v" (.var "s" [.str])⟩,
-    ⟨3, "==", [("o", [.nil, .bool, .cls 0 []])], [.bool], none, [("o", [.nil, .bool, .cls 0 []])], .tru⟩,
+    ⟨1, "set", [("s", [.str])], [.str], none, [("s", [.str])], .setField "v" (.var "s" [.str]), none⟩,
+    ⟨3, "==", [("o", [.nil, .bool, .cls 0 []])], [.bool], none, [("o", [.nil, .bool, .cls 0 []])], .tru, none⟩,
     -- A#initialize(a: Int?, v: Str): sets both (B inherits it), then
     -- calls `get`, which D overrides to read the field it sets before
     -- `super`.
     ⟨1, "initialize", [("a", [.int, .nil]), ("v", [.str])], [.nil], none,
       [("a", [.int, .nil]), ("v", [.str])],
       .seq (.setField "a" (.var "a" [.int, .nil]))
-        (.seq (.setField "v" (.var "v" [.str])) (.call .self "get" []))⟩,
+        (.seq (.setField "v" (.var "v" [.str])) (.call .self "get" [])), none⟩,
     -- Box#get -> T; Box#put(x: T) -> T?: assigns the var field;
     -- Box#initialize(v: T).
-    ⟨5, "get", [], [.param 0], none, [], .field "v" [.param 0]⟩,
+    ⟨5, "get", [], [.param 0], none, [], .field "v" [.param 0], none⟩,
+    -- Box#inc -> Int, for `T <: Int` only (a method with bounds of its
+    -- own): its body reads `@v` as an `Int`.
+    ⟨5, "inc", [], [.int], none, [], .field "v" [.int], some [[.int]]⟩,
     ⟨5, "put", [("x", [.param 0])], [.param 0, .nil], none, [("x", [.param 0])],
-      .seq (.setField "w" (.var "x" [.param 0])) (.field "w" [.param 0, .nil])⟩,
+      .seq (.setField "w" (.var "x" [.param 0])) (.field "w" [.param 0, .nil]), none⟩,
     ⟨5, "initialize", [("v", [.param 0])], [.nil], none, [("v", [.param 0])],
-      .setField "v" (.var "v" [.param 0])⟩,
+      .setField "v" (.var "v" [.param 0]), none⟩,
     -- IntBox#get -> Int: an override reading the inherited field at `Int`.
-    ⟨6, "get", [], [.int], none, [], .field "v" [.int]⟩,
+    ⟨6, "get", [], [.int], none, [], .field "v" [.int], none⟩,
     -- Pair#swap -> Pair[T, S], naming the class's parameters in `new`.
     ⟨7, "swap", [], [.cls 7 [[.param 1], [.param 0]]], none, [],
-      .new 7 [[.param 1], [.param 0]] [.field "b" [.param 1], .field "a" [.param 0]]⟩,
+      .new 7 [[.param 1], [.param 0]] [.field "b" [.param 1], .field "a" [.param 0]], none⟩,
     ⟨7, "initialize", [("a", [.param 0]), ("b", [.param 1])], [.nil], none,
       [("a", [.param 0]), ("b", [.param 1])],
-      .seq (.setField "a" (.var "a" [.param 0])) (.setField "b" (.var "b" [.param 1]))⟩,
+      .seq (.setField "a" (.var "a" [.param 0])) (.setField "b" (.var "b" [.param 1])), none⟩,
     -- OBox#get -> T; OBox#initialize(v: T).
-    ⟨8, "get", [], [.param 0], none, [], .field "v" [.param 0]⟩,
+    ⟨8, "get", [], [.param 0], none, [], .field "v" [.param 0], none⟩,
     ⟨8, "initialize", [("v", [.param 0])], [.nil], none, [("v", [.param 0])],
-      .setField "v" (.var "v" [.param 0])⟩,
+      .setField "v" (.var "v" [.param 0]), none⟩,
     -- OBox#each { |T| }: yields `@v` (a block's parameter: a positive
     -- position).
     ⟨8, "each", [], [.nil], some ⟨[[.param 0]], [.int, .nil, .bool, .str, .cls 0 []]⟩, [],
-      .seq (.yield [.field "v" [.param 0]]) .nil⟩,
+      .seq (.yield [.field "v" [.param 0]]) .nil, none⟩,
     -- Sink#put(x: T); IntOBox#get -> Int, reading the inherited field.
-    ⟨10, "put", [("x", [.param 0])], [.nil], none, [("x", [.param 0])], .nil⟩,
-    ⟨11, "get", [], [.int], none, [], .field "v" [.int]⟩,
+    ⟨10, "put", [("x", [.param 0])], [.nil], none, [("x", [.param 0])], .nil, none⟩,
+    ⟨11, "get", [], [.int], none, [], .field "v" [.int], none⟩,
     -- AHold#ag -> Int?: `@v.get`, `@v` a `T <: A`; AHold#initialize(v: T).
-    ⟨12, "ag", [], [.int, .nil], none, [], .call (.field "v" [.param 0]) "get" []⟩,
+    ⟨12, "ag", [], [.int, .nil], none, [], .call (.field "v" [.param 0]) "get" [], none⟩,
     ⟨12, "initialize", [("v", [.param 0])], [.nil], none, [("v", [.param 0])],
-      .setField "v" (.var "v" [.param 0])⟩,
+      .setField "v" (.var "v" [.param 0]), none⟩,
     -- DPt's generated `initialize`; DEq#==.
-    ⟨13, "initialize", [("n", [.int])], [.nil], none, [("n", [.int])], .setField "n" (.var "n" [.int])⟩,
-    ⟨13, "n", [], [.int], none, [], .field "n" [.int]⟩,
-    ⟨16, "initialize", [("r", [.int])], [.nil], none, [("r", [.int])], .setField "r" (.var "r" [.int])⟩,
-    ⟨16, "r", [], [.int], none, [], .field "r" [.int]⟩,
-    ⟨14, "==", [("o", [.nil, .bool, .cls 0 []])], [.bool], none, [("o", [.nil, .bool, .cls 0 []])], .tru⟩,
+    ⟨13, "initialize", [("n", [.int])], [.nil], none, [("n", [.int])], .setField "n" (.var "n" [.int]), none⟩,
+    ⟨13, "n", [], [.int], none, [], .field "n" [.int], none⟩,
+    ⟨16, "initialize", [("r", [.int])], [.nil], none, [("r", [.int])], .setField "r" (.var "r" [.int]), none⟩,
+    ⟨16, "r", [], [.int], none, [], .field "r" [.int], none⟩,
+    ⟨14, "==", [("o", [.nil, .bool, .cls 0 []])], [.bool], none, [("o", [.nil, .bool, .cls 0 []])], .tru, none⟩,
     -- Cell#get -> T; Cell#set(x: T) -> T; Cell#initialize(v: T).
-    ⟨9, "get", [], [.param 0], none, [], .field "v" [.param 0]⟩,
+    ⟨9, "get", [], [.param 0], none, [], .field "v" [.param 0], none⟩,
     ⟨9, "set", [("x", [.param 0])], [.param 0], none, [("x", [.param 0])],
-      .seq (.setField "v" (.var "x" [.param 0])) (.var "x" [.param 0])⟩,
+      .seq (.setField "v" (.var "x" [.param 0])) (.var "x" [.param 0]), none⟩,
     ⟨9, "initialize", [("v", [.param 0])], [.nil], none, [("v", [.param 0])],
-      .setField "v" (.var "v" [.param 0])⟩ ]
+      .setField "v" (.var "v" [.param 0]), none⟩ ]
 
 /-- The top level's locals. -/
 def locals : List (String × Ty) :=
@@ -323,6 +326,16 @@ partial def genBox : Nat → Gen Expr
        (2, pure (.assign "ib" (.new 6 [] [.int 2]))), (2, pure (.assign "bi" (.var "ib" [.cls 6 []]))),
        (3, pure (.assign "x" (.call (.var "bi" [.cls 5 [[.int]]]) "get" []))),
        (1, pure (.assign "x" (.call (.var "ib" [.cls 6 []]) "get" []))),
+       -- `inc` on a `Box[Int]` and an `IntBox`; on a `Box[String]`
+       -- (rejected: outside the method's bound).
+       (1, pure (.assign "x" (.call (.var "bi" [.cls 5 [[.int]]]) "inc" []))),
+       (3, pure (.seq (.assign "bi" (.new 5 [[.int]] [.int 1]))
+         (.assign "x" (.call (.var "bi" [.cls 5 [[.int]]]) "inc" [])))),
+       (2, pure (.ite (.isNil (.var "bi" [.cls 5 [[.int]], .nil])) .nil
+         (.assign "x" (.call (.var "bi" [.cls 5 [[.int]]]) "inc" [])))),
+       (2, pure (.seq (.assign "ib" (.new 6 [] [.int 2]))
+         (.assign "x" (.call (.var "ib" [.cls 6 []]) "inc" [])))),
+       (1, pure (.assign "x" (.call (.var "bs" [.cls 5 [[.str]]]) "inc" []))),
        (1, pure (.assign "x" (.call (.var "bi" [.cls 5 [[.int]]]) "put" [.int 3]))),
        (1, pure (.call (.var "bs" [.cls 5 [[.str]]]) "put" [.str "q"])),
        (1, pure (.call (.var "bs" [.cls 5 [[.str]]]) "put" [.int 1])),
@@ -501,8 +514,8 @@ def oracle : Oracle where
 
 def program (body : Expr) (init : Expr := .seq (.setField "c" (.var "c" [.int])) (.superInit 1 [.nil, .str "d"])) :
     Program :=
-  ⟨classes, methods ++ [⟨4, "initialize", [("c", [.int])], [.nil], none, [("c", [.int]), ("k", [.int])], init⟩,
-    ⟨4, "get", [], [.int], none, [], .field "c" [.int]⟩],
-    ⟨0, "<main>", [], [.nil, .bool, .int, .str, .cls 0 []], none, locals, body⟩, [], [20, 21]⟩
+  ⟨classes, methods ++ [⟨4, "initialize", [("c", [.int])], [.nil], none, [("c", [.int]), ("k", [.int])], init, none⟩,
+    ⟨4, "get", [], [.int], none, [], .field "c" [.int], none⟩],
+    ⟨0, "<main>", [], [.nil, .bool, .int, .str, .cls 0 []], none, locals, body, none⟩, [], [20, 21]⟩
 
 end QuarzCore.Fuzz

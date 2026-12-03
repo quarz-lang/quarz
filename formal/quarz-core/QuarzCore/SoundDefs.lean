@@ -5,6 +5,7 @@ interpreter's functions, and lemmas to chain them.
 
 import QuarzCore.StableLemmas
 import QuarzCore.InheritLemmas
+import QuarzCore.BoundLemmas
 
 set_option linter.deprecated false
 
@@ -72,13 +73,15 @@ def SendPost (ret : Ty) (sig : Option BlockSig) (blk : Option Closure) (w : List
 
 /-- A call on a receiver seen as `k[as]` (a class above its own, given
 the arguments the chain gives it), of the method that view finds
-(`lookupAt`: its signature with `k`'s parameters substituted): the
+(`lookupAt`: its signature with `k`'s parameters substituted), whose
+own bounds that view's arguments are within (`boundsOkAt`): the
 arguments of its parameters' types, a value of its result type. -/
 def SendGood (n : Nat) : Prop :=
   ∀ (s : Store) (Λ : List Ty) (recv : Value) (k : Nat) (as : List Ty) (m : String) (mt : Method)
     (vs : List Value) (blk : Option Closure) (w : List (Ctx × Env × Out)),
     WfStore P Λ s → (∃ l o, recv = .obj l ∧ s.objs[l]? = some o ∧ k ∈ P.classes.ancestors o.cls) →
     s.hasTy P recv [.cls k as] → m ≠ "initialize" → P.lookupAt k as m = some mt →
+    P.boundsOkAt [] k as m = true →
     AllTy P s vs (mt.params.map (·.2)) →
     BlkGiven P Λ s w mt.block blk →
     SendPost P mt.ret mt.block blk w Λ s (send P orc n s recv m vs blk)

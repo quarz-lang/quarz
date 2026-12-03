@@ -100,6 +100,21 @@ def wfMethod (P : Program) (mt : Method) : Bool :=
     | [(_, t)] => Ty.le P.classes (P.classes.boundsOf mt.owner) [.nil, .bool] t
     | _ => false))
 
+/-- A method with bounds of its own (`Method.bounds`): no more than its
+class has parameters, each of them invariant (the receiver's arguments a
+call checked are then the object's own); not `initialize` nor `==`,
+which run without a call's check; and the only method of its name, so
+that the method a call finds for the receiver's type is the one the
+object's class runs: every entry into the body is a call that checked
+the bounds. A method without bounds asks nothing. -/
+def wfBounds (P : Program) (mt : Method) : Bool :=
+  match mt.bounds with
+  | none => true
+  | some bs => decide (bs.length ≤ (P.classes.variances mt.owner).length) &&
+      (P.classes.variances mt.owner).all (fun v => match v with | .inv => true | _ => false) &&
+      mt.name != "initialize" && mt.name != "==" &&
+      decide ((P.methods.filter (·.name == mt.name)).length ≤ 1)
+
 /-- The fields of instances of `k` that hold a value before
 `initialize` runs (those with a default, and those that admit `nil`),
 as entries of an environment: what `initialize` may read. -/
@@ -133,7 +148,7 @@ def wfInit (P : Program) (k : Nat) : Bool :=
 object being made, which may not be used (`Ctx.inDefault`), as in a
 block of `initialize` (no `return`, no immutable field assigned). -/
 def defaultCtx (P : Program) (k : Nat) (t : Ty) : Ctx :=
-  ⟨P, ⟨k, "initialize", [], t, none, [], .nil⟩, true, true, none, none⟩
+  ⟨P, ⟨k, "initialize", [], t, none, [], .nil, none⟩, true, true, none, none⟩
 
 /-- Each of class `k`'s own fields' defaults: of the field's type, reading
 only the fields before it that hold a value. -/
@@ -166,7 +181,8 @@ def check (P : Program) : Bool :=
     P.main.params.isEmpty && P.main.block.isNone && P.classes.kindOf P.main.owner != .enumC &&
     P.classes.kindOf P.main.owner != .proc && P.classes.kindOf P.main.owner != .builtin) &&
   (P.main :: P.methods).all (fun mt => P.wfMethod mt && P.checkMethod mt) &&
-  (List.range P.classes.length).all fun k => P.wfInit k && P.checkDefaults k && P.fieldsPosOk k
+  ((List.range P.classes.length).all fun k => P.wfInit k && P.checkDefaults k && P.fieldsPosOk k) &&
+  (P.main :: P.methods).all P.wfBounds
 
 end Program
 

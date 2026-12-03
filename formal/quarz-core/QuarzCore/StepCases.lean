@@ -367,7 +367,8 @@ theorem equal_succ : EqualGood P orc (n + 1) := by
           exact hasTy_iff.mpr ⟨_, ha, .cls o.cls o.args, List.mem_singleton.mpr rfl, Atom.le_refl hwf _⟩
         have hblk' : (mt.inst σ).block = none := (Method.inst_block_none mt σ).mpr hblk
         have := ih.send s Λ (.obj l) o.cls o.args "==" (mt.inst σ) [w] none [] hw
-          ⟨l, o, rfl, ho, ClassTable.mem_ancestors_self hwf _⟩ hmade (by decide) hlat hargs
+          ⟨l, o, rfl, ho, ClassTable.mem_ancestors_self hwf _⟩ hmade (by decide) hlat
+          (Program.boundsOkAt_of_none hl (Program.wfBounds_none_of_init (hP.bnds mt hmem) (.inr hname))) hargs
           (by rw [hblk']; exact hnone)
         rw [hblk'] at this
         refine this.weaken hwf ?_
@@ -594,7 +595,7 @@ theorem block_succ : BlockGood P orc (n + 1) := by
     obtain ⟨_, _, _, _, _, _, _, hl, _⟩ := this
     simp at hl
 theorem send_succ : SendGood P orc (n + 1) := by
-  intro s Λ recv k as m mt vs blk ws hw hobj hrecv hni hl hvs hblk
+  intro s Λ recv k as m mt vs blk ws hw hobj hrecv hni hl hbo hvs hblk
   have hwf := hP.classes
   obtain ⟨l, o, rfl, ho, hk⟩ := hobj
   obtain ⟨hcls, hclosed, halen, _, _, _⟩ := hw.objs l o ho
@@ -639,6 +640,24 @@ theorem send_succ : SendGood P orc (n + 1) := by
   have hσlen := ClassTable.ancestorArgs_length hwf _ _ _ _ hσ halen
   have hσin := ClassTable.ancestorArgs_in hwf hσ halen (hw.bounds l o ho)
   obtain ⟨hlen', hvs', hret', hblk'⟩ := over_facts hwf hsub hpos hbs' hrel hσ hσlen hσin hvs
+  -- The arguments are within the bounds the body was checked with: the
+  -- class's, or the method's own, which the call checked on the view's
+  -- arguments; such a method is the only one of its name, so it is the
+  -- one found for the view, and its class's parameters are invariant,
+  -- so the object's own arguments are below the view's.
+  have hσinM : ArgsIn P.classes (Ctx.bounds ⟨P, mt', false, false, none, none⟩) σ := by
+    cases hb : mt'.bounds with
+    | none => rw [Ctx.bounds_of_none hb]; exact hσin
+    | some bds =>
+      rw [Ctx.bounds_of_some hb]
+      have h0 : mt0 = mt' := Program.wfBounds_unique (hP.bnds mt' hmem') hb hmem'
+        (Program.lookup_spec hl0).1 (by rw [(Program.lookup_spec hl0).2.2, hname'])
+      subst h0
+      rw [hσ] at hbs'; cases hbs'
+      have hchk := Program.boundsOkAt_spec hbo hl0 hb hbs
+      have hinv := argsLe_inv_get hwf _ _ _ (Program.wfBounds_inv (hP.bnds mt0 hmem') hb) hrel
+      exact argsIn_of_range hwf (List.all_eq_true.mpr fun i hi =>
+        Ty.le_trans hwf (hinv i) (List.all_eq_true.mp hchk i hi))
   obtain ⟨hwfm, o', hty, hout, _⟩ := hP.methods mt' hmem'
   -- Not `initialize` (`Program.resolve`): its own parameters only.
   have hni' : (mt'.name == "initialize") = false := by simp [hname', hni]
@@ -717,7 +736,7 @@ theorem send_succ : SendGood P orc (n + 1) := by
   have hcore : FrameCore P ⟨P, mt', false, false, none, none⟩ (Λ ++ (mt'.locals.map (·.2)).map (Ty.subst σ))
       (Store.allocVars s.locs.length (mt'.locals.map (·.1))) (.obj l) σ s2 := by
     refine ⟨fun x d hd => ?_, fun x y l' hx hy => ?_, fun x l' hm => ?_, fun _ => ?_,
-      fun h => absurd h (by rw [hnotInit]; simp), ⟨l, rfl, hsa2.symm⟩, hσclosed, hσin,
+      fun h => absurd h (by rw [hnotInit]; simp), ⟨l, rfl, hsa2.symm⟩, hσclosed, hσinM,
       fun x l' hl' => (fresh_pins hw.pinsLen hpins hl').1, fun x l' hl' => (fresh_pins hw.pinsLen hpins hl').2⟩
     · obtain ⟨j, hj⟩ := hcl x d hd
       refine ⟨_, hlookj j x d hj, ?_⟩
@@ -770,7 +789,7 @@ theorem send_succ : SendGood P orc (n + 1) := by
     have hret3 : s3.hasTy P v (mt0.inst bs).ret := by
       rcases hout (by rw [hname']; exact hni) with h | h
       · obtain ⟨_, h', _⟩ := ho3; rw [h] at h'; cases h'
-      · exact hasTy_le hwf (hasTy_le hwf hv3 (Ty.subst_leK hwf σ hσin h)) hret'
+      · exact hasTy_le hwf (hasTy_le hwf hv3 (Ty.subst_leK hwf σ hσinM h)) hret'
     refine ⟨Λ3, hw3, ((he12.trans he3 hw).mono (fun _ h => h) (fun _ h => h.elim id id)).restrict hrestrict, hret3, ?_, hf3.chainIn⟩
     exact ChainAt.restore ws blk hf3.chain hch0 hblk'
   | returned v s3 =>

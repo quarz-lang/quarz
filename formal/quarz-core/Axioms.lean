@@ -6,3 +6,4 @@ import QuarzCore
 #print axioms QuarzCore.checkArgs_typed
 #print axioms QuarzCore.good
 #print axioms QuarzCore.run_sound
+#print axioms QuarzCore.Program.resolve_of_no_bounds

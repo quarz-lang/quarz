@@ -242,8 +242,11 @@ structure WfProg : Prop where
     ∃ o, Typed ⟨P, mt, false, false, none, none⟩ (mt.params.map (fun (x, t) => (.local x, t)) ++
         (if mt.name == "initialize" then Program.heldEnv P.classes (Ctx.fields ⟨P, mt, false, false, none, none⟩) else []))
       mt.body o ∧
-      (mt.name ≠ "initialize" → o.out = none ∨ o.ty.le P.classes (P.classes.boundsOf mt.owner) mt.ret = true) ∧
+      (mt.name ≠ "initialize" → o.out = none ∨
+        o.ty.le P.classes (Ctx.bounds ⟨P, mt, false, false, none, none⟩) mt.ret = true) ∧
       (mt.name = "initialize" → o.out.all (Ctx.allSet ⟨P, mt, false, false, none, none⟩ ·) = true)
+  /-- What a method with bounds of its own must be (`Program.wfBounds`). -/
+  bnds : ∀ mt ∈ P.methods, P.wfBounds mt = true
   inits : ∀ k, k < P.classes.length → P.wfInit k = true
   /-- Each field default, checked in its class's view of the fields. -/
   defaults : ∀ k, k < P.classes.length → ∀ j f d,

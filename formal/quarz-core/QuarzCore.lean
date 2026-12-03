@@ -12,6 +12,7 @@ import QuarzCore.Invariants
 import QuarzCore.Lemmas
 import QuarzCore.ExtLemmas
 import QuarzCore.InheritLemmas
+import QuarzCore.BoundLemmas
 import QuarzCore.StableLemmas
 import QuarzCore.SoundDefs
 import QuarzCore.Soundness

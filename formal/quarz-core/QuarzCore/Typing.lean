@@ -115,8 +115,10 @@ def ct (c : Ctx) : ClassTable := c.prog.classes
 
 /-- The bounds of the parameters of the method's class: what a value of
 one of them is (`T <: X`), where values flow (arguments, results,
-assignments). Narrowing compares without them. -/
-def bounds (c : Ctx) : List Ty := c.ct.boundsOf c.meth.owner
+assignments). Narrowing compares without them. A method with bounds of
+its own (`Method.bounds`) is checked with those: every call of it has
+checked them on its receiver. -/
+def bounds (c : Ctx) : List Ty := c.meth.bounds.getD (c.ct.boundsOf c.meth.owner)
 
 /-- `Σ(x)`: a local's declared type. -/
 def decl (c : Ctx) (x : String) : Option Ty := (c.meth.locals.find? (·.1 == x)).map (·.2)
@@ -285,6 +287,21 @@ receiver sees its signature. -/
 def Program.lookupAt (P : Program) (c : Nat) (as : List Ty) (m : String) : Option Method :=
   (P.lookup c m).bind fun mt => (P.classes.ancestorArgs c as mt.owner).map mt.inst
 
+/-- Whether a receiver of class `c` given `as` may run the method `m`
+its class finds, as to that method's own bounds (`Method.bounds`): the
+arguments `as` gives the method's owner are each within the method's
+bound for that parameter (compared with the caller's bounds `κ`). A
+method without bounds of its own asks nothing. -/
+def Program.boundsOkAt (P : Program) (κ : List Ty) (c : Nat) (as : List Ty) (m : String) : Bool :=
+  match P.lookup c m with
+  | some mt => match mt.bounds with
+    | some bs => match P.classes.ancestorArgs c as mt.owner with
+      | some as' => (List.range bs.length).all fun i =>
+          Ty.le P.classes κ ((as'[i]?).getD [.cls 0 []]) (Ty.boundOf bs i)
+      | none => false
+    | none => true
+  | none => true
+
 /-- A type with each parameter replaced by its bound's atoms (in `κ`):
 what a value of it is, for finding the methods a call may run. -/
 def Ty.expand (κ : List Ty) (t : Ty) : Ty := t.flatMap fun a => match a with
@@ -303,7 +320,7 @@ def Program.resolve (P : Program) (κ : List Ty) (t : Ty) (m : String) : Option 
     -- methods in v1.
     -- A procedures' class has none either (its values are procedures).
     | .cls c as => if c == 0 || P.classes.kindOf c == .proc || P.classes.kindOf c == .builtin then none
-      else P.lookupAt c as m
+      else if P.boundsOkAt κ c as m then P.lookupAt c as m else none
     | _ => none
 
 /-- Narrowing a path (design §2.1): `p` holds `t` where the test is
