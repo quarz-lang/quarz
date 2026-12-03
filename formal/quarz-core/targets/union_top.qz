@@ -1,0 +1,17 @@
+# expect: out of range: is_a? of a union
+class Us
+  @n: Int
+  def initialize(n: Int)
+    @n = n
+  end
+  def only -> Int = @n + 1
+end
+type IS = Int | String
+def f(v: Int | String | Us) -> Int
+  if v.is_a?(IS)
+    1
+  else
+    v.only
+  end
+end
+puts f(Us.new(1))

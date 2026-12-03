@@ -1,0 +1,17 @@
+# expect: agrees
+class Us
+  @n: Int
+  def initialize(n: Int)
+    @n = n
+  end
+  def only -> Int = @n + 1
+end
+class K; end
+def f(v: K | Us) -> Int
+  if v.is_a?(K)
+    1
+  else
+    2
+  end
+end
+puts f(Us.new(1))

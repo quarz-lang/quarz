@@ -1,0 +1,17 @@
+# expect: agrees
+class Box[out T]
+end
+class Foo
+  @b: Box[Int] | Nil
+  def initialize
+    @b = nil
+  end
+  def f -> Int
+    if @b.is_a?(Box[Int])
+      1
+    else
+      2
+    end
+  end
+end
+puts Foo.new.f

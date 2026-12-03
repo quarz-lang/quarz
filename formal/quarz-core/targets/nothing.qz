@@ -1,0 +1,17 @@
+# expect: agrees
+class Us
+  @n: Int
+  def initialize(n: Int)
+    @n = n
+  end
+  def only -> Int = @n + 1
+end
+
+def f(v: Array[Nothing] | Us) -> Int
+  if v.is_a?(Array[Nothing])
+    v.size
+  else
+    v.only
+  end
+end
+puts f(Us.new(1))

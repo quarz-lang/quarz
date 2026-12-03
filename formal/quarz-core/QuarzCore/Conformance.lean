@@ -172,6 +172,11 @@ partial def classRefs : Json → List Nat
   | .arr xs => xs.toList.flatMap classRefs
   | _ => []
 
+/-- A class whose type parameters are the model's (`.param i`): a
+program's class, not a built-in one. -/
+def Tables.paramClassOk (T : Tables) (cid : Nat) : Bool :=
+  (T.qclass cid).any (· ≥ 2) && !T.builtins.contains cid
+
 /-- A Rust type as atoms. A user class comes with its arguments; a class
 type parameter is `.param i` (the position in its class: the body of
 another class never names it, the checker having substituted); a
@@ -216,8 +221,7 @@ partial def Tables.tyIn (T : Tables) (env : List (Nat × Ty)) (j : Json) : M Ty 
     if id == T.selfParam then throw "a Self type"
     match T.classParam id with
     | some (cid, i) =>
-      unless (T.qclass cid).any (· ≥ 2) && !T.builtins.contains cid do
-        throw "a type parameter of a class out of range"
+      unless T.paramClassOk cid do throw "a type parameter of a class out of range"
       pure [.param i]
     | none => match T.narrowed id with
       | some bounds =>
@@ -260,19 +264,100 @@ partial def Tables.tyIn (T : Tables) (env : List (Nat × Ty)) (j : Json) : M Ty 
 
 def Tables.ty (T : Tables) (j : Json) : M Ty := T.tyIn [] j
 
-/-- Whether a type names, at any depth, one the model's test would not
-see as the run time's does: one the model has as `Object` though the run
-time tests it (`Shareable`, a class object's type), or a type parameter,
-which the run time does not see and the translator has replaced by an
-instance's argument. -/
-partial def Tables.mentionsAny (T : Tables) (j : Json) : M Bool := do
+/-- Whether a type names, at any depth, one the model does not have as
+the Rust checker does: `Shareable` and a class object's type (the model's
+`Object`), `Void` (the model's `Nil`), a `shareable` procedure type (the
+model's procedure type), a type parameter (a method's is replaced by an
+instance's argument). With `own`, for a receiver's type: a class's own
+parameter, which is the model's too, is let through, and a module, which
+the model has as the classes that include it, is not. -/
+partial def Tables.conflated (T : Tables) (own : Bool) (j : Json) : M Bool := do
   match ← str (← field j "t") with
-  | "class_object" | "type_of" | "param" => pure true
+  | "class_object" | "type_of" | "void" | "var" => pure true
+  | "param" =>
+    let id ← nat (← field j "id")
+    -- (As `tyIn` reads a parameter: a method's, `Self`, then a class's.)
+    pure !(own && !T.mtEnv.any (·.1 == id) && id != T.selfParam &&
+      ((T.classParam id).map fun (cid, _) => T.paramClassOk cid) == some true)
   | "class" =>
-    if (← T.className (← nat (← field j "id"))) == "Shareable" then return true
-    (← arr (← field j "args")).toList.anyM T.mentionsAny
-  | "union" | "tuple" => (← arr (← field j "members")).toList.anyM T.mentionsAny
+    let id ← nat (← field j "id")
+    if (← T.className id) == "Shareable" then return true
+    -- (A receiver of a module's type: the model has the classes that
+    -- include it, the Rust checker any class that might.)
+    if own && (← str (← field (← T.cls id) "kind")) == "Module" then return true
+    (← arr (← field j "args")).toList.anyM (T.conflated own)
+  | "union" | "tuple" => (← arr (← field j "members")).toList.anyM (T.conflated own)
+  | "proc" =>
+    if (j.getObjVal? "shareable").toOption == some (.bool true) then return true
+    if ← (← arr (← field j "params")).toList.anyM (T.conflated own) then return true
+    T.conflated own (← field j "ret")
   | _ => pure false
+
+/-- The targets of a run-time test the translator gives the model
+(`is_a?`), an allow-list over the Rust type at every depth: only a kind
+the model's test sees as the run time's does passes, and any other is out
+of range, whatever the Rust checker made of it.
+- A class without arguments (a value class, `Object`, a program's or a
+  built-in class; not `Shareable`, the model's `Object`): tested by class
+  by both.
+- An array or a tuple of such types, of `Nothing`, of unions of them,
+  nested: tested by their elements by both (`lake exe elements`).
+- At the top only, a generic class with arguments that names nothing the
+  model has otherwise (`conflated`), on a receiver whose type names none
+  either: whether the arguments follow from the static type is the
+  model's own rule (`verifiable`), and where they do the run time's test
+  (of the class alone; of `Set`, `Hash` and `Range`, of the elements
+  too) answers as the class's does.
+A type parameter, `Void`, a procedure type, a class object's type and an
+inference variable never pass.
+
+The invariant this keeps, which every later stage that gives the model a
+test must keep too: every input of the decision whether a test may be
+made (`testable`) is the translation of one Rust annotation, or the
+program is out of range. A target is one (the call's recorded type,
+walked here). The receiver's type is one only where the model reads it
+from an annotation, a local's or a field's: of any other expression the
+model computes the type itself (a call's from the method it resolves,
+which in a copy of a method with a bounded type parameter can be
+narrower than the Rust checker's), so a test whose answer depends on the
+receiver's type (a generic class's arguments) is taken on those
+receivers only (`recv`).
+Not covered: what a test narrows. The model narrows the type it has for
+the tested local, its own, which in such a copy can be narrower than the
+Rust checker's and leave a branch the Rust checker checks dead in the
+model (quarz#1387). -/
+partial def Tables.testTarget (T : Tables) (top : Bool) (j : Json)
+    (recv : Except String Json := .error "a test of a generic class") : M Unit := do
+  match ← str (← field j "t") with
+  | "class" =>
+    let id ← nat (← field j "id")
+    let args := (← arr (← field j "args")).toList
+    if (← T.className id) == "Shareable" then throw "a test of Shareable"
+    if args.isEmpty then return
+    if T.qclass id == some arrIdx then
+      args.forM (T.testTarget false)
+    else if top then
+      if ← args.anyM (T.conflated false) then
+        throw "a test of a generic class of a type parameter, Shareable, Void or a class object"
+      -- (`Set`, `Hash`, `Range`: the run time tests their elements too,
+      -- which the model does not yet.)
+      if ["Set", "Hash", "Range"].contains (← T.className id) then
+        throw "a test of a Set, a Hash or a Range with arguments"
+      -- (`verifiable` compares them with the receiver's type, which must
+      -- be the Rust checker's too: the annotation of a local or a field,
+      -- `recv`, which is the type the model has for it.)
+      match recv with
+      | .error e => throw e
+      | .ok rj =>
+        if ← T.conflated true rj then
+          throw "a test of a generic class on a receiver of a type parameter, a module, Shareable, Void or a class object"
+    else throw "a test of an array of elements not tested"
+  | "tuple" => (← arr (← field j "members")).toList.forM (T.testTarget false)
+  | "union" =>
+    if top then throw "is_a? of a union"
+    (← arr (← field j "members")).toList.forM (T.testTarget false)
+  | "nothing" => if top then throw "a test of Nothing"
+  | t => throw s!"a test of a {t} type"
 
 /-- A built-in method's owner's parameters on a receiver of Rust type
 `rj` (one class): the class's own (its arguments), or those of a module
@@ -2073,25 +2158,24 @@ partial def call (T : Tables) (id : Nat) (c : Json) : CM Expr := do
   match ← str (← field target "t") with
   | "is_a" =>
     let some r := recv | throw "is_a? without a receiver"
-    -- (`Type`, `Class`: the model's `Object`, which every value is.)
     let tj ← field target "type"
-    if (tj.getObjValAs? String "t").toOption == some "class_object" &&
-        (tj.getObjValAs? Nat "id").toOption == some T.objectId then throw "is_a? Type"
-    if (tj.getObjValAs? String "t").toOption == some "class" then
-      if (← T.className (← nat (← field tj "id"))) == "Shareable" then throw "is_a? Shareable"
+    -- (Only a target the model's test sees as the run time's does:
+    -- `Tables.testTarget`. An array's or a tuple's elements are tested by
+    -- both (docs/02 §7; `Atom.elemChecked` in the model); another class's
+    -- arguments must follow from the static type, the model's
+    -- `verifiable`.)
+    -- (The receiver's Rust type, where the model's type of the receiver
+    -- is that annotation's: a local or a field, checked with one type.)
+    let rty : Except String Json ← do
+      match (← variant (← field recvJ "kind")).1, recvJ.getObjValAs? Nat "id" with
+      | "Local", .ok rid | "IVar", .ok rid =>
+        if T.varied.contains (.num rid) then pure (.error s!"node {rid} checked with different types")
+        else match T.nodeTypes.getObjVal? (toString rid) with
+          | .ok t => pure (.ok t)
+          | .error _ => pure (.error s!"node {rid} has no type")
+      | _, _ => pure (.error "a test of a generic class on a receiver that is not a local or a field")
+    T.testTarget true tj rty
     match ← T.ty tj with
-    | [.cls k as] =>
-      -- (An array or a tuple: the run time tests the elements, docs/02
-      -- §7, which the model's test does for types it can test
-      -- (`Atom.elemChecked`); another argument follows from the static
-      -- type for the Rust checker, a rule the model does not have for
-      -- these classes. `Shareable` and `Class` inside one are the
-      -- model's `Object`, which the run time's test of them is not; a
-      -- type parameter inside one is not tested by the run time.)
-      if isElems k then
-        unless (Atom.cls k as).elemChecked elemsIdx do throw "is_a? of an array of elements not tested"
-        if ← T.mentionsAny tj then throw "is_a? of an array of Shareable, Class or a type parameter"
-      return .isA r (.cls k as)
     | [a] => return .isA r a
     | _ => throw "is_a? of a union"
   -- `raise` (docs/01 §12): an exception, a class (made without a

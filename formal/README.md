@@ -257,7 +257,8 @@ stricter, not unsound.
   design) and every fixture and example (mostly out of range for now).
   `known/` holds the programs the model is known to disagree on, each
   naming its issue: the run lists them without failing, and says when one
-  stops disagreeing. A call the Rust checker left unresolved because its
+  stops disagreeing (none now: quarz#1380's is in `targets/`, its test
+  of a `Range` out of range until the model has that rule). A call the Rust checker left unresolved because its
   receiver is typed `Nothing` (a point it found dead) is `absurd`: the
   model must find the point dead too, so a branch the Rust checker
   narrowed to nothing that the model's rules let a value into disagrees.
@@ -393,22 +394,50 @@ stricter, not unsound.
     seven elements, each kind of element, nested, empty; every other
     array made at `Array[Object]`, an empty one also at `Array[String]`:
     types the run time does not see)
-    against 21 array and tuple types, which `conformance.sh` runs with
+    against 24 array and tuple types (three with `Nothing`), which `conformance.sh` runs with
     `quarz` and compares, answer by answer, with what `≤` says
     (`elements expect`).
   A stage that models element reads replaces this representation by
   arrays holding their elements: nothing should build on the single
   type.
-  Out of range there: `is_a?` of an array or a tuple whose arguments
-  the run time does not test (the Rust checker allows it where the
-  static type fixes them) or name `Shareable` or a class object's type
-  (the model's `Object`, which the run time's test of them is not),
-  or a type parameter (not tested by the run time, and replaced by
-  the translator),
-  tuple types of more than six members, destructuring, array and tuple
+  What an `is_a?` may name is an allow-list of the translator's
+  (`Tables.testTarget`), walked over the Rust type at every depth, the
+  top included: only a kind the model's test sees as the run time's
+  does passes. These are a class without arguments (a value class,
+  `Object`, a program's or a built-in class), an array or a tuple of
+  such types, of `Nothing` and of unions of them, nested, and, at the
+  top only, a generic class with arguments (not `Set`, `Hash` or
+  `Range`, whose elements the run time tests too and the model does
+  not yet), on a receiver that is a local or a field: the model's own
+  rule (`verifiable`) says whether the arguments follow from the
+  static type, and the model's type of a local or a field is the Rust
+  checker's annotation, where its type of another expression is its
+  own (a call's result in a copy of a method with a bounded type
+  parameter can be narrower than the Rust checker's). A receiver of
+  a module's type is out of range there too (the model has the classes
+  that include it, the Rust checker any class that might). The
+  invariant, for every stage that gives the model a test: each input
+  of the decision whether a test may be made is the translation of one
+  Rust annotation, or the program is out of range. What a test narrows
+  is not covered by it: the model narrows its own type of the tested
+  local (the limitation on generic methods below, quarz#1387). Any other kind is out of
+  range, whatever the Rust checker made of the test: a type parameter
+  (the run time does not test it, and the translator replaces a
+  method's by an instance's argument), `Shareable` and a class object's
+  type (the model's `Object`), `Void` (the model's `Nil`), a
+  `shareable` procedure type among a generic class's arguments (the
+  model's procedure type), any of these in the receiver's type of a
+  test of a generic class, a procedure
+  type (the model has a class per arity; the run time's test passes any
+  procedure), an inference variable; inside an array or a tuple, a
+  generic class with arguments (the Rust checker allows it where the
+  static type fixes them). `targets/` holds one program per kind, each
+  saying on its first line what the translator must answer, which
+  `conformance.sh` checks.
+  Out of range too: tuple types of more than six members, destructuring, array and tuple
   patterns, `as`. `Set`, `Hash` and `Range`, which the run time also
-  tests by their elements, are tested by class alone in the model for
-  now (stricter: the stage after this one; `known/`).
+  tests by their elements, have no such rule in the model yet: a test
+  of one with arguments is out of range (the stage after this one).
   The methods an array has from the modules `Array` includes
   (`Enumerable[T]`) or that the prelude writes in Quarz are built-in
   calls too, as any built-in method's: the prelude's bodies are the Rust
@@ -564,6 +593,13 @@ stricter, not unsound.
   instantiation the checker gave its calls (`calls[id].type_args` in the
   tree, taken as given): a copy `name@t<i>` with the type parameters
   bound, in each class that has a method of its model name (design §21).
+  A limitation, not yet closed: the model's verdict on such a method is
+  "sound for the instantiations the program makes", not "for every
+  argument within the bounds" as the Rust checker's must be. In a copy
+  a call on a value of a bounded parameter's type is resolved on the
+  argument's class, where the Rust checker resolves it on the bound, so
+  the model can type its result more narrowly and agree where the Rust
+  checker's obligation fails.
   Out of range: a call checked more than once (with different types) or
   on a union receiver (the tree keeps one instantiation), an open
   instantiation, a generic method with a default.

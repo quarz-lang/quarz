@@ -1,0 +1,17 @@
+# expect: out of range: a test of a generic class on a receiver that is not a local or a field
+class Box[out T]
+end
+class Foo
+  def get -> Object = 1
+end
+class FooSub < Foo
+  override def get -> Box[Object] = Box[Object].new
+end
+def pick[T <: Foo](x: T) -> Int
+  if x.get.is_a?(Box[Object])
+    1
+  else
+    2
+  end
+end
+puts pick(FooSub.new)

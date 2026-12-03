@@ -1,0 +1,17 @@
+# expect: out of range: a test of an array of elements not tested
+class Us
+  @n: Int
+  def initialize(n: Int)
+    @n = n
+  end
+  def only -> Int = @n + 1
+end
+class Box[T]; end
+def f(v: Array[Box[Int]] | Us) -> Int
+  if v.is_a?(Array[Box[Int]])
+    v.size
+  else
+    v.only
+  end
+end
+puts f(Us.new(1))

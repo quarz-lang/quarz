@@ -29,11 +29,24 @@ done
 # issue. They are reported, not counted: one that stops disagreeing says
 # so, to be moved to corpus/.
 for f in "$here"/known/*.qz; do
+  [ -e "$f" ] || continue
   r=$("$quarz" check --tree "$f" 2>/dev/null | "$conf")
   case $r in
     disagrees*) echo "${f#$root/}: known disagreement ($(grep -o 'quarz#[0-9]*' "$f" | head -1))" ;;
     *) echo "${f#$root/}: no longer disagrees (${r:-does not check}): move it" ;;
   esac
+done
+# targets/: one program per kind of type a run-time test can name (README,
+# the allow-list), each saying on its first line what the translator must
+# answer: `agrees`, or the reason it is out of range.
+for f in "$here"/targets/*.qz; do
+  want=$(sed -n '1s/^# expect: //p' "$f")
+  r=$("$quarz" check --tree "$f" 2>/dev/null | "$conf" | head -1)
+  if [ -n "$want" ] && [ "$r" = "$want" ]; then
+    case $r in agrees) agree=$((agree + 1)) ;; *) out=$((out + 1)) ;; esac
+  else
+    bad=$((bad + 1)); echo "${f#$root/}: ${r:-does not check}, expected: $want"
+  fi
 done
 # The run time's tests of arrays against the model's (README, what is
 # trusted): the program `elements qz` prints, run, must answer each test

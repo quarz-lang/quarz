@@ -1,0 +1,20 @@
+# expect: agrees
+class Us
+  @n: Int
+  def initialize(n: Int)
+    @n = n
+  end
+  def only -> Int = @n + 1
+end
+enum Shape
+  variant Circle(r: Int)
+  variant Dot
+end
+def f(v: Array[Shape] | Us) -> Int
+  if v.is_a?(Array[Shape])
+    v.size
+  else
+    v.only
+  end
+end
+puts f(Us.new(1))

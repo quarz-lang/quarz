@@ -1,0 +1,22 @@
+# expect: agrees
+class Us
+  @n: Int
+  def initialize(n: Int)
+    @n = n
+  end
+  def only -> Int = @n + 1
+end
+module M
+  def m -> Int = 1
+end
+class K
+  include M
+end
+def f(v: M | Us) -> Int
+  if v.is_a?(M)
+    1
+  else
+    2
+  end
+end
+puts f(Us.new(1))

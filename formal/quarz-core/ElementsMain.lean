@@ -81,7 +81,9 @@ def targets : List Atom :=
    arrT [.cls 0 []], tup [[.int]], tup [[.int], [.int]], tup [[.int], [.str]], tup [[.int], [.cls 0 []]],
    tup [[.cls 0 []], [.cls 0 []]], tup [[.int, .str], [.int, .str]], tup [[.int], [.int], [.int]],
    arrT [arrT [.int]], arrT [arrT [.int, .str]], arrT [tup [[.int], [.int]]], tup [[arrT [.int]], [arrT [.str]]],
-   tup [[tup [[.int], [.str]]], [.int]], arrT [arrT [arrT [.int]]], arrT [arrT [.cls 0 []], .int]]
+   tup [[tup [[.int], [.str]]], [.int]], arrT [arrT [arrT [.int]]], arrT [arrT [.cls 0 []], .int],
+   -- (`Nothing`: only an empty array is one of it.)
+   arrT [], tup [[.int], []], arrT [arrT []]]
 
 /-- The values with the types their locals are declared at: the type the
 value is known by, or, for every other array, `Array[Object]`, and for an
