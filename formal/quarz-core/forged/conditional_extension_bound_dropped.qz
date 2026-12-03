@@ -1,0 +1,23 @@
+# expect: disagrees
+# forge: bounds drop
+# A conditional extension's body that needs its bound (`@v` returned as
+# an `Int`, a method of the bound's class called on it), in the tree of
+# this program with the extensions' bounds removed: what the Rust
+# checker would have to refuse, a body typed for `T <: Int` in an
+# extension of every `Box[T]`. The model checks the body with the
+# bounds the translator gives the method, so without them it refuses.
+class Animal
+  def legs -> Int = 4
+end
+class Box[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension Box[T <: Int]
+  def me -> Int = @v
+end
+extension Box[T <: Animal]
+  def legs -> Int = @v.legs
+end
+puts Box.new(1).me
+puts Box.new(Animal.new).legs

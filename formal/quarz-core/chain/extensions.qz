@@ -2,7 +2,8 @@
 # member's class: each `# run:` line is evaluated by the run time and by
 # the model's evaluator on the translated chain (conformance.sh). (A
 # `Puppy | Dog` is a `Dog`, so a `Puppy` there runs `Dog`'s extension's
-# method; `S | P[Int]` stays a union, tested `S` first.)
+# method; `S | P[Int]` stays a union, tested `S` first. `Cell[Int]`'s `tag` is a
+# conditional extension's, `extension Cell[T <: Int]`.)
 class Cat
 end
 class Dog
@@ -53,6 +54,14 @@ end
 class Sub < Own
   override def tag -> Int = 71
 end
+class Cell[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension Cell[T <: Int]
+  def tag -> Int = 80
+end
+def cells(v: Cell[Int] | Cat) -> Int = v.tag
 def ps(v: P[Int] | S) -> Int = v.tag
 def own(v: Own | Cat) -> Int = v.tag
 def pets(v: Dog | Cat | Puppy) -> Int = v.tag
@@ -73,3 +82,5 @@ def boxes(v: Bag[String] | Box[Int] | Cat) -> Int = v.tag
 # run: own(Own.new)
 # run: own(Sub.new)
 # run: own(Cat.new)
+# run: cells(Cell.new(5))
+# run: cells(Cat.new)

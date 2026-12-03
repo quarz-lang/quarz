@@ -555,6 +555,42 @@ def sigKey (m : Json) : M String := do
   pure (tps.zipIdx.foldl (fun k (pid, i) =>
     k.replace s!"\"id\":{pid},\"t\":\"param\"" s!"\"mt\":{i},\"t\":\"param\"") key)
 
+/-- The bounds of its own a conditional extension's method has for its
+class's parameters (`extension Box[T <: Int]`: `Method.bounds`), or
+`none` for any other method. In range: the extension's parameters are
+its target class's, in order (what Quarz's syntax gives: an extension's
+brackets declare one parameter for each of the class's; checked here);
+the class's parameters are invariant (the model's condition) and
+unbounded (the method's list stands in place of the class's: with none
+to restate, the list is the extension's); each parameter has at most
+one bound, closed, of atoms taking no arguments, as a class's (another
+would be read as `Object` by the model), and no lower bound. -/
+def Tables.extBounds (T : Tables) (m : Json) : M (Option (List Ty)) := do
+  let .ok k := (← field m "extension").getNat? | return none
+  let some e := T.extensions.find? fun x => (x.getObjValAs? Nat "id").toOption == some k
+    | throw s!"extension {k}"
+  let tps := (← arr (← field e "type_params")).toList
+  if ← tps.allM (fun p => do pure ((← arr (← field p "bounds")).isEmpty && (← field p "lower") == .null)) then
+    return none
+  let ids ← tps.mapM fun p => do nat (← field p "id")
+  let own ← (← arr (← field e "target_args")).toList.mapM fun a => do
+    if (← str (← field a "t")) == "param" then pure (some (← nat (← field a "id"))) else pure none
+  unless own == ids.map some do throw "a conditional extension for some arguments"
+  let cps ← arr (← field (← T.cls (← nat (← field e "target"))) "type_params")
+  unless ← cps.allM (fun p => do
+      pure ((← arr (← field p "bounds")).isEmpty && (← str (← field p "variance")) == "Invariant")) do
+    throw "a conditional extension of a class with a variant or bounded parameter"
+  some <$> tps.mapM fun p => do
+    unless (← field p "lower") == .null do throw "a conditional extension with a lower bound"
+    match (← arr (← field p "bounds")).toList with
+    | [] => pure [Atom.cls 0 []]
+    | [b] =>
+      let t ← T.ty b
+      unless t.all (fun a => a.closed && decide (a.depth ≤ 1)) do
+        throw "a conditional extension's bound with arguments"
+      pure t
+    | _ => throw "a conditional extension's parameter with several bounds"
+
 /-- The model's name of a program's method: an overloaded one's name and
 signature (`name#k`), as the runtime dispatches by signature (docs/05:
 a subclass overriding one overload leaves the others to the
@@ -1489,6 +1525,17 @@ def unionCall (T : Tables) (id : Nat) (name : String) (recvJ : Json) (recv : Opt
   -- here, or a table missing one would agree. A member no entry is
   -- typed as is the checker's table not covering the receiver, to the
   -- translator's reading: a disagreement to look at, not out of range.)
+  -- (An array or a tuple among the members or the entries: the checker's
+  -- record keys one entry for the class `Array`, typed as the first such
+  -- member, and the run time tests it by that class; to match a member
+  -- to the entry of its run-time class is a later stage, quarz#1398.
+  -- Before the coverage check, which would read the other tuples as
+  -- members without an entry.)
+  let elems : Atom → Bool := fun a => match a with
+    | .cls k _ => isElems k
+    | _ => false
+  if rty.any elems || atoms.any elems then
+    throw s!"a call of {name} on a union: an array or a tuple among the members"
   let rest := rty.filter fun b => !atoms.contains b
   unless rest.isEmpty do
     throw s!"disagree: the table of {name} has no entry for a member of its receiver's type"
@@ -1525,18 +1572,16 @@ def unionCall (T : Tables) (id : Nat) (name : String) (recvJ : Json) (recv : Opt
     -- value's class, as the model's call by name does; that the lookup
     -- from the member's class finds this method is checked here.)
     -- (A conditional extension's method, valid only under a bound on the
-    -- class's arguments or for some of them: the model has the method
-    -- for every instantiation, so whether it applies is not checked.
-    -- Out of range until the model has a method-level bound.)
+    -- class's arguments: a method with bounds of its own, which the
+    -- model's call checks on the member's type. (An extension's brackets
+    -- declare parameters, one for each of the class's; another form of
+    -- target would not be the model's.)
     if let .ok k := (← field mj "extension").getNat? then
       let some ej := T.extensions.find? fun x => (x.getObjValAs? Nat "id").toOption == some k
         | throw s!"extension {k}"
-      for tp in ← arr (← field ej "type_params") do
-        unless (← arr (← field tp "bounds")).isEmpty && (← field tp "lower") == .null do
-          throw s!"a call of {name} on a union: a conditional extension's method"
       for ta in ← arr (← field ej "target_args") do
         unless (← str (← field ta "t")) == "param" do
-          throw s!"a call of {name} on a union: a conditional extension's method"
+          throw s!"a call of {name} on a union: an extension's method for some arguments"
     if (← field mj "extension") == .null then
       let mut found := false
       for an in (← arr (← field cj "ancestors")).toList do
@@ -3143,13 +3188,21 @@ def method (T : Tables) (owner : Nat) (m : Json) (d : Json) : M Method := do
   if narrows bd then
     if ← tps.anyM (fun p => do pure !(← arr (← field p "bounds")).isEmpty) then
       throw "a test in a class with a bounded parameter"
+  -- (Likewise a conditional extension's method, with bounds of its own.)
+  let mb ← T.extBounds m
+  if mb.isSome then
+    if narrows bd then throw "a test in a conditional extension"
+    -- (Its wrappers for defaults would call it from a method without
+    -- the bounds.)
+    if ← (← arr (← field m "params")).anyM (fun p => do pure ((← field p "default") == .bool true)) then
+      throw "a default in a conditional extension"
   -- `def initialize(@x: T)`: the field assigned from the parameter first.
   let ivars ← (← arr (← field m "params")).toList.filterMapM fun p => do
     if (← field p "assigns_ivar") == .bool true then
       pure (some (← str (← field p "name"), ← T.ty (← field p "type")))
     else pure none
   let bd := ivars.foldr (fun (x, t) b => .seq (.setField x (.var x t)) b) bd
-  pure ⟨owner, name, params, ret, block, ls, bd, none⟩
+  pure ⟨owner, name, params, ret, block, ls, bd, mb⟩
 
 /-- A method's wrappers for the calls that leave its parameters with
 defaults: `name@d<k>` takes the first `k`, gives each other its default
@@ -3426,8 +3479,8 @@ def program (j : Json) : M Program := do
     (← arr (← field c "type_params")).toList.zipIdx.mapM fun (p, i) => do
       pure (← nat (← field p "id"), (cid, i))
   -- An extension's type parameters, when they are its target class's own
-  -- (`extension Box[T]`, in order, unbounded as the class's are): that
-  -- class's (bounds beyond the class's are a later stage).
+  -- (`extension Box[T]`, in order; the class's unbounded and invariant):
+  -- that class's.
   let extParams ← (← arr (← field j "extensions")).toList.flatMapM fun e => do
     let cid ← nat (← field e "target")
     let some cj := classes.find? fun c => (c.getObjValAs? Nat "id").toOption == some cid | pure []
@@ -3436,7 +3489,10 @@ def program (j : Json) : M Program := do
     let args := (← arr (← field e "target_args")).toList
     let own ← args.mapM fun a => do
       if (← str (← field a "t")) == "param" then pure (some (← nat (← field a "id"))) else pure none
-    let unbounded ← tps.allM fun p => do pure (← arr (← field p "bounds")).isEmpty
+    -- (Bounded, `extension Box[T <: Int]`: its methods have the bounds
+    -- for their own, `Tables.extBounds`.)
+    let unbounded ← tps.allM fun p => do
+      pure ((← arr (← field p "bounds")).size ≤ 1 && (← field p "lower") == .null)
     -- (The Rust checker does not check an extension's methods for
     -- variance, the model's would: a variant class's are not mapped.)
     let classUnbounded ← (← arr (← field cj "type_params")).allM fun p => do

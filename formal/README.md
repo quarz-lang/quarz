@@ -169,9 +169,34 @@ puts out of range a method of a class with a bounded parameter that
 tests or loops, and a field default that tests or loops in a program
 with a bounded parameter.
 A method may have bounds of its own for its class's parameters
-(`Method.bounds`; a conditional extension's method, `extension Box[T <:
-Int]`: the translator does not make any yet, so no program's verdict
-changes with it). Its body is checked with those bounds in place of the
+(`Method.bounds`): a conditional extension's method, `extension Box[T <:
+Int]`, which the translator gives its extension's bounds
+(`Tables.extBounds`, `corpus/conditional_extension.qz`). In the
+translator's range: the extension's parameters are its class's own, in
+order; the class's parameters are invariant (the model's condition;
+the Rust checker does not check an extension's methods for variance)
+and unbounded (the method's list stands in place of the class's, see
+below: with nothing to restate the list is the extension's); each
+parameter has at most one bound, closed, of atoms taking no arguments
+(`T <: Comparable[T]` would be read as `Object` by the model: out of
+range), and no lower bound; the method has no parameter with a default
+(its wrapper would call it without the bounds) and its body neither
+tests nor loops (as a method of a class with a bounded parameter, and
+by the same check, which does not see the loop a block given to a
+built-in becomes). A body's built-in operation on a value of its
+parameter (`@v + 1`) is taken from the checker as everywhere, so the
+body's use of the bound that the model checks is where the value
+flows (`def me -> Int = @v`) and a call of the bound's own method
+(`forged/conditional_extension_bound_dropped.qz`: the tree without the
+bounds is refused). An
+`include` in an extension is out of range as before. That a conditional
+extension's method is the only one of its name is not the translator's
+word: it names it `name@ext<k>` from the extension's id, and the
+model's `wfBounds` checks the result. Quarz has no extension for
+given arguments (`extension Box[Int]` is a syntax error: the brackets
+declare parameters) and no `alias`
+in an extension nor of an extension's method, so there is no other
+way to such a method than its name. Its body is checked with those bounds in place of the
 class's (`Ctx.bounds`), and a call of it checks them on the receiver's
 type: the arguments that type gives the method's class are within the
 method's bounds, for every class the receiver may be
@@ -681,9 +706,17 @@ stricter, not unsound.
   test (`testable`: of what is left of the receiver's type, a value
   passing the class test is of the entry's type), and each call. So an
   agreement says the table's choice of a method by class is right for
-  every value the receiver can be; `known/union_extension_1344.qz` is
-  the case where it is not, which the model refuses and main runs into
-  an internal error on. This is live code (which method runs), so
+  every value the receiver can be; `known/union_extension_1344.qz` and
+  `known/union_conditional_extension_1344.qz` (the issue's reproducer,
+  with a conditional extension) are the cases where it is not, which the model refuses and main runs into
+  an internal error on. The model's rule for a test is by class: of a
+  `Q[Int] | P[String]` it refuses the test `is_a?(Q[Int])` whatever the
+  two entries' methods are, also where the table is right for every
+  value (the subclass's own method beside an extension's on the
+  superclass). The Rust rule decided for quarz#1344 reads "decidable"
+  the same way; a more exact one (quarz#1396) would show such programs
+  as "Rust accepts, the model disagrees", and that is then the model's
+  `testable` to refine, not a Rust bug. This is live code (which method runs), so
   every piece of the translation is to be what the run time does:
   - the entries and their order are the checker's record itself, which
     the lowering reads (`tests/tree.rs` has the order for a subclass
@@ -717,13 +750,12 @@ stricter, not unsound.
   the classes' own `==`, which the call by name dispatches to as the
   table does (`corpus/data.qz`).
   Out of range too: two members of one class (`Box[Int] |
-  Box[String]`: one entry, typed as the first), a program's module
-  named in the receiver's type or a module's method in the table, a
-  conditional extension's method in the table
-  (`extension Q[T <: Int]`, `extension Box[Int]`: the model has an
-  extension's method for every instantiation of its class, so whether
-  it applies would not be checked; quarz#1344's first reproducer is
-  one, in `targets/` until the model has a method-level bound), a type
+  Box[String]`: one entry, typed as the first), an array or a tuple
+  among the members (`[Int, Int] | [String, String, String] | Other`:
+  the record keys one entry for the class `Array`, typed as the first
+  such member, and the run time tests that class; matching a member to
+  the entry of its run-time class is for a later stage, quarz#1398), a program's module
+  named in the receiver's type or a module's method in the table, a type
   parameter among the members (the checker keys its entry by its
   method's owner class, without arguments) or inside one (`Box[T] |
   Cat` in a generic class), a

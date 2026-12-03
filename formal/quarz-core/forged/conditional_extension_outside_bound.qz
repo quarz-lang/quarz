@@ -1,0 +1,20 @@
+# expect: disagrees
+# forge: ping inc
+# A conditional extension's method called on a receiver outside its
+# bound, which the Rust checker refuses ("undefined method"): the tree of
+# this program with each call of `ping` made one of `inc`, so that
+# `f`'s `b.inc` adds 1 to a `String`. The model's call checks the
+# method's bounds on the receiver's type and refuses it.
+class Box[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension Box[T]
+  def ping -> Int = 0
+end
+extension Box[T <: Int]
+  def inc -> Int = @v + 1
+end
+def f(b: Box[String]) -> Int = b.ping
+puts Box.new(1).inc
+puts f(Box.new("s"))

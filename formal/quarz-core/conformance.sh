@@ -20,11 +20,16 @@ refuses() {
   [ "$st" -eq 1 ] && grep -q 'error:' "$err"
 }
 for f in "$here"/corpus/*.qz $(find "$root/crates/quarz-cli/tests/fixtures" "$root/examples" -name '*.qz' | sort); do
-  tree=$("$quarz" check --tree "$f" 2>/dev/null) || {
+  # (A fixture the checker refuses is not a program: skipped. Any other
+  # failure of `quarz` fails the run.)
+  if refuses "$f"; then
     # The corpus checks, by design.
     case $f in "$here"/corpus/*) bad=$((bad + 1)); echo "${f#$root/}: does not check" ;; esac
     continue
-  }
+  elif [ "$st" -ne 0 ]; then
+    bad=$((bad + 1)); echo "${f#$root/}: quarz check exited with status $st"
+    continue
+  fi
   r=$(printf '%s' "$tree" | "$conf")
   case $r in
     agrees) agree=$((agree + 1)) ;;

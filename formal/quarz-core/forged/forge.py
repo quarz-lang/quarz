@@ -3,6 +3,7 @@
 
 usage: forge.py FROM TO < tree.json > forged.json
        forge.py table swap|reverse|drop < tree.json > forged.json
+       forge.py bounds drop < tree.json > forged.json
 
 Every call the checker resolved to the method named FROM is made a call
 of the method named TO: the call's recorded target and the name the node
@@ -32,6 +33,22 @@ if frm == "table":
             t.pop()
         else:
             sys.exit(f"forge: table {to}")
+    json.dump(tree, sys.stdout)
+    sys.exit(0)
+if frm == "bounds":
+    # `bounds drop`: every extension's type parameters without their
+    # bounds (a conditional extension's methods as if for every
+    # instantiation of the class).
+    if to != "drop":
+        sys.exit(f"forge: bounds {to}")
+    n = 0
+    for e in tree["extensions"]:
+        for p in e["type_params"]:
+            if p["bounds"]:
+                p["bounds"] = []
+                n += 1
+    if n == 0:
+        sys.exit("forge: no bound")
     json.dump(tree, sys.stdout)
     sys.exit(0)
 ids = {}
