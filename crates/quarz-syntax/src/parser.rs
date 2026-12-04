@@ -3819,6 +3819,15 @@ impl<'src> Parser<'src> {
             None
         };
         let span = self.span_from(start);
+        // No range is open at both ends (#1418): `in ..` would match every
+        // value. (A local after `..` is no bound: it starts the body.)
+        // (Reported, and parsing goes on: the pattern is otherwise whole.)
+        if lo.is_none() && hi.is_none() {
+            let _ = self.error_at(
+                "a range pattern needs a bound: a literal or a constant (`in ..5`, `in 1..`, `in ..MAX`)",
+                span,
+            );
+        }
         Ok(Pattern {
             span,
             kind: PatternKind::Range { lo, hi, exclusive },

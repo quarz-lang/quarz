@@ -10918,13 +10918,35 @@ fn a_range_bound_is_typed_without_nil() {
     // A type parameter: by its bounds (`T <: Comparable[T]` holds no `nil`,
     // as `Nil` is no `Comparable`).
     ok("def f[T <: Comparable[T]](a: T, b: T) -> Range[T] = a..b\n");
-    // An inference variable: decided as `Nil` later, refused then; as `Int`,
-    // accepted.
-    err("xs = []\nxs = xs.push(nil)\np((xs[0]..5).to_s)\n", refused);
+    // A bound whose type is not decided where the range is made is
+    // refused by `check_range_bound` (a range compares its bounds), once;
+    // decided `Int` before, accepted.
+    err(
+        "xs = []\nr = xs[0]..5\nxs = xs.push(nil)\np r\n",
+        "not yet known",
+    );
     ok("xs = []\nxs = xs.push(3)\np((xs[0]..5).to_s)\n");
     // Inside an overloaded call's argument: its own error, not "no
     // overload matches".
     err("n: Int? = nil\np 1, (n..n)\n", refused);
+    // One error per range: not also an overload search's, an assignment's,
+    // a return's or the bounds' `Comparable`.
+    for src in [
+        "def f(n: Int?) -> Array[Int] = [1, 2, 3][n..]\n",
+        "def f(n: Int?) -> String = \"abc\"[n..1]\n",
+        "def f(x: Int?) -> Range[Int] = x..x\n",
+        "def f(x: Object) -> Int\n  r = x..\n  1\nend\n",
+        "def f[T](x: T) -> Int\n  r = x..x\n  1\nend\n",
+        "r: Range[Int] = nil..nil\n",
+    ] {
+        let errs = diagnostics(src);
+        assert_eq!(errs.len(), 1, "{src:?}: {errs:?}");
+        assert!(errs[0].contains(refused), "{src:?}: {errs:?}");
+    }
+    // Ways to handle `nil` first, as the error says.
+    ok("def f[T <: Comparable[T]](a: T?, x: T) -> Bool\n  return false if a.nil?\n  (a..).include?(x)\nend\n");
+    ok("def f[T <: Comparable[T]](a: T?, x: T) -> Bool\n  if a\n    (a..x).include?(x)\n  else\n    false\n  end\nend\n");
+    ok("def f[T <: Comparable[T]](a: T?, x: T) -> Bool\n  case a\n  in nil then false\n  else (a..x).include?(x)\n  end\nend\n");
     // A range pattern's bound (#1412: `in ..HI` with `HI = nil` matched
     // everything, and the arm's narrowing was wrong).
     let pattern = "a range pattern's bound may be `nil` here";
@@ -10975,7 +10997,12 @@ fn a_range_compares_its_bounds() {
     // Built-in numbers compare with each other.
     ok("p (1..Float::INFINITY).include?(2.5)\n");
     // A type parameter: refused without the bound, accepted with it.
-    err("def f[T](a: T, b: T) -> Range[T] = a..b\n", must);
+    // (An unbounded `T` may also be `nil`, #1418: one error, which says
+    // to bound it as `Comparable`.)
+    err(
+        "def f[T](a: T, b: T) -> Range[T] = a..b\n",
+        "a range's must be `Comparable`, as `T <: Comparable[T]`",
+    );
     ok("def f[T <: Comparable[T]](a: T, b: T) -> Range[T] = a..b\n");
     // Bounds of a type not yet inferred: refused, it could become anything.
     err(

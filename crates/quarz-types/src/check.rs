@@ -1530,10 +1530,6 @@ pub struct Checker {
     infer: InferTable,
     env: Env,
     touched: Vec<NodeId>,
-    /// Range bounds whose type was an inference variable when checked,
-    /// with whether in a pattern and where: decided at the frame's end
-    /// (`check_range_bound_nil`, #1418).
-    range_bounds_pending: Vec<(NodeId, bool, Span)>,
     /// A `def_method` block's procedure types, one per check (the
     /// enclosing block's, once per type), with its span: compared when its
     /// frame's types are resolved, since the generated method has one.
@@ -1782,7 +1778,6 @@ impl Checker {
             infer: InferTable::default(),
             env,
             touched: Vec::new(),
-            range_bounds_pending: Vec::new(),
             lifted_seen: FxHashMap::default(),
             type_args_trials: Vec::new(),
             frame_vars: Vec::new(),
@@ -4807,14 +4802,6 @@ impl Checker {
         // (a frame checked inside another one, a constant checked lazily,
         // numbers its variables from 0 too, and an entry another frame
         // left with a variable unbound must not take this one's binding).
-        // (#1418: a range's bound whose type was not decided when checked.)
-        for (id, pattern, span) in std::mem::take(&mut self.range_bounds_pending) {
-            if let Some(t) = self.out.node_types.get(&id).cloned() {
-                if self.may_be_nil(&t) == Some(true) {
-                    self.refuse_nil_bound(id, &t, pattern, span);
-                }
-            }
-        }
         let touched = std::mem::take(&mut self.touched);
         for id in touched {
             if let Some((seen, span, callee)) = self.lifted_seen.remove(&id) {
@@ -6013,17 +6000,33 @@ impl Checker {
 
     /// #1418: a range's bound (a literal's, or a range pattern's) is typed
     /// without `nil`, so that no range is open at both ends: an open end is
-    /// written by leaving the bound out. Decided at once, or at the end of
-    /// the frame when the bound's type is an inference variable not decided
-    /// yet (`range_bounds_pending`).
-    pub(crate) fn check_range_bound_nil(&mut self, bound: &Expr, pattern: bool, span: Span) {
-        let Some(t) = self.out.node_types.get(&bound.id).cloned() else {
-            return;
+    /// written by leaving the bound out. A bound whose type is not decided
+    /// yet (`may_be_nil` is `None`) is left to `check_range_bound`, which
+    /// refuses a range whose bounds' type is not known where it is made.
+    /// Returns the bound's type to use for the range's: without `nil` when
+    /// it is refused here, so that the one error is this one (not also an
+    /// overload search's or an assignment's); the caller then skips
+    /// `check_range_bound`.
+    pub(crate) fn check_range_bound_nil(
+        &mut self,
+        bound: &Expr,
+        pattern: bool,
+        span: Span,
+        t: &Type,
+        report: bool,
+    ) -> (Type, bool) {
+        let Some(seen) = self.out.node_types.get(&bound.id).cloned() else {
+            return (t.clone(), false);
         };
-        match self.may_be_nil(&t) {
-            Some(true) => self.refuse_nil_bound(bound.id, &t, pattern, span),
-            Some(false) => {}
-            None => self.range_bounds_pending.push((bound.id, pattern, span)),
+        match self.may_be_nil(&seen) {
+            Some(true) => {
+                // (One error per range: its first such bound's.)
+                if report {
+                    self.refuse_nil_bound(bound.id, &seen, pattern, span);
+                }
+                (self.resolve(t).without_nil(self.world.builtin.nil), true)
+            }
+            Some(false) | None => (t.clone(), false),
         }
     }
 
@@ -6032,15 +6035,23 @@ impl Checker {
     /// search, where it would read as "no overload matches".
     fn refuse_nil_bound(&mut self, id: NodeId, t: &Type, pattern: bool, span: Span) {
         let t = self.resolve(t);
+        // (A type parameter's own bounds admit `nil`: say so, as `Nil` may
+        // meet them through an extension.)
+        let it = match &t {
+            Type::Param(id) if self.world.param_bounds(*id).is_empty() => format!(
+                "it is {0}, which has no bound: a range's must be `Comparable`, as `{0} <: Comparable[{0}]`",
+                self.name(&t)
+            ),
+            Type::Param(_) => format!("it is {}, whose bounds `Nil` meets", self.name(&t)),
+            _ => format!("it is {}", self.name(&t)),
+        };
         let text = if pattern {
             format!(
-                "a range pattern's bound may be `nil` here (it is {}): write `in ..b` or `in a..` for an open end, or handle `nil` first",
-                self.name(&t)
+                "a range pattern's bound may be `nil` here ({it}): give it a type without `nil`, or leave that end out (`in ..5`, `in 1..`)"
             )
         } else {
             format!(
-                "a range's bound may be `nil` here (it is {}): write an open range (`a..` or `..b`), or handle `nil` first",
-                self.name(&t)
+                "a range's bound may be `nil` here ({it}): leave that end out for an open range (`a..`, `..b`), or handle `nil` first (`if b`, `unless b.nil?`, `case b in nil`)"
             )
         };
         let d = Diagnostic::error(text, span);
@@ -9741,19 +9752,28 @@ impl Checker {
                     }
                     _ => None,
                 };
+                let mut refused = false;
                 for side in [lo, hi].into_iter().flatten() {
                     let st = self.check_expr(side, elem_expected.as_ref());
-                    t = self.join(&t, &st);
-                }
-                // (A bound is typed without `nil`, #1418.)
-                for side in [lo, hi].into_iter().flatten() {
-                    self.check_range_bound_nil(side, false, side.span);
+                    // (A bound is typed without `nil`, #1418: a refused
+                    // bound's `nil` is no part of the range's type.)
+                    let (st2, no) =
+                        self.check_range_bound_nil(side, false, side.span, &st, !refused);
+                    refused |= no;
+                    t = self.join(&t, &st2);
                 }
                 if t.is_nothing() {
-                    t = self.infer.fresh();
+                    t = match (refused, elem_expected) {
+                        // (`nil..nil`: its error is the one.)
+                        (true, Some(e)) => e,
+                        (true, None) => Type::Nothing,
+                        (false, _) => self.infer.fresh(),
+                    };
                 }
                 let range = Type::Class(self.world.builtin.range, vec![t.clone()]);
-                self.check_range_bound(&t, expr.span);
+                if !refused {
+                    self.check_range_bound(&t, expr.span);
+                }
                 range
             }
             Lambda(block) => self.check_lambda(expr.id, block, expected),
