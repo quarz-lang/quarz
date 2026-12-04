@@ -335,6 +335,25 @@ fn a_compile_time_run_does_not_start_past_an_error_held_aside() {
         "{err}"
     );
     assert!(!err.contains("raised") && !out.contains('3'), "{out}{err}");
+    // An error held aside before the run (a constant's refusal, in
+    // `ambiguous` since the required file's check) and one reported in it
+    // (a method the run reaches): the run names the latter.
+    write(
+        &d.0,
+        "gen2.qz",
+        &format!("{AMB}K = pick(true).tag\ndef nn -> Int? = nil\ndef h -> Int = nn() + 1\nclass Gen\n  static def self.mk -> Void\n    p h\n  end\nend\n"),
+    );
+    let e = write(
+        &d.0,
+        "use2.qz",
+        "require_relative \"gen2\"\nclass Use < Gen\n  mk\nend\np 1\n",
+    );
+    let (ok, _, err) = quarz(&d.0, &["check", e.to_str().unwrap()], &[]);
+    assert!(!ok);
+    assert!(
+        err.contains("use2.qz:3:3: error: `mk` did not run: it may reach `main#h` (gen2.qz:10), which has errors: undefined method `+` for Nil"),
+        "{err}"
+    );
 }
 
 #[test]
