@@ -5810,6 +5810,30 @@ fn clamp_gives_the_receiver_or_a_bound() {
     ok("x: Int = 5.clamp(1, 3)\ny: Int = 5.clamp(1..3)");
 }
 
+/// #1464: a generic enum's variant is made under the enum's bounds, the
+/// variants sharing its parameters bounds included.
+#[test]
+fn a_variant_is_made_under_its_enums_bounds() {
+    let bx = "enum Bx[T <: Comparable[T]]\n  variant Full(v: T)\n  variant Other(s: String)\n  variant Empty\n  def lt(a: T, b: T) -> Bool = a < b\nend\nclass NC\nend\n";
+    let must = "for `T` of `Bx::";
+    // Written, inferred from a field, a variant without fields written out.
+    err(&format!("{bx}a = Bx::Other[NC].new(\"s\")"), must);
+    err(&format!("{bx}c = Bx::Full.new(NC.new)"), must);
+    err(&format!("{bx}e = Bx::Empty[NC].new"), must);
+    // Within the bound: accepted, and the enum's method runs at it.
+    ok(&format!("{bx}c = Bx::Full.new(1)\np c.lt(1, 2)\nd = Bx::Other[String].new(\"s\")\ne = Bx::Empty[Int].new"));
+    // A pattern on a value of the enum is as before.
+    ok(&format!("{bx}def f(b: Bx[Int]) -> Int\n  case b\n  in Bx::Full(v:) then v\n  in Bx::Other(s:) then s.size\n  in Bx::Empty then 0\n  end\nend"));
+    // A Shareable bound, as std's `HTTP::Router`'s `Found[U <: Shareable]`.
+    let sh =
+        "class Mut\n  var @a: Int = 0\nend\nenum Sh[U <: Shareable]\n  variant Has(v: U)\nend\n";
+    err(
+        &format!("{sh}x = Sh::Has.new(Mut.new)"),
+        "for `U` of `Sh::Has` must be Shareable",
+    );
+    ok(&format!("{sh}x = Sh::Has.new(1)"));
+}
+
 #[test]
 fn a_construction_takes_the_expected_types_arguments_for_its_bounds() {
     // #1471: a bounded class built where the expected type states its
