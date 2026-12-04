@@ -6553,9 +6553,13 @@ impl World {
         self.simplify_union(Type::union_of(vec![a.clone(), b.clone()]))
     }
 
-    /// Two distinct variants of one enum join to the enum itself.
+    /// Two distinct variants of one enum join to the enum, and a variant
+    /// beside its enum to the enum, when the enum at one side's
+    /// arguments holds both (`is_subtype` decides, as it does for two
+    /// class types in [`World::join`]); otherwise nothing, and the union
+    /// keeps both as they are (`R::A[Int] | R::B[String]`, #1452).
     fn common_enum(&self, a: &Type, b: &Type) -> Option<Type> {
-        let (Type::Class(x, xargs), Type::Class(y, _)) = (a, b) else {
+        let (Type::Class(x, xargs), Type::Class(y, yargs)) = (a, b) else {
             return None;
         };
         if x == y {
@@ -6564,9 +6568,15 @@ impl World {
         let ex = self.class(*x).variant_of;
         let ey = self.class(*y).variant_of;
         match (ex, ey) {
-            (Some(e1), Some(e2)) if e1 == e2 => Some(Type::Class(e1, xargs.clone())),
-            (Some(e1), None) if e1 == *y => Some(b.clone()),
-            (None, Some(e2)) if e2 == *x => Some(a.clone()),
+            // (A candidate is the enum at a side's arguments when they are
+            // all of the enum's: a variant without fields carries none.)
+            (Some(e1), Some(e2)) if e1 == e2 => [xargs, yargs]
+                .into_iter()
+                .filter(|args| args.len() == self.class(e1).type_params.len())
+                .map(|args| Type::Class(e1, args.clone()))
+                .find(|e| self.is_subtype(a, e) && self.is_subtype(b, e)),
+            (Some(e1), None) if e1 == *y && self.is_subtype(a, b) => Some(b.clone()),
+            (None, Some(e2)) if e2 == *x && self.is_subtype(b, a) => Some(a.clone()),
             _ => None,
         }
     }

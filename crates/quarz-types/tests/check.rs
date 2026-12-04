@@ -1157,6 +1157,41 @@ fn data_and_enum() {
     ok("r: Result[Int, String] = Result::Ok.new(1)\ncase r\nin Result::Ok(value:) then puts value + 1\nin Result::Err(error:) then puts error.size\nend");
 }
 
+/// #1452: two variants of a generic enum join to the enum only when the
+/// enum at one side's arguments holds both (`is_subtype`, as for two
+/// class types); otherwise the union keeps each at its own arguments.
+#[test]
+fn variants_join_to_their_enum_only_at_arguments_that_hold_both() {
+    let r = "enum R[T]\n  variant A(x: T)\n  variant B(y: T)\n  def first -> T\n    case self\n    in A(x:) then x\n    in B(y:) then y\n    end\n  end\nend\n";
+    // Different arguments: each arm at its own (main took the first
+    // side's, and `y + 2` passed on a String).
+    err(
+        &format!("{r}def f(c: Bool, a: R::A[Int], b: R::B[String]) -> Int\n  v = c ? a : b\n  case v\n  in R::A(x:) then x + 1\n  in R::B(y:) then y + 2\n  end\nend"),
+        "argument `other` of +(other: String) -> String expects String but found Int",
+    );
+    ok(&format!("{r}def f(c: Bool, a: R::A[Int], b: R::B[String]) -> Int\n  v = c ? a : b\n  case v\n  in R::A(x:) then x + 1\n  in R::B(y:) then y.size\n  end\nend"));
+    // The enum's method returning `T` on the union is typed per member.
+    err(
+        &format!("{r}def f(c: Bool, a: R::A[Int], b: R::B[String])\n  v = c ? a : b\n  t: Nil = v.first\nend"),
+        "cannot assign Int | String to `t` of type Nil",
+    );
+    // A variant beside the enum at other arguments stays apart (main
+    // gave `R[String]`).
+    err(
+        &format!("{r}def f(c: Bool, a: R::A[Int], b: R[String]) -> String\n  v = c ? a : b\n  case v\n  in R::A(x:) then x.upcase\n  in R::B(y:) then y\n  end\nend"),
+        "undefined method `upcase` for Int",
+    );
+    // An annotation keeps its members (main made it `R[String]`).
+    ok(&format!(
+        "{r}def f(v: R::A[Int] | R[String]) -> Int = 0\nputs f(R::A.new(1))"
+    ));
+    // At the same arguments, the enum: assignable, and its two arms cover it.
+    ok(&format!("{r}def f(c: Bool, a: R::A[Int], b: R::B[Int]) -> R[Int]\n  v = c ? a : b\n  v\nend\ndef g(v: R[Int]) -> Int\n  case v\n  in R::A(x:) then x\n  in R::B(y:) then y\n  end\nend"));
+    // Undecided arguments (`Ok.new(1)` has `E` open): each arm gets its own
+    // field's type (main typed the `Err` side's error as not yet known).
+    ok("def f(c: Bool) -> Int\n  x = c ? Result::Ok.new(1) : Result::Err.new(\"e\")\n  case x\n  in Result::Ok(value:) then value + 1\n  in Result::Err(error:) then error.size\n  end\nend");
+}
+
 /// #879: a symbol literal given as an argument (or a default) where an
 /// enum is expected is that enum's variant without fields, by its name
 /// (`:no_key_update` is `NoKeyUpdate`); decided D1–D7.
