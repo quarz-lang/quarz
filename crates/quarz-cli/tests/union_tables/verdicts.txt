@@ -166,13 +166,13 @@ refute1345b_y2.qz	refused	main: fails
 refute1345b_y3.qz	refused	main: fails
 refute1345b_y4.qz	refused	main: fails
 refute1345b_y5.qz	refused	main: fails
-refute1345c_a1.qz	accepted	main: runs
+refute1345c_a1.qz	accepted	main: runs, the procedure member getting `Object#call` (0 for 2): the per-type-block form of #1437, quarz#1482
 refute1345c_a1b.qz	refused	main: refused
-refute1345c_a1c.qz	accepted	main: runs
+refute1345c_a1c.qz	accepted	main: runs, the procedure member getting `Proc#call` (0 for 2): the per-type-block form of #1437, quarz#1482
 refute1345c_a1d.qz	refused	main: refused
 refute1345c_a1e.qz	refused	main: refused
 refute1345c_a1f.qz	refused	main: refused
-refute1345c_a1g.qz	accepted	main: runs
+refute1345c_a1g.qz	accepted	main: runs (only its `Object` member is called); the per-type-block form of #1437, quarz#1482
 refute1345c_a2.qz	accepted	main: runs
 refute1345c_a3.qz	refused	main: refused
 refute1345c_a3b.qz	refused	main: refused
@@ -255,7 +255,7 @@ refute1345d_o6.qz	refused	main: fails
 refute1345d_o7.qz	refused	main: fails
 refute1345d_o8.qz	refused	main: fails
 refute1345d_o9.qz	refused	main: fails
-refute1345d_p1.qz	accepted	main: runs
+refute1345d_p1.qz	refused	main: runs, `f(l)` giving 1 for 2 (`Base#call` on the lambda); #1437
 refute1345d_p2.qz	refused	main: refused
 refute1345d_pn1.qz	refused	main: runs
 refute1345d_pn2.qz	refused	main: runs
@@ -392,7 +392,7 @@ refute1407_r8.qz	accepted	main: runs
 refute1407_r9.qz	accepted	main: runs
 refute1407_s1.qz	accepted	main: runs
 refute1407_t1.qz	accepted	main: fails; its last line raises its own IndexError (`e[0]` on an empty array), as on main
-refute1407_t2.qz	accepted	main: fails
+refute1407_t2.qz	refused	main: fails; `q3(->(x: Int) { x + 1 })` gives 4 for 5 (`O2#call` on the lambda); #1437
 refute1407_t3.qz	accepted	main: runs
 refute1407_t4.qz	accepted	main: runs
 refute1407_v1.qz	refused	main: refused

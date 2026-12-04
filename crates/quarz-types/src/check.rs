@@ -13030,6 +13030,29 @@ impl Checker {
                         self.int_literals.remove(&id);
                     }
                 }
+                // A procedure member's `call`, `[]` or `===` runs the
+                // procedure, not a method: no table dispatches between the
+                // two, so the call would run one way for every member
+                // (#1437). Refused when the members do not all agree.
+                if matches!(name, "call" | "[]" | "===") {
+                    let is_proc = |m: &Type| matches!(self.resolve(m), Type::Proc(None, ..));
+                    // (A member without the method is reported as such.)
+                    let with_method = |i: usize| targets.get(i).copied().flatten().is_some();
+                    if let (Some(p), Some(o)) = (
+                        members.iter().find(|m| is_proc(m)),
+                        (members.iter().enumerate())
+                            .find(|(i, m)| !is_proc(m) && with_method(*i))
+                            .map(|(_, m)| m),
+                    ) {
+                        // (Reported once the check is kept: `refuse_table`.)
+                        let text = format!(
+                                "`{name}` is a procedure call for {} and a method for {}: a call on a union runs one way for every member, so the members must agree; narrow the receiver with `case`",
+                                self.world.type_name(p),
+                                self.world.type_name(o)
+                            );
+                        self.refuse_table(expr.id, text, expr.span);
+                    }
+                }
                 // The compiled call reads one `self` for every member: the
                 // members must all fall through to the same one, or none.
                 if let Some(k) = falls.iter().position(|f| *f != falls[0]) {

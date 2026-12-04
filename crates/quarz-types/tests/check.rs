@@ -8475,6 +8475,55 @@ fn a_union_call_is_refused_where_its_class_tests_cannot_tell() {
     err("module M[X]\n  abstract def x -> X\n  def get -> X = self.x\nend\nclass Base[T]\n  @v: T\n  def initialize(@v: T); end\n  def x -> T = @v\nend\nclass D[T] < Base[T]\n  include M[T]\nend\ndef up(d: D[Int]) -> Base[Int] = d\ndef f(v: M[String] | Base[Int]) -> String | Int = v.x\n\n", "which `x` to call");
 }
 
+#[test]
+fn a_union_of_a_procedure_and_a_class_does_not_call_both_one_way() {
+    // #1437: a procedure member's `call`, `[]` or `===` runs the
+    // procedure, a class member's its method, and no table dispatches
+    // between them: the call ran one way for every member (a `TypeError`
+    // for the class, or the class's method on the lambda). Refused, in
+    // either order, with a member answering by an extension too, three
+    // members, a type parameter, behind `&.`, and for a block given the
+    // union; procedures alone, or narrowed with `case`, are accepted. (A
+    // block checked once per type is quarz#1482's.)
+    let q = "class Q\n  def initialize; end\n  def call -> Int = 5\n  def [](i: Int) -> Int = 5\n  override def ===(x: Object) -> Bool = true\nend\n";
+    let union =
+        "runs one way for every member, so the members must agree; narrow the receiver with `case`";
+    for (src, what) in [
+        ("def f(v: Q | (() -> Int)) -> Int = v.call", "`call` is a procedure call for () -> Int and a method for Q"),
+        ("def f(v: (() -> Int) | Q) -> Int = v.call", "`call` is a procedure call for () -> Int and a method for Q"),
+        ("def f(v: (() -> Int) | Q) -> Int = v.()", "`call` is a procedure call for () -> Int and a method for Q"),
+        ("def f(v: (Int) -> Int | Q) -> Int = v[0]", "`[]` is a procedure call for (Int) -> Int and a method for Q"),
+        ("def f(v: (Int) -> Bool | Q) -> Bool = v === 1", "`===` is a procedure call for (Int) -> Bool and a method for Q"),
+        ("def f(v: (() -> Int)? | Q) -> Int = v&.call || 0", "`call` is a procedure call for () -> Int and a method for Q"),
+        ("def f[T <: Q](v: (() -> Int) | T) -> Int = v.call", "`call` is a procedure call for () -> Int and a method for T"),
+        ("class Q2\n  def initialize; end\n  def call -> Int = 7\nend\ndef f(v: (() -> Int) | Q | Q2) -> Int = v.call", "`call` is a procedure call for () -> Int and a method for Q"),
+        ("class Q3\n  def initialize; end\nend\nextension Q3\n  def call -> Int = 9\nend\ndef f(v: (() -> Int) | Q3) -> Int = v.call", "`call` is a procedure call for () -> Int and a method for Q3"),
+    ] {
+        let errors = diagnostics(&format!("{q}{src}"));
+        assert_eq!(errors.len(), 1, "{src}: {errors:?}");
+        assert!(errors[0].contains(what) && errors[0].contains(union), "{src}: {errors:?}");
+    }
+    // A member without the method: that is the one error.
+    let errors = diagnostics(
+        "class R\n  def initialize; end\nend\ndef f(v: (() -> Int) | R) -> Int = v.call",
+    );
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].contains("undefined method `call` for R"),
+        "{errors:?}"
+    );
+    // A block under an overload search, given the union (reported once
+    // the check is kept: no "no overload" in its place).
+    let errors = diagnostics(&format!(
+        "{q}def w(&b: (Q | (() -> Int)) -> Int) -> Int = 1\ndef w(&b: (Int) -> Int) -> Int = 2\np w {{ |v| v.call }}"
+    ));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    // Accepted: procedures alone, classes alone (by a table), narrowed.
+    ok("def f(v: (() -> Int) | (() -> String)) -> String = v.call.to_s\np f(-> { 1 })");
+    ok(&format!("{q}class Q2\n  def initialize; end\n  def call -> Int = 7\nend\ndef g(v: Q | Q2) -> Int = v.call\np g(Q2.new)"));
+    ok(&format!("{q}def f(v: (() -> Int) | Q) -> Int\n  case v\n  in Q then v.call\n  else v.call\n  end\nend\np f(-> {{ 1 }})"));
+}
+
 /// #1344 (decided 2026-12-04, R-type′): every class-tested table is written
 /// only where its rule checks it (`note_union_table_in`, `check_str_parts`
 /// through `note_interp_to_s`, and `!`'s `not_method` through
