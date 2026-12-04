@@ -26,11 +26,11 @@ use serde_json::{json, Map, Value};
 use quarz_types::check::{CallTarget, ConstTarget};
 use quarz_types::declare::SELF_PARAM;
 use quarz_types::types::{MethodId, Type};
-use quarz_types::world::{ClassInfo, TypeParamInfo, World};
+use quarz_types::world::{ClassInfo, TypeParamInfo, View, World};
 use quarz_types::Checked;
 
 /// The version of the format, bumped when it changes.
-const FORMAT: u32 = 10;
+const FORMAT: u32 = 11;
 
 /// An AST node as JSON, a block's implicit `it` (docs/01 §9) shown as the
 /// parameter it is.
@@ -283,7 +283,10 @@ fn type_args(args: &quarz_types::check::TypeArgs) -> Value {
 
 /// The extensions, with their type parameters (an extension's method
 /// names them: `methods[].extension`), what they extend, the file that
-/// declares each, what each includes, and their method names.
+/// declares each, the module whose body declares it (`null` at an
+/// application's or script's top level; a library cog's root module for
+/// its files' top level: an extension in a module's body is active only
+/// under `using`, format 11), what each includes, and their method names.
 fn extensions(world: &World) -> Vec<Value> {
     world
         .extensions
@@ -295,6 +298,7 @@ fn extensions(world: &World) -> Vec<Value> {
                 "type_params": e.type_params.iter().map(type_param).collect::<Vec<_>>(),
                 "target_args": e.target_args.iter().map(ty).collect::<Vec<_>>(),
                 "file": e.file,
+                "module": e.module,
                 "includes": e.includes.iter().map(ty).collect::<Vec<_>>(),
                 "method_names": method_names(&e.methods),
             })
@@ -446,13 +450,17 @@ fn classes(world: &World) -> Vec<Value> {
         .collect()
 }
 
-/// The order a class's methods are looked up in (the class first, then
-/// its modules and superclasses), each with the arguments it is given in
-/// terms of the class's own parameters.
+/// The order a class's methods are looked up in at run time (the class
+/// first, then its modules and superclasses), each with the arguments it
+/// is given in terms of the class's own parameters: dispatch by name
+/// (`View::Lookup`), with its own includes and the modules of top-level
+/// unconditional extensions, whichever extensions are active (the static
+/// view reads the active set, which a file taken from the cache does not
+/// set as a checked one does: format 11).
 fn ancestors(world: &World, c: &ClassInfo) -> Vec<Value> {
     let own: Vec<Type> = c.type_params.iter().map(|p| Type::Param(p.id)).collect();
     world
-        .ancestors(c.id, &own)
+        .resolution(c.id, &own, View::Lookup)
         .iter()
         .map(|(id, args)| json!({ "id": id, "args": args.iter().map(ty).collect::<Vec<_>>() }))
         .collect()

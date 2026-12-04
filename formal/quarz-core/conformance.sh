@@ -104,29 +104,44 @@ echo "forged: $forged trees answer as expected"
 # program's definitions by the run time (`puts` of it) and by the
 # model's evaluator on the translated program (`conformance --run`):
 # the two must print the same.
-chain=0
-tmp=$(mktemp -d)
-for f in "$here"/chain/*.qz; do
-  [ -e "$f" ] || continue
-  grep -v '^# run: ' "$f" > "$tmp/defs.qz"
-  sed -n 's/^# run: //p' "$f" > "$tmp/cases"
-  while IFS= read -r e; do
-    { cat "$tmp/defs.qz"; printf '%s\n' "$e"; } > "$tmp/model.qz"
-    { cat "$tmp/defs.qz"; printf 'puts(%s)\n' "$e"; } > "$tmp/run.qz"
-    tree=$("$quarz" check --tree "$tmp/model.qz" 2>/dev/null)
-    m=$(printf '%s' "$tree" | "$conf" --run | head -1)
-    r=$(QUARZ_NO_CACHE=1 "$quarz" run "$tmp/run.qz" 2>&1 < /dev/null | head -1)
-    # (A case is a call by a table: the tree has one.)
-    if [ -n "$m" ] && [ "$m" = "$r" ] && ! printf '%s' "$tree" | grep -q '"union_calls": *{}'; then
-      chain=$((chain + 1))
-    else
-      bad=$((bad + 1)); echo "${f#$root/}: $e: the model's chain gives ${m:-nothing}, the run $r"
-    fi
-  done < "$tmp/cases"
-done
-rm -rf "$tmp"
+# order/: the same for which of a class's ancestors' methods a call
+# runs (a module an extension includes among them), and which
+# `initialize` a `super` reaches.
+runs() { # DIR table|any: prints how many cases ran as the model's
+  n=0 # (run in a subshell, by `$(…)`: the names are its own)
+  tmp=$(mktemp -d)
+  for f in "$here/$1"/*.qz; do
+    [ -e "$f" ] || continue
+    grep -v '^# run: ' "$f" > "$tmp/defs.qz"
+    sed -n 's/^# run: //p' "$f" > "$tmp/cases"
+    while IFS= read -r e; do
+      { cat "$tmp/defs.qz"; printf '%s\n' "$e"; } > "$tmp/model.qz"
+      { cat "$tmp/defs.qz"; printf 'puts(%s)\n' "$e"; } > "$tmp/run.qz"
+      tree=$("$quarz" check --tree "$tmp/model.qz" 2>/dev/null)
+      m=$(printf '%s' "$tree" | "$conf" --run | head -1)
+      r=$(QUARZ_NO_CACHE=1 "$quarz" run "$tmp/run.qz" 2>&1 < /dev/null | head -1)
+      # (In chain/, a case is a call by a table: the tree has one.)
+      if [ -n "$m" ] && [ "$m" = "$r" ] &&
+          { [ "$2" = any ] || ! printf '%s' "$tree" | grep -q '"union_calls": *{}'; }; then
+        n=$((n + 1))
+      else
+        echo "${f#$root/}: $e: the model gives ${m:-nothing}, the run $r" >&2
+        echo bad >> "$tmp/bad"
+      fi
+    done < "$tmp/cases"
+  done
+  [ -e "$tmp/bad" ] && n="$n bad"
+  rm -rf "$tmp"
+  echo "$n"
+}
+chain=$(runs chain table)
+case $chain in *bad) bad=$((bad + 1)); chain=${chain% bad} ;; esac
 [ "$chain" -gt 0 ] || { bad=$((bad + 1)); echo "chain: no case ran"; }
 echo "chain: $chain calls on a union receiver run the method the model's chain runs"
+order=$(runs order any)
+case $order in *bad) bad=$((bad + 1)); order=${order% bad} ;; esac
+[ "$order" -gt 0 ] || { bad=$((bad + 1)); echo "order: no case ran"; }
+echo "order: $order calls run the method the model's lookup runs"
 # The run time's tests of arrays against the model's (README, what is
 # trusted): the program `elements qz` prints, run, must answer each test
 # as `elements expect` says.

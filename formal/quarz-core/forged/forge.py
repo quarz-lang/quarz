@@ -7,6 +7,7 @@ usage: forge.py FROM TO < tree.json > forged.json
        forge.py targs FROM=TO|drop < tree.json > forged.json
        forge.py tbounds drop < tree.json > forged.json
        forge.py when noelse|literal < tree.json > forged.json
+       forge.py extension CLASS < tree.json > forged.json
 
 Every call the checker resolved to the method named FROM is made a call
 of the method named TO: the call's recorded target and the name the node
@@ -74,6 +75,32 @@ if frm == "when":
     walk(tree)
     if n == 0:
         sys.exit("forge: no case/when to change")
+    json.dump(tree, sys.stdout)
+    sys.exit(0)
+if frm == "extension":
+    # `extension C`: every extension that includes modules, declared in
+    # the file of the class named C and not C's, made an extension of C:
+    # its modules leave its class's `ancestors` and come in front of C's
+    # superclass in C's (a module's method in front of a superclass's
+    # that the checker never compared it with as an override).
+    cs = [c for c in tree["classes"] if c["name"] == to]
+    if not cs:
+        sys.exit(f"forge: no class {to}")
+    c = cs[0]
+    by_id = {k["id"]: k for k in tree["classes"]}
+    n = 0
+    for e in tree["extensions"]:
+        if e["file"] != c["file"] or not e["includes"] or e["target"] == c["id"]:
+            continue
+        old = by_id[e["target"]]
+        mods = [i["id"] for i in e["includes"]]
+        moved = [a for a in old["ancestors"] if a["id"] in mods]
+        old["ancestors"] = [a for a in old["ancestors"] if a["id"] not in mods]
+        c["ancestors"][1:1] = moved
+        e["target"] = c["id"]
+        n += 1
+    if n == 0:
+        sys.exit("forge: no extension to move")
     json.dump(tree, sys.stdout)
     sys.exit(0)
 if frm == "bounds":

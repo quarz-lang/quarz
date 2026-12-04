@@ -53,7 +53,7 @@ fn a_narrowed_read_has_the_narrowed_type() {
         "def f(x: Int?) -> Int\n  if x\n    x + 1\n  else\n    0\n  end\nend\np f(1)\n",
     );
     assert!(ok);
-    assert_eq!(v["format"], 10);
+    assert_eq!(v["format"], 11);
     let mut all = Vec::new();
     nodes(&v["definitions"], &mut all);
     let int = class_id(&v, "Int");
@@ -266,7 +266,8 @@ puts E.new.who
 
 /// A tree checked with the cache off, then twice with a cache of its own
 /// (cold, warm): the same three times. A narrowed parameter whose base is
-/// itself narrowed (`T & Tag & Tug`) must be cached after its base.
+/// itself narrowed (`T & Tag & Tug`) must be cached after its base; a
+/// top-level extension's module is among its class's `ancestors` each time.
 #[test]
 fn the_cache_gives_the_same_tree() {
     let dir = std::env::temp_dir().join(format!("quarz-tree-{}-cache", std::process::id()));
@@ -310,7 +311,13 @@ class G[T]
     1 + 0
   end
 end
-p G.new(P.new, P.new).b1
+module Ex
+  def ex -> Int = 3
+end
+extension P
+  include Ex
+end
+p G.new(P.new, P.new).b1 + P.new.ex
 ",
     )
     .unwrap();
@@ -506,7 +513,7 @@ fn a_union_calls_table_is_in_the_order_it_is_tested() {
         "class P[T]\nend\nclass Q < P[Int]\nend\nclass Other\nend\nextension P[T]\n  def g -> Int = 1\nend\nextension Q\n  def g -> Int = 2\nend\nextension Other\n  def g -> Int = 3\nend\ndef f(x: Other | P[String] | Q) -> Int = x.g\nputs f(Other.new)\n",
     );
     assert!(ok, "{out}");
-    assert_eq!(v["format"], 10);
+    assert_eq!(v["format"], 11);
     let mut all = Vec::new();
     nodes(&v["definitions"], &mut all);
     let id = all
@@ -547,6 +554,57 @@ fn a_union_calls_table_is_in_the_order_it_is_tested() {
 }
 
 #[test]
+fn an_extension_says_the_module_that_declares_it() {
+    // An extension at a file's top level is active in its whole group; one
+    // in a module's body only under `using`. The class's `ancestors` (the
+    // order of dispatch) has the first one's module and not the second's,
+    // `using` or not, and the tree says which extension is which.
+    let (ok, out, v) = tree(
+        "extension_module",
+        "module X\n  def x -> Int = 1\nend\nclass C\nend\nextension C\n  include X\nend\nmodule Sc\n  module Y\n    def y -> Int = 2\n  end\n  extension C\n    include Y\n  end\nend\nusing Sc\nputs C.new.x + C.new.y\n",
+    );
+    assert!(ok, "{out}");
+    assert_eq!(v["format"], 11);
+    let class = |name: &str| {
+        v["classes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == name)
+            .unwrap_or_else(|| panic!("no class {name}"))
+    };
+    let (c, x, y, sc) = (class("C"), class("X"), class("Sc::Y"), class("Sc"));
+    let own: Vec<&Value> = v["extensions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["target"] == c["id"])
+        .collect();
+    assert_eq!(own.len(), 2, "{own:?}");
+    let of = |m: &Value| {
+        *own.iter()
+            .find(|e| e["includes"][0]["id"] == m["id"])
+            .unwrap_or_else(|| panic!("no extension including {m}"))
+    };
+    assert!(of(x)["module"].is_null(), "{}", of(x));
+    assert_eq!(of(y)["module"], sc["id"], "{}", of(y));
+    let order: Vec<&Value> = c["ancestors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| &a["id"])
+        .collect();
+    assert!(order.contains(&&x["id"]), "{order:?}");
+    assert!(!order.contains(&&y["id"]), "{order:?}");
+    // (A prelude's extension is declared at its file's top level too.)
+    assert!(v["extensions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|e| e.get("module").is_some()));
+}
+
+#[test]
 fn a_rescue_clause_has_the_classes_the_checker_resolved() {
     // A name in a `rescue` clause may be a type alias of the enclosing
     // module, which the tree's syntax does not tell from a class of the
@@ -557,7 +615,7 @@ fn a_rescue_clause_has_the_classes_the_checker_resolved() {
         "class Foo < StandardError\nend\nmodule M\n  type Foo = ArgumentError\n  class C\n    def go -> Int\n      begin\n        raise ArgumentError, \"a\"\n      rescue Foo\n        1\n      end\n    end\n    def bare -> Int\n      begin\n        2\n      rescue\n        3\n      end\n    end\n  end\nend\nputs M::C.new.go\n",
     );
     assert!(ok, "{out}");
-    assert_eq!(v["format"], 10);
+    assert_eq!(v["format"], 11);
     fn rescues<'a>(v: &'a Value, out: &mut Vec<&'a Value>) {
         match v {
             Value::Object(o) => {

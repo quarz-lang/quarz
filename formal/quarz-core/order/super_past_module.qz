@@ -1,0 +1,34 @@
+# `super` in `initialize` of a class with a module of its own between it
+# and its superclass (included, or included by an extension): the
+# superclass's `initialize` runs, found through the module's copy.
+module M
+  def mm -> Int = 5
+end
+module X
+  def xx -> Int = 6
+end
+class B
+  @n: Int
+  def initialize(n: Int)
+    @n = n
+  end
+  def n -> Int = @n
+end
+class K < B
+  include M
+  def initialize
+    super(41)
+  end
+end
+class L < B
+  def initialize
+    super(42)
+  end
+end
+extension L
+  include X
+end
+# run: K.new.n
+# run: K.new.mm
+# run: L.new.n
+# run: L.new.xx

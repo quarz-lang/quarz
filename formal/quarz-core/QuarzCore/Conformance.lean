@@ -90,6 +90,9 @@ structure Tables where
   class that includes it (design §16.4): their QCore classes, and whether
   that class has type parameters. -/
   modCopies : Nat → Option (List (Nat × Bool)) := fun _ => none
+  /-- A program's class with modules of its own (by Rust id) ↦ the copy
+  just above it: its superclass in the model. -/
+  copyAbove : Nat → Option Nat := fun _ => none
   /-- The built-in classes the program's types name (design §18): opaque
   classes of the model (kind `builtin`), their methods built-in calls. -/
   builtins : List Nat := []
@@ -3649,11 +3652,15 @@ def method (T : Tables) (owner : Nat) (m : Json) (d : Json) : M Method := do
         pure (none, some (n, ← T.ty t))
       | _ => throw "a block parameter's name"
   let params := params ++ bproc.toList
-  -- (In `initialize`, the superclass, for `super`.)
+  -- (In `initialize`, the superclass, for `super`: the model's, a copy of
+  -- the class's nearest module where it has one, through which the
+  -- superclass's `initialize` is found.)
   let init ← if name != "initialize" then pure none else do
-    let sup ← match ← field (← T.cls (← nat (← field m "owner"))) "superclass" with
-      | .null => pure 0
-      | t => pure (← T.tyClass t).1
+    let sup ← match T.copyAbove (← nat (← field m "owner")) with
+      | some k => pure k
+      | none => match ← field (← T.cls (← nat (← field m "owner"))) "superclass" with
+        | .null => pure 0
+        | t => pure (← T.tyClass t).1
     pure (some (params, sup))
   let w : Where := ⟨T.qclass (← nat (← field m "owner")) == some 1, init, some (← nat (← field m "owner")), none, none, [], bproc, [], [], true, false, false, false, false, classSide⟩
   -- (An abstract method, `d` null: what the run time does when a call
@@ -3820,12 +3827,16 @@ def program (j : Json) : M Program := do
   let some kernelJ := classes.find? fun c => (c.getObjValAs? String "name").toOption == some "Kernel"
     | throw "no Kernel"
   let kernelId ← nat (← field kernelJ "id")
-  -- The user classes, in Rust id order (a superclass is declared first).
+  -- The user classes (listed a superclass first just below).
   let user ← classes.toList.filterM fun c => do
     let kind ← str (← field c "kind")
     pure (files.contains (← nat (← field c "file")) &&
       (kind == "Class" || kind == "Data" || kind == "Enum" || kind == "Variant") &&
       !mainClasses.contains (← nat (← field c "id")))
+  -- (A superclass first, whatever the order of the declarations: by the
+  -- number of ancestors, then as declared.)
+  let user := ((← user.mapM fun c => do pure ((← arr (← field c "ancestors")).size, c)).zipIdx.toArray.qsort
+    fun ((d, _), i) ((e, _), j) => d < e || (d == e && i < j)).toList.map (·.1.2)
   -- The built-in exception classes: `Exception` and the classes below it
   -- outside the program's files, a superclass first: by depth below
   -- `Exception`, then in Rust id order. (Not by id alone: a class
@@ -3928,13 +3939,37 @@ def program (j : Json) : M Program := do
         unless (← arr (← field a "args")).isEmpty do throw "a generic module"
         out := out ++ [aid]
     pure (mid, out)
-  -- (An extension the program declares may include a program's module in
-  -- a class the copies do not cover: out of range.)
-  -- (An extension of the program's that includes a module: a later
-  -- conformance, which the model's classes do not show.)
+  -- An extension's include (docs/01 §6) is part of the class's conformance
+  -- everywhere: the module's copy goes where the checker's `ancestors`
+  -- has it, as an own include's does. In range: an extension without type
+  -- parameters, declared at a file's top level (the tree's `module`,
+  -- format 11: one in a module's body is active under `using` only, and
+  -- its module is not in the order of dispatch, while the run time's
+  -- `is_a?` sees it everywhere, quarz#1455), of a program's class,
+  -- including a program's module without arguments, which the class's
+  -- `ancestors` (the order of dispatch) then lists. (Its own methods
+  -- beside the include: below.)
   for e in ← arr (← field j "extensions") do
     if files.contains (← nat (← field e "file")) && !(← arr (← field e "includes")).isEmpty then
-      throw "an include in an extension"
+      unless (← arr (← field e "type_params")).isEmpty do throw "an include in an extension with type parameters"
+      unless (← field e "module") == .null do throw "an include in a scoped extension"
+      let tid ← nat (← field e "target")
+      let some tj := user.find? fun c => (c.getObjValAs? Nat "id").toOption == some tid
+        | throw "an include in an extension of a class not the program's"
+      let anc ← (← arr (← field tj "ancestors")).toList.mapM fun a => do nat (← field a "id")
+      for i in ← arr (← field e "includes") do
+        let mid ← nat (← field i "id")
+        unless progModIds.contains mid && (← arr (← field i "args")).isEmpty do
+          throw "an extension's include of a module with arguments or not the program's"
+        unless anc.contains mid do throw "an extension's include not in its class's ancestors"
+        -- (A module the included one includes, which the class has in
+        -- front of it by an include of its own: the copy of the including
+        -- module would be above the copy of the one it includes, and its
+        -- body's calls of that one's methods unchecked in the copy.)
+        for a in (← arr (← field (← classById mid) "ancestors")).toList.drop 1 do
+          let aid ← nat (← field a "id")
+          if progModIds.contains aid && (anc.idxOf aid) < (anc.idxOf mid) then
+            throw "an extension's module behind a module it includes"
   -- The user classes, each after its copies (a superclass comes first).
   let seq : List (Nat × Option Nat) := excIds.map (·, none) ++ builtIds.map (·, none) ++
     (ownMods.flatMap fun (cid, ms) => ms.reverse.map (·, some cid) ++ [(cid, none)]) ++
@@ -4003,6 +4038,7 @@ def program (j : Json) : M Program := do
     fun id => (narrowedList.find? (·.1 == id)).map (·.2), selfParam, excIds,
     (j.getObjVal? "op_targets").toOption.getD Json.null,
     (j.getObjVal? "block_results").toOption.getD Json.null, [], ← arr (← field j "extensions"), modCopies,
+    (fun cid => (ownMods.find? (·.1 == cid)).bind fun (_, ms) => ms.head?.bind (copyOf · cid)),
     builtIds, metaOf, [], [], Json.null, Json.null, #[], [], [], 0⟩
   let T := { T with
     unionCalls := (j.getObjVal? "union_calls").toOption.getD Json.null,
@@ -4058,6 +4094,22 @@ def program (j : Json) : M Program := do
     if (← field m "extension") == .null then continue
     let n ← str (← field m "name")
     let target ← nat (← field m "owner")
+    -- (And one named like a method, abstract or not, of a module its own
+    -- extension includes, or of a module that one includes: the run time
+    -- takes it as the class's witness for the module's, so a call
+    -- through the module runs it, where the model would run the
+    -- module's.)
+    let eid ← nat (← field m "extension")
+    for e in ← arr (← field j "extensions") do
+      unless (← nat (← field e "id")) == eid do continue
+      for i in ← arr (← field e "includes") do
+        let some ij := classes.find? fun x => (x.getObjValAs? Nat "id").toOption == (i.getObjValAs? Nat "id").toOption
+          | throw "an extension's include of a type not a class"
+        for a in ← arr (← field ij "ancestors") do
+          let some aj := classes.find? fun x => (x.getObjValAs? Nat "id").toOption == (a.getObjValAs? Nat "id").toOption
+            | continue
+          if (← (← arr (← field aj "method_names")).toList.anyM fun x => do pure ((← str x) == n)) then
+            throw s!"an extension's method {n} beside its include of a module with one"
     for c in user do
       let chain ← (← arr (← field c "ancestors")).toList.mapM fun a => do nat (← field a "id")
       unless chain.contains target do continue
