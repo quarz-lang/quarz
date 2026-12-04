@@ -284,7 +284,8 @@ and its own, in its signature, its locals, its bounds and every type
 written in its body (`Program.wfScope`, `Expr.tys`: one past them
 would be read as `Object`, so a number out of scope in what the
 translator writes is a refusal, not another program; a wrong number
-within the scope is not seen by it). For a program without such methods each changed definition
+within the scope is not seen by it). A field's default is read the same way, by its
+class's parameters (`Program.wfScopeDefaults`). For a program without such methods each changed definition
 is the former one (`Program.lookupAtT_nil`, `Ctx.bounds_of_none`,
 `Ctx.bounds_of_some`, `Program.wfTparams_of_nil`,
 `Ctx.nparams_of_nil`, and for `wfMethod` `Program.lookupAtWith_nil`
@@ -452,7 +453,40 @@ stricter, not unsound.
   scope; `v in p` and `v => p` bind into the enclosing scope only once
   the whole pattern matched (into temporaries while it tests; a `v in p`
   rebinding an existing local is out of range, as the model's `&&`
-  cannot keep the local as it was on the false side). A local declaration
+  cannot keep the local as it was on the false side).
+  `case … when` (`caseWhen`; the rule as the Rust checker and the run
+  time have it, `check_case_when` and `Interp::case_eq`: `item ===
+  subject` by the item's class at run time) is a chain of tests on the
+  subject too, an arm no scope. Two kinds of item are in range, both
+  constant. A class written as a constant is the class test, which
+  the model narrows by on both sides as the Rust checker does: the
+  subject in the arm, and what the arms after it and the `else` have
+  left. A literal (`nil`, `true`, `false`, a number, a string without
+  interpolation) is a `Bool` the model knows nothing of, as a built-in
+  call's result (`.prim "==="`): it may answer either way on every
+  run, so every arm and the fall-through are checked whatever a real
+  comparison would say, it narrows nothing, as the Rust checker
+  narrows nothing on a value item, and no equality is modelled
+  (`forged/case_when_literal_narrows.qz`: an arm checked as narrowed
+  after a literal's test is refused). Without `else` the `case` gives
+  `nil` when nothing matches; where the Rust checker typed the `case`
+  without `nil`, having found the class items to cover the subject,
+  the chain ends in `absurd`, which the model accepts only where its
+  own narrowing leaves nothing: the cover is derived again, not taken
+  (`forged/case_when_else_dropped.qz`). Out of range, each with a
+  program in `targets/case_when_*.qz`: a class held in a value (it
+  may be a subclass, and the Rust checker removed the whole class
+  from what is left: quarz#1446) or in a constant that is not the
+  class's own name; any item that is not a class constant or a
+  literal (so no item assigns the subject, quarz#1447): a range, a
+  regexp, a procedure, a symbol, an enum variant, an object; a
+  generic class; a literal item where the subject may be of a
+  program's class with a `==` or a `===` defined above or below it,
+  or is of a type parameter's type (the reason is effects, not types:
+  the run time's comparison could run the program's method, which may
+  print or raise, and the model's test does nothing; the set of such
+  classes is read from the tree's methods, and the rule does not ask
+  which side the run time would call); a `case` without a subject. A local declaration
   (`y: T = e`, `y := e`, docs/01 §10) at the top of a block's, a
   lambda's, an arm's or a `rescue` clause's body is a fresh local for
   the rest of it, as is one at the method's top hiding nothing but in an
@@ -780,7 +814,12 @@ stricter, not unsound.
   (`type_args` in the tree, written or inferred): one for each
   parameter, in the method's order; a call without them is out of
   range, the translator solves nothing (`forged/
-  generic_method_type_arguments_dropped.qz`). So the model checks the
+  generic_method_type_arguments_dropped.qz`). They are taken from
+  the tree as given, and checked: the model compares each with its
+  bound and the arguments with the signature read with them, so type
+  arguments other than the Rust checker's would be another
+  instantiation, itself checked, and a disagreement on a program that
+  misbehaves with them, not an agreement. So the model checks the
   body with the parameters abstract, as the Rust checker does: `def
   id[T](x: T) -> T = 1` could not agree. In range (an allow-list,
   `Tables.inMethod` and `method`): an instance method of a class or a

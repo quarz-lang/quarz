@@ -1,0 +1,13 @@
+# expect: disagrees
+# forge: when literal
+# An arm that reads its subject as narrowed, in the tree of this program
+# with the class item made the literal `1`: a literal's test narrows
+# nothing (the Rust checker refuses `x + 1` there), so the read of an
+# `Int` is of an `Int | String`.
+def f(x: Int | String) -> Int
+  case x
+  when Int then x + 1
+  else 0
+  end
+end
+puts f(2)

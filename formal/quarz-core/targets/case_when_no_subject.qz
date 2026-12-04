@@ -1,0 +1,15 @@
+# expect: out of range: a case without a subject
+# A case without a subject.
+class Animal
+end
+class Dog < Animal
+end
+class Cat < Animal
+end
+def f(n: Int) -> String
+  case
+  when n > 3 then "big"
+  else "small"
+  end
+end
+puts f(5)

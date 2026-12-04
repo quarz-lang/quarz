@@ -1,0 +1,19 @@
+# expect: out of range: a pattern of a generic class
+# A generic class as a when item.
+class Animal
+end
+class Dog < Animal
+end
+class Cat < Animal
+end
+class Box[T]
+  def initialize(@v: T)
+  end
+end
+def f(x: Box[Int] | Int) -> String
+  case x
+  when Box then "box"
+  else "other"
+  end
+end
+puts f(1)

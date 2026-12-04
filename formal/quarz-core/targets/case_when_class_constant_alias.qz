@@ -1,0 +1,16 @@
+# expect: out of range: a when item naming a constant that is not a class
+# A constant holding a class as a when item.
+class Animal
+end
+class Dog < Animal
+end
+class Cat < Animal
+end
+K = Dog
+def f(x: Animal | Int) -> String
+  case x
+  when K then "dog"
+  else "other"
+  end
+end
+puts f(Cat.new)

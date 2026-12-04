@@ -1,0 +1,15 @@
+# expect: out of range: a when item Regexp
+# A regexp as a when item.
+class Animal
+end
+class Dog < Animal
+end
+class Cat < Animal
+end
+def f(s: String) -> String
+  case s
+  when /a+/ then "a"
+  else "other"
+  end
+end
+puts f("aa")

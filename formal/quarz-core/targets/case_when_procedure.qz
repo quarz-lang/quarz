@@ -1,0 +1,15 @@
+# expect: out of range: a when item Lambda
+# A procedure as a when item: called with the subject.
+class Animal
+end
+class Dog < Animal
+end
+class Cat < Animal
+end
+def f(n: Int) -> String
+  case n
+  when ->(v: Int) { v > 3 } then "big"
+  else "small"
+  end
+end
+puts f(5)

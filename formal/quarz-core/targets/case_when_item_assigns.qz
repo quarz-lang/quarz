@@ -1,0 +1,16 @@
+# expect: out of range: a when item Seq
+# A when item that assigns the subject (quarz#1447).
+class Animal
+end
+class Dog < Animal
+end
+class Cat < Animal
+end
+def f(x0: Animal | Int) -> String
+  x = x0
+  case x
+  when (x = 1; Dog) then "dog"
+  else "other"
+  end
+end
+puts f(Cat.new)

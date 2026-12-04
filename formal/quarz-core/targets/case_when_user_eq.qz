@@ -1,0 +1,22 @@
+# expect: out of range: a literal when item on a subject whose class may define == or ===
+# A literal when item where the subject's class defines ==: the comparison could run it.
+class Animal
+end
+class Dog < Animal
+end
+class Cat < Animal
+end
+class Odd < Animal
+  override def ==(o: Object) -> Bool
+    puts "eq"
+    true
+  end
+  override def hash -> Int = 1
+end
+def f(x: Animal | Int) -> String
+  case x
+  when 1 then "one"
+  else "other"
+  end
+end
+puts f(Odd.new)

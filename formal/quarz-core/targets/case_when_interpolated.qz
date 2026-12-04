@@ -1,0 +1,15 @@
+# expect: out of range: an interpolated string as a when item
+# An interpolated string as a when item.
+class Animal
+end
+class Dog < Animal
+end
+class Cat < Animal
+end
+def f(s: String, t: String) -> String
+  case s
+  when "a#{t}" then "a"
+  else "other"
+  end
+end
+puts f("ab", "b")
