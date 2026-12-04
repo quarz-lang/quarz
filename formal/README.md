@@ -933,8 +933,10 @@ stricter, not unsound.
   on, or with, a value of another class than its parameter's, and
   reads a field the value does not have. A program that can reach it
   so is out of range (`targets/range_*_1413.qz`): a call, anywhere in
-  the tree (a constant's initializer and a field's default too), that
-  the checker resolved to `Range#include?` or `Range#===`, to `Enumerable#include?`
+  the program (a constant's initializer and a field's default too:
+  every pass over the program's expressions walks the same four
+  sections of the tree, `programExprs`, and a tree with syntax in
+  another section is out of range), that the checker resolved to `Range#include?` or `Range#===`, to `Enumerable#include?`
   or `Enumerable#member?`, or to `Object#===`, unless (the same forms
   in `corpus/range_tests.qz`)
   - the receiver is a range and the argument's type is its element
@@ -944,8 +946,10 @@ stricter, not unsound.
     all of whose `<=>` in std are natives, which raise on a value of
     another class, the test then answering false. They are `Int`,
     `Float`, `Integer`, `String`, `Symbol`, `Duration`, `Bytes`, `Time`
-    (`nativeCompared`; read from std's declarations, to be read again
-    when a class gains a `<=>`);
+    (`nativeCompared`; `conformance.sh` compares the list with std's
+    declarations and runs `ranges/native_compared.qz`, ranges of each
+    class against values of every kind, which must end without an
+    error);
   - or the receiver is a range literal with a lower bound of a
     native-compared class (`(1..5).include?(x)`, any `x`): `lo <=> v`
     raises before `v <=> hi` is tried. Not a range without a lower

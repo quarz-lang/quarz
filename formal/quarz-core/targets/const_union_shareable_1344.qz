@@ -1,0 +1,20 @@
+# expect: out of range: a call of g on a union naming Shareable, Void, a class object or a shareable procedure
+# A cut construct in a constant's initializer (targets/union_shareable_1344.qz).
+class Cell
+  var @m: Int
+  def initialize
+    @m = 0
+  end
+end
+class P[out T]
+  @v: T
+  def initialize(@v: T); end
+  def g(x: Object) -> Int = 1
+end
+class Q[out T] < P[T]
+  def g(x: String) -> T = @v
+end
+def up(q: Q[Cell]) -> P[Cell] = q
+def mk -> Q[Shareable] | P[Cell] = up(Q.new(Cell.new))
+X = mk.g("a")
+p 1

@@ -1,0 +1,12 @@
+# expect: out of range: a && or || in a program that defines one
+# A cut construct in a field's default (targets/program_and.qz).
+class Foo
+  def initialize; end
+  def &&(&: () -> Int) -> Int | String = "s"
+end
+class K
+  @a: Int | String = Foo.new && 1
+  def initialize; end
+  def a -> Int | String = @a
+end
+p K.new.a

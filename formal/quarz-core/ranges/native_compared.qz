@@ -1,0 +1,43 @@
+# What the translator's `nativeCompared` claims (README, the test of a
+# range; quarz#1413): a range of a native-compared class answers
+# `include?` and `===` for any value without an error (its bounds'
+# `<=>` are natives, which raise on a value of another class, and the
+# test then answers false), and a range without a lower bound for any
+# value of a native-compared class. `conformance.sh` runs this: it must
+# end without an error. A class added to the list is added here.
+require "decimal"
+class Ver
+  include Comparable[Ver]
+  @n: Int
+  def initialize(n: Int); @n = n; end
+  def n -> Int = @n
+  def <=>(other: Ver) -> Int = @n <=> other.n
+end
+class Plain
+  def initialize; end
+end
+def t(r: Object, v: Object) -> String
+  a = r === v
+  b = r.is_a?(Enumerable[Object]) ? r.include?(v) : false
+  "#{a}#{b}"
+end
+big = 2.to_integer ** 70
+vals: Array[Object] = [nil, true, 1, 3, 2.5, big, 3.to_integer, Float::NAN, Float::INFINITY, "a", "m", :a, :m, 1.second, 5.seconds, b"a", b"m", Time.at(0), Time.at(50), Date.new(2026, 1, 1), Decimal(3), Ver.new(3), Plain.new, [1], [nil], [Ver.new(1)], ["a"], (1..2), {1 => 2}, Int, ->(x: Int) { x }]
+ranges: Array[Object] = [(1..5), (1..), (1...5), (1.5..4.5), (1.5..), (big..big + big), (big..), (1.to_integer..5.to_integer), (1.to_integer..),
+  ("a".."z"), ("a"..), (:a..:z), (:a..), (1.second..9.seconds), (1.second..),
+  (b"a"..b"z"), (b"a"..), (Time.at(0)..Time.at(99)), (Time.at(0)..)]
+bl: Array[Object] = [(..5), (..4.5), (..big), (..5.to_integer), (.."z"), (..:z), (..9.seconds), (..b"z"), (..Time.at(99)), (...5)]
+nvals: Array[Object] = [1, 3, 9, 2.5, big, 3.to_integer, Float::NAN, Float::INFINITY, -Float::INFINITY, "a", "m", "", :a, :m, 1.second, 5.seconds, b"a", b"m", Time.at(0), Time.at(50)]
+ranges.each_with_index do |r, i|
+  vals.each_with_index do |v, k|
+    print t(r, v), " "
+  end
+  puts
+end
+puts "beginless"
+bl.each_with_index do |r, i|
+  nvals.each_with_index do |v, k|
+    print t(r, v), " "
+  end
+  puts
+end

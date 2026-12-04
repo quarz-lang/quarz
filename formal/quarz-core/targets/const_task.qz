@@ -1,0 +1,4 @@
+# expect: out of range: a program with tasks: a call of Task's timeout
+# A cut construct in a constant's initializer (targets/tasks.qz).
+X = Task.timeout(1.second) { 1 }
+p X

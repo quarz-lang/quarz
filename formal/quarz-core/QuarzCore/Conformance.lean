@@ -1548,6 +1548,26 @@ partial def namesShareableProc : Json → Bool
   | .arr xs => xs.any namesShareableProc
   | _ => false
 
+/-- Every expression of the program: the sections of the tree that hold
+syntax (the units' bodies, the definitions, the constants' initializers,
+the fields' defaults). A pass over the program's expressions walks this,
+never a list of sections of its own: a guard that walked two of the four
+missed a call in a constant's initializer. -/
+def programExprs (j : Json) : Json :=
+  Json.arr (#["units", "definitions", "consts", "field_defaults"].map fun k =>
+    (j.getObjVal? k).toOption.getD Json.null)
+
+/-- How many syntax nodes a JSON value holds (an object with an `id`, a
+`kind` and a `span`). The whole tree must hold as many as
+`programExprs`: a section with syntax that it does not name is a
+program the passes would read in part. -/
+partial def syntaxNodes : Json → Nat
+  | .obj kvs =>
+    (if (kvs.get? "id").isSome && (kvs.get? "kind").isSome && (kvs.get? "span").isSome then 1 else 0) +
+      kvs.toList.foldl (fun n (_, v) => n + syntaxNodes v) 0
+  | .arr xs => xs.foldl (fun n v => n + syntaxNodes v) 0
+  | _ => 0
+
 /-- The calls of a tree, at any depth: each node of kind `Call` with its
 id, receiver and positional arguments. -/
 partial def callNodes : Json → List (Nat × Json × List Json)
@@ -1562,13 +1582,11 @@ partial def callNodes : Json → List (Nat × Json × List Json)
   | .arr xs => xs.toList.flatMap callNodes
   | _ => []
 
-/-- `Tables.rangeReach` over every call the tree holds, wherever it is
-(a unit's body, a definition, a constant's initializer, a field's
-default: the whole tree is walked, not a list of its sections), by the
-method the checker resolved it to; a call in a union call's table by
-each of its entries. -/
+/-- `Tables.rangeReach` over every call of the program (`programExprs`),
+by the method the checker resolved it to; a call in a union call's
+table by each of its entries. -/
 def Tables.rangeReaches (T : Tables) (j : Json) : M (Option String) := do
-  for (id, recvJ, args) in callNodes j do
+  for (id, recvJ, args) in callNodes (programExprs j) do
     let mids := methodRefs ((T.calls.getObjVal? (toString id)).toOption.getD .null) ++
       methodRefs ((T.unionCalls.getObjVal? (toString id)).toOption.getD .null)
     for mid in mids.eraseDups do
@@ -3759,6 +3777,8 @@ def program (j : Json) : M Program := do
     unionConflicts := ((j.getObjValAs? (Array Json) "union_conflicts").toOption.getD #[]) }
   let unitFiles := ((j.getObjValAs? (Array Json) "units").toOption.getD #[]).toList.filterMap
     fun u => (u.getObjValAs? Nat "file").toOption
+  unless syntaxNodes j == syntaxNodes (programExprs j) do
+    throw "syntax in a section of the tree the translator does not read"
   if let some why ← T.tasks T.calls unitFiles then throw why
   if let some why ← T.rangeReaches j then throw why
   -- (A table of differing methods, or a call by name, anywhere but at a
@@ -3773,9 +3793,7 @@ def program (j : Json) : M Program := do
         if ms.eraseDups.length > 1 then out := out ++ k.toNat?.toList
     pure out
   unless tabled.isEmpty do
-    let whole := Json.arr #[← field j "units", ← field j "definitions",
-      (j.getObjVal? "consts").toOption.getD Json.null, (j.getObjVal? "field_defaults").toOption.getD Json.null]
-    let kinds := nodeKinds whole
+    let kinds := nodeKinds (programExprs j)
     for i in tabled do
       match kinds.lookup i with
       | some "OpAssign" => pure ()
@@ -3827,8 +3845,7 @@ def program (j : Json) : M Program := do
   -- The parameter sets calls by keyword give the program's methods, by
   -- model name (each class's method of the name has its wrapper).
   let mut kwMasks : List (String × List Nat) := []
-  for (cid, npos, kws) in kwCalls (Json.arr #[← field j "definitions", ← field j "units", ← field j "consts",
-      ← field j "field_defaults"]) do
+  for (cid, npos, kws) in kwCalls (programExprs j) do
     let .ok tj := T.calls.getObjVal? (toString cid) | continue
     unless (tj.getObjValAs? String "t").toOption == some "method" do continue
     let m ← T.method (← nat (← field tj "method"))

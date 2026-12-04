@@ -1,0 +1,5 @@
+# expect: out of range: a call of * on a union whose members' built-in methods differ
+# A cut construct in a constant's initializer (targets/union_builtins_differ.qz).
+def pick(b: Bool) -> Int | String = b ? 1 : "ab"
+X = pick(true) * 2
+p X
