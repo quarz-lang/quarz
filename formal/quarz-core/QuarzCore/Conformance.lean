@@ -1601,6 +1601,28 @@ partial def syntaxNodes : Json → Nat
   | .arr xs => xs.foldl (fun n v => n + syntaxNodes v) 0
   | _ => 0
 
+/-- A built-in call's parameters, filled by the positional arguments in
+order and the keyword ones by name (each typed by its parameter: the
+built-in call takes them in source order), the rest with defaults. -/
+def fillParams (args : List Json) (kws : List (String × Json)) (ps : List Json) (tyOf : Json → M Ty) :
+    M (List Ty) := do
+  let pos ← ps.filterM fun p => do pure ((← str (← field p "kind")) == "Positional")
+  unless args.length ≤ pos.length do throw "more arguments than positional parameters"
+  -- (`**opts` takes the keywords no parameter names: out of range.)
+  if ← (pure !kws.isEmpty) <&&> ps.anyM (fun p => do pure ((← str (← field p "kind")) == "KeywordRest")) then
+    throw "a keyword argument to a method with **"
+  let given := pos.take args.length
+  let mut used := given
+  let mut tys ← given.mapM tyOf
+  for (k, _) in kws do
+    let some p ← ps.findM? (fun p => do pure ((← str (← field p "name")) == k && !used.contains p))
+      | throw s!"a keyword argument {k} of no parameter"
+    used := used ++ [p]
+    tys := tys ++ [← tyOf p]
+  for p in ps do
+    unless used.contains p || (← field p "default") == .bool true do throw "a built-in call leaving a parameter"
+  pure tys
+
 /-- `Tables.rangeReach` over every call of the program (`programExprs`),
 by the method the checker resolved it to; a call in a union call's
 table by each of its entries. -/
@@ -2541,27 +2563,8 @@ partial def call (T : Tables) (id : Nat) (c : Json) : CM Expr := do
       unless kws0.isEmpty do throw "a positional argument after a keyword one"
       args := args ++ [← positional a]
   let blk ← field c "block"
-  -- A built-in call's parameters, filled by the positional arguments in
-  -- order and the keyword ones by name (each typed by its parameter: the
-  -- built-in call takes them in source order), the rest with defaults.
   let kws := kws0
-  let fillParams (ps : List Json) (tyOf : Json → M Ty) : M (List Ty) := do
-    let pos ← ps.filterM fun p => do pure ((← str (← field p "kind")) == "Positional")
-    unless args.length ≤ pos.length do throw "more arguments than positional parameters"
-    -- (`**opts` takes the keywords no parameter names: out of range.)
-    if ← (pure !kws.isEmpty) <&&> ps.anyM (fun p => do pure ((← str (← field p "kind")) == "KeywordRest")) then
-      throw "a keyword argument to a method with **"
-    let given := pos.take args.length
-    let mut used := given
-    let mut tys ← given.mapM tyOf
-    for (k, _) in kws do
-      let some p ← ps.findM? (fun p => do pure ((← str (← field p "name")) == k && !used.contains p))
-        | throw s!"a keyword argument {k} of no parameter"
-      used := used ++ [p]
-      tys := tys ++ [← tyOf p]
-    for p in ps do
-      unless used.contains p || (← field p "default") == .bool true do throw "a built-in call leaving a parameter"
-    pure tys
+  let fillParams := fillParams args kws
   let kwArgs : CM (List Expr) := kws.mapM fun (_, e) => expr T e
   -- (The receiver of `new`, a class, is not an expression here.)
   let isNew := match T.calls.getObjVal? (toString id) with
@@ -2799,468 +2802,478 @@ partial def call (T : Tables) (id : Nat) (c : Json) : CM Expr := do
           extra := extra ++ [← expr T dv]
     return .new q targs ((← args.mapM (expr T)) ++ extra)
   | "method" =>
-    let m ← T.method (← nat (← field target "method"))
-    -- A call on a union receiver: by name at run time (out of range), or
-    -- by the checker's table when its members' methods differ.
-    if T.unionConflicts.contains (.num id) then throw s!"a call of {name} on a union that goes by name"
-    if let .ok (.arr tbl) := T.unionCalls.getObjVal? (toString id) then
-      let mids ← tbl.toList.mapM fun e => do nat (← field e "method")
-      -- (Built-in methods only: a built-in call, typed by its
-      -- declaration as on any receiver, below.)
-      let builtin (mid : Nat) : CM Bool := do
-        let mj ← T.method mid
-        let o ← nat (← field mj "owner")
-        pure ((← field mj "native") == .bool true || !(T.qclass o).any (· ≥ 2) || T.builtins.contains o ||
-          T.excIds.contains o)
-      if mids.eraseDups.length > 1 && !(← mids.allM builtin) then
-        if blk != .null || bpass.isSome || !kws.isEmpty then
-          throw s!"a call of {name} on a union with a block or keyword arguments"
-        return ← unionCall T id name recvJ recv (← args.mapM (expr T)) tbl.toList
-      -- (Built-in methods that differ, `x * 2` of an `Int | String`: the
-      -- run time picks by the value's class; one built-in call typed by
-      -- the recorded method's declaration would have the other members'
-      -- results, and the code after them, as nothing. Unless the
-      -- declarations say the same, parameters and result, of types that
-      -- name no type parameter: `to_s` of an `Int | String`.)
-      if mids.eraseDups.length > 1 then
-        unless ← T.sameDeclaration mids do
-          throw s!"a call of {name} on a union whose members' built-in methods differ"
-    -- (On a class's object: its class methods (its metaclass's) or a
-    -- built-in one; an included module's, out of range, design §19.)
-    let classMeth := (← field m "singleton") == .bool true && (T.metaOf (← nat (← field m "owner"))).isSome
-    -- (In a class method, an implicit call: its class's class method (a
-    -- `-> Self` one of its own class), a function or a built-in one.)
-    if recvJ == .null && (← read).classSide then
-      let o ← nat (← field m "owner")
-      unless classMeth || (← field m "native") == .bool true || T.qclass o == some 1 || o == T.kernelId do
-        throw s!"{name} in a class method, not a class method"
-      if classMeth then
-        let rj ← field m "ret"
-        if (rj.getObjValAs? String "t").toOption == some "param" &&
-            (rj.getObjValAs? Nat "id").toOption == some T.selfParam && (← read).rcls != some o then
-          throw s!"{name}, a class method returning Self, of another class"
-    if let some rid := (recvJ.getObjVal? "id").toOption.bind (·.getNat?.toOption) then
-      if let .ok rtj := T.nodeTypes.getObjVal? (toString rid) then
-        if (rtj.getObjValAs? String "t").toOption == some "union" then
-          if ((rtj.getObjValAs? (Array Json) "members").toOption.getD #[]).any fun mj =>
-              (mj.getObjValAs? String "t").toOption == some "class_object" then
-            throw s!"{name} on a union of class objects"
-        if (rtj.getObjValAs? String "t").toOption == some "class_object" then
-          let classSide := (← field m "singleton") == .bool true &&
-            (T.metaOf (← nat (← field m "owner"))).isSome
-          unless classSide || (← field m "native") == .bool true do
-            throw s!"{name} on a class's object, not a class method"
-          -- (`-> Self`: the model's result is the method's class's instance,
-          -- the Rust checker's the receiver's.)
-          if classSide then
-            let rj ← field m "ret"
-            if (rj.getObjValAs? String "t").toOption == some "param" &&
-                (rj.getObjValAs? Nat "id").toOption == some T.selfParam &&
-                (rtj.getObjValAs? Nat "id").toOption != some (← nat (← field m "owner")) then
-              throw s!"{name}, a class method returning Self, on a subclass"
-    -- (In a function, a method of `self` is the file's top-level
-    -- object's, `Object`'s: the model's would run on the caller's.)
-    if implicitRecv && (← T.inFunction) then
-      let o ← nat (← field m "owner")
-      unless T.qclass o == some 1 || o == T.kernelId do throw s!"{name}, a method of self, in a function"
-    let native := (← field m "native") == .bool true
-    -- On an array: `Array`'s methods and those of the modules it includes
-    -- (`Enumerable[T]`), native or written in Quarz, are built-in calls
-    -- typed by their declarations (the prelude's bodies are the Rust
-    -- checker's to check, not the model's); `Object`'s are out of range.
-    let onArray (rt : Ty) : Bool := rt.any fun a => match a with | .cls k _ => isElems k | _ => false
-    -- (An extension's method: one on a program's class is that class's
-    -- method of its own name (`modelName`); a prelude extension's, out of
-    -- range. On a union, Rust may choose per member: out of range.)
-    if (← field m "extension") != .null then
-      let o ← nat (← field m "owner")
-      if (T.qclass o).all (· < 2) || (T.qclass o) == some arrIdx || T.excIds.contains o then
-        throw s!"an extension's method {name}"
-      if let some rj := (recvJ.getObjVal? "id").toOption then
-        if (← T.nodeTy (← nat rj)).length > 1 then throw s!"an extension's method {name} on a union"
-    -- The receiver's view of the method's owner (its parameters, `Self`).
-    let recvEnv : Option (List (Nat × Ty)) ← match (recvJ.getObjVal? "id").toOption with
-      | none => pure none
+    callMethod T id name implicitRecv recvJ recv args bpass kws blk target
+  | t => throw s!"a {t} call"
+
+/-- A call the checker resolved to a method (`call`, its `"method"`
+target): a function of its own, the translation of a call being more
+than the compiler takes in one. -/
+partial def callMethod (T : Tables) (id : Nat) (name : String) (implicitRecv : Bool) (recvJ : Json)
+    (recv : Option Expr) (args : List Json) (bpass : Option Json) (kws : List (String × Json)) (blk : Json)
+    (target : Json) : CM Expr := do
+  let fillParams := fillParams args kws
+  let kwArgs : CM (List Expr) := kws.mapM fun (_, e) => expr T e
+  let m ← T.method (← nat (← field target "method"))
+  -- A call on a union receiver: by name at run time (out of range), or
+  -- by the checker's table when its members' methods differ.
+  if T.unionConflicts.contains (.num id) then throw s!"a call of {name} on a union that goes by name"
+  if let .ok (.arr tbl) := T.unionCalls.getObjVal? (toString id) then
+    let mids ← tbl.toList.mapM fun e => do nat (← field e "method")
+    -- (Built-in methods only: a built-in call, typed by its
+    -- declaration as on any receiver, below.)
+    let builtin (mid : Nat) : CM Bool := do
+      let mj ← T.method mid
+      let o ← nat (← field mj "owner")
+      pure ((← field mj "native") == .bool true || !(T.qclass o).any (· ≥ 2) || T.builtins.contains o ||
+        T.excIds.contains o)
+    if mids.eraseDups.length > 1 && !(← mids.allM builtin) then
+      if blk != .null || bpass.isSome || !kws.isEmpty then
+        throw s!"a call of {name} on a union with a block or keyword arguments"
+      return ← unionCall T id name recvJ recv (← args.mapM (expr T)) tbl.toList
+    -- (Built-in methods that differ, `x * 2` of an `Int | String`: the
+    -- run time picks by the value's class; one built-in call typed by
+    -- the recorded method's declaration would have the other members'
+    -- results, and the code after them, as nothing. Unless the
+    -- declarations say the same, parameters and result, of types that
+    -- name no type parameter: `to_s` of an `Int | String`.)
+    if mids.eraseDups.length > 1 then
+      unless ← T.sameDeclaration mids do
+        throw s!"a call of {name} on a union whose members' built-in methods differ"
+  -- (On a class's object: its class methods (its metaclass's) or a
+  -- built-in one; an included module's, out of range, design §19.)
+  let classMeth := (← field m "singleton") == .bool true && (T.metaOf (← nat (← field m "owner"))).isSome
+  -- (In a class method, an implicit call: its class's class method (a
+  -- `-> Self` one of its own class), a function or a built-in one.)
+  if recvJ == .null && (← read).classSide then
+    let o ← nat (← field m "owner")
+    unless classMeth || (← field m "native") == .bool true || T.qclass o == some 1 || o == T.kernelId do
+      throw s!"{name} in a class method, not a class method"
+    if classMeth then
+      let rj ← field m "ret"
+      if (rj.getObjValAs? String "t").toOption == some "param" &&
+          (rj.getObjValAs? Nat "id").toOption == some T.selfParam && (← read).rcls != some o then
+        throw s!"{name}, a class method returning Self, of another class"
+  if let some rid := (recvJ.getObjVal? "id").toOption.bind (·.getNat?.toOption) then
+    if let .ok rtj := T.nodeTypes.getObjVal? (toString rid) then
+      if (rtj.getObjValAs? String "t").toOption == some "union" then
+        if ((rtj.getObjValAs? (Array Json) "members").toOption.getD #[]).any fun mj =>
+            (mj.getObjValAs? String "t").toOption == some "class_object" then
+          throw s!"{name} on a union of class objects"
+      if (rtj.getObjValAs? String "t").toOption == some "class_object" then
+        let classSide := (← field m "singleton") == .bool true &&
+          (T.metaOf (← nat (← field m "owner"))).isSome
+        unless classSide || (← field m "native") == .bool true do
+          throw s!"{name} on a class's object, not a class method"
+        -- (`-> Self`: the model's result is the method's class's instance,
+        -- the Rust checker's the receiver's.)
+        if classSide then
+          let rj ← field m "ret"
+          if (rj.getObjValAs? String "t").toOption == some "param" &&
+              (rj.getObjValAs? Nat "id").toOption == some T.selfParam &&
+              (rtj.getObjValAs? Nat "id").toOption != some (← nat (← field m "owner")) then
+            throw s!"{name}, a class method returning Self, on a subclass"
+  -- (In a function, a method of `self` is the file's top-level
+  -- object's, `Object`'s: the model's would run on the caller's.)
+  if implicitRecv && (← T.inFunction) then
+    let o ← nat (← field m "owner")
+    unless T.qclass o == some 1 || o == T.kernelId do throw s!"{name}, a method of self, in a function"
+  let native := (← field m "native") == .bool true
+  -- On an array: `Array`'s methods and those of the modules it includes
+  -- (`Enumerable[T]`), native or written in Quarz, are built-in calls
+  -- typed by their declarations (the prelude's bodies are the Rust
+  -- checker's to check, not the model's); `Object`'s are out of range.
+  let onArray (rt : Ty) : Bool := rt.any fun a => match a with | .cls k _ => isElems k | _ => false
+  -- (An extension's method: one on a program's class is that class's
+  -- method of its own name (`modelName`); a prelude extension's, out of
+  -- range. On a union, Rust may choose per member: out of range.)
+  if (← field m "extension") != .null then
+    let o ← nat (← field m "owner")
+    if (T.qclass o).all (· < 2) || (T.qclass o) == some arrIdx || T.excIds.contains o then
+      throw s!"an extension's method {name}"
+    if let some rj := (recvJ.getObjVal? "id").toOption then
+      if (← T.nodeTy (← nat rj)).length > 1 then throw s!"an extension's method {name} on a union"
+  -- The receiver's view of the method's owner (its parameters, `Self`).
+  let recvEnv : Option (List (Nat × Ty)) ← match (recvJ.getObjVal? "id").toOption with
+    | none => pure none
+    | some rid => do
+      match T.nodeTypes.getObjVal? (toString (← nat rid)) with
+      | .ok rj => T.receiverEnv (← T.arrayView rj) (← nat (← field m "owner"))
+      | .error _ => pure none
+  let arrayEnv : Option (List (Nat × Ty)) ← match (recvJ.getObjVal? "id").toOption with
+    | none => pure none
+    | some rj => do
+      let rt ← T.nodeTy (← nat rj)
+      if !onArray rt then pure none else
+      unless rt.all (fun a => match a with | .cls k _ => isElems k | _ => false) do
+        throw "an array method on a union"
+      match recvEnv with
+      | some env =>
+        -- (Array's own methods, or its includes': not `Object`'s.)
+        let owner ← nat (← field m "owner")
+        let (aid, _) ← T.arrayInfo
+        let incs ← (← arr (← field (← T.cls aid) "includes")).toList.mapM fun i => do nat (← field i "id")
+        unless owner == aid || incs.contains owner do throw s!"an array's method {name} of another class"
+        pure (some env)
+      | none => throw s!"an array's method {name} of another class"
+  let synth ← str (← field m "synth")
+  let as ← args.mapM (expr T)
+  -- An accessor `attr_*` makes is a method of the model (`accessor`).
+  let owner ← nat (← field m "owner")
+  let accessor := (synth.startsWith "FieldGet(" || synth.startsWith "FieldSet(") &&
+    (T.qclass owner).any (· ≥ 2) && !T.excIds.contains owner && !T.builtins.contains owner
+  -- A method of a module the prelude declares (`Comparable`,
+  -- `Enumerable`), which a program's class includes: a built-in call, its
+  -- module's parameters and `Self` through the receiver's class.
+  let ownerJ ← T.cls owner
+  let preludeModule := (← str (← field ownerJ "kind")) == "Module" && (T.qclass owner).isNone &&
+    (T.modCopies owner).isNone
+  let classSide := (← field m "singleton") == .bool true
+  let preludeModule := preludeModule && owner != T.kernelId && !classSide
+  if preludeModule && recvEnv.isNone then
+    throw s!"a method {name} of a module, its receiver's view unknown"
+  -- (A built-in call does not dispatch: a program's method of the name,
+  -- which a subclass's object would run instead, puts it out of range.)
+  if preludeModule then
+    let rcid ← match (recvJ.getObjVal? "id").toOption with
+      | none => throw s!"a module's method {name} on self"
       | some rid => do
-        match T.nodeTypes.getObjVal? (toString (← nat rid)) with
-        | .ok rj => T.receiverEnv (← T.arrayView rj) (← nat (← field m "owner"))
-        | .error _ => pure none
-    let arrayEnv : Option (List (Nat × Ty)) ← match (recvJ.getObjVal? "id").toOption with
-      | none => pure none
-      | some rj => do
-        let rt ← T.nodeTy (← nat rj)
-        if !onArray rt then pure none else
-        unless rt.all (fun a => match a with | .cls k _ => isElems k | _ => false) do
-          throw "an array method on a union"
-        match recvEnv with
-        | some env =>
-          -- (Array's own methods, or its includes': not `Object`'s.)
-          let owner ← nat (← field m "owner")
-          let (aid, _) ← T.arrayInfo
-          let incs ← (← arr (← field (← T.cls aid) "includes")).toList.mapM fun i => do nat (← field i "id")
-          unless owner == aid || incs.contains owner do throw s!"an array's method {name} of another class"
-          pure (some env)
-        | none => throw s!"an array's method {name} of another class"
-    let synth ← str (← field m "synth")
-    let as ← args.mapM (expr T)
-    -- An accessor `attr_*` makes is a method of the model (`accessor`).
-    let owner ← nat (← field m "owner")
-    let accessor := (synth.startsWith "FieldGet(" || synth.startsWith "FieldSet(") &&
-      (T.qclass owner).any (· ≥ 2) && !T.excIds.contains owner && !T.builtins.contains owner
-    -- A method of a module the prelude declares (`Comparable`,
-    -- `Enumerable`), which a program's class includes: a built-in call, its
-    -- module's parameters and `Self` through the receiver's class.
-    let ownerJ ← T.cls owner
-    let preludeModule := (← str (← field ownerJ "kind")) == "Module" && (T.qclass owner).isNone &&
-      (T.modCopies owner).isNone
-    let classSide := (← field m "singleton") == .bool true
-    let preludeModule := preludeModule && owner != T.kernelId && !classSide
-    if preludeModule && recvEnv.isNone then
-      throw s!"a method {name} of a module, its receiver's view unknown"
-    -- (A built-in call does not dispatch: a program's method of the name,
-    -- which a subclass's object would run instead, puts it out of range.)
-    if preludeModule then
-      let rcid ← match (recvJ.getObjVal? "id").toOption with
-        | none => throw s!"a module's method {name} on self"
-        | some rid => do
-          let rj ← field T.nodeTypes (toString (← nat rid))
-          unless (← str (← field rj "t")) == "class" do throw s!"a module's method {name} on a union"
-          nat (← field rj "id")
-      -- A program's class related to the receiver's (above it: the
-      -- module may hide its method, or an abstract stub may hide it;
-      -- below: a subclass's object would run its own) defining the name,
-      -- or overloading a name the module declares (its body may call it):
-      -- the built-in call does not dispatch as Quarz does.
-      let modNames ← T.moduleNames owner
-      let related ← T.methods.toList.filterM fun m' => do
-        let o ← nat (← field m' "owner")
-        if (T.qclass o).isNone then return false
-        pure ((← rsub T o rcid) || (← rsub T rcid o))
-      for m' in related do
-        let n' ← str (← field m' "name")
-        if n' == name then throw s!"a module's method {name} a program's class defines"
-        if modNames.contains n' then
-          let ok ← try T.matchesModule owner m' catch _ => pure false
-          unless ok do throw s!"a module's method {name}: a program's {n'} of another signature than its module's"
-    -- (A built-in class's method on its values: the receiver's view of the
-    -- class's parameters, design §18.)
-    let builtinOwner := T.builtins.contains owner
-    if builtinOwner && recvEnv.isNone && !classSide then throw s!"a method {name} of a built-in class, its receiver's view unknown"
-    if (native || synth != "None" || T.excIds.contains owner || arrayEnv.isSome || preludeModule || builtinOwner ||
-        (classSide && (T.qclass owner).isNone && (T.modCopies owner).isNone) || owner == T.kernelId) &&
-        !accessor then
-      -- A built-in method: its declared types. On the implicit receiver,
-      -- it takes `self` (it may read its fields), but a `Kernel`
-      -- function.
-      -- A block given to it (design §14): scoped as a block here, made a
-      -- loop running it any number of times by `unblock`.
-      let withBlock (env : List (Nat × Ty)) (e : Expr) : CM Expr := do
-        if blk == .null && bpass.isNone then return e
-        let .prim _ pargs pparams pret := e | throw "a built-in call"
-        -- (One returning `Nothing` is dead to the model, its block too,
-        -- which Rust runs.)
-        if pret.isEmpty then throw s!"a block given to built-in {name} returning Nothing"
-        let sigJ ← field m "block"
-        let ty ← match sigJ with
-          | .null => throw s!"a block given to built-in {name} that takes none"
-          | sig => field sig "type"
-        -- (One it keeps, `at_exit`'s: run later, not a loop: a procedure
-        -- given to it, design §23. `trap`'s is a program with tasks.)
-        let kept := match sigJ.getObjVal? "name" with
-          | .ok .null | .ok (.str "&") | .error _ => false
-          | _ => true
-        unless (← str (← field ty "t")) == "proc" do throw "a block type"
-        -- (A block with a receiver of its own, `Self.() -> R`: `self` is not
-        -- the enclosing one.)
-        unless (← field ty "recv") == .null do throw s!"a block of built-in {name} with a receiver"
-        let tys ← (← arr (← field ty "params")).toList.mapM fun t => (T.tyIn env t : M Ty)
-        unless tys.all Ty.closed do throw s!"a block of built-in {name} of an open type"
-        let rj ← field ty "ret"
-        let sret ← T.tyIn env rj
-        unless sret.closed do throw s!"a block of built-in {name} of an open type"
-        -- A block pass: the block it stands for (design §22). `&:name`, the
-        -- block `{ |x| x.name }` (the method the name finds on the block
-        -- parameter's class, called on it by name, as Quarz's); `&f`, a
-        -- local holding a procedure of the block's parameters, the block
-        -- `{ |a..| f.call(a..) }`.
-        if let some pe := bpass then
-          let ps := (List.range tys.length).map fun i => s!"&{id}.{i}"
-          for (x, t) in ps.zip tys do modify (addLocal · x t)
-          let bd ← match ← variant (← field pe "kind") with
-            | ("Symbol", sv) => do
-              let [t] := tys | throw s!"&:name to built-in {name}, a block of other parameters"
-              match ← T.symTarget t (← str sv) with
-              | .builtin mn ret =>
-                let bd := Expr.prim mn [.var (ps.headD "") t] [t] ret
-                let bd := if (← str (← field rj "t")) == "void" then Expr.seq bd .nil else bd
-                return .callBlk (.prim ("#builtin " ++ name) pargs pparams pret) name [.prim "#sig" [] tys sret] ps bd
-              | .program n => pure (Expr.call (.var (ps.headD "") t) n [])
-            | ("Local", _) => do
-              let f ← expr T pe
-              let pt ← T.nodeTy (← nat (← field pe "id"))
-              let [.cls k as] := pt | throw "&f of a type not a procedure's"
-              unless 2 ≤ k && k ≤ 2 + procMax && as.length == tys.length + 1 do throw "&f of another arity"
-              -- (The procedure read once, before the call, as Quarz's: the
-              -- arguments plain, so the order does not matter.)
-              let plain : Expr → Bool := fun x => match x with
-                | .var .. | .self | .nil | .tru | .fls | .int _ | .str _ | .flt _ => true
-                | _ => false
-              unless pargs.all plain do throw "&f after arguments not plain"
-              let tmp := s!"&{id}"
-              modify (addLocal · tmp pt)
-              let bd := Expr.callProc (.var tmp pt) ((ps.zip tys).map fun (x, t) => .var x t)
+        let rj ← field T.nodeTypes (toString (← nat rid))
+        unless (← str (← field rj "t")) == "class" do throw s!"a module's method {name} on a union"
+        nat (← field rj "id")
+    -- A program's class related to the receiver's (above it: the
+    -- module may hide its method, or an abstract stub may hide it;
+    -- below: a subclass's object would run its own) defining the name,
+    -- or overloading a name the module declares (its body may call it):
+    -- the built-in call does not dispatch as Quarz does.
+    let modNames ← T.moduleNames owner
+    let related ← T.methods.toList.filterM fun m' => do
+      let o ← nat (← field m' "owner")
+      if (T.qclass o).isNone then return false
+      pure ((← rsub T o rcid) || (← rsub T rcid o))
+    for m' in related do
+      let n' ← str (← field m' "name")
+      if n' == name then throw s!"a module's method {name} a program's class defines"
+      if modNames.contains n' then
+        let ok ← try T.matchesModule owner m' catch _ => pure false
+        unless ok do throw s!"a module's method {name}: a program's {n'} of another signature than its module's"
+  -- (A built-in class's method on its values: the receiver's view of the
+  -- class's parameters, design §18.)
+  let builtinOwner := T.builtins.contains owner
+  if builtinOwner && recvEnv.isNone && !classSide then throw s!"a method {name} of a built-in class, its receiver's view unknown"
+  if (native || synth != "None" || T.excIds.contains owner || arrayEnv.isSome || preludeModule || builtinOwner ||
+      (classSide && (T.qclass owner).isNone && (T.modCopies owner).isNone) || owner == T.kernelId) &&
+      !accessor then
+    -- A built-in method: its declared types. On the implicit receiver,
+    -- it takes `self` (it may read its fields), but a `Kernel`
+    -- function.
+    -- A block given to it (design §14): scoped as a block here, made a
+    -- loop running it any number of times by `unblock`.
+    let withBlock (env : List (Nat × Ty)) (e : Expr) : CM Expr := do
+      if blk == .null && bpass.isNone then return e
+      let .prim _ pargs pparams pret := e | throw "a built-in call"
+      -- (One returning `Nothing` is dead to the model, its block too,
+      -- which Rust runs.)
+      if pret.isEmpty then throw s!"a block given to built-in {name} returning Nothing"
+      let sigJ ← field m "block"
+      let ty ← match sigJ with
+        | .null => throw s!"a block given to built-in {name} that takes none"
+        | sig => field sig "type"
+      -- (One it keeps, `at_exit`'s: run later, not a loop: a procedure
+      -- given to it, design §23. `trap`'s is a program with tasks.)
+      let kept := match sigJ.getObjVal? "name" with
+        | .ok .null | .ok (.str "&") | .error _ => false
+        | _ => true
+      unless (← str (← field ty "t")) == "proc" do throw "a block type"
+      -- (A block with a receiver of its own, `Self.() -> R`: `self` is not
+      -- the enclosing one.)
+      unless (← field ty "recv") == .null do throw s!"a block of built-in {name} with a receiver"
+      let tys ← (← arr (← field ty "params")).toList.mapM fun t => (T.tyIn env t : M Ty)
+      unless tys.all Ty.closed do throw s!"a block of built-in {name} of an open type"
+      let rj ← field ty "ret"
+      let sret ← T.tyIn env rj
+      unless sret.closed do throw s!"a block of built-in {name} of an open type"
+      -- A block pass: the block it stands for (design §22). `&:name`, the
+      -- block `{ |x| x.name }` (the method the name finds on the block
+      -- parameter's class, called on it by name, as Quarz's); `&f`, a
+      -- local holding a procedure of the block's parameters, the block
+      -- `{ |a..| f.call(a..) }`.
+      if let some pe := bpass then
+        let ps := (List.range tys.length).map fun i => s!"&{id}.{i}"
+        for (x, t) in ps.zip tys do modify (addLocal · x t)
+        let bd ← match ← variant (← field pe "kind") with
+          | ("Symbol", sv) => do
+            let [t] := tys | throw s!"&:name to built-in {name}, a block of other parameters"
+            match ← T.symTarget t (← str sv) with
+            | .builtin mn ret =>
+              let bd := Expr.prim mn [.var (ps.headD "") t] [t] ret
               let bd := if (← str (← field rj "t")) == "void" then Expr.seq bd .nil else bd
-              return .seq (.assign tmp f)
-                (.callBlk (.prim ("#builtin " ++ name) pargs pparams pret) name [.prim "#sig" [] tys sret] ps bd)
-            | (k, _) => throw s!"a block pass of a {k}"
-          let bd := if (← str (← field rj "t")) == "void" then Expr.seq bd .nil else bd
-          return .callBlk (.prim ("#builtin " ++ name) pargs pparams pret) name [.prim "#sig" [] tys sret] ps bd
-        let pjs := (← arr (← field (← field blk "params") "list")).toList
-        let ps ← pjs.mapM fun p => do
-          unless (← str (← field p "kind")) == "Positional" do throw "a block parameter not positional"
-          str (← field p "name")
-        -- (Fewer than it gives: the rest dropped, `3.times { ... }`.)
-        unless ps.length ≤ tys.length do throw s!"a block of built-in {name}'s parameters"
-        if kept then
-          unless ps.length == tys.length do throw s!"a block kept by built-in {name} of fewer parameters"
-          -- (An annotated parameter is declared by its annotation, which
-          -- the tree keeps unresolved: out of range, as below.)
-          for pj in pjs do
-            unless (pj.getObjVal? "ty").toOption.getD .null == .null do throw "an annotated block parameter"
-          let void := (← str (← field rj "t")) == "void"
-          let lam ← lambdaOf T ps tys sret void (← arr (← field blk "body")) (some id)
-          unless tys.length ≤ procMax do throw s!"a block kept by built-in {name} of too many parameters"
-          let pt : Ty := [.cls (2 + tys.length) (tys ++ [sret])]
-          return .prim name (pargs ++ [lam]) (pparams ++ [pt]) pret
-        -- (An annotated parameter is declared by its annotation, which the
-        -- tree keeps unresolved: out of range.)
-        for ((x, t), pj) in (ps.zip tys).zip pjs do
-          unless (pj.getObjVal? "ty").toOption.getD .null == .null do
-            throw "an annotated block parameter"
-          if (← get).any (fun (y, u) => y == x && u != t) then
-            throw s!"block parameter {x} of two types"
-          modify (addLocal · x t)
-        let bd ← T.declaredResult id (← hidingParams ps (withReader (fun w => { w with blockNext := true })
-          (body T (← arr (← field blk "body")))))
-        if hasRet bd then throw "a return in a block"
+              return .callBlk (.prim ("#builtin " ++ name) pargs pparams pret) name [.prim "#sig" [] tys sret] ps bd
+            | .program n => pure (Expr.call (.var (ps.headD "") t) n [])
+          | ("Local", _) => do
+            let f ← expr T pe
+            let pt ← T.nodeTy (← nat (← field pe "id"))
+            let [.cls k as] := pt | throw "&f of a type not a procedure's"
+            unless 2 ≤ k && k ≤ 2 + procMax && as.length == tys.length + 1 do throw "&f of another arity"
+            -- (The procedure read once, before the call, as Quarz's: the
+            -- arguments plain, so the order does not matter.)
+            let plain : Expr → Bool := fun x => match x with
+              | .var .. | .self | .nil | .tru | .fls | .int _ | .str _ | .flt _ => true
+              | _ => false
+            unless pargs.all plain do throw "&f after arguments not plain"
+            let tmp := s!"&{id}"
+            modify (addLocal · tmp pt)
+            let bd := Expr.callProc (.var tmp pt) ((ps.zip tys).map fun (x, t) => .var x t)
+            let bd := if (← str (← field rj "t")) == "void" then Expr.seq bd .nil else bd
+            return .seq (.assign tmp f)
+              (.callBlk (.prim ("#builtin " ++ name) pargs pparams pret) name [.prim "#sig" [] tys sret] ps bd)
+          | (k, _) => throw s!"a block pass of a {k}"
         let bd := if (← str (← field rj "t")) == "void" then Expr.seq bd .nil else bd
         return .callBlk (.prim ("#builtin " ++ name) pargs pparams pret) name [.prim "#sig" [] tys sret] ps bd
-      -- A rest parameter (`*args`) takes as many arguments as are given,
-      -- each of its element type.
-      -- Otherwise the positional parameters the call fills; those it
-      -- leaves, and keyword ones, must have defaults.
-      let ps := (← arr (← field m "params")).toList
-      -- An array's method: its declared types, the receiver's element type
-      -- for `Array`'s parameter, the method's own from the call's result
-      -- type (the checker's instantiation).
-      if let some env0 := arrayEnv then
-        let some r := recv | throw "an array method without a receiver"
-        let rt ← T.nodeTy (← nat (← field recvJ "id"))
-        let env ← T.solve env0 (← field m "ret") (← T.nodeTy id)
-        -- (A lower bound, `U >: T`, widens what the checker chose: a
-        -- result it narrowed below the bound disagrees.)
-        let mut env := env
-        for tp in (← arr (← field m "type_params")) do
-          let tid ← nat (← field tp "id")
-          let some u := (env.find? (·.1 == tid)).map (·.2) | throw "a method type parameter not in the result"
-          unless (← arr (← field tp "bounds")).isEmpty do throw "a bounded method type parameter"
+      let pjs := (← arr (← field (← field blk "params") "list")).toList
+      let ps ← pjs.mapM fun p => do
+        unless (← str (← field p "kind")) == "Positional" do throw "a block parameter not positional"
+        str (← field p "name")
+      -- (Fewer than it gives: the rest dropped, `3.times { ... }`.)
+      unless ps.length ≤ tys.length do throw s!"a block of built-in {name}'s parameters"
+      if kept then
+        unless ps.length == tys.length do throw s!"a block kept by built-in {name} of fewer parameters"
+        -- (An annotated parameter is declared by its annotation, which
+        -- the tree keeps unresolved: out of range, as below.)
+        for pj in pjs do
+          unless (pj.getObjVal? "ty").toOption.getD .null == .null do throw "an annotated block parameter"
+        let void := (← str (← field rj "t")) == "void"
+        let lam ← lambdaOf T ps tys sret void (← arr (← field blk "body")) (some id)
+        unless tys.length ≤ procMax do throw s!"a block kept by built-in {name} of too many parameters"
+        let pt : Ty := [.cls (2 + tys.length) (tys ++ [sret])]
+        return .prim name (pargs ++ [lam]) (pparams ++ [pt]) pret
+      -- (An annotated parameter is declared by its annotation, which the
+      -- tree keeps unresolved: out of range.)
+      for ((x, t), pj) in (ps.zip tys).zip pjs do
+        unless (pj.getObjVal? "ty").toOption.getD .null == .null do
+          throw "an annotated block parameter"
+        if (← get).any (fun (y, u) => y == x && u != t) then
+          throw s!"block parameter {x} of two types"
+        modify (addLocal · x t)
+      let bd ← T.declaredResult id (← hidingParams ps (withReader (fun w => { w with blockNext := true })
+        (body T (← arr (← field blk "body")))))
+      if hasRet bd then throw "a return in a block"
+      let bd := if (← str (← field rj "t")) == "void" then Expr.seq bd .nil else bd
+      return .callBlk (.prim ("#builtin " ++ name) pargs pparams pret) name [.prim "#sig" [] tys sret] ps bd
+    -- A rest parameter (`*args`) takes as many arguments as are given,
+    -- each of its element type.
+    -- Otherwise the positional parameters the call fills; those it
+    -- leaves, and keyword ones, must have defaults.
+    let ps := (← arr (← field m "params")).toList
+    -- An array's method: its declared types, the receiver's element type
+    -- for `Array`'s parameter, the method's own from the call's result
+    -- type (the checker's instantiation).
+    if let some env0 := arrayEnv then
+      let some r := recv | throw "an array method without a receiver"
+      let rt ← T.nodeTy (← nat (← field recvJ "id"))
+      let env ← T.solve env0 (← field m "ret") (← T.nodeTy id)
+      -- (A lower bound, `U >: T`, widens what the checker chose: a
+      -- result it narrowed below the bound disagrees.)
+      let mut env := env
+      for tp in (← arr (← field m "type_params")) do
+        let tid ← nat (← field tp "id")
+        let some u := (env.find? (·.1 == tid)).map (·.2) | throw "a method type parameter not in the result"
+        unless (← arr (← field tp "bounds")).isEmpty do throw "a bounded method type parameter"
+        match ← field tp "lower" with
+        | .null => pure ()
+        | lj =>
+          let lo ← T.tyIn env lj
+          env := env.map fun (i, t) => if i == tid then (i, t ++ lo.filter (!t.contains ·)) else (i, t)
+      if ← ps.anyM (fun p => do pure ((← str (← field p "kind")) == "Rest" || (← str (← field p "kind")) == "KeywordRest")) then
+        throw "an array method's parameters"
+      let params ← fillParams ps fun p => do T.tyIn env (← field p "type")
+      -- (A tuple's element by a literal index: that member of the
+      -- receiver's type, the translator's own rule (docs/02 §6), not
+      -- the Rust checker's answer.)
+      let ret ← match rt, args with
+        | [.cls k ms], [ij] => do
+          match ← variant (← field ij "kind") with
+          | ("Int", n) =>
+            match (n.getObjValAs? Nat "value").toOption.bind (ms[·]?) with
+            | some mt => if k > arrIdx && name == "[]" then pure mt else T.tyIn env (← field m "ret")
+            | none => T.tyIn env (← field m "ret")
+          | _ => T.tyIn env (← field m "ret")
+        | _, _ => T.tyIn env (← field m "ret")
+      return ← withBlock env (.prim name (r :: as ++ (← kwArgs)) (rt :: params) ret)
+    -- (A generic one's type parameters: what the call's result type
+    -- says, where it says it; a lower bound widens it.)
+    let tps ← arr (← field m "type_params")
+    -- (A class method's class parameters too: what its result type
+    -- says, the checker's instantiation.)
+    let retJ ← field m "ret"
+    let env0 ← if classSide then (match T.nodeTy id with
+        | .ok rt => T.solve [] retJ rt
+        | .error _ => pure []) else pure (recvEnv.getD [])
+    let env ← if tps.isEmpty then pure env0 else do
+      let env ← match T.nodeTy id with
+        | .ok rt => T.solve env0 (← field m "ret") rt
+        | .error _ => pure env0
+      let mut env := env
+      for tp in tps do
+        let tid ← nat (← field tp "id")
+        if env.any (·.1 == tid) then
           match ← field tp "lower" with
           | .null => pure ()
           | lj =>
-            let lo ← T.tyIn env lj
+            let lo ← T.tyOrTop lj env
             env := env.map fun (i, t) => if i == tid then (i, t ++ lo.filter (!t.contains ·)) else (i, t)
-        if ← ps.anyM (fun p => do pure ((← str (← field p "kind")) == "Rest" || (← str (← field p "kind")) == "KeywordRest")) then
-          throw "an array method's parameters"
-        let params ← fillParams ps fun p => do T.tyIn env (← field p "type")
-        -- (A tuple's element by a literal index: that member of the
-        -- receiver's type, the translator's own rule (docs/02 §6), not
-        -- the Rust checker's answer.)
-        let ret ← match rt, args with
-          | [.cls k ms], [ij] => do
-            match ← variant (← field ij "kind") with
-            | ("Int", n) =>
-              match (n.getObjValAs? Nat "value").toOption.bind (ms[·]?) with
-              | some mt => if k > arrIdx && name == "[]" then pure mt else T.tyIn env (← field m "ret")
-              | none => T.tyIn env (← field m "ret")
-            | _ => T.tyIn env (← field m "ret")
-          | _, _ => T.tyIn env (← field m "ret")
-        return ← withBlock env (.prim name (r :: as ++ (← kwArgs)) (rt :: params) ret)
-      -- (A generic one's type parameters: what the call's result type
-      -- says, where it says it; a lower bound widens it.)
-      let tps ← arr (← field m "type_params")
-      -- (A class method's class parameters too: what its result type
-      -- says, the checker's instantiation.)
-      let retJ ← field m "ret"
-      let env0 ← if classSide then (match T.nodeTy id with
-          | .ok rt => T.solve [] retJ rt
-          | .error _ => pure []) else pure (recvEnv.getD [])
-      let env ← if tps.isEmpty then pure env0 else do
-        let env ← match T.nodeTy id with
-          | .ok rt => T.solve env0 (← field m "ret") rt
-          | .error _ => pure env0
-        let mut env := env
-        for tp in tps do
-          let tid ← nat (← field tp "id")
-          if env.any (·.1 == tid) then
-            match ← field tp "lower" with
-            | .null => pure ()
-            | lj =>
-              let lo ← T.tyOrTop lj env
-              env := env.map fun (i, t) => if i == tid then (i, t ++ lo.filter (!t.contains ·)) else (i, t)
-        pure env
-      let params ← if ← ps.anyM (fun p => do pure ((← str (← field p "kind")) == "Rest")) then
-          unless kws.isEmpty do throw "a keyword argument with a rest parameter"
-          match ps with
-          | [p] => do
-            -- (Its declared type, `Array[E]`: each argument an `E`.)
-            let t ← match ← T.tyOrTop (← field p "type") env with
-              | [.cls k [e]] => pure (if k == arrIdx then e else [.cls k [e]])
-              | t => pure t
-            pure (as.map fun _ => t)
-          | _ => throw "a rest parameter with others"
-        else fillParams ps fun p => do T.tyOrTop (← field p "type") env
-      let ret ← T.tyOrTop (← field m "ret") env
-      let (rs, rps) ← match recv with
-        | some r => do
-          let rt ← T.nodeTy (← nat (← field recvJ "id"))
-          pure ([r], [rt])
-        | none =>
-          if (← nat (← field m "owner")) == T.kernelId || classSide then pure ([], [])
-          else pure ([.self], [[.cls 0 []]])
-      return ← withBlock env (.prim name (rs ++ as ++ (← kwArgs)) (rps ++ params) ret)
-    -- (A program's method: by its model name, an overload's its own; on
-    -- a union, the members' overloads may differ.)
-    let rawName := name
-    let name ← T.modelName m
-    -- (A call leaving parameters with defaults: the callee's class's
-    -- wrapper for the ones it gives, which gives the others their
-    -- defaults; keyword arguments in their parameters' order.)
-    let pjs := (← arr (← field m "params")).toList
-    -- (On a union, each member's method binds the keywords by its own
-    -- parameters' names.)
-    unless kws.isEmpty do
-      if let some rj := (recvJ.getObjVal? "id").toOption then
-        if (← T.nodeTy (← nat rj)).length > 1 then throw s!"keyword arguments to {rawName} on a union receiver"
-    let some given ← givenParams pjs as.length (kws.map (·.1))
-      | throw "keyword arguments out of their parameters' order"
-    for (p, i) in pjs.zipIdx do
-      unless given.contains i || (← field p "default") == .bool true do
-        throw s!"a call of {rawName} leaving a parameter without a default"
-    let name := if given.length == pjs.length then name
-      else if given == List.range given.length then s!"{name}@d{given.length}"
-      else name ++ "@k" ++ "_".intercalate (given.map toString)
-    -- (A generic method of the program's: out of range, as its definition
-    -- is. The model has no method type parameters, and a copy for each
-    -- instantiation would be checked at the instance where the Rust
-    -- checker checks the body with the parameter abstract: quarz#1387.)
-    unless (← arr (← field m "type_params")).isEmpty do throw s!"a call of a generic method {rawName}"
-    let as := as ++ (← kwArgs)
-    if name != rawName then
-      if let some rj := (recvJ.getObjVal? "id").toOption then
-        if (← T.nodeTy (← nat rj)).length > 1 then throw s!"an overload of {rawName} on a union receiver"
-    -- (A function called in `initialize` or a field's default: the
-    -- model's call is a use of the object, Quarz's is not, docs/01 §3.)
-    if T.qclass (← nat (← field m "owner")) == some 1 then
-      let w ← read
-      if w.init.isSome || (w.rcls.isNone && !w.top) then throw s!"a function {rawName} called in initialize or a field's default"
-    let r := recv.getD .self
-    -- A named block parameter: the method takes a procedure (its last
-    -- parameter), the block given made a lambda.
-    -- (Of a union, the classes' methods may differ in whether they keep
-    -- the block: out of range when a method of the name keeps it.)
-    if blk != .null || bpass.isSome then
-      if let some rj := (recvJ.getObjVal? "id").toOption then
-        let classes := (← T.nodeTy (← nat rj)).filter fun a => match a with | .cls .. => true | _ => false
-        let keeps ← T.methods.anyM fun m' => do
-          if (← str (← field m' "name")) != rawName then return false
-          match ← field m' "block" with
-          | .null => pure false
-          | b => pure (match ← field b "name" with | .null | .str "&" => false | _ => true)
-        if classes.length > 1 && keeps then throw "a block given to a union receiver"
-    let named ← match ← field m "block" with
-      | .null => pure false
-      | sig => do match ← field sig "name" with
-        | .null | .str "&" => pure false
-        | _ => pure true
-    if let some e := bpass then
-      unless blk == .null do throw "a block and a block pass"
-      let pe ← expr T e
-      if named then return .call r name (as ++ [pe])
-      -- Into an anonymous block: a block calling it, the procedure read
-      -- once, before the call (the receiver and the arguments plain, so
-      -- the order does not matter).
-      let plain : Expr → Bool := fun x => match x with
-        | .var .. | .self | .nil | .tru | .fls | .int _ | .str _ | .flt _ => true
-        | _ => false
-      unless plain r && as.all plain do throw "a block pass after a call"
-      unless (match pe with | .var .. => true | _ => false) do throw "a block pass of an expression"
-      let sig ← field m "block"
-      let ty ← field sig "type"
-      unless (← str (← field ty "t")) == "proc" do throw "a block type"
-      let tys ← (← arr (← field ty "params")).toList.mapM fun t => (T.ty t : M Ty)
-      unless tys.all Ty.closed do throw "a block pass to a generic method"
-      let void := (← str (← field (← field ty "ret") "t")) == "void"
-      let pt ← T.nodeTy (← nat (← field e "id"))
-      let tmp := s!"&{id}"
-      let ps := (List.range tys.length).map fun i => s!"&{id}.{i}"
-      modify (addLocal · tmp pt)
-      for (x, t) in ps.zip tys do modify (addLocal · x t)
-      let run := Expr.callProc (.var tmp pt) ((ps.zip tys).map fun (x, t) => .var x t)
-      return .seq (.assign tmp pe) (.callBlk r name as ps (if void then .seq run .nil else run))
-    match blk with
-    | .null => return .call r name as
-    | b =>
-      if named then
-        let ps ← (← arr (← field (← field b "params") "list")).toList.mapM fun p => do
-          str (← field p "name")
-        let ty ← field (← field m "block") "type"
-        let tys ← (← arr (← field ty "params")).toList.mapM fun t => (T.ty t : M Ty)
-        unless tys.all Ty.closed do throw "a kept block of a generic method"
-        unless ps.length == tys.length do throw "a block's parameters"
-        let rj ← field ty "ret"
-        unless (← T.ty rj).closed do throw "a kept block of a generic method"
-        let lam ← lambdaOf T ps tys (← T.ty rj) ((← str (← field rj "t")) == "void") (← arr (← field b "body"))
-          (some id)
-        return .call r name (as ++ [lam])
+      pure env
+    let params ← if ← ps.anyM (fun p => do pure ((← str (← field p "kind")) == "Rest")) then
+        unless kws.isEmpty do throw "a keyword argument with a rest parameter"
+        match ps with
+        | [p] => do
+          -- (Its declared type, `Array[E]`: each argument an `E`.)
+          let t ← match ← T.tyOrTop (← field p "type") env with
+            | [.cls k [e]] => pure (if k == arrIdx then e else [.cls k [e]])
+            | t => pure t
+          pure (as.map fun _ => t)
+        | _ => throw "a rest parameter with others"
+      else fillParams ps fun p => do T.tyOrTop (← field p "type") env
+    let ret ← T.tyOrTop (← field m "ret") env
+    let (rs, rps) ← match recv with
+      | some r => do
+        let rt ← T.nodeTy (← nat (← field recvJ "id"))
+        pure ([r], [rt])
+      | none =>
+        if (← nat (← field m "owner")) == T.kernelId || classSide then pure ([], [])
+        else pure ([.self], [[.cls 0 []]])
+    return ← withBlock env (.prim name (rs ++ as ++ (← kwArgs)) (rps ++ params) ret)
+  -- (A program's method: by its model name, an overload's its own; on
+  -- a union, the members' overloads may differ.)
+  let rawName := name
+  let name ← T.modelName m
+  -- (A call leaving parameters with defaults: the callee's class's
+  -- wrapper for the ones it gives, which gives the others their
+  -- defaults; keyword arguments in their parameters' order.)
+  let pjs := (← arr (← field m "params")).toList
+  -- (On a union, each member's method binds the keywords by its own
+  -- parameters' names.)
+  unless kws.isEmpty do
+    if let some rj := (recvJ.getObjVal? "id").toOption then
+      if (← T.nodeTy (← nat rj)).length > 1 then throw s!"keyword arguments to {rawName} on a union receiver"
+  let some given ← givenParams pjs as.length (kws.map (·.1))
+    | throw "keyword arguments out of their parameters' order"
+  for (p, i) in pjs.zipIdx do
+    unless given.contains i || (← field p "default") == .bool true do
+      throw s!"a call of {rawName} leaving a parameter without a default"
+  let name := if given.length == pjs.length then name
+    else if given == List.range given.length then s!"{name}@d{given.length}"
+    else name ++ "@k" ++ "_".intercalate (given.map toString)
+  -- (A generic method of the program's: out of range, as its definition
+  -- is. The model has no method type parameters, and a copy for each
+  -- instantiation would be checked at the instance where the Rust
+  -- checker checks the body with the parameter abstract: quarz#1387.)
+  unless (← arr (← field m "type_params")).isEmpty do throw s!"a call of a generic method {rawName}"
+  let as := as ++ (← kwArgs)
+  if name != rawName then
+    if let some rj := (recvJ.getObjVal? "id").toOption then
+      if (← T.nodeTy (← nat rj)).length > 1 then throw s!"an overload of {rawName} on a union receiver"
+  -- (A function called in `initialize` or a field's default: the
+  -- model's call is a use of the object, Quarz's is not, docs/01 §3.)
+  if T.qclass (← nat (← field m "owner")) == some 1 then
+    let w ← read
+    if w.init.isSome || (w.rcls.isNone && !w.top) then throw s!"a function {rawName} called in initialize or a field's default"
+  let r := recv.getD .self
+  -- A named block parameter: the method takes a procedure (its last
+  -- parameter), the block given made a lambda.
+  -- (Of a union, the classes' methods may differ in whether they keep
+  -- the block: out of range when a method of the name keeps it.)
+  if blk != .null || bpass.isSome then
+    if let some rj := (recvJ.getObjVal? "id").toOption then
+      let classes := (← T.nodeTy (← nat rj)).filter fun a => match a with | .cls .. => true | _ => false
+      let keeps ← T.methods.anyM fun m' => do
+        if (← str (← field m' "name")) != rawName then return false
+        match ← field m' "block" with
+        | .null => pure false
+        | b => pure (match ← field b "name" with | .null | .str "&" => false | _ => true)
+      if classes.length > 1 && keeps then throw "a block given to a union receiver"
+  let named ← match ← field m "block" with
+    | .null => pure false
+    | sig => do match ← field sig "name" with
+      | .null | .str "&" => pure false
+      | _ => pure true
+  if let some e := bpass then
+    unless blk == .null do throw "a block and a block pass"
+    let pe ← expr T e
+    if named then return .call r name (as ++ [pe])
+    -- Into an anonymous block: a block calling it, the procedure read
+    -- once, before the call (the receiver and the arguments plain, so
+    -- the order does not matter).
+    let plain : Expr → Bool := fun x => match x with
+      | .var .. | .self | .nil | .tru | .fls | .int _ | .str _ | .flt _ => true
+      | _ => false
+    unless plain r && as.all plain do throw "a block pass after a call"
+    unless (match pe with | .var .. => true | _ => false) do throw "a block pass of an expression"
+    let sig ← field m "block"
+    let ty ← field sig "type"
+    unless (← str (← field ty "t")) == "proc" do throw "a block type"
+    let tys ← (← arr (← field ty "params")).toList.mapM fun t => (T.ty t : M Ty)
+    unless tys.all Ty.closed do throw "a block pass to a generic method"
+    let void := (← str (← field (← field ty "ret") "t")) == "void"
+    let pt ← T.nodeTy (← nat (← field e "id"))
+    let tmp := s!"&{id}"
+    let ps := (List.range tys.length).map fun i => s!"&{id}.{i}"
+    modify (addLocal · tmp pt)
+    for (x, t) in ps.zip tys do modify (addLocal · x t)
+    let run := Expr.callProc (.var tmp pt) ((ps.zip tys).map fun (x, t) => .var x t)
+    return .seq (.assign tmp pe) (.callBlk r name as ps (if void then .seq run .nil else run))
+  match blk with
+  | .null => return .call r name as
+  | b =>
+    if named then
       let ps ← (← arr (← field (← field b "params") "list")).toList.mapM fun p => do
         str (← field p "name")
-      -- The block's parameters, as the method's block declares them.
-      let sig ← match ← field m "block" with
-        | .null => throw "a block given to a method that takes none"
-        | s => pure s
-      match ← str (← field (← field sig "type") "t") with
-      | "proc" =>
-        let tys ← (← arr (← field (← field sig "type") "params")).toList.mapM fun t => (T.ty t : M Ty)
-        -- Types naming the method's class's parameters, as the receiver
-        -- sees them: its own arguments when it is of that class (another
-        -- class's view, through the chain, is out of range here).
-        let tys ← if tys.all Ty.closed then pure tys else do
-          let some rj := recvJ.getObjVal? "id" |>.toOption
-            | throw "a block of a generic method on self"
-          let rt ← T.nodeTy (← nat rj)
-          let owner := T.qclass (← nat (← field m "owner"))
-          match rt with
-          | [.cls k as] =>
-            unless owner == some k do throw "a block of a generic method through a subclass"
-            pure (tys.map (Ty.subst as))
-          | _ => throw "a block of a generic method on a union"
-        -- A parameter named like a local of another type (another
-        -- block's parameter: one local for the model).
-        for (x, t) in ps.zip tys do
-          if (← get).any (fun (y, u) => y == x && u != t) then
-            throw s!"block parameter {x} of two types"
-          modify (addLocal · x t)
-      | _ => throw "a block type"
-      let bd ← T.declaredResult id (← hidingParams ps (withReader (fun w => { w with blockNext := true })
-        (body T (← arr (← field b "body")))))
-      -- A `return` from a block is not in v1.
-      if hasRet bd then throw "a return in a block"
-      -- `-> Void`: its value discarded, nil.
-      let void := match (← field sig "type").getObjVal? "ret" with
-        | .ok rj => (rj.getObjValAs? String "t").toOption == some "void"
-        | .error _ => false
-      return .callBlk r name as ps (if void then .seq bd .nil else bd)
-  | t => throw s!"a {t} call"
+      let ty ← field (← field m "block") "type"
+      let tys ← (← arr (← field ty "params")).toList.mapM fun t => (T.ty t : M Ty)
+      unless tys.all Ty.closed do throw "a kept block of a generic method"
+      unless ps.length == tys.length do throw "a block's parameters"
+      let rj ← field ty "ret"
+      unless (← T.ty rj).closed do throw "a kept block of a generic method"
+      let lam ← lambdaOf T ps tys (← T.ty rj) ((← str (← field rj "t")) == "void") (← arr (← field b "body"))
+        (some id)
+      return .call r name (as ++ [lam])
+    let ps ← (← arr (← field (← field b "params") "list")).toList.mapM fun p => do
+      str (← field p "name")
+    -- The block's parameters, as the method's block declares them.
+    let sig ← match ← field m "block" with
+      | .null => throw "a block given to a method that takes none"
+      | s => pure s
+    match ← str (← field (← field sig "type") "t") with
+    | "proc" =>
+      let tys ← (← arr (← field (← field sig "type") "params")).toList.mapM fun t => (T.ty t : M Ty)
+      -- Types naming the method's class's parameters, as the receiver
+      -- sees them: its own arguments when it is of that class (another
+      -- class's view, through the chain, is out of range here).
+      let tys ← if tys.all Ty.closed then pure tys else do
+        let some rj := recvJ.getObjVal? "id" |>.toOption
+          | throw "a block of a generic method on self"
+        let rt ← T.nodeTy (← nat rj)
+        let owner := T.qclass (← nat (← field m "owner"))
+        match rt with
+        | [.cls k as] =>
+          unless owner == some k do throw "a block of a generic method through a subclass"
+          pure (tys.map (Ty.subst as))
+        | _ => throw "a block of a generic method on a union"
+      -- A parameter named like a local of another type (another
+      -- block's parameter: one local for the model).
+      for (x, t) in ps.zip tys do
+        if (← get).any (fun (y, u) => y == x && u != t) then
+          throw s!"block parameter {x} of two types"
+        modify (addLocal · x t)
+    | _ => throw "a block type"
+    let bd ← T.declaredResult id (← hidingParams ps (withReader (fun w => { w with blockNext := true })
+      (body T (← arr (← field b "body")))))
+    -- A `return` from a block is not in v1.
+    if hasRet bd then throw "a return in a block"
+    -- `-> Void`: its value discarded, nil.
+    let void := match (← field sig "type").getObjVal? "ret" with
+      | .ok rj => (rj.getObjValAs? String "t").toOption == some "void"
+      | .error _ => false
+    return .callBlk r name as ps (if void then .seq bd .nil else bd)
 
 
 /-- A lambda of parameters `names` of types `pts`, giving `ret` (`void`:
