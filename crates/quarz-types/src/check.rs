@@ -375,7 +375,10 @@ pub struct Output {
     /// covering their subject (`check_case_when`: what the arms' class
     /// patterns leave is nothing, so the missing `else` is typed
     /// `Nothing`). The checker's record of its own verdict, read by
-    /// `quarz check --tree` only; the lowering does not read it.
+    /// `quarz check --tree` only; the lowering does not read it. A node
+    /// checked more than once (in a block checked once per type, a
+    /// generic body) is in the set when any kept check took it as
+    /// covering, not only when every check did.
     #[serde(default)]
     pub covering_cases: rustc_hash::FxHashSet<NodeId>,
     /// The variables (frame, slot) whose release may be observed
