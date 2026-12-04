@@ -781,10 +781,11 @@ stricter, not unsound.
   model's type means what the checker's means at EVERY type that
   check reads. That is a property of the mapping of types, not of a
   list of places, and the mapping does not have it ("Where the model's
-  type is not the checker's", below). Three reviews each found an
-  agreement on a program that fails when run, each time through a
-  `Class` or a `Shareable` (the model's `Object`) in a place the
-  guards of the time did not look at; the last three, with the
+  type is not the checker's", below). Each of its three reviews found an
+  agreement on a program that fails when run, the second and the
+  third through a `Class` or a `Shareable` (the model's `Object`) in
+  a place the guards of the time did not look at; the third review's
+  three programs, found with the
   receiver's type, the entries' types and the call's own type
   guarded: an argument's type
   (`targets/union_argument_class_1344.qz`), an entry method's
@@ -1028,10 +1029,15 @@ stricter, not unsound.
     constant's initializer, a field's default), so that the rule does
     not rest on how the checker types a local a module's value was
     assigned to: a test the program writes (`is_a?`, `case/in`, `=>`,
-    `in`) or one the translator writes for it (a union call's chain;
-    `x == V` of a variant, told by an operand whose type names a
-    variant or an enum: `targets/union_chain_beside_module.qz`,
-    `targets/variant_eq_beside_module.qz`).
+    `in`) or one the translator writes for it (a union call's chain,
+    told by any call with a table of differing methods; `x == V` of
+    a variant, told by a `==` or `!=` in the body with any call one
+    of whose operands' type names a variant or an enum: both more
+    than what the translation makes a test of;
+    `targets/union_chain_beside_module.qz`,
+    `targets/variant_eq_beside_module.qz`). Not counted: the test a
+    `rescue` clause is translated to, whose operand is the raised
+    exception at the type `Exception`, never a module's.
   - `Type[C]` of a program's class without parameters is its metaclass,
     whose chain mirrors the classes'; the identity of class values is
     lost (`==` of two is an opaque built-in call). Other class objects

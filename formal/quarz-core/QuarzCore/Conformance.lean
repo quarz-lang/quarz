@@ -320,8 +320,12 @@ the rule does not rest on how the Rust checker types a local a module's
 value was assigned to. A class test is one the program writes (`is_a?`,
 a pattern) or one the translator writes for it: a union call's chain (a
 call with a table of differing methods) and `x == V`, `x != V` of a
-variant (told here by an operand whose type names a variant or an enum:
-more than the comparisons the translation makes tests of). -/
+variant. Both are told by more than what the translation makes a test
+of: any call with a table of differing methods (a table of built-ins
+has no chain), and a `==` or `!=` anywhere in the body's text with any
+call one of whose operands' type names a variant or an enum. Not
+counted: the test a `rescue` clause is translated to, whose operand is
+the raised exception at the type `Exception`, never a module's. -/
 def Tables.testBesideModule (T : Tables) (body : Json) : Bool :=
   let text := body.compress
   let variantLike (e : Json) : Bool :=
@@ -1837,8 +1841,8 @@ def unionCall (T : Tables) (id : Nat) (name : String) (recvJ : Json) (recv : Opt
     -- as amended on 2026-12-04) accepts the table when the method a
     -- value gets suits every instance of its class. The model's verdict
     -- on such a table would not be about that rule, so it is out of
-    -- range until the model has the table's test as a test of the class
-    -- alone (design §28). The question is put to the model's own rule,
+    -- range, and stays so: why the test of the class alone is not
+    -- written here is in the README, with the union call. The question is put to the model's own rule,
     -- with the type the test's read is given: for a chain the model
     -- reaches, what it would refuse at that test and nothing else. (A
     -- chain in dead code, which the model does not check, is put out of
