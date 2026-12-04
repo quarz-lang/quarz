@@ -212,6 +212,14 @@ def fieldsPosOk (P : Program) (k : Nat) : Bool :=
     f.ty.posOk P.classes (P.classes.variances k) true &&
     (!f.var || f.ty.posOk P.classes (P.classes.variances k) false)
 
+/-- A field's default names only its class's parameters, in every type
+written in it (`wfScope`, for the expressions that are no method's). -/
+def wfScopeDefaults (P : Program) : Bool :=
+  (List.range P.classes.length).all fun k =>
+    (((P.classes[k]?).map (·.fields)).getD []).all fun f => match f.default.bind (P.defaults[·]?) with
+      | some e => e.tys.all (·.paramsBelow (P.classes.selfArgs k).length)
+      | none => true
+
 def check (P : Program) : Bool :=
   P.wfClasses &&
   -- The top level runs with `self` an instance of its class, which has
@@ -224,7 +232,7 @@ def check (P : Program) : Bool :=
   ((List.range P.classes.length).all fun k => P.wfInit k && P.checkDefaults k && P.fieldsPosOk k) &&
   (P.main :: P.methods).all P.wfBounds &&
   (P.main :: P.methods).all P.wfTparams &&
-  (P.main :: P.methods).all P.wfScope
+  ((P.main :: P.methods).all P.wfScope && P.wfScopeDefaults)
 
 end Program
 

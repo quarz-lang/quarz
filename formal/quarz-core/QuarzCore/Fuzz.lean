@@ -802,6 +802,15 @@ private def wide : Method :=
 #guard !(tp .nil [⟨5, "bad", [], [.nil], none, [], .seq (.prim "mk" [] [] [.param 5]) .nil, none, []⟩]).check
 #guard !(tp .nil [⟨5, "bad", [], [.nil], none, [], .seq (.prim "mk" [.nil] [[.param 5, .nil]] [.nil]) .nil, none, []⟩]).check
 #guard !(tp .nil [⟨5, "bad2", [], [.nil], none, [], .nil, some [[.param 5]], []⟩]).check
+-- A field's default: every type written in it, by its class's parameters.
+private def withDefault (e : Expr) : Program :=
+  let P := tp .nil
+  { P with
+    classes := P.classes.zipIdx.map fun (c, i) =>
+      if i == 5 then { c with fields := c.fields ++ [⟨"dflt", [.nil], true, some 0⟩] } else c
+    defaults := [e] }
+#guard (withDefault (.seq (.prim "mk" [] [] [.param 0, .nil]) .nil)).check
+#guard !(withDefault (.seq (.prim "mk" [] [] [.param 5, .nil]) .nil)).check
 #guard (tp .nil [⟨5, "good2", [], [.nil], none, [],
   .seq (.lambda [("q", [.param 0])] [] [.nil] .nil) (.seq (.prim "mk" [] [] [.param 0, .nil]) .nil), none, []⟩]).check
 #guard (tp .nil [⟨5, "good", [("x", [.param 1])], [.param 1, .nil], some ⟨[[.param 1]], [.param 1]⟩,
