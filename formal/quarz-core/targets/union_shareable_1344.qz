@@ -1,0 +1,34 @@
+# expect: out of range: a call of g on a union naming Shareable, Void, a class object or a shareable procedure
+# quarz#1344 through a type the model has as another (`# expect:
+# refused` when quarz#1344's fix lands). `Shareable` is the model's
+# `Object`, so the table's entry `Q[Shareable]` is its `Q[Object]`,
+# which every instance of the covariant `Q` is: the program agreed,
+# where a `Q[Cell]` held as a `P[Cell]` passes the test of `Q` and its
+# `g` gives a `Cell`, which has a `var` field, typed `Shareable`: a task
+# captures it. (Run: no error; the task holds the mutable object.)
+class Cell
+  var @m: Int
+  def initialize
+    @m = 0
+  end
+  def bump -> Int
+    @m = @m + 1
+    @m
+  end
+end
+class P[out T]
+  @v: T
+  def initialize(@v: T); end
+  def g(x: Object) -> Int = 1
+end
+class Q[out T] < P[T]
+  def g(x: String) -> T = @v
+end
+def up(q: Q[Cell]) -> P[Cell] = q
+def f(v: Q[Shareable] | P[Cell]) -> Shareable = v.g("a")
+c = Cell.new
+s = f(up(Q.new(c)))
+t = Task.spawn { s }
+u = t.await
+puts u.is_a?(Cell)
+puts c.bump

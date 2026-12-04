@@ -1,0 +1,31 @@
+# expect: out of range: a call of g on a union naming Shareable, Void, a class object or a shareable procedure
+# quarz#1344 through a type the model has as another (`# expect:
+# refused` when quarz#1344's fix lands). `Class` is the model's
+# `Object`, so the table's entry `Q[Class]` is its `Q[Object]`, which
+# every instance of the covariant `Q` is: the model's rule would say the
+# class decides the test, and the program agreed, where a `Q[String]`
+# held as a `P[String]` passes the test and its `g` gives a `String`
+# typed `Class`. (Run: "TypeError: is_a? takes a class".)
+class P[out T]
+  @v: T
+  def initialize(@v: T); end
+  def g(x: Object) -> Int = 1
+end
+class Q[out T] < P[T]
+  def g(x: String) -> T = @v
+end
+def up(q: Q[String]) -> P[String] = q
+def f(v: Q[Class] | P[String]) -> Int
+  r = v.g("a")
+  if r.is_a?(Int)
+    r
+  else
+    if 5.is_a?(r)
+      1
+    else
+      2
+    end
+  end
+end
+puts f(P.new("t"))
+puts f(up(Q.new("s")))
