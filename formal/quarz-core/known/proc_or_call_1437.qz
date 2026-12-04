@@ -1,0 +1,11 @@
+# quarz#1437: a known disagreement, on main. `v.call` on a union of a
+# procedure and a class with a method `call` is accepted and run as a
+# procedure call whatever the value is; the model refuses `f`.
+# (Run: 1, then "TypeError: not a procedure".)
+class Q
+  def initialize; end
+  def call -> Int = 5
+end
+def f(v: Q | (() -> Int)) -> Int = v.call
+puts f(-> { 1 })
+puts f(Q.new)

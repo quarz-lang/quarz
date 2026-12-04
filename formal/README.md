@@ -358,7 +358,10 @@ stricter, not unsound.
   design) and every fixture and example (mostly out of range for now).
   `known/` holds the programs the model is known to disagree on, each
   naming its issue: the run lists them without failing, and says when one
-  stops disagreeing (none now: quarz#1344's two, a call on a union
+  stops disagreeing (one now, `known/proc_or_call_1437.qz`: `v.call`
+  on a union of a procedure and a class with a `call` method, which
+  the run time calls as a procedure whatever the value is, quarz#1437;
+  quarz#1344's two, a call on a union
   receiver, are in `targets/`, their table's test out of range as said
   below; quarz#1380's is in `targets/`, its test
   of a `Range` out of range until the model has that rule). When the
@@ -767,11 +770,36 @@ stricter, not unsound.
   The model's refusal of such a table would so not be about that rule
   (a subclass's own method beside an extension's on the superclass, an
   override beside what it overrides: right for every value, and
-  refused by the model). Until the model has the table's test as a test
-  of the class alone (true for each remaining member's meet with the
-  class, the call checked at that meet: the next stage), a table with
+  refused by the model). So a table with
   a test the class does not decide is out of range ("a call of NAME on
-  a union: a test the class does not decide"); the translator asks the
+  a union: a test the class does not decide"), and stays so. The
+  model has the test of the class alone (`isC`: true for each
+  remaining member's meet with the class), and a translation that
+  checks each entry's call at that meet was written and withdrawn
+  (#1424): it checks a call at a type the checker never checked it
+  at, so the model's verdict is the checker's question only if the
+  model's type means what the checker's means at EVERY type that
+  check reads. That is a property of the mapping of types, not of a
+  list of places, and the mapping does not have it ("Where the model's
+  type is not the checker's", below). Three reviews each found an
+  agreement on a program that fails when run, each time through a
+  `Class` or a `Shareable` (the model's `Object`) in a place the
+  guards of the time did not look at; the last three, with the
+  receiver's type, the entries' types and the call's own type
+  guarded: an argument's type
+  (`targets/union_argument_class_1344.qz`), an entry method's
+  parameter type with a plain argument
+  (`targets/union_parameter_class_1344.qz`), a conditional
+  extension's bound (`targets/union_bound_class_1344.qz`). What would
+  have to be true to bring such tables in range: the model having
+  `Class`, `Shareable` and a shareable procedure as types of their own
+  (an exact mapping there), or the stage kept to programs that name
+  none of them, in any type of the tree and of the declarations it
+  reads. (A note, not a plan: the first is the honest route. The
+  second is one more list unless it is one walk over every type the
+  tree holds, and it would still rest on the other rows of that
+  section, which were argued for the translation as it is, where a
+  call is checked at the checker's own type.) The translator asks the
   model's own rule (`testable`) with the type the test's read is given,
   so for a chain the model reaches nothing else changes (one in dead
   code, which the model does not check, is put out of range too).
@@ -994,15 +1022,16 @@ stricter, not unsound.
   - A program's module is the classes that include it (a closed world;
     the checker's is open): fewer values. A test whose own receiver or
     subject names a module is out of range (`namesModule`: `is_a?`, a
-    pattern's subject, a union call's receiver), and so is a written
-    class test (`is_a?`, `case/in`, `=>`, `in`) in a body that holds a
-    module-typed expression anywhere (`testBesideModule`: a method's
-    body, a file's top level, a constant's initializer, a field's
-    default), so that the rule does not rest on how the checker types
-    a local a module's value was assigned to. Not covered by that
-    second, defensive rule: the tests the translator writes itself
-    beside such a value, a union call's chain and `x == V` of a
-    variant without fields.
+    pattern's subject, a union call's receiver), and so is a class
+    test in a body that holds a module-typed expression anywhere
+    (`testBesideModule`: a method's body, a file's top level, a
+    constant's initializer, a field's default), so that the rule does
+    not rest on how the checker types a local a module's value was
+    assigned to: a test the program writes (`is_a?`, `case/in`, `=>`,
+    `in`) or one the translator writes for it (a union call's chain;
+    `x == V` of a variant, told by an operand whose type names a
+    variant or an enum: `targets/union_chain_beside_module.qz`,
+    `targets/variant_eq_beside_module.qz`).
   - `Type[C]` of a program's class without parameters is its metaclass,
     whose chain mirrors the classes'; the identity of class values is
     lost (`==` of two is an opaque built-in call). Other class objects
@@ -1063,15 +1092,16 @@ stricter, not unsound.
     `Class`, `Shareable` or `shareable`-procedure position by an
     ordinary flow (an assignment, an argument, a result). The model
     cannot see one, its types being wider there; the probes found
-    none;
+    none but through quarz#1344's tables (the three targets named
+    with the union call, above), which are out of range;
   - whether two signatures the translator finds equal only by these
     mappings (`matchesModule`: a class's method against the one a
     prelude module, `Comparable` or `Enumerable`, declares for it)
     can differ for the checker in a way that matters. Argued harmless
     (the comparison only chooses in or out of range), not probed.
   And one thing no tree tests, forged or not: the test of the class
-  alone (`isC`), which the translator does not write yet (a union
-  call's chain is of `is_a?` tests, the next stage above). That a
+  alone (`isC`), which the translator does not write (a union
+  call's chain is of `is_a?` tests; why, with the union call above). That a
   read annotated narrower than its meet (`meetCls`) is refused is
   pinned by `#guard`s alone: `Fuzz.lean`'s (a read as one member where
   the meet is two); `Examples.lean`'s pin the narrowing accepted, "no

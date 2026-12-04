@@ -1,0 +1,22 @@
+# expect: out of range: a class test beside a value of a program's module's type
+# A class test the translator writes, `x == V` of a variant without
+# fields, in a body that holds a module-typed value.
+module M
+  def hi -> Int = 1
+end
+class A
+  include M
+  def initialize; end
+end
+enum Color
+  variant Red
+  variant Green
+end
+def g(m: M, c: Color) -> Int
+  if c == Color::Red
+    m.hi
+  else
+    2
+  end
+end
+puts g(A.new, Color::Red)

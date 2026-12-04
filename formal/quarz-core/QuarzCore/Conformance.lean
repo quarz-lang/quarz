@@ -288,14 +288,54 @@ partial def nodeIds : Json → List Nat
   | .arr xs => xs.toList.flatMap nodeIds
   | _ => []
 
-/-- A body with a class test (`is_a?`, a pattern) and, anywhere in it, an
-expression whose Rust type names a program's module: out of range
-(`namesModule`). The test's own receiver is looked at where it is
-translated; this is so that the rule does not rest on how the Rust
-checker types a local a module's value was assigned to. -/
+/-- The methods a record of the tree names, at any depth (`"method": id`):
+a call's target, each entry of a union call's table. -/
+partial def methodRefs : Json → List Nat
+  | .obj kvs =>
+    let here := match kvs.get? "method" with
+      | some (.num n) => if n.exponent == 0 && n.mantissa ≥ 0 then [n.mantissa.toNat] else []
+      | _ => []
+    here ++ kvs.toList.flatMap fun (_, v) => methodRefs v
+  | .arr xs => xs.toList.flatMap methodRefs
+  | _ => []
+
+/-- The calls of a tree, at any depth: each node of kind `Call` with its
+id, receiver and positional arguments. -/
+partial def callNodes : Json → List (Nat × Json × List Json)
+  | .obj kvs =>
+    let here := match kvs.get? "id", (kvs.get? "kind").bind (fun k => (k.getObjVal? "Call").toOption) with
+      | some (.num n), some c =>
+        let args := ((c.getObjValAs? (Array Json) "args").toOption.getD #[]).toList.map fun a =>
+          (a.getObjVal? "Positional").toOption.getD .null
+        [(n.mantissa.toNat, (c.getObjVal? "recv").toOption.getD .null, args)]
+      | _, _ => []
+    here ++ kvs.toList.flatMap fun (_, v) => callNodes v
+  | .arr xs => xs.toList.flatMap callNodes
+  | _ => []
+
+/-- A body with a class test and, anywhere in it, an expression whose
+Rust type names a program's module: out of range (`namesModule`). The
+test's own receiver is looked at where it is translated; this is so that
+the rule does not rest on how the Rust checker types a local a module's
+value was assigned to. A class test is one the program writes (`is_a?`,
+a pattern) or one the translator writes for it: a union call's chain (a
+call with a table of differing methods) and `x == V`, `x != V` of a
+variant (told here by an operand whose type names a variant or an enum:
+more than the comparisons the translation makes tests of). -/
 def Tables.testBesideModule (T : Tables) (body : Json) : Bool :=
   let text := body.compress
-  (["\"is_a?\"", "\"CaseIn\"", "\"MatchPattern\""].any fun k => (text.splitOn k).length > 1) &&
+  let variantLike (e : Json) : Bool :=
+    match (e.getObjValAs? Nat "id").toOption.bind fun i => (T.nodeTypes.getObjVal? (toString i)).toOption with
+    | some t => (classRefs t).any fun r => T.classes.any fun c =>
+        (c.getObjValAs? Nat "id").toOption == some r &&
+          ["Variant", "Enum"].contains ((c.getObjValAs? String "kind").toOption.getD "")
+    | none => false
+  let written := ["\"is_a?\"", "\"CaseIn\"", "\"MatchPattern\""].any fun k => (text.splitOn k).length > 1
+  let made := (callNodes body).any fun (id, recvJ, args) =>
+    (methodRefs ((T.unionCalls.getObjVal? (toString id)).toOption.getD .null)).eraseDups.length > 1 ||
+      (((text.splitOn "\"==\"").length > 1 || (text.splitOn "\"!=\"").length > 1) &&
+        (variantLike recvJ || args.any variantLike))
+  (written || made) &&
     (nodeIds body).any fun i =>
       match T.nodeTypes.getObjVal? (toString i) with
       | .ok t => T.namesModule t
@@ -1531,17 +1571,6 @@ def Tables.rangeReach (T : Tables) (m recvJ : Json) (args : List Json) : M (Opti
     return why
   | none => return why
 
-/-- The methods a record of the tree names, at any depth (`"method": id`):
-a call's target, each entry of a union call's table. -/
-partial def methodRefs : Json → List Nat
-  | .obj kvs =>
-    let here := match kvs.get? "method" with
-      | some (.num n) => if n.exponent == 0 && n.mantissa ≥ 0 then [n.mantissa.toNat] else []
-      | _ => []
-    here ++ kvs.toList.flatMap fun (_, v) => methodRefs v
-  | .arr xs => xs.toList.flatMap methodRefs
-  | _ => []
-
 /-- Whether a type names a `shareable` procedure type, at any depth. -/
 partial def namesShareableProc : Json → Bool
   | .obj kvs => kvs.get? "shareable" == some (.bool true) || kvs.toList.any fun (_, v) => namesShareableProc v
@@ -1567,20 +1596,6 @@ partial def syntaxNodes : Json → Nat
       kvs.toList.foldl (fun n (_, v) => n + syntaxNodes v) 0
   | .arr xs => xs.foldl (fun n v => n + syntaxNodes v) 0
   | _ => 0
-
-/-- The calls of a tree, at any depth: each node of kind `Call` with its
-id, receiver and positional arguments. -/
-partial def callNodes : Json → List (Nat × Json × List Json)
-  | .obj kvs =>
-    let here := match kvs.get? "id", (kvs.get? "kind").bind (fun k => (k.getObjVal? "Call").toOption) with
-      | some (.num n), some c =>
-        let args := ((c.getObjValAs? (Array Json) "args").toOption.getD #[]).toList.map fun a =>
-          (a.getObjVal? "Positional").toOption.getD .null
-        [(n.mantissa.toNat, (c.getObjVal? "recv").toOption.getD .null, args)]
-      | _, _ => []
-    here ++ kvs.toList.flatMap fun (_, v) => callNodes v
-  | .arr xs => xs.toList.flatMap callNodes
-  | _ => []
 
 /-- `Tables.rangeReach` over every call of the program (`programExprs`),
 by the method the checker resolved it to; a call in a union call's
