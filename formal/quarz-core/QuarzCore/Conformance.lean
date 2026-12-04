@@ -109,6 +109,9 @@ structure Tables where
   unionCalls : Json := Json.null
   /-- The calls on a union receiver that go by name at run time. -/
   unionConflicts : Array Json := #[]
+  /-- The model's classes, once made (for a question put to the model's
+  own rule while translating: `unionCall`). -/
+  ct : ClassTable := []
 
 def Tables.cls (T : Tables) (id : Nat) : M Json := do
   match T.classes.find? fun c => (c.getObjValAs? Nat "id").toOption == some id with
@@ -1592,6 +1595,20 @@ def unionCall (T : Tables) (id : Nat) (name : String) (recvJ : Json) (recv : Opt
         let names ← (← arr (← field (← T.cls aid) "method_names")).toList.mapM fun x => str x
         if names.contains name then break
       unless found do throw s!"a call of {name} on a union: an entry's method is not the one its class finds"
+    -- (A test the class does not decide, `is_a?(Q[Int])` of a
+    -- `Q[Int] | P[String]` with `Q[T] < P[T]`: the model refuses it
+    -- whatever the entries' methods are, where the Rust rule (quarz#1344
+    -- as amended on 2026-12-04) accepts the table when the method a
+    -- value gets suits every instance of its class. The model's verdict
+    -- on such a table would not be about that rule, so it is out of
+    -- range until the model has the table's test as a test of the class
+    -- alone (design §28). The question is put to the model's own rule,
+    -- with the type the test's read is given: for a chain the model
+    -- reaches, what it would refuse at that test and nothing else. (A
+    -- chain in dead code, which the model does not check, is put out of
+    -- range too.)
+    unless testable T.ct elemsIdx left a do
+      throw s!"a call of {name} on a union: a test the class does not decide"
     chain := .ite (.isA (rd left) a) (.call (rd [a]) (← T.modelName mj) as) chain
   pure (match pre with
     | some p => .seq p chain
@@ -3511,7 +3528,7 @@ def program (j : Json) : M Program := do
     fun id => (narrowedList.find? (·.1 == id)).map (·.2), selfParam, excIds,
     (j.getObjVal? "op_targets").toOption.getD Json.null,
     (j.getObjVal? "block_results").toOption.getD Json.null, [], ← arr (← field j "extensions"), modCopies,
-    builtIds, metaOf, [], [], Json.null, #[]⟩
+    builtIds, metaOf, [], [], Json.null, #[], []⟩
   let T := { T with
     unionCalls := (j.getObjVal? "union_calls").toOption.getD Json.null,
     unionConflicts := ((j.getObjValAs? (Array Json) "union_conflicts").toOption.getD #[]) }
@@ -3735,6 +3752,7 @@ def program (j : Json) : M Program := do
       | none => 0
     pure (⟨(← str (← field c "name")) ++ ".class", some sup, [], [], [], [], .cls⟩ : Class)
   let allClasses : ClassTable := baseClasses ++ excClasses ++ builtClasses ++ qclasses ++ metaClasses
+  let T := { T with ct := allClasses }
   -- The classes right below `Object` whose objects may be a method's
   -- `self`: each holds a copy of every function (`modelName`), which a
   -- call reaches from any class (the model's `Object` holds the value

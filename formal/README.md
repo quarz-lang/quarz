@@ -321,7 +321,9 @@ stricter, not unsound.
   design) and every fixture and example (mostly out of range for now).
   `known/` holds the programs the model is known to disagree on, each
   naming its issue: the run lists them without failing, and says when one
-  stops disagreeing (quarz#1344's, a call on a union receiver; quarz#1380's is in `targets/`, its test
+  stops disagreeing (none now: quarz#1344's two, a call on a union
+  receiver, are in `targets/`, their table's test out of range as said
+  below; quarz#1380's is in `targets/`, its test
   of a `Range` out of range until the model has that rule). When the
   Rust checker is fixed to refuse a known program, the run says "no
   longer disagrees (the checker refuses it): move it" and does not
@@ -706,17 +708,32 @@ stricter, not unsound.
   test (`testable`: of what is left of the receiver's type, a value
   passing the class test is of the entry's type), and each call. So an
   agreement says the table's choice of a method by class is right for
-  every value the receiver can be; `known/union_extension_1344.qz` and
-  `known/union_conditional_extension_1344.qz` (the issue's reproducer,
-  with a conditional extension) are the cases where it is not, which the model refuses and main runs into
-  an internal error on. The model's rule for a test is by class: of a
-  `Q[Int] | P[String]` it refuses the test `is_a?(Q[Int])` whatever the
-  two entries' methods are, also where the table is right for every
-  value (the subclass's own method beside an extension's on the
-  superclass). The Rust rule decided for quarz#1344 reads "decidable"
-  the same way; a more exact one (quarz#1396) would show such programs
-  as "Rust accepts, the model disagrees", and that is then the model's
-  `testable` to refine, not a Rust bug. This is live code (which method runs), so
+  every value the receiver can be. The model's rule for a test is by
+  class: of a `Q[Int] | P[String]` (`Q[T] < P[T]`) it refuses the test
+  `is_a?(Q[Int])`, whatever the two entries' methods are. The Rust rule
+  for quarz#1344 (as amended on 2026-12-04) is about the methods: such a
+  table is accepted when each value that reaches an entry gets a method
+  that is right for it (its own member's, one dispatch leads to, or one
+  that suits every instance of its class), and refused only when the
+  method is tied to the type the call was checked at (a conditional
+  extension's, or one whose signature mentions the class's parameters).
+  The model's refusal of such a table would so not be about that rule
+  (a subclass's own method beside an extension's on the superclass, an
+  override beside what it overrides: right for every value, and
+  refused by the model). Until the model has the table's test as a test
+  of the class alone (true for each remaining member's meet with the
+  class, the call checked at that meet: the next stage), a table with
+  a test the class does not decide is out of range ("a call of NAME on
+  a union: a test the class does not decide"); the translator asks the
+  model's own rule (`testable`) with the type the test's read is given,
+  so for a chain the model reaches nothing else changes (one in dead
+  code, which the model does not check, is put out of range too).
+  quarz#1344's two reproducers, which main
+  runs into an internal error on, are such tables:
+  `targets/union_extension_1344.qz` and
+  `targets/union_conditional_extension_1344.qz` (under `known/` while
+  the model's refusal of the test stood for the hole), to become
+  refused targets with the checker's fix. This is live code (which method runs), so
   every piece of the translation is to be what the run time does:
   - the entries and their order are the checker's record itself, which
     the lowering reads (`tests/tree.rs` has the order for a subclass
