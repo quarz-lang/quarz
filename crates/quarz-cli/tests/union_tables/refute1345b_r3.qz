@@ -1,0 +1,15 @@
+import JSON
+v: JSON::Value = JSON.parse("[1, {\"a\": null}]")
+puts v.to_s, "#{v}", v.inspect
+def a(v: JSON::Value) -> String = v.to_json
+puts a(v)
+t: Array[Int] | Hash[Int, Int] = [1]
+puts "#{t}", t.to_s
+s: String | Symbol | Int = :a
+puts s.to_s, "#{s}", s.inspect, s.hash == s.hash
+c: Comparable[Int] | Comparable[String] = 1
+puts "#{c}"
+e: Enumerator[Int] | Array[Int] | Range[Int] | Set[Int] | Hash[Int, Int] = [1]
+puts e.to_a.to_s, e.map { |x| x.to_s }.to_s, "#{e}", e.first.to_s, e.to_s
+en: Enumerable[Int] | Enumerator[Int] = [1].each
+puts en.sum, en.to_a.to_s, "#{en}"

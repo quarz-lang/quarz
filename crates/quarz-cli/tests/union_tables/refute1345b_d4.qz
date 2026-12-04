@@ -1,0 +1,25 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def each(&: (T) -> String) -> String = yield(@v)
+end
+class Q[T] < P[T]
+  override def each(&: (T) -> String) -> String = "Q:" + yield(@v)
+end
+def k(x: Int) -> String = "int #{x + 1}"
+def k(x: String) -> String = "str #{x.size}"
+class Box[T]
+  @b: T
+  def initialize(@b: T); end
+end
+extension Box[T <: Int]
+  def tj -> String = "bi #{@b + 1}"
+end
+extension Box[T <: String]
+  def tj -> String = "bs #{@b.size}"
+end
+def up(q: Q[String]) -> P[String] = q
+def f(v: Q[Int] | P[String]) -> String = v.each { |x| k(x) }
+def g(v: Q[Int] | P[String]) -> String = v.each { |x| Box.new(x).tj }
+puts f(up(Q.new("s")))
+puts g(up(Q.new("s")))

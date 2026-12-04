@@ -1,0 +1,16 @@
+class Box[T]
+  @v: T
+  def initialize(@v: T); end
+end
+class IntBox < Box[Int]
+  def initialize; super(1); end
+end
+extension Box[T]
+  def tag -> String = "box"
+end
+extension IntBox
+  def tag -> String = "intbox"
+end
+def f(v: Box[String] | IntBox) -> String = v.tag
+p f(Box.new("s"))
+p f(IntBox.new)

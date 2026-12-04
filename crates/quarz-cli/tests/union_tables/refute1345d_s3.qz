@@ -1,0 +1,14 @@
+def a(v: Enumerable[Int] | Array[String]) -> Int = v.count
+def b(v: Enumerable[Int] | Array[String]) -> Array[String] = v.map(&:to_s)
+def c(v: Enumerable[Int] | Array[String]) -> Array[String] = v.map { |e| e.to_s }
+def d(v: Enumerable[Int] | Array[String]) -> String = v.to_a.inspect
+def e(v: Enumerable[Int] | Array[String]) -> Bool = v.none?
+def f(v: Enumerable[Int] | Array[String]) -> String = v.first.to_s
+def g(v: Enumerable[Int] | Array[String]) -> Bool = v.any? { |e| e.to_s == "1" }
+def h(v: Enumerable[Int] | Array[String]) -> Int
+  n = 0
+  v.each { |e| n += 1 }
+  n
+end
+def i(v: Enumerable[Int] | Array[String]) -> String = "#{v} #{v.inspect} #{v.count} #{v.include?(1)}"
+puts a(["a"]), b(["a"]).inspect, c(["a"]).inspect, d(["a"]), e(["a"]), f(["a"]), g(["a"]), h(["a"]), i(["a"])

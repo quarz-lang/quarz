@@ -1,0 +1,17 @@
+class Cell[T]
+  @c: T
+  def initialize(@c: T); end
+  def with[R](&: (T) -> R) -> R = yield(@c)
+end
+module Callish
+  def call(x: Int) -> Int = 0
+end
+extension Proc
+  include Callish
+end
+def f(v: Cell[(Int) -> Int] | Cell[Callish]) -> Int = v.with { |g| g.call(1) }
+u: Callish = ->(s: String) { s.size }
+co = Cell[Callish].new(u)
+puts f(Cell[(Int) -> Int].new(->(x: Int) { x + 1 }))
+puts f(co)
+puts u.call(1)

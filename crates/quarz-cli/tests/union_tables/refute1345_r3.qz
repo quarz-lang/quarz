@@ -1,0 +1,45 @@
+require "json"
+def k(x: JSON::Value) -> String = "#{x} #{x.to_s} #{x.inspect}"
+puts k(JSON.parse("[1, \"a\", null]"))
+def s(x: Int | String | Float | Bool | Nil | Array[Int] | Symbol) -> String = "#{x}|#{x.to_s}|#{x.inspect}"
+puts s(1), s("a"), s(nil), s([1]), s(:a)
+def cmp(x: Int | Float, y: Int | Float) -> Bool = x == y
+puts cmp(1, 1.0)
+xs: Array[Int | String] = [1, "a"]
+puts xs.map(&:to_s).join, xs.map { |x| x.inspect }.join
+ys: Array[Int] | Array[String] = ["a"]
+puts ys.map { |y| y.to_s * 2 }.join, ys.first.inspect
+class Base
+  def nm -> String = "base"
+end
+class Mid < Base
+end
+class Leaf < Mid
+  override def nm -> String = "leaf"
+end
+extension Mid
+  def ex -> String = "mid-ex"
+end
+extension Base
+  def ex -> String = "base-ex"
+end
+def a(x: Leaf | Base) -> String = x.nm
+def b(x: Leaf | Mid) -> String = x.nm
+puts a(Leaf.new), b(Mid.new)
+def c(xs: Array[Leaf] | Array[Base]) -> String = xs.map { |x| x.nm + x.ex }.join
+puts c([Leaf.new])
+class GP[T]
+  @v: T
+  def initialize(@v: T); end
+end
+class GS < GP[String]
+end
+extension GP[T]
+  def ex -> String = "gp"
+end
+extension GS
+  def ex -> String = "gs"
+end
+def d(x: GS | GP[Int]) -> String = x.ex
+def e(x: GS | GP[Int] | Int) -> String = "#{x}"
+puts d(GS.new("s")), d(GP.new(1)), e(3)

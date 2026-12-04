@@ -1,0 +1,27 @@
+class Cell[T]
+  @c: T
+  def initialize(@c: T); end
+  def with[R](&: (T) -> R) -> R = yield(@c)
+end
+extension Array[T <: Int]
+  def tj -> String = "AI #{self[0] + 1}"
+end
+extension Enumerable[T]
+  def tj -> String = "E"
+end
+extension Object
+  def tk -> String = "O"
+end
+extension Array[T <: Int]
+  def tk -> String = "AIk #{self[0] + 1}"
+end
+def f(v: [Int, Int] | Enumerable[String]) -> String = v.tj
+def g(v: [Int, String] | Array[String]) -> String = v.tj
+def h(v: Cell[[Int, Int]] | Cell[Array[String]]) -> String = v.with { |x| x.tj }
+def k(v: Cell[[Int, Int]] | Cell[Object]) -> String = v.with { |x| x.tk }
+def k2(v: Cell[Array[Int]] | Cell[Object]) -> String = v.with { |x| x.tk }
+def k3(v: Cell[[Int, Int]] | Cell[Object]) -> String = v.with { |x| "#{x}" }
+puts k3(Cell[Object].new(["a"]))
+es: Enumerable[String] = ["a"]
+puts f(es)
+puts g(["a"])

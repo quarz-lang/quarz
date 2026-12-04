@@ -1,0 +1,12 @@
+extension Enumerable[T <: String]
+  def +(o: Int) -> String = "ES #{self.map { |s| s.size }.sum}"
+end
+extension Array[T]
+  def +(o: Int) -> String = "A"
+end
+def f(x: Enumerable[String] | Array[Int]) -> String = x + 1
+a: Array[Int] = [1, 2]
+puts f(a)
+es: Enumerable[String] = ["ab", "c"]
+puts f(es)
+puts f(Set["xyz"])

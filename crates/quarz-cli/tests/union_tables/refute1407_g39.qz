@@ -1,0 +1,17 @@
+class Bs
+  def initialize; end
+end
+class D1 < Bs
+end
+class D2 < Bs
+end
+extension D1
+  def d -> String = "d1"
+end
+extension D2
+  def d -> String = "d2"
+end
+def f[A <: D1](v: A | D2) -> String = v.d
+puts f(D1.new), f[D1](D2.new)
+def g[A <: D1](v: A | Nil) -> String = v&.d || "nil"
+puts g(D1.new)

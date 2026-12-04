@@ -1,0 +1,15 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T <: String]
+  def hash -> Int = @v.size
+end
+module Mk
+end
+class PC[T] < P[T]
+  include Mk
+end
+def c(v: Mk | P[String]) -> Int = v.hash
+def c2[A <: Mk & Comparable[A]](v: A | P[String]) -> Int = v.hash
+def c3[B, A <: P[B] & Mk](v: A | P[String]) -> Int = v.hash

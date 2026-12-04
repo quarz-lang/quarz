@@ -1,0 +1,11 @@
+enum Outcome[T, E]
+  variant Good(value: T)
+  variant Bad(error: E)
+end
+def f(v: Outcome::Good[Int, String] | Outcome[String, String]) -> Int = 1
+def g(v: Outcome[String, String] | Outcome::Good[Int, String]) -> Int = 1
+def h(v: Outcome::Good[Int, String] | Outcome::Bad[String, String]) -> Int = 1
+puts f(Outcome::Good[Int, String].new(1))
+puts g(Outcome::Good[Int, String].new(1))
+puts h(Outcome::Good[Int, String].new(1))
+o: Outcome[String, String] = Outcome::Good[Int, String].new(1)

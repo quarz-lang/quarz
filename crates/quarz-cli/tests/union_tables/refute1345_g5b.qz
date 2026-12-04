@@ -1,0 +1,32 @@
+class Cell[T]
+  @c: T
+  def initialize(@c: T); end
+  def c -> T = @c
+  def with(&: (T) -> String) -> String = yield(@c)
+end
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T]
+  def tj -> String = "P"
+  def to_s -> String = "Ps"
+end
+class Q[T] < P[T]
+end
+extension Q[T]
+  def tj -> String = "Q"
+  def to_s -> String = "Qs"
+end
+def upi(q: Q[Int]) -> P[Int] = q
+def cell(c: Cell[P[Int]]) -> Cell[P[Int]] = c
+def f(v: Cell[Q[Int]] | Cell[P[Int]]) -> String = v.with { |x| x.tj }
+def g(v: Cell[Q[Int]] | Cell[P[Int]]) -> String = v.with { |x| "#{x}" }
+def g3(v: Cell[Q[Int]] | Cell[Q[String]] | Cell[P[String]]) -> String = v.with { |x| "#{x}" }
+c = cell(Cell.new(upi(Q.new(1))))
+puts f(c), g(c)
+puts c.with { |x| x.tj }, c.with { |x| "#{x}" }
+def ups(q: Q[String]) -> P[String] = q
+def cells(c: Cell[P[String]]) -> Cell[P[String]] = c
+cs = cells(Cell.new(ups(Q.new("s"))))
+puts g3(cs), cs.with { |x| "#{x}" }

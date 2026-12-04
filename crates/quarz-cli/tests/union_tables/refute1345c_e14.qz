@@ -1,0 +1,13 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T]
+  def tj -> String = "P"
+end
+extension P[T <: String]
+  def tj -> String = "Pstr #{@v.size}"
+end
+def f[A <: P[Int]](v: A | P[String]) -> String = v.tj
+def g(v: P[Int] | P[String]) -> String = v.tj
+puts f[P[Int]](P.new(1))

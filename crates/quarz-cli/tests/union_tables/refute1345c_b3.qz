@@ -1,0 +1,49 @@
+class Cell[T]
+  @c: T
+  def initialize(@c: T); end
+  def with[R](&: (T) -> R) -> R = yield(@c)
+end
+module M[T]
+  abstract def mv -> T
+  def dm -> String = "Mdef"
+end
+module N[T]
+  abstract def nv -> T
+  def dm2 -> String = "Ndef"
+end
+class Q[T]
+  include M[T]
+  include N[T]
+  @v: T
+  def initialize(@v: T); end
+  def mv -> T = @v
+  def nv -> T = @v
+end
+class QQ[T] < Q[T]
+end
+extension M[T]
+  def tj -> String = "M"
+  def to_s -> String = "Ms"
+end
+extension N[T]
+  def tj -> String = "N"
+end
+extension M[T <: Int]
+  def tk -> String = "Mint #{mv + 1}"
+end
+extension N[T <: String]
+  def tk -> String = "Nstr #{nv.size}"
+end
+extension Q[T <: Int]
+  def tj -> String = "Q #{@v + 1}"
+  def to_s -> String = "Qs #{@v + 1}"
+  def dm -> String = "Qdm #{@v + 1}"
+end
+def upm(q: Q[String]) -> M[String] = q
+def upn(q: Q[String]) -> N[String] = q
+def upmm(q: QQ[String]) -> M[String] = q
+ms = upm(Q.new("s"))
+ns = upn(Q.new("s"))
+mms = upmm(QQ.new("s"))
+def f(v: Q[Int] | M[String]) -> String = "#{v}"
+puts f(ms)

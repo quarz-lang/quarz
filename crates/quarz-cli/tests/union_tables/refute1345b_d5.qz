@@ -1,0 +1,12 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def each(&: (T) -> String) -> String = yield(@v)
+end
+class Q[T] < P[T]
+end
+def k(x: Int) -> String = "int #{x + 1}"
+def k(x: String) -> String = "str #{x.size}"
+def up(q: Q[String]) -> P[String] = q
+def f(v: Q[Int] | P[String]) -> String = v.each { |x| k(x) }
+puts f(up(Q.new("s")))

@@ -1,0 +1,10 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T <: String]
+  def ==(o: Object) -> Bool = @v.size == 1
+end
+def l(v: Int | P[String]) -> Bool = v != 1
+def m[A](v: A | P[Int]) -> Bool = v != 1
+puts l(1), m[Int](1)

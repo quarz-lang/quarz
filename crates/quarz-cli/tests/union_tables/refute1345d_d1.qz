@@ -1,0 +1,16 @@
+module Mx[X]
+  abstract def x -> X
+  def m -> X = self.x
+end
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def m -> Int = 1
+end
+class Q[T] < P[T]
+  include Mx[T]
+  def x -> T = @v
+end
+def up(q: Q[String]) -> P[String] = q
+def f(v: Q[Int] | P[String]) -> Int = v.m
+puts f(up(Q.new("s"))) + 1

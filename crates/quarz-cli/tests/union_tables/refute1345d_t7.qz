@@ -1,0 +1,5 @@
+extension Enumerable[T <: String]
+  def to_s -> String = "ES #{self.map { |s| s.size }.sum}"
+end
+def g(v: Enumerable[String] | Array[Int]) -> String = "#{v}"
+puts g([1, 2])

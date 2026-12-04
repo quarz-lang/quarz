@@ -1,0 +1,12 @@
+class Other
+  def initialize; end
+  def size -> Int = 7
+end
+extension Array[T <: Int]
+  def tot -> Int = sum
+end
+extension Other
+  def tot -> Int = -1
+end
+def f(v: [Int, Int] | Other) -> Int = v.tot
+puts f([1, 2]), f(Other.new)

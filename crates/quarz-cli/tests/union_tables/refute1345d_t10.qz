@@ -1,0 +1,11 @@
+extension Array[T <: String]
+  def hash -> Int = self.map { |s| s.size }.sum
+  def to_s -> String = "AS #{self.map { |s| s.size }.sum}"
+end
+def g(v: Array[String] | [Int, Int]) -> Int = v.hash
+def h(v: [Int, Int] | Array[String]) -> String = "#{v}"
+def k(v: [Int, Int] | Array[String]) -> String = v.to_s
+t: [Int, Int] = [1, 2]
+puts g(t)
+puts h(t)
+puts k(t)

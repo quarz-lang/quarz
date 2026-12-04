@@ -1,0 +1,12 @@
+extension String
+  def blank? -> Bool = empty?
+end
+extension Array[T]
+  def blank? -> Bool = empty?
+end
+def e(xs: Array[String | Array[Int] | Array[String]]) -> Array[Bool] = xs.map(&:blank?)
+puts e(["", [1], ["a"]]).to_s
+def g(xs: Array[String] | Array[Array[Int]] | Array[Array[String]]) -> Array[Bool] = xs.map { |x| x.blank? }
+puts g([[1]]).to_s
+def h(x: String | Array[Int] | Array[String]) -> String = "#{x}"
+puts h([1])

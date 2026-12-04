@@ -1,0 +1,21 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+extension P[T]
+  def tj -> String = "P"
+end
+class Q[T] < P[T]
+end
+extension Q[T <: Int]
+  def tj -> String = "Q #{@v + 1}"
+end
+def f(x: Q[Int] | P[String]) -> Bool = x == x
+def g(x: Q[Int] | P[String]) -> String = x.inspect
+def h(x: Q[Int] | P[String]) -> String = x.to_s
+ps: P[String] = Q.new("s")
+puts f(ps)
+g(ps)
+h(ps)
+p ps

@@ -1,0 +1,22 @@
+module Ser
+  abstract def tj -> String
+end
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T]
+  include Ser
+  def tj -> String = "P"
+end
+class Q[T] < P[T]
+end
+extension Q[T <: Int]
+  include Ser
+  def tj -> String = "Q #{@v + 1}"
+end
+def f(vs: Array[Q[Int] | P[String]]) -> Array[String] = vs.map { |v| v.tj }
+p: P[String] = Q.new("s")
+puts f([p, Q.new(1), P.new("z")])
+def g(v: Q[Int] | Ser) -> String = v.tj
+puts g(p), g(Q.new(1))

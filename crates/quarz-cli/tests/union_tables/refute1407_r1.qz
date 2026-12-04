@@ -1,0 +1,12 @@
+class Q[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension Q[T]
+  def to_s -> String = "Q!"
+end
+puts [Q.new(1)].map { |x| "#{x}" }.to_s
+def f(vs: Array[Q[Int]] | Array[String]) -> String = vs.map { |x| "<#{x}>" }.to_s
+puts f([Q.new(1)]), f(["a"])
+def g(vs: Array[Q[Int]] | Array[Q[String]]) -> String = vs.map { |x| "<#{x}>" }.to_s
+puts g([Q.new(1)]), g([Q.new("a")])

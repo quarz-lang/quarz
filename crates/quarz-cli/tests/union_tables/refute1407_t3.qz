@@ -1,0 +1,21 @@
+class Other
+  def initialize; end
+end
+extension Other
+  def tag -> String = "other"
+end
+extension Array[T]
+  def tag -> String = "arr #{size}"
+  def fst -> T = self[0]
+end
+extension Other
+  def fst -> Int = 0
+end
+def f(v: [Int, Int] | Other) -> String = v.tag
+puts f([1, 2]), f(Other.new)
+def g(v: [Int, String] | Other) -> Int | String = v.fst
+puts g([1, "a"]), g(Other.new)
+def h(v: Array[Int] | Other) -> String = v.tag
+puts h([1, 2]), h(Other.new)
+def k(v: [Int, Int] | Other | Nil) -> String = v&.tag || "nil"
+puts k([1, 2]), k(nil)

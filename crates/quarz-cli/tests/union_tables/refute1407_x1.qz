@@ -1,0 +1,27 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+class Q[T] < P[T]
+end
+def up(q: Q[String]) -> P[String] = q
+extension P[T]
+  def g -> T = @v
+  def lv -> String = "P"
+end
+extension Int
+  def g -> Int = self
+  def lv -> String = "I"
+end
+def f(v: Q[Int] | P[String] | Int) -> String
+  r = v.g
+  if r.is_a?(Int)
+    "int #{r + 1}"
+  else
+    "str #{r.size}"
+  end
+end
+puts f(Q.new(1)), f(P.new("ab")), f(up(Q.new("s"))), f(5)
+def l(v: Q[Int] | P[String] | Int) -> String = v.lv
+puts l(Q.new(1)), l(P.new("ab")), l(up(Q.new("s"))), l(5)

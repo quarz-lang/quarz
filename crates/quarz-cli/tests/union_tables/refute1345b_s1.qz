@@ -1,0 +1,21 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T]
+  def tj -> String = "P"
+  def to_s -> String = "Ps"
+end
+class Q[T] < P[T]
+end
+class Q2[T] < P[T]
+end
+extension Q2[T]
+  def tj -> String = "Q2"
+  def to_s -> String = "Q2s"
+end
+def f[A <: Q[Int]](v: A | Q2[String]) -> String = v.tj
+def g[A <: Q[Int]](v: A | Q2[String]) -> String = "#{v}"
+def h(v: Q[Int] | Q2[String]) -> String = v.tj
+puts f[Q[Int]](Q.new(1)), f[Q[Int]](Q2.new("s")), h(Q.new(1))
+puts g[Q[Int]](Q.new(1)), g[Q[Int]](Q2.new("s"))

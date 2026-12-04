@@ -1,0 +1,25 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T]
+  def to_s -> String = "Ps"
+end
+class Q[T] < P[T]
+end
+extension Q[T <: Int]
+  def to_s -> String = "Qs #{@v + 1}"
+end
+def up(q: Q[String]) -> P[String] = q
+class Box[T]
+  @b: T
+  def initialize(@b: T); end
+  def b -> T = @b
+end
+def h(x: Box[Q[Int]] | Box[P[String]]) -> String = "#{x.b}"
+def i(x: Q[Int] | P[String]) -> String = "#{x}"
+def j(x: Q[Int]? | P[String]) -> String = "<#{x}>"
+def k[A <: Q[Int]](x: A | P[String]) -> String = "#{x}"
+def bx(b: Box[P[String]]) -> Box[P[String]] = b
+puts k[Q[Int]](Q.new(1))
+puts k[Q[Int]](up(Q.new("s")))

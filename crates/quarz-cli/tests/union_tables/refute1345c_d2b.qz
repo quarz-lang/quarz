@@ -1,0 +1,38 @@
+class Cell[T]
+  @c: T
+  def initialize(@c: T); end
+  def with[R](&: (T) -> R) -> R = yield(@c)
+end
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+class Q[T] < P[T]
+end
+def up(q: Q[String]) -> P[String] = q
+qs = up(Q.new("s"))
+module Ext
+  extension Q[T <: Int]
+    def to_s -> String = "Qs #{@v + 1}"
+    def tj -> String = "Q #{@v + 1}"
+  end
+end
+using Ext
+def l(v: Q[Int] | P[String]) -> String = [v].join(",")
+def l2(v: Q[Int] | P[String]) -> Void
+  puts v
+end
+def l3(v: Q[Int] | P[String]) -> Void
+  p v
+  print v, "\n"
+end
+def l4(v: Q[Int] | P[String]) -> String = v.inspect
+def l7(v: Array[Q[Int] | P[String]]) -> String = "#{v}"
+def l8(v: Array[Q[Int]] | Array[P[String]]) -> String = v.join("-")
+puts l(qs)
+l2(qs)
+l3(qs)
+puts l4(qs)
+puts l7([qs]), l8([qs])
+puts "#{Q.new(1)}", [Q.new(1)].join, "#{[Q.new(1)]}"

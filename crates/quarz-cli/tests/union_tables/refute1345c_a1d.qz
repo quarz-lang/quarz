@@ -1,0 +1,7 @@
+class Cell[T]
+  @c: T
+  def initialize(@c: T); end
+  def with[R](&: (T) -> R) -> R = yield(@c)
+end
+def f(v: Cell[(Int) -> Int] | Cell[(String) -> Int]) -> Int = v.with { |g| g.call(1) }
+puts f(Cell.new(->(x: Int) { x + 1 }))

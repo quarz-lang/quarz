@@ -1,0 +1,18 @@
+class Base
+  def initialize; end
+  def call(x: Int) -> Int = x
+end
+extension Object
+  def tj -> String = "Obj"
+end
+extension Proc
+  def tj -> String = "Proc"
+end
+def f(v: ((Int) -> Int) | Base) -> Int = v.call(1)
+def g(v: ((Int) -> Int) | Base) -> String = v.tj
+def h(v: ((Int) -> Int) | Base) -> String = "#{v}"
+def i[A](v: ((Int) -> Int) | A) -> String = v.tj
+def j[A](v: ((Int) -> Int) | A) -> String = "#{v.hash}#{v}"
+l = ->(x: Int) { x + 1 }
+puts f(l), f(Base.new), g(l), g(Base.new), h(Base.new)
+puts i[Base](l), i[(Int) -> Int](l)

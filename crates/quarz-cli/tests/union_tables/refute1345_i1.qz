@@ -1,0 +1,28 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  override def to_s -> String = "Pown"
+end
+class Q[T] < P[T]
+end
+extension Q[T <: Int]
+  def to_s -> String = "Qs #{@v + 1}"
+end
+class P3[T]
+  @v: T
+  def initialize(@v: T); end
+end
+class Q3[T] < P3[T]
+  override def to_s -> String = "Q3own"
+end
+extension P3[T <: String]
+  def to_s -> String = "P3s #{@v.size}"
+end
+def up(q: Q[String]) -> P[String] = q
+def up3(q: Q3[String]) -> P3[String] = q
+def b(x: Q3[Int] | P3[String]) -> String = "#{x}"
+puts b(up3(Q3.new("s"))), b(P3.new("abc")), b(Q3.new(1))
+x3 = up3(Q3.new("s"))
+puts "#{x3}"
+def a(x: Q[Int] | P[String]) -> String = "#{x}"
+puts a(up(Q.new("s")))

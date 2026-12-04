@@ -1,0 +1,19 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+extension P[T]
+  def tj -> String = "P"
+end
+class Q[T] < P[T]
+end
+extension Q[T <: Int]
+  def tj -> String = "Q #{@v + 1}"
+end
+ps: P[String] = Q.new("s")
+a: Array[Q[Int]] = [Q.new(1)]
+b: Array[P[String]] = [ps]
+c = a + b
+c.each { |x| puts x.tj }
+puts c.map(&:tj).join(",")

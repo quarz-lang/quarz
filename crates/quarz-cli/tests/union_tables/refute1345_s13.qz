@@ -1,0 +1,17 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+extension P[T]
+  def tj -> String = "P"
+end
+class Q[T] < P[T]
+end
+extension Q[T <: Int]
+  def tj -> String = "Q #{@v + 1}"
+end
+def f[A, B](v: Q[A] | P[B]) -> String = v.tj
+def g[A <: Int, B](v: Q[A] | P[B]) -> String = v.tj
+ps: P[String] = Q.new("s")
+puts g[Int, String](ps)

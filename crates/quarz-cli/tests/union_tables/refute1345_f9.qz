@@ -1,0 +1,19 @@
+data DP[T] = (v: T)
+enum Outcome[T, E]
+  variant Good(value: T)
+  variant Bad(error: E)
+end
+extension Outcome[T, E]
+  def tj -> String = "O"
+end
+extension Outcome::Good[T <: Int, E]
+  def tj -> String = "G #{value + 1}"
+end
+def a(v: Outcome::Good[Int, String] | Outcome[String, String]) -> String = v.tj
+g: Outcome[String, String] = Outcome::Good.new("s")
+puts a(g)
+gi: Outcome::Good[Int, String] = Outcome::Good.new(1)
+puts gi.tj
+puts a(gi)
+def b(v: Array[Outcome::Good[Int, String]] | Array[Outcome[String, String]]) -> String = v.map { |x| x.tj }.join
+puts b([g])

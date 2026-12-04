@@ -1,0 +1,15 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+class Q[T] < P[T]
+end
+extension P[T]
+  def self.nm -> String = "P"
+end
+extension Q[T <: Int]
+  def self.nm -> String = "Q"
+end
+def a(k: Type[Q[Int]] | Type[P[String]]) -> String = k.nm
+puts a(Q[Int]), a(P[String])
+puts Q[Int].nm, Q[String].nm

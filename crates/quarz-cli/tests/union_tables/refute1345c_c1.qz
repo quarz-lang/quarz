@@ -1,0 +1,30 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def m -> String = "P"
+  def put(x: T) -> String = "Pput"
+  def ov(x: Int) -> String = "Pov-int"
+  def ov(x: String) -> String = "Pov-str"
+end
+class Q[T <: Int] < P[T]
+  override def m -> String = "Q #{@v + 1}"
+  override def put(x: T) -> String = "Qput #{x + 1}"
+  override def ov(x: Int) -> String = "Qov-int #{@v + x}"
+end
+class QO[T <: Int] < P[Object]
+  @w: T
+  def initialize(@w: T)
+    super("o")
+  end
+  override def m -> String = "QO #{@w + 1}"
+  override def put(x: Object) -> String = "QOput"
+end
+def f(v: Q[Int] | P[String]) -> String = v.m
+def g(v: QO[Int] | P[Object]) -> String = v.m
+def h(v: QO[Int] | P[String]) -> String = v.m
+def i(v: Q[Int] | P[String]) -> String = v.ov(1)
+def j(v: Q[Int] | P[String]) -> String = v.ov("s")
+def k(v: Q[Int] | P[Int | String]) -> String = v.put(1)
+def k2(v: QO[Int] | P[String]) -> String = v.put("s")
+puts f(Q.new(1)), f(P.new("s")), g(QO.new(1)), h(QO.new(1)), h(P.new("s")), i(Q.new(1)), j(Q.new(1)), i(P.new("s"))
+puts k(Q.new(1)), k(P[Int | String].new("s")), k2(QO.new(1)), k2(P.new("s"))

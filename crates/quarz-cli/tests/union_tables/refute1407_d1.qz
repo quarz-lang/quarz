@@ -1,0 +1,8 @@
+extension Enumerable[T]
+  def cnt2 -> Int = count
+end
+extension String
+  def cnt2 -> Int = size
+end
+def f(xs: Array[Enumerable[Int] | String]) -> Array[Int] = xs.map { |x| x.cnt2 }
+def g(xs: Array[Enumerable[Int]] | Array[String]) -> Array[Int] = xs.map { |x| x.cnt2 }

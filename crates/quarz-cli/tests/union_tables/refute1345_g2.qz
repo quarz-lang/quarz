@@ -1,0 +1,28 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T]
+  def tj -> String = "P"
+end
+class Q[T] < P[T]
+end
+extension Q[T <: Int]
+  def tj -> String = "Q #{@v + 1}"
+end
+def up(q: Q[String]) -> P[String] = q
+def f(v: Array[Q[Int]] | Array[P[Int]]) -> String = v.map { |x| x.tj }.join
+qs: Array[P[Int]] = [P.new(1)]
+qs = qs.push(Q.new(1))
+puts f(qs)
+puts qs.map { |x| x.tj }.join
+# nested deeper: Box
+class Box[T]
+  @b: T
+  def initialize(@b: T); end
+  def b -> T = @b
+end
+def g(x: Box[Q[Int]] | Box[P[String]]) -> String = x.b.tj
+def h(x: Box[Q[Int]] | Box[P[String]]) -> String = "#{x.b}"
+def bx(b: Box[P[String]]) -> Box[P[String]] = b
+puts h(bx(Box.new(up(Q.new("s")))))

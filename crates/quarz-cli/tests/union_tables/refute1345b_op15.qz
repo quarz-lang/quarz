@@ -1,0 +1,35 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+extension P[T]
+  def +(o: Int) -> String = "P+"
+  def [](i: Int) -> String = "P[]"
+  def -@ -> String = "P-"
+  def n -> Int = 0
+  def n=(x: Int) -> Int = 0
+  def call -> String = "Pcall"
+  def each(&: (Int) -> Void) -> Void = yield(0)
+  def ==(o: Int) -> Bool = false
+  def tj(k: Int = 0) -> String = "P"
+end
+class Q[T] < P[T]
+end
+extension Q[T <: Int]
+  def +(o: Int) -> String = "Q+ #{@v + 1}"
+  def [](i: Int) -> String = "Q[] #{@v + 1}"
+  def -@ -> String = "Q- #{@v + 1}"
+  def n -> Int = @v + 1
+  def n=(x: Int) -> Int = @v + 1
+  def call -> String = "Qcall #{@v + 1}"
+  def each(&: (Int) -> Void) -> Void = yield(@v + 1)
+  def ==(o: Int) -> Bool = @v + 1 == o
+  def tj(k: Int = 0) -> String = "Q #{@v + 1}"
+end
+def up(q: Q[String]) -> P[String] = q
+qs = up(Q.new("s"))
+def f(v: Q[Int] | P[String]) -> Void
+  puts v.try { |x| x.tj }
+end
+f(qs)

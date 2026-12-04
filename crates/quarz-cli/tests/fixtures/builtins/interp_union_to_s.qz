@@ -1,0 +1,41 @@
+# An interpolation inside a union runs each value's own `to_s` (#1407's
+# review): an override through its base class, through `Object` and a
+# type parameter, `nil`, numbers, an enum's and a data type's, a tuple and
+# an array beside a class. The same output as before #1344's rule.
+class Base
+  def initialize; end
+  override def to_s -> String = "Base"
+end
+class Sub < Base
+  override def to_s -> String = "Sub"
+end
+class Plain
+  def initialize; end
+end
+module Named
+  abstract def name -> String
+  def label -> String = "named"
+end
+class Tag
+  include Named
+  def initialize; end
+  def name -> String = "t"
+  override def to_s -> String = "Tag"
+end
+enum Color
+  variant Red
+  variant Green
+end
+data Point = (x: Int, y: Int)
+def a(v: Base | Int) -> String = "#{v}"
+puts a(Sub.new), a(Base.new), a(3)
+def b(v: Object | Int) -> String = "#{v}"
+puts b(Sub.new), b(Plain.new).size > 0, b(4), b(nil), b(1.5)
+def d(v: Color | Point | Nil) -> String = "[#{v}]"
+puts d(Color::Red), d(Point.new(1, 2)), d(nil)
+def e(v: Int | Float | String | Nil) -> String = "<#{v}>"
+puts e(1), e(2.5), e("x"), e(nil)
+def f[T](v: T | Int) -> String = "#{v}"
+puts f[Base](Sub.new), f[String]("q"), f[Int](5)
+def g(v: [Int, Int] | Array[String] | Base) -> String = "#{v}"
+puts g([1, 2]), g(["a"]), g(Sub.new)

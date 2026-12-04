@@ -1,0 +1,38 @@
+class Other
+  def size -> Int = 7
+  def first -> String = "o"
+  def sum -> Int = 0
+  def map(&: (Int) -> Int) -> Array[Int] = [yield(1)]
+  def [](i: Int) -> Int = 9
+end
+def f(v: [Int, Int] | [String, String, String] | Other) -> Int = v.size
+puts f([1, 2]), f(Other.new), f(["a", "b", "c"])
+def g(v: [Int, Int] | [String, String, String] | Other) -> Int | String | Nil = v.first
+puts g([1, 2]), g(Other.new), g(["a", "b", "c"])
+def g2(v: [Int, Int] | [String, String, String] | Other) -> String
+  r = v.first
+  if r.is_a?(Int)
+    "int #{r + 1}"
+  else
+    "str #{r.inspect}"
+  end
+end
+puts g2([1, 2]), g2(Other.new), g2(["a", "b", "c"])
+def h(v: [Int, Int] | [String, String, String] | Other) -> String
+  r = v[0]
+  case r
+  in Int then "int #{r + 1}"
+  in String then "str #{r.inspect}"
+  end
+end
+puts h([1, 2]), h(Other.new), h(["a", "b", "c"])
+def k(v: [Int, Int] | Array[String] | Other) -> String
+  r = v[0]
+  case r
+  in Int then "int #{r + 1}"
+  in String then "str #{r.inspect}"
+  end
+end
+puts k([1, 2]), k(Other.new), k(["a", "b", "c"]), k(["z"])
+e: Array[String] = []
+puts k(e)

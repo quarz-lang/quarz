@@ -1,0 +1,15 @@
+module Named
+  abstract def name -> String
+end
+class Base
+  include Named
+  def initialize; end
+  def name -> String = "base"
+end
+class Other
+  def initialize; end
+  def name -> String = "other"
+  def label -> String = "other-l"
+end
+def g[T <: Named](x: T | Other) -> String = x.name
+puts g(Base.new), g[Base](Other.new)

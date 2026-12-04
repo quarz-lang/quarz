@@ -1,0 +1,76 @@
+class Cell[T]
+  @c: T
+  def initialize(@c: T); end
+  def with[R](&: (T) -> R) -> R = yield(@c)
+end
+module M[T]
+  abstract def mv -> T
+  def dm -> String = "Mdm"
+  def dn -> String = "Mdn"
+  def to_s -> String = "Ms"
+end
+module Mx
+  def m -> String = "Mx"
+end
+class P[T]
+  include M[T]
+  @v: T
+  def initialize(@v: T); end
+  def mv -> T = @v
+  def m -> String = "P"
+  def own -> String = "Pown"
+  override def ==(o: Object) -> Bool = true
+  override def dn -> String = "Pdn"
+end
+class Q[T] < P[T]
+  override def dm -> String = "Qdm"
+  override def to_s -> String = "Qs"
+  override def inspect -> String = "Qi"
+  override def hash -> Int = 1
+end
+class R[T] < Q[T]
+  override def own -> String = "Rown"
+  override def mv -> T = @v
+  override def ==(o: Object) -> Bool = false
+end
+class S < R[String]
+  override def own -> String = "Sown"
+end
+enum Outcome[T, E]
+  variant Good(value: T)
+  variant Bad(error: E)
+  def tag -> String = "outcome"
+  def kind -> String
+    case self
+    in Good then "g"
+    in Bad then "b"
+    end
+  end
+end
+data Pt[T] = (x: T)
+def upm(q: R[String]) -> M[String] = q
+def upp(q: R[String]) -> P[String] = q
+def upq(q: R[String]) -> Q[String] = q
+ms = upm(R.new("s"))
+ps = upp(R.new("s"))
+def c1(v: Q[Int] | M[String]) -> String = "#{v.mv} #{v.dm} #{v.dn} #{v} #{v.to_s} #{v.inspect} #{v.hash}"
+def c2(v: Q[Int] | P[String]) -> String = "#{v.mv} #{v.dm} #{v.dn} #{v} #{v.to_s} #{v.inspect} #{v.hash} #{v.m} #{v.own} #{v == 1}"
+def c3(v: R[Int] | P[String]) -> String = "#{v.mv} #{v.dm} #{v.dn} #{v} #{v.to_s} #{v.inspect} #{v.hash} #{v.m} #{v.own} #{v == 1}"
+def c4(v: R[Int] | M[String]) -> String = "#{v.mv} #{v.dm} #{v.dn} #{v} #{v.to_s} #{v.inspect} #{v.hash}"
+def c5(v: S | P[Int]) -> String = "#{v.mv} #{v.dm} #{v.dn} #{v} #{v.to_s} #{v.inspect} #{v.hash} #{v.m} #{v.own} #{v == 1}"
+def c6(v: S | M[Int]) -> String = "#{v.mv} #{v.dm} #{v.dn} #{v} #{v.to_s} #{v.inspect} #{v.hash}"
+def c7[A <: R[Int]](v: A | P[String]) -> String = "#{v.mv} #{v.dm} #{v.dn} #{v} #{v.to_s} #{v.inspect} #{v.hash} #{v.m} #{v.own} #{v == 1}"
+def c8[A <: M[Int]](v: A | R[String]) -> String = "#{v.mv} #{v.dm} #{v.dn} #{v} #{v.to_s} #{v.inspect} #{v.hash}"
+def c9(v: Array[R[Int] | P[String]]) -> String = "#{v.map(&:own)} #{v.map(&:to_s)} #{v.map(&:mv)} #{v.map { |x| "#{x}" }}"
+def c10(v: R[Int] | P[String] | Nil) -> String = "#{v&.own} #{v} #{v.to_s} #{v.inspect}"
+def c11(v: Cell[R[Int]] | Cell[P[String]] | Cell[M[Float]]) -> String = v.with { |x| "#{x.mv} #{x.dm} #{x} #{x.to_s}" }
+def c12(v: Outcome::Good[Int, String] | Outcome::Bad[String, Int]) -> String = "#{v.tag} #{v.kind} #{v} #{v.inspect}"
+def c13(v: Outcome[Int, String] | Outcome[String, Int]) -> String = "#{v.tag} #{v.kind} #{v}"
+def c14(v: Pt[Int] | Pt[String]) -> String = "#{v.x} #{v} #{v.inspect} #{v == v} #{v.hash}"
+def c15(v: Pt[Int] | Object) -> String = "#{v} #{v.inspect} #{v == v} #{v.hash}"
+def c16(v: Cell[Pt[Int]] | Cell[Object]) -> String = v.with { |x| "#{x} #{x.inspect} #{x == x} #{x.hash} #{x.to_s}" }
+def c17(v: Cell[Q[Int]] | Cell[Object]) -> String = v.with { |x| "#{x} #{x.inspect} #{x == x} #{x.hash} #{x.to_s}" }
+def c18(v: Cell[Outcome::Good[Int, String]] | Cell[Outcome[String, Int]]) -> String = v.with { |x| "#{x} #{x.tag} #{x.kind} #{x.inspect}" }
+def c19(v: Cell[Array[Int]] | Cell[Object]) -> String = v.with { |x| "#{x} #{x.inspect} #{x == x} #{x.hash} #{x.to_s}" }
+def c20(v: Cell[Array[Int]] | Cell[Enumerable[String]] | Cell[Object]) -> String = v.with { |x| "#{x} #{x.inspect} #{x.to_s}" }
+puts c1(ms), c2(ps), c3(ps), c4(ms), c5(S.new("s")), c5(P.new(1)), c6(S.new("x")), c7[R[Int]](ps), c8[M[Int]](R.new("s")), c9([ps]), c10(ps), c11(Cell.new(ps)), c12(Outcome::Good[Int, String].new(1)), c14(Pt.new(1)), c15(Pt.new("s")), c16(Cell[Object].new(Pt.new("s"))), c17(Cell[Object].new(ps)), c19(Cell[Object].new(["a"])), c20(Cell[Object].new(["a"]))

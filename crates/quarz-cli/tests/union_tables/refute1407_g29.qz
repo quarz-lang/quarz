@@ -1,0 +1,2 @@
+def g(x: Array[Int] | Array[String] | Int) -> String = "#{x} #{x.to_s} #{x.inspect} #{x.hash == x.hash} #{x == x}"
+puts g([1]), g(3)

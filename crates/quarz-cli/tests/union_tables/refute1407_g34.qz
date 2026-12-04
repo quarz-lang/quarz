@@ -1,0 +1,8 @@
+extension Array[T <: Int]
+  def tot -> Int = sum
+end
+extension Hash[K, V <: Int]
+  def tot -> Int = values.sum
+end
+def f(x: Array[Int] | Hash[String, Int]) -> Int = x.tot
+puts f([1, 2]), f({"a" => 5})

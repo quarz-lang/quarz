@@ -1,0 +1,27 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+extension P[T]
+  def tj -> String = "P"
+end
+class Q[T] < P[T]
+end
+extension Q[T <: Int]
+  def tj -> String = "Q #{@v + 1}"
+end
+def up(q: Q[String]) -> P[String] = q
+extension P[T]
+  def to_s -> String = "Ps"
+end
+extension Q[T <: Int]
+  def to_s -> String = "Qs #{@v + 1}"
+end
+def f[A <: Q[Int]](v: A | P[String]) -> String = "#{v}"
+def g(v: Array[Q[Int]] | Array[P[String]]) -> String = v.map { |x| "#{x}" }.join
+def h(v: Q[Int] | P[String]) -> String = v.to_s
+def k(v: Q[Int] | P[String])
+  puts v
+end
+puts f[Q[Int]](up(Q.new("s")))

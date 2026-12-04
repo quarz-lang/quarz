@@ -1,0 +1,8 @@
+extension Array[T]
+  def cnt -> Int = size
+end
+extension String
+  def cnt -> Int = size
+end
+def f[T](x: T, &b: (T) -> Int) -> Int = b.(x)
+puts f([1]) { |x| x.cnt }, f("ab") { |x| x.cnt }

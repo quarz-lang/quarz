@@ -1,0 +1,28 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T]
+  def tj -> String = "P"
+end
+class Q[T, U <: T] < P[T]
+end
+extension Q[T <: Int, U]
+  def tj -> String = "Q #{@v + 1}"
+end
+def f(v: Q[Int, Int] | P[String]) -> String = v.tj
+class Q2[T <: Int] < P[Array[T]]
+end
+extension Q2[T]
+  def tj -> String = "Q2 #{@v[0] + 1}"
+end
+def g(v: Q2[Int] | P[Array[String]]) -> String = v.tj
+def h(v: Q2[Int] | P[Array[Int | String]]) -> String = v.tj
+def i(v: Q2[Int] | P[String]) -> String = v.tj
+class Q3[T <: Comparable[T]] < P[T]
+end
+extension Q3[T <: Int]
+  def tj -> String = "Q3 #{@v + 1}"
+end
+def j(v: Q3[Int] | P[String]) -> String = v.tj
+def k(v: Q3[Int] | P[Object]) -> String = v.tj

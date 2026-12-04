@@ -1,0 +1,20 @@
+module Nm
+  abstract def nm -> String
+end
+class U1
+  include Nm
+  def nm -> String = "u1"
+end
+class U2
+  include Nm
+  def nm -> String = "u2"
+end
+extension Nm
+  def hi -> String = "hi #{nm}"
+end
+extension Int
+  def hi -> String = "hi int"
+end
+def f(v: Nm | Int) -> String = v.hi
+def g(v: U1 | U2 | Int) -> String = v.hi
+puts f(U1.new), f(3), g(U2.new)

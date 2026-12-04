@@ -1,0 +1,16 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def put(x: Object) -> String = "obj"
+  def put(x: T) -> Array[T] = [@v, x]
+end
+class Q[T] < P[T]
+end
+def up(q: Q[String]) -> P[String] = q
+def h(v: P[String]) -> String
+  r = v.put(1)
+  "str #{r}"
+end
+puts h(P.new("x"))
+puts h(up(Q.new("s")))
+def k(v: Q[Int] | P[String] | Int) -> String = v.to_s

@@ -1,0 +1,10 @@
+class Cell[T]
+  @c: T
+  def initialize(@c: T); end
+  def with[R](&: (T) -> R) -> R = yield(@c)
+end
+def f(v: Cell[(Int) -> Int] | Cell[(String) -> Int]) -> Int = v.with { |g| g.arity }
+def h(v: Cell[(Int) -> Int] | Cell[Object]) -> String = v.with { |g| g.to_s }
+def k(v: Cell[(Int) -> Int] | Cell[Object]) -> String = v.with { |g| "#{g}" }
+puts f(Cell.new(->(x: Int) { x + 1 }))
+puts h(Cell.new(->(x: Int) { x + 1 })).size > 0

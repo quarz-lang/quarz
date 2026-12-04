@@ -1,0 +1,8 @@
+extension Range[T]
+  def w -> String = "r"
+end
+extension Array[T]
+  def w -> String = "a"
+end
+def f(x: Range[Int] | Array[Int]) -> String = x.w
+puts f(1..2), f([1])

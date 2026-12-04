@@ -1,0 +1,10 @@
+data Pt(x: Int, y: Int)
+data Sz(w: Int)
+extension Pt
+  def d -> Int = x + y
+end
+extension Sz
+  def d -> Int = w
+end
+def f(v: Pt | Sz) -> Int = v.d
+puts f(Pt.new(x: 1, y: 2)), f(Sz.new(w: 5))

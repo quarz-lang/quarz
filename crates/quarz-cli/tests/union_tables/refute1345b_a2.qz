@@ -1,0 +1,21 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+extension P[T]
+  def tj -> String = "P"
+end
+class Q[T <: Int | String] < P[T]
+end
+extension Q[T <: Int]
+  def tj -> String = "Q #{@v + 1}"
+end
+def up(q: Q[String]) -> P[String] = q
+class W[A]
+  @x: Q[Int] | P[A]
+  def initialize(@x: Q[Int] | P[A]); end
+  def go -> String = @x.tj
+  def gi -> String = "#{@x}"
+end
+puts W[String].new(up(Q.new("s"))).go

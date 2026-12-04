@@ -1,0 +1,15 @@
+def b(v: Array[Int] | Enumerable[String]) -> String = v.to_a.size.to_s
+def c(v: Array[Int] | Enumerable[String]) -> String = v.map { |x| x.to_s }.join(",")
+def d(v: Array[Int] | Enumerable[String]) -> String = "#{v}"
+def e(v: Array[Int] | Enumerable[String]) -> String = v.min.to_s
+def f(v: Array[Int] | Enumerable[Int]) -> String = v.sum.to_s
+def g(v: Enumerable[Int] | Array[String]) -> String = v.sort.to_s
+def h(v: Object | Array[Int]) -> String = v.to_s + v.inspect + "#{v}" + v.hash.to_s
+def i(v: Comparable[Int] | String) -> String = v.to_s
+def j(v: Array[Int] | Set[String] | Enumerable[Float]) -> Int = v.count { |x| true }
+def k(v: Range[Int] | Enumerable[String]) -> String = v.to_a.to_s + v.first.to_s
+def l(v: Array[Int]? | Enumerable[String]) -> String = v.to_s
+def m(v: Array[Int] | Enumerable[String]) -> Bool = v == v
+puts b([1]), c([1]), d([1]), e([1]), f([1]), g(["b", "a"]), h([1]), i("s"), j([1]), k(1..2), l([1]), m([1])
+es: Enumerable[String] = ["a"]
+puts d(es), "#{es}", l(es), es.to_s

@@ -1,0 +1,10 @@
+extension String
+  def blank? -> Bool = empty?
+end
+extension Array[T]
+  def blank? -> Bool = empty?
+end
+def b(x: String | Array[Int]) -> Bool = x.blank?
+p b(""), b([1])
+def c(x: Array[Int] | Set[String]) -> Int? = x.first.nil? ? 0 : 1
+p c([1])

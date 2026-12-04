@@ -1,5 +1,6 @@
-# expect: out of range: a call of g on a union naming Shareable, Void, a class object or a shareable procedure
+# expect: refused
 # A cut construct in a constant's initializer (targets/union_shareable_1344.qz).
+# Refused since quarz#1344's fix (#1407).
 class Cell
   var @m: Int
   def initialize

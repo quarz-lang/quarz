@@ -1,0 +1,25 @@
+enum Outcome[T, E]
+  variant Good(value: T)
+  variant Bad(error: E)
+  def label -> String = "o"
+end
+extension Outcome::Good[T <: Int, E]
+  def tj -> String = "gi"
+end
+extension Outcome[T, E]
+  def tj -> String = "o"
+  def to_s -> String = "os"
+end
+g: Outcome[Int, String] = Outcome::Good[Int, String].new(value: 1)
+def a(v: Outcome::Good[Int, String] | Outcome::Bad[Int, String]) -> String = v.label + v.to_s + "#{v}" + v.inspect
+def b(v: Outcome::Good[Int, String] | Outcome[String, Int]) -> String = v.label + v.inspect + (v == v).to_s
+def c(v: Outcome::Good[Int, String] | Outcome[String, Int]) -> String = "#{v}"
+def d(v: Outcome[Int, String] | Outcome[String, Int] | Nil) -> String = v.to_s
+def e(v: Outcome::Good[Int, String] | Outcome::Bad[String, Int]) -> String = v.tj + "#{v}"
+puts a(Outcome::Good[Int, String].new(value: 1)), e(Outcome::Good[Int, String].new(value: 1))
+v = JSON.parse("[1, {\"a\": null}]")
+puts v.to_s, "#{v}", v.inspect, v[0].to_s
+w: JSON::Value | Nil | Int = v
+puts w.to_s, "#{w}"
+r: Result[Int, Exception] | Result[String, Exception] | Nil = nil
+puts "#{r}", r.to_s, r.inspect

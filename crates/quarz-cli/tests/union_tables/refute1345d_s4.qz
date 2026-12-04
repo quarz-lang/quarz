@@ -1,0 +1,16 @@
+def a[T <: Enumerable[Int]](v: T | Array[String]) -> Int = v.count
+def b[T <: Enumerable[Int]](v: T | Array[String]) -> Array[String] = v.map(&:to_s)
+def c[T <: Enumerable[Int]](v: T | Array[String]) -> Bool = v.none?
+def d[T <: Enumerable[Int]](v: T | Array[String]) -> String = v.first.to_s
+def e[T <: Enumerable[Int]](v: T | Array[String]) -> String = v.to_a.inspect
+def f[T <: Comparable[T]](v: T | String) -> String = v.to_s
+def g[T <: Comparable[T]](v: T | Array[Int]) -> String = v.inspect
+def h[T](v: T | Array[Int]) -> String = "#{v} #{v.to_s} #{v.inspect} #{v == v} #{v.hash == v.hash}"
+def i[T](v: T | Hash[String, Int] | Nil) -> String = "#{v} #{v.to_s} #{v.inspect}"
+def j[K, V](v: Hash[K, V] | Array[V]) -> Int = v.count
+def k[T](v: Array[T] | Array[Array[T]]) -> Int = v.count
+def l[T](v: Array[T] | Set[T]) -> Array[T] = v.to_a
+def m[T](v: T | Range[Int]) -> String = v.to_s
+def n[T](v: Result[T, String] | T) -> String = v.inspect
+puts a[Array[Int]](["a"]), b[Array[Int]](["a"]).inspect, c[Array[Int]](["a"]), d[Array[Int]]([1]), e[Array[Int]]([1])
+puts f[Int]("s"), g[Int]([1]), h[String]([1]), i[Int](nil), j[String, Int]([1]), k[Int]([1]), l[Int]([1]).inspect, m[Int](1..2), n[Int](3)

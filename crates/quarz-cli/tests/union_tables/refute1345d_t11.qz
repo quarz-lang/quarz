@@ -1,0 +1,2 @@
+def up(t: [Int, Int]) -> Array[String] = t
+puts 1

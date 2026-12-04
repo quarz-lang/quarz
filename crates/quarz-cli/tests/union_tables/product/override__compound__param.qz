@@ -1,0 +1,17 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+  def w -> Int = 1
+end
+class Q[T] < P[T]
+  override def w -> Int = 2
+end
+def up(q: Q[String]) -> P[String] = q
+extension P[T]
+  def w=(n: Int) -> Int = n
+end
+def f[A <: P[String]](x: A | Q[Int]) -> String = (y = x; y.w += 1; "ok")
+puts f[P[String]](Q.new(1))
+puts f[P[String]](P.new("p"))
+puts f[P[String]](up(Q.new("s")))

@@ -1,0 +1,6 @@
+extension Enumerable[T <: String]
+  def hash -> Int = self.map { |s| s.size }.sum
+end
+def g(v: Enumerable[String] | [Int, Int]) -> Int = v.hash
+t: [Int, Int] = [1, 2]
+puts g(t)

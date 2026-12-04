@@ -1,0 +1,18 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+extension P[T]
+  def tj -> String = "P"
+end
+class Q[T] < P[T]
+end
+extension Q[T <: Int]
+  def tj -> String = "Q #{@v + 1}"
+end
+def f(h: Hash[String, Q[Int] | P[String]]) -> String = h.values.map { |x| x.tj }.join
+def g(t: (Q[Int] | P[String], Int)) -> String = t[0].tj
+ps: P[String] = Q.new("s")
+puts f({"a" => ps})
+puts g((ps, 1))

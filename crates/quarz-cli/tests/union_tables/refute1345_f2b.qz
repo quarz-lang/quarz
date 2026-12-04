@@ -1,0 +1,22 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def own -> String = "own"
+  def get -> T = @v
+end
+class Q[T] < P[T]
+  override def get -> T = @v
+  def qonly -> String = "q"
+end
+def a(v: Q[Int] | P[String]) -> String = v.own
+def b(v: Q[Int] | P[String]) -> Int | String = v.get
+def c(v: Array[Q[Int]] | Array[P[String]]) -> String = v.map { |x| "#{x.get}" }.join
+def up(q: Q[String]) -> P[String] = q
+puts a(up(Q.new("s"))), b(up(Q.new("s"))), b(Q.new(1)), c([up(Q.new("z"))])
+r = b(up(Q.new("s")))
+case r
+in Int then puts "int #{r + 1}"
+in String then puts "str #{r.size}"
+end
+def d(v: Array[Q[Int]] | Array[P[String]]) -> String = v.map { |x| x.get.to_s }.join
+puts d([up(Q.new("z"))])

@@ -1,0 +1,11 @@
+extension Array[T]
+  def to_j -> String = "arr"
+end
+extension Hash[K, V]
+  def to_j -> String = "obj"
+end
+extension String
+  def to_j -> String = inspect
+end
+def f(x: Hash[String, Int] | Hash[String, String] | Array[Int] | String) -> String = x.to_j
+puts f({"a" => 1}), f("a")

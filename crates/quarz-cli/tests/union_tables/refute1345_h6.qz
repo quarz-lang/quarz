@@ -1,0 +1,27 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T]
+  def tj -> String = "P"
+end
+class S < P[String]
+end
+extension S
+  def tj -> String = "S #{@v.size}"
+end
+class S2[U] < P[String]
+end
+extension S2[U <: Int]
+  def tj -> String = "S2"
+end
+def a(v: S | P[Int]) -> String = v.tj
+def b(v: Array[S] | Array[P[String]]) -> String = v.map { |x| x.tj }.join(",")
+def c(v: S2[Int] | P[Int]) -> String = v.tj
+def d(v: S2[Int] | P[String]) -> String = v.tj
+sp: P[String] = S.new("abc")
+puts a(S.new("s")), a(P.new(1))
+ps: Array[P[String]] = [P.new("x")]
+ps = ps.push(S.new("abc"))
+puts b(ps)
+puts ps.map { |x| x.tj }.join(",")

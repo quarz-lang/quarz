@@ -1,0 +1,14 @@
+class Cell[T]
+  @c: T
+  def initialize(@c: T); end
+  def with[R](&: (T) -> R) -> R = yield(@c)
+end
+extension Object
+  def call(x: Int) -> Int = 0
+end
+def f(v: Cell[(Int) -> Int] | Cell[Object]) -> Int = v.with { |g| g.(1) }
+def f2[A](v: Cell[(Int) -> Int] | Cell[A]) -> Int = v.with { |g| g.call(1) }
+o: Object = ->(s: String) { s.size }
+co = Cell[Object].new(o)
+puts f(co)
+puts f2[Object](co)

@@ -1,0 +1,37 @@
+class CP[out T]
+  def initialize; end
+end
+extension CP[T]
+  def tj -> String = "P"
+end
+class CQ[U] < CP[String]
+  @u: U
+  def initialize(@u: U); end
+end
+extension CQ[U <: Int]
+  def tj -> String = "Q #{@u + 1}"
+end
+def f(v: Array[CQ[Int]] | Array[CP[String | Int]]) -> String = v.map { |x| x.tj }.join
+c: CP[String | Int] = CQ.new("s")
+def up(q: CQ[String]) -> CP[String | Int] = q
+puts f([up(CQ.new("s"))])
+puts f([CQ.new(1)])
+def f2(v: Array[CQ[Int]] | Array[CP[String | Int]]) -> String
+  r = ""
+  v.each { |x| r = r + x.tj }
+  r
+end
+puts f2([CQ.new(1)])
+puts f2([up(CQ.new("s"))])
+def f3(v: Array[CQ[Int]] | Array[CP[String | Int]]) -> String = v.map(&:tj).join
+puts f3([CQ.new(1)])
+puts f3([up(CQ.new("s"))])
+def f4(v: Array[CQ[Int]] | Array[CP[String | Int]]) -> String = v.map { |x| "#{x.tj}" }.join
+puts f4([CQ.new(1)])
+puts f4([up(CQ.new("s"))])
+puts CQ.new(1).tj
+qa: Array[CQ[Int]] = [CQ.new(1)]
+puts qa.map { |x| x.tj }.join
+puts f(qa)
+def f5(v: Array[CQ[Int]] | Array[CP[Bool]]) -> String = v.map { |x| x.tj }.join
+puts f5(qa)

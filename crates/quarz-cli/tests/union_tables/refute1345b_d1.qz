@@ -1,0 +1,17 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def each(&: (T) -> String) -> String = yield(@v)
+  def put(x: T) -> String = "P.put"
+  def get -> T = @v
+end
+class Q[T] < P[T]
+  override def each(&: (T) -> String) -> String = "Q:" + yield(@v)
+  override def put(x: T) -> String = "Q.put"
+  override def get -> T = @v
+end
+def up(q: Q[String]) -> P[String] = q
+def f(v: Q[Int] | P[String]) -> String = v.each { |x| x.succ.to_s }
+def g(v: Q[Int] | P[String]) -> Int | String = v.get
+puts g(up(Q.new("s")))
+puts f(up(Q.new("s")))

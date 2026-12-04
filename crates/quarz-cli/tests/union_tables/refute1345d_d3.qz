@@ -1,0 +1,34 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def get -> T = @v
+  def each(&: (T) -> Void) -> Void
+    yield @v
+  end
+  def map2[R](&: (T) -> R) -> R = yield(@v)
+end
+class Q[T] < P[T]
+  override def get -> T = @v
+  override def each(&: (T) -> Void) -> Void
+    yield @v
+    yield @v
+  end
+  override def map2[R](&: (T) -> R) -> R = yield(@v)
+end
+def up(q: Q[String]) -> P[String] = q
+def h(v: Q[Int] | P[String]) -> Void
+  v.each { |e| puts e.to_s + "!" }
+  v.each { |e| puts "#{e}" }
+  x = v.map2 { |e| e }
+  case x
+  in Int then puts x + 1
+  in String then puts x.size
+  end
+  y = v.map2 { |e| [e] }
+  puts y.inspect
+  z = v.get
+  puts z
+end
+h(up(Q.new("s")))
+h(Q.new(1))
+h(P.new("p"))

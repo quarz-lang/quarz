@@ -1,0 +1,52 @@
+class Base
+  def initialize; end
+  def name -> String = "base"
+end
+class Other
+  def initialize; end
+  def name -> String = "other"
+end
+enum Res[T, E]
+  variant Ok(value: T)
+  variant Err(error: E)
+end
+def show[T](x: T | Nil) -> String = "#{x}"
+def show2[T](x: T?) -> String = x.to_s
+def show3[T](x: T?) -> String = x.inspect
+def eq[T](x: T?, y: T?) -> Bool = x == y
+def ne[T](x: T?, y: T?) -> Bool = x != y
+def hs[T](x: T?) -> Int = x.hash
+def ts[T](x: T | String) -> String = x.to_s
+def ti[T](x: T | Int) -> String = "#{x}"
+def at[T](x: Array[T] | T) -> String = x.to_s
+def at2[T](x: Array[T] | T) -> String = x.inspect
+def at3[T](x: Array[T] | T) -> String = "#{x}"
+def cm[T <: Comparable[T]](a: T | Nil, b: T) -> Bool
+  if a.nil?
+    false
+  else
+    a < b
+  end
+end
+def nm[T <: Base](x: T | Other) -> String = x.name
+def nm2[T <: Base](x: T | Base) -> String = x.name
+def nm3[T <: Base](x: T?) -> String? = x&.name
+def bl[T](xs: Array[T | Nil]) -> Array[String] = xs.map { |x| x.to_s }
+def bl2[T](xs: Array[T | Nil]) -> Array[String] = xs.map(&:to_s)
+def bl3[T](xs: Array[T | Nil]) -> Array[String] = xs.map { |x| "#{x}" }
+def bl4[T](xs: Array[T | Nil]) -> Array[String] = xs.map(&:inspect)
+def rs[T, E](r: Res[T, E]) -> String
+  case r
+  in Res::Ok(value:) then "ok #{value}"
+  in Res::Err(error:) then "err #{error}"
+  end
+end
+def te[T, E](x: T | E) -> String = "#{x} #{x.to_s} #{x.inspect} #{x.hash > 0 || true}"
+def hk[K, V](h: Hash[K, V], k: K) -> String = "#{h[k]}"
+def fst[T](xs: Array[T]) -> String = "#{xs.first}"
+def dflt[T](x: T?, d: T) -> T = x || d
+puts show(1), show[Int](nil), show2("a"), show3("a"), eq(1, 1), ne(1, 2), hs(1) == hs(1), ts(1), ts[Int]("s"), ti("a"), ti[String](1)
+puts at[Int]([1]), at[Int](1), at2[String](["a"]), at3[Int](2), cm(1, 2), cm[Int](nil, 2)
+puts nm(Base.new), nm[Base](Other.new), nm2(Base.new), nm3(Base.new).inspect
+puts bl([1, nil]).inspect, bl2([1, nil]).inspect, bl3(["a", nil]).inspect, bl4(["a", nil]).inspect
+puts rs[Int, String](Res::Ok.new(1)), te[Int, String](1), hk({"a" => 1}, "a"), fst([1]), dflt(nil, 3)

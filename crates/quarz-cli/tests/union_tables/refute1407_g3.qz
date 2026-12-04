@@ -1,0 +1,8 @@
+extension Array[T]
+  def cnt -> Int = size
+end
+extension Set[T]
+  def cnt -> Int = size
+end
+def f(x: Array[Int] | Set[String]) -> Int = x.cnt
+puts f([1]), f(Set.new(["a", "b"]))

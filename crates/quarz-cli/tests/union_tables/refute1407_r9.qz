@@ -1,0 +1,8 @@
+extension String
+  def to_s -> String = "S"
+end
+extension Array[T]
+  def to_s -> String = "A"
+end
+def h(x: String | Array[Int] | Array[String]) -> String = "#{x}"
+puts h([1])

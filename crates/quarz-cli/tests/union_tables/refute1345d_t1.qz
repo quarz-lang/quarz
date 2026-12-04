@@ -1,0 +1,9 @@
+extension Array[T]
+  def tj -> String = "A"
+end
+extension Enumerable[T <: String]
+  def tj -> String = "ES #{self.map { |s| s.size }.sum}"
+end
+def f(v: Enumerable[String] | [Int, Int]) -> String = v.tj
+t: [Int, Int] = [1, 2]
+puts f(t)

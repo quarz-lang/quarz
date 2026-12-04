@@ -1,0 +1,28 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+class Q[T] < P[T]
+end
+def up(q: Q[String]) -> P[String] = q
+module Sh
+  abstract def val -> Int
+  def tj -> String = "Sh #{val + 1}"
+end
+extension Q[T <: Int]
+  include Sh
+  def val -> Int = @v + 1
+end
+class Z
+  def initialize; end
+  def tj -> String = "Z"
+end
+def f[A <: P[String]](v: A | Q[Int] | Z) -> String
+  if v.is_a?(Z)
+    "z"
+  else
+    "x"
+  end
+end
+def g(vs: Array[Q[Int] | P[String]]) -> Array[String] = vs.map(&:tj)

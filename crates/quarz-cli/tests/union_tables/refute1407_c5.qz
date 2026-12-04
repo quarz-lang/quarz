@@ -1,0 +1,17 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+class Q[T] < P[T]
+end
+def up(q: Q[String]) -> P[String] = q
+extension P[T]
+  def tj -> String = "P"
+end
+extension Q[T <: Int]
+  def tj -> String = "Q #{@v + 1}"
+end
+extension Type[P[T]]
+  def lab -> String = "x"
+end

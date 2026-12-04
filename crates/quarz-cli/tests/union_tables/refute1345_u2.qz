@@ -1,0 +1,19 @@
+module Ser
+  abstract def tj -> String
+end
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T]
+  include Ser
+  def tj -> String = "P"
+end
+class Q[T] < P[T]
+end
+extension Q[T <: Int]
+  include Ser
+  def tj -> String = "Q #{@v + 1}"
+end
+def f(v: Q[Int] | P[String]) -> String = v.tj
+puts f(Q.new("s"))

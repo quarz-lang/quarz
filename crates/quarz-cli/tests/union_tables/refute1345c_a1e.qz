@@ -1,0 +1,14 @@
+class Cell[T]
+  @c: T
+  def initialize(@c: T); end
+  def with[R](&: (T) -> R) -> R = yield(@c)
+end
+def f(v: ((Int) -> Int) | ((String) -> Int), w: Int & String) -> Int = v.call(w)
+def g[A <: Int | String](v: ((Int) -> Int) | ((A) -> Int), a: A) -> Int
+  if a.is_a?(Int)
+    v.call(a)
+  else
+    0
+  end
+end
+puts g[String](->(s: String) { s.size }, "x")

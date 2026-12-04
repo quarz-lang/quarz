@@ -1,0 +1,14 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+  def ! -> String = "P"
+end
+class Q[T] < P[T]
+  override def ! -> String = "Q"
+end
+def up(q: Q[String]) -> P[String] = q
+def f[A <: P[String]](x: A | Q[Int]) -> String = (!x).to_s
+puts f[P[String]](Q.new(1))
+puts f[P[String]](P.new("p"))
+puts f[P[String]](up(Q.new("s")))

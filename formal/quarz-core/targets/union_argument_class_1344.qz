@@ -1,6 +1,6 @@
-# expect: out of range: a call of put on a union: a test the class does not decide
-# quarz#1344, and why its tables stay out of range (README, the union
-# call): checked at the meet of the class test, this call agreed, by
+# expect: refused
+# quarz#1344, and why its tables stay out of range in the model (README,
+# the union call; refused by the checker since its fix, #1407): checked at the meet of the class test, this call agreed, by
 # an argument's type, a `(Class) -> Int` being the model's
 # `(Object) -> Int`. (Run: 2, then "TypeError: is_a? takes a class".)
 class P[T]

@@ -1,0 +1,18 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T]
+  def tj -> String = "P"
+end
+class S < P[String]
+end
+extension S
+  def tj -> String = "S"
+end
+def f[B](v: S | P[B]) -> String = v.tj
+puts f[Int](S.new("s")), f[Int](P.new(1))
+class W[B]
+  def go(v: S | P[B]) -> String = v.tj
+end
+puts W[Int].new.go(S.new("s"))

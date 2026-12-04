@@ -1,0 +1,24 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def get -> T = @v
+  def put(x: T) -> T = x
+  def each(&: (T) -> Void) -> Void
+    yield @v
+  end
+end
+class Q[T] < P[T]
+  override def get -> T = @v
+  override def put(x: T) -> T = @v
+  override def each(&: (T) -> Void) -> Void
+    yield @v
+    yield @v
+  end
+end
+def up(q: Q[String]) -> P[String] = q
+def f(v: Q[Int] | P[String]) -> Int | String = v.get
+def g(v: Q[Int] | P[String]) -> Int = v.get
+def h(v: Q[Int] | P[String]) -> Void
+  v.each { |e| puts e + 1 }
+end
+puts f(up(Q.new("s")))

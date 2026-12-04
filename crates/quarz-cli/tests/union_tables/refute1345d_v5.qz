@@ -1,0 +1,21 @@
+module M[X]
+  abstract def x -> X
+end
+class Root
+  def initialize; end
+  def own -> String = "Root-own"
+end
+class Base < Root
+end
+class D[T] < Base
+  include M[T]
+  @v: T
+  def initialize(@v: T); end
+  override def x -> T = @v
+end
+# two parameters
+extension M[X <: String]
+  def hash -> Int = self.x.size
+end
+def f[A <: Base, B <: M[String]](v: B | A) -> Int = v.hash
+puts f[D[Int], D[String]](D.new(1))

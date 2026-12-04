@@ -1,0 +1,5 @@
+extension String
+  def to_s -> String = "S!"
+end
+def f(x: String | Int | Nil) -> String = "#{x}"
+puts f("a"), f(1), f(nil)

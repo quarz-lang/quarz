@@ -1,0 +1,21 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+extension P[T]
+  def tj -> String = "P"
+end
+class Q[T] < P[T]
+end
+extension Q[T <: Int]
+  def tj -> String = "Q #{@v + 1}"
+end
+class Box[T]
+  @b: T
+  def initialize(@b: T); end
+  def b -> T = @b
+end
+ps: P[String] = Q.new("s")
+bx: Box[Q[Int] | P[String]] = Box.new(ps)
+puts bx.b.tj

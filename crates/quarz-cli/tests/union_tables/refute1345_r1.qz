@@ -1,0 +1,43 @@
+class An
+  def name -> String = "an"
+end
+class Dog < An
+  override def name -> String = "dog"
+end
+class Cat < An
+end
+class G[T]
+  @v: T
+  def initialize(@v: T); end
+  def show -> String = "G"
+end
+class H[T] < G[T]
+  override def show -> String = "H"
+end
+class K[T] < G[T]
+end
+def a(x: Dog | Cat) -> String = x.name
+def b(x: H[Int] | G[String]) -> String = x.show
+def c(x: K[Int] | G[String]) -> String = x.show
+def d(x: Int | Float) -> String = x.to_s
+def e(x: String | Symbol) -> String = "#{x}"
+def f(x: Array[Int] | Hash[String, Int]) -> Int = x.size
+def g(x: Int?) -> String = "#{x}"
+def h(x: (K[Int] | G[String])?) -> String = "#{x&.show}"
+def i(x: H[Int] | G[String]) -> String = "#{x}"
+def j(x: H[Int] | G[String]) -> String = x.inspect
+def k(x: H[Int] | G[String]) -> Bool = x == x
+def l(xs: Array[H[Int] | G[String]]) -> String = xs.map(&:show).join
+def m(xs: Array[H[Int] | K[String] | G[Bool]]) -> String = xs.map { |x| x.show }.join
+puts a(Dog.new), a(Cat.new), b(H.new(1)), b(G.new("s")), c(K.new(1)), d(1), d(1.5), e("s"), e(:s), f([1]), f({"a" => 1}), g(nil), h(nil), h(K.new(1))
+puts i(H.new(1)), j(G.new("s")), k(H.new(1)), l([H.new(1), G.new("s")]), m([H.new(1), K.new("s"), G.new(true)])
+def n(x: Integer | Int) -> String = x.to_s
+puts n(3)
+begin
+  raise ArgumentError.new("bad")
+rescue ArgumentError, IOError => e
+  puts e.message, "#{e}"
+end
+def o(e: IOError | StandardError) -> String = e.message
+def q(e: ArgumentError | KeyError | StandardError) -> String = "#{e} #{e.message}"
+puts o(IOError.new("io")), q(KeyError.new("k"))

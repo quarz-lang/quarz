@@ -1,0 +1,17 @@
+module M[X]
+  abstract def x -> X
+end
+class Base
+  def initialize; end
+end
+class D[T] < Base
+  include M[T]
+  @v: T
+  def initialize(@v: T); end
+  override def x -> T = @v
+end
+extension M[X <: String]
+  def hash -> Int = self.x.size
+end
+def g[A <: Base](v: M[String] | A) -> Int = v.hash
+puts g[D[Int]](D.new(1))

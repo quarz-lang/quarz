@@ -1,0 +1,24 @@
+module M[T]
+  abstract def mv -> T
+end
+extension M[T]
+  def tj -> String = "M"
+end
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T]
+  def tj -> String = "P"
+end
+class Q[T] < P[T]
+  include M[T]
+  def mv -> T = @v
+end
+extension Q[T <: Int]
+  def tj -> String = "Q #{@v + 1}"
+end
+def up(q: Q[String]) -> P[String] = q
+qs = up(Q.new("s"))
+def f[A <: M[Int]](v: A | P[String]) -> String = v.tj
+puts f[Q[Int]](qs)

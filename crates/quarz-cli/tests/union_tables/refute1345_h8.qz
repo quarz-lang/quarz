@@ -1,0 +1,25 @@
+module M[T]
+  def mm -> String = "M-default"
+end
+module N[T]
+  include M[T]
+end
+class P[T]
+  include N[T]
+  @v: T
+  def initialize(@v: T); end
+end
+class Q[T] < P[T]
+end
+extension M[T]
+  def tj -> String = "M"
+end
+extension Q[T <: Int]
+  def tj -> String = "Q #{@v + 1}"
+end
+def upm(q: Q[String]) -> M[String] = q
+def upn(q: Q[String]) -> N[String] = q
+def a(v: Q[Int] | M[String]) -> String = v.tj
+def b(v: Q[Int] | N[String]) -> String = v.tj
+puts a(upm(Q.new("s")))
+puts b(upn(Q.new("s")))

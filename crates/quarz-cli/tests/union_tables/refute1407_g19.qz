@@ -1,0 +1,12 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T]
+  def lv -> String = "P"
+end
+extension Int
+  def lv -> String = "I"
+end
+def g[T, U](x: P[T] | P[U] | Int) -> String = x.lv
+puts g[Int, String](P.new("a")), g[Int, String](3)

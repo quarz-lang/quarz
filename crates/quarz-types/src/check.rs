@@ -820,6 +820,18 @@ enum TableUndo {
     /// A compound assignment's reader record (`Output::op_getter_tables`)
     /// before a check changed it.
     OpGetterTable(NodeId, Option<(Vec<(Type, MethodId)>, bool)>),
+    /// A class-tested table's members over the checks before a check
+    /// added to them (`Checker::table_members`, #1344).
+    TableMembers((NodeId, String), Option<Vec<(Type, MethodId)>>),
+    /// An interpolation's members over the checks (`interp_members`).
+    InterpMembers(NodeId, Option<Vec<(Type, MethodId)>>),
+    /// `!`'s table on a node (`Output::not_dispatch`) and its members
+    /// (`Checker::not_members`) before `note_not_table` changed them.
+    NotTable(
+        NodeId,
+        Option<Vec<(Type, MethodId)>>,
+        Option<Vec<(Type, Option<MethodId>)>>,
+    ),
     /// A compound assignment's logical call record
     /// (`Output::op_logical_calls`) before a check changed it.
     OpLogicalCall(NodeId, Option<CallRecord>),
@@ -1275,6 +1287,18 @@ pub struct Checker {
     /// The same, in the order noted: a union call re-adds those noted
     /// during it (a length mark), not the whole set.
     lazy_floats_order: Vec<NodeId>,
+    /// An interpolation's members over the checks of its block, each with
+    /// the `to_s` it runs (#1344's rule, `check_table_tests`; journaled,
+    /// `TableUndo::InterpMembers`).
+    interp_members: HashMap<NodeId, Vec<(Type, MethodId)>>,
+    /// `!`'s members on a node over its checks, each with its own `!` or
+    /// `None` for the built-in negation (#1344's rule, `note_not_table`;
+    /// journaled, `TableUndo::NotTable`).
+    not_members: HashMap<NodeId, Vec<(Type, Option<MethodId>)>>,
+    /// A class-tested table's members as given, over the checks (the table
+    /// keeps a type-parameter member as its method's owner), #1344's rule;
+    /// journaled (`TableUndo::TableMembers`).
+    table_members: HashMap<(NodeId, String), Vec<(Type, MethodId)>>,
     /// The ranges of `diagnostics` method bodies produced, and those
     /// rescued from a check thrown away (`truncate_diagnostics`).
     body_diagnostics: Vec<(usize, usize)>,
@@ -1489,6 +1513,9 @@ impl Checker {
             kept_ambiguous: Vec::new(),
             lazy_floats: Default::default(),
             lazy_floats_order: Vec::new(),
+            interp_members: HashMap::default(),
+            not_members: HashMap::default(),
+            table_members: HashMap::default(),
             body_diagnostics: Vec::new(),
             rescued: Vec::new(),
             out: Output::default(),
@@ -3293,6 +3320,28 @@ impl Checker {
                     match t {
                         Some(t) => self.out.ne_negated.insert(id, t),
                         None => self.out.ne_negated.remove(&id),
+                    };
+                }
+                TableUndo::TableMembers(id, t) => {
+                    match t {
+                        Some(t) => self.table_members.insert(id, t),
+                        None => self.table_members.remove(&id),
+                    };
+                }
+                TableUndo::InterpMembers(id, t) => {
+                    match t {
+                        Some(t) => self.interp_members.insert(id, t),
+                        None => self.interp_members.remove(&id),
+                    };
+                }
+                TableUndo::NotTable(id, table, members) => {
+                    match table {
+                        Some(t) => self.out.not_dispatch.insert(id, t),
+                        None => self.out.not_dispatch.remove(&id),
+                    };
+                    match members {
+                        Some(m) => self.not_members.insert(id, m),
+                        None => self.not_members.remove(&id),
                     };
                 }
                 TableUndo::OpGetterTable(id, t) => {
@@ -5227,6 +5276,32 @@ impl Checker {
         if self.out.union_conflicts.contains(&id) {
             return;
         }
+        // (Every member of every check, journaled: #1344's rule reads
+        // them, `check_table_tests`.)
+        // (Keyed by the node and the method's name: a compound
+        // assignment's reader and writer, and `!=` and its `==`, are two
+        // tables at one node.)
+        let key = (
+            id,
+            table
+                .first()
+                .map(|(_, m)| self.world.method(*m).name.clone())
+                .unwrap_or_default(),
+        );
+        let before = self.table_members.get(&key).cloned();
+        if table
+            .iter()
+            .any(|tm| before.as_ref().is_none_or(|b| !b.contains(tm)))
+        {
+            self.table_journal
+                .push(TableUndo::TableMembers(key.clone(), before));
+            let all = self.table_members.entry(key.clone()).or_default();
+            for tm in &table {
+                if !all.contains(tm) {
+                    all.push(tm.clone());
+                }
+            }
+        }
         self.journal_union(id);
         let mut merged = self.out.union_calls.remove(&id).unwrap_or_default();
         for (t, m) in table {
@@ -5319,8 +5394,341 @@ impl Checker {
             }
         }
         self.subclasses_first(&mut by_class, |e| e.0);
+        let members: Vec<(Type, Option<MethodId>)> = (self.table_members.get(&key))
+            .into_iter()
+            .flatten()
+            .map(|(t, m)| (t.clone(), Some(*m)))
+            .collect();
+        self.check_table_tests(id, &members, &by_class, span);
         let merged = by_class.into_iter().map(|(_, t, m)| (t, m)).collect();
         self.out.union_calls.insert(id, merged);
+    }
+
+    /// #1344's rule (decided 2026-12-04, R-type′): whether method `m` is
+    /// *tied* to the instantiation a call was checked at, so that calling
+    /// it on a value is right only when the value is of that type, not for
+    /// every instance of `m`'s class. Tied: a conditional extension's method
+    /// (its parameters bounded); a method of a module some conditional
+    /// extension includes (`World::conditionally_included`); one whose
+    /// signature (parameters, block, result) mentions its owner's type
+    /// parameters, the extension's, or `Self`, or a type parameter of its
+    /// own whose bounds mention those, transitively; and any method this cannot
+    /// classify (a synthesized or generated one). The body is checked
+    /// generically, so what it does inside needs nothing.
+    fn tied_to_instantiation(&self, m: MethodId) -> bool {
+        let info = self.world.method(m);
+        if info.synth != Synth::None || info.generated.is_some() {
+            return true;
+        }
+        let mut params: Vec<TypeParamId> = self
+            .world
+            .class(info.owner)
+            .type_params
+            .iter()
+            .map(|p| p.id)
+            .collect();
+        params.push(SELF_PARAM);
+        if let Some(e) = info.extension {
+            let ext = &self.world.extensions[e as usize];
+            if ext.type_params.iter().any(|tp| !tp.bounds.is_empty()) {
+                return true;
+            }
+            params.extend(ext.type_params.iter().map(|p| p.id));
+        }
+        if self.world.class(info.owner).kind == ClassKind::Module
+            && self.world.conditionally_included(info.owner)
+        {
+            return true;
+        }
+        // A type parameter of the method whose bounds mention those, at any
+        // remove (`def m[U <: T]`, `def m[U <: T, V <: U]`), ties as they
+        // do (decided 2026-12-04, #1407): `U` is instantiated through them.
+        loop {
+            let before = params.len();
+            for tp in &info.type_params {
+                if params.contains(&tp.id) {
+                    continue;
+                }
+                if tp
+                    .bounds
+                    .iter()
+                    .chain(tp.lower.iter())
+                    .any(|b| params.iter().any(|p| b.mentions_param(*p)))
+                {
+                    params.push(tp.id);
+                }
+            }
+            if params.len() == before {
+                break;
+            }
+        }
+        let mentions = |t: &Type| params.iter().any(|p| t.mentions_param(*p));
+        info.params.iter().any(|p| mentions(&p.ty))
+            || info.block.as_ref().is_some_and(|(_, t)| mentions(t))
+            || mentions(&info.ret)
+    }
+
+    /// #1344's rule (decided 2026-12-04, R-type′). A call on a union receiver
+    /// whose members resolve to different methods is made at run time by
+    /// testing the value's class against one entry per class (`entries`, in
+    /// the checker's record order after `subclasses_first`, which the
+    /// lowering reads as is) and calling the first passing entry's method.
+    /// For each entry (C, m), every member still left that may be of class C
+    /// (`split_by_type`'s yes part against C's bare class test) and resolved
+    /// another method than m (`same_method`) must be one the class test
+    /// tells apart from the entry's type, when m is tied to the
+    /// instantiation (`tied_to_instantiation`): the relation an explicit
+    /// `is_a?` must satisfy (`untestable`, class-level: `class_only`). What
+    /// is left is then the no parts. A type-parameter member is tested at
+    /// its bound's instantiation of the entry's class; one whose bounds give
+    /// none may be anything within them.
+    ///
+    /// `members` are every member of every check (`table_members`,
+    /// `interp_members`), with the method each resolved, `None` for one
+    /// with no method of the name (`!`'s built-in negation). A refusal is
+    /// reported once the call's check is kept (`ambiguous`, keyed by the
+    /// node), not inside an overload search.
+    fn check_table_tests(
+        &mut self,
+        id: NodeId,
+        members: &[(Type, Option<MethodId>)],
+        entries: &[(ClassId, Type, MethodId)],
+        span: Span,
+    ) {
+        // (A member with the built-in negation, `!`'s, has no method: the
+        // first that has one names the call.)
+        let Some(first) = members.iter().find_map(|(_, m)| *m) else {
+            return;
+        };
+        // (One method for every member, or overloads of one native: no
+        // test can pick a wrong one. Anything else goes through the entries,
+        // `same_method` being directional.)
+        let name = self.world.method(first).name.clone();
+        let methods: Option<Vec<MethodId>> = members.iter().map(|(_, m)| *m).collect();
+        if methods.is_some_and(|ms| {
+            ms.iter().all(|m| *m == first) || self.world.one_native(&name, &ms).is_some()
+        }) {
+            return;
+        }
+        // (Order independence, `one_class_tied_pair`: its own point of the
+        // rule, put to the maintainer.)
+        if let Some(text) = self.one_class_tied_pair(&name, members) {
+            self.refuse_table(id, text, span);
+            return;
+        }
+        // (Each member as written, for the texts, and as a class test reads
+        // it.)
+        let mut remaining: Vec<(Type, Type, Option<MethodId>)> = members
+            .iter()
+            .map(|(t, m)| (t.clone(), self.world.runtime_reading(t), *m))
+            .collect();
+        for (c, t, em) in entries {
+            let bare = Type::Class(*c, Vec::new());
+            let mut next = Vec::new();
+            let mut others: Vec<(Type, Type, Option<MethodId>)> = Vec::new();
+            for (written, tj, mj) in &remaining {
+                let (yes, no) = self.split_by_type(tj, &bare);
+                if !yes.is_nothing() && !mj.is_some_and(|mj| self.same_method(mj, *em)) {
+                    others.push((written.clone(), tj.clone(), *mj));
+                }
+                if !no.is_nothing() {
+                    next.push((written.clone(), no, *mj));
+                }
+            }
+            remaining = next;
+            if others.is_empty() || !self.tied_to_instantiation(*em) {
+                continue;
+            }
+            let left = Type::union_of(others.iter().map(|(_, t, _)| t.clone()).collect());
+            // The entry's method runs on a value of class `c` for each
+            // member keyed to the entry, each judged at its own
+            // instantiation of `c` (#1407: per member): a class member at
+            // its own type, a type-parameter member at its bound's (the
+            // entry the table keyed it by is its method's owner).
+            let mut keyed: Vec<(Type, Type)> = Vec::new();
+            for (mt, mm) in members {
+                let Some(mm) = mm else { continue };
+                if !self.same_method(*mm, *em) {
+                    continue;
+                }
+                match mt {
+                    Type::Param(p) => {
+                        if self.world.method(*mm).owner != *c {
+                            continue;
+                        }
+                        let at = self
+                            .world
+                            .param_bounds(*p)
+                            .into_iter()
+                            .find_map(|b| match b {
+                                Type::Class(bc, bargs) => {
+                                    (self.world.ancestors(bc, &bargs).into_iter())
+                                        .find(|(a, _)| a == c)
+                                        .map(|(a, args)| Type::Class(a, args))
+                                }
+                                _ => None,
+                            });
+                        match at {
+                            Some(inst) => keyed.push((mt.clone(), inst)),
+                            None => {
+                                let text = format!(
+                                    "cannot tell at run time which `{name}` to call: a value of type {} may be of any class within its bounds, and `{}` would run on it (give the value one type first)",
+                                    self.member_name(mt),
+                                    self.method_label(*em)
+                                );
+                                self.refuse_table(id, text, span);
+                                return;
+                            }
+                        }
+                    }
+                    _ if self.test_class(mt) == Some(*c) => {
+                        keyed.push((mt.clone(), self.world.runtime_reading(mt)));
+                    }
+                    _ => {}
+                }
+            }
+            if keyed.is_empty() {
+                keyed.push((t.clone(), self.world.runtime_reading(t)));
+            }
+            let Some((at_member, target)) = keyed
+                .into_iter()
+                .find(|(_, target)| self.untestable(&left, target, true).is_some())
+            else {
+                continue;
+            };
+            // (The member the test cannot tell apart, named as written, with
+            // the method its type resolved.)
+            let (written, _, mj) = others
+                .iter()
+                .find(|(_, tj, _)| self.untestable(tj, &target, true).is_some())
+                .cloned()
+                .unwrap_or_else(|| others[0].clone());
+            let theirs = match mj {
+                Some(mj) => format!("`{}`", self.method_label(mj)),
+                None => "the built-in one".to_string(),
+            };
+            // (What the entry's method was checked for: the member as
+            // written, and a type parameter's instantiation too.)
+            let checked_for = match &at_member {
+                Type::Param(_) => format!(
+                    "{} (a {})",
+                    self.member_name(&at_member),
+                    self.member_name(&target)
+                ),
+                _ => self.member_name(&at_member),
+            };
+            let text = if let Type::Param(_) = written {
+                format!(
+                    "cannot tell at run time which `{name}` to call: a value of type {} may be of any class within its bounds, and `{}` would run on it where its type calls {theirs} (give the value one type first)",
+                    self.member_name(&written),
+                    self.method_label(*em)
+                )
+            } else {
+                format!(
+                    "cannot tell at run time which `{name}` to call: a value of type {} may be a {} at other type arguments, and the run time would call `{}`, checked for {checked_for}, where its type calls {theirs} (give the value one type first)",
+                    self.member_name(&written),
+                    self.world.class(*c).name,
+                    self.method_label(*em),
+                )
+            };
+            self.refuse_table(id, text, span);
+            return;
+        }
+    }
+
+    /// Order independence of a one-entry-per-class table (#1407, put to the
+    /// maintainer, 2026-12-04): two members one class test sees as one
+    /// class, resolving methods that are not one method, one of them tied.
+    /// The table has one entry for the class, carrying whichever member's
+    /// method comes first; `check_table_tests` refuses it when that is the
+    /// tied one (the other's values reach it, and no class test tells them
+    /// apart) and accepts it otherwise, so its verdict would depend on the
+    /// members' order. This refuses exactly when the decided rule refuses in
+    /// one of the two orders; no pair of untied methods. The refusal's
+    /// text, or `None`. (Dropping this function and its one call drops the
+    /// point.)
+    fn one_class_tied_pair(
+        &self,
+        name: &str,
+        members: &[(Type, Option<MethodId>)],
+    ) -> Option<String> {
+        for (i, (a, ma)) in members.iter().enumerate() {
+            for (b, mb) in &members[i + 1..] {
+                let (Some(ma), Some(mb)) = (ma, mb) else {
+                    continue;
+                };
+                if self.same_method(*ma, *mb)
+                    || self.same_method(*mb, *ma)
+                    || !(self.tied_to_instantiation(*ma) || self.tied_to_instantiation(*mb))
+                {
+                    continue;
+                }
+                let (ca, cb) = (self.test_class(a), self.test_class(b));
+                if let (Some(c), true) = (ca, ca == cb) {
+                    return Some(format!(
+                        "cannot tell at run time which `{name}` to call: values of type {} and {} are both of class {}, and a run-time test sees only the class, but their types call `{}` and `{}` (give the value one type first)",
+                        self.member_name(a),
+                        self.member_name(b),
+                        self.world.class(c).name,
+                        self.method_label(*ma),
+                        self.method_label(*mb)
+                    ));
+                }
+            }
+        }
+        None
+    }
+
+    /// A member's type for a text: as written (a tuple as a tuple), with an
+    /// inference variable never shown as one.
+    fn member_name(&self, t: &Type) -> String {
+        let t = self.resolve(t);
+        if t.has_vars() {
+            "an undecided type".to_string()
+        } else {
+            self.name(&t)
+        }
+    }
+
+    /// #1344's refusal of a class-tested table: reported once the call's
+    /// check is kept, as `ambiguous_call`'s, never inside an overload search.
+    fn refuse_table(&mut self, id: NodeId, text: String, span: Span) {
+        let d = Diagnostic::error(text, span);
+        self.ambiguous
+            .push((self.env.file, AmbiguousKey::Node(id), d));
+    }
+
+    /// #1344's "the same method": `from` and `to` are one method at run time
+    /// for a value of `to`'s class: the same, one `to` replaces by dispatch
+    /// (`World::dispatched_overrides`, transitively; never toward an
+    /// extension's method, which dispatch does not reach), or overloads of
+    /// one native (`World::one_native`), which tells them apart from the
+    /// values.
+    fn same_method(&self, from: MethodId, to: MethodId) -> bool {
+        if from == to {
+            return true;
+        }
+        let name = self.world.method(to).name.clone();
+        if self.world.one_native(&name, &[to, from]).is_some() {
+            return true;
+        }
+        if self.world.method(to).extension.is_some() {
+            return false;
+        }
+        let mut seen: Vec<MethodId> = vec![to];
+        let mut i = 0;
+        while i < seen.len() {
+            for o in self.world.dispatched_overrides(seen[i]) {
+                if o == from {
+                    return true;
+                }
+                if !seen.contains(&o) {
+                    seen.push(o);
+                }
+            }
+            i += 1;
+        }
+        false
     }
 
     /// A call whose method a run-time test of the receiver's class cannot
@@ -8697,9 +9105,25 @@ impl Checker {
             if let StrPart::Interp(e) = p {
                 let t = self.check_expr(e, None);
                 let t = self.resolve(&t);
+                // (#1344's rule: every member with the `to_s` it runs, the
+                // classes' own where none is found, non-class ones too.)
+                let object_to_s = (self.world.lookup_methods(&self.world.object(), "to_s"))
+                    .first()
+                    .map(|(m, _)| *m);
+                let mut members: Vec<(Type, MethodId)> = Vec::new();
                 // Each class the value may be of (`Foo?`, a union).
-                for m in t.members() {
-                    let Type::Class(cid, _) = m else { continue };
+                for written in t.members() {
+                    // (A tuple or a procedure as the class a run-time test
+                    // sees, `World::runtime_reading`: recorded as any class
+                    // member, so the lowered table and the rule's are one,
+                    // #1407's review.)
+                    let m = self.world.runtime_reading(&written);
+                    let Type::Class(cid, _) = m else {
+                        if let Some(o) = object_to_s {
+                            members.push((written.clone(), o));
+                        }
+                        continue;
+                    };
                     // (Those an interpolation can call: no argument nor block.)
                     let cands: Vec<_> = self
                         .world
@@ -8726,14 +9150,58 @@ impl Checker {
                     // would not find it: an extension's own `to_s`, or a
                     // module's that only an active scoped or conditional
                     // extension includes, outside `RtClass::lookup`;
-                    // docs/01 §7: the `to_s` found for the type here.)
+                    // docs/01 §7: the `to_s` found for the type here.
+                    // Otherwise `None`: the value's own, by `Interpolate`.)
                     let found = to_s.filter(|m| {
                         let mi = self.world.method(*m);
                         mi.extension.is_some()
                             || !self.world.lookup_ancestors(cid).contains(&mi.owner)
                     });
                     self.note_interp_to_s(e.id, cid, found, e.span);
+                    if let Some(k) = found.or(to_s).or(object_to_s) {
+                        members.push((written.clone(), k));
+                    }
                 }
+                // (Over every check of the block so far: one table,
+                // journaled as the tables are.)
+                let before = self.interp_members.get(&e.id).cloned();
+                if members
+                    .iter()
+                    .any(|mm| before.as_ref().is_none_or(|b| !b.contains(mm)))
+                {
+                    self.table_journal
+                        .push(TableUndo::InterpMembers(e.id, before));
+                    let all = self.interp_members.entry(e.id).or_default();
+                    for mm in members {
+                        if !all.contains(&mm) {
+                            all.push(mm);
+                        }
+                    }
+                }
+                let members = self.interp_members.get(&e.id).cloned().unwrap_or_default();
+                // (The rule judges the table the lowering reads: the
+                // record's entries in the record's order, each with a member
+                // of its class for the entry's type.)
+                let entries: Vec<(ClassId, Type, MethodId)> = (self.out.interp_to_s.get(&e.id))
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|(c, k)| {
+                        // (A `None` entry runs the value's own `to_s`: the
+                        // member's, as `members` has it.)
+                        let mt = members
+                            .iter()
+                            .find(|(mt, _)| self.test_class(mt) == Some(*c))
+                            .map(|(mt, _)| mt.clone())?;
+                        let k = match k {
+                            Some(k) => *k,
+                            None => members.iter().find(|(m2, _)| *m2 == mt)?.1,
+                        };
+                        Some((*c, mt, k))
+                    })
+                    .collect();
+                let members: Vec<(Type, Option<MethodId>)> =
+                    members.iter().map(|(t, m)| (t.clone(), Some(*m))).collect();
+                self.check_table_tests(e.id, &members, &entries, e.span);
             }
         }
     }
@@ -13496,6 +13964,11 @@ impl Checker {
                 members.iter().cloned().partition(|m| has_not(self, m));
             if with.is_empty() {
                 self.note_not_builtin(expr.id);
+                // (In a block checked once per type, another check may
+                // have found a `!`: this check's members join its table.)
+                if !self.env.blocks.is_empty() {
+                    self.note_not_table(expr.id, Vec::new(), without, expr.span);
+                }
                 return None;
             }
             if !without.is_empty() {
@@ -13520,12 +13993,15 @@ impl Checker {
                     result = self.join(&result, &rt);
                 }
                 self.out.calls.remove(&expr.id);
-                self.implicit_test_check(&targets, "`!` on a union", expr.span);
-                self.note_not_dispatch(expr.id, targets);
+                self.note_not_table(expr.id, targets, without, expr.span);
                 return Some(result);
             }
         } else if !has_not(self, &t) {
             self.note_not_builtin(expr.id);
+            // (Likewise.)
+            if !self.env.blocks.is_empty() {
+                self.note_not_table(expr.id, Vec::new(), vec![t.clone()], expr.span);
+            }
             return None;
         }
         let call = Call {
@@ -13542,15 +14018,40 @@ impl Checker {
         // In a block checked once per type, another check may find no
         // `!` (the built-in negation) or another: a test per type.
         if !self.env.blocks.is_empty() {
-            // By member (a test of the class sees one), each its own `!`.
+            // By member (a test of the class sees one), each its own `!`
+            // as the call's check found it: the one method of a call on one
+            // type, a union call's table's per member; or the built-in
+            // negation.
             let mut targets = Vec::new();
+            let mut without = Vec::new();
+            let found = match self.out.calls.get(&expr.id) {
+                Some(CallTarget::Method { method }) if !matches!(t, Type::Union(_)) => {
+                    Some(*method)
+                }
+                _ => None,
+            };
+            let table = self
+                .out
+                .union_calls
+                .get(&expr.id)
+                .cloned()
+                .unwrap_or_default();
             for m in t.members() {
-                if let Some((id, _)) = self.world.lookup_methods(&m, "!").into_iter().next() {
-                    targets.push((m, id));
+                let own = found
+                    .or_else(|| table.iter().find(|(u, _)| *u == m).map(|(_, k)| *k))
+                    .or_else(|| {
+                        self.world
+                            .lookup_methods(&m, "!")
+                            .into_iter()
+                            .next()
+                            .map(|(k, _)| k)
+                    });
+                match own {
+                    Some(k) => targets.push((m, k)),
+                    None => without.push(m),
                 }
             }
-            self.implicit_test_check(&targets, "`!` on a union", expr.span);
-            self.note_not_dispatch(expr.id, targets);
+            self.note_not_table(expr.id, targets, without, expr.span);
         }
         Some(rt)
     }
@@ -13812,12 +14313,64 @@ impl Checker {
         );
     }
 
-    fn note_not_dispatch(&mut self, id: NodeId, targets: Vec<(Type, MethodId)>) {
-        let entry = self.out.not_dispatch.entry(id).or_default();
-        for (t, m) in targets {
-            if !entry.iter().any(|(u, _)| *u == t) {
-                entry.push((t, m));
+    /// `!` on a union, or in a block checked once per type: the one writer
+    /// of its table (`Output::not_dispatch`), doing what a call's does
+    /// (`note_union_table_in`). It folds this check's members into the
+    /// earlier checks' (`not_members`: each with its own `!`, or `None` for
+    /// the built-in negation), keeps one entry per class with a subclass
+    /// before its superclass (`subclasses_first`: the order the lowering
+    /// tests, as recorded), and judges every member against the entries by
+    /// #1344's rule (`check_table_tests`) before recording it. Journaled
+    /// (`TableUndo::NotTable`).
+    fn note_not_table(
+        &mut self,
+        id: NodeId,
+        targets: Vec<(Type, MethodId)>,
+        without: Vec<Type>,
+        span: Span,
+    ) {
+        self.implicit_test_check(&targets, "`!` on a union", span);
+        let before_table = self.out.not_dispatch.get(&id).cloned();
+        let before_members = self.not_members.get(&id).cloned();
+        let mut members = before_members.clone().unwrap_or_default();
+        for tm in targets
+            .iter()
+            .map(|(t, m)| (t.clone(), Some(*m)))
+            .chain(without.into_iter().map(|t| (t, None)))
+        {
+            if !members.contains(&tm) {
+                members.push(tm);
             }
+        }
+        // One entry per class, the first member's method for its class,
+        // a type parameter tested by its method's owner (as a call's).
+        let mut entries: Vec<(ClassId, Type, MethodId)> = Vec::new();
+        for (t, m) in members.iter().filter_map(|(t, m)| m.map(|m| (t, m))) {
+            let c = match self.test_class(t) {
+                Some(c) => c,
+                None if matches!(t, Type::Param(_)) => self.world.method(m).owner,
+                None => continue,
+            };
+            if !entries.iter().any(|(d, _, _)| *d == c) {
+                let shown = match t {
+                    Type::Param(_) => Type::Class(c, Vec::new()),
+                    t => t.clone(),
+                };
+                entries.push((c, shown, m));
+            }
+        }
+        self.subclasses_first(&mut entries, |e| e.0);
+        self.check_table_tests(id, &members, &entries, span);
+        let table: Vec<(Type, MethodId)> = entries.into_iter().map(|(_, t, m)| (t, m)).collect();
+        if before_table.as_ref() != Some(&table) || before_members.as_ref() != Some(&members) {
+            self.table_journal
+                .push(TableUndo::NotTable(id, before_table, before_members));
+            if table.is_empty() {
+                self.out.not_dispatch.remove(&id);
+            } else {
+                self.out.not_dispatch.insert(id, table);
+            }
+            self.not_members.insert(id, members);
         }
     }
 
@@ -20140,7 +20693,7 @@ impl Checker {
     /// that may be of the class must already be of the type.
     pub(crate) fn check_testable(&mut self, rt: &Type, target: &Type, op: &str, span: Span) {
         let rt = self.resolve(rt);
-        let gap = self.untestable(&rt, target);
+        let gap = self.untestable(&rt, target, false);
         // (A test refused for its Shareable promise or a conditional
         // extension's module records nothing; one refused for its type
         // arguments is recorded first, as before.)
@@ -20181,7 +20734,12 @@ impl Checker {
     /// the elements of built-in collections and tuples; other type
     /// arguments (`Box[Int]`, a procedure's parameters) are not checked,
     /// so a value that may be of the class must already be of the type.
-    pub(crate) fn untestable(&mut self, rt: &Type, target: &Type) -> Option<TestGap> {
+    pub(crate) fn untestable(
+        &mut self,
+        rt: &Type,
+        target: &Type,
+        class_only: bool,
+    ) -> Option<TestGap> {
         let rt = self.resolve(rt);
         // Against `Shareable` (or a module that promises it), the run-time
         // test sees the class only: of a value Shareable by its arguments
@@ -20213,8 +20771,18 @@ impl Checker {
         if let Some((m, c, cargs)) = self.runtime_untestable(&rt, target) {
             return Some(TestGap::Conditional { m, c, cargs });
         }
+        // (`class_only`: a test that sees the class alone, a class-tested
+        // table's (#1344), whose arguments are never checked, the elements
+        // of collections and tuples included.)
         for tm in target.members() {
-            if !crate::testable::unverifiable(&self.world, &tm) {
+            // (A target without type arguments is what every value of its
+            // class is: a class test tells it exactly.)
+            let exact = if class_only {
+                matches!(&tm, Type::Class(_, args) if args.is_empty())
+            } else {
+                !crate::testable::unverifiable(&self.world, &tm)
+            };
+            if exact {
                 continue;
             }
             for m in rt.members() {

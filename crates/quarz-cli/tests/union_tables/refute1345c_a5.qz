@@ -1,0 +1,25 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+extension P[T]
+  def tj -> String = "P"
+end
+class S < P[String]
+end
+class S2 < P[Int]
+end
+extension P[T <: Int]
+  def tk -> String = "Pint #{@v + 1}"
+end
+extension P[T <: String]
+  def tk -> String = "Pstr #{@v.size}"
+end
+extension S
+  def tj -> String = "S #{@v.size}"
+end
+def f(v: S | P[Int]) -> String = v.tj
+def g(v: S | S2) -> String = v.tk
+def h(v: S | P[Int]) -> String = v.tk
+puts g(S.new("abc")), g(S2.new(1))

@@ -1,0 +1,19 @@
+def d2(v: Set[Int] | Enumerable[String]) -> String = "#{v}"
+def d3(v: Array[Int] | Enumerable[String] | Nil) -> String = "a#{v}"
+def d4(v: Hash[String, Int] | Enumerable[Int]) -> String = "#{v}"
+def d5(v: Range[Int] | Enumerable[String]) -> String = "#{v}"
+def d6(v: Array[Int] | Comparable[String]) -> String = "#{v}"
+def d7(v: Array[Int] | Object) -> String = "#{v}"
+class Foo[T]
+  include Comparable[Foo[T]]
+  @v: T
+  def initialize(@v: T); end
+  def <=>(o: Foo[T]) -> Int = 0
+  override def to_s -> String = "Foo"
+end
+def d8(v: Foo[Int] | Comparable[Foo[String]]) -> String = "#{v}"
+def d9(v: Foo[Int] | Comparable[Foo[String]]) -> String = v.to_s
+es: Enumerable[String] = ["a"]
+puts d3(es), d2(es), d5(es)
+cf: Comparable[Foo[String]] = Foo.new("s")
+puts d8(cf), d9(cf), "#{cf}"

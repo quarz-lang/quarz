@@ -1,0 +1,10 @@
+extension Array[T]
+  def d -> String = "arr"
+end
+extension Int
+  def d -> String = "i"
+end
+def f(v: [Int, String] | Int) -> String = v.d
+puts f([1, "a"]), f(3)
+def g(v: [Int, String] | [Int, Int, Int] | Int) -> String = v.d
+puts g([1, "a"]), g(3)

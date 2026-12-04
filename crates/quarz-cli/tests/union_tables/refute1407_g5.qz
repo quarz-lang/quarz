@@ -1,0 +1,11 @@
+extension Array[T]
+  def cnt -> Int = size
+end
+extension Hash[K, V]
+  def cnt -> Int = size
+end
+extension String
+  def cnt -> Int = size
+end
+def f(xs: Array[Array[Int] | Hash[String, Int] | String]) -> Array[Int] = xs.map(&:cnt)
+puts f([[1], {"a" => 1}, "abc"]).to_s

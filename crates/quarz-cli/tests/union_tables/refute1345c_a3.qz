@@ -1,0 +1,19 @@
+class Cell[T]
+  @c: T
+  def initialize(@c: T); end
+  def with[R](&: (T) -> R) -> R = yield(@c)
+end
+enum Outcome[T, E]
+  variant Good(value: T)
+  variant Bad(error: E)
+end
+extension Object
+  def tj -> String = "O"
+end
+extension Outcome::Good[T <: Int, E]
+  def tj -> String = "G #{value + 1}"
+end
+def f(v: Cell[Outcome::Good[Int, String]] | Cell[Object]) -> String = v.with { |x| x.tj }
+co: Cell[Object] = Cell.new(Outcome::Good[String, String].new("s"))
+puts f(Cell.new(Outcome::Good[Int, String].new(1)))
+puts f(co)

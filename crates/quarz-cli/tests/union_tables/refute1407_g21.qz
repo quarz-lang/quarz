@@ -1,0 +1,8 @@
+extension Enumerable[T]
+  def cnt2 -> Int = count
+end
+extension String
+  def cnt2 -> Int = size
+end
+def f(x: Array[Int] | String) -> Int = x.cnt2
+puts f([1, 2]), f("abc")

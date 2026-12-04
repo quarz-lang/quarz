@@ -1,0 +1,8 @@
+extension Result[T, E]
+  def d -> String = "res"
+end
+extension Nil
+  def d -> String = "nil"
+end
+def f(x: Result[Int, Exception] | Result[String, Exception] | Nil) -> String = x.d
+puts f(nil)

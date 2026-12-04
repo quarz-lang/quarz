@@ -1,0 +1,26 @@
+class Cell[T]
+  @c: T
+  def initialize(@c: T); end
+  def with(&: (T) -> Bool) -> Bool = yield(@c)
+end
+class Z
+  def initialize; end
+  def w -> Int = 7
+end
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T]
+  def w -> Int = 0
+end
+class Q[T] < P[T]
+end
+extension Q[T]
+  def w -> T = @v
+end
+def up(q: Q[String]) -> P[String] = q
+def f(v: Cell[Q[String] | Z] | Cell[Q[Int] | P[String]]) -> Bool = v.with { |x| x.w == 1 }
+u: Q[Int] | P[String] = up(Q.new("s"))
+c = Cell[Q[Int] | P[String]].new(u)
+puts f(c)

@@ -1,0 +1,15 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def put(x: T) -> String = "P.put"
+end
+class Q[T] < P[T]
+  override def put(x: T) -> String = "Q.put #{x}"
+end
+extension Q[T <: Int]
+  def bump(x: T) -> Int = x + 1
+end
+def up(q: Q[String]) -> P[String] = q
+def f(v: Q[Int] | P[String]) -> String = v.put(1)
+def g(v: Q[Int] | P[String]) -> String = v.put("s")
+def h(v: Q[Int] | P[String], a: Int | String) -> String = v.put(a)

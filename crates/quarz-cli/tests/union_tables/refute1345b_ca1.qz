@@ -1,0 +1,28 @@
+class P[T]
+  @v: T
+  var @n: Int
+  def initialize(@v: T)
+    @n = 0
+  end
+  def n -> Int = @n
+  def n=(x: Int) -> Int
+    @n = x
+  end
+end
+class Q[T] < P[T]
+  override def n -> Int = @n + 100
+  override def n=(x: Int) -> Int
+    @n = x * 2
+  end
+end
+def up(q: Q[String]) -> P[String] = q
+def f(v: Q[Int] | P[String]) -> Int
+  v.n += 1
+  v.n
+end
+def g(v: Q[Int] | P[String]) -> Int
+  v.n = v.n + 1
+  v.n
+end
+puts g(up(Q.new("s"))), g(P.new("p"))
+puts f(up(Q.new("s"))), f(P.new("p")), f(Q.new(1))

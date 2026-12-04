@@ -1,0 +1,22 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T]
+  def tj -> String = "P"
+end
+class Q[T] < P[T]
+end
+extension Q[T <: Int]
+  def tj -> String = "Q #{@v + 1}"
+end
+def up(q: Q[String]) -> P[String] = q
+class W[B]
+  def go(v: Q[Int] | P[B]) -> String = v.tj
+end
+class X[B <: Q[Int]]
+  def go(v: B | P[String]) -> String = v.tj
+  def gi(v: B | P[String]) -> String = "#{v}"
+end
+puts X[Q[Int]].new.gi(up(Q.new("s")))
+puts W[String].new.go(P.new("s"))

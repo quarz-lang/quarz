@@ -1,0 +1,35 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def tj -> String = "Pown"
+  override def to_s -> String = "Ps"
+end
+class Q[T] < P[T]
+end
+class R[T] < Q[T]
+  override def tj -> String = "Rown"
+  override def to_s -> String = "Rs"
+end
+class E[T] < R[T]
+  override def tj -> String = "Eown"
+end
+def up(q: R[String]) -> P[String] = q
+def upq(q: R[String]) -> Q[String] = q
+rs = up(R.new("s"))
+es = up(E.new("s"))
+module Sc
+  extension Q[T <: Int]
+    def tj -> String = "Qext #{@v + 1}"
+    def to_s -> String = "Qsext #{@v + 1}"
+  end
+  extension R[T <: Int]
+    def tj -> String = "Rext #{@v + 1}"
+  end
+end
+using Sc
+def a(v: R[Int] | P[String]) -> String = v.tj
+def ai(v: R[Int] | P[String]) -> String = "#{v}"
+def c(v: Q[Int] | P[String]) -> String = v.tj
+def ci(v: Q[Int] | P[String]) -> String = "#{v}"
+puts R.new(1).tj, "#{R.new(1)}"
+puts a(rs), a(R.new(1)), ai(rs), ai(R.new(1))

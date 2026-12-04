@@ -1,0 +1,28 @@
+extension String
+  def g -> String = self
+end
+extension Array[T]
+  def g -> T = self[0]
+end
+def b(x: String | Array[Int] | Array[String]) -> Int | String = x.g
+r = b(["a"])
+puts r
+puts b([1]), b("z")
+def c(x: String | Array[Int] | Array[String]) -> String
+  y = x.g
+  if y.is_a?(Int)
+    "int #{y + 1}"
+  else
+    "str #{y.size}"
+  end
+end
+puts c(["abc"]), c([4]), c("zz")
+def d(x: Array[String] | Array[Int] | Nil) -> String
+  y = x&.g
+  case y
+  in Int then "int #{y + 1}"
+  in String then "str #{y.size}"
+  in Nil then "nil"
+  end
+end
+puts d(["abc"]), d([4]), d(nil)

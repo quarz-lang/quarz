@@ -1,0 +1,20 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T]
+  def tj -> String = "P"
+end
+class Q[T] < P[T]
+end
+class R[T] < Q[T]
+end
+extension Q[T <: Int]
+  def tj -> String = "Q #{@v + 1}"
+end
+def upp(q: R[String]) -> P[String] = q
+# R member finds Q's conditional ext; value R[String] typed P[String]
+def a(v: R[Int] | P[String]) -> String = v.tj
+# Q member; value of class R (R[String]) typed P[String]: class R is a Q
+def b(v: Q[Int] | P[String]) -> String = v.tj
+puts a(upp(R.new("s")))

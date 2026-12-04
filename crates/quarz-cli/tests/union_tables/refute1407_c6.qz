@@ -1,0 +1,18 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+class Q[T] < P[T]
+end
+def up(q: Q[String]) -> P[String] = q
+extension P[T]
+  def self.lab -> String = "P"
+end
+extension Q[T <: Int]
+  def self.lab -> String = "Qint"
+end
+def f(c: Type[Q[Int]] | Type[P[String]]) -> String = c.lab
+puts f(Q[Int]), f(P[String])
+c: Type[P[String]] = Q[String]
+puts f(c)

@@ -1,0 +1,46 @@
+enum Outcome[T, E]
+  variant Good(value: T)
+  variant Bad(error: E)
+  def desc -> String = "outcome"
+end
+def a(x: Outcome::Good[Int, String] | Outcome::Bad[Int, String]) -> String = x.desc
+def b(x: Outcome::Good[Int, String] | Outcome[String, String]) -> String = "#{x.desc} #{x}"
+g: Outcome[String, String] = Outcome::Bad.new("e")
+puts a(Outcome::Good.new(1)), b(g)
+module Sh
+  def sh -> String = "module default"
+end
+class C1
+  include Sh
+end
+class C2
+  include Sh
+  override def sh -> String = "c2"
+end
+def c(x: C2 | Sh) -> String = x.sh
+def d(x: C1 | C2) -> String = x.sh
+def e(xs: Array[C2 | Sh]) -> String = xs.map(&:sh).join(",")
+puts c(C1.new), c(C2.new), d(C2.new), e([C1.new, C2.new])
+module Gm[T]
+  def gm -> String = "gm"
+end
+class D1[T]
+  include Gm[T]
+  @v: T
+  def initialize(@v: T); end
+  override def gm -> String = "d1"
+end
+class D2[T] < D1[T]
+end
+extension D1[T]
+  def ex -> String = "d1ex"
+end
+extension Gm[T]
+  def gx -> String = "gx"
+end
+def f(x: D1[Int] | Gm[String]) -> String = x.gm
+def h(x: D2[Int] | Gm[String]) -> String = x.gx
+def i(x: D2[Int] | D1[String]) -> String = x.ex
+def j(x: D2[Int] | D1[String]) -> String = "#{x.gm} #{x.gx} #{x}"
+puts f(D1.new(1)), h(D2.new(1)), i(D2.new(1)), j(D1.new("s"))
+def k(x: JSON::Value) -> String = x.to_s

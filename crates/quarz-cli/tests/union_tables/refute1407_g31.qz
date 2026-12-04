@@ -1,0 +1,12 @@
+enum Opt[T]
+  variant Som(v: T)
+  variant Non
+end
+extension Opt::Som[T]
+  def d -> String = "some"
+end
+extension Opt::Non[T]
+  def d -> String = "none"
+end
+def f(x: Opt::Som[Int] | Opt::Non[Int]) -> String = x.d
+puts f(Opt::Som[Int].new(v: 1)), f(Opt::Non[Int].new)

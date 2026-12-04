@@ -1,0 +1,18 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+class Q[T] < P[T]
+end
+def up(q: Q[String]) -> P[String] = q
+extension Q[T <: Int]
+  def ! -> Int = @v + 1
+end
+def f(v: Q[Int] | Nil) -> String
+  r = !v
+  r.to_s
+end
+def g(vs: Array[Q[Int] | P[String]]) -> Array[String] = vs.map { |v| (!v).to_s }
+puts f(Q.new(1))
+puts g([Q.new(1), P.new("x"), up(Q.new("s"))]).to_s
