@@ -3810,11 +3810,51 @@ impl<'src> Parser<'src> {
     fn parse_range_pattern(&mut self, lo: Option<Expr>, start: Span) -> PResult<Pattern> {
         let exclusive = self.at(&T::DotDotDot);
         self.bump();
+        // A bound after `..` is a literal (a number, a string, a symbol)
+        // or a constant, written as a path too (`M::MAX`, `::MAX`), as
+        // before `..` (decided 2026-12-04, #1418). Anything else on the
+        // line is one error below.
         let hi = if matches!(
             self.kind(),
-            T::Int { .. } | T::Float(_) | T::StringBegin(_) | T::Minus | T::Const(_)
+            T::Int { .. }
+                | T::Float(_)
+                | T::StringBegin(_)
+                | T::Symbol(_)
+                | T::Minus
+                | T::Const(_)
+                | T::ColonColon
         ) {
             Some(self.parse_unary()?)
+        } else if lo.is_none()
+            && !matches!(
+                self.kind(),
+                T::Newline
+                    | T::Eof
+                    | T::FatArrow
+                    | T::Pipe
+                    | T::Comma
+                    | T::RParen
+                    | T::RBracket
+                    | T::RBrace
+                    | T::Keyword(K::Then | K::If | K::Unless)
+            )
+        {
+            // Something else on the line after `..`: one error naming it
+            // (it is read as an expression, so the line goes on parsing).
+            let at = self.peek().span;
+            self.parse_unary()?;
+            let _ = self.error_at(
+                "a range pattern's bound is a literal (a number, a string, a symbol) or a constant (`in ..5`, `in ..MAX`)",
+                at,
+            );
+            return Ok(Pattern {
+                span: self.span_from(start),
+                kind: PatternKind::Range {
+                    lo,
+                    hi: None,
+                    exclusive,
+                },
+            });
         } else {
             None
         };

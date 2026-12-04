@@ -961,7 +961,6 @@ fn a_range_pattern_needs_a_bound() {
     for src in [
         "def w(s: Int) -> Int\n  case s\n  in .. then 1\n  else 0\n  end\nend\n",
         "def w(s: Int) -> Int\n  case s\n  in ... then 1\n  else 0\n  end\nend\n",
-        "def w(s: Int, hi: Int?) -> Int\n  case s\n  in ..hi\n    s + 1\n  else 0\n  end\nend\n",
         "def w(s: Int) -> Bool = s in ..\n",
         "def w(s: Int) -> Int\n  case s\n  in .. => y then y\n  else 0\n  end\nend\n",
         "def w(s: Int | String) -> Int\n  case s\n  in .. | \"q\" then 1\n  else 0\n  end\nend\n",
@@ -971,6 +970,20 @@ fn a_range_pattern_needs_a_bound() {
         assert!(out.contains(msg), "{src:?}: {out}");
         assert_eq!(out.matches("error:").count(), 1, "{src:?}: {out}");
     }
+    // Something else after `..` on the line (a local, a symbol, `self`,
+    // `true`, `+5`): one error, that a bound is a literal or a constant.
+    for bound in ["hi", "self", "true", "+5"] {
+        let src = format!("class C\n  def initialize; end\n  def w(s: Int, hi: Int?) -> Int\n    case s\n    in ..{bound} then 1\n    else 0\n    end\n  end\nend\n");
+        let out = common::diagnostics(&src).join("\n");
+        assert!(
+            out.contains("error: a range pattern's bound is a literal (a number, a string, a symbol) or a constant"),
+            "{bound}: {out}"
+        );
+        assert_eq!(out.matches("error:").count(), 1, "{bound}: {out}");
+    }
+    // A constant path, as before `..` (`::MAX` and `M::MAX`, #1427).
+    let out = common::diagnostics("module M\n  MAX = 9\nend\nMAX = 9\ndef w(s: Int) -> Int\n  case s\n  in ..::MAX then 1\n  in ..M::MAX then 2\n  else 0\n  end\nend\n").join("\n");
+    assert!(!out.contains("error:"), "{out}");
     // One bound is enough.
     for src in [
         "def w(s: Int) -> Int\n  case s\n  in ..5 then 1\n  in 9.. then 2\n  else 0\n  end\nend\n",
