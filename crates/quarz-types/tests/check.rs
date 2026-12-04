@@ -5999,14 +5999,59 @@ fn a_class_without_initialize_is_made_under_its_bounds() {
         "class Sh3[U <: Shareable]\n  include Shareable\n  def initialize; end\nend\ns = Sh3.new",
         "the type argument for `U` of `Sh3` is not yet known here",
     );
-    // A bound other than `Shareable`, undecided: not checked, as with an
-    // `initialize` (#1439); written outside it: refused, as before.
+    // A bound other than `Shareable`, undecided: refused there too, as
+    // with an `initialize` (#1439's (B)); written outside it: refused.
     let sp = "class Sp[T <: Comparable[T]]\n  def cmp(a: T, b: T) -> Int = 0\nend\n";
-    ok(&format!("{sp}s = Sp.new\np s.cmp(1, 2)"));
+    err(
+        &format!("{sp}s = Sp.new\np s.cmp(1, 2)"),
+        "the type argument for `T` of `Sp` is not yet known here, but it must be Comparable[T]",
+    );
     err(
         &format!("class NC\nend\n{sp}s = Sp[NC].new"),
         "type argument NC for `T` of `Sp` must be Comparable[NC]",
     );
+}
+
+#[test]
+fn an_undecided_bounded_argument_is_refused_where_it_is_made() {
+    // #1439 (decided 2026-12-05, (B)): an argument of a bounded parameter
+    // still undecided where the value is made is an error there, for every
+    // bound, as `Shareable` was: no check is left to a later use, which
+    // ran `<=>` on nil or on a class without it.
+    let span = "class Span[T <: Comparable[T]]\n  def initialize; end\n  def cmp(a: T, b: T) -> Int = a <=> b\nend\nclass NC\nend\n";
+    let unknown = "the type argument for `T` of `Span` is not yet known here, but it must be Comparable[T]: write it (as `Span[Int].new`)";
+    err(&format!("{span}s = Span.new\np s.cmp(nil, nil)"), unknown);
+    err(&format!("{span}s = Span.new\np s.cmp(1, 2)"), unknown);
+    // Written, or stated by the expected type (#1471): decided where made.
+    ok(&format!(
+        "{span}s = Span[Int].new\np s.cmp(1, 2)\nt: Span[Int] = Span.new\np t.cmp(1, 2)"
+    ));
+    // A variant, its bounds its enum's (#1465): the same rule.
+    let bx = "enum Bx[T <: Comparable[T]]\n  variant Full(v: T)\n  variant Other(s: String)\n  def lt(a: T, b: T) -> Bool = a < b\nend\nclass NC\nend\n";
+    err(
+        &format!("{bx}x = Bx::Other.new(\"s\")\np x.lt(NC.new, NC.new)"),
+        "the type argument for `T` of `Bx::Other` is not yet known here, but it must be Comparable[T]: write it (as `Bx::Other[Int].new`)",
+    );
+    ok(&format!(
+        "{bx}x: Bx[Int] = Bx::Other.new(\"s\")\np x.lt(1, 2)\ny = Bx::Full.new(1)"
+    ));
+    // A class of several parameters: one error for the construction,
+    // naming each undecided bounded parameter, a placeholder for each.
+    let two = "class Two[A <: Comparable[A], B <: Shareable]\n  def initialize; end\nend\n";
+    let errors = diagnostics(&format!("{two}t = Two.new"));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].contains("the type arguments for `A` and `B` of `Two` are not yet known here, but `A` must be Comparable[A] and `B` must be Shareable: write the type arguments (as `Two[Int, Int].new`)"),
+        "{errors:?}"
+    );
+    let one = "class One[A, B <: Shareable]\n  def initialize; end\nend\n";
+    err(
+        &format!("{one}t = One.new"),
+        "the type argument for `B` of `One` is not yet known here, but it must be Shareable: write the type arguments (as `One[Int, Int].new`)",
+    );
+    ok(&format!(
+        "{two}t = Two[Int, String].new\n{one}u = One[Bool, Int].new"
+    ));
 }
 
 #[test]
