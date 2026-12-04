@@ -875,13 +875,25 @@ stricter, not unsound.
   that was not, captured by a task; `self` leaving `initialize` to a
   task before its last field assignment, quarz#1423:
   `targets/task_init_escape_1423.qz`). Told from the standard library's
-  declarations, not by name: a program one of whose expressions has a
-  type naming a built-in class with a type parameter bounded by
-  `Shareable` (today `Task`, `Channel`, `Atom`, with the classes inside
-  them: `Task::Local`, a channel's selector), or that calls a method
-  taking a `shareable` procedure or block (`Task.spawn`,
-  `Task.blocking`, a scope's `spawn`, `Signal.trap`). What would bring
-  them back: a model of `Shareable` and of what crosses to a task.
+  declarations, not by name. The task classes are the built-in classes
+  with a type parameter bounded by `Shareable` (today `Task`,
+  `Channel`, `Atom`, `Task::Local`). A program has tasks when one of
+  its expressions has a type naming a task class, or when a call's
+  target (an entry of a union call's table too, where a block checked
+  once for each member records one check's target only) is a method of
+  a task class, is a method of the prelude with a `shareable`
+  procedure in a parameter's or its block's type, or gives a value of
+  a task class. That is more than
+  the programs that start one: `Task.spawn`, `Task.blocking`, a
+  scope's `spawn`, `Signal.trap` (a `shareable` block), `Task.timeout`
+  (its block runs in a child task, and is not `shareable`), but also
+  `Task.sleep`, `Task.scope` without a `spawn` and `Channel.select`,
+  which start none. Not a program with tasks: one whose own method
+  has a `shareable` parameter (its body, in the tree, starts a task
+  only through one of the above), one that only names a task class in
+  a declaration nothing uses, or a class inside one without a bounded
+  parameter (`rescue Task::Timeout`). What would bring them back: a
+  model of `Shareable` and of what crosses to a task.
   Without tasks (design §23): the Shareable and capture rules (a
   `shareable` procedure's captures by value, never assigned) are the
   Rust checker's, taken as given (a program it refuses for them is out
@@ -956,7 +968,7 @@ stricter, not unsound.
   inheriting class), a parameter's default, a `super` target's alias,
   an extension's method (`name@ext<k>`, a method of the extended
   class), a top-level function (`name@fn` in each class right below
-  `Object`, where nothing reads `self`), a task's or a lambda's body,
+  `Object`, where nothing reads `self`), a lambda's body,
   a block given to a built-in (a loop at the declared block type), a
   generic class's method (once, its parameters abstract, a call on a
   bounded parameter's value resolved on the bound).

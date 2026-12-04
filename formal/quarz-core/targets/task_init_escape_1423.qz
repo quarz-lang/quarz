@@ -1,4 +1,4 @@
-# expect: out of range: a program with tasks: a value of Channel
+# expect: out of range: a program with tasks: a value of Task
 # quarz#1423: `self` leaves `initialize` through a method of another
 # class, which spawns a task; `initialize` then assigns the immutable
 # field again, and the task, which narrowed `@x` to an `A`, calls `take`
