@@ -141,6 +141,33 @@ not fix the arguments but for `Object` arguments of covariant
 parameters (docs/02 §7: the Rust checker rejects the rest too, as it
 does `is_a?(C)` of a generic class without arguments).
 
+The test of the class alone (`Expr.isC e d`, design §28): the test the
+run time makes for an entry of a union call's table (quarz#1344), true
+when the value is an object of class `d` or of one below. No program
+writes it and the checker has nothing to allow in it (`d` a class of
+the program, not `Object`): what it tells of a value is what the class
+tells. Where it is true, each atom of the tested type becomes its meet
+with the class (`meetAtom`): itself if its class is below `d`; if `d`
+is below its class `c`, `d` with the arguments that make it that `c`
+(`Q[String]` for a `P[String]`, `class Q[T] < P[T]`: each parameter of
+`d` read off the first argument of `c` that `d` passes it to as it is,
+`c`'s parameters being invariant, so that a `d` that is a `c[args]` has
+those arguments up to `≤` both ways); nothing if the classes are
+unrelated or the atom is a value class's (one inheritance chain: a
+value's class is below two classes only if one is below the other).
+The form is refused where the meet is not found so: a type parameter
+among the atoms, a variant parameter of `c`, a parameter of `d` that
+`c` does not get as it is (`class D[T, U] < C[T]`, `class X[T] <
+Box[T?]`). Where it is false, the atoms whose class is not below `d`
+are left. So of a `Q[Int] | P[String]` tested against `Q`, the value is
+a `Q[Int] | Q[String]`: a call there is checked for both, which a
+method that suits every instance passes and one tied to the argument
+(`-> T`, a bound of a conditional extension, a parameter `x: T`) does
+not, unless the program uses the result as either. (Nothing is dropped
+for arguments that do not fit, `S < P[String]` against a `P[Int]`: the
+atom becomes `S`, which is sound, there being no such value, and only
+less exact.)
+
 The model's range for generics (a choice of the model, not a language
 rule): a superclass's arguments take no arguments themselves
 (`class IntBox < Box[Int]`, `class Pair[A, B] < Box[A]`,
@@ -291,16 +318,21 @@ stricter, not unsound.
   through its bound, `Box#inc` with a bound of its own (`T <: Int`),
   called on a `Box[Int]`, an `IntBox` and (refused) a `Box[String]`, `data` types `DPt` and `DEq` (the latter with its
   own `==`), an enum `Sh` with variants `Ci` and `Pt`, a built-in `Arr[out T]`
-  and `Tup2[out A, out B]` below `Arr[A | B]`; one program in
+  and `Tup2[out A, out B]` below `Arr[A | B]`, `SBox[T] < Box[T]` with
+  `sget -> T` and `one -> Int`; one program in
   four with a generated `initialize` assigning a field and calling
   `super` in some order, one in four opening with uses of the boxes:
   boxes of either argument assigned to the box locals, what they give
-  assigned to an `Int` local, tests of them; one in four a variance
+  assigned to an `Int` local, tests of them; one in eight a variance
   scenario: boxes, cells and sinks seen through a wider argument, called,
   written and given blocks through it, read back at the narrow one, and
   holders made with an argument within the bound or not, `== nil`
   tests of data values, and `case/in` on an enum covering one variant or
-  both),
+  both; one in eight a test of the class alone: an `SBox[Str]` read as
+  a `Box[Str]` into an `SBox[Int] | Box[Str] | nil`, tested against
+  `SBox`, then called or read as the meet, as `SBox[Int]` alone, or on
+  the false side (each shape's verdict is also pinned by a `#guard` in
+  Fuzz.lean)),
   runs those `check` accepts,
   and fails on one that gets stuck: a quick check of rule changes before
   their proofs are redone. With `≤` made to ignore the type arguments it
@@ -315,7 +347,11 @@ stricter, not unsound.
   the elements bringing no target into its true side (an array of
   `Int`s, made at `Arr[Int | Str]`, read as an `A` after a test against
   `Arr[Int | Float]`: the fuzz's arrays are known by an empty one's
-  type, one element type's, a pair's or the one asked for, at random).
+  type, one element type's, a pair's or the one asked for, at random),
+  and with the test of the class alone dropping an atom of a class
+  above the tested one instead of taking its meet (the `SBox[Str]`
+  held as a `Box[Str]`, read as an `SBox[Int]` after the test of
+  `SBox`).
 - `./conformance.sh` turns what `quarz check --tree` prints (docs/05 §1)
   into QCore and checks it with the model, for `corpus/` (in range by
   design) and every fixture and example (mostly out of range for now).

@@ -797,4 +797,183 @@ theorem hasTy_keep (hwf : WfClasses P.classes) {s : Store} {v : Value} {t : Ty} 
   subst hba
   exact ⟨_, ha, _, List.mem_filter.mpr ⟨hb, by simp [Ty.keep]⟩, hab⟩
 
+/-! ### The test of the class alone (`Expr.isC`: a union call's table)
+
+Nothing of the test is left to the checker to allow: what it tells of a
+value is what the class tells. A value of class `cu` below `d`, of an
+atom `c[bs]` of the static type, is of that atom if `c` is below `d`;
+if `d` is below `c`, what `d` gives `c` is what the value's class gives
+`c` through `d` (`ancestorArgs_through`), so, `c`'s parameters being
+invariant, the value's arguments at `d` are, up to `≤` both ways, the
+ones `meetAtom` reads off `bs`. One inheritance chain (`ancestors_total`)
+leaves no third case: a value's class is below both `c` and `d` only if
+one is below the other. -/
+
+theorem argsLeWith_of_getElem {f : Atom → Atom → Bool} : ∀ (vs : List Variance) (xs ys : List Ty),
+    xs.length = ys.length →
+    (∀ (i : Nat) (x y : Ty), xs[i]? = some x → ys[i]? = some y →
+      ((vs[i]?).getD .inv).leWith f x y = true) →
+    argsLeWith f vs xs ys = true
+  | _, [], [], _, _ => by simp [argsLeWith]
+  | vs, x :: xs, y :: ys, hl, h => by
+    simp only [argsLeWith, Bool.and_eq_true]
+    refine ⟨?_, argsLeWith_of_getElem vs.tail xs ys (by simpa using hl) (fun i x' y' hx hy => ?_)⟩
+    · have := h 0 x y rfl rfl
+      cases vs <;> simpa using this
+    · have := h (i + 1) x' y' (by simpa using hx) (by simpa using hy)
+      cases vs <;> simpa using this
+  | _, [], _ :: _, hl, _ => by simp at hl
+  | _, _ :: _, [], hl, _ => by simp at hl
+
+/-- A class-only test true (through `σ`): the value is of its atom's meet
+with the class. -/
+theorem hasTy_meetCls_subst (hwf : WfClasses P.classes) {Λ : List Ty} {s : Store} (hw : WfStore P Λ s)
+    {v : Value} {σ : List Ty} {t : Ty} {d cu : Nat} {asu : List Ty}
+    (hok : meetOk P.classes t d = true) (hd0 : d ≠ 0) (hdl : d < P.classes.length)
+    (hv : s.hasTy P v (t.subst σ)) (hu : s.typeOf v = some (.cls cu asu))
+    (hsub : P.classes.subclass cu d = true) :
+    s.hasTy P v ((meetCls P.classes t d).subst σ) := by
+  rw [hasTy_iff] at hv ⊢
+  obtain ⟨u', hu', b', hb', hub⟩ := hv
+  rw [hu] at hu'; cases hu'
+  refine ⟨_, hu, ?_⟩
+  obtain ⟨b, hb, hbb'⟩ := Ty.mem_subst.mp hb'
+  obtain ⟨hcu, hasuc, hasul⟩ := typeOf_cls_wf hw hu
+  have hokb : (meetAtom P.classes d b).isSome = true := by
+    simp only [meetOk, List.all_eq_true] at hok; exact hok b hb
+  rw [ClassTable.subclass_iff] at hsub
+  -- What an atom of the meet gives, substituted.
+  have hin : ∀ m a a', meetAtom P.classes d b = some m → a ∈ m → a' ∈ Atom.subst σ a →
+      a' ∈ Ty.subst σ (meetCls P.classes t d) := fun m a a' hm ha ha' =>
+    Ty.mem_subst.mpr ⟨a, List.mem_flatMap.mpr ⟨b, hb, by rw [hm]; exact ha⟩, ha'⟩
+  cases b with
+  | param i => simp [meetAtom] at hokb
+  | cls c bs =>
+    simp at hbb'; subst hbb'
+    -- The value's class is below `c`, giving it arguments within `bs`.
+    obtain ⟨A, hA, hAle⟩ : ∃ A, P.classes.ancestorArgs cu asu c = some A ∧
+        argsLeWith (Atom.le P.classes []) (P.classes.variances c) A (Ty.substArgs σ bs) = true := by
+      rcases (Atom.le_cls_iff hwf cu asu c _).mp hub with ⟨rfl, hbs⟩ | h
+      · obtain ⟨A, hA⟩ := ClassTable.ancestorArgs_of_mem hwf cu asu 0 (ClassTable.root_mem_ancestors hwf cu hcu)
+        have hlen := ClassTable.ancestorArgs_length hwf cu asu 0 A hA hasul
+        have h0 : (((P.classes[0]?).map (·.params)).getD []) = [] := by
+          cases hk : P.classes[0]? with
+          | none => rfl
+          | some k => simp [hwf.rootParams k hk]
+        rw [h0] at hlen
+        have : A = [] := by cases A <;> simp_all
+        subst this
+        exact ⟨[], hA, by rw [hbs]; simp [argsLeWith]⟩
+      · exact h
+    have hc := ClassTable.ancestorArgs_mem hwf _ _ _ _ hA
+    by_cases hcd : P.classes.subclass c d = true
+    · -- `c` below `d`: the atom is kept.
+      exact ⟨_, hin [.cls c bs] (.cls c bs) _ (by simp [meetAtom, hcd]) (by simp) (by simp), hub⟩
+    by_cases hdc : P.classes.subclass d c = true
+    · -- `d` below `c`: the arguments read off `bs`.
+      have hcd' : P.classes.subclass c d = false := by simpa using hcd
+      obtain ⟨m, hm0⟩ := Option.isSome_iff_exists.mp hokb
+      have hm := hm0
+      simp only [meetAtom, hcd', hdc, if_true, Bool.false_eq_true, if_false] at hm
+      split at hm
+      case isFalse => cases hm
+      rename_i hinv
+      simp only [Option.bind_eq_some_iff] at hm
+      obtain ⟨ps, hps, hm⟩ := hm
+      split at hm
+      case isFalse => cases hm
+      rename_i hall
+      cases hm
+      refine ⟨_, hin _ _ _ hm0 (List.mem_singleton.mpr rfl) (List.mem_singleton.mpr rfl), ?_⟩
+      -- The value's arguments at `d`.
+      obtain ⟨τ, hτ⟩ := ClassTable.ancestorArgs_of_mem hwf cu asu d hsub
+      have hτl := ClassTable.ancestorArgs_length hwf cu asu d τ hτ hasul
+      rw [ClassTable.subclass_iff] at hdc
+      have hthr := ClassTable.ancestorArgs_through hwf cu asu d τ c A hτ hA hdc
+      have hsubst := ClassTable.ancestorArgs_subst P.classes τ hps
+      rw [substArgs_selfArgs P.classes hτl, hthr] at hsubst
+      cases hsubst
+      rw [Atom.le_cls_iff hwf]
+      refine Or.inr ⟨τ, hτ, argsLeWith_of_getElem _ _ _ ?_ ?_⟩
+      · simp [Ty.substArgs_eq_map, hτl, ClassTable.variances]
+      · intro i x y hx hy
+        have hi : i < (P.classes.variances d).length := by
+          have := (List.getElem?_eq_some_iff.mp hx).1
+          simpa [ClassTable.variances, hτl] using this
+        simp only [List.all_eq_true, List.mem_range] at hall
+        have hsome := hall i hi
+        obtain ⟨z, hz⟩ := Option.isSome_iff_exists.mp hsome
+        simp only [Option.bind_eq_some_iff] at hz
+        obtain ⟨j, hj, hbj⟩ := hz
+        obtain ⟨hjl, hpj, _⟩ := List.findIdx?_eq_some_iff_getElem.mp hj
+        simp only [decide_eq_true_eq] at hpj
+        -- `y` is `z` substituted.
+        have hy' : y = Ty.subst σ z := by
+          simp only [Ty.substArgs_eq_map, List.getElem?_map, List.getElem?_range hi,
+            Option.map_some, hj, Option.bind_some, hbj, Option.getD_some] at hy
+          exact (Option.some.inj hy).symm
+        subst hy'
+        -- What `d` gives `c` at `j` is the value's argument `i`.
+        have hAj : (Ty.substArgs τ ps)[j]? = some x := by
+          rw [Ty.substArgs_eq_map, List.getElem?_map, List.getElem?_eq_getElem hjl, hpj]
+          simp [Ty.subst, Atom.subst, hx]
+        have hbj' : (Ty.substArgs σ bs)[j]? = some (Ty.subst σ z) := by
+          rw [Ty.substArgs_eq_map, List.getElem?_map, hbj]; rfl
+        have hle := argsLeWith_getElem hAle hAj hbj'
+        have hvj : ((P.classes.variances c)[j]?).getD .inv = .inv := by
+          cases hv : (P.classes.variances c)[j]? with
+          | none => rfl
+          | some w =>
+            have := List.all_eq_true.mp hinv w (List.mem_of_getElem? hv)
+            cases w <;> simp_all
+        rw [hvj] at hle
+        simp only [Variance.leWith, Bool.and_eq_true] at hle
+        cases ((P.classes.variances d)[i]?).getD .inv <;> simp [Variance.leWith, hle.1, hle.2]
+    · -- Unrelated classes: no value's class is below both.
+      exfalso
+      rcases ClassTable.ancestors_total hwf cu c d hc hsub with h | h
+      · exact hdc ((ClassTable.subclass_iff _ _).mpr h)
+      · exact hcd ((ClassTable.subclass_iff _ _).mpr h)
+  | _ => simp at hbb'; subst hbb'; simp [Atom.le] at hub
+
+/-- A class-only test false (through `σ`): the value is of an atom whose
+class is not below the class (`d` not `Object`, which the value classes'
+values are of too). -/
+theorem hasTy_notBelow_subst (hwf : WfClasses P.classes) {s : Store} {v : Value} {σ : List Ty} {t : Ty}
+    {d : Nat} {u : Atom} (hd0 : d ≠ 0)
+    (hv : s.hasTy P v (t.subst σ)) (hu : s.typeOf v = some u)
+    (hno : ∀ cu asu, u = .cls cu asu → P.classes.subclass cu d = false) :
+    s.hasTy P v ((notBelow P.classes t d).subst σ) := by
+  rw [hasTy_iff] at hv ⊢
+  obtain ⟨u', hu', b', hb', hub⟩ := hv
+  rw [hu] at hu'; cases hu'
+  obtain ⟨b, hb, hbb'⟩ := Ty.mem_subst.mp hb'
+  refine ⟨u, hu, b', Ty.mem_subst.mpr ⟨b, List.mem_filter.mpr ⟨hb, ?_⟩, hbb'⟩, hub⟩
+  cases b with
+  | cls c bs =>
+    simp at hbb'; subst hbb'
+    simp only [Bool.not_eq_true']
+    cases hcd : P.classes.subclass c d with
+    | false => rfl
+    | true =>
+      exfalso
+      rw [ClassTable.subclass_iff] at hcd
+      -- `c` is not `Object` (`d` is not, and is above it).
+      have hc0 : c ≠ 0 := by
+        rintro rfl
+        rw [ClassTable.ancestors_zero hwf] at hcd
+        simp at hcd; exact hd0 hcd
+      cases u with
+      | cls cu asu =>
+        rcases (Atom.le_cls_iff hwf cu asu c _).mp hub with ⟨rfl, _⟩ | ⟨A, hA, _⟩
+        · exact hc0 rfl
+        · have h1 := ClassTable.ancestorArgs_mem hwf _ _ _ _ hA
+          have h2 := ClassTable.ancestors_trans hwf cu c d h1 hcd
+          have := hno cu asu rfl
+          rw [(ClassTable.subclass_iff _ _).mpr h2] at this
+          cases this
+      | param i => simp at hu
+      | _ => simp [Atom.le] at hub; exact hc0 hub.1
+  | _ => rfl
+
 end QuarzCore

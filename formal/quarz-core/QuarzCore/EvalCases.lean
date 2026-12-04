@@ -2852,8 +2852,44 @@ theorem eval_succ : EvalGood P orc (n + 1) := by
     cases u <;> cases a <;> first
       | exact tail _ (isA_test hwf hw1 hv1 hu hver)
       | exact tail _ rfl
+  | isC he hout hok =>
+    rename_i e o' Δ d
+    simp only [eval]
+    refine (ih.eval _ _ _ _ fr s Λ ws rfl he hw hf hs).bindEq
+      (evalW_mono (by simp [Expr.assigned])) ?_
+    intro v s1 Λ1 hr hw1 he1 hf1 hv1 ho1 _ _
+    obtain ⟨Δ', hΔ, hs1⟩ := ho1
+    rw [hout] at hΔ; cases hΔ
+    obtain ⟨u, hu, _⟩ := hasTy_iff.mp hv1
+    simp only [hu]
+    have hval : ∀ p, e.path? = some p → PathVal c.prog fr s1 p v := fun p hp => by
+      obtain ⟨rfl, h⟩ := eval_read hp hr; exact h
+    simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq] at hok
+    obtain ⟨⟨hd0, hdl⟩, hmeet⟩ := hok
+    -- The run-time test is of the class alone: what it tells is what
+    -- the class tells (`meetCls`, `notBelow`).
+    have tail : ∀ bres : Bool,
+        (bres = true → ∃ cu asu, u = .cls cu asu ∧ c.prog.classes.subclass cu d = true) →
+        (bres = false → ∀ cu asu, u = .cls cu asu → c.prog.classes.subclass cu d = false) →
+        Post c.prog c (testOut c e Δ (meetCls c.ct · d) (notBelow c.ct · d)) fr ws Λ s
+          (evalW fr (.isC e d)) (.ok (.bool bres) s1) := by
+      intro bres hT hF
+      obtain ⟨h1, h2, h3⟩ := testOut_ok (b := bres) hwf rfl hs1 hf1 hw1 hval
+        (fun p t hp hpt ht hb => by
+          obtain ⟨cu, asu, rfl, hsub⟩ := hT hb
+          have hm : meetOk c.prog.classes t d = true := by
+            simpa [hp, hpt, Ctx.ct] using hmeet
+          exact hasTy_meetCls_subst hwf hw1 hm hd0 hdl ht hu hsub)
+        (fun _ t _ _ ht hb => hasTy_notBelow_subst hwf hd0 ht hu (hF hb))
+      exact ⟨Λ1, hw1, he1.monoW (evalW_mono (by simp [Expr.assigned])), hf1,
+        by rw [testOut_ty]; exact hasTy_lit_bool, h1,
+        fun h => h2 (by rwa [truthy_bool] at h), fun h => h3 (by rwa [truthy_bool] at h)⟩
+    cases u with
+    | cls cu asu =>
+      exact tail _ (fun h => ⟨cu, asu, rfl, h⟩) (fun h _ _ heq => by cases heq; exact h)
+    | _ => exact tail false (by simp) (fun _ _ _ heq => by cases heq)
   | testDead he hout hform =>
-    rcases hform with rfl | ⟨a, rfl⟩ | rfl | rfl | rfl | rfl <;>
+    rcases hform with rfl | ⟨a, rfl⟩ | ⟨d, rfl⟩ | rfl | rfl | rfl | rfl <;>
     · simp only [eval]
       refine (ih.eval _ _ _ _ fr s Λ ws rfl he hw hf hs).bind
         (evalW_mono (by simp [Expr.assigned])) ?_

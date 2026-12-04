@@ -402,20 +402,6 @@ theorem fieldAt?_at (hwf : WfClasses P.classes) {k : Nat} (hk : k < P.classes.le
   obtain ⟨_, _, hmin⟩ := List.findIdx?_eq_some_iff_getElem.mp hidx
   simpa using hmin j hj
 
-/-- A class's own parameters, given arguments, are those arguments. -/
-theorem substArgs_selfArgs (ct : ClassTable) {k : Nat} {σ : List Ty}
-    (hl : σ.length = (((ct[k]?).map (·.params)).getD []).length) :
-    Ty.substArgs σ (ct.selfArgs k) = σ := by
-  apply List.ext_getElem?
-  intro i
-  rw [Ty.substArgs_getElem?]
-  simp only [ClassTable.selfArgs, List.getElem?_map, List.getElem?_range']
-  by_cases hi : i < σ.length
-  · have : i < (((ct[k]?).map (·.params)).getD []).length := hl ▸ hi
-    simp [this, Ty.subst, Atom.subst, List.getElem?_eq_getElem hi]
-  · have : ¬ i < (((ct[k]?).map (·.params)).getD []).length := hl ▸ hi
-    simp [this, List.getElem?_eq_none_iff.mpr (by omega : σ.length ≤ i)]
-
 /-- A field as the class `k` (an ancestor, given the arguments the object's
 class gives it) sees it, then with those arguments substituted, is the
 field as the object's class sees it. -/

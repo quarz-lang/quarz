@@ -230,6 +230,13 @@ theorem check_typed : ∀ {c : Ctx} {Γ : Env} {e : Expr} {o : Out}, check c Γ 
     · simp at h; subst h; exact .testDead (check_typed he) (by assumption) (by simp)
     · simp at h; obtain ⟨hv, rfl⟩ := h
       exact .isA (check_typed he) (by assumption) (by simp only [Bool.and_eq_true]; exact ⟨⟨hv.1, hv.2.1⟩, hv.2.2⟩)
+  | c, Γ, .isC e d, o, h => by
+    simp [check] at h
+    obtain ⟨oe, he, h⟩ := h
+    split at h
+    · simp at h; subst h; exact .testDead (check_typed he) (by assumption) (by simp)
+    · simp at h; obtain ⟨hv, rfl⟩ := h
+      exact .isC (check_typed he) (by assumption) (by simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq]; exact ⟨⟨hv.1, hv.2.1⟩, hv.2.2⟩)
   | c, Γ, .eqNil e, o, h => by
     simp [check] at h
     obtain ⟨oe, he, h⟩ := h

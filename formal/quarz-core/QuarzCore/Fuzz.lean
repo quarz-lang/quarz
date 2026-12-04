@@ -22,7 +22,9 @@ and `set`; Sink[in T] with `put(x: T)`; IntOBox < OBox[Int], overriding
 `get`; AHold[T <: A] with `@v : T` and `ag`, calling `get` through the
 bound; data DPt(n: Int); data DEq whose `==` says yes to anything;
 enum Sh with variants Ci(r: Int) and Pt; Arr[out T], built in, and
-Tup2[out A, out B] below Arr[A | B] (a tuple type's class: design §24). -/
+Tup2[out A, out B] below Arr[A | B] (a tuple type's class: design §24);
+SBox[T] < Box[T], with `sget -> T` and `one -> Int` (the classes of a
+union call's table: design §28). -/
 def classes : ClassTable :=
   [⟨"Object", none, [], [], [], [], .cls⟩,
    ⟨"A", some 0, [⟨"a", [.int, .nil], false, none⟩, ⟨"v", [.str], true, none⟩], [], [], [], .cls⟩,
@@ -45,7 +47,8 @@ def classes : ClassTable :=
    ⟨"Proc0", some 0, [], [.co], [], [], .proc⟩,
    ⟨"Proc1", some 0, [], [.contra, .co], [], [], .proc⟩,
    ⟨"Arr", some 0, [], [.co], [], [], .builtin⟩,
-   ⟨"Tup2", some 20, [], [.co, .co], [[.param 0, .param 1]], [], .builtin⟩]
+   ⟨"Tup2", some 20, [], [.co, .co], [[.param 0, .param 1]], [], .builtin⟩,
+   ⟨"SBox", some 5, [], [.inv], [[.param 0]], [], .cls⟩]
 
 /-- The atoms of random types and `is_a?` tests (`Box` without its
 argument is ill formed: the checker rejects a test of it). -/
@@ -127,7 +130,11 @@ def methods : List Method :=
     ⟨9, "set", [("x", [.param 0])], [.param 0], none, [("x", [.param 0])],
       .seq (.setField "v" (.var "x" [.param 0])) (.var "x" [.param 0]), none⟩,
     ⟨9, "initialize", [("v", [.param 0])], [.nil], none, [("v", [.param 0])],
-      .setField "v" (.var "v" [.param 0]), none⟩ ]
+      .setField "v" (.var "v" [.param 0]), none⟩,
+    -- SBox#sget -> T (its signature tied to the class's argument);
+    -- SBox#one -> Int (right for every instance).
+    ⟨22, "sget", [], [.param 0], none, [], .field "v" [.param 0], none⟩,
+    ⟨22, "one", [], [.int], none, [], .int 1, none⟩ ]
 
 /-- The top level's locals. -/
 def locals : List (String × Ty) :=
@@ -143,7 +150,8 @@ def locals : List (String × Ty) :=
    ("sh", [.cls 15 []]), ("cc", [.cls 16 []]), ("ex", [.cls 0 []]),
    ("pf", [.cls 18 [[.nil]]]), ("pg", [.cls 19 [[.int], [.int, .nil]]]),
    ("xs", [.cls 20 [[.int]], .nil]), ("ys", [.cls 20 [[.int, .nil]], .nil]),
-   ("ua", [.cls 20 [[.int, .str]], .cls 1 [], .nil])]
+   ("ua", [.cls 20 [[.int, .str]], .cls 1 [], .nil]),
+   ("ub", [.cls 22 [[.int]], .cls 5 [[.str]], .nil])]
 
 def genTy : Gen Ty := do
   let n ← Gen.choose Nat 0 3 (by omega)
@@ -155,6 +163,43 @@ def genTy : Gen Ty := do
 def genAtom : Gen Atom := Gen.elements atoms (by decide)
 
 def genVar : Gen String := Gen.elements (locals.map (·.1)) (by decide)
+
+/-- A union call's table tested by the class alone (design §28): an `SBox[Int] |
+Box[Str]` holding an `SBox[Int]` or an `SBox[Str]` (which is a `Box[Str]`),
+tested against `SBox`. Where the test is true the value is an `SBox[Int] |
+SBox[Str]`: `one` is right for both (accepted); `sget` gives an `Int | Str`
+(rejected where an `Int` is wanted, accepted as an `Object`); the read as an
+`SBox[Int]` alone is rejected (the `SBox[Str]` gets there). Where it is
+false the value is a `Box[Str]` or `nil`. -/
+def genClassTest : Gen Expr := do
+  -- (An assignment narrows the local to the value's type: the
+  -- `SBox[Str]` gets there through a read as a `Box[Str]`, and the
+  -- union through a branch or a built-in call.)
+  let viaBs (e : Expr) : Expr := .seq (.assign "bs" e) (.assign "ub" (.var "bs" [.cls 5 [[.str]]]))
+  let mk ← Gen.elements [viaBs (.new 22 [[.str]] [.str "s"]), viaBs (.new 5 [[.str]] [.str "t"]),
+    .ite (.prim "b" [] [] [.bool]) (viaBs (.new 22 [[.str]] [.str "s"]))
+      (.assign "ub" (.new 22 [[.int]] [.int 1])),
+    .seq (.assign "bs" (.new 22 [[.str]] [.str "s"]))
+      (.assign "ub" (.prim "h" [] [] [.cls 22 [[.int]], .cls 5 [[.str]], .nil])),
+    .assign "ub" (.new 22 [[.int]] [.int 1])] (by simp)
+  let ub := Expr.var "ub" [.cls 22 [[.int]], .cls 5 [[.str]], .nil]
+  let meet : Ty := [.cls 22 [[.int]], .cls 22 [[.str]]]
+  let use ← Gen.elements
+    [Expr.ite (.isC ub 22) (.assign "k" (.call (.var "ub" meet) "one" [])) .nil,
+     .ite (.isC ub 22) (.assign "k" (.call (.var "ub" meet) "sget" [])) .nil,
+     .ite (.isC ub 22) (.assign "o" (.call (.var "ub" meet) "sget" [])) .nil,
+     .ite (.isC ub 22) (.assign "k" (.call (.var "ub" [.cls 22 [[.int]]]) "sget" [])) .nil,
+     .ite (.isC ub 22) (.assign "k" (.call (.var "ub" [.cls 22 [[.int]]]) "one" [])) .nil,
+     .ite (.isC ub 22) .nil (.ite (.isNil (.var "ub" [.cls 5 [[.str]], .nil])) .nil
+       (.assign "bs" (.var "ub" [.cls 5 [[.str]]]))),
+     .ite (.isC ub 22) .nil (.assign "x" (.var "ub" [.nil])),
+     -- (The superclass's test: everything but `nil` passes.)
+     .ite (.isC ub 5) (.assign "o" (.call (.var "ub" [.cls 22 [[.int]], .cls 5 [[.str]]]) "get" []))
+       (.assign "x" (.var "ub" [.nil])),
+     .ite (.isC ub 5) (.assign "k" (.call (.var "ub" [.cls 22 [[.int]], .cls 5 [[.str]]]) "get" [])) .nil,
+     -- (An unrelated class: no value passes; the true side is dead.)
+     .ite (.isC ub 1) .absurd .nil] (by simp)
+  return .seq mk use
 
 mutual
 
@@ -293,6 +338,9 @@ partial def genTest (d : Nat) : Gen Expr := do
   let r := Expr.var x t
   Gen.frequency (pure r)
     [(2, pure r), (2, pure (.isNil r)), (2, do return .isA r (← genAtom)), (2, pure (.eqNil r)),
+     -- A test of the class alone (of `Object`, of a class that is none:
+     -- rejected).
+     (1, do return .isC r (← Gen.elements [0, 1, 2, 5, 6, 15, 16, 20, 22, 40] (by decide))),
      (1, pure (.neNil r)), (1, pure (.eqTrue r)), (1, pure (.eqFalse r)),
      (2, do return .not (← genTest d)), (1, do return .and (← genTest d) (← genTest d)),
      (1, do return .or (← genTest d) (← genTest d)), (1, genExpr d)]
@@ -342,6 +390,17 @@ partial def genBox : Nat → Gen Expr
        (1, pure (.call (.var "bs" [.cls 5 [[.str]]]) "put" [.str "q"])),
        (1, pure (.call (.var "bs" [.cls 5 [[.str]]]) "put" [.int 1])),
        (1, pure (.var "x" [.int, .nil])), (1, pure (.var "bi" [.cls 5 [[.int]], .nil])),
+       -- A union call's table tested by the class alone (`genClassTest`).
+       (2, genClassTest),
+       -- Of an `Object`: an `A` if of class `A`; no meet with a generic
+       -- class (rejected). Of an array or an `A`: the array is dropped.
+       (1, pure (.seq (.assign "y" (.new 2 [] [.nil, .str "w"])) (.seq (.assign "o" (.var "y" [.cls 0 []]))
+         (.ite (.isC (.var "o" [.cls 0 []]) 1) (.assign "y" (.var "o" [.cls 1 []])) .nil)))),
+       (1, pure (.seq (.assign "bi" (.new 5 [[.int]] [.int 1])) (.seq (.assign "o" (.var "bi" [.cls 0 []]))
+         (.ite (.isC (.var "o" [.cls 0 []]) 5) (.assign "bi" (.var "o" [.cls 5 [[.int]]])) .nil)))),
+       (1, pure (.seq (.assign "ua" (.prim "arr" [] [] [.cls 20 [[.int, .str]]]))
+         (.ite (.isC (.var "ua" [.cls 20 [[.int, .str]], .cls 1 [], .nil]) 1)
+           (.assign "y" (.var "ua" [.cls 1 []])) (.var "ua" [.cls 20 [[.int, .str]], .nil])))),
        (1, pure (.assign "p" (.new 7 [[.int], [.str]] [.int 1, .str "a"]))),
        (1, pure (.assign "p" (.call (.call (.var "p" [.cls 7 [[.int], [.str]]]) "swap" []) "swap" []))),
        (1, pure (.assign "p" (.call (.var "p" [.cls 7 [[.int], [.str]]]) "swap" []))),
@@ -519,5 +578,56 @@ def program (body : Expr) (init : Expr := .seq (.setField "c" (.var "c" [.int]))
   ⟨classes, methods ++ [⟨4, "initialize", [("c", [.int])], [.nil], none, [("c", [.int]), ("k", [.int])], init, none⟩,
     ⟨4, "get", [], [.int], none, [], .field "c" [.int], none⟩],
     ⟨0, "<main>", [], [.nil, .bool, .int, .str, .cls 0 []], none, locals, body, none⟩, [], [20, 21]⟩
+
+/-! The shapes of the test of the class alone above, each with the
+verdict it must get (the random run says only that none gets stuck): an
+`SBox[Str]` held in an `SBox[Int] | Box[Str] | nil`. -/
+section ClassTest
+private def ubT : Ty := [.cls 22 [[.int]], .cls 5 [[.str]], .nil]
+private def ubMeet : Ty := [.cls 22 [[.int]], .cls 22 [[.str]]]
+-- (Read as a `Box[Str]` on the way: an assignment narrows a local to the
+-- value's type, and the test must see the union's member.)
+private def ubProg (use : Expr) : Program :=
+  program (.seq (.assign "bs" (.new 22 [[.str]] [.str "s"]))
+    (.seq (.ite (.prim "b" [] [] [.bool]) (.assign "ub" (.var "bs" [.cls 5 [[.str]]]))
+      (.assign "ub" (.new 22 [[.int]] [.int 1]))) use))
+-- `one` suits every `SBox`: accepted, and it runs.
+#guard (ubProg (.ite (.isC (.var "ub" ubT) 22) (.assign "k" (.call (.var "ub" ubMeet) "one" [])) .nil)).check
+#guard match run (ubProg (.ite (.isC (.var "ub" ubT) 22) (.assign "k" (.call (.var "ub" ubMeet) "one" [])) .nil))
+    oracle 100 with
+  | .ok (.int 1) _ => true | _ => false
+-- (The union is what the test sees: its narrowing to `SBox[Int]` alone
+-- by an assignment would make the read below right.)
+#guard (program (.seq (.assign "ub" (.new 22 [[.int]] [.int 1])) (.ite (.isC (.var "ub" ubT) 22)
+  (.assign "k" (.call (.var "ub" [.cls 22 [[.int]]]) "sget" [])) .nil))).check
+-- `sget` gives an `Int | Str`: not where an `Int` is wanted.
+#guard !(ubProg (.ite (.isC (.var "ub" ubT) 22) (.assign "k" (.call (.var "ub" ubMeet) "sget" [])) .nil)).check
+#guard (ubProg (.ite (.isC (.var "ub" ubT) 22) (.assign "o" (.call (.var "ub" ubMeet) "sget" [])) .nil)).check
+-- The read as an `SBox[Int]` alone (what the test of `SBox[Int]` would
+-- have claimed): rejected, whichever method is called.
+#guard !(ubProg (.ite (.isC (.var "ub" ubT) 22)
+  (.assign "k" (.call (.var "ub" [.cls 22 [[.int]]]) "sget" [])) .nil)).check
+#guard !(ubProg (.ite (.isC (.var "ub" ubT) 22)
+  (.assign "k" (.call (.var "ub" [.cls 22 [[.int]]]) "one" [])) .nil)).check
+-- The false side: a `Box[Str]` or `nil`, not `nil` alone.
+#guard (ubProg (.ite (.isC (.var "ub" ubT) 22) .nil (.ite (.isNil (.var "ub" [.cls 5 [[.str]], .nil])) .nil
+  (.assign "bs" (.var "ub" [.cls 5 [[.str]]]))))).check
+#guard !(ubProg (.ite (.isC (.var "ub" ubT) 22) .nil (.assign "x" (.var "ub" [.nil])))).check
+-- The superclass's test: both members pass, `nil` is left.
+#guard (ubProg (.ite (.isC (.var "ub" ubT) 5)
+  (.assign "o" (.call (.var "ub" [.cls 22 [[.int]], .cls 5 [[.str]]]) "get" []))
+  (.assign "x" (.var "ub" [.nil])))).check
+#guard !(ubProg (.ite (.isC (.var "ub" ubT) 5)
+  (.assign "k" (.call (.var "ub" [.cls 22 [[.int]], .cls 5 [[.str]]]) "get" [])) .nil)).check
+-- An unrelated class: the true side is dead.
+#guard (ubProg (.ite (.isC (.var "ub" ubT) 1) .absurd .nil)).check
+-- `Object`, a class that is none, a generic class from `Object`: no test.
+#guard !(ubProg (.isC (.var "ub" ubT) 0)).check
+#guard !(ubProg (.isC (.var "ub" ubT) 40)).check
+#guard !(ubProg (.seq (.assign "bi" (.new 5 [[.int]] [.int 1])) (.seq (.assign "o" (.var "bi" [.cls 0 []]))
+  (.isC (.var "o" [.cls 0 []]) 5)))).check
+#guard (ubProg (.seq (.assign "y" (.new 2 [] [.nil, .str "w"])) (.seq (.assign "o" (.var "y" [.cls 0 []]))
+  (.ite (.isC (.var "o" [.cls 0 []]) 1) (.assign "y" (.var "o" [.cls 1 []])) .nil)))).check
+end ClassTest
 
 end QuarzCore.Fuzz
