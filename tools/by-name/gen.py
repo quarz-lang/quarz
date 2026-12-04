@@ -20,6 +20,9 @@ compound assignment's reader and writer on an attribute and an index
 `.:name`, and `&.`. A multiple assignment's writer (`o.v, z = 1, 2`) is
 not generated: the checker refuses an attribute target there ("unsupported
 target in multiple assignment"), so that category has no accepted program.
+The `ext` shape (two extensions' `tot` on `Array[Int] | Array[String]`) is
+refused everywhere by design ("cannot tell at run time which `tot` to
+call"): it stays to show that refusal.
 """
 import os
 import sys
@@ -94,6 +97,51 @@ DEAD = [
 ]
 
 
+# Dead forms in a block checked once per type, where another check of the
+# block is live (#1391's review): the receiver's type varies, so the form
+# is never taken as dead, and a call by name in its arguments or block is
+# made. `foo` is an implicit call on `self` whose checks find different
+# methods (`P`'s and `Q`'s): a call by name, inside the argument (`ARG`) or
+# the block (`BLK`).
+VARIED_DECLS = '''class P
+  def foo -> String = "P"
+end
+class Q
+  def foo -> String = "Q"
+end
+type PQ = P | Q
+def onu(x: PQ, &b: PQ.() -> String) -> String = x.instance_exec(&b)
+class A
+  def take(n: String) -> String = "A:#{n}"
+  def blk(&b: () -> String) -> String = b.call
+end
+class B
+  def take(n: String) -> String = "B:#{n}"
+  def blk(&b: () -> String) -> String = b.call
+end
+'''
+
+# (name, the union's members in order, the values for i = 0 and 1)
+VARIED_UNIONS = [
+    ("a_nil", "Array[A] | Array[Nil]", "[A.new]", "[nil]"),
+    ("nil_a", "Array[Nil] | Array[A]", "[nil]", "[A.new]"),
+    ("a_b", "Array[A] | Array[B]", "[A.new]", "[B.new]"),
+    ("b_a", "Array[B] | Array[A]", "[B.new]", "[A.new]"),
+]
+
+# Dead forms on `x`, with `CALL` the call that would be dead.
+VARIED_FORMS = [
+    ("safe", "p x&.CALL"),
+    ("and", "p(x && x.CALL)"),
+    ("if", "if x\n        p x.CALL\n      end"),
+    ("nil_p", "p(x.nil? ? \"n\" : x.CALL)"),
+    ("unless", "unless x.nil?\n        p x.CALL\n      end"),
+    ("is_a", "if x.is_a?(A)\n        p x.CALL\n      end"),
+]
+
+VARIED_CALLS = [("arg", "take(foo)"), ("blk", "blk { foo }")]
+
+
 def main():
     out = sys.argv[1]
     os.makedirs(out, exist_ok=True)
@@ -109,6 +157,21 @@ def main():
             with open(os.path.join(out, f"{pname}__{sname}.qz"), "w") as f:
                 f.write(src)
             n += 1
+    for uname, union, a, b in VARIED_UNIONS:
+        for fname, form in VARIED_FORMS:
+            # (`&.` and `&&` read a value that may be nil: the unions with
+            # `Nil`; `is_a?` narrows `B` away.)
+            for cname, call in VARIED_CALLS:
+                stmt = form.replace("CALL", call)
+                src = VARIED_DECLS
+                src += f"def pk(i: Int) -> {union} = i == 0 ? {a} : {b}\n"
+                src += "[P.new, Q.new].each do |v|\n  pq: PQ = v\n  2.times do |i|\n"
+                src += "    puts onu(pq) {\n      pk(i).each do |x|\n"
+                src += f"      {stmt}\n"
+                src += "      end\n      \"done\"\n    }\n  end\nend\n"
+                with open(os.path.join(out, f"varied_{uname}__{fname}_{cname}.qz"), "w") as f:
+                    f.write(src)
+                n += 1
     for dname, body in DEAD:
         with open(os.path.join(out, f"dead__{dname}.qz"), "w") as f:
             f.write(DECLS + body)

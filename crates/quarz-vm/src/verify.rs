@@ -532,6 +532,26 @@ impl Interp {
     }
 }
 
+impl Interp {
+    /// A call the checker found never reached was made (`CallKind::Dead`,
+    /// #1333): reported as a violated fact is, and the program stops.
+    #[cold]
+    pub(crate) fn unreachable_call(&self, name: &str) {
+        self.flush();
+        let mut msg = format!(
+            "quarz: internal error: a call the checker found unreachable (`{name}`) was made; please report it with the program (#1333)\n"
+        );
+        for frame in self.capture_backtrace() {
+            msg.push_str("    from ");
+            msg.push_str(&frame);
+            msg.push('\n');
+        }
+        use std::io::Write;
+        let _ = std::io::stderr().write_all(msg.as_bytes());
+        std::process::exit(101);
+    }
+}
+
 /// The instruction's kind, for messages.
 fn inst_name(inst: &Inst) -> String {
     let s = format!("{inst:?}");

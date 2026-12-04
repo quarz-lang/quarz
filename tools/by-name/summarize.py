@@ -94,7 +94,8 @@ def main():
             if r.get("kind") == "site"
         }
         lines_with_site = {(f, l) for (f, l, _, _, _) in sites}
-        calls = [r for r in rows if r.get("kind") == "call"]
+        calls = [r for r in rows if r.get("kind") == "call" and r.get("path") != "dead-reached"]
+        traps = [r for r in rows if r.get("kind") == "call" and r.get("path") == "dead-reached"]
         orphan = collections.Counter()
         for c in calls:
             # `file:line:in name`
@@ -102,7 +103,13 @@ def main():
             key = (parts[0], parts[1]) if len(parts) == 2 else ("", "")
             if key not in lines_with_site:
                 orphan[c.get("path", "")] += 1
+        made_dead = {
+            (r["file"], r["line"], r.get("col", ""), r["name"], r["why"])
+            for r in rows
+            if r.get("kind") == "trap"
+        }
         by_why = collections.Counter(s[4] for s in sites)
+        dead_why = collections.Counter(s[4] for s in made_dead)
         by_path = collections.Counter(c.get("path", "") for c in calls)
         print(f"  sites {len(sites)}: " + ", ".join(f"{k} {v}" for k, v in by_why.most_common()))
         print(
@@ -111,6 +118,15 @@ def main():
             + "; with no site at their frame's line: "
             + (", ".join(f"{k} {v}" for k, v in orphan.most_common()) or "0")
         )
+        print(
+            f"  never made (traps) {len(made_dead)}: "
+            + ", ".join(f"{k} {v}" for k, v in dead_why.most_common())
+        )
+        print(f"  never-reached calls reached: {len(traps)}")
+        if traps:
+            failed = True
+        for t in traps:
+            print(f"    {t.get('name')} on {t.get('class')} at {t.get('at')}")
         if part == "d" and outcomes:
             with_sites = {s[0] for s in sites}
             shapes = collections.defaultdict(collections.Counter)
@@ -123,6 +139,9 @@ def main():
                 print(f"    {shape}: " + ", ".join(f"{k} {v}" for k, v in sorted(c.items())) + note)
         for k, v in by_why.items():
             totals[k] += v
+        for k, v in dead_why.items():
+            totals[f"never made: {k}"] += v
+        totals["never-reached calls reached"] += len(traps)
         for k, v in orphan.items():
             totals[f"run-time only via {k} (calls)"] += v
         all_sites.extend((part,) + s for s in sorted(sites))

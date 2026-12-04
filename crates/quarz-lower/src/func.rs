@@ -781,11 +781,19 @@ impl<'a> FnBuilder<'a> {
     }
 
     fn emit(&mut self, inst: Inst) {
+        // (A call takes the pending reason a site noted, whatever the mode,
+        // and whether it is emitted or not: one left behind must not reach
+        // a later call of the same name.)
+        let pending = match inst {
+            Inst::Call { .. } => self.by_name.take(),
+            _ => None,
+        };
         if self.dead {
             return;
         }
+        let inst = self.never_reached(inst, &pending);
         if quarz_ir::by_name::reporting() || quarz_ir::by_name::strict() {
-            self.count_by_name(&inst);
+            self.count_by_name(&inst, pending);
         }
         let b = &mut self.func.blocks[self.cur as usize];
         b.insts.push(inst);
@@ -795,41 +803,153 @@ impl<'a> FnBuilder<'a> {
     /// Says why the next call by name of `name` is made (#1333's count): the
     /// site that chose `CallKind::Send` for node `id`.
     fn note_by_name(&mut self, id: u32, name: &str, why: crate::by_name::ByName) {
-        if quarz_ir::by_name::reporting() || quarz_ir::by_name::strict() {
-            self.by_name = Some((id, name.to_string(), why));
+        self.by_name = Some((id, name.to_string(), why));
+    }
+
+    /// `inst`, or, for a call by name (`Send`, a `.:name` or `&:name` with no
+    /// method) on a path never reached (`dead_call`: inside a dead call, or
+    /// the call its site found dead), a call that is never made
+    /// (`CallKind::Dead`, #1333). Only what is made by name changes: the
+    /// rest of the evaluation stays as it is (`x&.m` still gives nil, the
+    /// receiver of `raise(..).m` is still evaluated). Without a dead
+    /// reason the call stays by name, the safe side.
+    fn never_reached(
+        &mut self,
+        inst: Inst,
+        pending: &Option<(u32, String, crate::by_name::ByName)>,
+    ) -> Inst {
+        use crate::by_name::ByName;
+        let inside = self.lw.dead_depth > 0;
+        let dead_site = |b: &Option<(u32, String, ByName)>, name: &str| matches!(b, Some((_, n, ByName::DeadContext(_))) if n == name);
+        match inst {
+            Inst::Call {
+                dst,
+                kind: CallKind::Send(name),
+                recv,
+                args,
+                splat,
+                kw,
+                kw_splat,
+                block,
+                own_block,
+                moved,
+                kw_moved,
+                recv_classes,
+                recv_class_objects,
+                on_self,
+            } if inside || dead_site(pending, &name) => Inst::Call {
+                dst,
+                kind: CallKind::Dead(name),
+                recv,
+                args,
+                splat,
+                kw,
+                kw_splat,
+                block,
+                own_block,
+                moved,
+                kw_moved,
+                recv_classes,
+                recv_class_objects,
+                on_self,
+            },
+            Inst::MethodRef {
+                dst,
+                name,
+                method: None,
+                ..
+            } if inside => self.dead_value(dst, name),
+            Inst::SymbolProc {
+                dst,
+                name,
+                method: None,
+                ref among,
+                ..
+            } if inside && among.is_empty() => self.dead_value(dst, name),
+            inst => inst,
         }
+    }
+
+    /// A `.:name` or `&:name` with no method inside a dead call: a call
+    /// that is never made, into `dst`.
+    fn dead_value(&mut self, dst: Reg, name: u32) -> Inst {
+        Inst::Call {
+            dst,
+            kind: CallKind::Dead(self.const_str(name)),
+            recv: None,
+            args: Vec::new(),
+            splat: false,
+            kw: Vec::new(),
+            kw_splat: None,
+            block: None,
+            own_block: false,
+            moved: 0,
+            kw_moved: 0,
+            recv_classes: None,
+            recv_class_objects: None,
+            on_self: false,
+        }
+    }
+
+    /// Whether the call of node `id` (`call` where it is one) is never
+    /// reached, and why, by the checker's records: the one predicate. Its
+    /// receiver typed `Nothing` (its evaluation never ends: `x.m` with `x`
+    /// narrowed to `Nil` in `x && ...`, a dead call's block parameter);
+    /// `x&.m` with `x` typed `Nil`; or inside such a call, its arguments
+    /// and blocks (`dead_depth`; not its receiver, which is evaluated).
+    /// Not a node typed `Nothing` alone: a call of a method returning
+    /// `Nothing` is made. Not a node with no type recorded
+    /// (`ByName::Unchecked`): a checker that skipped a node by mistake must
+    /// not turn it into a trap.
+    fn dead_call(&self, id: u32, call: Option<&ast::Call>) -> Option<crate::by_name::Dead> {
+        use crate::by_name::Dead;
+        let _ = id;
+        // (The call's own reason first: a dead call is lowered with
+        // `dead_depth` raised, and is still counted as what made it dead.)
+        if let Some(call) = call {
+            // (Through `node_type`: a receiver the checks of a block typed
+            // differently, `Output::varied_types`, has no one type, and is
+            // never dead: dead in the last check is not dead in every one,
+            // and the record keeps the last check's type only.)
+            let recv = (call.recv.as_ref()).and_then(|r| self.node_type(r.id));
+            if recv.is_some_and(|t| t.is_nothing()) {
+                return Some(Dead::Recv);
+            }
+            if call.safe_nav && recv.is_some_and(|t| *t == self.world.nil()) {
+                return Some(Dead::SafeNil);
+            }
+        }
+        (self.lw.dead_depth > 0).then_some(Dead::Inside)
     }
 
     /// The category of a call by name of node `id` that its site says is
-    /// `why`: a call on a dead path (its node typed `Nothing`) is that
-    /// first, whatever made it by name. The one place that decides it.
+    /// `why`: a dead context first (`dead_call`), then an unchecked node,
+    /// whatever made it by name.
     fn by_name_category(&self, id: u32, why: crate::by_name::ByName) -> crate::by_name::ByName {
-        let dead = self.lw.dead_depth > 0
-            || (self.out.node_types.get(&id)).is_some_and(|t| t.is_nothing());
-        if dead {
-            crate::by_name::ByName::DeadContext
+        use crate::by_name::ByName;
+        if let Some(d) = self.dead_call(id, None) {
+            ByName::DeadContext(d)
+        } else if id != u32::MAX && !self.out.node_types.contains_key(&id) {
+            ByName::Unchecked
         } else {
             why
         }
     }
 
-    /// `why` for a call by name, unless its receiver is on a dead path
-    /// (typed `Nothing`: a block's parameter of a dead call, `x.m` with `x`
-    /// narrowed to `Nil` inside `x && ...`): a dead context.
+    /// `why` for a call by name, a dead context first, with the call's
+    /// receiver read too (`dead_call`).
     fn call_by_name_why(
         &self,
+        id: u32,
         call: &ast::Call,
         why: crate::by_name::ByName,
     ) -> crate::by_name::ByName {
-        // (`x&.m` on a receiver typed `Nil`: never made either.)
-        let recv = (call.recv.as_ref()).and_then(|r| self.out.node_types.get(&r.id));
-        let dead = self.lw.dead_depth > 0
-            || recv.is_some_and(|t| t.is_nothing())
-            || (call.safe_nav && recv.is_some_and(|t| *t == self.world.nil()));
-        if dead {
-            crate::by_name::ByName::DeadContext
-        } else {
-            why
+        match self.dead_call(id, Some(call)) {
+            Some(d) => crate::by_name::ByName::DeadContext(d),
+            None if (call.recv.as_ref()).is_some_and(|r| self.out.varied_types.contains(&r.id)) => {
+                crate::by_name::ByName::VariedReceiver
+            }
+            None => why,
         }
     }
 
@@ -838,12 +958,38 @@ impl<'a> FnBuilder<'a> {
     /// for `strict`. A call's pending reason is taken by the next call
     /// emitted, whichever it is (a site whose `Send` a table replaced
     /// leaves none behind).
-    fn count_by_name(&mut self, inst: &Inst) {
+    fn count_by_name(
+        &mut self,
+        inst: &Inst,
+        pending: Option<(u32, String, crate::by_name::ByName)>,
+    ) {
         use crate::by_name::ByName;
-        let pending = match inst {
-            Inst::Call { .. } => self.by_name.take(),
-            _ => None,
-        };
+        // A call made never made (`never_reached`): reported as a trap, with
+        // why it is dead, never as a site.
+        if let Inst::Call {
+            kind: CallKind::Dead(name),
+            ..
+        } = inst
+        {
+            let why = match pending {
+                Some((_, n, ByName::DeadContext(d))) if n == *name => ByName::DeadContext(d),
+                _ => ByName::DeadContext(crate::by_name::Dead::Inside),
+            };
+            if quarz_ir::by_name::reporting() {
+                let file = (self.lw.files.get(self.file as usize))
+                    .map(|f| f.name.clone())
+                    .unwrap_or_default();
+                quarz_ir::by_name::report(&[
+                    ("kind", "trap"),
+                    ("file", &file),
+                    ("line", &self.line.to_string()),
+                    ("col", &self.col.to_string()),
+                    ("name", name),
+                    ("why", why.as_str()),
+                ]);
+            }
+            return;
+        }
         let (name, why) = match inst {
             Inst::Call {
                 kind: CallKind::Send(name),
@@ -857,7 +1003,10 @@ impl<'a> FnBuilder<'a> {
             }
             Inst::MethodRef {
                 name, method: None, ..
-            } if self.lw.dead_depth > 0 => (self.const_str(*name), ByName::DeadContext),
+            } if self.lw.dead_depth > 0 => (
+                self.const_str(*name),
+                ByName::DeadContext(crate::by_name::Dead::Inside),
+            ),
             Inst::MethodRef {
                 name, method: None, ..
             } => (self.const_str(*name), ByName::MethodRef),
@@ -868,7 +1017,7 @@ impl<'a> FnBuilder<'a> {
                 ..
             } if among.is_empty() => {
                 let why = if self.lw.dead_depth > 0 {
-                    ByName::DeadContext
+                    ByName::DeadContext(crate::by_name::Dead::Inside)
                 } else {
                     ByName::SymbolProc
                 };
@@ -1744,6 +1893,20 @@ impl<'a> FnBuilder<'a> {
     }
 
     fn expr(&mut self, e: &'a Expr) -> Reg {
+        // (The receiver of a dead call is evaluated: lowered at the depth
+        // outside that call, `dead_receivers`.)
+        if let Some(&(id, outside)) = self.lw.dead_receivers.last() {
+            if id == e.id {
+                let inside = std::mem::replace(&mut self.lw.dead_depth, outside);
+                let r = self.expr_lined(e);
+                self.lw.dead_depth = inside;
+                return r;
+            }
+        }
+        self.expr_lined(e)
+    }
+
+    fn expr_lined(&mut self, e: &'a Expr) -> Reg {
         let saved = (self.line, self.col);
         self.line = self.line_of(e.span);
         if quarz_ir::by_name::reporting() || quarz_ir::by_name::strict() {
@@ -3139,16 +3302,20 @@ impl<'a> FnBuilder<'a> {
             });
             return dst;
         }
-        // (#1333's count: a call on a dead path, its node typed `Nothing`
-        // or never checked, makes what it holds a dead context.)
-        if quarz_ir::by_name::reporting() || quarz_ir::by_name::strict() {
-            let dead = (self.out.node_types.get(&e.id)).is_none_or(|t| t.is_nothing());
-            if dead {
-                self.lw.dead_depth += 1;
-                let r = self.call_inner(e, call);
-                self.lw.dead_depth -= 1;
-                return r;
+        // A call on a dead path (`dead_call`) makes what it holds, its
+        // arguments and blocks, a dead context too.
+        if self.dead_call(e.id, Some(call)).is_some() {
+            let outside = self.lw.dead_depth;
+            if let Some(r) = &call.recv {
+                self.lw.dead_receivers.push((r.id, outside));
             }
+            self.lw.dead_depth += 1;
+            let r = self.call_inner(e, call);
+            self.lw.dead_depth -= 1;
+            if call.recv.is_some() {
+                self.lw.dead_receivers.pop();
+            }
+            return r;
         }
         self.call_inner(e, call)
     }
@@ -4755,7 +4922,7 @@ impl<'a> FnBuilder<'a> {
         let varies = self.varies(e.id);
         let kind = match target {
             Some(CallTarget::Method { .. }) if self.dynamic_of(e.id) => {
-                let why = self.call_by_name_why(call, crate::by_name::ByName::Dynamic);
+                let why = self.call_by_name_why(e.id, call, crate::by_name::ByName::Dynamic);
                 self.note_by_name(e.id, &call.name, why);
                 CallKind::Send(call.name.clone())
             }
@@ -4983,7 +5150,7 @@ impl<'a> FnBuilder<'a> {
                 unreachable!()
             }
             None => {
-                let why = self.call_by_name_why(call, crate::by_name::ByName::Unresolved);
+                let why = self.call_by_name_why(e.id, call, crate::by_name::ByName::Unresolved);
                 self.note_by_name(e.id, &call.name, why);
                 CallKind::Send(call.name.clone())
             }

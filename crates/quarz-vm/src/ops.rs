@@ -19,6 +19,7 @@ pub enum CallOp<'a> {
     Method(MethodId),
     Send(&'a str),
     Refused(&'a str),
+    Dead(&'a str),
     Construct {
         class: ClassId,
         init: Option<MethodId>,
@@ -42,6 +43,7 @@ impl<'a> CallOp<'a> {
             CallKind::Method(m) => CallOp::Method(*m),
             CallKind::Send(name) => CallOp::Send(name),
             CallKind::Refused(name) => CallOp::Refused(name),
+            CallKind::Dead(name) => CallOp::Dead(name),
             CallKind::Construct { class, init } => CallOp::Construct {
                 class: *class,
                 init: *init,
@@ -346,6 +348,20 @@ impl Interp {
             // A call the checker refused: never made (#1333). A compile-time
             // run of the refused program records it and stops, with an end
             // no `rescue` catches; anywhere else it is an internal error.
+            // A call on a path the checker found never reached (#1333):
+            // reaching it is the checker's or the lowering's bug.
+            // A call on a path the checker found never reached (#1333):
+            // reaching it is the checker's or the lowering's bug, which the
+            // program must not go on past, nor rescue: it ends as a violated
+            // fact does (exit 101, no `ensure`), interpreted and compiled.
+            CallOp::Dead(name) => {
+                let _ = (pos, kw, block);
+                if quarz_ir::by_name::reporting() {
+                    self.count_by_name(&recv, name, "dead-reached");
+                }
+                self.unreachable_call(name);
+                return Err(self.err_runtime("unreachable"));
+            }
             CallOp::Refused(name) => {
                 let _ = (recv, pos, kw, block);
                 let in_static_run =

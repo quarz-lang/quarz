@@ -1,0 +1,27 @@
+# #1333: a call the checker's records show is never reached (its receiver
+# typed `Nothing`, `&.` on `Nil`, or inside such a call: its arguments and
+# blocks) is never made (`CallKind::Dead`); the evaluation around it is
+# unchanged, interpreted and compiled: `s&.size` on a `Nil` `s` is nil,
+# `s && s.size` is `s`, a method raising before `.size` raises.
+s: String? = nil
+if s.nil?
+  p s&.size
+  p(s && s.size)
+  p(s && s.each_char.map { |c| c.size })
+  t = s
+  p t&.upcase&.size
+end
+def fail(m: String) -> String
+  raise m
+end
+begin
+  p fail("boom").size
+rescue => e
+  p e.message
+end
+xs: Array[Int]? = nil
+if xs.nil?
+  p(xs && xs.map(&:abs))
+  p(xs || [1].map(&:abs))
+end
+puts "done"

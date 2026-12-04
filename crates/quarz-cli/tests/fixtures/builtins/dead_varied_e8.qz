@@ -1,0 +1,24 @@
+# #1391's review (e8): a dead form in a block checked once per type, where another
+# check of the block is live: never a trap (the receiver's type varies).
+class Ma
+  def hi -> String = "Ma"
+end
+class Mb
+  def hi -> String = "Mb"
+end
+class A
+  def take(n: Array[String]) -> String = "A:#{n}"
+end
+def pk(i: Int) -> Array[A] | Array[Nil]
+  if i == 0
+    [A.new]
+  else
+    [nil]
+  end
+end
+ms: Array[Ma | Mb] = [Ma.new, Mb.new]
+2.times do |i|
+  pk(i).each do |x|
+    p x&.take(ms.map(&:hi))
+  end
+end

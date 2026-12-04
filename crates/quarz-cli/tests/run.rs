@@ -263,12 +263,6 @@ fn run_with_env(name: &str, src: &str, env: &[(&str, &str)]) -> (i32, String, St
     run_with_env_in(name, src, env, |_| {})
 }
 
-/// #1333's count (`QUARZ_BY_NAME`, `quarz_ir::by_name`): with
-/// `report:<path>`, a lowering appends what it saw and each call it makes
-/// by name, with its category, and the program runs as without it; with
-/// `strict`, such a call is an error and nothing runs; without the
-/// variable nothing is written. A dead call (`x && x.abs` with `x`
-/// narrowed to `Nil`), its `&:name` and its block are dead contexts.
 /// #1333's conflict (a): checks that found overloads of one native call
 /// that native: no call by name is left (`strict` accepts it). Where one
 /// of them is not such a native (an extension's overload of the name),
@@ -303,9 +297,17 @@ fn overloads_of_one_native_are_called_as_that_native() {
     );
 }
 
+/// #1333's count (`QUARZ_BY_NAME`, `quarz_ir::by_name`): with
+/// `report:<path>`, a lowering appends what it saw and each call it makes
+/// by name, with its category, the run time each call it resolves by
+/// name, and the program runs as without it; with `strict`, such a call
+/// is an error and nothing runs; without the variable nothing is written.
+/// (`foo` in a block run on a `P | Q` receiver whose members each have
+/// their own: a "dynamic" site, until #1333's dynamic step.)
 #[test]
 fn the_calls_made_by_name_are_counted_on_request() {
-    let src = "x: Int? = nil\ny: Array[Int]? = nil\nif x.nil? && y.nil?\n  p(x && x.abs)\n  p(y && y.map(&:abs))\n  p(y && y.map { |e| e + 1 })\nend\nputs \"ran\"\n";
+    let src = "class P\n  def foo -> String = \"P\"\nend\nclass Q\n  def foo -> String = \"Q\"\nend\ntype PQ = P | Q\ndef onu(x: PQ, &b: PQ.() -> String) -> String = x.instance_exec(&b)\nputs onu(P.new) { foo }\nputs onu(Q.new) { foo }\nputs \"ran\"\n";
+    let ran = "P\nQ\nran\n";
     let report = std::env::temp_dir().join(format!("quarz-by-name-{}.jsonl", std::process::id()));
     let _ = std::fs::remove_file(&report);
     let spec = format!("report:{}", report.display());
@@ -314,7 +316,7 @@ fn the_calls_made_by_name_are_counted_on_request() {
         src,
         &[("QUARZ_BY_NAME", &spec), ("QUARZ_NO_CACHE", "1")],
     );
-    assert_eq!((code, out.as_str()), (0, "nil\nnil\nnil\nran\n"), "{err}");
+    assert_eq!((code, out.as_str()), (0, ran), "{err}");
     let lines = std::fs::read_to_string(&report).unwrap_or_default();
     let _ = std::fs::remove_file(&report);
     assert!(
@@ -324,15 +326,19 @@ fn the_calls_made_by_name_are_counted_on_request() {
         ),
         "{lines}"
     );
-    for name in ["abs", "map", "+"] {
-        assert!(
-            lines.lines().any(|l| l.contains(r#""kind":"site""#)
-                && l.contains(&format!(r#""name":"{name}""#))
-                && l.contains(r#""why":"dead-context""#)),
-            "{name}: {lines}"
-        );
-    }
-    assert!(!lines.contains(r#""why":"unresolved""#), "{lines}");
+    assert!(
+        lines.lines().any(|l| l.contains(r#""kind":"site""#)
+            && l.contains(r#""line":"9""#)
+            && l.contains(r#""name":"foo""#)
+            && l.contains(r#""why":"dynamic""#)),
+        "{lines}"
+    );
+    assert!(
+        lines.lines().any(|l| l.contains(r#""kind":"call""#)
+            && l.contains(r#""name":"foo""#)
+            && l.contains(r#""path":"send""#)),
+        "{lines}"
+    );
     // `strict`: each site an error at its line, and nothing runs.
     let (code, out, err) = run_with_env(
         "by-name-strict",
@@ -342,7 +348,7 @@ fn the_calls_made_by_name_are_counted_on_request() {
     assert_eq!((code, out.as_str()), (1, ""), "{err}");
     assert!(
         err.contains(
-            "main.qz:4:10: error: the call of `abs` would be made by name (#1333): dead-context"
+            "main.qz:9:19: error: the call of `foo` would be made by name (#1333): dynamic"
         ),
         "{err}"
     );
@@ -352,8 +358,26 @@ fn the_calls_made_by_name_are_counted_on_request() {
     assert!(err.contains("QUARZ_BY_NAME"), "{err}");
     // Without the variable: nothing written, the same run.
     let (code, out, _) = run_with_env("by-name-off", src, &[("QUARZ_NO_CACHE", "1")]);
-    assert_eq!((code, out.as_str()), (0, "nil\nnil\nnil\nran\n"));
+    assert_eq!((code, out.as_str()), (0, ran));
     assert!(!report.exists());
+}
+
+/// #1333: a call the checker found never reached (`CallKind::Dead`) that a
+/// run reaches ends the program as a violated fact does: exit 101, the
+/// message to report, no `rescue` catching it, no `ensure` run, nothing
+/// after it. Reached here through #1380 (`(nil..nil)` passes a
+/// `Range[Int]` test that the checker's `may_equal` says it cannot): the
+/// branch is typed `Nothing`, so `x.inspect` is never made.
+#[test]
+fn a_call_found_unreachable_that_is_reached_ends_the_program() {
+    let src = "def pick(c: Bool) -> String\n  x = c ? (nil..nil) : nil\n  if x.is_a?(Range[Int])\n    x.inspect\n  else\n    \"else\"\n  end\nend\nbegin\n  p pick(true)\nrescue => e\n  puts \"rescued\"\nensure\n  puts \"ensure\"\nend\nputs \"after\"\n";
+    let (code, out, err) = run_with_env("dead-reached", src, &[("QUARZ_NO_CACHE", "1")]);
+    assert_eq!(code, 101, "{out}{err}");
+    assert_eq!(out, "", "{err}");
+    assert!(
+        err.contains("internal error: a call the checker found unreachable (`inspect`) was made; please report it"),
+        "{err}"
+    );
 }
 
 /// Six lookups at once, each made to take 400 ms (a debug build's
