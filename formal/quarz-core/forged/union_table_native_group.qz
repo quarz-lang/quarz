@@ -1,0 +1,20 @@
+# forge: groups add
+# expect: out of range: a union call with a native group
+# The table of a call on a union receiver with its classes recorded as
+# native groups (`union_groups`): an entry then stands for the class's
+# natives of the name, the arguments choosing among them at run time,
+# not for the method it names. The translator reads no such entry.
+class Cat
+  def name -> String = "cat"
+end
+class Dog
+  def age -> Int = 3
+end
+extension Cat
+  def tag -> String = name
+end
+extension Dog
+  def tag -> Int = age
+end
+def f(v: Cat | Dog) -> String | Int = v.tag
+puts f(Cat.new)
