@@ -348,6 +348,12 @@ def eval (P : Program) (orc : Oracle) : Nat → Frame → Store → Expr → Res
           else P.classes.subclass c d)) s
       | some u, _ => .ok (.bool (u.le P.classes [] a)) s
       | none, _ => .stuck
+    -- The class alone, whatever the class (a union call's table).
+    | .isC e d => (eval P orc n fr s e).bind fun v s =>
+      match s.typeOf v with
+      | some (.cls c _) => .ok (.bool (P.classes.subclass c d)) s
+      | some _ => .ok (.bool false) s
+      | none => .stuck
     | .eqNil e => (eval P orc n fr s e).bind fun v s => equal P orc n s v .nil
     | .neNil e => (eval P orc n fr s e).bind fun v s =>
       (equal P orc n s v .nil).bind fun r s => .ok (.bool (!r.truthy)) s

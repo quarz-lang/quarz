@@ -192,7 +192,7 @@ def Expr.path? : Expr → Option Path
 those a loop, or a block that may run again, starts with un-narrowed. -/
 def Expr.assigned : Expr → List String
   | .assign x e => x :: e.assigned
-  | .setField _ e | .ret e | .raise e | .brk e | .nxt e | .isNil e | .isA e _ | .eqNil e | .neNil e
+  | .setField _ e | .ret e | .raise e | .brk e | .nxt e | .isNil e | .isA e _ | .isC e _ | .eqNil e | .neNil e
   | .eqTrue e | .eqFalse e | .not e => e.assigned
   | .new _ _ args | .superInit _ args | .yield args | .prim _ args _ _ => assignedArgs args
   | .call r _ args => r.assigned ++ assignedArgs args
@@ -215,7 +215,7 @@ parameters included), wherever they are: what any call may change once
 one is made (design §13.10, C1). -/
 def Expr.procAssigned : Expr → List String
   | .lambda ps own _ b => (ps ++ own).map (·.1) ++ b.assigned ++ b.procAssigned
-  | .assign _ e | .setField _ e | .ret e | .raise e | .brk e | .nxt e | .isNil e | .isA e _ | .eqNil e | .neNil e
+  | .assign _ e | .setField _ e | .ret e | .raise e | .brk e | .nxt e | .isNil e | .isA e _ | .isC e _ | .eqNil e | .neNil e
   | .eqTrue e | .eqFalse e | .not e => e.procAssigned
   | .new _ _ args | .superInit _ args | .yield args | .prim _ args _ _ => procArgs args
   | .call r _ args | .callProc r args => r.procAssigned ++ procArgs args
@@ -445,6 +445,48 @@ def testable (ct : ClassTable) (es : List Nat) (t : Ty) (a : Atom) : Bool :=
   match a with
   | .cls d _ => if es.contains d then a.elemChecked es else verifiable ct t a
   | _ => verifiable ct t a
+
+/-- What a value of the atom `b` that is an object of class `d` (or of
+one below) is: the atom itself if its class is below `d`; if `d` is
+below its class `c`, `d` with the arguments that make it a `c` with the
+atom's (`Q[String]` for a `P[String]`, `class Q[T] < P[T]`): each of
+`d`'s parameters read off the first of `c`'s arguments that `d` passes
+it to as it is, `c`'s parameters all invariant (so a `d` that is a
+`c[bs]` has those arguments, up to `≤` both ways), or `d` itself if it
+has no parameters; nothing if the classes are unrelated or the atom is
+a value class's (no such value). `none` where the arguments are not
+found so (a parameter of `d` that `c` does not get as it is, a variant
+parameter of `c` under a `d` with parameters), and for a type
+parameter. -/
+def meetAtom (ct : ClassTable) (d : Nat) : Atom → Option Ty
+  | .cls c bs =>
+    if ct.subclass c d then some [.cls c bs]
+    else if ct.subclass d c then
+      if (ct.variances d).isEmpty ||
+          (ct.variances c).all (fun v => match v with | .inv => true | _ => false) then
+        (ct.ancestorArgs d (ct.selfArgs d) c).bind fun ps =>
+          let arg : Nat → Option Ty := fun i => (ps.findIdx? fun p => decide (p = [.param i])).bind (bs[·]?)
+          if (List.range (ct.variances d).length).all (fun i => (arg i).isSome) then
+            some [.cls d ((List.range (ct.variances d).length).map fun i => (arg i).getD [])]
+          else none
+      else none
+    else some []
+  | .param _ => none
+  | _ => some []
+
+/-- Whether `meetCls` knows what each atom of `t` is in class `d`. -/
+def meetOk (ct : ClassTable) (t : Ty) (d : Nat) : Bool := t.all fun b => (meetAtom ct d b).isSome
+
+/-- A class-only test true (`Expr.isC`): each atom's meet with the class
+(`meetAtom`). -/
+def meetCls (ct : ClassTable) (t : Ty) (d : Nat) : Ty := t.flatMap fun b => (meetAtom ct d b).getD []
+
+/-- A class-only test false: the atoms whose class is not below `d` (a
+value of an atom of a class below `d` passes the test). -/
+def notBelow (ct : ClassTable) (t : Ty) (d : Nat) : Ty :=
+  t.filter fun b => match b with
+    | .cls c _ => !ct.subclass c d
+    | _ => true
 
 /-- `test` gives the types where it is true and false; a test of an
 expression that is not a path narrows nothing. -/
@@ -845,6 +887,17 @@ def check (c : Ctx) (Γ : Env) : Expr → Option Out
       -- time tests by its elements.
       guard (a.closed && a.wf c.ct && testable c.ct c.prog.elems o.ty a)
       some (testOut c e Δ (isATrue c.ct · a) (isAFalse c.ct · a))
+  | .isC e d => do
+    let o ← check c Γ e
+    match o.out with
+    | none => some .dead
+    | some Δ =>
+      -- A test of the class alone: a class of the program (not `Object`,
+      -- which the value classes' values are of too), and a path whose
+      -- atoms each have a meet with it.
+      guard (d != 0 && decide (d < c.ct.length) &&
+        (e.path?.bind (c.pathTy Δ)).all (meetOk c.ct · d))
+      some (testOut c e Δ (meetCls c.ct · d) (notBelow c.ct · d))
   | .eqNil e => do
     let o ← check c Γ e
     match o.out with

@@ -206,6 +206,21 @@ def withLocal (x : String) (t : Ty) (body : Expr) : Expr := .seq (.assign x (.pr
   [("b", [.cls 1 [[.int]], .nil])]).check
 #guard (boxProg (withLocal "o" [.cls 0 []] (.isA (.var "o" [.cls 0 []]) (.cls 2 [])))
   [("o", [.cls 0 []])]).check
+-- The test of the class alone (a union call's table: design §28): of an
+-- `Object`, `IntBox` (true: an `IntBox`); no meet with `Box` (its
+-- argument is not known), nor a test of `Object`. Of a `Box[Int]?`,
+-- `IntBox`: `IntBox`, with `nil` left on the false side.
+#guard (boxProg (withLocal "o" [.cls 0 []] (.ite (.isC (.var "o" [.cls 0 []]) 2)
+    (.call (.var "o" [.cls 2 []]) "get" []) .nil)) [("o", [.cls 0 []])]).check
+#guard !(boxProg (withLocal "o" [.cls 0 []] (.isC (.var "o" [.cls 0 []]) 1)) [("o", [.cls 0 []])]).check
+#guard !(boxProg (withLocal "o" [.cls 0 []] (.isC (.var "o" [.cls 0 []]) 0)) [("o", [.cls 0 []])]).check
+#guard (boxProg (withLocal "b" [.cls 1 [[.int]], .nil] (.ite (.isC (.var "b" [.cls 1 [[.int]], .nil]) 2)
+    (.call (.var "b" [.cls 2 []]) "get" []) (.var "b" [.cls 1 [[.int]], .nil])))
+  [("b", [.cls 1 [[.int]], .nil])]).check
+#guard !(boxProg (withLocal "b" [.cls 1 [[.int]], .nil] (.ite (.isC (.var "b" [.cls 1 [[.int]], .nil]) 1)
+    .nil (.var "b" [.cls 1 [[.int]]]))) [("b", [.cls 1 [[.int]], .nil])]).check
+#guard (boxProg (withLocal "b" [.cls 1 [[.int]], .nil] (.ite (.isC (.var "b" [.cls 1 [[.int]], .nil]) 1)
+    (.call (.var "b" [.cls 1 [[.int]]]) "get" []) (.var "b" [.nil]))) [("b", [.cls 1 [[.int]], .nil])]).check
 -- A local of the class's type narrowed by the test: an `IntBox` below
 -- it; `Box` without its argument is no test.
 #guard (boxProg (withLocal "b" [.cls 1 [[.int]], .nil] (.ite (.isA (.var "b" [.cls 1 [[.int]], .nil]) (.cls 2 []))

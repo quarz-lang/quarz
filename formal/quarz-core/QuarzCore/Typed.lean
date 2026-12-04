@@ -184,6 +184,10 @@ inductive Typed : Ctx → Env → Expr → Out → Prop where
   the run time tests by its elements. -/
   | isA : Typed c Γ e o → o.out = some Δ → (a.closed && a.wf c.ct && testable c.ct c.prog.elems o.ty a) = true →
       Typed c Γ (.isA e a) (testOut c e Δ (isATrue c.ct · a) (isAFalse c.ct · a))
+  | isC : Typed c Γ e o → o.out = some Δ →
+      (d != 0 && decide (d < c.ct.length) &&
+        (e.path?.bind (c.pathTy Δ)).all (meetOk c.ct · d)) = true →
+      Typed c Γ (.isC e d) (testOut c e Δ (meetCls c.ct · d) (notBelow c.ct · d))
   | eqNil : Typed c Γ e o → o.out = some Δ →
       Typed c Γ (.eqNil e) (eqOut c Δ e o.ty (fun t => if finalRead c Δ e then t.keep [.nil] else t)
         (fun t => if finalRead c Δ e then t.remove .nil else t))
@@ -195,7 +199,7 @@ inductive Typed : Ctx → Env → Expr → Out → Prop where
   | eqFalse : Typed c Γ e o → o.out = some Δ →
       Typed c Γ (.eqFalse e) (eqOut c Δ e o.ty (fun t => if finalRead c Δ e then t.keep [.bool] else t) id)
   | testDead : Typed c Γ e o → o.out = none →
-      (t = .isNil e ∨ (∃ a, t = .isA e a) ∨ t = .eqNil e ∨ t = .neNil e ∨ t = .eqTrue e ∨
+      (t = .isNil e ∨ (∃ a, t = .isA e a) ∨ (∃ d, t = .isC e d) ∨ t = .eqNil e ∨ t = .neNil e ∨ t = .eqTrue e ∨
         t = .eqFalse e) → Typed c Γ t .dead
   | and : Typed c Γ a oa → TypedBranch c oa.tt b ob →
       Typed c Γ (.and a b) ⟨falsyTy c.ct oa.ty ++ ob.ty, ojoin oa.ff ob.out, ob.tt, ojoin oa.ff ob.ff⟩

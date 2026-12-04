@@ -776,7 +776,7 @@ def superArgs (a : Json) : Json :=
 /-- Whether an expression has a `return` (in a block of it too). -/
 partial def hasRet : Expr → Bool
   | .ret _ => true
-  | .assign _ e | .setField _ e | .raise e | .brk e | .nxt e | .isNil e | .isA e _ | .eqNil e | .neNil e | .eqTrue e
+  | .assign _ e | .setField _ e | .raise e | .brk e | .nxt e | .isNil e | .isA e _ | .isC e _ | .eqNil e | .neNil e | .eqTrue e
   | .eqFalse e | .not e => hasRet e
   | .new _ _ as | .superInit _ as | .yield as | .prim _ as _ _ => as.any hasRet
   | .call r _ as => hasRet r || as.any hasRet
@@ -807,6 +807,7 @@ partial def renameLocals (m : List (String × String)) : Expr → Expr
   | .nxt e => .nxt (renameLocals m e)
   | .isNil e => .isNil (renameLocals m e)
   | .isA e a => .isA (renameLocals m e) a
+  | .isC e d => .isC (renameLocals m e) d
   | .eqNil e => .eqNil (renameLocals m e)
   | .neNil e => .neNil (renameLocals m e)
   | .eqTrue e => .eqTrue (renameLocals m e)
@@ -830,7 +831,7 @@ partial def renameLocals (m : List (String × String)) : Expr → Expr
 partial def callsName (n : String) : Expr → Bool
   | .call r f as => f == n || callsName n r || as.any (callsName n)
   | .callBlk r f as _ b => f == n || callsName n r || as.any (callsName n) || callsName n b
-  | .assign _ e | .setField _ e | .ret e | .raise e | .brk e | .nxt e | .isNil e | .isA e _ | .eqNil e
+  | .assign _ e | .setField _ e | .ret e | .raise e | .brk e | .nxt e | .isNil e | .isA e _ | .isC e _ | .eqNil e
   | .neNil e | .eqTrue e | .eqFalse e | .not e => callsName n e
   | .new _ _ as | .superInit _ as | .yield as | .prim _ as _ _ => as.any (callsName n)
   | .callProc f as => callsName n f || as.any (callsName n)
@@ -954,6 +955,7 @@ partial def ownLambdaNames : Expr → StateM Nat Expr
   | .nxt e => return .nxt (← ownLambdaNames e)
   | .isNil e => return .isNil (← ownLambdaNames e)
   | .isA e a => return .isA (← ownLambdaNames e) a
+  | .isC e d => return .isC (← ownLambdaNames e) d
   | .eqNil e => return .eqNil (← ownLambdaNames e)
   | .neNil e => return .neNil (← ownLambdaNames e)
   | .eqTrue e => return .eqTrue (← ownLambdaNames e)
@@ -975,7 +977,7 @@ partial def ownLambdaNames : Expr → StateM Nat Expr
 
 /-- Whether an expression tests or loops (what may narrow a path). -/
 partial def narrows : Expr → Bool
-  | .ite .. | .while .. | .isNil _ | .isA .. | .eqNil _ | .neNil _ | .eqTrue _ | .eqFalse _
+  | .ite .. | .while .. | .isNil _ | .isA .. | .isC .. | .eqNil _ | .neNil _ | .eqTrue _ | .eqFalse _
   | .and .. | .or .. | .not _ => true
   | .assign _ e | .setField _ e | .ret e | .raise e | .brk e | .nxt e => narrows e
   | .new _ _ as | .superInit _ as | .yield as | .prim _ as _ _ => as.any narrows
@@ -1022,7 +1024,7 @@ partial def daWalk (inBlk : List String) (s : Option (List String)) (e : Expr) :
   | .assign x v =>
     let r ← daWalk inBlk s v
     pure (.plain (r.out.map (fun S => if S.contains x then S else x :: S)))
-  | .setField _ v | .isNil v | .isA v _ | .eqNil v | .neNil v | .eqTrue v | .eqFalse v =>
+  | .setField _ v | .isNil v | .isA v _ | .isC v _ | .eqNil v | .neNil v | .eqTrue v | .eqFalse v =>
     pure (.plain (← daWalk inBlk s v).out)
   | .ret v | .raise v | .brk v | .nxt v => let _ ← daWalk inBlk s v; pure (.plain none)
   -- A lambda: its body where it may run (the locals assigned here, its
@@ -1122,7 +1124,7 @@ partial def scopeWalk (inBlock : Bool) (e : Expr) : StateT Scopes M Unit := do
     set { st with params := st.params ++ ps, cur := st.cur ++ ps }
     scopeWalk true b
     modify fun st' => { st' with cur := st.cur }
-  | .setField _ v | .isNil v | .isA v _ | .eqNil v | .neNil v | .eqTrue v | .eqFalse v | .ret v
+  | .setField _ v | .isNil v | .isA v _ | .isC v _ | .eqNil v | .neNil v | .eqTrue v | .eqFalse v | .ret v
   | .raise v | .brk v | .nxt v | .not v => walk v
   | .new _ _ as | .superInit _ as | .yield as | .prim _ as _ _ => for a in as do walk a
   | .call r _ as => walk r; for a in as do walk a
@@ -3043,7 +3045,7 @@ partial def lambdaOf (T : Tables) (names : List String) (pts : List Ty) (ret : T
   let rec reads : Expr → List (Bool × String × Ty)
     | .var x t => [(true, x, t)]
     | .field f t => [(false, f, t)]
-    | .assign _ e | .setField _ e | .ret e | .raise e | .brk e | .nxt e | .isNil e | .isA e _ | .eqNil e | .neNil e
+    | .assign _ e | .setField _ e | .ret e | .raise e | .brk e | .nxt e | .isNil e | .isA e _ | .isC e _ | .eqNil e | .neNil e
     | .eqTrue e | .eqFalse e | .not e => reads e
     | .new _ _ as | .superInit _ as | .yield as | .prim _ as _ _ => as.flatMap reads
     | .call r _ as | .callProc r as => reads r ++ as.flatMap reads
@@ -3059,9 +3061,9 @@ partial def lambdaOf (T : Tables) (names : List String) (pts : List Ty) (ret : T
     | .var x _ => [x]
     | _ => []
   let rec tested : Expr → List String
-    | .isNil (.var x _) | .isA (.var x _) _ | .eqNil (.var x _) | .neNil (.var x _)
+    | .isNil (.var x _) | .isA (.var x _) _ | .isC (.var x _) _ | .eqNil (.var x _) | .neNil (.var x _)
     | .eqTrue (.var x _) | .eqFalse (.var x _) => [x]
-    | .assign _ e | .setField _ e | .ret e | .raise e | .brk e | .nxt e | .isNil e | .isA e _ | .eqNil e | .neNil e
+    | .assign _ e | .setField _ e | .ret e | .raise e | .brk e | .nxt e | .isNil e | .isA e _ | .isC e _ | .eqNil e | .neNil e
     | .eqTrue e | .eqFalse e => tested e
     | .new _ _ as | .superInit _ as | .yield as | .prim _ as _ _ => as.flatMap tested
     | .call r _ as | .callProc r as => tested r ++ as.flatMap tested
@@ -3315,6 +3317,7 @@ partial def unblockExpr : Expr → StateM (Nat × List (String × Ty)) Expr
   | .callProc f as => return .callProc (← unblockExpr f) (← as.mapM unblockExpr)
   | .isNil e => return .isNil (← unblockExpr e)
   | .isA e a => return .isA (← unblockExpr e) a
+  | .isC e d => return .isC (← unblockExpr e) d
   | .eqNil e => return .eqNil (← unblockExpr e)
   | .neNil e => return .neNil (← unblockExpr e)
   | .eqTrue e => return .eqTrue (← unblockExpr e)
