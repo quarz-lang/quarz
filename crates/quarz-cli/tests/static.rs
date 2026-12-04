@@ -279,6 +279,64 @@ fn a_refused_call_in_a_static_expression_is_not_made() {
     assert_eq!(err.matches("error:").count(), 1, "{err}");
 }
 
+/// #1435: whether a compile-time run may start reads every error reported
+/// so far, wherever the checker holds it: a lazily checked constant's,
+/// kept through a check thrown away (`rescued`), and a refusal reported
+/// once checking is done (`ambiguous`). Each program gets the checker's
+/// own error, not an internal error or the run's failure.
+#[test]
+fn a_compile_time_run_does_not_start_past_an_error_held_aside() {
+    const AMB: &str = "extension Array[T <: Int]\n  def tag -> Int = sum\nend\nextension Array[T <: String]\n  def tag -> Int = join.size\nend\ndef pick(b: Bool) -> Array[Int] | Array[String] = b ? [1, 2] : [\"ab\", \"c\"]\n";
+    let tag = "cannot tell at run time which `tag` to call for Array[Int] and Array[String]";
+    let d = dir();
+    // `static(...)` first reached from a block's check, the constant's
+    // error rescued from it.
+    let a = write(
+        &d.0,
+        "rescued.qz",
+        "def nn -> Int? = nil\nA = [1].map { |v| static(R.to_s) }\nR = nn() + 1\np A\n",
+    );
+    let (ok, _, err) = quarz(&d.0, &["check", a.to_str().unwrap()], &[]);
+    assert!(!ok);
+    assert!(
+        err.contains("rescued.qz:3:5: error: undefined method `+` for Nil"),
+        "{err}"
+    );
+    assert!(!err.contains("internal error"), "{err}");
+    assert_eq!(err.matches("error:").count(), 1, "{err}");
+    // The same through `ambiguous`.
+    let b = write(
+        &d.0,
+        "held.qz",
+        &format!("{AMB}A = [1].map {{ |v| static(K.to_s) }}\nK = pick(true).tag\np A\n"),
+    );
+    let (ok, _, err) = quarz(&d.0, &["check", b.to_str().unwrap()], &[]);
+    assert!(!ok);
+    assert!(err.contains(tag) && !err.contains("raised"), "{err}");
+    assert_eq!(err.matches("error:").count(), 1, "{err}");
+    // A class body's statement whose `static def` reaches the refused
+    // call: it does not run, and says why.
+    write(
+        &d.0,
+        "gen.qz",
+        &format!(
+            "{AMB}class Gen\n  static def self.mk -> Void\n    p pick(true).tag\n  end\nend\n"
+        ),
+    );
+    let c = write(
+        &d.0,
+        "use.qz",
+        "require_relative \"gen\"\nclass Use < Gen\n  mk\nend\np 1\n",
+    );
+    let (ok, out, err) = quarz(&d.0, &["check", c.to_str().unwrap()], &[]);
+    assert!(!ok);
+    assert!(
+        err.contains("`mk` did not run: it may reach `Gen.mk`") && err.contains(tag),
+        "{err}"
+    );
+    assert!(!err.contains("raised") && !out.contains('3'), "{out}{err}");
+}
+
 #[test]
 fn what_a_static_statement_may_not_do() {
     let d = dir();

@@ -368,7 +368,7 @@ impl Runner {
         pending: Vec<Pending>,
     ) -> Result<(), StaticFailure> {
         let mut classes: Vec<ClassId> = Vec::new();
-        let errors = host.error_count();
+        let errors = host.error_mark();
         self.missing_words.clear();
         let mut result = self.generate_each(host, stmt, pending, &mut classes);
         // The classes generated into are checked again, whatever came
@@ -382,7 +382,7 @@ impl Runner {
         // either way. (By statement: one refused pair holds back the
         // statement's other missing words, which the next check reports.)
         let missing = std::mem::take(&mut self.missing_words);
-        if result.is_ok() && host.error_count() == errors {
+        if result.is_ok() && !host.errors_since(&errors) {
             if let Some(first) = missing.into_iter().next() {
                 result = Err(StaticFailure {
                     message: first,
@@ -1861,17 +1861,17 @@ impl Runner {
                 return round.stmt_func;
             }
             for m in round.unchecked {
-                let before = host.error_count();
+                let before = host.error_mark();
                 host.ensure_method_checked(m);
-                if host.error_count() > before {
+                if host.errors_since(&before) {
                     self.bad_methods
-                        .insert(m, (before, host.errors_after(before)));
+                        .insert(m, (before.errors(), host.new_errors(&before)));
                 }
             }
             for c in round.unchecked_consts {
-                let before = host.error_count();
+                let before = host.error_mark();
                 host.ensure_const_checked(c);
-                if host.error_count() > before {
+                if host.errors_since(&before) {
                     self.bad_consts.insert(c);
                 }
             }
@@ -2908,7 +2908,7 @@ impl Runner {
             host.prepare();
             self.prepared = true;
         }
-        let errors_before = host.error_count();
+        let errors_before = host.error_mark();
         let fid = self.lower(host, stmt, callee);
         // (How the messages name the call, quoted: an `inherited` hook's
         // statement is written nowhere, so its name the hook and the class
@@ -2981,9 +2981,9 @@ impl Runner {
                 notes: Vec::new(),
             });
         }
-        if host.error_count() > errors_before {
+        if host.errors_since(&errors_before) {
             return Err(StaticFailure {
-                message: self.blocked_message(host, &callee_name, errors_before),
+                message: self.blocked_message(host, &callee_name, errors_before.errors()),
                 notes: Vec::new(),
             });
         }

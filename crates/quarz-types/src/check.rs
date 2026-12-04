@@ -16,6 +16,8 @@ use crate::types::*;
 use crate::world::*;
 
 #[cfg(test)]
+mod error_mark_tests;
+#[cfg(test)]
 mod statement_order_tests;
 
 /// Where a local variable lives at run time: `depth` frames up from the
@@ -735,6 +737,26 @@ struct LogicalSeen {
     builtin: bool,
     /// Reported, or called by name.
     settled: bool,
+}
+
+/// The errors reported so far (`Checker::error_mark`): each store's
+/// length, and the errors over all of them. A check thrown away truncates
+/// a store only to a length its own start took, and an error moves (from
+/// `diagnostics` to `rescued`, from `ambiguous` to `kept_ambiguous`)
+/// without changing the count: so within a gate, opened before the checks
+/// or the run it guards, the count grows exactly when an error is
+/// reported, and the stores past their lengths hold those errors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ErrorMark {
+    lens: [usize; 4],
+    errors: usize,
+}
+
+impl ErrorMark {
+    /// The errors over all stores, which orders two marks of one gate.
+    pub fn errors(&self) -> usize {
+        self.errors
+    }
 }
 
 /// What an error reported when checking is done (`Checker::ambiguous`) is
@@ -3609,7 +3631,7 @@ impl Checker {
             // Done once it ran: until then its class, and the classes
             // under it, may still get members from it
             // (`StaticHost::pending_statements`).
-            let errors_before = self.error_count();
+            let errors_before = self.error_mark();
             if let Some(callee) = self.check_static_stmt(&stmt) {
                 // (An `inherited` hook whose body is empty does nothing:
                 // it is not run, though its statement is checked, and the
@@ -3629,7 +3651,7 @@ impl Checker {
                     }
                 }
             }
-            if self.error_count() > errors_before {
+            if self.errors_since(&errors_before) {
                 failed.insert(stmt.class);
             }
             self.static_done[i] = true;
@@ -3922,7 +3944,7 @@ impl Checker {
         };
         let mut env = self.fresh_env(self_type, Some(stmt.class), None, scope, stmt.file);
         env.is_static = true;
-        let errors_before = self.error_count();
+        let errors_before = self.error_mark();
         let saved_env = std::mem::replace(&mut self.env, env);
         let saved_infer = std::mem::take(&mut self.infer);
         let saved_touched = std::mem::take(&mut self.touched);
@@ -3954,7 +3976,7 @@ impl Checker {
             Some(CallTarget::Method { method }) => *method,
             Some(CallTarget::Super { method }) if stmt.hook.is_some() => *method,
             _ => {
-                if self.error_count() == errors_before {
+                if !self.errors_since(&errors_before) {
                     self.error_in(
                         stmt.file,
                         "a statement in a class body must call a `static def` class method",
@@ -4031,11 +4053,56 @@ impl Checker {
         Some(callee)
     }
 
-    fn error_count(&self) -> usize {
-        self.diagnostics
-            .iter()
-            .filter(|(_, d)| d.is_error())
-            .count()
+    /// Where the errors reported so far stand, wherever each is held:
+    /// `diagnostics`, `rescued` (a lazily checked body's, kept through a
+    /// discarded check), `kept_ambiguous` and `ambiguous` (refusals
+    /// reported once checking is done). Whether a compile-time run may
+    /// start reads it (#1435): an error held aside is one all the same.
+    pub(crate) fn error_mark(&self) -> ErrorMark {
+        let errors =
+            |ds: &mut dyn Iterator<Item = &Diagnostic>| ds.filter(|d| d.is_error()).count();
+        ErrorMark {
+            lens: [
+                self.diagnostics.len(),
+                self.rescued.len(),
+                self.kept_ambiguous.len(),
+                self.ambiguous.len(),
+            ],
+            errors: errors(&mut self.diagnostics.iter().map(|(_, d)| d))
+                + errors(&mut self.rescued.iter().map(|(_, d)| d))
+                + errors(&mut self.kept_ambiguous.iter().map(|(_, _, d)| d))
+                + errors(&mut self.ambiguous.iter().map(|(_, _, d)| d)),
+        }
+    }
+
+    /// Whether an error was reported since `mark` (`error_mark`).
+    pub(crate) fn errors_since(&self, mark: &ErrorMark) -> bool {
+        self.error_mark().errors > mark.errors
+    }
+
+    /// The errors reported since `mark`, with their files, in the order of
+    /// the stores `error_mark` reads.
+    pub(crate) fn new_errors(&self, mark: &ErrorMark) -> Vec<(u32, Diagnostic)> {
+        let from = |len: usize, at: usize| at.min(len);
+        let mut out: Vec<(u32, Diagnostic)> = Vec::new();
+        out.extend(
+            self.diagnostics[from(self.diagnostics.len(), mark.lens[0])..]
+                .iter()
+                .cloned(),
+        );
+        out.extend(
+            self.rescued[from(self.rescued.len(), mark.lens[1])..]
+                .iter()
+                .cloned(),
+        );
+        for (f, _, d) in &self.kept_ambiguous[from(self.kept_ambiguous.len(), mark.lens[2])..] {
+            out.push((*f, d.clone()));
+        }
+        for (f, _, d) in &self.ambiguous[from(self.ambiguous.len(), mark.lens[3])..] {
+            out.push((*f, d.clone()));
+        }
+        out.retain(|(_, d)| d.is_error());
+        out
     }
 
     fn fresh_env(
@@ -17622,7 +17689,7 @@ impl Checker {
             );
             return t;
         };
-        let errors_before = self.error_count();
+        let errors_before = self.error_mark();
         let Some(CallTarget::Method { method }) = self.out.calls.get(&inner.id).cloned() else {
             self.error(
                 format!(
@@ -17697,7 +17764,7 @@ impl Checker {
                 expr.span,
             );
         }
-        if self.error_count() == errors_before {
+        if !self.errors_since(&errors_before) {
             self.out
                 .static_exprs
                 .insert(expr.id, (self.env.file, class, inner.clone()));
@@ -21525,16 +21592,14 @@ impl crate::StaticHost for Checker {
     fn prepare(&mut self) {
         self.check_field_defaults();
     }
-    fn error_count(&self) -> usize {
-        Checker::error_count(self)
+    fn error_mark(&self) -> ErrorMark {
+        Checker::error_mark(self)
     }
-    fn errors_after(&self, n: usize) -> Vec<(u32, Diagnostic)> {
-        self.diagnostics
-            .iter()
-            .filter(|(_, d)| d.is_error())
-            .skip(n)
-            .cloned()
-            .collect()
+    fn errors_since(&self, mark: &ErrorMark) -> bool {
+        Checker::errors_since(self, mark)
+    }
+    fn new_errors(&self, mark: &ErrorMark) -> Vec<(u32, Diagnostic)> {
+        Checker::new_errors(self, mark)
     }
     fn pending_statements(&self) -> Vec<usize> {
         (0..self.world.static_stmts.len())
