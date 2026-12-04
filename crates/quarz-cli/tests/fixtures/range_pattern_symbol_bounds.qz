@@ -1,0 +1,11 @@
+# A symbol as a range pattern's bound, before `..` and after it
+# (decided 2026-12-04, #1418): symbols compare by their names.
+def w(s: Symbol) -> String
+  case s
+  in ..:b then "up to b"
+  in :x.. then "from x"
+  in :c..:e then "c to e"
+  else "other"
+  end
+end
+p w(:a), w(:b), w(:ba), w(:c), w(:d), w(:e), w(:f), w(:x), w(:z)

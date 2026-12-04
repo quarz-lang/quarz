@@ -5851,6 +5851,56 @@ fn a_range_bound_is_typed_without_nil() {
     // literal.
     err("def w(s: String, r: Range[Int]?) -> Int\n  case s\n  when r then 1\n  else 0\n  end\nend\n", "never taken");
     err("def mk(o: Object) -> Range[Int]\n  if o.is_a?(Range[Int])\n    o\n  else\n    100..200\n  end\nend\ndef obj(r: Range[Int]?) -> Object = r\ndef w(s: String, r: Range[Int]?) -> Int\n  case s\n  when obj(r) then 1\n  else 0\n  end\nend\np w(\"x\", mk(nil..nil))\np w(\"x\", ..5)\n", refused);
+    // A refused bound in a constant first reached from a check thrown away
+    // (a block's first check, an overload trial, nested; the second
+    // review's m2 family): refused, through #1430's `keep_lazy_body`.
+    for src in [
+        "def nn -> Int? = nil\nA = [1].map { |v| R }\nR = nn()..nn()\np R\np R === \"x\"\no: Object = R\np o.is_a?(Range[Int])\n",
+        "A = [1].map { |v| R }\nR = nil..nil\np R\np R === \"x\"\n",
+        "def nn -> Int? = nil\nA = [1].map { |v| K }\nK = case 5\n    in ..HI then 1\n    else 0\n    end\nHI = nn()\np K\n",
+        "HI = nn()\ndef nn -> Int? = nil\nA = [1].map { |v| K }\nK = [3].map { |s| case s in ..HI then 1 else 0 end }\np K\n",
+        "def ov(f: () -> Int) -> Int = 1\ndef ov(f: () -> String) -> Int = 2\nA = ov(-> { R.to_s })\nR = nil..nil\np R\n",
+        "A = [1].map { |v| R }\nR = [nil..nil, 1..2]\np R\np R[0] === \"x\"\n",
+        "def nn -> Int? = nil\nA = [1].map { |v| K }\nK = [1].map { |v| nn()..nn() }\np K\n",
+        "def nn -> Int? = nil\nA = [1, \"a\"].map { |v| R.to_s + v.to_s }\nR = nn()..nn()\np R\np R === \"x\"\np A\n",
+        "def nn -> Int? = nil\ndef ov(a: Int, &b: () -> Int) -> Int = 1\ndef ov(a: String, &b: () -> Int) -> Int = 2\nA = ov(\"s\") { R.to_s.size }\nR = nn()..nn()\np R\np R === \"x\"\np A\n",
+    ] {
+        let errs = diagnostics(src);
+        assert!(
+            errs.iter().any(|e| e.contains("bound may be `nil` here")),
+            "{src:?}: {errs:?}"
+        );
+    }
+    // A type parameter bounded by another one follows it (`U <: T`): no
+    // `nil` through `T <: Comparable[T]`, `nil` through `T <: Int?` and an
+    // unbounded `T`, along a chain.
+    let no_nil_error = |src: &str| {
+        let errs = diagnostics(src);
+        assert!(
+            !errs.iter().any(|e| e.contains("bound may be `nil`")),
+            "{src:?}: {errs:?}"
+        );
+    };
+    no_nil_error("def h[T <: Comparable[T], U <: T](a: U, b: U) -> Int\n  r = a..b\n  1\nend\n");
+    no_nil_error(
+        "def h[T <: Comparable[T], U <: T, V <: U](a: V, b: V) -> Int\n  r = a..b\n  1\nend\n",
+    );
+    err(
+        "def h[T <: Int?, U <: T](a: U, b: U) -> String = (a..b).to_s\n",
+        "(it is U, whose bounds admit `nil`)",
+    );
+    err(
+        "def h[T, U <: T](a: U, b: U) -> String = (a..b).to_s\n",
+        "(it is U, whose bounds admit `nil`)",
+    );
+    // v19: a refused all-`nil` range leaves its element to a later use, so
+    // a later assignment adds no error of its own.
+    let errs = diagnostics("def v(x: Nil) -> Int\n  r = x..x\n  r = x..5\n  1\nend\n");
+    assert_eq!(errs.len(), 2, "{errs:?}");
+    assert!(
+        errs.iter().all(|e| e.contains("bound may be `nil`")),
+        "{errs:?}"
+    );
     // #1411: `in nil..5` is the pattern `nil` followed by a body `..5`
     // (the parser's split, its own issue): pinned as it is today.
     err(

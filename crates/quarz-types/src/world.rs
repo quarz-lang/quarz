@@ -4522,26 +4522,54 @@ impl World {
     /// `param_may_hold` read; `param_may_be_falsy` answers as before (a
     /// bound naming parameters never rules both out).
     fn param_bound_holds(&self, id: TypeParamId) -> Vec<(bool, bool)> {
-        let (nil, bool_) = (self.nil(), self.bool_());
-        self.param_bounds(id)
-            .iter()
+        self.param_bound_holds_in(id, &mut vec![id])
+    }
+
+    /// `param_bound_holds`, following a bound that is another type
+    /// parameter (`U <: T`: `U` holds what `T` may), with the parameters
+    /// on the way in `seen` (a cycle adds nothing).
+    fn param_bound_holds_in(
+        &self,
+        id: TypeParamId,
+        seen: &mut Vec<TypeParamId>,
+    ) -> Vec<(bool, bool)> {
+        let bounds: Vec<Type> = self
+            .param_bounds(id)
+            .into_iter()
             .filter(|b| !b.has_vars())
-            .map(|b| {
-                if b.mentions_any_param() {
-                    // (Not decided by the subtype check: `Comparable[T]` may
-                    // be what `Bool` includes. By class, `nil` is a value of
-                    // the bound only when `Nil` is one of its class:
-                    // `Comparable[T]` holds no `nil`.)
-                    let nil_ok = match b {
-                        Type::Class(c, _) => self.class_is_a(self.builtin.nil, *c),
-                        _ => true,
-                    };
-                    (nil_ok, true)
-                } else {
-                    (self.is_subtype(&nil, b), self.is_subtype(&bool_, b))
+            .collect();
+        bounds.iter().map(|b| self.bound_holds(b, seen)).collect()
+    }
+
+    /// Whether `nil`, and a `Bool`, may be a value of bound `b`.
+    fn bound_holds(&self, b: &Type, seen: &mut Vec<TypeParamId>) -> (bool, bool) {
+        let (nil, bool_) = (self.nil(), self.bool_());
+        match b {
+            // Another parameter: what it may hold, by its own bounds.
+            Type::Param(q) => {
+                if seen.contains(q) {
+                    return (true, true);
                 }
-            })
-            .collect()
+                seen.push(*q);
+                let holds = self.param_bound_holds_in(*q, seen);
+                seen.pop();
+                (holds.iter().all(|(n, _)| *n), holds.iter().all(|(_, b)| *b))
+            }
+            // A union: what one of its members may.
+            Type::Union(ms) => ms.iter().fold((false, false), |(n, bo), m| {
+                let (mn, mb) = self.bound_holds(m, seen);
+                (n || mn, bo || mb)
+            }),
+            // (Not decided by the subtype check when it names parameters:
+            // `Comparable[T]` may be what `Bool` includes. By class, `nil`
+            // is a value of the bound only when `Nil` is one of its class:
+            // `Comparable[T]` holds no `nil`.)
+            Type::Class(c, _) if b.mentions_any_param() => {
+                (self.class_is_a(self.builtin.nil, *c), true)
+            }
+            b if b.mentions_any_param() => (true, true),
+            b => (self.is_subtype(&nil, b), self.is_subtype(&bool_, b)),
+        }
     }
 
     /// The second disjunct of the one pairing rule (`replaces_seen`): the

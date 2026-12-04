@@ -5225,7 +5225,7 @@ impl Checker {
                 "it is {0}, which has no bound: a range's must be `Comparable`, as `{0} <: Comparable[{0}]`",
                 self.name(&t)
             ),
-            Type::Param(_) => format!("it is {}, whose bounds `Nil` meets", self.name(&t)),
+            Type::Param(_) => format!("it is {}, whose bounds admit `nil`", self.name(&t)),
             _ => format!("it is {}", self.name(&t)),
         };
         let text = if pattern {
@@ -8049,9 +8049,11 @@ impl Checker {
                 }
                 if t.is_nothing() {
                     t = match (refused, elem_expected) {
-                        // (`nil..nil`: its error is the one.)
+                        // (`nil..nil`: its error is the one, and the
+                        // element is left for a later use to decide, so
+                        // that `r = x..x` then `r = x..5` adds no error.)
                         (true, Some(e)) => e,
-                        (true, None) => Type::Nothing,
+                        (true, None) => self.infer.fresh(),
                         (false, _) => self.infer.fresh(),
                     };
                 }
