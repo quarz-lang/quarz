@@ -751,17 +751,24 @@ stricter, not unsound.
   (the first declared, quarz#1454).
   An abstract method is a method that raises in the model. A module's
   abstract declaration hides nothing in Quarz: where an ancestor
-  farther up a class's order implements it (the superclass, a module
-  included before, a module an extension includes), a call runs the
-  implementation, and the class's copy of the module leaves the stub
-  out, so the model's lookup reaches the implementation too
-  (quarz#1456; `order/abstract_before_implementation.qz` compares the
-  runs). The module's own view keeps the stub. "Implements" is decided
-  by name: out of range where a class of the order above the module has
-  several methods of the name, or a prelude's, or the implementation
-  has type parameters or another number of parameters. (An abstract
-  class's declaration does hide a superclass's method, and the Rust
-  checker wants an implementation below it: nothing to leave out.)
+  farther up a class's order has a body for it (the superclass, a
+  module included before, a module an extension includes), a call runs
+  that body. So the class's copy of the module leaves the stub out when
+  no class or module below the module in the class's order has a body
+  of the abstract method's own signature and one above has (the
+  nearest runs), and the model's lookup reaches it too (quarz#1456;
+  `order/abstract_before_implementation.qz` compares the runs). With
+  such a body below, the stub is never reached, and stays; the
+  module's own view keeps it always. This decides "implements" by the
+  signature the model names an overload by. Out of range: a body of
+  the name with another signature in the class's order or in a
+  subclass's (a wider parameter, a default more, an unrelated
+  overload: which method implements the abstract one is then the
+  checker's decision by type, `World::own_witness`, which the tree
+  does not give), and a prelude class's method of the name. (An
+  abstract class's declaration does hide a superclass's method, and
+  the Rust checker wants an implementation below it: nothing to leave
+  out.)
   `xs == nil` of an array narrows nothing (a class atom is not final),
   stricter than the Rust checker.
   `Kernel.name(args)` is the built-in function, as `name(args)` on the

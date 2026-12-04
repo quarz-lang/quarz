@@ -4302,14 +4302,20 @@ def program (j : Json) : M Program := do
   -- hides nothing; an abstract class's does, and the Rust checker then
   -- wants one below), so the class's copy of the module leaves the stub
   -- out, and the model's lookup goes on to the implementation
-  -- (quarz#1456). The module's own view keeps it, and the copies with no
-  -- implementation above. Decided by name where each class of the order
-  -- above has one method of the name at most, the program's; otherwise
-  -- out of range.
+  -- (quarz#1456). The module's own view keeps it. Decided for the
+  -- methods of the name with a body in the class's order that have the
+  -- abstract method's own signature (`sigKey`: the model's name of an
+  -- overload): one below the module, in the class or a module in front,
+  -- and the stub is never reached, and stays; none below and one above
+  -- (the nearest runs), and the stub is left out. A body of the name
+  -- with another signature anywhere in the order or in a subclass's, or a
+  -- prelude class's method of the name: which method implements the abstract one is
+  -- then the checker's decision by type (`World::own_witness`), which
+  -- the tree does not give: out of range.
   let progMethods ← (← arr (← field j "methods")).toList.filterM fun m => do
     pure (files.contains (← nat (← field m "file")) && (← field m "extension") == .null &&
       (← field m "singleton") != .bool true)
-  let mut stubless : List (Nat × String) := []
+  let mut stubless : List (Nat × Nat) := []
   for (cid, ms) in ownMods do
     let anc ← (← arr (← field (← classById cid) "ancestors")).toList.mapM fun a => do nat (← field a "id")
     for mid in ms do
@@ -4317,33 +4323,34 @@ def program (j : Json) : M Program := do
       for m in progMethods do
         unless (← nat (← field m "owner")) == mid && (← field m "abstract") == .bool true do continue
         let n ← str (← field m "name")
-        -- (An implementation below the module, in the class or a module
-        -- in front: the stub is never reached, and stays for the copy's
-        -- own calls to be typed by.)
-        let bodies (aid : Nat) : M (List Json) := progMethods.filterM fun m' => do
-          pure ((← nat (← field m' "owner")) == aid && (← str (← field m' "name")) == n &&
-            (← field m' "abstract") != .bool true)
-        if ← (anc.take (anc.idxOf mid)).anyM (fun aid => do pure !(← bodies aid).isEmpty) then continue
-        -- (Above: one method of the name with a body, the program's, in
-        -- the whole order. With several, which one implements it is the
-        -- checker's decision by type, `World::own_witness`, which the
-        -- tree does not give.)
-        let mut above : List Json := []
-        for aid in anc.drop (anc.idxOf mid + 1) do
+        let key ← sigKey m
+        -- (The bodies of the name in class `aid`, each with whether its
+        -- signature is the abstract method's.)
+        let bodies (aid : Nat) : M (List Bool) := do
+          let own ← progMethods.filterM fun m' => do
+            pure ((← nat (← field m' "owner")) == aid && (← str (← field m' "name")) == n &&
+              (← field m' "abstract") != .bool true)
+          own.mapM fun m' => do pure ((← sigKey m') == key)
+        let mut below := false
+        let mut above := false
+        -- (The class's order, and its subclasses': one of them may
+        -- implement the method by a body of another signature.)
+        let mut scope := anc
+        for c in user do
+          let chain ← (← arr (← field c "ancestors")).toList.mapM fun a => do nat (← field a "id")
+          if chain.contains cid then scope := scope ++ chain.filter (!scope.contains ·)
+        for aid in scope.eraseDups do
+          if aid == mid then continue
           let aj ← classById aid
           unless ← (← arr (← field aj "method_names")).toList.anyM (fun x => do pure ((← str x) == n)) do continue
           unless files.contains (← nat (← field aj "file")) do
             throw s!"an abstract method {n} in front of a method of its name the tree does not decide"
-          above := above ++ (← bodies aid)
-        let found ← match above with
-          | [] => pure false
-          | [m'] => do
-            unless (← arr (← field m' "params")).size == (← arr (← field m "params")).size &&
-                (← arr (← field m' "type_params")).isEmpty && (← arr (← field m "type_params")).isEmpty do
-              throw s!"an abstract method {n} in front of an implementation of another shape"
-            pure true
-          | _ => throw s!"an abstract method {n} in front of a method of its name the tree does not decide"
-        if found then stubless := stubless ++ [(k, n)]
+          for same in ← bodies aid do
+            unless same do
+              throw s!"an abstract method {n} beside a method of its name with another signature"
+            if anc.contains aid then
+              if anc.idxOf aid < anc.idxOf mid then below := true else above := true
+        if above && !below then stubless := stubless ++ [(k, ← nat (← field m "id"))]
   let hidden := stubless
   let methods ← T.defs.toList.flatMapM fun d => do
     let m ← T.method (← nat (← field d "method"))
@@ -4366,9 +4373,9 @@ def program (j : Json) : M Program := do
       -- (`new` and `super` reach a module's `initialize` otherwise than the
       -- model's chain of copies would.)
       if (← str (← field m "name")) == "initialize" then throw "an initialize in a module"
-      let n ← str (← field m "name")
+      let mid' ← nat (← field m "id")
       return ← copies.flatMapM fun (k, _) => do
-        if def_ == .null && hidden.contains (k, n) then pure []
+        if def_ == .null && hidden.contains (k, mid') then pure []
         else pure ((← method T k m def_) :: (← defaultWrappers T k m def_))
     let withDefaults (k : Nat) : M (List Method) := do
       let mt ← method T k m def_
