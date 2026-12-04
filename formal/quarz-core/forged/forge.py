@@ -4,6 +4,8 @@
 usage: forge.py FROM TO < tree.json > forged.json
        forge.py table swap|reverse|drop < tree.json > forged.json
        forge.py bounds drop < tree.json > forged.json
+       forge.py targs FROM=TO|drop < tree.json > forged.json
+       forge.py tbounds drop < tree.json > forged.json
 
 Every call the checker resolved to the method named FROM is made a call
 of the method named TO: the call's recorded target and the name the node
@@ -44,6 +46,46 @@ if frm == "bounds":
     n = 0
     for e in tree["extensions"]:
         for p in e["type_params"]:
+            if p["bounds"]:
+                p["bounds"] = []
+                n += 1
+    if n == 0:
+        sys.exit("forge: no bound")
+    json.dump(tree, sys.stdout)
+    sys.exit(0)
+if frm == "targs":
+    # `targs A=B`: every call's type argument that is the class named A
+    # made the class named B (a generic method called with a type the
+    # checker did not give it); `targs drop`: the calls without their
+    # type arguments (the translator must not guess them).
+    n = 0
+    if to == "drop":
+        for call in tree["calls"].values():
+            if call.pop("type_args", None):
+                n += 1
+    else:
+        a, b = to.split("=")
+        ids = {c["name"]: c["id"] for c in tree["classes"] if c["name"] in (a, b)}
+        if a not in ids or b not in ids:
+            sys.exit(f"forge: no class {a} or {b}")
+        for call in tree["calls"].values():
+            for ta in call.get("type_args", []):
+                t = ta["type"]
+                if t.get("t") == "class" and t.get("id") == ids[a] and not t.get("args"):
+                    t["id"] = ids[b]
+                    n += 1
+    if n == 0:
+        sys.exit("forge: no type argument")
+    json.dump(tree, sys.stdout)
+    sys.exit(0)
+if frm == "tbounds":
+    # `tbounds drop`: every method's own type parameters without their
+    # bounds (a body typed for `U <: C` as if for every `U`).
+    if to != "drop":
+        sys.exit(f"forge: tbounds {to}")
+    n = 0
+    for m in tree["methods"]:
+        for p in m.get("type_params", []):
             if p["bounds"]:
                 p["bounds"] = []
                 n += 1

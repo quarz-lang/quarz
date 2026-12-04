@@ -1,0 +1,6 @@
+# expect: out of range: a bound of a method's type parameter out of range
+# A bound naming another parameter: the model's bounds are closed.
+class Tool
+  def same[U, V <: U](x: U, y: V) -> U = y
+end
+puts Tool.new.same(1, 2)

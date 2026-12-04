@@ -1,0 +1,10 @@
+# Generic methods (formal/quarz-core, design §27): an abstract generic method and its override, called through the base type.
+abstract class Shape
+  abstract def tag[U](x: U) -> U
+  def twice[U](x: U) -> U = tag(tag(x))
+end
+class Sq < Shape
+  override def tag[U](x: U) -> U = x
+end
+s: Shape = Sq.new
+puts s.twice(3) + 1

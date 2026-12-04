@@ -1,0 +1,9 @@
+# Generic methods (formal/quarz-core, design §27): procedures of a generic method's parameters, made and taken.
+class Tool
+  def const[U](x: U) -> () -> U = -> { x }
+  def apply[U, V](x: U, f: (U) -> V) -> V = f.call(x)
+end
+t = Tool.new
+f = t.const(4)
+puts f.call + 1
+puts t.apply(2, ->(n: Int) { "n#{n}" })

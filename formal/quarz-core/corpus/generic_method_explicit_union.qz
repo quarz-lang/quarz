@@ -1,0 +1,9 @@
+# Generic methods (formal/quarz-core, design §27): type arguments written at the call, unions.
+class Tool
+  def id[U](x: U) -> U = x
+end
+t = Tool.new
+v = t.id[Int | String](1)
+puts v
+w: Int | String | Nil = t.id[Int | String | Nil](nil)
+p w

@@ -1,0 +1,6 @@
+# expect: out of range: a generic method with a default
+# A generic method with a default: its wrapper would call it without type arguments.
+class Tool
+  def pick[U](x: U, n: Int = 1) -> U = x
+end
+puts Tool.new.pick("s")

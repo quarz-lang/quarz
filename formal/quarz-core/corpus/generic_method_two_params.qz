@@ -1,0 +1,9 @@
+# Generic methods (formal/quarz-core, design §27): two type parameters, a call giving them in another order.
+class Tool
+  def swap[U, V](x: U, y: V) -> [V, U] = [y, x]
+  def fst[U, V](x: U, y: V) -> U = x
+  def snd[U, V](x: U, y: V) -> V = fst(y, x)
+end
+t = Tool.new
+p t.swap(1, "a")
+puts t.snd(1, "b")

@@ -115,6 +115,16 @@ structure Tables where
   /-- The model's classes, once made (for a question put to the model's
   own rule while translating: `unionCall`). -/
   ct : ClassTable := []
+  /-- The type parameters in scope beside the class's: the own ones of
+  the generic method being translated (`Tables.inMethod`), each by its
+  id with its place after the class's, `.param (n + j)` (design §27).
+  Empty elsewhere: a method's parameter met out of its method is out of
+  range. -/
+  methodParams : List (Nat × Ty) := []
+  /-- The number of type parameters of the model's class the method
+  being translated is in (a function is copied into every class: its
+  own parameters come after that class's, whichever it is). -/
+  classN : Nat := 0
 
 def Tables.cls (T : Tables) (id : Nat) : M Json := do
   match T.classes.find? fun c => (c.getObjValAs? Nat "id").toOption == some id with
@@ -220,6 +230,7 @@ partial def Tables.tyIn (T : Tables) (env : List (Nat × Ty)) (j : Json) : M Ty 
   | "param" =>
     let id ← nat (← field j "id")
     if let some t := (env.find? (·.1 == id)).map (·.2) then return t
+    if let some t := (T.methodParams.find? (·.1 == id)).map (·.2) then return t
     if id == T.selfParam then throw "a Self type"
     match T.classParam id with
     | some (cid, i) =>
@@ -265,6 +276,30 @@ partial def Tables.tyIn (T : Tables) (env : List (Nat × Ty)) (j : Json) : M Ty 
   | t => throw s!"a {t} type"
 
 def Tables.ty (T : Tables) (j : Json) : M Ty := T.tyIn [] j
+
+/-- A generic method's own type parameters (design §27): the tables with
+them in scope, numbered after the `n` parameters of the model's class
+it is in, and their bounds. In range:
+no lower bound; no bound (`Object`) or one, closed, of atoms taking no
+arguments (the model reads another as `Object` in the body, where the
+Rust checker reads the bound). -/
+def Tables.inMethod (T : Tables) (m : Json) (n : Nat) : M (Tables × List Ty) := do
+  let tps := (← arr (← field m "type_params")).toList
+  if tps.isEmpty then return (T, [])
+  let bounds ← tps.mapM fun p => do
+    unless (← field p "lower") == .null do throw "a lower bound of a method's type parameter"
+    match (← arr (← field p "bounds")).toList with
+    | [] => pure ([.cls 0 []] : Ty)
+    | [b] =>
+      -- (Read without the method's parameters in scope: one naming
+      -- them is out of range.)
+      let t ← try (T.ty b : M Ty) catch _ => throw "a bound of a method's type parameter out of range"
+      unless t.closed && t.all (fun a => match a with | .cls _ (_ :: _) => false | _ => true) do
+        throw "a bound of a method's type parameter naming a parameter or taking arguments"
+      pure t
+    | _ => throw "several bounds of a method's type parameter"
+  let ids ← tps.mapM fun p => do nat (← field p "id")
+  pure ({ T with methodParams := ids.zipIdx.map fun (id, j) => (id, [.param (n + j)]) }, bounds)
 
 /-- A type of the Rust checker's that names a module the program declares,
 at any depth. The Rust checker takes such a type as open (a class it does
@@ -3163,11 +3198,26 @@ partial def callMethod (T : Tables) (id : Nat) (name : String) (implicitRecv : B
   let name := if given.length == pjs.length then name
     else if given == List.range given.length then s!"{name}@d{given.length}"
     else name ++ "@k" ++ "_".intercalate (given.map toString)
-  -- (A generic method of the program's: out of range, as its definition
-  -- is. The model has no method type parameters, and a copy for each
-  -- instantiation would be checked at the instance where the Rust
-  -- checker checks the body with the parameter abstract: quarz#1387.)
-  unless (← arr (← field m "type_params")).isEmpty do throw s!"a call of a generic method {rawName}"
+  -- A generic method of the program's (design §27, quarz#1388): the
+  -- types the checker gave its own parameters at this call
+  -- (`type_args`, explicit or inferred), one for each, in the method's
+  -- order. Its definition says what is in range; here: a call giving
+  -- every parameter, on one class's value (or `self`, a function).
+  let mtps := (← arr (← field m "type_params")).toList
+  let generic := !mtps.isEmpty
+  let targs ← if !generic then pure [] else do
+    unless given.length == pjs.length && name == (← T.modelName m) do
+      throw s!"a call of a generic method {rawName} by a wrapper"
+    if let some rj := (recvJ.getObjVal? "id").toOption then
+      unless (← T.nodeTy (← nat rj)).length == 1 do throw s!"a call of a generic method {rawName} on a union"
+    let tas := ((T.calls.getObjVal? (toString id)).toOption.bind fun c =>
+      (c.getObjValAs? (Array Json) "type_args").toOption).getD #[]
+    unless tas.size == mtps.length do throw s!"a call of a generic method {rawName} without its type arguments"
+    mtps.mapM fun p => do
+      let pid ← nat (← field p "id")
+      let some ta ← tas.toList.findM? (fun a => do pure ((← nat (← field a "param")) == pid))
+        | throw s!"a call of a generic method {rawName} without a type argument"
+      (T.ty (← field ta "type") : M Ty)
   let as := as ++ (← kwArgs)
   if name != rawName then
     if let some rj := (recvJ.getObjVal? "id").toOption then
@@ -3196,6 +3246,7 @@ partial def callMethod (T : Tables) (id : Nat) (name : String) (implicitRecv : B
     | sig => do match ← field sig "name" with
       | .null | .str "&" => pure false
       | _ => pure true
+  if generic && (bpass.isSome || named) then throw s!"a block pass or a kept block of a generic method {rawName}"
   if let some e := bpass then
     unless blk == .null do throw "a block and a block pass"
     let pe ← expr T e
@@ -3222,7 +3273,7 @@ partial def callMethod (T : Tables) (id : Nat) (name : String) (implicitRecv : B
     let run := Expr.callProc (.var tmp pt) ((ps.zip tys).map fun (x, t) => .var x t)
     return .seq (.assign tmp pe) (.callBlk r name [] as ps (if void then .seq run .nil else run))
   match blk with
-  | .null => return .call r name [] as
+  | .null => return .call r name targs as
   | b =>
     if named then
       let ps ← (← arr (← field (← field b "params") "list")).toList.mapM fun p => do
@@ -3244,20 +3295,38 @@ partial def callMethod (T : Tables) (id : Nat) (name : String) (implicitRecv : B
       | s => pure s
     match ← str (← field (← field sig "type") "t") with
     | "proc" =>
-      let tys ← (← arr (← field (← field sig "type") "params")).toList.mapM fun t => (T.ty t : M Ty)
       -- Types naming the method's class's parameters, as the receiver
       -- sees them: its own arguments when it is of that class (another
-      -- class's view, through the chain, is out of range here).
-      let tys ← if tys.all Ty.closed then pure tys else do
-        let some rj := recvJ.getObjVal? "id" |>.toOption
-          | throw "a block of a generic method on self"
-        let rt ← T.nodeTy (← nat rj)
-        let owner := T.qclass (← nat (← field m "owner"))
-        match rt with
-        | [.cls k as] =>
-          unless owner == some k do throw "a block of a generic method through a subclass"
-          pure (tys.map (Ty.subst as))
-        | _ => throw "a block of a generic method on a union"
+      -- class's view, through the chain, is out of range here); the
+      -- method's own, the call's type arguments after them.
+      let ownerId ← nat (← field m "owner")
+      let owner := T.qclass ownerId
+      let sigTys (Tm : Tables) : M (List Ty) := do
+        (← arr (← field (← field sig "type") "params")).toList.mapM fun t => (Tm.ty t : M Ty)
+      let tys ← match recvJ.getObjVal? "id" |>.toOption with
+        | none =>
+          if generic && owner == some 1 then
+            -- (A function: the copy in the class this code is in, whose
+            -- parameters stand for themselves.)
+            let n := T.classN
+            let tys ← sigTys (← (T.inMethod m n : M _)).1
+            pure (tys.map (Ty.subst ((List.range n).map (fun i => [Atom.param i]) ++ targs)))
+          else
+            let tys ← sigTys T
+            unless tys.all Ty.closed do throw "a block of a generic method on self"
+            pure tys
+        | some rj =>
+          let rt ← T.nodeTy (← nat rj)
+          match rt with
+          | [.cls k as] =>
+            let tys ← sigTys (← (if generic then T.inMethod m as.length else pure (T, []) : M _)).1
+            if tys.all Ty.closed then pure tys else
+              unless owner == some k do throw "a block of a generic method through a subclass"
+              pure (tys.map (Ty.subst (as ++ targs)))
+          | _ =>
+            let tys ← sigTys T
+            unless tys.all Ty.closed do throw "a block of a generic method on a union"
+            pure tys
       -- A parameter named like a local of another type (another
       -- block's parameter: one local for the model).
       for (x, t) in ps.zip tys do
@@ -3273,7 +3342,7 @@ partial def callMethod (T : Tables) (id : Nat) (name : String) (implicitRecv : B
     let void := match (← field sig "type").getObjVal? "ret" with
       | .ok rj => (rj.getObjValAs? String "t").toOption == some "void"
       | .error _ => false
-    return .callBlk r name [] as ps (if void then .seq bd .nil else bd)
+    return .callBlk r name targs as ps (if void then .seq bd .nil else bd)
 
 
 /-- A lambda of parameters `names` of types `pts`, giving `ret` (`void`:
@@ -3394,8 +3463,40 @@ def method (T : Tables) (owner : Nat) (m : Json) (d : Json) : M Method := do
   let classSide := (← field m "singleton") == .bool true
   if classSide && ((T.metaOf (← nat (← field m "owner"))).isNone || (← field m "extension") != .null) then
     throw "a class method"
-  -- (A generic method: out of range, quarz#1387.)
-  unless (← arr (← field m "type_params")).isEmpty do throw "a generic method"
+  -- A generic method (design §27, quarz#1388): its body translated once,
+  -- its own type parameters the model's, after its class's. What is
+  -- allowed is listed here; the rest is out of range.
+  let generic := !(← arr (← field m "type_params")).isEmpty
+  -- (The model's class's parameters, from the model's classes: a
+  -- function is copied into each class below `Object`.)
+  let nk ← match T.ct[owner]? with
+    | some c => pure c.params.length
+    | none => if generic then throw "a generic method before the model's classes" else pure 0
+  let T := { T with classN := nk }
+  let (T, tparams) ← T.inMethod m nk
+  if generic then
+    let mo ← nat (← field m "owner")
+    if classSide then throw "a generic class method"
+    if (← field m "extension") != .null then throw "a generic method of an extension"
+    if (T.modCopies mo).isSome then throw "a generic method of a module"
+    if ["initialize", "=="].contains (← str (← field m "name")) then throw "a generic initialize or =="
+    if ← (← arr (← field m "params")).anyM (fun p => do pure ((← field p "default") == .bool true)) then
+      throw "a generic method with a default"
+    if T.overloads.any (·.1 == (← str (← field m "name"))) then throw "a generic overload"
+    if T.superTargets.contains (← nat (← field m "id")) then throw "super to a generic method"
+    match ← field m "block" with
+    | .null => pure ()
+    | b => match ← field b "name" with
+      | .null | .str "&" => pure ()
+      | _ => throw "a kept block of a generic method"
+    -- (The model asks an override the same number of own parameters;
+    -- the Rust checker then compares the signatures as they are.)
+    for m' in T.methods do
+      if (← str (← field m' "name")) == (← str (← field m "name")) && (← field m' "singleton") != .bool true then
+        let o' ← nat (← field m' "owner")
+        if o' != mo && ((← T.inChain mo o') || (← T.inChain o' mo)) &&
+            (← arr (← field m' "type_params")).size != tparams.length then
+          throw "an override with another number of type parameters"
   if (← field m "extension") != .null then
     let o ← nat (← field m "owner")
     if (T.qclass o).all (· < 2) || (T.qclass o) == some arrIdx || T.excIds.contains o then
@@ -3478,6 +3579,9 @@ def method (T : Tables) (owner : Nat) (m : Json) (d : Json) : M Method := do
   if narrows bd then
     if ← tps.anyM (fun p => do pure !(← arr (← field p "bounds")).isEmpty) then
       throw "a test in a class with a bounded parameter"
+    -- (As a method's own bounded parameter.)
+    if ← (← arr (← field m "type_params")).anyM (fun p => do pure !(← arr (← field p "bounds")).isEmpty) then
+      throw "a test in a method with a bounded type parameter"
   -- (Likewise a conditional extension's method, with bounds of its own.)
   let mb ← T.extBounds m
   if mb.isSome then
@@ -3492,7 +3596,7 @@ def method (T : Tables) (owner : Nat) (m : Json) (d : Json) : M Method := do
       pure (some (← str (← field p "name"), ← T.ty (← field p "type")))
     else pure none
   let bd := ivars.foldr (fun (x, t) b => .seq (.setField x (.var x t)) b) bd
-  pure ⟨owner, name, params, ret, block, ls, bd, mb, []⟩
+  pure ⟨owner, name, params, ret, block, ls, bd, mb, tparams⟩
 
 /-- A method's wrappers for the calls that leave its parameters with
 defaults: `name@d<k>` takes the first `k`, gives each other its default
@@ -3802,7 +3906,7 @@ def program (j : Json) : M Program := do
     fun id => (narrowedList.find? (·.1 == id)).map (·.2), selfParam, excIds,
     (j.getObjVal? "op_targets").toOption.getD Json.null,
     (j.getObjVal? "block_results").toOption.getD Json.null, [], ← arr (← field j "extensions"), modCopies,
-    builtIds, metaOf, [], [], Json.null, Json.null, #[], []⟩
+    builtIds, metaOf, [], [], Json.null, Json.null, #[], [], [], 0⟩
   let T := { T with
     unionCalls := (j.getObjVal? "union_calls").toOption.getD Json.null,
     rescueClasses := (j.getObjVal? "rescue_classes").toOption.getD Json.null,

@@ -1,0 +1,8 @@
+# Generic methods (formal/quarz-core, design §27): a parameter bounded by a value class.
+class Tool
+  def inc[U <: Int](x: U) -> Int = x + 1
+  def str[U <: String](x: U) -> String = x + "!"
+end
+t = Tool.new
+puts t.inc(1)
+puts t.str("a")

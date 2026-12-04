@@ -1,0 +1,8 @@
+# expect: disagrees
+# forge: targs Int=String
+# A generic method's signature read with another type argument than the
+# argument's type: `id[String](3)` in the tree of this program.
+class Tool
+  def id[U](x: U) -> U = x
+end
+puts Tool.new.id(3)

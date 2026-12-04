@@ -1,0 +1,14 @@
+# Generic methods (formal/quarz-core, design §27): a generic method narrowing a value of its parameter's type or nil.
+class Tool
+  def or_else[U](x: U?, d: U) -> U
+    if x.nil?
+      d
+    else
+      x
+    end
+  end
+end
+t = Tool.new
+n: Int? = nil
+puts t.or_else(n, 3) + 1
+puts t.or_else("a", "b")

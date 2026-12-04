@@ -1,0 +1,9 @@
+# expect: out of range: a generic method of a module
+# A generic method of a module (copied into each class that includes it).
+module Helper
+  def same[U](x: U) -> U = x
+end
+class Tool
+  include Helper
+end
+puts Tool.new.same(1)

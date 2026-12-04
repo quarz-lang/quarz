@@ -157,7 +157,16 @@ def methods : List Method :=
       .ite (.isNil (.var "a" [.int, .nil])) (.var "x" [.param 0])
         (.call .self "deep" [[.cls 8 [[.param 0]]]]
           [.new 8 [[.param 0]] [.var "x" [.param 0]], .var "b" [.int, .nil], .nil]),
-      none, [[.cls 0 []]]⟩ ]
+      none, [[.cls 0 []]]⟩,
+    -- E#mkl[U](x: U) -> () -> U: a lambda capturing a value of the
+    -- method's parameter (its frame's type arguments with it).
+    ⟨3, "mkl", [("x", [.param 0])], [.cls 18 [[.param 0]]], none, [("x", [.param 0])],
+      .lambda [] [] [.param 0] (.var "x" [.param 0]), none, [[.cls 0 []]]⟩,
+    -- Pair#bsum[U <: A](x: U) -> Int?, for `A <: Int` only: bounds of
+    -- its own for the class's first parameter, and a parameter of its
+    -- own after the class's two.
+    ⟨7, "bsum", [("x", [.param 2])], [.int, .nil], none, [("x", [.param 2])],
+      .call (.var "x" [.param 2]) "get" [] [], some [[.int]], [[.cls 1 []]]⟩ ]
 
 /-- The top level's locals. -/
 def locals : List (String × Ty) :=
@@ -583,6 +592,19 @@ def tpSteps : List Expr :=
      (.assign "x" (.call (.var "y" [.cls 1 []]) "aget" [[.cls 2 []]] [.new 2 [] [.int 1, .str "v"]])),
    .ite (.isNil (.var "y" [.cls 1 [], .nil])) .nil
      (.assign "x" (.call (.var "y" [.cls 1 []]) "aget" [[.cls 1 []]] [.var "y" [.cls 1 []]])),
+   -- Through subclasses with another number of class parameters
+   -- (`IntBox < Box[Int]`, `SBox[T] < Box[T]`).
+   .assign "x" (.call (.new 6 [] [.int 1]) "idt" [[.int]] [.int 2]),
+   .assign "p" (.call (.new 6 [] [.int 1]) "pairw" [[.str]] [.str "s"]),
+   .assign "o" (.call (.new 22 [[.str]] [.str "s"]) "pairw" [[.int]] [.int 1]),
+   .assign "oi" (.callBlk (.new 22 [[.str]] [.str "s"]) "mapb" [[.int]] [] ["o"] (.int 2)),
+   -- A lambda made in a generic method, run after it returned.
+   .ite (.isNil (.var "e" [.cls 3 [], .nil])) .nil
+     (.seq (.assign "pf" (.call (.var "e" [.cls 3 []]) "mkl" [[.nil]] [.nil]))
+       (.assign "x" (.callProc (.var "pf" [.cls 18 [[.nil]]]) []))),
+   -- Bounds for the class's parameter and a parameter of its own.
+   .ite (.isNil (.var "p" [.cls 7 [[.int], [.str]], .nil])) .nil
+     (.assign "x" (.call (.var "p" [.cls 7 [[.int], [.str]]]) "bsum" [[.cls 2 []]] [.new 2 [] [.nil, .str "w"]])),
    .assign "e" (.new 3 [] []),
    .ite (.isNil (.var "e" [.cls 3 [], .nil])) .nil
      (.assign "o" (.call (.var "e" [.cls 3 []]) "deep" [[.int]] [.int 1, .int 1, .int 1])),
@@ -594,9 +616,26 @@ def tpPre (use : Expr) : Expr :=
   .seq (.assign "bi" (.new 5 [[.int]] [.int 1])) (.seq (.assign "y" (.new 2 [] [.nil, .str "w"]))
     (.seq (.assign "e" (.new 3 [] [])) (.seq (.assign "p" .nil) (.seq (.assign "oi" .nil) use))))
 
-/-- `n` of those steps, in a random order. -/
+/-- A call of one of them with a random type argument and a random
+argument (most are refused; one accepted must run). -/
+def genTpCall : Gen Expr := do
+  let t ← genTy
+  let a ← genExpr 2
+  let bi : Expr := .var "bi" [.cls 5 [[.int]]]
+  let e : Expr := .var "e" [.cls 3 []]
+  Gen.elements
+    [.assign "o" (.call bi "idt" [t] [a]),
+     .assign "o" (.call bi "pairw" [t] [a]),
+     .assign "o" (.callBlk bi "mapb" [t] [] ["k"] a),
+     .assign "x" (.call (.var "y" [.cls 2 []]) "aget" [t] [a]),
+     .assign "o" (.call e "deep" [t] [a, .int 1, .nil]),
+     .assign "o" (.call e "mkl" [t] [a])] (by simp)
+
+/-- `n` of those steps, in a random order; one sequence in three ends
+with a call with a random type argument. -/
 def genTpSeq : Nat → Gen Expr
-  | 0 => pure .nil
+  | 0 => do
+    if (← Gen.choose Nat 0 2 (by omega)).val == 0 then genTpCall else pure .nil
   | n + 1 => do return .seq (← Gen.elements tpSteps (by simp [tpSteps])) (← genTpSeq n)
 
 /-- `n` steps of the variance scenario, in a random order. -/
@@ -673,6 +712,19 @@ private def y : Expr := .var "y" [.cls 2 []]
 -- The override runs, whatever the bound the call was checked with.
 #guard match run (tp (.assign "x" (.call (.var "y" [.cls 1 []]) "aget" [[.cls 2 []]] [y]))) oracle 100 with
   | .ok (.int 5) _ => true | _ => false
+-- Through a subclass with no class parameter; a lambda of the method's
+-- parameter run after the call; bounds of both kinds, and each refused
+-- alone.
+#guard match run (tp (.assign "k" (.call (.new 6 [] [.int 1]) "idt" [[.int]] [.int 2]))) oracle 100 with
+  | .ok (.int 2) _ => true | _ => false
+#guard match run (tp (.callProc (.call (.var "e" [.cls 3 []]) "mkl" [[.int]] [.int 7]) [])) oracle 100 with
+  | .ok (.int 7) _ => true | _ => false
+#guard !(tp (.assign "pf" (.call (.var "e" [.cls 3 []]) "mkl" [[.int]] [.int 7]))).check
+#guard (tp (.seq (.assign "p" (.new 7 [[.int], [.str]] [.int 1, .str "a"]))
+  (.assign "x" (.call (.var "p" [.cls 7 [[.int], [.str]]]) "bsum" [[.cls 2 []]] [.new 2 [] [.nil, .str "w"]])))).check
+#guard !(tp (.seq (.assign "p" (.new 7 [[.int], [.str]] [.int 1, .str "a"]))
+  (.assign "x" (.call (.var "p" [.cls 7 [[.int], [.str]]]) "bsum" [[.cls 3 []]] [.new 3 [] []])))).check
+#guard !(tp (.call (.new 7 [[.str], [.str]] [.str "b", .str "a"]) "bsum" [[.cls 2 []]] [.new 2 [] [.nil, .str "w"]])).check
 -- The call of itself at another type each time: accepted, and two
 -- calls deep it gives an `OBox[OBox[Int]]`; never stuck at any fuel.
 #guard (tp (.call (.var "e" [.cls 3 []]) "deep" [[.int]] [.int 1, .int 1, .int 1])).check

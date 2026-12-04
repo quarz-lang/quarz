@@ -1,0 +1,17 @@
+# Generic methods (formal/quarz-core, design §27): blocks of the class's parameter and the method's own.
+class Box[T]
+  @v: T
+  def initialize(v: T)
+    @v = v
+  end
+  def fold[U](init: U, &: (U, T) -> U) -> U
+    yield init, @v
+  end
+  def then_do[U](&: (T) -> U) -> U
+    yield @v
+  end
+end
+b = Box[Int].new(4)
+puts b.fold("s") { |acc, v| "#{acc}#{v}" }
+puts b.then_do { |v| v + 1 } + 1
+puts b.then_do { |v| nil }.nil?

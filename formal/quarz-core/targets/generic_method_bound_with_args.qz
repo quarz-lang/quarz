@@ -1,0 +1,13 @@
+# expect: out of range: a bound of a method's type parameter naming a parameter or taking arguments
+# A bound taking arguments: the model would read it as Object in the body.
+class Box[T]
+  @v: T
+  def initialize(v: T)
+    @v = v
+  end
+  def get -> T = @v
+end
+class Tool
+  def open[U <: Box[Int]](x: U) -> Int = x.get
+end
+puts Tool.new.open(Box[Int].new(1))

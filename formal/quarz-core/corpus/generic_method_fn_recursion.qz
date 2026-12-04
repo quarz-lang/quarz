@@ -1,0 +1,12 @@
+# Generic methods (formal/quarz-core, design §27): generic functions, one calling itself at another type each time.
+def depth[U](x: U, n: Int) -> Int
+  if n == 0
+    0
+  else
+    1 + depth([x], n - 1)
+  end
+end
+def ident[U](x: U) -> U = x
+def use[U](x: U) -> U = ident(ident(x))
+puts depth(1, 3)
+puts use("s")

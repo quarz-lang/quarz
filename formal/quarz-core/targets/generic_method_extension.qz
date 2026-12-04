@@ -1,0 +1,8 @@
+# expect: out of range: a generic method of an extension
+# A generic method of an extension.
+class Tool
+end
+extension Tool
+  def same[U](x: U) -> U = x
+end
+puts Tool.new.same(1)

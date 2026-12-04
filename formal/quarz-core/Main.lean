@@ -31,10 +31,16 @@ def main (args : List String) : IO UInt32 := do
         | r => IO.println s!"no value: {repr r}"
         return 0
       IO.println "agrees"
+      -- `--dump`: the generic methods as translated (to read what an
+      -- agreement is about).
+      if args.contains "--dump" then
+        for mt in P.methods do
+          unless mt.tparams.isEmpty do IO.println (repr mt)
       return 0
     else
       -- Which method the model rejects.
-      let bad := (P.main :: P.methods).filter fun mt => !(P.wfMethod mt && P.checkMethod mt)
+      let bad := (P.main :: P.methods).filter fun mt =>
+        !(P.wfMethod mt && P.checkMethod mt && P.wfBounds mt && P.wfTparams mt && P.wfScope mt)
       -- (An extension's method or a function by its own name, the
       -- suffix after the last `@`, `name@ext<k>` or `name@fn`, dropped (a
       -- function once, not per copy); `-@` is a name.)

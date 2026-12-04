@@ -1,0 +1,22 @@
+# Generic methods (formal/quarz-core, design §27): bounded parameters: calls through the bound, a bounded call of a bounded method.
+class Animal
+  @legs: Int
+  def initialize(legs: Int)
+    @legs = legs
+  end
+  def legs -> Int = @legs
+end
+class Dog < Animal
+  def initialize
+    super(4)
+  end
+end
+class Tool
+  def legs_of[U <: Animal](x: U) -> Int = x.legs
+  def keep[U <: Animal](x: U) -> U = x
+  def total[U <: Animal, V <: Animal](x: U, y: V) -> Int = legs_of(x) + legs_of(y)
+end
+t = Tool.new
+puts t.legs_of(Dog.new)
+puts t.keep(Dog.new).legs
+puts t.total(Dog.new, Animal.new(2))
