@@ -115,4 +115,34 @@ for kind in KINDS:
             fname = f"{kind}__{site}__{mem}.qz"
             open(os.path.join(out, fname), "w").write(src)
             n += 1
+
+
+# A module member against a class or tuple member, both orders (#1407's
+# review: a tuple ran `extension Enumerable[T <: String]#to_s` in an
+# interpolation): a conditional extension of `Enumerable` (tied) beside
+# `Array`'s own or an unconditional extension's method, at each site.
+MOD_SITES = {
+    "call": ("tj", "-> String", "x.tj", True),
+    "interp": ("to_s", "-> String", "\"#{x}\"", False),
+    "not": ("!", "-> String", "(!x).to_s", True),
+    "operator": ("+", "(o: Int) -> String", "x + 1", True),
+}
+MOD_MEMBERS = {
+    "modtuple": "Enumerable[String] | [Int, Int]",
+    "tuplemod": "[Int, Int] | Enumerable[String]",
+    "modarray": "Enumerable[String] | Array[Int]",
+    "arraymod": "Array[Int] | Enumerable[String]",
+}
+for site, (name, sig, expr, array_own) in MOD_SITES.items():
+    for mem, ty in MOD_MEMBERS.items():
+        joined = name + (sig if sig.startswith("(") else " " + sig)
+        src = "extension Enumerable[T <: String]\n  def " + joined + " = \"ES #{self.map { |s| s.size }.sum}\"\nend\n"
+        if array_own:
+            src += "extension Array[T]\n  def " + joined + " = \"A\"\nend\n"
+        src += f"def f(x: {ty}) -> String = {expr}\n"
+        src += "t: [Int, Int] = [1, 2]\nputs f(t)\n" if "tuple" in mem else "a: Array[Int] = [1, 2]\nputs f(a)\n"
+        src += 'es: Enumerable[String] = ["ab", "c"]\nputs f(es)\nputs f(Set["xyz"])\n'
+        open(os.path.join(out, f"enumerable__{site}__{mem}.qz"), "w").write(src)
+        n += 1
 print(n)
+

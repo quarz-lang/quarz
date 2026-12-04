@@ -4,7 +4,9 @@
 //! (`union_tables/verdicts.txt`: file, `refused` or `accepted`, and a note:
 //! what main did with the probe as written, and for the five sound
 //! programs the rule refuses, the accepted cost and its issue). A probe
-//! that fails on main is refused; an accepted one runs.
+//! that fails on main is refused. An accepted one runs: exit 0 with no
+//! uncaught error under `QUARZ_VERIFY=1`, except `refute1407_t1.qz`, whose
+//! last line raises its own `IndexError` (an empty array's `[0]`).
 
 use std::path::Path;
 use std::process::Command;
@@ -41,7 +43,22 @@ fn every_union_table_probe_has_its_verdict() {
                         let refused = !out.status.success() && err.contains("error:");
                         let ok = match verdict.as_str() {
                             "refused" => refused,
-                            "accepted" => out.status.success(),
+                            "accepted" if out.status.success() => {
+                                let run = Command::new(env!("CARGO_BIN_EXE_quarz"))
+                                    .args(["run", file])
+                                    .current_dir(dir)
+                                    .env("QUARZ_NO_CACHE", "1")
+                                    .env("QUARZ_VERIFY", "1")
+                                    .output()
+                                    .unwrap();
+                                let err = String::from_utf8_lossy(&run.stderr);
+                                if file == "refute1407_t1.qz" {
+                                    err.contains("IndexError")
+                                } else {
+                                    run.status.success()
+                                }
+                            }
+                            "accepted" => false,
                             v => panic!("{file}: verdict {v}"),
                         };
                         if !ok {

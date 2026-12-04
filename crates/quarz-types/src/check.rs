@@ -9035,10 +9035,15 @@ impl Checker {
                     .map(|(m, _)| *m);
                 let mut members: Vec<(Type, MethodId)> = Vec::new();
                 // Each class the value may be of (`Foo?`, a union).
-                for m in t.members() {
+                for written in t.members() {
+                    // (A tuple or a procedure as the class a run-time test
+                    // sees, `World::runtime_reading`: recorded as any class
+                    // member, so the lowered table and the rule's are one,
+                    // #1407's review.)
+                    let m = self.world.runtime_reading(&written);
                     let Type::Class(cid, _) = m else {
                         if let Some(o) = object_to_s {
-                            members.push((m.clone(), o));
+                            members.push((written.clone(), o));
                         }
                         continue;
                     };
@@ -9068,7 +9073,8 @@ impl Checker {
                     // would not find it: an extension's own `to_s`, or a
                     // module's that only an active scoped or conditional
                     // extension includes, outside `RtClass::lookup`;
-                    // docs/01 §7: the `to_s` found for the type here.)
+                    // docs/01 §7: the `to_s` found for the type here.
+                    // Otherwise `None`: the value's own, by `Interpolate`.)
                     let found = to_s.filter(|m| {
                         let mi = self.world.method(*m);
                         mi.extension.is_some()
@@ -9076,7 +9082,7 @@ impl Checker {
                     });
                     self.note_interp_to_s(e.id, cid, found, e.span);
                     if let Some(k) = found.or(to_s).or(object_to_s) {
-                        members.push((m.clone(), k));
+                        members.push((written.clone(), k));
                     }
                 }
                 // (Over every check of the block so far: one table,
@@ -9096,15 +9102,26 @@ impl Checker {
                     }
                 }
                 let members = self.interp_members.get(&e.id).cloned().unwrap_or_default();
-                let mut entries: Vec<(ClassId, Type, MethodId)> = Vec::new();
-                for (mt, k) in &members {
-                    if let Some(c) = self.test_class(mt) {
-                        if !entries.iter().any(|(d, _, _)| *d == c) {
-                            entries.push((c, mt.clone(), *k));
-                        }
-                    }
-                }
-                self.subclasses_first(&mut entries, |e| e.0);
+                // (The rule judges the table the lowering reads: the
+                // record's entries in the record's order, each with a member
+                // of its class for the entry's type.)
+                let entries: Vec<(ClassId, Type, MethodId)> = (self.out.interp_to_s.get(&e.id))
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|(c, k)| {
+                        // (A `None` entry runs the value's own `to_s`: the
+                        // member's, as `members` has it.)
+                        let mt = members
+                            .iter()
+                            .find(|(mt, _)| self.test_class(mt) == Some(*c))
+                            .map(|(mt, _)| mt.clone())?;
+                        let k = match k {
+                            Some(k) => *k,
+                            None => members.iter().find(|(m2, _)| *m2 == mt)?.1,
+                        };
+                        Some((*c, mt, k))
+                    })
+                    .collect();
                 let members: Vec<(Type, Option<MethodId>)> =
                     members.iter().map(|(t, m)| (t.clone(), Some(*m))).collect();
                 self.check_table_tests(e.id, &members, &entries, e.span);
