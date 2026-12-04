@@ -7836,6 +7836,124 @@ fn a_when_with_a_class_value_leaves_the_rest_to_the_later_arms() {
     err("def f(x: Int | String) -> Int\n  case x\n  when 1, \"a\" then 0\n  else x + 1\n  end\nend\n", "expects String but found Int");
 }
 
+/// #1447: a `when` item that assigns the subject's variable: the variable
+/// then no longer holds the value tested, so the arm does not narrow it,
+/// and the later arms and `else` see it widened by what the item may have
+/// assigned (items run in turn until one is taken), as a `case/in` guard
+/// that assigns it does.
+#[test]
+fn a_when_item_that_assigns_the_subject_ends_its_narrowing() {
+    // (The issue's: the arm narrowed `x` to `Int` by the old value's test.)
+    err(
+        "def g(x0: Int | String) -> Int\n  x = x0\n  case x\n  when (x = \"s\"; Int) then x + 1\n  else 0\n  end\nend\n",
+        "expects String but found Int",
+    );
+    // Through what is left for `else`.
+    err(
+        "def g(x0: Int | String) -> Int\n  x = x0\n  case x\n  when String then 0\n  when (x = \"s\"; 5) then 1\n  else x + 1\n  end\nend\n",
+        "expects String but found Int",
+    );
+    // A field as the subject.
+    err(
+        "class C\n  var @x: Int | String = 1\n  def g -> Int\n    case @x\n    when (@x = \"s\"; Int) then @x + 1\n    else 0\n    end\n  end\nend\n",
+        "expects String but found Int",
+    );
+    // An item that assigns another variable keeps the subject's narrowing.
+    ok("def g(x0: Int | String) -> Int\n  x = x0\n  y = 0\n  case x\n  when (y = 1; Int) then x + y\n  else 0\n  end\nend\n");
+    // As `is_a?`'s argument and a `case/in` guard already were.
+    err(
+        "def g(x0: Int | String) -> Int\n  x = x0\n  x.is_a?((x = \"s\"; Int)) ? x + 1 : 0\nend\n",
+        "expects String but found Int",
+    );
+}
+
+/// #1447, #1475 (#1466's first review): a `when`'s items run in turn until
+/// one matches, as `a || b || …`: the arm is entered from "item k matched,
+/// the items after it did not run", joined over k, and the later arms from
+/// "every item ran and none matched". An item that may assign the
+/// subject's variable (`assigned_names_expr`) ends its narrowing, the
+/// item's own test included (the subject is evaluated once, before).
+#[test]
+fn a_when_runs_its_items_until_one_matches() {
+    // The review's probes that failed at run time on main: refused.
+    for src in [
+        "def g(x0: Int | String, y: Int | String) -> Int\n  x = x0\n  case x\n  when (x = y; Int) then x + 1\n  else 0\n  end\nend\n\n",
+        "def g(x0: Int | String | Float, y: Int | Float) -> Int\n  x = x0\n  case x\n  when String then 0\n  when (x = y; Int) then x + 1\n  else 2\n  end\nend\n\n",
+        "def g(x0: Int | String, y: Int | String) -> Int\n  x = x0\n  case x\n  when String then 0\n  when (x = y; 7) then 1\n  else x + 1\n  end\nend\n\n",
+        "def g(x: Int | String) -> Int\n  y: Int | String = 5\n  case x\n  when Int, (y = \"s\"; String) then y.size\n  else 0\n  end\nend\n\n",
+        "def g(x0: Int | String) -> Int\n  x = x0\n  case x\n  when ([1].each { |i| x = \"s\" }; Int) then x + 1\n  else 0\n  end\nend\n\n",
+        "def g(x0: Int | String) -> Int\n  x = x0\n  case x\n  when String then 0\n  when ([1].each { |i| x = \"s\" }; 7) then 1\n  else x + 1\n  end\nend\n\n",
+        "def g(x0: Int | String) -> Int\n  x = x0\n  y = 0\n  case x\n  when ((x, y = \"s\", 1); Int) then x + 1\n  else 0\n  end\nend\n\n",
+        "def g(x0: Int | String) -> Int\n  x = x0\n  case x\n  when (\"s\" => x; Int) then x + 1\n  else 0\n  end\nend\n\n",
+        "x: Int | String = 5\nr = case x\nwhen (x = \"s\"; Int) then x + 1\nelse 0\nend\n\n",
+        "def g(x0: Int | String) -> Int\n  x = x0\n  case x\n  when (a = (x = \"s\"); Int) then x + 1\n  else 0\n  end\nend\n\n",
+        "def g(x0: Int | String, b: Bool) -> Int\n  x = x0\n  case x\n  when (if b then x = \"s\" end; Int) then x + 1\n  else 0\n  end\nend\n\n",
+        "def g(x0: Int | String) -> Int\n  x = x0\n  case x\n  when (\"#{x = \"s\"}\"; Int) then x + 1\n  else 0\n  end\nend\n\n",
+        "def g(x: Int | String) -> Int\n  case x\n  when (x = \"s\"; Int) then x + 1\n  else 0\n  end\nend\n\n",
+        "def g(x0: Int | String) -> Int\n  x = x0\n  case x\n  when (begin; raise \"e\"; rescue => e; x = \"s\"; end; Int) then x + 1\n  else 0\n  end\nend\n\n",
+        "def g(x0: Int?, y: Int?) -> Int\n  x = x0\n  case x\n  when (x = y; Int) then x + 1\n  else 0\n  end\nend\n\n",
+        "class Animal\n  def initialize; end\nend\nclass Dog < Animal\n  def bark -> String = \"woof\"\nend\nclass Cat < Animal\nend\ndef g(x0: Animal, y: Animal) -> String\n  x = x0\n  case x\n  when (x = y; Dog) then x.bark\n  else \"no\"\n  end\nend\n\n",
+        "class Animal\n  def initialize; end\n  def name -> String = \"animal\"\nend\nclass Dog < Animal\n  @tag: String\n  def initialize; @tag = \"woof\"; end\n  def bark -> String = @tag\nend\nclass Cat < Animal\n  @n: Int\n  def initialize; @n = 12345; end\nend\n\ndef g(x0: Animal, y: Animal) -> String\n  x = x0\n  case x\n  when (x = y; Dog) then x.bark\n  else \"no\"\n  end\nend\n\n",
+        "def g(x0: Int | String, b: Bool) -> Int\n  x = x0\n  case x\n  when String then 0\n  when (if b then x = \"s\" end; 7) then 1\n  else x + 1\n  end\nend\n\n",
+    ] {
+        let errs = diagnostics(src);
+        assert!(!errs.is_empty(), "{src:?}");
+    }
+    // And those that ran right: accepted, with no warning about the `case`.
+    for src in [
+        "def g(x0: Int | String) -> Int\n  x = x0\n  case x\n  when Int then x + 1\n  when (x = \"t\"; String) then x.size\n  else 0\n  end\nend\n\n",
+        "def lim -> Int = 3\ndef g(x0: Int | String) -> Int\n  x = x0\n  y = 0\n  n = 0\n  case x\n  when (y = lim; 1), (n += 1; 2) then y + n\n  when Int then x + n\n  when String then x.size\n  end\nend\ndef h(x: Int | String) -> Int\n  case x\n  when Int\n    x = x + 1\n    x\n  else\n    x.size\n  end\nend\ndef k(x: Int | String) -> Int\n  case (x = 4)\n  when Int then x + 1\n  else 0\n  end\nend\n\n",
+        "class Animal\n  def initialize; end\n  def name -> String = \"animal\"\nend\nclass Dog < Animal\n  @tag: String\n  def initialize; @tag = \"woof\"; end\n  def bark -> String = @tag\nend\nclass Cat < Animal\n  @n: Int\n  def initialize; @n = 12345; end\nend\n\ndef f(x: Animal, k: Type[Animal])\n  case x\n  when k then puts \"is one\"\n  end\nend\nf(Cat.new, Dog)\nf(Dog.new, Dog)\n\n",
+        "class Animal\n  def initialize; end\n  def name -> String = \"animal\"\nend\nclass Dog < Animal\n  @tag: String\n  def initialize; @tag = \"woof\"; end\n  def bark -> String = @tag\nend\nclass Cat < Animal\n  @n: Int\n  def initialize; @n = 12345; end\nend\n\ndef f(x: Animal | Int, k: Type[Animal]) -> String\n  case x\n  when k then \"a\"\n  when Int then \"i\"\n  else \"e\"\n  end\nend\n\n",
+        "class Animal\n  def initialize; end\n  def name -> String = \"animal\"\nend\nclass Dog < Animal\n  @tag: String\n  def initialize; @tag = \"woof\"; end\n  def bark -> String = @tag\nend\nclass Cat < Animal\n  @n: Int\n  def initialize; @n = 12345; end\nend\n\ndef f(x: Animal | Int | String, k: Type[Animal]) -> String?\n  case x\n  when k then \"a\"\n  when Int then \"i\"\n  end\nend\n\n",
+        "class Animal\n  def initialize; end\n  def name -> String = \"animal\"\nend\nclass Dog < Animal\n  @tag: String\n  def initialize; @tag = \"woof\"; end\n  def bark -> String = @tag\nend\nclass Cat < Animal\n  @n: Int\n  def initialize; @n = 12345; end\nend\n\ndef f(x: Animal | Int, k: Type[Dog]) -> String?\n  case x\n  when k then \"d\"\n  when Animal then \"a\"\n  when Int then \"i\"\n  end\nend\n\n",
+        "class Animal\n  def initialize; end\n  def name -> String = \"animal\"\nend\nclass Dog < Animal\n  @tag: String\n  def initialize; @tag = \"woof\"; end\n  def bark -> String = @tag\nend\nclass Cat < Animal\n  @n: Int\n  def initialize; @n = 12345; end\nend\n\ndef f(x: Animal?, k: Type[Animal]) -> String?\n  case x\n  when k then \"a\"\n  when nil then \"n\"\n  end\nend\ndef f2(x: Animal?, k: Type[Animal]) -> String?\n  case x\n  when k then \"a\"\n  when Nil then \"n\"\n  end\nend\n\n",
+        "class Animal\n  def initialize; end\n  def name -> String = \"animal\"\nend\nclass Dog < Animal\n  @tag: String\n  def initialize; @tag = \"woof\"; end\n  def bark -> String = @tag\nend\nclass Cat < Animal\n  @n: Int\n  def initialize; @n = 12345; end\nend\n\ndef f(x: Animal | Int, k: Type[Animal], j: Type[Animal]) -> String?\n  case x\n  when k, j then \"a\"\n  when Int then \"i\"\n  end\nend\n[1, 2].each do |i|\n  x: Animal = Cat.new\n  k = Dog\n  case x\n  when k then puts \"dog\"\n  end\nend\ndef gen[T](v: T, x: Animal, k: Type[Animal]) -> T\n  case x\n  when k then puts \"g\"\n  end\n  v\nend\ngen(1, Cat.new, Dog); gen(\"s\", Dog.new, Dog)\ni = 0\nwhile i < 2\n  y: Animal = Dog.new\n  kk = Dog\n  case y\n  when kk then puts \"w\"\n  end\n  i += 1\nend\n\n",
+        "class Animal\n  def initialize; end\n  def name -> String = \"animal\"\nend\nclass Dog < Animal\n  @tag: String\n  def initialize; @tag = \"woof\"; end\n  def bark -> String = @tag\nend\nclass Cat < Animal\n  @n: Int\n  def initialize; @n = 12345; end\nend\n\ndef count(xs: Array[Animal], k: Type[Animal]) -> Int\n  n = 0\n  xs.each do |x|\n    case x\n    when k then n += 1\n    end\n  end\n  n\nend\n\n",
+    ] {
+        ok(src);
+    }
+    let sized = "expects String but found Int";
+    // Both orders of two items, and three with the assignment in each
+    // place: the body may be entered without it.
+    for items in [
+        "Int, (y = \"s\"; String)",
+        "(y = \"s\"; String), Int",
+        "Int, Float, (y = \"s\"; String)",
+        "Int, (y = \"s\"; String), Float",
+    ] {
+        err(
+            &format!("def g(x: Int | String | Float) -> Int\n  y: Int | String = 5\n  case x\n  when {items} then y + 1\n  else 0\n  end\nend\n"),
+            sized,
+        );
+    }
+    // An item that assigns the subject: its own test is against the old
+    // value, so it narrows nothing, nor do the later items.
+    err(
+        "def g(x0: Int | String, y: Int | String) -> Int\n  x = x0\n  case x\n  when (x = y; Int) then x + 1\n  else 0\n  end\nend\n",
+        sized,
+    );
+    // An item that never returns: no path matches by it, and the arm is
+    // entered from the other items only.
+    ok("def g(x: Int | String, c: Bool) -> Int\n  case x\n  when (c ? raise(\"no\") : Int), Int then x + 1\n  else 0\n  end\nend\n");
+    // `&&`/`||` inside an item: an assignment that may not run.
+    err(
+        "def g(x0: Int | String, c: Bool) -> Int\n  x = x0\n  case x\n  when (c && (x = \"s\"; true)) ? String : Int then 0\n  when Int then x + 1\n  else 0\n  end\nend\n",
+        sized,
+    );
+    // A `var` field subject is not narrowed by `when` at all; an item that
+    // assigns it through a method changes nothing there.
+    err(
+        "class C\n  var @x: Int | String = 1\n  def bump -> Bool\n    @x = \"s\"\n    true\n  end\n  def g -> Int\n    case @x\n    when Int then @x + 1\n    else 0\n    end\n  end\nend\n",
+        sized,
+    );
+    // A `when` in a loop body, checked again after the loop's widening.
+    err(
+        "def g(xs: Array[Int | String]) -> Int\n  n = 0\n  y: Int | String = 1\n  xs.each do |x|\n    case x\n    when Int, (y = \"s\"; String) then n = n + y\n    else n\n    end\n  end\n  n\nend\n",
+        "no overload of `+` on Int matches (Int | String)",
+    );
+}
+
 #[test]
 fn an_extensions_equality_is_an_ordinary_method() {
     // A class's own `==`/`!=` keep the rule: one `Object` parameter,
