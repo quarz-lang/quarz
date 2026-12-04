@@ -359,7 +359,7 @@ theorem self_obj (hwf : WfClasses P.classes) {c : Ctx} {Λ : List Ty} {fr : Fram
     (hc : c.prog = P) {ws : List (Ctx × Env × Out)} (hf : FrameOK P c Λ fr s ws)
     (hw : WfStore P Λ s) :
     ∃ l o, fr.self = .obj l ∧ s.objs[l]? = some o ∧ c.meth.owner ∈ P.classes.ancestors o.cls ∧
-      fr.selfArgs = s.argsFor P.classes l c.meth.owner := by
+      Ty.substArgs fr.selfArgs c.selfArgs = s.argsFor P.classes l c.meth.owner := by
   subst hc
   obtain ⟨l, hl, hsa⟩ := hf.core.selfObj
   cases hi : c.inInit
@@ -378,19 +378,10 @@ theorem self_obj (hwf : WfClasses P.classes) {c : Ctx} {Λ : List Ty} {fr : Fram
     exact ⟨l, o, hl, h2, h3, hsa⟩
 
 /-- `self`'s type as the body names it, with the frame's `selfArgs`: the
-owner given those arguments (as many as its parameters). -/
-theorem selfTy_subst (hwf : WfClasses P.classes) {c : Ctx} {Λ : List Ty} {fr : Frame} {s : Store}
-    (hc : c.prog = P) {ws : List (Ctx × Env × Out)} (hf : FrameOK P c Λ fr s ws)
-    (hw : WfStore P Λ s) : Ty.subst fr.selfArgs c.selfTy = [.cls c.meth.owner fr.selfArgs] := by
-  obtain ⟨l, o, hl, ho, hsub, hsa⟩ := self_obj hwf hc hf hw
-  subst hc
-  obtain ⟨_, _, hlen, _, _, _⟩ := hw.objs l o ho
-  obtain ⟨σ, hσ⟩ := ClassTable.ancestorArgs_of_mem hwf o.cls o.args c.meth.owner hsub
-  have hsa' : fr.selfArgs = σ := by rw [hsa]; simp [Store.argsFor, ho, hσ]
-  have hσl := ClassTable.ancestorArgs_length hwf o.cls o.args c.meth.owner σ hσ hlen
-  simp only [Ctx.selfTy, Ty.subst_cons, Ty.subst_nil, Atom.subst_cls, List.append_nil, Ctx.selfArgs,
-    Ctx.ct]
-  rw [hsa', substArgs_selfArgs c.prog.classes hσl]
+owner given what they make of its own parameters. -/
+theorem selfTy_subst (c : Ctx) (fr : Frame) :
+    Ty.subst fr.selfArgs c.selfTy = [.cls c.meth.owner (Ty.substArgs fr.selfArgs c.selfArgs)] := by
+  simp only [Ctx.selfTy, Ty.subst_cons, Ty.subst_nil, Atom.subst_cls, List.append_nil]
 
 /-- Outside `initialize`, `self` is made: every field set. -/
 theorem self_made {c : Ctx} {Λ : List Ty} {fr : Frame} {s : Store} {ws : List (Ctx × Env × Out)}
@@ -417,18 +408,17 @@ theorem self_field (hwf : WfClasses P.classes) {c : Ctx} {Λ : List Ty} {fr : Fr
   obtain ⟨i, hi, hfi, fd0, hfo, _, _, hvar, _⟩ := fieldAt_in_subclass hwf hsub hfd
   obtain ⟨_, _, hlen', hlen, hslen, _⟩ := hw.objs l o ho
   obtain ⟨σ, hσ⟩ := ClassTable.ancestorArgs_of_mem hwf o.cls o.args c.meth.owner hsub
-  have hsa' : fr.selfArgs = σ := by rw [hsa]; simp [Store.argsFor, ho, hσ]
+  have hsa' : Ty.substArgs fr.selfArgs c.selfArgs = σ := by rw [hsa]; simp [Store.argsFor, ho, hσ]
   have hil : i < o.fields.length := by rw [hlen]; exact (List.getElem?_eq_some_iff.mp hfo).1
   refine ⟨l, o, i, hl, ho, hi, ?_, ⟨fd0, hfo, hvar⟩, hil, hslen ▸ hil⟩
-  rw [hsa']
-  exact fieldAt_coherent hwf hlen' hσ hfi
+  exact fieldAt_coherent_via hwf hlen' hσ hsa' hfi
 
 /-- `self` may be used (in `initialize`, once every field is set): it is
 of the method's class. -/
 theorem self_typed (hwf : WfClasses P.classes) {c : Ctx} {Γ : Env} {Λ : List Ty} {fr : Frame}
     {s : Store} {ws : List (Ctx × Env × Out)} (hc : c.prog = P) (hf : FrameOK P c Λ fr s ws)
     (hw : WfStore P Λ s) (hs : Sat P c Γ fr s) (ha : (!c.inInit || c.allSet Γ) = true) :
-    s.hasTy P fr.self [.cls c.meth.owner fr.selfArgs] := by
+    s.hasTy P fr.self [.cls c.meth.owner (Ty.substArgs fr.selfArgs c.selfArgs)] := by
   subst hc
   cases hi : c.inInit
   · exact hf.core.self hi
@@ -456,7 +446,7 @@ theorem self_typed (hwf : WfClasses P.classes) {c : Ctx} {Γ : Env} {Λ : List T
         rw [hname, fieldIndex_at hwf hcls hfi'] at h4; cases h4; exact h6
       · exact hbeyond i (by simp [Ctx.ct] at hlt ⊢; omega) hi'
     obtain ⟨σ, hσ⟩ := ClassTable.ancestorArgs_of_mem hwf o.cls o.args c.meth.owner hsub
-    have hsa' : fr.selfArgs = σ := by rw [hsa]; simp [Store.argsFor, ho, hσ]
+    have hsa' : Ty.substArgs fr.selfArgs c.selfArgs = σ := by rw [hsa]; simp [Store.argsFor, ho, hσ]
     rw [hsa']
     exact hasTy_iff.mpr ⟨.cls o.cls o.args, by rw [hl]; exact typeOf_obj_of ho hall, .cls _ _,
       List.mem_singleton.mpr rfl, Atom.le_of_ancestorArgs hwf hσ⟩
@@ -841,10 +831,10 @@ theorem testOut_ok (hwf : WfClasses P.classes) {c : Ctx} {e : Expr} {Δ : Env} {
       exact ⟨_, narrow_eq Δ _ (Ty.ne_nil_of_subst (ne_nil_of_hasTy h)), hs.set (hre _ h)⟩
   · exact ⟨⟨Δ, rfl, hs⟩, fun _ => ⟨Δ, rfl, hs⟩, fun _ => ⟨Δ, rfl, hs⟩⟩
 
-theorem resolve_mem {κ : List Ty} {t : Ty} {m : String} {ms : List Method}
-    (h : P.resolve κ t m = some ms) {b : Atom} (hb : b ∈ Ty.expand κ t) :
+theorem resolve_mem {κ : List Ty} {t : Ty} {m : String} {targs : List Ty} {ms : List Method}
+    (h : P.resolve κ t m targs = some ms) {b : Atom} (hb : b ∈ Ty.expand κ t) :
     ∃ k as mt, b = .cls k as ∧ (k ≠ 0 ∧ P.classes.kindOf k ≠ .proc ∧ P.classes.kindOf k ≠ .builtin) ∧
-      P.boundsOkAt κ k as m = true ∧ P.lookupAt k as m = some mt ∧ mt ∈ ms := by
+      P.boundsOkAt κ k as m = true ∧ P.lookupAtT κ k as m targs = some mt ∧ mt ∈ ms := by
   unfold Program.resolve at h
   split at h
   · cases h
@@ -869,8 +859,8 @@ theorem resolve_mem {κ : List Ty} {t : Ty} {m : String} {ms : List Method}
       exact ⟨k, as, mt, h1, h2, h3, h4, List.mem_cons_of_mem _ h5⟩
 
 /-- No call reaches `initialize`. -/
-theorem resolve_not_init {κ : List Ty} {t : Ty} {m : String} {ms : List Method}
-    (h : P.resolve κ t m = some ms) :
+theorem resolve_not_init {κ : List Ty} {t : Ty} {m : String} {targs : List Ty} {ms : List Method}
+    (h : P.resolve κ t m targs = some ms) :
     m ≠ "initialize" := by
   rintro rfl; simp [Program.resolve] at h
 
@@ -1018,10 +1008,12 @@ theorem proc_of_hasTy (hwf : WfClasses P.classes) {Λ : List Ty} {s : Store} (hw
 class the method was found in, given the arguments its view of the
 receiver has substituted, where the method found is that view's
 instantiated. -/
-theorem recv_of (hwf : WfClasses P.classes) {κ σ : List Ty} (hσ : ArgsIn P.classes κ σ)
-    {s : Store} {v : Value} {t : Ty} {m : String} {ms : List Method}
-    (hv : s.hasTy P v (t.subst σ)) (hres : P.resolve κ t m = some ms) :
-    ∃ k as mt, (k ≠ 0 ∧ P.classes.kindOf k ≠ .proc ∧ P.classes.kindOf k ≠ .builtin) ∧ P.lookupAt k (Ty.substArgs σ as) m = some (mt.inst σ) ∧ mt ∈ ms ∧
+theorem recv_of (hwf : WfClasses P.classes) (htp : ∀ mt ∈ P.methods, P.wfTparams mt = true)
+    {κ σ : List Ty} (hσ : ArgsIn P.classes κ σ)
+    {s : Store} {v : Value} {t : Ty} {m : String} {targs : List Ty} {ms : List Method}
+    (hv : s.hasTy P v (t.subst σ)) (hres : P.resolve κ t m targs = some ms) :
+    ∃ k as mt, (k ≠ 0 ∧ P.classes.kindOf k ≠ .proc ∧ P.classes.kindOf k ≠ .builtin) ∧
+      P.lookupAtT [] k (Ty.substArgs σ as) m (Ty.substArgs σ targs) = some (mt.inst σ) ∧ mt ∈ ms ∧
       s.hasTy P v [.cls k (Ty.substArgs σ as)] ∧ P.boundsOkAt [] k (Ty.substArgs σ as) m = true := by
   rw [hasTy_iff] at hv
   obtain ⟨a, ha, b', hb', hab⟩ := hv
@@ -1036,7 +1028,7 @@ theorem recv_of (hwf : WfClasses P.classes) {κ σ : List Ty} (hσ : ArgsIn P.cl
     obtain ⟨k, as, mt, rfl, hk, hbo, hl, hm⟩ := resolve_mem hres hβt
     have hc : Ty.closedArgs as = true := by
       have := (Ty.boundOf_mem hβ).1; simpa [Atom.closed] using this
-    refine ⟨k, as, mt, hk, Program.lookupAt_subst σ hl, hm, ?_, Program.boundsOkAt_subst hwf hσ hbo⟩
+    refine ⟨k, as, mt, hk, Program.lookupAtT_subst hwf htp hσ hl, hm, ?_, Program.boundsOkAt_subst hwf hσ hbo⟩
     rw [Ty.substArgs_closed_id σ as hc]
     exact hasTy_iff.mpr ⟨a, ha, .cls k as, List.mem_singleton.mpr rfl, Atom.le_trans hwf hab hbβ⟩
   case cls c0 as0 =>
@@ -1044,7 +1036,7 @@ theorem recv_of (hwf : WfClasses P.classes) {κ σ : List Ty} (hσ : ArgsIn P.cl
       (List.mem_flatMap.mpr ⟨_, hb, List.mem_singleton.mpr rfl⟩)
     cases hbk
     simp at hbb'; subst hbb'
-    exact ⟨c0, as0, mt, hk, Program.lookupAt_subst σ hl, hm,
+    exact ⟨c0, as0, mt, hk, Program.lookupAtT_subst hwf htp hσ hl, hm,
       hasTy_iff.mpr ⟨a, ha, .cls c0 _, List.mem_singleton.mpr rfl, hab⟩, Program.boundsOkAt_subst hwf hσ hbo⟩
   all_goals
     obtain ⟨k, as, mt, hbk, _⟩ := resolve_mem hres
@@ -1283,7 +1275,8 @@ theorem proc_run (hP : WfProg P) {n : Nat} (ihe : EvalGood P orc n) {Λ : List T
     rfl
   have hcore' : FrameCore P (c.lambdaCtx ps own) (Λ ++ (ps ++ own).map (fun (p : String × Ty) => Ty.subst sa p.2)) ((Store.allocVars s.locs.length names) ++ vars) me sa s2 := by
     refine ⟨fun x d hd => ?_, fun x y l' hx hy => ?_, fun x l' hm => ?_, fun hi => ?_,
-      fun hi => absurd hi (by simpa [Ctx.lambdaCtx, Ctx.inInit] using hni), ?_, hcore.closed, hcore.bounded,
+      fun hi => absurd hi (by simpa [Ctx.lambdaCtx, Ctx.inInit] using hni), ?_,
+      fun hi => absurd hi (by simpa [Ctx.lambdaCtx, Ctx.inInit] using hni), hcore.closed, hcore.bounded,
       fun x l' hl' => ?_, fun x l' hl' => ?_⟩
     · rcases hdecl' x d hd with ⟨j, hj⟩ | ⟨hx, hd0⟩
       · exact ⟨_, hjloc j x d hj⟩
@@ -1316,6 +1309,7 @@ theorem proc_run (hP : WfProg P) {n : Nat} (ihe : EvalGood P orc n) {Λ : List T
     · exact mono (hcore.self (by simpa [Ctx.lambdaCtx, Ctx.inInit] using hi))
     · obtain ⟨l, hl, hsa⟩ := hcore.selfObj
       refine ⟨l, hl, ?_⟩
+      show Ty.substArgs sa c.selfArgs = _
       rw [hsa]; simp [Store.argsFor, hobjs]; rfl
     · -- The lambda's context pins what the method does.
       show s2.pins[l']? = some true ↔ x ∈ c.pinned
@@ -1523,9 +1517,14 @@ theorem init_run (hP : WfProg P) {n : Nat} (ihe : EvalGood P orc n) {s : Store} 
     refine ⟨fun x d hd => ?_, fun x y l' hx hy => ?_, fun x l' hm => ?_,
       fun h => (by rw [hinInit] at h; cases h),
       fun _ => ⟨l, o, rfl, ho3, hsub, fun i h1 h2 => ?_, fun i f hf _ hr => hset i f hf (.inr hr)⟩,
-      ⟨l, rfl, hsa3.symm⟩, ClassTable.ancestorArgs_closed P.classes hσ hclosed,
+      ⟨l, rfl, by
+        rw [hsa3]
+        exact substArgs_selfArgs P.classes (ClassTable.ancestorArgs_length hwf _ _ _ _ hσ hlen')⟩,
+      fun _ => substArgs_selfArgs P.classes (ClassTable.ancestorArgs_length hwf _ _ _ _ hσ hlen'),
+      ClassTable.ancestorArgs_closed P.classes hσ hclosed,
       (by
-        rw [Ctx.bounds_of_none (Program.wfBounds_none_of_init (hP.bnds mi hmem) (.inl hname))]
+        rw [Ctx.bounds_of_none (Program.wfBounds_none_of_init (hP.bnds mi hmem) (.inl hname))
+          (Program.wfTparams_nil (hP.tps mi hmem) (.inl hname))]
         exact ClassTable.ancestorArgs_in hwf hσ hlen' (hw.bounds l o ho)),
       fun x l' hl' => (fresh_pins hw.pinsLen hpins hl').1, fun x l' hl' => (fresh_pins hw.pinsLen hpins hl').2⟩
     · obtain ⟨j, hj⟩ := hcl x d hd
@@ -1943,7 +1942,7 @@ theorem eval_succ : EvalGood P orc (n + 1) := by
   | self ha =>
     simp only [Bool.and_eq_true] at ha
     refine post_plain hw hf hs ?_
-    rw [selfTy_subst hwf rfl hf hw]
+    rw [selfTy_subst]
     exact self_typed hwf rfl hf hw hs ha.2
   | raise he hle =>
     -- The exception's value, of the exception class, is raised.
@@ -2556,6 +2555,7 @@ theorem eval_succ : EvalGood P orc (n + 1) := by
       obtain ⟨⟨⟨⟨hii, hib⟩, _⟩, hsup⟩, _⟩ := hg'
       obtain ⟨l, o1, hl, ho1, hk1, hbeyond, hheld⟩ := hf1.core.selfInit hii
       obtain ⟨l', hl', hsa⟩ := hf1.core.selfObj
+      rw [hf1.core.saInit hii] at hsa
       rw [hl] at hl'; cases hl'
       have hpre := super_pre hwf rfl hg hs he1.grow hw1 hl ho1 hk1 hbeyond
       -- The `initialize` found, as declared, with the arguments `d` gives its owner.
@@ -2639,6 +2639,7 @@ theorem eval_succ : EvalGood P orc (n + 1) := by
       obtain ⟨⟨⟨⟨hii, hib⟩, _⟩, hsup⟩, _⟩ := hg'
       obtain ⟨l, o1, hl, ho1, hk1, hbeyond, _⟩ := hf1.core.selfInit hii
       obtain ⟨l', hl', hsa⟩ := hf1.core.selfObj
+      rw [hf1.core.saInit hii] at hsa
       rw [hl] at hl'; cases hl'
       have hpre := super_pre hwf rfl hg hs he1.grow hw1 hl ho1 hk1 hbeyond
       have hmi0 : c.prog.lookup d "initialize" = none := (Program.lookupAt_none_iff hwf _ _ _).mp hmi
@@ -3096,7 +3097,7 @@ theorem eval_succ : EvalGood P orc (n + 1) := by
           by rw [testOut_ty]; exact hasTy_lit_bool, h1, fun h => h2 (by rwa [truthy_bool] at h),
           fun h => h3 (by rwa [truthy_bool] at h)⟩
     · exact post_eqCall rfl ih.equal hw (he1.monoW (evalW_mono (by simp [Expr.assigned]))) hw1 hf1 hs1 hv1 (.inr (.inr rfl))
-  | call hr hout hargs hres hall =>
+  | call hr hout hargs hta hres hall =>
     simp only [eval]
     refine (ih.eval _ _ _ _ fr s Λ ws rfl hr hw hf hs).bind
       (evalW_mono (by simp [Expr.assigned]; intros; simp_all)) ?_
@@ -3115,7 +3116,7 @@ theorem eval_succ : EvalGood P orc (n + 1) := by
       obtain ⟨tys', Δ2, hao, Λ2, hw2, he2, hf2, hs2, hvs⟩ := this
       cases hao
       dsimp only
-      obtain ⟨k, as, mt, hk, hl, hmem, hrecv, hbo⟩ := recv_of hwf hf.core.bounded (he2.hasTy hv1) hres
+      obtain ⟨k, as, mt, hk, hl, hmem, hrecv, hbo⟩ := recv_of hwf hP.tps hf.core.bounded (he2.hasTy hv1) hres
       have hmt := List.all_eq_true.mp hall mt hmem
       simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at hmt
       obtain ⟨hblk, hok⟩ := hmt
@@ -3123,13 +3124,14 @@ theorem eval_succ : EvalGood P orc (n + 1) := by
       simp only [Bool.and_eq_true, beq_iff_eq] at hok
       have hvs' : AllTy c.prog s2 vs ((mt.inst fr.selfArgs).params.map (·.2)) := by
         rw [Method.inst_params_snd]; exact AllTy.le_params_subst hwf hf.core.bounded hvs hok.1 hok.2
-      have hsend := ih.send s2 Λ2 v k _ _ (mt.inst fr.selfArgs) vs none [] hw2
-        (obj_of_hasTy_cls hwf hw2 hrecv hk) hrecv (resolve_not_init hres) hl hbo hvs'
+      have hsend := ih.send s2 Λ2 v k _ _ _ (mt.inst fr.selfArgs) vs none [] hw2
+        (obj_of_hasTy_cls hwf hw2 hrecv hk) hrecv (resolve_not_init hres)
+        (Ty.substArgs_closed _ hf.core.closed _) hl hbo hvs'
         (by
           rw [show (mt.inst fr.selfArgs).block = none from (Method.inst_block_none _ _).mpr hblk]
           exact ⟨trivial, fun l h => by simp [chainLocs] at h⟩)
       revert hsend
-      generalize send c.prog orc n s2 v _ vs none = r
+      generalize send c.prog orc n s2 v _ _ vs none = r
       intro hsend
       cases r with
       | ok w s3 =>
@@ -3442,8 +3444,8 @@ theorem eval_succ : EvalGood P orc (n + 1) := by
         · exact evalWs_mono (by simp [Expr.assigned]) l h
         · exact .inr (by rw [hfb]; exact h)
       | timeout => trivial
-  | callBlk hr hout hargs hres hm0 hsig hall hps hb hret =>
-    rename_i r o' Δ args tys Δ' m ms m0 sig ps body ob
+  | callBlk hr hout hargs hta hres hm0 hsig hall hps hb hret =>
+    rename_i r o' Δ args tys Δ' targs m ms m0 sig ps body ob
     simp only [eval]
     refine (ih.eval _ _ _ _ fr s Λ ws rfl hr hw hf hs).bind
       (evalW_mono (by simp [Expr.assigned]; intros; simp_all)) ?_
@@ -3462,7 +3464,7 @@ theorem eval_succ : EvalGood P orc (n + 1) := by
       obtain ⟨tys', Δ2, hao, Λ2, hw2, he2, hf2, hs2, hvs⟩ := this
       cases hao
       dsimp only
-      obtain ⟨k, as, mt, hk, hl, hmem, hrecv, hbo⟩ := recv_of hwf hf.core.bounded (he2.hasTy hv1) hres
+      obtain ⟨k, as, mt, hk, hl, hmem, hrecv, hbo⟩ := recv_of hwf hP.tps hf.core.bounded (he2.hasTy hv1) hres
       have hmt := List.all_eq_true.mp hall mt hmem
       simp only [Bool.and_eq_true, beq_iff_eq] at hmt
       obtain ⟨hblk, hok⟩ := hmt
@@ -3485,12 +3487,13 @@ theorem eval_succ : EvalGood P orc (n + 1) := by
         · exact hf2.chainIn l hl
       have hblk' : (mt.inst fr.selfArgs).block = some (sig.subst fr.selfArgs) := by
         simp [Method.inst, hblk]
-      have hsend := ih.send s2 Λ2 v k _ m (mt.inst fr.selfArgs) vs
+      have hsend := ih.send s2 Λ2 v k _ m _ (mt.inst fr.selfArgs) vs
         (some (.mk fr.vars fr.self fr.selfArgs fr.blk ps body))
-        ((c, Δ', ob) :: ws) hw2 (obj_of_hasTy_cls hwf hw2 hrecv hk) hrecv (resolve_not_init hres) hl hbo hvs'
+        ((c, Δ', ob) :: ws) hw2 (obj_of_hasTy_cls hwf hw2 hrecv hk) hrecv (resolve_not_init hres)
+        (Ty.substArgs_closed _ hf.core.closed _) hl hbo hvs'
         (by rw [hblk']; exact ⟨hat, hin⟩)
       revert hsend
-      generalize send c.prog orc n s2 v m vs _ = r
+      generalize send c.prog orc n s2 v m _ vs _ = r
       intro hsend
       cases r with
       | ok w s3 =>

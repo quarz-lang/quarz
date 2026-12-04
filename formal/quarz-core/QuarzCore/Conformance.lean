@@ -826,8 +826,8 @@ partial def hasRet : Expr → Bool
   | .assign _ e | .setField _ e | .raise e | .brk e | .nxt e | .isNil e | .isA e _ | .isC e _ | .eqNil e | .neNil e | .eqTrue e
   | .eqFalse e | .not e => hasRet e
   | .new _ _ as | .superInit _ as | .yield as | .prim _ as _ _ => as.any hasRet
-  | .call r _ as => hasRet r || as.any hasRet
-  | .callBlk r _ as _ b => hasRet r || as.any hasRet || hasRet b
+  | .call r _ _ as => hasRet r || as.any hasRet
+  | .callBlk r _ _ as _ b => hasRet r || as.any hasRet || hasRet b
   | .seq a b | .while a b | .and a b | .or a b => hasRet a || hasRet b
   | .ite c t e => hasRet c || hasRet t || hasRet e
   | .rescue b _ h e => hasRet b || hasRet h || hasRet e
@@ -844,7 +844,7 @@ partial def renameLocals (m : List (String × String)) : Expr → Expr
   | .lambda ps own ret b =>
     let mine := (ps ++ own).map (·.1)
     .lambda ps own ret (renameLocals (m.filter fun (x, _) => !mine.contains x) b)
-  | .callBlk r f as ps b => .callBlk (renameLocals m r) f (as.map (renameLocals m))
+  | .callBlk r f ts as ps b => .callBlk (renameLocals m r) f ts (as.map (renameLocals m))
       (ps.map fun x => (m.lookup x).getD x) (renameLocals m b)
   | .rescue b x h e => .rescue (renameLocals m b) ((m.lookup x).getD x) (renameLocals m h) (renameLocals m e)
   | .setField f e => .setField f (renameLocals m e)
@@ -864,7 +864,7 @@ partial def renameLocals (m : List (String × String)) : Expr → Expr
   | .superInit d as => .superInit d (as.map (renameLocals m))
   | .yield as => .yield (as.map (renameLocals m))
   | .prim n as ps t => .prim n (as.map (renameLocals m)) ps t
-  | .call r f as => .call (renameLocals m r) f (as.map (renameLocals m))
+  | .call r f ts as => .call (renameLocals m r) f ts (as.map (renameLocals m))
   | .callProc f as => .callProc (renameLocals m f) (as.map (renameLocals m))
   | .seq a b => .seq (renameLocals m a) (renameLocals m b)
   | .while a b => .while (renameLocals m a) (renameLocals m b)
@@ -876,8 +876,8 @@ partial def renameLocals (m : List (String × String)) : Expr → Expr
 
 /-- Whether an expression calls a method of the name `n`. -/
 partial def callsName (n : String) : Expr → Bool
-  | .call r f as => f == n || callsName n r || as.any (callsName n)
-  | .callBlk r f as _ b => f == n || callsName n r || as.any (callsName n) || callsName n b
+  | .call r f _ as => f == n || callsName n r || as.any (callsName n)
+  | .callBlk r f _ as _ b => f == n || callsName n r || as.any (callsName n) || callsName n b
   | .assign _ e | .setField _ e | .ret e | .raise e | .brk e | .nxt e | .isNil e | .isA e _ | .isC e _ | .eqNil e
   | .neNil e | .eqTrue e | .eqFalse e | .not e => callsName n e
   | .new _ _ as | .superInit _ as | .yield as | .prim _ as _ _ => as.any (callsName n)
@@ -993,7 +993,7 @@ partial def ownLambdaNames : Expr → StateM Nat Expr
     let r := fun (xs : List (String × Ty)) => xs.map fun (x, t) => ((m.lookup x).getD x, t)
     return .lambda (r ps) (r own) ret b
   | .assign x e => return .assign x (← ownLambdaNames e)
-  | .callBlk r f as ps b => return .callBlk (← ownLambdaNames r) f (← as.mapM ownLambdaNames) ps (← ownLambdaNames b)
+  | .callBlk r f ts as ps b => return .callBlk (← ownLambdaNames r) f ts (← as.mapM ownLambdaNames) ps (← ownLambdaNames b)
   | .rescue b x h e => return .rescue (← ownLambdaNames b) x (← ownLambdaNames h) (← ownLambdaNames e)
   | .setField f e => return .setField f (← ownLambdaNames e)
   | .ret e => return .ret (← ownLambdaNames e)
@@ -1012,7 +1012,7 @@ partial def ownLambdaNames : Expr → StateM Nat Expr
   | .superInit d as => return .superInit d (← as.mapM ownLambdaNames)
   | .yield as => return .yield (← as.mapM ownLambdaNames)
   | .prim n as ps t => return .prim n (← as.mapM ownLambdaNames) ps t
-  | .call r f as => return .call (← ownLambdaNames r) f (← as.mapM ownLambdaNames)
+  | .call r f ts as => return .call (← ownLambdaNames r) f ts (← as.mapM ownLambdaNames)
   | .callProc f as => return .callProc (← ownLambdaNames f) (← as.mapM ownLambdaNames)
   | .seq a b => return .seq (← ownLambdaNames a) (← ownLambdaNames b)
   | .while a b => return .while (← ownLambdaNames a) (← ownLambdaNames b)
@@ -1028,8 +1028,8 @@ partial def narrows : Expr → Bool
   | .and .. | .or .. | .not _ => true
   | .assign _ e | .setField _ e | .ret e | .raise e | .brk e | .nxt e => narrows e
   | .new _ _ as | .superInit _ as | .yield as | .prim _ as _ _ => as.any narrows
-  | .call r _ as => narrows r || as.any narrows
-  | .callBlk r _ as _ b => narrows r || as.any narrows || narrows b
+  | .call r _ _ as => narrows r || as.any narrows
+  | .callBlk r _ _ as _ b => narrows r || as.any narrows || narrows b
   | .seq a b => narrows a || narrows b
   | .rescue .. | .ensure .. => true
   | .lambda _ _ _ b => narrows b
@@ -1098,11 +1098,11 @@ partial def daWalk (inBlk : List String) (s : Option (List String)) (e : Expr) :
       | _, _ => none))
   | .absurd => pure (.plain none)
   | .new _ _ as | .superInit _ as | .yield as | .prim _ as _ _ => pure (.plain (← seqArgs S as))
-  | .call r _ as =>
+  | .call r _ _ as =>
     match (← daWalk inBlk s r).out with
     | none => pure (.plain none)
     | some S => pure (.plain (← seqArgs S as))
-  | .callBlk r _ as ps b =>
+  | .callBlk r _ _ as ps b =>
     let some S ← (do match (← daWalk inBlk s r).out with
         | none => pure none
         | some S => seqArgs S as) | pure (.plain none)
@@ -1162,7 +1162,7 @@ partial def scopeWalk (inBlock : Bool) (e : Expr) : StateT Scopes M Unit := do
       throw s!"{x}: two locals for the Rust checker (a block's own, and another)"
     if inBlock then set { st with blockLocals := st.blockLocals ++ [x], cur := st.cur ++ [x] }
     else set { st with method := st.method ++ [x] }
-  | .callBlk r _ as ps b =>
+  | .callBlk r _ _ as ps b =>
     walk r; for a in as do walk a
     let st ← get
     for p in ps do
@@ -1174,7 +1174,7 @@ partial def scopeWalk (inBlock : Bool) (e : Expr) : StateT Scopes M Unit := do
   | .setField _ v | .isNil v | .isA v _ | .isC v _ | .eqNil v | .neNil v | .eqTrue v | .eqFalse v | .ret v
   | .raise v | .brk v | .nxt v | .not v => walk v
   | .new _ _ as | .superInit _ as | .yield as | .prim _ as _ _ => for a in as do walk a
-  | .call r _ as => walk r; for a in as do walk a
+  | .call r _ _ as => walk r; for a in as do walk a
   | .seq a b | .while a b | .and a b | .or a b => walk a; walk b
   | .ite c t f => walk c; walk t; walk f
   | .lambda ps own _ b =>
@@ -1488,7 +1488,7 @@ partial def fieldsPat (T : Tables) (base : String) (rd : Ty → Expr) (st : Json
     let irr ← if byType then irrefutable T q ftyJ else pure false
     let c ← compilePat T tmp (fun t => .var tmp t) ftyJ fty q irr
     if T.overloads.any (·.1 == fname) then throw s!"a field pattern reading an overloaded {fname}"
-    acc := PatC.conj acc (none, .assign tmp (.call (rd [a]) fname []))
+    acc := PatC.conj acc (none, .assign tmp (.call (rd [a]) fname [] []))
     acc := PatC.conj acc (c.test, c.post)
     names := names ++ c.names
     tmps := tmps ++ [(tmp, fty)] ++ c.tmps
@@ -1871,7 +1871,7 @@ def unionCall (T : Tables) (id : Nat) (name : String) (recvJ : Json) (recv : Opt
     -- range too.)
     unless testable T.ct elemsIdx left a do
       throw s!"a call of {name} on a union: a test the class does not decide"
-    chain := .ite (.isA (rd left) a) (.call (rd [a]) (← T.modelName mj) as) chain
+    chain := .ite (.isA (rd left) a) (.call (rd [a]) (← T.modelName mj) [] as) chain
   pure (match pre with
     | some p => .seq p chain
     | none => chain)
@@ -2055,7 +2055,7 @@ partial def expr (T : Tables) (e : Json) : CM Expr := do
         let [p] := (← arr (← field m "params")).toList | throw "an op-assign's parameters"
         unless (← str (← field p "kind")) == "Positional" do throw "an op-assign's parameters"
         pure (wr (.prim name [rd, value] [d, ← T.tyOrTop (← field p "type")] (← T.tyOrTop (← field m "ret"))))
-      else pure (wr (.call rd mname [value]))
+      else pure (wr (.call rd mname [] [value]))
   | "And" | "Or" =>
     -- (A class may define `||`, `&&`: a call taking the right operand as
     -- a block, which the model's are not. Wherever the program defines
@@ -2163,7 +2163,7 @@ partial def expr (T : Tables) (e : Json) : CM Expr := do
           pure (ps.map fun (x, t) => Expr.var x t)
         | a => (← arr a).toList.mapM fun a => do expr T (← positional a)
       unless args.length == (← arr (← field m "params")).size do throw "a super leaving a parameter"
-      return .call .self s!"{← T.modelName m}@of{tid}" args
+      return .call .self s!"{← T.modelName m}@of{tid}" [] args
     if let some rc := (← read).rcls then
       if let some sj := ((← T.cls rc).getObjVal? "superclass").toOption then
         if sj != .null then
@@ -2747,7 +2747,7 @@ partial def call (T : Tables) (id : Nat) (c : Json) : CM Expr := do
     -- through its metaclass's `new@meta`, design §19.)
     let onSelf ← if recvJ == .null then pure true else do pure ((← variant (← field recvJ "kind")).1 == "SelfRef")
     if (← read).classSide && onSelf then
-      return .call .self "new@meta" (← args.mapM (expr T))
+      return .call .self "new@meta" [] (← args.mapM (expr T))
     let some q := T.qclass k | throw s!"new of {← T.className k}"
     -- A built-in class's (design §18): a built-in call making the value,
     -- its arguments of its `initialize`'s declared types.
@@ -3007,8 +3007,8 @@ partial def callMethod (T : Tables) (id : Nat) (name : String) (implicitRecv : B
             | .builtin mn ret =>
               let bd := Expr.prim mn [.var (ps.headD "") t] [t] ret
               let bd := if (← str (← field rj "t")) == "void" then Expr.seq bd .nil else bd
-              return .callBlk (.prim ("#builtin " ++ name) pargs pparams pret) name [.prim "#sig" [] tys sret] ps bd
-            | .program n => pure (Expr.call (.var (ps.headD "") t) n [])
+              return .callBlk (.prim ("#builtin " ++ name) pargs pparams pret) name [] [.prim "#sig" [] tys sret] ps bd
+            | .program n => pure (Expr.call (.var (ps.headD "") t) n [] [])
           | ("Local", _) => do
             let f ← expr T pe
             let pt ← T.nodeTy (← nat (← field pe "id"))
@@ -3025,10 +3025,10 @@ partial def callMethod (T : Tables) (id : Nat) (name : String) (implicitRecv : B
             let bd := Expr.callProc (.var tmp pt) ((ps.zip tys).map fun (x, t) => .var x t)
             let bd := if (← str (← field rj "t")) == "void" then Expr.seq bd .nil else bd
             return .seq (.assign tmp f)
-              (.callBlk (.prim ("#builtin " ++ name) pargs pparams pret) name [.prim "#sig" [] tys sret] ps bd)
+              (.callBlk (.prim ("#builtin " ++ name) pargs pparams pret) name [] [.prim "#sig" [] tys sret] ps bd)
           | (k, _) => throw s!"a block pass of a {k}"
         let bd := if (← str (← field rj "t")) == "void" then Expr.seq bd .nil else bd
-        return .callBlk (.prim ("#builtin " ++ name) pargs pparams pret) name [.prim "#sig" [] tys sret] ps bd
+        return .callBlk (.prim ("#builtin " ++ name) pargs pparams pret) name [] [.prim "#sig" [] tys sret] ps bd
       let pjs := (← arr (← field (← field blk "params") "list")).toList
       let ps ← pjs.mapM fun p => do
         unless (← str (← field p "kind")) == "Positional" do throw "a block parameter not positional"
@@ -3058,7 +3058,7 @@ partial def callMethod (T : Tables) (id : Nat) (name : String) (implicitRecv : B
         (body T (← arr (← field blk "body")))))
       if hasRet bd then throw "a return in a block"
       let bd := if (← str (← field rj "t")) == "void" then Expr.seq bd .nil else bd
-      return .callBlk (.prim ("#builtin " ++ name) pargs pparams pret) name [.prim "#sig" [] tys sret] ps bd
+      return .callBlk (.prim ("#builtin " ++ name) pargs pparams pret) name [] [.prim "#sig" [] tys sret] ps bd
     -- A rest parameter (`*args`) takes as many arguments as are given,
     -- each of its element type.
     -- Otherwise the positional parameters the call fills; those it
@@ -3199,7 +3199,7 @@ partial def callMethod (T : Tables) (id : Nat) (name : String) (implicitRecv : B
   if let some e := bpass then
     unless blk == .null do throw "a block and a block pass"
     let pe ← expr T e
-    if named then return .call r name (as ++ [pe])
+    if named then return .call r name [] (as ++ [pe])
     -- Into an anonymous block: a block calling it, the procedure read
     -- once, before the call (the receiver and the arguments plain, so
     -- the order does not matter).
@@ -3220,9 +3220,9 @@ partial def callMethod (T : Tables) (id : Nat) (name : String) (implicitRecv : B
     modify (addLocal · tmp pt)
     for (x, t) in ps.zip tys do modify (addLocal · x t)
     let run := Expr.callProc (.var tmp pt) ((ps.zip tys).map fun (x, t) => .var x t)
-    return .seq (.assign tmp pe) (.callBlk r name as ps (if void then .seq run .nil else run))
+    return .seq (.assign tmp pe) (.callBlk r name [] as ps (if void then .seq run .nil else run))
   match blk with
-  | .null => return .call r name as
+  | .null => return .call r name [] as
   | b =>
     if named then
       let ps ← (← arr (← field (← field b "params") "list")).toList.mapM fun p => do
@@ -3235,7 +3235,7 @@ partial def callMethod (T : Tables) (id : Nat) (name : String) (implicitRecv : B
       unless (← T.ty rj).closed do throw "a kept block of a generic method"
       let lam ← lambdaOf T ps tys (← T.ty rj) ((← str (← field rj "t")) == "void") (← arr (← field b "body"))
         (some id)
-      return .call r name (as ++ [lam])
+      return .call r name [] (as ++ [lam])
     let ps ← (← arr (← field (← field b "params") "list")).toList.mapM fun p => do
       str (← field p "name")
     -- The block's parameters, as the method's block declares them.
@@ -3273,7 +3273,7 @@ partial def callMethod (T : Tables) (id : Nat) (name : String) (implicitRecv : B
     let void := match (← field sig "type").getObjVal? "ret" with
       | .ok rj => (rj.getObjValAs? String "t").toOption == some "void"
       | .error _ => false
-    return .callBlk r name as ps (if void then .seq bd .nil else bd)
+    return .callBlk r name [] as ps (if void then .seq bd .nil else bd)
 
 
 /-- A lambda of parameters `names` of types `pts`, giving `ret` (`void`:
@@ -3319,8 +3319,8 @@ partial def lambdaOf (T : Tables) (names : List String) (pts : List Ty) (ret : T
     | .assign _ e | .setField _ e | .ret e | .raise e | .brk e | .nxt e | .isNil e | .isA e _ | .isC e _ | .eqNil e | .neNil e
     | .eqTrue e | .eqFalse e | .not e => reads e
     | .new _ _ as | .superInit _ as | .yield as | .prim _ as _ _ => as.flatMap reads
-    | .call r _ as | .callProc r as => reads r ++ as.flatMap reads
-    | .callBlk r _ as _ b => reads r ++ as.flatMap reads ++ reads b
+    | .call r _ _ as | .callProc r as => reads r ++ as.flatMap reads
+    | .callBlk r _ _ as _ b => reads r ++ as.flatMap reads ++ reads b
     | .seq a b | .while a b | .and a b | .or a b | .ensure a b => reads a ++ reads b
     | .ite c t e => reads c ++ reads t ++ reads e
     | .rescue b _ h e => reads b ++ reads h ++ reads e
@@ -3337,8 +3337,8 @@ partial def lambdaOf (T : Tables) (names : List String) (pts : List Ty) (ret : T
     | .assign _ e | .setField _ e | .ret e | .raise e | .brk e | .nxt e | .isNil e | .isA e _ | .isC e _ | .eqNil e | .neNil e
     | .eqTrue e | .eqFalse e => tested e
     | .new _ _ as | .superInit _ as | .yield as | .prim _ as _ _ => as.flatMap tested
-    | .call r _ as | .callProc r as => tested r ++ as.flatMap tested
-    | .callBlk r _ as _ b => tested r ++ as.flatMap tested ++ tested b
+    | .call r _ _ as | .callProc r as => tested r ++ as.flatMap tested
+    | .callBlk r _ _ as _ b => tested r ++ as.flatMap tested ++ tested b
     | .seq a b | .ensure a b => tested a ++ tested b
     | .while c b | .and c b | .or c b => cond c ++ tested c ++ tested b
     | .ite c t e => cond c ++ tested c ++ tested t ++ tested e
@@ -3371,12 +3371,12 @@ def accessor (T : Tables) (owner : Nat) (m : Json) : M (Option Method) := do
   unless synth.startsWith "Field" || synth == "DataInit" do return none
   let ret ← T.ty (← field m "ret")
   if synth.startsWith "FieldGet(\"" then
-    pure (some ⟨owner, name, [], ret, none, [], .field (fieldOf "FieldGet(\"") ret, none⟩)
+    pure (some ⟨owner, name, [], ret, none, [], .field (fieldOf "FieldGet(\"") ret, none, []⟩)
   else if synth.startsWith "FieldSet(\"" then
     let [p] := (← arr (← field m "params")).toList | throw "a writer's parameters"
     let t ← T.ty (← field p "type")
     pure (some ⟨owner, name, [("v", t)], ret, none, [("v", t)],
-      .setField (fieldOf "FieldSet(\"") (.var "v" t), none⟩)
+      .setField (fieldOf "FieldSet(\"") (.var "v" t), none, []⟩)
   else if synth == "DataInit" then
     -- A `data` type's `initialize`: each field from the parameter of its
     -- name, in order.
@@ -3384,7 +3384,7 @@ def accessor (T : Tables) (owner : Nat) (m : Json) : M (Option Method) := do
       if (← field p "default") == .bool true then throw "a data field with a default"
       pure (← str (← field p "name"), ← T.ty (← field p "type"))
     let bd := ps.foldr (fun (x, t) acc => .seq (.setField x (.var x t)) acc) .nil
-    pure (some ⟨owner, name, ps, [.nil], none, ps, bd, none⟩)
+    pure (some ⟨owner, name, ps, [.nil], none, ps, bd, none, []⟩)
   else pure none
 
 /-- A Rust method as a QCore one. -/
@@ -3492,7 +3492,7 @@ def method (T : Tables) (owner : Nat) (m : Json) (d : Json) : M Method := do
       pure (some (← str (← field p "name"), ← T.ty (← field p "type")))
     else pure none
   let bd := ivars.foldr (fun (x, t) b => .seq (.setField x (.var x t)) b) bd
-  pure ⟨owner, name, params, ret, block, ls, bd, mb⟩
+  pure ⟨owner, name, params, ret, block, ls, bd, mb, []⟩
 
 /-- A method's wrappers for the calls that leave its parameters with
 defaults: `name@d<k>` takes the first `k`, gives each other its default
@@ -3522,7 +3522,7 @@ def defaultWrappers (T : Tables) (owner : Nat) (m : Json) (d : Json) : M (List M
   let sets ← sets.filterM fun (_, given) => do
     (pjs.zipIdx).allM fun (p, i) => do pure (given.contains i || (← field p "default") == .bool true)
   sets.mapM fun (suffix, given) => do
-    let mut body : Expr := .call .self name (ps.map fun (x, t) => .var x t)
+    let mut body : Expr := .call .self name [] (ps.map fun (x, t) => .var x t)
     for ((x, t), dj, i) in ((ps.zip dps).zipIdx.map (fun ((pt, dj), i) => (pt, dj, i))).reverse do
       if given.contains i then continue
       let dv ← field dj "default"
@@ -3537,7 +3537,7 @@ def defaultWrappers (T : Tables) (owner : Nat) (m : Json) (d : Json) : M (List M
         throw "a test in a default in a class with a bounded parameter"
     -- (Its locals: its parameters first.)
     let mine := given.filterMap (ps[·]?)
-    pure ⟨owner, name ++ suffix, mine, ret, none, mine ++ ps.filter (!mine.contains ·), body, none⟩
+    pure ⟨owner, name ++ suffix, mine, ret, none, mine ++ ps.filter (!mine.contains ·), body, none, []⟩
 
 /-- A block given to a built-in method (`callBlk` of a `#builtin` call,
 scoped as a block: design §14), made a loop: the call first (its result
@@ -3546,7 +3546,7 @@ any values of their types, its value at most the block's result type.
 New locals (the results held) go to the method, or to the lambda the
 call is in. -/
 partial def unblockExpr : Expr → StateM (Nat × List (String × Ty)) Expr
-  | .callBlk r m as ps b => do
+  | .callBlk r m ts as ps b => do
     match r, as with
     | .prim n pargs pparams pret, [.prim "#sig" [] tys sret] =>
       if n.startsWith "#builtin " then
@@ -3561,7 +3561,7 @@ partial def unblockExpr : Expr → StateM (Nat × List (String × Ty)) Expr
           (.seq (.while (.prim "again" [] [] [.bool]) run) (.var tmp pret))
       else pure ()
     | _, _ => pure ()
-    return .callBlk (← unblockExpr r) m (← as.mapM unblockExpr) ps (← unblockExpr b)
+    return .callBlk (← unblockExpr r) m ts (← as.mapM unblockExpr) ps (← unblockExpr b)
   | .lambda ps own ret b => do
     let (i, ls) ← get
     set (i, ([] : List (String × Ty)))
@@ -3573,7 +3573,7 @@ partial def unblockExpr : Expr → StateM (Nat × List (String × Ty)) Expr
   | .setField f e => return .setField f (← unblockExpr e)
   | .new c ts as => return .new c ts (← as.mapM unblockExpr)
   | .superInit d as => return .superInit d (← as.mapM unblockExpr)
-  | .call r m as => return .call (← unblockExpr r) m (← as.mapM unblockExpr)
+  | .call r m ts as => return .call (← unblockExpr r) m ts (← as.mapM unblockExpr)
   | .yield as => return .yield (← as.mapM unblockExpr)
   | .prim n as ps t => return .prim n (← as.mapM unblockExpr) ps t
   | .seq a b => return .seq (← unblockExpr a) (← unblockExpr b)
@@ -4094,7 +4094,7 @@ def program (j : Json) : M Program := do
     | .null => throw "a constant with no initializer"
     | v =>
       let (bd, ls) ← ((expr T v).run ⟨true, none, none, none, none, [], none, [], [], false, false, false, false, false, false⟩).run []
-      pure (some (⟨1, "const " ++ (← str (← field k "name")), [], ty, none, ls, bd, none⟩ : Method))
+      pure (some (⟨1, "const " ++ (← str (← field k "name")), [], ty, none, ls, bd, none, []⟩ : Method))
   -- The program's files' top-level statements, those of a required file
   -- first (in the order the checker gives: dependencies first), each
   -- file's locals its own (renamed apart: `x@f<i>` but the last file's).
@@ -4160,10 +4160,10 @@ def program (j : Json) : M Program := do
       newSigs := newSigs ++ [(cid, tys)]
       let ps := tys.zipIdx.map fun (t, i) => (s!"a{i}", t)
       metaMethods := metaMethods ++ [⟨mk, "new@meta", ps, [.cls q []], none, ps,
-        .new q [] (ps.map fun (x, t) => .var x t), none⟩]
+        .new q [] (ps.map fun (x, t) => .var x t), none, []⟩]
   let own := methods ++ accessors ++ metaMethods
   let P : Program := ⟨allClasses, own ++ consts,
-    ⟨1, "<main>", [], all, none, mainLocals, mainBody, none⟩, defaults, elemsIdx⟩
+    ⟨1, "<main>", [], all, none, mainLocals, mainBody, none, []⟩, defaults, elemsIdx⟩
   for m in P.main :: P.methods do localsInRange (m.params.map (·.1)) m.body
   -- The runtime takes a subclass's method for an override of an
   -- ancestor's of other parameters when it accepts them (as many, the

@@ -104,45 +104,71 @@ theorem AllTy.over_subst (hwf : WfClasses P.classes) {s : Store} (σ : List Ty) 
   | _ :: _, [], _, h, _, _ => h.elim
   | _ :: _, _ :: _, [], _, hl, _ => by simp at hl
 
+/-- A method's own type parameters, substituted with its class's
+arguments and then as many types: those types. -/
+theorem substArgs_ownArgs {mt : Method} {σ ρ : List Ty}
+    (hl : σ.length = (((P.classes[mt.owner]?).map (·.params)).getD []).length)
+    (hρ : ρ.length = mt.tparams.length) :
+    Ty.substArgs (σ ++ ρ) (P.ownArgs mt) = ρ := by
+  apply List.ext_getElem?
+  intro i
+  rw [Ty.substArgs_getElem?]
+  simp only [Program.ownArgs, ClassTable.selfArgs, List.getElem?_map, List.getElem?_range', List.length_map,
+    List.length_range]
+  by_cases hi : i < ρ.length
+  · have : i < mt.tparams.length := hρ ▸ hi
+    simp [this, Ty.subst, Atom.subst, ← hl, List.getElem?_append_right, List.getElem?_eq_getElem hi]
+  · have : ¬ i < mt.tparams.length := hρ ▸ hi
+    simp [this, List.getElem?_eq_none_iff.mpr (by omega : ρ.length ≤ i)]
+
+/-- The bounds an override is compared with (`Program.overrides`): its
+class's, or with its own type parameters' after them. -/
+def Program.overBounds (P : Program) (mt : Method) : List Ty :=
+  if mt.tparams.isEmpty then P.classes.boundsOf mt.owner else Ctx.bounds ⟨P, mt, false, false, none, none⟩
+
 /-- What the method run for a call takes and gives, against the one the
 receiver's view found (`mt0` with `bs`, the arguments the receiver's
-class gives `mt0`'s owner): the same method, or an override of it, whose
-own view of `mt0` (through `σ`, the arguments the class gives the
-override's owner) is the receiver's. -/
-theorem over_facts_exact (hwf : WfClasses P.classes) {mt0 mt' : Method} {c : Nat} {as bs σ : List Ty}
-    {s : Store} {vs : List Value}
+class gives `mt0`'s owner, and the call's type arguments `targs`): the
+same method, or an override of it, whose own view of `mt0` (through
+`σ ++ targs`, `σ` the arguments the class gives the override's owner) is
+the receiver's. -/
+theorem over_facts_exact (hwf : WfClasses P.classes) {mt0 mt' : Method} {c : Nat}
+    {as bs σ targs : List Ty} {s : Store} {vs : List Value}
     (h : mt' = mt0 ∨ (P.overrides mt' (mt0.inst ((P.classes.ancestorArgs mt'.owner
-        (P.classes.selfArgs mt'.owner) mt0.owner).getD [])) = true ∧
+        (P.classes.selfArgs mt'.owner) mt0.owner).getD [] ++ P.ownArgs mt')) = true ∧
       mt0.owner ∈ P.classes.ancestors mt'.owner))
     (hbs : P.classes.ancestorArgs c as mt0.owner = some bs)
     (hσ : P.classes.ancestorArgs c as mt'.owner = some σ)
     (hσlen : σ.length = (((P.classes[mt'.owner]?).map (·.params)).getD []).length)
-    (hσin : ArgsIn P.classes (P.classes.boundsOf mt'.owner) σ)
-    (hvs : AllTy P s vs ((mt0.inst bs).params.map (·.2))) :
-    vs.length = mt'.params.length ∧ AllTy P s vs ((mt'.params.map (·.2)).map (Ty.subst σ)) ∧
-      Ty.le P.classes [] (mt'.ret.subst σ) (mt0.inst bs).ret = true ∧
-      mt'.block.map (BlockSig.subst σ) = (mt0.inst bs).block := by
+    (hT : targs.length = mt'.tparams.length)
+    (hσin : ArgsIn P.classes (P.overBounds mt') (σ ++ targs))
+    (hvs : AllTy P s vs ((mt0.inst (bs ++ targs)).params.map (·.2))) :
+    vs.length = mt'.params.length ∧ AllTy P s vs ((mt'.params.map (·.2)).map (Ty.subst (σ ++ targs))) ∧
+      Ty.le P.classes [] (mt'.ret.subst (σ ++ targs)) (mt0.inst (bs ++ targs)).ret = true ∧
+      mt'.block.map (BlockSig.subst (σ ++ targs)) = (mt0.inst (bs ++ targs)).block := by
   rw [Method.inst_params_snd] at hvs
   rcases h with rfl | ⟨h, hown⟩
   · rw [hbs] at hσ; cases hσ
     exact ⟨by rw [hvs.length]; simp, hvs, Ty.le_refl hwf _, rfl⟩
   · obtain ⟨τ, hτ⟩ :=
       ClassTable.ancestorArgs_of_mem hwf mt'.owner (P.classes.selfArgs mt'.owner) mt0.owner hown
-    -- `mt'`'s view of `mt0`, through `σ`, is the receiver's.
-    have hτσ : Ty.substArgs σ τ = bs := by
-      have h1 := ClassTable.ancestorArgs_subst P.classes σ hτ
-      rw [substArgs_selfArgs P.classes hσlen] at h1
+    -- `mt'`'s view of `mt0`, through `σ ++ targs`, is the receiver's.
+    have hτσ : Ty.substArgs (σ ++ targs) (τ ++ P.ownArgs mt') = bs ++ targs := by
+      have h1 := ClassTable.ancestorArgs_subst P.classes (σ ++ targs) hτ
+      rw [substArgs_selfArgs_append P.classes targs hσlen] at h1
       have h2 := ClassTable.ancestorArgs_through hwf _ _ _ _ _ _ hσ hbs hown
-      rw [h1] at h2; cases h2; rfl
+      rw [h1] at h2; cases h2
+      rw [Ty.substArgs_eq_map, List.map_append, ← Ty.substArgs_eq_map, ← Ty.substArgs_eq_map,
+        substArgs_ownArgs hσlen hT]
     rw [hτ, Option.getD_some] at h
     simp only [Program.overrides, Bool.and_eq_true, beq_iff_eq] at h
     obtain ⟨⟨⟨hl, hall⟩, hret⟩, hblk⟩ := h
-    have hvs' : AllTy P s vs (((mt0.inst τ).params.map (·.2)).map (Ty.subst σ)) := by
+    have hvs' : AllTy P s vs (((mt0.inst (τ ++ P.ownArgs mt')).params.map (·.2)).map (Ty.subst (σ ++ targs))) := by
       rw [Method.inst_params_snd, Ty.substArgs_comp_fun, hτσ]; exact hvs
     refine ⟨by rw [hvs.length, hl]; simp [Method.inst_params_length],
-      AllTy.over_subst hwf σ hσin hvs' hl.symm hall, ?_, ?_⟩
+      AllTy.over_subst hwf (σ ++ targs) hσin hvs' hl.symm hall, ?_, ?_⟩
     · rw [Method.inst_ret] at hret ⊢
-      have := Ty.subst_leK hwf σ hσin hret
+      have := Ty.subst_leK hwf (σ ++ targs) hσin hret
       rwa [Ty.subst_comp, hτσ] at this
     · rw [hblk]
       simp only [Method.inst, Option.map_map]
@@ -160,41 +186,59 @@ theorem AllTy.map_le (hwf : WfClasses P.classes) {s : Store} {f g : Ty → Ty} :
   | [], _ :: _, h, _ => h.elim
   | _ :: _, [], h, _ => h.elim
 
+/-- Argument lists compared as the variances say stay so with the same
+types after each. -/
+theorem argsLeWith_append_same (hwf : WfClasses P.classes) (ts : List Ty) :
+    ∀ (vs : List Variance) (xs ys : List Ty), argsLeWith (Atom.le P.classes []) vs xs ys = true →
+      argsLeWith (Atom.le P.classes []) vs (xs ++ ts) (ys ++ ts) = true
+  | vs, [], [], _ => by
+    simpa using argsLeWith_refl_of vs ts fun a _ => Atom.le_refl hwf a
+  | vs, x :: xs, y :: ys, h => by
+    simp only [argsLeWith, Bool.and_eq_true, List.cons_append] at h ⊢
+    exact ⟨h.1, argsLeWith_append_same hwf ts vs.tail xs ys h.2⟩
+  | _, [], _ :: _, h => by simp [argsLeWith] at h
+  | _, _ :: _, [], h => by simp [argsLeWith] at h
+
 /-- What the method run for a call takes and gives, against the one the
-receiver's view found (`mt0` with `bs`): through the object's own
+receiver's view found (`mt0` with `bs` and the call's type arguments):
+through the object's own
 arguments for `mt0`'s owner (`bs0`, below `bs` as the owner's variances
 say), where the variance check of `mt0`'s signature makes the
-parameters take at least and the result and block give at most; then as
-`over_facts_exact` says for an override. -/
-theorem over_facts (hwf : WfClasses P.classes) {mt0 mt' : Method} {c : Nat} {as bs bs0 σ : List Ty}
+parameters take at least and the result and block give at most (the
+method's own type parameters, past the class's, are compared as
+invariant, and the call's types for them are the same on both sides);
+then as `over_facts_exact` says for an override. -/
+theorem over_facts (hwf : WfClasses P.classes) {mt0 mt' : Method} {c : Nat} {as bs bs0 σ targs : List Ty}
     {s : Store} {vs : List Value}
     (h : mt' = mt0 ∨ (P.overrides mt' (mt0.inst ((P.classes.ancestorArgs mt'.owner
-        (P.classes.selfArgs mt'.owner) mt0.owner).getD [])) = true ∧
+        (P.classes.selfArgs mt'.owner) mt0.owner).getD [] ++ P.ownArgs mt')) = true ∧
       mt0.owner ∈ P.classes.ancestors mt'.owner))
     (hpos : P.methodPosOk mt0 = true)
     (hbs0 : P.classes.ancestorArgs c as mt0.owner = some bs0)
     (hrel : argsLeWith (Atom.le P.classes []) (P.classes.variances mt0.owner) bs0 bs = true)
     (hσ : P.classes.ancestorArgs c as mt'.owner = some σ)
     (hσlen : σ.length = (((P.classes[mt'.owner]?).map (·.params)).getD []).length)
-    (hσin : ArgsIn P.classes (P.classes.boundsOf mt'.owner) σ)
-    (hvs : AllTy P s vs ((mt0.inst bs).params.map (·.2))) :
-    vs.length = mt'.params.length ∧ AllTy P s vs ((mt'.params.map (·.2)).map (Ty.subst σ)) ∧
-      Ty.le P.classes [] (mt'.ret.subst σ) (mt0.inst bs).ret = true ∧
-      BlockSig.optLe P.classes (mt'.block.map (BlockSig.subst σ)) (mt0.inst bs).block := by
+    (hT : targs.length = mt'.tparams.length)
+    (hσin : ArgsIn P.classes (P.overBounds mt') (σ ++ targs))
+    (hvs : AllTy P s vs ((mt0.inst (bs ++ targs)).params.map (·.2))) :
+    vs.length = mt'.params.length ∧ AllTy P s vs ((mt'.params.map (·.2)).map (Ty.subst (σ ++ targs))) ∧
+      Ty.le P.classes [] (mt'.ret.subst (σ ++ targs)) (mt0.inst (bs ++ targs)).ret = true ∧
+      BlockSig.optLe P.classes (mt'.block.map (BlockSig.subst (σ ++ targs))) (mt0.inst (bs ++ targs)).block := by
   simp only [Program.methodPosOk, Bool.and_eq_true, List.all_eq_true] at hpos
   obtain ⟨⟨hpp, hpr⟩, hpb⟩ := hpos
+  have hrel' := argsLeWith_append_same hwf targs _ _ _ hrel
   have hneg : ∀ t : Ty, t.posOk P.classes (P.classes.variances mt0.owner) false = true →
-      Ty.le P.classes [] (t.subst bs) (t.subst bs0) = true := fun t ht => by
-    simpa using Ty.subst_var hwf hrel t false ht
+      Ty.le P.classes [] (t.subst (bs ++ targs)) (t.subst (bs0 ++ targs)) = true := fun t ht => by
+    simpa using Ty.subst_var hwf hrel' t false ht
   have hposi : ∀ t : Ty, t.posOk P.classes (P.classes.variances mt0.owner) true = true →
-      Ty.le P.classes [] (t.subst bs0) (t.subst bs) = true := fun t ht => by
-    simpa using Ty.subst_var hwf hrel t true ht
-  have hvs0 : AllTy P s vs ((mt0.inst bs0).params.map (·.2)) := by
+      Ty.le P.classes [] (t.subst (bs0 ++ targs)) (t.subst (bs ++ targs)) = true := fun t ht => by
+    simpa using Ty.subst_var hwf hrel' t true ht
+  have hvs0 : AllTy P s vs ((mt0.inst (bs0 ++ targs)).params.map (·.2)) := by
     rw [Method.inst_params_snd] at hvs ⊢
     refine AllTy.map_le hwf hvs fun t ht => hneg t ?_
     obtain ⟨p, hp, rfl⟩ := List.mem_map.mp ht
     exact hpp p hp
-  obtain ⟨hl, hvsσ, hretσ, hblkσ⟩ := over_facts_exact hwf h hbs0 hσ hσlen hσin hvs0
+  obtain ⟨hl, hvsσ, hretσ, hblkσ⟩ := over_facts_exact hwf h hbs0 hσ hσlen hT hσin hvs0
   refine ⟨hl, hvsσ, ?_, ?_⟩
   · rw [Method.inst_ret] at hretσ ⊢
     exact Ty.le_trans hwf hretσ (hposi _ hpr)
@@ -366,8 +410,13 @@ theorem equal_succ : EqualGood P orc (n + 1) := by
           rw [ho] at ho'; cases ho'
           exact hasTy_iff.mpr ⟨_, ha, .cls o.cls o.args, List.mem_singleton.mpr rfl, Atom.le_refl hwf _⟩
         have hblk' : (mt.inst σ).block = none := (Method.inst_block_none mt σ).mpr hblk
-        have := ih.send s Λ (.obj l) o.cls o.args "==" (mt.inst σ) [w] none [] hw
-          ⟨l, o, rfl, ho, ClassTable.mem_ancestors_self hwf _⟩ hmade (by decide) hlat
+        have hlatT : P.lookupAtT [] o.cls o.args "==" [] = some (mt.inst σ) := by
+          rw [Program.lookupAtT_nil _ _ _ _ fun mt' hl' => by
+            rw [hl] at hl'; cases hl'
+            exact Program.wfTparams_nil (hP.tps mt hmem) (.inr hname)]
+          exact hlat
+        have := ih.send s Λ (.obj l) o.cls o.args "==" [] (mt.inst σ) [w] none [] hw
+          ⟨l, o, rfl, ho, ClassTable.mem_ancestors_self hwf _⟩ hmade (by decide) rfl hlatT
           (Program.boundsOkAt_of_none hl (Program.wfBounds_none_of_init (hP.bnds mt hmem) (.inr hname))) hargs
           (by rw [hblk']; exact hnone)
         rw [hblk'] at this
@@ -382,13 +431,13 @@ omit hP horc ih in
 theorem FrameCore.inBlock {c : Ctx} {Λ : List Ty} {vars : List (String × Nat)} {me : Value}
     {sa : List Ty} {s : Store} (h : FrameCore P c Λ vars me sa s) (b : Bool) :
     FrameCore P { c with inBlock := b } Λ vars me sa s :=
-  ⟨h.decls, h.inj, h.inStore, h.self, h.selfInit, h.selfObj, h.closed, h.bounded, h.pins, h.pinsIn⟩
+  ⟨h.decls, h.inj, h.inStore, h.self, h.selfInit, h.selfObj, h.saInit, h.closed, h.bounded, h.pins, h.pinsIn⟩
 
 omit hP horc ih in
 theorem FrameCore.ofBlock {c : Ctx} {Λ : List Ty} {vars : List (String × Nat)} {me : Value}
     {sa : List Ty} {s : Store} {b : Bool} (h : FrameCore P { c with inBlock := b } Λ vars me sa s) :
     FrameCore P c Λ vars me sa s :=
-  ⟨h.decls, h.inj, h.inStore, h.self, h.selfInit, h.selfObj, h.closed, h.bounded, h.pins, h.pinsIn⟩
+  ⟨h.decls, h.inj, h.inStore, h.self, h.selfInit, h.selfObj, h.saInit, h.closed, h.bounded, h.pins, h.pinsIn⟩
 
 theorem block_succ : BlockGood P orc (n + 1) := by
   intro s Λ clo sig vs ws hw hgiven hvs
@@ -595,7 +644,7 @@ theorem block_succ : BlockGood P orc (n + 1) := by
     obtain ⟨_, _, _, _, _, _, _, hl, _⟩ := this
     simp at hl
 theorem send_succ : SendGood P orc (n + 1) := by
-  intro s Λ recv k as m mt vs blk ws hw hobj hrecv hni hl hbo hvs hblk
+  intro s Λ recv k as m targs mt vs blk ws hw hobj hrecv hni htc hl hbo hvs hblk
   have hwf := hP.classes
   obtain ⟨l, o, rfl, ho, hk⟩ := hobj
   obtain ⟨hcls, hclosed, halen, _, _, _⟩ := hw.objs l o ho
@@ -623,8 +672,38 @@ theorem send_succ : SendGood P orc (n + 1) := by
   obtain ⟨as0, hkas, hasle⟩ := hkas
   -- The method found, as declared (`mt0`), and the one the receiver's
   -- class runs (`mt'`), with the arguments the class gives each owner.
-  obtain ⟨mt0, bs, hl0, hbs, rfl⟩ := Program.lookupAt_spec hl
-  obtain ⟨mt', hl', hsub⟩ := Program.lookup_sub hwf (fun mt h => (hP.methods mt h).1) hl0 hk hni
+  obtain ⟨mt0, bs, hl0, hbs, rfl, hT0, hle0⟩ := Program.lookupAtT_spec hl
+  obtain ⟨mt', hl', hsubT⟩ := Program.lookup_sub hwf (fun mt h => (hP.methods mt h).1) hP.tps hl0 hk hni
+  have hsub : mt' = mt0 ∨ (P.overrides mt' (mt0.inst ((P.classes.ancestorArgs mt'.owner
+      (P.classes.selfArgs mt'.owner) mt0.owner).getD [] ++ P.ownArgs mt')) = true ∧
+      mt0.owner ∈ P.classes.ancestors mt'.owner) := hsubT.imp id fun h => ⟨h.1, h.2.1⟩
+  -- The type arguments: as many as the own parameters of the method that
+  -- runs, each within its bound (the bound of the method found is within
+  -- the override's, `wfTparams`).
+  have hTT : targs.length = mt'.tparams.length ∧ ∀ j,
+      Ty.le P.classes [] ((targs[j]?).getD [.cls 0 []]) (Ty.boundOf mt'.tparams j) = true := by
+    have key : ∀ (tps : List Ty), targs.length = tps.length →
+        (∀ (j : Nat) (t b : Ty), targs[j]? = some t → tps[j]? = some b → Ty.le P.classes [] t b = true) →
+        ∀ j, Ty.le P.classes [] ((targs[j]?).getD [.cls 0 []]) (Ty.boundOf tps j) = true := by
+      intro tps hlen hall j
+      by_cases hj : j < targs.length
+      · apply Ty.le_boundOf hwf
+        have h1 : targs[j]? = some targs[j] := List.getElem?_eq_getElem hj
+        have h2 : tps[j]? = some tps[j] := List.getElem?_eq_getElem (hlen ▸ hj)
+        rw [h1, List.getD_eq_getElem?_getD, h2]; exact hall j _ _ h1 h2
+      · rw [Ty.boundOf_ge (by omega)]; exact Ty.le_top hwf _
+    have h0 : ∀ (j : Nat) (t b : Ty), targs[j]? = some t → mt0.tparams[j]? = some b →
+        Ty.le P.classes [] t b = true :=
+      fun j t b h1 h2 => hle0 ((t, b) : Ty × Ty) (List.mem_iff_getElem?.mpr ⟨j, by
+        rw [List.getElem?_zip_eq_some]; exact ⟨h1, h2⟩⟩)
+    rcases hsubT with rfl | ⟨_, _, hlen, hsup⟩
+    · exact ⟨hT0, key _ hT0 h0⟩
+    · refine ⟨hT0.trans hlen, key _ (hT0.trans hlen) fun j t b h1 h2 => ?_⟩
+      have hj0 : j < mt0.tparams.length := by have := (List.getElem?_eq_some_iff.mp h1).1; omega
+      have h3 : mt0.tparams[j]? = some mt0.tparams[j] := List.getElem?_eq_getElem hj0
+      exact Ty.le_trans hwf (h0 j t _ h1 h3) (hsup ((_, b) : Ty × Ty) (List.mem_iff_getElem?.mpr ⟨j, by
+        rw [List.getElem?_zip_eq_some]; exact ⟨h3, h2⟩⟩))
+  obtain ⟨hT, hTin⟩ := hTT
   obtain ⟨hmem', howner, hname'⟩ := Program.lookup_spec hl'
   obtain ⟨σ, hσ⟩ := ClassTable.ancestorArgs_of_mem hwf o.cls o.args mt'.owner howner
   -- The object's own arguments for `mt0`'s owner, below the view's.
@@ -639,17 +718,15 @@ theorem send_succ : SendGood P orc (n + 1) := by
   have hσclosed := ClassTable.ancestorArgs_closed P.classes hσ hclosed
   have hσlen := ClassTable.ancestorArgs_length hwf _ _ _ _ hσ halen
   have hσin := ClassTable.ancestorArgs_in hwf hσ halen (hw.bounds l o ho)
-  obtain ⟨hlen', hvs', hret', hblk'⟩ := over_facts hwf hsub hpos hbs' hrel hσ hσlen hσin hvs
   -- The arguments are within the bounds the body was checked with: the
   -- class's, or the method's own, which the call checked on the view's
   -- arguments; such a method is the only one of its name, so it is the
   -- one found for the view, and its class's parameters are invariant,
   -- so the object's own arguments are below the view's.
-  have hσinM : ArgsIn P.classes (Ctx.bounds ⟨P, mt', false, false, none, none⟩) σ := by
+  have hσcb : ArgsIn P.classes (mt'.bounds.getD (P.classes.boundsOf mt'.owner)) σ := by
     cases hb : mt'.bounds with
-    | none => rw [Ctx.bounds_of_none hb]; exact hσin
+    | none => exact hσin
     | some bds =>
-      rw [Ctx.bounds_of_some hb]
       have h0 : mt0 = mt' := Program.wfBounds_unique (hP.bnds mt' hmem') hb hmem'
         (Program.lookup_spec hl0).1 (by rw [(Program.lookup_spec hl0).2.2, hname'])
       subst h0
@@ -658,6 +735,34 @@ theorem send_succ : SendGood P orc (n + 1) := by
       have hinv := argsLe_inv_get hwf _ _ _ (Program.wfBounds_inv (hP.bnds mt0 hmem') hb) hrel
       exact argsIn_of_range hwf (List.all_eq_true.mpr fun i hi =>
         Ty.le_trans hwf (hinv i) (List.all_eq_true.mp hchk i hi))
+  have hcblen : (mt'.bounds.getD (P.classes.boundsOf mt'.owner)).length ≤
+      (P.classes.variances mt'.owner).length := by
+    cases hb : mt'.bounds with
+    | none =>
+      simp only [Option.getD_none, ClassTable.boundsOf, ClassTable.variances]
+      cases hc : P.classes[mt'.owner]? with
+      | none => simp
+      | some cl => simpa using hwf.boundsLen _ _ hc
+    | some bds => exact Program.wfBounds_len (hP.bnds mt' hmem') hb
+  -- With the types of the method's own parameters after them.
+  have hσinM : ArgsIn P.classes (Ctx.bounds ⟨P, mt', false, false, none, none⟩) (σ ++ targs) := by
+    by_cases ht : mt'.tparams = []
+    · have ht0 : targs = [] := List.length_eq_zero_iff.mp (by rw [hT, ht]; rfl)
+      rw [ht0, List.append_nil]
+      simp only [Ctx.bounds, ht, List.isEmpty_nil, if_true]; exact hσcb
+    · have hne : mt'.tparams.isEmpty = false := by simpa [List.isEmpty_iff] using ht
+      simp only [Ctx.bounds, hne, Bool.false_eq_true, if_false]
+      exact argsIn_tparams hwf hσcb (by rw [hσlen]; simp [ClassTable.variances, Ctx.ct]) hcblen hTin
+  have hσinO : ArgsIn P.classes (P.overBounds mt') (σ ++ targs) := by
+    unfold Program.overBounds
+    by_cases ht : mt'.tparams = []
+    · have ht0 : targs = [] := List.length_eq_zero_iff.mp (by rw [hT, ht]; rfl)
+      rw [ht0, List.append_nil]
+      simp only [ht, List.isEmpty_nil, if_true]; exact hσin
+    · have hne : mt'.tparams.isEmpty = false := by simpa [List.isEmpty_iff] using ht
+      simp only [hne, Bool.false_eq_true, if_false]; exact hσinM
+  obtain ⟨hlen', hvs', hret', hblk'⟩ := over_facts hwf hsub hpos hbs' hrel hσ hσlen hT hσinO hvs
+  have hσclosed' : Ty.closedArgs (σ ++ targs) = true := Ty.closedArgs_append _ _ hσclosed htc
   obtain ⟨hwfm, o', hty, hout, _⟩ := hP.methods mt' hmem'
   -- Not `initialize` (`Program.resolve`): its own parameters only.
   have hni' : (mt'.name == "initialize") = false := by simp [hname', hni]
@@ -665,7 +770,7 @@ theorem send_succ : SendGood P orc (n + 1) := by
   rw [hni'] at hty
   simp only [Bool.false_eq_true, if_false, List.append_nil] at hty
   simp only [send, ho, Option.bind_some, hl']
-  rw [if_neg (by simp [hlen'])]
+  rw [if_neg (by simp [hlen', hT])]
   simp only [Store.alloc]
   -- The new frame: the method's locals at fresh locations.
   have hwfm' := hwfm
@@ -716,7 +821,7 @@ theorem send_succ : SendGood P orc (n + 1) := by
     have := mem_allocVars (lookupVar_mem h); simpa using this
   have mono : ∀ {v : Value} {t : Ty}, s.hasTy P v t → s2.hasTy P v t := fun h => by
     unfold Store.hasTy Store.hasType Store.typeOf at *; rw [hobjs, hprocs, hbts]; exact h
-  have he12 : Ext P (fun _ => False) (fun _ => False) Λ (Λ ++ (mt'.locals.map (·.2)).map (Ty.subst σ)) s s2 := by
+  have he12 : Ext P (fun _ => False) (fun _ => False) Λ (Λ ++ (mt'.locals.map (·.2)).map (Ty.subst (σ ++ targs))) s s2 := by
     refine ⟨List.prefix_append _ _, fun l' v hv => ⟨v, ?_, .inl rfl⟩, fun l' o' ho' =>
       ⟨o', by rw [hobjs]; exact ho', rfl, rfl, rfl, fun _ h => h⟩,
       fun _ o1 o2 h1 h2 _ _ _ _ _ => by rw [hobjs, h1] at h2; cases h2; rfl,
@@ -724,7 +829,7 @@ theorem send_succ : SendGood P orc (n + 1) := by
     have hl' := (List.getElem?_eq_some_iff.mp hv).1
     rw [hsame l' fun x _ hx => by have := (hge x l' hx).1; omega]
     simp [List.getElem?_append_left hl', hv]
-  have hw2 : WfStore P (Λ ++ (mt'.locals.map (·.2)).map (Ty.subst σ)) s2 :=
+  have hw2 : WfStore P (Λ ++ (mt'.locals.map (·.2)).map (Ty.subst (σ ++ targs))) s2 :=
     ⟨by simp [hw.len, hlen2], by rw [hpins, hlen2]; simp [hw.pinsLen], fun l' o' ho' => by
       rw [hobjs] at ho'
       obtain ⟨a, a1, a2, b, b2, d⟩ := hw.objs l' o' ho'
@@ -733,10 +838,12 @@ theorem send_succ : SendGood P orc (n + 1) := by
       fun l' o' ho' => by rw [hobjs] at ho'; exact hw.bounds l' o' ho',
       fun i p hp => by rw [hprocs] at hp; exact (hw.procs i p hp).stable he12,
       fun i k as h' => by rw [hbts] at h'; exact hw.builts i k as h'⟩
-  have hcore : FrameCore P ⟨P, mt', false, false, none, none⟩ (Λ ++ (mt'.locals.map (·.2)).map (Ty.subst σ))
-      (Store.allocVars s.locs.length (mt'.locals.map (·.1))) (.obj l) σ s2 := by
+  have hcore : FrameCore P ⟨P, mt', false, false, none, none⟩ (Λ ++ (mt'.locals.map (·.2)).map (Ty.subst (σ ++ targs)))
+      (Store.allocVars s.locs.length (mt'.locals.map (·.1))) (.obj l) (σ ++ targs) s2 := by
     refine ⟨fun x d hd => ?_, fun x y l' hx hy => ?_, fun x l' hm => ?_, fun _ => ?_,
-      fun h => absurd h (by rw [hnotInit]; simp), ⟨l, rfl, hsa2.symm⟩, hσclosed, hσinM,
+      fun h => absurd h (by rw [hnotInit]; simp),
+      ⟨l, rfl, by rw [hsa2]; exact substArgs_selfArgs_append P.classes targs hσlen⟩,
+      fun h => absurd h (by rw [hnotInit]; simp), hσclosed', hσinM,
       fun x l' hl' => (fresh_pins hw.pinsLen hpins hl').1, fun x l' hl' => (fresh_pins hw.pinsLen hpins hl').2⟩
     · obtain ⟨j, hj⟩ := hcl x d hd
       refine ⟨_, hlookj j x d hj, ?_⟩
@@ -748,19 +855,21 @@ theorem send_succ : SendGood P orc (n + 1) := by
       have : jx = jy := by omega
       subst this; rw [hjx] at hjy; cases hjy; rfl
     · have := mem_allocVars hm; simp [hlen2] at this ⊢; omega
-    · refine hasTy_iff.mpr ⟨.cls o.cls o.args, ?_, .cls mt'.owner σ, List.mem_singleton.mpr rfl, ?_⟩
+    · rw [show Ty.substArgs (σ ++ targs) (Ctx.selfArgs ⟨P, mt', false, false, none, none⟩) = σ from
+        substArgs_selfArgs_append P.classes targs hσlen]
+      refine hasTy_iff.mpr ⟨.cls o.cls o.args, ?_, .cls mt'.owner σ, List.mem_singleton.mpr rfl, ?_⟩
       · exact typeOf_mono (fun l' o' h => ⟨o', by rw [hobjs]; exact h, rfl, rfl, rfl, fun _ h => h⟩)
           (by rw [hprocs]; exact List.prefix_refl _) (by rw [hbts]; exact List.prefix_refl _) hmade
       · exact Atom.le_of_ancestorArgs hwf hσ
   obtain ⟨hch0, hin⟩ := hblk
   have hch := ChainAt.weaken hwf ws blk hch0 hblk'
-  have hf2 : FrameOK P ⟨P, mt', false, false, none, none⟩ (Λ ++ (mt'.locals.map (·.2)).map (Ty.subst σ))
-      ⟨Store.allocVars s.locs.length (mt'.locals.map (·.1)), .obj l, σ, blk⟩ s2 ws :=
+  have hf2 : FrameOK P ⟨P, mt', false, false, none, none⟩ (Λ ++ (mt'.locals.map (·.2)).map (Ty.subst (σ ++ targs)))
+      ⟨Store.allocVars s.locs.length (mt'.locals.map (·.1)), .obj l, σ ++ targs, blk⟩ s2 ws :=
     ⟨hcore, hch.stable he12 _ _ _ (fun _ _ h => h) (fun _ h => h.elim), fun l1 l2 ⟨x, hx⟩ hc => by
       have := (mem_allocVars hx).1; have := hin l2 hc; omega,
       fun l1 hc => by have := hin l1 hc; omega, fun h => absurd h (by rw [hnotInit]; simp)⟩
   have hs2 : Sat P ⟨P, mt', false, false, none, none⟩ (mt'.params.map fun (x, t) => (.local x, t))
-      ⟨Store.allocVars s.locs.length (mt'.locals.map (·.1)), .obj l, σ, blk⟩ s2 := by
+      ⟨Store.allocVars s.locs.length (mt'.locals.map (·.1)), .obj l, σ ++ targs, blk⟩ s2 := by
     intro p t hp
     obtain ⟨x, rfl, hm⟩ := params_get hp
     have hd := decl_param hwfm hm
@@ -773,7 +882,7 @@ theorem send_succ : SendGood P orc (n + 1) := by
   generalize eval P orc n _ s2 mt'.body = r
   intro this
   have hrestrict : ∀ l', l' < s.locs.length →
-      (False ∨ evalW ⟨Store.allocVars s.locs.length (mt'.locals.map (·.1)), .obj l, σ, blk⟩ mt'.body l') →
+      (False ∨ evalW ⟨Store.allocVars s.locs.length (mt'.locals.map (·.1)), .obj l, σ ++ targs, blk⟩ mt'.body l') →
       blkW blk l' := by
     rintro l' hl' (h | ⟨x, _, hx⟩ | h)
     · exact h.elim
@@ -786,17 +895,17 @@ theorem send_succ : SendGood P orc (n + 1) := by
   | ok v s3 =>
     obtain ⟨Λ3, hw3, he3, hf3, hv3, ho3, _, _⟩ := this
     have he3 := he3.mono (Wo' := fun _ => False) (fun _ h => h) (fun l h => (hnoW l h).elim)
-    have hret3 : s3.hasTy P v (mt0.inst bs).ret := by
+    have hret3 : s3.hasTy P v (mt0.inst (bs ++ targs)).ret := by
       rcases hout (by rw [hname']; exact hni) with h | h
       · obtain ⟨_, h', _⟩ := ho3; rw [h] at h'; cases h'
-      · exact hasTy_le hwf (hasTy_le hwf hv3 (Ty.subst_leK hwf σ hσinM h)) hret'
+      · exact hasTy_le hwf (hasTy_le hwf hv3 (Ty.subst_leK hwf (σ ++ targs) hσinM h)) hret'
     refine ⟨Λ3, hw3, ((he12.trans he3 hw).mono (fun _ h => h) (fun _ h => h.elim id id)).restrict hrestrict, hret3, ?_, hf3.chainIn⟩
     exact ChainAt.restore ws blk hf3.chain hch0 hblk'
   | returned v s3 =>
     obtain ⟨Λ3, hw3, he3, hf3, hv3, _⟩ := this
     have he3 := he3.mono (Wo' := fun _ => False) (fun _ h => h) (fun l h => (hnoW l h).elim)
     refine ⟨Λ3, hw3, ((he12.trans he3 hw).mono (fun _ h => h) (fun _ h => h.elim id id)).restrict hrestrict,
-      hasTy_le hwf (hasTy_le hwf hv3 (Ty.subst_le hwf σ ?_)) hret', ?_, hf3.chainIn⟩
+      hasTy_le hwf (hasTy_le hwf hv3 (Ty.subst_le hwf (σ ++ targs) ?_)) hret', ?_, hf3.chainIn⟩
     · exact Ty.le_refl hwf _
     exact ChainAt.restore ws blk hf3.chain hch0 hblk'
   | raised v s3 =>

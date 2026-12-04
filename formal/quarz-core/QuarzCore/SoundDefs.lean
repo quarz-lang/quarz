@@ -73,18 +73,21 @@ def SendPost (ret : Ty) (sig : Option BlockSig) (blk : Option Closure) (w : List
 
 /-- A call on a receiver seen as `k[as]` (a class above its own, given
 the arguments the chain gives it), of the method that view finds
-(`lookupAt`: its signature with `k`'s parameters substituted), whose
+(`lookupAtT`: its signature with `k`'s parameters and the method's own
+substituted, the type arguments `targs` closed, as many as the method
+has own parameters and within their bounds), whose
 own bounds that view's arguments are within (`boundsOkAt`): the
 arguments of its parameters' types, a value of its result type. -/
 def SendGood (n : Nat) : Prop :=
-  ∀ (s : Store) (Λ : List Ty) (recv : Value) (k : Nat) (as : List Ty) (m : String) (mt : Method)
-    (vs : List Value) (blk : Option Closure) (w : List (Ctx × Env × Out)),
+  ∀ (s : Store) (Λ : List Ty) (recv : Value) (k : Nat) (as : List Ty) (m : String) (targs : List Ty)
+    (mt : Method) (vs : List Value) (blk : Option Closure) (w : List (Ctx × Env × Out)),
     WfStore P Λ s → (∃ l o, recv = .obj l ∧ s.objs[l]? = some o ∧ k ∈ P.classes.ancestors o.cls) →
-    s.hasTy P recv [.cls k as] → m ≠ "initialize" → P.lookupAt k as m = some mt →
+    s.hasTy P recv [.cls k as] → m ≠ "initialize" → Ty.closedArgs targs = true →
+    P.lookupAtT [] k as m targs = some mt →
     P.boundsOkAt [] k as m = true →
     AllTy P s vs (mt.params.map (·.2)) →
     BlkGiven P Λ s w mt.block blk →
-    SendPost P mt.ret mt.block blk w Λ s (send P orc n s recv m vs blk)
+    SendPost P mt.ret mt.block blk w Λ s (send P orc n s recv m targs vs blk)
 
 def BlockGood (n : Nat) : Prop :=
   ∀ (s : Store) (Λ : List Ty) (clo : Closure) (sig : BlockSig) (vs : List Value)
@@ -169,7 +172,7 @@ the frame's invariants hold in the context with another. -/
 theorem FrameCore.withLoop {c : Ctx} {Λ : List Ty} {vars : List (String × Nat)} {me : Value}
     {sa : List Ty} {s : Store} (l : Option (Env × Option Env × Ty)) (h : FrameCore P c Λ vars me sa s) :
     FrameCore P { c with loop := l } Λ vars me sa s :=
-  ⟨h.decls, h.inj, h.inStore, h.self, h.selfInit, h.selfObj, h.closed, h.bounded, h.pins, h.pinsIn⟩
+  ⟨h.decls, h.inj, h.inStore, h.self, h.selfInit, h.selfObj, h.saInit, h.closed, h.bounded, h.pins, h.pinsIn⟩
 
 theorem FrameOK.withLoop {c : Ctx} {Λ : List Ty} {fr : Frame} {s : Store} {ws : List (Ctx × Env × Out)}
     (l : Option (Env × Option Env × Ty)) (h : FrameOK P c Λ fr s ws) : FrameOK P { c with loop := l } Λ fr s ws :=
@@ -178,7 +181,7 @@ theorem FrameOK.withLoop {c : Ctx} {Λ : List Ty} {fr : Frame} {s : Store} {ws :
 theorem FrameCore.ofLoop {c : Ctx} {Λ : List Ty} {vars : List (String × Nat)} {me : Value}
     {sa : List Ty} {s : Store} {l : Option (Env × Option Env × Ty)} (h : FrameCore P { c with loop := l } Λ vars me sa s) :
     FrameCore P c Λ vars me sa s :=
-  ⟨h.decls, h.inj, h.inStore, h.self, h.selfInit, h.selfObj, h.closed, h.bounded, h.pins, h.pinsIn⟩
+  ⟨h.decls, h.inj, h.inStore, h.self, h.selfInit, h.selfObj, h.saInit, h.closed, h.bounded, h.pins, h.pinsIn⟩
 
 theorem FrameOK.ofLoop {c : Ctx} {Λ : List Ty} {fr : Frame} {s : Store} {ws : List (Ctx × Env × Out)}
     {l : Option (Env × Option Env × Ty)} (h : FrameOK P { c with loop := l } Λ fr s ws) : FrameOK P c Λ fr s ws :=
@@ -193,18 +196,18 @@ theorem FrameCore.recast {c c' : Ctx} {Λ : List Ty} {vars : List (String × Nat
   obtain ⟨_, _, _, _, _, _⟩ := c'
   simp only at h1 h2
   subst h1 h2
-  exact ⟨h.decls, h.inj, h.inStore, h.self, h.selfInit, h.selfObj, h.closed, h.bounded, h.pins, h.pinsIn⟩
+  exact ⟨h.decls, h.inj, h.inStore, h.self, h.selfInit, h.selfObj, h.saInit, h.closed, h.bounded, h.pins, h.pinsIn⟩
 
 /-- The frame's invariants outside any loop or block's `next` (an
 `ensure`'s body). -/
 theorem FrameOK.noLoop {c : Ctx} {Λ : List Ty} {fr : Frame} {s : Store} {ws : List (Ctx × Env × Out)}
     (h : FrameOK P c Λ fr s ws) : FrameOK P { c with loop := none, nextTy := none } Λ fr s ws :=
-  ⟨⟨h.core.decls, h.core.inj, h.core.inStore, h.core.self, h.core.selfInit, h.core.selfObj, h.core.closed,
+  ⟨⟨h.core.decls, h.core.inj, h.core.inStore, h.core.self, h.core.selfInit, h.core.selfObj, h.core.saInit, h.core.closed,
     h.core.bounded, h.core.pins, h.core.pinsIn⟩, h.chain, h.above, h.chainIn, h.initBlk⟩
 
 theorem FrameOK.ofNoLoop {c : Ctx} {Λ : List Ty} {fr : Frame} {s : Store} {ws : List (Ctx × Env × Out)}
     (h : FrameOK P { c with loop := none, nextTy := none } Λ fr s ws) : FrameOK P c Λ fr s ws :=
-  ⟨⟨h.core.decls, h.core.inj, h.core.inStore, h.core.self, h.core.selfInit, h.core.selfObj, h.core.closed,
+  ⟨⟨h.core.decls, h.core.inj, h.core.inStore, h.core.self, h.core.selfInit, h.core.selfObj, h.core.saInit, h.core.closed,
     h.core.bounded, h.core.pins, h.core.pinsIn⟩, h.chain, h.above, h.chainIn, h.initBlk⟩
 
 /-- What a body checked outside any loop gives, in the context around it. -/

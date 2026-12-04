@@ -134,8 +134,9 @@ types and `enum`s, `rescue`/`ensure` in `initialize` and in defaults
 of a `begin` used as a statement, `super`
 outside `initialize` (Ruby's `super` in other methods), in a block of
 it, or with a block, Shareable and tasks, extensions and overloads. Of
-generics: method type parameters and lower bounds `U >: T` (but a
-built-in call's, which the translator instantiates), the built-in
+generics: lower bounds `U >: T` of a method's type parameters (the
+parameters themselves are in the model, below; the translator does not
+write them yet, and instantiates a built-in call's), the built-in
 generic classes but `Array` (`Hash`, `Range`, `Set`), and `is_a?(C[args])` where the static type does
 not fix the arguments but for `Object` arguments of covariant
 parameters (docs/02 §7: the Rust checker rejects the rest too, as it
@@ -253,12 +254,34 @@ bounds (for a covariant parameter the object's argument is below the
 checked one, so it may be added, not proved here; for a
 contravariant one it is above, so never), an exact
 argument (`extension Box[Animal]`, which is a lower and an upper
-bound). A method's own type parameters, when the model has them
-(quarz#1388), are to be numbered after the class's, with their bounds
-in a list of their own (they need neither the invariance nor the
-unique name asked here): checked at the call, assumed in the body, as
-here. (The narrowing rules above compare without
+bound). (The narrowing rules above compare without
 bounds, a method's own included.)
+
+A method may also have type parameters of its own (`Method.tparams`,
+design §27, quarz#1388: `def id[U](x: U) -> U`), numbered after its
+class's (`.param (n + j)` in a class of `n` parameters), each with one
+bound, closed (`Object` for none), in a list of their own: they need
+neither the invariance nor the unique name asked of `Method.bounds`.
+A call gives their types (`Expr.call`'s and `callBlk`'s `targs`, none
+for a method without such parameters): as many as the method has, each
+within its bound (`Program.lookupAtT`), and the signature is read with
+them after the receiver's arguments. The body is checked once, the
+parameters abstract and assumed within their bounds (`Ctx.bounds`), so
+`def id[U](x: U) -> U = 1` is refused whatever its calls; a call of
+itself at another type each time (`deep[OBox[U]]` in the fuzz) needs
+nothing more. At run time the frame's arguments are the receiver's
+followed by the call's (`send`). An override has as many type
+parameters as the method it overrides, each bound at least as wide
+(`Program.wfTparams`): the Rust checker asks the same of the bounds
+when the numbers agree, and with another number compares the
+signatures as they are, which the model refuses (the translator is to
+put that out of range). `initialize` and `==` have none, nor has the
+top level. A program without such methods is checked as before
+(`Program.lookupAtT_nil`, `Ctx.bounds_of_none`, `Ctx.bounds_of_some`,
+`Program.wfTparams_of_nil`, `Ctx.nparams_of_nil`). Not in the model: a
+lower bound, several bounds, a bound naming a parameter, a default or
+an inferred type argument (the translator is to write the ones the
+Rust checker inferred).
 A union bound is compared atom by atom (a `T` is below `X | Y` when the
 whole bound is below `X`, or below `Y`), as the Rust checker does. The variance
 check applies to every method of the model, where the Rust checker
@@ -734,7 +757,8 @@ stricter, not unsound.
   method's parameters. Out of range: a target in a module, a built-in
   target, `super` in a class method or with a block.
   A generic method of the program's (its own type parameters) is out
-  of range, with its calls: the model has no method type parameters.
+  of range, with its calls: the model has method type parameters (above),
+  which the translator does not write yet (quarz#1388).
   (Until quarz#1387 the translator made a copy for each instantiation
   the checker gave its calls, design §21. The model then checked the
   body at each instance, where the Rust checker checks it once with the
@@ -743,8 +767,8 @@ stricter, not unsound.
   program makes: safe for the program, as each instance was checked,
   but not the Rust checker's obligation, and the copies' names and
   which class got which copy were an encoding whose fidelity nothing
-  tested. They return when the model has method type parameters,
-  quarz#1388.)
+  tested. They return translated as generic methods, the body checked
+  once, quarz#1388.)
   A call on a union receiver whose members answer with different
   methods (quarz#1344): the Rust checker records a table for it, each
   tested member's type and its method in the order the run time tests
@@ -1124,8 +1148,8 @@ stricter, not unsound.
   the program at hand. Such rules are modular obligations, each about
   code or uses the program does not have:
   - a generic method's body, for every argument within the bounds (the
-    model, when it had such methods, checked the instances the program
-    makes; quarz#1388);
+    model checks it so, `Method.tparams`; the translator does not write
+    such methods yet, quarz#1388);
   - a module's body and a value of its type, for every class that may
     include it, the unseen ones too (the model has the classes that
     do);

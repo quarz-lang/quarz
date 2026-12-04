@@ -442,6 +442,45 @@ theorem fieldAt_coherent (hwf : WfClasses P.classes) {rc : Nat} {as : List Ty}
   congr 1
   exact (Ty.subst_comp σ τ f0.ty).symm
 
+/-- The same through any substitution that makes of `k`'s own parameters
+the arguments `σ` (a frame's: `σ` and then the types of its method's own
+type parameters, which a field's type does not name). -/
+theorem fieldAt_coherent_via (hwf : WfClasses P.classes) {rc : Nat} {as : List Ty}
+    (hlen : as.length = (((P.classes[rc]?).map (·.params)).getD []).length)
+    {k : Nat} {σ : List Ty} (hσ : P.classes.ancestorArgs rc as k = some σ) {X : List Ty}
+    (hX : Ty.substArgs X (P.classes.selfArgs k) = σ) {i : Nat} {f : Field}
+    (hf : (P.classes.allFieldsAt k (P.classes.selfArgs k))[i]? = some f) :
+    (P.classes.allFieldsAt rc as)[i]? = some { f with ty := f.ty.subst X } := by
+  obtain ⟨d, f0, hd, _, rfl⟩ := ClassTable.allFieldsAt_some P.classes hf
+  have hk : k ∈ P.classes.ancestors rc := ClassTable.ancestorArgs_mem hwf rc as k σ hσ
+  obtain ⟨rest, hr⟩ := allFieldsDecl_prefix hwf hk
+  have hd' : (P.classes.allFieldsDecl rc)[i]? = some (d, f0) := by
+    rw [hr, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hd).1]; exact hd
+  rw [ClassTable.allFieldsAt_getElem?, hd']
+  simp only [Option.map_some, Option.some.injEq]
+  -- The declaring class `d` is above `k`: its arguments through `k`.
+  have hdk : d ∈ P.classes.ancestors k := by
+    have := List.mem_of_getElem? hd
+    unfold ClassTable.allFieldsDecl at this
+    obtain ⟨⟨d', cl⟩, hmem, hf'⟩ := List.mem_flatMap.mp this
+    obtain ⟨e, he, hcd⟩ := List.mem_filterMap.mp hmem
+    have := List.mem_map.mp hf'
+    obtain ⟨_, _, heq⟩ := this
+    cases hcd' : P.classes[e]? with
+    | none => simp [hcd'] at hcd
+    | some cl' =>
+      simp [hcd'] at hcd
+      obtain ⟨rfl, rfl⟩ := hcd
+      cases heq; exact List.mem_reverse.mp he
+  obtain ⟨τ, hτ⟩ := ClassTable.ancestorArgs_of_mem hwf k (P.classes.selfArgs k) d hdk
+  have hτ' : P.classes.ancestorArgs k σ d = some (Ty.substArgs X τ) := by
+    have := ClassTable.ancestorArgs_subst P.classes X hτ
+    rwa [hX] at this
+  have hcomp := ClassTable.ancestorArgs_trans hwf hσ hτ'
+  simp only [hτ, hcomp, Option.getD_some]
+  congr 1
+  exact (Ty.subst_comp X τ f0.ty).symm
+
 /-- A field of a view with the view's own parameters, as an instance given
 `targs` has it. -/
 theorem fieldAt_of_static (hwf : WfClasses P.classes) {k : Nat} {targs : List Ty}

@@ -62,10 +62,31 @@ def wfClasses (P : Program) : Bool :=
 /-- An override takes at least what it overrides takes, gives at most
 what it gives, and takes the same block. -/
 def overrides (P : Program) (sub sup : Method) : Bool :=
+  let κ := if sub.tparams.isEmpty then P.classes.boundsOf sub.owner
+    else Ctx.bounds ⟨P, sub, false, false, none, none⟩
   sub.params.length == sup.params.length &&
-  (sup.params.zip sub.params).all (fun ((_, t), (_, u)) => t.le P.classes (P.classes.boundsOf sub.owner) u) &&
-  sub.ret.le P.classes (P.classes.boundsOf sub.owner) sup.ret &&
+  (sup.params.zip sub.params).all (fun ((_, t), (_, u)) => t.le P.classes κ u) &&
+  sub.ret.le P.classes κ sup.ret &&
   sub.block == sup.block
+
+/-- A method's own type parameters as the types its body has them at:
+`.param (n + j)`, `n` the number of its class's parameters. -/
+def ownArgs (P : Program) (mt : Method) : List Ty :=
+  (List.range mt.tparams.length).map fun j => [.param ((P.classes.selfArgs mt.owner).length + j)]
+
+/-- A method's own type parameters (`Method.tparams`). Of every method:
+what it overrides has as many, each with a bound within its own (a call
+checked the type arguments against the bounds of the method its
+receiver's type has; the body that runs assumes its own). Of one that
+has some: their bounds closed; not `initialize` nor `==`, which are
+entered without type arguments (`construct`, `superInit`, `equal`). -/
+def wfTparams (P : Program) (mt : Method) : Bool :=
+  (mt.name == "initialize" || ((P.classes.ancestors mt.owner).drop 1).all (fun d =>
+    match P.lookup d mt.name with
+    | some sup => sup.tparams.length == mt.tparams.length &&
+        (sup.tparams.zip mt.tparams).all (fun (b, b') => b.le P.classes [] b')
+    | none => true)) &&
+  (mt.tparams.isEmpty || (mt.tparams.all Ty.closed && mt.name != "initialize" && mt.name != "=="))
 
 /-- The variance check of a method's signature (docs/02 §3): its
 parameters are negative positions, its result positive, the parameters
@@ -92,7 +113,8 @@ def wfMethod (P : Program) (mt : Method) : Bool :=
   -- The variance check too (not for `initialize`, which sees the exact
   -- type, docs/02 §3).
   (mt.name == "initialize" || P.methodPosOk mt && ((P.classes.ancestors mt.owner).drop 1).all (fun d =>
-    match P.lookupAt d ((P.classes.ancestorArgs mt.owner (P.classes.selfArgs mt.owner) d).getD []) mt.name with
+    match P.lookupAtWith d ((P.classes.ancestorArgs mt.owner (P.classes.selfArgs mt.owner) d).getD []) mt.name
+        (P.ownArgs mt) with
     | some sup => P.overrides mt sup
     | none => true)) &&
   (mt.name != "==" || (mt.ret.le P.classes (P.classes.boundsOf mt.owner) [.bool] && mt.block.isNone &&
@@ -148,7 +170,7 @@ def wfInit (P : Program) (k : Nat) : Bool :=
 object being made, which may not be used (`Ctx.inDefault`), as in a
 block of `initialize` (no `return`, no immutable field assigned). -/
 def defaultCtx (P : Program) (k : Nat) (t : Ty) : Ctx :=
-  ⟨P, ⟨k, "initialize", [], t, none, [], .nil, none⟩, true, true, none, none⟩
+  ⟨P, ⟨k, "initialize", [], t, none, [], .nil, none, []⟩, true, true, none, none⟩
 
 /-- Each of class `k`'s own fields' defaults: of the field's type, reading
 only the fields before it that hold a value. -/
@@ -178,11 +200,12 @@ def check (P : Program) : Bool :=
   -- no fields and no parameters (`run`).
   (P.main.owner < P.classes.length && (P.classes.allFields P.main.owner).isEmpty &&
     (((P.classes[P.main.owner]?).map (·.params)).getD []).isEmpty &&
-    P.main.params.isEmpty && P.main.block.isNone && P.classes.kindOf P.main.owner != .enumC &&
+    P.main.params.isEmpty && P.main.block.isNone && P.main.tparams.isEmpty && P.classes.kindOf P.main.owner != .enumC &&
     P.classes.kindOf P.main.owner != .proc && P.classes.kindOf P.main.owner != .builtin) &&
   (P.main :: P.methods).all (fun mt => P.wfMethod mt && P.checkMethod mt) &&
   ((List.range P.classes.length).all fun k => P.wfInit k && P.checkDefaults k && P.fieldsPosOk k) &&
-  (P.main :: P.methods).all P.wfBounds
+  (P.main :: P.methods).all P.wfBounds &&
+  (P.main :: P.methods).all P.wfTparams
 
 end Program
 

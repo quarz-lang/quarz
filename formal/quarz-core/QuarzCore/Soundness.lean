@@ -98,13 +98,13 @@ theorem Program.check_wf (h : P.check = true) :
       P.main.params = [] ∧ P.main.block = none ∧
       (P.classes.kindOf P.main.owner ≠ .enumC ∧ P.classes.kindOf P.main.owner ≠ .proc ∧
         P.classes.kindOf P.main.owner ≠ .builtin) ∧
-      P.wfMethod P.main = true ∧ P.wfBounds P.main = true ∧
+      P.wfMethod P.main = true ∧ P.wfBounds P.main = true ∧ P.main.tparams = [] ∧
       ∃ o, Typed ⟨P, P.main, false, false, none, none⟩ [] P.main.body o ∧
         (P.main.name ≠ "initialize" → o.out = none ∨
           o.ty.le P.classes (Ctx.bounds ⟨P, P.main, false, false, none, none⟩) P.main.ret = true) := by
   simp only [Program.check, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true,
     List.isEmpty_iff, Option.isNone_iff_eq_none, List.mem_range, bne_iff_ne, ne_eq] at h
-  obtain ⟨⟨⟨⟨hc, ⟨⟨⟨⟨⟨⟨⟨hown, hf⟩, hmp⟩, hp⟩, hb⟩, hke⟩, hkp⟩, hkb⟩⟩, hall⟩, hcls⟩, hbn⟩ := h
+  obtain ⟨⟨⟨⟨⟨hc, ⟨⟨⟨⟨⟨⟨⟨⟨hown, hf⟩, hmp⟩, hp⟩, hb⟩, htm⟩, hke⟩, hkp⟩, hkb⟩⟩, hall⟩, hcls⟩, hbn⟩, htps⟩ := h
   have hm := hall P.main (List.mem_cons_self ..)
   obtain ⟨o, ho, hret, _⟩ := Program.checkMethod_typed hm.2
   rw [hp] at ho
@@ -118,8 +118,9 @@ theorem Program.check_wf (h : P.check = true) :
       ⟨(hall mt (List.mem_cons_of_mem _ hmt)).1,
         Program.checkMethod_typed (hall mt (List.mem_cons_of_mem _ hmt)).2⟩,
       fun mt hmt => hbn mt (List.mem_cons_of_mem _ hmt),
+      fun mt hmt => htps mt (List.mem_cons_of_mem _ hmt),
       fun k hk => (hcls k hk).1.1, fun k hk => Program.checkDefaults_typed (hcls k hk).1.2⟩,
-    hown, by simpa using hf, hmp, hp, hb, ⟨hke, hkp, hkb⟩, hm.1, hbn P.main (List.mem_cons_self ..), o, ho, hret⟩
+    hown, by simpa using hf, hmp, hp, hb, ⟨hke, hkp, hkb⟩, hm.1, hbn P.main (List.mem_cons_self ..), htm, o, ho, hret⟩
 
 /-- **Soundness** (design §4): a checked program, run with any fuel and
 any oracle giving values of the types asked for, never gets stuck. In
@@ -131,7 +132,7 @@ are what compiled code relies on. (Writes are not checked by `eval`: an
 ill-typed write would show at its read.) -/
 theorem run_sound (h : P.check = true) (horc : OracleOK P orc) (fuel : Nat) :
     run P orc fuel ≠ .stuck := by
-  obtain ⟨hP, hown, hnf, hmp, hpar, hblk, hke, hwfm, hwb, o, ho, _⟩ := Program.check_wf h
+  obtain ⟨hP, hown, hnf, hmp, hpar, hblk, hke, hwfm, hwb, htm, o, ho, _⟩ := Program.check_wf h
   have hwf := hP.classes
   simp only [List.isEmpty_iff] at hnf
   simp only [Program.wfMethod, Bool.and_eq_true, decide_eq_true_eq] at hwfm
@@ -154,9 +155,9 @@ theorem run_sound (h : P.check = true) (horc : OracleOK P orc) (fuel : Nat) :
   -- Nor has the top level bounds of its own to hold.
   have hbmain : Ctx.bounds ⟨P, P.main, false, false, none, none⟩ = [] := by
     cases hb : P.main.bounds with
-    | none => rw [Ctx.bounds_of_none hb]; exact hbm
+    | none => rw [Ctx.bounds_of_none hb htm]; exact hbm
     | some bs =>
-      rw [Ctx.bounds_of_some hb]
+      rw [Ctx.bounds_of_some hb htm]
       simp only [Program.wfBounds, hb, Bool.and_eq_true, decide_eq_true_eq] at hwb
       have := hwb.1.1.1.1
       simp [ClassTable.variances, hmp] at this
@@ -200,7 +201,10 @@ theorem run_sound (h : P.check = true) (horc : OracleOK P orc) (fuel : Nat) :
           have := (List.getElem?_eq_some_iff.mp hf).1
           rw [ClassTable.allFieldsAt_length] at this
           simp [hnf] at this⟩,
-      ⟨0, rfl, by simp [Store.argsFor, Store.alloc, s0, ClassTable.ancestorArgs_self hwf]⟩, rfl,
+      ⟨0, rfl, by
+        simp [Store.argsFor, Store.alloc, s0, ClassTable.ancestorArgs_self hwf, Ctx.selfArgs,
+          ClassTable.selfArgs, Ctx.ct, hmp]⟩,
+      fun _ => by simp [Ctx.selfArgs, ClassTable.selfArgs, Ctx.ct, hmp], rfl,
       by rw [hbmain]; exact ArgsIn.nil hwf _,
       fun x l hl => (fresh_pins (s := s0) (by simp [s0]) rfl hl).1,
       fun x l hl => (fresh_pins (s := s0) (by simp [s0]) rfl hl).2⟩
@@ -212,7 +216,9 @@ theorem run_sound (h : P.check = true) (horc : OracleOK P orc) (fuel : Nat) :
       have : jx = jy := by omega
       subst this; rw [hjx] at hjy; cases hjy; rfl
     · have := mem_allocVars hm; simp [Store.alloc, s0, names] at this ⊢; omega
-    · exact hasTy_iff.mpr ⟨.cls P.main.owner [], typeOf_obj_of (o := ⟨P.main.owner, [], [], []⟩) rfl rfl,
+    · rw [show Ty.substArgs [] (Ctx.selfArgs ⟨P, P.main, false, false, none, none⟩) = [] by
+        simp [Ctx.selfArgs, ClassTable.selfArgs, Ctx.ct, hmp]]
+      exact hasTy_iff.mpr ⟨.cls P.main.owner [], typeOf_obj_of (o := ⟨P.main.owner, [], [], []⟩) rfl rfl,
         .cls P.main.owner [], List.mem_singleton.mpr rfl, Atom.le_refl hwf _⟩
   have hf : FrameOK P ⟨P, P.main, false, false, none, none⟩ Λ ⟨(s0.alloc names P.main.body.procAssigned).2, .obj 0, [], none⟩
       (s0.alloc names P.main.body.procAssigned).1 [] :=

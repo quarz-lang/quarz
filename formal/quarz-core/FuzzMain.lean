@@ -11,6 +11,7 @@ def main (args : List String) : IO UInt32 := do
   let mut boxes := 0
   let mut variance := 0
   let mut bounded := 0
+  let mut ownParams := 0
   let mut classTests := 0
   let mut ended := 0
   for i in [0:n] do
@@ -27,11 +28,17 @@ def main (args : List String) : IO UInt32 := do
       | 3 => do
         if i % 8 == 7 then pure (program (.seq (.assign "x" .nil) (← Gen.run genClassTest (i % 20 + 3))))
         else pure (program (.seq (.assign "x" .nil) (← Gen.run (genVarSeq (i % 7 + 3)) 1)))
-      | _ => pure (program body)
+      -- (One in sixteen: calls of the methods with type parameters of
+      -- their own, half of them followed by the random body.)
+      | _ =>
+        if i % 16 == 4 then pure (program (tpPre (.seq (← Gen.run (genTpSeq (i % 9 + 3)) 1)
+          (if i % 32 == 4 then body else .nil))))
+        else pure (program body)
     if P.check then
       checked := checked + 1
       if i % 4 == 1 then inits := inits + 1
       if i % 4 == 2 then boxes := boxes + 1
+      if i % 16 == 4 then ownParams := ownParams + 1
       if i % 4 == 3 && i % 8 != 7 then variance := variance + 1
       if ((toString (repr P.main.body)).splitOn "\"inc\"").length > 1 then bounded := bounded + 1
       if ((toString (repr P.main.body)).splitOn "Expr.isC").length > 1 then classTests := classTests + 1
@@ -44,5 +51,5 @@ def main (args : List String) : IO UInt32 := do
         IO.eprintln s!"a break out of the program: {repr P.main.body}"
         return 1
       | .timeout => pure ()
-  IO.println s!"{n} programs, {checked} checked ({inits} with a generated initialize, {boxes} with the boxes, {variance} variance scenarios, {bounded} with a call of a method with bounds of its own, {classTests} with a test of the class alone), {ended} of them ended; none stuck"
+  IO.println s!"{n} programs, {checked} checked ({inits} with a generated initialize, {boxes} with the boxes, {variance} variance scenarios, {bounded} with a call of a method with bounds of its own, {ownParams} with calls of methods with type parameters of their own, {classTests} with a test of the class alone), {ended} of them ended; none stuck"
   return 0

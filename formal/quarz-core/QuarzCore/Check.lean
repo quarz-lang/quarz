@@ -153,7 +153,7 @@ theorem check_typed : ∀ {c : Ctx} {Γ : Env} {e : Expr} {o : Out}, check c Γ 
           exact .callProc (check_typed hr) (by assumption) (checkArgs_typed (by assumption)) (by assumption)
             hk hlen (by simpa using hall)
         · simp at h
-  | c, Γ, .call r m args, o, h => by
+  | c, Γ, .call r m targs args, o, h => by
     simp [check] at h
     obtain ⟨orr, hr, h⟩ := h
     split at h
@@ -162,10 +162,10 @@ theorem check_typed : ∀ {c : Ctx} {Γ : Env} {e : Expr} {o : Out}, check c Γ 
       · simp at h
       · simp at h; subst h
         exact .callDeadArgs (check_typed hr) (by assumption) (checkArgs_typed (by assumption))
-      · simp at h; obtain ⟨ms, hms, hall, rfl⟩ := h
-        exact .call (check_typed hr) (by assumption) (checkArgs_typed (by assumption)) hms
+      · simp at h; obtain ⟨hta, ms, hms, hall, rfl⟩ := h
+        exact .call (check_typed hr) (by assumption) (checkArgs_typed (by assumption)) hta hms
           (by simpa using hall)
-  | c, Γ, .callBlk r m args ps body, o, h => by
+  | c, Γ, .callBlk r m targs args ps body, o, h => by
     simp [check] at h
     obtain ⟨orr, hr, h⟩ := h
     split at h
@@ -175,8 +175,8 @@ theorem check_typed : ∀ {c : Ctx} {Γ : Env} {e : Expr} {o : Out}, check c Γ 
       · simp at h; subst h
         exact .callBlkDeadArgs (check_typed hr) (by assumption) (checkArgs_typed (by assumption))
       · simp at h
-        obtain ⟨ms, hms, m0, hm0, sig, hsig, hall, hps, ob, hb, hret, rfl⟩ := h
-        have := Typed.callBlk (check_typed hr) (by assumption) (checkArgs_typed (by assumption)) hms
+        obtain ⟨hta, ms, hms, m0, hm0, sig, hsig, hall, hps, ob, hb, hret, rfl⟩ := h
+        have := Typed.callBlk (check_typed hr) (by assumption) (checkArgs_typed (by assumption)) hta hms
           (by simpa using hm0) hsig (by simpa using hall) hps (check_typed hb) hret
         simpa [List.append_assoc] using this
   | c, Γ, .yield args, o, h => by

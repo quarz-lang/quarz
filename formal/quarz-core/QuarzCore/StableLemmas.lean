@@ -141,6 +141,7 @@ theorem FrameCore.stable {c : Ctx} {Λ Λ' : List Ty} {vars : List (String × Na
   inStore := fun x l hm => he.len (h.inStore x l hm)
   self := fun hi => he.hasTy (h.self hi)
   selfInit := fun hi => (h.selfInit hi).stable he.grow
+  saInit := h.saInit
   selfObj := by
     obtain ⟨l, hl, hsa⟩ := h.selfObj
     refine ⟨l, hl, ?_⟩

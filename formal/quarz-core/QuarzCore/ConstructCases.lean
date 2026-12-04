@@ -44,8 +44,12 @@ theorem frame_default (hwf : WfClasses P.classes) {k : Nat} {t : Ty} {Λ : List 
         have : (P.classes.allFields k).length ≤ i := h1
         rw [← hk] at this; omega, hheld⟩
     selfObj := ⟨l, rfl, by
-      show o.args = s.argsFor P.classes l k
-      rw [← hk]; simp [Store.argsFor, ho, ClassTable.ancestorArgs_self hwf]⟩
+      show Ty.substArgs o.args (P.classes.selfArgs k) = s.argsFor P.classes l k
+      rw [← hk, substArgs_selfArgs P.classes (hw.objs l o ho).2.2.1]
+      simp [Store.argsFor, ho, ClassTable.ancestorArgs_self hwf]⟩
+    saInit := fun _ => by
+      show Ty.substArgs o.args (P.classes.selfArgs k) = o.args
+      rw [← hk, substArgs_selfArgs P.classes (hw.objs l o ho).2.2.1]
     closed := (hw.objs l o ho).2.1
     bounded := by
       show ArgsIn P.classes (P.classes.boundsOf k) o.args
