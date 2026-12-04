@@ -1463,6 +1463,48 @@ partial def nodeKinds : Json → List (Nat × String)
   | .arr xs => xs.toList.flatMap nodeKinds
   | _ => []
 
+/-- A program with tasks is out of range: the model has no tasks, and
+none of the rules for what may cross to one (`Shareable`, a `shareable`
+procedure's captures, an object under construction: docs/03 §5), so its
+agreement would be about each task's body run alone. Told from the
+standard library's declarations, not from names:
+- a value of a built-in class whose type parameter is bounded by
+  `Shareable` (what tasks pass each other: `Task`, `Channel`, `Atom`);
+- a call of a method that takes a `shareable` procedure or block (what
+  runs on another task: `Task.spawn`, `Task.blocking`, a scope's
+  `spawn`, `Signal.trap`), but `Kernel`'s `at_exit`, whose block runs
+  after the main code and outside every task: a lambda given to a
+  built-in, in a program that has no task otherwise. -/
+def Tables.tasks (T : Tables) (calls : Json) : M (Option String) := do
+  let some shareable := T.classes.find? fun c => (c.getObjValAs? String "name").toOption == some "Shareable"
+    | return none
+  let sid ← nat (← field shareable "id")
+  let mut crossing : List (Nat × String) := []
+  for c in T.classes do
+    let id ← nat (← field c "id")
+    if T.builtins.contains id then
+      for p in ← arr (← field c "type_params") do
+        if (← arr (← field p "bounds")).any fun b =>
+            (b.getObjValAs? String "t").toOption == some "class" && (b.getObjValAs? Nat "id").toOption == some sid then
+          crossing := (id, ← str (← field c "name")) :: crossing
+  if let .obj kvs := T.nodeTypes then
+    for (_, t) in kvs.toList do
+      for r in classRefs t do
+        if let some (_, n) := crossing.find? (·.1 == r) then
+          return some s!"a program with tasks: a value of {n}"
+  if let .obj kvs := calls then
+    for (_, c) in kvs.toList do
+      if let .ok mid := c.getObjValAs? Nat "method" then
+        let mj ← T.method mid
+        let procs := (← arr (← field mj "params")).toList.filterMap (fun p => (p.getObjVal? "type").toOption) ++
+          ((← field mj "block").getObjVal? "type").toOption.toList
+        let exitHook := (← str (← field mj "name")) == "at_exit" &&
+          (T.classes.find? fun c => (c.getObjVal? "id").toOption == (mj.getObjVal? "owner").toOption).bind
+            (fun c => (c.getObjValAs? String "name").toOption) == some "Kernel"
+        if !exitHook && procs.any fun t => (t.getObjVal? "shareable").toOption == some (.bool true) then
+          return some s!"a program with tasks: a call of {← str (← field mj "name")}, which takes a shareable block"
+  pure none
+
 /-- Whether built-in methods are declared alike: the same parameters
 (names, kinds, defaults and types), result, block and no type parameters
 of their own, of types that name no type parameter (`to_s` of `Int`
@@ -3588,6 +3630,7 @@ def program (j : Json) : M Program := do
     unionCalls := (j.getObjVal? "union_calls").toOption.getD Json.null,
     rescueClasses := (j.getObjVal? "rescue_classes").toOption.getD Json.null,
     unionConflicts := ((j.getObjValAs? (Array Json) "union_conflicts").toOption.getD #[]) }
+  if let some why ← T.tasks T.calls then throw why
   -- (A table of differing methods, or a call by name, anywhere but at a
   -- call or a compound assignment, which the translation handles: a
   -- block checked for each member, `&:name`, an interpolation. Out of

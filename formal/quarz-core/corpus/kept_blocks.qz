@@ -1,0 +1,12 @@
+# A block a built-in keeps, without tasks (design §23): `at_exit`'s is a
+# procedure given to it; `shareable` procedures are procedures; a
+# Shareable value is any value. (The Shareable and capture rules are the
+# Rust checker's. A program with tasks is out of range:
+# `targets/tasks.qz`.)
+count = 0
+at_exit { puts "bye #{count}" }
+count = 3
+double: shareable (Int) -> Int = ->(x: Int) { x * 2 }
+p double.call(4)
+s: Shareable = 42
+p s

@@ -4,8 +4,9 @@
 # `Object`, so the table's entry `Q[Shareable]` is its `Q[Object]`,
 # which every instance of the covariant `Q` is: the program agreed,
 # where a `Q[Cell]` held as a `P[Cell]` passes the test of `Q` and its
-# `g` gives a `Cell`, which has a `var` field, typed `Shareable`: a task
-# captures it. (Run: no error; the task holds the mutable object.)
+# `g` gives a `Cell`, which has a `var` field, typed `Shareable`. (Run:
+# no error, `true` and 1. With a task that captures it:
+# `targets/task_shareable_1344.qz`.)
 class Cell
   var @m: Int
   def initialize
@@ -28,7 +29,5 @@ def up(q: Q[Cell]) -> P[Cell] = q
 def f(v: Q[Shareable] | P[Cell]) -> Shareable = v.g("a")
 c = Cell.new
 s = f(up(Q.new(c)))
-t = Task.spawn { s }
-u = t.await
-puts u.is_a?(Cell)
+puts s.is_a?(Cell)
 puts c.bump

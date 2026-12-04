@@ -1,0 +1,42 @@
+# expect: out of range: a program with tasks: a value of Channel
+# quarz#1423: `self` leaves `initialize` through a method of another
+# class, which spawns a task; `initialize` then assigns the immutable
+# field again, and the task, which narrowed `@x` to an `A`, calls `take`
+# on nil. The checker accepts it, and so did the model (each body is
+# well typed run alone): a false agreement, which this was until
+# programs with tasks left the range. Stays out of range when the
+# checker refuses it: the reason is the model's, not the hole's.
+class A
+  include Shareable
+  @n: Int
+  def initialize(@n: Int); end
+  def take(k: Int) -> String = "A:#{@n + k}"
+end
+class Starter
+  def initialize; end
+  def start(s: Shop, ch: Channel[Int], back: Channel[Int]) -> Task[Int]
+    Task.spawn { s.helper(ch, back) }
+  end
+end
+class Shop
+  include Shareable
+  @x: A?
+  def initialize(ch: Channel[Int], back: Channel[Int])
+    @x = A.new(1)
+    t = Starter.new.start(self, ch, back)
+    back.receive
+    @x = nil
+    ch.send(1)
+    t.await
+  end
+  def helper(ch: Channel[Int], back: Channel[Int]) -> Int
+    if !@x.nil?
+      back.send(1)
+      ch.receive
+      p @x.take(1)
+    end
+    0
+  end
+end
+Shop.new(Channel[Int].new, Channel[Int].new)
+p "done"

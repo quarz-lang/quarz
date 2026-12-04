@@ -867,16 +867,30 @@ stricter, not unsound.
   program's by its model name, so by dispatch; a built-in one a built-in
   call), `&f` of a local procedure the block calling it with the block's
   parameters (as many).
-  Tasks (design §23): the Shareable and capture rules (a task's or a
+  Tasks: a program with tasks is out of range. The model has no tasks,
+  and none of the rules for what may cross to one (`Shareable`, a
+  `shareable` procedure's captures, an object still under construction:
+  docs/03 §5): its agreement would be about each task's body run alone,
+  and two false agreements were of that kind (a value typed `Shareable`
+  that was not, captured by a task; `self` leaving `initialize` to a
+  task before its last field assignment, quarz#1423:
+  `targets/task_init_escape_1423.qz`). Told from the standard library's
+  declarations, not by name: a program one of whose expressions has a
+  type naming a built-in class with a type parameter bounded by
+  `Shareable` (today `Task`, `Channel`, `Atom`, with the classes inside
+  them: `Task::Local`, a channel's selector), or that calls a method
+  taking a `shareable` procedure or block (`Task.spawn`,
+  `Task.blocking`, a scope's `spawn`, `Signal.trap`). What would bring
+  them back: a model of `Shareable` and of what crosses to a task.
+  Without tasks (design §23): the Shareable and capture rules (a
   `shareable` procedure's captures by value, never assigned) are the
   Rust checker's, taken as given (a program it refuses for them is out
-  of range, not a disagreement); a task's body is checked as a block
-  run any number of times, a block a built-in keeps (`at_exit`, `trap`)
-  as a lambda given to it (Rust copies its captures, a `shareable`
-  procedure's, which the typing does not see) (an annotated parameter of one out of range); `Task[T]` is an opaque built-in
-  class (`await` gives a `T`), `shareable (A) -> R` a procedure type,
-  `Shareable` as a type any value (`is_a?(Shareable)` and a pattern of
-  it out of range).
+  of range, not a disagreement); the block `at_exit` keeps, which runs
+  after the main code and outside every task, is a lambda given to it
+  (Rust copies its captures, which the typing does not see) (an
+  annotated parameter of one out of range), `shareable (A) -> R` a
+  procedure type, `Shareable` as a type any value (`is_a?(Shareable)`
+  and a pattern of it out of range).
   `x.m!` that the checker resolved to `m` (the sugar for `x = x.m`,
   docs/01 §10, on a local) is that assignment.
   What the conformance test shows, and what it cannot. The model's
