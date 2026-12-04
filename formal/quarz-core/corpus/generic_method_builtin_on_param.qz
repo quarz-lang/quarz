@@ -1,0 +1,10 @@
+# Generic methods (formal/quarz-core, design §27): built-in calls on a value of a generic method's parameter.
+class Tool
+  def show[U](x: U) -> String = "v=#{x}"
+  def same[U](x: U, y: U) -> Bool = x == y
+  def text[U](x: U) -> String = x.to_s
+end
+t = Tool.new
+puts t.show(1)
+puts t.same("a", "a")
+puts t.text(2.5)

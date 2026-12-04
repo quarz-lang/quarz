@@ -93,6 +93,19 @@ def wfTparams (P : Program) (mt : Method) : Bool :=
     | none => true)) &&
   (mt.tparams.isEmpty || (mt.tparams.all Ty.closed && mt.name != "initialize" && mt.name != "=="))
 
+/-- A method names only the parameters in scope, its class's and its
+own: in its signature, its locals, its bounds for the class's
+parameters, and every type written in its body (`Expr.tys`). (One past
+them would be read as `Object`, `Atom.subst`: a program other than the
+one meant, not a refused one. The proof does not need it.) -/
+def wfScope (P : Program) (mt : Method) : Bool :=
+  let n := (P.classes.selfArgs mt.owner).length + mt.tparams.length
+  mt.params.all (·.2.paramsBelow n) && mt.ret.paramsBelow n && mt.locals.all (·.2.paramsBelow n) &&
+  (mt.bounds.getD []).all (·.paramsBelow n) && mt.body.tys.all (·.paramsBelow n) &&
+  match mt.block with
+  | some sig => sig.params.all (·.paramsBelow n) && sig.ret.paramsBelow n
+  | none => true
+
 /-- The variance check of a method's signature (docs/02 §3): its
 parameters are negative positions, its result positive, the parameters
 of the block it takes positive and that block's result negative. -/
@@ -210,7 +223,8 @@ def check (P : Program) : Bool :=
   (P.main :: P.methods).all (fun mt => P.wfMethod mt && P.checkMethod mt) &&
   ((List.range P.classes.length).all fun k => P.wfInit k && P.checkDefaults k && P.fieldsPosOk k) &&
   (P.main :: P.methods).all P.wfBounds &&
-  (P.main :: P.methods).all P.wfTparams
+  (P.main :: P.methods).all P.wfTparams &&
+  (P.main :: P.methods).all P.wfScope
 
 end Program
 

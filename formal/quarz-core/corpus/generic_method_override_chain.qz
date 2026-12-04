@@ -1,0 +1,21 @@
+# Generic methods (formal/quarz-core, design §27): overrides widening the bound at each level.
+class Animal
+  def name -> String = "animal"
+end
+class Dog < Animal
+  override def name -> String = "dog"
+end
+class A
+  def show[U <: Dog](x: U) -> String = x.name
+end
+class B < A
+  override def show[U <: Animal](x: U) -> String = "b:" + x.name
+end
+class C < B
+  override def show[U](x: U) -> String = "c"
+end
+a: A = C.new
+puts a.show(Dog.new)
+b: B = B.new
+puts b.show(Animal.new)
+puts C.new.show(3)

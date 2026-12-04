@@ -1,0 +1,9 @@
+# expect: out of range: a block pass or a kept block of a generic method ap
+# A block pass to a generic method.
+class Tool
+  def ap[U, V](x: U, &: (U) -> V) -> V
+    yield x
+  end
+end
+f = ->(i: Int) { i + 1 }
+puts Tool.new.ap(1, &f)

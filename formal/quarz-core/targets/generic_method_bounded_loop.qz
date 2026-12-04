@@ -1,0 +1,15 @@
+# expect: out of range: a test in a method with a bounded type parameter
+# A loop in a method with a bounded type parameter (the model narrows without the bounds).
+class Animal
+  def name -> String = "a"
+end
+class Tool
+  def lp[U <: Animal](x: U, n: Int) -> String
+    i = 0
+    while i < n
+      i += 1
+    end
+    x.name
+  end
+end
+puts Tool.new.lp(Animal.new, 2)

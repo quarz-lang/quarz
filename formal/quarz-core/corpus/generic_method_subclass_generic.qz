@@ -1,0 +1,35 @@
+# Generic methods (formal/quarz-core, design §27): a generic method called through subclasses with another number of class parameters.
+class Box[T]
+  @v: T
+  def initialize(v: T)
+    @v = v
+  end
+  def both[U](x: U) -> Pair[T, U] = Pair[T, U].new(@v, x)
+end
+class Pair[A, B]
+  @a: A
+  @b: B
+  def initialize(a: A, b: B)
+    @a = a
+    @b = b
+  end
+  def first -> A = @a
+  def second -> B = @b
+end
+class IntBox < Box[Int]
+  def initialize(v: Int)
+    super(v)
+  end
+end
+class Named[N] < Box[String]
+  @n: N
+  def initialize(n: N)
+    @n = n
+    super("s")
+  end
+end
+p = IntBox.new(1).both("x")
+puts p.first + 1
+q = Named[Int].new(2).both(1.5)
+puts q.first
+puts q.second

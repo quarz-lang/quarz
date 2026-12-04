@@ -1,0 +1,10 @@
+# expect: out of range: an override with another number of type parameters
+# An override with another number of type parameters: the model refuses it, the Rust checker compares the signatures as they are.
+class A
+  def f[T](x: Int) -> Int = x
+end
+class B < A
+  override def f(x: Int) -> Int = x + 1
+end
+a: A = B.new
+puts a.f[String](1)

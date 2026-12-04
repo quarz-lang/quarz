@@ -1,0 +1,93 @@
+# Methods with type parameters of their own (formal/quarz-core, design
+# §27): the body checked once, the parameters abstract; a call with the
+# types the checker gave them, written or inferred.
+class Animal
+  def name -> String = "animal"
+end
+
+class Dog < Animal
+  override def name -> String = "dog"
+end
+
+class OBox[T]
+  @v: T
+  def initialize(v: T)
+    @v = v
+  end
+  def get -> T = @v
+end
+
+class Box[T]
+  @v: T
+  def initialize(v: T)
+    @v = v
+  end
+  def get -> T = @v
+  # A generic function called where the class has a parameter of its
+  # own: the function's comes after it.
+  def with[U](x: U) -> U = first_of(x, x)
+  def mapped -> OBox[T] = apply_to(@v) { |v| OBox[T].new(v) }
+  # Its own parameter beside the class's.
+  def pair_with[U](x: U) -> Pair[T, U] = Pair[T, U].new(@v, x)
+  # Through a block: the block's result is the type argument.
+  def map_to[U](&: (T) -> U) -> OBox[U]
+    OBox[U].new(yield @v)
+  end
+end
+
+class Pair[A, B]
+  @a: A
+  @b: B
+  def initialize(a: A, b: B)
+    @a = a
+    @b = b
+  end
+  def first -> A = @a
+  def second -> B = @b
+end
+
+class Tool
+  def id[U](x: U) -> U = x
+  # A bound: a method called through it.
+  def name_of[U <: Animal](x: U) -> String = x.name
+  # A call of another generic method with its own parameter.
+  def twice[U](x: U) -> U = id(id(x))
+  # Itself at another type each time.
+  def deep[U](x: U, n: Int?, k: Int?) -> Int
+    if n.nil?
+      0
+    else
+      1 + deep(OBox[U].new(x), k, nil)
+    end
+  end
+end
+
+class Loud < Tool
+  # An override with a wider bound.
+  override def name_of[U](x: U) -> String = "loud"
+end
+
+# Generic functions, one taking a block.
+def first_of[U](x: U, y: U) -> U = x
+def apply_to[U, V](x: U, &: (U) -> V) -> V
+  yield x
+end
+
+t = Tool.new
+puts t.id(3) + 1
+puts t.id[String]("s")
+puts t.name_of(Dog.new)
+puts t.twice(4)
+puts t.deep(1, 1, 1)
+l: Tool = Loud.new
+puts l.name_of(Dog.new)
+b = Box[Int].new(5)
+p = b.pair_with("x")
+puts p.first + 1
+puts p.second
+o = b.map_to { |v| "n#{v}" }
+puts o.get
+puts first_of(1, 2)
+puts b.with("w")
+puts b.mapped.get + 1
+puts apply_to(3) { |n| "a#{n}" }

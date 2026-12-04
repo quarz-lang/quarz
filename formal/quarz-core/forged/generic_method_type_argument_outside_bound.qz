@@ -1,0 +1,17 @@
+# expect: disagrees
+# forge: targs Dog=Rock
+# A generic method's type argument out of its bound: `kind_of[Rock]` in
+# the tree of this program, where `U <: Animal`. Nothing else of the
+# call reads the type argument: the model must check it against the
+# bound, as the Rust checker does where the call is written.
+class Animal
+end
+class Dog < Animal
+end
+class Rock
+end
+class Tool
+  def kind_of[U <: Animal] -> Int = 1
+end
+puts Tool.new.kind_of[Dog]()
+Rock.new

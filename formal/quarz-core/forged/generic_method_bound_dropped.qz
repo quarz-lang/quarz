@@ -1,0 +1,15 @@
+# expect: disagrees
+# forge: tbounds drop
+# A generic method's body that needs its bound (a method of the bound's
+# class called on a `U`), in the tree of this program with the bounds
+# removed: the model checks the body once, with the bounds the
+# translator gives, so without them it refuses.
+class Animal
+  def name -> String = "animal"
+end
+class Dog < Animal
+end
+class Tool
+  def name_of[U <: Animal](x: U) -> String = x.name
+end
+puts Tool.new.name_of(Dog.new)

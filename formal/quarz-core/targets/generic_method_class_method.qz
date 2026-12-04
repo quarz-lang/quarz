@@ -1,0 +1,6 @@
+# expect: out of range: a generic class method
+# A generic class method.
+class Tool
+  def self.same[U](x: U) -> U = x
+end
+puts Tool.same(1)

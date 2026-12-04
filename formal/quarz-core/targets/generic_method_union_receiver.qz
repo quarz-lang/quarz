@@ -1,0 +1,18 @@
+# expect: out of range: a call of a generic method same on a union
+# A generic method called on a union receiver.
+class A
+  def same[U](x: U) -> U = x
+end
+class B < A
+end
+class C < A
+end
+def pick(b: Bool) -> B | C
+  if b
+    B.new
+  else
+    C.new
+  end
+end
+v = pick(true)
+puts v.same(1)

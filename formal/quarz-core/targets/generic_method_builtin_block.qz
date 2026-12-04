@@ -1,0 +1,11 @@
+# expect: out of range: a block of built-in each of an open type
+# A built-in call's block whose types name a generic method's parameter.
+class Tool
+  def last_of[U](xs: Array[U], d: U) -> U
+    r = d
+    xs.each { |x| r = x }
+    r
+  end
+end
+t = Tool.new
+puts t.last_of([1, 2, 3], 0)

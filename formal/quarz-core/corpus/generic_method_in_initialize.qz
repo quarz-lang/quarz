@@ -1,0 +1,11 @@
+# Generic methods (formal/quarz-core, design §27): a generic method called in initialize.
+class Tool
+  @n: Int
+  def initialize
+    @n = 1
+    @n = pick(2, 3)
+  end
+  def pick[U](x: U, y: U) -> U = y
+  def n -> Int = @n
+end
+puts Tool.new.n

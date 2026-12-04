@@ -1,0 +1,10 @@
+# Generic methods (formal/quarz-core, design §27): arrays of a generic method's parameter.
+class Tool
+  def wrap[U](x: U) -> Array[U] = [x]
+  def head[U](xs: Array[U]) -> U? = xs.first
+  def count[U](xs: Array[U]) -> Int = xs.size
+end
+t = Tool.new
+p t.wrap(1)
+p t.head([1, 2])
+p t.count(["a"])

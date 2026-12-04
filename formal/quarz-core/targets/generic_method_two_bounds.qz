@@ -1,0 +1,14 @@
+# expect: out of range: several bounds of a method's type parameter
+# A generic method's parameter with two bounds: the model has one.
+module Named
+  def label -> String = "n"
+end
+class Animal
+end
+class Dog < Animal
+  include Named
+end
+class Tool
+  def show[U <: Animal & Named](x: U) -> String = x.label
+end
+puts Tool.new.show(Dog.new)

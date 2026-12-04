@@ -1,0 +1,18 @@
+# expect: out of range: an override with another number of type parameters
+# A module's method hiding a superclass's generic method in a class that
+# includes the module: the model refuses another number of type
+# parameters; the Rust checker does not compare the two, and a call
+# through `A` runs `A#f` (quarz#1445).
+module M
+  def f(x: Int) -> Int = x
+end
+class A
+  def f[U](x: Int) -> Int = x + 1
+end
+class B < A
+  include M
+end
+b = B.new
+a: A = b
+puts a.f[String](1)
+puts b.f(1)

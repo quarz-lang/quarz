@@ -1,0 +1,6 @@
+# expect: out of range: a lower bound of a method's type parameter
+# A generic method's parameter with a lower bound: not the model's.
+class Tool
+  def keep[U >: Int](x: U) -> U = x
+end
+puts Tool.new.keep(1)

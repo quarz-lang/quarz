@@ -1,0 +1,9 @@
+# expect: out of range: super to a generic method
+# `super` to a generic method.
+class A
+  def f[U](x: U, n: Int) -> Int = n
+end
+class B < A
+  override def f[U](x: U, n: Int) -> Int = super(x, n) + 1
+end
+puts B.new.f("a", 1)

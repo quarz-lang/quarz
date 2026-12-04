@@ -1,0 +1,17 @@
+# expect: out of range: a test in a method with a bounded type parameter
+# A test in a method with a bounded parameter: the model narrows without the bounds.
+class Animal
+  def name -> String = "a"
+end
+class Dog < Animal
+end
+class Tool
+  def kind[U <: Animal](x: U) -> String
+    if x.is_a?(Dog)
+      "dog"
+    else
+      x.name
+    end
+  end
+end
+puts Tool.new.kind(Dog.new)

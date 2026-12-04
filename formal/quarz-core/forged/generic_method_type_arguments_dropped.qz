@@ -1,0 +1,8 @@
+# expect: out of range: a call of a generic method id without its type arguments
+# forge: targs drop
+# A call of a generic method the tree gives no type arguments for: the
+# translator does not guess them.
+class Tool
+  def id[U](x: U) -> U = x
+end
+puts Tool.new.id(3)
