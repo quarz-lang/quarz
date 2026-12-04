@@ -15183,6 +15183,11 @@ impl Checker {
                     init: None,
                 },
             );
+            // (Its bounds as with an `initialize`, #1491.)
+            if !written {
+                self.take_expected_arguments(&instance, cid, expected);
+                self.check_class_bounds(&instance, expr.span);
+            }
             return instance;
         }
         // Resolve against initialize's overloads but return the instance.

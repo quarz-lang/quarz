@@ -5902,6 +5902,45 @@ fn a_construction_takes_the_expected_types_arguments_for_its_bounds() {
 }
 
 #[test]
+fn a_class_without_initialize_is_made_under_its_bounds() {
+    // #1491: a class with no `initialize` checks its bounds where it is
+    // made, as one with an `initialize` does: an undecided `Shareable`
+    // argument is refused there, not handed to a task later.
+    let sh2 = "class Sh2[U <: Shareable]\n  include Shareable\n  def id(u: U) -> U = u\nend\n";
+    let unknown =
+        "the type argument for `U` of `Sh2` is not yet known here, but it must be Shareable";
+    err(&format!("{sh2}s = Sh2.new"), unknown);
+    err(
+        &format!("class Mut\n  var @a: Int = 0\nend\n{sh2}s = Sh2.new\np s.id(Mut.new)"),
+        unknown,
+    );
+    ok(&format!("{sh2}s = Sh2[Int].new\np s.id(3)"));
+    // Where the expected type states it, it is taken, as with an
+    // `initialize` (#1471).
+    for src in [
+        "x: Sh2[Int] = Sh2.new\np x.id(3)",
+        "def f -> Sh2[Int] = Sh2.new\np f.id(3)",
+        "class Hold\n  @s: Sh2[Int] = Sh2.new\nend\np Hold.new",
+        "a: Array[Sh2[Int]] = [Sh2.new]\np a.size",
+    ] {
+        ok(&format!("{sh2}{src}"));
+    }
+    // The same as with an `initialize`.
+    err(
+        "class Sh3[U <: Shareable]\n  include Shareable\n  def initialize; end\nend\ns = Sh3.new",
+        "the type argument for `U` of `Sh3` is not yet known here",
+    );
+    // A bound other than `Shareable`, undecided: not checked, as with an
+    // `initialize` (#1439); written outside it: refused, as before.
+    let sp = "class Sp[T <: Comparable[T]]\n  def cmp(a: T, b: T) -> Int = 0\nend\n";
+    ok(&format!("{sp}s = Sp.new\np s.cmp(1, 2)"));
+    err(
+        &format!("class NC\nend\n{sp}s = Sp[NC].new"),
+        "type argument NC for `T` of `Sp` must be Comparable[NC]",
+    );
+}
+
+#[test]
 fn a_range_compares_its_bounds() {
     // #559: `Range[T <: Comparable[T]]`, checked where a range is made
     // (`a..b`) and where a range pattern compares (`in a..b`), as a written
