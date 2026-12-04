@@ -3254,14 +3254,19 @@ partial def callMethod (T : Tables) (id : Nat) (name : String) (implicitRecv : B
       pure env
     let params ← if ← ps.anyM (fun p => do pure ((← str (← field p "kind")) == "Rest")) then
         unless kws.isEmpty do throw "a keyword argument with a rest parameter"
-        match ps with
-        | [p] => do
-          -- (Its declared type, `Array[E]`: each argument an `E`.)
-          let t ← match ← T.tyOrTop (← field p "type") env with
-            | [.cls k [e]] => pure (if k == arrIdx then e else [.cls k [e]])
-            | t => pure t
-          pure (as.map fun _ => t)
-        | _ => throw "a rest parameter with others"
+        -- (The rest last, after positional parameters each given: the
+        -- arguments past them are the rest's.)
+        let fixed := ps.dropLast
+        let some p := ps.getLast? | throw "a rest parameter with others"
+        unless (← str (← field p "kind")) == "Rest" &&
+            (← fixed.allM fun q => do pure ((← str (← field q "kind")) == "Positional")) &&
+            fixed.length ≤ as.length do
+          throw "a rest parameter with others"
+        -- (Its declared type, `Array[E]`: each argument an `E`.)
+        let t ← match ← T.tyOrTop (← field p "type") env with
+          | [.cls k [e]] => pure (if k == arrIdx then e else [.cls k [e]])
+          | t => pure t
+        pure ((← fixed.mapM fun q => do T.tyOrTop (← field q "type") env) ++ (as.drop fixed.length).map fun _ => t)
       else fillParams ps fun p => do T.tyOrTop (← field p "type") env
     let ret ← T.tyOrTop (← field m "ret") env
     let (rs, rps) ← match recv with

@@ -1,0 +1,4 @@
+# expect: out of range: a Splat argument
+# A splat to a built-in method.
+ys = ["a", "b"]
+puts(*ys)

@@ -1,0 +1,5 @@
+# expect: out of range: keyword arguments out of their parameters' order
+# Keyword arguments are evaluated in the order written, the call takes
+# them in the parameters' order.
+def f(a: Int, b: Int) -> Int = a - b
+puts f(b: 1, a: 2)

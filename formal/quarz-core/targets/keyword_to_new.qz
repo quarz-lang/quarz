@@ -1,0 +1,10 @@
+# expect: out of range: a Keyword argument
+# Keyword arguments to a program's `new`.
+class K
+  @n: Int
+  def initialize(a: Int, b: Int)
+    @n = a - b
+  end
+  def n -> Int = @n
+end
+puts K.new(b: 1, a: 2).n

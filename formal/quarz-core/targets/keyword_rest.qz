@@ -1,0 +1,4 @@
+# expect: out of range: a keyword argument a of no parameter
+# `**opts` takes the keywords no parameter names.
+def f(**opts: Int) -> Int = opts.size
+puts f(a: 1)

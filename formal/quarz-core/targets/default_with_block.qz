@@ -1,0 +1,4 @@
+# expect: out of range: a parameter with a default in a method with a block
+# A default in a method with a block.
+def f(a: Int = 1, &: (Int) -> Int) -> Int = yield a
+puts f { |x| x }
