@@ -1,0 +1,8 @@
+# expect: out of range: a program with tasks: a value of Task
+# A cut construct in a field's default (targets/tasks.qz).
+class K
+  @a: Int = Task.spawn { 1 }.await
+  def initialize; end
+  def a -> Int = @a
+end
+p K.new.a

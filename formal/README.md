@@ -888,7 +888,8 @@ stricter, not unsound.
   scope's `spawn`, `Signal.trap` (a `shareable` block), `Task.timeout`
   (its block runs in a child task, and is not `shareable`), but also
   `Task.sleep`, `Task.scope` without a `spawn` and `Channel.select`,
-  which start none. Not a program with tasks: one whose own method
+  which start none: the cut is by class, every construct of the task
+  classes, not by what runs concurrently. Not a program with tasks: one whose own method
   has a `shareable` parameter (its body, in the tree, starts a task
   only through one of the above), one that only names a task class in
   a declaration nothing uses, or only names a class inside one without
@@ -903,6 +904,69 @@ stricter, not unsound.
   annotated parameter of one out of range), `shareable (A) -> R` a
   procedure type, `Shareable` as a type any value (`is_a?(Shareable)`
   and a pattern of it out of range).
+  What a built-in may run of the program's (the invariant a built-in
+  call rests on, being opaque to the model: checked against its
+  declaration, its result the declared type): a built-in that, while it
+  runs, sends a method a program can define must send it with values
+  the method's own parameters accept, whatever the built-in's
+  declaration lets through. Read from the run time, not from each
+  native: the places where it runs a method of the program
+  (`crates/quarz-vm`) are
+  - `==`, `!=`, `===` of a value's class (equality of containers,
+    `include?`, `index`, `delete`, keys, `when`, value patterns): the
+    checker makes each take one `Object` and give a `Bool`
+    (`targets/eq_signature.qz`, `targets/eq_result.qz`);
+  - `hash`, `to_s`, `inspect` (keys, interpolation, `puts`, `p`,
+    `format`, `join`): found by the id of `Object`'s, so an override
+    of it, never an overload, and without arguments;
+  - `each`, an enumerator's `next`, `to_json`: without arguments;
+  - `<=>` through the `Comparable` requirement (`sort`, `min`, `max`,
+    `clamp`, `between?`, `Array#<=>`, `Range#cover?`, ...): the
+    declarations give both sides the type the requirement names
+    (`T <: Comparable[T]`, `cover?(value: T)`), but for the test of a
+    range, below;
+  - a block or a procedure, at its declared type.
+  No native sends `+`, `-`, `succ`, `coerce`, `eql?` or `call` by name.
+  The exception is the test of a range (`Range#include?`, `Range#===`:
+  `lo <=> v`, then `v <=> hi`, with a `v` declared `Object`; quarz#1413):
+  a `<=>` written in Quarz (a program's, `Date`'s, `Decimal`'s) runs
+  on, or with, a value of another class than its parameter's, and
+  reads a field the value does not have. A program that can reach it
+  so is out of range (`targets/range_*_1413.qz`): a call, anywhere in
+  the program (a constant's initializer and a field's default too:
+  every pass over the program's expressions walks the same four
+  sections of the tree, `programExprs`, and a tree with syntax in
+  another section is out of range), that the checker resolved to `Range#include?` or `Range#===`, to `Enumerable#include?`
+  or `Enumerable#member?`, or to `Object#===`, unless (the same forms
+  in `corpus/range_tests.qz`)
+  - the receiver is a range and the argument's type is its element
+    type;
+  - or the receiver is a range, and its element's class and the
+    argument's (each member of a union) are native-compared: a class
+    all of whose `<=>` in std are natives, which raise on a value of
+    another class, the test then answering false. They are `Int`,
+    `Float`, `Integer`, `String`, `Symbol`, `Duration`, `Bytes`, `Time`
+    (`nativeCompared`; `conformance.sh` compares the list with std's
+    declarations and runs `ranges/native_compared.qz`, ranges of each
+    class against values of every kind, which must end without an
+    error);
+  - or the receiver is a range literal with a lower bound of a
+    native-compared class (`(1..5).include?(x)`, any `x`): `lo <=> v`
+    raises before `v <=> hi` is tried. Not a range without a lower
+    bound, where the argument is the receiver of `<=>`;
+  - or, for the three inherited methods, the receiver's type is a
+    class other than `Object` and `Range`, which no range is a value
+    of (not a module's type, a union, a type parameter).
+  `Test::Assertions#assert_includes` and `#refute_includes` pass their
+  arguments on to it: out of range (as a program requiring `test` is
+  already, for its tasks). `when` with a range and a range pattern are
+  out of range as a `case` with such an arm is.
+  Open, trusted and not read: that each built-in taking a block calls
+  it with values of the block's declared parameter types, and that
+  each native gives a value of its declared result type (the run time
+  checks the latter under `QUARZ_VERIFY`); and the list above was read
+  from the interpreter, which compiled programs share as their runtime
+  library.
   `x.m!` that the checker resolved to `m` (the sugar for `x = x.m`,
   docs/01 §10, on a local) is that assignment.
   What the conformance test shows, and what it cannot. The model's

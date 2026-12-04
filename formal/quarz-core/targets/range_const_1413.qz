@@ -1,0 +1,7 @@
+# expect: out of range: a call of include? that may test a range with a value of another class than its bounds' (quarz#1413)
+# quarz#1413 in a constant's initializer, which the tree holds apart
+# from the units' bodies (`consts`): the guard reads the whole tree.
+# No class at all: nil is the receiver of `<=>` (a panic, "a gated <=>
+# on Nil").
+X = (..5).include?(nil)
+p X

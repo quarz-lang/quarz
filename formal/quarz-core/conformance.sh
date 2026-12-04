@@ -141,6 +141,27 @@ else
   diff "$tmp/out" "$tmp/expect" | head -20
 fi
 rm -rf "$tmp"
+# The native-compared classes (README, the test of a range): the
+# translator's list is the classes of std all of whose `<=>` are
+# natives (by the top-level declaration each `def <=>` is in; one in an
+# extension is not the class's own), and ranges of them answer the test
+# for any value without an error (ranges/native_compared.qz).
+listed=$(sed -n '/^def nativeCompared/,/^$/p' "$here/QuarzCore/Conformance.lean" | grep -o '"[A-Za-z]*"' | tr -d '"' | sort | tr '\n' ' ')
+found=$(awk '
+  /^(class|data|enum|module|extension) / { kind = $1; name = $2; sub(/[^A-Za-z_:].*/, "", name) }
+  /^ *(native )?def <=>/ && kind != "extension" && kind != "module" {
+    if ($0 ~ /native def/) { if (!(name in seen)) seen[name] = 1 } else seen[name] = 0
+  }
+  END { for (n in seen) if (seen[n]) print n }' "$root"/std/*.qz | sort | tr '\n' ' ')
+if [ -n "$listed" ] && [ "$listed" = "$found" ]; then
+  if ran=$(QUARZ_NO_CACHE=1 QUARZ_THREADS=1 "$quarz" run "$here/ranges/native_compared.qz" 2>&1); then
+    echo "ranges: the native-compared classes are std's ($listed), and their ranges answer any value"
+  else
+    bad=$((bad + 1)); echo "ranges: a range of a native-compared class fails on a value:"; printf '%s\n' "$ran" | tail -3
+  fi
+else
+  bad=$((bad + 1)); echo "ranges: nativeCompared is [$listed], std's classes with native <=> only are [$found]"
+fi
 rm -f "$err"
 [ "$refused" -eq 0 ] || echo "refused: $refused programs the checker refuses, as their targets expect"
 echo "conformance: $agree agree, $out out of range, $bad disagree"
