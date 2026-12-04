@@ -967,6 +967,115 @@ stricter, not unsound.
   checks the latter under `QUARZ_VERIFY`); and the list above was read
   from the interpreter, which compiled programs share as their runtime
   library.
+  Where the model's type is not the checker's (an audit of the
+  translator, design §29). The invariant every translation keeps: a
+  translation that replaces a call the checker resolved by a primitive
+  of the model, or that decides something from a type, is right at the
+  MODEL's type of the operand, not only at the checker's; and the
+  model's judgement of a program is the checker's question only where
+  the model's type means what the checker's does. The mappings that
+  lose something, and what keeps each from being observed:
+  - `Class` (a class object's type) and `Shareable` are the model's
+    `Object`, `Void` its `Nil`, a `shareable` procedure type the
+    procedure type, `T & C` (a narrowed parameter) `C`; a method's
+    type parameter, `Self`, `Type[T]`, an inference variable have no
+    form. These are what `conflated` answers for, at any depth of a
+    type, with every type parameter (for a test's receiver, where a
+    class's own parameter is the model's too, all but that one, and a
+    module's type besides). Wider than the checker's, they are harmless in an
+    annotation, where both ends of a flow are mapped alike and the
+    flow is one the checker checked; they would be wrong in a test of
+    a class with arguments, which the run time decides on the real
+    type: a test's target and receiver (`testTarget`) and a union
+    call's receiver and table (`unionCall`) are out of range when
+    `conflated` (`targets/union_class_object_1344.qz`,
+    `targets/union_shareable_1344.qz`: both agreed falsely while a
+    test's target was guarded so and a union call's table was not).
+  - A program's module is the classes that include it (a closed world;
+    the checker's is open): fewer values. A test whose own receiver or
+    subject names a module is out of range (`namesModule`: `is_a?`, a
+    pattern's subject, a union call's receiver), and so is a written
+    class test (`is_a?`, `case/in`, `=>`, `in`) in a body that holds a
+    module-typed expression anywhere (`testBesideModule`: a method's
+    body, a file's top level, a constant's initializer, a field's
+    default), so that the rule does not rest on how the checker types
+    a local a module's value was assigned to. Not covered by that
+    second, defensive rule: the tests the translator writes itself
+    beside such a value, a union call's chain and `x == V` of a
+    variant without fields.
+  - `Type[C]` of a program's class without parameters is its metaclass,
+    whose chain mirrors the classes'; the identity of class values is
+    lost (`==` of two is an opaque built-in call). Other class objects
+    are out of range.
+  - Three losses are in a built-in's DECLARATION, not in a value's
+    type, and `conflated` does not answer for them, on purpose: a
+    built-in generic class's bounds are dropped (`Range[T <:
+    Comparable[T]]` takes any argument in the model: the checker
+    refuses the instantiation first, so no program in range has one;
+    and a program with `Task`, `Channel`, `Atom` or `Task::Local`,
+    bounded by `Shareable`, is out of range); a parameter or result
+    type the translator cannot write is the top type for a built-in
+    that is not an array's or a tuple's method, whose types must be
+    written (`tyOrTop`: any argument passes, which the checker
+    checked; a top result is refused where it flows, a disagreement,
+    the safe side); and a built-in method's own type parameters are
+    solved from the call's result type as the checker gave it, the
+    first binding taken, a lower bound's type added, an upper bound
+    not read (out of range on an array's method; a parameter the
+    result does not name is the top type, or out of range on an
+    array's method): the checker's answer, taken.
+  - A built-in call's result is the DECLARED type through the
+    receiver's view, not the checker's type of the node, but where the
+    method has type parameters of its own, solved as above from the
+    node's type; a local's type is the checker's type of its first
+    value (of the declaration, for `y: T = e` and `y := e`); a block's
+    parameters are the method's declared block types. A tuple's member
+    by a literal index, the capture types of a pattern (`splitYes`)
+    and the chain of a union call are the translator's own rules,
+    which the model then checks against its own narrowing.
+  The primitives that stand for a resolved call, and why each is right
+  for any operand: `nil?` and `is_a?` (a program cannot define them);
+  `== nil`, `== true`, `== false`, `!=` (a class's `==` takes one
+  `Object` and gives a `Bool`, `targets/eq_signature.qz`,
+  `targets/eq_result.qz`; an extension's, which may not, and a
+  program's `!=` are out of range, the first by whichever rule its
+  target meets: named like a prelude's method, an extension of
+  `Object`, a class out of range; the test narrows only a path the
+  model holds final, and a wider type is not final); `x == V` and
+  `x != V` of a variant without fields, a class test (out of range in
+  a program with any `==` or `!=` of its own); `!` (out of range where
+  the model's type of the operand has a class atom, whose class may
+  define `!`; not on a type parameter's value, where the run time does
+  not dispatch it); the truth of a condition (the run time's: nil and
+  false; a wider type narrows less); literal patterns (a structural
+  comparison, not the subject's `==` or `===`); class and field
+  patterns (a class test, fields through their readers; a method of a
+  field's name is out of range); interpolation (always a `String`; a
+  union table at one is out of range). Not right for any operand, and
+  so guarded: `&&` and `||` (a program's own: out of range), a union
+  receiver's differing built-ins (out of range unless declared alike),
+  the test of a range, the one built-in found to call back with a
+  value of another type (above; the other call-backs are argued from
+  the run time's code, not guarded), a test of a class with arguments
+  (`conflated`, above).
+  Open, named and not decided:
+  - whether some hole of the checker lets a wrong value into a
+    `Class`, `Shareable` or `shareable`-procedure position by an
+    ordinary flow (an assignment, an argument, a result). The model
+    cannot see one, its types being wider there; the probes found
+    none;
+  - whether two signatures the translator finds equal only by these
+    mappings (`matchesModule`: a class's method against the one a
+    prelude module, `Comparable` or `Enumerable`, declares for it)
+    can differ for the checker in a way that matters. Argued harmless
+    (the comparison only chooses in or out of range), not probed.
+  And one thing no tree tests, forged or not: the test of the class
+  alone (`isC`), which the translator does not write yet (a union
+  call's chain is of `is_a?` tests, the next stage above). That a
+  read annotated narrower than its meet (`meetCls`) is refused is
+  pinned by `#guard`s alone: `Fuzz.lean`'s (a read as one member where
+  the meet is two); `Examples.lean`'s pin the narrowing accepted, "no
+  meet, no test", and a false-side read narrower than what is left.
   `x.m!` that the checker resolved to `m` (the sugar for `x = x.m`,
   docs/01 §10, on a local) is that assignment.
   What the conformance test shows, and what it cannot. The model's

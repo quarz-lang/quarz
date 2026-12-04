@@ -1,0 +1,23 @@
+# expect: out of range: a class test beside a value of a program's module's type
+# The rule of a method's body and of a file's top level, in a
+# constant's initializer: a class test, and a module-typed value
+# anywhere in the same initializer. (Sound as it is, and it agreed: the
+# rule is defensive, README.)
+module M
+  def hi -> Int = 1
+end
+class A
+  include M
+  def initialize; end
+end
+class B
+  def initialize; end
+end
+def mk -> M = A.new
+def mk2 -> A | B = B.new
+X = if mk2.is_a?(A)
+  mk.hi
+else
+  2
+end
+puts X
