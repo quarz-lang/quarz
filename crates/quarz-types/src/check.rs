@@ -822,7 +822,7 @@ enum TableUndo {
     OpGetterTable(NodeId, Option<(Vec<(Type, MethodId)>, bool)>),
     /// A class-tested table's members over the checks before a check
     /// added to them (`Checker::table_members`, #1344).
-    TableMembers(NodeId, Option<Vec<(Type, MethodId)>>),
+    TableMembers((NodeId, String), Option<Vec<(Type, MethodId)>>),
     /// An interpolation's members over the checks (`interp_members`).
     InterpMembers(NodeId, Option<Vec<(Type, MethodId)>>),
     /// A compound assignment's logical call record
@@ -1287,7 +1287,7 @@ pub struct Checker {
     /// A class-tested table's members as given, over the checks (the table
     /// keeps a type-parameter member as its method's owner), #1344's rule;
     /// journaled (`TableUndo::TableMembers`).
-    table_members: HashMap<NodeId, Vec<(Type, MethodId)>>,
+    table_members: HashMap<(NodeId, String), Vec<(Type, MethodId)>>,
     /// The ranges of `diagnostics` method bodies produced, and those
     /// rescued from a check thrown away (`truncate_diagnostics`).
     body_diagnostics: Vec<(usize, usize)>,
@@ -5256,13 +5256,24 @@ impl Checker {
         }
         // (Every member of every check, journaled: #1344's rule reads
         // them, `check_table_tests`.)
-        let before = self.table_members.get(&id).cloned();
+        // (Keyed by the node and the method's name: a compound
+        // assignment's reader and writer, and `!=` and its `==`, are two
+        // tables at one node.)
+        let key = (
+            id,
+            table
+                .first()
+                .map(|(_, m)| self.world.method(*m).name.clone())
+                .unwrap_or_default(),
+        );
+        let before = self.table_members.get(&key).cloned();
         if table
             .iter()
             .any(|tm| before.as_ref().is_none_or(|b| !b.contains(tm)))
         {
-            self.table_journal.push(TableUndo::TableMembers(id, before));
-            let all = self.table_members.entry(id).or_default();
+            self.table_journal
+                .push(TableUndo::TableMembers(key.clone(), before));
+            let all = self.table_members.entry(key.clone()).or_default();
             for tm in &table {
                 if !all.contains(tm) {
                     all.push(tm.clone());
@@ -5361,58 +5372,160 @@ impl Checker {
             }
         }
         self.subclasses_first(&mut by_class, |e| e.0);
-        let members = self.table_members.get(&id).cloned().unwrap_or_default();
-        self.check_table_tests(&members, &by_class, span);
+        let members: Vec<(Type, Option<MethodId>)> = (self.table_members.get(&key))
+            .into_iter()
+            .flatten()
+            .map(|(t, m)| (t.clone(), Some(*m)))
+            .collect();
+        self.check_table_tests(id, &members, &by_class, span);
         let merged = by_class.into_iter().map(|(_, t, m)| (t, m)).collect();
         self.out.union_calls.insert(id, merged);
     }
 
-    /// #1344's rule (decided 2026-12-03): a class-tested table whose
-    /// members do not all resolve to one method, one of them an extension's
-    /// (chosen statically), is accepted only if each test the run time makes
-    /// for it, in their order (`entries`: the checker's record after
-    /// `subclasses_first`, which the lowering reads as is), is decidable.
-    /// Decidable is the relation an explicit `is_a?` must satisfy
-    /// (`untestable`, `check_testable`'s), read against what is left of the
-    /// receiver after the earlier tests (narrowed by `split_by_type`), with
-    /// two differences the table's test makes:
-    /// - it sees the class only (`class_only`): a target with arguments is
-    ///   never credited with an element check; one without is exact;
-    /// - a type-parameter member is tested at its bound's instantiation of
-    ///   the entry's class (the table keys it by its method's owner); one
-    ///   whose bounds give none may be anything within them.
+    /// #1344's rule (decided 2026-12-04, R-type′): whether method `m` is
+    /// *tied* to the instantiation a call was checked at, so that calling
+    /// it on a value is right only when the value is of that type, not for
+    /// every instance of `m`'s class. Tied: a conditional extension's method
+    /// (its parameters bounded); a method of a module some conditional
+    /// extension includes (`World::conditionally_included`); one whose
+    /// signature (parameters, block, result) mentions its owner's type
+    /// parameters, the extension's, or `Self`; and any method this cannot
+    /// classify (a synthesized or generated one). The body is checked
+    /// generically, so what it does inside needs nothing.
+    fn tied_to_instantiation(&self, m: MethodId) -> bool {
+        let info = self.world.method(m);
+        if info.synth != Synth::None || info.generated.is_some() {
+            return true;
+        }
+        let mut params: Vec<TypeParamId> = self
+            .world
+            .class(info.owner)
+            .type_params
+            .iter()
+            .map(|p| p.id)
+            .collect();
+        params.push(SELF_PARAM);
+        if let Some(e) = info.extension {
+            let ext = &self.world.extensions[e as usize];
+            if ext.type_params.iter().any(|tp| !tp.bounds.is_empty()) {
+                return true;
+            }
+            params.extend(ext.type_params.iter().map(|p| p.id));
+        }
+        if self.world.class(info.owner).kind == ClassKind::Module
+            && self.world.conditionally_included(info.owner)
+        {
+            return true;
+        }
+        let mentions = |t: &Type| params.iter().any(|p| t.mentions_param(*p));
+        info.params.iter().any(|p| mentions(&p.ty))
+            || info.block.as_ref().is_some_and(|(_, t)| mentions(t))
+            || mentions(&info.ret)
+    }
+
+    /// #1344's rule (decided 2026-12-04, R-type′). A call on a union receiver
+    /// whose members resolve to different methods is made at run time by
+    /// testing the value's class against one entry per class (`entries`, in
+    /// the checker's record order after `subclasses_first`, which the
+    /// lowering reads as is) and calling the first passing entry's method.
+    /// For each entry (C, m), every member still left that may be of class C
+    /// (`split_by_type`'s yes part against C's bare class test) and resolved
+    /// another method than m (`same_method`) must be one the class test
+    /// tells apart from the entry's type, when m is tied to the
+    /// instantiation (`tied_to_instantiation`): the relation an explicit
+    /// `is_a?` must satisfy (`untestable`, class-level: `class_only`). What
+    /// is left is then the no parts. A type-parameter member is tested at
+    /// its bound's instantiation of the entry's class; one whose bounds give
+    /// none may be anything within them.
     ///
-    /// `members` are every member of every check so far
-    /// (`table_members`, `interp_members`), non-class ones read as a run-time
-    /// test sees them (`World::runtime_reading`). A refusal is reported in
-    /// every check (one in a check thrown away is thrown away with it).
+    /// `members` are every member of every check (`table_members`,
+    /// `interp_members`), with the method each resolved, `None` for one
+    /// with no method of the name (`!`'s built-in negation). A refusal is
+    /// reported once the call's check is kept (`ambiguous`, keyed by the
+    /// node), not inside an overload search.
     fn check_table_tests(
         &mut self,
-        members: &[(Type, MethodId)],
+        id: NodeId,
+        members: &[(Type, Option<MethodId>)],
         entries: &[(ClassId, Type, MethodId)],
         span: Span,
     ) {
-        let Some((_, first)) = members.first() else {
+        let Some(&(_, Some(first))) = members.first() else {
             return;
         };
-        let first = *first;
-        if members.iter().all(|(_, m)| *m == first)
-            || !members
-                .iter()
-                .any(|(_, m)| self.world.method(*m).extension.is_some())
-        {
+        // (One method for every member, or overloads of one native: no
+        // test can pick a wrong one. Anything else goes through the entries,
+        // `same_method` being directional.)
+        let name = self.world.method(first).name.clone();
+        let methods: Option<Vec<MethodId>> = members.iter().map(|(_, m)| *m).collect();
+        if methods.is_some_and(|ms| {
+            ms.iter().all(|m| *m == first) || self.world.one_native(&name, &ms).is_some()
+        }) {
             return;
         }
-        let name = self.world.method(first).name.clone();
-        let mut remaining: Vec<Type> = members
+        // (Two members one class test sees as one class, resolving methods
+        // that are not one method, one of them tied: the table has one entry
+        // for the class, carrying whichever member's method comes first, and
+        // the rule below refuses the table when that is the tied one (the
+        // other's values reach it, and no class test tells them apart) and
+        // accepts it otherwise. So the verdict would depend on the members'
+        // order: this refuses it in any order, as the rule refuses it in one.
+        // Two untied methods are accepted in either order, and are here.)
+        for (i, (a, ma)) in members.iter().enumerate() {
+            for (b, mb) in &members[i + 1..] {
+                let (Some(ma), Some(mb)) = (ma, mb) else {
+                    continue;
+                };
+                if self.same_method(*ma, *mb)
+                    || self.same_method(*mb, *ma)
+                    || !(self.tied_to_instantiation(*ma) || self.tied_to_instantiation(*mb))
+                {
+                    continue;
+                }
+                let (ca, cb) = (self.test_class(a), self.test_class(b));
+                if ca.is_some() && ca == cb {
+                    let text = format!(
+                        "cannot tell at run time which `{name}` to call: values of type {} and {} are both of class {}, which a run-time test tells apart from nothing else, and their types call `{}` and `{}` (give the value one type first)",
+                        self.member_name(a),
+                        self.member_name(b),
+                        self.world.class(ca.unwrap()).name,
+                        self.method_label(*ma),
+                        self.method_label(*mb)
+                    );
+                    self.refuse_table(id, text, span);
+                    return;
+                }
+            }
+        }
+        // (Each member as written, for the texts, and as a class test reads
+        // it.)
+        let mut remaining: Vec<(Type, Type, Option<MethodId>)> = members
             .iter()
-            .map(|(t, _)| self.world.runtime_reading(t))
+            .map(|(t, m)| (t.clone(), self.world.runtime_reading(t), *m))
             .collect();
-        for (c, t, _) in entries {
-            let left = Type::union_of(remaining.clone());
+        for (c, t, em) in entries {
+            let bare = Type::Class(*c, Vec::new());
+            let mut next = Vec::new();
+            let mut others: Vec<(Type, Type, Option<MethodId>)> = Vec::new();
+            for (written, tj, mj) in &remaining {
+                let (yes, no) = self.split_by_type(tj, &bare);
+                if !yes.is_nothing() && !mj.is_some_and(|mj| self.same_method(mj, *em)) {
+                    others.push((written.clone(), tj.clone(), *mj));
+                }
+                if !no.is_nothing() {
+                    next.push((written.clone(), no, *mj));
+                }
+            }
+            remaining = next;
+            if others.is_empty() || !self.tied_to_instantiation(*em) {
+                continue;
+            }
+            let left = Type::union_of(others.iter().map(|(_, t, _)| t.clone()).collect());
             let mut target = self.world.runtime_reading(t);
             for (mt, mm) in members {
-                let Type::Param(p) = mt else { continue };
+                let (Type::Param(p), Some(mm)) = (mt, mm) else {
+                    continue;
+                };
                 // (The entry the table keyed it by: its method's owner.)
                 if self.world.method(*mm).owner != *c {
                     continue;
@@ -5430,49 +5543,100 @@ impl Checker {
                 match at {
                     Some(inst) => target = inst,
                     None => {
-                        self.error(
-                            format!(
-                                "cannot tell at run time which `{name}` to call: a value of type {} may be of any class within its bounds (give the value one type first)",
-                                self.name(mt)
-                            ),
-                            span,
+                        let text = format!(
+                            "cannot tell at run time which `{name}` to call: a value of type {} may be of any class within its bounds, and `{}` would run on it (give the value one type first)",
+                            self.member_name(mt),
+                            self.method_label(*em)
                         );
+                        self.refuse_table(id, text, span);
                         return;
                     }
                 }
             }
-            if let Some(gap) = self.untestable(&left, &target, true) {
-                let m = match gap {
-                    TestGap::Shareable { m, .. }
-                    | TestGap::Args { m, .. }
-                    | TestGap::Conditional { m, .. } => m,
-                };
-                // (A type parameter's member: any class within its bounds,
-                // not the class at other arguments.)
-                if let Type::Param(_) = m {
-                    self.error(
-                        format!(
-                            "cannot tell at run time which `{name}` to call: a value of type {} may be of any class within its bounds (give the value one type first)",
-                            self.name(&m)
-                        ),
-                        span,
-                    );
-                    return;
-                }
-                self.error(
-                    format!(
-                        "cannot tell at run time which `{name}` to call: a value of class {} is taken here as {}, and a value of type {} may be one at other type arguments, which the run time does not see (give the value one type first)",
-                        self.world.class(*c).name,
-                        self.name(&target),
-                        self.name(&m)
-                    ),
-                    span,
-                );
-                return;
+            if self.untestable(&left, &target, true).is_none() {
+                continue;
             }
-            let (_, no) = self.split_by_type(&left, &target);
-            remaining = no.members();
+            // (The member the test cannot tell apart, named as written, with
+            // the method its type resolved.)
+            let (written, _, mj) = others
+                .iter()
+                .find(|(_, tj, _)| self.untestable(tj, &target, true).is_some())
+                .cloned()
+                .unwrap_or_else(|| others[0].clone());
+            let theirs = match mj {
+                Some(mj) => format!("`{}`", self.method_label(mj)),
+                None => "the built-in one".to_string(),
+            };
+            let text = if let Type::Param(_) = written {
+                format!(
+                    "cannot tell at run time which `{name}` to call: a value of type {} may be of any class within its bounds, and `{}` would run on it where its type calls {theirs} (give the value one type first)",
+                    self.member_name(&written),
+                    self.method_label(*em)
+                )
+            } else {
+                format!(
+                    "cannot tell at run time which `{name}` to call: a value of type {} may be a {} at other type arguments, and the run time would call `{}`, checked for {}, where its type calls {theirs} (give the value one type first)",
+                    self.member_name(&written),
+                    self.world.class(*c).name,
+                    self.method_label(*em),
+                    self.member_name(t)
+                )
+            };
+            self.refuse_table(id, text, span);
+            return;
         }
+    }
+
+    /// A member's type for a text: as written (a tuple as a tuple), with an
+    /// inference variable never shown as one.
+    fn member_name(&self, t: &Type) -> String {
+        let t = self.resolve(t);
+        if t.has_vars() {
+            "an undecided type".to_string()
+        } else {
+            self.name(&t)
+        }
+    }
+
+    /// #1344's refusal of a class-tested table: reported once the call's
+    /// check is kept, as `ambiguous_call`'s, never inside an overload search.
+    fn refuse_table(&mut self, id: NodeId, text: String, span: Span) {
+        let d = Diagnostic::error(text, span);
+        self.ambiguous
+            .push((self.env.file, AmbiguousKey::Node(id), d));
+    }
+
+    /// #1344's "the same method": `from` and `to` are one method at run time
+    /// for a value of `to`'s class: the same, one `to` replaces by dispatch
+    /// (`World::dispatched_overrides`, transitively; never toward an
+    /// extension's method, which dispatch does not reach), or overloads of
+    /// one native (`World::one_native`), which tells them apart from the
+    /// values.
+    fn same_method(&self, from: MethodId, to: MethodId) -> bool {
+        if from == to {
+            return true;
+        }
+        let name = self.world.method(to).name.clone();
+        if self.world.one_native(&name, &[to, from]).is_some() {
+            return true;
+        }
+        if self.world.method(to).extension.is_some() {
+            return false;
+        }
+        let mut seen: Vec<MethodId> = vec![to];
+        let mut i = 0;
+        while i < seen.len() {
+            for o in self.world.dispatched_overrides(seen[i]) {
+                if o == from {
+                    return true;
+                }
+                if !seen.contains(&o) {
+                    seen.push(o);
+                }
+            }
+            i += 1;
+        }
+        false
     }
 
     /// A call whose method a run-time test of the receiver's class cannot
@@ -8926,7 +9090,9 @@ impl Checker {
                     }
                 }
                 self.subclasses_first(&mut entries, |e| e.0);
-                self.check_table_tests(&members, &entries, e.span);
+                let members: Vec<(Type, Option<MethodId>)> =
+                    members.iter().map(|(t, m)| (t.clone(), Some(*m))).collect();
+                self.check_table_tests(e.id, &members, &entries, e.span);
             }
         }
     }
@@ -13714,6 +13880,19 @@ impl Checker {
                 }
                 self.out.calls.remove(&expr.id);
                 self.implicit_test_check(&targets, "`!` on a union", expr.span);
+                // (#1344's rule over `!`'s table, in the order the lowering
+                // tests it, `Output::not_dispatch` as recorded; a member
+                // with the built-in negation has no method.)
+                {
+                    let mut ms: Vec<(Type, Option<MethodId>)> =
+                        targets.iter().map(|(t, m)| (t.clone(), Some(*m))).collect();
+                    ms.extend(without.iter().map(|t| (t.clone(), None)));
+                    let entries: Vec<(ClassId, Type, MethodId)> = targets
+                        .iter()
+                        .filter_map(|(t, m)| self.test_class(t).map(|c| (c, t.clone(), *m)))
+                        .collect();
+                    self.check_table_tests(expr.id, &ms, &entries, expr.span);
+                }
                 self.note_not_dispatch(expr.id, targets);
                 return Some(result);
             }

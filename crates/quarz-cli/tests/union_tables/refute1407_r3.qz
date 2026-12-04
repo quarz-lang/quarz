@@ -1,0 +1,8 @@
+extension String
+  def blank? -> Bool = empty?
+end
+extension Array[T]
+  def blank? -> Bool = empty?
+end
+def b(x: String | Array[Int] | Array[String]) -> Bool = x.blank?
+puts b(""), b([1]), b(["a"]), b([])

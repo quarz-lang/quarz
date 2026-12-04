@@ -1,0 +1,23 @@
+class Q[T]
+  @v: T
+  def initialize(@v: T); end
+end
+class R
+end
+extension Q[T]
+  def to_s -> String = "Q!"
+  def tj -> String = "Qtj"
+end
+extension R
+  def tj -> String = "Rtj"
+end
+def f(vs: Array[Q[Int]] | Array[R]) -> String = vs.map { |x| x.tj }.to_s
+puts f([Q.new(1)]), f([R.new])
+def h(vs: Array[Q[Int] | R]) -> String = vs.map { |x| x.tj }.to_s
+puts h([Q.new(1), R.new])
+def k(vs: Array[Q[Int] | R]) -> String = vs.map { |x| "#{x}" }.to_s
+puts k([Q.new(1), R.new])
+def k2(vs: Array[Q[Int]] | Array[R]) -> String = vs.map { |x| "#{x}" }.to_s
+puts k2([Q.new(1)])
+def k3(vs: Array[Q[Int]] | Array[Q[String]] | Array[Int]) -> Array[String] = vs.map { |x| "#{x}" }
+puts k3([Q.new(1)]).to_s

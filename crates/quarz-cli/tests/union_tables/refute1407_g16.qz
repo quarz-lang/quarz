@@ -1,0 +1,14 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+class Q[T] < P[T]
+end
+extension P[T]
+  def lv -> String = "P"
+end
+extension Int
+  def lv -> String = "I"
+end
+def g(x: Q[Int] | P[String] | Int) -> String = x.lv
+puts g(Q.new(1)), g(P.new("a")), g(3)

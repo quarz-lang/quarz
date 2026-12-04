@@ -1,0 +1,8 @@
+extension Int
+  def dbl -> Int = self * 2
+end
+extension Float
+  def dbl -> Float = self * 2.0
+end
+def f(x: Int | Float) -> Int | Float = x.dbl
+puts f(2), f(1.5)

@@ -1,0 +1,21 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+class Q[T] < P[T]
+end
+def up(q: Q[String]) -> P[String] = q
+extension P[T]
+  def ===(o: Int) -> Bool = false
+end
+extension Q[T <: Int]
+  def ===(o: Int) -> Bool = @v + 1 == o
+end
+def f(v: Q[Int] | P[String]) -> String
+  case 2
+  when v then "hit"
+  else "miss"
+  end
+end
+puts f(Q.new(1)), f(P.new("x")), f(up(Q.new("s")))

@@ -1,0 +1,21 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def put(x: Object) -> Array[Object] = ["obj"]
+end
+class Q[T] < P[T]
+  def put(x: T) -> Array[T] = [@v, x]
+end
+def up(q: Q[String]) -> P[String] = q
+def f(v: Q[Int] | P[String]) -> Int
+  r = v.put(1)
+  case r
+  in Array[Int] then r[0] + r[1]
+  else -1
+  end
+end
+def g(v: Q[Int] | P[String]) -> Array[Int] | Array[Object] = v.put(1)
+puts f(Q.new(1))
+puts f(P.new("x"))
+puts g(up(Q.new("s"))).to_s
+puts f(up(Q.new("s")))

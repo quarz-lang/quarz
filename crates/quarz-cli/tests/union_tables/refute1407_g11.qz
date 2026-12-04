@@ -1,0 +1,14 @@
+extension Array[T]
+  def to_j -> String = "[" + map { |x| x.to_s }.join(",") + "]"
+end
+extension String
+  def to_j -> String = inspect
+end
+extension Int
+  def to_j -> String = to_s
+end
+extension Nil
+  def to_j -> String = "null"
+end
+def f(x: Array[Int] | Array[String] | String | Int | Nil) -> String = x.to_j
+puts f([1, 2]), f("a"), f(3), f(nil)

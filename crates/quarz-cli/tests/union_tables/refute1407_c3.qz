@@ -1,0 +1,20 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+class Q[T] < P[T]
+end
+def up(q: Q[String]) -> P[String] = q
+extension P[T]
+  def ||(&b: () -> Int) -> String = "P||"
+  def &&(&b: () -> Int) -> String = "P&&"
+end
+extension Q[T <: Int]
+  def ||(&b: () -> Int) -> String = "Q|| #{@v + 1}"
+  def &&(&b: () -> Int) -> String = "Q&& #{@v + 1}"
+end
+def f(v: Q[Int] | P[String]) -> String = v || 1
+def g(v: Q[Int] | P[String]) -> String = v && 1
+puts f(Q.new(1)), f(up(Q.new("s")))
+puts g(Q.new(1)), g(up(Q.new("s")))

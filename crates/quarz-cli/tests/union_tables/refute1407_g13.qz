@@ -1,0 +1,20 @@
+class A
+end
+class B < A
+end
+class C < B
+end
+extension A
+  def lv -> String = "A"
+end
+extension B
+  def lv -> String = "B"
+end
+extension C
+  def lv -> String = "C"
+end
+def f(x: C | Int) -> String = x.to_s
+def g(xs: Array[A] | Array[B] | Array[C]) -> Array[String] = xs.map { |x| x.lv }
+puts g([C.new]).to_s
+bs: Array[B] = [C.new]
+puts g(bs).to_s

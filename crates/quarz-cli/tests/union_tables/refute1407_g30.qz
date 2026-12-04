@@ -1,0 +1,12 @@
+enum Sh
+  variant Ci(r: Int)
+  variant Sq(s: Int)
+end
+extension Sh::Ci
+  def ar -> Int = r * r * 3
+end
+extension Sh::Sq
+  def ar -> Int = s * s
+end
+def f(x: Sh::Ci | Sh::Sq) -> Int = x.ar
+puts f(Sh::Ci.new(r: 1)), f(Sh::Sq.new(s: 2))

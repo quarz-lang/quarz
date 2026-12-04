@@ -1,0 +1,19 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+  def tj -> String = "P"
+end
+class Q[T] < P[T]
+  override def tj -> String = "Q"
+end
+def up(q: Q[String]) -> P[String] = q
+def on[U](x: U, &b: U.() -> String) -> String = x.instance_exec(&b)
+extension Int
+  def tj -> String = "I"
+end
+def f(x: Q[Int] | P[String] | Int) -> String = on(x) { tj }
+puts f(Q.new(1))
+puts f(P.new("p"))
+puts f(7)
+puts f(up(Q.new("s")))

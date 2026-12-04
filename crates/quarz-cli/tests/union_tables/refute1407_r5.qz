@@ -1,0 +1,16 @@
+extension String
+  def tag -> String = "s"
+end
+extension Array[T]
+  def tag -> String = "a#{size}"
+end
+def b(x: String | [Int, Int] | [String, String, String]) -> String = x.tag
+puts b(""), b([1, 2]), b(["a", "b", "c"])
+def c(x: String | [Int, Int] | Array[String]) -> String = x.tag
+puts c(""), c([1, 2]), c(["a", "b", "c"])
+def d(x: String | [Int, String]) -> String = x.tag
+puts d([1, "a"])
+def e(x: String | Array[Int | String]) -> String = x.tag
+puts e([1, "a"])
+def g(x: String | Array[Int]?) -> String = x&.tag || "nil"
+puts g(nil)

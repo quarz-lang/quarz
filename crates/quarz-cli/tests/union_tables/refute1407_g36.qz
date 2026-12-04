@@ -1,0 +1,9 @@
+data Bx[T](v: T)
+extension Bx[T]
+  def d -> String = "bx"
+end
+extension Int
+  def d -> String = "i"
+end
+def f(v: Bx[Int] | Bx[String] | Int) -> String = v.d
+puts f(Bx.new(v: 1)), f(3)

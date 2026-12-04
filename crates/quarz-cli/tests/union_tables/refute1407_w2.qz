@@ -1,0 +1,22 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+class Q[T] < P[T]
+end
+def up(q: Q[String]) -> P[String] = q
+module Sh
+  abstract def val -> Int
+  def to_s -> String = "Sh #{val + 1}"
+end
+extension Q[T <: Int]
+  include Sh
+  def val -> Int = @v + 1
+end
+def f(v: Q[Int] | P[String]) -> String = "#{v}"
+def g(v: Q[Int] | P[String]) -> String = v.to_s
+puts f(Q.new(1)), f(P.new("x"))
+puts g(Q.new(1)), g(P.new("x"))
+puts g(up(Q.new("s")))
+puts f(up(Q.new("s")))

@@ -1,0 +1,5 @@
+extension Comparable[T]
+  def mx(o: T) -> Bool = self > o
+end
+def f(x: Int | Float) -> String = x.to_s
+puts f(1)

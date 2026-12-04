@@ -1,0 +1,8 @@
+extension Array[T <: Int]
+  def tot -> Int = sum
+end
+extension String
+  def tot -> Int = size
+end
+def f(x: Array[Int] | String) -> Int = x.tot
+puts f([1, 2]), f("abc")

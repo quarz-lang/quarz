@@ -1,0 +1,8 @@
+extension Array[T]
+  def cnt -> Int = size
+end
+extension Hash[K, V]
+  def cnt -> Int = size
+end
+def f(x: Array[Int] | Hash[String, Int] | Nil) -> Int = x&.cnt || 0
+puts f([1]), f({"a" => 1}), f(nil)

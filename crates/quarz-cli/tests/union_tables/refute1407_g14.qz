@@ -1,0 +1,13 @@
+class A
+end
+class B
+end
+extension A
+  def lv -> String = "A"
+end
+extension B
+  def lv -> String = "B"
+end
+def f(x: A | B) -> String = x.lv
+def g(x: A | B | Nil) -> String = x&.lv || "nil"
+puts f(A.new), f(B.new), g(nil), "#{[A.new, B.new].map(&:lv)}"

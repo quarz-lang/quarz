@@ -1,0 +1,22 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def put(x: Object) -> String = "obj"
+  def put(x: T) -> T = @v
+end
+class Q[T] < P[T]
+end
+def up(q: Q[String]) -> P[String] = q
+def f(v: Q[Int] | P[String]) -> Int | String = v.put(1)
+def h(v: Q[Int] | P[String]) -> String
+  r = v.put(1)
+  if r.is_a?(Int)
+    "int #{r + 1}"
+  else
+    "str #{r.size}"
+  end
+end
+puts f(Q.new(1))
+puts f(P.new("x"))
+puts f(up(Q.new("s")))
+puts h(Q.new(1)), h(up(Q.new("s")))

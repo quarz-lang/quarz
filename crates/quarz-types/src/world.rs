@@ -1797,6 +1797,66 @@ impl World {
 
     /// Whether `sub_id` is `sup_id` or inherits from / includes it
     /// (nominally, ignoring type arguments).
+    /// The method to call for `methods`, what the checks of one call (or a
+    /// compound assignment's operator) found, when they are overloads of
+    /// one native of the name `name` the instruction sends (#1333's
+    /// conflict (a)): every one of that name and a native, none an
+    /// extension's, of one owner and one `native_key` that is not an
+    /// overload's own (`quarz_ir::OVERLOAD_KEYS`), and no method of the
+    /// name on the owner or an extension of it that is not such a native.
+    /// The native tells the overloads apart from the values' classes or
+    /// contents, which `quarz-cli`'s `builtins.rs` guards (#1339); the
+    /// first found is the one named (the result check accepts the union
+    /// of the overloads' results, `RtMethod::result_union`). `None` for
+    /// anything else, which stays a call by name. The lowering calls it
+    /// (#1333's conflict (a)) and #1344's rule reads "the same method" by
+    /// it: two overloads of one native are one method there.
+    pub fn one_native(&self, name: &str, methods: &[MethodId]) -> Option<MethodId> {
+        let first = *methods.first()?;
+        let f = self.method(first);
+        // (Every method is of the name the instruction sends: a compound
+        // assignment's node may record its writer's or its reader's,
+        // #1415's review.)
+        if methods.iter().any(|m| self.method(*m).name != name) {
+            return None;
+        }
+        let key = f.native_key(self);
+        // (An overload's own native, `quarz_ir::OVERLOAD_KEYS`.)
+        if quarz_ir::OVERLOAD_KEYS
+            .iter()
+            .any(|(_, _, own)| *own == key)
+        {
+            return None;
+        }
+        let name = f.name.clone();
+        let (owner, singleton) = (f.owner, f.singleton);
+        let native_here = |m: MethodId| {
+            let i = self.method(m);
+            i.is_native
+                && i.extension.is_none()
+                && i.owner == owner
+                && i.singleton == singleton
+                && i.native_key(self) == key
+        };
+        if !methods.iter().all(|m| native_here(*m)) {
+            return None;
+        }
+        let class = self.class(owner);
+        let table = if singleton {
+            &class.singleton_methods
+        } else {
+            &class.methods
+        };
+        let others_native = table
+            .get(&name)
+            .is_none_or(|ms| ms.iter().all(|m| native_here(*m)));
+        let extended = self
+            .extensions
+            .iter()
+            .any(|e| e.target == owner && e.methods.contains_key(&name));
+        (others_native && !extended).then_some(first)
+    }
+
     /// Whether one class may be both `c` and `d`, at the level of classes
     /// (whatever their type arguments): one is the other or inherits from
     /// it, or either is a module, which a class (or a subclass of the

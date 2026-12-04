@@ -1,0 +1,9 @@
+extension Array[T]
+  def cnt -> Int = size
+end
+extension String
+  def cnt -> Int = size
+end
+def g[T](xs: Array[T], &b: (T) -> Int) -> Array[Int] = xs.map { |x| b.(x) }
+def f(xs: Array[Array[Int]] | Array[Array[String]] | Array[String]) -> Array[Int] = xs.map { |x| x.cnt }
+puts f([[1]]).to_s

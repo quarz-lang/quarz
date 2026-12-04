@@ -1,0 +1,23 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+class Q[T] < P[T]
+end
+def up(q: Q[String]) -> P[String] = q
+extension P[T]
+  def +(o: Int) -> P[T] = self
+end
+extension Q[T <: Int]
+  def +(o: Int) -> Q[Int] = Q.new(@v + o)
+end
+x: Q[Int] | P[String] = up(Q.new("s"))
+x += 1
+puts "ok1"
+a: Array[Q[Int] | P[String]] = [up(Q.new("s"))]
+a[0] += 1
+puts "ok2"
+hh: Hash[String, Q[Int] | P[String]] = {"k" => up(Q.new("s"))}
+hh["k"] += 1
+puts "ok3"

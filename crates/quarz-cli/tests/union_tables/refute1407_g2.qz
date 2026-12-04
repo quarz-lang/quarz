@@ -1,0 +1,8 @@
+extension String
+  def sz -> Int = size
+end
+extension Symbol
+  def sz -> Int = to_s.size
+end
+def f(x: String | Symbol) -> Int = x.sz
+puts f("ab"), f(:abc)

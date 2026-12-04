@@ -1,0 +1,36 @@
+class Other
+  def size -> Int = 7
+  def map(&: (Int) -> Int) -> Array[Int] = [yield(1)]
+  def to_a -> Array[Int] = [5]
+  def each(&: (Int) -> Void) -> Void = yield(3)
+  def call(x: Int) -> Int = x
+end
+def m(v: [Int, Int] | Array[Float] | Other) -> String = v.map { |x| x + 1 }.to_s
+puts m([1, 2]), m(Other.new), m([1.5, 2.5, 3.5])
+def n(v: [Int, Int] | [Float, Float, Float] | Other) -> String
+  s = ""
+  v.each { |x| s = s + (x + 1).to_s + " " }
+  s
+end
+puts n([1, 2]), n(Other.new), n([1.5, 2.5, 3.5])
+def a(v: [Int, Int] | [String, Int, String] | Other) -> String = v.to_a.to_s
+puts a([1, 2]), a(Other.new), a(["a", 1, "c"])
+class O2
+  def arity -> Int = 99
+  def call(x: Int) -> Int = x
+end
+def q(v: ((Int) -> Int) | ((Int, Int) -> Int) | O2) -> Int = v.arity
+puts q(->(x: Int) { x }), q(->(x: Int, y: Int) { x + y }), q(O2.new)
+def q2(v: [Int, Int] | ((Int) -> Int) | O2 | Nil) -> String = v.to_s[0, 1] + v.inspect[0, 1]
+puts q2([1, 2]), q2(O2.new), q2(nil), q2(->(x: Int) { x })
+def q3(v: ((Int) -> Int) | O2) -> Int = v.call(4)
+puts q3(->(x: Int) { x + 1 }), q3(O2.new)
+def q4(v: [Int, Int] | [String, String, String] | String) -> Int = v.size
+puts q4([1, 2]), q4(["a", "b", "c"]), q4("zzzz")
+def q5(v: [Int, Int] | [String, String, String] | String) -> Bool = v.empty?
+def q6(v: [Int, Int] | [String, String, String] | Hash[Int, Int]) -> String = v.map { |x| x.to_s }.to_s
+puts q6([1, 2]), q6(["a", "b", "c"]), q6({1 => 2})
+def q7(v: [Int, Int] | [String, String, String] | Other) -> Bool = v == v
+puts q7(["a", "b", "c"])
+def q8(v: [Int, Int] | [String, String, String] | Other) -> String = "#{v} #{v.inspect} #{v.hash == v.hash}"
+puts q8(["a", "b", "c"])

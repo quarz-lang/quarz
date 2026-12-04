@@ -1,0 +1,20 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+  def tj -> String = "P"
+end
+class Q[T] < P[T]
+end
+module Tg
+  abstract def val -> Int
+  def tj -> String = "Tg #{val + 1}"
+end
+extension Q[T <: Int]
+  include Tg
+  def val -> Int = @v + 1
+end
+def up(q: Q[String]) -> P[String] = q
+def f(v: P[String]) -> String = v.tj
+puts f(P.new("x"))
+puts f(up(Q.new("s")))

@@ -1,0 +1,8 @@
+extension String
+  def blank? -> Bool = empty?
+end
+extension Hash[K, V]
+  def blank? -> Bool = empty?
+end
+def e(x: Hash[String, Int] | Hash[Symbol, Int] | String) -> Bool = x.blank?
+puts e({"a" => 1})

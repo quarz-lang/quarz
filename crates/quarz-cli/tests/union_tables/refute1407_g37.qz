@@ -1,0 +1,8 @@
+extension Proc
+  def d -> String = "proc"
+end
+extension Int
+  def d -> String = "i"
+end
+def f(v: ((Int) -> Int) | Int) -> String = v.d
+puts f(->(x: Int) { x }), f(3)

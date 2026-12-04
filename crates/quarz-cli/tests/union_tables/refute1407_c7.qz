@@ -1,0 +1,28 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+class Q[T] < P[T]
+end
+def up(q: Q[String]) -> P[String] = q
+class IQ < Q[Int]
+  def initialize; super(1); end
+end
+extension P[T]
+  def tj -> String = "P"
+end
+extension IQ
+  def tj -> String = "IQ #{@v + 1}"
+end
+extension Q[T <: String]
+  def tj -> String = "QS #{@v.size}"
+end
+def f(v: IQ | P[String]) -> String = v.tj
+puts f(IQ.new), f(P.new("x")), f(up(Q.new("s")))
+def g(v: IQ | Q[String]) -> String = v.tj
+puts g(IQ.new), g(Q.new("s"))
+def h(v: IQ | Q[String] | P[String]) -> String = v.tj
+puts h(IQ.new), h(Q.new("s")), h(P.new("p"))
+def k(v: IQ | P[Int]) -> String = v.tj
+puts k(IQ.new), k(P.new(1)), k(Q.new(2))

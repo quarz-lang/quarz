@@ -1,0 +1,19 @@
+extension String
+  def blank? -> Bool = empty?
+end
+extension Array[T]
+  def blank? -> Bool = empty?
+end
+extension Hash[K, V]
+  def blank? -> Bool = empty?
+end
+extension Nil
+  def blank? -> Bool = true
+end
+extension Int
+  def blank? -> Bool = false
+end
+def b(x: String | Array[Int] | Hash[String, Int] | Nil | Int) -> Bool = x.blank?
+puts b(""), b([1]), b(nil)
+def c(x: String | Array[Int]?) -> Bool = x.blank?
+puts c(nil)

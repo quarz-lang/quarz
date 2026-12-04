@@ -1,0 +1,7 @@
+extension Array[T]
+  def to_s -> String = "A!"
+end
+def f(x: Array[Int] | Int | Nil) -> String = "#{x}"
+puts f([1]), f(1), f(nil)
+def g(x: Array[Int] | Array[String] | Nil) -> String = "#{x}"
+puts g([1]), g(nil)

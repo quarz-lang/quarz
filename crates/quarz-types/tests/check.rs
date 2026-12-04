@@ -8122,19 +8122,23 @@ fn initialize_and_deinitialize_are_not_field_names() {
     err("class K\n  @initialize: Int = 1\nend", i);
 }
 
-/// #1344 (decided 2026-12-03): a call on a union receiver whose members
-/// resolve to different methods, one an extension's, is refused when a
-/// test the run time makes for it cannot be told: the issue's reproducer
-/// (a `Q[String]` held as a `P[String]` would run `Q[Int]`'s method), an
-/// array test told by class alone, a type-parameter member whose bounds
-/// give no class; accepted where each test tells (`String | Array[Int]`,
-/// a subclass with its arguments fixed tested first).
+/// #1344 (decided 2026-12-04, R-type′): a call on a union receiver whose
+/// members resolve to different methods is refused where a value can reach
+/// an entry whose method is tied to the type it was checked at, from a
+/// member that resolved another method, and the class test cannot tell
+/// them apart: the issue's reproducer (a `Q[String]` held as a `P[String]`
+/// would run `Q[Int]`'s conditional extension), a method a conditional
+/// extension's include brings (F1), `!` (F2), a class's own overloads
+/// picked per member (F3), a type-parameter member whose bounds give no
+/// class. Accepted: members resolving one method (F5), a dispatch pair
+/// (an override), a subclass fixing its arguments (`IQ | P[String]`), a
+/// method suiting every instance.
 #[test]
 fn a_union_call_is_refused_where_its_class_tests_cannot_tell() {
     let pq = "class P[T]\n  @v: T\n  def initialize(@v: T); end\nend\nclass Q[T] < P[T]\nend\nextension P[T]\n  def tj -> String = \"P\"\nend\nextension Q[T <: Int]\n  def tj -> String = \"Q #{@v + 1}\"\nend\n";
     err(
         &format!("{pq}def f(v: Q[Int] | P[String]) -> String = v.tj\n"),
-        "cannot tell at run time which `tj` to call: a value of class Q is taken here as Q[Int], and a value of type P[String] may be one at other type arguments, which the run time does not see (give the value one type first)",
+        "cannot tell at run time which `tj` to call: a value of type P[String] may be a Q at other type arguments, and the run time would call `extension Q[T <: Int]#tj`, checked for Q[Int], where its type calls `extension P[T]#tj` (give the value one type first)",
     );
     err(
         &format!("{pq}def f[A <: Q[Int], B <: P[String]](v: A | B) -> String = v.tj\n"),
@@ -8144,25 +8148,46 @@ fn a_union_call_is_refused_where_its_class_tests_cannot_tell() {
         "extension Array[T <: String]\n  def to_s -> String = \"AS\"\nend\nclass Cell[T]\n  @c: T\n  def initialize(@c: T); end\n  def with[R](&: (T) -> R) -> R = yield(@c)\nend\ndef f(v: Cell[[Int, Int]] | Cell[Array[String]]) -> String = v.with { |x| \"#{x}\" }\n",
         "cannot tell at run time which `to_s` to call",
     );
+    // (A type parameter's value reaching the `Proc` entry is a `Proc`,
+    // and `Proc#tj` suits every one: untied, accepted. With a tied method,
+    // a conditional extension's, its bounds give no class: refused.)
+    ok("extension Proc\n  def tj -> String = \"proc\"\nend\nextension Object\n  def tj -> String = \"object\"\nend\ndef i[A](v: ((Int) -> Int) | A) -> String = v.tj\n");
     err(
-        "extension Proc\n  def tj -> String = \"proc\"\nend\nextension Object\n  def tj -> String = \"object\"\nend\ndef i[A](v: ((Int) -> Int) | A) -> String = v.tj\n",
+        "class Bx[T]\n  @v: T\n  def initialize(@v: T); end\nend\nextension Bx[T <: Int]\n  def tj -> String = \"int\"\nend\nextension Object\n  def tj -> String = \"object\"\nend\ndef i[A](v: Bx[Int] | A) -> String = v.tj\n",
         "may be of any class within its bounds",
     );
     // (A tuple member's entry is tested by its class, #1398: every array
-    // reaches it, so a module entry after it sees none, and an
-    // `Enumerable[String]` holding an `Array[String]` would take the
-    // tuple's `Array` method: refused.)
+    // reaches it. An `Enumerable[String]` holding an `Array[String]` takes
+    // the `Array` entry's method, an unconditional extension's, which suits
+    // every array: accepted. A conditional one is tied: refused.)
+    ok("extension Array[T]\n  def tj -> String = \"A\"\nend\nextension Enumerable[T <: String]\n  def tj -> String = \"ES\"\nend\ndef f(v: Enumerable[String] | [Int, Int]) -> String = v.tj\n");
     err(
-        "extension Array[T]\n  def tj -> String = \"A\"\nend\nextension Enumerable[T <: String]\n  def tj -> String = \"ES\"\nend\ndef f(v: Enumerable[String] | [Int, Int]) -> String = v.tj\n",
+        "extension Array[T <: Int]\n  def tj -> String = \"A\"\nend\nextension Enumerable[T <: String]\n  def tj -> String = \"ES\"\nend\ndef f(v: Enumerable[String] | [Int, Int]) -> String = v.tj\n",
         "cannot tell at run time which `tj` to call",
     );
     ok("extension String\n  def blank? -> Bool = empty?\nend\nextension Array[T]\n  def blank? -> Bool = empty?\nend\ndef b(x: String | Array[Int]) -> Bool = x.blank?\n");
     ok("class Box[T]\n  @v: T\n  def initialize(@v: T); end\nend\nclass IntBox < Box[Int]\n  def initialize; super(1); end\nend\nextension Box[T]\n  def tag -> String = \"box\"\nend\nextension IntBox\n  def tag -> String = \"intbox\"\nend\ndef f(v: Box[String] | IntBox) -> String = v.tag\n");
+    // F1, F2, F3 (#1407's review `a2`, `n1`, `v3`).
+    err("class P[T]\n  @v: T\n  def initialize(@v: T); end\n  def v -> T = @v\n  def tj -> String = \"P\"\nend\nclass Q[T] < P[T]\nend\nmodule Tg\n  abstract def val -> Int\n  def tj -> String = \"Tg #{val + 1}\"\nend\nextension Q[T <: Int]\n  include Tg\n  def val -> Int = @v + 1\nend\ndef up(q: Q[String]) -> P[String] = q\ndef f(v: Q[Int] | P[String]) -> String = v.tj\n\n", "which `tj` to call");
+    err("class P[T]\n  @v: T\n  def initialize(@v: T); end\n  def v -> T = @v\nend\nclass Q[T] < P[T]\nend\ndef up(q: Q[String]) -> P[String] = q\nextension Q[T <: Int]\n  def ! -> String = \"Q! #{@v + 1}\"\nend\ndef f(v: Q[Int] | P[String]) -> String\n  r = !v\n  r.to_s\nend\n\n", "which `!` to call");
+    err("class P[T]\n  @v: T\n  def initialize(@v: T); end\n  def put(x: Object) -> String = \"obj\"\n  def put(x: T) -> Array[T] = [@v, x]\nend\nclass Q[T] < P[T]\nend\ndef up(q: Q[String]) -> P[String] = q\ndef h(v: Q[Int] | P[String]) -> String\n  r = v.put(1)\n  if r.is_a?(String)\n    \"str #{r}\"\n  else\n    \"ints #{r[0] + r[1]}\"\n  end\nend\n\n", "which `put` to call");
+    // F5: one method for the members a test cannot tell apart (`r3`, `x1`).
+    ok("extension String\n  def blank? -> Bool = empty?\nend\nextension Array[T]\n  def blank? -> Bool = empty?\nend\ndef b(x: String | Array[Int] | Array[String]) -> Bool = x.blank?\n\n");
+    ok("class P[T]\n  @v: T\n  def initialize(@v: T); end\n  def v -> T = @v\nend\nclass Q[T] < P[T]\nend\ndef up(q: Q[String]) -> P[String] = q\nextension P[T]\n  def g -> T = @v\n  def lv -> String = \"P\"\nend\nextension Int\n  def g -> Int = self\n  def lv -> String = \"I\"\nend\ndef f(v: Q[Int] | P[String] | Int) -> String\n  r = v.g\n  if r.is_a?(Int)\n    \"int #{r + 1}\"\n  else\n    \"str #{r.size}\"\n  end\nend\ndef l(v: Q[Int] | P[String] | Int) -> String = v.lv\n\n");
+    // A dispatch pair, an override: the value runs what dispatch gives.
+    ok("class Animal\n  def initialize; end\n  def speak -> String = \"a\"\nend\nclass Dog < Animal\n  override def speak -> String = \"d\"\nend\nclass Other\n  def initialize; end\nend\nextension Other\n  def speak -> String = \"o\"\nend\ndef f(v: Animal | Other) -> String = v.speak\n");
+    // A subclass fixing its arguments: the test of `IQ` tells it.
+    ok("class P[T]\n  @v: T\n  def initialize(@v: T); end\n  def v -> T = @v\n  def tj -> String = \"P\"\nend\nclass Q[T] < P[T]\nend\nmodule Tg\n  abstract def val -> Int\n  def tj -> String = \"Tg #{val + 1}\"\nend\nextension Q[T <: Int]\n  include Tg\n  def val -> Int = @v + 1\nend\nclass IQ < Q[Int]\n  def initialize; super(1); end\nend\nextension IQ\n  def tj -> String = \"IQ\"\nend\ndef f(v: IQ | P[String]) -> String = v.tj\n");
+    // An over-refusal, stated (#1407's review `m1c`): an `M[String]` that is
+    // a `D[String]` dispatches the abstract `M#x` to the inherited `Base#x`,
+    // which the override relation does not pair (`Base` includes no `M`).
+    err("module M[X]\n  abstract def x -> X\n  def get -> X = self.x\nend\nclass Base[T]\n  @v: T\n  def initialize(@v: T); end\n  def x -> T = @v\nend\nclass D[T] < Base[T]\n  include M[T]\nend\ndef up(d: D[Int]) -> Base[Int] = d\ndef f(v: M[String] | Base[Int]) -> String | Int = v.x\n\n", "which `x` to call");
 }
 
-/// #1344 (decided 2026-12-03): every class-tested table is written only
-/// where its rule checks it (`note_union_table_in`, and `check_str_parts`
-/// through `note_interp_to_s`), or moved or restored from such a table
+/// #1344 (decided 2026-12-04, R-type′): every class-tested table is written
+/// only where its rule checks it (`note_union_table_in`, `check_str_parts`
+/// through `note_interp_to_s`, and `!`'s `not_method` through
+/// `note_not_dispatch`), or moved or restored from such a table
 /// (`discard_tables`, `restore_union_record`, `check_op_logical`,
 /// `check_op_reader`). A new writer fails here: it must call
 /// `check_table_tests` and be listed.
@@ -8177,6 +8202,7 @@ fn every_class_tested_table_goes_through_the_rule() {
         "restore_union_record",
         "check_op_logical",
         "check_op_reader",
+        "note_not_dispatch",
     ];
     let mut f = String::new();
     let mut stray = Vec::new();
@@ -8202,15 +8228,32 @@ fn every_class_tested_table_goes_through_the_rule() {
             "interp_to_s",
             "op_getter_tables",
             "op_logical_calls",
+            "not_dispatch",
         ] {
             let here = t.contains(&format!("{table}.insert("))
-                || (t.ends_with(&format!(".{table}")) && next.starts_with(".insert("));
+                || t.contains(&format!("{table}.entry("))
+                || (t.ends_with(&format!(".{table}"))
+                    && (next.starts_with(".insert(") || next.starts_with(".entry(")));
             if here && !allowed.contains(&f.as_str()) {
                 stray.push(format!("{table} in {f}, line {}", i + 1));
             }
         }
     }
     assert!(stray.is_empty(), "{stray:?}");
+    // `!`'s table goes through the rule before it is recorded, in the
+    // order the lowering tests it.
+    let not_method = src
+        .find("fn not_method(")
+        .map(|at| &src[at..at + src[at..].find("\n    fn ").unwrap_or(src.len() - at)])
+        .unwrap_or("");
+    let (checked, noted) = (
+        not_method.find("self.check_table_tests("),
+        not_method.find("self.note_not_dispatch("),
+    );
+    assert!(
+        checked.is_some() && noted.is_some() && checked < noted,
+        "not_method checks `!`'s table before noting it"
+    );
     // The lowering reads the record as it is: an entry is tested by the
     // class the record keys it by (`dispatch_type` through
     // `World::runtime_reading`, #1398), and the table is walked in the

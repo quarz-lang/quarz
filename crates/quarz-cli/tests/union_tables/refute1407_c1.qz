@@ -1,0 +1,30 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+class Q[T] < P[T]
+end
+def up(q: Q[String]) -> P[String] = q
+extension P[T]
+  def +(o: Int) -> P[T] = self
+end
+extension Q[T <: Int]
+  def +(o: Int) -> Q[Int] = Q.new(@v + o)
+end
+class H
+  @w: Q[Int] | P[String]
+  def initialize(@w: Q[Int] | P[String]); end
+  def w -> Q[Int] | P[String] = @w
+  def w=(x: Q[Int] | P[String]) -> Q[Int] | P[String]
+    @w = x
+  end
+  def bump -> Void
+    @w += 1
+  end
+end
+h = H.new(up(Q.new("s")))
+h.w += 1
+puts "ok1"
+h.bump
+puts "ok2"
