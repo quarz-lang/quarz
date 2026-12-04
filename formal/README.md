@@ -726,7 +726,9 @@ stricter, not unsound.
   a test the class does not decide is out of range ("a call of NAME on
   a union: a test the class does not decide"); the translator asks the
   model's own rule (`testable`) with the type the test's read is given,
-  so nothing else changes. quarz#1344's two reproducers, which main
+  so for a chain the model reaches nothing else changes (one in dead
+  code, which the model does not check, is put out of range too).
+  quarz#1344's two reproducers, which main
   runs into an internal error on, are such tables:
   `targets/union_extension_1344.qz` and
   `targets/union_conditional_extension_1344.qz` (under `known/` while

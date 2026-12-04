@@ -6,8 +6,9 @@
 # a `String` typed `Int`. The table's first test, `is_a?(Q[Int])` of a
 # `Q[Int] | P[String]`, is one the class does not decide: out of range
 # until the model has the table's test as a test of the class alone
-# (README). (Until then this program was under known/: the model refused
-# that test, as it refused it whatever the two methods were.) When the
+# (README). (Before that rule of the translator this program was under
+# known/: the model refused that test, as it refused it whatever the two
+# methods were.) When the
 # Rust checker refuses the program (the fix of quarz#1344), its first
 # line becomes `# expect: refused`.
 class P[T]

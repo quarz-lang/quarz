@@ -6,7 +6,7 @@
 # `Q[String]` held as a `P[String]` passes that test and adds 1 to a
 # `String`. The table's first test is one the class does not decide: out
 # of range until the model has the table's test as a test of the class
-# alone (README). (Until then under known/, as
+# alone (README). (Before that rule of the translator under known/, as
 # `union_extension_1344.qz`.) When the Rust checker refuses the program
 # (the fix of quarz#1344), its first line becomes `# expect: refused`.
 class P[T]

@@ -1603,7 +1603,10 @@ def unionCall (T : Tables) (id : Nat) (name : String) (recvJ : Json) (recv : Opt
     -- on such a table would not be about that rule, so it is out of
     -- range until the model has the table's test as a test of the class
     -- alone (design §28). The question is put to the model's own rule,
-    -- with the type the test's read is given.)
+    -- with the type the test's read is given: for a chain the model
+    -- reaches, what it would refuse at that test and nothing else. (A
+    -- chain in dead code, which the model does not check, is put out of
+    -- range too.)
     unless testable T.ct elemsIdx left a do
       throw s!"a call of {name} on a union: a test the class does not decide"
     chain := .ite (.isA (rd left) a) (.call (rd [a]) (← T.modelName mj) as) chain
