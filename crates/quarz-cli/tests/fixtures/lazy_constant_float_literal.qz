@@ -1,0 +1,26 @@
+# A constant first checked during a call on a union receiver, from its
+# block or its argument (#1433): its integer literals made `Float`s stay
+# so, though the union call checks each member with its own set of them.
+def half(x: Float) -> Float = x / 2.0
+def pick(b: Bool) -> Array[Int] | Array[String] = b ? [1, 2] : ["ab", "c"]
+class Ca
+  def initialize; end
+  def see(x: Object) -> Int = 1
+  def blk(&b: () -> Float) -> Float = b.call
+end
+class Cb
+  def initialize; end
+  def see(x: Object) -> Int = 2
+  def blk(&b: () -> Float) -> Float = b.call + 100.0
+end
+def pcab(b: Bool) -> Ca | Cb = b ? Ca.new : Cb.new
+A = pick(true).map { |e| R }
+B = pcab(true).see(S)
+# (Main refused this one: the constant's literal made the members' sets
+# differ, so the block's own `1`, on which they agree, was kept an `Int`:
+# "block returns Int but Float was expected".)
+C = pcab(false).blk { T; 1 }
+R = half(3)
+S = [half(1), half(4) + 1]
+T = half(5)
+p R, S, A, B, C, T

@@ -1268,6 +1268,13 @@ pub struct Checker {
     /// check that needed them (`ensure_method_checked`): kept when that
     /// check is thrown away.
     kept_ambiguous: Vec<(u32, AmbiguousKey, Diagnostic)>,
+    /// The integer literals a lazily checked body (`keep_lazy_body`) made
+    /// `Float`s: its own for good, whatever check first reached it
+    /// (#1433).
+    lazy_floats: rustc_hash::FxHashSet<NodeId>,
+    /// The same, in the order noted: a union call re-adds those noted
+    /// during it (a length mark), not the whole set.
+    lazy_floats_order: Vec<NodeId>,
     /// The ranges of `diagnostics` method bodies produced, and those
     /// rescued from a check thrown away (`truncate_diagnostics`).
     body_diagnostics: Vec<(usize, usize)>,
@@ -1480,6 +1487,8 @@ impl Checker {
             ambiguous: Vec::new(),
             table_journal: Vec::new(),
             kept_ambiguous: Vec::new(),
+            lazy_floats: Default::default(),
+            lazy_floats_order: Vec::new(),
             body_diagnostics: Vec::new(),
             rescued: Vec::new(),
             out: Output::default(),
@@ -4610,6 +4619,16 @@ impl Checker {
     /// are a range `truncate_diagnostics` rescues. The one place this is
     /// done: `ensure_method_checked` and `const_type` call it.
     fn keep_lazy_body(&mut self, mark: (usize, usize, usize)) {
+        // (Its integer literals made `Float`s: a per-member re-check of a
+        // union call takes and restores `float_literals` outside the
+        // journal, and must leave these alone, #1433.)
+        for undo in &self.table_journal[mark.0..] {
+            if let TableUndo::Literal(id, true, _) = undo {
+                if self.lazy_floats.insert(*id) {
+                    self.lazy_floats_order.push(*id);
+                }
+            }
+        }
         self.table_journal.truncate(mark.0);
         let found = self.ambiguous.split_off(mark.1);
         self.kept_ambiguous.extend(found);
@@ -12304,6 +12323,9 @@ impl Checker {
                 // `x + 1` with `x: Int | Float`) is kept `Int`, and the
                 // members are checked again under that.
                 let saved_floats = std::mem::take(&mut self.out.float_literals);
+                // (The lazily checked bodies' literals noted from here on:
+                // re-added after the restore, #1433.)
+                let lazy_mark = self.lazy_floats_order.len();
                 let ndiag = self.diagnostics.len();
                 let ndiag_tables = self.table_mark();
                 let mut per_member = Vec::new();
@@ -12341,10 +12363,17 @@ impl Checker {
                         _ => None,
                     });
                     result = self.join(&result, &t);
-                    per_member.push(std::mem::take(&mut self.out.float_literals));
+                    // (Not a lazily checked body's, first checked during
+                    // this member: kept whatever the members say, #1433.)
+                    let mut floats = std::mem::take(&mut self.out.float_literals);
+                    floats.retain(|id| !self.lazy_floats.contains(id));
+                    per_member.push(floats);
                 }
                 let agreed = per_member.windows(2).all(|w| w[0] == w[1]);
                 self.out.float_literals = saved_floats;
+                self.out
+                    .float_literals
+                    .extend(self.lazy_floats_order[lazy_mark..].iter().copied());
                 if agreed {
                     if let Some(floats) = per_member.pop() {
                         self.out.float_literals.extend(floats);
