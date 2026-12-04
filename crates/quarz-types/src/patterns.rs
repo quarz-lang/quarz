@@ -70,17 +70,23 @@ impl Checker {
                 // interpolated string's own patterns bind.)
                 let saved = self.leave_alternatives();
                 let mut t = Type::Nothing;
+                let mut refused = false;
                 for side in [lo, hi].into_iter().flatten() {
                     let st = self.check_expr_pub(side, None);
-                    t = self.join_types(&t, &st);
+                    // (A bound is typed without `nil`, #1418: a refused
+                    // bound's `nil` is no part of the pattern's type, and
+                    // its error is the one.)
+                    let (st2, no) =
+                        self.check_range_bound_nil(side, true, side.span, &st, !refused);
+                    refused |= no;
+                    t = self.join_types(&t, &st2);
                 }
                 self.restore_alternatives(saved);
-                // (A bound is typed without `nil`, #1418.)
-                for side in [lo, hi].into_iter().flatten() {
-                    self.check_range_bound_nil(side, true, side.span);
-                }
                 // The pattern compares with the bounds' `<=>`, as a range
                 // does: `Range[T <: Comparable[T]]`'s bound (#559).
+                if refused {
+                    return value_ty;
+                }
                 self.check_range_bound(&t, pattern.span);
                 if Self::undecided(&value_ty) {
                     return value_ty;
