@@ -1,0 +1,17 @@
+# expect: refused
+# The other fact (`targets/eq_signature.qz`): a class's `==` gives a
+# `Bool`, as `Object#==` does.
+class Foo
+  def initialize; end
+  override def ==(o: Object) -> Int = 5
+  override def hash -> Int = 1
+end
+def g(x: Foo, c: Class) -> Int
+  y = (x == nil)
+  if y.is_a?(Bool)
+    0
+  else
+    y + 1
+  end
+end
+puts g(Foo.new, 3.class)

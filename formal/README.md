@@ -809,8 +809,9 @@ stricter, not unsound.
     out of range, and a table whose entries all name one method is a
     plain call of it, as at run time;
   - a table of built-in methods only is one built-in call, typed by
-    its declaration, where the declarations say the same (parameters,
-    result and block, of types naming no type parameter: `to_s` of an
+    its declaration, where the declarations say the same (parameters with
+    their names, result and block, no type parameters of their own, of
+    types naming no type parameter: `to_s` of an
     `Int | String`); where they differ (`x * 2` of one) the call is
     out of range: typed by one member's declaration it would have the
     other members' results as nothing, and the code that runs for

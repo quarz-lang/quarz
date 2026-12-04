@@ -1,0 +1,20 @@
+# expect: out of range: an extension's method == named like a prelude's
+# What the two facts do not cover: an extension's `==` may give another
+# type than `Bool`, and runs (this prints 6). The comparison with `nil`
+# would be the model's own test, a `Bool`: out of range, by the rule for
+# an extension's method named like a prelude's.
+class Foo
+  def initialize; end
+end
+extension Foo
+  def ==(o: Object) -> Int = 5
+end
+def g(x: Foo, c: Class) -> Int
+  y = (x == nil)
+  if y.is_a?(Bool)
+    0
+  else
+    y + 1
+  end
+end
+puts g(Foo.new, 3.class)

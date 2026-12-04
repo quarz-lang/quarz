@@ -1463,8 +1463,9 @@ partial def nodeKinds : Json → List (Nat × String)
   | .arr xs => xs.toList.flatMap nodeKinds
   | _ => []
 
-/-- Whether built-in methods are declared alike: the same parameters,
-result and block, of types that name no type parameter (`to_s` of `Int`
+/-- Whether built-in methods are declared alike: the same parameters
+(names, kinds, defaults and types), result, block and no type parameters
+of their own, of types that name no type parameter (`to_s` of `Int`
 and of `String`). A call on a union receiver whose members' built-in
 methods differ is typed by one of the declarations: right when they say
 the same. -/
@@ -1472,7 +1473,7 @@ def Tables.sameDeclaration (T : Tables) (mids : List Nat) : M Bool := do
   let sigs ← mids.eraseDups.mapM fun mid => do
     let mj ← T.method mid
     let ps ← (← arr (← field mj "params")).toList.mapM fun p => do
-      pure s!"{(← field p "kind").compress} {(← field p "type").compress}"
+      pure s!"{(← field p "name").compress} {(← field p "kind").compress} {(← field p "default").compress} {(← field p "type").compress}"
     pure s!"{ps} -> {(← field mj "ret").compress} {(← field mj "block").compress} {(← field mj "type_params").compress}"
   pure (sigs.eraseDups.length == 1 && sigs.all (fun x => (x.splitOn "\"param\"").length == 1))
 
@@ -1824,7 +1825,7 @@ partial def expr (T : Tables) (e : Json) : CM Expr := do
     match k, v with
     | "And", .arr #[a, b] => pure (.and (← expr T a) (← expr T b))
     | "Or", .arr #[a, b] => pure (.or (← expr T a) (← expr T b))
-    | _, _ => throw "And"
+    | _, _ => throw k
   | "Not" =>
     -- A class may define `!` (a call, which the model's `!` is not).
     if (← T.nodeTy (← nat (← field v "id"))).any (fun a => match a with | .cls .. => true | _ => false) then
