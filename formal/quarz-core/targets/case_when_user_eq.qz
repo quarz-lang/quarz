@@ -1,5 +1,6 @@
 # expect: out of range: a literal when item on a subject whose class may define == or ===
-# A literal when item where the subject's class defines ==: the comparison could run it.
+# A literal when item where the subject's class defines ==: out of range as a
+# margin (the run time does not call it for a literal: nothing prints "eq").
 class Animal
 end
 class Dog < Animal

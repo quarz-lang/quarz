@@ -470,23 +470,34 @@ stricter, not unsound.
   (`forged/case_when_literal_narrows.qz`: an arm checked as narrowed
   after a literal's test is refused). Without `else` the `case` gives
   `nil` when nothing matches; where the Rust checker typed the `case`
-  without `nil`, having found the class items to cover the subject,
-  the chain ends in `absurd`, which the model accepts only where its
-  own narrowing leaves nothing: the cover is derived again, not taken
-  (`forged/case_when_else_dropped.qz`). Out of range, each with a
+  with no member that holds `nil` (`Nil`, `Object`, `Shareable`, or
+  a member that is not a class),
+  having found the class items to cover the subject, the chain ends
+  in `absurd`, which the model accepts only where its own narrowing
+  leaves nothing: the cover is derived again, not taken
+  (`forged/case_when_else_dropped.qz`). A cover the type does not
+  show (the arms' own type holds `nil`, as arms ending in `puts` do)
+  ends in `nil` too: a branch the run time never takes, harmless to
+  the result's type; but a local every arm assigns is then not
+  assigned on every path for the model, and such a program is out of
+  range (`targets/case_when_cover_not_in_type.qz`). Out of range, each with a
   program in `targets/case_when_*.qz`: a class held in a value (it
   may be a subclass, and the Rust checker removed the whole class
   from what is left: quarz#1446) or in a constant that is not the
   class's own name; any item that is not a class constant or a
   literal (so no item assigns the subject, quarz#1447): a range, a
-  regexp, a procedure, a symbol, an enum variant, an object; a
+  regexp, a procedure, a symbol, an enum variant without fields (a
+  value; one with fields is a class, in range), an object; a
   generic class; a literal item where the subject may be of a
   program's class with a `==` or a `===` defined above or below it,
-  or is of a type parameter's type (the reason is effects, not types:
-  the run time's comparison could run the program's method, which may
-  print or raise, and the model's test does nothing; the set of such
-  classes is read from the tree's methods, and the rule does not ask
-  which side the run time would call); a `case` without a subject. A local declaration
+  or is not of classes (a type parameter, a tuple, a procedure). That
+  last rule is a margin for effects, not a matter of types: a
+  program's method run by the comparison would print or raise, and
+  the model's test does nothing. `Interp::case_eq` runs none for a
+  literal today (`values_equal` with the literal first;
+  `targets/case_when_user_eq.qz` prints nothing from its `==`), so
+  the rule costs range only; the classes are read from the tree's
+  methods. A `case` without a subject is out of range too. A local declaration
   (`y: T = e`, `y := e`, docs/01 §10) at the top of a block's, a
   lambda's, an arm's or a `rescue` clause's body is a fresh local for
   the rest of it, as is one at the method's top hiding nothing but in an

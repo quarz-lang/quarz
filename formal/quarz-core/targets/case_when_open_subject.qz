@@ -1,4 +1,4 @@
-# expect: out of range: a literal when item on a subject of an open type
+# expect: out of range: a literal when item on a subject not of classes
 # A literal when item on a subject of a type parameter's type.
 class Box[T]
   def initialize(@v: T)

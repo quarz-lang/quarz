@@ -56,6 +56,24 @@ def assigned(x: Animal) -> String
   end
   s
 end
+def held(x: Int, o: Object) -> Object
+  case x
+  when 1 then o
+  end
+end
+def upto(xs: Array[Int | String]) -> Int
+  n = 0
+  i = 0
+  while i < xs.size
+    x = xs[i]
+    case x
+    when String then break
+    when Int then n += x
+    end
+    i += 1
+  end
+  n
+end
 puts sound(Dog.new)
 puts sound(Cat.new)
 puts sound(4)
@@ -77,3 +95,6 @@ v = case 1.5
   else "g"
 end
 puts v
+p held(1, 2)
+p held(2, 2)
+p upto([1, 2, "s", 4])

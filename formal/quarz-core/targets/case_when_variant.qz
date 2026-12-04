@@ -1,5 +1,5 @@
 # expect: out of range: a when item naming a constant that is not a class
-# An enum variant as a when item.
+# An enum variant without fields (a value, not a class) as a when item.
 class Animal
 end
 class Dog < Animal

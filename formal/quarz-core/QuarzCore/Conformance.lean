@@ -370,7 +370,7 @@ def Tables.testBesideModule (T : Tables) (body : Json) : Bool :=
         (c.getObjValAs? Nat "id").toOption == some r &&
           ["Variant", "Enum"].contains ((c.getObjValAs? String "kind").toOption.getD "")
     | none => false
-  let written := ["\"is_a?\"", "\"CaseIn\"", "\"Case\"", "\"MatchPattern\""].any fun k => (text.splitOn k).length > 1
+  let written := ["\"is_a?\"", "\"CaseIn\"", "\"Case\":", "\"MatchPattern\""].any fun k => (text.splitOn k).length > 1
   let made := (callNodes body).any fun (id, recvJ, args) =>
     (methodRefs ((T.unionCalls.getObjVal? (toString id)).toOption.getD .null)).eraseDups.length > 1 ||
       (((text.splitOn "\"==\"").length > 1 || (text.splitOn "\"!=\"").length > 1) &&
@@ -1920,9 +1920,10 @@ mutual
 partial def expr (T : Tables) (e : Json) : CM Expr := do
   let id ← nat (← field e "id")
   let (k, v) ← variant (← field e "kind")
-  -- (Statement position goes on through `if` branches and `(a; b)` only.)
+  -- (Statement position goes on through the branches of an `if` and of a
+  -- `case … when`, and `(a; b)`, only.)
   let sp := (← read).stmtPos
-  withReader (fun w => { w with stmtPos := sp && ["If", "Seq", "Break", "Next"].contains k }) do
+  withReader (fun w => { w with stmtPos := sp && ["If", "Case", "Seq", "Break", "Next"].contains k }) do
   match k with
   | "Nil" => pure .nil
   | "True" => pure .tru
@@ -2524,24 +2525,33 @@ constant (nothing an item does can assign the subject, quarz#1447):
 - a literal `nil`, `true`, `false`, number or string: a `Bool` the model
   knows nothing of (`.prim "==="`: either answer on every run), so it
   narrows nothing, as the Rust checker narrows nothing there, and no
-  equality is modelled. The run time's comparison could call a `==` or a
-  `===` a program defines, an effect such a test has not: out of range
-  when a class the subject may be has one above or below it.
+  equality is modelled. Out of range when a class the subject may be has
+  a `==` or a `===` of the program's above or below it: a margin for
+  effects (a program's method run by the comparison would print or
+  raise, which such a test does not), not needed by what
+  `Interp::case_eq` does for a literal today (`values_equal` with the
+  literal first runs no method of the program).
 Without `else` the `case` gives `nil` when nothing matches; where the
-Rust checker found the class items to cover the subject (its type for
-the `case` has no `nil`), `.absurd`, which the model accepts only where
-its own narrowing leaves nothing. -/
+Rust checker's type for the `case` has no member that holds `nil` (it
+found the class items to cover the subject), `.absurd`, which the model
+accepts only where its own narrowing leaves nothing. (A cover the type
+does not show, the arms' type holding `nil` themselves, ends in `nil`
+too: a branch the run time never takes, harmless to the result's type,
+but a local the arms all assign is then not assigned on every path for
+the model, and the program is out of range.) -/
 partial def caseWhen (T : Tables) (id : Nat) (v : Json) : CM Expr := do
   let subjJ ← field v "subject"
   if subjJ == .null then throw "a case without a subject"
-  let st ← field T.nodeTypes (toString (← nat (← field subjJ "id")))
+  let sid ← nat (← field subjJ "id")
+  if T.varied.contains (.num sid) || T.varied.contains (.num id) then throw s!"node {id} checked with different types"
+  let st ← field T.nodeTypes (toString sid)
   if T.namesModule st then throw "a test of a value of a program's module's type"
   let stTy ← T.ty st
-  let (pre, rd, _) ← subject T s!"case#{id}" subjJ stTy
+  let (pre, rd, _) ← withReader (fun w => { w with stmtPos := false }) (subject T s!"case#{id}" subjJ stTy)
   -- The classes the subject may be, for a literal item.
   let literalOk : CM Unit := do
     for m in ← patMembers st do
-      unless (← str (← field m "t")) == "class" do throw "a literal when item on a subject of an open type"
+      unless (← str (← field m "t")) == "class" do throw "a literal when item on a subject not of classes"
       let mid ← nat (← field m "id")
       for mj in T.methods do
         let n ← str (← field mj "name")
@@ -2583,7 +2593,8 @@ partial def caseWhen (T : Tables) (id : Nat) (v : Json) : CM Expr := do
       let ct ← field T.nodeTypes (toString id)
       let nilIn ← (← patMembers ct).anyM fun m => do
         match ← str (← field m "t") with
-        | "class" => pure ((← T.className (← nat (← field m "id"))) == "Nil")
+        -- (`Object` holds nil: the join of an `Object` arm and nil is `Object`.)
+        | "class" => pure (["Nil", "Object", "Shareable"].contains (← T.className (← nat (← field m "id"))))
         | "nothing" => pure false
         | _ => pure true
       pure (if nilIn then Expr.nil else Expr.absurd)
@@ -4249,7 +4260,7 @@ def program (j : Json) : M Program := do
       -- it, is the module's own view there, which is of no class, so the
       -- branch would be dead in the one check that has the Rust
       -- checker's `self` and live only in the copies.)
-      if ["\"is_a?\"", "\"CaseIn\"", "\"Case\"", "\"MatchPattern\""].any fun k => (def_.compress.splitOn k).length > 1 then
+      if ["\"is_a?\"", "\"CaseIn\"", "\"Case\":", "\"MatchPattern\""].any fun k => (def_.compress.splitOn k).length > 1 then
         throw "a class test in a module's method"
       -- (`new` and `super` reach a module's `initialize` otherwise than the
       -- model's chain of copies would.)
