@@ -5463,39 +5463,11 @@ impl Checker {
         }) {
             return;
         }
-        // (Two members one class test sees as one class, resolving methods
-        // that are not one method, one of them tied: the table has one entry
-        // for the class, carrying whichever member's method comes first, and
-        // the rule below refuses the table when that is the tied one (the
-        // other's values reach it, and no class test tells them apart) and
-        // accepts it otherwise. So the verdict would depend on the members'
-        // order: this refuses it in any order, as the rule refuses it in one.
-        // Two untied methods are accepted in either order, and are here.)
-        for (i, (a, ma)) in members.iter().enumerate() {
-            for (b, mb) in &members[i + 1..] {
-                let (Some(ma), Some(mb)) = (ma, mb) else {
-                    continue;
-                };
-                if self.same_method(*ma, *mb)
-                    || self.same_method(*mb, *ma)
-                    || !(self.tied_to_instantiation(*ma) || self.tied_to_instantiation(*mb))
-                {
-                    continue;
-                }
-                let (ca, cb) = (self.test_class(a), self.test_class(b));
-                if ca.is_some() && ca == cb {
-                    let text = format!(
-                        "cannot tell at run time which `{name}` to call: values of type {} and {} are both of class {}, which a run-time test tells apart from nothing else, and their types call `{}` and `{}` (give the value one type first)",
-                        self.member_name(a),
-                        self.member_name(b),
-                        self.world.class(ca.unwrap()).name,
-                        self.method_label(*ma),
-                        self.method_label(*mb)
-                    );
-                    self.refuse_table(id, text, span);
-                    return;
-                }
-            }
+        // (Order independence, `one_class_tied_pair`: its own point of the
+        // rule, put to the maintainer.)
+        if let Some(text) = self.one_class_tied_pair(&name, members) {
+            self.refuse_table(id, text, span);
+            return;
         }
         // (Each member as written, for the texts, and as a class test reads
         // it.)
@@ -5585,6 +5557,49 @@ impl Checker {
             self.refuse_table(id, text, span);
             return;
         }
+    }
+
+    /// Order independence of a one-entry-per-class table (#1407, put to the
+    /// maintainer, 2026-12-04): two members one class test sees as one
+    /// class, resolving methods that are not one method, one of them tied.
+    /// The table has one entry for the class, carrying whichever member's
+    /// method comes first; `check_table_tests` refuses it when that is the
+    /// tied one (the other's values reach it, and no class test tells them
+    /// apart) and accepts it otherwise, so its verdict would depend on the
+    /// members' order. This refuses exactly when the decided rule refuses in
+    /// one of the two orders; no pair of untied methods. The refusal's
+    /// text, or `None`. (Dropping this function and its one call drops the
+    /// point.)
+    fn one_class_tied_pair(
+        &self,
+        name: &str,
+        members: &[(Type, Option<MethodId>)],
+    ) -> Option<String> {
+        for (i, (a, ma)) in members.iter().enumerate() {
+            for (b, mb) in &members[i + 1..] {
+                let (Some(ma), Some(mb)) = (ma, mb) else {
+                    continue;
+                };
+                if self.same_method(*ma, *mb)
+                    || self.same_method(*mb, *ma)
+                    || !(self.tied_to_instantiation(*ma) || self.tied_to_instantiation(*mb))
+                {
+                    continue;
+                }
+                let (ca, cb) = (self.test_class(a), self.test_class(b));
+                if let (Some(c), true) = (ca, ca == cb) {
+                    return Some(format!(
+                        "cannot tell at run time which `{name}` to call: values of type {} and {} are both of class {}, which a run-time test tells apart from nothing else, and their types call `{}` and `{}` (give the value one type first)",
+                        self.member_name(a),
+                        self.member_name(b),
+                        self.world.class(c).name,
+                        self.method_label(*ma),
+                        self.method_label(*mb)
+                    ));
+                }
+            }
+        }
+        None
     }
 
     /// A member's type for a text: as written (a tuple as a tuple), with an
