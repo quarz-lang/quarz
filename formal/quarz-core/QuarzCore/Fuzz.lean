@@ -61,80 +61,103 @@ def atoms : List Atom :=
 def methods : List Method :=
   [ -- A#get -> Int?: reads and narrows its field.
     ⟨1, "get", [], [.int, .nil], none, [],
-      .ite (.field "a" [.int, .nil]) (.field "a" [.int]) .nil, none⟩,
+      .ite (.field "a" [.int, .nil]) (.field "a" [.int]) .nil, none, []⟩,
     -- B#get: an override.
-    ⟨2, "get", [], [.int], none, [], .int 7, none⟩,
+    ⟨2, "get", [], [.int], none, [], .int 7, none, []⟩,
     -- A#each(n: Int) { |Int| }: yields twice.
     ⟨1, "each", [("n", [.int])], [.nil], some ⟨[[.int]], [.int, .nil, .bool, .str, .cls 0 []]⟩,
-      [("n", [.int])], .seq (.yield [.var "n" [.int]]) (.seq (.yield [.int 2]) .nil), none⟩,
+      [("n", [.int])], .seq (.yield [.var "n" [.int]]) (.seq (.yield [.int 2]) .nil), none, []⟩,
     -- A#safe_each(n: Int) { |Int| }: yields, rescuing what the block
     -- raises (the block may stop anywhere: after the call, what it
     -- assigns is un-narrowed).
     ⟨1, "safe_each", [("n", [.int])], [.nil], some ⟨[[.int]], [.int, .nil, .bool, .str, .cls 0 []]⟩,
-      [("n", [.int]), ("ex", [.cls 0 []])], .rescue (.yield [.var "n" [.int]]) "ex" .nil .nil, none⟩,
+      [("n", [.int]), ("ex", [.cls 0 []])], .rescue (.yield [.var "n" [.int]]) "ex" .nil .nil, none, []⟩,
     -- A#sum(n: Int) { |Int| -> Int }: what the block gives, read as an
     -- `Int` (a block's `next v`, design §17.7).
     ⟨1, "sum", [("n", [.int])], [.int], some ⟨[[.int]], [.int]⟩,
-      [("n", [.int]), ("t", [.int])], .seq (.assign "t" (.yield [.var "n" [.int]])) (.var "t" [.int]), none⟩,
+      [("n", [.int]), ("t", [.int])], .seq (.assign "t" (.yield [.var "n" [.int]])) (.var "t" [.int]), none, []⟩,
     -- A#set(s: Str): assigns the var field.
-    ⟨1, "set", [("s", [.str])], [.str], none, [("s", [.str])], .setField "v" (.var "s" [.str]), none⟩,
-    ⟨3, "==", [("o", [.nil, .bool, .cls 0 []])], [.bool], none, [("o", [.nil, .bool, .cls 0 []])], .tru, none⟩,
+    ⟨1, "set", [("s", [.str])], [.str], none, [("s", [.str])], .setField "v" (.var "s" [.str]), none, []⟩,
+    ⟨3, "==", [("o", [.nil, .bool, .cls 0 []])], [.bool], none, [("o", [.nil, .bool, .cls 0 []])], .tru, none, []⟩,
     -- A#initialize(a: Int?, v: Str): sets both (B inherits it), then
     -- calls `get`, which D overrides to read the field it sets before
     -- `super`.
     ⟨1, "initialize", [("a", [.int, .nil]), ("v", [.str])], [.nil], none,
       [("a", [.int, .nil]), ("v", [.str])],
       .seq (.setField "a" (.var "a" [.int, .nil]))
-        (.seq (.setField "v" (.var "v" [.str])) (.call .self "get" [])), none⟩,
+        (.seq (.setField "v" (.var "v" [.str])) (.call .self "get" [] [])), none, []⟩,
     -- Box#get -> T; Box#put(x: T) -> T?: assigns the var field;
     -- Box#initialize(v: T).
-    ⟨5, "get", [], [.param 0], none, [], .field "v" [.param 0], none⟩,
+    ⟨5, "get", [], [.param 0], none, [], .field "v" [.param 0], none, []⟩,
     -- Box#inc -> Int, for `T <: Int` only (a method with bounds of its
     -- own): its body reads `@v` as an `Int`.
-    ⟨5, "inc", [], [.int], none, [], .field "v" [.int], some [[.int]]⟩,
+    ⟨5, "inc", [], [.int], none, [], .field "v" [.int], some [[.int]], []⟩,
     ⟨5, "put", [("x", [.param 0])], [.param 0, .nil], none, [("x", [.param 0])],
-      .seq (.setField "w" (.var "x" [.param 0])) (.field "w" [.param 0, .nil]), none⟩,
+      .seq (.setField "w" (.var "x" [.param 0])) (.field "w" [.param 0, .nil]), none, []⟩,
     ⟨5, "initialize", [("v", [.param 0])], [.nil], none, [("v", [.param 0])],
-      .setField "v" (.var "v" [.param 0]), none⟩,
+      .setField "v" (.var "v" [.param 0]), none, []⟩,
     -- IntBox#get -> Int: an override reading the inherited field at `Int`.
-    ⟨6, "get", [], [.int], none, [], .field "v" [.int], none⟩,
+    ⟨6, "get", [], [.int], none, [], .field "v" [.int], none, []⟩,
     -- Pair#swap -> Pair[T, S], naming the class's parameters in `new`.
     ⟨7, "swap", [], [.cls 7 [[.param 1], [.param 0]]], none, [],
-      .new 7 [[.param 1], [.param 0]] [.field "b" [.param 1], .field "a" [.param 0]], none⟩,
+      .new 7 [[.param 1], [.param 0]] [.field "b" [.param 1], .field "a" [.param 0]], none, []⟩,
     ⟨7, "initialize", [("a", [.param 0]), ("b", [.param 1])], [.nil], none,
       [("a", [.param 0]), ("b", [.param 1])],
-      .seq (.setField "a" (.var "a" [.param 0])) (.setField "b" (.var "b" [.param 1])), none⟩,
+      .seq (.setField "a" (.var "a" [.param 0])) (.setField "b" (.var "b" [.param 1])), none, []⟩,
     -- OBox#get -> T; OBox#initialize(v: T).
-    ⟨8, "get", [], [.param 0], none, [], .field "v" [.param 0], none⟩,
+    ⟨8, "get", [], [.param 0], none, [], .field "v" [.param 0], none, []⟩,
     ⟨8, "initialize", [("v", [.param 0])], [.nil], none, [("v", [.param 0])],
-      .setField "v" (.var "v" [.param 0]), none⟩,
+      .setField "v" (.var "v" [.param 0]), none, []⟩,
     -- OBox#each { |T| }: yields `@v` (a block's parameter: a positive
     -- position).
     ⟨8, "each", [], [.nil], some ⟨[[.param 0]], [.int, .nil, .bool, .str, .cls 0 []]⟩, [],
-      .seq (.yield [.field "v" [.param 0]]) .nil, none⟩,
+      .seq (.yield [.field "v" [.param 0]]) .nil, none, []⟩,
     -- Sink#put(x: T); IntOBox#get -> Int, reading the inherited field.
-    ⟨10, "put", [("x", [.param 0])], [.nil], none, [("x", [.param 0])], .nil, none⟩,
-    ⟨11, "get", [], [.int], none, [], .field "v" [.int], none⟩,
+    ⟨10, "put", [("x", [.param 0])], [.nil], none, [("x", [.param 0])], .nil, none, []⟩,
+    ⟨11, "get", [], [.int], none, [], .field "v" [.int], none, []⟩,
     -- AHold#ag -> Int?: `@v.get`, `@v` a `T <: A`; AHold#initialize(v: T).
-    ⟨12, "ag", [], [.int, .nil], none, [], .call (.field "v" [.param 0]) "get" [], none⟩,
+    ⟨12, "ag", [], [.int, .nil], none, [], .call (.field "v" [.param 0]) "get" [] [], none, []⟩,
     ⟨12, "initialize", [("v", [.param 0])], [.nil], none, [("v", [.param 0])],
-      .setField "v" (.var "v" [.param 0]), none⟩,
+      .setField "v" (.var "v" [.param 0]), none, []⟩,
     -- DPt's generated `initialize`; DEq#==.
-    ⟨13, "initialize", [("n", [.int])], [.nil], none, [("n", [.int])], .setField "n" (.var "n" [.int]), none⟩,
-    ⟨13, "n", [], [.int], none, [], .field "n" [.int], none⟩,
-    ⟨16, "initialize", [("r", [.int])], [.nil], none, [("r", [.int])], .setField "r" (.var "r" [.int]), none⟩,
-    ⟨16, "r", [], [.int], none, [], .field "r" [.int], none⟩,
-    ⟨14, "==", [("o", [.nil, .bool, .cls 0 []])], [.bool], none, [("o", [.nil, .bool, .cls 0 []])], .tru, none⟩,
+    ⟨13, "initialize", [("n", [.int])], [.nil], none, [("n", [.int])], .setField "n" (.var "n" [.int]), none, []⟩,
+    ⟨13, "n", [], [.int], none, [], .field "n" [.int], none, []⟩,
+    ⟨16, "initialize", [("r", [.int])], [.nil], none, [("r", [.int])], .setField "r" (.var "r" [.int]), none, []⟩,
+    ⟨16, "r", [], [.int], none, [], .field "r" [.int], none, []⟩,
+    ⟨14, "==", [("o", [.nil, .bool, .cls 0 []])], [.bool], none, [("o", [.nil, .bool, .cls 0 []])], .tru, none, []⟩,
     -- Cell#get -> T; Cell#set(x: T) -> T; Cell#initialize(v: T).
-    ⟨9, "get", [], [.param 0], none, [], .field "v" [.param 0], none⟩,
+    ⟨9, "get", [], [.param 0], none, [], .field "v" [.param 0], none, []⟩,
     ⟨9, "set", [("x", [.param 0])], [.param 0], none, [("x", [.param 0])],
-      .seq (.setField "v" (.var "x" [.param 0])) (.var "x" [.param 0]), none⟩,
+      .seq (.setField "v" (.var "x" [.param 0])) (.var "x" [.param 0]), none, []⟩,
     ⟨9, "initialize", [("v", [.param 0])], [.nil], none, [("v", [.param 0])],
-      .setField "v" (.var "v" [.param 0]), none⟩,
+      .setField "v" (.var "v" [.param 0]), none, []⟩,
     -- SBox#sget -> T (its signature tied to the class's argument);
     -- SBox#one -> Int (right for every instance).
-    ⟨22, "sget", [], [.param 0], none, [], .field "v" [.param 0], none⟩,
-    ⟨22, "one", [], [.int], none, [], .int 1, none⟩ ]
+    ⟨22, "sget", [], [.param 0], none, [], .field "v" [.param 0], none, []⟩,
+    ⟨22, "one", [], [.int], none, [], .int 1, none, []⟩,
+    -- Methods with type parameters of their own (design §27), numbered
+    -- after the class's. Box#idt[U](x: U) -> U; Box#pairw[U](x: U) ->
+    -- Pair[T, U], naming both; Box#mapb[U] { |T| -> U } -> OBox[U].
+    ⟨5, "idt", [("x", [.param 1])], [.param 1], none, [("x", [.param 1])], .var "x" [.param 1], none, [[.cls 0 []]]⟩,
+    ⟨5, "pairw", [("x", [.param 1])], [.cls 7 [[.param 0], [.param 1]]], none, [("x", [.param 1])],
+      .new 7 [[.param 0], [.param 1]] [.field "v" [.param 0], .var "x" [.param 1]], none, [[.cls 0 []]]⟩,
+    ⟨5, "mapb", [], [.cls 8 [[.param 1]]], some ⟨[[.param 0]], [.param 1]⟩, [("t", [.param 1])],
+      .seq (.assign "t" (.yield [.field "v" [.param 0]])) (.new 8 [[.param 1]] [.var "t" [.param 1]]),
+      none, [[.cls 0 []]]⟩,
+    -- A#aget[U <: A](x: U) -> Int?, calling `get` through the bound;
+    -- B#aget[U](x: U) -> Int, an override with a wider bound.
+    ⟨1, "aget", [("x", [.param 0])], [.int, .nil], none, [("x", [.param 0])],
+      .call (.var "x" [.param 0]) "get" [] [], none, [[.cls 1 []]]⟩,
+    ⟨2, "aget", [("x", [.param 0])], [.int], none, [("x", [.param 0])], .int 5, none, [[.cls 0 []]]⟩,
+    -- E#deep[U](x: U, a: Int?, b: Int?) -> Object: calls itself at
+    -- `OBox[U]` (each call at another type: no finite set of instances
+    -- covers it), once for each of `a` and `b` given.
+    ⟨3, "deep", [("x", [.param 0]), ("a", [.int, .nil]), ("b", [.int, .nil])], [.cls 0 []], none,
+      [("x", [.param 0]), ("a", [.int, .nil]), ("b", [.int, .nil])],
+      .ite (.isNil (.var "a" [.int, .nil])) (.var "x" [.param 0])
+        (.call .self "deep" [[.cls 8 [[.param 0]]]]
+          [.new 8 [[.param 0]] [.var "x" [.param 0]], .var "b" [.int, .nil], .nil]),
+      none, [[.cls 0 []]]⟩ ]
 
 /-- The top level's locals. -/
 def locals : List (String × Ty) :=
@@ -185,18 +208,18 @@ def genClassTest : Gen Expr := do
   let ub := Expr.var "ub" [.cls 22 [[.int]], .cls 5 [[.str]], .nil]
   let meet : Ty := [.cls 22 [[.int]], .cls 22 [[.str]]]
   let use ← Gen.elements
-    [Expr.ite (.isC ub 22) (.assign "k" (.call (.var "ub" meet) "one" [])) .nil,
-     .ite (.isC ub 22) (.assign "k" (.call (.var "ub" meet) "sget" [])) .nil,
-     .ite (.isC ub 22) (.assign "o" (.call (.var "ub" meet) "sget" [])) .nil,
-     .ite (.isC ub 22) (.assign "k" (.call (.var "ub" [.cls 22 [[.int]]]) "sget" [])) .nil,
-     .ite (.isC ub 22) (.assign "k" (.call (.var "ub" [.cls 22 [[.int]]]) "one" [])) .nil,
+    [Expr.ite (.isC ub 22) (.assign "k" (.call (.var "ub" meet) "one" [] [])) .nil,
+     .ite (.isC ub 22) (.assign "k" (.call (.var "ub" meet) "sget" [] [])) .nil,
+     .ite (.isC ub 22) (.assign "o" (.call (.var "ub" meet) "sget" [] [])) .nil,
+     .ite (.isC ub 22) (.assign "k" (.call (.var "ub" [.cls 22 [[.int]]]) "sget" [] [])) .nil,
+     .ite (.isC ub 22) (.assign "k" (.call (.var "ub" [.cls 22 [[.int]]]) "one" [] [])) .nil,
      .ite (.isC ub 22) .nil (.ite (.isNil (.var "ub" [.cls 5 [[.str]], .nil])) .nil
        (.assign "bs" (.var "ub" [.cls 5 [[.str]]]))),
      .ite (.isC ub 22) .nil (.assign "x" (.var "ub" [.nil])),
      -- (The superclass's test: everything but `nil` passes.)
-     .ite (.isC ub 5) (.assign "o" (.call (.var "ub" [.cls 22 [[.int]], .cls 5 [[.str]]]) "get" []))
+     .ite (.isC ub 5) (.assign "o" (.call (.var "ub" [.cls 22 [[.int]], .cls 5 [[.str]]]) "get" [] []))
        (.assign "x" (.var "ub" [.nil])),
-     .ite (.isC ub 5) (.assign "k" (.call (.var "ub" [.cls 22 [[.int]], .cls 5 [[.str]]]) "get" [])) .nil,
+     .ite (.isC ub 5) (.assign "k" (.call (.var "ub" [.cls 22 [[.int]], .cls 5 [[.str]]]) "get" [] [])) .nil,
      -- (An unrelated class: no value passes; the true side is dead.)
      .ite (.isC ub 1) .absurd .nil] (by simp)
   return .seq mk use
@@ -251,20 +274,20 @@ partial def genExpr : Nat → Gen Expr
          let l := Expr.while (← genTest d) (.ite (← genTest d) (.brk (← sub)) (← sub))
          return .seq (.assign x l) (.var x narrowed)),
        (1, do return .nxt (← sub)),
-       (2, do return .call (← sub) "get" []),
-       (1, do return .call (← sub) "set" [.str "t"]),
-       (1, do return .call (← sub) "put" [.int 1]),
-       (1, do return .call (← sub) "put" [.str "q"]),
-       (1, do return .call (← sub) "swap" []),
+       (2, do return .call (← sub) "get" [] []),
+       (1, do return .call (← sub) "set" [] [.str "t"]),
+       (1, do return .call (← sub) "put" [] [.int 1]),
+       (1, do return .call (← sub) "put" [] [.str "q"]),
+       (1, do return .call (← sub) "swap" [] []),
        -- Flows between the boxes: a `Box[Str]` into the `Box[Int]?` local,
        -- what a box gives into the `Int` local (the arguments' soundness).
        (2, do return .assign "bi" (← sub)),
        (2, do return .assign "ib" (← sub)),
-       (2, do return .assign "k" (.call (← sub) "get" [])),
-       (2, do return .callBlk (← sub) "each" [.int 3] ["k"] (← sub)),
+       (2, do return .assign "k" (.call (← sub) "get" [] [])),
+       (2, do return .callBlk (← sub) "each" [] [.int 3] ["k"] (← sub)),
        (2, do
          let body := Expr.seq (.ite (← genTest d) (.nxt (← sub)) .nil) (← sub)
-         return .callBlk (.new 1 [] [.int 1, .str "v"]) "sum" [.int 3] ["k"] body),
+         return .callBlk (.new 1 [] [.int 1, .str "v"]) "sum" [] [.int 3] ["k"] body),
        (1, pure (.raise (.str "boom"))),
        -- `rescue`, its exception in `ex` (this table has no `Exception`:
        -- any value is one), and `ensure`.
@@ -300,11 +323,11 @@ partial def genExpr : Nat → Gen Expr
        (2, pure (.seq (.assign "x" (.int 1)) (.seq (.assign "pf" (.lambda [] [("lk", [.int])] [.nil]
          (.seq (.assign "lk" (.var "x" [.int])) .nil))) (.seq (.assign "x" .nil)
          (.callProc (.var "pf" [.cls 18 [[.nil]]]) []))))),
-       (1, pure (.seq (.assign "x" (.int 1)) (.seq (.call (.var "y" [.cls 1 []]) "get" [])
+       (1, pure (.seq (.assign "x" (.int 1)) (.seq (.call (.var "y" [.cls 1 []]) "get" [] [])
          (.assign "k" (.var "x" [.int]))))),
        -- A block that changes `x` and raises, rescued by the method: `x`
        -- is not as the block's end has it.
-       (1, do return .seq (.assign "x" (.int 1)) (.seq (.callBlk (.new 1 [] [.int 1, .str "v"]) "safe_each" [.int 3] ["k"]
+       (1, do return .seq (.assign "x" (.int 1)) (.seq (.callBlk (.new 1 [] [.int 1, .str "v"]) "safe_each" [] [.int 3] ["k"]
          (.seq (.assign "x" .nil) (.seq (.raise (.str "boom")) (.assign "x" (.int 2)))))
          (.assign "x" (.var "x" [.int])))),
        (2, do return .prim "f" [] [] (← genTy)),
@@ -350,7 +373,7 @@ fitting arguments or not), uses of the object, in any order; most orders
 the checker rejects. -/
 partial def genInit : Nat → Gen Expr
   | 0 => Gen.elements [.nil, .setField "c" (.var "c" [.int]), .superInit 1 [.var "c" [.int], .str "s"],
-      .superInit 1 [.nil, .str "t"], .superInit 1 [.str "u"], .call .self "get" [], .self,
+      .superInit 1 [.nil, .str "t"], .superInit 1 [.str "u"], .call .self "get" [] [], .self,
       .field "c" [.int], .field "a" [.int, .nil]] (by simp)
   | d + 1 => do
     let sub := genInit d
@@ -359,7 +382,7 @@ partial def genInit : Nat → Gen Expr
        (4, do return .seq (← sub) (← sub)),
        (2, do return .ite (.prim "b" [] [] [.bool]) (← sub) (← sub)),
        (1, do return .while (.prim "b" [] [] [.bool]) (← sub)),
-       (1, do return .callBlk .self "each" [.int 1] ["k"] (← sub)),
+       (1, do return .callBlk .self "each" [] [.int 1] ["k"] (← sub)),
        (1, pure (.raise (.str "boom"))),
        (1, do return .ret (← sub))]
 
@@ -372,23 +395,23 @@ partial def genBox : Nat → Gen Expr
       [(3, pure (.assign "bi" (.new 5 [[.int]] [.int 1]))), (3, pure (.assign "bi" (.new 5 [[.str]] [.str "s"]))),
        (1, pure (.assign "bs" (.new 5 [[.str]] [.str "s"]))), (1, pure (.assign "bi" (.var "bs" [.cls 5 [[.str]]]))),
        (2, pure (.assign "ib" (.new 6 [] [.int 2]))), (2, pure (.assign "bi" (.var "ib" [.cls 6 []]))),
-       (3, pure (.assign "x" (.call (.var "bi" [.cls 5 [[.int]]]) "get" []))),
-       (1, pure (.assign "x" (.call (.var "ib" [.cls 6 []]) "get" []))),
+       (3, pure (.assign "x" (.call (.var "bi" [.cls 5 [[.int]]]) "get" [] []))),
+       (1, pure (.assign "x" (.call (.var "ib" [.cls 6 []]) "get" [] []))),
        -- `inc` on a `Box[Int]` and an `IntBox`; on a `Box[String]`
        -- (rejected: outside the method's bound).
-       (1, pure (.assign "x" (.call (.var "bi" [.cls 5 [[.int]]]) "inc" []))),
+       (1, pure (.assign "x" (.call (.var "bi" [.cls 5 [[.int]]]) "inc" [] []))),
        (3, pure (.seq (.assign "bi" (.new 5 [[.int]] [.int 1]))
-         (.assign "x" (.call (.var "bi" [.cls 5 [[.int]]]) "inc" [])))),
+         (.assign "x" (.call (.var "bi" [.cls 5 [[.int]]]) "inc" [] [])))),
        (2, pure (.ite (.isNil (.var "bi" [.cls 5 [[.int]], .nil])) .nil
-         (.assign "x" (.call (.var "bi" [.cls 5 [[.int]]]) "inc" [])))),
+         (.assign "x" (.call (.var "bi" [.cls 5 [[.int]]]) "inc" [] [])))),
        (2, pure (.seq (.assign "ib" (.new 6 [] [.int 2]))
-         (.assign "x" (.call (.var "ib" [.cls 6 []]) "inc" [])))),
-       (1, pure (.assign "x" (.call (.var "bs" [.cls 5 [[.str]]]) "inc" []))),
+         (.assign "x" (.call (.var "ib" [.cls 6 []]) "inc" [] [])))),
+       (1, pure (.assign "x" (.call (.var "bs" [.cls 5 [[.str]]]) "inc" [] []))),
        (3, pure (.seq (.assign "bs" (.new 5 [[.str]] [.str "s"]))
-         (.assign "x" (.call (.var "bs" [.cls 5 [[.str]]]) "inc" [])))),
-       (1, pure (.assign "x" (.call (.var "bi" [.cls 5 [[.int]]]) "put" [.int 3]))),
-       (1, pure (.call (.var "bs" [.cls 5 [[.str]]]) "put" [.str "q"])),
-       (1, pure (.call (.var "bs" [.cls 5 [[.str]]]) "put" [.int 1])),
+         (.assign "x" (.call (.var "bs" [.cls 5 [[.str]]]) "inc" [] [])))),
+       (1, pure (.assign "x" (.call (.var "bi" [.cls 5 [[.int]]]) "put" [] [.int 3]))),
+       (1, pure (.call (.var "bs" [.cls 5 [[.str]]]) "put" [] [.str "q"])),
+       (1, pure (.call (.var "bs" [.cls 5 [[.str]]]) "put" [] [.int 1])),
        (1, pure (.var "x" [.int, .nil])), (1, pure (.var "bi" [.cls 5 [[.int]], .nil])),
        -- A union call's table tested by the class alone (`genClassTest`).
        (2, genClassTest),
@@ -407,26 +430,26 @@ partial def genBox : Nat → Gen Expr
        (1, pure (.seq (.assign "oi" (.new 11 [] [.int 4]))
          (.seq (.assign "oi" (.prim "h" [] [] [.cls 8 [[.int]], .nil]))
            (.ite (.isC (.var "oi" [.cls 8 [[.int]], .nil]) 11)
-             (.assign "x" (.call (.var "oi" [.cls 11 []]) "get" [])) .nil)))),
+             (.assign "x" (.call (.var "oi" [.cls 11 []]) "get" [] [])) .nil)))),
        (1, pure (.assign "p" (.new 7 [[.int], [.str]] [.int 1, .str "a"]))),
-       (1, pure (.assign "p" (.call (.call (.var "p" [.cls 7 [[.int], [.str]]]) "swap" []) "swap" []))),
-       (1, pure (.assign "p" (.call (.var "p" [.cls 7 [[.int], [.str]]]) "swap" []))),
+       (1, pure (.assign "p" (.call (.call (.var "p" [.cls 7 [[.int], [.str]]]) "swap" [] []) "swap" [] []))),
+       (1, pure (.assign "p" (.call (.var "p" [.cls 7 [[.int], [.str]]]) "swap" [] []))),
        (1, pure (.ite (.isA (.var "bi" [.cls 5 [[.int]], .nil]) (.cls 6 []))
-         (.assign "x" (.call (.var "bi" [.cls 6 []]) "get" [])) .nil)),
+         (.assign "x" (.call (.var "bi" [.cls 6 []]) "get" [] [])) .nil)),
        (1, pure (.ite (.isNil (.var "bi" [.cls 5 [[.int]], .nil])) .nil
-         (.assign "x" (.call (.var "bi" [.cls 5 [[.int]]]) "get" [])))),
+         (.assign "x" (.call (.var "bi" [.cls 5 [[.int]]]) "get" [] [])))),
        -- Variance: an `OBox[Int]` read as an `OBox[Object]`; a `Cell[Int]`
        -- assigned where a `Cell[Object]` is (rejected unless the order is
        -- wrong), a `Str` set through it, the `Cell[Int]` read back.
        (2, pure (.assign "oi" (.new 8 [[.int]] [.int 1]))), (2, pure (.assign "oo" (.var "oi" [.cls 8 [[.int]], .nil]))),
        (1, pure (.assign "oo" (.new 8 [[.str]] [.str "o"]))),
        (2, pure (.ite (.isNil (.var "oi" [.cls 8 [[.int]], .nil])) .nil
-         (.assign "x" (.call (.var "oi" [.cls 8 [[.int]]]) "get" [])))),
+         (.assign "x" (.call (.var "oi" [.cls 8 [[.int]]]) "get" [] [])))),
        (2, pure (.assign "ci" (.new 9 [[.int]] [.int 1]))),
        (2, pure (.ite (.isNil (.var "co" [.cls 9 [[.cls 0 []]], .nil])) .nil
-         (.call (.var "co" [.cls 9 [[.cls 0 []]]]) "set" [.str "s"]))),
+         (.call (.var "co" [.cls 9 [[.cls 0 []]]]) "set" [] [.str "s"]))),
        (2, pure (.ite (.isNil (.var "ci" [.cls 9 [[.int]], .nil])) .nil
-         (.assign "x" (.call (.var "ci" [.cls 9 [[.int]]]) "get" []))))]
+         (.assign "x" (.call (.var "ci" [.cls 9 [[.int]]]) "get" [] []))))]
   | d + 1 => do
     let sub := genBox d
     Gen.frequency (pure .nil)
@@ -445,14 +468,14 @@ def varSteps : List Expr :=
   [.assign "ci" (.new 9 [[.int]] [.int 1]),
    .assign "co" (.var "ci" [.cls 9 [[.int]], .nil]),
    .ite (.isNil (.var "co" [.cls 9 [[.cls 0 []]], .nil])) .nil
-     (.call (.var "co" [.cls 9 [[.cls 0 []]]]) "set" [.str "s"]),
+     (.call (.var "co" [.cls 9 [[.cls 0 []]]]) "set" [] [.str "s"]),
    .ite (.isNil (.var "ci" [.cls 9 [[.int]], .nil])) .nil
-     (.assign "x" (.call (.var "ci" [.cls 9 [[.int]]]) "get" [])),
+     (.assign "x" (.call (.var "ci" [.cls 9 [[.int]]]) "get" [] [])),
    .assign "oi" (.new 8 [[.int]] [.int 1]),
    .assign "oo" (.var "oi" [.cls 8 [[.int]], .nil]),
    .assign "oi" (.var "oo" [.cls 8 [[.cls 0 []]], .nil]),
    .ite (.isNil (.var "oi" [.cls 8 [[.int]], .nil])) .nil
-     (.assign "x" (.call (.var "oi" [.cls 8 [[.int]]]) "get" [])),
+     (.assign "x" (.call (.var "oi" [.cls 8 [[.int]]]) "get" [] [])),
    -- Accepted writes and calls through wider views: a `Cell[Object]` set
    -- to a `Str`; an `OBox[Int]` or an `IntOBox` seen as an
    -- `OBox[Object]`, its `get` and `each` run there; a `Sink[Object]`
@@ -461,26 +484,26 @@ def varSteps : List Expr :=
    .assign "oo" (.new 11 [] [.int 3]),
    .assign "oi" (.new 11 [] [.int 4]),
    .ite (.isNil (.var "oo" [.cls 8 [[.cls 0 []]], .nil])) .nil
-     (.assign "o" (.call (.var "oo" [.cls 8 [[.cls 0 []]]]) "get" [])),
+     (.assign "o" (.call (.var "oo" [.cls 8 [[.cls 0 []]]]) "get" [] [])),
    .ite (.isNil (.var "oo" [.cls 8 [[.cls 0 []]], .nil])) .nil
-     (.callBlk (.var "oo" [.cls 8 [[.cls 0 []]]]) "each" [] ["o"] .nil),
+     (.callBlk (.var "oo" [.cls 8 [[.cls 0 []]]]) "each" [] [] ["o"] .nil),
    .ite (.isNil (.var "oi" [.cls 8 [[.int]], .nil])) .nil
-     (.callBlk (.var "oi" [.cls 8 [[.int]]]) "each" [] ["k"] (.assign "x" (.var "k" [.int]))),
+     (.callBlk (.var "oi" [.cls 8 [[.int]]]) "each" [] [] ["k"] (.assign "x" (.var "k" [.int]))),
    .assign "si" (.new 10 [[.cls 0 []]] []),
    .ite (.isNil (.var "si" [.cls 10 [[.int]], .nil])) .nil
-     (.call (.var "si" [.cls 10 [[.int]]]) "put" [.int 1]),
+     (.call (.var "si" [.cls 10 [[.int]]]) "put" [] [.int 1]),
    -- Bounds: an `AHold[B]` (B < A) and its `ag`; an `AHold[E]` (E is no
    -- `A`) made, which the bound check rejects, and its `ag`.
    .assign "ah" (.new 12 [[.cls 2 []]] [.new 2 [] [.nil, .str "w"]]),
    .ite (.isNil (.var "ah" [.cls 12 [[.cls 2 []]], .nil])) .nil
-     (.assign "x" (.call (.var "ah" [.cls 12 [[.cls 2 []]]]) "ag" [])),
+     (.assign "x" (.call (.var "ah" [.cls 12 [[.cls 2 []]]]) "ag" [] [])),
    .assign "ae" (.new 12 [[.cls 3 []]] [.new 3 [] []]),
    .ite (.isNil (.var "ae" [.cls 12 [[.cls 3 []]], .nil])) .nil
-     (.assign "x" (.call (.var "ae" [.cls 12 [[.cls 3 []]]]) "ag" [])),
+     (.assign "x" (.call (.var "ae" [.cls 12 [[.cls 3 []]]]) "ag" [] [])),
    -- `data`: `== nil` narrows a DPt (final), not a DEq (its own `==`).
    .assign "dp" (.new 13 [] [.int 2]),
    .ite (.eqNil (.var "dp" [.cls 13 [], .nil])) (.var "dp" [.nil])
-     (.assign "x" (.call (.var "dp" [.cls 13 []]) "n" [])),
+     (.assign "x" (.call (.var "dp" [.cls 13 []]) "n" [] [])),
    .assign "de" (.new 14 [] []),
    .ite (.eqNil (.var "de" [.cls 14 [], .nil])) (.var "de" [.nil]) .nil,
    -- `case/in` on an enum, as the translator writes it: covering both
@@ -500,7 +523,7 @@ def varSteps : List Expr :=
      (.ite (.isA (.var "sh" [.cls 15 []]) (.cls 17 [])) (.assign "x" (.int 0)) .absurd),
    .ite (.isA (.var "sh" [.cls 15 []]) (.cls 16 [])) (.assign "x" .nil) .absurd,
    .ite (.isA (.var "sh" [.cls 15 []]) (.cls 16 []))
-     (.seq (.assign "cc" (.var "sh" [.cls 16 []])) (.assign "x" (.call (.var "cc" [.cls 16 []]) "r" [])))
+     (.seq (.assign "cc" (.var "sh" [.cls 16 []])) (.assign "x" (.call (.var "cc" [.cls 16 []]) "r" [] [])))
      (.ite (.isA (.var "sh" [.cls 15 []]) (.cls 17 [])) .nil .absurd),
    -- Tests the run time decides on an array's elements (design §24): an
    -- `Arr[Int | Str] | A | nil` holding an array (known by any type below
@@ -537,6 +560,44 @@ def varSteps : List Expr :=
    .ite (.isNil (.var "ua" [.cls 20 [[.int, .str]], .cls 1 [], .nil])) .nil
      (.ite (.isA (.var "ua" [.cls 20 [[.int, .str]], .cls 1 []]) (.cls 20 [[.int]])) .nil
        (.assign "y" (.var "ua" [.cls 1 []])))]
+
+/-- Steps calling the methods with type parameters of their own, each
+right in any order. -/
+def tpSteps : List Expr :=
+  let bi : Expr := .var "bi" [.cls 5 [[.int]]]
+  let nb (e : Expr) : Expr := .ite (.isNil (.var "bi" [.cls 5 [[.int]], .nil])) .nil e
+  [.assign "bi" (.new 5 [[.int]] [.int 1]),
+   nb (.assign "x" (.call bi "idt" [[.int]] [.int 3])),
+   nb (.assign "x" (.call bi "idt" [[.int, .nil]] [.nil])),
+   nb (.assign "o" (.call bi "idt" [[.cls 5 [[.int]]]] [bi])),
+   nb (.assign "p" (.call bi "pairw" [[.str]] [.str "s"])),
+   .ite (.isNil (.var "p" [.cls 7 [[.int], [.str]], .nil])) .nil
+     (.assign "o" (.call (.var "p" [.cls 7 [[.int], [.str]]]) "swap" [] [])),
+   nb (.assign "oi" (.callBlk bi "mapb" [[.int]] [] ["k"] (.var "k" [.int]))),
+   nb (.assign "oo" (.callBlk bi "mapb" [[.cls 0 []]] [] ["k"] (.str "s"))),
+   .ite (.isNil (.var "oi" [.cls 8 [[.int]], .nil])) .nil
+     (.assign "x" (.call (.var "oi" [.cls 8 [[.int]]]) "get" [] [])),
+   .assign "y" (.new 2 [] [.nil, .str "w"]),
+   .assign "y" (.new 1 [] [.int 2, .str "w"]),
+   .ite (.isNil (.var "y" [.cls 1 [], .nil])) .nil
+     (.assign "x" (.call (.var "y" [.cls 1 []]) "aget" [[.cls 2 []]] [.new 2 [] [.int 1, .str "v"]])),
+   .ite (.isNil (.var "y" [.cls 1 [], .nil])) .nil
+     (.assign "x" (.call (.var "y" [.cls 1 []]) "aget" [[.cls 1 []]] [.var "y" [.cls 1 []]])),
+   .assign "e" (.new 3 [] []),
+   .ite (.isNil (.var "e" [.cls 3 [], .nil])) .nil
+     (.assign "o" (.call (.var "e" [.cls 3 []]) "deep" [[.int]] [.int 1, .int 1, .int 1])),
+   .ite (.isNil (.var "e" [.cls 3 [], .nil])) .nil
+     (.assign "o" (.call (.var "e" [.cls 3 []]) "deep" [[.cls 3 []]] [.var "e" [.cls 3 []], .int 1, .nil]))]
+
+/-- What those steps read, assigned (a local is read once assigned). -/
+def tpPre (use : Expr) : Expr :=
+  .seq (.assign "bi" (.new 5 [[.int]] [.int 1])) (.seq (.assign "y" (.new 2 [] [.nil, .str "w"]))
+    (.seq (.assign "e" (.new 3 [] [])) (.seq (.assign "p" .nil) (.seq (.assign "oi" .nil) use))))
+
+/-- `n` of those steps, in a random order. -/
+def genTpSeq : Nat → Gen Expr
+  | 0 => pure .nil
+  | n + 1 => do return .seq (← Gen.elements tpSteps (by simp [tpSteps])) (← genTpSeq n)
 
 /-- `n` steps of the variance scenario, in a random order. -/
 def genVarSeq : Nat → Gen Expr
@@ -584,9 +645,100 @@ def oracle : Oracle where
 
 def program (body : Expr) (init : Expr := .seq (.setField "c" (.var "c" [.int])) (.superInit 1 [.nil, .str "d"])) :
     Program :=
-  ⟨classes, methods ++ [⟨4, "initialize", [("c", [.int])], [.nil], none, [("c", [.int]), ("k", [.int])], init, none⟩,
-    ⟨4, "get", [], [.int], none, [], .field "c" [.int], none⟩],
-    ⟨0, "<main>", [], [.nil, .bool, .int, .str, .cls 0 []], none, locals, body, none⟩, [], [20, 21]⟩
+  ⟨classes, methods ++ [⟨4, "initialize", [("c", [.int])], [.nil], none, [("c", [.int]), ("k", [.int])], init, none, []⟩,
+    ⟨4, "get", [], [.int], none, [], .field "c" [.int], none, []⟩],
+    ⟨0, "<main>", [], [.nil, .bool, .int, .str, .cls 0 []], none, locals, body, none, []⟩, [], [20, 21]⟩
+
+/-! Methods with type parameters of their own (design §27): the shapes
+accepted, with what they give, and the ones refused. -/
+section OwnParams
+private def bi : Expr := .var "bi" [.cls 5 [[.int]]]
+private def tp (use : Expr) (extra : List Method := []) : Program :=
+  let P := program (tpPre use)
+  { P with methods := P.methods ++ extra }
+private def y : Expr := .var "y" [.cls 2 []]
+-- Every step of the scenario alone.
+#guard tpSteps.all fun st => (tp st).check
+-- `idt[Int](3)` is 3; `pairw[Str]` a `Pair[Int, Str]`; `mapb[Int]` an
+-- `OBox[Int]` of what the block gives.
+#guard (tp (.assign "k" (.call bi "idt" [[.int]] [.int 3]))).check
+#guard match run (tp (.assign "k" (.call bi "idt" [[.int]] [.int 3]))) oracle 100 with
+  | .ok (.int 3) _ => true | _ => false
+#guard (tp (.assign "p" (.call bi "pairw" [[.str]] [.str "s"]))).check
+#guard (tp (.seq (.assign "oi" (.callBlk bi "mapb" [[.int]] [] ["k"] (.int 9)))
+  (.assign "k" (.call (.var "oi" [.cls 8 [[.int]]]) "get" [] [])))).check
+#guard match run (tp (.seq (.assign "oi" (.callBlk bi "mapb" [[.int]] [] ["k"] (.int 9)))
+  (.assign "k" (.call (.var "oi" [.cls 8 [[.int]]]) "get" [] [])))) oracle 100 with
+  | .ok (.int 9) _ => true | _ => false
+-- The override runs, whatever the bound the call was checked with.
+#guard match run (tp (.assign "x" (.call (.var "y" [.cls 1 []]) "aget" [[.cls 2 []]] [y]))) oracle 100 with
+  | .ok (.int 5) _ => true | _ => false
+-- The call of itself at another type each time: accepted, and two
+-- calls deep it gives an `OBox[OBox[Int]]`; never stuck at any fuel.
+#guard (tp (.call (.var "e" [.cls 3 []]) "deep" [[.int]] [.int 1, .int 1, .int 1])).check
+#guard match run (tp (.call (.var "e" [.cls 3 []]) "deep" [[.int]] [.int 1, .int 1, .int 1])) oracle 100 with
+  | .ok (.obj l) s => s.hasType classes (.obj l) [.cls 8 [[.cls 8 [[.int]]]]]
+      && !s.hasType classes (.obj l) [.cls 8 [[.int]]]
+  | _ => false
+#guard (List.range 40).all fun fuel =>
+  match run (tp (.call (.var "e" [.cls 3 []]) "deep" [[.int]] [.int 1, .int 1, .int 1])) oracle fuel with
+  | .stuck => false | _ => true
+-- Another number of type arguments; one to a method that takes none.
+#guard !(tp (.call bi "idt" [] [.int 3])).check
+#guard !(tp (.call bi "idt" [[.int], [.int]] [.int 3])).check
+#guard !(tp (.call bi "get" [[.int]] [])).check
+-- A type argument out of its bound (also below a bound the override
+-- widens: the call is checked against the method the receiver's type has).
+#guard !(tp (.call (.var "y" [.cls 1 []]) "aget" [[.cls 3 []]] [.new 3 [] []])).check
+#guard !(tp (.call (.var "y" [.cls 1 []]) "aget" [[.int]] [.int 1])).check
+#guard (tp (.call y "aget" [[.int]] [.int 1])).check
+-- An argument, a result, not of the type argument's type.
+#guard !(tp (.call bi "idt" [[.int]] [.str "s"])).check
+#guard !(tp (.assign "k" (.call bi "idt" [[.int, .nil]] [.nil]))).check
+#guard !(tp (.assign "p" (.call bi "pairw" [[.int]] [.int 1]))).check
+#guard !(tp (.assign "oi" (.callBlk bi "mapb" [[.int]] [] ["k"] (.str "s")))).check
+-- A type argument naming a parameter where there is none.
+#guard !(tp (.call bi "idt" [[.param 0]] [.int 3])).check
+-- (That alone: nothing else of the call reads the type argument.)
+#guard !(tp (.callBlk bi "mapb" [[.param 0]] [] ["k"] (.prim "ab" [] [] []))).check
+#guard (tp (.callBlk bi "mapb" [[.int]] [] ["k"] (.prim "ab" [] [] []))).check
+-- A body using its parameter as a concrete type, either way.
+#guard !(tp .nil [⟨5, "bad", [("x", [.param 1])], [.int], none, [("x", [.param 1])], .var "x" [.param 1], none,
+  [[.cls 0 []]]⟩]).check
+#guard !(tp .nil [⟨5, "bad", [("x", [.param 1])], [.int], none, [("x", [.param 1])], .var "x" [.int], none,
+  [[.cls 0 []]]⟩]).check
+#guard !(tp .nil [⟨5, "bad", [("x", [.cls 0 []])], [.param 1], none, [("x", [.cls 0 []])], .var "x" [.cls 0 []], none,
+  [[.cls 0 []]]⟩]).check
+#guard !(tp .nil [⟨5, "bad", [("x", [.param 1])], [.param 0], none, [("x", [.param 1])], .var "x" [.param 1], none,
+  [[.cls 0 []]]⟩]).check
+-- (The same body with the right result type.)
+#guard (tp .nil [⟨5, "good", [("x", [.param 1])], [.param 1], none, [("x", [.param 1])], .var "x" [.param 1], none,
+  [[.cls 0 []]]⟩]).check
+-- A body passing its `U <: A` where a `B` is wanted: as a type argument
+-- bounded by `B`, as an argument typed by one.
+private def bget : Method :=
+  ⟨1, "bget", [("x", [.param 0])], [.int], none, [("x", [.param 0])], .int 1, none, [[.cls 2 []]]⟩
+#guard !(tp .nil [bget, ⟨1, "bad", [("x", [.param 0])], [.int], none, [("x", [.param 0])],
+  .call .self "bget" [[.param 0]] [.var "x" [.param 0]], none, [[.cls 1 []]]⟩]).check
+#guard !(tp .nil [bget, ⟨1, "bad", [("x", [.param 0])], [.int], none, [("x", [.param 0])],
+  .call .self "bget" [[.cls 2 []]] [.var "x" [.param 0]], none, [[.cls 1 []]]⟩]).check
+#guard (tp .nil [bget, ⟨1, "good", [("x", [.param 0])], [.int], none, [("x", [.param 0])],
+  .call .self "bget" [[.param 0]] [.var "x" [.param 0]], none, [[.cls 2 []]]⟩]).check
+-- An override with a narrower bound, with another number of parameters,
+-- with none.
+private def wide : Method :=
+  ⟨1, "wide", [("x", [.param 0])], [.int], none, [("x", [.param 0])], .int 1, none, [[.cls 0 []]]⟩
+#guard (tp .nil [wide, { wide with owner := 2 }]).check
+#guard !(tp .nil [wide, { wide with owner := 2, tparams := [[.cls 1 []]] }]).check
+#guard !(tp .nil [wide, { wide with owner := 2, tparams := [[.cls 0 []], [.cls 0 []]] }]).check
+#guard !(tp .nil [wide, ⟨2, "wide", [("x", [.cls 0 []])], [.int], none, [("x", [.cls 0 []])], .int 1, none, []⟩]).check
+-- A bound naming a parameter; `initialize`, `==` with parameters of
+-- their own.
+#guard !(tp .nil [⟨5, "bad", [("x", [.param 1])], [.int], none, [("x", [.param 1])], .int 1, none, [[.param 0]]⟩]).check
+#guard !(tp .nil [⟨3, "initialize", [], [.nil], none, [], .nil, none, [[.cls 0 []]]⟩]).check
+#guard !(tp .nil [⟨2, "==", [("o", [.nil, .bool, .cls 0 []])], [.bool], none, [("o", [.nil, .bool, .cls 0 []])],
+  .tru, none, [[.cls 0 []]]⟩]).check
+end OwnParams
 
 /-! The shapes of the test of the class alone above, each with the
 verdict it must get (the random run says only that none gets stuck): an
@@ -601,33 +753,33 @@ private def ubProg (use : Expr) : Program :=
     (.seq (.ite (.prim "b" [] [] [.bool]) (.assign "ub" (.var "bs" [.cls 5 [[.str]]]))
       (.assign "ub" (.new 22 [[.int]] [.int 1]))) use))
 -- `one` suits every `SBox`: accepted, and it runs.
-#guard (ubProg (.ite (.isC (.var "ub" ubT) 22) (.assign "k" (.call (.var "ub" ubMeet) "one" [])) .nil)).check
-#guard match run (ubProg (.ite (.isC (.var "ub" ubT) 22) (.assign "k" (.call (.var "ub" ubMeet) "one" [])) .nil))
+#guard (ubProg (.ite (.isC (.var "ub" ubT) 22) (.assign "k" (.call (.var "ub" ubMeet) "one" [] [])) .nil)).check
+#guard match run (ubProg (.ite (.isC (.var "ub" ubT) 22) (.assign "k" (.call (.var "ub" ubMeet) "one" [] [])) .nil))
     oracle 100 with
   | .ok (.int 1) _ => true | _ => false
 -- (The union is what the test sees: its narrowing to `SBox[Int]` alone
 -- by an assignment would make the read below right.)
 #guard (program (.seq (.assign "ub" (.new 22 [[.int]] [.int 1])) (.ite (.isC (.var "ub" ubT) 22)
-  (.assign "k" (.call (.var "ub" [.cls 22 [[.int]]]) "sget" [])) .nil))).check
+  (.assign "k" (.call (.var "ub" [.cls 22 [[.int]]]) "sget" [] [])) .nil))).check
 -- `sget` gives an `Int | Str`: not where an `Int` is wanted.
-#guard !(ubProg (.ite (.isC (.var "ub" ubT) 22) (.assign "k" (.call (.var "ub" ubMeet) "sget" [])) .nil)).check
-#guard (ubProg (.ite (.isC (.var "ub" ubT) 22) (.assign "o" (.call (.var "ub" ubMeet) "sget" [])) .nil)).check
+#guard !(ubProg (.ite (.isC (.var "ub" ubT) 22) (.assign "k" (.call (.var "ub" ubMeet) "sget" [] [])) .nil)).check
+#guard (ubProg (.ite (.isC (.var "ub" ubT) 22) (.assign "o" (.call (.var "ub" ubMeet) "sget" [] [])) .nil)).check
 -- The read as an `SBox[Int]` alone (what the test of `SBox[Int]` would
 -- have claimed): rejected, whichever method is called.
 #guard !(ubProg (.ite (.isC (.var "ub" ubT) 22)
-  (.assign "k" (.call (.var "ub" [.cls 22 [[.int]]]) "sget" [])) .nil)).check
+  (.assign "k" (.call (.var "ub" [.cls 22 [[.int]]]) "sget" [] [])) .nil)).check
 #guard !(ubProg (.ite (.isC (.var "ub" ubT) 22)
-  (.assign "k" (.call (.var "ub" [.cls 22 [[.int]]]) "one" [])) .nil)).check
+  (.assign "k" (.call (.var "ub" [.cls 22 [[.int]]]) "one" [] [])) .nil)).check
 -- The false side: a `Box[Str]` or `nil`, not `nil` alone.
 #guard (ubProg (.ite (.isC (.var "ub" ubT) 22) .nil (.ite (.isNil (.var "ub" [.cls 5 [[.str]], .nil])) .nil
   (.assign "bs" (.var "ub" [.cls 5 [[.str]]]))))).check
 #guard !(ubProg (.ite (.isC (.var "ub" ubT) 22) .nil (.assign "x" (.var "ub" [.nil])))).check
 -- The superclass's test: both members pass, `nil` is left.
 #guard (ubProg (.ite (.isC (.var "ub" ubT) 5)
-  (.assign "o" (.call (.var "ub" [.cls 22 [[.int]], .cls 5 [[.str]]]) "get" []))
+  (.assign "o" (.call (.var "ub" [.cls 22 [[.int]], .cls 5 [[.str]]]) "get" [] []))
   (.assign "x" (.var "ub" [.nil])))).check
 #guard !(ubProg (.ite (.isC (.var "ub" ubT) 5)
-  (.assign "k" (.call (.var "ub" [.cls 22 [[.int]], .cls 5 [[.str]]]) "get" [])) .nil)).check
+  (.assign "k" (.call (.var "ub" [.cls 22 [[.int]], .cls 5 [[.str]]]) "get" [] [])) .nil)).check
 -- An unrelated class: the true side is dead.
 #guard (ubProg (.ite (.isC (.var "ub" ubT) 1) .absurd .nil)).check
 -- `Object`, a class that is none, a generic class from `Object`: no test.
@@ -651,7 +803,7 @@ private def ubProg (use : Expr) : Program :=
 -- OBox[Int]`): itself.
 #guard (ubProg (.seq (.assign "oi" (.prim "h" [] [] [.cls 8 [[.int]], .nil]))
   (.ite (.isC (.var "oi" [.cls 8 [[.int]], .nil]) 11)
-    (.assign "x" (.call (.var "oi" [.cls 11 []]) "get" [])) .nil))).check
+    (.assign "x" (.call (.var "oi" [.cls 11 []]) "get" [] [])) .nil))).check
 
 /-! `meetAtom` on a table of its own: `C[T, U]`; `D[T] < C[T, T]`;
 `F[X, Y] < C[Y, X]`; `H[T, U] < C[T, Int]`; `I < C[Int, Str]`;

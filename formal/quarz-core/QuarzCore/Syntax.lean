@@ -36,11 +36,12 @@ inductive Expr where
   /-- `super(args)` in `initialize`: the `initialize` class `d` (the
   superclass) has, run on `self`, which assigns the inherited fields. -/
   | superInit (d : Nat) (args : List Expr)
-  /-- `recv.m(args)`. -/
-  | call (recv : Expr) (m : String) (args : List Expr)
+  /-- `recv.m(args)`. `targs`: the types the call gives the method's own
+  type parameters (`Method.tparams`), none for a method without. -/
+  | call (recv : Expr) (m : String) (targs : List Ty) (args : List Expr)
   /-- `recv.m(args) { |params| body }`: an anonymous block. Its parameters
   are locals of the method it is written in. -/
-  | callBlk (recv : Expr) (m : String) (args : List Expr) (params : List String) (body : Expr)
+  | callBlk (recv : Expr) (m : String) (targs : List Ty) (args : List Expr) (params : List String) (body : Expr)
   | yield (args : List Expr)
   /-- A call of a built-in method (a native): opaque, its arguments of at
   most the parameters' types, its result of type `ret`. It runs no user
@@ -119,9 +120,16 @@ structure Method where
   method: `extension Box[T <: Int]`). A call of the method checks them
   on the receiver's arguments (`Program.boundsOkAt`); the body assumes
   them (`Ctx.bounds`). `none`: the class's bounds. (These are
-  about the class's parameters only; a method's own type parameters,
-  when the model has them, get their bounds in a field of their own.) -/
+  about the class's parameters only; a method's own type parameters
+  have theirs in `tparams`.) -/
   bounds : Option (List Ty) := none
+  /-- The method's own type parameters (`def id[T](x: T) -> T`), each by
+  its upper bound (`Object` for none): numbered after its class's, the
+  `j`th is `.param (n + j)` in the signature and the body, `n` the
+  number of the owner class's parameters. A call gives a type for each
+  (`Expr.call`'s `targs`), within its bound; the body is checked once,
+  for any such types. -/
+  tparams : List Ty := []
   deriving Repr, Inhabited
 
 structure Program where

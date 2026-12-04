@@ -338,6 +338,21 @@ theorem Sat.implies (hwf : WfClasses P.classes) {Γ Δ : Env} (h : Sat P c Γ fr
 
 end
 
+/-- A class's own arguments, substituted with as many types and more
+after them: those types. -/
+theorem substArgs_selfArgs_append (ct : ClassTable) {k : Nat} {σ : List Ty} (ρ : List Ty)
+    (hl : σ.length = (((ct[k]?).map (·.params)).getD []).length) :
+    Ty.substArgs (σ ++ ρ) (ct.selfArgs k) = σ := by
+  apply List.ext_getElem?
+  intro i
+  rw [Ty.substArgs_getElem?]
+  simp only [ClassTable.selfArgs, List.getElem?_map, List.getElem?_range']
+  by_cases hi : i < σ.length
+  · have : i < (((ct[k]?).map (·.params)).getD []).length := hl ▸ hi
+    simp [this, Ty.subst, Atom.subst, List.getElem?_append_left hi, List.getElem?_eq_getElem hi]
+  · have : ¬ i < (((ct[k]?).map (·.params)).getD []).length := hl ▸ hi
+    simp [this, List.getElem?_eq_none_iff.mpr (by omega : σ.length ≤ i)]
+
 /-- A class's own parameters, given arguments, are those arguments. -/
 theorem substArgs_selfArgs (ct : ClassTable) {k : Nat} {σ : List Ty}
     (hl : σ.length = (((ct[k]?).map (·.params)).getD []).length) :

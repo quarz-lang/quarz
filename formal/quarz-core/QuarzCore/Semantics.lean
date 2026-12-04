@@ -85,8 +85,9 @@ structure Store where
   deriving Repr, Inhabited
 
 /-- A method's activation: its locals' locations, `self`, and the
-arguments `self`'s class gives the method's owner (what the owner's
-type parameters stand for here, closed), and the block it was given. -/
+arguments `self`'s class gives the method's owner followed by the
+call's type arguments (what the owner's type parameters and the
+method's own stand for here, closed), and the block it was given. -/
 structure Frame where
   vars : List (String × Nat)
   self : Value
@@ -254,14 +255,14 @@ def eval (P : Program) (orc : Oracle) : Nat → Frame → Store → Expr → Res
             | r => r
           | _, _ => .stuck
         | none => if vs.isEmpty then .ok .nil s else .stuck
-    | .call r m args => (eval P orc n fr s r).bind fun v s =>
+    | .call r m targs args => (eval P orc n fr s r).bind fun v s =>
       match evalArgs P orc n fr s args with
       | .other r => r
-      | .ok vs s => send P orc n s v m vs none
-    | .callBlk r m args ps body => (eval P orc n fr s r).bind fun v s =>
+      | .ok vs s => send P orc n s v m (Ty.substArgs fr.selfArgs targs) vs none
+    | .callBlk r m targs args ps body => (eval P orc n fr s r).bind fun v s =>
       match evalArgs P orc n fr s args with
       | .other r => r
-      | .ok vs s => send P orc n s v m vs (some (.mk fr.vars fr.self fr.selfArgs fr.blk ps body))
+      | .ok vs s => send P orc n s v m (Ty.substArgs fr.selfArgs targs) vs (some (.mk fr.vars fr.self fr.selfArgs fr.blk ps body))
     | .yield args => match evalArgs P orc n fr s args with
       | .other r => r
       | .ok vs s => match fr.blk with
@@ -377,17 +378,18 @@ def evalArgs (P : Program) (orc : Oracle) : Nat → Frame → Store → List Exp
 
 /-- Call method `m` on `recv`: the one its run-time class has (a value
 of a built-in class has none in v1). -/
-def send (P : Program) (orc : Oracle) : Nat → Store → Value → String → List Value → Option Closure → Result
-  | 0, _, _, _, _, _ => .timeout
-  | n + 1, s, recv, m, vs, blk =>
+def send (P : Program) (orc : Oracle) :
+    Nat → Store → Value → String → List Ty → List Value → Option Closure → Result
+  | 0, _, _, _, _, _, _ => .timeout
+  | n + 1, s, recv, m, targs, vs, blk =>
     match recv with
     | .obj l => match (s.objs[l]?).bind fun o => P.lookup o.cls m with
       | some mt =>
-        if vs.length != mt.params.length then .stuck else
+        if vs.length != mt.params.length || targs.length != mt.tparams.length then .stuck else
         let (s, vars) := s.alloc (mt.locals.map (·.1)) mt.body.procAssigned
         match bindAll s vars (mt.params.map (·.1)) vs with
         | some s =>
-          match eval P orc n ⟨vars, recv, s.argsFor P.classes l mt.owner, blk⟩ s mt.body with
+          match eval P orc n ⟨vars, recv, s.argsFor P.classes l mt.owner ++ targs, blk⟩ s mt.body with
           | .ok v s | .returned v s => .ok v s
           | .broke _ _ | .nexted _ _ => .stuck
           | r => r
@@ -454,7 +456,7 @@ def equal (P : Program) (orc : Oracle) : Nat → Store → Value → Value → R
   | n + 1, s, v, w =>
     match v with
     | .obj l => match (s.objs[l]?).bind fun o => P.lookup o.cls "==" with
-      | some _ => send P orc n s v "==" [w] none
+      | some _ => send P orc n s v "==" [] [w] none
       | none => .ok (.bool false) s
     | _ => .ok (.bool (v == w)) s
 

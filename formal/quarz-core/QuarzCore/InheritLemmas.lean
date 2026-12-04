@@ -115,8 +115,8 @@ theorem ancestors_nodup (hwf : WfClasses ct) : ∀ c, (ct.ancestors c).Nodup := 
 theorem Program.wfMethod_overrides {P : Program} {mt : Method} (h : P.wfMethod mt = true)
     (hi : mt.name ≠ "initialize") :
     ∀ d ∈ (P.classes.ancestors mt.owner).drop 1, ∀ sup,
-      P.lookupAt d ((P.classes.ancestorArgs mt.owner (P.classes.selfArgs mt.owner) d).getD [])
-        mt.name = some sup →
+      P.lookupAtWith d ((P.classes.ancestorArgs mt.owner (P.classes.selfArgs mt.owner) d).getD [])
+        mt.name (P.ownArgs mt) = some sup →
       P.overrides mt sup = true := by
   intro d hd sup hsup
   simp only [Program.wfMethod, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, List.all_eq_true] at h
@@ -128,6 +128,15 @@ theorem Program.wfMethod_pos {P : Program} {mt : Method} (h : P.wfMethod mt = tr
     (hi : mt.name ≠ "initialize") : P.methodPosOk mt = true := by
   simp only [Program.wfMethod, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
   exact (h.1.2.resolve_left hi).1
+
+/-- A method without own type parameters has no own arguments. -/
+theorem Program.ownArgs_nil {P : Program} {mt : Method} (h : mt.tparams = []) : P.ownArgs mt = [] := by
+  simp [Program.ownArgs, h]
+
+/-- `lookupAt` is `lookupAtWith` without type arguments. -/
+theorem Program.lookupAtWith_nil (P : Program) (c : Nat) (as : List Ty) (m : String) :
+    P.lookupAtWith c as m [] = P.lookupAt c as m := by
+  simp [Program.lookupAtWith, Program.lookupAt]
 
 theorem Program.lookup_spec {P : Program} {c : Nat} {m : String} {mt : Method}
     (h : P.lookup c m = some mt) :
@@ -207,14 +216,18 @@ theorem Program.lookupAt_none_iff {P : Program} (hwf : WfClasses P.classes) (k :
 one found, with the arguments the overriding method's class gives its
 owner, is what `wfMethod` compared). -/
 theorem Program.lookup_sub {P : Program} (hwf : WfClasses P.classes)
-    (hm : ∀ mt ∈ P.methods, P.wfMethod mt = true) {k rc : Nat} {m : String} {mt : Method}
+    (hm : ∀ mt ∈ P.methods, P.wfMethod mt = true) (htp : ∀ mt ∈ P.methods, P.wfTparams mt = true)
+    {k rc : Nat} {m : String} {mt : Method}
     (h : P.lookup k m = some mt) (hk : k ∈ P.classes.ancestors rc) (hi : m ≠ "initialize") :
     ∃ mt', P.lookup rc m = some mt' ∧ (mt' = mt ∨
       (P.overrides mt' (mt.inst ((P.classes.ancestorArgs mt'.owner (P.classes.selfArgs mt'.owner)
-        mt.owner).getD [])) = true ∧ mt.owner ∈ P.classes.ancestors mt'.owner)) := by
+        mt.owner).getD [] ++ P.ownArgs mt')) = true ∧ mt.owner ∈ P.classes.ancestors mt'.owner ∧
+        mt.tparams.length = mt'.tparams.length ∧
+        ∀ x ∈ mt.tparams.zip mt'.tparams, x.1.le P.classes [] x.2 = true)) := by
   obtain ⟨pre, hpre, _⟩ := ancestors_suffix hwf rc k hk
   have hnd := ancestors_nodup hwf rc
   have hspec := Program.lookup_spec h
+  have hlk := h
   unfold Program.lookup at h ⊢
   rw [hpre, List.findSome?_append]
   cases hp : pre.findSome? (fun d => P.methods.find? fun mt => mt.owner == d && mt.name == m) with
@@ -246,15 +259,21 @@ theorem Program.lookup_sub {P : Program} (hwf : WfClasses P.classes)
       obtain ⟨σo, hσo⟩ := ancestorArgs_of_mem hwf k σk mt.owner hspec.2.1
       have hcomp := ancestorArgs_trans hwf hσk hσo
       have := Program.wfMethod_overrides (hm mt' hmem) (by rw [hname]; exact hi) k
-        (by rw [hown]; exact hdrop) (mt.inst σo)
+        (by rw [hown]; exact hdrop) (mt.inst (σo ++ P.ownArgs mt'))
         (by
           rw [hname, hown, hσk]
-          simp only [Option.getD, Program.lookupAt]
+          simp only [Option.getD, Program.lookupAtWith]
           unfold Program.lookup
           rw [h]
           simp [hσo])
-      refine ⟨by rw [hown, hcomp]; simpa using this, ?_⟩
-      rw [hown]
-      exact ancestors_trans hwf e k mt.owner h1 hspec.2.1
+      refine ⟨by rw [hown, hcomp]; simpa using this, ?_, ?_⟩
+      · rw [hown]
+        exact ancestors_trans hwf e k mt.owner h1 hspec.2.1
+      · have ht := htp mt' hmem
+        simp only [Program.wfTparams, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, List.all_eq_true] at ht
+        have := (ht.1.resolve_left (by rw [hname]; exact hi)) k (by rw [hown]; exact hdrop)
+        rw [hname, hlk] at this
+        simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at this
+        exact ⟨this.1, fun x hx => this.2 x hx⟩
 
 end QuarzCore

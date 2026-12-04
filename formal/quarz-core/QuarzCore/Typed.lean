@@ -78,9 +78,10 @@ inductive Typed : Ctx → Env → Expr → Out → Prop where
   method, the arguments fitting each, no block expected; its type the
   union of their results. -/
   | call : Typed c Γ r o → o.out = some Δ → TypedArgs c Δ args (.live tys Δ') →
-      c.prog.resolve c.bounds o.ty m = some ms →
+      Ty.argsParamsBelow c.nparams targs = true →
+      c.prog.resolve c.bounds o.ty m targs = some ms →
       (ms.all fun mt => mt.block.isNone && argsOk c tys mt) = true →
-      Typed c Γ (.call r m args) (.plain (ms.flatMap (·.ret)) (c.afterCall Δ'))
+      Typed c Γ (.call r m targs args) (.plain (ms.flatMap (·.ret)) (c.afterCall Δ'))
   /-- A lambda: its body as a block of the method with its own locals,
   from the locals as declared; what it assigns is pinned (C1). -/
   | lambda : (!c.inInit && !c.inDefault) = true → c.prog.procClass ps.length = some k →
@@ -97,25 +98,26 @@ inductive Typed : Ctx → Env → Expr → Out → Prop where
   | callProcDeadRecv : Typed c Γ f o → o.out = none → Typed c Γ (.callProc f args) .dead
   | callProcDeadArgs : Typed c Γ f o → o.out = some Δ → TypedArgs c Δ args .dead →
       Typed c Γ (.callProc f args) .dead
-  | callDeadRecv : Typed c Γ r o → o.out = none → Typed c Γ (.call r m args) .dead
+  | callDeadRecv : Typed c Γ r o → o.out = none → Typed c Γ (.call r m targs args) .dead
   | callDeadArgs : Typed c Γ r o → o.out = some Δ → TypedArgs c Δ args .dead →
-      Typed c Γ (.call r m args) .dead
+      Typed c Γ (.call r m targs args) .dead
   /-- A call with a block: the methods all take the same anonymous block;
   its body, checked from `blockEnv` (it runs 0 or more times, during the
   call), gives at most the block's result; after the call, what held
   before it with what the block assigns un-narrowed (it may have stopped
   anywhere: an exception the method rescued). -/
   | callBlk : Typed c Γ r o → o.out = some Δ → TypedArgs c Δ args (.live tys Δ') →
-      c.prog.resolve c.bounds o.ty m = some ms → ms.head? = some m0 → m0.block = some sig →
+      Ty.argsParamsBelow c.nparams targs = true →
+      c.prog.resolve c.bounds o.ty m targs = some ms → ms.head? = some m0 → m0.block = some sig →
       (ms.all fun mt' => mt'.block == some sig && argsOk c tys mt') = true →
       blockParamsOk c ps sig = true →
       Typed { c with inBlock := true, loop := none, nextTy := some sig.ret } (blockEnv c Δ' ps sig body) body ob →
       ob.ty.le c.ct c.bounds sig.ret →
-      Typed c Γ (.callBlk r m args ps body) (.plain (ms.flatMap (·.ret))
+      Typed c Γ (.callBlk r m targs args ps body) (.plain (ms.flatMap (·.ret))
         (c.reset Δ' (ps ++ body.assigned ++ c.pinned)))
-  | callBlkDeadRecv : Typed c Γ r o → o.out = none → Typed c Γ (.callBlk r m args ps body) .dead
+  | callBlkDeadRecv : Typed c Γ r o → o.out = none → Typed c Γ (.callBlk r m targs args ps body) .dead
   | callBlkDeadArgs : Typed c Γ r o → o.out = some Δ → TypedArgs c Δ args .dead →
-      Typed c Γ (.callBlk r m args ps body) .dead
+      Typed c Γ (.callBlk r m targs args ps body) .dead
   | yield : c.meth.block = some sig → TypedArgs c Γ args (.live tys Δ) →
       tys.length = sig.params.length → ((tys.zip sig.params).all fun (t, u) => t.le c.ct c.bounds u) = true →
       Typed c Γ (.yield args) (.plain sig.ret (c.afterCall Δ))

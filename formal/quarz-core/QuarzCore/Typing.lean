@@ -113,12 +113,24 @@ namespace Ctx
 
 def ct (c : Ctx) : ClassTable := c.prog.classes
 
-/-- The bounds of the parameters of the method's class: what a value of
+/-- The bounds of the parameters of the method's class, then of the
+method's own (the class's padded with `Object` up to its parameters,
+when the method has some): what a value of
 one of them is (`T <: X`), where values flow (arguments, results,
 assignments). Narrowing compares without them. A method with bounds of
 its own (`Method.bounds`) is checked with those: every call of it has
 checked them on its receiver. -/
-def bounds (c : Ctx) : List Ty := c.meth.bounds.getD (c.ct.boundsOf c.meth.owner)
+def bounds (c : Ctx) : List Ty :=
+  let cb := c.meth.bounds.getD (c.ct.boundsOf c.meth.owner)
+  -- The method's own parameters are numbered after the class's
+  -- (`Method.tparams`): the class's bounds are filled to the class's
+  -- number of parameters (a missing bound is `Object`'s, `Ty.boundOf`).
+  if c.meth.tparams.isEmpty then cb
+  else cb ++ List.replicate ((c.ct.variances c.meth.owner).length - cb.length) [.cls 0 []] ++ c.meth.tparams
+
+/-- How many type parameters are in scope: the class's and the method's
+own. -/
+def nparams (c : Ctx) : Nat := (c.ct.selfArgs c.meth.owner).length + c.meth.tparams.length
 
 /-- `Σ(x)`: a local's declared type. -/
 def decl (c : Ctx) (x : String) : Option Ty := (c.meth.locals.find? (·.1 == x)).map (·.2)
@@ -195,8 +207,8 @@ def Expr.assigned : Expr → List String
   | .setField _ e | .ret e | .raise e | .brk e | .nxt e | .isNil e | .isA e _ | .isC e _ | .eqNil e | .neNil e
   | .eqTrue e | .eqFalse e | .not e => e.assigned
   | .new _ _ args | .superInit _ args | .yield args | .prim _ args _ _ => assignedArgs args
-  | .call r _ args => r.assigned ++ assignedArgs args
-  | .callBlk r _ args ps b => r.assigned ++ assignedArgs args ++ ps ++ b.assigned
+  | .call r _ _ args => r.assigned ++ assignedArgs args
+  | .callBlk r _ _ args ps b => r.assigned ++ assignedArgs args ++ ps ++ b.assigned
   | .seq a b | .while a b | .and a b | .or a b => a.assigned ++ b.assigned
   | .ite c t e => c.assigned ++ t.assigned ++ e.assigned
   | .rescue b x h els => b.assigned ++ x :: h.assigned ++ els.assigned
@@ -218,8 +230,8 @@ def Expr.procAssigned : Expr → List String
   | .assign _ e | .setField _ e | .ret e | .raise e | .brk e | .nxt e | .isNil e | .isA e _ | .isC e _ | .eqNil e | .neNil e
   | .eqTrue e | .eqFalse e | .not e => e.procAssigned
   | .new _ _ args | .superInit _ args | .yield args | .prim _ args _ _ => procArgs args
-  | .call r _ args | .callProc r args => r.procAssigned ++ procArgs args
-  | .callBlk r _ args _ b => r.procAssigned ++ procArgs args ++ b.procAssigned
+  | .call r _ _ args | .callProc r args => r.procAssigned ++ procArgs args
+  | .callBlk r _ _ args _ b => r.procAssigned ++ procArgs args ++ b.procAssigned
   | .seq a b | .while a b | .and a b | .or a b | .ensure a b => a.procAssigned ++ b.procAssigned
   | .ite c t e => c.procAssigned ++ t.procAssigned ++ e.procAssigned
   | .rescue b _ h els => b.procAssigned ++ h.procAssigned ++ els.procAssigned
@@ -275,7 +287,8 @@ def BlockSig.optLe (ct : ClassTable) : Option BlockSig → Option BlockSig → P
   | _, _ => False
 
 /-- A method's signature with its owner's parameters substituted (as a
-receiver of class `c` given `as` sees it). -/
+receiver of class `c` given `as` sees it), and its own after them when
+`as` goes on with a call's type arguments. -/
 def Method.inst (mt : Method) (as : List Ty) : Method :=
   { mt with
     params := mt.params.map fun (x, t) => (x, t.subst as),
@@ -286,6 +299,25 @@ def Method.inst (mt : Method) (as : List Ty) : Method :=
 receiver sees its signature. -/
 def Program.lookupAt (P : Program) (c : Nat) (as : List Ty) (m : String) : Option Method :=
   (P.lookup c m).bind fun mt => (P.classes.ancestorArgs c as mt.owner).map mt.inst
+
+/-- The same with `targs` for the method's own type parameters
+(`Method.tparams`), nothing asked of them. -/
+def Program.lookupAtWith (P : Program) (c : Nat) (as : List Ty) (m : String) (targs : List Ty) : Option Method :=
+  (P.lookup c m).bind fun mt => (P.classes.ancestorArgs c as mt.owner).map fun as' => mt.inst (as' ++ targs)
+
+/-- The same for a call giving `targs` to the method's own type
+parameters (`Method.tparams`): as many as it has, each within its
+bound (compared with the caller's bounds `κ`; the bounds are closed,
+`Program.wfTparams`), the signature instantiated with the owner's
+arguments and then `targs`. A method without own parameters called
+without type arguments: `lookupAt`. -/
+def Program.lookupAtT (P : Program) (κ : List Ty) (c : Nat) (as : List Ty) (m : String) (targs : List Ty) :
+    Option Method :=
+  (P.lookup c m).bind fun mt =>
+    if targs.length == mt.tparams.length &&
+        (targs.zip mt.tparams).all (fun (t, b) => t.le P.classes κ b) then
+      (P.classes.ancestorArgs c as mt.owner).map fun as' => mt.inst (as' ++ targs)
+    else none
 
 /-- Whether a receiver of class `c` given `as` may run the method `m`
 its class finds, as to that method's own bounds (`Method.bounds`): the
@@ -310,7 +342,8 @@ def Ty.expand (κ : List Ty) (t : Ty) : Ty := t.flatMap fun a => match a with
 
 /-- The methods a call of `m` on a receiver of type `t` may run, one per
 atom (each must be a class that has it: `nil` has no methods). -/
-def Program.resolve (P : Program) (κ : List Ty) (t : Ty) (m : String) : Option (List Method) :=
+def Program.resolve (P : Program) (κ : List Ty) (t : Ty) (m : String) (targs : List Ty := []) :
+    Option (List Method) :=
   -- `initialize` runs from `new` only: called again, it would assign a
   -- made object's immutable fields.
   if m == "initialize" then none else
@@ -320,7 +353,7 @@ def Program.resolve (P : Program) (κ : List Ty) (t : Ty) (m : String) : Option 
     -- methods in v1.
     -- A procedures' class has none either (its values are procedures).
     | .cls c as => if c == 0 || P.classes.kindOf c == .proc || P.classes.kindOf c == .builtin then none
-      else if P.boundsOkAt κ c as m then P.lookupAt c as m else none
+      else if P.boundsOkAt κ c as m then P.lookupAtT κ c as m targs else none
     | _ => none
 
 /-- Narrowing a path (design §2.1): `p` holds `t` where the test is
@@ -586,22 +619,24 @@ def blockParamsOk (c : Ctx) (ps : List String) (sig : BlockSig) : Bool :=
 
 /-- A built-in call's result of a built-in generic class `k[targs]`
 (design §14): as many arguments as `k`'s parameters, each naming only the
-class's own parameters and within its bound. It is what the checker asks
+parameters in scope (the class's and the method's own, `Ctx.nparams`)
+and within its bound. It is what the checker asks
 of the declaration; the proof no longer reads it (the type of the value
 such a call makes is the oracle's, `OracleTyOK`). -/
 def Ctx.builtinOk (c : Ctx) (ret : Ty) : Bool :=
   match ret with
   | [.cls k targs] => c.prog.classes.kindOf k != .builtin || match c.ct[k]? with
-    | some cl => targs.length == cl.params.length && Ty.argsParamsBelow c.selfArgs.length targs &&
+    | some cl => targs.length == cl.params.length && Ty.argsParamsBelow c.nparams targs &&
         (targs.zipIdx.all fun (t, i) => Ty.le c.ct c.bounds t (Ty.boundOf cl.bounds i))
     | none => false
   | _ => true
 
 /-- `k[targs]` is a class with as many parameters, each argument naming
-only the class's own parameters (no bounds yet). -/
+only the parameters in scope (the class's and the method's own,
+`Ctx.nparams`). -/
 def Ctx.argsWf (c : Ctx) (k : Nat) (targs : List Ty) : Bool :=
   match c.ct[k]? with
-  | some cl => targs.length == cl.params.length && Ty.argsParamsBelow c.selfArgs.length targs &&
+  | some cl => targs.length == cl.params.length && Ty.argsParamsBelow c.nparams targs &&
       -- Each argument within its parameter's bound.
       (targs.zipIdx.all fun (t, i) => t.le c.ct c.bounds (Ty.boundOf cl.bounds i)) &&
       -- No object is of an `enum` itself, nor of a procedures' class.
@@ -697,7 +732,7 @@ def check (c : Ctx) (Γ : Env) : Expr → Option Out
       | none =>
         guard tys.isEmpty
         some (.plain [.nil] (c.afterSuper (c.afterCall Δ)))
-  | .call r m args => do
+  | .call r m targs args => do
     let o ← check c Γ r
     match o.out with
     | none => some .dead
@@ -706,10 +741,11 @@ def check (c : Ctx) (Γ : Env) : Expr → Option Out
       | none => none
       | some .dead => some .dead
       | some (.live tys Δ') =>
-        let ms ← c.prog.resolve c.bounds o.ty m
+        guard (Ty.argsParamsBelow c.nparams targs)
+        let ms ← c.prog.resolve c.bounds o.ty m targs
         guard (ms.all fun mt => mt.block.isNone && argsOk c tys mt)
         some (.plain (ms.flatMap (·.ret)) (c.afterCall Δ'))
-  | .callBlk r m args ps body => do
+  | .callBlk r m targs args ps body => do
     let o ← check c Γ r
     match o.out with
     | none => some .dead
@@ -718,7 +754,8 @@ def check (c : Ctx) (Γ : Env) : Expr → Option Out
       | none => none
       | some .dead => some .dead
       | some (.live tys Δ') =>
-        let ms ← c.prog.resolve c.bounds o.ty m
+        guard (Ty.argsParamsBelow c.nparams targs)
+        let ms ← c.prog.resolve c.bounds o.ty m targs
         let mt ← ms.head?
         let sig ← mt.block
         guard (ms.all fun mt' => mt'.block == some sig && argsOk c tys mt')

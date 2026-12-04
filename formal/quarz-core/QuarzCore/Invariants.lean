@@ -124,15 +124,22 @@ def initW (c : Ctx) (fr : Frame) (l : Nat) : Prop :=
 /-- A frame of a method checked in `c`, its block aside: its locals'
 locations hold their declared types (with the frame's `selfArgs`
 substituted, `Λ` keeping the closed types), `self` an object whose
-class gives the method's owner the arguments `selfArgs`. -/
+class gives the method's owner the first of `selfArgs`, the class's
+(the rest are the call's type arguments). -/
 structure FrameCore (c : Ctx) (Λ : List Ty) (vars : List (String × Nat)) (me : Value)
     (sa : List Ty) (s : Store) : Prop where
   decls : ∀ x d, c.decl x = some d → ∃ l, lookupVar vars x = some l ∧ Λ[l]? = some (d.subst sa)
   inj : ∀ x y l, lookupVar vars x = some l → lookupVar vars y = some l → x = y
   inStore : ∀ x l, (x, l) ∈ vars → l < s.locs.length
-  self : c.inInit = false → s.hasTy P me [.cls c.meth.owner sa]
+  /-- `self` at the class's own arguments among the frame's (`sa` holds
+  after them the types of the method's own type parameters,
+  `Method.tparams`): what `sa` makes of the class's parameters. -/
+  self : c.inInit = false → s.hasTy P me [.cls c.meth.owner (Ty.substArgs sa c.selfArgs)]
   selfInit : c.inInit = true → InitSelf P c.meth.owner me s
-  selfObj : ∃ l, me = .obj l ∧ sa = s.argsFor P.classes l c.meth.owner
+  selfObj : ∃ l, me = .obj l ∧ Ty.substArgs sa c.selfArgs = s.argsFor P.classes l c.meth.owner
+  /-- In `initialize`, which has no type parameters of its own, the
+  frame's arguments are the class's alone. -/
+  saInit : c.inInit = true → Ty.substArgs sa c.selfArgs = sa
   closed : Ty.closedArgs sa = true
   /-- The arguments are within the method's class's bounds. -/
   bounded : ArgsIn P.classes c.bounds sa
@@ -247,6 +254,8 @@ structure WfProg : Prop where
       (mt.name = "initialize" → o.out.all (Ctx.allSet ⟨P, mt, false, false, none, none⟩ ·) = true)
   /-- What a method with bounds of its own must be (`Program.wfBounds`). -/
   bnds : ∀ mt ∈ P.methods, P.wfBounds mt = true
+  /-- A method's own type parameters (`Program.wfTparams`). -/
+  tps : ∀ mt ∈ P.methods, P.wfTparams mt = true
   inits : ∀ k, k < P.classes.length → P.wfInit k = true
   /-- Each field default, checked in its class's view of the fields. -/
   defaults : ∀ k, k < P.classes.length → ∀ j f d,
