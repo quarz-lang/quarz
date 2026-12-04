@@ -1562,12 +1562,13 @@ partial def callNodes : Json → List (Nat × Json × List Json)
   | .arr xs => xs.toList.flatMap callNodes
   | _ => []
 
-/-- `Tables.rangeReach` over every call of the program (its units and
-definitions), by the method the checker resolved it to; a call in a
-union call's table by each of its entries. -/
+/-- `Tables.rangeReach` over every call the tree holds, wherever it is
+(a unit's body, a definition, a constant's initializer, a field's
+default: the whole tree is walked, not a list of its sections), by the
+method the checker resolved it to; a call in a union call's table by
+each of its entries. -/
 def Tables.rangeReaches (T : Tables) (j : Json) : M (Option String) := do
-  for (id, recvJ, args) in callNodes ((j.getObjVal? "units").toOption.getD .null) ++
-      callNodes ((j.getObjVal? "definitions").toOption.getD .null) do
+  for (id, recvJ, args) in callNodes j do
     let mids := methodRefs ((T.calls.getObjVal? (toString id)).toOption.getD .null) ++
       methodRefs ((T.unionCalls.getObjVal? (toString id)).toOption.getD .null)
     for mid in mids.eraseDups do

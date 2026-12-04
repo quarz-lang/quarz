@@ -932,8 +932,9 @@ stricter, not unsound.
   a `<=>` written in Quarz (a program's, `Date`'s, `Decimal`'s) runs
   on, or with, a value of another class than its parameter's, and
   reads a field the value does not have. A program that can reach it
-  so is out of range (`targets/range_*_1413.qz`): a call the checker
-  resolved to `Range#include?` or `Range#===`, to `Enumerable#include?`
+  so is out of range (`targets/range_*_1413.qz`): a call, anywhere in
+  the tree (a constant's initializer and a field's default too), that
+  the checker resolved to `Range#include?` or `Range#===`, to `Enumerable#include?`
   or `Enumerable#member?`, or to `Object#===`, unless (the same forms
   in `corpus/range_tests.qz`)
   - the receiver is a range and the argument's type is its element
