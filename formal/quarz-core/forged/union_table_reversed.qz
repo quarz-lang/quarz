@@ -1,10 +1,13 @@
 # forge: table reverse
-# expect: disagrees
+# expect: out of range: a call of g on a union: a test the class does not decide
 # The table of a call on a union receiver in the opposite order, the
 # superclass's entry before its subclass's: an `S`, which is a
 # `P[String]`, would pass the test of `P` first and run `P`'s
-# extension's method typed at `P[Int]`. The model refuses the first
-# test: of an `S | P[Int]`, a value of class `P` need not be a `P[Int]`.
+# extension's method typed at `P[Int]`. The reversed table's first test,
+# `is_a?(P[Int])` of an `S | P[Int]`, is one the class does not decide,
+# which the translator asks the model's rule (`testable`) and puts out
+# of range (README): the forged tree must not agree. (As written, `S`
+# is tested first, which the class decides, and the program agrees.)
 class P[T]
   @v: T
   def initialize(@v: T); end
