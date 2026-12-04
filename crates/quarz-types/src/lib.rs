@@ -26,7 +26,8 @@ use quarz_syntax::ast::{Expr, ExprKind, Program};
 use quarz_syntax::{parse_with_bases, Diagnostic, SourceFile};
 
 pub use check::{
-    BlockPass, CallRecord, CallTarget, ConstTarget, Forward, Forwarded, Output, SelfOwner, VarRef,
+    BlockPass, CallRecord, CallTarget, ConstTarget, ErrorMark, Forward, Forwarded, Output,
+    SelfOwner, VarRef,
 };
 pub use declare::CogDecl;
 pub use load::{
@@ -442,7 +443,7 @@ impl Session {
         // (docs/14 §8), evaluated with it.
         self.checker.repl_unit = Some((file, base));
         self.checker.check_all(&[(file, refs)]);
-        if self.checker.error_count() == 0 {
+        if self.checker.error_mark().errors() == 0 {
             self.checker.eval_static_exprs(runner, &|f| f == file);
         }
         self.checker.repl_unit = None;
@@ -644,7 +645,7 @@ impl Session {
         // expressions too (docs/14 §8).
         self.checker.repl_unit = Some((1, base));
         self.checker.check_repl(1, &refs);
-        if self.checker.error_count() == 0 {
+        if self.checker.error_mark().errors() == 0 {
             self.checker.eval_static_exprs(runner, &|f| f == 1);
         }
         self.checker.repl_unit = None;
@@ -854,11 +855,14 @@ pub trait StaticHost {
     /// Before the first run: what every run may need checked (the field
     /// defaults, for constructions at compile time).
     fn prepare(&mut self);
-    /// The errors reported so far: a run is skipped when the checks it
+    /// Where the errors reported so far stand, wherever the checker holds
+    /// them (`Checker::error_mark`): a run is skipped when the checks it
     /// asked for added some.
-    fn error_count(&self) -> usize;
-    /// The errors reported after the first `n`, with their files.
-    fn errors_after(&self, n: usize) -> Vec<(u32, Diagnostic)>;
+    fn error_mark(&self) -> ErrorMark;
+    /// Whether an error was reported since `mark`.
+    fn errors_since(&self, mark: &ErrorMark) -> bool;
+    /// The errors reported since `mark`, with their files.
+    fn new_errors(&self, mark: &ErrorMark) -> Vec<(u32, Diagnostic)>;
     /// The `static` statements still to run (`World::static_stmts`
     /// indices), the running one included: the lowering reaches the
     /// methods of their classes, and of the classes under them, only
@@ -1652,7 +1656,7 @@ pub fn check_with_extra(
     checker.check_all(&to_check);
     // The `static(...)` expressions, of every file, read back or not
     // (docs/14 §8: their values are not kept by the cache).
-    if checker.error_count() == 0 {
+    if checker.error_mark().errors() == 0 {
         // Recomputed: a file read back brings the values of its last check.
         checker.out.static_values.clear();
         checker.eval_static_exprs(runner.as_deref_mut(), &|_| true);
@@ -1790,7 +1794,7 @@ pub fn check_with_extra(
                             // a doc example's).
                             checker.check_static_stmts(runner.as_deref_mut());
                             checker.check_all(&refs);
-                            if checker.error_count() == 0 {
+                            if checker.error_mark().errors() == 0 {
                                 checker.eval_static_exprs(runner, &|_| true);
                             }
                             diagnostics.append(&mut checker.take_diagnostics());

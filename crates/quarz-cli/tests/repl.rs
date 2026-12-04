@@ -60,6 +60,29 @@ fn a_constant_first_reached_from_a_block_keeps_its_refusal() {
     );
 }
 
+/// #1435: an input whose `static(...)` reaches a constant refused through
+/// `ambiguous` (an error reported once checking is done): the expression
+/// is not run, and the refusal is the input's one error.
+#[test]
+fn a_static_expression_does_not_run_past_a_refusal_held_aside() {
+    let (out, printed) = values(&[
+        "extension Array[T <: Int]",
+        "  def tag -> Int = sum",
+        "end",
+        "extension Array[T <: String]",
+        "  def tag -> Int = join.size",
+        "end",
+        "def pick(b: Bool) -> Array[Int] | Array[String] = b ? [1, 2] : [\"ab\", \"c\"]",
+        "K = pick(true).tag; A = [1].map { |v| static(K.to_s) }",
+    ]);
+    let last = out.last().unwrap();
+    assert!(
+        last.starts_with("error:") && last.contains("which `tag` to call"),
+        "{out:?}"
+    );
+    assert!(!printed.contains("raised"), "{printed}");
+}
+
 #[test]
 fn require_loads_libraries_once() {
     let (out, printed) = values(&[
