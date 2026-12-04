@@ -1184,6 +1184,13 @@ structure Scopes where
   /-- The names lambdas declare (their own): another lambda may use them
   again, the method or a block not. -/
   lambdaLocals : List String := []
+  /-- In a lambda made in a block run in place (a yielding method's, a
+  built-in's): the parameters and own locals of the blocks around it.
+  Quarz makes them anew at each run of the block, and a lambda keeps the
+  ones of the run that made it; the model's are locals of the method,
+  one cell each, which every run assigns (quarz#1494). A lambda that
+  reads or assigns one is out of range. -/
+  perRun : List String := []
 
 /-- Out of range: a name that is two locals for the Rust checker and one
 for the model, which declares a name once per method (docs/02 §6: a
@@ -1193,9 +1200,12 @@ declares a name where it is first written. -/
 partial def scopeWalk (inBlock : Bool) (e : Expr) : StateT Scopes M Unit := do
   let walk := scopeWalk inBlock
   match e with
+  | .var x _ =>
+    if (← get).perRun.contains x then throw s!"{x}: a block's own local or parameter read in a lambda made in the block"
   | .assign x v =>
     walk v
     let st ← get
+    if st.perRun.contains x then throw s!"{x}: a block's own local or parameter read in a lambda made in the block"
     if st.method.contains x || st.cur.contains x then return
     if st.blockLocals.contains x || st.params.contains x || st.lambdaLocals.contains x then
       throw s!"{x}: two locals for the Rust checker (a block's own, and another)"
@@ -1230,7 +1240,8 @@ partial def scopeWalk (inBlock : Bool) (e : Expr) : StateT Scopes M Unit := do
     -- body assigns it.)
     let closed := (st.blockLocals ++ st.params).filter fun x => !st.cur.contains x && !st.method.contains x
     let ((), inner) ← (scopeWalk false b).run
-      { method := ps.map (·.1), blockLocals := closed, lambdaLocals := st.lambdaLocals }
+      { method := ps.map (·.1), blockLocals := closed, lambdaLocals := st.lambdaLocals,
+        perRun := st.perRun ++ st.cur }
     set { st with lambdaLocals := (st.lambdaLocals ++ mine ++ inner.lambdaLocals).eraseDups }
   | .callProc f as => walk f; for a in as do walk a
   | .rescue b x h els =>
