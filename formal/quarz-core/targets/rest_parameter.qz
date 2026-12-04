@@ -1,0 +1,5 @@
+# expect: out of range: a parameter not positional
+# A rest parameter of a program's method: which methods it overrides or
+# implements is the checker's decision, which the tree does not give.
+def count(*xs: Int) -> Int = xs.size
+puts count(1, 2)

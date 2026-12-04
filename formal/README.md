@@ -482,8 +482,9 @@ stricter, not unsound.
   assigned on every path for the model, and such a program is out of
   range (`targets/case_when_cover_not_in_type.qz`). Out of range, each with a
   program in `targets/case_when_*.qz`: a class held in a value (it
-  may be a subclass, and the Rust checker removed the whole class
-  from what is left: quarz#1446) or in a constant that is not the
+  may be a subclass; the Rust checker removed the whole class from
+  what is left until quarz#1446's fix, and now refuses
+  `targets/case_when_class_value_1446.qz`) or in a constant that is not the
   class's own name; any item that is not a class constant or a
   literal (so no item assigns the subject, quarz#1447): a range, a
   regexp, a procedure, a symbol, an enum variant without fields (a
@@ -747,9 +748,18 @@ stricter, not unsound.
   checked file and one taken from the cache); an include whose module
   the class's `ancestors` does not list is out of range. Where two top-level extensions of a
   class each include a module with a method, the tree's order decides
-  (the first declared, quarz#1454). An abstract method declared in
-  front of an inherited implementation runs its stub in the model,
-  through an extension's include as through a class's own (quarz#1456).
+  (the first declared, quarz#1454). An abstract method is a method that
+  raises in the model, and an agreement says nothing of which method
+  runs for it: the checker decides that by type (`World::own_witness`),
+  the model by its lookup of the overload's name. Three shapes are
+  known where the model reaches the stub and Quarz runs a method
+  (quarz#1456): a module's abstract method declared in front of an
+  implementation farther up (through an extension's include as through
+  a class's own); a module's own method of a wider parameter type
+  beside its abstract one; an accessor as the implementation when the
+  name is overloaded elsewhere in the program. The stub has the
+  abstract method's signature, so the types the model checks callers
+  against are the ones Quarz uses.
   `xs == nil` of an array narrows nothing (a class atom is not final),
   stricter than the Rust checker.
   `Kernel.name(args)` is the built-in function, as `name(args)` on the
@@ -846,7 +856,15 @@ stricter, not unsound.
   names (a keyword-only parameter has its place, its name part of the
   method's signature), the ones a call leaves through the wrapper for
   the set it gives (`name@k<i..>`). Out of range: keyword arguments out
-  of their parameters' order or after a positional one, `**`.
+  of their parameters' order or after a positional one, `**`, keyword
+  arguments to a program's `new`.
+  A program's method with a rest parameter (`*xs: T`), and a splat
+  argument, are out of range: a rest takes any number of arguments, so
+  which methods such a method overrides or implements is the checker's
+  decision, which the tree does not yet give (quarz#1485 is one case
+  where the recorded target is not the method that runs). A built-in
+  method's rest after fixed parameters takes the arguments past them,
+  each of its element type.
   `super` outside `initialize` calls the method the checker resolved it
   to by an alias in its class that nothing overrides (`name@of<id>`):
   statically, as Quarz's `super` (design §20); a bare one passes the

@@ -1,0 +1,5 @@
+# A built-in method with fixed parameters before its rest.
+printf("%d %d\n", 1, 2)
+s = format("%d-%s", 1, "a")
+puts s
+puts format("%s", 1)
