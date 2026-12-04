@@ -82,8 +82,9 @@ inductive Expr where
   | isA (e : Expr) (a : Atom)
   /-- The test of the class alone that the run time makes for an entry of
   a union call's table (quarz#1344; design §28): whether `e`'s value is
-  an object of class `d` or of one below it. No program writes it; the
-  translator does, for the table the checker recorded. There is nothing
+  an object of class `d` or of one below it. No program writes it: it
+  is for the translator to write for the table the checker recorded
+  (which it does not do yet: it still writes `isA`). There is nothing
   for the checker to allow: what the test tells is what the class tells
   (`meetCls`). -/
   | isC (e : Expr) (d : Nat)

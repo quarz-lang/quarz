@@ -452,16 +452,18 @@ below its class `c`, `d` with the arguments that make it a `c` with the
 atom's (`Q[String]` for a `P[String]`, `class Q[T] < P[T]`): each of
 `d`'s parameters read off the first of `c`'s arguments that `d` passes
 it to as it is, `c`'s parameters all invariant (so a `d` that is a
-`c[bs]` has those arguments, up to `≤` both ways); nothing if the
-classes are unrelated or the atom is a value class's (no such value).
-`none` where the arguments are not found so (a parameter of `d` that `c`
-does not get as it is, a variant parameter of `c`), and for a type
+`c[bs]` has those arguments, up to `≤` both ways), or `d` itself if it
+has no parameters; nothing if the classes are unrelated or the atom is
+a value class's (no such value). `none` where the arguments are not
+found so (a parameter of `d` that `c` does not get as it is, a variant
+parameter of `c` under a `d` with parameters), and for a type
 parameter. -/
 def meetAtom (ct : ClassTable) (d : Nat) : Atom → Option Ty
   | .cls c bs =>
     if ct.subclass c d then some [.cls c bs]
     else if ct.subclass d c then
-      if (ct.variances c).all (fun v => match v with | .inv => true | _ => false) then
+      if (ct.variances d).isEmpty ||
+          (ct.variances c).all (fun v => match v with | .inv => true | _ => false) then
         (ct.ancestorArgs d (ct.selfArgs d) c).bind fun ps =>
           let arg : Nat → Option Ty := fun i => (ps.findIdx? fun p => decide (p = [.param i])).bind (bs[·]?)
           if (List.range (ct.variances d).length).all (fun i => (arg i).isSome) then

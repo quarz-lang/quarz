@@ -152,12 +152,13 @@ is below its class `c`, `d` with the arguments that make it that `c`
 (`Q[String]` for a `P[String]`, `class Q[T] < P[T]`: each parameter of
 `d` read off the first argument of `c` that `d` passes it to as it is,
 `c`'s parameters being invariant, so that a `d` that is a `c[args]` has
-those arguments up to `≤` both ways); nothing if the classes are
+those arguments up to `≤` both ways; a `d` without parameters is
+itself, whatever `c`'s are); nothing if the classes are
 unrelated or the atom is a value class's (one inheritance chain: a
 value's class is below two classes only if one is below the other).
 The form is refused where the meet is not found so: a type parameter
-among the atoms, a variant parameter of `c`, a parameter of `d` that
-`c` does not get as it is (`class D[T, U] < C[T]`, `class X[T] <
+among the atoms, a variant parameter of `c` under a `d` with
+parameters, a parameter of `d` that `c` does not get as it is (`class D[T, U] < C[T]`, `class X[T] <
 Box[T?]`). Where it is false, the atoms whose class is not below `d`
 are left. So of a `Q[Int] | P[String]` tested against `Q`, the value is
 a `Q[Int] | Q[String]`: a call there is checked for both, which a

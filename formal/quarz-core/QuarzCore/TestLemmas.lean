@@ -805,7 +805,8 @@ atom `c[bs]` of the static type, is of that atom if `c` is below `d`;
 if `d` is below `c`, what `d` gives `c` is what the value's class gives
 `c` through `d` (`ancestorArgs_through`), so, `c`'s parameters being
 invariant, the value's arguments at `d` are, up to `≤` both ways, the
-ones `meetAtom` reads off `bs`. One inheritance chain (`ancestors_total`)
+ones `meetAtom` reads off `bs` (a `d` without parameters has none to
+read). One inheritance chain (`ancestors_total`)
 leaves no third case: a value's class is below both `c` and `d` only if
 one is below the other. -/
 
@@ -924,6 +925,11 @@ theorem hasTy_meetCls_subst (hwf : WfClasses P.classes) {Λ : List Ty} {s : Stor
           cases hv : (P.classes.variances c)[j]? with
           | none => rfl
           | some w =>
+            have hne : (P.classes.variances d).isEmpty = false := by
+              cases hvd : P.classes.variances d with
+              | nil => rw [hvd] at hi; simp at hi
+              | cons _ _ => rfl
+            rw [hne, Bool.false_or] at hinv
             have := List.all_eq_true.mp hinv w (List.mem_of_getElem? hv)
             cases w <;> simp_all
         rw [hvj] at hle

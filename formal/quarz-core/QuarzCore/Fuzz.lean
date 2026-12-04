@@ -340,7 +340,7 @@ partial def genTest (d : Nat) : Gen Expr := do
     [(2, pure r), (2, pure (.isNil r)), (2, do return .isA r (← genAtom)), (2, pure (.eqNil r)),
      -- A test of the class alone (of `Object`, of a class that is none:
      -- rejected).
-     (1, do return .isC r (← Gen.elements [0, 1, 2, 5, 6, 15, 16, 20, 22, 40] (by decide))),
+     (1, do return .isC r (← Gen.elements [0, 1, 2, 5, 6, 11, 15, 16, 20, 21, 22, 40] (by decide))),
      (1, pure (.neNil r)), (1, pure (.eqTrue r)), (1, pure (.eqFalse r)),
      (2, do return .not (← genTest d)), (1, do return .and (← genTest d) (← genTest d)),
      (1, do return .or (← genTest d) (← genTest d)), (1, genExpr d)]
@@ -396,11 +396,17 @@ partial def genBox : Nat → Gen Expr
        -- class (rejected). Of an array or an `A`: the array is dropped.
        (1, pure (.seq (.assign "y" (.new 2 [] [.nil, .str "w"])) (.seq (.assign "o" (.var "y" [.cls 0 []]))
          (.ite (.isC (.var "o" [.cls 0 []]) 1) (.assign "y" (.var "o" [.cls 1 []])) .nil)))),
-       (1, pure (.seq (.assign "bi" (.new 5 [[.int]] [.int 1])) (.seq (.assign "o" (.var "bi" [.cls 0 []]))
-         (.ite (.isC (.var "o" [.cls 0 []]) 5) (.assign "bi" (.var "o" [.cls 5 [[.int]]])) .nil)))),
-       (1, pure (.seq (.assign "ua" (.prim "arr" [] [] [.cls 20 [[.int, .str]]]))
-         (.ite (.isC (.var "ua" [.cls 20 [[.int, .str]], .cls 1 [], .nil]) 1)
-           (.assign "y" (.var "ua" [.cls 1 []])) (.var "ua" [.cls 20 [[.int, .str]], .nil])))),
+       -- (The union from a built-in call: an assignment of an array
+       -- would narrow the local to it. An `IntOBox` of an `OBox[Int]`,
+       -- a class without parameters below a covariant one.)
+       (1, pure (.seq (.assign "y" (.new 2 [] [.nil, .str "w"]))
+         (.seq (.assign "ua" (.prim "h" [] [] [.cls 20 [[.int, .str]], .cls 1 [], .nil]))
+           (.ite (.isC (.var "ua" [.cls 20 [[.int, .str]], .cls 1 [], .nil]) 1)
+             (.assign "y" (.var "ua" [.cls 1 []])) (.var "ua" [.cls 20 [[.int, .str]], .nil]))))),
+       (1, pure (.seq (.assign "oi" (.new 11 [] [.int 4]))
+         (.seq (.assign "oi" (.prim "h" [] [] [.cls 8 [[.int]], .nil]))
+           (.ite (.isC (.var "oi" [.cls 8 [[.int]], .nil]) 11)
+             (.assign "x" (.call (.var "oi" [.cls 11 []]) "get" [])) .nil)))),
        (1, pure (.assign "p" (.new 7 [[.int], [.str]] [.int 1, .str "a"]))),
        (1, pure (.assign "p" (.call (.call (.var "p" [.cls 7 [[.int], [.str]]]) "swap" []) "swap" []))),
        (1, pure (.assign "p" (.call (.var "p" [.cls 7 [[.int], [.str]]]) "swap" []))),
@@ -628,6 +634,54 @@ private def ubProg (use : Expr) : Program :=
   (.isC (.var "o" [.cls 0 []]) 5)))).check
 #guard (ubProg (.seq (.assign "y" (.new 2 [] [.nil, .str "w"])) (.seq (.assign "o" (.var "y" [.cls 0 []]))
   (.ite (.isC (.var "o" [.cls 0 []]) 1) (.assign "y" (.var "o" [.cls 1 []])) .nil)))).check
+-- An array or an `A`, tested against `A`: the array is dropped (the true
+-- side read as an `A`), and left on the false side.
+#guard (ubProg (.seq (.assign "ua" (.prim "h" [] [] [.cls 20 [[.int, .str]], .cls 1 [], .nil]))
+  (.ite (.isC (.var "ua" [.cls 20 [[.int, .str]], .cls 1 [], .nil]) 1)
+    (.assign "y" (.var "ua" [.cls 1 []])) (.var "ua" [.cls 20 [[.int, .str]], .nil])))).check
+#guard !(ubProg (.seq (.assign "ua" (.prim "h" [] [] [.cls 20 [[.int, .str]], .cls 1 [], .nil]))
+  (.ite (.isC (.var "ua" [.cls 20 [[.int, .str]], .cls 1 [], .nil]) 1) .absurd .nil))).check
+-- A class without parameters below a covariant one (`IntOBox <
+-- OBox[Int]`): itself.
+#guard (ubProg (.seq (.assign "oi" (.prim "h" [] [] [.cls 8 [[.int]], .nil]))
+  (.ite (.isC (.var "oi" [.cls 8 [[.int]], .nil]) 11)
+    (.assign "x" (.call (.var "oi" [.cls 11 []]) "get" [])) .nil))).check
+
+/-! `meetAtom` on a table of its own: `C[T, U]`; `D[T] < C[T, T]`;
+`F[X, Y] < C[Y, X]`; `H[T, U] < C[T, Int]`; `I < C[Int, Str]`;
+`K[T] < C[T?, T]`; `O[out T]`; `M[T] < O[T]`; `N < O[Int]`. -/
+private def mt : ClassTable :=
+  [⟨"Object", none, [], [], [], [], .cls⟩,
+   ⟨"C", some 0, [], [.inv, .inv], [], [], .cls⟩,
+   ⟨"D", some 1, [], [.inv], [[.param 0], [.param 0]], [], .cls⟩,
+   ⟨"F", some 1, [], [.inv, .inv], [[.param 1], [.param 0]], [], .cls⟩,
+   ⟨"H", some 1, [], [.inv, .inv], [[.param 0], [.int]], [], .cls⟩,
+   ⟨"I", some 1, [], [], [[.int], [.str]], [], .cls⟩,
+   ⟨"K", some 1, [], [.inv], [[.param 0, .nil], [.param 0]], [], .cls⟩,
+   ⟨"O", some 0, [], [.co], [], [], .cls⟩,
+   ⟨"M", some 7, [], [.inv], [[.param 0]], [], .cls⟩,
+   ⟨"N", some 7, [], [], [[.int]], [], .cls⟩]
+-- The first argument that is the parameter as it is; a permutation.
+#guard meetAtom mt 2 (.cls 1 [[.int], [.str]]) == some [.cls 2 [[.int]]]
+#guard meetAtom mt 3 (.cls 1 [[.int], [.str]]) == some [.cls 3 [[.str], [.int]]]
+#guard meetAtom mt 6 (.cls 1 [[.int, .nil], [.str]]) == some [.cls 6 [[.str]]]
+-- A parameter the class above does not get: no meet.
+#guard meetAtom mt 4 (.cls 1 [[.int], [.int]]) == none
+-- No parameters: the class itself, whatever the arguments above (also
+-- below a covariant class).
+#guard meetAtom mt 5 (.cls 1 [[.str], [.str]]) == some [.cls 5 []]
+#guard meetAtom mt 9 (.cls 7 [[.cls 0 []]]) == some [.cls 9 []]
+-- With parameters below a covariant class: no meet.
+#guard meetAtom mt 8 (.cls 7 [[.int]]) == none
+-- From `Object`: a class without parameters only. A class below the
+-- tested one is kept; an unrelated one, a value class's, dropped; a
+-- type parameter has none.
+#guard meetAtom mt 5 (.cls 0 []) == some [.cls 5 []]
+#guard meetAtom mt 2 (.cls 0 []) == none
+#guard meetAtom mt 1 (.cls 2 [[.int]]) == some [.cls 2 [[.int]]]
+#guard meetAtom mt 7 (.cls 2 [[.int]]) == some []
+#guard meetAtom mt 2 .int == some []
+#guard meetAtom mt 2 (.param 0) == none
 end ClassTest
 
 end QuarzCore.Fuzz
