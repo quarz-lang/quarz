@@ -1,0 +1,15 @@
+# expect: out of range: an extension's method who beside its include of a module with one
+# An extension's own method named like a method of the module it
+# includes is the class's witness for it at run time: a call through
+# the module runs the extension's (2 here), not the module's.
+module X
+  def who -> Int = 1
+end
+class C
+end
+extension C
+  include X
+  def who -> Int = 2
+end
+def f(x: X) -> Int = x.who
+puts f(C.new)

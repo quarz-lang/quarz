@@ -3943,11 +3943,12 @@ def program (j : Json) : M Program := do
   -- everywhere: the module's copy goes where the checker's `ancestors`
   -- has it, as an own include's does. In range: an extension without type
   -- parameters, declared at a file's top level (the tree's `module`,
-  -- format 11: one in a module's body is active under `using` only, while
-  -- the run time's `is_a?` sees its module everywhere, quarz#1455; and the
-  -- tree's `ancestors` has its module or not by the `using`s of the top
-  -- level), of a program's class, including a program's module without
-  -- arguments, which the class's `ancestors` then lists.
+  -- format 11: one in a module's body is active under `using` only, and
+  -- its module is not in the order of dispatch, while the run time's
+  -- `is_a?` sees it everywhere, quarz#1455), of a program's class,
+  -- including a program's module without arguments, which the class's
+  -- `ancestors` (the order of dispatch) then lists. (Its own methods
+  -- beside the include: below.)
   for e in ← arr (← field j "extensions") do
     if files.contains (← nat (← field e "file")) && !(← arr (← field e "includes")).isEmpty then
       unless (← arr (← field e "type_params")).isEmpty do throw "an include in an extension with type parameters"
@@ -4085,6 +4086,22 @@ def program (j : Json) : M Program := do
     if (← field m "extension") == .null then continue
     let n ← str (← field m "name")
     let target ← nat (← field m "owner")
+    -- (And one named like a method, abstract or not, of a module its own
+    -- extension includes, or of a module that one includes: the run time
+    -- takes it as the class's witness for the module's, so a call
+    -- through the module runs it, where the model would run the
+    -- module's.)
+    let eid ← nat (← field m "extension")
+    for e in ← arr (← field j "extensions") do
+      unless (← nat (← field e "id")) == eid do continue
+      for i in ← arr (← field e "includes") do
+        let some ij := classes.find? fun x => (x.getObjValAs? Nat "id").toOption == (i.getObjValAs? Nat "id").toOption
+          | throw "an extension's include of a type not a class"
+        for a in ← arr (← field ij "ancestors") do
+          let some aj := classes.find? fun x => (x.getObjValAs? Nat "id").toOption == (a.getObjValAs? Nat "id").toOption
+            | continue
+          if (← (← arr (← field aj "method_names")).toList.anyM fun x => do pure ((← str x) == n)) then
+            throw s!"an extension's method {n} beside its include of a module with one"
     for c in user do
       let chain ← (← arr (← field c "ancestors")).toList.mapM fun a => do nat (← field a "id")
       unless chain.contains target do continue

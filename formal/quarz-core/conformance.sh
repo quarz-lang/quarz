@@ -108,7 +108,7 @@ echo "forged: $forged trees answer as expected"
 # runs (a module an extension includes among them), and which
 # `initialize` a `super` reaches.
 runs() { # DIR table|any: prints how many cases ran as the model's
-  local n=0 tmp f e tree m r
+  n=0 # (run in a subshell, by `$(…)`: the names are its own)
   tmp=$(mktemp -d)
   for f in "$here/$1"/*.qz; do
     [ -e "$f" ] || continue

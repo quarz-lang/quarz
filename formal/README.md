@@ -670,7 +670,10 @@ stricter, not unsound.
   is copied into each class that includes it: the copy, a class of the
   model with the class's parameters and no fields, goes between the
   class and its superclass, in the order of the checker's linearization
-  (the tree's `ancestors`, format 8), so a call dispatches as Quarz's
+  (the tree's `ancestors`, format 8; since format 11 the checker's
+  order of dispatch by name, `View::Lookup`: what a call on an object
+  of the class looks through at run time, whichever extensions are
+  active where the program is read), so a call dispatches as Quarz's
   does. A copy is not the Rust checker's view of the module: its
   `self` is below the including class's superclass and the copies of
   the modules included before it, so a body calling a method of those
@@ -723,11 +726,23 @@ stricter, not unsound.
   of a superclass whose method it cannot override is a disagreement
   (`forged/extension_include_moved.qz`). Out of range: an extension in
   a module's body (the tree's `module`, format 11: it is active under
-  `using` only, the tree's `ancestors` has its module or not by the
-  top level's `using`s, and the run time's `is_a?` sees the module
-  everywhere, quarz#1455); a conditional extension's include (it takes
-  no part in dynamic dispatch); one on a class not the program's; one
-  of a generic or prelude module. Where two top-level extensions of a
+  `using` only, its module is not in the order of dispatch, and the
+  run time's `is_a?` sees the module everywhere, quarz#1455; a library
+  cog's top-level extension, declared in its root module, counts as
+  one); an extension with type parameters,
+  conditional or not (a conditional one's include takes no part in
+  dynamic dispatch); one on a class not the program's, or on an enum or
+  a variant; one of a generic or prelude module; an extension's own
+  method named like a method, abstract or not, of a module the same
+  extension includes or of a module that one includes (the run time
+  takes it as the class's witness, so a call through the module runs
+  it, where the model would run the module's). The tree's `ancestors`
+  are the checker's order of dispatch by name (`View::Lookup`, format
+  11: own includes and top-level unconditional extensions' modules,
+  whichever extensions are active; before, the static view, which read
+  the set active when the tree was printed and so differed between a
+  checked file and one taken from the cache); an include whose module
+  the class's `ancestors` does not list is out of range. Where two top-level extensions of a
   class each include a module with a method, the tree's order decides
   (the first declared, quarz#1454). An abstract method declared in
   front of an inherited implementation runs its stub in the model,

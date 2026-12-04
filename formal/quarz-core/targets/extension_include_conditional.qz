@@ -1,5 +1,6 @@
 # expect: out of range: an include in an extension with type parameters
-# A conditional extension's include takes no part in dynamic dispatch.
+# An extension with type parameters (a conditional one's include takes
+# no part in dynamic dispatch).
 module Summed
   def twice -> Int = 2
 end
