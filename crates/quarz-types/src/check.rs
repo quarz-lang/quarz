@@ -4730,12 +4730,15 @@ impl Checker {
         let t = self.check_expr(&value, None);
         *self.world.active_extensions.get_mut() = saved_active;
         let t = self.settle_vars(&t);
-        let t = self.world.erase_narrowed(&t);
+        let mut t = self.world.erase_narrowed(&t);
         if t.has_vars() {
             self.error(
                 format!("cannot infer the type of constant `{}`", info.name),
                 value.span,
             );
+            // (Its variables are this table's, which ends here: a use
+            // read them in another and panicked, #1463. Refused above.)
+            t = Type::Nothing;
         }
         if !self.world.is_shareable(&t) {
             self.error(
