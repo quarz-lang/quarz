@@ -1,0 +1,19 @@
+# expect: out of range: a when item naming a constant that is not a class
+# An enum variant without fields (a value, not a class) as a when item.
+class Animal
+end
+class Dog < Animal
+end
+class Cat < Animal
+end
+enum Color
+  variant Red
+  variant Green
+end
+def f(c: Color) -> String
+  case c
+  when Color::Red then "r"
+  else "other"
+  end
+end
+puts f(Color::Red)

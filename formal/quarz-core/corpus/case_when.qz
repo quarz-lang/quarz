@@ -1,0 +1,100 @@
+# `case … when` (docs/01 §11): a class written as a constant is a class
+# test, which narrows the subject in its arm and for the arms after it;
+# a literal is compared and narrows nothing; without `else` the `case`
+# gives nil unless the class items cover the subject.
+class Animal
+  def name -> String = "animal"
+end
+class Dog < Animal
+  def bark -> String = "woof"
+end
+class Cat < Animal
+  def purr -> String = "purr"
+end
+def sound(x: Dog | Cat | Int) -> String
+  case x
+  when Dog then x.bark
+  when Cat then x.purr
+  when Int then (x + 1).to_s
+  end
+end
+def kind(x: Animal | Int | String | Nil) -> String
+  case x
+  when Dog, Cat then x.name
+  when Int, "a" then "int or a"
+  when nil then "nil"
+  else "other"
+  end
+end
+def small(n: Int) -> String?
+  case n
+  when 1 then "one"
+  when 2, 3 then "few"
+  end
+end
+def flag(b: Bool | Nil) -> Int
+  r = 0
+  case b
+  when true then r = 1
+  when false then r = 2
+  when nil then r = 3
+  end
+  r
+end
+def rest(x: Dog | Int) -> Int
+  case x
+  when Dog then 0
+  else x + 1
+  end
+end
+def assigned(x: Animal) -> String
+  case x
+  when Dog
+    s = x.bark
+  else
+    s = "none"
+  end
+  s
+end
+def held(x: Int, o: Object) -> Object
+  case x
+  when 1 then o
+  end
+end
+def upto(xs: Array[Int | String]) -> Int
+  n = 0
+  i = 0
+  while i < xs.size
+    x = xs[i]
+    case x
+    when String then break
+    when Int then n += x
+    end
+    i += 1
+  end
+  n
+end
+puts sound(Dog.new)
+puts sound(Cat.new)
+puts sound(4)
+puts kind(Dog.new)
+puts kind(7)
+puts kind("b")
+puts kind(nil)
+puts kind(Animal.new)
+p small(1)
+p small(3)
+p small(9)
+p flag(true)
+p flag(nil)
+p rest(4)
+puts assigned(Dog.new)
+puts assigned(Cat.new)
+v = case 1.5
+  when 1.5 then "f"
+  else "g"
+end
+puts v
+p held(1, 2)
+p held(2, 2)
+p upto([1, 2, "s", 4])

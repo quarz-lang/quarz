@@ -6,6 +6,7 @@ usage: forge.py FROM TO < tree.json > forged.json
        forge.py bounds drop < tree.json > forged.json
        forge.py targs FROM=TO|drop < tree.json > forged.json
        forge.py tbounds drop < tree.json > forged.json
+       forge.py when noelse|literal < tree.json > forged.json
 
 Every call the checker resolved to the method named FROM is made a call
 of the method named TO: the call's recorded target and the name the node
@@ -35,6 +36,44 @@ if frm == "table":
             t.pop()
         else:
             sys.exit(f"forge: table {to}")
+    json.dump(tree, sys.stdout)
+    sys.exit(0)
+if frm == "when":
+    # `when noelse`: every `case/when` without its `else` (the `case`
+    # keeps the type the checker gave it, so the arms must cover the
+    # subject); `when literal`: every class item made the literal `1`
+    # (a test that narrows nothing, before an arm checked as narrowed).
+    if to not in ("noelse", "literal"):
+        sys.exit(f"forge: when {to}")
+    int_id = next(c["id"] for c in tree["classes"] if c["name"] == "Int")
+    n = 0
+
+    def walk(x):
+        global n
+        if isinstance(x, dict):
+            case = x["kind"].get("Case") if isinstance(x.get("kind"), dict) else None
+            if case is not None:
+                if to == "noelse" and case["els"] is not None:
+                    case["els"] = None
+                    n += 1
+                if to == "literal":
+                    for w in case["whens"]:
+                        for c in w["conds"]:
+                            e = c["Positional"]
+                            if isinstance(e["kind"], dict) and "Const" in e["kind"]:
+                                e["kind"] = {"Int": {"base": 10, "digits": "1", "value": 1}}
+                                tree["node_types"][str(e["id"])] = {"t": "class", "id": int_id, "args": []}
+                                tree["const_targets"].pop(str(e["id"]), None)
+                                n += 1
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+
+    walk(tree)
+    if n == 0:
+        sys.exit("forge: no case/when to change")
     json.dump(tree, sys.stdout)
     sys.exit(0)
 if frm == "bounds":

@@ -1,0 +1,15 @@
+# expect: out of range: a when item Range
+# A range as a when item.
+class Animal
+end
+class Dog < Animal
+end
+class Cat < Animal
+end
+def f(n: Int) -> String
+  case n
+  when 1..5 then "low"
+  else "high"
+  end
+end
+puts f(3)

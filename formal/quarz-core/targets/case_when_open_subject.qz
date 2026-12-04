@@ -1,0 +1,14 @@
+# expect: out of range: a literal when item on a subject not of classes
+# A literal when item on a subject of a type parameter's type.
+class Box[T]
+  def initialize(@v: T)
+  end
+  def one? -> String
+    v = @v
+    case v
+    when 1 then "one"
+    else "other"
+    end
+  end
+end
+puts Box[Int].new(1).one?

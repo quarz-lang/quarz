@@ -1,0 +1,15 @@
+# expect: out of range: a when item Local
+# A class held in a value as a when item: it may be a subclass (quarz#1446).
+class Animal
+end
+class Dog < Animal
+end
+class Cat < Animal
+end
+def f(x: Animal | Int, k: Type[Animal]) -> String
+  case x
+  when k then "animal"
+  else "other"
+  end
+end
+puts f(Cat.new, Dog)

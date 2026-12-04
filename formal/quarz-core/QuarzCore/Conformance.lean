@@ -370,7 +370,7 @@ def Tables.testBesideModule (T : Tables) (body : Json) : Bool :=
         (c.getObjValAs? Nat "id").toOption == some r &&
           ["Variant", "Enum"].contains ((c.getObjValAs? String "kind").toOption.getD "")
     | none => false
-  let written := ["\"is_a?\"", "\"CaseIn\"", "\"MatchPattern\""].any fun k => (text.splitOn k).length > 1
+  let written := ["\"is_a?\"", "\"CaseIn\"", "\"Case\":", "\"MatchPattern\""].any fun k => (text.splitOn k).length > 1
   let made := (callNodes body).any fun (id, recvJ, args) =>
     (methodRefs ((T.unionCalls.getObjVal? (toString id)).toOption.getD .null)).eraseDups.length > 1 ||
       (((text.splitOn "\"==\"").length > 1 || (text.splitOn "\"!=\"").length > 1) &&
@@ -1335,10 +1335,8 @@ def classAtom (T : Tables) (cid : Nat) : M Atom := do
   | [a] => pure a
   | _ => throw s!"pattern class {cid}"
 
-/-- A pattern's class (its Rust id and atom), by its name. -/
-def patClass (T : Tables) (names : Json) : M (Nat × Atom) := do
-  let ns ← (← arr (← field names "names")).toList.mapM str
-  let c ← classNamed T ("::".intercalate ns)
+/-- A class a test names (its Rust id and atom). -/
+def patClassOf (T : Tables) (c : Json) : M (Nat × Atom) := do
   let cid ← nat (← field c "id")
   unless (← arr (← field c "type_params")).isEmpty do throw "a pattern of a generic class"
   if (← str (← field c "kind")) == "Enum" then throw "a pattern of an enum"
@@ -1346,6 +1344,11 @@ def patClass (T : Tables) (names : Json) : M (Nat × Atom) := do
   -- sees the class.)
   if (← str (← field c "name")) == "Shareable" then throw "a pattern of Shareable"
   pure (cid, ← classAtom T cid)
+
+/-- A pattern's class, by its name. -/
+def patClass (T : Tables) (names : Json) : M (Nat × Atom) := do
+  let ns ← (← arr (← field names "names")).toList.mapM str
+  patClassOf T (← classNamed T ("::".intercalate ns))
 
 /-- What a match by the classes `targets` narrows `st` to (Rust's
 `split_by_type`, enums as their variants): a member below a target
@@ -1917,9 +1920,10 @@ mutual
 partial def expr (T : Tables) (e : Json) : CM Expr := do
   let id ← nat (← field e "id")
   let (k, v) ← variant (← field e "kind")
-  -- (Statement position goes on through `if` branches and `(a; b)` only.)
+  -- (Statement position goes on through the branches of an `if` and of a
+  -- `case … when`, and `(a; b)`, only.)
   let sp := (← read).stmtPos
-  withReader (fun w => { w with stmtPos := sp && ["If", "Seq", "Break", "Next"].contains k }) do
+  withReader (fun w => { w with stmtPos := sp && ["If", "Case", "Seq", "Break", "Next"].contains k }) do
   match k with
   | "Nil" => pure .nil
   | "True" => pure .tru
@@ -2219,6 +2223,7 @@ partial def expr (T : Tables) (e : Json) : CM Expr := do
               throw "a super leaving a parameter with a default"
     return .superInit d args
   | "CaseIn" => caseIn T id v
+  | "Case" => caseWhen T id v
   | "Begin" => beginE T id v false
   -- A lambda (design §13.8, §13.10): its body with its own locals (its
   -- parameters, and the names first assigned in it); it may assign the
@@ -2509,6 +2514,92 @@ partial def caseIn (T : Tables) (id : Nat) (v : Json) : CM Expr := do
       | some t => .ite t (.seq c.post bd) rest
       | none => .seq c.post bd) last
   return .seq pre chain
+
+/-- `case subject when items … else els` (docs/01 §11; the rule as
+`check_case_when` and `Interp::case_eq` have it): `item === subject` by
+the item's class at run time. In range, two kinds of item, both
+constant (nothing an item does can assign the subject, quarz#1447):
+- a class written as a constant: the class test (`.isA`), which the
+  model narrows by on both sides, as the Rust checker does (a class held
+  in a value is out of range: it may be a subclass, quarz#1446);
+- a literal `nil`, `true`, `false`, number or string: a `Bool` the model
+  knows nothing of (`.prim "==="`: either answer on every run), so it
+  narrows nothing, as the Rust checker narrows nothing there, and no
+  equality is modelled. Out of range when a class the subject may be has
+  a `==` or a `===` of the program's above or below it: a margin for
+  effects (a program's method run by the comparison would print or
+  raise, which such a test does not), not needed by what
+  `Interp::case_eq` does for a literal today (`values_equal` with the
+  literal first runs no method of the program).
+Without `else` the `case` gives `nil` when nothing matches; where the
+Rust checker's type for the `case` has no member that holds `nil` (it
+found the class items to cover the subject), `.absurd`, which the model
+accepts only where its own narrowing leaves nothing. (A cover the type
+does not show, the arms' type holding `nil` themselves, ends in `nil`
+too: a branch the run time never takes, harmless to the result's type,
+but a local the arms all assign is then not assigned on every path for
+the model, and the program is out of range.) -/
+partial def caseWhen (T : Tables) (id : Nat) (v : Json) : CM Expr := do
+  let subjJ ← field v "subject"
+  if subjJ == .null then throw "a case without a subject"
+  let sid ← nat (← field subjJ "id")
+  if T.varied.contains (.num sid) || T.varied.contains (.num id) then throw s!"node {id} checked with different types"
+  let st ← field T.nodeTypes (toString sid)
+  if T.namesModule st then throw "a test of a value of a program's module's type"
+  let stTy ← T.ty st
+  let (pre, rd, _) ← withReader (fun w => { w with stmtPos := false }) (subject T s!"case#{id}" subjJ stTy)
+  -- The classes the subject may be, for a literal item.
+  let literalOk : CM Unit := do
+    for m in ← patMembers st do
+      unless (← str (← field m "t")) == "class" do throw "a literal when item on a subject not of classes"
+      let mid ← nat (← field m "id")
+      for mj in T.methods do
+        let n ← str (← field mj "name")
+        if (n == "==" || n == "===") && (← field mj "native") != .bool true then
+          let o ← nat (← field mj "owner")
+          if o == mid || (← T.inChain mid o) || (← T.inChain o mid) then
+            throw "a literal when item on a subject whose class may define == or ==="
+  let item (c : Json) : CM Expr := do
+    let (ak, e) ← variant c
+    unless ak == "Positional" do throw "a when item not positional"
+    let eid ← nat (← field e "id")
+    match ← variant (← field e "kind") with
+    | ("Const", _) =>
+      let target ← match T.constTargets.getObjVal? (toString eid) with
+        | .ok t => pure t
+        | .error _ => throw "a when item naming a constant not resolved"
+      unless (← str (← field target "t")) == "class" do throw "a when item naming a constant that is not a class"
+      let cid ← nat (← field target "id")
+      let ty ← field T.nodeTypes (toString eid)
+      unless (← str (← field ty "t")) == "class_object" && (← nat (← field ty "id")) == cid do
+        throw "a when item naming a constant that is not a class"
+      let (_, a) ← patClassOf T (← T.cls cid)
+      pure (.isA (rd stTy) a)
+    | (k, parts) =>
+      unless ["Nil", "True", "False", "Int", "Float", "Str"].contains k do throw s!"a when item {k}"
+      if k == "Str" then
+        unless (← (← arr parts).toList.allM fun q => do pure ((← variant q).1 == "Lit")) do
+          throw "an interpolated string as a when item"
+      literalOk
+      pure (.prim "===" [] [] [.bool])
+  let arms ← (← arr (← field v "whens")).toList.mapM fun w => do
+    let tests ← (← arr (← field w "conds")).toList.mapM item
+    let t :: ts := tests | throw "a when without items"
+    -- (An arm is no scope, as an `if`'s branch.)
+    let bd ← body T (← arr (← field w "body"))
+    pure (ts.foldl Expr.or t, bd)
+  let last ← match ← field v "els" with
+    | .null =>
+      let ct ← field T.nodeTypes (toString id)
+      let nilIn ← (← patMembers ct).anyM fun m => do
+        match ← str (← field m "t") with
+        -- (`Object` holds nil: the join of an `Object` arm and nil is `Object`.)
+        | "class" => pure (["Nil", "Object", "Shareable"].contains (← T.className (← nat (← field m "id"))))
+        | "nothing" => pure false
+        | _ => pure true
+      pure (if nilIn then Expr.nil else Expr.absurd)
+    | e => body T (← arr e)
+  return .seq pre (arms.foldr (fun (t, bd) rest => .ite t bd rest) last)
 
 /-- `value => pattern` (raises when it does not match) and `value in
 pattern` (a `Bool`, the bindings made where it is true). -/
@@ -4169,7 +4260,7 @@ def program (j : Json) : M Program := do
       -- it, is the module's own view there, which is of no class, so the
       -- branch would be dead in the one check that has the Rust
       -- checker's `self` and live only in the copies.)
-      if ["\"is_a?\"", "\"CaseIn\"", "\"MatchPattern\""].any fun k => (def_.compress.splitOn k).length > 1 then
+      if ["\"is_a?\"", "\"CaseIn\"", "\"Case\":", "\"MatchPattern\""].any fun k => (def_.compress.splitOn k).length > 1 then
         throw "a class test in a module's method"
       -- (`new` and `super` reach a module's `initialize` otherwise than the
       -- model's chain of copies would.)

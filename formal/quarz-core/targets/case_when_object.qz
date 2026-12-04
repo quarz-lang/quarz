@@ -1,0 +1,15 @@
+# expect: out of range: a when item Call
+# An object as a when item: its class's === or == runs.
+class Animal
+end
+class Dog < Animal
+end
+class Cat < Animal
+end
+def f(x: Animal) -> String
+  case x
+  when Dog.new then "same"
+  else "other"
+  end
+end
+puts f(Cat.new)

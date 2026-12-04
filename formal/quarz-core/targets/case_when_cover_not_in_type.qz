@@ -1,0 +1,16 @@
+# expect: out of range: a read of s, not assigned on every path before it
+# A `case` whose class items cover its subject and whose arms end in a
+# nil: its type does not show the cover, so the chain ends in `nil`, and a
+# local every arm assigns is not assigned on that path for the model.
+def f(x: Int | String) -> String
+  case x
+  when Int
+    s = "i"
+    puts "a"
+  when String
+    s = x
+    puts "b"
+  end
+  s
+end
+puts f(1)
