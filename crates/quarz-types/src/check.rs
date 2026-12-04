@@ -10579,17 +10579,26 @@ impl Checker {
         let subject_ty = subject.map(|s| self.check_expr(s, None));
         let key = subject.and_then(|s| self.var_key(s));
         let mut result = Type::Nothing;
-        let before = self.snapshot();
         let mut branch_snaps: Vec<(Snapshot, bool)> = Vec::new();
         let mut remaining = subject_ty.clone().map(|t| self.resolve(&t));
+        // The items run in turn until one matches, as `a || b || …` does
+        // (#1447, #1475): an arm's body is entered from "item k matched,
+        // the items after it did not run", joined over k (`merge_with`, as
+        // `||` joins the path that skips its right side), and the later
+        // arms and `else` from "every item ran and none matched", the
+        // state the items leave. The subject is evaluated once, before the
+        // items: an item that may assign the subject's own variable or
+        // field (`assigned_names_expr`, the loops' and `retry`'s signal)
+        // ends its narrowing from there on, the item's own test included.
+        let mut subject_rebound = false;
+        // Whether the code from here on is reached: an item that never
+        // returns (`raise`) ends it.
+        let mut reached = true;
         for w in whens {
-            self.restore(&before);
-            if let Some(rem) = &remaining {
-                if let Some(k) = &key {
-                    self.narrow_subject(k, Some(rem.clone()));
-                }
+            if let (Some(rem), false, Some(k)) = (&remaining, subject_rebound, &key) {
+                self.narrow_subject(k, Some(rem.clone()));
             }
-            let mut narrowed_to = Vec::new();
+            let mut matched: Vec<Snapshot> = Vec::new();
             for c in &w.conds {
                 let Arg::Positional(ce) = c else {
                     self.error("unsupported `when` condition", c.span());
@@ -10600,6 +10609,29 @@ impl Checker {
                 if subject_ty.is_some() {
                     self.no_extension_case_eq(&ct, "when", ce.span);
                 }
+                if let Some(k) = &key {
+                    let mut assigned = Assigned::default();
+                    Self::assigned_names_expr(ce, &mut assigned);
+                    subject_rebound |= match k {
+                        VarKey::Local(name) => {
+                            assigned.names.contains(name)
+                                || assigned
+                                    .bangs
+                                    .iter()
+                                    .any(|(n, m)| n == name && self.bang_may_assign(n, m))
+                        }
+                        VarKey::IVar(name) => self.fields_assigned(&assigned).contains(name),
+                    };
+                }
+                // (An item that never returns: no path matches by it, and
+                // none goes on past it.)
+                if ct.is_nothing() {
+                    reached = false;
+                    continue;
+                }
+                // The narrowing "this item matched" gives the subject, and
+                // what "it did not" leaves of it.
+                let mut yes = subject_ty.as_ref().map(|st| self.resolve(st));
                 if let (Some(st), Type::ClassObject(cid, _)) = (&subject_ty, &ct) {
                     // (Not a procedure: its record says so, should an
                     // earlier check have seen one, `proc_pattern`.)
@@ -10607,12 +10639,11 @@ impl Checker {
                     let target = Type::class(*cid);
                     let st = st.clone();
                     self.check_testable(&st, &target, "when", ce.span);
-                    let (yes, no) = self.split_by_type(&st, &target);
-                    narrowed_to.push(yes);
-                    // What the later arms see loses the class only when
-                    // the class is written by its name (`when Dog`, #1446):
-                    // a class VALUE typed `Type[Animal]` may be `Dog`'s, so
-                    // a `Cat` it does not take still reaches the later arms
+                    yes = Some(self.split_by_type(&st, &target).0);
+                    // What the later items and arms see loses the class
+                    // only when the class is written by its name (`when
+                    // Dog`, #1446): a class VALUE typed `Type[Animal]` may
+                    // be `Dog`'s, so a `Cat` it does not take still goes on
                     // (as `x.is_a?(k)` narrows nothing: a value's class is
                     // not its type's).
                     let named = matches!(
@@ -10623,7 +10654,6 @@ impl Checker {
                         let (_, rest) = self.split_by_type(rem, &target);
                         remaining = Some(rest);
                     }
-                    let _ = no;
                 } else if let Some(st) = &subject_ty {
                     // (A type parameter's class value: a test, #598.)
                     let st2 = self.resolve(st);
@@ -10633,22 +10663,38 @@ impl Checker {
                     let left = remaining.clone().unwrap_or(st2);
                     self.proc_pattern(ce, &ct, &left, "when");
                     self.never_taken("when", ce, &ct, &left, ce.span);
-                    // Value comparison with `===`.
-                    narrowed_to.push(self.resolve(st));
+                }
+                if !reached {
+                    continue;
+                }
+                let not_matched = self.snapshot();
+                if let (Some(k), Some(y), false) = (&key, yes, subject_rebound) {
+                    self.narrow_subject(k, Some(y));
+                }
+                matched.push(self.snapshot());
+                self.restore(&not_matched);
+                if let (Some(k), Some(rem), false) = (&key, &remaining, subject_rebound) {
+                    self.narrow_subject(k, Some(rem.clone()));
                 }
             }
-            if let (Some(k), false) = (&key, narrowed_to.is_empty()) {
-                let t = Type::union_of(narrowed_to);
-                self.narrow_subject(k, Some(t));
+            let none_matched = self.snapshot();
+            let reached_body = !matched.is_empty();
+            if let Some((first, rest)) = matched.split_first() {
+                self.restore(first);
+                for m in rest {
+                    self.merge_with(m, false, false);
+                }
             }
             let bt = self.check_body(&w.body, expected);
-            branch_snaps.push((self.snapshot(), bt.is_nothing()));
-            result = self.join(&result, &bt);
+            branch_snaps.push((self.snapshot(), bt.is_nothing() || !reached_body));
+            if reached_body {
+                result = self.join(&result, &bt);
+            }
+            self.restore(&none_matched);
         }
-        self.restore(&before);
         let et = match els {
             Some(els) => {
-                if let (Some(k), Some(rem)) = (&key, &remaining) {
+                if let (Some(k), Some(rem), false) = (&key, &remaining, subject_rebound) {
                     self.narrow_subject(k, Some(rem.clone()));
                 }
                 self.check_body(els, expected)
@@ -10658,8 +10704,10 @@ impl Checker {
             None if remaining.as_ref().is_some_and(|r| r.is_nothing()) => Type::Nothing,
             None => self.world.nil(),
         };
-        let mut dead = et.is_nothing();
-        result = self.join(&result, &et);
+        let mut dead = et.is_nothing() || !reached;
+        if reached {
+            result = self.join(&result, &et);
+        }
         for (snap, d) in branch_snaps.iter().rev() {
             self.merge_with(snap, *d, dead);
             dead = dead && *d;
