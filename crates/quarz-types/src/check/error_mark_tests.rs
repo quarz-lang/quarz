@@ -19,7 +19,10 @@ fn error(text: &str) -> (u32, Diagnostic) {
 }
 
 fn texts(c: &Checker, mark: &ErrorMark) -> Vec<String> {
-    c.new_errors(mark).into_iter().map(|(_, d)| d.message).collect()
+    c.new_errors(mark)
+        .into_iter()
+        .map(|(_, d)| d.message)
+        .collect()
 }
 
 #[test]
