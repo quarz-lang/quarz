@@ -744,6 +744,16 @@ enum AmbiguousKey {
     Node(NodeId),
 }
 
+/// When `Checker::class_bounds_at` checks an instance's arguments: where
+/// it is made, or at its table's end once decided after (#1439), wholly
+/// or in part (`Checker::never_decided`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BoundCheck {
+    Made,
+    Decided,
+    PartlyDecided,
+}
+
 /// A class method calling `new` on its own class (`Checker::self_news`):
 /// the class, the `initialize` called, the method, where, and its file.
 pub type SelfNew = (ClassId, Option<MethodId>, MethodId, Span, u32);
@@ -1097,6 +1107,14 @@ struct BlockCtx {
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 struct InferTable {
     bindings: Vec<Option<Type>>,
+    /// The class instances `check_class_bounds` could not check, an
+    /// argument not decided yet (`Span.new`), with where each was made (the
+    /// file, each REPL input its own, and the span) and the scoped
+    /// extensions active there: checked again at the frame's
+    /// end, once decided, under those extensions (#1439). Here because
+    /// their variables are this table's: a frame, a constant's lazy check
+    /// and a discarded trial save and restore them with it.
+    pending_bounds: Vec<(Type, (u32, Span), Vec<ExtensionId>)>,
 }
 
 impl InferTable {
@@ -1159,6 +1177,15 @@ impl InferTable {
 
     fn restore(&mut self, saved: Vec<Option<Type>>) {
         self.bindings = saved;
+        // An instance made in the check thrown away has a variable made
+        // there too (its arguments are fresh at the construction), whose
+        // number the next one takes: its entry goes with the check.
+        let n = self.bindings.len() as InferVar;
+        self.pending_bounds.retain(|(t, _, _)| {
+            let mut fresh = false;
+            t.for_each_var(&mut |v| fresh |= v >= n);
+            !fresh
+        });
     }
 }
 
@@ -1672,6 +1699,10 @@ impl Checker {
     }
 
     pub fn check_all(&mut self, units: &[(u32, Vec<&Expr>)]) {
+        // (The declarations' bounds first, so that a program's first
+        // error is a declaration's rather than a construction it decides,
+        // #1439.)
+        self.check_signature_bounds();
         self.check_consts();
         let count = self.world.methods.len();
         for mid in 0..count as MethodId {
@@ -1679,7 +1710,6 @@ impl Checker {
         }
         self.check_field_defaults();
         self.check_uninitialized_fields();
-        self.check_signature_bounds();
         for (file, body) in units {
             self.check_main(*file, body);
         }
@@ -2959,7 +2989,7 @@ impl Checker {
                     );
                 }
             }
-            self.finish_frame_types();
+            self.finish_frame_types(true);
             self.env = saved_env;
             self.infer = saved_infer;
             self.touched = saved_touched;
@@ -3009,7 +3039,7 @@ impl Checker {
                 // for diagnostics.
             }
         }
-        self.finish_frame_types();
+        self.finish_frame_types(!last_used);
         let size = self.env.frames[0].vars.len() as u32;
         if self.out.unit_frame_sizes.len() <= file as usize {
             self.out.unit_frame_sizes.resize(file as usize + 1, 0);
@@ -3936,7 +3966,7 @@ impl Checker {
         let t = self.check_expr(&stmt.expr, None);
         let _ = self.settle_vars(&t);
         *self.world.active_extensions.get_mut() = saved_active;
-        self.finish_frame_types();
+        self.finish_frame_types(true);
         self.env = saved_env;
         self.infer = saved_infer;
         self.touched = saved_touched;
@@ -4144,7 +4174,38 @@ impl Checker {
     }
 
     /// Resolve the types recorded for the nodes of the frame just checked.
-    fn finish_frame_types(&mut self) {
+    /// `table_ends`: the inference table ends with the frame (all but the
+    /// REPL's top level, which keeps its variables across inputs).
+    fn finish_frame_types(&mut self, table_ends: bool) {
+        // The bounds of instances made with an argument not decided then
+        // (#1439), under the scoped extensions active where each was made.
+        // One still undecided stays in the REPL's table, where a later
+        // input may decide it and its end checks it; at a table's end it
+        // is checked as `never_decided` says. One construction is reported
+        // once, however many checks of its call recorded it.
+        let mut undecided = Vec::new();
+        let mut reported: HashSet<(u32, Span)> = HashSet::default();
+        for (t, at, active) in std::mem::take(&mut self.infer.pending_bounds) {
+            let decided = self.infer.resolve(&t);
+            if decided.has_vars() && !table_ends {
+                undecided.push((t, at, active));
+                continue;
+            }
+            if !reported.insert(at) {
+                continue;
+            }
+            let span = at.1;
+            let when = if decided.has_vars() {
+                BoundCheck::PartlyDecided
+            } else {
+                BoundCheck::Decided
+            };
+            let t = Self::never_decided(&decided);
+            let saved = std::mem::replace(self.world.active_extensions.get_mut(), active);
+            self.class_bounds_at(&t, span, when);
+            *self.world.active_extensions.get_mut() = saved;
+        }
+        self.infer.pending_bounds = undecided;
         let root = std::mem::take(&mut self.env.frames[0].vars);
         let owner = self.env.frames[0].owner;
         if owner != SelfOwner::Init {
@@ -4634,7 +4695,7 @@ impl Checker {
         }
 
         let frame_size = self.env.frames[0].vars.len() as u32;
-        self.finish_frame_types();
+        self.finish_frame_types(true);
         self.world.method_mut(mid).frame_size = frame_size;
         self.world.method_mut(mid).checked = true;
         self.env = saved_env;
@@ -4747,7 +4808,7 @@ impl Checker {
                 value.span,
             );
         }
-        self.finish_frame_types();
+        self.finish_frame_types(true);
         self.env = saved_env;
         self.infer = saved_infer;
         self.touched = saved_touched;
@@ -15071,10 +15132,37 @@ impl Checker {
     }
 
     fn check_class_bounds(&mut self, instance: &Type, span: Span) {
+        self.class_bounds_at(instance, span, BoundCheck::Made);
+    }
+
+    /// `t`, a type resolved at the end of its inference table, with each
+    /// variable still unbound there as `Nothing`. A variable unbound at
+    /// its table's end was never given a value (a value given would have
+    /// bound it, `Span.new` then `s.put(x)`), and none outlives its table:
+    /// each frame, `static` statement and lazily checked constant checks
+    /// in a table of its own, taken before and restored after it, the
+    /// REPL's top level alone going on over inputs (`finish_frame_types`).
+    /// So a `Box[?]` holds no element, and `Box[Nothing]` is the instance
+    /// whose bounds the values that exist must meet. (It refuses more
+    /// than "some instantiation meets the bound": where a bound only
+    /// another argument meets, `Nothing` in a contravariant or invariant
+    /// position; it never accepts a bound `Nothing` fails, `Nothing`
+    /// being an argument the program is typed with as well as any other.)
+    fn never_decided(t: &Type) -> Type {
+        t.fill_vars(&Type::Nothing)
+    }
+
+    /// `instance`'s arguments against its class's bounds. One not decided
+    /// yet is checked again at the frame's end (`later`, from
+    /// `finish_frame_types`), once its variable is (#1439); still
+    /// undecided there, nothing decides it.
+    fn class_bounds_at(&mut self, instance: &Type, span: Span, when: BoundCheck) {
+        let later = when != BoundCheck::Made;
         let Type::Class(cid, args) = self.resolve(instance) else {
             return;
         };
         let params = self.world.class(cid).type_params.clone();
+        let mut deferred = false;
         for (p, a) in params.iter().zip(args.iter()) {
             if a.has_vars() {
                 let shareable = self.world.builtin.shareable;
@@ -15089,6 +15177,8 @@ impl Checker {
                         format!("the type argument for `{param}` of `{class}` is not yet known here, but it must be Shareable: write it (as `{class}[Int].new`)"),
                         span,
                     );
+                } else if !p.bounds.is_empty() {
+                    deferred = true;
                 }
                 continue;
             }
@@ -15103,9 +15193,18 @@ impl Checker {
                     self.world.is_subtype(a, b)
                 };
                 if !ok {
+                    let when = match when {
+                        BoundCheck::Made => "",
+                        BoundCheck::Decided => {
+                            " (decided after it was made, by how the value is used)"
+                        }
+                        BoundCheck::PartlyDecided => {
+                            " (decided after it was made, by how the value is used; what nothing decided is taken as Nothing: write the arguments where the value is made)"
+                        }
+                    };
                     self.error(
                         format!(
-                            "type argument {} for `{}` of `{}` must be {}",
+                            "type argument {} for `{}` of `{}` must be {}{when}",
                             self.world.type_name(a),
                             p.name,
                             self.world.class(cid).name,
@@ -15115,6 +15214,14 @@ impl Checker {
                     );
                 }
             }
+        }
+        if deferred && !later {
+            let active = self.world.active_extensions.borrow().clone();
+            self.infer.pending_bounds.push((
+                Type::Class(cid, args.clone()),
+                (self.env.file, span),
+                active,
+            ));
         }
     }
 

@@ -5837,6 +5837,109 @@ fn a_variant_is_made_under_its_enums_bounds() {
     );
 }
 
+/// #1439: a class type argument decided after the instance was made is
+/// checked against its bound at the frame's end.
+#[test]
+fn a_type_argument_decided_later_meets_its_bound() {
+    let span = "class Span[T <: Comparable[T]]\n  def initialize; end\n  def cmp(a: T, b: T) -> Int = a <=> b\nend\n";
+    let later = "must be Comparable[Nil] (decided after it was made, by how the value is used)";
+    err(&format!("{span}s = Span.new\np s.cmp(nil, nil)"), later);
+    err(
+        &format!("{span}s = Span.new\n[nil].each {{ |v| p s.cmp(v, v) }}"),
+        later,
+    );
+    err(
+        &format!("{span}s = Span.new\nf = -> {{ s.cmp(nil, nil) }}\np f.call"),
+        later,
+    );
+    err(&format!("{span}def outer -> Int\n  s = Span.new\n  g = ->(x: Int) {{ x }}\n  s.cmp(nil, nil)\nend"), later);
+    // A constant's initializer, also first reached from a discarded check.
+    err(
+        &format!("{span}A = [1].map {{ |v| s = Span.new; s.cmp(nil, nil) }}\np A"),
+        later,
+    );
+    err(&format!("{span}R = (s = Span.new; s.cmp(nil, nil))\ndef f(x: Int) -> Int = x\ndef f(x: String) -> Int = 0\np f(R)"), later);
+    // Decided within the bound, or never: accepted; an overload trial that
+    // decides it outside the bound and is thrown away leaves nothing.
+    ok(&format!("{span}s = Span.new\np s.cmp(1, 2)"));
+    ok(&format!("{span}s = Span.new\np 1"));
+    ok(&format!(
+        "{span}def h(x: Span[Int]) -> Int = 1\ndef h(x: Int) -> Int = 2\np h(Span.new)"
+    ));
+    // A variant's argument decided later (its bounds are its enum's, #1464).
+    let bx = "enum Bx[T <: Comparable[T]]\n  variant Full(v: T)\n  variant Other(s: String)\n  def lt(a: T, b: T) -> Bool = a < b\nend\nclass NC\nend\n";
+    err(
+        &format!("{bx}e = Bx::Other.new(\"s\")\np e.lt(NC.new, NC.new)"),
+        "must be Comparable[NC] (decided after it was made",
+    );
+    ok(&format!("{bx}e = Bx::Other.new(\"s\")\np e.lt(1, 2)"));
+    // A declaration writing the argument outside the bound and the
+    // construction it decides are each reported (no state that could keep
+    // a later report back): two errors.
+    for src in [
+        "def mk -> Span[Nil] = Span.new\np mk",
+        "class Holder\n  @s: Span[Nil]\n  def initialize\n    @s = Span.new\n  end\nend\np Holder.new",
+        "def h(x: Span[Nil]) -> Int = 1\np h(Span.new)",
+    ] {
+        let errors = diagnostics(&format!("{span}{src}"));
+        assert_eq!(errors.len(), 2, "{src}: {errors:?}");
+    }
+    // Two constructions decided alike: one error each, at its own place.
+    let errors = diagnostics(&format!(
+        "{span}s = Span.new\np s.cmp(nil, nil)\nt = Span.new\np t.cmp(nil, nil)"
+    ));
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    let nc = "class NC\nend\n";
+    let nc_later = "must be Comparable[NC] (decided after it was made";
+    // A failure inside an overload trial leaves nothing that keeps another
+    // construction's report back.
+    let span2 = "class Span[T <: Comparable[T]]\n  def initialize; end\n  def initialize(v: T); end\n  def cmp(a: T, b: T) -> Int = a <=> b\nend\n";
+    err(&format!("{span2}{nc}def w(&b: (NC) -> Int) -> Int = b.call(NC.new)\ndef w(&b: (Int) -> Int) -> Int = b.call(1)\np w {{ |v| Span.new(v); 1 }}\ns = Span.new\np s.cmp(NC.new, NC.new)"), nc_later);
+    // Made and decided in different frames of one table, each way round.
+    for src in [
+        "f = -> { Span.new }\ns = f.call\np s.cmp(NC.new, NC.new)",
+        "s = Span.new\n[1].each { |_| p s.cmp(NC.new, NC.new) }",
+        "g = -> { s = Span.new; s.cmp(NC.new, NC.new) }\np g.call",
+        "s = Span.new\ng = -> { s.cmp(NC.new, NC.new) }\np g.call",
+        "K = begin\n  s = Span.new\n  s.cmp(NC.new, NC.new)\nend\np K",
+    ] {
+        err(&format!("{span}{nc}{src}"), nc_later);
+    }
+    // Decided only in part: what nothing decided holds no value, so it is
+    // checked as Nothing; `Box[Nothing]` is no `Comparable`.
+    let bxc = "class Box[U]\n  def initialize; end\nend\n";
+    err(
+        &format!("{span}{bxc}s = Span.new\np s.cmp(Box.new, Box.new)"),
+        "type argument Box[Nothing] for `T` of `Span` must be Comparable[Box[Nothing]] (decided after it was made, by how the value is used; what nothing decided is taken as Nothing",
+    );
+    // Nothing refuses where only another argument meets the bound (an
+    // invariant parameter of the argument's class), whatever the variance
+    // of the bound's module; written, it is accepted.
+    let hold = "class Hold[T <: Sink[T]]\n  def initialize; end\n  def put(x: T) -> Int = 1\nend\n";
+    for (module, ki) in [
+        ("module Sink[in X]\n  abstract def take(x: X) -> Int\nend\n", "class Ki[Y]\n  include Sink[Ki[Int]]\n  def initialize; end\n  def take(x: Ki[Int]) -> Int = 1\nend\n"),
+        ("module Sink[out X]\n  abstract def get -> X?\nend\n", "class Ki[Y]\n  include Sink[Ki[Int]]\n  def initialize; end\n  def get -> Ki[Int]? = nil\nend\n"),
+    ] {
+        err(
+            &format!("{module}{ki}{hold}h = Hold.new\np h.put(Ki.new)"),
+            "type argument Ki[Nothing] for `T` of `Hold` must be Sink[Ki[Nothing]]",
+        );
+        ok(&format!("{module}{ki}{hold}h = Hold.new\np h.put(Ki[Int].new)"));
+    }
+    // The extensions in effect where the value was made judge it, as they
+    // judge an argument written there.
+    let sc = "class Sc\n  @v: Int\n  def initialize(@v: Int); end\n  def v -> Int = @v\nend\nmodule ScS\n  extension Sc\n    include Comparable[Sc]\n    def <=>(o: Sc) -> Int = v <=> o.v\n  end\nend\n";
+    ok(&format!("{span}{sc}def go(c: Bool) -> Int\n  if c\n    using ScS\n    s = Span.new\n    s.cmp(Sc.new(1), Sc.new(2))\n  else\n    0\n  end\nend\np go(true)"));
+    err(
+        &format!("{span}{sc}def go(c: Bool) -> Int\n  s = Span.new\n  if c\n    using ScS\n    s.cmp(Sc.new(1), Sc.new(2))\n  else\n    0\n  end\nend\np go(true)"),
+        "must be Comparable[Sc] (decided after it was made",
+    );
+    err(
+        &format!("{span}{sc}s = Span.new\np s.cmp(Sc.new(1), Sc.new(2))\nusing ScS\np 1"),
+        "must be Comparable[Sc] (decided after it was made",
+    );
+}
+
 #[test]
 fn a_range_compares_its_bounds() {
     // #559: `Range[T <: Comparable[T]]`, checked where a range is made
