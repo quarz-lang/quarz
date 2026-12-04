@@ -805,9 +805,13 @@ stricter, not unsound.
   block the method may keep) is a last parameter of procedure type,
   `yield` a call of it (out of range when the method assigns it), and a
   block given to such a method a lambda; `&p` passes a procedure (into
-  an anonymous block, a block calling it). Out of range: `&p` to a
-  built-in method, `&` of an expression but a local into an anonymous
-  block, a block of a generic method keeping it, and a block given to a
+  an anonymous block, a block calling it). Quarz reads `&p` where it is
+  written among the arguments and the translation after them, so the
+  receiver, the arguments and the procedure are plain reads, with no
+  effect among them, or the call is out of range (to a method that
+  keeps its block too: quarz#1489, `targets/block_pass_kept_*.qz`).
+  Out of range: `&p` to a
+  built-in method, `&` of an expression but a local, a block of a generic method keeping it, and a block given to a
   union receiver when a method of that name keeps its block. A `-> Void` block's body gets `nil` at its
   end, as a `-> Void` lambda's does. The Rust checker counts any block as one that
   may run later while the method it is given to is not known

@@ -1,0 +1,15 @@
+# expect: out of range: a block pass after a call
+# `&p` is read where it is written: before the argument that assigns `p`
+# (the method runs the first procedure, 1). The translation passes a
+# kept block's procedure last, so an argument with an effect beside a
+# block pass is out of range (quarz#1489).
+class K
+  def f(a: Int, b: Int, &blk: (Int) -> Int) -> Int = blk.call(a)
+end
+def t -> Int
+  p = -> (x: Int) { 1 }
+  q = -> (x: Int) { 2 }
+  k = K.new
+  k.f(&p, (p = q; 5), 0)
+end
+puts t
