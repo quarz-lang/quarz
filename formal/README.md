@@ -891,8 +891,8 @@ stricter, not unsound.
   which start none. Not a program with tasks: one whose own method
   has a `shareable` parameter (its body, in the tree, starts a task
   only through one of the above), one that only names a task class in
-  a declaration nothing uses, or a class inside one without a bounded
-  parameter (`rescue Task::Timeout`). What would bring them back: a
+  a declaration nothing uses, or only names a class inside one without
+  a bounded parameter (`rescue Task::Timeout`). What would bring them back: a
   model of `Shareable` and of what crosses to a task.
   Without tasks (design §23): the Shareable and capture rules (a
   `shareable` procedure's captures by value, never assigned) are the

@@ -1485,7 +1485,7 @@ none of the rules for what may cross to one (`Shareable`, a `shareable`
 procedure's captures, an object under construction: docs/03 §5), so its
 agreement would be about each task's body run alone. Told from the
 standard library's declarations, not from names. The task classes are
-the built-in classes with a type parameter bounded by `Shareable` (what
+the prelude's classes with a type parameter bounded by `Shareable` (what
 tasks pass each other: `Task`, `Channel`, `Atom`, `Task::Local`). A
 program has tasks when
 - an expression's type names a task class;
@@ -1506,7 +1506,9 @@ def Tables.tasks (T : Tables) (calls : Json) (unitFiles : List Nat) : M (Option 
   let mut crossing : List (Nat × String) := []
   for c in T.classes do
     let id ← nat (← field c "id")
-    if T.builtins.contains id then
+    -- (The prelude's, by its file: not by the classes the tree's types
+    -- name, which a call inside an extension of `Task` need not.)
+    if !((c.getObjValAs? Nat "file").toOption.any unitFiles.contains) then
       for p in ← arr (← field c "type_params") do
         if (← arr (← field p "bounds")).any fun b =>
             (b.getObjValAs? String "t").toOption == some "class" && (b.getObjValAs? Nat "id").toOption == some sid then
