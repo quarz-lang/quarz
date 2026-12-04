@@ -1,0 +1,41 @@
+# expect: out of range: a call of put on a union: a test the class does not decide
+# quarz#1344, and why its tables stay out of range (README, the union
+# call): checked at the meet of the class test, this call agreed, by
+# an entry method's parameter type, `T | Class` being the model's
+# `T | Object`. (Run: 2, then "TypeError: is_a? takes a class".)
+class Box[T]
+  var @b: T
+  def initialize(@b: T); end
+  def b -> T = @b
+  def set(x: T) -> Int
+    @b = x
+    0
+  end
+end
+class P[T]
+  def initialize; end
+end
+class Q[T] < P[T]
+  @k: (T | Class) -> Int
+  def initialize(@k: (T | Class) -> Int)
+    super()
+  end
+end
+extension P[T]
+  def put(x: Object) -> Int = 1
+end
+extension Q[T]
+  def put(x: Box[(T | Class) -> Int]) -> Int
+    x.set(@k)
+    2
+  end
+end
+def upn(q: Q[Nothing]) -> P[Nothing] = q
+def f(v: Q[Object] | P[Nothing], a: Box[(Object) -> Int]) -> Int = v.put(a)
+k0 = ->(c: Class) -> Int { 1.is_a?(c) ? 5 : 6 }
+def mkq(k: (Class) -> Int) -> Q[Nothing] = Q[Nothing].new(k)
+q0 = mkq(k0)
+l0 = ->(o: Object) -> Int { 0 }
+b0: Box[(Object) -> Int] = Box.new(l0)
+puts f(upn(q0), b0)
+puts b0.b.call("s")

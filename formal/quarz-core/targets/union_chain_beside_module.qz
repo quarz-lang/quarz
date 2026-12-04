@@ -1,0 +1,19 @@
+# expect: out of range: a class test beside a value of a program's module's type
+# A class test the translator writes, a union call's chain, in a body
+# that holds a module-typed value: out of range as a written test is.
+module M
+  def hi -> Int = 1
+end
+class A
+  include M
+  def initialize; end
+  def g -> Int = 1
+end
+class B
+  def initialize; end
+  def g -> Int = 2
+end
+def k(m: M, c: A | B) -> Int
+  c.g + m.hi
+end
+puts k(A.new, B.new)

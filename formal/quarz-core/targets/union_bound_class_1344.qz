@@ -1,0 +1,37 @@
+# expect: out of range: a call of g on a union: a test the class does not decide
+# quarz#1344, and why its tables stay out of range (README, the union
+# call): checked at the meet of the class test, this call agreed, by
+# a conditional extension's bound, `Class` being the model's `Object`. (Run: "TypeError: is_a? takes a class".)
+class P[T]
+  var @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+class Q[T] < P[T]
+end
+class R
+end
+class R2 < R
+end
+class Box[T]
+  var @b: T
+  def initialize(@b: T); end
+  def b -> T = @b
+  def set(x: T) -> Int
+    @b = x
+    0
+  end
+end
+def chk(c: Class) -> Int = 1.is_a?(c) ? 5 : 6
+extension P[T]
+  def g -> Int = 1
+end
+extension Q[T <: Class]
+  def g -> Int
+    c: Class = @v
+    chk(c)
+  end
+end
+def up(q: Q[String]) -> P[String] = q
+def f(v: Q[Nothing] | P[String]) -> Int = v.g
+puts f(up(Q.new("s")))
