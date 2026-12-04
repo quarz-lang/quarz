@@ -1,0 +1,15 @@
+# A constant first reached from a block's first check, a check thrown
+# away and redone (#1430): its initializer's union call keeps its table,
+# which the lowering reads, interpreted and compiled.
+class Cat
+  def initialize; end
+  def tag -> Int = 1
+end
+class Dog
+  def initialize; end
+  def tag -> Int = 2
+end
+def pet(b: Bool) -> Cat | Dog = b ? Cat.new : Dog.new
+A = [1, 2].map { |v| R + v }
+R = pet(false).tag * 10 + pet(true).tag
+p A, R

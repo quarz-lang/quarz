@@ -1546,6 +1546,92 @@ fn methods_and_calls() {
     ok("class A\n  def f(x: Int) -> Int = x\n  def f(x: String) -> String = x\nend\nputs A.new.f(1) + 1\nputs A.new.f(\"s\").size");
 }
 
+/// #1430: a constant's initializer is checked once, on its first use,
+/// and keeps what it reported even when the check that first reached it
+/// is thrown away (a block's first check, an overload trial, nested ones):
+/// a refusal reported through `ambiguous`, an error, a warning, and the
+/// cycle error. One mechanism with a method body's (`keep_lazy_body`).
+#[test]
+fn a_constant_keeps_what_its_initializer_reported() {
+    let h = "extension Array[T <: Int]\n  def tag -> Int = sum\nend\nextension Array[T <: String]\n  def tag -> Int = join.size\nend\ndef pick(b: Bool) -> Array[Int] | Array[String] = b ? [1, 2] : [\"ab\", \"c\"]\n";
+    let refused = "cannot tell at run time which `tag` to call";
+    for first in [
+        // A block's first check.
+        "A = [1].map { |v| R }\n",
+        // Nested blocks.
+        "A = [1].map { |v| [2].map { |w| R } }\n",
+        // An overload trial.
+        "def ov(f: () -> String) -> Int = 1\ndef ov(f: () -> Int) -> Int = 2\nA = ov(-> { R.to_s })\n",
+        // A block checked once per type.
+        "def f(v: Int | String) -> Int = v.then { |x| R }\n",
+    ] {
+        err(&format!("{h}{first}R = pick(false).tag\np R\n"), refused);
+    }
+    // Through another constant.
+    err(
+        &format!("{h}A = [1].map {{ |v| R }}\nR = S\nS = pick(false).tag\np R\n"),
+        refused,
+    );
+    // A plain error is the real one, not only "cannot infer".
+    err(
+        "def ti(a: Int) -> Int = a\nA = [1].map { |v| R }\nR = ti(\"a\")\np R + 1\n",
+        "expects Int but found String",
+    );
+    // The cycle error.
+    err(
+        "A = [1].map { |v| R }\nR = S + 1\nS = R + 1\np R\n",
+        "refers to itself",
+    );
+    // A warning too.
+    warns(
+        "A = [1].map { |v| R }\nR = 1 == \"a\"\np R\n",
+        "they are never equal",
+    );
+    // A union call the run time can choose: accepted.
+    ok("class Cat\n  def initialize; end\n  def tag -> Int = 1\nend\nclass Dog\n  def initialize; end\n  def tag -> Int = 2\nend\ndef pet(b: Bool) -> Cat | Dog = b ? Cat.new : Dog.new\nA = [1].map { |v| R }\nR = pet(false).tag + pet(true).tag\np A, R\n");
+}
+
+/// #1430: every memoized check of a body keeps what it reported through
+/// one mechanism: a function that marks a method or a constant checked
+/// (`checked = true`, a constant's `ty`) calls `keep_lazy_body`. A new
+/// memoizing site fails here.
+#[test]
+fn every_lazily_checked_body_keeps_its_reports() {
+    let src =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/check.rs")).unwrap();
+    let mut f = String::new();
+    let mut memo: std::collections::BTreeSet<String> = Default::default();
+    for line in src.lines() {
+        let t = line.trim_start();
+        if line.starts_with("    fn ")
+            || line.starts_with("    pub fn ")
+            || line.starts_with("    pub(crate) fn ")
+        {
+            f = t
+                .split("fn ")
+                .nth(1)
+                .unwrap_or("")
+                .split(['(', '<'])
+                .next()
+                .unwrap_or("")
+                .to_string();
+        }
+        if t.contains(".checked = true") || (t.contains("consts[") && t.contains("].ty = Some(")) {
+            memo.insert(f.clone());
+        }
+    }
+    let memo: Vec<&str> = memo.iter().map(|s| s.as_str()).collect();
+    assert_eq!(memo, ["const_type", "ensure_method_checked"]);
+    for name in memo {
+        let at = src.find(&format!("fn {name}(")).unwrap();
+        let body = &src[at..at + src[at..].find("\n    fn ").unwrap()];
+        assert!(
+            body.contains("self.keep_lazy_body("),
+            "{name} keeps its body's reports"
+        );
+    }
+}
+
 #[test]
 fn extensions() {
     err(
