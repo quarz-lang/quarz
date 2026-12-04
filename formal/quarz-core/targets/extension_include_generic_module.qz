@@ -1,0 +1,12 @@
+# expect: out of range: a generic module
+module Holder[T]
+  abstract def held -> T
+  def held_twice -> Array[T] = [held, held]
+end
+class C
+  def held -> Int = 1
+end
+extension C
+  include Holder[Int]
+end
+puts C.new.held_twice.size

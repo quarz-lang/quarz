@@ -1,0 +1,255 @@
+# order/extension_include.qz with every declaration in the opposite
+# order (an extension before its class, a class before its superclass,
+# the modules last): the same methods run, but in group 12, where the
+# other extension is now the first declared (quarz#1454).
+extension C1
+  include X1
+end
+class C1 < P1
+  def who -> Int = 1
+end
+class P1
+end
+module X1
+  def who -> Int = 3
+end
+def via_x1(v: X1) -> Int = v.who
+extension P2
+  include PX2
+end
+class C2 < P2
+  def who -> Int = 1
+end
+class P2
+end
+module PX2
+  def who -> Int = 6
+end
+def via_p2(v: P2) -> Int = v.who
+def via_px2(v: PX2) -> Int = v.who
+extension C3
+  include X3
+end
+class C3 < P3
+  include M3
+end
+class P3
+end
+module X3
+  def who -> Int = 3
+end
+module M3
+  def who -> Int = 2
+end
+def via_m3(v: M3) -> Int = v.who
+def via_x3(v: X3) -> Int = v.who
+class C4 < P4
+  include M4
+end
+class P4
+  def who -> Int = 4
+end
+module M4
+  def who -> Int = 2
+end
+def via_p4(v: P4) -> Int = v.who
+def via_m4(v: M4) -> Int = v.who
+class C5 < P5
+  include M5
+end
+class P5
+  include PM5
+end
+module PM5
+  def who -> Int = 5
+end
+module M5
+  def who -> Int = 2
+end
+def via_p5(v: P5) -> Int = v.who
+def via_m5(v: M5) -> Int = v.who
+def via_pm5(v: PM5) -> Int = v.who
+extension P6
+  include PX6
+end
+class C6 < P6
+  include M6
+end
+class P6
+end
+module PX6
+  def who -> Int = 6
+end
+module M6
+  def who -> Int = 2
+end
+def via_p6(v: P6) -> Int = v.who
+def via_m6(v: M6) -> Int = v.who
+def via_px6(v: PX6) -> Int = v.who
+extension C7
+  include X7
+end
+class C7 < P7
+end
+class P7
+  def who -> Int = 4
+end
+module X7
+  def who -> Int = 3
+end
+def via_p7(v: P7) -> Int = v.who
+def via_x7(v: X7) -> Int = v.who
+extension C8
+  include X8
+end
+class C8 < P8
+end
+class P8
+  include PM8
+end
+module PM8
+  def who -> Int = 5
+end
+module X8
+  def who -> Int = 3
+end
+def via_p8(v: P8) -> Int = v.who
+def via_x8(v: X8) -> Int = v.who
+def via_pm8(v: PM8) -> Int = v.who
+extension P9
+  include PX9
+end
+extension C9
+  include X9
+end
+class C9 < P9
+end
+class P9
+end
+module PX9
+  def who -> Int = 6
+end
+module X9
+  def who -> Int = 3
+end
+def via_p9(v: P9) -> Int = v.who
+def via_x9(v: X9) -> Int = v.who
+def via_px9(v: PX9) -> Int = v.who
+extension P10
+  include PX10
+end
+class C10 < P10
+end
+class P10
+  def who -> Int = 4
+end
+module PX10
+  def who -> Int = 6
+end
+def via_p10(v: P10) -> Int = v.who
+def via_px10(v: PX10) -> Int = v.who
+extension P11
+  include PX11
+end
+class C11 < P11
+end
+class P11
+  include PM11
+end
+module PX11
+  def who -> Int = 6
+end
+module PM11
+  def who -> Int = 5
+end
+def via_p11(v: P11) -> Int = v.who
+def via_pm11(v: PM11) -> Int = v.who
+def via_px11(v: PX11) -> Int = v.who
+extension C12
+  include Y12
+end
+extension C12
+  include X12
+end
+class C12 < P12
+end
+class P12
+end
+module Y12
+  def who -> Int = 7
+end
+module X12
+  def who -> Int = 3
+end
+def via_x12(v: X12) -> Int = v.who
+def via_y12(v: Y12) -> Int = v.who
+extension C13
+  include X13
+end
+class C13 < P13
+  def who -> Int = 1
+end
+class P13
+end
+module X13
+  abstract def who -> Int
+end
+def via_x13(v: X13) -> Int = v.who
+extension P14
+  include PX14
+end
+class C14 < P14
+end
+class P14
+  def who -> Int = 4
+end
+module PX14
+  abstract def who -> Int
+end
+def via_p14(v: P14) -> Int = v.who
+def via_px14(v: PX14) -> Int = v.who
+# run: C1.new.who
+# run: via_x1(C1.new)
+# run: C2.new.who
+# run: via_p2(C2.new)
+# run: via_px2(C2.new)
+# run: C3.new.who
+# run: via_m3(C3.new)
+# run: via_x3(C3.new)
+# run: C4.new.who
+# run: via_p4(C4.new)
+# run: via_m4(C4.new)
+# run: C5.new.who
+# run: via_p5(C5.new)
+# run: via_m5(C5.new)
+# run: via_pm5(C5.new)
+# run: C6.new.who
+# run: via_p6(C6.new)
+# run: via_m6(C6.new)
+# run: via_px6(C6.new)
+# run: C7.new.who
+# run: via_p7(C7.new)
+# run: via_x7(C7.new)
+# run: C8.new.who
+# run: via_p8(C8.new)
+# run: via_x8(C8.new)
+# run: via_pm8(C8.new)
+# run: C9.new.who
+# run: via_p9(C9.new)
+# run: via_x9(C9.new)
+# run: via_px9(C9.new)
+# run: C10.new.who
+# run: via_p10(C10.new)
+# run: via_px10(C10.new)
+# run: C11.new.who
+# run: via_p11(C11.new)
+# run: via_pm11(C11.new)
+# run: via_px11(C11.new)
+# run: C12.new.who
+# run: via_x12(C12.new)
+# run: via_y12(C12.new)
+# run: C13.new.who
+# run: via_x13(C13.new)
+# run: C14.new.who
+# run: via_p14(C14.new)
+# run: via_px14(C14.new)

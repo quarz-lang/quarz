@@ -1,0 +1,11 @@
+# expect: out of range: an extension's include of a module with arguments or not the program's
+class V
+  @n: Int
+  def initialize(@n: Int); end
+  def n -> Int = @n
+  def <=>(o: V) -> Int = @n <=> o.n
+end
+extension V
+  include Comparable[V]
+end
+puts V.new(1) < V.new(2)

@@ -1,0 +1,13 @@
+# expect: out of range: an include in an extension with type parameters
+# A conditional extension's include takes no part in dynamic dispatch.
+module Summed
+  def twice -> Int = 2
+end
+class Box[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension Box[T <: Int]
+  include Summed
+end
+puts Box.new(1).twice

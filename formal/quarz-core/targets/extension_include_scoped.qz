@@ -1,0 +1,17 @@
+# expect: out of range: an include in a scoped extension
+# An extension in a module's body: active under `using` only, while the
+# run time's `is_a?` sees its module everywhere (quarz#1455).
+class C
+end
+module Sc
+  module Y
+    def who -> String = "Y"
+  end
+  extension C
+    include Y
+  end
+end
+using Sc
+puts C.new.who
+x: Object = C.new
+puts x.is_a?(Sc::Y)

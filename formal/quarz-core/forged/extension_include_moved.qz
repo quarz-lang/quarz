@@ -1,0 +1,21 @@
+# expect: disagrees
+# forge: extension C
+# An extension's module comes in front of the class's superclass, and its
+# methods are checked as overrides of the superclass's there: `D`'s
+# extension made `C`'s puts `X#who`, a String, in front of `P#who`, an
+# Int, which the Rust checker refuses when written so.
+module X
+  def who -> String = "x"
+end
+class P
+  def who -> Int = 1
+end
+class C < P
+end
+class D
+end
+extension D
+  include X
+end
+puts C.new.who + 1
+puts D.new.who

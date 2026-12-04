@@ -1,0 +1,8 @@
+# expect: out of range: an include in an extension of a class not the program's
+module Doubled
+  def doubled -> Int = 2
+end
+extension Int
+  include Doubled
+end
+puts 1.doubled

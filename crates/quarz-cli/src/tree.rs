@@ -30,7 +30,7 @@ use quarz_types::world::{ClassInfo, TypeParamInfo, World};
 use quarz_types::Checked;
 
 /// The version of the format, bumped when it changes.
-const FORMAT: u32 = 10;
+const FORMAT: u32 = 11;
 
 /// An AST node as JSON, a block's implicit `it` (docs/01 §9) shown as the
 /// parameter it is.
@@ -283,7 +283,9 @@ fn type_args(args: &quarz_types::check::TypeArgs) -> Value {
 
 /// The extensions, with their type parameters (an extension's method
 /// names them: `methods[].extension`), what they extend, the file that
-/// declares each, what each includes, and their method names.
+/// declares each, the module whose body declares it (`null` at a file's
+/// top level: a scoped extension is active only under `using`, format
+/// 11), what each includes, and their method names.
 fn extensions(world: &World) -> Vec<Value> {
     world
         .extensions
@@ -295,6 +297,7 @@ fn extensions(world: &World) -> Vec<Value> {
                 "type_params": e.type_params.iter().map(type_param).collect::<Vec<_>>(),
                 "target_args": e.target_args.iter().map(ty).collect::<Vec<_>>(),
                 "file": e.file,
+                "module": e.module,
                 "includes": e.includes.iter().map(ty).collect::<Vec<_>>(),
                 "method_names": method_names(&e.methods),
             })

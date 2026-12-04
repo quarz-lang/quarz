@@ -663,7 +663,7 @@ stricter, not unsound.
   each class's and extension's method names, and holds the included
   modules' methods); an include whose module declares a name a program
   superclass defines (the module's comes first); an extension that
-  includes a module; a block with a receiver of its own
+  includes a prelude module; a block with a receiver of its own
   (`instance_exec`), and a method whose block parameter's type has a
   receiver, named or not; a prelude module's type
   as a value. A module the program declares (stage 6a-2, design §16.4)
@@ -706,12 +706,32 @@ stricter, not unsound.
   unbounded and invariant (the Rust checker does not check an
   extension's methods for variance); out of range: an extension of a
   value or built-in type (`String`, `Int`, `Array`, the built-in
-  exceptions), other type parameters, `include`, `super` or
+  exceptions), other type parameters, `super` or
   `initialize` in an extension, a call of one on a union receiver, and
   one named like an abstract method in the chain of its class or of a
   class below it, or like a prelude ancestor's method (the run time
   dispatches to an extension's implementation of an abstract method by
   its name: `World::ext_impls`).
+  An extension's `include` (docs/01 §6) is in range when the extension
+  is declared at a file's top level, without type parameters, on a
+  program's class, and the module is a program's without arguments: the
+  module's copy goes where the tree's `ancestors` has it, after the
+  class's own includes and before its superclass, as an own include's
+  does, and the class passes as the module everywhere. The order is the
+  checker's, taken as given, and `order/` compares what it makes a call
+  run with the run time (below); a tree forged to put a module in front
+  of a superclass whose method it cannot override is a disagreement
+  (`forged/extension_include_moved.qz`). Out of range: an extension in
+  a module's body (the tree's `module`, format 11: it is active under
+  `using` only, the tree's `ancestors` has its module or not by the
+  top level's `using`s, and the run time's `is_a?` sees the module
+  everywhere, quarz#1455); a conditional extension's include (it takes
+  no part in dynamic dispatch); one on a class not the program's; one
+  of a generic or prelude module. Where two top-level extensions of a
+  class each include a module with a method, the tree's order decides
+  (the first declared, quarz#1454). An abstract method declared in
+  front of an inherited implementation runs its stub in the model,
+  through an extension's include as through a class's own (quarz#1456).
   `xs == nil` of an array narrows nothing (a class atom is not final),
   stricter than the Rust checker.
   `Kernel.name(args)` is the built-in function, as `name(args)` on the
@@ -1014,6 +1034,11 @@ stricter, not unsound.
   generic classes, own methods and an override); and `forged/` has a
   table with two entries' methods exchanged and one in the opposite
   order, which the model must refuse (`forge.py table swap|reverse`).
+  `order/` holds programs of the same form for the model's lookup: which
+  of a class's ancestors' methods a call runs (the class's own, a module
+  it includes, a module an extension of it includes, the superclass's,
+  the superclass's modules, in both orders of declaration), and which
+  `initialize` a `super` reaches past a module's copy.
   What stays read, not tested: that the lowering tests the entries in
   the record's order (`emit_call_by`).
   A block pass to a built-in (design §22): `&:name` is the block calling

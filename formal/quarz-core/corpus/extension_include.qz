@@ -1,0 +1,51 @@
+# A top-level extension's include (docs/01 §6): the module is part of the
+# class's conformance everywhere, its copy where the checker's order has
+# it (after the class's own includes, before the superclass). The class
+# passes as the module, the module's methods are called on it, a method
+# of the class or of a module it includes itself comes in front, and the
+# module's comes in front of the superclass's.
+module Named
+  abstract def name -> String
+  def greet -> String = "hello, " + name
+end
+module Loud
+  def volume -> Int = 9
+  def kind -> String = "loud"
+end
+module Quiet
+  def kind -> String = "quiet"
+end
+class Animal
+  def volume -> Int = 1
+  def kind -> String = "animal"
+end
+class Dog < Animal
+  include Quiet
+  def name -> String = "dog"
+end
+class Cat < Animal
+  def name -> String = "cat"
+  override def volume -> Int = 3
+end
+extension Dog
+  include Named
+  include Loud
+end
+extension Cat
+  include Named
+end
+extension Cat
+  include Loud
+end
+def say(n: Named) -> String = n.greet
+def heard(l: Loud) -> Int = l.volume
+def sort_of(q: Quiet) -> String = q.kind
+puts say(Dog.new), say(Cat.new)
+puts heard(Dog.new) + heard(Cat.new)
+puts Dog.new.kind, Cat.new.kind, sort_of(Dog.new)
+xs: Array[Named] = [Dog.new, Cat.new]
+xs.each do |x|
+  puts x.name
+end
+a: Animal = Cat.new
+puts a.kind, a.volume

@@ -1,0 +1,28 @@
+# Declarations in any order: a class before its superclass, an include
+# before its module, an extension before its class.
+extension Leaf
+  include Tagged
+end
+class Leaf < Node
+  include Sized
+  def initialize(n: Int)
+    super(n + 1)
+  end
+end
+class Node
+  @n: Int
+  def initialize(n: Int)
+    @n = n
+  end
+  def n -> Int = @n
+  def size -> Int = 0
+end
+module Sized
+  def size -> Int = 1
+end
+module Tagged
+  def tag -> String = "leaf"
+end
+l = Leaf.new(1)
+puts l.n + l.size
+puts l.tag
