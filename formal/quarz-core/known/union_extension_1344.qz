@@ -4,7 +4,8 @@
 # passes that test, and its `g` returns a `String` typed `Int`. The model
 # checks the call for what the test of the class lets through, a
 # `Q[Int] | Q[String]`, whose `g` gives an `Int | String`: refused.
-# (Run: "internal error: QIR fact violated".)
+# (Run: "internal error: QIR fact violated: BinOp Int#+ on another
+# value".)
 class P[T]
   @v: T
   def initialize(@v: T); end
@@ -20,3 +21,4 @@ end
 def up(q: Q[String]) -> P[String] = q
 def f(v: Q[Int] | P[String]) -> Int = v.g
 puts f(Q.new(5))
+puts f(up(Q.new("s"))) + 1

@@ -770,15 +770,25 @@ stricter, not unsound.
   quarz#1344's two reproducers, which main runs into an internal
   error on, are refused so and are under `known/`
   (`union_extension_1344.qz`, `union_conditional_extension_1344.qz`),
-  to become refused targets with the checker's fix. The two rules are
-  not the same rule, and differ in one known direction: the Rust rule
-  refuses an entry whose method's signature mentions the class's
-  parameters, whatever the call does with it, where the model checks
-  the call at the meet and accepts it when every instance's result
-  fits its use (`def g -> T` called for a `Q[Int] | Q[String]` where an
-  `Int | String` will do). A program the Rust checker refuses gives no
-  tree, so this does not show as a disagreement; it is the model
-  accepting more than the checker, soundly.
+  to become refused targets with the checker's fix. The chain's
+  value is read at the type the checker gave the call, so the model
+  refuses a table whose meets give more than that type wherever the
+  value goes (a comparison with `nil` or `true` is the model's own
+  test, right for any operand, where the run time runs the `==` the
+  checker resolved at its type: without this, `v.g == nil` on a
+  `Q[Int] | P[Nil]` agreed and ran into an internal error). The two
+  rules are not the same rule, and differ in one known direction: the
+  Rust rule refuses an entry whose method's signature mentions the
+  class's parameters, where the model accepts the call when every
+  instance's result is within the type the call is given (`def g -> T`
+  called for a `Q[Int] | Q[String]`, the call typed `Int | String`). A
+  program the Rust checker refuses gives no tree, so this does not
+  show as a disagreement. And the meet is not exact where a class
+  passes one parameter to two of its superclass's (`class D[T] <
+  C[T, T]`: of a `C[String, Int]`, which no `D` is, the meet is a
+  `D[String]`): the model then checks the call for an instance no
+  value has, and can refuse a table that is right (a disagreement to
+  look at; no corpus program has the shape).
   What the translator computes here and the model does not believe:
   the types the reads of the receiver are given (what the earlier
   tests leave, `notBelow`, at a test; the meet, `meetCls`, at a call)
@@ -790,8 +800,8 @@ stricter, not unsound.
   whose meet the model does not have ("a class test whose meet the
   model does not have": a class with parameters below a member's class
   that does not get them as they are or whose parameters are variant,
-  `Object` among the members under a generic entry, a type parameter
-  among the members). Two members of one class (`Box[Int] |
+  `Object` among the members under a generic entry), and a type
+  parameter among the members. Two members of one class (`Box[Int] |
   Box[String]`, one entry for the class) are in range: the call is
   checked for both.
   The chain is judged in the model's types, so a receiver whose type

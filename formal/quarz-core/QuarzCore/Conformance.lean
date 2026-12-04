@@ -1698,8 +1698,9 @@ entry's own type, which the tree gives and the translation does not
 use beyond its class.
 - An entry of an array's or a tuple's type is out of range (the checker
   keys one entry for the class `Array`), and one that is not a class's
-  (a procedure's, which the run time tests as any procedure; a type
-  parameter's).
+  (a procedure's, which the run time tests as any procedure).
+- The chain's value is read at the type the checker gave the call: the
+  model refuses a table whose meets give more than that.
 - An entry's method is called as the run time calls it: an extension's
   by its own name (`name@ext<k>`, static), a class's own by its name on
   the member's class, where it must be the one the lookup finds (no
@@ -1766,6 +1767,12 @@ def unionCall (T : Tables) (id : Nat) (name : String) (recvJ : Json) (recv : Opt
     -- that the guard does not rest on that.)
     if ← T.conflated false (← field e "type") then
       throw s!"a call of {name} on a union naming Shareable, Void, a class object or a shareable procedure"
+    -- (Before the coverage check below: the checker keys one entry for
+    -- every procedure, where the model's classes tell the arities
+    -- apart, and the other procedures would read as members without an
+    -- entry.)
+    unless (← str (← field (← field e "type") "t")) == "class" do
+      throw s!"a call of {name} on a union: an entry that is not a class"
     match ← T.ty (← field e "type") with
     | [a] => pure a
     | _ => throw s!"a call of {name} on a union: an entry of several classes"
@@ -1854,6 +1861,18 @@ def unionCall (T : Tables) (id : Nat) (name : String) (recvJ : Json) (recv : Opt
     unless k != 0 && meetOk T.ct left k do
       throw s!"a call of {name} on a union: a class test whose meet the model does not have"
     chain := .ite (.isC (rd left) k) (.call (rd (meetCls T.ct left k)) (← T.modelName mj) as) chain
+  -- (The chain's value at the type the checker gave the call. The model
+  -- types the chain by the meets, which can be more than the checker's
+  -- type: quarz#1344's hole is that. Where the value is used, the
+  -- model's rules would mostly refuse the excess, but not everywhere: a
+  -- comparison with `nil` or `true` is the model's own test, right for
+  -- any operand, where the run time runs the `==` the checker resolved
+  -- at its type. So the excess is refused here, at the call, whatever
+  -- uses the value.)
+  let nt ← T.nodeTy id
+  let out := s!"@uv{id}"
+  modify (addLocal · out nt)
+  chain := Expr.seq (.assign out chain) (.var out nt)
   pure (match pre with
     | some p => .seq p chain
     | none => chain)
