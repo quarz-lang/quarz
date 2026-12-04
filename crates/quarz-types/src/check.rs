@@ -1530,6 +1530,10 @@ pub struct Checker {
     infer: InferTable,
     env: Env,
     touched: Vec<NodeId>,
+    /// Range bounds whose type was an inference variable when checked,
+    /// with whether in a pattern and where: decided at the frame's end
+    /// (`check_range_bound_nil`, #1418).
+    range_bounds_pending: Vec<(NodeId, bool, Span)>,
     /// A `def_method` block's procedure types, one per check (the
     /// enclosing block's, once per type), with its span: compared when its
     /// frame's types are resolved, since the generated method has one.
@@ -1778,6 +1782,7 @@ impl Checker {
             infer: InferTable::default(),
             env,
             touched: Vec::new(),
+            range_bounds_pending: Vec::new(),
             lifted_seen: FxHashMap::default(),
             type_args_trials: Vec::new(),
             frame_vars: Vec::new(),
@@ -4802,6 +4807,14 @@ impl Checker {
         // (a frame checked inside another one, a constant checked lazily,
         // numbers its variables from 0 too, and an entry another frame
         // left with a variable unbound must not take this one's binding).
+        // (#1418: a range's bound whose type was not decided when checked.)
+        for (id, pattern, span) in std::mem::take(&mut self.range_bounds_pending) {
+            if let Some(t) = self.out.node_types.get(&id).cloned() {
+                if self.may_be_nil(&t) == Some(true) {
+                    self.refuse_nil_bound(id, &t, pattern, span);
+                }
+            }
+        }
         let touched = std::mem::take(&mut self.touched);
         for id in touched {
             if let Some((seen, span, callee)) = self.lifted_seen.remove(&id) {
@@ -5960,24 +5973,79 @@ impl Checker {
         Type::union_of(out)
     }
 
-    /// Whether `nil` and a `Bool` may be values of `m`, a type other than
-    /// `Nil`, `Bool` and a parameter (as the Lean model decides it): by
-    /// the subtype check, so `Object` and a module they include
-    /// (`Shareable`) hold them, and a class does not. A negative judgment
-    /// (a skipped `&.`, a dead branch): a module holds them when an
-    /// extension anywhere makes `Nil` or `Bool` one (`World::may_be_of`,
-    /// #1455's decision (n)).
+    /// Whether `nil` and a `Bool` may be values of `m`, a member of a type
+    /// (as the Lean model decides it): `Nil` holds `nil`, `Bool` a `Bool`;
+    /// a type parameter as its bounds allow (`World::param_may_hold`); any
+    /// other type by the subtype check, so `Object` and a module they
+    /// include (`Shareable`) hold them, and a class does not. An inference
+    /// variable and `Nothing` hold neither here: a caller decides an
+    /// undecided one when it is decided (`may_be_nil`). A negative
+    /// judgment (a skipped `&.`, a dead branch, a range's bound): a module
+    /// holds them when an extension anywhere makes `Nil` or `Bool` one
+    /// (`World::may_be_of`, #1455's decision (n)).
     fn may_hold_falsy(&self, m: &Type) -> (bool, bool) {
-        if self.world.is_nil_type(m)
-            || matches!(m, Type::Class(id, _) if *id == self.world.builtin.bool_)
-            || matches!(m, Type::Param(_) | Type::Var(_) | Type::Nothing)
-        {
-            return (false, false);
+        if self.world.is_nil_type(m) {
+            return (true, false);
         }
-        (
-            self.world.may_be_of(self.world.builtin.nil, m),
-            self.world.may_be_of(self.world.builtin.bool_, m),
-        )
+        if matches!(m, Type::Class(id, _) if *id == self.world.builtin.bool_) {
+            return (false, true);
+        }
+        match m {
+            Type::Param(p) => self.world.param_may_hold(*p),
+            Type::Var(_) | Type::Nothing => (false, false),
+            m => (
+                self.world.may_be_of(self.world.builtin.nil, m),
+                self.world.may_be_of(self.world.builtin.bool_, m),
+            ),
+        }
+    }
+
+    /// Whether a value of type `t` may be `nil` (`may_hold_falsy` over its
+    /// members): `None` while a member is an inference variable not decided
+    /// yet, which the caller asks again when it is (#1418).
+    fn may_be_nil(&self, t: &Type) -> Option<bool> {
+        let t = self.resolve(t);
+        if t.members().iter().any(|m| matches!(m, Type::Var(_))) {
+            return None;
+        }
+        Some(t.members().iter().any(|m| self.may_hold_falsy(m).0))
+    }
+
+    /// #1418: a range's bound (a literal's, or a range pattern's) is typed
+    /// without `nil`, so that no range is open at both ends: an open end is
+    /// written by leaving the bound out. Decided at once, or at the end of
+    /// the frame when the bound's type is an inference variable not decided
+    /// yet (`range_bounds_pending`).
+    pub(crate) fn check_range_bound_nil(&mut self, bound: &Expr, pattern: bool, span: Span) {
+        let Some(t) = self.out.node_types.get(&bound.id).cloned() else {
+            return;
+        };
+        match self.may_be_nil(&t) {
+            Some(true) => self.refuse_nil_bound(bound.id, &t, pattern, span),
+            Some(false) => {}
+            None => self.range_bounds_pending.push((bound.id, pattern, span)),
+        }
+    }
+
+    /// The refusal of a range's bound: reported once the check is kept
+    /// (`ambiguous`, keyed by the bound's node), never inside an overload
+    /// search, where it would read as "no overload matches".
+    fn refuse_nil_bound(&mut self, id: NodeId, t: &Type, pattern: bool, span: Span) {
+        let t = self.resolve(t);
+        let text = if pattern {
+            format!(
+                "a range pattern's bound may be `nil` here (it is {}): write `in ..b` or `in a..` for an open end, or handle `nil` first",
+                self.name(&t)
+            )
+        } else {
+            format!(
+                "a range's bound may be `nil` here (it is {}): write an open range (`a..` or `..b`), or handle `nil` first",
+                self.name(&t)
+            )
+        };
+        let d = Diagnostic::error(text, span);
+        self.ambiguous
+            .push((self.env.file, AmbiguousKey::Node(id), d));
     }
 
     // ----- variables -------------------------------------------------------------
@@ -9676,6 +9744,10 @@ impl Checker {
                 for side in [lo, hi].into_iter().flatten() {
                     let st = self.check_expr(side, elem_expected.as_ref());
                     t = self.join(&t, &st);
+                }
+                // (A bound is typed without `nil`, #1418.)
+                for side in [lo, hi].into_iter().flatten() {
+                    self.check_range_bound_nil(side, false, side.span);
                 }
                 if t.is_nothing() {
                     t = self.infer.fresh();
