@@ -835,6 +835,13 @@ stricter, not unsound.
   for one a method keeps. A generic built-in method's type
   parameters are what the call's result type says (the checker's
   instantiation; a lower bound widens it), as an array method's are.
+  A block run in place (a yielding method's, a built-in's) has its
+  parameters and own locals as locals of the method around it, one cell
+  each, where Quarz makes them anew at each run: a lambda (or a kept
+  block) made in such a block that reads or assigns one would see
+  another run's value, and is out of range (quarz#1494,
+  `targets/block_capture_*.qz`). A kept block is a lambda, its locals
+  new at each call.
   Closures' stage C2 (pinned locals un-narrowed only once a lambda
   assigning them is made, design §15) is deferred until a program needs
   it: none in the corpus, the fixtures or the examples does.

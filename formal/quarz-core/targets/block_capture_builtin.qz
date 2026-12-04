@@ -1,0 +1,8 @@
+# expect: out of range: x: a block's own local or parameter read in a lambda made in the block
+# The same for a built-in's block: each lambda keeps its own `x` (1, 2).
+fs: Array[() -> Int] = []
+[1, 2].each do |x|
+  fs = fs.push(-> () { x })
+end
+puts fs[0].call
+puts fs[1].call
