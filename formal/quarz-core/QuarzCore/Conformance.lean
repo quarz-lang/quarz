@@ -1463,6 +1463,74 @@ partial def nodeKinds : Json → List (Nat × String)
   | .arr xs => xs.toList.flatMap nodeKinds
   | _ => []
 
+/-- The classes whose `<=>` are natives only (std's declarations: every
+`def <=>` of the class is a `native def`), which raise on a value of
+another class instead of reading it as one of theirs. `Date` and
+`Decimal` are not: their `<=>` are written in Quarz. -/
+def nativeCompared : List String :=
+  ["Int", "Float", "Integer", "String", "Symbol", "Duration", "Bytes", "Time"]
+
+/-- A call that reaches the run time's test of a range (`range_covers`:
+`lo <=> v`, then `v <=> hi`) with a value its declaration types `Object`
+(quarz#1413): `Range#include?` and `Range#===`, and `Enumerable#include?`,
+`Enumerable#member?`, `Object#===` on a receiver that may be a range at
+run time. A `<=>` written in Quarz (a program's, `Date`'s, `Decimal`'s)
+then runs on, or with, a value of another class than its parameter's:
+the model, to which a built-in call is opaque, would agree with a
+program that fails. In range only where no such `<=>` can be reached:
+- the argument's type is the range's element type;
+- or the element's class and the argument's are native-compared (a
+  union of such for the argument): a native `<=>` raises on another
+  class, and the test answers false;
+- or the receiver is a range literal with a lower bound of a
+  native-compared class: `lo <=> v` is a native's, and raises before
+  `v <=> hi` is tried;
+- or, for the three inherited methods, the receiver's type is a class
+  other than `Object` and `Range` (not a module's type, a union or a
+  type parameter): no range is a value of it. -/
+def Tables.rangeReach (T : Tables) (m recvJ : Json) (args : List Json) : M (Option String) := do
+  let name ← str (← field m "name")
+  let cls (id : Option Nat) : Option Json := T.classes.find? fun c => (c.getObjValAs? Nat "id").toOption == id
+  let cname (c : Option Json) : Option String := c.bind fun c => (c.getObjValAs? String "name").toOption
+  let owner := cname (cls (m.getObjValAs? Nat "owner").toOption)
+  if owner == some "Test::Assertions" && ["assert_includes", "refute_includes"].contains name then
+    return some s!"a call of {name}, which tests a range with any value (quarz#1413)"
+  let own := owner == some "Range" && ["include?", "==="].contains name
+  let inherited := (owner == some "Enumerable" && ["include?", "member?"].contains name) ||
+    (owner == some "Object" && name == "===")
+  unless own || inherited do return none
+  let nodeT (e : Json) : Json := ((e.getObjValAs? Nat "id").toOption.bind fun id =>
+    (T.nodeTypes.getObjVal? (toString id)).toOption).getD .null
+  let tcls (t : Json) : Option Json :=
+    if (t.getObjValAs? String "t").toOption == some "class" then cls (t.getObjValAs? Nat "id").toOption else none
+  let native (t : Json) : Bool := (cname (tcls t)).any nativeCompared.contains
+  let nativeArg (t : Json) : Bool := native t ||
+    ((t.getObjValAs? String "t").toOption == some "union" &&
+      ((t.getObjValAs? (Array Json) "members").toOption.getD #[]).all native &&
+      !((t.getObjValAs? (Array Json) "members").toOption.getD #[]).isEmpty)
+  let why := some s!"a call of {name} that may test a range with a value of another class than its bounds' (quarz#1413)"
+  let rt := nodeT recvJ
+  match cname (tcls rt) with
+  | some "Range" =>
+    let lit := match recvJ.getObjVal? "kind" with
+      | .ok k => match k.getObjVal? "Range" with
+        | .ok r => match r.getObjVal? "lo" with
+          | .ok .null | .error _ => false
+          | .ok lo => native (nodeT lo)
+        | .error _ => false
+      | .error _ => false
+    if lit then return none
+    let [elem] := ((rt.getObjValAs? (Array Json) "args").toOption.getD #[]).toList | return why
+    let [a] := args | return why
+    let argT := nodeT a
+    if argT != .null && (argT.compress == elem.compress || (native elem && nativeArg argT)) then return none
+    return why
+  | some n =>
+    let kind := (tcls rt).bind fun c => (c.getObjValAs? String "kind").toOption
+    if inherited && n != "Object" && kind != some "Module" then return none
+    return why
+  | none => return why
+
 /-- The methods a record of the tree names, at any depth (`"method": id`):
 a call's target, each entry of a union call's table. -/
 partial def methodRefs : Json → List Nat
@@ -1479,6 +1547,32 @@ partial def namesShareableProc : Json → Bool
   | .obj kvs => kvs.get? "shareable" == some (.bool true) || kvs.toList.any fun (_, v) => namesShareableProc v
   | .arr xs => xs.any namesShareableProc
   | _ => false
+
+/-- The calls of a tree, at any depth: each node of kind `Call` with its
+id, receiver and positional arguments. -/
+partial def callNodes : Json → List (Nat × Json × List Json)
+  | .obj kvs =>
+    let here := match kvs.get? "id", (kvs.get? "kind").bind (fun k => (k.getObjVal? "Call").toOption) with
+      | some (.num n), some c =>
+        let args := ((c.getObjValAs? (Array Json) "args").toOption.getD #[]).toList.map fun a =>
+          (a.getObjVal? "Positional").toOption.getD .null
+        [(n.mantissa.toNat, (c.getObjVal? "recv").toOption.getD .null, args)]
+      | _, _ => []
+    here ++ kvs.toList.flatMap fun (_, v) => callNodes v
+  | .arr xs => xs.toList.flatMap callNodes
+  | _ => []
+
+/-- `Tables.rangeReach` over every call of the program (its units and
+definitions), by the method the checker resolved it to; a call in a
+union call's table by each of its entries. -/
+def Tables.rangeReaches (T : Tables) (j : Json) : M (Option String) := do
+  for (id, recvJ, args) in callNodes ((j.getObjVal? "units").toOption.getD .null) ++
+      callNodes ((j.getObjVal? "definitions").toOption.getD .null) do
+    let mids := methodRefs ((T.calls.getObjVal? (toString id)).toOption.getD .null) ++
+      methodRefs ((T.unionCalls.getObjVal? (toString id)).toOption.getD .null)
+    for mid in mids.eraseDups do
+      if let some why ← T.rangeReach (← T.method mid) recvJ args then return some why
+  pure none
 
 /-- A program with tasks is out of range: the model has no tasks, and
 none of the rules for what may cross to one (`Shareable`, a `shareable`
@@ -3665,6 +3759,7 @@ def program (j : Json) : M Program := do
   let unitFiles := ((j.getObjValAs? (Array Json) "units").toOption.getD #[]).toList.filterMap
     fun u => (u.getObjValAs? Nat "file").toOption
   if let some why ← T.tasks T.calls unitFiles then throw why
+  if let some why ← T.rangeReaches j then throw why
   -- (A table of differing methods, or a call by name, anywhere but at a
   -- call or a compound assignment, which the translation handles: a
   -- block checked for each member, `&:name`, an interpolation. Out of

@@ -1,0 +1,14 @@
+# expect: out of range: a call of === that may test a range with a value of another class than its bounds' (quarz#1413)
+# quarz#1413 through `Range#===` (`targets/range_include_1413.qz`).
+class Ver
+  include Comparable[Ver]
+  @n: Int
+  def initialize(n: Int); @n = n; end
+  def n -> Int = @n
+  def <=>(other: Ver) -> Int = @n <=> other.n
+end
+def w(s: Object) -> Bool
+  r = Ver.new(1)..Ver.new(5)
+  r === s
+end
+p w("x")

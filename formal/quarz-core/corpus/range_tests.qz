@@ -1,0 +1,23 @@
+# Tests of a range that stay in range (quarz#1413; the others:
+# `targets/range_*_1413.qz`): no `<=>` written in Quarz can get a value
+# of another class than its parameter's.
+class Ver
+  include Comparable[Ver]
+  @n: Int
+  def initialize(n: Int); @n = n; end
+  def n -> Int = @n
+  def <=>(other: Ver) -> Int = @n <=> other.n
+end
+# A literal with a lower bound of a native-compared class, any value:
+# `1 <=> s` is `Int`'s native, which raises on another class, and the
+# test answers false before `s <=> 5` is tried.
+def lit(s: Object) -> Bool = (1..5).include?(s)
+p lit(3), lit(Ver.new(3)), lit("x"), lit(nil)
+# The argument of the range's element type.
+def same(r: Range[Ver], v: Ver) -> Bool = r.include?(v) && r === v
+p same(Ver.new(1)..Ver.new(5), Ver.new(3))
+# Native-compared classes on both sides, whatever the range.
+def nat(r: Range[Int], v: Int | String) -> Bool = r.include?(v)
+p nat(..5, 3), nat(..5, "x")
+# `include?` and `===` of a receiver that is no range.
+p [1, 2].include?(2), "abc".include?("b"), Ver.new(1) === Ver.new(1)

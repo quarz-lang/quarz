@@ -1,0 +1,17 @@
+# expect: out of range: a call of include? that may test a range with a value of another class than its bounds' (quarz#1413)
+# quarz#1413 the other way round: in a range without a lower bound the
+# ARGUMENT is the receiver of `<=>` (`v <=> hi`): `Ver#<=>` gets the
+# Int 5. So the element's class alone does not make the call safe; a
+# range literal with a native-compared lower bound does.
+class Ver
+  include Comparable[Ver]
+  @n: Int
+  def initialize(n: Int); @n = n; end
+  def n -> Int = @n
+  def <=>(other: Ver) -> Int = @n <=> other.n
+end
+def w(s: Object) -> Bool
+  r = (..5)
+  r.include?(s)
+end
+p w(Ver.new(3))

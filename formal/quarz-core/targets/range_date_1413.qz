@@ -1,0 +1,8 @@
+# expect: out of range: a call of include? that may test a range with a value of another class than its bounds' (quarz#1413)
+# quarz#1413 without a class of the program: `Date#<=>` is written in
+# Quarz, and reads a field of the String. (`Decimal` likewise.)
+def w(s: Object) -> Bool
+  r = Date.new(2026, 1, 1)..Date.new(2026, 12, 31)
+  r.include?(s)
+end
+p w("x")
