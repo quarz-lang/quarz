@@ -194,7 +194,8 @@ type parameter is `.param i` (the position in its class: the body of
 another class never names it, the checker having substituted); a
 parameter a class test made (`T & C`) is the class it was narrowed to
 (a larger type than the Rust checker's, so a weaker annotation: sound);
-method and extension type parameters, and `Self`, are out of range. -/
+an extension's type parameters, a method's outside its own body
+(`Tables.methodParams`), and `Self`, are out of range. -/
 partial def Tables.tyIn (T : Tables) (env : List (Nat × Ty)) (j : Json) : M Ty := do
   match ← str (← field j "t") with
   | "nothing" => pure []
@@ -3491,12 +3492,17 @@ def method (T : Tables) (owner : Nat) (m : Json) (d : Json) : M Method := do
       | _ => throw "a kept block of a generic method"
     -- (The model asks an override the same number of own parameters;
     -- the Rust checker then compares the signatures as they are.)
+    -- (Two methods of one name meet where a class has both in its
+    -- ancestors: a superclass's and a subclass's, or a superclass's and
+    -- an included module's, quarz#1445.)
     for m' in T.methods do
       if (← str (← field m' "name")) == (← str (← field m "name")) && (← field m' "singleton") != .bool true then
         let o' ← nat (← field m' "owner")
-        if o' != mo && ((← T.inChain mo o') || (← T.inChain o' mo)) &&
-            (← arr (← field m' "type_params")).size != tparams.length then
-          throw "an override with another number of type parameters"
+        if o' != mo && (← arr (← field m' "type_params")).size != tparams.length then
+          let meet ← T.classes.anyM fun c => do
+            let cid ← nat (← field c "id")
+            pure ((cid == mo || (← T.inChain cid mo)) && (cid == o' || (← T.inChain cid o')))
+          if meet then throw "an override with another number of type parameters"
   if (← field m "extension") != .null then
     let o ← nat (← field m "owner")
     if (T.qclass o).all (· < 2) || (T.qclass o) == some arrIdx || T.excIds.contains o then

@@ -627,7 +627,7 @@ def genTpCall : Gen Expr := do
     [.assign "o" (.call bi "idt" [t] [a]),
      .assign "o" (.call bi "pairw" [t] [a]),
      .assign "o" (.callBlk bi "mapb" [t] [] ["k"] a),
-     .assign "x" (.call (.var "y" [.cls 2 []]) "aget" [t] [a]),
+     .assign "x" (.call (.new 2 [] [.nil, .str "w"]) "aget" [t] [a]),
      .assign "o" (.call e "deep" [t] [a, .int 1, .nil]),
      .assign "o" (.call e "mkl" [t] [a])] (by simp)
 
@@ -719,6 +719,7 @@ private def y : Expr := .var "y" [.cls 2 []]
   | .ok (.int 2) _ => true | _ => false
 #guard match run (tp (.callProc (.call (.var "e" [.cls 3 []]) "mkl" [[.int]] [.int 7]) [])) oracle 100 with
   | .ok (.int 7) _ => true | _ => false
+-- (A `() -> Int` is not the `() -> Nil` that `pf` holds.)
 #guard !(tp (.assign "pf" (.call (.var "e" [.cls 3 []]) "mkl" [[.int]] [.int 7]))).check
 #guard (tp (.seq (.assign "p" (.new 7 [[.int], [.str]] [.int 1, .str "a"]))
   (.assign "x" (.call (.var "p" [.cls 7 [[.int], [.str]]]) "bsum" [[.cls 2 []]] [.new 2 [] [.nil, .str "w"]])))).check
@@ -793,6 +794,16 @@ private def wide : Method :=
 #guard !(tp .nil [⟨5, "bad", [], [.nil], some ⟨[[.param 2]], [.cls 0 []]⟩, [], .nil, none, [[.cls 0 []]]⟩]).check
 #guard !(tp .nil [⟨5, "bad", [], [.nil], some ⟨[], [.param 2]⟩, [], .nil, none, [[.cls 0 []]]⟩]).check
 #guard !(tp .nil [⟨5, "bad", [("x", [.param 1])], [.nil], none, [("x", [.param 1])], .nil, none, []⟩]).check
+-- In a body: a lambda's parameter, result and local; a built-in call's
+-- result and parameter; and in the bounds for the class's parameter.
+#guard !(tp .nil [⟨5, "bad", [], [.nil], none, [], .seq (.lambda [("q", [.param 5])] [] [.nil] .nil) .nil, none, []⟩]).check
+#guard !(tp .nil [⟨5, "bad", [], [.nil], none, [], .seq (.lambda [] [] [.param 5, .nil] .nil) .nil, none, []⟩]).check
+#guard !(tp .nil [⟨5, "bad", [], [.nil], none, [], .seq (.lambda [] [("q", [.param 5, .nil])] [.nil] .nil) .nil, none, []⟩]).check
+#guard !(tp .nil [⟨5, "bad", [], [.nil], none, [], .seq (.prim "mk" [] [] [.param 5]) .nil, none, []⟩]).check
+#guard !(tp .nil [⟨5, "bad", [], [.nil], none, [], .seq (.prim "mk" [.nil] [[.param 5, .nil]] [.nil]) .nil, none, []⟩]).check
+#guard !(tp .nil [⟨5, "bad2", [], [.nil], none, [], .nil, some [[.param 5]], []⟩]).check
+#guard (tp .nil [⟨5, "good2", [], [.nil], none, [],
+  .seq (.lambda [("q", [.param 0])] [] [.nil] .nil) (.seq (.prim "mk" [] [] [.param 0, .nil]) .nil), none, []⟩]).check
 #guard (tp .nil [⟨5, "good", [("x", [.param 1])], [.param 1, .nil], some ⟨[[.param 1]], [.param 1]⟩,
   [("x", [.param 1]), ("t", [.cls 8 [[.param 1]]])], .nil, none, [[.cls 0 []]]⟩]).check
 -- A bound naming a parameter; `initialize`, `==` with parameters of

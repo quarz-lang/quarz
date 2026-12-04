@@ -241,6 +241,31 @@ where
     | [] => []
     | e :: es => e.procAssigned ++ procArgs es
 
+/-- The types written in an expression, wherever they are: a read's, the
+type arguments of `new` and of a call, a built-in call's signature, a
+lambda's parameters, locals and result, the type an `is_a?` names. -/
+def Expr.tys : Expr → List Ty
+  | .var _ t | .field _ t => [t]
+  | .assign _ e | .setField _ e | .ret e | .raise e | .brk e | .nxt e | .isNil e | .isC e _ | .eqNil e | .neNil e
+  | .eqTrue e | .eqFalse e | .not e => e.tys
+  | .isA e a => [a] :: e.tys
+  | .new _ targs args => targs ++ tysArgs args
+  | .superInit _ args | .yield args => tysArgs args
+  | .prim _ args ps r => ps ++ r :: tysArgs args
+  | .call r _ targs args => targs ++ r.tys ++ tysArgs args
+  | .callBlk r _ targs args _ b => targs ++ r.tys ++ tysArgs args ++ b.tys
+  | .callProc f args => f.tys ++ tysArgs args
+  | .seq a b | .while a b | .and a b | .or a b | .ensure a b => a.tys ++ b.tys
+  | .ite c t e => c.tys ++ t.tys ++ e.tys
+  | .rescue b _ h els => b.tys ++ h.tys ++ els.tys
+  | .lambda ps own r b => (ps ++ own).map (·.2) ++ r :: b.tys
+  -- (Each form named: a new one that carries a type must be placed.)
+  | .nil | .tru | .fls | .int _ | .str _ | .flt _ | .self | .absurd => []
+where
+  tysArgs : List Expr → List Ty
+    | [] => []
+    | e :: es => e.tys ++ tysArgs es
+
 /-- `Γ ∖ xs`: the locals in `xs` back to their declared types (design
 §2.2, `while`): what a loop's body or a block assigns may differ on the
 next pass. -/

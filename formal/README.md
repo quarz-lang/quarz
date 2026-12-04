@@ -279,10 +279,12 @@ parameters as the method it overrides, each bound at least as wide
 when the numbers agree, and with another number compares the
 signatures as they are, which the model refuses (the translator puts
 that out of range). `initialize` and `==` have none, nor has the
-top level. A method's signature and locals name only the parameters in
-scope, its class's and its own (`Program.wfScope`: one past them would
-be read as `Object`, so a mistake in the translator's numbering is a
-refusal, not another program). For a program without such methods each changed definition
+top level. A method names only the parameters in scope, its class's
+and its own, in its signature, its locals, its bounds and every type
+written in its body (`Program.wfScope`, `Expr.tys`: one past them
+would be read as `Object`, so a number out of scope in what the
+translator writes is a refusal, not another program; a wrong number
+within the scope is not seen by it). For a program without such methods each changed definition
 is the former one (`Program.lookupAtT_nil`, `Ctx.bounds_of_none`,
 `Ctx.bounds_of_some`, `Program.wfTparams_of_nil`,
 `Ctx.nparams_of_nil`, and for `wfMethod` `Program.lookupAtWith_nil`
@@ -593,8 +595,7 @@ stricter, not unsound.
   generic class with arguments (the Rust checker allows it where the
   static type fixes them). `targets/` holds one program per kind, each
   saying on its first line what the translator must answer, which
-  `conformance.sh` checks (and `generic_methods.qz`, the corpus's
-  program on generic methods, kept there until they are in range).
+  `conformance.sh` checks.
   Out of range too: tuple types of more than six members, destructuring, array and tuple
   patterns, `as`. `Set`, `Hash` and `Range`, which the run time also
   tests by their elements, have no such rule in the model yet: a test
@@ -786,22 +787,31 @@ stricter, not unsound.
   function; each parameter without a bound or with one upper bound,
   closed, of atoms taking no arguments; a block given at the call
   (its types read with the receiver's arguments and the call's type
-  arguments); an override with as many type parameters; a call on
+  arguments); an override with as many type parameters, in a class
+  with as many parameters as the overridden method's or with a
+  signature that names none of its own (another one stops at the
+  overloads' comparison, as "overloads of f" or "a generic
+  overload"); a call on
   `self`, on a value of one class, or of a function, giving every
   parameter. Out of range, each with a program in `targets/
   generic_method_*.qz`: a lower bound; several bounds; a bound naming
   a parameter or taking arguments (the model would read it as
   `Object` in the body); an override with another number of type
-  parameters (the Rust checker compares the signatures as they are,
-  the model refuses); a default (the wrapper would call without type
+  parameters, in a subclass or through an included module, wherever
+  one class has both (the Rust checker compares a subclass's
+  signatures as they are, and a module's not at all, quarz#1445; the
+  model refuses); a default (the wrapper would call without type
   arguments); a kept block or a block pass; a module's, an
   extension's or a class method; an overload; `super` to one; a call
   on a union receiver; a test or a loop in a method with a bounded
   parameter (the model narrows without the bounds, as in a class with
   a bounded parameter). What the model must refuse is forged
   (`forged/generic_method_*.qz`): a type argument out of its bound, a
-  type argument other than the argument's type, a body that needs
-  its bound without the bound.
+  type argument other than the argument's type, a body that calls a
+  method of its bound's class without the bound. (A bound used only
+  by a built-in call, `x + 1` on a `U <: Int`, is not checked by the
+  model: the built-in call's receiver type is the translator's, the
+  trust in built-in calls above.)
   (Until quarz#1387 the translator made a copy for each instantiation
   the checker gave its calls, design §21. The model then checked the
   body at each instance, where the Rust checker checks it once with the
@@ -1217,9 +1227,11 @@ stricter, not unsound.
   unseen; these are alignments, not a claim that the model checks
   every modular obligation, and not a proof that nothing else of the
   kind is left:
-  - a program's generic method is out of range rather than copied for
-    each instantiation (quarz#1387: the copies, their names and which
-    class got which were an encoding whose fidelity nothing tested);
+  - a program's generic method is one method with parameters of its
+    own, checked once with them abstract, not a copy for each
+    instantiation (quarz#1387, quarz#1388: the copies, their names
+    and which class got which were an encoding whose fidelity nothing
+    tested);
   - a module's method is checked in the module's own view (the Rust
     checker's `self`) and in each including class's copy, and the
     module's type is the union of the copies and the own view;

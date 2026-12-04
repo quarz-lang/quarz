@@ -1,0 +1,9 @@
+# expect: out of range: a generic overload
+# An overload with type parameters of its own.
+class Tool
+  def put[U](x: U) -> Int = 1
+  def put(x: Int, y: Int) -> Int = 2
+end
+t = Tool.new
+puts t.put("a")
+puts t.put(1, 2)

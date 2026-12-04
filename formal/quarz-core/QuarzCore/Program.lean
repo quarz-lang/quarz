@@ -93,15 +93,15 @@ def wfTparams (P : Program) (mt : Method) : Bool :=
     | none => true)) &&
   (mt.tparams.isEmpty || (mt.tparams.all Ty.closed && mt.name != "initialize" && mt.name != "=="))
 
-/-- A method's signature and locals name only the parameters in scope:
-its class's and its own. (One past them would be read as `Object`,
-`Atom.subst`: a program other than the one meant, not a refused one.
-The proof does not need it. The types written in a body are compared
-with these, or checked where they are given: `new`'s and a call's type
-arguments.) -/
+/-- A method names only the parameters in scope, its class's and its
+own: in its signature, its locals, its bounds for the class's
+parameters, and every type written in its body (`Expr.tys`). (One past
+them would be read as `Object`, `Atom.subst`: a program other than the
+one meant, not a refused one. The proof does not need it.) -/
 def wfScope (P : Program) (mt : Method) : Bool :=
   let n := (P.classes.selfArgs mt.owner).length + mt.tparams.length
   mt.params.all (·.2.paramsBelow n) && mt.ret.paramsBelow n && mt.locals.all (·.2.paramsBelow n) &&
+  (mt.bounds.getD []).all (·.paramsBelow n) && mt.body.tys.all (·.paramsBelow n) &&
   match mt.block with
   | some sig => sig.params.all (·.paramsBelow n) && sig.ret.paramsBelow n
   | none => true

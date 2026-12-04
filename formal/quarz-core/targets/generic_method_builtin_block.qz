@@ -6,16 +6,6 @@ class Tool
     xs.each { |x| r = x }
     r
   end
-  def times[U](x: U, n: Int) -> Array[U]
-    out: Array[U] = []
-    i = 0
-    while i < n
-      out = out.push(x)
-      i += 1
-    end
-    out
-  end
 end
 t = Tool.new
 puts t.last_of([1, 2, 3], 0)
-p t.times("a", 2)
