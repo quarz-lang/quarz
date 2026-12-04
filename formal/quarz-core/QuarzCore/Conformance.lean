@@ -1689,13 +1689,17 @@ def Tables.sameDeclaration (T : Tables) (mids : List Nat) : M Bool := do
 /-- A call on a union receiver whose members answer with different
 methods (quarz#1344, design §25): what the run time does with the
 checker's table (`emit_call_by`), a chain of tests of the receiver's
-class, in the table's order, each calling its member's method on the
-receiver as the member's type, and a `TypeError` when none passes.
-The model then checks each test (`testable`: that a value passing the
-class test is of the member's type) and each call.
-- The test is of the class alone, as the table's is (`rt_type`): an
-  entry of an array's or a tuple's type, which the model's test would
-  also test by its elements, is out of range.
+class, in the table's order, each calling its entry's method on the
+receiver, and a `TypeError` when none passes. The test is the model's
+test of the class alone (`Expr.isC`, design §28), which tells of the
+value what the class tells: the call is checked for every instance of
+the entry's class that the receiver's type lets through, not for the
+entry's own type, which the tree gives and the translation does not
+use beyond its class.
+- An entry of an array's or a tuple's type is out of range (the checker
+  keys one entry for the class `Array`), and one that is not a class's
+  (a procedure's, which the run time tests as any procedure; a type
+  parameter's).
 - An entry's method is called as the run time calls it: an extension's
   by its own name (`name@ext<k>`, static), a class's own by its name on
   the member's class, where it must be the one the lookup finds (no
@@ -1731,14 +1735,13 @@ def unionCall (T : Tables) (id : Nat) (name : String) (recvJ : Json) (recv : Opt
     -- (After the type parameters, which `conflated` holds of too.)
     if ← T.conflated false rt then
       throw s!"a call of {name} on a union naming Shareable, Void, a class object or a shareable procedure"
-  -- (Two members of one class, `Box[Int] | Box[String]`: the table has
-  -- one entry for the class, typed as the first member, where the run
-  -- time's test is of the class for both.)
-  let classes := rty.filterMap fun b => match b with
-    | .cls k _ => some k
-    | _ => none
-  unless classes.eraseDups.length == classes.length do
-    throw s!"a call of {name} on a union with two members of one class"
+  -- (And the call's own type, which the chain's value is read back at
+  -- (`@uv`, below): that read is compared in the model's types, so a
+  -- `Class`, the model's `Object`, would take any value an entry's
+  -- method gives. Out of range as the receiver's is.)
+  if let .ok ct := T.nodeTypes.getObjVal? (toString id) then
+    if ← T.conflated false ct then
+      throw s!"a call of {name} on a union, giving a type parameter, Shareable, Void, a class object or a shareable procedure"
   let plain : Expr → Bool := fun x => match x with
     | .var .. | .self | .nil | .tru | .fls | .int _ | .str _ | .flt _ => true
     | _ => false
@@ -1752,12 +1755,12 @@ def unionCall (T : Tables) (id : Nat) (name : String) (recvJ : Json) (recv : Opt
   let some eid ← T.classId "TypeError" | throw "no TypeError"
   let some eq := T.qclass eid | throw "TypeError out of range"
   let mut chain : Expr := .raise (.prim "new" [] [] [.cls eq []])
-  -- (Each test reads the receiver at what is left of its type: the model
-  -- judges a test against the type its read is given, and checks that
-  -- type against its own narrowing, so a wrong one is refused, not
-  -- believed. What is left is written here as the receiver's type
-  -- without the earlier entries' own types; where the model's narrowing
-  -- leaves less, the test is only judged more strictly.)
+  -- (Each read of the receiver is given a type: what the earlier tests
+  -- leave of the receiver's (`notBelow`) at a test, its meet with the
+  -- entry's class (`meetCls`) at a call. They are computed here with
+  -- the model's own functions, and the model checks each against its
+  -- own narrowing: a read given less than the model knows is refused,
+  -- not believed.)
   let atoms ← tbl.mapM fun e => do
     -- (An entry's type is a member's; checked as the receiver's is, so
     -- that the guard does not rest on that.)
@@ -1768,9 +1771,10 @@ def unionCall (T : Tables) (id : Nat) (name : String) (recvJ : Json) (recv : Opt
     | _ => throw s!"a call of {name} on a union: an entry of several classes"
   -- (The chain ends in the run time's `TypeError`, which the model
   -- accepts anywhere: so that every member has its entry is checked
-  -- here, or a table missing one would agree. A member no entry is
-  -- typed as is the checker's table not covering the receiver, to the
-  -- translator's reading: a disagreement to look at, not out of range.)
+  -- here, or a table missing one would agree. A member that no entry's
+  -- class test takes is the checker's table not covering the receiver,
+  -- to the translator's reading: a disagreement to look at, not out of
+  -- range.)
   -- (An array or a tuple among the members or the entries: the checker's
   -- record keys one entry for the class `Array`, typed as the first such
   -- member, and the run time tests it by that class; to match a member
@@ -1782,11 +1786,15 @@ def unionCall (T : Tables) (id : Nat) (name : String) (recvJ : Json) (recv : Opt
     | _ => false
   if rty.any elems || atoms.any elems then
     throw s!"a call of {name} on a union: an array or a tuple among the members"
-  let rest := rty.filter fun b => !atoms.contains b
-  unless rest.isEmpty do
+  let clsOf : Atom → CM Nat := fun a => match a with
+    | .cls k _ => pure k
+    | _ => throw s!"a call of {name} on a union: an entry that is not a class"
+  let ks ← atoms.mapM clsOf
+  let leftAt : Nat → Ty := fun i => (ks.take i).foldl (notBelow T.ct) rty
+  unless (leftAt ks.length).isEmpty do
     throw s!"disagree: the table of {name} has no entry for a member of its receiver's type"
   for (e, i) in tbl.zipIdx.reverse do
-    let left := rty.filter fun b => !(atoms.take i).contains b
+    let left := leftAt i
     let tj ← field e "type"
     let mj ← T.method (← nat (← field e "method"))
     unless (← str (← field tj "t")) == "class" do throw s!"a call of {name} on a union: an entry that is not a class"
@@ -1838,21 +1846,14 @@ def unionCall (T : Tables) (id : Nat) (name : String) (recvJ : Json) (recv : Opt
         let names ← (← arr (← field (← T.cls aid) "method_names")).toList.mapM fun x => str x
         if names.contains name then break
       unless found do throw s!"a call of {name} on a union: an entry's method is not the one its class finds"
-    -- (A test the class does not decide, `is_a?(Q[Int])` of a
-    -- `Q[Int] | P[String]` with `Q[T] < P[T]`: the model refuses it
-    -- whatever the entries' methods are, where the Rust rule (quarz#1344
-    -- as amended on 2026-12-04) accepts the table when the method a
-    -- value gets suits every instance of its class. The model's verdict
-    -- on such a table would not be about that rule, so it is out of
-    -- range until the model has the table's test as a test of the class
-    -- alone (design §28). The question is put to the model's own rule,
-    -- with the type the test's read is given: for a chain the model
-    -- reaches, what it would refuse at that test and nothing else. (A
-    -- chain in dead code, which the model does not check, is put out of
-    -- range too.)
-    unless testable T.ct elemsIdx left a do
-      throw s!"a call of {name} on a union: a test the class does not decide"
-    chain := .ite (.isA (rd left) a) (.call (rd [a]) (← T.modelName mj) as) chain
+    -- (The meet the model has no form for: a class with parameters
+    -- below a member's class that does not get them as they are, or
+    -- whose parameters are variant; `Object` among the members under a
+    -- generic entry.)
+    let k ← clsOf a
+    unless k != 0 && meetOk T.ct left k do
+      throw s!"a call of {name} on a union: a class test whose meet the model does not have"
+    chain := .ite (.isC (rd left) k) (.call (rd (meetCls T.ct left k)) (← T.modelName mj) as) chain
   pure (match pre with
     | some p => .seq p chain
     | none => chain)

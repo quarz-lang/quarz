@@ -1,0 +1,37 @@
+# A call on a union receiver whose table's test the class does not
+# decide: a `Q[String]` held as a `P[String]` in a
+# `Q[Int] | P[String]` passes the test of `Q` and runs `Q`'s method,
+# which must so suit every `Q` (quarz#1344, the model's test of the
+# class alone). An override beside what it overrides, a subclass's own
+# method beside an extension's on the superclass, the same beside an
+# unrelated class, two extensions' methods; and two members of one
+# class, which have one entry.
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+  def ov -> Int = 10
+end
+class Q[T] < P[T]
+  override def ov -> Int = 11
+  def own -> Int = 21
+end
+class R
+  def initialize; end
+  def own -> Int = 22
+  def ext -> Int = 32
+  def one -> Int = 42
+end
+extension P[T]
+  def own -> Int = 20
+  def ext -> Int = 30
+  def one -> Int = 40
+end
+extension Q[T]
+  def ext -> Int = 31
+end
+def up(q: Q[String]) -> P[String] = q
+def ov(v: Q[Int] | P[String]) -> Int = v.ov
+def own(v: Q[Int] | P[String]) -> Int = v.own
+def own3(v: Q[Int] | P[String] | R) -> Int = v.own
+def ext(v: Q[Int] | P[String]) -> Int = v.ext
+def one(v: P[Int] | P[String] | R) -> Int = v.one

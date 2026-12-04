@@ -329,7 +329,10 @@ stricter, not unsound.
   written and given blocks through it, read back at the narrow one, and
   holders made with an argument within the bound or not, `== nil`
   tests of data values, and `case/in` on an enum covering one variant or
-  both; one in eight a test of the class alone: an `SBox[Str]` read as
+  both: until the class test's pull request the built-in `b` these
+  branch on never answered false, so the earlier "none stuck" counts
+  were over programs whose else sides of those branches did not run;
+  one in eight a test of the class alone: an `SBox[Str]` read as
   a `Box[Str]` into an `SBox[Int] | Box[Str] | nil`, tested against
   `SBox`, then called or read as the meet, as `SBox[Int]` alone, or on
   the false side (each shape's verdict is also pinned by a `#guard` in
@@ -358,9 +361,8 @@ stricter, not unsound.
   design) and every fixture and example (mostly out of range for now).
   `known/` holds the programs the model is known to disagree on, each
   naming its issue: the run lists them without failing, and says when one
-  stops disagreeing (none now: quarz#1344's two, a call on a union
-  receiver, are in `targets/`, their table's test out of range as said
-  below; quarz#1380's is in `targets/`, its test
+  stops disagreeing (quarz#1344's two, a call on a union receiver;
+  quarz#1380's is in `targets/`, its test
   of a `Range` out of range until the model has that rule). When the
   Rust checker is fixed to refuse a known program, the run says "no
   longer disagrees (the checker refuses it): move it" and does not
@@ -750,59 +752,70 @@ stricter, not unsound.
   receiver's class against each entry and calls that entry's method,
   with a `TypeError` when none passes. The translator writes exactly
   that: a chain of class tests of the receiver, in the table's order,
-  each calling its entry's method on the receiver read at the entry's
-  type. The model then has to accept each test, by its own rule for a
-  test (`testable`: of what is left of the receiver's type, a value
-  passing the class test is of the entry's type), and each call. So an
-  agreement says the table's choice of a method by class is right for
-  every value the receiver can be. The model's rule for a test is by
-  class: of a `Q[Int] | P[String]` (`Q[T] < P[T]`) it refuses the test
-  `is_a?(Q[Int])`, whatever the two entries' methods are. The Rust rule
-  for quarz#1344 (as amended on 2026-12-04) is about the methods: such a
-  table is accepted when each value that reaches an entry gets a method
-  that is right for it (its own member's, one dispatch leads to, or one
-  that suits every instance of its class), and refused only when the
-  method is tied to the type the call was checked at (a conditional
-  extension's, or one whose signature mentions the class's parameters).
-  The model's refusal of such a table would so not be about that rule
-  (a subclass's own method beside an extension's on the superclass, an
-  override beside what it overrides: right for every value, and
-  refused by the model). Until the model has the table's test as a test
-  of the class alone (true for each remaining member's meet with the
-  class, the call checked at that meet: the next stage), a table with
-  a test the class does not decide is out of range ("a call of NAME on
-  a union: a test the class does not decide"); the translator asks the
-  model's own rule (`testable`) with the type the test's read is given,
-  so for a chain the model reaches nothing else changes (one in dead
-  code, which the model does not check, is put out of range too).
-  That question is put in the model's types, so a receiver whose type
+  each calling its entry's method on the receiver. The test is the
+  model's test of the class alone (`Expr.isC`, above), as the run
+  time's is: it tells of the value what the class tells, so the call
+  is checked for every instance of the entry's class that the
+  receiver's type lets through (its meet with the class), not for the
+  entry's own type. Of a `Q[Int] | P[String]` (`Q[T] < P[T]`) tested
+  against `Q`, that is a `Q[Int] | Q[String]`. So an agreement says
+  the table's choice of a method by class is right for every value the
+  receiver can be, and the model's verdict is about the entries'
+  methods, as the Rust rule for quarz#1344 (as amended on 2026-12-04)
+  is: a subclass's own method beside an extension's on the superclass,
+  an override beside what it overrides, two extensions' methods that
+  suit every instance are accepted; a conditional extension's method
+  for an instance outside its bound, or a method whose result is the
+  class's parameter where one instance's is wanted, is refused.
+  quarz#1344's two reproducers, which main runs into an internal
+  error on, are refused so and are under `known/`
+  (`union_extension_1344.qz`, `union_conditional_extension_1344.qz`),
+  to become refused targets with the checker's fix. The two rules are
+  not the same rule, and differ in one known direction: the Rust rule
+  refuses an entry whose method's signature mentions the class's
+  parameters, whatever the call does with it, where the model checks
+  the call at the meet and accepts it when every instance's result
+  fits its use (`def g -> T` called for a `Q[Int] | Q[String]` where an
+  `Int | String` will do). A program the Rust checker refuses gives no
+  tree, so this does not show as a disagreement; it is the model
+  accepting more than the checker, soundly.
+  What the translator computes here and the model does not believe:
+  the types the reads of the receiver are given (what the earlier
+  tests leave, `notBelow`, at a test; the meet, `meetCls`, at a call)
+  are computed with the model's own functions and checked by the model
+  against its own narrowing, so a read given less than the model
+  knows is refused (the `#guard`s of Fuzz.lean's `ClassTest` have the
+  read of the meet as one instance alone, refused); the entry's type
+  in the tree is used for its class only. Out of range: a class test
+  whose meet the model does not have ("a class test whose meet the
+  model does not have": a class with parameters below a member's class
+  that does not get them as they are or whose parameters are variant,
+  `Object` among the members under a generic entry, a type parameter
+  among the members). Two members of one class (`Box[Int] |
+  Box[String]`, one entry for the class) are in range: the call is
+  checked for both.
+  The chain is judged in the model's types, so a receiver whose type
   names, at any depth, one the model has as another (`Class` and
   `Shareable` are its `Object`, `Void` its `Nil`, a shareable procedure
   its procedure: `conflated`, as for a written test) is out of range
-  first: of a `Q[Class] | P[String]` with a covariant `Q`, the entry is
-  the model's `Q[Object]`, which every `Q` is, and the table agreed
-  while a `Q[String]` held as a `P[String]` ran `Q`'s method
-  (`targets/union_class_object_1344.qz`,
-  `targets/union_shareable_1344.qz`).
-  quarz#1344's two reproducers, which main
-  runs into an internal error on, are such tables:
-  `targets/union_extension_1344.qz` and
-  `targets/union_conditional_extension_1344.qz` (under `known/` while
-  the model's refusal of the test stood for the hole), to become
-  refused targets with the checker's fix. This is live code (which method runs), so
+  first, and so is a table entry's type, and the call's own type,
+  which the chain's value is read back at: of a `Q[Class] | P[String]`
+  with a covariant `Q`, the entry is the model's `Q[Object]`, which
+  every `Q` is, and the table agreed while a `Q[String]` held as a
+  `P[String]` ran `Q`'s method (`targets/union_class_object_1344.qz`,
+  `targets/union_shareable_1344.qz`). This is live code (which method runs), so
   every piece of the translation is to be what the run time does:
   - the entries and their order are the checker's record itself, which
     the lowering reads (`tests/tree.rs` has the order for a subclass
     written after its superclass);
   - the test is of the class alone, as the table's is for a class: an
-    entry of an array's or a tuple's type (which the run time tests by
-    length for a tuple, and the model's test by its elements) is out
-    of range;
-  - each later test reads the receiver at what is left of its type,
-    written as the receiver's type without the earlier entries' own
-    types: the model judges a test against the type its read is given
-    and checks that type against its own narrowing, so this is a hint
-    the model verifies, not something it believes;
+    entry of an array's or a tuple's type (the checker keys one entry
+    for the class `Array`, quarz#1398) is out of range, and so is one
+    that is not a class's (a procedure's, which the run time tests as
+    any procedure, where the model's classes tell the arities apart);
+  - each later test reads the receiver at what the earlier tests
+    leave of its type (the members whose class is not below an earlier
+    entry's);
   - an entry's method is called as the run time calls it: an
     extension's by its own name (`name@ext<k>`, static), a class's own
     by name on the entry's class, and the translator checks that the
@@ -857,7 +870,9 @@ stricter, not unsound.
   give the same value, so the chain picks, for a value of each
   member's class, the method the run time runs (extensions of
   unrelated classes, of a class and its subclass that stay a union, of
-  generic classes, own methods and an override); and `forged/` has a
+  generic classes, own methods and an override, and in
+  `chain/class_test.qz` a `Q[String]` held as a `P[String]` in a
+  `Q[Int] | P[String]`, and two members of one class); and `forged/` has a
   table with two entries' methods exchanged and one in the opposite
   order, which the model must refuse (`forge.py table swap|reverse`).
   What stays read, not tested: that the lowering tests the entries in
