@@ -3345,15 +3345,18 @@ partial def callMethod (T : Tables) (id : Nat) (name : String) (implicitRecv : B
   if let some e := bpass then
     unless blk == .null do throw "a block and a block pass"
     let pe ← expr T e
-    if named then return .call r name [] (as ++ [pe])
-    -- Into an anonymous block: a block calling it, the procedure read
-    -- once, before the call (the receiver and the arguments plain, so
-    -- the order does not matter).
+    -- Quarz reads `&p` where it is written, among the arguments; the
+    -- translation reads it after them (a kept block's procedure is the
+    -- last argument; an anonymous block's is read once before the call).
+    -- So the receiver, the arguments and the procedure are plain reads:
+    -- nothing among them has an effect, and the order does not matter.
     let plain : Expr → Bool := fun x => match x with
       | .var .. | .self | .nil | .tru | .fls | .int _ | .str _ | .flt _ => true
       | _ => false
     unless plain r && as.all plain do throw "a block pass after a call"
     unless (match pe with | .var .. => true | _ => false) do throw "a block pass of an expression"
+    if named then return .call r name [] (as ++ [pe])
+    -- Into an anonymous block: a block calling it.
     let sig ← field m "block"
     let ty ← field sig "type"
     unless (← str (← field ty "t")) == "proc" do throw "a block type"

@@ -1,0 +1,7 @@
+# expect: out of range: a block pass after a call
+# A receiver that is not a plain read, beside a block pass.
+class K
+  def f(a: Int, &blk: (Int) -> Int) -> Int = blk.call(a)
+end
+p = -> (x: Int) { x }
+puts K.new.f(&p, 1)

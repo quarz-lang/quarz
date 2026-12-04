@@ -1,0 +1,12 @@
+# expect: out of range: a block pass after a call
+# The same with the arguments given by keyword.
+class K
+  def f(a: Int, b: Int, &blk: (Int) -> Int) -> Int = blk.call(a)
+end
+def t -> Int
+  p = -> (x: Int) { 1 }
+  q = -> (x: Int) { 2 }
+  k = K.new
+  k.f(&p, a: (p = q; 5), b: 0)
+end
+puts t
