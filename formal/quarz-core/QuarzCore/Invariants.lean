@@ -124,7 +124,8 @@ def initW (c : Ctx) (fr : Frame) (l : Nat) : Prop :=
 /-- A frame of a method checked in `c`, its block aside: its locals'
 locations hold their declared types (with the frame's `selfArgs`
 substituted, `Λ` keeping the closed types), `self` an object whose
-class gives the method's owner the arguments `selfArgs`. -/
+class gives the method's owner the first of `selfArgs`, the class's
+(the rest are the call's type arguments). -/
 structure FrameCore (c : Ctx) (Λ : List Ty) (vars : List (String × Nat)) (me : Value)
     (sa : List Ty) (s : Store) : Prop where
   decls : ∀ x d, c.decl x = some d → ∃ l, lookupVar vars x = some l ∧ Λ[l]? = some (d.subst sa)

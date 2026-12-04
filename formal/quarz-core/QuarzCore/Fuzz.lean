@@ -149,11 +149,14 @@ def methods : List Method :=
     ⟨1, "aget", [("x", [.param 0])], [.int, .nil], none, [("x", [.param 0])],
       .call (.var "x" [.param 0]) "get" [] [], none, [[.cls 1 []]]⟩,
     ⟨2, "aget", [("x", [.param 0])], [.int], none, [("x", [.param 0])], .int 5, none, [[.cls 0 []]]⟩,
-    -- E#deep[U](x: U) -> Object: calls itself at `OBox[U]` (each call at
-    -- another type: no finite set of instances covers it).
-    ⟨3, "deep", [("x", [.param 0])], [.cls 0 []], none, [("x", [.param 0])],
-      .ite (.prim "b" [] [] [.bool]) (.var "x" [.param 0])
-        (.call .self "deep" [[.cls 8 [[.param 0]]]] [.new 8 [[.param 0]] [.var "x" [.param 0]]]),
+    -- E#deep[U](x: U, a: Int?, b: Int?) -> Object: calls itself at
+    -- `OBox[U]` (each call at another type: no finite set of instances
+    -- covers it), once for each of `a` and `b` given.
+    ⟨3, "deep", [("x", [.param 0]), ("a", [.int, .nil]), ("b", [.int, .nil])], [.cls 0 []], none,
+      [("x", [.param 0]), ("a", [.int, .nil]), ("b", [.int, .nil])],
+      .ite (.isNil (.var "a" [.int, .nil])) (.var "x" [.param 0])
+        (.call .self "deep" [[.cls 8 [[.param 0]]]]
+          [.new 8 [[.param 0]] [.var "x" [.param 0]], .var "b" [.int, .nil], .nil]),
       none, [[.cls 0 []]]⟩ ]
 
 /-- The top level's locals. -/
@@ -582,9 +585,9 @@ def tpSteps : List Expr :=
      (.assign "x" (.call (.var "y" [.cls 1 []]) "aget" [[.cls 1 []]] [.var "y" [.cls 1 []]])),
    .assign "e" (.new 3 [] []),
    .ite (.isNil (.var "e" [.cls 3 [], .nil])) .nil
-     (.assign "o" (.call (.var "e" [.cls 3 []]) "deep" [[.int]] [.int 1])),
+     (.assign "o" (.call (.var "e" [.cls 3 []]) "deep" [[.int]] [.int 1, .int 1, .int 1])),
    .ite (.isNil (.var "e" [.cls 3 [], .nil])) .nil
-     (.assign "o" (.call (.var "e" [.cls 3 []]) "deep" [[.cls 3 []]] [.var "e" [.cls 3 []]]))]
+     (.assign "o" (.call (.var "e" [.cls 3 []]) "deep" [[.cls 3 []]] [.var "e" [.cls 3 []], .int 1, .nil]))]
 
 /-- What those steps read, assigned (a local is read once assigned). -/
 def tpPre (use : Expr) : Expr :=
@@ -670,9 +673,15 @@ private def y : Expr := .var "y" [.cls 2 []]
 -- The override runs, whatever the bound the call was checked with.
 #guard match run (tp (.assign "x" (.call (.var "y" [.cls 1 []]) "aget" [[.cls 2 []]] [y]))) oracle 100 with
   | .ok (.int 5) _ => true | _ => false
--- The call of itself at another type each time: accepted, never stuck.
-#guard (List.range 20).all fun fuel =>
-  match run (tp (.call (.var "e" [.cls 3 []]) "deep" [[.int]] [.int 1])) oracle fuel with
+-- The call of itself at another type each time: accepted, and two
+-- calls deep it gives an `OBox[OBox[Int]]`; never stuck at any fuel.
+#guard (tp (.call (.var "e" [.cls 3 []]) "deep" [[.int]] [.int 1, .int 1, .int 1])).check
+#guard match run (tp (.call (.var "e" [.cls 3 []]) "deep" [[.int]] [.int 1, .int 1, .int 1])) oracle 100 with
+  | .ok (.obj l) s => s.hasType classes (.obj l) [.cls 8 [[.cls 8 [[.int]]]]]
+      && !s.hasType classes (.obj l) [.cls 8 [[.int]]]
+  | _ => false
+#guard (List.range 40).all fun fuel =>
+  match run (tp (.call (.var "e" [.cls 3 []]) "deep" [[.int]] [.int 1, .int 1, .int 1])) oracle fuel with
   | .stuck => false | _ => true
 -- Another number of type arguments; one to a method that takes none.
 #guard !(tp (.call bi "idt" [] [.int 3])).check
@@ -690,6 +699,9 @@ private def y : Expr := .var "y" [.cls 2 []]
 #guard !(tp (.assign "oi" (.callBlk bi "mapb" [[.int]] [] ["k"] (.str "s")))).check
 -- A type argument naming a parameter where there is none.
 #guard !(tp (.call bi "idt" [[.param 0]] [.int 3])).check
+-- (That alone: nothing else of the call reads the type argument.)
+#guard !(tp (.callBlk bi "mapb" [[.param 0]] [] ["k"] (.prim "ab" [] [] []))).check
+#guard (tp (.callBlk bi "mapb" [[.int]] [] ["k"] (.prim "ab" [] [] []))).check
 -- A body using its parameter as a concrete type, either way.
 #guard !(tp .nil [⟨5, "bad", [("x", [.param 1])], [.int], none, [("x", [.param 1])], .var "x" [.param 1], none,
   [[.cls 0 []]]⟩]).check

@@ -260,7 +260,10 @@ bounds, a method's own included.)
 A method may also have type parameters of its own (`Method.tparams`,
 design §27, quarz#1388: `def id[U](x: U) -> U`), numbered after its
 class's (`.param (n + j)` in a class of `n` parameters), each with one
-bound, closed (`Object` for none), in a list of their own: they need
+bound, closed (`Object` for none; one of atoms taking arguments is
+checked at the call and read as `Object` in the body, which refuses
+more: unlike a class's bound, which `new` too reads as `Object`), in a
+list of their own: they need
 neither the invariance nor the unique name asked of `Method.bounds`.
 A call gives their types (`Expr.call`'s and `callBlk`'s `targs`, none
 for a method without such parameters): as many as the method has, each
@@ -276,9 +279,15 @@ parameters as the method it overrides, each bound at least as wide
 when the numbers agree, and with another number compares the
 signatures as they are, which the model refuses (the translator is to
 put that out of range). `initialize` and `==` have none, nor has the
-top level. A program without such methods is checked as before
-(`Program.lookupAtT_nil`, `Ctx.bounds_of_none`, `Ctx.bounds_of_some`,
-`Program.wfTparams_of_nil`, `Ctx.nparams_of_nil`). Not in the model: a
+top level. For a program without such methods each changed definition
+is the former one (`Program.lookupAtT_nil`, `Ctx.bounds_of_none`,
+`Ctx.bounds_of_some`, `Program.wfTparams_of_nil`,
+`Ctx.nparams_of_nil`, and for `wfMethod` `Program.lookupAtWith_nil`
+with `Program.ownArgs_nil`; `overrides` by its `if`: one lemma for
+each, no single statement about `check`). A type argument is not asked to be a well-formed type, as
+`new`'s nested arguments are not (no value has such a type), and a
+call whose receiver or arguments never end is not checked further, its
+type arguments included. Not in the model: a
 lower bound, several bounds, a bound naming a parameter, a default or
 an inferred type argument (the translator is to write the ones the
 Rust checker inferred).

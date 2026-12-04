@@ -17,7 +17,8 @@ inductive Variance where
   deriving DecidableEq, Repr, Inhabited
 
 /-- An atom of a union (a class by its index in the class table, with its
-type arguments; a type parameter of the enclosing class by its position).
+type arguments; a type parameter by its position: the enclosing class's,
+then the method's own).
 `Nil`, `Bool`, `Int`, `Str` and `Float` are the value classes: final
 (nothing subclasses them), so `==` against them may narrow. A user class
 is never final: a subclass elsewhere may define `==` (09b19e3). -/
@@ -101,7 +102,8 @@ def Atom.paramIdx : Atom → Nat
   | .param i => i
   | _ => 0
 
--- The enclosing class's parameters substituted: `.param i` becomes
+-- The parameters (the enclosing class's, then the method's own)
+-- substituted: `.param i` becomes
 -- `as[i]` (`Object` past the end).
 mutual
 def Atom.subst (as : List Ty) : Atom → Ty

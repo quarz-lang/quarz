@@ -60,7 +60,12 @@ def wfClasses (P : Program) : Bool :=
     | none => true
 
 /-- An override takes at least what it overrides takes, gives at most
-what it gives, and takes the same block. -/
+what it gives, and takes the same block: compared under the override's
+bounds, its class's and, when it has type parameters of its own, theirs
+(`sup` read with them, `wfMethod`; the override's are the wider,
+`wfTparams`). (A method with bounds of its own for the class's
+parameters overrides nothing, `wfBounds`: the first branch need not
+read them.) -/
 def overrides (P : Program) (sub sup : Method) : Bool :=
   let κ := if sub.tparams.isEmpty then P.classes.boundsOf sub.owner
     else Ctx.bounds ⟨P, sub, false, false, none, none⟩

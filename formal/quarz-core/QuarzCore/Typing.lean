@@ -113,7 +113,9 @@ namespace Ctx
 
 def ct (c : Ctx) : ClassTable := c.prog.classes
 
-/-- The bounds of the parameters of the method's class: what a value of
+/-- The bounds of the parameters of the method's class, then of the
+method's own (the class's padded with `Object` up to its parameters,
+when the method has some): what a value of
 one of them is (`T <: X`), where values flow (arguments, results,
 assignments). Narrowing compares without them. A method with bounds of
 its own (`Method.bounds`) is checked with those: every call of it has
@@ -285,7 +287,8 @@ def BlockSig.optLe (ct : ClassTable) : Option BlockSig → Option BlockSig → P
   | _, _ => False
 
 /-- A method's signature with its owner's parameters substituted (as a
-receiver of class `c` given `as` sees it). -/
+receiver of class `c` given `as` sees it), and its own after them when
+`as` goes on with a call's type arguments. -/
 def Method.inst (mt : Method) (as : List Ty) : Method :=
   { mt with
     params := mt.params.map fun (x, t) => (x, t.subst as),
@@ -616,7 +619,8 @@ def blockParamsOk (c : Ctx) (ps : List String) (sig : BlockSig) : Bool :=
 
 /-- A built-in call's result of a built-in generic class `k[targs]`
 (design §14): as many arguments as `k`'s parameters, each naming only the
-class's own parameters and within its bound. It is what the checker asks
+parameters in scope (the class's and the method's own, `Ctx.nparams`)
+and within its bound. It is what the checker asks
 of the declaration; the proof no longer reads it (the type of the value
 such a call makes is the oracle's, `OracleTyOK`). -/
 def Ctx.builtinOk (c : Ctx) (ret : Ty) : Bool :=
@@ -628,7 +632,8 @@ def Ctx.builtinOk (c : Ctx) (ret : Ty) : Bool :=
   | _ => true
 
 /-- `k[targs]` is a class with as many parameters, each argument naming
-only the class's own parameters (no bounds yet). -/
+only the parameters in scope (the class's and the method's own,
+`Ctx.nparams`). -/
 def Ctx.argsWf (c : Ctx) (k : Nat) (targs : List Ty) : Bool :=
   match c.ct[k]? with
   | some cl => targs.length == cl.params.length && Ty.argsParamsBelow c.nparams targs &&

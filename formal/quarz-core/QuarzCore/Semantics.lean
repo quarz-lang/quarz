@@ -85,8 +85,9 @@ structure Store where
   deriving Repr, Inhabited
 
 /-- A method's activation: its locals' locations, `self`, and the
-arguments `self`'s class gives the method's owner (what the owner's
-type parameters stand for here, closed), and the block it was given. -/
+arguments `self`'s class gives the method's owner followed by the
+call's type arguments (what the owner's type parameters and the
+method's own stand for here, closed), and the block it was given. -/
 structure Frame where
   vars : List (String × Nat)
   self : Value
