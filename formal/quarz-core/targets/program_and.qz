@@ -1,0 +1,22 @@
+# expect: out of range: a && or || in a program that defines one
+# A class's own `&&`: a call taking the right operand as a block, whose
+# value is the method's. As the model's `&&` the expression had the
+# model's own value and type, and the code that runs after it could be
+# dead to the model, so not checked.
+class Foo
+  def initialize; end
+  def &&(&: () -> Int) -> Int | String = "s"
+end
+def f(a: Foo, c: Class) -> Int
+  y = a && 1
+  if y.is_a?(Int)
+    y
+  else
+    if c.is_a?(String)
+      c.size
+    else
+      y.size
+    end
+  end
+end
+puts f(Foo.new, 3.class)

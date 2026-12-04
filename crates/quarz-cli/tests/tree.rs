@@ -53,7 +53,7 @@ fn a_narrowed_read_has_the_narrowed_type() {
         "def f(x: Int?) -> Int\n  if x\n    x + 1\n  else\n    0\n  end\nend\np f(1)\n",
     );
     assert!(ok);
-    assert_eq!(v["format"], 9);
+    assert_eq!(v["format"], 10);
     let mut all = Vec::new();
     nodes(&v["definitions"], &mut all);
     let int = class_id(&v, "Int");
@@ -504,7 +504,7 @@ fn a_union_calls_table_is_in_the_order_it_is_tested() {
         "class P[T]\nend\nclass Q[T] < P[T]\nend\nclass Other\nend\nextension P[T]\n  def g -> Int = 1\nend\nextension Q[T]\n  def g -> Int = 2\nend\nextension Other\n  def g -> Int = 3\nend\ndef f(x: Other | P[String] | Q[Int]) -> Int = x.g\nputs f(Other.new)\n",
     );
     assert!(ok, "{out}");
-    assert_eq!(v["format"], 9);
+    assert_eq!(v["format"], 10);
     let mut all = Vec::new();
     nodes(&v["definitions"], &mut all);
     let id = all
@@ -542,4 +542,48 @@ fn a_union_calls_table_is_in_the_order_it_is_tested() {
     methods.dedup();
     assert_eq!(methods.len(), 3, "{table:?}");
     assert!(v["union_conflicts"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn a_rescue_clause_has_the_classes_the_checker_resolved() {
+    // A name in a `rescue` clause may be a type alias of the enclosing
+    // module, which the tree's syntax does not tell from a class of the
+    // name: the tree gives the classes the checker resolved, by where
+    // the clause starts, and `StandardError` for a bare `rescue`.
+    let (ok, out, v) = tree(
+        "rescue_classes",
+        "class Foo < StandardError\nend\nmodule M\n  type Foo = ArgumentError\n  class C\n    def go -> Int\n      begin\n        raise ArgumentError, \"a\"\n      rescue Foo\n        1\n      end\n    end\n    def bare -> Int\n      begin\n        2\n      rescue\n        3\n      end\n    end\n  end\nend\nputs M::C.new.go\n",
+    );
+    assert!(ok, "{out}");
+    assert_eq!(v["format"], 10);
+    fn rescues<'a>(v: &'a Value, out: &mut Vec<&'a Value>) {
+        match v {
+            Value::Object(o) => {
+                if let Some(Value::Array(rs)) = o.get("rescues") {
+                    out.extend(rs.iter());
+                }
+                o.values().for_each(|x| rescues(x, out));
+            }
+            Value::Array(a) => a.iter().for_each(|x| rescues(x, out)),
+            _ => {}
+        }
+    }
+    let mut clauses = Vec::new();
+    rescues(&v["definitions"], &mut clauses);
+    assert_eq!(clauses.len(), 2, "{clauses:?}");
+    let resolved = |named: bool| -> Vec<u64> {
+        let c = clauses
+            .iter()
+            .find(|c| c["classes"].as_array().unwrap().is_empty() != named)
+            .unwrap();
+        let start = c["span"]["start"].as_u64().unwrap().to_string();
+        v["rescue_classes"][start.as_str()]
+            .as_array()
+            .unwrap_or_else(|| panic!("no classes for the clause at {start}"))
+            .iter()
+            .map(|x| x.as_u64().unwrap())
+            .collect()
+    };
+    assert_eq!(resolved(true), [class_id(&v, "ArgumentError")]);
+    assert_eq!(resolved(false), [class_id(&v, "StandardError")]);
 }

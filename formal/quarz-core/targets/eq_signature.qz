@@ -1,0 +1,25 @@
+# expect: refused
+# The fact the translation of `== nil`, `== true` and `== false` rests
+# on: a class's `==` takes one `Object` and gives a `Bool`, so the
+# model's own test (`eqNil`, written before the call's target or a
+# union receiver's table is looked at) answers as any `==` the run time
+# can run. If the checker comes to accept another `==`, this fails, and
+# the translation must then look at the method the call resolved to.
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+class Q[T] < P[T]
+  def ==(o: Nil) -> T = @v
+end
+def up(q: Q[String]) -> P[String] = q
+def f(v: Q[Int] | P[String]) -> Int
+  y = (v == nil)
+  if y.is_a?(Bool)
+    0
+  else
+    y + 1
+  end
+end
+puts f(Q.new(5))
+puts f(up(Q.new("s")))

@@ -1,0 +1,19 @@
+# A `rescue` clause's class is the one the checker resolved (the tree's
+# `rescue_classes`): `Foo` in `M` is the alias, `ArgumentError`, not
+# the class `Foo` of the top level, and the clause catches the error.
+class Foo < StandardError
+end
+module M
+  type Foo = ArgumentError
+  class C
+    def initialize; end
+    def go -> Int
+      begin
+        raise ArgumentError, "a"
+      rescue Foo
+        1
+      end
+    end
+  end
+end
+puts M::C.new.go

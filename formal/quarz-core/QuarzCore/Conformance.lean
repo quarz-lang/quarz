@@ -107,6 +107,9 @@ structure Tables where
   each tested member's type and its method, in the order the run time
   tests them (format 9). -/
   unionCalls : Json := Json.null
+  /-- A `rescue` clause's classes as the checker resolved them, by where
+  the clause starts (format 10). -/
+  rescueClasses : Json := Json.null
   /-- The calls on a union receiver that go by name at run time. -/
   unionConflicts : Array Json := #[]
   /-- The model's classes, once made (for a question put to the model's
@@ -1460,6 +1463,19 @@ partial def nodeKinds : Json → List (Nat × String)
   | .arr xs => xs.toList.flatMap nodeKinds
   | _ => []
 
+/-- Whether built-in methods are declared alike: the same parameters,
+result and block, of types that name no type parameter (`to_s` of `Int`
+and of `String`). A call on a union receiver whose members' built-in
+methods differ is typed by one of the declarations: right when they say
+the same. -/
+def Tables.sameDeclaration (T : Tables) (mids : List Nat) : M Bool := do
+  let sigs ← mids.eraseDups.mapM fun mid => do
+    let mj ← T.method mid
+    let ps ← (← arr (← field mj "params")).toList.mapM fun p => do
+      pure s!"{(← field p "kind").compress} {(← field p "type").compress}"
+    pure s!"{ps} -> {(← field mj "ret").compress} {(← field mj "block").compress} {(← field mj "type_params").compress}"
+  pure (sigs.eraseDups.length == 1 && sigs.all (fun x => (x.splitOn "\"param\"").length == 1))
+
 /-- A call on a union receiver whose members answer with different
 methods (quarz#1344, design §25): what the run time does with the
 checker's table (`emit_call_by`), a chain of tests of the receiver's
@@ -1796,12 +1812,19 @@ partial def expr (T : Tables) (e : Json) : CM Expr := do
         unless (← str (← field p "kind")) == "Positional" do throw "an op-assign's parameters"
         pure (wr (.prim name [rd, value] [d, ← T.tyOrTop (← field p "type")] (← T.tyOrTop (← field m "ret"))))
       else pure (wr (.call rd mname [value]))
-  | "And" => match v with
-    | .arr #[a, b] => pure (.and (← expr T a) (← expr T b))
-    | _ => throw "And"
-  | "Or" => match v with
-    | .arr #[a, b] => pure (.or (← expr T a) (← expr T b))
-    | _ => throw "Or"
+  | "And" | "Or" =>
+    -- (A class may define `||`, `&&`: a call taking the right operand as
+    -- a block, which the model's are not. Wherever the program defines
+    -- one, as for a compound assignment: the operands' types need not
+    -- tell whose is called.)
+    if ← T.methods.anyM (fun m => do
+        let n ← str (← field m "name")
+        pure ((n == "||" || n == "&&") && (← field m "native") != .bool true)) then
+      throw "a && or || in a program that defines one"
+    match k, v with
+    | "And", .arr #[a, b] => pure (.and (← expr T a) (← expr T b))
+    | "Or", .arr #[a, b] => pure (.or (← expr T a) (← expr T b))
+    | _, _ => throw "And"
   | "Not" =>
     -- A class may define `!` (a call, which the model's `!` is not).
     if (← T.nodeTy (← nat (← field v "id"))).any (fun a => match a with | .cls .. => true | _ => false) then
@@ -2042,19 +2065,23 @@ partial def beginE (T : Tables) (id : Nat) (v : Json) (stmt : Bool) : CM Expr :=
             let some sid ← T.classId "StandardError" | throw "no StandardError"
             let some q := T.qclass sid | throw "StandardError out of range"
             pure [Atom.cls q []]
-          | cs => cs.mapM fun c => do
-            let (k, n) ← variant (← field c "kind")
-            unless k == "Named" do throw s!"a {k} rescue class"
-            unless (← arr (← field n "args")).isEmpty do throw "a generic rescue class"
-            let ns ← (← arr (← field (← field n "path") "names")).toList.mapM fun j => (str j : CM String)
-            -- By its full name only (the tree has not the class Rust
-            -- resolved: a name in a module, or a type alias, would be
-            -- another class).
-            let full := "::".intercalate ns
-            let some cid ← T.classId full | throw s!"a rescue class by a partial name {full}"
-            let cj ← T.cls cid
-            let some q := T.qclass (← nat (← field cj "id")) | throw "a rescue class out of range"
-            pure (Atom.cls q [])
+          | cs => do
+            for c in cs do
+              let (k, n) ← variant (← field c "kind")
+              unless k == "Named" do throw s!"a {k} rescue class"
+              unless (← arr (← field n "args")).isEmpty do throw "a generic rescue class"
+            -- The classes the checker resolved, which the run time tests
+            -- (`rescue_classes`, by where the clause starts): a name may
+            -- be a type alias, or a class of an enclosing module, which
+            -- the syntax does not tell from the class of that name.
+            let start ← nat (← field (← field r "span") "start")
+            let ids ← match T.rescueClasses.getObjVal? (toString start) with
+              | .ok (.arr ids) => ids.toList.mapM fun j => (nat j : CM Nat)
+              | _ => throw "a rescue clause whose classes the tree does not give"
+            unless ids.length == cs.length do throw "a rescue clause whose classes the tree does not give"
+            ids.mapM fun cid => do
+              let some q := T.qclass cid | throw "a rescue class out of range"
+              pure (Atom.cls q [])
       -- A clause's variable: a local of the clause (quarz#126), fresh,
       -- shadowing one outside, unseen after it.
       let clauses ← rescues.zipIdx.mapM fun (r, ci) => do
@@ -2567,6 +2594,15 @@ partial def call (T : Tables) (id : Nat) (c : Json) : CM Expr := do
         if blk != .null || bpass.isSome || !kws.isEmpty then
           throw s!"a call of {name} on a union with a block or keyword arguments"
         return ← unionCall T id name recvJ recv (← args.mapM (expr T)) tbl.toList
+      -- (Built-in methods that differ, `x * 2` of an `Int | String`: the
+      -- run time picks by the value's class; one built-in call typed by
+      -- the recorded method's declaration would have the other members'
+      -- results, and the code after them, as nothing. Unless the
+      -- declarations say the same, parameters and result, of types that
+      -- name no type parameter: `to_s` of an `Int | String`.)
+      if mids.eraseDups.length > 1 then
+        unless ← T.sameDeclaration mids do
+          throw s!"a call of {name} on a union whose members' built-in methods differ"
     -- (On a class's object: its class methods (its metaclass's) or a
     -- built-in one; an included module's, out of range, design §19.)
     let classMeth := (← field m "singleton") == .bool true && (T.metaOf (← nat (← field m "owner"))).isSome
@@ -3531,9 +3567,10 @@ def program (j : Json) : M Program := do
     fun id => (narrowedList.find? (·.1 == id)).map (·.2), selfParam, excIds,
     (j.getObjVal? "op_targets").toOption.getD Json.null,
     (j.getObjVal? "block_results").toOption.getD Json.null, [], ← arr (← field j "extensions"), modCopies,
-    builtIds, metaOf, [], [], Json.null, #[], []⟩
+    builtIds, metaOf, [], [], Json.null, Json.null, #[], []⟩
   let T := { T with
     unionCalls := (j.getObjVal? "union_calls").toOption.getD Json.null,
+    rescueClasses := (j.getObjVal? "rescue_classes").toOption.getD Json.null,
     unionConflicts := ((j.getObjValAs? (Array Json) "union_conflicts").toOption.getD #[]) }
   -- (A table of differing methods, or a call by name, anywhere but at a
   -- call or a compound assignment, which the translation handles: a
