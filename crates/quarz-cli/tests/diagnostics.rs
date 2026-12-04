@@ -465,6 +465,54 @@ fn keyword_argument_errors_are_the_checkers_with_run_and_build() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// #1430: a constant in a required file, first reached from a check
+/// thrown away in another file (a block's first check), keeps its
+/// initializer's refusal, with the cache off, cold and warm.
+#[test]
+fn a_required_files_constant_keeps_its_refusal_cold_and_warm() {
+    let dir = std::env::temp_dir().join(format!("quarz-lazy-const-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("lib.qz"),
+        "extension Array[T <: Int]\n  def tag -> Int = sum\nend\nextension Array[T <: String]\n  def tag -> Int = join.size\nend\ndef pick(b: Bool) -> Array[Int] | Array[String] = b ? [1, 2] : [\"ab\", \"c\"]\nR = pick(false).tag\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("main.qz"),
+        "require_relative \"lib\"\nA = [1].map { |v| R }\np A\n",
+    )
+    .unwrap();
+    let cache = dir.join("cache");
+    let check = |env: (&str, &str)| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+            .args(["check", "main.qz"])
+            .current_dir(&dir)
+            .env_remove("QUARZ_NO_CACHE")
+            .env_remove("QUARZ_CACHE_DIR")
+            .env(env.0, env.1)
+            .output()
+            .unwrap();
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    for env in [
+        ("QUARZ_NO_CACHE", "1"),
+        ("QUARZ_CACHE_DIR", cache.to_str().unwrap()),
+        ("QUARZ_CACHE_DIR", cache.to_str().unwrap()),
+    ] {
+        let (ok, err) = check(env);
+        assert!(!ok, "{env:?}: accepted");
+        assert!(
+            err.contains("lib.qz:8:5: error: cannot tell at run time which `tag` to call"),
+            "{env:?}: {err}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A conversion function's name with a space before `(` is the class's
 /// constant, and the `(` a parse error, as for `Integer` (#932: `Date`
 /// and `Time` became functions too).

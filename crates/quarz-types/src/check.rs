@@ -4216,11 +4216,7 @@ impl Checker {
             return;
         };
         self.in_progress.push(mid);
-        let body_mark = (
-            self.table_journal.len(),
-            self.ambiguous.len(),
-            self.diagnostics.len(),
-        );
+        let body_mark = self.lazy_body_mark();
 
         let info = self.world.method(mid).clone();
         let owner = info.owner;
@@ -4592,16 +4588,36 @@ impl Checker {
         self.world.self_bound = saved_bound;
         self.in_progress.pop();
         self.world.guard_new_method();
-        // What the body recorded is its own, checked once: a check that
-        // needed it and is thrown away must not undo it.
-        self.table_journal.truncate(body_mark.0);
-        let found = self.ambiguous.split_off(body_mark.1);
+        self.keep_lazy_body(body_mark);
+    }
+
+    /// Where a lazily checked body (a method's, a constant's initializer)
+    /// starts: for `keep_lazy_body`.
+    fn lazy_body_mark(&self) -> (usize, usize, usize) {
+        (
+            self.table_journal.len(),
+            self.ambiguous.len(),
+            self.diagnostics.len(),
+        )
+    }
+
+    /// A lazily checked body is checked once, whatever check first needed
+    /// it (#1430): what it recorded since `mark` is its own, and a check
+    /// that needed it and is thrown away must not undo it. Its tables and
+    /// node types stay (the journal is cut at the mark, so `discard_tables`
+    /// does not reach them), its refusals reported through `ambiguous`
+    /// move to `kept_ambiguous`, and its diagnostics (errors and warnings)
+    /// are a range `truncate_diagnostics` rescues. The one place this is
+    /// done: `ensure_method_checked` and `const_type` call it.
+    fn keep_lazy_body(&mut self, mark: (usize, usize, usize)) {
+        self.table_journal.truncate(mark.0);
+        let found = self.ambiguous.split_off(mark.1);
         self.kept_ambiguous.extend(found);
         let end = self.diagnostics.len();
         // (Nested bodies' ranges are inside this one.)
-        self.body_diagnostics.retain(|(s, _)| *s < body_mark.2);
-        if end > body_mark.2 {
-            self.body_diagnostics.push((body_mark.2, end));
+        self.body_diagnostics.retain(|(s, _)| *s < mark.2);
+        if end > mark.2 {
+            self.body_diagnostics.push((mark.2, end));
         }
     }
 
@@ -4618,6 +4634,7 @@ impl Checker {
         let Some(value) = info.value else {
             return Type::Nothing;
         };
+        let body_mark = self.lazy_body_mark();
         self.world.consts[cid as usize].checking = true;
         let scope = TypeScope {
             namespace: info.owner,
@@ -4670,6 +4687,7 @@ impl Checker {
         self.temp_stmts = saved_temp_stmts;
         self.world.consts[cid as usize].ty = Some(t.clone());
         self.world.consts[cid as usize].checking = false;
+        self.keep_lazy_body(body_mark);
         t
     }
 

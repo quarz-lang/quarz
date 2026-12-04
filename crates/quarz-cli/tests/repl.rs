@@ -37,6 +37,29 @@ fn values(lines: &[&str]) -> (Vec<String>, String) {
     (out, printed)
 }
 
+/// #1430: a constant defined in an earlier input and first reached from
+/// a block's first check in a later one: its refusal is reported where
+/// it is defined, and a constant whose initializer is refused is not
+/// kept for the later input.
+#[test]
+fn a_constant_first_reached_from_a_block_keeps_its_refusal() {
+    let (out, _) = values(&[
+        "extension Array[T <: Int]",
+        "  def tag -> Int = sum",
+        "end",
+        "extension Array[T <: String]",
+        "  def tag -> Int = join.size",
+        "end",
+        "def pick(b: Bool) -> Array[Int] | Array[String] = b ? [1, 2] : [\"ab\", \"c\"]",
+        "A = [1].map { |v| R }; R = pick(false).tag; A",
+    ]);
+    let last = out.last().unwrap();
+    assert!(
+        last.starts_with("error:") && last.contains("which `tag` to call"),
+        "{out:?}"
+    );
+}
+
 #[test]
 fn require_loads_libraries_once() {
     let (out, printed) = values(&[
