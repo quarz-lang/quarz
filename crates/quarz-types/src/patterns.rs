@@ -124,7 +124,13 @@ impl Checker {
                     yes
                 };
                 // Positional deconstruction of data/variant fields.
-                let fields = self.deconstruct_fields(&narrowed, pattern.span);
+                let fields = match self.not_narrowed(cid, &narrowed) {
+                    Some(message) => {
+                        self.report(message, pattern.span);
+                        Vec::new()
+                    }
+                    None => self.deconstruct_fields(&narrowed, pattern.span),
+                };
                 let mut field_types: Vec<Type> = fields.iter().map(|(_, t)| t.clone()).collect();
                 if fields.is_empty() {
                     // Reported: bind the elements without another error.
@@ -145,11 +151,27 @@ impl Checker {
                 } else {
                     yes
                 };
-                let fields = self.deconstruct_fields(&narrowed, pattern.span);
+                let fields = match self.not_narrowed(cid, &narrowed) {
+                    Some(message) => {
+                        self.report(message, pattern.span);
+                        Vec::new()
+                    }
+                    None => self.deconstruct_fields(&narrowed, pattern.span),
+                };
                 for pair in &hp.pairs {
                     let Some((_, fty)) = fields.iter().find(|(n, _)| *n == pair.key) else {
                         if fields.is_empty() {
-                            continue; // reported by deconstruct_fields
+                            // Reported: the names are bound, to nothing, so
+                            // that no use of them is reported again.
+                            match &pair.pattern {
+                                Some(p) => {
+                                    self.check_pattern(p, &Type::Nothing);
+                                }
+                                None => {
+                                    self.declare_pattern_var(&pair.key, Type::Nothing, pair.span)
+                                }
+                            }
+                            continue;
                         }
                         self.report(
                             format!("{} has no field `{}`", self.type_name(&narrowed), pair.key),
@@ -488,6 +510,48 @@ impl Checker {
             .into_iter()
             .find(|(anc, _)| *anc == wanted)
             .map(|(_, anc_args)| Type::Class(cid, anc_args))
+    }
+
+    /// Why a value of `narrowed`, the subject narrowed to a pattern's class
+    /// `cid`, is not a `cid` to deconstruct: its members hold none, when
+    /// the subject's type gives no arguments for `cid` and `Object` for
+    /// them would admit wrong values (`guessed_args`), most plainly a
+    /// bound `Object` does not meet. Nil when it is one.
+    fn not_narrowed(&self, cid: ClassId, narrowed: &Type) -> Option<String> {
+        let members = self.expand_members(narrowed);
+        let is_cid = |m: &Type| matches!(m, Type::Class(c, _) if *c == cid || self.world.class_is_a(*c, cid));
+        // (Only a subject all of known classes, none of them `cid`: a type
+        // parameter, a variable not decided yet and the like are
+        // `deconstruct_fields`' to tell.)
+        let all_classes = members.iter().all(|m| matches!(m, Type::Class(..)));
+        if members.is_empty() || !all_classes || members.iter().any(is_cid) {
+            return None;
+        }
+        let class = self.world.class(cid);
+        if class.type_params.is_empty() {
+            return None;
+        }
+        let owner = class.variant_of.unwrap_or(cid);
+        let object = Type::class(self.world.builtin.object);
+        let objects: Vec<Type> = class.type_params.iter().map(|_| object.clone()).collect();
+        let subst = self.world.class_subst(cid, &objects);
+        let unmet = class.type_params.iter().find_map(|p| {
+            p.bounds
+                .iter()
+                .find(|b| !self.world.is_subtype(&object, &b.subst(&subst)))
+                .map(|b| format!("`{}`'s bound {}", p.name, self.type_name(b)))
+        });
+        let why = match unmet {
+            Some(bound) => format!(", and `Object` for them would not meet {bound}"),
+            None => String::new(),
+        };
+        Some(format!(
+            "cannot deconstruct a value of type {} as {}: the subject's type does not give {}'s type arguments{why}; give the subject a type that names them (as `{}[Int]`)",
+            self.type_name(narrowed),
+            self.world.class(cid).name,
+            self.world.class(owner).name,
+            self.world.class(owner).name,
+        ))
     }
 
     /// `cid` with Object for type arguments not known, when that admits
