@@ -1,12 +1,10 @@
-# expect: out of range: a test of a Set, a Hash or a Range with arguments
-# quarz#1380's second reproducer: the Rust checker types the branch as
-# one no value reaches, and `(nil..nil)` reaches it (`undefined method
-# `only` for Range`). The model has no rule yet for a test the run time
-# decides on a `Range`'s bounds, so the test is out of range. (Until the
-# allow-list this program was listed under known/ as a disagreement: the
-# model refused the test for want of that rule, not for the hole.) With
-# the rule (the stage after arrays and tuples) it moves to known/ while
-# the issue is open, and to corpus/ after.
+# expect: refused
+# quarz#1380's second reproducer: the Rust checker typed the branch as
+# one no value reaches, and `(nil..nil)` reached it (`undefined method
+# `only` for Range`). (Until the allow-list this program was listed under
+# known/ as a disagreement: the model refused the test for want of a rule
+# for a `Range`'s bounds, not for the hole.) Refused since quarz#1418: a
+# range's bound is typed without `nil`, and `nil..nil` is that error.
 class Us
   def initialize; end
   def only -> Int = 1

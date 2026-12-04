@@ -75,6 +75,10 @@ impl Checker {
                     t = self.join_types(&t, &st);
                 }
                 self.restore_alternatives(saved);
+                // (A bound is typed without `nil`, #1418.)
+                for side in [lo, hi].into_iter().flatten() {
+                    self.check_range_bound_nil(side, true, side.span);
+                }
                 // The pattern compares with the bounds' `<=>`, as a range
                 // does: `Range[T <: Comparable[T]]`'s bound (#559).
                 self.check_range_bound(&t, pattern.span);

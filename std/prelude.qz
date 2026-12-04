@@ -6065,6 +6065,11 @@ end
 # than overflow; [#to_a] on it raises [TypeError]. A range is [Enumerable], so `(1..3).map { }` and
 # `(1..).first(n)` work.
 #
+# An open end is written by leaving the bound out (`1..`, `..5`): a
+# bound whose type may be `nil` is a compile-time error, so no range is
+# open at both ends, and [#begin] and [#end] are `nil` only for the end
+# left out.
+#
 # A range whose start comes after its end is empty: `3..1`, and a
 # [String] range whose start sorts after its end (`"c".."a"`,
 # `"b".."aa"`); a [String] range steps as [String#upto] does, so
@@ -6193,14 +6198,12 @@ class Range[T <: Comparable[T]]
   # (1..).to_s        # => "1.."
   # ```
   native override def to_s -> String
-  # The range with its bounds' [inspect]. A missing bound is left out,
-  # unless both are.
+  # The range with its bounds' [inspect]. A missing bound is left out.
   #
   # ```
   # ("a".."b").inspect   # => "\"a\"..\"b\""
   # (1..).inspect        # => "1.."
   # (..3).inspect        # => "..3"
-  # (nil..nil).inspect   # => "nil..nil"
   # ```
   native override def inspect -> String
   # Whether `other` is a range with [==] bounds that excludes its end just

@@ -5783,6 +5783,60 @@ fn clamp_gives_the_receiver_or_a_bound() {
     ok("x: Int = 5.clamp(1, 3)\ny: Int = 5.clamp(1..3)");
 }
 
+/// #1418 (decided 2026-12-04): a range's bound is typed without `nil`, so
+/// no range is open at both ends. An open end is written by leaving the
+/// bound out. A literal's bound and a range pattern's are checked; one
+/// whose type is an inference variable is decided when the variable is.
+#[test]
+fn a_range_bound_is_typed_without_nil() {
+    let refused = "a range's bound may be `nil` here";
+    for (bounds, ok_) in [
+        ("a: Int, b: Int", true),
+        ("a: Int?, b: Int", false),
+        ("a: Int, b: Int?", false),
+        ("a: String?, b: String", false),
+    ] {
+        let src = format!("def f({bounds}) -> String = (a..b).to_s\n");
+        if ok_ {
+            ok(&src);
+        } else {
+            err(&src, refused);
+        }
+    }
+    err("p((nil..nil).to_s)\n", "it is Nil");
+    err("p((1..nil).to_s)\n", "it is Nil");
+    err("p((nil...5).to_s)\n", "it is Nil");
+    // The open forms.
+    ok("p((1..).to_s, (..5).to_s, (1...).to_s, (...5).to_s)\n");
+    // A type parameter: by its bounds (`T <: Comparable[T]` holds no `nil`,
+    // as `Nil` is no `Comparable`).
+    ok("def f[T <: Comparable[T]](a: T, b: T) -> Range[T] = a..b\n");
+    // An inference variable: decided as `Nil` later, refused then; as `Int`,
+    // accepted.
+    err("xs = []\nxs = xs.push(nil)\np((xs[0]..5).to_s)\n", refused);
+    ok("xs = []\nxs = xs.push(3)\np((xs[0]..5).to_s)\n");
+    // Inside an overloaded call's argument: its own error, not "no
+    // overload matches".
+    err("n: Int? = nil\np 1, (n..n)\n", refused);
+    // A range pattern's bound (#1412: `in ..HI` with `HI = nil` matched
+    // everything, and the arm's narrowing was wrong).
+    let pattern = "a range pattern's bound may be `nil` here";
+    err("def nn -> Int? = nil\nHI = nn()\ndef w(s: String | Int) -> Int\n  case s\n  in ..HI then s + 1\n  else 0\n  end\nend\n\n", pattern);
+    ok("HI = 5\ndef w(s: Int) -> Int\n  case s\n  in ..HI then 1\n  else 0\n  end\nend\n");
+    // #1414: `when r` with `r: Range[Int]?` on a `String` is never taken
+    // once no `Range[Int]` is open at both ends, so the error is right; a
+    // program that took it only through `nil..nil` is refused at the
+    // literal.
+    err("def w(s: String, r: Range[Int]?) -> Int\n  case s\n  when r then 1\n  else 0\n  end\nend\n", "never taken");
+    err("def mk(o: Object) -> Range[Int]\n  if o.is_a?(Range[Int])\n    o\n  else\n    100..200\n  end\nend\ndef obj(r: Range[Int]?) -> Object = r\ndef w(s: String, r: Range[Int]?) -> Int\n  case s\n  when obj(r) then 1\n  else 0\n  end\nend\np w(\"x\", mk(nil..nil))\np w(\"x\", ..5)\n", refused);
+    // #1411: `in nil..5` is the pattern `nil` followed by a body `..5`
+    // (the parser's split, its own issue): pinned as it is today.
+    err(
+        "def w(s: Int) -> Int\n  case s\n  in nil..5\n    1\n  else\n    0\n  end\nend\n",
+        "compares `Nil` with the subject",
+    );
+}
+
 #[test]
 fn a_range_compares_its_bounds() {
     // #559: `Range[T <: Comparable[T]]`, checked where a range is made
@@ -5808,7 +5862,9 @@ fn a_range_compares_its_bounds() {
     ok("p (\"a\"..\"c\").include?(\"b\")\n");
     // A missing bound is no value to compare: endless, beginless, a
     // nil-able bound.
-    ok("p (1..).include?(5), (..3).include?(5)\nn: Int? = nil\np (n..n).include?(1), (1...nil).to_s\n");
+    ok("p (1..).include?(5), (..3).include?(5), (1...).to_s\n");
+    // (A bound that may be `nil` is refused, #1418:
+    // `a_range_bound_is_typed_without_nil`.)
     // Built-in numbers compare with each other.
     ok("p (1..Float::INFINITY).include?(2.5)\n");
     // A type parameter: refused without the bound, accepted with it.
