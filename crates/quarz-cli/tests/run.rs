@@ -272,7 +272,8 @@ fn run_with_env(name: &str, src: &str, env: &[(&str, &str)]) -> (i32, String, St
 /// #1333's conflict (a): checks that found overloads of one native call
 /// that native: no call by name is left (`strict` accepts it). Where one
 /// of them is not such a native (an extension's overload of the name),
-/// the call stays by name, counted (`strict` refuses it).
+/// the call is refused when checked (#1450: a lookup by name would try the
+/// extension's `+` first, by arity).
 #[test]
 fn overloads_of_one_native_are_called_as_that_native() {
     let pk = "def pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [3, 2] : [1.5]\n";
@@ -298,7 +299,7 @@ fn overloads_of_one_native_are_called_as_that_native() {
     );
     assert_eq!(code, 1, "{err}");
     assert!(
-        err.contains("would be made by name (#1333): conflict"),
+        err.contains("cannot tell at run time which `+` to call on Int"),
         "{err}"
     );
 }

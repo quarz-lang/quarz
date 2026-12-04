@@ -3307,6 +3307,14 @@ impl<'a> FnBuilder<'a> {
     /// methods: the recorded one is the last check's.
     fn varies(&self, id: u32) -> bool {
         self.conflict_of(id)
+            // (Checks that found overloads of one native, merged into one
+            // entry, #1450: the entry's method is one of them.)
+            || (self.record_for.is_none_or(|(r, _)| r != id)
+                && self
+                    .out
+                    .union_methods
+                    .get(&id)
+                    .is_some_and(|ms| ms.iter().any(|m| *m != ms[0])))
             || self
                 .table_of(id)
                 .is_some_and(|t| t.iter().any(|(_, m)| *m != t[0].1))
