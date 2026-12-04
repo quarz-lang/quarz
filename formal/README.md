@@ -1019,15 +1019,16 @@ stricter, not unsound.
   - A program's module is the classes that include it (a closed world;
     the checker's is open): fewer values. A test whose own receiver or
     subject names a module is out of range (`namesModule`: `is_a?`, a
-    pattern's subject, a union call's receiver), and so is a written
-    class test (`is_a?`, `case/in`, `=>`, `in`) in a body that holds a
-    module-typed expression anywhere (`testBesideModule`: a method's
-    body, a file's top level, a constant's initializer, a field's
-    default), so that the rule does not rest on how the checker types
-    a local a module's value was assigned to. Not covered by that
-    second, defensive rule: the tests the translator writes itself
-    beside such a value, a union call's chain and `x == V` of a
-    variant without fields.
+    pattern's subject, a union call's receiver), and so is a class
+    test in a body that holds a module-typed expression anywhere
+    (`testBesideModule`: a method's body, a file's top level, a
+    constant's initializer, a field's default), so that the rule does
+    not rest on how the checker types a local a module's value was
+    assigned to: a test the program writes (`is_a?`, `case/in`, `=>`,
+    `in`) or one the translator writes for it (a union call's chain;
+    `x == V` of a variant, told by an operand whose type names a
+    variant or an enum: `targets/union_chain_beside_module.qz`,
+    `targets/variant_eq_beside_module.qz`).
   - `Type[C]` of a program's class without parameters is its metaclass,
     whose chain mirrors the classes'; the identity of class values is
     lost (`==` of two is an opaque built-in call). Other class objects
@@ -1094,13 +1095,14 @@ stricter, not unsound.
     prelude module, `Comparable` or `Enumerable`, declares for it)
     can differ for the checker in a way that matters. Argued harmless
     (the comparison only chooses in or out of range), not probed.
-  And one thing no tree tests, forged or not: the test of the class
-  alone (`isC`), which the translator does not write yet (a union
-  call's chain is of `is_a?` tests, the next stage above). That a
-  read annotated narrower than its meet (`meetCls`) is refused is
-  pinned by `#guard`s alone: `Fuzz.lean`'s (a read as one member where
-  the meet is two); `Examples.lean`'s pin the narrowing accepted, "no
-  meet, no test", and a false-side read narrower than what is left.
+  And one thing no tree tests, forged or not: that a read annotated
+  narrower than the meet of the test of the class alone (`isC`,
+  `meetCls`: a union call's chain) is refused. The translator computes
+  each read's type with the model's own functions, so no tree it makes
+  has such a read, and no forged tree changes one. It is pinned by
+  `#guard`s alone: `Fuzz.lean`'s (a read as one member where the meet
+  is two); `Examples.lean`'s pin the narrowing accepted, "no meet, no
+  test", and a false-side read narrower than what is left.
   `x.m!` that the checker resolved to `m` (the sugar for `x = x.m`,
   docs/01 §10, on a local) is that assignment.
   What the conformance test shows, and what it cannot. The model's
