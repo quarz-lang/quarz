@@ -1,0 +1,19 @@
+# expect: refused
+# A class held in a value as a when item takes nothing from what the
+# later arms see: with no `else`, the case may be nil (quarz#1446, which
+# accepted this and ran into a nil `String`).
+class Animal
+end
+class Dog < Animal
+end
+class Cat < Animal
+end
+def f(x: Animal | Int, k: Type[Animal]) -> String
+  case x
+  when k then "animal"
+  when Int then "int"
+  end
+end
+s = f(Cat.new, Dog)
+p s
+p s.size

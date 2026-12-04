@@ -1,0 +1,15 @@
+# expect: out of range: an abstract method who in front of a method of its name the tree does not decide
+# An abstract method of a module in front of overloads of its name: which
+# one implements it is the checker's decision by type, which the tree
+# does not give.
+module M
+  abstract def who(x: Int) -> Int
+end
+class P
+  def who(x: String) -> Int = 4
+  def who(x: Int) -> Int = 5
+end
+class C < P
+  include M
+end
+puts C.new.who(1)

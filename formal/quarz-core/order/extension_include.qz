@@ -11,8 +11,8 @@
 # Group 12: two extensions of one class, each including a module with the
 # method: the one declared first is in front (quarz#1454, undecided; the
 # model takes the order from the tree's `ancestors`).
-# Not here: an abstract declaration in front of an inherited
-# implementation, where the translated program runs the stub (quarz#1456).
+# (An abstract declaration in front of an inherited implementation:
+# order/abstract_before_implementation.qz.)
 module X1
   def who -> Int = 3
 end
