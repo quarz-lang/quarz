@@ -732,6 +732,17 @@ private def wide : Method :=
 #guard !(tp .nil [wide, { wide with owner := 2, tparams := [[.cls 1 []]] }]).check
 #guard !(tp .nil [wide, { wide with owner := 2, tparams := [[.cls 0 []], [.cls 0 []]] }]).check
 #guard !(tp .nil [wide, ⟨2, "wide", [("x", [.cls 0 []])], [.int], none, [("x", [.cls 0 []])], .int 1, none, []⟩]).check
+-- A signature, a local, a block naming a parameter past the class's and
+-- the method's own (`Box[T]#m[U]`: 0 and 1).
+#guard !(tp .nil [⟨5, "bad", [("x", [.param 2])], [.cls 0 []], none, [("x", [.param 2])], .var "x" [.param 2], none,
+  [[.cls 0 []]]⟩]).check
+#guard !(tp .nil [⟨5, "bad", [], [.param 2, .nil], none, [], .nil, none, [[.cls 0 []]]⟩]).check
+#guard !(tp .nil [⟨5, "bad", [], [.nil], none, [("t", [.cls 8 [[.param 2]]])], .nil, none, [[.cls 0 []]]⟩]).check
+#guard !(tp .nil [⟨5, "bad", [], [.nil], some ⟨[[.param 2]], [.cls 0 []]⟩, [], .nil, none, [[.cls 0 []]]⟩]).check
+#guard !(tp .nil [⟨5, "bad", [], [.nil], some ⟨[], [.param 2]⟩, [], .nil, none, [[.cls 0 []]]⟩]).check
+#guard !(tp .nil [⟨5, "bad", [("x", [.param 1])], [.nil], none, [("x", [.param 1])], .nil, none, []⟩]).check
+#guard (tp .nil [⟨5, "good", [("x", [.param 1])], [.param 1, .nil], some ⟨[[.param 1]], [.param 1]⟩,
+  [("x", [.param 1]), ("t", [.cls 8 [[.param 1]]])], .nil, none, [[.cls 0 []]]⟩]).check
 -- A bound naming a parameter; `initialize`, `==` with parameters of
 -- their own.
 #guard !(tp .nil [⟨5, "bad", [("x", [.param 1])], [.int], none, [("x", [.param 1])], .int 1, none, [[.param 0]]⟩]).check

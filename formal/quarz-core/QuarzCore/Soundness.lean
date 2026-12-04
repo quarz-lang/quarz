@@ -104,7 +104,7 @@ theorem Program.check_wf (h : P.check = true) :
           o.ty.le P.classes (Ctx.bounds ⟨P, P.main, false, false, none, none⟩) P.main.ret = true) := by
   simp only [Program.check, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true,
     List.isEmpty_iff, Option.isNone_iff_eq_none, List.mem_range, bne_iff_ne, ne_eq] at h
-  obtain ⟨⟨⟨⟨⟨hc, ⟨⟨⟨⟨⟨⟨⟨⟨hown, hf⟩, hmp⟩, hp⟩, hb⟩, htm⟩, hke⟩, hkp⟩, hkb⟩⟩, hall⟩, hcls⟩, hbn⟩, htps⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨hc, ⟨⟨⟨⟨⟨⟨⟨⟨hown, hf⟩, hmp⟩, hp⟩, hb⟩, htm⟩, hke⟩, hkp⟩, hkb⟩⟩, hall⟩, hcls⟩, hbn⟩, htps⟩, _⟩ := h
   have hm := hall P.main (List.mem_cons_self ..)
   obtain ⟨o, ho, hret, _⟩ := Program.checkMethod_typed hm.2
   rw [hp] at ho

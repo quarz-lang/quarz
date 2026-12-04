@@ -279,7 +279,10 @@ parameters as the method it overrides, each bound at least as wide
 when the numbers agree, and with another number compares the
 signatures as they are, which the model refuses (the translator is to
 put that out of range). `initialize` and `==` have none, nor has the
-top level. For a program without such methods each changed definition
+top level. A method's signature and locals name only the parameters in
+scope, its class's and its own (`Program.wfScope`: one past them would
+be read as `Object`, so a mistake in the translator's numbering is a
+refusal, not another program). For a program without such methods each changed definition
 is the former one (`Program.lookupAtT_nil`, `Ctx.bounds_of_none`,
 `Ctx.bounds_of_some`, `Program.wfTparams_of_nil`,
 `Ctx.nparams_of_nil`, and for `wfMethod` `Program.lookupAtWith_nil`
