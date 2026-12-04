@@ -15299,26 +15299,52 @@ impl Checker {
         self.check_class_bounds(&range, span);
     }
 
+    /// `instance`'s arguments against its class's bounds, where it is made.
+    /// An argument still undecided for a bounded parameter is an error
+    /// there, whatever the bound (#1439, decided 2026-12-05: no check
+    /// deferred to a later use, as `Shareable` was already): one error for
+    /// the construction, naming each such parameter, and a written type
+    /// with a placeholder for every parameter (`Two[Int, Int].new`).
     fn check_class_bounds(&mut self, instance: &Type, span: Span) {
         let Type::Class(cid, args) = self.resolve(instance) else {
             return;
         };
         let params = self.world.class(cid).type_params.clone();
+        let undecided: Vec<(String, String)> = params
+            .iter()
+            .zip(args.iter())
+            .filter(|(p, a)| a.has_vars() && !p.bounds.is_empty())
+            .map(|(p, _)| {
+                let bounds: Vec<String> =
+                    p.bounds.iter().map(|b| self.world.type_name(b)).collect();
+                (self.world.type_param_name(p.id), bounds.join(" and "))
+            })
+            .collect();
+        if !undecided.is_empty() && self.world.refuse_undecided() {
+            let class = self.world.class(cid).name.clone();
+            let written = format!("{class}[{}].new", vec!["Int"; params.len()].join(", "));
+            let message = match undecided.as_slice() {
+                [(param, bound)] if params.len() == 1 => format!(
+                    "the type argument for `{param}` of `{class}` is not yet known here, but it must be {bound}: write it (as `{written}`)"
+                ),
+                [(param, bound)] => format!(
+                    "the type argument for `{param}` of `{class}` is not yet known here, but it must be {bound}: write the type arguments (as `{written}`)"
+                ),
+                many => {
+                    let names: Vec<String> = many.iter().map(|(p, _)| format!("`{p}`")).collect();
+                    let musts: Vec<String> =
+                        many.iter().map(|(p, b)| format!("`{p}` must be {b}")).collect();
+                    format!(
+                        "the type arguments for {} of `{class}` are not yet known here, but {}: write the type arguments (as `{written}`)",
+                        names.join(" and "),
+                        musts.join(" and ")
+                    )
+                }
+            };
+            self.error(message, span);
+        }
         for (p, a) in params.iter().zip(args.iter()) {
             if a.has_vars() {
-                let shareable = self.world.builtin.shareable;
-                if p.bounds
-                    .iter()
-                    .any(|b| matches!(b, Type::Class(bid, _) if *bid == shareable))
-                    && self.world.refuse_undecided()
-                {
-                    let class = self.world.class(cid).name.clone();
-                    let param = self.world.type_param_name(p.id);
-                    self.error(
-                        format!("the type argument for `{param}` of `{class}` is not yet known here, but it must be Shareable: write it (as `{class}[Int].new`)"),
-                        span,
-                    );
-                }
                 continue;
             }
             // A bound may name the parameters (`T <: Addable[T]`).
