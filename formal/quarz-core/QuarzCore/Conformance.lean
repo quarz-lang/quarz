@@ -3781,6 +3781,11 @@ def program (j : Json) : M Program := do
     throw "syntax in a section of the tree the translator does not read"
   if let some why ← T.tasks T.calls unitFiles then throw why
   if let some why ← T.rangeReaches j then throw why
+  -- (As in a method's body and a file's top level, below: the same rule
+  -- for the two other places that hold expressions.)
+  for k in ((j.getObjValAs? (Array Json) "consts").toOption.getD #[]) ++
+      ((j.getObjValAs? (Array Json) "field_defaults").toOption.getD #[]) do
+    if T.testBesideModule k then throw "a class test beside a value of a program's module's type"
   -- (A table of differing methods, or a call by name, anywhere but at a
   -- call or a compound assignment, which the translation handles: a
   -- block checked for each member, `&:name`, an interpolation. Out of
