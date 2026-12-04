@@ -1,6 +1,6 @@
-# expect: out of range: a call of g on a union naming Shareable, Void, a class object or a shareable procedure
-# quarz#1344 through a type the model has as another (`# expect:
-# refused` when quarz#1344's fix lands). `Shareable` is the model's
+# expect: refused
+# quarz#1344 through a type the model has as another (refused since
+# quarz#1344's fix, #1407). `Shareable` is the model's
 # `Object`, so the table's entry `Q[Shareable]` is its `Q[Object]`,
 # which every instance of the covariant `Q` is: the program agreed,
 # where a `Q[Cell]` held as a `P[Cell]` passes the test of `Q` and its

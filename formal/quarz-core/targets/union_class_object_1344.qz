@@ -1,6 +1,6 @@
-# expect: out of range: a call of g on a union naming Shareable, Void, a class object or a shareable procedure
-# quarz#1344 through a type the model has as another (`# expect:
-# refused` when quarz#1344's fix lands). `Class` is the model's
+# expect: refused
+# quarz#1344 through a type the model has as another (refused since
+# quarz#1344's fix, #1407). `Class` is the model's
 # `Object`, so the table's entry `Q[Class]` is its `Q[Object]`, which
 # every instance of the covariant `Q` is: the model's rule would say the
 # class decides the test, and the program agreed, where a `Q[String]`

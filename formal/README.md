@@ -845,7 +845,9 @@ stricter, not unsound.
   the model's `Q[Object]`, which every `Q` is, and the table agreed
   while a `Q[String]` held as a `P[String]` ran `Q`'s method
   (`targets/union_class_object_1344.qz`,
-  `targets/union_shareable_1344.qz`).
+  `targets/union_shareable_1344.qz`, and with a constant and a task,
+  `const_union_shareable_1344.qz`, `task_shareable_1344.qz`; all four
+  refused targets since the checker's fix, #1407).
   quarz#1344's two reproducers, which main
   runs into an internal error on, are such tables:
   `targets/union_extension_1344.qz` and

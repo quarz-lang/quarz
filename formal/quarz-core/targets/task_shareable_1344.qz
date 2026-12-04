@@ -1,8 +1,8 @@
-# expect: out of range: a program with tasks: a value of Task
+# expect: refused
 # `targets/union_shareable_1344.qz` with its task: the `Cell`, typed
 # `Shareable` through quarz#1344, is captured by a task, which then
-# holds a mutable object. (Run: no error.) Out of range for the task,
-# whatever the union call is.
+# holds a mutable object. (Run: no error.) Refused since quarz#1344's
+# fix (#1407): its union call is refused before the task is reached.
 class Cell
   var @m: Int
   def initialize
