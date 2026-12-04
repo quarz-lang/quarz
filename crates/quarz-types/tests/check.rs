@@ -5805,6 +5805,36 @@ fn a_variant_is_made_under_its_enums_bounds() {
         "for `U` of `Sh::Has` must be Shareable",
     );
     ok(&format!("{sh}x = Sh::Has.new(1)"));
+    // Costs, as for a class or a `data` type on main:
+    // 1. A variant that does not hold a `Shareable`-bounded parameter
+    //    writes its argument, even where the expected type gives it
+    //    (quarz#1471, for classes too).
+    let lbl = "enum Sl[U <: Shareable]\n  variant Has(v: U)\n  variant Lbl(s: String)\nend\n";
+    let unknown =
+        "the type argument for `U` of `Sl::Lbl` is not yet known here, but it must be Shareable";
+    err(&format!("{lbl}x: Sl[Int] = Sl::Lbl.new(\"s\")"), unknown);
+    ok(&format!("{lbl}x: Sl[Int] = Sl::Lbl[Int].new(\"s\")"));
+    // 2. A deconstructing pattern on a subject that does not give the
+    //    arguments, `Object` not meeting the bound: one error naming it
+    //    and the way out, no follow-on for the field's name.
+    let errs = diagnostics(&format!(
+        "{bx}def f(x: Object) -> Int\n  case x\n  in Bx::Full(v:) then 1\n  else 0\n  end\nend"
+    ));
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(
+        errs[0].contains("cannot deconstruct a value of type Object as Bx::Full")
+            && errs[0].contains("would not meet `T`'s bound Comparable[T]")
+            && errs[0].contains("(as `Bx[Int]`)"),
+        "{errs:?}"
+    );
+    ok(&format!(
+        "{bx}def f(x: Bx[Int]) -> Int\n  case x\n  in Bx::Full(v:) then v\n  else 0\n  end\nend"
+    ));
+    // 3. A type parameter whose bound does not imply the enum's.
+    err(
+        &format!("{bx}def a[U <: Int](u: U) -> Int\n  Bx::Full.new(u)\n  0\nend"),
+        "must be Comparable[U]",
+    );
 }
 
 #[test]
