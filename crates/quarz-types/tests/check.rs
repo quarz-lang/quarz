@@ -5811,6 +5811,97 @@ fn clamp_gives_the_receiver_or_a_bound() {
 }
 
 #[test]
+fn a_construction_takes_the_expected_types_arguments_for_its_bounds() {
+    // #1471: a bounded class built where the expected type states its
+    // arguments takes them before its bounds are checked, in every
+    // position the expected type reaches; they are then checked there.
+    let sh = "class NS\n  var @n: Int = 0\nend\n";
+    let unknown = "is not yet known here, but it must be Shareable";
+    for (decl, new, t) in [
+        (
+            "class Cl[U <: Shareable]\n  @s: String\n  def initialize(@s: String); end\nend\n",
+            "Cl.new(\"s\")",
+            "Cl",
+        ),
+        (
+            "data Dt[U <: Shareable] = (s: String)\n",
+            "Dt.new(\"s\")",
+            "Dt",
+        ),
+    ] {
+        for src in [
+            format!("x: {t}[Int] = {new}"),
+            format!("def f -> {t}[Int] = {new}"),
+            format!("def f(b: Bool) -> {t}[Int]\n  return {new} if b\n  {new}\nend"),
+            format!("a: Array[{t}[Int]] = [{new}]"),
+            format!("h: Hash[String, {t}[Int]] = {{\"k\" => {new}}}"),
+            format!("class Hold\n  @c: {t}[Int] = {new}\nend"),
+            format!("def d(c: {t}[Int] = {new}) -> Int = 1"),
+            format!("x: {t}[Int]? = {new}"),
+            format!("x: {t}[Int] | String = {new}"),
+        ] {
+            ok(&format!("{decl}{src}"));
+        }
+        // Checked on them: a violation is the construction's error too.
+        err(
+            &format!("{sh}{decl}x: {t}[NS] = {new}"),
+            &format!("type argument NS for `U` of `{t}` must be Shareable"),
+        );
+        // No single class member to take, or none: as before.
+        err(&format!("{decl}x: {t}[Int] | {t}[String] = {new}"), unknown);
+        err(&format!("{decl}x: Object = {new}"), unknown);
+    }
+    // The constructor's own arguments first; the expected type fills what
+    // they leave, and a disagreement is the assignment's, as before.
+    let two =
+        "class Two[A <: Shareable, B <: Shareable]\n  @a: A\n  def initialize(@a: A); end\nend\n";
+    ok(&format!("{two}x: Two[Int, String] = Two.new(1)"));
+    err(
+        &format!("{two}x: Two[String, String] = Two.new(1)"),
+        "for `B` of `Two` is not yet known here",
+    );
+    // An annotation outside the bound, and the construction it decides:
+    // both reported (two true errors).
+    let span = "class Span[T <: Comparable[T]]\n  def initialize; end\nend\n";
+    let errors = diagnostics(&format!("{span}x: Span[Nil] = Span.new"));
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    // An argument is typed before its parameter's type is known, with
+    // one candidate or among overloads: as before (quarz#1487).
+    let cl = "class Cl[U <: Shareable]\n  @s: String\n  def initialize(@s: String); end\nend\n";
+    err(
+        &format!("{cl}def g(c: Cl[Int]) -> Int = 1\np g(Cl.new(\"s\"))"),
+        unknown,
+    );
+    err(
+        &format!("{cl}def g(c: Cl[Int]) -> Int = 1\ndef g(x: Int) -> Int = 2\np g(Cl.new(\"s\"))"),
+        unknown,
+    );
+    // What a change to arguments must not do (#1488's review): an
+    // unbounded construction typed after a later argument's assignment,
+    // and `U >: T` methods widening from a construction.
+    let bxs = "class Box[T]\n  @v: T\n  def initialize(@v: T); end\n  def v -> T = @v\nend\n";
+    err(
+        &format!("{bxs}def show(b: Box[String], n: String) -> String = b.v + n\nname: String? = nil\nputs show(Box.new(name), name = \"x\")"),
+        "expects Box[String] but found Box[Nil]",
+    );
+    ok("class Node[T]\n  var @v: T? = nil\nend\nnodes: Array[Int | Node[String]] = [1, 2].unshift(Node.new)\np nodes.size\nh = {\"n\" => 0}.put(\"head\", Node.new)\np h.size");
+    // An unbounded class is left to the use, as before: its own arguments
+    // decide it (`Box[Int]`, not `Box[Object]`).
+    let bx = "class Box[T]\n  @v: T\n  def initialize(@v: T); end\nend\n";
+    err(
+        &format!("{bx}x: Box[Object] = Box.new(1)"),
+        "cannot assign Box[Int] to `x` of type Box[Object]",
+    );
+    err(
+        &format!("{bx}def g(b: Box[Object]) -> Int = 1\np g(Box.new(1))"),
+        "expects Box[Object] but found Box[Int]",
+    );
+    ok(&format!(
+        "{bx}x: Box[Int]? = Box.new(1)\ny: Box[Int] | String = Box.new(1)"
+    ));
+}
+
+#[test]
 fn a_range_compares_its_bounds() {
     // #559: `Range[T <: Comparable[T]]`, checked where a range is made
     // (`a..b`) and where a range pattern compares (`in a..b`), as a written
