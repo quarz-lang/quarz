@@ -7010,6 +7010,12 @@ impl<'ast> Declarer<'ast> {
             let mut params = self.world.class(id).type_params.clone();
             let spans: Vec<Span> = tps.iter().map(|tp| tp.span).collect();
             self.refuse_bound_cycles(&mut params, &spans);
+            // Variants share the enum's parameters (taken when declared,
+            // before these bounds): with their bounds too, which a
+            // variant's construction is checked against (#1464).
+            for v in self.world.class(id).variants.clone() {
+                self.world.class_mut(v).type_params = params.clone();
+            }
             self.world.class_mut(id).type_params = params;
         }
         match p.def {
