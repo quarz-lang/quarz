@@ -15184,9 +15184,55 @@ impl Checker {
             .calls
             .insert(expr.id, CallTarget::Constructor { class: cid, init });
         if !written {
+            self.take_expected_arguments(&instance, cid, expected);
             self.check_class_bounds(&instance, expr.span);
         }
         instance
+    }
+
+    /// A construction whose class (or a variant's enum) has a bounded
+    /// parameter still undecided once its own arguments are checked takes
+    /// the expected type's arguments (`x: Cl[Int] = Cl.new("s")`, a
+    /// variant expected as its enum), so that its bounds are checked on
+    /// them where it is made (#1471): through `coerce`, the unification the
+    /// assignment or argument would do next, its bindings undone when it
+    /// fails (the mismatch is that use's to report). An unbounded class is
+    /// left to that use, as before: deciding its arguments early would
+    /// change what its own arguments infer (`x: Box[Object] = Box.new(1)`).
+    fn take_expected_arguments(&mut self, instance: &Type, cid: ClassId, expected: Option<&Type>) {
+        let Some(expected) = expected else {
+            return;
+        };
+        // The expected type's member that is the class or the variant's
+        // enum (`Cl[Int]?`, `Cl[Int] | String`): taken when it is the only
+        // one; `Cl[Int] | Cl[String]` gives none.
+        let class = self.world.class(cid);
+        let is_it = |m: &Type| matches!(m, Type::Class(eid, _) if *eid == cid || class.variant_of == Some(*eid));
+        let expected = match self.resolve(expected) {
+            Type::Union(ms) => {
+                let mut it = ms.into_iter().filter(|m| is_it(m));
+                match (it.next(), it.next()) {
+                    (Some(m), None) => m,
+                    _ => return,
+                }
+            }
+            t if is_it(&t) => t,
+            _ => return,
+        };
+        let expected = &expected;
+        let Type::Class(_, args) = self.resolve(instance) else {
+            return;
+        };
+        let undecided_bounded = (class.type_params.iter())
+            .zip(&args)
+            .any(|(p, a)| !p.bounds.is_empty() && a.has_vars());
+        if !undecided_bounded {
+            return;
+        }
+        let saved = self.infer.save();
+        if !self.coerce(instance, expected) {
+            self.infer.restore(saved);
+        }
     }
 
     /// Check the bounds of a class's type parameters against the arguments
