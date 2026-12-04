@@ -4044,6 +4044,14 @@ def program (j : Json) : M Program := do
     unionCalls := (j.getObjVal? "union_calls").toOption.getD Json.null,
     rescueClasses := (j.getObjVal? "rescue_classes").toOption.getD Json.null,
     unionConflicts := ((j.getObjValAs? (Array Json) "union_conflicts").toOption.getD #[]) }
+  -- `union_groups` (a node's classes whose `union_calls` entry stands for
+  -- the class's natives of the name, the arguments choosing among them
+  -- at run time): such an entry is not a call of the method it names.
+  -- Absent when no call has one; anything there is out of range.
+  match j.getObjVal? "union_groups" with
+  | .error _ | .ok .null => pure ()
+  | .ok (.obj gs) => unless gs.isEmpty do throw "a union call with a native group"
+  | .ok _ => throw "a union call with a native group"
   let unitFiles := ((j.getObjValAs? (Array Json) "units").toOption.getD #[]).toList.filterMap
     fun u => (u.getObjValAs? Nat "file").toOption
   unless syntaxNodes j == syntaxNodes (programExprs j) do

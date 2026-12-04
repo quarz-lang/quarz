@@ -1009,6 +1009,11 @@ stricter, not unsound.
   - a call the run time makes by name instead (`union_conflicts`) is
     out of range, and a table whose entries all name one method is a
     plain call of it, as at run time;
+  - a tree with `union_groups` (a call's classes whose entry stands
+    for the class's natives of the name, the arguments choosing among
+    them at run time, so the entry's method is not the one that runs)
+    is out of range as a whole (`forged/union_table_native_group.qz`);
+    the field is absent from a tree with no such call;
   - a table of built-in methods only is one built-in call, typed by
     its declaration, where the declarations say the same (parameters with
     their names, result and block, no type parameters of their own, of

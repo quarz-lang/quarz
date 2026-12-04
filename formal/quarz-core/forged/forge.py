@@ -7,6 +7,7 @@ usage: forge.py FROM TO < tree.json > forged.json
        forge.py targs FROM=TO|drop < tree.json > forged.json
        forge.py tbounds drop < tree.json > forged.json
        forge.py when noelse|literal < tree.json > forged.json
+       forge.py groups add < tree.json > forged.json
        forge.py extension CLASS < tree.json > forged.json
 
 Every call the checker resolved to the method named FROM is made a call
@@ -37,6 +38,18 @@ if frm == "table":
             t.pop()
         else:
             sys.exit(f"forge: table {to}")
+    json.dump(tree, sys.stdout)
+    sys.exit(0)
+if frm == "groups":
+    # `groups add`: every table's classes recorded as native groups
+    # (`union_groups`: the entry stands for the class's natives of the
+    # name, not for the method it names).
+    if to != "add" or not tree["union_calls"]:
+        sys.exit("forge: groups")
+    tree["union_groups"] = {
+        k: [e["type"]["id"] for e in t if isinstance(e.get("type"), dict) and "id" in e["type"]]
+        for k, t in tree["union_calls"].items()
+    }
     json.dump(tree, sys.stdout)
     sys.exit(0)
 if frm == "when":
