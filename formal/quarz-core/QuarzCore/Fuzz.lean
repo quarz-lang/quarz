@@ -396,13 +396,14 @@ partial def genBox : Nat → Gen Expr
        -- class (rejected). Of an array or an `A`: the array is dropped.
        (1, pure (.seq (.assign "y" (.new 2 [] [.nil, .str "w"])) (.seq (.assign "o" (.var "y" [.cls 0 []]))
          (.ite (.isC (.var "o" [.cls 0 []]) 1) (.assign "y" (.var "o" [.cls 1 []])) .nil)))),
-       -- (The union from a built-in call: an assignment of an array
-       -- would narrow the local to it. An `IntOBox` of an `OBox[Int]`,
+       -- (The union from a branch: an assignment of an array would
+       -- narrow the local to it. An `IntOBox` of an `OBox[Int]`,
        -- a class without parameters below a covariant one.)
        (1, pure (.seq (.assign "y" (.new 2 [] [.nil, .str "w"]))
-         (.seq (.assign "ua" (.prim "h" [] [] [.cls 20 [[.int, .str]], .cls 1 [], .nil]))
+         (.seq (.ite (.prim "b" [] [] [.bool]) (.assign "ua" (.prim "arr" [] [] [.cls 20 [[.int, .str]]]))
+             (.assign "ua" (.var "y" [.cls 1 []])))
            (.ite (.isC (.var "ua" [.cls 20 [[.int, .str]], .cls 1 [], .nil]) 1)
-             (.assign "y" (.var "ua" [.cls 1 []])) (.var "ua" [.cls 20 [[.int, .str]], .nil]))))),
+             (.assign "y" (.var "ua" [.cls 1 []])) (.var "ua" [.cls 20 [[.int, .str]]]))))),
        (1, pure (.seq (.assign "oi" (.new 11 [] [.int 4]))
          (.seq (.assign "oi" (.prim "h" [] [] [.cls 8 [[.int]], .nil]))
            (.ite (.isC (.var "oi" [.cls 8 [[.int]], .nil]) 11)
@@ -549,7 +550,9 @@ def oracle : Oracle where
   val := fun n s t =>
   match t[n % (t.length + 1)]? with
   | some .nil => some .nil
-  | some .bool => some (.bool (n % 2 == 0))
+  -- (Not `n`'s own parity: a type of one atom is answered at even `n`
+  -- only, and `b` would never be false.)
+  | some .bool => some (.bool (n / 2 % 2 == 0))
   | some .int => some (.int n)
   | some .str => some (.str "o")
   | some .float => some (.flt "1.5")
@@ -641,6 +644,9 @@ private def ubProg (use : Expr) : Program :=
     (.assign "y" (.var "ua" [.cls 1 []])) (.var "ua" [.cls 20 [[.int, .str]], .nil])))).check
 #guard !(ubProg (.seq (.assign "ua" (.prim "h" [] [] [.cls 20 [[.int, .str]], .cls 1 [], .nil]))
   (.ite (.isC (.var "ua" [.cls 20 [[.int, .str]], .cls 1 [], .nil]) 1) .absurd .nil))).check
+#guard !(ubProg (.seq (.assign "ua" (.prim "h" [] [] [.cls 20 [[.int, .str]], .cls 1 [], .nil]))
+  (.ite (.isC (.var "ua" [.cls 20 [[.int, .str]], .cls 1 [], .nil]) 1) .nil
+    (.assign "x" (.var "ua" [.nil]))))).check
 -- A class without parameters below a covariant one (`IntOBox <
 -- OBox[Int]`): itself.
 #guard (ubProg (.seq (.assign "oi" (.prim "h" [] [] [.cls 8 [[.int]], .nil]))
