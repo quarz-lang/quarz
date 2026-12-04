@@ -765,6 +765,15 @@ stricter, not unsound.
   model's own rule (`testable`) with the type the test's read is given,
   so for a chain the model reaches nothing else changes (one in dead
   code, which the model does not check, is put out of range too).
+  That question is put in the model's types, so a receiver whose type
+  names, at any depth, one the model has as another (`Class` and
+  `Shareable` are its `Object`, `Void` its `Nil`, a shareable procedure
+  its procedure: `conflated`, as for a written test) is out of range
+  first: of a `Q[Class] | P[String]` with a covariant `Q`, the entry is
+  the model's `Q[Object]`, which every `Q` is, and the table agreed
+  while a `Q[String]` held as a `P[String]` ran `Q`'s method
+  (`targets/union_class_object_1344.qz`,
+  `targets/union_shareable_1344.qz`).
   quarz#1344's two reproducers, which main
   runs into an internal error on, are such tables:
   `targets/union_extension_1344.qz` and

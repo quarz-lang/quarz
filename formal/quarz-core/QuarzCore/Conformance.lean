@@ -1490,6 +1490,16 @@ def unionCall (T : Tables) (id : Nat) (name : String) (recvJ : Json) (recv : Opt
   -- tests, out of range beside one as a written test is.)
   if let .ok rt := T.nodeTypes.getObjVal? (toString (← nat (← field recvJ "id"))) then
     if T.namesModule rt then throw s!"a call of {name} on a union naming a program's module"
+    -- (A member naming, at any depth, a type the model has as another:
+    -- `Class` and `Shareable` are its `Object`, `Void` its `Nil`, a
+    -- shareable procedure its procedure (`conflated`). The chain's tests
+    -- are judged by the model on its own types: of a `Q[Class] |
+    -- P[String]`, `Q` covariant, the entry is the model's `Q[Object]`,
+    -- which every `Q` is, so the test of it would be one the class
+    -- decides, where a `Q[String]` is no `Q[Class]`. As a written test
+    -- of such a type is (`testTarget`): out of range.)
+    if ← T.conflated false rt then
+      throw s!"a call of {name} on a union naming Shareable, Void, a class object or a shareable procedure"
     -- (A type parameter inside a member, `Box[T] | Cat` in a generic
     -- class: the model's test of `Box[T]` is not decided by the class.)
     if (rt.compress.splitOn "\"param\"").length > 1 then
@@ -1522,6 +1532,10 @@ def unionCall (T : Tables) (id : Nat) (name : String) (recvJ : Json) (recv : Opt
   -- without the earlier entries' own types; where the model's narrowing
   -- leaves less, the test is only judged more strictly.)
   let atoms ← tbl.mapM fun e => do
+    -- (An entry's type is a member's; checked as the receiver's is, so
+    -- that the guard does not rest on that.)
+    if ← T.conflated false (← field e "type") then
+      throw s!"a call of {name} on a union naming Shareable, Void, a class object or a shareable procedure"
     match ← T.ty (← field e "type") with
     | [a] => pure a
     | _ => throw s!"a call of {name} on a union: an entry of several classes"
