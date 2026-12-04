@@ -371,6 +371,16 @@ pub struct Output {
     /// with `not_dispatch`, the built-in runs for some values.
     #[serde(default)]
     pub not_builtin: rustc_hash::FxHashSet<NodeId>,
+    /// The `case … when` expressions without `else` the checker took as
+    /// covering their subject (`check_case_when`: what the arms' class
+    /// patterns leave is nothing, so the missing `else` is typed
+    /// `Nothing`). The checker's record of its own verdict, read by
+    /// `quarz check --tree` only; the lowering does not read it. A node
+    /// checked more than once (in a block checked once per type, a
+    /// generic body) is in the set when any kept check took it as
+    /// covering, not only when every check did.
+    #[serde(default)]
+    pub covering_cases: rustc_hash::FxHashSet<NodeId>,
     /// The variables (frame, slot) whose release may be observed
     /// (`World::release_observable`): they live to the end of their
     /// scope, not their last use.
@@ -785,6 +795,8 @@ enum TableUndo {
     SelfUse(usize),
     /// A node marked in `Output::not_builtin`.
     NotBuiltin(NodeId),
+    /// A node marked in `Output::covering_cases`.
+    CoveringCase(NodeId),
     /// A call's `Output::quoted_blocks` entry and `Checker::quoted_seen`
     /// before a check changed them (docs/14 §6).
     Quoted(NodeId, Option<bool>, Option<bool>, Option<(u32, Span)>),
@@ -3235,6 +3247,9 @@ impl Checker {
                 }
                 TableUndo::NotBuiltin(id) => {
                     self.out.not_builtin.remove(&id);
+                }
+                TableUndo::CoveringCase(id) => {
+                    self.out.covering_cases.remove(&id);
                 }
                 TableUndo::KeptWithinCall(id, was) => {
                     if was {
@@ -8818,7 +8833,7 @@ impl Checker {
                 subject,
                 whens,
                 els,
-            } => self.check_case_when(subject.as_deref(), whens, els.as_deref(), expected),
+            } => self.check_case_when(expr.id, subject.as_deref(), whens, els.as_deref(), expected),
             CaseIn { subject, arms, els } => {
                 self.check_case_in(subject, arms, els.as_deref(), expected, expr.span)
             }
@@ -10571,6 +10586,7 @@ impl Checker {
 
     fn check_case_when(
         &mut self,
+        id: NodeId,
         subject: Option<&Expr>,
         whens: &[When],
         els: Option<&[Expr]>,
@@ -10701,7 +10717,10 @@ impl Checker {
             }
             // Type tests that cover the whole subject make the `case`
             // exhaustive.
-            None if remaining.as_ref().is_some_and(|r| r.is_nothing()) => Type::Nothing,
+            None if remaining.as_ref().is_some_and(|r| r.is_nothing()) => {
+                self.note_covering_case(id);
+                Type::Nothing
+            }
             None => self.world.nil(),
         };
         let mut dead = et.is_nothing() || !reached;
@@ -14170,6 +14189,14 @@ impl Checker {
     /// own `!` it calls, the built-in negation for any other.
     /// Mark `!` node `id` as taking the built-in negation in some check
     /// (`Output::not_builtin`), undone with a discarded check.
+    /// Mark `case … when` node `id` as covering its subject
+    /// (`Output::covering_cases`), undone with a discarded check.
+    fn note_covering_case(&mut self, id: NodeId) {
+        if self.out.covering_cases.insert(id) {
+            self.table_journal.push(TableUndo::CoveringCase(id));
+        }
+    }
+
     fn note_not_builtin(&mut self, id: NodeId) {
         if self.out.not_builtin.insert(id) {
             self.table_journal.push(TableUndo::NotBuiltin(id));
