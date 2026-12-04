@@ -74,6 +74,12 @@ fn check(src: &str) -> (quarz_types::Checked, Vec<SourceFile>) {
     (checked.unwrap(), vec![prelude_file, file])
 }
 
+/// What the checker recorded for `src` (which must check).
+#[allow(dead_code)]
+pub fn checked_output(src: &str) -> quarz_types::check::Output {
+    check(src).0.output
+}
+
 /// Load a file (and what it requires), check and run it.
 #[allow(dead_code)]
 pub fn run_path(path: &std::path::Path, argv: &[&str]) -> (i32, String) {

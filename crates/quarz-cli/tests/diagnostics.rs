@@ -513,6 +513,51 @@ fn a_required_files_constant_keeps_its_refusal_cold_and_warm() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The `case … when` without `else` the checker took as covering its
+/// subject are recorded (`Output::covering_cases`, the checker's record of
+/// its own verdict, which `check --tree` prints): one that covers is in,
+/// one that does not is out; a covering case checked first in a check
+/// that is thrown away (a block's first check, an overload trial) and one
+/// in a constant's initializer are in.
+#[test]
+fn a_covering_case_is_recorded() {
+    let h = "class Animal\n  def initialize; end\nend\nclass Dog < Animal\nend\n";
+    let covering = "case x\n  when Animal then 1\n  when Int then 2\n  end";
+    let count = |src: &str| common::checked_output(src).covering_cases.len();
+    // In, and out (no `else`, not covered: `nil` possible).
+    assert_eq!(
+        count(&format!(
+            "{h}def f(x: Animal | Int) -> Int\n  {covering}\nend\n"
+        )),
+        1
+    );
+    assert_eq!(
+        count(&format!("{h}def f(x: Animal | Int | String) -> Int?\n  case x\n  when Animal then 1\n  when Int then 2\n  end\nend\n")),
+        0
+    );
+    // With `else`: not recorded (nothing to decide).
+    assert_eq!(
+        count(&format!("{h}def f(x: Animal | Int) -> Int\n  case x\n  when Animal then 1\n  else 2\n  end\nend\n")),
+        0
+    );
+    // In a block checked once per element type (its checks before the kept
+    // one thrown away), in an overload trial, in a constant's initializer.
+    assert_eq!(
+        count(&format!(
+            "{h}def f(xs: Array[Animal | Int]) -> Array[Int] = xs.map {{ |x| {covering} }}\n"
+        )),
+        1
+    );
+    assert_eq!(
+        count(&format!("{h}def ov(f: () -> String) -> Int = 1\ndef ov(f: () -> Int) -> Int = 2\ndef pick -> Animal | Int = 1\nA = ov(-> {{ x = pick\n  {covering} }})\n")),
+        1
+    );
+    assert_eq!(
+        count(&format!("{h}def pick -> Animal | Int = 1\nB = [1].map {{ |v| R }}\nR = (x = pick\n  {covering})\n")),
+        1
+    );
+}
+
 /// A conversion function's name with a space before `(` is the class's
 /// constant, and the `(` a parse error, as for `Integer` (#932: `Date`
 /// and `Time` became functions too).
