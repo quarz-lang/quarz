@@ -10606,7 +10606,17 @@ impl Checker {
                     self.check_testable(&st, &target, "when", ce.span);
                     let (yes, no) = self.split_by_type(&st, &target);
                     narrowed_to.push(yes);
-                    if let Some(rem) = &remaining {
+                    // What the later arms see loses the class only when
+                    // the class is written by its name (`when Dog`, #1446):
+                    // a class VALUE typed `Type[Animal]` may be `Dog`'s, so
+                    // a `Cat` it does not take still reaches the later arms
+                    // (as `x.is_a?(k)` narrows nothing: a value's class is
+                    // not its type's).
+                    let named = matches!(
+                        self.out.const_targets.get(&ce.id),
+                        Some(ConstTarget::Class(_))
+                    );
+                    if let (Some(rem), true) = (&remaining, named) {
                         let (_, rest) = self.split_by_type(rem, &target);
                         remaining = Some(rest);
                     }

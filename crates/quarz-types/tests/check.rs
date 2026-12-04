@@ -7756,6 +7756,59 @@ fn a_case_arm_sees_the_subject_without_the_earlier_arms_matches() {
     );
 }
 
+/// #1446: a `when` item that is a class VALUE (`k: Type[Animal]`) takes a
+/// value of that class only when the value's class is `k`'s, which may be
+/// any subclass: it narrows its arm, and takes nothing from what the later
+/// arms (and `else`) see. Only a class written by its own name does.
+#[test]
+fn a_when_with_a_class_value_leaves_the_rest_to_the_later_arms() {
+    let h = "class Animal\n  def initialize; end\nend\nclass Dog < Animal\nend\nclass Cat < Animal\nend\n";
+    let refused = "undefined method `+` for Animal";
+    // (The issue's: `f(Cat.new, Dog)` reached `else` with a `Cat`.)
+    for k in [
+        // A parameter.
+        "k",
+        // A local.
+        "(kk = k; kk)",
+        // A call's result.
+        "kf(k)",
+        // An array element.
+        "[k][0]",
+        // A constant holding a class object (not the class's own name).
+        "KD",
+        // A constant whose value is not one class.
+        "KC",
+    ] {
+        let src = format!(
+            "{h}KD = Dog\ndef pick(c: Bool) -> Type[Animal] = c ? Dog : Animal\nKC = pick(true)\ndef kf(k: Type[Animal]) -> Type[Animal] = k\ndef f(x: Animal | Int, k: Type[Animal]) -> Int\n  case x\n  when {k} then 0\n  else x + 1\n  end\nend\n"
+        );
+        err(&src, refused);
+    }
+    // Several items: the named class's values are left out, the value's
+    // are not.
+    err(
+        &format!("{h}def f(x: Animal | Int | String, k: Type[Animal]) -> Int\n  case x\n  when k, String then 0\n  else x + 1\n  end\nend\n"),
+        refused,
+    );
+    // Without `else`, a `case` the named classes do not cover gives `nil`:
+    // the issue's function is refused for its result.
+    err(
+        &format!("{h}def f(x: Animal | Int, k: Type[Animal]) -> String\n  case x\n  when k then \"animal\"\n  when Int then \"int\"\n  end\nend\n"),
+        "String?",
+    );
+    // The arm itself is narrowed to the class (a value of `k`'s class is
+    // an `Animal`).
+    ok(&format!("{h}def f(x: Animal | Int, k: Type[Animal]) -> Int\n  case x\n  when k then x.is_a?(Animal) ? 0 : 1\n  when Animal then 2\n  else x + 1\n  end\nend\n"));
+    // A class written by its name is taken away, as before: then a later
+    // arm and `else` see the rest.
+    ok(&format!("{h}def f(x: Animal | Int) -> Int\n  case x\n  when Animal then 0\n  else x + 1\n  end\nend\n"));
+    ok(&format!("{h}KD = Dog\ndef f(x: Animal | Int) -> Int\n  case x\n  when KD then 1\n  when Animal then 0\n  else x + 1\n  end\nend\n"));
+    // A module item, a generic class without arguments.
+    ok("module Named\nend\nclass Box[T]\n  @v: T\n  def initialize(@v: T); end\nend\ndef f(x: Box[Int] | Int) -> Int\n  case x\n  when Box then 0\n  else x + 1\n  end\nend\n");
+    // Literals take nothing away.
+    err("def f(x: Int | String) -> Int\n  case x\n  when 1, \"a\" then 0\n  else x + 1\n  end\nend\n", "expects String but found Int");
+}
+
 #[test]
 fn an_extensions_equality_is_an_ordinary_method() {
     // A class's own `==`/`!=` keep the rule: one `Object` parameter,
