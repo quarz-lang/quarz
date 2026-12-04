@@ -3827,7 +3827,7 @@ def program (j : Json) : M Program := do
   let some kernelJ := classes.find? fun c => (c.getObjValAs? String "name").toOption == some "Kernel"
     | throw "no Kernel"
   let kernelId ← nat (← field kernelJ "id")
-  -- The user classes, in Rust id order (a superclass is declared first).
+  -- The user classes (listed a superclass first just below).
   let user ← classes.toList.filterM fun c => do
     let kind ← str (← field c "kind")
     pure (files.contains (← nat (← field c "file")) &&
@@ -3962,6 +3962,14 @@ def program (j : Json) : M Program := do
         unless progModIds.contains mid && (← arr (← field i "args")).isEmpty do
           throw "an extension's include of a module with arguments or not the program's"
         unless anc.contains mid do throw "an extension's include not in its class's ancestors"
+        -- (A module the included one includes, which the class has in
+        -- front of it by an include of its own: the copy of the including
+        -- module would be above the copy of the one it includes, and its
+        -- body's calls of that one's methods unchecked in the copy.)
+        for a in (← arr (← field (← classById mid) "ancestors")).toList.drop 1 do
+          let aid ← nat (← field a "id")
+          if progModIds.contains aid && (anc.idxOf aid) < (anc.idxOf mid) then
+            throw "an extension's module behind a module it includes"
   -- The user classes, each after its copies (a superclass comes first).
   let seq : List (Nat × Option Nat) := excIds.map (·, none) ++ builtIds.map (·, none) ++
     (ownMods.flatMap fun (cid, ms) => ms.reverse.map (·, some cid) ++ [(cid, none)]) ++

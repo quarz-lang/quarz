@@ -1,0 +1,18 @@
+# expect: out of range: an extension's module behind a module it includes
+# `X` includes `W`, which `D` includes itself: the order of dispatch has
+# `W` in front of `X` (`D, W, X`), so the copy of `X` would be above the
+# copy of the module whose method its body calls.
+module W
+  def who -> Int = 1
+end
+module X
+  include W
+  def xx -> Int = who
+end
+class D
+  include W
+end
+extension D
+  include X
+end
+puts D.new.xx

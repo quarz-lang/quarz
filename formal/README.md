@@ -736,7 +736,10 @@ stricter, not unsound.
   method named like a method, abstract or not, of a module the same
   extension includes or of a module that one includes (the run time
   takes it as the class's witness, so a call through the module runs
-  it, where the model would run the module's). The tree's `ancestors`
+  it, where the model would run the module's); an extension's module
+  that the order puts behind a module it includes, the class including
+  that one itself (the copies would be in an order the including
+  module's body is not checked in). The tree's `ancestors`
   are the checker's order of dispatch by name (`View::Lookup`, format
   11: own includes and top-level unconditional extensions' modules,
   whichever extensions are active; before, the static view, which read
