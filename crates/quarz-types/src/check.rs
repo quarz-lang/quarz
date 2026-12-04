@@ -5274,6 +5274,21 @@ impl Checker {
 
     fn note_union_table_in(&mut self, id: NodeId, table: Vec<(Type, MethodId)>, span: Span) {
         if self.out.union_conflicts.contains(&id) {
+            // Sent by name already (an earlier check's conflict): this
+            // check's methods are judged as that conflict's were, each
+            // against a method the earlier checks found (`union_methods`),
+            // by `ambiguous_call`'s test of a call sent by name: refused
+            // when a lookup by name misses one (an extension's method, or
+            // user overloads), #1450.
+            let earlier = self.out.union_methods.get(&id).cloned().unwrap_or_default();
+            // (Every pair: whether one is wrong depends on both; one
+            // refusal is reported per node.)
+            for (t, m) in &table {
+                for n in earlier.iter().filter(|n| **n != *m) {
+                    let (t, n, m) = (t.clone(), *n, *m);
+                    self.ambiguous_call(id, &t, &t, n, m, span);
+                }
+            }
             return;
         }
         // (Every member of every check, journaled: #1344's rule reads
@@ -5587,6 +5602,15 @@ impl Checker {
                     _ => {}
                 }
             }
+            // (Never empty: an entry is made from a member keyed to it, its
+            // own method's, a class member of the entry's class or a
+            // type-parameter member of its method's owner. Were it empty,
+            // the entry's recorded type, a bare generic class for a
+            // parameter's entry, would be judged instead: asserted, #1450.)
+            debug_assert!(
+                !keyed.is_empty(),
+                "an entry of `{name}`'s table with no member keyed to it"
+            );
             if keyed.is_empty() {
                 keyed.push((t.clone(), self.world.runtime_reading(t)));
             }

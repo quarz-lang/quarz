@@ -8234,6 +8234,26 @@ fn not_on_a_union_has_one_table_and_the_rule() {
     ok("class P[T]\n  var @v: T\n  def initialize(@v: T); end\n  def v -> T = @v\n  def v=(x: T) -> T\n    @v = x\n  end\nend\nclass Q[T] < P[T]\nend\ndef up(q: Q[String]) -> P[String] = q\nextension P[T]\n  def set(x: Object) -> String = \"P\"\nend\nextension Q[T]\n  def set[U](x: U) -> String\n    \"Q\"\n  end\nend\ndef f(v: Q[Int] | P[String]) -> String = v.set(1)\n\n");
 }
 
+/// #1450: a call on a union sent by name after an earlier check of its
+/// block found two methods no class test chooses (two natives of one
+/// name, set silently: right by name) is judged again when a later check
+/// finds another method: refused when a lookup by name would miss it (an
+/// extension's method), by `ambiguous_call`'s test, as the first pair was.
+/// The third review of #1407's probes.
+#[test]
+fn a_later_check_of_a_call_sent_by_name_is_judged() {
+    // (cf1)
+    err("class P[T]\n  var @v: T\n  def initialize(@v: T); end\n  def v -> T = @v\nend\nclass Q[T] < P[T]\nend\ndef up(q: Q[String]) -> P[String] = q\nextension Q[T]\n  def [](i: Int) -> String = \"Q\"\nend\nclass A1\n  def initialize; end\n  def go(&: (String, Int) -> String) -> String = yield \"abc\", 1\nend\nclass B1\n  def initialize; end\n  def go(&: (String, Range[Int]) -> String) -> String = yield \"abc\", (0..1)\nend\nclass C1\n  def initialize; end\n  def go(&: (Q[Int], Int) -> String) -> String = yield Q.new(1), 1\nend\ndef f(w: A1 | B1 | C1) -> String = w.go { |x, k| x[k] }\ndef g(w: C1 | A1 | B1) -> String = w.go { |x, k| x[k] }\n\n", "cannot tell at run time which `[]` to call");
+    // (cf2)
+    err("class Q\n  def initialize; end\n  def [](i: Int) -> Int = 7\nend\nextension Q\n  def [](i: Int) -> String = \"ext\"\nend\nclass A1\n  def initialize; end\n  def go(&: (String, Int) -> String) -> String = yield \"abc\", 1\nend\nclass B1\n  def initialize; end\n  def go(&: (String, Range[Int]) -> String) -> String = yield \"abc\", (0..1)\nend\nclass C1\n  def initialize; end\n  def go(&: (Q, Int) -> String) -> String = yield Q.new, 1\nend\ndef f(w: A1 | B1 | C1) -> String = w.go { |x, k| x[k] }\n\n", "cannot tell at run time which `[]` to call");
+    // (cf3)
+    err("class Q\n  def initialize; end\nend\nextension Q\n  def [](i: Int) -> String = \"ext\"\nend\nclass A1\n  def initialize; end\n  def go(&: (String, Int) -> String) -> String = yield \"abc\", 1\nend\nclass B1\n  def initialize; end\n  def go(&: (String, Range[Int]) -> String) -> String = yield \"abc\", (0..1)\nend\nclass C1\n  def initialize; end\n  def go(&: (Q, Int) -> String) -> String = yield Q.new, 1\nend\ndef f(w: A1 | C1) -> String = w.go { |x, k| x[k] }\ndef g(w: A1 | B1 | C1) -> String = w.go { |x, k| x[k] }\n\n", "cannot tell at run time which `[]` to call");
+    // (cf5)
+    err("class P[T]\n  var @v: T\n  def initialize(@v: T); end\n  def v -> T = @v\n  def put(x: Object) -> String = \"obj\"\n  def put(x: T) -> String\n    @v = x\n    \"t\"\n  end\nend\nclass Q[T] < P[T]\nend\nclass A1\n  def initialize; end\n  def go(&: (String, Int) -> Object) -> Object = yield \"abc\", 1\nend\nclass B1\n  def initialize; end\n  def go(&: (String, Range[Int]) -> Object) -> Object = yield \"abc\", (0..1)\nend\nclass C1\n  @q: Q[Int]\n  def initialize(@q: Q[Int]); end\n  def go(&: (Q[Int], Int) -> Object) -> Object = yield @q, 1\nend\nclass D1\n  @p: P[String]\n  def initialize(@p: P[String]); end\n  def go(&: (P[String], Int) -> Object) -> Object = yield @p, 1\nend\nextension Q[T]\n  def [](i: T) -> String = put(i)\nend\nextension P[T]\n  def [](i: Int) -> String = \"pext\"\nend\ndef f(w: A1 | B1 | C1 | D1) -> String = w.go { |x, k| x[k] }.to_s\n\n", "cannot tell at run time which `[]` to call");
+    // (cf4 (its four-member call alone))
+    err("class P[T]\n  var @v: T\n  def initialize(@v: T); end\n  def v -> T = @v\n  def put(x: Object) -> String = \"obj\"\n  def put(x: T) -> String\n    @v = x\n    \"t\"\n  end\nend\nclass Q[T] < P[T]\nend\nclass A1\n  def initialize; end\n  def go(&: (String, Int) -> Object) -> Object = yield \"abc\", 1\nend\nclass B1\n  def initialize; end\n  def go(&: (String, Range[Int]) -> Object) -> Object = yield \"abc\", (0..1)\nend\nclass C1\n  @q: Q[Int]\n  def initialize(@q: Q[Int]); end\n  def go(&: (Q[Int], Int) -> Object) -> Object = yield @q, 1\nend\nclass D1\n  @p: P[String]\n  def initialize(@p: P[String]); end\n  def go(&: (P[String], Int) -> Object) -> Object = yield @p, 1\nend\nextension Q[T]\n  def [](i: T) -> String = put(i)\nend\nextension P[T]\n  def [](i: Int) -> String = \"pext\"\nend\ndef f(w: A1 | B1 | C1 | D1) -> String = w.go { |x, k| x[k] }.to_s\n\n", "cannot tell at run time which `[]` to call");
+}
+
 #[test]
 fn every_class_tested_table_goes_through_the_rule() {
     let src =
@@ -8329,6 +8349,21 @@ fn every_class_tested_table_goes_through_the_rule() {
         .map(|((w, f), n)| ((*w, f.as_str()), *n))
         .collect();
     assert_eq!(found, expected, "the writers' call sites");
+    // A node already sent by name (an earlier check's conflict) is not
+    // skipped: the writer's early return judges the new check's methods by
+    // `ambiguous_call` (#1450).
+    {
+        let at = src.find("fn note_union_table_in(").unwrap();
+        let body = &src[at..at + src[at..].find("\n    fn ").unwrap()];
+        let conflict = body
+            .find("if self.out.union_conflicts.contains(&id) {")
+            .expect("the conflict branch");
+        let ret = conflict + body[conflict..].find("return;").expect("its return");
+        assert!(
+            body[conflict..ret].contains("self.ambiguous_call("),
+            "note_union_table_in judges a conflicting node's later checks"
+        );
+    }
     // Each writer judges before it records.
     for w in ["note_union_table_in", "note_not_table"] {
         let at = src.find(&format!("fn {w}(")).unwrap();
