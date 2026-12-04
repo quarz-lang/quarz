@@ -360,8 +360,8 @@ stricter, not unsound.
   naming its issue: the run lists them without failing, and says when one
   stops disagreeing (none now: quarz#1344's two, a call on a union
   receiver, are in `targets/`, their table's test out of range as said
-  below; quarz#1380's is in `targets/`, its test
-  of a `Range` out of range until the model has that rule). When the
+  below; quarz#1380's is in `targets/`, refused since quarz#1418:
+  a range's bound is typed without `nil`). When the
   Rust checker is fixed to refuse a known program, the run says "no
   longer disagrees (the checker refuses it): move it" and does not
   fail; the pull request that fixes the checker (or the next one in
