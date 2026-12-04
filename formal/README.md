@@ -850,8 +850,8 @@ stricter, not unsound.
   runs into an internal error on, are such tables:
   `targets/union_extension_1344.qz` and
   `targets/union_conditional_extension_1344.qz` (under `known/` while
-  the model's refusal of the test stood for the hole), to become
-  refused targets with the checker's fix. This is live code (which method runs), so
+  the model's refusal of the test stood for the hole), refused targets
+  since the checker's fix (#1344's rule, R-type′). This is live code (which method runs), so
   every piece of the translation is to be what the run time does:
   - the entries and their order are the checker's record itself, which
     the lowering reads (`tests/tree.rs` has the order for a subclass

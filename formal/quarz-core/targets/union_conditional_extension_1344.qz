@@ -1,4 +1,4 @@
-# expect: out of range: a call of tj on a union: a test the class does not decide
+# expect: refused
 # quarz#1344's reproducer with a conditional extension, which main
 # accepts (run: "internal error: BinOp Int#+ on another value"). The call
 # goes by the checker's table, which tests the class `Q` first and calls

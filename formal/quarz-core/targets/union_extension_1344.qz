@@ -1,4 +1,4 @@
-# expect: out of range: a call of g on a union: a test the class does not decide
+# expect: refused
 # quarz#1344's reproducer, which main accepts (run: "internal error: QIR
 # fact violated"). The call goes by the checker's table, which tests the
 # class `Q` first and calls `Q`'s extension's `g` typed at `Q[Int]`; a
