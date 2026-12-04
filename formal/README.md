@@ -436,6 +436,11 @@ stricter, not unsound.
   its variable (a local of the clause, fresh, shadowing one outside:
   quarz#126) assigned, the last raising it again (as a bare `raise` in
   a clause does); without `else`, the body's value held in a local too.
+  A clause's classes are the ones the checker resolved (the tree's
+  `rescue_classes`, format 10, by where the clause starts), which the
+  run time tests: a name there may be a type alias of an enclosing
+  module, which the syntax does not tell from the class of that name
+  (`corpus/rescue_alias.qz`).
   The built-in exception classes are classes of the model without
   fields, their methods built-in calls, an exception made (`E.new(m)`,
   `raise E, m`, `raise "m"`) an opaque built-in call of its class. A
@@ -690,7 +695,12 @@ stricter, not unsound.
   `x` at the type the checker gave its current value (`op_targets`, the
   tree's format 5), so its narrowing there is checked; `||=` and `&&=`
   with the model's `||` and `&&` (out of range where a program defines
-  them), another operator the method the checker resolved.
+  them), another operator the method the checker resolved. `a && b`
+  and `a || b` themselves are the model's too, and out of range
+  likewise in a program that defines either: a class's own `&&` is a
+  call taking the right operand as a block, with its own value, where
+  the model would compute its own and could find dead the code that
+  runs (`targets/program_and.qz`).
   A block that declares its result type (`do |x| -> T ... end`, the
   tree's `block_results`, format 6) has its body checked against `T`
   and gives `T`, as a `def`'s return type does (a built-in call taking
@@ -806,7 +816,16 @@ stricter, not unsound.
     makes one call and no test);
   - a call the run time makes by name instead (`union_conflicts`) is
     out of range, and a table whose entries all name one method is a
-    plain call of it, as at run time.
+    plain call of it, as at run time;
+  - a table of built-in methods only is one built-in call, typed by
+    its declaration, where the declarations say the same (parameters with
+    their names, result and block, no type parameters of their own, of
+    types naming no type parameter: `to_s` of an
+    `Int | String`); where they differ (`x * 2` of one) the call is
+    out of range: typed by one member's declaration it would have the
+    other members' results as nothing, and the code that runs for
+    them as dead, which the model does not check
+    (`targets/union_builtins_differ.qz`).
   A comparison with `nil` on such a receiver keeps its own
   translation (the model's test of `nil`, or a call by name narrowing
   nothing where a member's class defines `==`): its table holds only

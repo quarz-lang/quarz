@@ -1,0 +1,21 @@
+# expect: out of range: a call of * on a union whose members' built-in methods differ
+# `x * 2` of an `Int | String`: the run time picks `Int#*` or `String#*`
+# by the value's class. As one built-in call typed by the recorded
+# method's declaration (`String#*`), the result was a `String` to the
+# model and the branch that runs for an `Int` dead, so not checked: the
+# program agreed whatever that branch held (here a `Class` tested
+# against `String`, which the model refuses where it sees it).
+def f(x: Int | String, c: Class) -> Int
+  y = x * 2
+  if y.is_a?(Int)
+    if c.is_a?(String)
+      c.size
+    else
+      y + 1
+    end
+  else
+    y.size
+  end
+end
+puts f(3, 3.class)
+puts f("ab", 3.class)

@@ -1,0 +1,23 @@
+# expect: refused
+# One of the two facts the translation of `== nil`, `== true` and
+# `== false` rests on (the other: `targets/eq_result.qz`): a class's
+# `==` takes one `Object`, so no overload is picked by the argument, and
+# the model's own test (`eqNil`, written before the call's target or a
+# union receiver's table is looked at) answers as the `==` the run time
+# runs. If the checker comes to accept this, the run fails here, and the
+# translation must then look at the method the call resolved to.
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+class Q[T] < P[T]
+  def ==(o: Nil) -> Bool = true
+end
+def f(v: Q[Int]) -> Int
+  if v == nil
+    1
+  else
+    0
+  end
+end
+puts f(Q.new(5))
