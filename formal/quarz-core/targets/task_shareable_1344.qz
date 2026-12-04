@@ -1,0 +1,31 @@
+# expect: out of range: a program with tasks: a value of Task
+# `targets/union_shareable_1344.qz` with its task: the `Cell`, typed
+# `Shareable` through quarz#1344, is captured by a task, which then
+# holds a mutable object. (Run: no error.) Out of range for the task,
+# whatever the union call is.
+class Cell
+  var @m: Int
+  def initialize
+    @m = 0
+  end
+  def bump -> Int
+    @m = @m + 1
+    @m
+  end
+end
+class P[out T]
+  @v: T
+  def initialize(@v: T); end
+  def g(x: Object) -> Int = 1
+end
+class Q[out T] < P[T]
+  def g(x: String) -> T = @v
+end
+def up(q: Q[Cell]) -> P[Cell] = q
+def f(v: Q[Shareable] | P[Cell]) -> Shareable = v.g("a")
+c = Cell.new
+s = f(up(Q.new(c)))
+t = Task.spawn { s }
+u = t.await
+puts u.is_a?(Cell)
+puts c.bump

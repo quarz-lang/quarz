@@ -1,0 +1,6 @@
+# expect: out of range: a program with tasks: a value of Task
+# The model has no tasks, and none of the rules for what may cross to
+# one: agreement here would be about the task's body run alone.
+n = 5
+t = Task.spawn { n * 2 }
+p t.await

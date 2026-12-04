@@ -867,16 +867,42 @@ stricter, not unsound.
   program's by its model name, so by dispatch; a built-in one a built-in
   call), `&f` of a local procedure the block calling it with the block's
   parameters (as many).
-  Tasks (design §23): the Shareable and capture rules (a task's or a
+  Tasks: a program with tasks is out of range. The model has no tasks,
+  and none of the rules for what may cross to one (`Shareable`, a
+  `shareable` procedure's captures, an object still under construction:
+  docs/03 §5): its agreement would be about each task's body run alone,
+  and two false agreements were of that kind (a value typed `Shareable`
+  that was not, captured by a task; `self` leaving `initialize` to a
+  task before its last field assignment, quarz#1423:
+  `targets/task_init_escape_1423.qz`). Told from the standard library's
+  declarations, not by name. The task classes are the built-in classes
+  with a type parameter bounded by `Shareable` (today `Task`,
+  `Channel`, `Atom`, `Task::Local`). A program has tasks when one of
+  its expressions has a type naming a task class, or when a call's
+  target (an entry of a union call's table too, where a block checked
+  once for each member records one check's target only) is a method of
+  a task class, is a method of the prelude with a `shareable`
+  procedure in a parameter's or its block's type, or gives a value of
+  a task class. That is more than
+  the programs that start one: `Task.spawn`, `Task.blocking`, a
+  scope's `spawn`, `Signal.trap` (a `shareable` block), `Task.timeout`
+  (its block runs in a child task, and is not `shareable`), but also
+  `Task.sleep`, `Task.scope` without a `spawn` and `Channel.select`,
+  which start none. Not a program with tasks: one whose own method
+  has a `shareable` parameter (its body, in the tree, starts a task
+  only through one of the above), one that only names a task class in
+  a declaration nothing uses, or only names a class inside one without
+  a bounded parameter (`rescue Task::Timeout`). What would bring them back: a
+  model of `Shareable` and of what crosses to a task.
+  Without tasks (design §23): the Shareable and capture rules (a
   `shareable` procedure's captures by value, never assigned) are the
   Rust checker's, taken as given (a program it refuses for them is out
-  of range, not a disagreement); a task's body is checked as a block
-  run any number of times, a block a built-in keeps (`at_exit`, `trap`)
-  as a lambda given to it (Rust copies its captures, a `shareable`
-  procedure's, which the typing does not see) (an annotated parameter of one out of range); `Task[T]` is an opaque built-in
-  class (`await` gives a `T`), `shareable (A) -> R` a procedure type,
-  `Shareable` as a type any value (`is_a?(Shareable)` and a pattern of
-  it out of range).
+  of range, not a disagreement); the block `at_exit` keeps, which runs
+  after the main code and outside every task, is a lambda given to it
+  (Rust copies its captures, which the typing does not see) (an
+  annotated parameter of one out of range), `shareable (A) -> R` a
+  procedure type, `Shareable` as a type any value (`is_a?(Shareable)`
+  and a pattern of it out of range).
   `x.m!` that the checker resolved to `m` (the sugar for `x = x.m`,
   docs/01 §10, on a local) is that assignment.
   What the conformance test shows, and what it cannot. The model's
@@ -942,7 +968,7 @@ stricter, not unsound.
   inheriting class), a parameter's default, a `super` target's alias,
   an extension's method (`name@ext<k>`, a method of the extended
   class), a top-level function (`name@fn` in each class right below
-  `Object`, where nothing reads `self`), a task's or a lambda's body,
+  `Object`, where nothing reads `self`), a lambda's body,
   a block given to a built-in (a loop at the declared block type), a
   generic class's method (once, its parameters abstract, a call on a
   bounded parameter's value resolved on the bound).

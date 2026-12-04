@@ -1463,6 +1463,80 @@ partial def nodeKinds : Json → List (Nat × String)
   | .arr xs => xs.toList.flatMap nodeKinds
   | _ => []
 
+/-- The methods a record of the tree names, at any depth (`"method": id`):
+a call's target, each entry of a union call's table. -/
+partial def methodRefs : Json → List Nat
+  | .obj kvs =>
+    let here := match kvs.get? "method" with
+      | some (.num n) => if n.exponent == 0 && n.mantissa ≥ 0 then [n.mantissa.toNat] else []
+      | _ => []
+    here ++ kvs.toList.flatMap fun (_, v) => methodRefs v
+  | .arr xs => xs.toList.flatMap methodRefs
+  | _ => []
+
+/-- Whether a type names a `shareable` procedure type, at any depth. -/
+partial def namesShareableProc : Json → Bool
+  | .obj kvs => kvs.get? "shareable" == some (.bool true) || kvs.toList.any fun (_, v) => namesShareableProc v
+  | .arr xs => xs.any namesShareableProc
+  | _ => false
+
+/-- A program with tasks is out of range: the model has no tasks, and
+none of the rules for what may cross to one (`Shareable`, a `shareable`
+procedure's captures, an object under construction: docs/03 §5), so its
+agreement would be about each task's body run alone. Told from the
+standard library's declarations, not from names. The task classes are
+the prelude's classes with a type parameter bounded by `Shareable` (what
+tasks pass each other: `Task`, `Channel`, `Atom`, `Task::Local`). A
+program has tasks when
+- an expression's type names a task class;
+- a call's target, or an entry of a union call's table (a block checked
+  once for each member records only the last check's target at the
+  call), is a method of a task class (`Task.timeout`, whose block runs
+  in a child task and is not `shareable`; `Task.sleep` too, which
+  starts nothing: more than needed), has a `shareable` procedure in a
+  parameter's or its block's type and no body in the tree (`Task.spawn`, `Task.blocking`, a scope's `spawn`, `Signal.trap`), or
+  gives a value of a task class;
+- but `Kernel`'s `at_exit`, whose block runs after the main code and
+  outside every task: a lambda given to a built-in, in a program that
+  has no task otherwise. -/
+def Tables.tasks (T : Tables) (calls : Json) (unitFiles : List Nat) : M (Option String) := do
+  let some shareable := T.classes.find? fun c => (c.getObjValAs? String "name").toOption == some "Shareable"
+    | return none
+  let sid ← nat (← field shareable "id")
+  let mut crossing : List (Nat × String) := []
+  for c in T.classes do
+    let id ← nat (← field c "id")
+    -- (The prelude's, by its file: not by the classes the tree's types
+    -- name, which a call inside an extension of `Task` need not.)
+    if !((c.getObjValAs? Nat "file").toOption.any unitFiles.contains) then
+      for p in ← arr (← field c "type_params") do
+        if (← arr (← field p "bounds")).any fun b =>
+            (b.getObjValAs? String "t").toOption == some "class" && (b.getObjValAs? Nat "id").toOption == some sid then
+          crossing := crossing ++ [(id, ← str (← field c "name"))]
+  let named := classRefs T.nodeTypes
+  if let some (_, n) := crossing.find? fun c => named.contains c.1 then
+    return some s!"a program with tasks: a value of {n}"
+  for mid in (methodRefs calls ++ methodRefs T.unionCalls).eraseDups do
+    let mj ← T.method mid
+    let name ← str (← field mj "name")
+    let owner := (mj.getObjValAs? Nat "owner").toOption
+    let ownerName := (T.classes.find? fun c => (c.getObjValAs? Nat "id").toOption == owner).bind
+      fun c => (c.getObjValAs? String "name").toOption
+    if let some (_, n) := crossing.find? fun c => some c.1 == owner then
+      return some s!"a program with tasks: a call of {n}'s {name}"
+    if name == "at_exit" && ownerName == some "Kernel" then continue
+    -- (A method whose body is in the tree, a program's own or a required
+    -- file's, with such a parameter starts no task but through a
+    -- built-in one, which that body calls.)
+    let own := (← field mj "native") != .bool true &&
+      ((mj.getObjValAs? Nat "file").toOption.any unitFiles.contains)
+    if !own && (namesShareableProc (← field mj "params") || namesShareableProc (← field mj "block")) then
+      return some s!"a program with tasks: a call of {name}, which takes a shareable block"
+    let gives := classRefs (← field mj "ret")
+    if let some (_, n) := crossing.find? fun c => gives.contains c.1 then
+      return some s!"a program with tasks: a call of {name}, which gives a {n}"
+  pure none
+
 /-- Whether built-in methods are declared alike: the same parameters
 (names, kinds, defaults and types), result, block and no type parameters
 of their own, of types that name no type parameter (`to_s` of `Int`
@@ -2758,8 +2832,8 @@ partial def call (T : Tables) (id : Nat) (c : Json) : CM Expr := do
         let ty ← match sigJ with
           | .null => throw s!"a block given to built-in {name} that takes none"
           | sig => field sig "type"
-        -- (One it keeps, `at_exit`'s, `trap`'s: run later, not a loop: a
-        -- procedure given to it, design §23.)
+        -- (One it keeps, `at_exit`'s: run later, not a loop: a procedure
+        -- given to it, design §23. `trap`'s is a program with tasks.)
         let kept := match sigJ.getObjVal? "name" with
           | .ok .null | .ok (.str "&") | .error _ => false
           | _ => true
@@ -3588,6 +3662,9 @@ def program (j : Json) : M Program := do
     unionCalls := (j.getObjVal? "union_calls").toOption.getD Json.null,
     rescueClasses := (j.getObjVal? "rescue_classes").toOption.getD Json.null,
     unionConflicts := ((j.getObjValAs? (Array Json) "union_conflicts").toOption.getD #[]) }
+  let unitFiles := ((j.getObjValAs? (Array Json) "units").toOption.getD #[]).toList.filterMap
+    fun u => (u.getObjValAs? Nat "file").toOption
+  if let some why ← T.tasks T.calls unitFiles then throw why
   -- (A table of differing methods, or a call by name, anywhere but at a
   -- call or a compound assignment, which the translation handles: a
   -- block checked for each member, `&:name`, an interpolation. Out of
