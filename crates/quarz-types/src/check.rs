@@ -4730,12 +4730,15 @@ impl Checker {
         let t = self.check_expr(&value, None);
         *self.world.active_extensions.get_mut() = saved_active;
         let t = self.settle_vars(&t);
-        let t = self.world.erase_narrowed(&t);
+        let mut t = self.world.erase_narrowed(&t);
         if t.has_vars() {
             self.error(
                 format!("cannot infer the type of constant `{}`", info.name),
                 value.span,
             );
+            // (Its variables are this table's, which ends here: a use
+            // would read them in another, #1459. Refused above.)
+            t = Type::Nothing;
         }
         if !self.world.is_shareable(&t) {
             self.error(
@@ -9582,10 +9585,15 @@ impl Checker {
             Member::Class(id) => {
                 let class = self.world.class(id);
                 if class.kind == ClassKind::Variant && class.fields.is_empty() {
+                    // (A variant of a generic enum shares its parameters:
+                    // the value takes them from where it is used, as
+                    // `Ok.new(1)` takes an `E` it does not mention, #1459.)
+                    let arity = class.type_params.len();
                     self.out
                         .const_targets
                         .insert(expr.id, ConstTarget::VariantSingleton(id));
-                    return Type::class(id);
+                    let args = (0..arity).map(|_| self.infer.fresh()).collect();
+                    return Type::Class(id, args);
                 }
                 self.out
                     .const_targets

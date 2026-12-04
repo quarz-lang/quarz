@@ -1157,6 +1157,36 @@ fn data_and_enum() {
     ok("r: Result[Int, String] = Result::Ok.new(1)\ncase r\nin Result::Ok(value:) then puts value + 1\nin Result::Err(error:) then puts error.size\nend");
 }
 
+/// #1459: a variant without fields of a generic enum takes the enum's
+/// arguments from where it is used (inference variables, as `Ok.new(1)`
+/// takes its `E`); main typed `Opt::None` with no arguments, which no
+/// `Opt[Int]` accepted.
+#[test]
+fn a_variant_without_fields_takes_its_enums_arguments_where_used() {
+    let opt = "enum Opt[T]\n  variant Some(v: T)\n  variant None\nend\ndef take(o: Opt[Int]) -> Int = 0\n";
+    ok(&format!(
+        "{opt}o: Opt[Int] = Opt::None\ntake(o)\ntake(Opt::None)"
+    ));
+    ok(&format!("{opt}def d(o: Opt[Int] = Opt::None) -> Int = take(o)\ndef r -> Opt[Int] = Opt::None\nclass H\n  var @o: Opt[Int] = Opt::None\nend"));
+    ok(&format!("{opt}a: Array[Opt[Int]] = [Opt::Some.new(1), Opt::None]\nh: Hash[String, Opt[Int]] = {{\"a\" => Opt::None}}"));
+    ok(&format!("{opt}def w(o: Opt[Int]) -> Int\n  case o\n  in Opt::None then 0\n  in Opt::Some(v:) then v\n  end\nend\ndef e(o: Opt[Int]) -> Bool = o == Opt::None"));
+    // Undecided, it is harmless; decided at one type, refused at another.
+    ok(&format!("{opt}x = Opt::None\np x"));
+    err(
+        &format!("{opt}o: Opt[String] = Opt::None\ntake(o)"),
+        "expects Opt[Int] but found Opt::None[String]",
+    );
+    // A constant's arguments are decided by its value alone (none here),
+    // as for `Ok.new(1)`; written out they are (`Opt::None[Int].new`).
+    err(
+        &format!("{opt}NONE = Opt::None\ntake(NONE)"),
+        "cannot infer the type of constant `NONE`",
+    );
+    ok(&format!("{opt}NONE = Opt::None[Int].new\ntake(NONE)"));
+    // A non-generic enum's variant is as it was.
+    ok("enum Color = Red | Green\nc: Color = Color::Red\np c == Color::Green");
+}
+
 /// #879: a symbol literal given as an argument (or a default) where an
 /// enum is expected is that enum's variant without fields, by its name
 /// (`:no_key_update` is `NoKeyUpdate`); decided D1–D7.
