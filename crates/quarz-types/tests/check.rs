@@ -1591,6 +1591,33 @@ fn a_constant_keeps_what_its_initializer_reported() {
     ok("class Cat\n  def initialize; end\n  def tag -> Int = 1\nend\nclass Dog\n  def initialize; end\n  def tag -> Int = 2\nend\ndef pet(b: Bool) -> Cat | Dog = b ? Cat.new : Dog.new\nA = [1].map { |v| R }\nR = pet(false).tag + pet(true).tag\np A, R\n");
 }
 
+/// #1463: a constant whose type could not be inferred is refused at its
+/// definition, and its uses read no variable of the constant's own
+/// inference table (main panicked), however it is first reached.
+#[test]
+fn a_constant_whose_type_could_not_be_inferred_is_refused_without_a_panic() {
+    let res = "enum Res[T, E]\n  variant Ok(value: T)\n  variant Err(error: E)\nend\ndef take(r: Res[Int, String]) -> Int = 0\n";
+    for (decl, use_) in [
+        ("E = []\n", "x: Array[Int] = E\n"),
+        ("OKC = Res::Ok.new(1)\n", "take(OKC)\n"),
+    ] {
+        let name = &decl[..decl.find(' ').unwrap()];
+        let refused = format!("cannot infer the type of constant `{name}`");
+        for first in [
+            // Directly.
+            use_.to_string(),
+            // A block's first check.
+            format!("A = [1].map {{ |v| {} }}\n", use_.trim_end()),
+            // An overload trial.
+            format!("def ov(f: () -> String) -> Int = 1\ndef ov(f: () -> Int) -> Int = 2\nB = ov(-> {{ {}; 1 }})\n", use_.trim_end()),
+            // Another constant.
+            format!("C = {name}\n"),
+        ] {
+            err(&format!("{res}{decl}{first}"), &refused);
+        }
+    }
+}
+
 /// #1430: every memoized check of a body keeps what it reported through
 /// one mechanism: a function that marks a method or a constant checked
 /// (`checked = true`, a constant's `ty`) calls `keep_lazy_body`. A new
