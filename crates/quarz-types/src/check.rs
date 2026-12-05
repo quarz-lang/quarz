@@ -3694,7 +3694,15 @@ impl Checker {
         self.ambiguous.splice(0..0, kept);
         let mut seen: rustc_hash::FxHashSet<AmbiguousKey> = Default::default();
         for (file, id, d) in std::mem::take(&mut self.ambiguous) {
-            if seen.insert(id) {
+            // (A call whose check reported an error at it already, as one
+            // checked again after its block failed, its receiver unknown
+            // (#1507's review: an `Object` member from that check): its
+            // records judge nothing more.)
+            let reported = self
+                .diagnostics
+                .iter()
+                .any(|(f, x)| *f == file && x.is_error() && x.span == d.span);
+            if !reported && seen.insert(id) {
                 self.diagnostics.push((file, d));
             }
         }
@@ -5871,8 +5879,10 @@ impl Checker {
     /// another method than m (`same_method`) must be one the class test
     /// tells apart from the entry's type, when m is tied to the
     /// instantiation (`tied_to_instantiation`): the relation an explicit
-    /// `is_a?` must satisfy (`untestable`, class-level: `class_only`). What
-    /// is left is then the no parts. A type-parameter member is tested at
+    /// `is_a?` must satisfy (`untestable`, class-level: `class_only`); and
+    /// when it is not, m must take that member's call (`World::replaces`,
+    /// a result within the member's method's; #1507). What is left is then
+    /// the no parts. A type-parameter member is tested at
     /// its bound's instantiation of the entry's class; one whose bounds give
     /// none may be anything within them.
     ///
@@ -5937,8 +5947,59 @@ impl Checker {
                 }
             }
             remaining = next;
-            if others.is_empty() || !self.tied_to_instantiation(*em) {
+            if others.is_empty() {
                 continue;
+            }
+            // (#1507, R-type′'s untied clause, decided 2026-12-06: a member
+            // that may be of class `c` and resolved a method `em` does not
+            // replace by dispatch (`same_method`) runs `em` on its values of
+            // `c`. When `em` does not depend on the type arguments, it is
+            // right for them when it takes that member's call: `mj`'s
+            // parameters each at least as wide in `em` (`World::replaces`,
+            // the override relation's pairing rule) and a result within
+            // `mj`'s, as an override's. Else refused.)
+            if !self.tied_to_instantiation(*em) {
+                let takes = |me: &Self, mj: MethodId| {
+                    let o = me.world.method(mj).owner;
+                    let args = (me.world.ancestors(*c, &[]).into_iter())
+                        .find(|(a, _)| *a == o)
+                        .map(|(_, args)| args);
+                    (match args {
+                        Some(args) => me.world.replaces(*em, mj, o, &args),
+                        // (A member of a module or class no ancestor of
+                        // `c`, whose value of `c` is a subclass's: the two
+                        // signatures as written.)
+                        None => me.world.replaces_seen(
+                            *em,
+                            &HashMap::default(),
+                            mj,
+                            &HashMap::default(),
+                        ),
+                    }) && me
+                        .world
+                        .is_subtype(&me.world.method(*em).ret, &me.world.method(mj).ret)
+                };
+                let wrong: Vec<(Type, Type, Option<MethodId>)> = others
+                    .iter()
+                    .filter(|(_, _, mj)| mj.is_none_or(|mj| !takes(self, mj)))
+                    .cloned()
+                    .collect();
+                if wrong.is_empty() {
+                    continue;
+                }
+                let (written, _, mj) = wrong[0].clone();
+                let theirs = match mj {
+                    Some(mj) => format!("`{}`", self.method_label(mj)),
+                    None => "the built-in one".to_string(),
+                };
+                let text = format!(
+                    "cannot tell at run time which `{name}` to call: a value of type {} may be a {}, and the run time would call `{}`, which does not replace {theirs}, the method its type calls (give the value one type first)",
+                    self.member_name(&written),
+                    self.world.class(*c).name,
+                    self.method_label(*em),
+                );
+                self.refuse_table(id, text, span);
+                return;
             }
             let left = Type::union_of(others.iter().map(|(_, t, _)| t.clone()).collect());
             // The entry's method runs on a value of class `c` for each
