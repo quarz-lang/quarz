@@ -867,8 +867,11 @@ impl<'a> InitCheck<'a> {
                     _ => st,
                 };
                 let st = self.operands(target, st);
-                // `x ||= v` and `x &&= v` may leave `v` unevaluated.
-                let skipped = matches!(op, OpAssign::OrOr | OpAssign::AndAnd).then(|| st.clone());
+                // `x ||= v` and `x &&= v` may leave `v` unevaluated, and
+                // `recv&.x op= v` all but its receiver on a nil one (#1521).
+                let safe = matches!(&**target, LValue::Attr { safe_nav: true, .. });
+                let skipped =
+                    (safe || matches!(op, OpAssign::OrOr | OpAssign::AndAnd)).then(|| st.clone());
                 let from = self.leaves.len();
                 let st = self.expr(value, st);
                 let st = self.set(target, st, e.span);

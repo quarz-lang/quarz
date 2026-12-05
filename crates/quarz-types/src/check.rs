@@ -5504,6 +5504,41 @@ impl Checker {
         None
     }
 
+    /// Whether an `&.` on a receiver of type `t` may skip what follows
+    /// it: the receiver may be nil, as `falsy_part` reads it (a `Nil`
+    /// member, a type not decided yet, a type parameter that may be falsy,
+    /// a type `nil` is a value of: `Object`, `Shareable`). The one place
+    /// every `&.` form asks it (#1521).
+    fn safe_nav_may_skip(&self, t: &Type) -> bool {
+        (self.falsy_part(t).members().iter())
+            .any(|m| self.world.is_nil_type(m) || matches!(m, Type::Var(_) | Type::Param(_)))
+    }
+
+    /// Check what an `&.` evaluates after its receiver (`f`): when it may
+    /// skip it (`may_skip`), the state after is the join of the state
+    /// before and the state after, as an `if` without `else` gives
+    /// (`merge_with`, #1521). Every `&.` form goes through it: a call,
+    /// a setter (through the call), a compound assignment.
+    fn safe_nav_skip<T>(&mut self, may_skip: bool, f: impl FnOnce(&mut Self) -> T) -> T {
+        let before = self.safe_nav_begin(may_skip);
+        let t = f(self);
+        self.safe_nav_end(before);
+        t
+    }
+
+    /// `safe_nav_skip`'s two halves, for a form whose skipped part is not
+    /// one call (a compound assignment's reader, operator, value and
+    /// writer).
+    fn safe_nav_begin(&mut self, may_skip: bool) -> Option<Snapshot> {
+        may_skip.then(|| self.snapshot())
+    }
+
+    fn safe_nav_end(&mut self, before: Option<Snapshot>) {
+        if let Some(before) = before {
+            self.merge_with(&before, false, false);
+        }
+    }
+
     fn truthy_part(&self, t: &Type) -> Type {
         let t = self.resolve(t);
         t.without_nil(self.world.builtin.nil)
@@ -11495,11 +11530,18 @@ impl Checker {
                     type_args: vec![],
                 };
                 self.check_call(expr, &call, None);
-                self.out
-                    .node_types
-                    .get(&value.id)
-                    .cloned()
-                    .unwrap_or(Type::Nothing)
+                let t = (self.out.node_types.get(&value.id).cloned()).unwrap_or(Type::Nothing);
+                // (`k&.v = x` is nil where `k` is: the setter's value only
+                // where it runs, #1521.)
+                let skips = *safe_nav
+                    && (self.out.node_types.get(&recv.id).cloned())
+                        .is_some_and(|rt| self.safe_nav_may_skip(&rt));
+                if skips {
+                    let nil = self.world.nil();
+                    self.join(&t, &nil)
+                } else {
+                    t
+                }
             }
             LValue::Index { recv, args } => {
                 let mut all = args.clone();
@@ -11547,6 +11589,8 @@ impl Checker {
         self.refuse_index_block(target);
         // `o&.w += 1` on an `o` that may be nil: nil then.
         let mut safe_nil = false;
+        // (What `o&.w += v` skips on a nil `o`, `safe_nav_begin`.)
+        let mut skip_before: Option<Snapshot> = None;
         // Type the current value of the target.
         let current = match target {
             LValue::Local { name, span } => match self.lookup_var(name) {
@@ -11603,18 +11647,19 @@ impl Checker {
                 let rt = self.resolve(&rt);
                 let nil = self.world.builtin.nil;
                 if *safe_nav && !rt.is_nothing() {
-                    safe_nil = rt
-                        .members()
-                        .iter()
-                        .any(|m| matches!(m, Type::Class(c, _) if *c == nil));
+                    safe_nil = self.safe_nav_may_skip(&rt);
                     if !safe_nil {
                         self.warning("`&.` on a receiver that is never nil", expr.span);
                     }
-                    // Always nil: nothing is read or written.
+                    // Always nil: nothing is read or written, nor the value
+                    // evaluated.
                     if rt.without_nil(nil).is_nothing() {
+                        let before = self.snapshot();
                         self.check_expr(value, None);
+                        self.restore(&before);
                         return self.world.nil();
                     }
+                    skip_before = self.safe_nav_begin(safe_nil);
                 }
                 let on = if *safe_nav && !rt.is_nothing() && !matches!(recv.kind, ExprKind::SelfRef)
                 {
@@ -11806,6 +11851,7 @@ impl Checker {
             }
             LValue::Const(_) => {}
         }
+        self.safe_nav_end(skip_before);
         if safe_nil {
             let nil = self.world.nil();
             return self.join(&result, &nil);
@@ -12632,13 +12678,16 @@ impl Checker {
         // Safe navigation: `nil` passes through.
         let (recv_ty, nil_passthrough) = if call.safe_nav {
             let without = recv_ty.without_nil(self.world.builtin.nil);
-            let had_nil = without != recv_ty;
+            let had_nil = self.safe_nav_may_skip(&recv_ty);
             if !had_nil {
                 self.warning("`&.` on a receiver that is never nil", expr.span);
             }
             if without.is_nothing() {
-                // Always nil: the call never happens.
+                // Always nil: the call never happens, nor its arguments
+                // (#1521: what they would assign or narrow does not hold).
+                let before = self.snapshot();
                 self.check_args_blindly(call);
+                self.restore(&before);
                 return self.world.nil();
             }
             (without, had_nil)
@@ -12666,8 +12715,12 @@ impl Checker {
             self.restore_union_record(expr.id, (None, false));
             self.out.dynamic_calls.remove(&expr.id);
         }
+        // (`&.`: with a nil receiver the arguments do not run,
+        // `safe_nav_skip`, #1521.)
         let before_call = self.error_mark();
-        let result = self.check_call_on(expr, call, &recv_ty, implicit_self, expected);
+        let result = self.safe_nav_skip(nil_passthrough, |c| {
+            c.check_call_on(expr, call, &recv_ty, implicit_self, expected)
+        });
         // (A call refused already keeps its own error alone.)
         if !receiver_vars.is_empty() && !self.errors_since(&before_call) {
             self.check_call_exits(expr, call, &recv_ty, &receiver_vars);
