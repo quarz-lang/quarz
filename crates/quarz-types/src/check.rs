@@ -1913,34 +1913,52 @@ impl Checker {
     /// prelude's included (#1506: its `Task.current -> Task[Object]` was
     /// unchecked, #1504).
     fn check_signature_bounds(&mut self) {
+        self.check_signature_bounds_of(None);
+    }
+
+    /// `check_signature_bounds`, for what file `only` declares when given
+    /// (a REPL input; an input refused is discarded, its declarations
+    /// with it).
+    fn check_signature_bounds_of(&mut self, only: Option<u32>) {
         let saved_file = self.env.file;
+        let saved_bound = self.world.self_bound.take();
+        let skip = |me: &Self, file: u32| {
+            me.reused_files.contains(&file) || only.is_some_and(|f| f != file)
+        };
         for mid in 0..self.world.methods.len() as MethodId {
             let m = self.world.method(mid);
-            if m.synth != Synth::None || self.reused_files.contains(&m.file) {
+            if m.synth != Synth::None || skip(self, m.file) {
                 continue;
             }
             let (file, span) = (m.file, m.span);
+            // `Self` is a class below the owner (its own instance, a
+            // module's includer): bounded by the owner, as in a body.
+            let owner = m.owner;
             let mut types: Vec<(Type, Span)> =
                 m.params.iter().map(|p| (p.ty.clone(), p.span)).collect();
-            // The bounds of its own type parameters (`[V <: H[Int]]`).
+            // The bounds of its own type parameters (`[V <: H[Int]]`),
+            // and their lower bounds (`[V >: H[U]]`).
             for p in &m.type_params {
                 types.extend(p.bounds.iter().map(|b| (b.clone(), span)));
+                types.extend(p.lower.iter().map(|b| (b.clone(), span)));
             }
             types.push((m.ret.clone(), span));
             if let Some((_, t)) = &m.block {
                 types.push((t.clone(), span));
             }
             self.env.file = file;
+            self.world.self_bound = Some(self.own_instance(owner));
             for (t, span) in types {
                 self.check_bounds_deep(&t, span);
             }
         }
         for cid in 0..self.world.classes.len() as ClassId {
             let c = self.world.class(cid);
-            if self.reused_files.contains(&c.file) {
+            if skip(self, c.file) {
                 continue;
             }
             self.env.file = c.file;
+            let own = self.own_instance(cid);
             let fields: Vec<(Type, Span)> =
                 c.fields.iter().map(|f| (f.ty.clone(), f.span)).collect();
             // The superclass and the modules included, whose
@@ -1953,6 +1971,7 @@ impl Checker {
                 .iter()
                 .flat_map(|p| p.bounds.iter().cloned())
                 .collect();
+            self.world.self_bound = Some(own);
             for b in param_bounds {
                 self.check_bounds_deep(&b, span);
             }
@@ -1964,10 +1983,11 @@ impl Checker {
         // An extension's included modules and its parameters' bounds.
         for i in 0..self.world.extensions.len() {
             let e = &self.world.extensions[i];
-            if self.reused_files.contains(&e.file) {
+            if skip(self, e.file) {
                 continue;
             }
             self.env.file = e.file;
+            self.world.self_bound = Some(Type::Class(e.target, e.target_args.clone()));
             let span = e.span;
             let heads = e.includes.clone();
             let bounds: Vec<Type> = e
@@ -1980,7 +2000,54 @@ impl Checker {
             }
             self.check_head_bounds(heads, span);
         }
+        // A type alias's right side, where it is declared (#1498), when it
+        // names none of the alias's own parameters: one that does is
+        // checked at each use, where the alias is expanded at its
+        // arguments (an alias parameter's bounds are not resolved, #1530).
+        self.world.self_bound = None;
+        for i in 0..self.world.aliases.len() {
+            let al = self.world.aliases[i].clone();
+            if skip(self, al.file) {
+                continue;
+            }
+            // (Resolved as a use resolves it, `Declarer::resolve_type` in
+            // the alias's own scope; what that reports, the declaration
+            // reported already.)
+            let scope = crate::declare::TypeScope {
+                namespace: al.owner,
+                params: al
+                    .type_params
+                    .iter()
+                    .map(|p| (p.name.clone(), p.id))
+                    .collect(),
+                self_type: None,
+            };
+            let mut d = crate::declare::Declarer::new();
+            std::mem::swap(&mut d.world, &mut self.world);
+            let t = d.resolve_type(&al.expr, &scope);
+            std::mem::swap(&mut d.world, &mut self.world);
+            let own = |t: &Type| al.type_params.iter().any(|q| t.mentions_param(q.id));
+            if let Some(t) = t.filter(|t| !own(t)) {
+                self.env.file = al.file;
+                self.check_bounds_deep(&t, al.expr.span);
+            }
+        }
+        self.world.self_bound = saved_bound;
         self.env.file = saved_file;
+    }
+
+    /// Class `cid`'s own instance type, at its own type parameters
+    /// (`Span[T]` in `Span`): what `Self` is below.
+    fn own_instance(&self, cid: ClassId) -> Type {
+        let class = self.world.class(cid);
+        Type::Class(
+            cid,
+            class
+                .type_params
+                .iter()
+                .map(|p| Type::Param(p.id))
+                .collect(),
+        )
     }
 
     /// The bounds of the classes and modules a class or extension builds
@@ -2004,6 +2071,19 @@ impl Checker {
     /// parameter's bounds (`World::is_subtype`): `Span[U]` needs `U`'s
     /// bounds to imply `Span`'s (#1514).
     fn check_bounds_deep(&mut self, t: &Type, span: Span) {
+        // `Self` in a class that can have no subclass (a `data` type) is
+        // that class: `Range[Self]` in `D` is `Range[D]`.
+        let exact = match &self.world.self_bound {
+            Some(b @ Type::Class(c, _)) if self.world.has_no_subclass(*c) => Some(b.clone()),
+            _ => None,
+        };
+        if let Some(b) = exact.filter(|_| t.mentions_param(SELF_PARAM)) {
+            let t = t.subst(&std::iter::once((SELF_PARAM, b)).collect());
+            let saved = self.world.self_bound.take();
+            self.check_bounds_deep(&t, span);
+            self.world.self_bound = saved;
+            return;
+        }
         match t {
             Type::Class(c, args) | Type::ClassObject(c, args) => {
                 if !args.iter().any(|a| a.has_vars()) {
@@ -3285,6 +3365,9 @@ impl Checker {
         for mid in 0..count as MethodId {
             self.ensure_method_checked(mid);
         }
+        // (What the input declares: its signatures, fields and aliases,
+        // as a program's are, #1514.)
+        self.check_signature_bounds_of(Some(file));
         self.check_field_defaults();
         self.check_uninitialized_fields();
         let main = self.file_main(file).unwrap_or(self.world.builtin.object);
@@ -15756,15 +15839,16 @@ impl Checker {
                 .map(|_| self.infer.fresh())
                 .collect()
         };
-        // Written arguments (`Acc[Other].new`) had their bounds checked
-        // where they were resolved.
-        // (Not those naming type parameters, which `check_bounds_deep`
-        // leaves to the use.)
+        // Arguments written at the call (`Acc[Other].new`, `Span[U].new`)
+        // had their bounds checked where they were resolved (#1514). Not
+        // those the receiver got otherwise: `new` in a class method takes
+        // the class's own, an extension's, `Self`'s.
         let written = !args.is_empty()
-            && !args.iter().any(|a| {
-                let a = self.infer.resolve(a);
-                a.has_vars() || a.mentions_any_param()
-            });
+            && matches!(
+                call.recv.as_ref().map(|r| &r.kind),
+                Some(ExprKind::TypeApp(_))
+            )
+            && !args.iter().any(|a| self.infer.resolve(a).has_vars());
         let instance = Type::Class(cid, targs.clone());
         let cands = self.world.constructors(cid, &instance);
         if cands.is_empty() {
@@ -15979,9 +16063,18 @@ impl Checker {
                     self.world.is_subtype(a, b)
                 };
                 if !ok {
+                    // (A type parameter's: what bound gives it, #1514.)
+                    let advice = match a {
+                        Type::Param(q) if *q != SELF_PARAM => format!(
+                            " (bound it: `[{} <: {}]`)",
+                            self.world.type_param_name(*q),
+                            self.world.type_name(b)
+                        ),
+                        _ => String::new(),
+                    };
                     self.error(
                         format!(
-                            "type argument {} for `{}` of `{}` must be {}",
+                            "type argument {} for `{}` of `{}` must be {}{advice}",
                             self.world.type_name(a),
                             p.name,
                             self.world.class(cid).name,
@@ -16670,7 +16763,11 @@ impl Checker {
                         // block's rule, which says why ("a task block
                         // returns the non-shareable type ..."), not checked
                         // here a second time.
-                        let task_result = Self::runs_block_in_task(&self.world, &m)
+                        // (A literal block only: a procedure passed with
+                        // `&f` may still have an undecided result, which
+                        // that rule does not see; the bound decides it.)
+                        let task_result = call.block.is_some()
+                            && Self::runs_block_in_task(&self.world, &m)
                             && matches!(&m.block, Some((_, Type::Proc(_, _, r, _, _)))
                                 if matches!(&**r, Type::Param(p) if *p == tp.id));
                         for declared in &tp.bounds {

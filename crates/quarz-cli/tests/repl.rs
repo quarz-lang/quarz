@@ -1192,6 +1192,29 @@ fn quoted_sites_differ_across_inputs() {
 }
 
 #[test]
+fn a_signature_meets_the_bounds_as_in_a_program() {
+    // What an input declares is checked as a program's declarations are
+    // (#1514, #1502): its written types against the classes' bounds.
+    let (out, _) = values(&[
+        "class Span[T <: Comparable[T]]; def initialize; end; end",
+        "class NC; end",
+        "def f(k: Type[Span[NC]]) -> Int = 0",
+        "def g[U](x: Span[U]?) -> Int = 0",
+        "def h[U <: Comparable[U]](x: Span[U]?) -> Int = 1",
+        "h[Int](nil)",
+    ]);
+    assert!(
+        out[2].contains("type argument NC for `T` of `Span` must be Comparable[NC]"),
+        "{out:?}"
+    );
+    assert!(
+        out[3].contains("type argument U for `T` of `Span` must be Comparable[U]"),
+        "{out:?}"
+    );
+    assert_eq!(out[5], "=> 1", "{out:?}");
+}
+
+#[test]
 fn an_inherited_new_checks_the_subclass_initialize() {
     // A class method calling `new`, or an instance method calling
     // `Self.new`, inherited by a subclass whose `initialize` does not take

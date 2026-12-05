@@ -6337,6 +6337,60 @@ fn a_written_type_meets_the_bounds_through_its_parameters() {
         );
     }
     ok("r = Task.scope do |s|\n  t = s.spawn { [1, 2] }\n  t.await\nend\nch = Channel[Int].new\nTask.spawn { ch.send(1) }\nChannel.select do |s|\n  s.receive(ch) { |v| p v }\nend");
+    // A procedure passed with `&f`: its result's bound is checked (the
+    // task block's rule sees only a literal block).
+    err(
+        &format!("{mutable}class MutBox[T]\n  @v: T?\n  def initialize; @v = nil; end\n  def self.mk -> MutBox[Mut] = MutBox[Mut].new\nend\nt = Task.spawn(&-> {{ MutBox.mk }})"),
+        "does not satisfy the bound Shareable",
+    );
+    // A method type parameter's lower bound; a type alias where it is
+    // declared (#1498), once; the advice for a parameter.
+    err(
+        &format!("{span}def f[U, V >: Span[U]](x: V) -> Int = 0"),
+        "type argument U for `T` of `Span` must be Comparable[U] (bound it: `[U <: Comparable[U]]`)",
+    );
+    let errors = diagnostics(&format!("{span}type Bad = Span[NC]"));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].contains("type argument NC for `T` of `Span` must be Comparable[NC]"),
+        "{errors:?}"
+    );
+    // (One naming its own parameters is checked at each use, where it is
+    // expanded.)
+    err(
+        &format!("{span}type A[U] = Span[U]\nx: A[NC]? = nil"),
+        "type argument NC for `T` of `Span` must be Comparable[NC]",
+    );
+    // A written construction reports once; an implicit `new` in an
+    // extension's class method is checked at the extension's arguments.
+    let errors = diagnostics(&format!(
+        "{span}def f[U](x: U) -> Int\n  s = Span[U].new\n  0\nend"
+    ));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    err(
+        &format!("{span}extension Span[U]\n  def self.make3(x: U) -> Int = new.cmp(x, x)\nend"),
+        refused,
+    );
+    // `Self` in a signature is bounded by the declaring class (a module:
+    // the module), as in a body.
+    let model = "class Changeset[M <: Model]\n  def initialize; end\nend\n";
+    for body in [
+        "class Model\n  def initialize; end\n  def changes -> Changeset[Self] = Changeset[Self].new\nend\nclass Post < Model\nend\np Post.new.changes",
+        "class Model\n  def initialize; end\n  def self.blank -> Changeset[Self] = Changeset[Self].new\nend",
+        "class Model\n  def initialize; end\nend\nmodule Tracked\n  def track(c: Changeset[Model]) -> Int = 0\nend",
+        "class Model\n  def initialize; end\nend\nextension Model\n  def changes2 -> Changeset[Self] = Changeset[Self].new\nend",
+    ] {
+        ok(&format!("{model}{body}"));
+    }
+    ok("data D(n: Int)\n  include Comparable[D]\n  def <=>(o: D) -> Int = n <=> o.n\n  def r -> Range[Self]? = nil\nend");
+    // An enum's `Self` may be a variant, which `Comparable[E]` does not
+    // make comparable to itself (`Comparable` is invariant, #1367).
+    err(
+        "enum E\n  variant A(n: Int)\n  include Comparable[E]\n  def <=>(o: E) -> Int = 0\n  def r -> Range[Self]? = nil\nend",
+        "type argument Self for `T` of `Range` must be Comparable[Self]",
+    );
+    // `Self` in a `data` type's body is the type itself, too.
+    ok("data D(n: Int)\n  include Comparable[D]\n  def <=>(o: D) -> Int = n <=> o.n\n  def r -> Self\n    x: Range[Self]? = nil\n    self\n  end\nend\np D.new(1).r");
 }
 
 /// #1464: a generic enum's variant is made under the enum's bounds, the
