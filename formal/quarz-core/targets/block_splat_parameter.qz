@@ -1,0 +1,7 @@
+# expect: out of range: a block parameter not positional
+class K
+  def two(&: (Int, Int) -> Int) -> Int
+    yield 10, 20
+  end
+end
+K.new.two { |*a| 5 }

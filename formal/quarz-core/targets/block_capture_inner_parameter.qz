@@ -1,0 +1,58 @@
+# expect: agrees
+# A lambda made in a block run in place, with a lambda in it whose own
+# parameter is named like the block's: that `x` is the inner lambda's,
+# new at each call (5), not the block's.
+class H
+  var @a: (() -> Int)?
+  def initialize
+    @a = nil
+  end
+  def add(l: () -> Int) -> Int
+    if @a.nil?
+      @a = l
+    end
+    0
+  end
+  def run -> Int
+    a = @a
+    if a
+      a.call
+    else
+      -1
+    end
+  end
+end
+class K
+  def twice(&: (Int) -> Int) -> Int
+    yield 10
+    yield 20
+  end
+  def once(&: (Int) -> Int) -> Int
+    yield 30
+  end
+  def keep2(&blk: (Int) -> Int) -> Int
+    blk.call(10)
+    blk.call(20)
+  end
+  def twiceb(&: (Bool) -> Int) -> Int
+    yield true
+    yield false
+  end
+  def give(v: Int, &: (Int) -> Int) -> Int
+    yield v
+  end
+  def pick(b: Bool) -> Int
+    if b
+      10
+    else
+      20
+    end
+  end
+end
+h = H.new
+k = K.new
+k.twice do |x|
+  h.add(-> () { g = -> (x: Int) { x }; g.call(5) })
+  0
+end
+h.run

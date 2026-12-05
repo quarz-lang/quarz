@@ -1,0 +1,16 @@
+# expect: out of range: a case whose guard may assign its subject
+# Quarz reads a `case`'s subject once: 10 is not a String, and the
+# `else` arm runs (30). The model's tests read the local again, after
+# the first arm's guard ran a lambda that assigns it (20).
+x: Int | String = 10
+f = -> () { x = "s"; false }
+r = 0
+case x
+in Int if f.call
+  r = 1
+in String
+  r = 20
+else
+  r = 30
+end
+r

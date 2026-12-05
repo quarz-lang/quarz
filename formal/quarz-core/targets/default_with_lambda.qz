@@ -1,0 +1,12 @@
+# expect: out of range: a lambda in a default
+# A lambda made by a parameter's default closes over the method's
+# parameters: `f.call` reads the `a` the body assigned, 20. The model
+# gives a default in a wrapper that then calls the method, so the lambda
+# would close over the wrapper's `a`, 10.
+class D
+  def m(a: Int, f: (() -> Int) = -> () { a }) -> Int
+    a = 20
+    f.call
+  end
+end
+D.new.m(10)

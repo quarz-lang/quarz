@@ -811,6 +811,10 @@ structure Where where
   /-- In a class method (design §19): `self` is the class's object, `new`
   makes the receiver's class's. -/
   classSide : Bool := false
+  /-- The names the lambdas of the whole body being converted assign
+  (`Expr.procAssigned` of its conversion, which a second conversion is
+  given: empty in the first). -/
+  lamAssigned : List String := []
 
 /-- Converting a body, with the locals so far. -/
 abbrev CM := ReaderT Where (StateT Locals M)
@@ -873,6 +877,21 @@ partial def hasRet : Expr → Bool
   | .lambda _ _ _ b => hasRet b
   | .callProc f as => hasRet f || as.any hasRet
   | .ensure b e => hasRet b || hasRet e
+  | _ => false
+
+/-- Whether an expression makes a lambda (a kept block is one). -/
+partial def hasLam : Expr → Bool
+  | .lambda .. => true
+  | .assign _ e | .setField _ e | .ret e | .raise e | .brk e | .nxt e | .isNil e | .isA e _ | .isC e _ | .eqNil e | .neNil e
+  | .eqTrue e | .eqFalse e | .not e => hasLam e
+  | .new _ _ as | .superInit _ as | .yield as | .prim _ as _ _ => as.any hasLam
+  | .call r _ _ as => hasLam r || as.any hasLam
+  | .callBlk r _ _ as _ b => hasLam r || as.any hasLam || hasLam b
+  | .seq a b | .while a b | .and a b | .or a b => hasLam a || hasLam b
+  | .ite c t e => hasLam c || hasLam t || hasLam e
+  | .rescue b _ h e => hasLam b || hasLam h || hasLam e
+  | .callProc f as => hasLam f || as.any hasLam
+  | .ensure b e => hasLam b || hasLam e
   | _ => false
 
 /-- `e` with the locals `m` names renamed (a lambda that takes one of the
@@ -1248,7 +1267,7 @@ partial def scopeWalk (inBlock : Bool) (e : Expr) : StateT Scopes M Unit := do
     let closed := (st.blockLocals ++ st.params).filter fun x => !st.cur.contains x && !st.method.contains x
     let ((), inner) ← (scopeWalk false b).run
       { method := ps.map (·.1), blockLocals := closed, lambdaLocals := st.lambdaLocals,
-        perRun := st.perRun ++ st.cur, around := st.around ++ st.method ++ st.cur }
+        perRun := (st.perRun ++ st.cur).filter fun x => !ps.any (·.1 == x), around := st.around ++ st.method ++ st.cur }
     set { st with lambdaLocals := (st.lambdaLocals ++ mine ++ inner.lambdaLocals).eraseDups }
   | .callProc f as => walk f; for a in as do walk a
   | .rescue b x h els =>
@@ -2503,6 +2522,11 @@ partial def caseIn (T : Tables) (id : Nat) (v : Json) : CM Expr := do
   if let some x := subjLocal then
     if arms.any (fun (_, g, _) => (g.map (·.assigned.contains x)).getD false) then
       throw "a case whose guard assigns its subject"
+    -- (Or runs a lambda that does: any lambda of the body that assigns
+    -- the subject, whether or not a guard can reach it, which is wider
+    -- than the guards' own calls and needs no reading of what they call.)
+    if (← read).lamAssigned.contains x && arms.any (fun (_, g, _) => g.isSome) then
+      throw "a case whose guard may assign its subject"
     if x.startsWith "@" && (← read).init.isSome && arms.any (fun (_, g, _) => g.isSome) then
       throw "a case on a field with a guard in initialize"
   for (c, _, _) in arms do declarePat before c
@@ -3398,6 +3422,7 @@ partial def callMethod (T : Tables) (id : Nat) (name : String) (implicitRecv : B
   | b =>
     if named then
       let ps ← (← arr (← field (← field b "params") "list")).toList.mapM fun p => do
+        unless (← str (← field p "kind")) == "Positional" do throw "a block parameter not positional"
         str (← field p "name")
       let ty ← field (← field m "block") "type"
       let tys ← (← arr (← field ty "params")).toList.mapM fun t => (T.ty t : M Ty)
@@ -3409,6 +3434,7 @@ partial def callMethod (T : Tables) (id : Nat) (name : String) (implicitRecv : B
         (some id)
       return .call r name [] (as ++ [lam])
     let ps ← (← arr (← field (← field b "params") "list")).toList.mapM fun p => do
+      unless (← str (← field p "kind")) == "Positional" do throw "a block parameter not positional"
       str (← field p "name")
     -- The block's parameters, as the method's block declares them.
     let sig ← match ← field m "block" with
@@ -3450,6 +3476,9 @@ partial def callMethod (T : Tables) (id : Nat) (name : String) (implicitRecv : B
             pure tys
       -- A parameter named like a local of another type (another
       -- block's parameter: one local for the model).
+      -- (Quarz drops what a block with fewer parameters does not take;
+      -- the model's block takes them all.)
+      unless ps.length == tys.length do throw "a block's parameters"
       for (x, t) in ps.zip tys do
         if (← get).any (fun (y, u) => y == x && u != t) then
           throw s!"block parameter {x} of two types"
@@ -3688,14 +3717,19 @@ def method (T : Tables) (owner : Nat) (m : Json) (d : Json) : M Method := do
         | .null => pure 0
         | t => pure (← T.tyClass t).1
     pure (some (params, sup))
-  let w : Where := ⟨T.qclass (← nat (← field m "owner")) == some 1, init, some (← nat (← field m "owner")), none, none, [], bproc, [], [], true, false, false, false, false, classSide⟩
+  let w : Where := ⟨T.qclass (← nat (← field m "owner")) == some 1, init, some (← nat (← field m "owner")), none, none, [], bproc, [], [], true, false, false, false, false, classSide, []⟩
   -- (An abstract method, `d` null: what the run time does when a call
   -- reaches it, raise a `NotImplementedError`.)
   let (bd, ls) ← if d == .null then do
       let some cid ← T.classId "NotImplementedError" | throw "no NotImplementedError"
       let some q := T.qclass cid | throw "NotImplementedError out of range"
       pure (Expr.raise (.prim "new" [] [] [.cls q []]), params)
-    else ((body T (← arr (← field d "body"))).run w).run params
+    else do
+      let r ← ((body T (← arr (← field d "body"))).run w).run params
+      -- (Again, knowing what its lambdas assign: `caseIn`.)
+      unless r.1.procAssigned.isEmpty do
+        let _ ← ((body T (← arr (← field d "body"))).run { w with lamAssigned := r.1.procAssigned }).run params
+      pure r
   -- (`-> Void`: the body's value discarded, nil returned, docs/01 §9.)
   let void := ((← field m "ret").getObjValAs? String "t").toOption == some "void"
   let bd := if void then Expr.seq bd .nil else bd
@@ -3746,7 +3780,7 @@ def defaultWrappers (T : Tables) (owner : Nat) (m : Json) (d : Json) : M (List M
   let dps := (← arr (← field (← field d "params") "list")).toList
   let rcls ← nat (← field m "owner")
   let w : Where := ⟨T.qclass rcls == some 1, none, some rcls, none, none, [], none, [], [], false, false, false, false,
-    false, (← field m "singleton") == .bool true⟩
+    false, (← field m "singleton") == .bool true, []⟩
   -- (A prefix of the parameters given, `name@d<j>`; a set, by keyword,
   -- `name@k<i_..>`.)
   let sets : List (String × List Nat) :=
@@ -3763,6 +3797,10 @@ def defaultWrappers (T : Tables) (owner : Nat) (m : Json) (d : Json) : M (List M
       if dv == .null then throw "a default missing"
       let (e, ls) ← ((expr T dv).run w).run ps
       unless ls.length == ps.length do throw "a default with locals of its own"
+      -- (A lambda made by a default closes over the method's parameters,
+      -- the callee's cells; here it would close over this wrapper's,
+      -- which the method's body does not share.)
+      if hasLam e then throw "a lambda in a default"
       body := .seq (.assign x e) body
       let _ := t
     -- (As `method`: a test in a class with a bounded parameter.)
@@ -4380,7 +4418,7 @@ def program (j : Json) : M Program := do
     match ← field k "value" with
     | .null => throw "a constant with no initializer"
     | v =>
-      let (bd, ls) ← ((expr T v).run ⟨true, none, none, none, none, [], none, [], [], false, false, false, false, false, false⟩).run []
+      let (bd, ls) ← ((expr T v).run ⟨true, none, none, none, none, [], none, [], [], false, false, false, false, false, false, []⟩).run []
       pure (some (⟨1, "const " ++ (← str (← field k "name")), [], ty, none, ls, bd, none, []⟩ : Method))
   -- The program's files' top-level statements, those of a required file
   -- first (in the order the checker gives: dependencies first), each
@@ -4391,7 +4429,9 @@ def program (j : Json) : M Program := do
   for (u, i) in units.toList.zipIdx do
     if T.testBesideModule (← field u "body") then
       throw "a class test beside a value of a program's module's type"
-    let (b, ls) ← ((body T (← arr (← field u "body"))).run ⟨true, none, none, none, none, [], none, [], [], true, false, false, false, false, false⟩).run []
+    let (b, ls) ← ((body T (← arr (← field u "body"))).run ⟨true, none, none, none, none, [], none, [], [], true, false, false, false, false, false, []⟩).run []
+    unless b.procAssigned.isEmpty do
+      let _ ← ((body T (← arr (← field u "body"))).run ⟨true, none, none, none, none, [], none, [], [], true, false, false, false, false, false, b.procAssigned⟩).run []
     let last := i + 1 == units.size
     -- (A `return` at a required file's top level ends that file only.)
     if !last && hasRet b then throw "a return at a required file's top level"
@@ -4407,7 +4447,7 @@ def program (j : Json) : M Program := do
   let bounded ← user.anyM fun c => do
     (← arr (← field c "type_params")).anyM fun p => do pure !(← arr (← field p "bounds")).isEmpty
   let defaults ← fdefs.toList.mapM fun e => do
-    let (x, ls) ← ((expr T (← field e "value")).run ⟨false, none, none, none, none, [], none, [], [], false, false, false, false, false, false⟩).run []
+    let (x, ls) ← ((expr T (← field e "value")).run ⟨false, none, none, none, none, [], none, [], [], false, false, false, false, false, false, []⟩).run []
     unless ls.isEmpty do throw "a field default with locals"
     if bounded && narrows x then throw "a test in a default with a bounded parameter"
     pure x
