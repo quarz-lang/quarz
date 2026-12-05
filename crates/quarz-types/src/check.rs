@@ -7001,6 +7001,30 @@ impl Checker {
     /// Go back to the narrowings of `snap`. Variables declared since
     /// were unassigned then: they may be nil.
     fn restore(&mut self, snap: &Snapshot) {
+        self.restore_narrowings(snap);
+        self.unset_since(snap);
+        self.env.ivar_narrow = snap.1.clone();
+    }
+
+    /// What an overload's check may change of the flow state, to start
+    /// the next candidate's from (#1490's case (7)): the variables'
+    /// narrowings, the fields' and the fields `initialize` has assigned.
+    /// (A variable a check declares keeps its slot, as the next check
+    /// declares it again by its name; the rest of `Env` is the method's or
+    /// the block's own, kept balanced, or a union of what every path adds,
+    /// `FlowState`'s list.)
+    fn trial_state(&mut self) -> (Snapshot, HashSet<String>) {
+        (self.snapshot(), self.env.assigned_fields.clone())
+    }
+
+    fn restore_trial(&mut self, state: &(Snapshot, HashSet<String>)) {
+        self.restore_narrowings(&state.0);
+        self.env.ivar_narrow = state.0 .1.clone();
+        self.env.assigned_fields = state.1.clone();
+    }
+
+    /// The variables' narrowings of `snap`, for those of then.
+    fn restore_narrowings(&mut self, snap: &Snapshot) {
         for (f, saved) in self.env.frames.iter_mut().zip(snap.0.iter()) {
             let now = std::mem::take(&mut f.vars.narrowed);
             for &slot in &now {
@@ -7018,8 +7042,6 @@ impl Checker {
                 f.vars.set_narrowed(*slot, Some(t.clone()));
             }
         }
-        self.unset_since(snap);
-        self.env.ivar_narrow = snap.1.clone();
     }
 
     /// Make the variables declared since `snap` nilable: on some path
@@ -15506,6 +15528,8 @@ impl Checker {
             );
         }
         let (infer, diags, tables) = (self.infer.save(), self.diagnostics.len(), self.table_mark());
+        // (Each choice starts from the flow state the arguments run in.)
+        let env = self.trial_state();
         let refusals = self.world.undecided_refusals.get();
         let bound_refusals = self.world.undecided_bound_refusals.get();
         self.world.undecided_bound_seen.take();
@@ -15538,6 +15562,7 @@ impl Checker {
         self.infer.restore(infer.clone());
         self.truncate_diagnostics(diags);
         self.discard_tables(tables);
+        self.restore_trial(&env);
         self.world.undecided_passes.set(true);
         self.last_winner = None;
         self.resolve_pretyped_once(
@@ -15555,6 +15580,7 @@ impl Checker {
         self.infer.restore(infer);
         self.truncate_diagnostics(diags);
         self.discard_tables(tables);
+        self.restore_trial(&env);
         let t = self.resolve_pretyped_once(
             expr,
             call,
@@ -15631,6 +15657,13 @@ impl Checker {
         // (#624).
         let mut failure_of: Vec<MethodId> = Vec::new();
         let mut last_tried: Option<MethodId> = None;
+        // The flow state the arguments run in: each candidate's checks
+        // start from it, as their other effects are undone (#1490's case
+        // (7): a candidate's assignment in an argument or its block is not
+        // the next one's state). Candidate 0, the usual winner, is checked
+        // last, so what it leaves stands; another winner is checked again
+        // from it.
+        let mut env_at_entry: Option<(Snapshot, HashSet<String>)> = None;
         for (index, (mid, class_subst)) in cands.iter().enumerate().rev() {
             if let Some(prev) = last_tried {
                 failure_of.resize(failures.len(), prev);
@@ -15686,6 +15719,15 @@ impl Checker {
                     format!("{} does not take a block", self.world.method_signature(&m))
                 });
                 continue;
+            }
+            if !single {
+                match env_at_entry.take() {
+                    None => env_at_entry = Some(self.trial_state()),
+                    Some(state) => {
+                        self.restore_trial(&state);
+                        env_at_entry = Some(state);
+                    }
+                }
             }
             let saved_infer = self.infer.save();
             let saved_diags = self.diagnostics.len();
@@ -15922,6 +15964,9 @@ impl Checker {
                         self.infer.restore(infer);
                         self.truncate_diagnostics(diags);
                         self.discard_tables(tables);
+                    }
+                    if let Some(state) = env_at_entry.take() {
+                        self.restore_trial(&state);
                     }
                     let cand = cands.iter().find(|(m, _)| *m == winner).cloned().unwrap();
                     self.resolve_pretyped_once(
@@ -16936,11 +16981,15 @@ impl Checker {
                     let saved = self.infer.save();
                     let saved_diags = self.diagnostics.len();
                     let saved_diags_tables = self.table_mark();
+                    // (Its flow effects too: the candidate's check types it
+                    // again, from the state it runs in, #1490's case (7).)
+                    let state = self.trial_state();
                     let t = self.check_expr(e, None);
                     let t = self.infer.resolve(&t);
                     self.infer.restore(saved);
                     self.truncate_diagnostics(saved_diags);
                     self.discard_tables(saved_diags_tables);
+                    self.restore_trial(&state);
                     if t.has_vars() {
                         continue;
                     }

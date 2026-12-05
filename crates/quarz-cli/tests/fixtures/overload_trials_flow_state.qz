@@ -1,0 +1,29 @@
+# Each overload's check of a call starts from the flow state its arguments
+# run in: what one candidate's check of an argument or of the block
+# assigns is not the next candidate's state (#1490's case (7)).
+
+# `h([y, (y = "s")])`: the element `y` is read before the assignment, an
+# Int; `Array[String]`'s check must not leave `y` a String for the other's.
+def h(b: Array[String]) -> Int = b[0].size
+def h(b: Array[Int | String]) -> Int = 2
+y: Int | String = 1
+puts h([y, (y = "s")])
+puts y
+
+# The same with the declarations the other way round.
+def h2(b: Array[Int | String]) -> Int = 2
+def h2(b: Array[String]) -> Int = b[0].size
+z: Int | String = 1
+puts h2([z, (z = "s")])
+puts z
+
+# A block run in place that assigns an outer local, checked once per
+# candidate.
+class K
+  def initialize; end
+  def m(x: Int, &blk: (Int) -> Int) -> Int = blk.(x)
+  def m(x: Object, &blk: (Int) -> Int) -> Int = blk.(0)
+end
+w: Int | String = 1
+puts K.new.m(2) { |i| w = "s"; i }
+puts w

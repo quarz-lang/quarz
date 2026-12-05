@@ -716,6 +716,33 @@ fn overload_resolution() {
     ok("class A\n  def initialize(s: String = \"a\"); end\nend\nclass B < A\n  def initialize(n: Int = 0, s: String = \"b\"); end\nend\nB.new");
 }
 
+/// #1490's case (7): each overload's check starts from the flow state the
+/// arguments run in. A literal typed for a `U >: T` bound
+/// (`widen_from_args`) and then for its candidate is typed from that state
+/// both times: `[y, (y = "s")]` is an `[Int, String]`, not an
+/// `Array[String]` (on main it was accepted, and `upcase` met an Int).
+#[test]
+fn each_overload_check_starts_from_the_arguments_flow_state() {
+    err(
+        "y: Int | String = 1\na: Array[Array[String]] = []\nb: Array[Array[String]] = a.push([y, (y = \"s\")])\nputs b[0][0].upcase\n",
+        "cannot assign Array[Array[String] | [Int, String]] to `b`",
+    );
+    // Two overloads, either order: the first tried leaves nothing behind,
+    // and the state after the call is the arguments' (`y` a String).
+    for decls in [
+        "def h(b: Array[String]) -> Int = b[0].size\ndef h(b: Array[Int | String]) -> Int = 2\n",
+        "def h(b: Array[Int | String]) -> Int = 2\ndef h(b: Array[String]) -> Int = b[0].size\n",
+    ] {
+        ok(&format!(
+            "{decls}y: Int | String = 1\nn: Int = h([y, (y = \"s\")])\n"
+        ));
+        err(
+            &format!("{decls}y: Int | String = 1\nh([y, (y = \"s\")])\nn: Int = y\n"),
+            "cannot assign String to `n` of type Int",
+        );
+    }
+}
+
 #[test]
 fn classes_and_fields() {
     // Two definitions of one signature are an error; another signature
