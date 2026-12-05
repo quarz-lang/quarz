@@ -1430,7 +1430,30 @@ stricter, not unsound.
   signature: an overloaded method's model name is its name and
   signature, `name#k`, as the runtime dispatches by signature, so a
   subclass's override of one overload leaves the others to the
-  superclass; one of a generic signature is out of range); a built-in
+  superclass; one of a generic signature is out of range; so is a
+  method of other parameters that the run time takes for an override
+  of another of the name because it takes its calls: two overloads in
+  the model, which calls them apart. Which method overrides which is
+  the checker's relation, read from the tree (`overrides`, format 13:
+  the pairs a dynamic dispatch can put one method in the place of
+  another by, `World::dispatch_pairs_over` over the override table and
+  the include pairs of both sides): for each pair of the program's
+  methods there, the two must have one signature, else `overloads of
+  N: an override of other parameters`
+  (`targets/override_module_before_superclass.qz`, quarz#1523,
+  `targets/override_module_before_module.qz`,
+  `targets/override_default_before_keyword.qz`,
+  `targets/override_keywords_and_default.qz`). The translator has no
+  test of its own for "takes the other's calls". Trusted: the rows are
+  all the pairs the run time dispatches as overrides among the
+  program's methods, an abstract method's dispatch apart (the other
+  road, the witness record's). The guarantee is one-sided: a row can
+  only take a program out of range, and a tree without the field is
+  out of range (`forged/override_record_dropped.qz`), but a tree whose
+  rows are taken out loses the check (`forged/override_row_removed.qz`)
+  and nothing in the translator can notice. The check is by program, not
+  by call: a pair that overrides in one class puts the program out of
+  range whichever class its calls go through); a built-in
   method's type parameters solved from the call's result type (a lower
   bound widening them, the arguments checked against them); the types
   of nodes the model has no rule for (a built-in call's result, an

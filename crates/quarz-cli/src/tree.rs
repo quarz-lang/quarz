@@ -30,7 +30,7 @@ use quarz_types::world::{ClassInfo, TypeParamInfo, View, World};
 use quarz_types::Checked;
 
 /// The version of the format, bumped when it changes.
-const FORMAT: u32 = 12;
+const FORMAT: u32 = 13;
 
 /// An AST node as JSON, a block's implicit `it` (docs/01 §9) shown as the
 /// parameter it is.
@@ -262,6 +262,7 @@ pub fn tree(checked: &Checked) -> Value {
         "union_calls": union_calls,
         "union_conflicts": union_conflicts,
         "covering_cases": covering_cases,
+        "overrides": overrides(world, &files),
         "rescue_classes": rescue_classes,
         "const_targets": const_targets,
         "classes": classes(world),
@@ -274,6 +275,34 @@ pub fn tree(checked: &Checked) -> Value {
         // `Self` in a signature, a type parameter of its own.
         "self_param": SELF_PARAM,
     })
+}
+
+/// The pairs a dynamic dispatch can put one method in the place of
+/// another by, for the methods the units define, as the checker's one
+/// function gives them (`World::dispatch_pairs_over`, over the override
+/// table and the include pairs of both sides, as the lowering ships
+/// them): `by` in the place of `overridden`, in `class` where an include
+/// or a class side's extension witness (`extension`) makes the pair, and
+/// `null` for the override table's. Nothing is derived here. An abstract
+/// method's dispatch is the other road, the witness record's.
+fn overrides(world: &World, files: &[u32]) -> Vec<Value> {
+    world
+        .dispatch_pairs_over(
+            &world.override_table(),
+            &world.include_overrides(),
+            &world.class_include_overrides(),
+        )
+        .into_iter()
+        .filter(|p| files.contains(&world.method(p.by).file))
+        .map(|p| {
+            json!({
+                "by": p.by,
+                "overridden": p.replaced,
+                "class": p.class,
+                "extension": p.ext,
+            })
+        })
+        .collect()
 }
 
 /// A call's type arguments: each type parameter's id and its type.

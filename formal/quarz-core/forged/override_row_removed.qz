@@ -1,0 +1,18 @@
+# forge: overrides none
+# expect: agrees
+# The tree without its override rows, for a program whose overrides are
+# all of one signature: the rows only put a program out of range, so
+# their absence changes nothing here. (For a program with an override
+# of other parameters the rows are what says so: that the record is
+# what the run time dispatches by is trusted.)
+class A
+  def f(x: Int) -> Int = 1
+  def f(x: String) -> Int = 2
+end
+class B < A
+  override def f(x: Int) -> Int = 4
+end
+class Pick
+  def of(a: A) -> Int = a.f(1)
+end
+Pick.new.of(B.new)

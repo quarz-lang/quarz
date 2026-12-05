@@ -4494,49 +4494,29 @@ def program (j : Json) : M Program := do
   let P : Program := ⟨allClasses, own ++ consts,
     ⟨1, "<main>", [], all, none, mainLocals, mainBody, none, []⟩, defaults, elemsIdx⟩
   for m in P.main :: P.methods do localsInRange (m.params.map (·.1)) m.body
-  -- The runtime takes a subclass's method for an override of an
-  -- ancestor's of other parameters when it accepts them (as many, the
-  -- same kinds, each at least the ancestor's; a block or none, whatever
-  -- its type): such a pair of other signatures, which the model calls
-  -- apart, is out of range.
-  for a in mine do
-    for b in mine do
-      let n ← str (← field a "name")
-      if n == "initialize" || n != (← str (← field b "name")) then continue
-      let ao ← nat (← field a "owner")
-      let bo ← nat (← field b "owner")
-      if (← sigKey a) == (← sigKey b) then continue
-      unless ao != bo && (← T.inChain ao bo) do continue
-      let pa := (← arr (← field a "params")).toList
-      let pb := (← arr (← field b "params")).toList
-      let blocks := ((← field a "block") == .null) == ((← field b "block") == .null)
-      let kinds ← (pa.zip pb).allM fun (x, y) => do
-        pure ((← field x "kind") == (← field y "kind"))
-      if pa.length == pb.length && blocks && kinds then
-        let accepts ← (pa.zip pb).allM fun (x, y) => do
-          match T.ty (← field x "type"), T.ty (← field y "type") with
-          | .ok tx, .ok ty => pure (Ty.le P.classes [] ty tx)
-          | _, _ => pure true
-        if accepts then throw s!"overloads of {n}: an override of other parameters"
-      -- (Keyword-only parameters of the same names in another order: an
-      -- override for the runtime, two overloads in the model.)
-      let kwNames (ps : List Json) : M (List String) := ps.filterMapM fun p => do
-        if (← field p "kind") == .str "KeywordOnly" then pure (some (← str (← field p "name"))) else pure none
-      let ka ← kwNames pa
-      let kb ← kwNames pb
-      if !ka.isEmpty && ka != kb && ka.length == kb.length && ka.all kb.contains then
-        throw s!"overloads of {n}: an override with its keyword parameters reordered"
-      -- (One taking more parameters, the extra ones with defaults, that
-      -- accepts the other's: an override for the runtime (docs/01 §3), two
-      -- overloads in the model.)
-      if blocks && kinds && pa.length != pb.length then
-        let (short, long) := if pa.length < pb.length then (pa, pb) else (pb, pa)
-        let extraDefaults ← (long.drop short.length).allM fun p => do pure ((← field p "default") == .bool true)
-        let accepts ← (short.zip long).allM fun (x, y) => do
-          match T.ty (← field x "type"), T.ty (← field y "type") with
-          | .ok tx, .ok ty => pure (Ty.le P.classes [] tx ty || Ty.le P.classes [] ty tx)
-          | _, _ => pure true
-        if extraDefaults && accepts then throw s!"overloads of {n}: an override adding parameters with defaults"
+  -- The overrides the run time dispatches by (`overrides`: the
+  -- checker's override table and the overrides a class's includes make,
+  -- as (by, overridden)): the model has an override where the method in
+  -- front has the other's model name, so each pair of the program's
+  -- methods must be of one signature. A pair of two (a method of other
+  -- parameters that takes the other's calls) is two overloads in the
+  -- model, which calls them apart: out of range. Whether a method takes
+  -- another's calls is read, never decided here.
+  let overrideRows ← match j.getObjValAs? (Array Json) "overrides" with
+    | .ok rows => pure rows.toList
+    | .error _ => throw "a tree without the overrides"
+  for row in overrideRows do
+    let bi ← nat (← field row "by")
+    let oi ← nat (← field row "overridden")
+    let some a ← mine.findM? (fun m => do pure ((← nat (← field m "id")) == bi)) | continue
+    let some b ← mine.findM? (fun m => do pure ((← nat (← field m "id")) == oi)) | continue
+    let n ← str (← field a "name")
+    -- (`initialize`: no call dispatches on it. An extension's method is
+    -- called statically, under a name of its own.)
+    if n == "initialize" then continue
+    if (← field a "extension") != .null || (← field b "extension") != .null then continue
+    unless (← sigKey a) == (← sigKey b) do
+      throw s!"overloads of {n}: an override of other parameters"
   let mainU := methodUnblock P.main
   let methodsU := P.methods.map methodUnblock
   -- (A default has no locals: one holding a built-in call's result is out
