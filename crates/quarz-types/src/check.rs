@@ -12374,29 +12374,11 @@ impl Checker {
         };
         // `Array.build { }`: a generic class used without arguments gets
         // fresh inference variables for its parameters.
-        let recv_ty = match recv_ty {
-            Type::ClassObject(cid, args)
-                if args.is_empty() && !self.world.class(cid).type_params.is_empty() =>
-            {
-                let n = self.world.class(cid).type_params.len();
-                let fresh: Vec<Type> = (0..n).map(|_| self.infer.fresh()).collect();
-                Type::ClassObject(cid, fresh)
-            }
-            t => t,
-        };
+        let recv_ty = self.fresh_class_object(recv_ty);
         // A class method called on a class object whose arguments are
         // inference variables (#1470): what leaves the call is checked
         // after it, `check_call_exits`. (`new` checks what it makes.)
-        let receiver_vars: Vec<InferVar> = match &recv_ty {
-            Type::ClassObject(_, args) if call.name != "new" => {
-                let mut vs = Vec::new();
-                for a in args {
-                    self.infer.resolve(a).for_each_var(&mut |v| vs.push(v));
-                }
-                vs
-            }
-            _ => Vec::new(),
-        };
+        let receiver_vars = self.class_object_vars(&recv_ty, call);
         if recv_ty.is_nothing() {
             // Error already reported, or unreachable code.
             self.check_args_blindly(call);
@@ -13543,12 +13525,23 @@ impl Checker {
                     // innermost first, answer what the receiver does not.
                     match self.outer_self_for(name) {
                         Some((outer, k)) if no_method => {
+                            // (A bare generic class object gets fresh
+                            // variables, as a written receiver does.)
+                            let outer = self.fresh_class_object(outer);
+                            // (Its variables as they are before the call
+                            // decides them, as for a written receiver.)
+                            let vars = self.class_object_vars(&outer, call);
                             self.bind_outer_self(expr, k);
                             let outer_saved = self.in_outer_self.replace(expr.id);
                             let recheck = self.outer_recheck.replace(expr.id);
                             let t = self.check_call_on(expr, call, &outer, true, expected);
                             self.outer_recheck = recheck;
                             self.in_outer_self = outer_saved;
+                            // (Fallen through to a class object: its exits
+                            // as for a call written on it, #1470.)
+                            if !vars.is_empty() {
+                                self.check_call_exits(expr, call, &outer, &vars);
+                            }
                             return t;
                         }
                         // Nested blocks on the same class shadow each
@@ -15462,13 +15455,22 @@ impl Checker {
     /// the construction, naming each such parameter, and a written type
     /// with a placeholder for every parameter (`Two[Int, Int].new`).
     fn check_class_bounds(&mut self, instance: &Type, span: Span) {
-        self.class_bounds_hinted(instance, span, None);
+        self.class_bounds_hinted(instance, span, None, true);
     }
 
     /// `check_class_bounds` with the written form its message suggests:
     /// `None` for a construction (`Two[Int, Int].new`), or the call on a
     /// class object whose exits are checked (`Span[Int].mk`, #1470).
-    fn class_bounds_hinted(&mut self, instance: &Type, span: Span, hint: Option<&str>) {
+    /// `refuse_undecided`: whether an undecided bounded argument is an
+    /// error (always but for a class method's receiver its call does not
+    /// tie, `check_call_exits`); a decided one is checked either way.
+    fn class_bounds_hinted(
+        &mut self,
+        instance: &Type,
+        span: Span,
+        hint: Option<&str>,
+        refuse_undecided: bool,
+    ) {
         let Type::Class(cid, args) = self.resolve(instance) else {
             return;
         };
@@ -15483,7 +15485,7 @@ impl Checker {
                 (self.world.type_param_name(p.id), bounds.join(" and "))
             })
             .collect();
-        if !undecided.is_empty() && self.world.refuse_undecided() {
+        if refuse_undecided && !undecided.is_empty() && self.world.refuse_undecided() {
             let class = self.world.class(cid).name.clone();
             let written = match hint {
                 Some(h) => h.to_string(),
@@ -15539,6 +15541,37 @@ impl Checker {
         }
     }
 
+    /// `t` with fresh inference variables for a generic class used without
+    /// arguments (`Array.build { }`, `Span.mk`); any other type as it is.
+    fn fresh_class_object(&mut self, t: Type) -> Type {
+        match t {
+            Type::ClassObject(cid, args)
+                if args.is_empty() && !self.world.class(cid).type_params.is_empty() =>
+            {
+                let n = self.world.class(cid).type_params.len();
+                let fresh: Vec<Type> = (0..n).map(|_| self.infer.fresh()).collect();
+                Type::ClassObject(cid, fresh)
+            }
+            t => t,
+        }
+    }
+
+    /// The inference variables in the arguments of `recv`, a class object a
+    /// call other than `new` is made on (#1470), whose exits
+    /// `check_call_exits` checks; none for any other receiver.
+    fn class_object_vars(&self, recv: &Type, call: &Call) -> Vec<InferVar> {
+        match recv {
+            Type::ClassObject(_, args) if call.name != "new" => {
+                let mut vs = Vec::new();
+                for a in args {
+                    self.infer.resolve(a).for_each_var(&mut |v| vs.push(v));
+                }
+                vs
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// A call on a class object whose arguments are inference variables
     /// (`Span.mk`, `k.mk` with `k = Span`), #1470, decided with #1439's
     /// (B): the rule of a construction at the call's other exits. Every
@@ -15553,60 +15586,128 @@ impl Checker {
     /// signature made of none of them (`Task.current -> Task[...]`) is the
     /// declaration's, not the call's.
     fn check_call_exits(&mut self, expr: &Expr, call: &Call, recv: &Type, vars: &[InferVar]) {
+        // (Its errors are reported once the check is kept, one for the
+        // call, never inside an overload search, where they would make a
+        // method given the enclosing block fail to match: `refuse_table`.)
+        let mark = self.diagnostics.len();
+        self.call_exits(expr, call, recv, vars);
+        let found: Vec<(u32, Diagnostic)> = self.diagnostics.split_off(mark);
+        if let Some((_, d)) = found.into_iter().find(|(_, d)| d.is_error()) {
+            self.refuse_table(expr.id, d.message, d.span);
+        }
+    }
+
+    fn call_exits(&mut self, expr: &Expr, call: &Call, recv: &Type, vars: &[InferVar]) {
+        let Type::ClassObject(rid, rargs) = recv else {
+            unreachable!("receiver_vars come from a class object");
+        };
+        let class = self.world.class(*rid);
+        let receiver = Type::Class(*rid, rargs.clone());
+        let n = class.type_params.len();
+        let hint = |name: &str| format!("{}[{}].{name}", class.name, vec!["Int"; n].join(", "));
+        let hint_call = hint(call.name.trim_end_matches('!'));
+        // (A call on the class object that resolved to no method has no
+        // signature to read: a dynamic one. Its receiver's instance is
+        // checked, as conservative as a construction.)
         let Some(CallTarget::Method { method }) = self.out.calls.get(&expr.id).cloned() else {
+            self.class_bounds_hinted(&receiver, expr.span, Some(&hint_call), true);
             return;
         };
+        let m = self.world.method(method).clone();
+        // (An instance method of `Object` or `Type` found on the class
+        // object, `tap`, `then`, `dup`: its `Self` is the class object,
+        // and it builds nothing of the class. Only the class side's
+        // methods are this rule's.)
+        if !m.singleton {
+            return;
+        }
+        // (By the resolved method's own name: a `!` call, `k.at!(x)`, is
+        // `k = k.at(x)`.)
         let Some((_, mut subst)) = self
             .world
-            .lookup_methods(recv, &call.name)
+            .lookup_methods(recv, &m.name)
             .into_iter()
-            .find(|(m, _)| *m == method)
+            .find(|(c, _)| *c == method)
         else {
+            debug_assert!(
+                false,
+                "a resolved class method not found again on its receiver"
+            );
+            self.class_bounds_hinted(&receiver, expr.span, Some(&hint_call), true);
             return;
         };
-        let Type::ClassObject(rid, rargs) = recv else {
-            return;
-        };
-        subst.insert(SELF_PARAM, Type::Class(*rid, rargs.clone()));
+        let hint_call = hint(&m.name);
+        subst.insert(SELF_PARAM, receiver.clone());
         if let Some(targs) = self.out.call_type_args.get(&expr.id) {
             for (p, t) in targs {
                 subst.insert(*p, t.clone());
             }
         }
-        let m = self.world.method(method);
-        let sig: Vec<Type> = (m.params.iter().map(|p| p.ty.clone()))
+        let mentions = |t: &Type| {
+            let mut hit = false;
+            t.for_each_var(&mut |v| hit |= vars.contains(&v));
+            hit
+        };
+        let outs: Vec<Type> = (m.params.iter().map(|p| p.ty.clone()))
             .chain(m.block.as_ref().map(|(_, t)| t.clone()))
             .chain(std::iter::once(m.ret.clone()))
-            .chain(
-                m.type_params
-                    .iter()
-                    .flat_map(|tp| tp.bounds.iter().cloned()),
-            )
             .map(|t| t.subst(&subst))
             .collect();
-        let class = self.world.class(*rid);
-        let hint = format!(
-            "{}[{}].{}",
-            class.name,
-            vec!["Int"; class.type_params.len()].join(", "),
-            call.name
-        );
+        let bounds: Vec<Type> = (m.type_params.iter())
+            .flat_map(|tp| tp.bounds.iter().cloned())
+            .map(|t| t.subst(&subst))
+            .collect();
+        let before = self.error_mark().errors();
         let mut any = false;
-        for t in sig {
-            let mut mentions = false;
-            t.for_each_var(&mut |v| mentions |= vars.contains(&v));
-            if mentions {
+        let mut ancestor_leaves = false;
+        for t in &outs {
+            if mentions(t) {
                 any = true;
-                self.exit_bounds(&t, expr.span, &hint);
+                ancestor_leaves |= self.holds_proper_ancestor(t, *rid, &mentions);
+                self.exit_bounds(t, expr.span, &hint_call);
             }
         }
-        // The receiver's own instance too, once the signature ties it to
-        // the call: a class method builds it (`new` builds the receiver's
-        // class, an inherited `-> Base[A]` included), or decides its
-        // argument through a type parameter's bound (`[U <: T]`).
-        if any {
-            let receiver = Type::Class(*rid, rargs.clone());
-            self.class_bounds_hinted(&receiver, expr.span, Some(&hint));
+        // The receiver's own instance, once any part of the signature
+        // mentions its variables (the body may build it, `new` building the
+        // receiver's class): its decided arguments always meet their
+        // bounds (`def self.arr(xs: Array[T]) = new.cmp(...)` given an
+        // `NC`); an undecided one is an error only where the call ties it,
+        // a bound of the method's own type parameter mentioning it (`[U <:
+        // T]`) or an exit being a proper ancestor of the receiver's class
+        // at it (an inherited `-> Base[A] = new`). `def self.keep(a: P) ->
+        // Int` leaves its `Q` free. One error for the call.
+        let tied = ancestor_leaves || bounds.iter().any(|b| mentions(b));
+        if (any || tied) && self.error_mark().errors() == before {
+            self.class_bounds_hinted(&receiver, expr.span, Some(&hint_call), tied);
+        }
+    }
+
+    /// Whether `t` holds, at any depth, a class that is a proper ancestor
+    /// of `rid` with arguments mentioning the receiver's variables
+    /// (`check_call_exits`).
+    fn holds_proper_ancestor(
+        &self,
+        t: &Type,
+        rid: ClassId,
+        mentions: &dyn Fn(&Type) -> bool,
+    ) -> bool {
+        match t {
+            Type::Class(c, args) | Type::ClassObject(c, args) => {
+                (*c != rid && self.world.class_is_a(rid, *c) && args.iter().any(mentions))
+                    || args
+                        .iter()
+                        .any(|a| self.holds_proper_ancestor(a, rid, mentions))
+            }
+            Type::TypeOf(inner) => self.holds_proper_ancestor(inner, rid, mentions),
+            Type::Union(ms) | Type::Tuple(ms) => ms
+                .iter()
+                .any(|m| self.holds_proper_ancestor(m, rid, mentions)),
+            Type::Proc(rc, ps, r, _, _) => ps
+                .iter()
+                .chain(rc.as_deref())
+                .chain(std::iter::once(&**r))
+                .any(|p| self.holds_proper_ancestor(p, rid, mentions)),
+            _ => false,
         }
     }
 
@@ -15615,7 +15716,7 @@ impl Checker {
     fn exit_bounds(&mut self, t: &Type, span: Span, hint: &str) {
         match self.resolve(t) {
             Type::Class(c, args) | Type::ClassObject(c, args) => {
-                self.class_bounds_hinted(&Type::Class(c, args.clone()), span, Some(hint));
+                self.class_bounds_hinted(&Type::Class(c, args.clone()), span, Some(hint), true);
                 for a in &args {
                     self.exit_bounds(a, span, hint);
                 }

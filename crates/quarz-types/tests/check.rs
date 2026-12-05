@@ -6170,6 +6170,52 @@ fn what_leaves_a_class_methods_call_meets_the_class_bounds() {
     );
     // Methods using none of the class's parameters decide nothing.
     ok("Task.sleep(1.ms)\nt = Task.spawn { 1 }\np t.await\nTask.yield\np Task.blocking { 2 }\np Task.current.done?");
+    // A `!` call (`k = k.at(x)`), and a call fallen through to a class
+    // object from a block with another receiver: as written on it.
+    err(
+        &format!(
+            "{}k = Span\nk.at!(NC.new)",
+            span("  def self.at(x: T) -> Type[Span[T]] = self\n")
+        ),
+        "type argument NC for `T` of `Span` must be Comparable[NC]",
+    );
+    let errors = diagnostics(&format!(
+        "{}p Span.instance_exec {{ 1.instance_exec {{ of(NC.new) }} }}",
+        span("  def self.of(a: T) -> Int = new.cmp(a, a)\n")
+    ));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].contains("type argument NC for `T` of `Span` must be Comparable[NC]"),
+        "{errors:?}"
+    );
+    // The receiver's decided arguments, though nothing of the class leaves
+    // (`new` in the body at them): a parameter, a module's class method.
+    err(
+        &format!(
+            "{}p Span.arr([NC.new])",
+            span("  def self.arr(xs: Array[T]) -> Int = new.cmp(xs[0], xs[0])\n")
+        ),
+        "type argument NC for `T` of `Span` must be Comparable[NC]",
+    );
+    err(
+        "class NC\nend\nmodule M[T <: Comparable[T]]\n  def self.lt(a: T, b: T) -> Bool = a < b\nend\np M.lt(NC.new, NC.new)",
+        "type argument NC for `T` of `M` must be Comparable[NC]",
+    );
+    // An undecided one only where the call ties it: `keep` leaves `Q` free.
+    ok("class Two[P, Q <: Comparable[Q]]\n  def initialize; end\n  def self.keep(a: P) -> Int = 1\nend\np Two.keep(1)");
+    // `Object`'s and `Type`'s own methods on the class object build
+    // nothing of the class: not this rule's.
+    ok(&format!("{}Span.tap {{ |k| p 1 }}\np Span.then {{ 3 }}\np Span.dup == Span\np Span.instance_exec {{ 1 }}\np Channel.then {{ 1 }}\np Task.dup.to_s\nk = Span\np k.dup", span("")));
+    // One error for a call: a variant receiver, and a class method called
+    // inside `instance_exec`'s block (no `?0`).
+    let errors = diagnostics(&format!("{bx}x = Bx::Full.empty"));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let errors = diagnostics(&format!(
+        "{}p Span.instance_exec {{ mk }}",
+        span("  def self.mk -> Self = new\n")
+    ));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(!errors[0].contains('?'), "{errors:?}");
     // The residue: a signature mentioning no receiver variable is not
     // checked even if the body builds the receiver's class; the value is
     // typed `Object`, and no test or cast gives it a `Span[X]` type.
