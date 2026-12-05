@@ -1,0 +1,12 @@
+# expect: out of range: x: a block parameter named like another local
+# A block's parameter hides a local of the same name around it, in a
+# lambda too: Quarz's `x` stays 1. The model has one `x`, which the
+# block's run would assign (99, quarz#1496).
+class K
+  def give(v: Int, &: (Int) -> Int) -> Int = yield v
+end
+k = K.new
+x = 1
+f = -> () { k.give(99) { |x| 5 } }
+f.call
+x
