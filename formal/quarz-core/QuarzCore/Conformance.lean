@@ -3009,6 +3009,31 @@ partial def callMethod (T : Tables) (id : Nat) (name : String) (implicitRecv : B
     if mids.eraseDups.length > 1 then
       unless ← T.sameDeclaration mids do
         throw s!"a call of {name} on a union whose members' built-in methods differ"
+  -- (`x.class`, `Object`'s built-in: typed `Class`, any value, or the
+  -- value's class's own object (`Type[Self]`, quarz#427), which no
+  -- built-in call gives in the model. In range only where the call's
+  -- own type is `Class` itself: anything else, a union of class objects
+  -- too, is out of range. And for a receiver of a program's class, or a
+  -- union with one, whatever the call's type: the verdict is then the
+  -- same under either typing.)
+  if name == "class" && (← field m "native") == .bool true && (← nat (← field m "owner")) == T.objectId then
+    let typeOf (nid : Option Nat) : Option Json :=
+      nid.bind fun i => (T.nodeTypes.getObjVal? (toString i)).toOption
+    let programClass (tj : Json) : Bool :=
+      (tj.getObjValAs? String "t").toOption == some "class" &&
+        ((tj.getObjValAs? Nat "id").toOption.bind T.metaOf).isSome
+    let ofProgram := match typeOf ((recvJ.getObjVal? "id").toOption.bind (·.getNat?.toOption)) with
+      | some tj => programClass tj ||
+          ((tj.getObjValAs? String "t").toOption == some "union" &&
+            ((tj.getObjValAs? (Array Json) "members").toOption.getD #[]).any programClass)
+      -- (No receiver, or one without a type: `self`'s.)
+      | none => true
+    if ofProgram then throw "the class of a program's class's value"
+    let plain := match typeOf (some id) with
+      | some tj => (tj.getObjValAs? String "t").toOption == some "class_object" &&
+          (tj.getObjValAs? Nat "id").toOption == some T.objectId
+      | none => false
+    unless plain do throw "the class of a value, not typed Class"
   -- (On a class's object: its class methods (its metaclass's) or a
   -- built-in one; an included module's, out of range, design §19.)
   let classMeth := (← field m "singleton") == .bool true && (T.metaOf (← nat (← field m "owner"))).isSome

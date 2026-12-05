@@ -1,0 +1,6 @@
+# expect: out of range: the class of a program's class's value
+# The same for `self` in a program's method, written or implicit.
+class Shape
+  def kind -> String = self.class.name
+end
+p Shape.new.kind
