@@ -53,7 +53,7 @@ fn a_narrowed_read_has_the_narrowed_type() {
         "def f(x: Int?) -> Int\n  if x\n    x + 1\n  else\n    0\n  end\nend\np f(1)\n",
     );
     assert!(ok);
-    assert_eq!(v["format"], 12);
+    assert_eq!(v["format"], 13);
     let mut all = Vec::new();
     nodes(&v["definitions"], &mut all);
     let int = class_id(&v, "Int");
@@ -351,6 +351,84 @@ p G.new(P.new, P.new).b1 + P.new.ex + cov(1)
     assert_eq!(off, warm);
 }
 
+/// The overrides the run time dispatches by: a subclass's method over
+/// its superclass's of the same parameters, and of wider ones (two
+/// signatures); a module's method over a superclass's in the class that
+/// includes the module, with that class; not an overload the subclass
+/// leaves alone.
+#[test]
+fn the_overrides_are_in_the_tree() {
+    let (ok, out, v) = tree(
+        "overrides",
+        "class A
+  def f(x: Int) -> Int = 1
+  def f(x: String) -> Int = 2
+  def g(x: Int) -> Int = 3
+end
+class B < A
+  override def f(x: Int) -> Int = 4
+  override def g(x: Int | String) -> Int = 5
+end
+module M
+  def h(x: Int | String) -> Int = 6
+end
+class P
+  def h(x: Int) -> Int = 7
+end
+class C < P
+  include M
+end
+p B.new.f(1) + B.new.g(1) + C.new.h(1)
+",
+    );
+    assert!(ok, "{out}");
+    let class = |name: &str| class_id(&v, name);
+    let method = |id: &Value| {
+        v["methods"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["id"] == *id)
+            .unwrap()
+            .clone()
+    };
+    // (by's owner, by's name, overridden's owner, the class) of each row.
+    let mut rows: Vec<(u64, String, u64, Option<u64>)> = v["overrides"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            let (by, o) = (method(&r["by"]), method(&r["overridden"]));
+            assert_eq!(by["name"], o["name"], "{r}");
+            (
+                by["owner"].as_u64().unwrap(),
+                by["name"].as_str().unwrap().to_string(),
+                o["owner"].as_u64().unwrap(),
+                r["class"].as_u64(),
+            )
+        })
+        .collect();
+    rows.sort();
+    let mut expected = vec![
+        (class("B"), "f".to_string(), class("A"), None),
+        (class("B"), "g".to_string(), class("A"), None),
+        (class("M"), "h".to_string(), class("P"), Some(class("C"))),
+    ];
+    expected.sort();
+    assert_eq!(rows, expected);
+    // `B#f(Int)` overrides `A#f(Int)`, not `A#f(String)`.
+    let f = v["overrides"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| method(&r["by"])["name"] == "f")
+        .unwrap();
+    assert_eq!(
+        method(&f["by"])["params"][0]["type"],
+        method(&f["overridden"])["params"][0]["type"]
+    );
+}
+
 /// The `case … when` without `else` the checker took as covering their
 /// subject (`Output::covering_cases`), by node: one that covers, also
 /// where the arms' type holds `nil` (the `case`'s type does not show the
@@ -577,7 +655,7 @@ fn a_union_calls_table_is_in_the_order_it_is_tested() {
         "class P[T]\nend\nclass Q < P[Int]\nend\nclass Other\nend\nextension P[T]\n  def g -> Int = 1\nend\nextension Q\n  def g -> Int = 2\nend\nextension Other\n  def g -> Int = 3\nend\ndef f(x: Other | P[String] | Q) -> Int = x.g\nputs f(Other.new)\n",
     );
     assert!(ok, "{out}");
-    assert_eq!(v["format"], 12);
+    assert_eq!(v["format"], 13);
     let mut all = Vec::new();
     nodes(&v["definitions"], &mut all);
     let id = all
@@ -628,7 +706,7 @@ fn an_extension_says_the_module_that_declares_it() {
         "module X\n  def x -> Int = 1\nend\nclass C\nend\nextension C\n  include X\nend\nmodule Sc\n  module Y\n    def y -> Int = 2\n  end\n  extension C\n    include Y\n  end\nend\nusing Sc\nputs C.new.x + C.new.y\n",
     );
     assert!(ok, "{out}");
-    assert_eq!(v["format"], 12);
+    assert_eq!(v["format"], 13);
     let class = |name: &str| {
         v["classes"]
             .as_array()
@@ -679,7 +757,7 @@ fn a_rescue_clause_has_the_classes_the_checker_resolved() {
         "class Foo < StandardError\nend\nmodule M\n  type Foo = ArgumentError\n  class C\n    def go -> Int\n      begin\n        raise ArgumentError, \"a\"\n      rescue Foo\n        1\n      end\n    end\n    def bare -> Int\n      begin\n        2\n      rescue\n        3\n      end\n    end\n  end\nend\nputs M::C.new.go\n",
     );
     assert!(ok, "{out}");
-    assert_eq!(v["format"], 12);
+    assert_eq!(v["format"], 13);
     fn rescues<'a>(v: &'a Value, out: &mut Vec<&'a Value>) {
         match v {
             Value::Object(o) => {

@@ -7,6 +7,7 @@ usage: forge.py FROM TO < tree.json > forged.json
        forge.py targs FROM=TO|drop < tree.json > forged.json
        forge.py tbounds drop < tree.json > forged.json
        forge.py when noelse|literal < tree.json > forged.json
+       forge.py overrides drop|none|swap|class < tree.json > forged.json
        forge.py groups add < tree.json > forged.json
        forge.py extension CLASS < tree.json > forged.json
 
@@ -50,6 +51,24 @@ if frm == "groups":
         k: [e["type"]["id"] for e in t if isinstance(e.get("type"), dict) and "id" in e["type"]]
         for k, t in tree["union_calls"].items()
     }
+    json.dump(tree, sys.stdout)
+    sys.exit(0)
+if frm == "overrides":
+    # `overrides drop`: the tree without the field; `overrides none`:
+    # without its rows; `overrides swap`: each row's two methods
+    # exchanged; `overrides class`: each row said of the first class.
+    if to == "drop":
+        del tree["overrides"]
+    elif to == "none" and tree["overrides"]:
+        tree["overrides"] = []
+    elif to == "swap" and tree["overrides"]:
+        for r in tree["overrides"]:
+            r["by"], r["overridden"] = r["overridden"], r["by"]
+    elif to == "class" and tree["overrides"]:
+        for r in tree["overrides"]:
+            r["class"] = tree["classes"][0]["id"]
+    else:
+        sys.exit(f"forge: overrides {to}")
     json.dump(tree, sys.stdout)
     sys.exit(0)
 if frm == "when":

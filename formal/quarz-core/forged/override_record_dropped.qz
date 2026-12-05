@@ -1,0 +1,14 @@
+# forge: overrides drop
+# expect: out of range: a tree without the overrides
+# A tree without `overrides`: the translator does not decide which
+# method takes another's calls.
+class A
+  def f(x: Int) -> Int = 1
+end
+class B < A
+  override def f(x: Int) -> Int = 4
+end
+class Pick
+  def of(a: A) -> Int = a.f(1)
+end
+Pick.new.of(B.new)

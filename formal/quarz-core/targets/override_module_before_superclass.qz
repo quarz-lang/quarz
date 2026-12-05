@@ -1,0 +1,16 @@
+# expect: out of range: overloads of who: an override of other parameters
+# quarz#1523: a module's method in front of a superclass's of the name,
+# with parameters that take the superclass's: in `C` the run time runs
+# `M#who` for a call the checker types by `P#who`. The model calls the
+# two apart (overloads of other signatures) and would run `P#who`. The
+# two owners are in neither's chain: they meet in `C`.
+module M
+  def who(x: Int | String) -> Int = 4
+end
+class P
+  def who(x: Int) -> Int = 5
+end
+class C < P
+  include M
+end
+C.new.who(1)

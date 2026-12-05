@@ -1,0 +1,13 @@
+# expect: out of range: overloads of who: an override of other parameters
+# An override adding a positional parameter with a default in front of
+# a keyword-only one: the run time pairs the positional parameters by
+# position and the keyword-only ones by name, and runs `C#who` for a
+# call typed by `P#who`; the model calls the two apart.
+class P
+  def who(x: Int, *, k: Int) -> Int = 5
+end
+class C < P
+  override def who(x: Int, y: String = "a", *, k: Int) -> Int = 4
+end
+def f(p: P) -> Int = p.who(1, k: 2)
+f(C.new)

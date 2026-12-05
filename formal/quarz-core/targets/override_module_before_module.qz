@@ -1,0 +1,14 @@
+# expect: out of range: overloads of who: an override of other parameters
+# quarz#1523: the same between two modules a class includes, the later
+# include in front.
+module M1
+  def who(x: Int) -> Int = 5
+end
+module M2
+  def who(x: Int | String) -> Int = 4
+end
+class C
+  include M1
+  include M2
+end
+C.new.who(1)

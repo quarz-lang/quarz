@@ -1,0 +1,16 @@
+# expect: out of range: overloads of who: an override of other parameters
+# A module's method in front of a superclass's, its keyword-only
+# parameters in another order with one more that has a default: an
+# override for the run time (keywords go by name), two overloads in the
+# model.
+module M
+  def who(*, b: String, a: Int, c: Int = 0) -> Int = 4
+end
+class P
+  def who(*, a: Int, b: String) -> Int = 5
+end
+class C < P
+  include M
+end
+def f(p: P) -> Int = p.who(a: 1, b: "s")
+f(C.new)
