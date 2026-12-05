@@ -2779,6 +2779,16 @@ impl Checker {
             .collect()
     }
 
+    /// Whether a superclass of `cid` declares a field without `var`, which
+    /// its `initialize` assigns when `super` runs.
+    fn inherited_immutable(&self, cid: ClassId) -> bool {
+        let own: std::collections::BTreeSet<&str> = (self.world.class(cid).fields.iter())
+            .map(|f| f.name.as_str())
+            .collect();
+        (self.world.all_fields(cid).into_iter())
+            .any(|(f, _)| !f.mutable && !own.contains(f.name.as_str()))
+    }
+
     /// The errors of fields assigned after the object may have left
     /// `what` (`InitCheck::left`), each with a note at the place it may
     /// have left and the ways out.
@@ -2787,20 +2797,36 @@ impl Checker {
         for l in left {
             let place = match &l.kind {
                 Leave::SelfRef => "`self` lets the object leave here".to_string(),
-                Leave::Call(name) => {
+                Leave::Call(name, _) => {
                     format!("the call of `{name}` on the object lets it leave here")
                 }
                 Leave::Super => "`super` lets the object leave here".to_string(),
                 Leave::Closure => {
                     "this closure may run later and uses the object, which leaves here".to_string()
                 }
+                Leave::Yield => "the block run here may use the object (a subclass's `super` block is written in its `initialize`)".to_string(),
+            };
+            let first = match l.kind {
+                Leave::Yield => "assign every field before the block runs",
+                _ => "assign every field before the object is used",
             };
             // (The value from a method the class side has too: the class
             // side reaches it without the object.)
             let class_side = match &l.kind {
-                Leave::Call(name) => {
+                Leave::Call(name, Some(inst)) if self.world.class(owner).type_params.is_empty() => {
                     let class = Type::ClassObject(owner, Vec::new());
-                    (!self.world.lookup_methods(&class, name).is_empty()).then(|| {
+                    let world = &self.world;
+                    let inst = world.method(*inst);
+                    let fits = world
+                        .lookup_methods(&class, name)
+                        .into_iter()
+                        .any(|(m, _)| {
+                            let m = world.method(m);
+                            m.singleton
+                                && world.class_is_a(owner, m.owner)
+                                && world.same_signature(m, inst)
+                        });
+                    fits.then(|| {
                         format!(
                             ", as `self.class.as(Type[{}]).{name}`",
                             self.world.class(owner).name
@@ -2809,11 +2835,15 @@ impl Checker {
                 }
                 _ => None,
             };
-            let message = format!(
-                "field `@{}` is assigned after the object may have left {what}: a method running meanwhile may have seen it; assign every field before the object is used, compute the value without the object (a class method or a function{}), or declare the field `var`",
-                l.field,
-                class_side.unwrap_or_default()
-            );
+            let message = match &l.field {
+                Some(f) => format!(
+                    "field `@{f}` is assigned after the object may have left {what}: a method running meanwhile may have seen it; {first}, compute the value without the object (a class method or a function{}), or declare the field `var`",
+                    class_side.unwrap_or_default()
+                ),
+                None => format!(
+                    "`super` assigns the inherited fields after the object may have left {what}: a method running meanwhile may have seen them; call `super` before the object is used"
+                ),
+            };
             let file = self.env.file;
             self.diagnostics.push((
                 file,
@@ -2837,10 +2867,19 @@ impl Checker {
             let uses_self = |mid: MethodId| !world.takes_no_self(mid);
             let diverges = |mid: MethodId| world.method(mid).ret.is_nothing();
             let keeps_block = |mid: MethodId| world.method(mid).may_keep_block();
+            let out = &self.out;
+            let receiver_block = |id: NodeId| out.receiver_blocks.contains(&id);
+            let outer_self = |id: NodeId| {
+                out.outer_self_calls
+                    .contains(&id)
+                    .then(|| out.outer_self_depths.get(&id).copied())
+            };
             let immutable = self.immutable_fields(bound);
             let mut c = crate::init::InitCheck::new(&required, &own, &calls, &uses_self, &diverges);
             c.immutable = Some(&immutable);
             c.keeps_block = &keeps_block;
+            c.receiver_block = &receiver_block;
+            c.outer_self = &outer_self;
             c.lifted_block(&block.body, block.span);
             (c.errors, c.usable_after, c.usable_on_entry, c.left)
         };
@@ -4747,11 +4786,25 @@ impl Checker {
                 let uses_self = |mid: MethodId| !world.takes_no_self(mid);
                 let diverges = |mid: MethodId| world.method(mid).ret.is_nothing();
                 let keeps_block = |mid: MethodId| world.method(mid).may_keep_block();
+                let out = &self.out;
+                let receiver_block = |id: NodeId| out.receiver_blocks.contains(&id);
+                let outer_self = |id: NodeId| {
+                    out.outer_self_calls
+                        .contains(&id)
+                        .then(|| out.outer_self_depths.get(&id).copied())
+                };
                 let immutable = self.immutable_fields(owner);
+                let super_assigns = self.inherited_immutable(owner);
                 let mut c =
                     crate::init::InitCheck::new(&required, &own, &calls, &uses_self, &diverges);
                 c.immutable = Some(&immutable);
                 c.keeps_block = &keeps_block;
+                c.receiver_block = &receiver_block;
+                c.outer_self = &outer_self;
+                c.block_param = (info.block.as_ref())
+                    .map(|(n, _)| n.trim_start_matches('&').to_string())
+                    .filter(|n| !n.is_empty());
+                c.super_assigns = super_assigns;
                 c.method(&params, &body, info.span);
                 (c.errors, c.usable_after, c.usable_on_entry, c.left)
             };

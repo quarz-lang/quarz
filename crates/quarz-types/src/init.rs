@@ -52,19 +52,25 @@ const LEFT: &str = "\0left:";
 pub enum Leave {
     /// An explicit `self`.
     SelfRef,
-    /// A call of the method of this name on the implicit receiver.
-    Call(String),
+    /// A call of the method of this name on the implicit receiver (the
+    /// method, when the call resolved to one).
+    Call(String, Option<MethodId>),
     /// `super`.
     Super,
     /// A closure that may run later and uses the object.
     Closure,
+    /// `yield`, or a use of `initialize`'s block parameter: the block may
+    /// be a subclass's `super` block, which can use the object.
+    Yield,
 }
 
 /// A field assigned after the object may have left (`InitCheck::left`):
 /// the field, the assignment, and the first place it may have left.
 #[derive(Clone, Debug)]
 pub struct LeftError {
-    pub field: String,
+    /// The field, or none for a `super` that assigns the inherited
+    /// fields after the object may have left.
+    pub field: Option<String>,
     pub at: Span,
     pub leave: Span,
     pub kind: Leave,
@@ -122,6 +128,22 @@ pub struct InitCheck<'a> {
     /// Whether `method` may keep the block it is given
     /// (`Method::may_keep_block`): a block given to it may run later.
     pub keeps_block: &'a dyn Fn(MethodId) -> bool,
+    /// Whether the block given to the call `id` is checked with another
+    /// receiver as its `self` (`Output::receiver_blocks`: `T.() -> R`,
+    /// `instance_exec`'s).
+    pub receiver_block: &'a dyn Fn(NodeId) -> bool,
+    /// For a call on the implicit receiver inside blocks with another
+    /// receiver that the checker sent to an enclosing `self`
+    /// (`Output::outer_self_calls`), how many of those blocks out
+    /// (`Output::outer_self_depths`; `None` past the outermost).
+    pub outer_self: &'a dyn Fn(NodeId) -> Option<Option<u32>>,
+    /// The blocks with another receiver around the point.
+    receivers: u32,
+    /// `initialize`'s block parameter, when it names one (`&blk`).
+    pub block_param: Option<String>,
+    /// Whether the superclass's `initialize` assigns a field without
+    /// `var` (`super` then may not run once the object may have left).
+    pub super_assigns: bool,
     /// The places the object may leave, in the order the walk meets
     /// them (`LEFT` markers index them).
     leaves: Vec<(Span, Leave)>,
@@ -162,6 +184,11 @@ impl<'a> InitCheck<'a> {
             pattern_supers: 0,
             immutable: None,
             keeps_block: &|_| false,
+            receiver_block: &|_| false,
+            outer_self: &|_| None,
+            receivers: 0,
+            block_param: None,
+            super_assigns: false,
             leaves: Vec::new(),
             left: Vec::new(),
             late: Vec::new(),
@@ -319,6 +346,19 @@ impl<'a> InitCheck<'a> {
     /// one run at once may have let it leave inside, and may run again
     /// (walked a second time from there, for what it assigns after).
     fn block(&mut self, b: &Block, st: St, late: bool) -> St {
+        self.block_with(b, st, late, false)
+    }
+
+    /// `block`, for a block whose `self` is another object when
+    /// `receiver` (`T.() -> R`, `instance_exec`'s).
+    fn block_with(&mut self, b: &Block, st: St, late: bool, receiver: bool) -> St {
+        self.receivers += receiver as u32;
+        let st = self.block_inner(b, st, late);
+        self.receivers -= receiver as u32;
+        st
+    }
+
+    fn block_inner(&mut self, b: &Block, st: St, late: bool) -> St {
         let from = self.leaves.len();
         // Its `next` and `break` leave the block, not a loop around it.
         self.exits.push(None);
@@ -329,6 +369,8 @@ impl<'a> InitCheck<'a> {
         let used = late && self.late.pop().is_some_and(|(_, used)| used);
         self.exits.pop();
         if used {
+            // (Inside a block with another receiver, the closure is that
+            // one's, but uses the object through what it reaches of it.)
             // (Any enclosing closure that may run later uses it too.)
             self.use_object();
             return self.leave(st, b.span, Leave::Closure);
@@ -359,6 +401,20 @@ impl<'a> InitCheck<'a> {
             }
             Some(CallTarget::InstanceExec) => false,
             _ => true,
+        }
+    }
+
+    /// Whether a call on the implicit receiver at `id` is a call on the
+    /// object: outside blocks with another receiver, or sent past all of
+    /// them to the lexical `self`.
+    fn on_object(&self, id: NodeId) -> bool {
+        if self.receivers == 0 {
+            return true;
+        }
+        match (self.outer_self)(id) {
+            Some(None) => true,
+            Some(Some(d)) => d >= self.receivers,
+            None => false,
         }
     }
 
@@ -408,7 +464,7 @@ impl<'a> InitCheck<'a> {
         let Some(immutable) = self.immutable else {
             return;
         };
-        if !immutable.contains(f) || self.left.iter().any(|l| l.field == f) {
+        if !immutable.contains(f) || self.left.iter().any(|l| l.field.as_deref() == Some(f)) {
             return;
         }
         let (leave, kind) = match (self.late.first(), self.first_left(st)) {
@@ -417,7 +473,7 @@ impl<'a> InitCheck<'a> {
             (None, None) => return,
         };
         self.left.push(LeftError {
-            field: f.to_string(),
+            field: Some(f.to_string()),
             at: span,
             leave,
             kind,
@@ -611,7 +667,6 @@ impl<'a> InitCheck<'a> {
             | ExprKind::Bytes(_)
             | ExprKind::Symbol(_)
             | ExprKind::Magic(_)
-            | ExprKind::Local(_)
             | ExprKind::Const(_)
             | ExprKind::TypeApp(_)
             | ExprKind::ClassDef(_)
@@ -629,8 +684,19 @@ impl<'a> InitCheck<'a> {
             | ExprKind::Using(_)
             | ExprKind::Require { .. }
             | ExprKind::Extern { .. } => st,
+            ExprKind::Local(name) => {
+                if self.block_param.as_deref() == Some(name.as_str()) {
+                    self.use_object();
+                    return self.leave(st, e.span, Leave::Yield);
+                }
+                st
+            }
             ExprKind::SelfRef => {
                 self.self_use(&st, e.span);
+                // (In a block with another receiver, `self` is that one.)
+                if self.receivers > 0 {
+                    return st;
+                }
                 self.use_object();
                 self.leave(st, e.span, Leave::SelfRef)
             }
@@ -705,20 +771,37 @@ impl<'a> InitCheck<'a> {
                 }
                 let mut st = st;
                 if call.recv.is_none() {
-                    let uses = match (self.calls)(e.id) {
-                        Some(CallTarget::Method { method }) => (self.uses_self)(method),
+                    let target = (self.calls)(e.id);
+                    let uses = match &target {
+                        Some(CallTarget::Method { method }) => (self.uses_self)(*method),
                         _ => false,
                     };
                     if uses {
                         self.self_use(&st, e.span);
+                    }
+                    // What lets the object leave: a method that takes it
+                    // as `self`, and `instance_exec` and `as`, which give
+                    // it to a block or back (the keyword form of
+                    // `instance_exec` is not a method).
+                    let leaves = uses
+                        || matches!(
+                            target,
+                            Some(CallTarget::InstanceExec) | Some(CallTarget::As { .. })
+                        );
+                    if leaves && self.on_object(e.id) {
                         self.use_object();
+                        let method = match target {
+                            Some(CallTarget::Method { method }) => Some(method),
+                            _ => None,
+                        };
                         // (Before its block runs: `chk { @x = 1 }`.)
-                        st = self.leave(st, e.span, Leave::Call(call.name.clone()));
+                        st = self.leave(st, e.span, Leave::Call(call.name.clone(), method));
                     }
                 }
                 if let Some(b) = &call.block {
                     let late = self.late_block(e.id);
-                    st = self.block(b, st, late);
+                    let receiver = (self.receiver_block)(e.id);
+                    st = self.block_with(b, st, late, receiver);
                 }
                 if let Some(CallTarget::Method { method }) = (self.calls)(e.id) {
                     // (Unless `recv&.m` skipped it.)
@@ -732,7 +815,11 @@ impl<'a> InitCheck<'a> {
                 }
             }
             ExprKind::MethodRef { recv, .. } => self.expr(recv, st),
-            ExprKind::Yield(args) => self.args(args, st),
+            ExprKind::Yield(args) => {
+                let st = self.args(args, st);
+                self.use_object();
+                self.leave(st, e.span, Leave::Yield)
+            }
             ExprKind::Super { args, block } => {
                 let st = match args {
                     Some(a) => self.args(a, st),
@@ -759,6 +846,17 @@ impl<'a> InitCheck<'a> {
                     s.remove(NO_SUPER);
                     s
                 });
+                if self.super_assigns && !self.left.iter().any(|l| l.field.is_none()) {
+                    if let Some(i) = self.first_left(&st) {
+                        let (leave, kind) = self.leaves[i].clone();
+                        self.left.push(LeftError {
+                            field: None,
+                            at: e.span,
+                            leave,
+                            kind,
+                        });
+                    }
+                }
                 self.use_object();
                 let st = self.leave(st, e.span, Leave::Super);
                 if let Some(f) = self.missing(&st, self.own) {
@@ -973,9 +1071,20 @@ impl<'a> InitCheck<'a> {
                 // `retry` runs the body again, after a leave in the body
                 // or a clause.
                 if std::mem::replace(&mut self.retried, retried) && self.leaves.len() > from {
+                    // (From the state with every leave of the `begin`: a
+                    // second round can reach no place the first did not.)
                     let again = self.left_since(first, from);
                     self.walk_again(|c| {
-                        c.body(&b.body, again);
+                        let end = c.body(&b.body, again.clone());
+                        if let Some(els) = &b.else_body {
+                            c.body(els, end);
+                        }
+                        let entry = c.left_since(again.clone(), from);
+                        for r in &b.rescues {
+                            c.rescues.push((false, false));
+                            c.body(&r.body, entry.clone());
+                            c.rescues.pop();
+                        }
                     });
                 }
                 if let Some(ens) = &b.ensure {
