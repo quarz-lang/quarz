@@ -6121,6 +6121,75 @@ fn an_undecided_bounded_argument_is_refused_where_it_is_made() {
 }
 
 #[test]
+fn what_leaves_a_class_methods_call_meets_the_class_bounds() {
+    // #1470, with #1439's (B): a class method called on a class object
+    // whose arguments are undecided; every type of its signature
+    // instantiated at the receiver that mentions them is checked as the
+    // call decided it, and the receiver's own instance with them.
+    let bx = "enum Bx[T <: Comparable[T]]\n  variant Full(v: T)\n  variant Other(s: String)\n  def lt(a: T, b: T) -> Bool = a < b\n  def self.mk(x: T) -> Bx[T] = Full.new(x)\n  def self.empty -> Bx[T] = Other.new(\"e\")\n  def self.helper -> Int = 1\nend\nclass NC\nend\n";
+    err(
+        &format!("{bx}p Bx.mk(NC.new).lt(NC.new, NC.new)"),
+        "type argument NC for `T` of `Bx` must be Comparable[NC]",
+    );
+    err(
+        &format!("{bx}b = Bx.empty\np b.lt(NC.new, NC.new)"),
+        "the type argument for `T` of `Bx` is not yet known here, but it must be Comparable[T]: write it (as `Bx[Int].empty`)",
+    );
+    err(
+        &format!("{bx}k = Bx\np k.mk(NC.new)"),
+        "must be Comparable[NC]",
+    );
+    ok(&format!("{bx}p Bx.mk(1).lt(1, 2)\np Bx[Int].empty\nc: Bx[Int] = Bx.empty\np c.lt(1, 2)\np Bx.helper"));
+    let span = |extra: &str| {
+        format!("class Span[T <: Comparable[T]]\n  def initialize; end\n  def cmp(a: T, b: T) -> Int = a <=> b\n{extra}end\nclass NC\nend\n")
+    };
+    // `Self` (H1), a type parameter bounded by the receiver's (`[U <: T]`).
+    err(
+        &format!(
+            "{}p Span.mk.cmp(NC.new, NC.new)",
+            span("  def self.mk -> Self = new\n")
+        ),
+        "the type argument for `T` of `Span` is not yet known here",
+    );
+    err(
+        &format!(
+            "{}p Span.g(NC.new)",
+            span("  def self.g[U <: T](x: U) -> Int = new.cmp(x, x)\n")
+        ),
+        "type argument NC for `T` of `Span` must be Comparable[NC]",
+    );
+    // An inherited class method building the receiver's class (H2).
+    err(
+        "class Base[A]\n  def initialize; end\n  def self.mk -> Base[A] = new\n  def put(a: A) -> Int = 0\nend\nclass Span[T <: Comparable[T]] < Base[T]\n  override def put(a: T) -> Int = a <=> a\nend\nclass NC\nend\nb = Span.mk\np b.put(NC.new)",
+        "the type argument for `T` of `Span` is not yet known here",
+    );
+    // A `Shareable` bound: a non-shareable argument reaching a task.
+    err(
+        "class Sz[T <: Shareable]\n  include Shareable\n  @v: T?\n  def initialize(@v: T?); end\n  def self.go(x: T) -> Int\n    s = Sz[T].new(x)\n    Task.spawn { s; 1 }.await\n  end\nend\nclass NC\n  @a: Array::Builder[Int] = Array::Builder[Int].new\nend\np Sz.go(NC.new)",
+        "type argument NC for `T` of `Sz` must be Shareable",
+    );
+    // Methods using none of the class's parameters decide nothing.
+    ok("Task.sleep(1.ms)\nt = Task.spawn { 1 }\np t.await\nTask.yield\np Task.blocking { 2 }\np Task.current.done?");
+    // The residue: a signature mentioning no receiver variable is not
+    // checked even if the body builds the receiver's class; the value is
+    // typed `Object`, and no test or cast gives it a `Span[X]` type.
+    let sneaky = "class Sk[T <: Comparable[T]]\n  def initialize; end\n  def self.sneaky -> Object = new\nend\n";
+    ok(&format!("{sneaky}o = Sk.sneaky\np o"));
+    err(
+        &format!("{sneaky}o = Sk.sneaky\np o.is_a?(Sk[Int])"),
+        "cannot check at run time that a value of type Object is a Sk[Int]",
+    );
+    // A cost, as for a construction: decided only by a later use.
+    err(
+        &format!(
+            "{}p Span.mk2.cmp(1, 2)",
+            span("  def self.mk2 -> Span[T] = new\n")
+        ),
+        "write it (as `Span[Int].mk2`)",
+    );
+}
+
+#[test]
 fn a_range_compares_its_bounds() {
     // #559: `Range[T <: Comparable[T]]`, checked where a range is made
     // (`a..b`) and where a range pattern compares (`in a..b`), as a written
