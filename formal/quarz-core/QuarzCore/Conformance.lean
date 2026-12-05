@@ -3476,7 +3476,8 @@ partial def callMethod (T : Tables) (id : Nat) (name : String) (implicitRecv : B
             pure tys
       -- A parameter named like a local of another type (another
       -- block's parameter: one local for the model).
-      -- (Fewer than the method gives: the rest dropped.)
+      -- (Quarz drops what a block with fewer parameters does not take;
+      -- the model's block takes them all.)
       unless ps.length == tys.length do throw "a block's parameters"
       for (x, t) in ps.zip tys do
         if (← get).any (fun (y, u) => y == x && u != t) then

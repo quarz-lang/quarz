@@ -860,9 +860,11 @@ stricter, not unsound.
   and is that local for the model: out of range, outside a lambda and
   in a lambda's body, where the names in scope include those around
   the lambda (quarz#1496, `targets/block_parameter_hides_in_*.qz`).
-  A block takes its method's parameters, all and positional: fewer, or
-  a `*rest`, is out of range for a program's method as for a built-in
-  (`targets/block_fewer_parameters.qz`, `targets/block_splat_parameter.qz`).
+  A block given to a program's method takes the method's parameters,
+  all and positional: fewer, or a `*rest`, is out of range
+  (`targets/block_fewer_parameters.qz`, `targets/block_splat_parameter.qz`;
+  a built-in's block run in place may take fewer, `3.times { }`, and a
+  `*rest` is out of range there too).
   Closures' stage C2 (pinned locals un-narrowed only once a lambda
   assigning them is made, design §15) is deferred until a program needs
   it: none in the corpus, the fixtures or the examples does.
