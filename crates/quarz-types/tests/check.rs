@@ -5807,7 +5807,84 @@ fn clamp_gives_the_receiver_or_a_bound() {
         "{sub}r = Q.new(5).clamp(P.new(0), P.new(3))\nputs r.v"
     ));
     // When `T` is the class itself, it is that class.
-    ok("x: Int = 5.clamp(1, 3)\ny: Int = 5.clamp(1..3)");
+    ok("x: Int = 5.clamp(1, 3)\ny: Int = 5.clamp(1..3)\nz = \"b\".clamp(\"a\"..\"c\")");
+    // `clamp(range:)` only where a range of `T` can exist (`T <:
+    // Comparable[T]`, an extension, #1514): not on `Comparable[B]`.
+    err(
+        &format!("{include}r = A.new.clamp(B.new..B.new)"),
+        "no overload of `clamp` on A matches",
+    );
+}
+
+/// #1514, #1502: a written type naming a type parameter meets the class's
+/// bounds through the parameter's bounds, in every position, and a
+/// written class object (`Type[Span[X]]`) meets them too.
+#[test]
+fn a_written_type_meets_the_bounds_through_its_parameters() {
+    let span = "class Span[T <: Comparable[T]]\n  def initialize; end\n  def cmp(a: T, b: T) -> Int = a <=> b\n  def self.mk -> Self = new\nend\nmodule Cmp[T <: Comparable[T]]\nend\nclass NC\nend\n";
+    let refused = "type argument U for `T` of `Span` must be Comparable[U]";
+    for body in [
+        // A parameter, a result, a block, a field, a local, a cast, an
+        // alias's use, a written receiver, a type argument, a class
+        // object.
+        "def f[U](x: Span[U]) -> Int = 0",
+        "def f[U](x: U) -> Span[U]? = nil",
+        "def f[U](&: (Span[U]) -> Int) -> Int = 0",
+        "class G[U]\n  @s: Span[U]?\n  def initialize; @s = nil; end\nend",
+        "def f[U](x: U) -> Int\n  s: Span[U]? = nil\n  0\nend",
+        "def f[U](o: Object) -> Int\n  q = o.as?(Span[U])\n  0\nend",
+        "type SpanOf[U] = Span[U]\ndef f[U](x: SpanOf[U]) -> Int = 0",
+        "def f[U](x: U) -> Int = Span[U].mk.cmp(x, x)",
+        "def g[V](a: Array[V]) -> Int = 0\ndef f[U](x: U) -> Int = g(Array[Span[U]].new)",
+        "def f[U](k: Type[Span[U]]) -> Int = 0",
+        // The enclosing class's, an enum's, an extension's parameter.
+        "class G[U]\n  def initialize; end\n  def h(x: Span[U]?) -> Int = 0\nend",
+        "enum E[U]\n  variant A(s: Span[U])\nend",
+        "extension Array[U]\n  def h(x: Span[U]?) -> Int = 0\nend",
+        // Bounds that do not imply `Comparable[U]`: `Comparable` is
+        // invariant, so neither `U <: Int` nor `U <: V <: Comparable[V]`.
+        "def f[U <: Object](x: Span[U]?) -> Int = 0",
+        "def f[U <: Int](x: Span[U]?) -> Int = 0",
+        "def f[V <: Comparable[V], U <: V](x: Span[U]?) -> Int = 0",
+    ] {
+        err(&format!("{span}{body}"), refused);
+    }
+    err(
+        &format!("{span}def f[U](x: Cmp[U]?) -> Int = 0"),
+        "type argument U for `T` of `Cmp` must be Comparable[U]",
+    );
+    // #1502: a written class object at a concrete argument.
+    err(
+        &format!("{span}def f(k: Type[Span[NC]]) -> Int = 0"),
+        "type argument NC for `T` of `Span` must be Comparable[NC]",
+    );
+    for body in [
+        "def f[U <: Comparable[U]](x: Span[U]?) -> Int = 0",
+        "class G[U <: Comparable[U]]\n  def initialize; end\n  def h(x: Span[U]?) -> Int = 0\nend",
+        "enum E[U <: Comparable[U]]\n  variant A(s: Span[U])\nend",
+        "extension Array[U <: Comparable[U]]\n  def h(x: Span[U]?) -> Int = 0\nend",
+        "def f(k: Type[Span[Int]]) -> Int = 0",
+        "def f[U <: Comparable[U]](x: U) -> Int = Span[U].mk.cmp(x, x)\np f(1)",
+        // Through another parameter's bound.
+        "def f[V <: Shareable, U <: V](x: Channel[U]?) -> Int = 0",
+    ] {
+        ok(&format!("{span}{body}"));
+    }
+    // The prelude's task and channel methods bound their parameters; a
+    // task's non-shareable result keeps its own message.
+    let mutable = "class Mut\n  var @n: Int = 0\nend\n";
+    for body in [
+        "t = Task.spawn { Mut.new }",
+        "r = Task.scope do |s|\n  t = s.spawn { Mut.new }\n  1\nend",
+    ] {
+        let errors = diagnostics(&format!("{mutable}{body}"));
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(
+            errors[0].contains("a task block returns the non-shareable type Mut"),
+            "{errors:?}"
+        );
+    }
+    ok("r = Task.scope do |s|\n  t = s.spawn { [1, 2] }\n  t.await\nend\nch = Channel[Int].new\nTask.spawn { ch.send(1) }\nChannel.select do |s|\n  s.receive(ch) { |v| p v }\nend");
 }
 
 /// #1464: a generic enum's variant is made under the enum's bounds, the
