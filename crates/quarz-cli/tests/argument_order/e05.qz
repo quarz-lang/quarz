@@ -1,0 +1,4 @@
+def g(b: Array[Int], n: Int) -> Int = b[0]
+y: Int | String = "a"
+puts g([*[y + 1]], (y = 1))
+puts g([y&.succ], (y = 1))

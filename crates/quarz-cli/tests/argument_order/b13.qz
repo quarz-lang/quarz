@@ -1,0 +1,4 @@
+def g(b: Array[String], n: Int) -> Int = n
+def tw(&blk: () -> Int) -> Int = yield
+y: Int | String = 1
+puts g([tw { y = "s"; 1 }.to_s], y + 1)

@@ -1,0 +1,4 @@
+def g(a: Object, b: Array[String], c: Object) -> String = b[0]
+def src -> Int | String = 1
+x = g((t = src), [t], (t = "s")) if src.is_a?(Int)
+puts x.to_s

@@ -1,0 +1,5 @@
+def f(&blk: (Array[String], String) -> String) -> String
+  y: Int | String = 1
+  yield [y], (y = "s")
+end
+puts f { |b, s| b[0] }.upcase

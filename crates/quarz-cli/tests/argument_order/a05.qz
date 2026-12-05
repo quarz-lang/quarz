@@ -1,0 +1,5 @@
+def g(b: Array[String], n: Int) -> Int = n
+def f(y: Int | String) -> Int
+  g([y.upcase], (return 0 unless y.is_a?(String); 1))
+end
+puts f(1)

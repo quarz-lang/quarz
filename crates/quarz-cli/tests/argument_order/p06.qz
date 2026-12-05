@@ -1,0 +1,6 @@
+def g(a: Object, b: Array[Int], c: Int) -> Int = b[0]
+def src -> Int? = nil
+def f -> Int
+  g((t = src), [t + 1], (t || raise("no")))
+end
+puts f

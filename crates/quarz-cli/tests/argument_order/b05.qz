@@ -1,0 +1,5 @@
+def run(&blk: (Array[String], String) -> String) -> String
+  y: Int | String = 1
+  yield [y], (y = "s")
+end
+puts run { |a, s| a[0] }.upcase

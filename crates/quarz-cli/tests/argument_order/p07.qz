@@ -1,0 +1,6 @@
+def g(a: Object, c: Object, b: () -> String) -> String = b.call
+def src -> Int | String = 1
+def f -> String
+  g((t = src), (t = "s"), -> { t })
+end
+puts f.upcase

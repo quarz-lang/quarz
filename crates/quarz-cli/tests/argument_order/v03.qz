@@ -1,0 +1,4 @@
+def g(*, a: Object, b: Array[String]) -> String = b[0]
+y: Int | String = 1
+h = {a: 1}
+puts g(b: [y], **(y = "s"; h)).upcase

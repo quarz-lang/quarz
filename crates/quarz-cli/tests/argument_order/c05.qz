@@ -1,0 +1,12 @@
+class A
+  def initialize(b: Array[String], s: String)
+    puts b[0].upcase
+  end
+end
+class B < A
+  def initialize
+    y: Int | String = 1
+    super([y], (y = "s"))
+  end
+end
+B.new

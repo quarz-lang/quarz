@@ -1,0 +1,3 @@
+def m(n: Int, k: String) -> Int = n + 1
+y: Int | String = 1
+puts m(k: (y = "s"), y)

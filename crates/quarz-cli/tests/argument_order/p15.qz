@@ -1,0 +1,8 @@
+def g(b: Array[Int], n: Int) -> Int = b[0]
+def f(c: Bool) -> Int
+  if c
+    z = 1
+  end
+  g([z], (z = 2))
+end
+puts f(false)

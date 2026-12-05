@@ -1,0 +1,5 @@
+class K
+  def kw(b: Array[Int], s: Array[String]) -> Int = b[0] + 1
+end
+y: Int | String = 1
+puts K.new.kw(s: [(y = "s")], b: [y])

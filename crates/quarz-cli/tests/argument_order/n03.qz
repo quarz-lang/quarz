@@ -1,0 +1,20 @@
+def g(b: Array[Int], n: Object) -> Int = b[0]
+class K
+  @a: Int | String
+  var @v: String? = nil
+  def initialize(@a); end
+  def touch -> Int = 1
+  def m -> Int
+    r = 0
+    if @a.is_a?(Int)
+      r += g([@a], touch)
+    end
+    v = @v
+    if v
+      r += g([v.size], touch)
+    end
+    r += g([1], (@v = "s"))
+    r
+  end
+end
+puts K.new(1).m

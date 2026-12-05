@@ -1,0 +1,4 @@
+def g(b: Array[String], n: Int) -> String = b[0]
+y: Int | String = 1
+r = g([y], [1].map { |i| y = "s"; i }.size)
+puts r.upcase

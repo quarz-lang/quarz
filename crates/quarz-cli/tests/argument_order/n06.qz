@@ -1,0 +1,19 @@
+def g(b: Array[Int], n: Object) -> Int = b[0]
+class K
+  var @v: String? = nil
+  var @c: Int = 0
+  def a -> Int
+    g([1], (@v = "s"))
+  end
+  def b -> Int
+    @v = "a"
+    g([1], (@v = "s"))
+  end
+  def c -> Int
+    g([1], (@c += 1))
+  end
+  def d -> Int
+    @c = 0
+    [g((@c += 1), 0), g((@c = 5), 0)].sum
+  end
+end

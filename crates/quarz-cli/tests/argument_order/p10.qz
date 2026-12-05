@@ -1,0 +1,6 @@
+def g(*, a: Object, b: Array[String], c: Object) -> String = b[0]
+def src -> Int | String = 1
+def f -> String
+  g(a: (t = src), b: [t], c: (t = "s"))
+end
+puts f.upcase

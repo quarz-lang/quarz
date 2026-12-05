@@ -1,0 +1,7 @@
+class A
+  def initialize(a: Object, b: Array[String], c: Object)
+    puts b[0].upcase
+  end
+end
+def src -> Int | String = 1
+A.new((t = src), [t], (t = "s"))

@@ -1,0 +1,5 @@
+def g(b: () -> Int, n: Int) -> Int = b.call
+def f -> Int
+  g(-> { z + 1 }, (z = 1))
+end
+puts f

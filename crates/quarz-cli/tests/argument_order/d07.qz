@@ -1,0 +1,5 @@
+def g(b: Array[String], n: Int) -> String = b[0]
+def f(y: Int | String) -> String
+  g([y], (while true; break if y.is_a?(String); raise "x"; end; 1))
+end
+puts f(1)

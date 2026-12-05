@@ -1,0 +1,15 @@
+class H
+  var @k: Array[() -> String] = []
+  def keep(b: Array[Int], &blk: () -> String) -> Int
+    @k << blk
+    b[0]
+  end
+  def run -> String = @k[0].call
+end
+def g(b: Array[Int], n: Int) -> Int = n
+def f -> Int
+  h = H.new
+  y: Int | String = 1
+  g([h.keep([1]) { y = "s" }], (y.is_a?(Int) ? (h.run; y + 1) : 0))
+end
+puts f
