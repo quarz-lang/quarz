@@ -59,9 +59,6 @@ pub enum Leave {
     Super,
     /// A closure that may run later and uses the object.
     Closure,
-    /// `yield`, or a use of `initialize`'s block parameter: the block may
-    /// be a subclass's `super` block, which can use the object.
-    Yield,
 }
 
 /// A field assigned after the object may have left (`InitCheck::left`):
@@ -139,8 +136,12 @@ pub struct InitCheck<'a> {
     pub outer_self: &'a dyn Fn(NodeId) -> Option<Option<u32>>,
     /// The blocks with another receiver around the point.
     receivers: u32,
-    /// `initialize`'s block parameter, when it names one (`&blk`).
-    pub block_param: Option<String>,
+    /// The block given to `super` being walked, until a use of the object
+    /// in it is found.
+    super_block: Option<Span>,
+    /// The blocks given to `super` that use the object: the block, and
+    /// the first use.
+    pub super_uses: Vec<(Span, Span)>,
     /// Whether the superclass's `initialize` assigns a field without
     /// `var` (`super` then may not run once the object may have left).
     pub super_assigns: bool,
@@ -187,7 +188,8 @@ impl<'a> InitCheck<'a> {
             receiver_block: &|_| false,
             outer_self: &|_| None,
             receivers: 0,
-            block_param: None,
+            super_block: None,
+            super_uses: Vec::new(),
             super_assigns: false,
             leaves: Vec::new(),
             left: Vec::new(),
@@ -372,7 +374,7 @@ impl<'a> InitCheck<'a> {
             // (Inside a block with another receiver, the closure is that
             // one's, but uses the object through what it reaches of it.)
             // (Any enclosing closure that may run later uses it too.)
-            self.use_object();
+            self.use_object(b.span);
             return self.leave(st, b.span, Leave::Closure);
         }
         if late || self.leaves.len() == from {
@@ -420,9 +422,15 @@ impl<'a> InitCheck<'a> {
 
     /// The object is used inside the closures that may run later around
     /// the point (each lets it leave where it is written).
-    fn use_object(&mut self) {
+    fn use_object(&mut self, span: Span) {
         for l in self.late.iter_mut() {
             l.1 = true;
+        }
+        // In a block given to `super`, which the parent's `initialize`
+        // may run before it has assigned its fields (decided 2026-12-05,
+        // #1423): one error for the block, at the first use.
+        if let Some(block) = self.super_block.take() {
+            self.super_uses.push((block, span));
         }
     }
 
@@ -620,7 +628,7 @@ impl<'a> InitCheck<'a> {
     fn set(&mut self, target: &LValue, st: St, span: Span) -> St {
         match target {
             LValue::IVar(name) => {
-                self.use_object();
+                self.use_object(span);
                 self.check_left(name, &st, span);
                 st.map(|mut s| {
                     s.insert(name.clone());
@@ -684,24 +692,18 @@ impl<'a> InitCheck<'a> {
             | ExprKind::Using(_)
             | ExprKind::Require { .. }
             | ExprKind::Extern { .. } => st,
-            ExprKind::Local(name) => {
-                if self.block_param.as_deref() == Some(name.as_str()) {
-                    self.use_object();
-                    return self.leave(st, e.span, Leave::Yield);
-                }
-                st
-            }
+            ExprKind::Local(_) => st,
             ExprKind::SelfRef => {
                 self.self_use(&st, e.span);
                 // (In a block with another receiver, `self` is that one.)
                 if self.receivers > 0 {
                     return st;
                 }
-                self.use_object();
+                self.use_object(e.span);
                 self.leave(st, e.span, Leave::SelfRef)
             }
             ExprKind::IVar(name) => {
-                self.use_object();
+                self.use_object(e.span);
                 if self.required.contains(name)
                     && st.as_ref().is_some_and(|s| !s.contains(name))
                     && self.reported.insert("read")
@@ -789,7 +791,7 @@ impl<'a> InitCheck<'a> {
                             Some(CallTarget::InstanceExec) | Some(CallTarget::As { .. })
                         );
                     if leaves && self.on_object(e.id) {
-                        self.use_object();
+                        self.use_object(e.span);
                         let method = match target {
                             Some(CallTarget::Method { method }) => Some(method),
                             _ => None,
@@ -815,11 +817,11 @@ impl<'a> InitCheck<'a> {
                 }
             }
             ExprKind::MethodRef { recv, .. } => self.expr(recv, st),
-            ExprKind::Yield(args) => {
-                let st = self.args(args, st);
-                self.use_object();
-                self.leave(st, e.span, Leave::Yield)
-            }
+            // (`yield`, and a call of the block parameter, run `new`'s
+            // caller's block, which cannot name the object, or a
+            // subclass's `super` block, which may not use it: the block
+            // given to `super` below.)
+            ExprKind::Yield(args) => self.args(args, st),
             ExprKind::Super { args, block } => {
                 let st = match args {
                     Some(a) => self.args(a, st),
@@ -857,7 +859,7 @@ impl<'a> InitCheck<'a> {
                         });
                     }
                 }
-                self.use_object();
+                self.use_object(e.span);
                 let st = self.leave(st, e.span, Leave::Super);
                 if let Some(f) = self.missing(&st, self.own) {
                     self.errors.push((
@@ -869,7 +871,13 @@ impl<'a> InitCheck<'a> {
                 let st = match block {
                     Some(b) => {
                         let late = self.late_block(e.id);
-                        self.block(b, st, late)
+                        let saved = match self.immutable {
+                            Some(_) => self.super_block.replace(b.span),
+                            None => self.super_block.take(),
+                        };
+                        let st = self.block(b, st, late);
+                        self.super_block = saved;
+                        st
                     }
                     None => st,
                 };

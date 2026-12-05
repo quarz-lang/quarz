@@ -557,22 +557,33 @@ fn no_field_is_assigned_once_the_object_may_have_left_initialize() {
     ] {
         ok(&class(body));
     }
-    // `yield`, and a use of the block parameter: the block may be a
-    // subclass's `super` block, written in its `initialize` (decided
-    // 2026-12-05). The error says to assign the fields before it.
-    let errors = diagnostics(
-        "class C\n  @x: Int?\n  def initialize(&: () -> Int)\n    yield\n    @x = 1\n  end\nend\np(C.new { 1 })",
-    );
+    // `yield`, and a call of the block parameter, do not let the object
+    // leave: the block is `new`'s caller's, which cannot name the object,
+    // or a subclass's `super` block, which may not use it (decided
+    // 2026-12-05, #1423).
+    ok("class Mk\n  @v: Int\n  def initialize(&blk: () -> Int)\n    @v = yield\n  end\nend\np Mk.new { 3 }");
+    ok("class Y\n  @n: Int\n  def initialize(c: Bool, &blk: () -> Void)\n    blk.call if c\n    @n = 1\n    blk.call\n  end\nend\np Y.new(true) { }");
+    // A block given to `super` that uses the object, refused at the block
+    // (a field not required, which "used before assigned" does not see),
+    // with a note at the use; one that uses only locals and arguments, and
+    // `new`'s block passed on, accepted.
+    let parent = "class P\n  @n: Int | String | Nil\n  def initialize(&blk: () -> Int)\n    @n = 10\n    @n = yield\n  end\n  def n -> Int | String | Nil = @n\nend\n";
+    let errors = diagnostics(&format!(
+        "{parent}class C < P\n  def initialize\n    super() {{ n.is_a?(Int) ? 1 : 2 }}\n  end\nend\np C.new"
+    ));
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(
-        errors[0].contains("assign every field before the block runs"),
+        errors[0].contains("the block given to `super` may run before the parent's `initialize` has finished: it cannot use the object"),
         "{errors:?}"
     );
+    ok(&format!("{parent}class C < P\n  def initialize(k: Int)\n    super() {{ k + 5 }}\n  end\nend\np C.new(1)"));
+    ok(&format!("{parent}class C < P\n  def initialize(&blk: () -> Int)\n    super(&blk)\n  end\nend\np(C.new {{ 2 }})"));
+    // A lambda using the object, made before `super` and passed to it: the
+    // object left before `super`.
     err(
-        "class C\n  @x: Int?\n  def initialize(&blk: () -> Int)\n    @x = 1\n    blk.call\n    @x = 2\n  end\nend\np(C.new { 1 })",
-        "field `@x` is assigned after the object may have left `initialize`",
+        &format!("{parent}class C < P\n  def initialize\n    f = -> {{ n.is_a?(Int) ? 1 : 2 }}\n    super(&f)\n  end\nend"),
+        "`super` assigns the inherited fields after the object may have left `initialize`",
     );
-    ok("class C\n  var @x: Int?\n  def initialize(&: () -> Int)\n    @x = 1\n    yield\n    @x = 2\n  end\nend\np(C.new { 1 })");
     // `super` once the object may have left: the parent assigns the
     // inherited fields then (decided 2026-12-05); on the other branch
     // only, or first, it may.

@@ -2804,12 +2804,8 @@ impl Checker {
                 Leave::Closure => {
                     "this closure may run later and uses the object, which leaves here".to_string()
                 }
-                Leave::Yield => "the block run here may use the object (a subclass's `super` block is written in its `initialize`)".to_string(),
             };
-            let first = match l.kind {
-                Leave::Yield => "assign every field before the block runs",
-                _ => "assign every field before the object is used",
-            };
+            let first = "assign every field before the object is used";
             // (The value from a method the class side has too: the class
             // side reaches it without the object.)
             let class_side = match &l.kind {
@@ -4801,14 +4797,27 @@ impl Checker {
                 c.keeps_block = &keeps_block;
                 c.receiver_block = &receiver_block;
                 c.outer_self = &outer_self;
-                c.block_param = (info.block.as_ref())
-                    .map(|(n, _)| n.trim_start_matches('&').to_string())
-                    .filter(|n| !n.is_empty());
                 c.super_assigns = super_assigns;
                 c.method(&params, &body, info.span);
-                (c.errors, c.usable_after, c.usable_on_entry, c.left)
+                (
+                    c.errors,
+                    c.usable_after,
+                    c.usable_on_entry,
+                    (c.left, c.super_uses),
+                )
             };
-            let (errors, usable_after, usable_on_entry, left) = errors;
+            let (errors, usable_after, usable_on_entry, (left, super_uses)) = errors;
+            let file = self.env.file;
+            for (block, used) in super_uses {
+                self.diagnostics.push((
+                    file,
+                    Diagnostic::error(
+                        "the block given to `super` may run before the parent's `initialize` has finished: it cannot use the object (pass what it needs in local variables or arguments)",
+                        block,
+                    )
+                    .with_note("it uses the object here", file, used),
+                ));
+            }
             for (msg, span, field) in errors {
                 let msg = self.unassigned_field_note(owner, &info.params, msg, field);
                 self.error(msg, span);
