@@ -13218,8 +13218,16 @@ impl Checker {
                         .iter()
                         .find(|(t, _)| self.resolve(t) == *member)
                         .map(|(_, m)| *m),
+                    // (The call's method, where it is this member's; a
+                    // member it is not found on was resolved by name: no
+                    // method, checked as a construction's receiver is.)
                     None => match self.out.calls.get(&expr.id) {
-                        Some(CallTarget::Method { method }) => Some(*method),
+                        Some(CallTarget::Method { method })
+                            if (self.world.lookup_methods(member, &call.name).iter())
+                                .any(|(k, _)| k == method) =>
+                        {
+                            Some(*method)
+                        }
                         _ => None,
                     },
                 };
