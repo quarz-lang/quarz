@@ -1,0 +1,7 @@
+def g(b: Array[() -> String], n: Int) -> Int = n
+def f(y: Int | String) -> Int
+  pr: () -> String = -> { "x" }
+  g([-> { y = "s" }].tap { |a| pr = a[0] }.then { |a| [a[0]] }, 1)
+  0
+end
+puts f(1)

@@ -1,0 +1,3 @@
+def h(b: (Int) -> Int) -> Int = b.call(1)
+y: Int | String = "s"
+puts h(->(a: Int = (y = 1)) { a + y })

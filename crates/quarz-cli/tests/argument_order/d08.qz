@@ -1,0 +1,9 @@
+def g(b: Array[String], n: Int) -> String = b[0]
+def f(y: String?) -> String
+  g([y], (y.nil? ? raise("x") : 1))
+end
+begin
+  puts f(nil)
+rescue e
+  puts "rescued"
+end

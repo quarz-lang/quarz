@@ -1,0 +1,3 @@
+def g(b: Array[Int], n: Int) -> Int = b[0] + n
+y: Int | String = "a"
+puts g([[1].sum { |i| y + i }], (y = 1))

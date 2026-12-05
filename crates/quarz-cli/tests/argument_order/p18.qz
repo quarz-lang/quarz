@@ -1,0 +1,8 @@
+def g(n: Int, b: Array[Int]) -> Int = b[0]
+class K
+  var @f: Int
+  def initialize
+    puts g((@f = 1), [@f])
+  end
+end
+K.new

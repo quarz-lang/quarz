@@ -1,0 +1,11 @@
+class A
+  def m(b: Array[String], s: String) -> String = b[0]
+  def m(b: Array[String], s: Int) -> String = b[0]
+end
+class B < A
+  override def m(b: Array[String], s: String) -> String
+    y: Int | String = 1
+    super([y], (y = "s"))
+  end
+end
+puts B.new.m(["a"], "b").upcase

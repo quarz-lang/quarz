@@ -1,0 +1,8 @@
+class K
+  def [](i: Object) -> Array[String] = ["a"]
+  def []=(i: Object, v: Array[String]) -> Array[String] = v
+end
+k = K.new
+y: Int | String = 1
+r = (k[(y = "s")] = [y])
+puts r[0].upcase

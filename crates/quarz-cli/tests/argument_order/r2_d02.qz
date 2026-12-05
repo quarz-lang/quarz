@@ -1,0 +1,10 @@
+def g(b: Array[String], s: Object) -> String = b[0]
+def g(b: Array[Int], s: Object) -> Int = b[0]
+y: Int | String = 1
+g([y], (y = "s"))
+g([(y = 1)], 0)
+g([(y = "s")], 0)
+g([:a], (y = 1))
+while y.is_a?(Int)
+  g([1], (y = "s"))
+end

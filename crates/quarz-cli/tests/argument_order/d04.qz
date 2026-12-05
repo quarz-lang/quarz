@@ -1,0 +1,5 @@
+def g(b: Array[Int], n: Bool) -> Int = b[0] + 1
+def f(x: Int | String) -> Int
+  g([n], (x in Int => n))
+end
+puts f(3)

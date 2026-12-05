@@ -1,0 +1,11 @@
+class K
+  var @a: Array[String] = []
+  def a -> Array[String] = @a
+  def a=(v: Array[String]) -> Array[String]
+    @a = v
+  end
+end
+y: Int | String = 1
+k = K.new
+(y = "s"; k).a = [y]
+puts k.a[0].upcase

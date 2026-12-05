@@ -1,0 +1,5 @@
+def g(b: Array[String], n: Int) -> String = b[0]
+def tw(&blk: () -> Int) -> Int = yield
+y: Int | String = 1
+r = g([y], tw { y = "s"; 1 })
+puts r.upcase

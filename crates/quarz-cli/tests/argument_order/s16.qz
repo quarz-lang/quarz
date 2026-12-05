@@ -1,0 +1,5 @@
+def g(b: Array[String], n: Object) -> String = b[0]
+def f(y: Int | String) -> String
+  g([y], (y => String))
+end
+puts f(1)

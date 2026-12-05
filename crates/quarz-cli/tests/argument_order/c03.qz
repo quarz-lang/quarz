@@ -1,0 +1,4 @@
+y: Int | String = 1
+a: Array[Array[String]] = []
+b = a.push([y, (y = "s")])
+puts a[0][0].upcase

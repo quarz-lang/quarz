@@ -1,0 +1,6 @@
+def g(b: Array[String], n: Int) -> String = b[0]
+def z -> String = "m"
+def f -> String
+  g([z], (z = 1))
+end
+puts f.upcase

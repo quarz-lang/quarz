@@ -1,0 +1,3 @@
+def g(b: Array[String], &blk: (String) -> String) -> String = blk.call(b[0])
+y: Int | String = "a"
+puts g([y], &:upcase)

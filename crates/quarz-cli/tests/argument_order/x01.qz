@@ -1,0 +1,17 @@
+def h(b: Array[Int | String], &blk: () -> Int) -> Int = b.size + yield
+def h2(b: Array[String]) -> Int = b[0].size
+def h2(b: Array[Int]) -> Int = b[0]
+class S
+  def m(b: Array[String]) -> String = b[0]
+end
+y: Int | String = 1
+puts h([y]) { y = "s"; 1 }
+puts y.upcase
+y = 1
+puts (y = "s"; S.new).m([y]).upcase
+y = 1
+puts h2([y]) + 1
+puts h2([(y = "s")])
+puts y.upcase
+puts h2([y, (y = 2)].map { |v| v.to_s })
+puts y + 1

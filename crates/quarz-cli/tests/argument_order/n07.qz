@@ -1,0 +1,40 @@
+def g(b: Array[Int], n: Object) -> Int = b[0]
+def f(z: Int | String, x: String?, o: Object) -> Int
+  r = 0
+  z = 1
+  r += g([1], (z.is_a?(String) ? 1 : 2))
+  z = 1
+  r += g([1], (z in String))
+  z = 1
+  r += g([1], (case z; when String; 1; else 2; end))
+  z = 1
+  r += g([1], (if z.is_a?(String); 1; else; 2; end))
+  x = "a"
+  r += g([1], x.nil? ? 0 : 1)
+  x = "a"
+  r += g([1], x || "")
+  x = "a"
+  r += g([1], (x ? 1 : 0))
+  x = "a"
+  r += g([1], (x && x.size))
+  x = "a"
+  r += g([1], (x == nil ? 1 : 0))
+  x = "a"
+  r += g([1], (x.is_a?(String) ? 1 : 0))
+  if o.is_a?(String)
+    r += g([1], (o.is_a?(Int) ? 1 : 0))
+    r += g([1], (o.is_a?(Comparable[String]) ? 1 : 0))
+  end
+  z = 1
+  r += g([1], (z == 1 || z == 2 ? 1 : 0))
+  z = 1
+  r += g([1], (while z > 5; break; end; 1))
+  z = 1
+  r += g([1], (begin; z + 1; rescue; 0; end))
+  z = 1
+  r += g([1], [1].map { |i| z + i })
+  z = 1
+  r += g([1], (z + 1 unless z.is_a?(String)))
+  r
+end
+puts f(1, nil, "s")

@@ -1,0 +1,4 @@
+def h(b: Array[String]) -> Int = b[0].size
+def h(b: Array[Int | String]) -> Int = 2
+y: Int | String = 1
+puts h([y, (y = "s")])

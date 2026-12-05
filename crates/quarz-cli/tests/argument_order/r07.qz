@@ -1,0 +1,6 @@
+def g(b: Array[Int], n: Object) -> Int = b[0]
+def f(x: Int | String) -> Int
+  y = "s"
+  g([y + 1], (begin; raise "x"; rescue => y; 0; end))
+end
+puts f("abc")

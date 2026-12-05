@@ -1,0 +1,9 @@
+def g(b: Array[Int], n: Object) -> Int = b[0]
+def f(x: Int | String) -> Int
+  y = 5
+  [1].each do |i|
+    return g([y + 1], (case x; in String => y; y.size; in Int; 0; end))
+  end
+  0
+end
+puts f("abc")

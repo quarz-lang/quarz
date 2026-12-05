@@ -1,0 +1,5 @@
+def g(b: Array[String], n: Int) -> String = b[0]
+def f(y: Int | String) -> String
+  g([y], (y.is_a?(String) || raise("no"); 1))
+end
+puts f(1)

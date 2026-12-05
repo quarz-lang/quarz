@@ -1,0 +1,5 @@
+def g(b: Array[() -> String], n: Int) -> Int = n
+def src -> Int | String = 1
+y = src
+pr: () -> String = -> { "x" }
+puts g([(pr = -> { y = "s" })], (y.is_a?(Int) ? (pr.call; y + 1) : 0))

@@ -1300,6 +1300,12 @@ pub struct Checker {
     /// The arguments a compound assignment's writer is checked with,
     /// already typed: `OP_VALUE_ID - i` is the `i`th's node.
     op_values: Vec<Type>,
+    /// The elements of a call's literal arguments typed where they are
+    /// written (#1490, decided 2026-12-05: (ii-b)), by node: a candidate's
+    /// check of the literal reads the type kept here and types the
+    /// element no more (`check_expr`), so nothing that reads or writes the
+    /// flow state is typed out of its order.
+    kept_elements: HashMap<NodeId, Type>,
     /// A compound assignment's reader (`false`) and operator (`true`)
     /// found by each check, and those given up (`note_op_method`).
     op_seen: HashMap<(NodeId, bool), Option<MethodId>>,
@@ -1565,6 +1571,7 @@ impl Checker {
         Checker {
             forward_vars: None,
             op_values: Vec::new(),
+            kept_elements: HashMap::default(),
             op_seen: HashMap::default(),
             logical_seen: HashMap::default(),
             reused_files: Default::default(),
@@ -8390,6 +8397,11 @@ impl Checker {
         {
             return t.clone();
         }
+        // An element of a call's literal argument, typed where it is
+        // written (`kept_elements`; recorded there).
+        if let Some(t) = self.kept_elements.get(&expr.id) {
+            return t.clone();
+        }
         let unused = std::mem::take(&mut self.stmt_unused);
         let t = match &expr.kind {
             ExprKind::For(f) => self.check_for(expr, f, expected, unused),
@@ -9542,9 +9554,30 @@ impl Checker {
             if elem.is_nothing() || self.coerce_noting(&elem, et) {
                 return self.world.array_of(et.clone());
             }
+            // (An element typed where it is written, `kept_elements`, has no
+            // element type to type its literals at, #1490.)
+            let kept = items.iter().any(|a| match a {
+                Arg::Positional(e) if Self::literal_valued(e) => {
+                    match self.kept_elements.get(&e.id).cloned() {
+                        Some(t) => {
+                            let saved = self.infer.save();
+                            let fits = self.coerce(&t, et);
+                            self.infer.restore(saved);
+                            !fits
+                        }
+                        None => false,
+                    }
+                }
+                _ => false,
+            });
+            let hint = if kept {
+                ": an element other than a literal is typed where it is written, before the parameter's type is known, its literals at their own types; write them at the element type (`1.0` for a `Float`)"
+            } else {
+                ""
+            };
             self.error(
                 format!(
-                    "array elements have type {} but {} was expected{}",
+                    "array elements have type {} but {} was expected{}{hint}",
                     self.name(&elem),
                     self.name(et),
                     self.bound_note(),
@@ -15549,8 +15582,10 @@ impl Checker {
         expected: Option<&Type>,
         is_init: bool,
     ) -> Type {
-        // Pre-type arguments that do not benefit from an expected type.
+        // Pre-type arguments that do not benefit from an expected type, in
+        // their order; of the others, all but their shape (`pretype_shape`).
         let mut pre: HashMap<NodeId, Type> = HashMap::default();
+        let mut kept: Vec<NodeId> = Vec::new();
         for a in &call.args {
             let e = match a {
                 Arg::Positional(e) | Arg::Splat(e) | Arg::DoubleSplat(e) => e,
@@ -15560,9 +15595,11 @@ impl Checker {
             if !Self::needs_expectation(e) {
                 let t = self.check_expr(e, None);
                 pre.insert(e.id, t);
+            } else {
+                self.pretype_shape(e, &mut kept);
             }
         }
-        self.resolve_pretyped(
+        let t = self.resolve_pretyped(
             expr,
             call,
             recv_ty,
@@ -15571,7 +15608,92 @@ impl Checker {
             expected,
             is_init,
             &pre,
-        )
+        );
+        for id in kept {
+            self.kept_elements.remove(&id);
+        }
+        t
+    }
+
+    /// #1490 (decided 2026-12-05, (ii-b)): an argument that waits for its
+    /// parameter's type is typed where it is written but for its shape.
+    /// A literal's elements, hash keys and values and range bounds are
+    /// typed here, in their order and with the flow state threaded as for
+    /// any argument, and kept (`kept_elements`); a nested literal's in
+    /// turn. What is left for each candidate's check is the shape: the
+    /// literal's element type, an integer literal, `nil`, a lambda, none of
+    /// which reads or writes the flow state. A lambda's one effect on it,
+    /// what it captures and assigns, is known from its code and applied
+    /// here, where it is made (`widen_assigned`, `prescan_repeated`, as
+    /// `check_lambda` does, again, for each candidate); what its body reads
+    /// follows the closure rules wherever it is typed.
+    fn pretype_shape(&mut self, e: &Expr, kept: &mut Vec<NodeId>) {
+        match &e.kind {
+            ExprKind::Array(items) => {
+                for a in items {
+                    match a {
+                        Arg::Positional(x) | Arg::Splat(x) | Arg::DoubleSplat(x) => {
+                            self.pretype_element(x, kept)
+                        }
+                        Arg::Keyword { value, .. } => self.pretype_element(value, kept),
+                        Arg::BlockPass(_) | Arg::Forward { .. } => {}
+                    }
+                }
+            }
+            ExprKind::Hash(entries) => {
+                for entry in entries {
+                    match entry {
+                        HashEntry::Pair { key, value } => {
+                            self.pretype_element(key, kept);
+                            self.pretype_element(value, kept);
+                        }
+                        HashEntry::DoubleSplat(x) => self.pretype_element(x, kept),
+                    }
+                }
+            }
+            ExprKind::Range { lo, hi, .. } => {
+                for x in [lo, hi].into_iter().flatten() {
+                    self.pretype_element(x, kept);
+                }
+            }
+            ExprKind::Lambda(b) => {
+                let code = Self::closure_code(b);
+                self.widen_assigned(&code);
+                self.prescan_repeated(code.iter(), true);
+            }
+            // (An integer literal, `nil`: no flow state.)
+            _ => {}
+        }
+    }
+
+    /// Whether a value position of `e` (itself, a branch's last expression,
+    /// an operand of `||`/`&&`, a sequence's last) is an integer literal or
+    /// `nil`, which the element type would have typed: the hint of a kept
+    /// element that does not fit (`check_array`).
+    fn literal_valued(e: &Expr) -> bool {
+        let last = |v: &Vec<Expr>| v.last().is_some_and(Self::literal_valued);
+        match &e.kind {
+            ExprKind::Int(_) | ExprKind::Nil => true,
+            ExprKind::If { then, els, .. } => last(then) || els.as_ref().is_some_and(last),
+            ExprKind::And(a, b) | ExprKind::Or(a, b) => {
+                Self::literal_valued(a) || Self::literal_valued(b)
+            }
+            ExprKind::Seq(v) => last(v),
+            ExprKind::Case { whens, els, .. } => {
+                whens.iter().any(|w| last(&w.body)) || els.as_ref().is_some_and(last)
+            }
+            _ => false,
+        }
+    }
+
+    fn pretype_element(&mut self, x: &Expr, kept: &mut Vec<NodeId>) {
+        if Self::needs_expectation(x) {
+            self.pretype_shape(x, kept);
+        } else {
+            let t = self.check_expr(x, None);
+            self.kept_elements.insert(x.id, t);
+            kept.push(x.id);
+        }
     }
 
     /// `resolve_overloads_as` once the arguments that need no expected

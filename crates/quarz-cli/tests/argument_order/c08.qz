@@ -1,0 +1,8 @@
+def g(b: Array[String], n: Int, c: Array[String]) -> String = c[0]
+y: Int | String = 1
+r = g([(y = "s")], (y = 1), [y.to_s])
+puts r
+z: Int | String = 1
+def g2(b: Array[Int], n: Int, c: Array[String]) -> String = c[0]
+puts g2([1], (z = 2), [(z = "s")])
+puts z.upcase

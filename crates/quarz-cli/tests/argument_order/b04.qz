@@ -1,0 +1,5 @@
+def g(b: Array[String], n: Int) -> String = b[0]
+y: Int | String = 1
+f = ->(b: Array[String], s: String) { b[0] }
+r = f.call([y], (y = "s"))
+puts r.upcase

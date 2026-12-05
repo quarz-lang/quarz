@@ -1,0 +1,7 @@
+def g(b: Array[Int], n: Object) -> Int = b[0]
+def f(y: Int | String) -> Int
+  y = 1
+  t = spawn { g([y], y) }
+  t.value + g([y], (y; 2)) + g([y], "#{y}") + g([y], y == 1 ? 3 : 4)
+end
+puts f("s")

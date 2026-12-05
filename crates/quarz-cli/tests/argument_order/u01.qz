@@ -1,0 +1,7 @@
+def g(b: Array[() -> String], n: Int) -> Int = n
+def f -> Int
+  y: Int | String = 1
+  pr: () -> String = -> { "x" }
+  g([(pr = -> { y = "s" })], (y.is_a?(Int) ? (pr.call; y + 1) : 0))
+end
+puts f
