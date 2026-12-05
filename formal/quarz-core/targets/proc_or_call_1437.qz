@@ -1,0 +1,12 @@
+# expect: refused
+# quarz#1437: `v.call` on a union of a procedure and a class with a
+# method `call` was accepted and run as a procedure call whatever the
+# value is (a known disagreement: the model refused `f`); the checker
+# now refuses it.
+class Q
+  def initialize; end
+  def call -> Int = 5
+end
+def f(v: Q | (() -> Int)) -> Int = v.call
+puts f(-> { 1 })
+puts f(Q.new)

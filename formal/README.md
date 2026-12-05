@@ -396,9 +396,9 @@ stricter, not unsound.
   design) and every fixture and example (mostly out of range for now).
   `known/` holds the programs the model is known to disagree on, each
   naming its issue: the run lists them without failing, and says when one
-  stops disagreeing (one now, `known/proc_or_call_1437.qz`: `v.call`
-  on a union of a procedure and a class with a `call` method, which
-  the run time calls as a procedure whatever the value is, quarz#1437;
+  stops disagreeing (none now: quarz#1437's, `v.call`
+  on a union of a procedure and a class with a `call` method, is
+  refused since its fix, `targets/proc_or_call_1437.qz`;
   quarz#1344's two, a call on a union
   receiver, are in `targets/`, their table's test out of range as said
   below; quarz#1380's is in `targets/`, its test
