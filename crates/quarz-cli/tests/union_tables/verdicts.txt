@@ -404,3 +404,12 @@ refute1407_w2.qz	refused	main: fails
 refute1407_w3.qz	refused	main: refused
 refute1407_w4.qz	refused	main: refused
 refute1407_x1.qz	accepted	main: runs
+issue1507_base.qz	refused	main: fails (TypeError: an Int reaches B#m(String))
+issue1507_modmember.qz	refused	main: fails (TypeError: an Int reaches B#m(String))
+issue1507_extov.qz	refused	main: fails (TypeError: an Int reaches B#m(String))
+issue1507_override.qz	refused	main: fails (TypeError: an Int reaches B#m(String))
+issue1507_using.qz	refused	main: fails (TypeError: an Int reaches B#m(String))
+issue1507_extwide.qz	refused	main: runs (an Object result where its type says String)
+issue1507_generic3.qz	refused	main: refused
+issue1507_exttakes.qz	accepted	main: runs
+issue1507_plainov.qz	accepted	main: runs

@@ -1,0 +1,17 @@
+class A
+  def initialize; end
+  def m(x: Int) -> String = "A" + x.to_s
+end
+class B < A
+  def initialize; end
+end
+extension B
+  def m(x: String) -> String = "B" + x
+end
+def pk(i: Int) -> Array[[A, Int]] | Array[[B, String]]
+  a: Array[[A, Int]] = [[B.new, 1]]
+  b: Array[[B, String]] = [[B.new, "s"]]
+  i == 0 ? a : b
+end
+pk(1).each { |t| puts t[0].m(t[1]) }
+pk(0).each { |t| puts t[0].m(t[1]) }
