@@ -413,3 +413,13 @@ issue1507_extwide.qz	refused	main: runs (an Object result where its type says St
 issue1507_generic3.qz	refused	main: refused
 issue1507_exttakes.qz	accepted	main: runs
 issue1507_plainov.qz	accepted	main: runs
+refute1538_a01.qz	refused	main: fails (TypeError: expected an Array, got Int)
+refute1538_b01.qz	refused	main: fails (TypeError: other must be a String, got Int)
+refute1538_b03.qz	refused	main: fails (TypeError: other must be a String, got Int)
+refute1538_e01.qz	refused	main: fails (TypeError: other must be a String, got Int)
+refute1538_e02.qz	refused	main: fails (TypeError: expected a number, got String)
+refute1538_c31.qz	refused	main: fails (TypeError: other must be a String, got Int)
+refute1538_b05.qz	refused	main: runs (refused: the override relation's pairing rule does not pair `m[U](x: U, y: Array[U] = [])` with `A#m(Int)`, as it would not in the class; conservative)
+refute1538_g04.qz	refused	main: runs (refused: the pairing rule does not pair a `Void`-result block with a `String`-result one; a decision)
+refute1538_c06.qz	accepted	main: runs
+refute1538_c33.qz	accepted	main: runs

@@ -1,0 +1,20 @@
+class A
+  def initialize; end
+  def m(x: Int, &: (Int) -> String) -> String = "A" + yield(x)
+end
+class B < A
+  def initialize; end
+end
+extension B
+  def m(x: Object, &: (Int) -> Void) -> String
+    yield 3
+    "B"
+  end
+end
+def pk(i: Int) -> Array[[A, Int]] | Array[[B, String]]
+  a: Array[[A, Int]] = [[B.new, 1]]
+  b: Array[[B, String]] = [[B.new, "s"]]
+  i == 0 ? a : b
+end
+pk(1).each { |t| puts t[0].m(t[1]) { |v| v.to_s } }
+pk(0).each { |t| puts t[0].m(t[1]) { |v| v.to_s } }

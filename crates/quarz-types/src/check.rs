@@ -5959,41 +5959,65 @@ impl Checker {
             // the override relation's pairing rule) and a result within
             // `mj`'s, as an override's. Else refused.)
             if !self.tied_to_instantiation(*em) {
-                let takes = |me: &Self, mj: MethodId| {
-                    let o = me.world.method(mj).owner;
-                    let args = (me.world.ancestors(*c, &[]).into_iter())
-                        .find(|(a, _)| *a == o)
-                        .map(|(_, args)| args);
-                    (match args {
-                        Some(args) => me.world.replaces(*em, mj, o, &args),
-                        // (A member of a module or class no ancestor of
-                        // `c`, whose value of `c` is a subclass's: the two
-                        // signatures as written.)
-                        None => me.world.replaces_seen(
+                // (Each side as `c` sees its owner, `Self` as each was
+                // checked: the override pair's decision, `World::override_fault`,
+                // where `em` takes the member's calls at all,
+                // `World::replaces`; the signatures as written when `mj`'s
+                // owner is no ancestor of `c`.)
+                let seen = |me: &Self, m: MethodId| {
+                    let o = me.world.method(m).owner;
+                    (me.world.ancestors(*c, &[]).into_iter()).find(|(a, _)| *a == o)
+                };
+                let mut wrong: Vec<(Type, Type, Option<MethodId>, Option<OverrideFault>)> =
+                    Vec::new();
+                for (written, tj, mj) in &others {
+                    let Some(mj) = *mj else {
+                        wrong.push((written.clone(), tj.clone(), None, None));
+                        continue;
+                    };
+                    let self_ty = Type::Class(*c, Vec::new());
+                    let mut subst = HashMap::default();
+                    let takes = match seen(self, mj) {
+                        Some((o, args)) => {
+                            subst = self.world.class_subst(o, &args);
+                            self.world.replaces(*em, mj, o, &args)
+                        }
+                        None => self.world.replaces_seen(
                             *em,
                             &HashMap::default(),
                             mj,
                             &HashMap::default(),
                         ),
-                    }) && me
-                        .world
-                        .is_subtype(&me.world.method(*em).ret, &me.world.method(mj).ret)
-                };
-                let wrong: Vec<(Type, Type, Option<MethodId>)> = others
-                    .iter()
-                    .filter(|(_, _, mj)| mj.is_none_or(|mj| !takes(self, mj)))
-                    .cloned()
-                    .collect();
+                    };
+                    if !takes {
+                        wrong.push((written.clone(), tj.clone(), Some(mj), None));
+                        continue;
+                    }
+                    let mut mine_subst = match seen(self, *em) {
+                        Some((o, args)) => self.world.class_subst(o, &args),
+                        None => HashMap::default(),
+                    };
+                    // (`mj`'s `Self` as the member's call was checked: the
+                    // member's type; `em`'s, the value's class, `c` or below.)
+                    subst.insert(SELF_PARAM, written.clone());
+                    mine_subst.insert(SELF_PARAM, self_ty);
+                    if let Some(fault) = self.world.override_fault(*em, mj, &subst, &mine_subst) {
+                        wrong.push((written.clone(), tj.clone(), Some(mj), Some(fault)));
+                    }
+                }
                 if wrong.is_empty() {
                     continue;
                 }
-                let (written, _, mj) = wrong[0].clone();
+                let (written, _, mj, fault) = wrong[0].clone();
+                let why = fault
+                    .map(|f| format!(": {}", self.world.override_fault_text(&f)))
+                    .unwrap_or_default();
                 let theirs = match mj {
                     Some(mj) => format!("`{}`", self.method_label(mj)),
                     None => "the built-in one".to_string(),
                 };
                 let text = format!(
-                    "cannot tell at run time which `{name}` to call: a value of type {} may be a {}, and the run time would call `{}`, which does not replace {theirs}, the method its type calls (give the value one type first)",
+                    "cannot tell at run time which `{name}` to call: a value of type {} may be a {}, and the run time would call `{}`, which does not take the calls of {theirs}, the method its type calls{why} (give the value one type first)",
                     self.member_name(&written),
                     self.world.class(*c).name,
                     self.method_label(*em),

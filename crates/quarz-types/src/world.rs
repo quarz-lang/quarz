@@ -4639,6 +4639,210 @@ impl World {
         open(om, t) || open(m, u) || self.same_type(t, u)
     }
 
+    /// The substitutions an override pair is compared under (docs/01 §3):
+    /// where both sides' `Self` is one class (or class object) that may be
+    /// inherited from, `Self` is compared opaquely, bounded by the class:
+    /// it is taken out of both, and the class and the bound are given.
+    /// (Only where both sides' `Self` is the same type: a class method
+    /// overriding an `Object`/`Type` method has the class value there,
+    /// `Type[C]`, and its own `Self` the instance.)
+    #[allow(clippy::type_complexity)]
+    pub fn override_substs(
+        &self,
+        subst: &HashMap<TypeParamId, Type>,
+        mine_subst: &HashMap<TypeParamId, Type>,
+    ) -> (
+        Option<(ClassId, Option<Type>)>,
+        HashMap<TypeParamId, Type>,
+        HashMap<TypeParamId, Type>,
+    ) {
+        use crate::declare::SELF_PARAM;
+        let own_class = match (mine_subst.get(&SELF_PARAM), subst.get(&SELF_PARAM)) {
+            (Some(Type::Class(c, a)), Some(Type::Class(d, b))) if c == d && a == b => Some(*c),
+            (Some(Type::ClassObject(c, a)), Some(Type::ClassObject(d, b))) if c == d && a == b => {
+                Some(*c)
+            }
+            _ => None,
+        };
+        match own_class.filter(|c| !self.has_no_subclass(*c)) {
+            Some(c) => {
+                let mut subst = subst.clone();
+                let mut mine_subst = mine_subst.clone();
+                let own = mine_subst.remove(&SELF_PARAM);
+                subst.remove(&SELF_PARAM);
+                let bound = own.map(|t| match t {
+                    Type::ClassObject(c, args) => Type::Class(c, args),
+                    t => t,
+                });
+                (Some((c, bound)), subst, mine_subst)
+            }
+            None => (None, subst.clone(), mine_subst.clone()),
+        }
+    }
+
+    /// Whether `m` is a valid override of `o`, their types seen through
+    /// `subst` (`o`'s) and `mine_subst` (`m`'s), and if not, the first
+    /// condition it fails (docs/01 §3): it keeps the names callers may
+    /// pass by keyword, its type parameters take what `o`'s do, it keeps
+    /// `o`'s defaults, takes `o`'s parameters each at least as wide and its
+    /// block, and returns within `o`'s result. The one decision of the
+    /// override pair (`Declarer::check_override_pair` reports it; a union
+    /// table's entry taking a member's call asks it, #1507).
+    pub fn override_fault(
+        &mut self,
+        m: MethodId,
+        o: MethodId,
+        subst: &HashMap<TypeParamId, Type>,
+        mine_subst: &HashMap<TypeParamId, Type>,
+    ) -> Option<OverrideFault> {
+        let (own, subst, mine_subst) = self.override_substs(subst, mine_subst);
+        let saved = match &own {
+            Some((_, bound)) => Some(std::mem::replace(&mut self.self_bound, bound.clone())),
+            None => None,
+        };
+        let (mi, oi) = (self.method(m).clone(), self.method(o).clone());
+        let fault = self.override_fault_in(&mi, &oi, &subst, &mine_subst);
+        if let Some(saved) = saved {
+            self.self_bound = saved;
+        }
+        fault
+    }
+
+    fn override_fault_in(
+        &self,
+        m: &MethodInfo,
+        om: &MethodInfo,
+        subst: &HashMap<TypeParamId, Type>,
+        mine_subst: &HashMap<TypeParamId, Type>,
+    ) -> Option<OverrideFault> {
+        let see = |t: &Type| {
+            if mine_subst.is_empty() {
+                t.clone()
+            } else {
+                t.subst(mine_subst)
+            }
+        };
+        let keyword =
+            |p: &ParamInfo| matches!(p.kind, ParamKind::KeywordOnly | ParamKind::KeywordRest);
+        let same_keyword = |p: &ParamInfo, q: &ParamInfo| {
+            p.kind == q.kind
+                && match p.kind {
+                    ParamKind::KeywordRest => true,
+                    ParamKind::KeywordOnly => p.name == q.name,
+                    _ => false,
+                }
+        };
+        let pairs: Vec<(&ParamInfo, &ParamInfo)> = om
+            .positional_params()
+            .into_iter()
+            .zip(m.positional_params())
+            .chain(
+                om.params
+                    .iter()
+                    .filter(|p| keyword(p))
+                    .filter_map(|p| Some((p, m.params.iter().find(|q| same_keyword(p, q))?))),
+            )
+            .collect();
+        // A parameter before `*` may be passed by keyword (`f(x: 3)`): an
+        // override keeps its name. (An operator's may not: it takes no
+        // keyword argument.)
+        let named = !quarz_syntax::positional_only_name(&m.name);
+        for (p, q) in om
+            .positional_params()
+            .into_iter()
+            .zip(m.positional_params())
+        {
+            if named && p.kind == ParamKind::Positional && p.name != q.name {
+                return Some(OverrideFault::Renamed {
+                    from: p.name.clone(),
+                    to: q.name.clone(),
+                });
+            }
+        }
+        // Its own type parameters take what the overridden method's do
+        // (as its parameters, contravariantly): each bound at least as
+        // wide, a lower bound at most as narrow.
+        if om.type_params.len() == m.type_params.len() {
+            for (p, q) in om.type_params.iter().zip(&m.type_params) {
+                let theirs: Vec<Type> = p.bounds.iter().map(|b| b.subst(subst)).collect();
+                // (A bound every type meets, `Object?`, narrows nothing.)
+                let top = self.nilable(Type::class(self.builtin.object));
+                let narrowed = q.bounds.iter().map(&see).find(|c| {
+                    !self.is_subtype(&top, c)
+                        && !theirs.iter().any(|b| b == c || self.is_subtype(b, c))
+                });
+                if let Some(bound) = narrowed {
+                    return Some(OverrideFault::BoundNarrowed {
+                        param: q.name.clone(),
+                        bound,
+                        theirs,
+                    });
+                }
+                let lower_narrowed = q.lower.as_ref().map(&see).filter(|l| {
+                    !p.lower
+                        .as_ref()
+                        .map(|pl| pl.subst(subst))
+                        .is_some_and(|pl| pl == *l || self.is_subtype(l, &pl))
+                });
+                if let Some(lower) = lower_narrowed {
+                    return Some(OverrideFault::LowerNarrowed {
+                        param: q.name.clone(),
+                        lower,
+                    });
+                }
+            }
+        }
+        // A default is kept: a call through the method it overrides may
+        // leave the argument out.
+        for (p, q) in &pairs {
+            if p.default.is_some() && q.default.is_none() {
+                return Some(OverrideFault::DefaultDropped {
+                    param: q.name.clone(),
+                });
+            }
+        }
+        for (p, q) in &pairs {
+            let (theirs, mine) = (p.ty.subst(subst), see(&q.ty));
+            if !self.is_subtype(&theirs, &mine) {
+                return Some(OverrideFault::Param {
+                    param: q.name.clone(),
+                    mine,
+                    theirs,
+                });
+            }
+        }
+        if let (Some((_, theirs)), Some((_, mine))) = (&om.block, &m.block) {
+            let theirs = theirs.subst(subst);
+            let mine = see(mine);
+            // (A block whose result is `Void` takes any: its result is
+            // dropped, as where one is given.)
+            let theirs = match (&theirs, &mine) {
+                (Type::Proc(r, ps, _, sh, kws), Type::Proc(_, _, v, _, _)) if **v == Type::Void => {
+                    Type::Proc(
+                        r.clone(),
+                        ps.clone(),
+                        Box::new(Type::Void),
+                        *sh,
+                        kws.clone(),
+                    )
+                }
+                _ => theirs,
+            };
+            if !self.is_subtype(&theirs, &mine) {
+                return Some(OverrideFault::Block { mine, theirs });
+            }
+            if om.block_optional && !m.block_optional {
+                return Some(OverrideFault::BlockRequired);
+            }
+        }
+        let theirs = om.ret.subst(subst);
+        let mine = see(&m.ret);
+        if !self.is_subtype(&mine, &theirs) {
+            return Some(OverrideFault::Result { mine, theirs });
+        }
+        None
+    }
+
     /// Whether method `m` replaces method `o` at run time, `o` being
     /// declared in ancestor `a` with `aargs` as `m`'s owner sees it: the
     /// one pairing rule of the override relation (#536 step 1; docs/01 §3).
@@ -8382,4 +8586,80 @@ mod std_group_tests {
         w.guard_new_method();
         w.group_std_modules(1);
     }
+}
+
+impl World {
+    /// The condition an override pair failed, in a few words: the note of
+    /// a union table's refusal (#1507), where the pair is no declared
+    /// override (`Declarer::check_override_pair` words the declared one).
+    pub fn override_fault_text(&self, fault: &OverrideFault) -> String {
+        match fault {
+            OverrideFault::Renamed { from, to } => {
+                format!("it names `{to}` the parameter callers may pass as `{from}:`")
+            }
+            OverrideFault::BoundNarrowed { param, bound, .. } => format!(
+                "it bounds its type parameter `{param}` by {}",
+                self.type_name(bound)
+            ),
+            OverrideFault::LowerNarrowed { param, lower } => format!(
+                "it gives its type parameter `{param}` the lower bound {}",
+                self.type_name(lower)
+            ),
+            OverrideFault::DefaultDropped { param } => {
+                format!("it has no default for `{param}`")
+            }
+            OverrideFault::Param {
+                param,
+                mine,
+                theirs,
+            } => format!(
+                "it takes {} for `{param}`, where {} is given",
+                self.type_name(mine),
+                self.type_name(theirs)
+            ),
+            OverrideFault::Block { mine, theirs } => format!(
+                "it takes a block of type {}, where one of type {} is given",
+                self.type_name(mine),
+                self.type_name(theirs)
+            ),
+            OverrideFault::BlockRequired => {
+                "it requires a block, which may be left out".to_string()
+            }
+            OverrideFault::Result { mine, theirs } => format!(
+                "it returns {}, where {} is expected",
+                self.type_name(mine),
+                self.type_name(theirs)
+            ),
+        }
+    }
+}
+
+/// The first condition of a valid override pair a method fails
+/// (`World::override_fault`, docs/01 §3).
+#[derive(Clone, Debug)]
+pub enum OverrideFault {
+    /// A parameter callers may pass by keyword, renamed.
+    Renamed { from: String, to: String },
+    /// A type parameter bounded more narrowly.
+    BoundNarrowed {
+        param: String,
+        bound: Type,
+        theirs: Vec<Type>,
+    },
+    /// A type parameter given a lower bound that admits less.
+    LowerNarrowed { param: String, lower: Type },
+    /// A default dropped.
+    DefaultDropped { param: String },
+    /// A parameter that does not take what the other's callers pass.
+    Param {
+        param: String,
+        mine: Type,
+        theirs: Type,
+    },
+    /// A block that does not take the other's callers' block.
+    Block { mine: Type, theirs: Type },
+    /// A block required where the other's may be left out.
+    BlockRequired,
+    /// A result not within the other's.
+    Result { mine: Type, theirs: Type },
 }
