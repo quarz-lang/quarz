@@ -1,0 +1,9 @@
+# expect: out of range: a block's parameters
+# A block may take fewer parameters than its method gives; the model's
+# block takes them all.
+class K
+  def two(&: (Int, Int) -> Int) -> Int
+    yield 10, 20
+  end
+end
+K.new.two { |a| a }

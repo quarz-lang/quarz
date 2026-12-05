@@ -438,7 +438,11 @@ stricter, not unsound.
   stays made); a guard follows the pattern's test and assignments. The
   tests read the subject again where the program reads it once: a
   `case` or match whose pattern or guard may assign its subject is out
-  of range. `case/in` is its arms' tests in
+  of range: one whose guard assigns it, and a `case/in` with a guard on
+  a local that any lambda (or kept block) of the method assigns, since a
+  guard's call may run one. That is wider than what the guards can
+  reach, on the safe side: the translator does not read what a call
+  runs (`targets/case_guard_lambda_assigns_subject.qz`). `case/in` is its arms' tests in
   order, `v => p` raises where `p`'s test fails, `v in p` is its test,
   and `x == V` (`!=`) with a variant `V` without data an `is_a?(V)` (out
   of range if the program defines `==` or `!=`). Without `else`, a closed subject (variants,
@@ -853,9 +857,12 @@ stricter, not unsound.
   `targets/block_capture_*.qz`). A kept block is a lambda, its locals
   new at each call.
   A block's parameter named like a local in scope hides it for Quarz
-  and is that local for the model: out of range, in a lambda's body as
-  outside one, where the names in scope are also those around the
-  lambda (quarz#1496, `targets/block_parameter_hides_in_*.qz`).
+  and is that local for the model: out of range, outside a lambda and
+  in a lambda's body, where the names in scope include those around
+  the lambda (quarz#1496, `targets/block_parameter_hides_in_*.qz`).
+  A block takes its method's parameters, all and positional: fewer, or
+  a `*rest`, is out of range for a program's method as for a built-in
+  (`targets/block_fewer_parameters.qz`, `targets/block_splat_parameter.qz`).
   Closures' stage C2 (pinned locals un-narrowed only once a lambda
   assigning them is made, design §15) is deferred until a program needs
   it: none in the corpus, the fixtures or the examples does.
@@ -865,7 +872,10 @@ stricter, not unsound.
   and calls the method, so the receiver's class's defaults are used (an
   override's are its own, docs/01 §3); `initialize`'s literal defaults
   are given at `new`. Out of range: other defaults of `initialize`, a
-  `super` leaving parameters, defaults in a method with a block.
+  `super` leaving parameters, defaults in a method with a block, and a
+  default that makes a lambda (or gives a kept block): it closes over
+  the method's parameters, which the wrapper's are not
+  (`targets/default_with_lambda.qz`).
   Keyword arguments: to a built-in call, each typed by the parameter of
   its name; to the program's method, given to the parameters of their
   names (a keyword-only parameter has its place, its name part of the
