@@ -316,6 +316,152 @@ that fixes it (`class IntBox < Box[Int]` with a default of type `T` in
 `Box`), where the Rust checker checks it once, in the declaring class:
 stricter, not unsound.
 
+## What an agreement means
+
+`conformance.sh` answers `agrees`, `disagrees` or `out of range` for a
+program the Rust checker accepts (a target may also expect `refused`).
+This section gathers what `agrees` claims and what it rests on. It adds
+nothing: each point is described, with its reasons, under Status, and
+the words in quotes below are where.
+
+**The claim.** `agrees` on a program says: the Rust checker accepts it,
+the translator read it into a program of the model without leaving its
+range, and the model's `check` accepts that program. By `run_sound`
+(proved, standard axioms only) the model's program never gets stuck:
+each read of a local or an immutable field gives a value of its
+annotation, the Rust checker's type, and each call finds a method (it
+may be an abstract method's stub, which raises). So the program at
+hand, as the translator read it, is safe.
+
+**What it does not claim.**
+
+- Nothing about a program the Rust checker refuses (it gives no tree),
+  so nothing about whether the checker refuses enough where its rule is
+  a modular obligation: a generic method's body for every argument, a
+  module's body for every class that may include it, code that cannot
+  run, that a concrete class implements its abstract methods,
+  visibility. A program breaking one of these goes wrong only when
+  extended ("What the conformance test shows, and what it cannot").
+- Nothing about values. In the model a built-in call answers any
+  value of its declared type (the oracle's choice), so no value a
+  program computes through one is claimed. `conformance --run`
+  evaluates the translated program with built-in calls answering
+  nothing, and `conformance.sh` uses it only to compare which method
+  runs in `chain/` and `order/`.
+- Nothing about a program `out of range`: the translator found a
+  construct, or a fact of the checker's, that the model does not have
+  as the run time has it, and printed the reason. `targets/` pins
+  programs for many of the reasons (a file's first line is the answer
+  expected).
+- `disagrees` is a bug of the Rust checker, a program the translator
+  should have put out of range, or a limit of the model. No program on
+  main disagrees (`known/` has none); one kind is known and in no
+  corpus, fixture or example ("Known disagreements that are the
+  model's limits": a class test of a type parameter's value).
+
+**The translator's invariants.** For a run-time test: each input of the
+decision whether the test may be made is the translation of one
+annotation of the Rust checker's, or the program is out of range. For
+every translation: one that replaces a call the checker resolved by a
+primitive of the model, or that decides something from a type, is right
+at the model's type of the operand, not only at the checker's. The
+mappings that are wider than the checker's types (`Class` and
+`Shareable` as `Object`, `Void` as `Nil`, `T & C` as `C`) are harmless
+in an annotation and out of range where a run could show them, in a
+test or a union call ("The mappings that lose something"). The line for
+a range cut (quarz#333): if a program breaking a rule can be written so
+that it goes wrong when run — which method runs, what a run-time test
+tests, what a built-in returns — the model sees what the checker saw
+or the program is out of range.
+
+**What is trusted, not proved.** An agreement rests on each of these.
+
+1. *The translator.* That `Conformance.lean` reads the tree as the run
+   time runs the program, for the constructs it takes. Tested, not
+   proved: the corpus must agree, and each program of `targets/` and
+   each tree changed by hand in `forged/` must get the answer its
+   first lines expect.
+2. *What the translator takes from the checker as given*, the model
+   checking only what follows from it: which method a call resolves
+   to, an extension's under `using` and the choice among overloads
+   included; a built-in method's type parameters, solved from the
+   call's result type; the types of the nodes the model has no rule
+   for; the built-in classes' declarations ("What the translator takes
+   from the Rust checker as given"); the classes a `rescue` clause
+   tests (`rescue_classes`, format 10: "A clause's classes are the
+   ones the checker resolved"); the shareable and capture rules
+   ("Without tasks").
+3. *Built-ins.* That each native gives a value of its declared result
+   type and each built-in taking a block calls it with values of the
+   block's declared parameter types (the run time checks the first
+   under `QUARZ_VERIFY`); that the list of the program's methods a
+   built-in may run (`==`, `hash`, `to_s`, `each`, `<=>`, …) is the
+   interpreter's, from which it was read ("What a built-in may run of
+   the program's"); and, where the model has no type for a built-in's
+   parameter, that the Rust checker checked the argument.
+4. *Arrays and tuples.* That an array literal has the Rust checker's
+   type and an index gives the declared element type (on a tuple with
+   a literal index that member: the translator's own rule); that one
+   test stands for the run time's two, which holds when the checker's
+   `is_subtype` and `may_be_of_class` are right; and that the type an
+   array is known by stands for what it holds (`lake exe elements`
+   backs the last, answer by answer).
+5. *The order of the ancestors and a union call's table* (`ancestors`,
+   `union_calls`). `tests/tree.rs` compares `ancestors` with the run
+   time's order for each shape of includes; `conformance.sh` evaluates
+   each `# run:` expression of the programs in `order/` and `chain/`
+   with `quarz` and with the model and compares what is printed, which
+   tells the method that ran; a forged table (entries exchanged,
+   reversed, one dropped) does not agree: it disagrees or is out of
+   range. Checked there, trusted elsewhere to be the same computation.
+6. *Native comparison.* The classes compared natively are the standard
+   library's and their ranges answer any value (`conformance.sh`
+   compares the list with std's and runs `ranges/`).
+7. *The cover of a `case`* (`covering_cases`, format 12: the checker's
+   record of its own verdict, `Output::covering_cases`). Read only to
+   end the chain in `absurd`, which the model accepts only where its
+   own narrowing leaves nothing: a record that claims a cover the
+   model does not find is refused. Nothing is trusted beyond the tree
+   being the checker's.
+8. *The override pairs* (`overrides`, format 13:
+   `World::dispatch_pairs_over`, over the override table and the
+   include pairs the lowering ships). Trusted: the rows are all the
+   pairs the run time dispatches as overrides among the program's
+   methods, an abstract method's dispatch apart. One-sided: a row can
+   only take a program out of range (an override of other parameters);
+   a tree without the field is out of range, but one with rows taken
+   out loses the check and nothing in the translator notices.
+9. *The witness record* (`witnesses`, format 14:
+   `World::witness_record`, which the lowering ships). Trusted: the
+   record is what the run time dispatches a module's abstract method's
+   calls by. Each row is checked against the model's lookup and
+   changes nothing in the model; and the record must be whole: a class
+   with a stub of the name in its chain and no row, or a tree without
+   the field, is out of range.
+
+`tree.rs` derives none of the records 7 to 9: it prints what the
+checker's own function or record gives, filtered to the program's
+files.
+
+**Cut wider than needed.** Programs out of range because the rule is
+by a type, a name or the whole program and not by what the program
+does with it (those of the last two items agreed before their rule);
+each could be brought back in:
+
+- the override pairs' check (`overloads of N: an override of other
+  parameters`) is by program, not by call;
+- a class test of a value typed a class's object where the branch does
+  not use the narrowed value, of a `Type[C]` of a program's class, of a
+  local declared `Object` that was assigned a class's object
+  (quarz#1537);
+- an abstract class without a witness that has another overload of the
+  name (`targets/witness_none_beside_overload.qz`).
+
+And `x.class`: once `class` is typed `Type[Self]` (quarz#427) every
+`x.class` not typed `Class` leaves the range, where today it agrees; a
+generated method per class giving its class's object would bring those
+in.
+
 ## Status
 
 - `run_sound` (Soundness.lean) is proved: a program `Program.check`
