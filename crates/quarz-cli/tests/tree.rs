@@ -53,7 +53,7 @@ fn a_narrowed_read_has_the_narrowed_type() {
         "def f(x: Int?) -> Int\n  if x\n    x + 1\n  else\n    0\n  end\nend\np f(1)\n",
     );
     assert!(ok);
-    assert_eq!(v["format"], 13);
+    assert_eq!(v["format"], 14);
     let mut all = Vec::new();
     nodes(&v["definitions"], &mut all);
     let int = class_id(&v, "Int");
@@ -317,13 +317,28 @@ end
 extension P
   include Ex
 end
+module Req
+  abstract def req -> Int
+end
+class Up
+  def req -> Int = 4
+end
+class Down < Up
+  include Req
+end
+class Other
+end
+extension Other
+  include Req
+  def req -> Int = 5
+end
 def cov(x: Int | String) -> Int
   case x
   when Int then 1
   when String then 2
   end
 end
-p G.new(P.new, P.new).b1 + P.new.ex + cov(1)
+p G.new(P.new, P.new).b1 + P.new.ex + Down.new.req + Other.new.req + cov(1)
 ",
     )
     .unwrap();
@@ -349,6 +364,111 @@ p G.new(P.new, P.new).b1 + P.new.ex + cov(1)
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(off, cold);
     assert_eq!(off, warm);
+}
+
+/// The witness record's rows for a program's module: the method that runs
+/// for an abstract method on each conforming class's values, where the
+/// declaration is in front of it (a superclass's method, by type too), a
+/// subclass's own below, the module's own overload of a wider parameter,
+/// an extension's method for its own conformance, an inheriting
+/// subclass's, and none for an abstract class without one.
+#[test]
+fn the_witnesses_are_the_methods_that_run() {
+    let (ok, out, v) = tree(
+        "witnesses",
+        "module M
+  abstract def who(x: Int) -> Int
+end
+class P
+  def who(x: Int | String) -> Int = 1
+end
+class C < P
+  include M
+end
+class D < C
+  override def who(x: Int) -> Int = 2
+end
+module W
+  abstract def who(x: Int) -> Int
+  def who(x: Int | String) -> Int = 3
+end
+class E
+  include W
+end
+class F
+end
+extension F
+  include M
+  def who(x: Int) -> Int = 4
+end
+class D2 < C
+end
+abstract class A
+  include M
+end
+puts C.new.who(1) + D.new.who(1) + E.new.who(1) + F.new.who(1) + D2.new.who(1)
+",
+    );
+    assert!(ok, "{out}");
+    let class = |name: &str| {
+        v["classes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == name)
+            .unwrap_or_else(|| panic!("no class {name}"))["id"]
+            .clone()
+    };
+    let method = |id: &Value| {
+        v["methods"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| &m["id"] == id)
+            .unwrap_or_else(|| panic!("no method {id}"))
+    };
+    // (class, the requirement's module) -> the witness's owner, whether
+    // the witness is a class's own method (not an extension's), and
+    // whether the conformance is the class's own.
+    let row = |c: &str, module: &str| {
+        let rows: Vec<&Value> = v["witnesses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|w| {
+                w["class"] == class(c) && method(&w["requirement"])["owner"] == class(module)
+            })
+            .collect();
+        assert_eq!(rows.len(), 1, "{c} {module}: {rows:?}");
+        let w = method(&rows[0]["witness"]);
+        assert_eq!(method(&rows[0]["requirement"])["abstract"], true);
+        assert_eq!(w["abstract"], false, "{w}");
+        (
+            w["owner"].clone(),
+            w["extension"].is_null(),
+            rows[0]["extension"].is_null(),
+        )
+    };
+    assert_eq!(row("C", "M"), (class("P"), true, true));
+    assert_eq!(row("D", "M"), (class("D"), true, true));
+    assert_eq!(row("E", "W"), (class("W"), true, true));
+    assert_eq!(row("F", "M"), (class("F"), false, false));
+    // A subclass that only inherits has its own row, of the same method;
+    // an abstract class with no implementation has a row with none.
+    assert_eq!(row("D2", "M"), (class("P"), true, true));
+    let none: Vec<&Value> = v["witnesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|w| w["class"] == class("A"))
+        .collect();
+    assert_eq!(none.len(), 1, "{none:?}");
+    assert!(none[0]["witness"].is_null(), "{none:?}");
+    // (Only the units' requirements: none of the prelude's modules.)
+    assert!(v["witnesses"].as_array().unwrap().iter().all(|w| {
+        let o = &method(&w["requirement"])["owner"];
+        *o == class("M") || *o == class("W")
+    }));
 }
 
 /// The overrides the run time dispatches by: a subclass's method over
@@ -655,7 +775,7 @@ fn a_union_calls_table_is_in_the_order_it_is_tested() {
         "class P[T]\nend\nclass Q < P[Int]\nend\nclass Other\nend\nextension P[T]\n  def g -> Int = 1\nend\nextension Q\n  def g -> Int = 2\nend\nextension Other\n  def g -> Int = 3\nend\ndef f(x: Other | P[String] | Q) -> Int = x.g\nputs f(Other.new)\n",
     );
     assert!(ok, "{out}");
-    assert_eq!(v["format"], 13);
+    assert_eq!(v["format"], 14);
     let mut all = Vec::new();
     nodes(&v["definitions"], &mut all);
     let id = all
@@ -706,7 +826,7 @@ fn an_extension_says_the_module_that_declares_it() {
         "module X\n  def x -> Int = 1\nend\nclass C\nend\nextension C\n  include X\nend\nmodule Sc\n  module Y\n    def y -> Int = 2\n  end\n  extension C\n    include Y\n  end\nend\nusing Sc\nputs C.new.x + C.new.y\n",
     );
     assert!(ok, "{out}");
-    assert_eq!(v["format"], 13);
+    assert_eq!(v["format"], 14);
     let class = |name: &str| {
         v["classes"]
             .as_array()
@@ -757,7 +877,7 @@ fn a_rescue_clause_has_the_classes_the_checker_resolved() {
         "class Foo < StandardError\nend\nmodule M\n  type Foo = ArgumentError\n  class C\n    def go -> Int\n      begin\n        raise ArgumentError, \"a\"\n      rescue Foo\n        1\n      end\n    end\n    def bare -> Int\n      begin\n        2\n      rescue\n        3\n      end\n    end\n  end\nend\nputs M::C.new.go\n",
     );
     assert!(ok, "{out}");
-    assert_eq!(v["format"], 13);
+    assert_eq!(v["format"], 14);
     fn rescues<'a>(v: &'a Value, out: &mut Vec<&'a Value>) {
         match v {
             Value::Object(o) => {

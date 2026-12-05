@@ -30,7 +30,7 @@ use quarz_types::world::{ClassInfo, TypeParamInfo, View, World};
 use quarz_types::Checked;
 
 /// The version of the format, bumped when it changes.
-const FORMAT: u32 = 13;
+const FORMAT: u32 = 14;
 
 /// An AST node as JSON, a block's implicit `it` (docs/01 §9) shown as the
 /// parameter it is.
@@ -263,6 +263,7 @@ pub fn tree(checked: &Checked) -> Value {
         "union_conflicts": union_conflicts,
         "covering_cases": covering_cases,
         "overrides": overrides(world, &files),
+        "witnesses": witnesses(world, &files),
         "rescue_classes": rescue_classes,
         "const_targets": const_targets,
         "classes": classes(world),
@@ -302,6 +303,21 @@ fn overrides(world: &World, files: &[u32]) -> Vec<Value> {
                 "extension": p.ext,
             })
         })
+        .collect()
+}
+
+/// The witness record's rows (`World::witness_record`, which the lowering
+/// ships to the run time) for the abstract methods the units declare in
+/// their modules: for a class (an abstract one too) that conforms to the
+/// module, the method that runs for the requirement on its values
+/// (`null`: none),
+/// and the extension whose conformance it is (`null`: the class's own).
+fn witnesses(world: &World, files: &[u32]) -> Vec<Value> {
+    world
+        .witness_record()
+        .into_iter()
+        .filter(|(_, r, _, _)| files.contains(&world.method(*r).file))
+        .map(|(c, r, w, e)| json!({ "class": c, "requirement": r, "witness": w, "extension": e }))
         .collect()
 }
 

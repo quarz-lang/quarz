@@ -751,17 +751,56 @@ stricter, not unsound.
   the class's `ancestors` does not list is out of range. Where two top-level extensions of a
   class each include a module with a method, the tree's order decides
   (the first declared, quarz#1454). An abstract method is a method that
-  raises in the model, and an agreement says nothing of which method
-  runs for it: the checker decides that by type (`World::own_witness`),
-  the model by its lookup of the overload's name. Three shapes are
-  known where the model reaches the stub and Quarz runs a method
-  (quarz#1456): a module's abstract method declared in front of an
-  implementation farther up (through an extension's include as through
-  a class's own); a module's own method of a wider parameter type
-  beside its abstract one; an accessor as the implementation when the
-  name is overloaded elsewhere in the program. The stub has the
-  abstract method's signature, so the types the model checks callers
-  against are the ones Quarz uses.
+  raises in the model (its stub). Which method runs for a module's
+  abstract method on a class's values is the checker's decision, by
+  type (the witness record, `World::witness_record`, which the lowering
+  ships to the run time); the tree gives it (`witnesses`, format 14:
+  for each class, abstract ones too, and each abstract method of a
+  program's module it conforms to, the method that runs or none, and
+  the extension whose conformance it is), and the translator asks the
+  model's own `Program.lookup` for the abstract method's name from the
+  class: it must find that method. The translator changes nothing for
+  it: the record is only checked against the lookup. Where the lookup
+  finds an abstract method's stub in a copy of a program's module
+  first (the declaration in front of an implementation farther up,
+  which the run time skips: quarz#1456), the program is out of range
+  (`an abstract method N in front of the method that runs`:
+  `targets/witness_above.qz`, `targets/witness_narrower_result.qz`,
+  the seven shapes of `targets/abstract_before_implementation.qz`);
+  where it finds anything else, too (`a witness of N the model's
+  lookup does not find`): the module's own method of a wider parameter
+  type (`targets/witness_wider_overload.qz`), a method of another
+  signature taking the calls by type (`targets/witness_by_type.qz`:
+  another overload's name in the model). The record must be whole: a
+  class with a stub of a name in its chain and no row for it is out of
+  range (`a class without a row of the witness record for N`; by class
+  and name: two requirements of one name ask the same lookup). A row
+  without a witness (an abstract class with no implementation: the
+  stub answers) is taken only where no method with a body of the name,
+  of any overload, is in the class's chain in the model; else it is
+  out of range (`a class without a witness of N that has a method N`):
+  the checker prints no such row for a class that has an
+  implementation of the requirement's signature. Nothing but the row
+  and the model's program is asked there, so an abstract class whose
+  only method of the name is another overload, which has such a row
+  rightly, is out of range too
+  (`targets/witness_none_beside_overload.qz`; it agreed before, with
+  the run time's value). A row's `extension` is not read: it changes nothing the
+  model has. An accessor of a name the program overloads is out of
+  range wherever it is (`targets/witness_accessor_overloaded.qz`, and
+  for an abstract class's method, which has no row,
+  `targets/abstract_class_accessor_overloaded.qz`): it keeps its plain
+  name in the model, its calls an overload's. Forged records
+  (`forged/witness_*.qz`): none; a row naming the abstract method
+  itself, another class's method of the name, or another class; a
+  class's rows missing; every row without its witness; every row twice
+  (the same facts: `agrees`). Trusted: the record is what the run time
+  dispatches by. An abstract class's own abstract methods have no rows
+  (the override chain decides them, as the model's lookup does).
+  Dropping the stub that is in front, so that these programs come into
+  range, was tried and given up: each of three reviews forged a record
+  that made the model drop or keep a stub the run time does not, and
+  what checked the record grew with each.
   `xs == nil` of an array narrows nothing (a class atom is not final),
   stricter than the Rust checker.
   `Kernel.name(args)` is the built-in function, as `name(args)` on the
