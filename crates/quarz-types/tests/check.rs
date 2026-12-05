@@ -6272,7 +6272,13 @@ fn clamp_gives_the_receiver_or_a_bound() {
     ok("x: Float = 2.5.clamp(1.0..2.0)");
     err(
         "p 2.5.clamp(1..2)",
-        "no overload of `clamp` on Float matches",
+        "`U <: T`: `Int` is not a `Float` (write the bounds as `Float` literals: `1.0..2.0`)",
+    );
+    // (Only for literals: a range of `Int` values gets no such advice.)
+    let errors = diagnostics("lo = 1\nhi = 2\np 2.5.clamp(lo..hi)");
+    assert!(
+        !errors.iter().any(|e| e.contains("`Float` literals")),
+        "{errors:?}"
     );
     // A class's own `clamp(range:)` overrides it with the same generic
     // signature; a concrete one does not, and says so.
@@ -9507,7 +9513,7 @@ fn one_classs_methods_found_by_different_checks() {
     err("class P[T]\n  var @v: T\n  def initialize(@v: T); end\n  def [](x: Object) -> String = \"obj\"\n  def [](x: T) -> String\n    @v = x\n    \"t\"\n  end\n  def v -> T = @v\nend\nclass A1\n  def initialize; end\n  def go(&: (String, Int) -> String) -> String = yield \"abc\", 1\nend\nclass B1\n  def initialize; end\n  def go(&: (String, Range[Int]) -> String) -> String = yield \"abc\", (0..1)\nend\n\nclass C1\n  @p: P[Int] | P[String]\n  def initialize(@p: P[Int] | P[String]); end\n  def go(&: (P[Int] | P[String], Int) -> String) -> String = yield @p, 1\nend\ndef f(w: A1 | B1 | C1) -> String = w.go { |x, k| x[k] }\n\n", refused);
     err("class P[T]\n  var @v: T\n  def initialize(@v: T); end\n  def [](x: T) -> String\n    @v = x\n    \"t\"\n  end\n  def [](x: Object) -> String = \"obj\"\n  def v -> T = @v\nend\nclass A1\n  def initialize; end\n  def go(&: (String, Int) -> String) -> String = yield \"abc\", 1\nend\nclass B1\n  def initialize; end\n  def go(&: (String, Range[Int]) -> String) -> String = yield \"abc\", (0..1)\nend\n\nclass C1\n  @p: P[Int] | P[String]\n  def initialize(@p: P[Int] | P[String]); end\n  def go(&: (P[Int] | P[String], Int) -> String) -> String = yield @p, 1\nend\ndef f(w: A1 | B1 | C1) -> String = w.go { |x, k| x[k] }\n\n", refused);
     // A user `clamp` beside `Comparable`'s native one, for one class.
-    err("class Tm\n  include Comparable[Tm]\n  var @n: Int = 3\n  def n -> Int = @n\n  def <=>(o: Tm) -> Int = @n <=> o.n\n  def clamp(lo: String) -> String = \"str:\" + lo\nend\ndef pk(i: Int) -> Array[Range[Tm]] | Array[String] = i > 0 ? [(Tm.new..Tm.new)] : [\"s\"]\nt = Tm.new\npk(0).each { |x| p(t.clamp(x).class.name) }\npk(1).each { |x| p(t.clamp(x).class.name) }\n", refused);
+    err("class Tm\n  include Comparable[Tm]\n  var @n: Int = 3\n  def n -> Int = @n\n  def <=>(o: Tm) -> Int = @n <=> o.n\n  def clamp(lo: String, hi: String = \"\") -> String = \"str:\" + lo\nend\ndef pk(i: Int) -> Array[Range[Tm]] | Array[String] = i > 0 ? [(Tm.new..Tm.new)] : [\"s\"]\nt = Tm.new\npk(0).each { |x| p(t.clamp(x).class.name) }\npk(1).each { |x| p(t.clamp(x).class.name) }\n", refused);
     // `String#%`'s two natives, each serving its own overload only (main
     // failed with "`String#%(args: Array[Object])` given Int").
     err("def pk(i: Int) -> Array[Int] | Array[Array[Int]]\n  a: Array[Int] = [7]\n  b: Array[Array[Int]] = [[1, 2]]\n  i == 0 ? a : b\nend\npk(0).each { |x| p(\"<%s>\" % x) }\n", refused);

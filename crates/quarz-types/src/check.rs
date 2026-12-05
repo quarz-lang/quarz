@@ -2036,6 +2036,29 @@ impl Checker {
         self.env.file = saved_file;
     }
 
+    /// Whether `e` is an integer literal, or a range or array literal of
+    /// them (`1`, `1..2`, `[1, 2]`): what typed `Int` where a `Float` was
+    /// meant (the hint for #1532's literals).
+    fn int_literals_only(e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Int(_) => true,
+            ExprKind::Range { lo, hi, .. } => {
+                [lo, hi]
+                    .into_iter()
+                    .flatten()
+                    .all(|x| Self::int_literals_only(x))
+                    && (lo.is_some() || hi.is_some())
+            }
+            ExprKind::Array(items) => {
+                !items.is_empty()
+                    && items
+                        .iter()
+                        .all(|a| matches!(a, Arg::Positional(x) if Self::int_literals_only(x)))
+            }
+            _ => false,
+        }
+    }
+
     /// Class `cid`'s own instance type, at its own type parameters
     /// (`Span[T]` in `Span`): what `Self` is below.
     fn own_instance(&self, cid: ClassId) -> Type {
@@ -16785,8 +16808,24 @@ impl Checker {
                             if !fits {
                                 ok = false;
                                 let note = self.bound_note();
-                                bound_why
-                                    .push(self.bound_failure(&tp.name, declared, &rt, &b, &note));
+                                let mut why =
+                                    self.bound_failure(&tp.name, declared, &rt, &b, &note);
+                                // (Integer literals met a `Float` bound: `U`
+                                // is the literals' own type, #1532.)
+                                if self.resolve(&rt) == self.world.int()
+                                    && self.resolve(&b) == self.world.float()
+                                    && call.args.iter().any(|a| match a {
+                                        Arg::Positional(e) | Arg::Keyword { value: e, .. } => {
+                                            Self::int_literals_only(e)
+                                        }
+                                        _ => false,
+                                    })
+                                {
+                                    why.push_str(
+                                        " (write the bounds as `Float` literals: `1.0..2.0`)",
+                                    );
+                                }
+                                bound_why.push(why);
                                 self.error(
                                     format!(
                                         "type argument {} for `{}` does not satisfy the bound {}{}",
