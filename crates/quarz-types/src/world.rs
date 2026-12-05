@@ -1803,12 +1803,15 @@ impl World {
     /// conflict (a)): every one of that name and a native, none an
     /// extension's, of one owner and one `native_key` that is not an
     /// overload's own (`quarz_ir::OVERLOAD_KEYS`), and no method of the
-    /// name on the owner or an extension of it that is not such a native.
+    /// name on the owner that is not such a native. (An extension of the
+    /// owner defining the name is no matter: the native is called as a
+    /// method, never by name, #1450; a check that chose the extension's
+    /// method is not one of `methods`' natives.)
     /// The native tells the overloads apart from the values' classes or
     /// contents, which `quarz-cli`'s `builtins.rs` guards (#1339); the
     /// first found is the one named (the result check accepts the union
     /// of the overloads' results, `RtMethod::result_union`). `None` for
-    /// anything else, which stays a call by name. The lowering calls it
+    /// anything else, which the checker refuses (#1450). The lowering calls it
     /// (#1333's conflict (a)) and #1344's rule reads "the same method" by
     /// it: two overloads of one native are one method there.
     pub fn one_native(&self, name: &str, methods: &[MethodId]) -> Option<MethodId> {
@@ -1850,11 +1853,7 @@ impl World {
         let others_native = table
             .get(&name)
             .is_none_or(|ms| ms.iter().all(|m| native_here(*m)));
-        let extended = self
-            .extensions
-            .iter()
-            .any(|e| e.target == owner && e.methods.contains_key(&name));
-        (others_native && !extended).then_some(first)
+        others_native.then_some(first)
     }
 
     /// Whether one class may be both `c` and `d`, at the level of classes

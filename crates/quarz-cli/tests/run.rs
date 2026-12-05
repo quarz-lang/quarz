@@ -270,10 +270,9 @@ fn run_with_env(name: &str, src: &str, env: &[(&str, &str)]) -> (i32, String, St
 /// variable nothing is written. A dead call (`x && x.abs` with `x`
 /// narrowed to `Nil`), its `&:name` and its block are dead contexts.
 /// #1333's conflict (a): checks that found overloads of one native call
-/// that native: no call by name is left (`strict` accepts it). Where one
-/// of them is not such a native (an extension's overload of the name),
-/// the call is refused when checked (#1450: a lookup by name would try the
-/// extension's `+` first, by arity).
+/// that native: no call by name is left (`strict` accepts it), an
+/// extension of the owner defining the name too, which no check chose
+/// (#1450: the native is called, never by name).
 #[test]
 fn overloads_of_one_native_are_called_as_that_native() {
     let pk = "def pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [3, 2] : [1.5]\n";
@@ -292,14 +291,18 @@ fn overloads_of_one_native_are_called_as_that_native() {
         (0, "10\n5.5\n9\n4.5\n8.5\n4.0\n"),
         "{err}"
     );
-    let (code, _, err) = run_with_env(
+    let (code, out, err) = run_with_env(
         "one-native-extended",
         &format!("extension Int\n  def +(o: String) -> String = \"s\"\nend\n{pk}{body}"),
-        &[("QUARZ_BY_NAME", "strict"), ("QUARZ_NO_CACHE", "1")],
+        &[
+            ("QUARZ_BY_NAME", "strict"),
+            ("QUARZ_NO_CACHE", "1"),
+            ("QUARZ_VERIFY", "1"),
+        ],
     );
-    assert_eq!(code, 1, "{err}");
-    assert!(
-        err.contains("cannot tell at run time which `+` to call on Int"),
+    assert_eq!(
+        (code, out.as_str()),
+        (0, "10\n5.5\n9\n4.5\n8.5\n4.0\n"),
         "{err}"
     );
 }

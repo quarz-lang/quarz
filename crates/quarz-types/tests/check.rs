@@ -8743,6 +8743,12 @@ fn one_classs_methods_found_by_different_checks() {
     // `String#%`'s two natives, each serving its own overload only (main
     // failed with "`String#%(args: Array[Object])` given Int").
     err("def pk(i: Int) -> Array[Int] | Array[Array[Int]]\n  a: Array[Int] = [7]\n  b: Array[Array[Int]] = [[1, 2]]\n  i == 0 ? a : b\nend\npk(0).each { |x| p(\"<%s>\" % x) }\n", refused);
+    // An extension of the owner defining the name, which no check chose
+    // (#1501's review, u01): the overloads are still one native, accepted.
+    ok("module Shout\n  extension Int\n    def +(o: String) -> String = \"ext:\" + o\n  end\nend\ndef pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [3, 2] : [1.5]\n[0, 1].each { |i| pk(i).each { |k| p(1 + k) } }\ndef g -> String\n  using Shout\n  1 + \"x\"\nend\nputs g\n");
+    // An extension's `+` that one check chose, beside `Int`'s natives:
+    // refused.
+    err("extension Int\n  def +(o: String) -> String = \"e\"\nend\ndef pk(i: Int) -> Array[Int] | Array[String] = i > 0 ? [3] : [\"s\"]\npk(0).each { |x| p(1 + x) }\n", refused);
     // Overloads of one native: one entry, accepted.
     ok("def fl(i: Int) -> Array[[Float, Int]] | Array[[Float, Float]]\n  a: Array[[Float, Int]] = [[1.5, 2]]\n  b: Array[[Float, Float]] = [[1.5, 2.5]]\n  i == 0 ? a : b\nend\nfl(0).each { |t| p(t[0] + t[1]) }\n");
 }

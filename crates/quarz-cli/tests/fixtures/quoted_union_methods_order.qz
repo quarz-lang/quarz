@@ -1,0 +1,53 @@
+# The methods a quoted union call lists (`Meta::Expr::Call`'s `methods`):
+# its table's, in the order the run time tests them (docs/14 §6),
+# whatever order the checks found them in; for overloads of one native
+# merged into one entry, the overloads the checks found (#1450; #1501's
+# review, q01).
+module Speaker
+  def speak -> String = "..."
+end
+class Cat
+  include Speaker
+  def initialize; end
+  override def speak -> String = "meow"
+end
+class Dog
+  def initialize; end
+  def speak -> String = "woof"
+end
+class Hd
+  var @f: Float = 0.5
+  def initialize; end
+  def f -> Float = @f
+  def f=(v: Float) -> Float
+    @f = v
+  end
+end
+class Rel
+  def initialize; end
+  def sc(&f: Quoted[(Speaker | Dog | Cat) -> Object]) -> Meta::Expr = f.expr
+  def cs(&f: Quoted[(Cat | Dog | Speaker) -> Object]) -> Meta::Expr = f.expr
+  def nums(&f: Quoted[(Array[Int] | Array[Float], Hd) -> Object]) -> Meta::Expr = f.expr
+  def strs(&f: Quoted[(Array[Int] | Array[Range[Int]], String) -> Object]) -> Meta::Expr = f.expr
+end
+def ref(m: Meta::MethodRef) -> String
+  ext = m.extension
+  "#{m.owner.name}#{m.singleton ? "." : "#"}#{m.name}[#{m.index}]#{ext ? " (#{ext.name})" : ""}"
+end
+def calls(e: Meta::Expr) -> Array[String]
+  case e
+  in Meta::Expr::Call(recv: r, method: m, methods: ms, args: a, block: b)
+    mine = ["#{ref(m)} <- #{ms.size}: #{ms.map { |x| ref(x) }.join(", ")}"]
+    (r ? calls(r) : []) + a.flat_map { |x| calls(x) } + (b ? calls(b) : []) + mine
+  in Meta::Expr::Block(body: b) then b.flat_map { |x| calls(x) }
+  in Meta::Expr::Not(operand: o) then calls(o)
+  else []
+  end
+end
+r = Rel.new
+puts calls(r.sc { |x| x.speak })
+puts calls(r.cs { |x| x.speak })
+puts calls(r.nums { |xs, h| xs.map { |v| 1 + v } })
+puts calls(r.nums { |xs, h| xs.map { |v| 1.5 * v } })
+puts calls(r.strs { |xs, s| xs.map { |v| s[v] } })
+puts calls(r.nums { |xs, h| xs.map { |v| h.f } })
