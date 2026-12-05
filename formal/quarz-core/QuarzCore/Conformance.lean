@@ -1191,6 +1191,12 @@ structure Scopes where
   one cell each, which every run assigns (quarz#1494). A lambda that
   reads or assigns one is out of range. -/
   perRun : List String := []
+  /-- In a lambda: the names in scope where it is made (the method's, the
+  blocks', the lambdas' around it), which its body reads and assigns as
+  the same locals. A parameter of a block in the lambda named like one
+  is another local for the Rust checker, hiding it, and the same one
+  for the model (quarz#1496): out of range, as outside a lambda. -/
+  around : List String := []
 
 /-- Out of range: a name that is two locals for the Rust checker and one
 for the model, which declares a name once per method (docs/02 §6: a
@@ -1215,7 +1221,8 @@ partial def scopeWalk (inBlock : Bool) (e : Expr) : StateT Scopes M Unit := do
     walk r; for a in as do walk a
     let st ← get
     for p in ps do
-      if st.method.contains p || st.cur.contains p || st.blockLocals.contains p then
+      if st.method.contains p || st.cur.contains p || st.blockLocals.contains p
+          || st.around.contains p then
         throw s!"{p}: a block parameter named like another local"
     set { st with params := st.params ++ ps, cur := st.cur ++ ps }
     scopeWalk true b
@@ -1241,7 +1248,7 @@ partial def scopeWalk (inBlock : Bool) (e : Expr) : StateT Scopes M Unit := do
     let closed := (st.blockLocals ++ st.params).filter fun x => !st.cur.contains x && !st.method.contains x
     let ((), inner) ← (scopeWalk false b).run
       { method := ps.map (·.1), blockLocals := closed, lambdaLocals := st.lambdaLocals,
-        perRun := st.perRun ++ st.cur }
+        perRun := st.perRun ++ st.cur, around := st.around ++ st.method ++ st.cur }
     set { st with lambdaLocals := (st.lambdaLocals ++ mine ++ inner.lambdaLocals).eraseDups }
   | .callProc f as => walk f; for a in as do walk a
   | .rescue b x h els =>

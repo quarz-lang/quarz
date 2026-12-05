@@ -1,0 +1,12 @@
+# expect: out of range: x: a block parameter named like another local
+# As block_parameter_hides_in_lambda.qz, the block in a kept block, and
+# the name a parameter of the method (quarz#1496).
+class K
+  def give(v: Int, &: (Int) -> Int) -> Int = yield v
+  def keep(&blk: (Int) -> Int) -> Int = blk.call(0)
+  def m(x: Int) -> Int
+    keep { |q| give(99) { |x| 5 } }
+    x
+  end
+end
+K.new.m(1)

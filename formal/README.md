@@ -852,6 +852,10 @@ stricter, not unsound.
   another run's value, and is out of range (quarz#1494,
   `targets/block_capture_*.qz`). A kept block is a lambda, its locals
   new at each call.
+  A block's parameter named like a local in scope hides it for Quarz
+  and is that local for the model: out of range, in a lambda's body as
+  outside one, where the names in scope are also those around the
+  lambda (quarz#1496, `targets/block_parameter_hides_in_*.qz`).
   Closures' stage C2 (pinned locals un-narrowed only once a lambda
   assigning them is made, design §15) is deferred until a program needs
   it: none in the corpus, the fixtures or the examples does.
