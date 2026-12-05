@@ -557,7 +557,61 @@ fn no_field_is_assigned_once_the_object_may_have_left_initialize() {
     ] {
         ok(&class(body));
     }
-    ok("class C\n  @x: Int?\n  def initialize(&: () -> Int)\n    @x = 1\n    yield\n    @x = 2\n  end\nend\np(C.new { 1 })");
+    // `yield`, and a use of the block parameter: the block may be a
+    // subclass's `super` block, written in its `initialize` (decided
+    // 2026-12-05). The error says to assign the fields before it.
+    let errors = diagnostics(
+        "class C\n  @x: Int?\n  def initialize(&: () -> Int)\n    yield\n    @x = 1\n  end\nend\np(C.new { 1 })",
+    );
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].contains("assign every field before the block runs"),
+        "{errors:?}"
+    );
+    err(
+        "class C\n  @x: Int?\n  def initialize(&blk: () -> Int)\n    @x = 1\n    blk.call\n    @x = 2\n  end\nend\np(C.new { 1 })",
+        "field `@x` is assigned after the object may have left `initialize`",
+    );
+    ok("class C\n  var @x: Int?\n  def initialize(&: () -> Int)\n    @x = 1\n    yield\n    @x = 2\n  end\nend\np(C.new { 1 })");
+    // `super` once the object may have left: the parent assigns the
+    // inherited fields then (decided 2026-12-05); on the other branch
+    // only, or first, it may.
+    let sub = |body: &str| {
+        format!(
+            "class B\n  @y: Int?\n  def initialize; @y = 1; end\nend\nclass S < B\n  @z: Int?\n  def initialize(c: Bool)\n    @z = 1\n{body}  end\n  def helper -> Int = 1\nend\np S.new(true)"
+        )
+    };
+    let after = "`super` assigns the inherited fields after the object may have left `initialize`";
+    err(&sub("    helper\n    super\n"), after);
+    err(&sub("    helper if c\n    super\n"), after);
+    err(
+        &sub("    t = Task.spawn { helper }\n    super\n    t.await\n"),
+        after,
+    );
+    ok(&sub(
+        "    if c\n      helper\n    else\n      super\n    end\n",
+    ));
+    ok(&sub("    super\n    helper\n    p self\n"));
+    ok("class B\n  var @y: Int?\n  def initialize; @y = 1; end\nend\nclass S < B\n  @z: Int?\n  def initialize\n    @z = 1\n    helper\n    super\n  end\n  def helper -> Int = 1\nend\np S.new");
+    // The keyword form of `instance_exec` on the implicit receiver.
+    err(
+        "class C\n  @x: Int | String\n  def initialize(f: C.(*, k: Int) -> C)\n    @x = 10\n    me = instance_exec(k: 1, &f)\n    p me.go { @x = \"s\" }\n  end\n  def go(&: () -> Void) -> Int = 0\nend",
+        "field `@x` is assigned after the object may have left `initialize`",
+    );
+    // `retry` runs the rescue clause again after a leave in it.
+    err(
+        "class C\n  @x: Int | String\n  def initialize\n    @x = 10\n    n = 0\n    begin\n      n += 1\n      raise \"e\" if n < 3\n    rescue\n      @x = \"s\" if n == 2\n      helper if n == 1\n      retry\n    end\n  end\n  def helper -> Int = 1\nend",
+        "field `@x` is assigned after the object may have left `initialize`",
+    );
+    // A call inside a block whose `self` is another object is that
+    // object's: not a leave.
+    ok("class Html\n  var @n: Int\n  def initialize; @n = 0; end\n  def div\n    @n += 1\n  end\nend\nclass Page\n  @a: Html\n  @b: Int = 0\n  def initialize\n    @a = Html.new\n    @a.instance_exec { div }\n    @b = 1\n  end\nend\np Page.new");
+    // The hint only where it type-checks as written: not for a generic
+    // class, nor a class-side method of other parameters.
+    let errors = diagnostics("class D\n  @x: Int\n  def initialize\n    @x = 1\n    @x = helper\n  end\n  def helper -> Int = 1\n  def self.helper(a: Int) -> Int = 2\nend\nD.new");
+    assert!(!errors[0].contains("self.class.as"), "{errors:?}");
+    let errors = diagnostics("class D[T]\n  @x: Int\n  def initialize\n    @x = 1\n    @x = helper\n  end\n  def helper -> Int = 1\n  def self.helper -> Int = 2\nend\nD[Int].new");
+    assert!(!errors[0].contains("self.class.as"), "{errors:?}");
     ok("class P\n  @x: Int?\n  def initialize(@x: Int?); end\nend\ndata D(a: Int, b: String)\nend\np P.new(1)\np D.new(1, \"s\")");
 }
 

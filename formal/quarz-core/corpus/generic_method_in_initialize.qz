@@ -1,6 +1,6 @@
 # Generic methods (formal/quarz-core, design §27): a generic method called in initialize.
 class Tool
-  @n: Int
+  var @n: Int
   def initialize
     @n = 1
     @n = pick(2, 3)
