@@ -3639,11 +3639,11 @@ impl<'a> FnBuilder<'a> {
             return;
         }
         // (A call whose checks disagree is refused by the checker, #1450:
-        // none is lowered, so none is sent by name.)
-        assert!(
-            !conflict,
-            "internal error: a call lowered with checks that disagree (#1450): the checker refuses it"
-        );
+        // no accepted program has one. A refused one is lowered only for a
+        // compile-time run of a program with errors held aside, which runs
+        // no code that reaches it (`static_run`: "did not run: it may
+        // reach ..., which has errors"): the instruction stays as the
+        // checks left it, never run.)
         let Some(table) = table else {
             self.emit(inst);
             return;
