@@ -1,0 +1,16 @@
+# expect: out of range: the class of a program's class's value
+# `x.class` of a value of a program's class is the value's own class's
+# object (a subclass's too). `Object#class` is a built-in, and no
+# built-in call gives a program's class object in the model: out of
+# range, whether the checker types the call `Class` or `Type[Self]`
+# (quarz#427) — the reason is by the receiver's type, the same under
+# both.
+class Shape
+  def self.label -> String = "shape"
+  def area -> Int = 0
+end
+class Circle < Shape
+  override def area -> Int = 3
+end
+c = Circle.new
+p c.class.name

@@ -1484,8 +1484,22 @@ stricter, not unsound.
   class methods, through a `Type[C]` value too) by the model's dispatch.
   A class written as a value is a new object of its metaclass (class
   values have no state; their identity is not compared); `Type[C]` is
-  the metaclass's type, `Class` (what `x.class` is) any value, whose
-  methods are built-in calls. `new` in a class method makes the
+  the metaclass's type, `Class` any value, whose methods are built-in
+  calls. `x.class` (`Object#class`, a built-in) is in range only
+  where the checker types the call `Class` itself, and not for a
+  receiver whose type is a program's class without parameters, or a
+  union with one (`the class of a program's class's value`,
+  `targets/class_of_program_value.qz`, `targets/class_of_self.qz`,
+  `targets/class_of_union.qz`): it is the value's own class's object,
+  a subclass's too, and a built-in call gives no program's class
+  object in the model. That reason is by the receiver's type, so those
+  verdicts are the same whether the checker types the call `Class` or
+  `Type[Self]` (quarz#427). Under the second typing every other
+  `.class` is out of range too (`the class of a value, not typed
+  Class`: a built-in class's value, a generic class's, a `data`
+  type's, an enum's, a module-typed one; today they agree, `Class`
+  being any value); a generated method per class, giving its
+  class's object by dispatch, would bring it into range. `new` in a class method makes the
   receiver's class's object through the metaclasses' `new@meta`, each
   class's taking its `initialize`'s parameters (a subclass's of other
   parameters is out of range). Out of range there: a generic class's

@@ -1,0 +1,15 @@
+# expect: out of range: the class of a program's class's value
+# The same for a receiver whose type is a union with a program's class:
+# typed `Type[Self]` (quarz#427) the call's type is a union of the
+# members' class objects.
+class Shape
+  def area -> Int = 0
+end
+class Other
+  def area -> Int = 9
+end
+def g(u: Shape | Other) -> Int
+  k = u.class
+  u.area
+end
+g(Other.new)

@@ -1,6 +1,6 @@
 # Class methods and class objects of a program's classes (design §19): a
 # class method runs on the class it is called on (its implicit calls and
-# `new` are that class's), through a `Type[Shape]` too; `x.class.name`.
+# `new` are that class's), through a `Type[Shape]` too.
 class Shape
   def self.label -> String = "shape"
   def self.describe -> String = "a " + label
@@ -14,8 +14,6 @@ end
 p Circle.describe
 k: Type[Shape] = Circle
 p k.describe
-c = Circle.new
-p c.class.name
 q = Shape.build
 p q.area
 def make(t: Type[Shape]) -> String = t.describe
