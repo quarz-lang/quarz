@@ -30,7 +30,7 @@ use quarz_types::world::{ClassInfo, TypeParamInfo, View, World};
 use quarz_types::Checked;
 
 /// The version of the format, bumped when it changes.
-const FORMAT: u32 = 11;
+const FORMAT: u32 = 12;
 
 /// An AST node as JSON, a block's implicit `it` (docs/01 §9) shown as the
 /// parameter it is.
@@ -221,6 +221,9 @@ pub fn tree(checked: &Checked) -> Value {
     // the others as `comprehension` (the other's nodes have no types).
     let for_each = among(&|id| out.for_loops.contains(&id));
     let union_conflicts = among(&|id| out.union_conflicts.contains(&id));
+    // The `case … when` without `else` the checker took as covering
+    // their subject (its record of its own verdict).
+    let covering_cases = among(&|id| out.covering_cases.contains(&id));
     // A `rescue` clause's classes as the checker resolved them (a name
     // may be an alias, or a class of an enclosing module), by where the
     // clause starts; `StandardError` for a clause that names none.
@@ -258,6 +261,7 @@ pub fn tree(checked: &Checked) -> Value {
         "calls": calls,
         "union_calls": union_calls,
         "union_conflicts": union_conflicts,
+        "covering_cases": covering_cases,
         "rescue_classes": rescue_classes,
         "const_targets": const_targets,
         "classes": classes(world),

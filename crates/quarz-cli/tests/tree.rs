@@ -53,7 +53,7 @@ fn a_narrowed_read_has_the_narrowed_type() {
         "def f(x: Int?) -> Int\n  if x\n    x + 1\n  else\n    0\n  end\nend\np f(1)\n",
     );
     assert!(ok);
-    assert_eq!(v["format"], 11);
+    assert_eq!(v["format"], 12);
     let mut all = Vec::new();
     nodes(&v["definitions"], &mut all);
     let int = class_id(&v, "Int");
@@ -317,7 +317,13 @@ end
 extension P
   include Ex
 end
-p G.new(P.new, P.new).b1 + P.new.ex
+def cov(x: Int | String) -> Int
+  case x
+  when Int then 1
+  when String then 2
+  end
+end
+p G.new(P.new, P.new).b1 + P.new.ex + cov(1)
 ",
     )
     .unwrap();
@@ -343,6 +349,64 @@ p G.new(P.new, P.new).b1 + P.new.ex
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(off, cold);
     assert_eq!(off, warm);
+}
+
+/// The `case … when` without `else` the checker took as covering their
+/// subject (`Output::covering_cases`), by node: one that covers, also
+/// where the arms' type holds `nil` (the `case`'s type does not show the
+/// cover); not one that does not cover, nor one with an `else`.
+#[test]
+fn the_covering_cases_are_in_the_tree() {
+    let (ok, out, v) = tree(
+        "covering",
+        "def a(x: Int | String) -> Int
+  case x
+  when Int then 1
+  when String then 2
+  end
+end
+def b(x: Int | String) -> Nil
+  case x
+  when Int then nil
+  when String then nil
+  end
+end
+def c(x: Int | String) -> Int?
+  case x
+  when Int then 1
+  end
+end
+def d(x: Int | String) -> Int
+  case x
+  when Int then 1
+  else 2
+  end
+end
+p a(1)
+b(1)
+p c(1)
+p d(1)
+",
+    );
+    assert!(ok, "{out}");
+    let mut all = Vec::new();
+    nodes(&v, &mut all);
+    // The `case` nodes in source order: a, b, c, d.
+    let mut cases: Vec<u64> = all
+        .iter()
+        .filter(|(_, n)| n["kind"].get("Case").is_some())
+        .map(|(id, _)| *id)
+        .collect();
+    cases.sort_unstable();
+    cases.dedup();
+    assert_eq!(cases.len(), 4, "{cases:?}");
+    let covering: Vec<u64> = v["covering_cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n.as_u64().unwrap())
+        .collect();
+    assert_eq!(covering, vec![cases[0], cases[1]]);
 }
 
 /// A block that says `it` (docs/01 §9) is in the tree as a block with
@@ -513,7 +577,7 @@ fn a_union_calls_table_is_in_the_order_it_is_tested() {
         "class P[T]\nend\nclass Q < P[Int]\nend\nclass Other\nend\nextension P[T]\n  def g -> Int = 1\nend\nextension Q\n  def g -> Int = 2\nend\nextension Other\n  def g -> Int = 3\nend\ndef f(x: Other | P[String] | Q) -> Int = x.g\nputs f(Other.new)\n",
     );
     assert!(ok, "{out}");
-    assert_eq!(v["format"], 11);
+    assert_eq!(v["format"], 12);
     let mut all = Vec::new();
     nodes(&v["definitions"], &mut all);
     let id = all
@@ -564,7 +628,7 @@ fn an_extension_says_the_module_that_declares_it() {
         "module X\n  def x -> Int = 1\nend\nclass C\nend\nextension C\n  include X\nend\nmodule Sc\n  module Y\n    def y -> Int = 2\n  end\n  extension C\n    include Y\n  end\nend\nusing Sc\nputs C.new.x + C.new.y\n",
     );
     assert!(ok, "{out}");
-    assert_eq!(v["format"], 11);
+    assert_eq!(v["format"], 12);
     let class = |name: &str| {
         v["classes"]
             .as_array()
@@ -615,7 +679,7 @@ fn a_rescue_clause_has_the_classes_the_checker_resolved() {
         "class Foo < StandardError\nend\nmodule M\n  type Foo = ArgumentError\n  class C\n    def go -> Int\n      begin\n        raise ArgumentError, \"a\"\n      rescue Foo\n        1\n      end\n    end\n    def bare -> Int\n      begin\n        2\n      rescue\n        3\n      end\n    end\n  end\nend\nputs M::C.new.go\n",
     );
     assert!(ok, "{out}");
-    assert_eq!(v["format"], 11);
+    assert_eq!(v["format"], 12);
     fn rescues<'a>(v: &'a Value, out: &mut Vec<&'a Value>) {
         match v {
             Value::Object(o) => {

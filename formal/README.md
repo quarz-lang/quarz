@@ -473,18 +473,16 @@ stricter, not unsound.
   narrows nothing on a value item, and no equality is modelled
   (`forged/case_when_literal_narrows.qz`: an arm checked as narrowed
   after a literal's test is refused). Without `else` the `case` gives
-  `nil` when nothing matches; where the Rust checker typed the `case`
-  with no member that holds `nil` (`Nil`, `Object`, `Shareable`, or
-  a member that is not a class),
-  having found the class items to cover the subject, the chain ends
-  in `absurd`, which the model accepts only where its own narrowing
-  leaves nothing: the cover is derived again, not taken
-  (`forged/case_when_else_dropped.qz`). A cover the type does not
-  show (the arms' own type holds `nil`, as arms ending in `puts` do)
-  ends in `nil` too: a branch the run time never takes, harmless to
-  the result's type; but a local every arm assigns is then not
-  assigned on every path for the model, and such a program is out of
-  range (`targets/case_when_cover_not_in_type.qz`). Out of range, each with a
+  `nil` when nothing matches; where the Rust checker found the class
+  items to cover the subject (its record of its own verdict, the
+  tree's `covering_cases`, format 12: `Output::covering_cases`), the
+  chain ends in `absurd`, which the model accepts only where its own
+  narrowing leaves nothing: the cover is derived again, not taken
+  (`forged/case_when_else_dropped.qz`: a tree that says a `case`
+  covers which does not is refused). A cover the `case`'s type does
+  not show (the arms' own type holds `nil`, as arms ending in `puts`
+  do) is a cover all the same, and a local every arm assigns is
+  assigned on every path (`corpus/case_when_cover_not_in_type.qz`). Out of range, each with a
   program in `targets/case_when_*.qz`: a class held in a value (it
   may be a subclass; the Rust checker removed the whole class from
   what is left until quarz#1446's fix, and now refuses

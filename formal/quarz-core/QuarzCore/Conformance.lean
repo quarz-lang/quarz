@@ -128,6 +128,9 @@ structure Tables where
   being translated is in (a function is copied into every class: its
   own parameters come after that class's, whichever it is). -/
   classN : Nat := 0
+  /-- The `case … when` without `else` the checker took as covering their
+  subject (`covering_cases`, format 12: `Output::covering_cases`). -/
+  covering : Array Json := #[]
 
 def Tables.cls (T : Tables) (id : Nat) : M Json := do
   match T.classes.find? fun c => (c.getObjValAs? Nat "id").toOption == some id with
@@ -2577,13 +2580,11 @@ constant (nothing an item does can assign the subject, quarz#1447):
   `Interp::case_eq` does for a literal today (`values_equal` with the
   literal first runs no method of the program).
 Without `else` the `case` gives `nil` when nothing matches; where the
-Rust checker's type for the `case` has no member that holds `nil` (it
-found the class items to cover the subject), `.absurd`, which the model
-accepts only where its own narrowing leaves nothing. (A cover the type
-does not show, the arms' type holding `nil` themselves, ends in `nil`
-too: a branch the run time never takes, harmless to the result's type,
-but a local the arms all assign is then not assigned on every path for
-the model, and the program is out of range.) -/
+Rust checker found the class items to cover the subject (its record,
+the tree's `covering_cases`, whatever the `case`'s type shows),
+`.absurd`, which the model accepts only where its own narrowing leaves
+nothing. (A cover left out of the record ends in `nil`: a branch the
+run time never takes.) -/
 partial def caseWhen (T : Tables) (id : Nat) (v : Json) : CM Expr := do
   let subjJ ← field v "subject"
   if subjJ == .null then throw "a case without a subject"
@@ -2635,14 +2636,11 @@ partial def caseWhen (T : Tables) (id : Nat) (v : Json) : CM Expr := do
     pure (ts.foldl Expr.or t, bd)
   let last ← match ← field v "els" with
     | .null =>
-      let ct ← field T.nodeTypes (toString id)
-      let nilIn ← (← patMembers ct).anyM fun m => do
-        match ← str (← field m "t") with
-        -- (`Object` holds nil: the join of an `Object` arm and nil is `Object`.)
-        | "class" => pure (["Nil", "Object", "Shareable"].contains (← T.className (← nat (← field m "id"))))
-        | "nothing" => pure false
-        | _ => pure true
-      pure (if nilIn then Expr.nil else Expr.absurd)
+      -- Nothing matches: `nil`; or nothing is left, where the checker
+      -- found the class items to cover the subject (its record, not a
+      -- reading of the `case`'s type). The model accepts the `absurd`
+      -- only where its own narrowing leaves nothing.
+      pure (if T.covering.contains (.num id) then Expr.absurd else Expr.nil)
     | e => body T (← arr e)
   return .seq pre (arms.foldr (fun (t, bd) rest => .ite t bd rest) last)
 
@@ -4103,8 +4101,12 @@ def program (j : Json) : M Program := do
     (j.getObjVal? "op_targets").toOption.getD Json.null,
     (j.getObjVal? "block_results").toOption.getD Json.null, [], ← arr (← field j "extensions"), modCopies,
     (fun cid => (ownMods.find? (·.1 == cid)).bind fun (_, ms) => ms.head?.bind (copyOf · cid)),
-    builtIds, metaOf, [], [], Json.null, Json.null, #[], [], [], 0⟩
+    builtIds, metaOf, [], [], Json.null, Json.null, #[], [], [], 0, #[]⟩
+  let covering ← match j.getObjVal? "covering_cases" with
+    | .ok c => arr c
+    | .error _ => throw "a tree without the covering cases"
   let T := { T with
+    covering := covering,
     unionCalls := (j.getObjVal? "union_calls").toOption.getD Json.null,
     rescueClasses := (j.getObjVal? "rescue_classes").toOption.getD Json.null,
     unionConflicts := ((j.getObjValAs? (Array Json) "union_conflicts").toOption.getD #[]) }

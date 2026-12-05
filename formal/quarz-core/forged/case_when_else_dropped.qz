@@ -1,10 +1,11 @@
 # expect: disagrees
 # forge: when noelse
 # A `case/when` whose class items do not cover its subject, in the tree
-# of this program without the `else`: the `case` keeps the type it has
-# with it (no `nil`), which holds only when nothing falls through. The
-# Rust checker gives the `case` without `else` a `String?` and refuses
-# the method.
+# of this program without the `else` and with the `case` added to the
+# checker's record of the cases that cover (`covering_cases`), which
+# holds only when nothing falls through. The Rust checker finds no
+# cover, gives the `case` without `else` a `String?` and refuses the
+# method.
 class Animal
 end
 class Dog < Animal
