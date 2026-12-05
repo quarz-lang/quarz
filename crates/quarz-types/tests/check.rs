@@ -6121,6 +6121,164 @@ fn an_undecided_bounded_argument_is_refused_where_it_is_made() {
 }
 
 #[test]
+fn what_leaves_a_class_methods_call_meets_the_class_bounds() {
+    // #1470, with #1439's (B): a class method called on a class object
+    // whose arguments are undecided; every type of its signature
+    // instantiated at the receiver that mentions them is checked as the
+    // call decided it, and the receiver's own instance with them.
+    let bx = "enum Bx[T <: Comparable[T]]\n  variant Full(v: T)\n  variant Other(s: String)\n  def lt(a: T, b: T) -> Bool = a < b\n  def self.mk(x: T) -> Bx[T] = Full.new(x)\n  def self.empty -> Bx[T] = Other.new(\"e\")\n  def self.helper -> Int = 1\nend\nclass NC\nend\n";
+    err(
+        &format!("{bx}p Bx.mk(NC.new).lt(NC.new, NC.new)"),
+        "type argument NC for `T` of `Bx` must be Comparable[NC]",
+    );
+    err(
+        &format!("{bx}b = Bx.empty\np b.lt(NC.new, NC.new)"),
+        "the type argument for `T` of `Bx` is not yet known here, but it must be Comparable[T]: write it (as `Bx[Int].empty`)",
+    );
+    err(
+        &format!("{bx}k = Bx\np k.mk(NC.new)"),
+        "must be Comparable[NC]",
+    );
+    ok(&format!("{bx}p Bx.mk(1).lt(1, 2)\np Bx[Int].empty\nc: Bx[Int] = Bx.empty\np c.lt(1, 2)\np Bx.helper"));
+    let span = |extra: &str| {
+        format!("class Span[T <: Comparable[T]]\n  def initialize; end\n  def cmp(a: T, b: T) -> Int = a <=> b\n{extra}end\nclass NC\nend\n")
+    };
+    // `Self` (H1), a type parameter bounded by the receiver's (`[U <: T]`).
+    err(
+        &format!(
+            "{}p Span.mk.cmp(NC.new, NC.new)",
+            span("  def self.mk -> Self = new\n")
+        ),
+        "the type argument for `T` of `Span` is not yet known here",
+    );
+    err(
+        &format!(
+            "{}p Span.g(NC.new)",
+            span("  def self.g[U <: T](x: U) -> Int = new.cmp(x, x)\n")
+        ),
+        "type argument NC for `T` of `Span` must be Comparable[NC]",
+    );
+    // An inherited class method building the receiver's class (H2).
+    err(
+        "class Base[A]\n  def initialize; end\n  def self.mk -> Base[A] = new\n  def put(a: A) -> Int = 0\nend\nclass Span[T <: Comparable[T]] < Base[T]\n  override def put(a: T) -> Int = a <=> a\nend\nclass NC\nend\nb = Span.mk\np b.put(NC.new)",
+        "the type argument for `T` of `Span` is not yet known here",
+    );
+    // A `Shareable` bound: a non-shareable argument reaching a task.
+    err(
+        "class Sz[T <: Shareable]\n  include Shareable\n  @v: T?\n  def initialize(@v: T?); end\n  def self.go(x: T) -> Int\n    s = Sz[T].new(x)\n    Task.spawn { s; 1 }.await\n  end\nend\nclass NC\n  @a: Array::Builder[Int] = Array::Builder[Int].new\nend\np Sz.go(NC.new)",
+        "type argument NC for `T` of `Sz` must be Shareable",
+    );
+    // Methods using none of the class's parameters decide nothing.
+    ok("Task.sleep(1.ms)\nt = Task.spawn { 1 }\np t.await\nTask.yield\np Task.blocking { 2 }\np Task.current.done?");
+    // A `!` call (`k = k.at(x)`), and a call fallen through to a class
+    // object from a block with another receiver: as written on it.
+    err(
+        &format!(
+            "{}k = Span\nk.at!(NC.new)",
+            span("  def self.at(x: T) -> Type[Span[T]] = self\n")
+        ),
+        "type argument NC for `T` of `Span` must be Comparable[NC]",
+    );
+    let errors = diagnostics(&format!(
+        "{}p Span.instance_exec {{ 1.instance_exec {{ of(NC.new) }} }}",
+        span("  def self.of(a: T) -> Int = new.cmp(a, a)\n")
+    ));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].contains("type argument NC for `T` of `Span` must be Comparable[NC]"),
+        "{errors:?}"
+    );
+    // The receiver's decided arguments, though nothing of the class leaves
+    // (`new` in the body at them): a parameter, a module's class method.
+    err(
+        &format!(
+            "{}p Span.arr([NC.new])",
+            span("  def self.arr(xs: Array[T]) -> Int = new.cmp(xs[0], xs[0])\n")
+        ),
+        "type argument NC for `T` of `Span` must be Comparable[NC]",
+    );
+    err(
+        "class NC\nend\nmodule M[T <: Comparable[T]]\n  def self.lt(a: T, b: T) -> Bool = a < b\nend\np M.lt(NC.new, NC.new)",
+        "type argument NC for `T` of `M` must be Comparable[NC]",
+    );
+    // An undecided one only where the call ties it: `keep` leaves `Q` free.
+    ok("class Two[P, Q <: Comparable[Q]]\n  def initialize; end\n  def self.keep(a: P) -> Int = 1\nend\np Two.keep(1)");
+    // `Object`'s and `Type`'s own methods on the class object build
+    // nothing of the class: not this rule's.
+    ok(&format!("{}Span.tap {{ |k| p 1 }}\np Span.then {{ 3 }}\np Span.dup == Span\np Span.instance_exec {{ 1 }}\np Channel.then {{ 1 }}\np Task.dup.to_s\nk = Span\np k.dup", span("")));
+    // One error for a call: a variant receiver, and a class method called
+    // inside `instance_exec`'s block (no `?0`).
+    let errors = diagnostics(&format!("{bx}x = Bx::Full.empty"));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let errors = diagnostics(&format!(
+        "{}p Span.instance_exec {{ mk }}",
+        span("  def self.mk -> Self = new\n")
+    ));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(!errors[0].contains('?'), "{errors:?}");
+    // The residue: a signature mentioning no receiver variable is not
+    // checked even if the body builds the receiver's class; the value is
+    // typed `Object`, and no test or cast gives it a `Span[X]` type.
+    let sneaky = "class Sk[T <: Comparable[T]]\n  def initialize; end\n  def self.sneaky -> Object = new\nend\n";
+    ok(&format!("{sneaky}o = Sk.sneaky\np o"));
+    err(
+        &format!("{sneaky}o = Sk.sneaky\np o.is_a?(Sk[Int])"),
+        "cannot check at run time that a value of type Object is a Sk[Int]",
+    );
+    // A cost, as for a construction: decided only by a later use.
+    err(
+        &format!(
+            "{}p Span.mk2.cmp(1, 2)",
+            span("  def self.mk2 -> Span[T] = new\n")
+        ),
+        "write it (as `Span[Int].mk2`)",
+    );
+    // (A), decided 2026-12-05: an undecided receiver variable appearing
+    // anywhere in the instantiated signature is refused, whatever later
+    // use would decide it: a procedure, an array or an optional of one, an
+    // argument given `[]` or `nil`.
+    let undecided =
+        "the type argument for `T` of `Span` is not yet known here, but it must be Comparable[T]";
+    for (method, call) in [
+        (
+            "  def self.lt -> (T) -> Bool = ->(a: T) { a < a }\n",
+            "f = Span.lt\np f.(NC.new)",
+        ),
+        (
+            "  def self.lts -> Array[(T) -> Bool] = [->(a: T) { a < a }]\n",
+            "f = Span.lts\np f[0].(NC.new)",
+        ),
+        (
+            "  def self.ltq(xs: Array[T]) -> (T) -> Bool = ->(a: T) { a < a }\n",
+            "f = Span.ltq([])\np f.(NC.new)",
+        ),
+        (
+            "  def self.ltn(x: T?) -> (T) -> Bool = ->(a: T) { a < a }\n",
+            "f = Span.ltn(nil)\np f.(NC.new)",
+        ),
+    ] {
+        err(&format!("{}{call}", span(method)), undecided);
+    }
+    // Only the variable that appears: `P` decided, `Q` refused.
+    err(
+        "class NC\nend\nclass Two[P <: Comparable[P], Q <: Comparable[Q]]\n  def initialize; end\n  def self.half(a: P) -> (Q) -> Bool = ->(q: Q) { q < q }\nend\nf = Two.half(1)\np f.(NC.new)",
+        "the type argument for `Q` of `Two` is not yet known here",
+    );
+    // A class object passed through a generic method keeps its undecided
+    // argument (#1524's f10).
+    err(
+        &format!(
+            "{}def mk[Z](t: Type[Z]) -> Type[Z] = t\nk = mk(Span)\np k.mk.cmp(NC.new, NC.new)",
+            span("  def self.mk -> Self = new\n")
+        ),
+        undecided,
+    );
+    // A call the checker refused already has its one error.
+    let errors = diagnostics(&format!("{}p Span.nosuch", span("")));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+}
+
+#[test]
 fn a_range_compares_its_bounds() {
     // #559: `Range[T <: Comparable[T]]`, checked where a range is made
     // (`a..b`) and where a range pattern compares (`in a..b`), as a written
