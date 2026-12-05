@@ -331,6 +331,65 @@ fn patterns() {
     assert_eq!(sexp("v => [a]\na"), "(=> (call _ v) (arr a))\na");
 }
 
+/// #1411 (decided 2026-12-04): after an `in` arm's pattern (and its guard),
+/// `then` or the end of the line; another token was silently the first of
+/// the body (`in nil..5` read as `in nil` with the body `..5`).
+#[test]
+fn an_in_patterns_line_ends_at_then_or_the_line_end() {
+    let arm = |line: &str| format!("case s\n{line}\n  1\nelse\n  0\nend\n");
+    let not_part = |tok: &str| {
+        format!("after the pattern of an `in`, write `then` or end the line: `{tok}` is not part of the pattern")
+    };
+    for (line, tok) in [
+        ("in nil..nil", ".."),
+        ("in nil..5", ".."),
+        ("in nil...nil", "..."),
+        ("in 1..nil", "nil"),
+        ("in true..false", "false"),
+        ("in lo..hi", ".."),
+        ("in 1..hi", "hi"),
+        ("in Integer 5", "5"),
+        ("in 1..5 if true 7", "7"),
+        ("in [a] x", "x"),
+        ("in Integer => n n", "n"),
+        ("in {x:} x", "x"),
+        ("in 1 | 2 3", "3"),
+    ] {
+        let errs = errors(&arm(line));
+        assert_eq!(errs.first(), Some(&not_part(tok)), "{line}: {errs:?}");
+    }
+    // Accepted: `then`, the end of the line, a comment, `;` (a line end).
+    for line in [
+        "in 1..5",
+        "in ..5",
+        "in 1..",
+        "in Integer then 5",
+        "in Integer # a comment",
+        "in Integer; 5",
+        "in 1..5 if true then 5",
+        "in 1..5 if true",
+        "in Integer => n",
+        "in [a, b] then a",
+        "in 1 | 2",
+    ] {
+        sexp(&arm(line));
+    }
+    sexp("p(case 2 in 1 then :a else :b end)");
+    // `else` or `end` right after a pattern on its line: an empty arm on
+    // main, a parse error by the rule (as in Ruby).
+    for (src, tok) in [
+        ("x = 2\np(case x\nin 1 else 0 end)", "else"),
+        ("x = 1\np(case x\nin 1 end)", "end"),
+    ] {
+        let errs = errors(src);
+        assert_eq!(errs.first(), Some(&not_part(tok)), "{src}: {errs:?}");
+    }
+    // An arm's names are its own, even when its line is refused: the next
+    // arm parses as usual.
+    let errs = errors("case s\nin [a] x\n  1\nin [b]\n  b\nend\n");
+    assert_eq!(errs.len(), 1, "{errs:?}");
+}
+
 #[test]
 fn declarations() {
     assert_eq!(

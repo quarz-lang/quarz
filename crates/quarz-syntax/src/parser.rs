@@ -3419,6 +3419,25 @@ impl<'src> Parser<'src> {
                         }
                         None => None,
                     };
+                    // After the pattern (and its guard): `then` or the end of
+                    // the line, as in Ruby; another token would silently
+                    // start the body (`in nil..5` read as `in nil`, body
+                    // `..5`), #1411.
+                    if !matches!(self.kind(), T::Newline | T::Eof | T::Keyword(K::Then)) {
+                        let tok = self.peek().clone();
+                        let text = self.lexer.text(tok.span).to_string();
+                        self.error_at(
+                            format!(
+                                "after the pattern of an `in`, write `then` or end the line: `{text}` is not part of the pattern"
+                            ),
+                            tok.span,
+                        );
+                        // (Reported once: the rest of the line is skipped,
+                        // and the arm goes on from the next one.)
+                        while !matches!(self.kind(), T::Newline | T::Eof) {
+                            self.bump();
+                        }
+                    }
                     self.eat_then();
                     let body = self.parse_statements(&[K::In, K::Else, K::End]);
                     let (_, declared) = self.decl_scopes.pop().unwrap();
