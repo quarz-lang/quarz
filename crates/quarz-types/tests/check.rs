@@ -422,6 +422,25 @@ fn definite_initialization() {
         "class D\n  def f(x: Bool) -> Void = nil\nend\nclass C\n  @b: Int\n  def initialize(d: D?)\n    d&.f((@b = 1) == 1)\n  end\nend",
         "field `@b` is not assigned on every path",
     );
+    // Nor narrows nor declares for sure (#1521): after `k&.m(...)` the state
+    // is the join of the one before its arguments and the one after them.
+    let k = "class K\n  def initialize; end\n  def m(b: String) -> Int = 2\n  def n(b: Int) -> Int = 3\nend\ndef mk(f: Bool) -> K? = f ? K.new : nil\nk = mk(false)\n";
+    err(
+        &format!("{k}y: Int | String = 1\nk&.m((y = \"s\"))\nn: String = y\n"),
+        "cannot assign String | Int to `n` of type String",
+    );
+    err(
+        &format!("{k}k&.m((z = \"s\"))\nw: String = z\n"),
+        "cannot assign String? to `w` of type String",
+    );
+    ok(&format!(
+        "{k}y: Int | String = 1\nk&.n((y = 2; 1))\nn: Int = y\n"
+    ));
+    // A receiver that is always nil: the arguments never run.
+    err(
+        "class K\n  def initialize; end\n  def m(b: String) -> Int = 2\nend\nk: K? = nil\ny: Int | String = 1\nk&.m((y = \"s\"))\nn: String = y\n",
+        "cannot assign Int to `n` of type String",
+    );
     // A parameter's default runs only when the argument is left out; an
     // index target's operands run before the value.
     err(

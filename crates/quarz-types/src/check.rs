@@ -12621,8 +12621,11 @@ impl Checker {
                 self.warning("`&.` on a receiver that is never nil", expr.span);
             }
             if without.is_nothing() {
-                // Always nil: the call never happens.
+                // Always nil: the call never happens, nor its arguments
+                // (#1521: what they would assign or narrow does not hold).
+                let before = self.snapshot();
                 self.check_args_blindly(call);
+                self.restore(&before);
                 return self.world.nil();
             }
             (without, had_nil)
@@ -12650,6 +12653,10 @@ impl Checker {
             self.restore_union_record(expr.id, (None, false));
             self.out.dynamic_calls.remove(&expr.id);
         }
+        // (`&.`: with a nil receiver the arguments do not run, so after the
+        // call the state is the join of the state before them and after
+        // them, as an `if` without `else` gives, #1521.)
+        let before_args = nil_passthrough.then(|| self.snapshot());
         let before_call = self.error_mark();
         let result = self.check_call_on(expr, call, &recv_ty, implicit_self, expected);
         // (A call refused already keeps its own error alone.)
@@ -12698,6 +12705,9 @@ impl Checker {
                 let m = *method;
                 self.note_union_table(expr.id, vec![(rt, m)], expr.span);
             }
+        }
+        if let Some(before) = before_args {
+            self.merge_with(&before, false, false);
         }
         if nil_passthrough {
             let nil = self.world.nil();
