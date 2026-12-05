@@ -576,18 +576,30 @@ impl<'a> FnBuilder<'a> {
     /// the receiver's class tries them), or, where no table says (a call
     /// by name, `&:name` on class objects), `Output::union_methods`.
     fn call_methods(&self, id: u32) -> Option<Vec<MethodId>> {
-        // (Overloads of one native merged into one entry, #1450: the
-        // methods the checks found, `union_methods`, are listed.)
-        let several = self
+        // (Overloads of one native merged into one entry, #1450: the table
+        // then holds fewer methods than the checks found, `union_methods`,
+        // which are listed instead. Otherwise the table, in its order.)
+        let distinct = |ms: &mut Vec<MethodId>| {
+            ms.sort_unstable();
+            ms.dedup();
+            ms.len()
+        };
+        let found = self
             .out
             .union_methods
             .get(&id)
-            .is_some_and(|ms| ms.iter().any(|m| *m != ms[0]));
+            .map(|ms| distinct(&mut ms.clone()));
+        let tabled = self
+            .out
+            .union_calls
+            .get(&id)
+            .map(|t| distinct(&mut t.iter().map(|(_, m)| *m).collect()));
+        let merged = matches!((found, tabled), (Some(f), Some(t)) if f > t);
         let table = self
             .out
             .union_calls
             .get(&id)
-            .filter(|_| !self.out.union_conflicts.contains(&id) && !several);
+            .filter(|_| !self.out.union_conflicts.contains(&id) && !merged);
         let ms: Vec<MethodId> = match table {
             Some(table) => {
                 let mut ms: Vec<MethodId> = Vec::new();
