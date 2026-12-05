@@ -3607,14 +3607,22 @@ impl Checker {
     /// never made, whose compile-time run stops there (#1333). Journaled,
     /// as the tables are, so that a check thrown away takes it back.
     fn note_refused(&mut self, id: NodeId, reported: usize) {
+        if self.refused_since(id, reported) && self.out.refused_calls.insert(id) {
+            self.table_journal.push(TableUndo::Refused(id));
+        }
+    }
+
+    /// Whether the checker refused call `id`: its check reported an error
+    /// (among the diagnostics from `reported` on) and recorded no method,
+    /// table or conflict for it. The one predicate `note_refused` records
+    /// and the class-object instantiation check skips by (#1535).
+    fn refused_since(&self, id: NodeId, reported: usize) -> bool {
         let unserved = !self.out.calls.contains_key(&id)
             && !self.out.union_calls.contains_key(&id)
             && !self.out.union_conflicts.contains(&id);
         let errors = (self.diagnostics.get(reported..))
             .is_some_and(|new| new.iter().any(|(_, d)| d.is_error()));
-        if unserved && errors && self.out.refused_calls.insert(id) {
-            self.table_journal.push(TableUndo::Refused(id));
-        }
+        unserved && errors
     }
 
     /// Undo what the checks since `mark` recorded in the call tables.
@@ -9464,6 +9472,20 @@ impl Checker {
                     }
                 };
                 self.refuse_std_private(mid, expr.span);
+                // (On a class object with undecided arguments: the
+                // reference's instantiation, as a call's, #1535.)
+                let vars = self.class_object_vars_of(&rt, name);
+                if !vars.is_empty() {
+                    self.check_class_object_instantiation(
+                        expr.id,
+                        expr.span,
+                        &rt,
+                        Some(mid),
+                        None,
+                        name,
+                        &vars,
+                    );
+                }
                 let m = self.world.method(mid).clone();
                 // Visibility, as a call's (#582): a private method only on
                 // `self`, a protected one also from an instance of its
@@ -13106,12 +13128,27 @@ impl Checker {
             None => (self.env.self_type.clone(), true),
         };
         // `Array.build { }`: a generic class used without arguments gets
-        // fresh inference variables for its parameters.
-        let recv_ty = self.fresh_class_object(recv_ty);
+        // fresh inference variables for its parameters; not where only an
+        // instance method of `Object` or `Type` answers (`Span.dup`,
+        // `Span.tap { }`): their `Self` is the class object itself, which
+        // stays bare, so no undecided argument leaves with it (#1535, (b')).
+        let recv_ty = if self.only_instance_methods(&recv_ty, &call.name) {
+            recv_ty
+        } else {
+            self.fresh_class_object(recv_ty)
+        };
         // A class method called on a class object whose arguments are
         // inference variables (#1470): what leaves the call is checked
         // after it, `check_call_exits`. (`new` checks what it makes.)
-        let receiver_vars = self.class_object_vars(&recv_ty, call);
+        // (Each class-object member's: through a nil, `k&.mk`, and of a
+        // union, `(c ? A : B).mk`, as well as a class object's, #1535.)
+        let receiver_members: Vec<(Type, Vec<InferVar>)> = (self.resolve(&recv_ty).members())
+            .into_iter()
+            .filter_map(|m| {
+                let vs = self.class_object_vars_of(&m, &call.name);
+                (!vs.is_empty()).then(|| (self.resolve(&m), vs))
+            })
+            .collect();
         if recv_ty.is_nothing() {
             // Error already reported, or unreachable code.
             self.check_args_blindly(call);
@@ -13163,15 +13200,39 @@ impl Checker {
             self.restore_union_record(expr.id, (None, false));
             self.out.dynamic_calls.remove(&expr.id);
         }
+        let reported = self.diagnostics.len();
         // (`&.`: with a nil receiver the arguments do not run,
         // `safe_nav_skip`, #1521.)
-        let before_call = self.error_mark();
         let result = self.safe_nav_skip(nil_passthrough, |c| {
             c.check_call_on(expr, call, &recv_ty, implicit_self, expected)
         });
-        // (A call refused already keeps its own error alone.)
-        if !receiver_vars.is_empty() && !self.errors_since(&before_call) {
-            self.check_call_exits(expr, call, &recv_ty, &receiver_vars);
+        // (A call the checker refused keeps its own error alone.)
+        if !receiver_members.is_empty() && !self.refused_since(expr.id, reported) {
+            let targs = self.out.call_type_args.get(&expr.id).cloned();
+            let table = self.out.union_calls.get(&expr.id).cloned();
+            for (member, vars) in &receiver_members {
+                // (The method the checker resolved for this member: the
+                // union's table where members differ, else the call's.)
+                let method = match &table {
+                    Some(rows) => rows
+                        .iter()
+                        .find(|(t, _)| self.resolve(t) == *member)
+                        .map(|(_, m)| *m),
+                    None => match self.out.calls.get(&expr.id) {
+                        Some(CallTarget::Method { method }) => Some(*method),
+                        _ => None,
+                    },
+                };
+                self.check_class_object_instantiation(
+                    expr.id,
+                    expr.span,
+                    member,
+                    method,
+                    targs.as_deref(),
+                    call.name.trim_end_matches('!'),
+                    vars,
+                );
+            }
         }
         // `type` in a class's `static def`: the class it runs on, as a
         // class value whose instances are `Self` (docs/14 §4), so that a
@@ -14321,14 +14382,14 @@ impl Checker {
                             self.bind_outer_self(expr, k);
                             let outer_saved = self.in_outer_self.replace(expr.id);
                             let recheck = self.outer_recheck.replace(expr.id);
-                            let before_call = self.error_mark();
+                            let reported = self.diagnostics.len();
                             let t = self.check_call_on(expr, call, &outer, true, expected);
                             self.outer_recheck = recheck;
                             self.in_outer_self = outer_saved;
                             // (Fallen through to a class object: its exits
                             // as for a call written on it, #1470; not after
-                            // the call's own error.)
-                            if !vars.is_empty() && !self.errors_since(&before_call) {
+                            // the checker refused the call.)
+                            if !vars.is_empty() && !self.refused_since(expr.id, reported) {
                                 self.check_call_exits(expr, call, &outer, &vars);
                             }
                             return t;
@@ -15088,7 +15149,7 @@ impl Checker {
                 let mut result = self.world.bool_();
                 let mut targets = Vec::new();
                 for m in with {
-                    let rt = self.check_call_on(expr, &call, &m, false, None);
+                    let rt = self.check_operator_call_on(expr, &call, &m);
                     if let Some(CallTarget::Method { method }) = self.out.calls.get(&expr.id) {
                         targets.push((m, *method));
                     }
@@ -15116,7 +15177,7 @@ impl Checker {
             has_parens: true,
             type_args: vec![],
         };
-        let rt = self.check_call_on(expr, &call, &t, false, None);
+        let rt = self.check_operator_call_on(expr, &call, &t);
         // In a block checked once per type, another check may find no
         // `!` (the built-in negation) or another: a test per type.
         if !self.env.blocks.is_empty() {
@@ -16276,16 +16337,36 @@ impl Checker {
             return;
         };
         let params = self.world.class(cid).type_params.clone();
+        // (An argument a decided one's bound names, `P` of `Two[P, Q <:
+        // Comparable[P]]` with `Q` decided: that bound is decided only
+        // with it, #1535 (c).)
+        let named_by = |j: usize| -> Option<(String, String)> {
+            let pj = params[j].id;
+            params.iter().zip(args.iter()).find_map(|(q, b)| {
+                let decided = !self.infer.resolve(b).has_vars();
+                let bound = q.bounds.iter().find(|t| t.mentions_param(pj))?;
+                decided.then(|| (q.name.clone(), self.world.type_name(bound)))
+            })
+        };
         let undecided: Vec<(String, String)> = params
             .iter()
             .zip(args.iter())
             .enumerate()
-            .filter(|(i, (p, a))| a.has_vars() && !p.bounds.is_empty() && refuse_undecided(*i))
-            .map(|(_, pa)| pa)
-            .map(|(p, _)| {
-                let bounds: Vec<String> =
-                    p.bounds.iter().map(|b| self.world.type_name(b)).collect();
-                (self.world.type_param_name(p.id), bounds.join(" and "))
+            .filter(|(i, (p, a))| {
+                a.has_vars()
+                    && (!p.bounds.is_empty() || named_by(*i).is_some())
+                    && refuse_undecided(*i)
+            })
+            .map(|(i, (p, _))| {
+                let must = if p.bounds.is_empty() {
+                    let (q, bound) = named_by(i).unwrap();
+                    format!("`{q}`'s bound {bound} names it")
+                } else {
+                    let bounds: Vec<String> =
+                        p.bounds.iter().map(|b| self.world.type_name(b)).collect();
+                    format!("it must be {}", bounds.join(" and "))
+                };
+                (self.world.type_param_name(p.id), must)
             })
             .collect();
         if !undecided.is_empty() && self.world.refuse_undecided() {
@@ -16295,16 +16376,21 @@ impl Checker {
                 None => format!("{class}[{}].new", vec!["Int"; params.len()].join(", ")),
             };
             let message = match undecided.as_slice() {
-                [(param, bound)] if params.len() == 1 => format!(
-                    "the type argument for `{param}` of `{class}` is not yet known here, but it must be {bound}: write it (as `{written}`)"
+                [(param, must)] if params.len() == 1 => format!(
+                    "the type argument for `{param}` of `{class}` is not yet known here, but {must}: write it (as `{written}`)"
                 ),
-                [(param, bound)] => format!(
-                    "the type argument for `{param}` of `{class}` is not yet known here, but it must be {bound}: write the type arguments (as `{written}`)"
+                [(param, must)] => format!(
+                    "the type argument for `{param}` of `{class}` is not yet known here, but {must}: write the type arguments (as `{written}`)"
                 ),
                 many => {
                     let names: Vec<String> = many.iter().map(|(p, _)| format!("`{p}`")).collect();
-                    let musts: Vec<String> =
-                        many.iter().map(|(p, b)| format!("`{p}` must be {b}")).collect();
+                    let musts: Vec<String> = many
+                        .iter()
+                        .map(|(p, m)| match m.strip_prefix("it ") {
+                            Some(rest) => format!("`{p}` {rest}"),
+                            None => format!("`{p}`: {m}"),
+                        })
+                        .collect();
                     format!(
                         "the type arguments for {} of `{class}` are not yet known here, but {}: write the type arguments (as `{written}`)",
                         names.join(" and "),
@@ -16322,6 +16408,12 @@ impl Checker {
             let subst = self.world.class_subst(cid, &args);
             for b in &p.bounds {
                 let b = &b.subst(&subst);
+                // (A bound naming an undecided argument cannot be decided
+                // here: that argument is the error, as undecided, where it
+                // is refused (`Two[Int, ?].q1`, #1535 (c)).)
+                if self.resolve(b).has_vars() {
+                    continue;
+                }
                 let ok = if matches!(b, Type::Class(bid, _) if *bid == self.world.builtin.shareable)
                 {
                     self.world.is_shareable(a)
@@ -16374,19 +16466,60 @@ impl Checker {
                 let fresh: Vec<Type> = (0..n).map(|_| self.infer.fresh()).collect();
                 Type::ClassObject(cid, fresh)
             }
+            // (Each member: `k&.mk` with `k = c ? Span : nil`, a union of
+            // class objects, #1535 closing #1516's forms.)
+            Type::Union(ms)
+                if ms
+                    .iter()
+                    .any(|m| matches!(m, Type::ClassObject(_, a) if a.is_empty())) =>
+            {
+                Type::Union(ms.into_iter().map(|m| self.fresh_class_object(m)).collect())
+            }
             t => t,
         }
+    }
+
+    /// `check_call_on` for an operator's call on `recv` (`!k`): the
+    /// receiver freshened as a written receiver is (`fresh_class_object`,
+    /// but where only an instance method answers, (b')), and a class
+    /// object's instantiation checked after (#1535).
+    fn check_operator_call_on(&mut self, expr: &Expr, call: &Call, recv: &Type) -> Type {
+        let recv = if self.only_instance_methods(recv, &call.name) {
+            recv.clone()
+        } else {
+            self.fresh_class_object(recv.clone())
+        };
+        let vars = self.class_object_vars_of(&recv, &call.name);
+        let reported = self.diagnostics.len();
+        let rt = self.check_call_on(expr, call, &recv, false, None);
+        if !vars.is_empty() && !self.refused_since(expr.id, reported) {
+            let method = match self.out.calls.get(&expr.id) {
+                Some(CallTarget::Method { method }) => Some(*method),
+                _ => None,
+            };
+            let recv = self.resolve(&recv);
+            self.check_class_object_instantiation(
+                expr.id, expr.span, &recv, method, None, &call.name, &vars,
+            );
+        }
+        rt
     }
 
     /// The inference variables in the arguments of `recv`, a class object a
     /// call other than `new` is made on (#1470), whose exits
     /// `check_call_exits` checks; none for any other receiver.
     fn class_object_vars(&self, recv: &Type, call: &Call) -> Vec<InferVar> {
-        match recv {
-            Type::ClassObject(_, args) if call.name != "new" => {
+        self.class_object_vars_of(recv, &call.name)
+    }
+
+    /// `class_object_vars` for a method named `name` (a call's, a method
+    /// reference's, a symbol procedure's), `recv` resolved.
+    fn class_object_vars_of(&self, recv: &Type, name: &str) -> Vec<InferVar> {
+        match self.infer.resolve(recv) {
+            Type::ClassObject(_, args) if name != "new" => {
                 let mut vs = Vec::new();
                 for a in args {
-                    self.infer.resolve(a).for_each_var(&mut |v| vs.push(v));
+                    self.infer.resolve(&a).for_each_var(&mut |v| vs.push(v));
                 }
                 vs
             }
@@ -16408,41 +16541,98 @@ impl Checker {
     /// signature made of none of them (`Task.current -> Task[...]`) is the
     /// declaration's, not the call's.
     fn check_call_exits(&mut self, expr: &Expr, call: &Call, recv: &Type, vars: &[InferVar]) {
-        // (Its errors are reported once the check is kept, one for the
-        // call, never inside an overload search, where they would make a
-        // method given the enclosing block fail to match: `refuse_table`.)
+        let method = match self.out.calls.get(&expr.id) {
+            Some(CallTarget::Method { method }) => Some(*method),
+            _ => None,
+        };
+        let targs = self.out.call_type_args.get(&expr.id).cloned();
+        self.check_class_object_instantiation(
+            expr.id,
+            expr.span,
+            recv,
+            method,
+            targs.as_deref(),
+            call.name.trim_end_matches('!'),
+            vars,
+        );
+    }
+
+    /// Whether every method `name` finds on `recv`, a bare generic class
+    /// object, is an instance method (of `Object` or `Type`): then the
+    /// receiver stays bare (#1535, (b')). A name that finds a class method
+    /// too (`def self.dup` on the class, or an extension's) gets fresh
+    /// variables, so that its instantiation is checked.
+    fn only_instance_methods(&self, recv: &Type, name: &str) -> bool {
+        if !matches!(recv, Type::ClassObject(c, args) if args.is_empty() && !self.world.class(*c).type_params.is_empty())
+        {
+            return false;
+        }
+        let found = self.world.lookup_methods(recv, name);
+        !found.is_empty() && found.iter().all(|(m, _)| !self.world.method(*m).singleton)
+    }
+
+    /// Every instantiation of a class-side method's signature on a class
+    /// object whose arguments hold inference variables `vars` (#1470,
+    /// #1535): a call, a method reference, a symbol procedure, a safe
+    /// navigation, a union member, a setter, an operator each call this
+    /// with what they resolved (`method`, its own type arguments, `name`
+    /// for the message), at node `at`. Its errors are reported once the
+    /// check is kept, one for the node, never inside an overload search,
+    /// where they would make a method given the enclosing block fail to
+    /// match (`refuse_table`).
+    #[allow(clippy::too_many_arguments)]
+    fn check_class_object_instantiation(
+        &mut self,
+        at: NodeId,
+        span: Span,
+        recv: &Type,
+        method: Option<MethodId>,
+        targs: Option<&[(TypeParamId, Type)]>,
+        name: &str,
+        vars: &[InferVar],
+    ) {
         let mark = self.diagnostics.len();
-        self.call_exits(expr, call, recv, vars);
+        self.instantiation_exits(span, recv, method, targs, name, vars);
         let found: Vec<(u32, Diagnostic)> = self.diagnostics.split_off(mark);
         if let Some((_, d)) = found.into_iter().find(|(_, d)| d.is_error()) {
-            self.refuse_table(expr.id, d.message, d.span);
+            self.refuse_table(at, d.message, d.span);
         }
     }
 
-    fn call_exits(&mut self, expr: &Expr, call: &Call, recv: &Type, vars: &[InferVar]) {
+    fn instantiation_exits(
+        &mut self,
+        span: Span,
+        recv: &Type,
+        method: Option<MethodId>,
+        targs: Option<&[(TypeParamId, Type)]>,
+        name: &str,
+        vars: &[InferVar],
+    ) {
         let Type::ClassObject(rid, rargs) = recv else {
-            unreachable!("receiver_vars come from a class object");
+            unreachable!("an instantiation on a class object");
         };
         let class = self.world.class(*rid);
+        let class_params = class.type_params.clone();
         let receiver = Type::Class(*rid, rargs.clone());
         let n = class.type_params.len();
         let hint = |name: &str| format!("{}[{}].{name}", class.name, vec!["Int"; n].join(", "));
-        let hint_call = hint(call.name.trim_end_matches('!'));
+        let hint_call = hint(name);
         // (A call on the class object that resolved to no method has no
         // signature to read: a dynamic one. Its receiver's instance is
         // checked, as conservative as a construction.)
-        let Some(CallTarget::Method { method }) = self.out.calls.get(&expr.id).cloned() else {
-            self.class_bounds_hinted(&receiver, expr.span, Some(&hint_call), &|_| true);
+        let Some(method) = method else {
+            self.class_bounds_hinted(&receiver, span, Some(&hint_call), &|_| true);
             return;
         };
         let m = self.world.method(method).clone();
         // (An instance method of `Object` or `Type` found on the class
-        // object, `tap`, `then`, `dup`: its `Self` is the class object,
-        // and it builds nothing of the class. Only the class side's
-        // methods are this rule's.)
-        if !m.singleton {
-            return;
-        }
+        // object, `tap`, `then`, `dup`, is checked too: its `Self` is the
+        // class object, which has variables here only because the name
+        // finds a class method of the class as well (`def self.then(x:
+        // Int)` beside `Object#then`), the receiver being freshened for
+        // that; where only instance methods answer, it stays bare and no
+        // check is made (#1535, (b')). So `k = Span.then { |s| s }` does
+        // not carry an undecided argument out either.)
         // (By the resolved method's own name: a `!` call, `k.at!(x)`, is
         // `k = k.at(x)`.)
         let Some((_, mut subst)) = self
@@ -16455,15 +16645,13 @@ impl Checker {
                 false,
                 "a resolved class method not found again on its receiver"
             );
-            self.class_bounds_hinted(&receiver, expr.span, Some(&hint_call), &|_| true);
+            self.class_bounds_hinted(&receiver, span, Some(&hint_call), &|_| true);
             return;
         };
         let hint_call = hint(&m.name);
         subst.insert(SELF_PARAM, receiver.clone());
-        if let Some(targs) = self.out.call_type_args.get(&expr.id) {
-            for (p, t) in targs {
-                subst.insert(*p, t.clone());
-            }
+        for (p, t) in targs.unwrap_or(&[]) {
+            subst.insert(*p, t.clone());
         }
         let mentions = |t: &Type| {
             let mut hit = false;
@@ -16484,7 +16672,7 @@ impl Checker {
         for t in &outs {
             if mentions(t) {
                 any = true;
-                self.exit_bounds(t, expr.span, &hint_call);
+                self.exit_bounds(t, span, &hint_call);
             }
         }
         any |= bounds.iter().any(mentions);
@@ -16503,6 +16691,21 @@ impl Checker {
             for t in outs.iter().chain(&bounds) {
                 self.infer.resolve(t).for_each_var(&mut |v| seen.push(v));
             }
+            // (A decided argument whose bound, at the receiver's arguments,
+            // names an undecided one: that one counts as appearing, its
+            // bound being undecidable otherwise, `Two.q1(1)` with `Q <:
+            // Comparable[P]`, #1535 (c).)
+            let csubst = self.world.class_subst(*rid, rargs);
+            for (p, a) in class_params.iter().zip(rargs) {
+                if self.infer.resolve(a).has_vars() {
+                    continue;
+                }
+                for b in &p.bounds {
+                    self.infer
+                        .resolve(&b.subst(&csubst))
+                        .for_each_var(&mut |v| seen.push(v));
+                }
+            }
             let arg_vars: Vec<Vec<InferVar>> = (rargs.iter())
                 .map(|a| {
                     let mut vs = Vec::new();
@@ -16515,7 +16718,7 @@ impl Checker {
                     .get(i)
                     .is_some_and(|vs| vs.iter().any(|v| seen.contains(v)))
             };
-            self.class_bounds_hinted(&receiver, expr.span, Some(&hint_call), &appears);
+            self.class_bounds_hinted(&receiver, span, Some(&hint_call), &appears);
         }
     }
 
@@ -18904,6 +19107,25 @@ impl Checker {
                             Some((_, each, _)) => each.clone(),
                             None => vec![(recv.clone(), mid, msubst.clone())],
                         };
+                        // (Each class-object member's instantiation, as a
+                        // call on it is checked, #1535.)
+                        if report {
+                            for (member, k, _) in &each {
+                                let vars = self.class_object_vars_of(member, name);
+                                if !vars.is_empty() {
+                                    let member = self.resolve(member);
+                                    self.check_class_object_instantiation(
+                                        e.id,
+                                        e.span,
+                                        &member,
+                                        Some(*k),
+                                        None,
+                                        name,
+                                        &vars,
+                                    );
+                                }
+                            }
+                        }
                         let visibility = each
                             .iter()
                             .map(|(_, k, _)| self.world.method(*k).visibility)

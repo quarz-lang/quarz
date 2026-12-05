@@ -6808,6 +6808,54 @@ fn an_undecided_bounded_argument_is_refused_where_it_is_made() {
 }
 
 #[test]
+fn a_class_objects_instantiation_is_checked_at_every_site() {
+    // #1535: one function checks a class-side method's instantiation on a
+    // class object, called at every site that resolves one; a bare
+    // generic class object stays bare where only `Object`'s or `Type`'s
+    // instance methods answer, (b').
+    let span = "class Span[T <: Comparable[T]]\n  def initialize; end\n  def cmp(a: T, b: T) -> Int = a <=> b\n  def self.mk -> Self = new\n  def self.of(a: T) -> Int = new.cmp(a, a)\n  def self.! -> Self = new\nend\nclass NC\nend\nc = ARGV.size == 0\n";
+    let undecided =
+        "the type argument for `T` of `Span` is not yet known here, but it must be Comparable[T]";
+    // `Object`'s and `Type`'s own methods keep the class object bare: no
+    // undecided argument leaves with it.
+    ok(&format!("{span}Span.tap {{ |k| p 1 }}\np Span.then {{ 3 }}\np Span.dup == Span\np Span.instance_exec {{ 1 }}\np Task.dup.to_s\nk = Span\np k.dup\np [Span.dup].map(&:mk).size"));
+    err(
+        &format!("{span}f = Span.dup.:of\np f.(NC.new)"),
+        "expected T but found NC",
+    );
+    err(
+        &format!("{span}p Span.tap {{ |x| x }}.mk.cmp(NC.new, NC.new)"),
+        undecided,
+    );
+    // Through a nil, and through a union (#1516's `k&.mk`).
+    err(&format!("{span}k = c ? Span : nil\np k&.mk"), undecided);
+    err(
+        &format!("{span}k = c ? Span : nil\np k&.of(NC.new)"),
+        "type argument NC for `T` of `Span` must be Comparable[NC]",
+    );
+    // An operator's call (`!`, #1516's `!Span`); one whose signature names
+    // no receiver variable is left alone.
+    err(&format!("{span}x = !Span\np x"), undecided);
+    ok("class Span[T <: Comparable[T]]\n  def initialize; end\n  def self.! -> Bool = false\nend\np(!Span)");
+    // A name both a class method and `Object`'s answer: the receiver is
+    // freshened, and the instance method's instantiation checked too.
+    let both = "class Span[T <: Comparable[T]]\n  def initialize; end\n  def self.then(x: Int) -> Span[T] = new\nend\n";
+    err(&format!("{both}k = Span.then {{ |s| s }}"), undecided);
+    // A decided argument whose bound names an undecided one (#1535 (c)),
+    // with no `?0` in the text.
+    let errors = diagnostics("class Two[P, Q <: Comparable[P]]\n  def initialize; end\n  def self.q1(a: Q) -> Int = 1\nend\np Two.q1(1)");
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].contains("the type argument for `P` of `Two` is not yet known here, but `Q`'s bound Comparable[P] names it"),
+        "{errors:?}"
+    );
+    // A call the checker refused keeps its one error (the skip by
+    // `note_refused`'s predicate).
+    let errors = diagnostics(&format!("{span}p Span.nosuch"));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+}
+
+#[test]
 fn what_leaves_a_class_methods_call_meets_the_class_bounds() {
     // #1470, with #1439's (B): a class method called on a class object
     // whose arguments are undecided; every type of its signature
