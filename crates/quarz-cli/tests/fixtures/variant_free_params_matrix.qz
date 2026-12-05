@@ -1,0 +1,78 @@
+# A variant against its enum (#1459, decided 2026-12-05, (a)): its
+# arguments are compared only for the parameters its fields mention
+# (`World::variant_as_enum`, read by `is_subtype` and the checker's
+# `coerce`); one it does not mention is free, and a bare variant whose
+# fields mention none (`None`) is its enum at any arguments. Axes: the
+# variant (free / holding the parameter) x the position (declaration,
+# argument, result, array element, a join of two arms, a pattern's
+# binding re-typed) x the enum parameter's variance (invariant `Iv`,
+# covariant `Cv`). Every cell here
+# is accepted by the rule and prints the value it holds; expected output
+# computed from the rule, not from a run. The refused cells (a holding
+# variant at another argument, an enum value where a variant is
+# expected) are in quarz-types' tests/check.rs,
+# `a_variant_is_its_enum_at_any_argument_its_fields_do_not_mention`.
+# Skipped: a type reached through the enum (a module it includes): as
+# before (the ancestors' walk), not this rule; a bounded enum: the rule is
+# for an enum none of whose parameters has a bound (decided 2026-12-05,
+# (A)), a bounded one being as on main (its cells refused, in the test).
+enum Iv[T]
+  variant Some(v: T)
+  variant None
+end
+enum Cv[out T]
+  variant Some(v: T)
+  variant None
+end
+
+# The free variant, bare, in each position.
+a: Iv[Int] = Iv::None
+b: Cv[Int] = Cv::None
+p a, b
+def ti(x: Iv[String]) -> String = x.to_s
+def tc(x: Cv[String]) -> String = x.to_s
+p ti(Iv::None), tc(Cv::None)
+def ri -> Iv[Int] = Iv::None
+def rc -> Cv[Int] = Cv::None
+p ri, rc
+ai: Array[Iv[Int]] = [Iv::Some.new(1), Iv::None]
+ac: Array[Cv[Int]] = [Cv::Some.new(1), Cv::None]
+p ai, ac
+def ji(k: Bool) -> Iv[Int] = k ? Iv::Some.new(2) : Iv::None
+def jc(k: Bool) -> Cv[Int] = k ? Cv::None : Cv::Some.new(2)
+p ji(true), ji(false), jc(true), jc(false)
+
+# The free variant held at one argument, seen at another.
+n = Iv::None
+s: Iv[String] = n
+m: Cv[Bool] = Cv::None
+p s, m
+def rebind(x: Iv[Int]) -> String
+  case x
+  in Iv::None => none
+    y: Iv[String] = none
+    y.to_s
+  else
+    "some"
+  end
+end
+p rebind(Iv::None), rebind(Iv::Some.new(3))
+
+# The holding variant at its own arguments, as before; covariant upward.
+h: Iv[Int] = Iv::Some.new(4)
+k: Cv[Object] = Cv::Some.new(5)
+p h, k
+
+# A constructed variant's undecided free argument is still decided by
+# the expected type (std `Result`): `e`'s `Err` is a `Result::Err[Int,
+# String]`, so `map`'s block sees `Int`.
+e: Result[Int, String] = Result::Err.new("boom")
+p e.map { |v| v + 1 }
+f: Result[Int, String] = Result::Ok.new(2)
+p f.map { |v| v + 1 }
+g: Result[Int, String] = Result::Err.new("x")
+p g.map_err { |m| m.size }
+case g
+in Result::Err(error:) then p error.size
+else p 0
+end

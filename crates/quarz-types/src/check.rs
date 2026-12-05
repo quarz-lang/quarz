@@ -5020,7 +5020,33 @@ impl Checker {
                 false
             }
             (Type::Class(aid, aargs), Type::Class(eid, eargs)) => {
-                let ancestors = self.world.ancestors(*aid, aargs);
+                // (A variant against its enum: its arguments for the
+                // parameters its fields do not mention are the enum's,
+                // `World::variant_as_enum`, #1459.)
+                let as_enum = self.world.variant_as_enum(*aid, aargs, *eid, eargs);
+                // (A free position still decides an undecided variable on
+                // either side, as for any class: `e: Result[Int, String] =
+                // Result::Err.new("boom")` makes the `Err` a
+                // `Result::Err[Int, String]`, and a `Result::Ok[Int,
+                // String]` given for `Result[T, E]` decides `E`. Only two
+                // decided ones that differ are no failure.)
+                if as_enum.is_some() {
+                    for (i, (x, y)) in aargs.iter().zip(eargs.iter()).enumerate() {
+                        if !self.world.variant_holds_param(*aid, i)
+                            && (self.infer.resolve(x).has_vars()
+                                || self.infer.resolve(y).has_vars())
+                        {
+                            let saved = self.infer.save();
+                            if !self.unify(x, y) {
+                                self.infer.restore(saved);
+                            }
+                        }
+                    }
+                }
+                let ancestors = match &as_enum {
+                    Some(vargs) => vec![(*eid, vargs.clone())],
+                    None => self.world.ancestors(*aid, aargs),
+                };
                 let Some((_, anc_args)) = ancestors.into_iter().find(|(id, _)| id == eid) else {
                     // (A `data` type or enum Shareable by its fields.)
                     return *eid == self.world.builtin.shareable
@@ -6920,6 +6946,8 @@ impl Checker {
                         };
                         rec.insert(key, j);
                     }
+                    let declared = self.env.frames[n - 1 - depth].vars[slot].declared.clone();
+                    let t = t.map(|t| self.variant_at_declared(&t, &declared));
                     let vars = &mut self.env.frames[n - 1 - depth].vars;
                     let t = t.filter(|t| *t != vars[slot].declared);
                     vars.set_narrowed(slot, t);
@@ -6933,6 +6961,35 @@ impl Checker {
                     self.env.ivar_narrow.remove(name);
                 }
             },
+        }
+    }
+
+    /// A variable declared as an enum (or a union holding one) and narrowed
+    /// to one of its variants keeps the declared arguments where the
+    /// variant's are free (`World::variant_as_enum`, #1459): after
+    /// `o: Opt[Int] = Opt::None`, `o` is an `Opt::None[Int]`, whose methods
+    /// see `T` as `Int`, not the bare `Opt::None`, which has none.
+    fn variant_at_declared(&self, t: &Type, declared: &Type) -> Type {
+        let Type::Class(v, vargs) = self.resolve(t) else {
+            return t.clone();
+        };
+        let declared = self.resolve(declared);
+        let members = match &declared {
+            Type::Union(ms) => ms.clone(),
+            d => vec![d.clone()],
+        };
+        // (The one member that fits: two give none, as an expected type
+        // with two does.)
+        let fits: Vec<Vec<Type>> = members
+            .iter()
+            .filter_map(|m| match m {
+                Type::Class(e, eargs) => self.world.variant_as_enum(v, &vargs, *e, eargs),
+                _ => None,
+            })
+            .collect();
+        match fits.as_slice() {
+            [args] => Type::Class(v, args.clone()),
+            _ => t.clone(),
         }
     }
 

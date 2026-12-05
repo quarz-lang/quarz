@@ -1,0 +1,22 @@
+Iv::None
+Cv::None
+"Iv::None"
+"Cv::None"
+Iv::None
+Cv::None
+[Iv::Some(v: 1), Iv::None]
+[Cv::Some(v: 1), Cv::None]
+Iv::Some(v: 2)
+Iv::None
+Cv::None
+Cv::Some(v: 2)
+Iv::None
+Cv::None
+"Iv::None"
+"some"
+Iv::Some(v: 4)
+Cv::Some(v: 5)
+Result::Err(error: "boom")
+Result::Ok(value: 3)
+Result::Err(error: 1)
+1
