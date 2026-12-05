@@ -6093,40 +6093,40 @@ fn a_variant_is_its_enum_at_any_argument_its_fields_do_not_mention() {
     ok(&format!(
         "{iv}n = Iv::None\nt = Task.spawn {{ n; 1 }}\np t.await"
     ));
-    // A free argument stands for the enum's only where its parameter is
-    // unbounded, or the enum's argument is decided and meets the bounds:
-    // else a bare variant would be a value of `Bx[NC]`, through a written
-    // `Bx[U]` whose `U` nothing checks (#1500's review).
+    // Only an enum none of whose parameters has a bound (decided
+    // 2026-12-05, (A)): a bounded one is as on main, so a bare variant is
+    // no value of `Bx[NC]` through a written `Bx[U]`, and no mix of a held
+    // and a free argument escapes a bound relating them (#1500's reviews).
     let bx = "enum Bx[T <: Comparable[T]]\n  variant Full(v: T)\n  variant Empty\n  def lt(a: T, b: T) -> Bool = a < b\nend\nclass NC\nend\n";
     for src in [
         "def f[U](b: Bx[U], u: U) -> Bool = b.lt(u, u)\np f(Bx::Empty, NC.new)",
         "def f[U](u: U, b: Bx[U]) -> Bool = b.lt(u, u)\np f(NC.new, Bx::Empty)",
-        "class H[U]\n  @b: Bx[U]\n  def initialize(@b: Bx[U]); end\n  def go(u: U) -> Bool = @b.lt(u, u)\nend\np H[NC].new(Bx::Empty).go(NC.new)",
-        "class H[U]\n  @b: Bx[U]\n  def initialize(@b: Bx[U]); end\n  def go(u: U) -> Bool = @b.lt(u, u)\nend\nh = H.new(Bx::Empty)\np h.go(NC.new)",
-        // (Undecided where the variant is met, `U` then decided by the
-        // other argument: refused, as before; an over-refusal against a
-        // rule that would wait for the binding.)
-        "def f[U](b: Bx[U], u: U) -> Bool = b.lt(u, u)\np f(Bx::Empty, 1)",
+        "def f[U](u: U, b: Bx[U]) -> Bool = b.lt(u, u)\np f(1, Bx::Empty)",
+        "x: Bx[Int] = Bx::Empty",
+        "class H[U]\n  @b: Bx[U]\n  def initialize(@b: Bx[U]); end\nend\np H[NC].new(Bx::Empty)",
     ] {
         let errors = diagnostics(&format!("{bx}{src}"));
         assert!(!errors.is_empty(), "{src}");
     }
-    ok(&format!("{bx}def f[U](u: U, b: Bx[U]) -> Bool = b.lt(u, u)\np f(1, Bx::Empty)\nx: Bx[Int] = Bx::Empty"));
-    ok(&format!("{bx}def g[U](c: Bool, o: Bx[U], u: U) -> Bool\n  x = c ? Bx::Empty : o\n  x.lt(u, u)\nend\np g(true, Bx::Full.new(1), 1)"));
-    // A `Shareable` bound, with a task.
     let sx = "enum Sx[T <: Shareable]\n  variant Has(v: T)\n  variant Nope\n  def run(x: T) -> Int = Task.spawn { x; 1 }.await\nend\n";
     err(
         &format!("{sx}{mt}def f[U](s: Sx[U], u: U) -> Int = s.run(u)\np f(Sx::Nope, Mut.new)"),
         "expects T but found Mut",
     );
-    ok(&format!("{sx}x: Sx[Int] = Sx::Nope\np x.run(1)"));
-    // A bound naming another parameter, met at the enum's arguments.
-    let e2 = "enum E2[A, B <: A]\n  variant P(a: A)\n  variant Q\nend\n";
-    ok(&format!("{e2}x: E2[Object, Int] = E2::Q"));
+    // A bound relating a held parameter to a free one (`B <: A`).
     err(
-        &format!("{e2}y: E2[Int, String] = E2::Q"),
-        "type argument String for `B` of `E2` must be Int",
+        "enum E2[A, B <: A]\n  variant P(a: A)\n  variant R(b: B)\n  def up(d: A) -> A\n    case self\n    in R(b:) then b\n    else d\n    end\n  end\nend\ndef g[U](e: E2[U, Int], u: U) -> U = e.up(u)\nx = E2::R[Object, Int].new(1)\np g(x, \"s\").size",
+        "undefined method `size` for Object",
     );
+    err(
+        "enum E[out A, B <: A]\n  variant X(a: A)\n  variant Q\n  def up(b: B) -> A = b\nend\nx: E::X[Int, Int] = E::X.new(1)\no: E[Object, String] = x",
+        "cannot assign E::X[Int, Int] to `o` of type E[Object, String]",
+    );
+    // A decided free argument still decides the enum side's variable.
+    ok("def errs[T, E](r: Result[T, E]) -> Array[E] = []\nr: Result[Int, String] = Result::Ok.new(1)\np errs(r).map { |s| s.size }");
+    // A union with two members of the enum: the narrowing takes none.
+    let opt2 = "enum Op2[T]\n  variant Some(v: T)\n  variant None\n  def or(d: T) -> T\n    case self\n    in Some(v:) then v\n    else d\n    end\n  end\nend\n";
+    ok(&format!("{opt2}o: Op2[Int] | Op2[String] = Op2::None\np o"));
     // A variant of two parameters: only the one it mentions is compared.
     let res = "enum Res[T, E]\n  variant Ok(v: T)\n  variant Err(e: E)\nend\n";
     ok(&format!(
