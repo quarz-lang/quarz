@@ -1,0 +1,16 @@
+# expect: out of range: a witness of who the model's lookup does not find
+# The module's own method of a wider parameter type is what runs for its
+# abstract one (4, not the superclass's 5): another overload's name in
+# the model, which a call of the abstract method does not find.
+module M
+  abstract def who(x: Int) -> Int
+  def who(x: Int | String) -> Int = 4
+  def twice -> Int = who(1)
+end
+class P
+  def who(x: Int) -> Int = 5
+end
+class C < P
+  include M
+end
+puts C.new.twice

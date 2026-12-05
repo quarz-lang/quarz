@@ -1,0 +1,123 @@
+# expect: out of range: an abstract method who in front of the method that runs
+# An abstract method of a module, declared in front of its implementation
+# in the class's order (quarz#1456): Quarz runs the implementation, a
+# module's abstract declaration hiding nothing; the model's lookup finds
+# the stub in the class's copy of the module first, so each shape is out
+# of range (the first one says it). The implementation
+# in the superclass (1), in a module the superclass includes (2), in a
+# module the class includes before (3), in a module an extension of the
+# class includes (4), of the superclass (5); two abstract declarations
+# in front of one implementation (6); the module's own method calling
+# it, and a subclass overriding the implementation (7).
+module M1
+  abstract def who -> Int
+end
+class P1
+  def who -> Int = 11
+end
+class C1 < P1
+  include M1
+end
+def via_m1(v: M1) -> Int = v.who
+module M2
+  abstract def who -> Int
+end
+module PM2
+  def who -> Int = 12
+end
+class P2
+  include PM2
+end
+class C2 < P2
+  include M2
+end
+def via_m2(v: M2) -> Int = v.who
+def via_p2(v: P2) -> Int = v.who
+module M3
+  abstract def who -> Int
+end
+module N3
+  def who -> Int = 13
+end
+class C3
+  include N3
+  include M3
+end
+def via_m3(v: M3) -> Int = v.who
+def via_n3(v: N3) -> Int = v.who
+module M4
+  abstract def who -> Int
+end
+module X4
+  def who -> Int = 14
+end
+class C4
+  include M4
+end
+extension C4
+  include X4
+end
+def via_m4(v: M4) -> Int = v.who
+module M5
+  abstract def who -> Int
+end
+module PX5
+  def who -> Int = 15
+end
+class P5
+end
+class C5 < P5
+  include M5
+end
+extension P5
+  include PX5
+end
+def via_m5(v: M5) -> Int = v.who
+module M6
+  abstract def who -> Int
+end
+module N6
+  abstract def who -> Int
+end
+class P6
+  def who -> Int = 16
+end
+class C6 < P6
+  include N6
+  include M6
+end
+def via_m6(v: M6) -> Int = v.who
+def via_n6(v: N6) -> Int = v.who
+module M7
+  abstract def who -> Int
+  def twice -> Int = who
+end
+class P7
+  def who -> Int = 17
+end
+class C7 < P7
+  include M7
+end
+class D7 < C7
+  override def who -> Int = 27
+end
+def via_m7(v: M7) -> Int = v.twice
+# run: C1.new.who
+# run: via_m1(C1.new)
+# run: C2.new.who
+# run: via_m2(C2.new)
+# run: via_p2(C2.new)
+# run: C3.new.who
+# run: via_m3(C3.new)
+# run: via_n3(C3.new)
+# run: C4.new.who
+# run: via_m4(C4.new)
+# run: C5.new.who
+# run: via_m5(C5.new)
+# run: C6.new.who
+# run: via_m6(C6.new)
+# run: via_n6(C6.new)
+# run: C7.new.twice
+# run: D7.new.twice
+# run: via_m7(C7.new)
+# run: via_m7(D7.new)

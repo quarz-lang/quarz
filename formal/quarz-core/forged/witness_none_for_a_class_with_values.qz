@@ -1,0 +1,21 @@
+# forge: witness none
+# expect: out of range: a class without a witness of who that has a method who
+# Every row without its witness, as an abstract class's: the record
+# would say that the stub answers for C and D, which have a `who`.
+module M
+  abstract def who -> Int
+  def twice -> Int = who
+end
+class C
+  include M
+  def who -> Int = 4
+end
+class D
+  include M
+  def who -> Int = 5
+end
+class Pick
+  def of(m: M) -> Int = m.twice
+end
+d = D.new
+Pick.new.of(C.new)

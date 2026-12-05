@@ -1,0 +1,21 @@
+# forge: witness other
+# expect: out of range: a witness of who the model's lookup does not find
+# A row naming a method that exists and is not the one that runs (for
+# the first class, the other class's `who`).
+module M
+  abstract def who -> Int
+  def twice -> Int = who
+end
+class C
+  include M
+  def who -> Int = 4
+end
+class D
+  include M
+  def who -> Int = 5
+end
+class Pick
+  def of(m: M) -> Int = m.twice
+end
+d = D.new
+Pick.new.of(C.new)

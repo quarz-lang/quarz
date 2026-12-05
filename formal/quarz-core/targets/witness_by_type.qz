@@ -1,0 +1,14 @@
+# expect: out of range: a witness of m the model's lookup does not find
+# A superclass's method of a wider parameter type is what runs for the
+# module's abstract one (by type): two overloads' names in the model.
+module M
+  abstract def m(x: String) -> Int
+  def twice -> Int = m("a")
+end
+class E
+  def m(x: Object) -> Int = 4
+end
+class K < E
+  include M
+end
+puts K.new.twice

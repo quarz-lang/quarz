@@ -1,0 +1,19 @@
+# expect: out of range: an abstract method who in front of the method that runs
+# The implementation's result is narrower than the declaration's, which
+# the checker accepts, typing `c.who` by the declaration (`Int | String`).
+# The stub is in front of `P#who`: out of range like any implementation
+# above the module. (A model without the stub would type `c.who` by
+# `P#who`, narrower than the checker does.)
+module M
+  abstract def who -> Int | String
+  def alt -> Int = 0
+end
+class P
+  def who -> Int = 5
+end
+class C < P
+  include M
+end
+def f(x: Int) -> Int = x
+def h(c: C) -> Int = f(c.alt)
+puts h(C.new)

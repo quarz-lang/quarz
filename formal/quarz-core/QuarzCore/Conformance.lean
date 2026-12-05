@@ -4482,7 +4482,17 @@ def program (j : Json) : M Program := do
   let accessors ← (← arr (← field j "methods")).toList.filterMapM fun m => do
     let o ← nat (← field m "owner")
     match qclass o with
-    | some q => if q ≥ 2 && !excIds.contains o && !builtIds.contains o then accessor T q m else pure none
+    | some q =>
+      if q ≥ 2 && !excIds.contains o && !builtIds.contains o then do
+        -- (An accessor keeps its plain name, the methods of an overloaded
+        -- name their overload's: an accessor that overrides or
+        -- implements one of them would not be found by its calls.)
+        let synth ← str (← field m "synth")
+        if synth.startsWith "FieldGet(" || synth.startsWith "FieldSet(" then
+          let name ← str (← field m "name")
+          if T.overloads.any (·.1 == name) then throw s!"an overloaded accessor {name}"
+        accessor T q m
+      else pure none
     | none => pure none
   -- The metaclasses' `new@meta` (`new` on a class method's receiver makes
   -- the receiver's class's), where the program calls it (design §19). A subclass's `new@meta` overrides
@@ -4515,9 +4525,89 @@ def program (j : Json) : M Program := do
       let ps := tys.zipIdx.map fun (t, i) => (s!"a{i}", t)
       metaMethods := metaMethods ++ [⟨mk, "new@meta", ps, [.cls q []], none, ps,
         .new q [] (ps.map fun (x, t) => .var x t), none, []⟩]
+  let mainM : Method := ⟨1, "<main>", [], all, none, mainLocals, mainBody, none, []⟩
+  -- The witness record (`witnesses`: for each class and each abstract
+  -- method of a program's module it conforms to, the method the run
+  -- time runs for it, or none): the model's own lookup of the abstract
+  -- method's name from the class must find that method. Nothing is
+  -- changed for it: where the lookup finds an abstract method's stub
+  -- first (the declaration in front of an implementation farther up,
+  -- quarz#1456), or anything else, the program is out of range. Which
+  -- method runs is thus read, never decided here.
+  let rows ← match j.getObjValAs? (Array Json) "witnesses" with
+    | .ok rows => pure rows.toList
+    | .error _ => throw "a tree without the witness record"
+  let modelsOf (cid : Nat) : List Nat := match modCopies cid with
+    | some ks => ks.map (·.1)
+    | none => (qclass cid).toList
   let own := methods ++ accessors ++ metaMethods
-  let P : Program := ⟨allClasses, own ++ consts,
-    ⟨1, "<main>", [], all, none, mainLocals, mainBody, none, []⟩, defaults, elemsIdx⟩
+  let asks (ms : List Method) (c : Nat) (n : String) : Option Method :=
+    Program.lookup ⟨allClasses, ms, mainM, [], []⟩ c n
+  -- (The stubs: each abstract method of a program's module, in each
+  -- copy of the module, by its model name. The abstract methods: those
+  -- and the classes' own.)
+  let mut stubs : List (Nat × String) := []
+  let mut abstracts : List (Nat × String) := []
+  for m in T.methods do
+    if (← field m "abstract") == .bool true && (← field m "singleton") != .bool true then
+      let o ← nat (← field m "owner")
+      -- (Only a class or module the model has: the prelude's have no
+      -- model name to ask for.)
+      if (modelsOf o).isEmpty then continue
+      let n ← T.modelName m
+      abstracts := abstracts ++ (modelsOf o).map fun k => (k, n)
+      if let some ks := modCopies o then
+        stubs := stubs ++ ks.map fun (k, _) => (k, n)
+  -- (A name without what the model adds to it: an overload's number,
+  -- an extension's.)
+  let base (n : String) : String := (n.takeWhile fun ch => ch != '#' && ch != '@').toString
+  let mut rowed : List (Nat × String) := []
+  for row in rows do
+    let rm ← T.method (← nat (← field row "requirement"))
+    let n ← T.modelName rm
+    let w ← field row "witness"
+    if w == .null then
+      -- (No witness: the stub answers, which is right for an abstract
+      -- class without an implementation. The checker prints no such
+      -- row for a class that has a method of the name; a tree that has
+      -- one would leave the stub to answer where a method runs. Any
+      -- method with a body of the name in the class's chain, of any
+      -- overload: nothing but the row and the model's program is
+      -- asked.)
+      if let some c := qclass (← nat (← field row "class")) then
+        if own.any (fun m => base m.name == base n && !abstracts.contains (m.owner, m.name) &&
+            (asks [m] c m.name).isSome) then
+          throw s!"a class without a witness of {base n} that has a method {base n}"
+        rowed := (c, n) :: rowed
+      continue
+    let wm ← T.method (← nat w)
+    let lost := s!"a witness of {← str (← field rm "name")} the model's lookup does not find"
+    let some c := qclass (← nat (← field row "class")) | throw lost
+    rowed := (c, n) :: rowed
+    -- (A witness is a method with a body, of the requirement's model
+    -- name: an overload of another signature, or an accessor of an
+    -- overloaded name, is not what a call of the requirement finds.)
+    if (← field wm "abstract") == .bool true then throw lost
+    unless (← T.modelName wm) == n do throw lost
+    match asks own c n with
+    | none => throw lost
+    | some f =>
+      if (modelsOf (← nat (← field wm "owner"))).contains f.owner then continue
+      if stubs.contains (f.owner, n) then
+        throw s!"an abstract method {← str (← field rm "name")} in front of the method that runs"
+      throw lost
+  -- (The record is whole: a class with a stub of a name in its chain
+  -- has a row for it, with a witness or none. A tree without one would
+  -- leave the stub to answer.)
+  let stubMs := own.filter fun m => stubs.contains (m.owner, m.name)
+  for cj in T.classes do
+    let cid ← nat (← field cj "id")
+    if (modCopies cid).isSome then continue
+    let some c := qclass cid | continue
+    for n in (stubs.map (·.2)).eraseDups do
+      if (asks stubMs c n).isSome && !rowed.contains (c, n) then
+        throw s!"a class without a row of the witness record for {base n}"
+  let P : Program := ⟨allClasses, own ++ consts, mainM, defaults, elemsIdx⟩
   for m in P.main :: P.methods do localsInRange (m.params.map (·.1)) m.body
   -- The overrides the run time dispatches by (`overrides`: the
   -- checker's override table and the overrides a class's includes make,
