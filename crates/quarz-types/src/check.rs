@@ -5024,6 +5024,23 @@ impl Checker {
                 // parameters its fields do not mention are the enum's,
                 // `World::variant_as_enum`, #1459.)
                 let as_enum = self.world.variant_as_enum(*aid, aargs, *eid, eargs);
+                // (An undecided argument there is still decided by the
+                // enum's, as for any class: `e: Result[Int, String] =
+                // Result::Err.new("boom")` makes the `Err` a
+                // `Result::Err[Int, String]`. Only a decided one that
+                // differs is no failure.)
+                if as_enum.is_some() {
+                    for (i, (x, y)) in aargs.iter().zip(eargs.iter()).enumerate() {
+                        if !self.world.variant_holds_param(*aid, i)
+                            && self.infer.resolve(x).has_vars()
+                        {
+                            let saved = self.infer.save();
+                            if !self.unify(x, y) {
+                                self.infer.restore(saved);
+                            }
+                        }
+                    }
+                }
                 let ancestors = match &as_enum {
                     Some(vargs) => vec![(*eid, vargs.clone())],
                     None => self.world.ancestors(*aid, aargs),
