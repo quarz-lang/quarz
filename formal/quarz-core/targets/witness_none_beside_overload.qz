@@ -1,0 +1,20 @@
+# expect: out of range: a class without a witness of who that has a method who
+# An abstract class without a witness for `M#who(Int)` that has another
+# overload of the name: the checker's row has no witness, rightly, and
+# the translator takes such a row only where the class has no method of
+# the name at all (it asks nothing but the row and the model's program).
+# The model's value was the run time's (8) before the witness record was
+# checked: a program this stage puts out of range.
+module M
+  abstract def who(x: Int) -> Int
+  def twice -> Int = who(1)
+end
+abstract class A
+  include M
+  def who(x: String) -> Int = 1
+end
+class C < A
+  def who(x: Int) -> Int = 8
+end
+def f(a: A) -> Int = a.twice
+f(C.new)
