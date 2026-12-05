@@ -716,6 +716,72 @@ fn overload_resolution() {
     ok("class A\n  def initialize(s: String = \"a\"); end\nend\nclass B < A\n  def initialize(n: Int = 0, s: String = \"b\"); end\nend\nB.new");
 }
 
+/// #1490's case (7): each overload's check starts from the flow state the
+/// arguments run in. A literal typed for a `U >: T` bound
+/// (`widen_from_args`) and then for its candidate is typed from that state
+/// both times: `[y, (y = "s")]` is an `[Int, String]`, not an
+/// `Array[String]` (on main it was accepted, and `upcase` met an Int).
+#[test]
+fn each_overload_check_starts_from_the_arguments_flow_state() {
+    err(
+        "y: Int | String = 1\na: Array[Array[String]] = []\nb: Array[Array[String]] = a.push([y, (y = \"s\")])\nputs b[0][0].upcase\n",
+        "cannot assign Array[Array[String] | [Int, String]] to `b`",
+    );
+    // A variable an undone check declared is undone with it: its type
+    // held that check's inference variables (on main the next check
+    // panicked, "index out of bounds"); `[(x = [])]` fits both equally.
+    for decls in [
+        "def h(b: Array[Array[Int]]) -> Int = 2\ndef h(b: Array[Array[String]]) -> Int = 1\n",
+        "def h(b: Array[Array[String]]) -> Int = 1\ndef h(b: Array[Array[Int]]) -> Int = 2\n",
+    ] {
+        err(
+            &format!("{decls}p h([(x = [])])\nx.push(\"s\")\n"),
+            "the call of `h` is ambiguous",
+        );
+    }
+    ok("def h(b: Array[String]) -> Int = 1\ndef h(b: Array[Int]) -> Int = 2\np h([(x = 3)])\nn: Int = x + 1\n");
+    // #1522: with a later argument, and a `:=` declaration (was "declared
+    // twice").
+    err(
+        "def h(b: Array[Array[Int]], n: Int) -> Int = 2\ndef h(b: Array[Array[String]], n: Int) -> Int = 1\np h([(z = [])], 1)\n",
+        "the call of `h` is ambiguous",
+    );
+    ok("def h(b: Array[Int]) -> Int = 2\ndef h(b: Array[String]) -> Int = 1\np h([(r := 5)])\nn: Int = r\n");
+    // A losing candidate's check that fails inside a block (`n` is no
+    // method of that block's `self`) leaves the narrowings of its middle
+    // nowhere: the winner's check knows `so` is "x" (warned), and `nq` an
+    // `Int?` (not warned; main warned there). rotor's tests showed both.
+    let w = "class W\n  def initialize; end\n  def n -> Int = 1\n  def self.w(&f: Quoted[shareable W.() -> Bool]) -> Int = 1\n  def self.w(&f: Quoted[shareable (W) -> Bool]) -> Int = 2\nend\n";
+    let ws = warnings(&format!("{w}def t -> Void\n  so: String? = \"x\"\n  p W.w {{ (so ? n : 0) > 1 }}\n  ns: Array[Int?] = [nil]\n  nq = ns[0]\n  p W.w {{ (nq ? nq : n) > 1 }}\nend\n"));
+    assert_eq!(
+        ws.iter()
+            .filter(|w| w.contains("condition is always true"))
+            .count(),
+        1,
+        "{ws:?}"
+    );
+    warns(
+        &format!("{w}def t -> Void\n  so: String? = \"x\"\n  p W.w {{ (so ? n : 0) > 1 }}\nend\n"),
+        "condition is always true",
+    );
+    // `widen_from_args` types the literals in order (#1520's review, e02).
+    ok("y: Int | String = 1\na: Array[Array[String]] = []\nb: Array[Array[String]] = a.push([(y = \"s\")], [y])\n");
+    // Two overloads, either order: the first tried leaves nothing behind,
+    // and the state after the call is the arguments' (`y` a String).
+    for decls in [
+        "def h(b: Array[String]) -> Int = b[0].size\ndef h(b: Array[Int | String]) -> Int = 2\n",
+        "def h(b: Array[Int | String]) -> Int = 2\ndef h(b: Array[String]) -> Int = b[0].size\n",
+    ] {
+        ok(&format!(
+            "{decls}y: Int | String = 1\nn: Int = h([y, (y = \"s\")])\n"
+        ));
+        err(
+            &format!("{decls}y: Int | String = 1\nh([y, (y = \"s\")])\nn: Int = y\n"),
+            "cannot assign String to `n` of type Int",
+        );
+    }
+}
+
 #[test]
 fn classes_and_fields() {
     // Two definitions of one signature are an error; another signature

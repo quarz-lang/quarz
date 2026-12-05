@@ -508,6 +508,29 @@ type UnionSymbol = (
 /// the narrowed ones (by slot), and the fields'.
 type Snapshot = (Vec<FrameSnap>, HashMap<String, Type>);
 
+/// What an overload's check may change of `Env`, restored before the next
+/// candidate's (#1490's case (7)): the variables it declared (whose types
+/// may hold inference variables the undone check made) and the
+/// narrowings (`snap`), the fields `initialize` has assigned, the closure
+/// facts (`reassigned`, `late_assigned`, `never_narrow`: a losing check's
+/// closure would keep a name narrowed that the winner's must not narrow),
+/// and the flags a block's check takes (`next_block_*`). The rest of `Env`
+/// is the method's or the block's own (`self_type` to `file`, `scope`,
+/// `task_shareable_proc`), kept balanced by the expression that changes
+/// it (`receivers`, `blocks`, the depths, `pattern_base`, `arm_local`,
+/// `decl_scope`, whose slots are cut with the variables, the frames
+/// pushed), or a union of what every path adds, which a losing check can
+/// only widen (`loop_exits`, `ensure_assigns`, `task_procs`).
+struct TrialState {
+    snap: Snapshot,
+    assigned_fields: HashSet<String>,
+    reassigned: Option<Rc<HashSet<String>>>,
+    late_assigned: Rc<HashSet<String>>,
+    never_narrow: Rc<HashSet<String>>,
+    #[allow(clippy::type_complexity)]
+    flags: (bool, bool, bool, bool, bool, Option<NodeId>, Option<String>),
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct FrameSnap {
     len: usize,
@@ -562,6 +585,22 @@ impl Vars {
             }
         } else if n > Self::INDEXED {
             self.index.insert(self.list[n - 1].name.clone(), n - 1);
+        }
+    }
+
+    /// Forget the variables from slot `len` on (an overload's check that
+    /// declared them is undone, #1490's case (7)).
+    fn truncate(&mut self, len: usize) {
+        if self.list.len() <= len {
+            return;
+        }
+        self.list.truncate(len);
+        self.narrowed.retain(|&s| s < len);
+        self.index.clear();
+        if len >= Self::INDEXED {
+            for (i, v) in self.list.iter().enumerate() {
+                self.index.insert(v.name.clone(), i);
+            }
         }
     }
 
@@ -7001,6 +7040,69 @@ impl Checker {
     /// Go back to the narrowings of `snap`. Variables declared since
     /// were unassigned then: they may be nil.
     fn restore(&mut self, snap: &Snapshot) {
+        self.restore_narrowings(snap);
+        self.unset_since(snap);
+        self.env.ivar_narrow = snap.1.clone();
+    }
+
+    /// What an overload's check may change of the flow state, to start
+    /// the next candidate's from (#1490's case (7)), `TrialState`.
+    fn trial_state(&mut self) -> TrialState {
+        let e = &self.env;
+        let flags = (
+            e.next_block_lifted,
+            e.next_block_init,
+            e.next_block_keywords,
+            e.next_block_foreign,
+            e.next_block_escapes,
+            e.next_block_within_call,
+            e.next_block_elsewhere.clone(),
+        );
+        let (assigned_fields, reassigned) = (e.assigned_fields.clone(), e.reassigned.clone());
+        let (late_assigned, never_narrow) = (e.late_assigned.clone(), e.never_narrow.clone());
+        TrialState {
+            snap: self.snapshot(),
+            assigned_fields,
+            reassigned,
+            late_assigned,
+            never_narrow,
+            flags,
+        }
+    }
+
+    fn restore_trial(&mut self, state: &TrialState) {
+        for (i, (f, saved)) in self
+            .env
+            .frames
+            .iter_mut()
+            .zip(state.snap.0.iter())
+            .enumerate()
+        {
+            f.vars.truncate(saved.len);
+            if let Some(scope) = self.env.decl_scope.as_mut().filter(|s| s.frame == i) {
+                scope.declared.retain(|&slot| slot < saved.len);
+            }
+        }
+        self.restore_narrowings(&state.snap);
+        let e = &mut self.env;
+        e.ivar_narrow = state.snap.1.clone();
+        e.assigned_fields = state.assigned_fields.clone();
+        e.reassigned = state.reassigned.clone();
+        e.late_assigned = state.late_assigned.clone();
+        e.never_narrow = state.never_narrow.clone();
+        (
+            e.next_block_lifted,
+            e.next_block_init,
+            e.next_block_keywords,
+            e.next_block_foreign,
+            e.next_block_escapes,
+            e.next_block_within_call,
+            e.next_block_elsewhere,
+        ) = state.flags.clone();
+    }
+
+    /// The variables' narrowings of `snap`, for those of then.
+    fn restore_narrowings(&mut self, snap: &Snapshot) {
         for (f, saved) in self.env.frames.iter_mut().zip(snap.0.iter()) {
             let now = std::mem::take(&mut f.vars.narrowed);
             for &slot in &now {
@@ -7018,8 +7120,6 @@ impl Checker {
                 f.vars.set_narrowed(*slot, Some(t.clone()));
             }
         }
-        self.unset_since(snap);
-        self.env.ivar_narrow = snap.1.clone();
     }
 
     /// Make the variables declared since `snap` nilable: on some path
@@ -15506,6 +15606,8 @@ impl Checker {
             );
         }
         let (infer, diags, tables) = (self.infer.save(), self.diagnostics.len(), self.table_mark());
+        // (Each choice starts from the flow state the arguments run in.)
+        let env = self.trial_state();
         let refusals = self.world.undecided_refusals.get();
         let bound_refusals = self.world.undecided_bound_refusals.get();
         self.world.undecided_bound_seen.take();
@@ -15538,6 +15640,7 @@ impl Checker {
         self.infer.restore(infer.clone());
         self.truncate_diagnostics(diags);
         self.discard_tables(tables);
+        self.restore_trial(&env);
         self.world.undecided_passes.set(true);
         self.last_winner = None;
         self.resolve_pretyped_once(
@@ -15555,6 +15658,7 @@ impl Checker {
         self.infer.restore(infer);
         self.truncate_diagnostics(diags);
         self.discard_tables(tables);
+        self.restore_trial(&env);
         let t = self.resolve_pretyped_once(
             expr,
             call,
@@ -15631,6 +15735,13 @@ impl Checker {
         // (#624).
         let mut failure_of: Vec<MethodId> = Vec::new();
         let mut last_tried: Option<MethodId> = None;
+        // The flow state the arguments run in: each candidate's checks
+        // start from it, as their other effects are undone (#1490's case
+        // (7): a candidate's assignment in an argument or its block is not
+        // the next one's state). Candidate 0, the usual winner, is checked
+        // last, so what it leaves stands; another winner is checked again
+        // from it.
+        let mut env_at_entry: Option<TrialState> = None;
         for (index, (mid, class_subst)) in cands.iter().enumerate().rev() {
             if let Some(prev) = last_tried {
                 failure_of.resize(failures.len(), prev);
@@ -15686,6 +15797,15 @@ impl Checker {
                     format!("{} does not take a block", self.world.method_signature(&m))
                 });
                 continue;
+            }
+            if !single {
+                match env_at_entry.take() {
+                    None => env_at_entry = Some(self.trial_state()),
+                    Some(state) => {
+                        self.restore_trial(&state);
+                        env_at_entry = Some(state);
+                    }
+                }
             }
             let saved_infer = self.infer.save();
             let saved_diags = self.diagnostics.len();
@@ -15922,6 +16042,9 @@ impl Checker {
                         self.infer.restore(infer);
                         self.truncate_diagnostics(diags);
                         self.discard_tables(tables);
+                    }
+                    if let Some(state) = env_at_entry.take() {
+                        self.restore_trial(&state);
                     }
                     let cand = cands.iter().find(|(m, _)| *m == winner).cloned().unwrap();
                     self.resolve_pretyped_once(
@@ -16891,6 +17014,11 @@ impl Checker {
         let rest = m.params.iter().find(|p| p.kind == ParamKind::Rest);
         let mut next = 0;
         let mut result = lower.clone();
+        // The literals are typed here in their order, each after the
+        // earlier ones' effects, and the candidate's check types them again
+        // from the state before them: theirs are undone once, after the
+        // last (#1490's case (7)).
+        let mut state: Option<TrialState> = None;
         for a in &call.args {
             let (param_ty, e) = match a {
                 Arg::Positional(e) => {
@@ -16936,6 +17064,9 @@ impl Checker {
                     let saved = self.infer.save();
                     let saved_diags = self.diagnostics.len();
                     let saved_diags_tables = self.table_mark();
+                    if state.is_none() {
+                        state = Some(self.trial_state());
+                    }
                     let t = self.check_expr(e, None);
                     let t = self.infer.resolve(&t);
                     self.infer.restore(saved);
@@ -16955,6 +17086,9 @@ impl Checker {
                     result = self.join(&result, &t);
                 }
             }
+        }
+        if let Some(state) = state {
+            self.restore_trial(&state);
         }
         result
     }
