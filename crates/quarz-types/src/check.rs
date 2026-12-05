@@ -7684,6 +7684,8 @@ impl Checker {
                         };
                         rec.insert(key, j);
                     }
+                    let declared = self.env.frames[n - 1 - depth].vars[slot].declared.clone();
+                    let t = t.map(|t| self.variant_at_declared(&t, &declared));
                     let vars = &mut self.env.frames[n - 1 - depth].vars;
                     let t = t.filter(|t| *t != vars[slot].declared);
                     vars.set_narrowed(slot, t);
@@ -7698,6 +7700,30 @@ impl Checker {
                 }
             },
         }
+    }
+
+    /// A variable declared as an enum (or a union holding one) and narrowed
+    /// to one of its variants keeps the declared arguments where the
+    /// variant's are free (`World::variant_as_enum`, #1459): after
+    /// `o: Opt[Int] = Opt::None`, `o` is an `Opt::None[Int]`, whose methods
+    /// see `T` as `Int`, not the bare `Opt::None`, which has none.
+    fn variant_at_declared(&self, t: &Type, declared: &Type) -> Type {
+        let Type::Class(v, vargs) = self.resolve(t) else {
+            return t.clone();
+        };
+        let declared = self.resolve(declared);
+        let members = match &declared {
+            Type::Union(ms) => ms.clone(),
+            d => vec![d.clone()],
+        };
+        for m in members {
+            if let Type::Class(e, eargs) = &m {
+                if let Some(args) = self.world.variant_as_enum(v, &vargs, *e, eargs) {
+                    return Type::Class(v, args);
+                }
+            }
+        }
+        t.clone()
     }
 
     /// Narrow the subject of a `case` in a branch (a fact).

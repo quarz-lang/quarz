@@ -6703,7 +6703,12 @@ impl World {
     /// checker's `coerce` then compare them as for any class. A bare `v`
     /// (no arguments) is so only when its fields mention none. Only for
     /// `e` itself: a type reached through the enum (a module it includes)
-    /// is the ancestors' walk, as before. `None` when not that case.
+    /// is the ancestors' walk, as before. An argument is free only where
+    /// its parameter has no bound, or the enum side's is decided and meets
+    /// the bounds (`enum_arg_meets_bounds`): else a bare variant would be
+    /// a value of `Bx[NC]` outside `T <: Comparable[T]`, through a written
+    /// `Bx[U]` whose `U` nothing checks (#1500's review). `None` when not
+    /// that case.
     pub fn variant_as_enum(
         &self,
         v: ClassId,
@@ -6714,11 +6719,14 @@ impl World {
         if self.class(v).variant_of != Some(e) || eargs.len() != self.class(e).type_params.len() {
             return None;
         }
+        let free = |i: usize| self.enum_arg_meets_bounds(e, eargs, i);
         if vargs.is_empty() {
-            let free = (0..eargs.len()).all(|i| !self.variant_holds_param(v, i));
-            return free.then(|| eargs.to_vec());
+            let all = (0..eargs.len()).all(|i| !self.variant_holds_param(v, i) && free(i));
+            return all.then(|| eargs.to_vec());
         }
-        if vargs.len() != eargs.len() {
+        if vargs.len() != eargs.len()
+            || (0..eargs.len()).any(|i| !self.variant_holds_param(v, i) && !free(i))
+        {
             return None;
         }
         Some(
@@ -6732,6 +6740,34 @@ impl World {
                 })
                 .collect(),
         )
+    }
+
+    /// Whether enum `e`'s `i`-th argument in `eargs` may stand for a
+    /// variant's free one: its parameter has no bound, or the argument is
+    /// decided and meets the bounds (at `eargs`, a bound naming another
+    /// parameter), by the class bounds' own test, on subtyping's side:
+    /// `holds_shareable` (`is_shareable` from what is decided) for
+    /// `Shareable`, `is_subtype` for the rest.
+    fn enum_arg_meets_bounds(&self, e: ClassId, eargs: &[Type], i: usize) -> bool {
+        let Some(p) = self.class(e).type_params.get(i) else {
+            return false;
+        };
+        if p.bounds.is_empty() {
+            return true;
+        }
+        let a = &eargs[i];
+        if a.has_vars() {
+            return false;
+        }
+        let subst = self.class_subst(e, eargs);
+        p.bounds.iter().all(|b| {
+            let b = b.subst(&subst);
+            if matches!(b, Type::Class(bid, _) if bid == self.builtin.shareable) {
+                self.holds_shareable(a)
+            } else {
+                self.is_subtype(a, &b)
+            }
+        })
     }
 
     fn args_compatible(&self, class: ClassId, sub_args: &[Type], sup_args: &[Type]) -> bool {
