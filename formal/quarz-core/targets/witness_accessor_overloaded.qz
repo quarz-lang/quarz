@@ -1,0 +1,20 @@
+# expect: out of range: an overloaded accessor who
+# An accessor is what runs for the module's abstract method, and the
+# name is overloaded elsewhere: the accessor keeps its plain name in the
+# model, the abstract method and its calls an overload's.
+module M
+  abstract def who -> Int
+  def twice -> Int = who
+end
+class C
+  include M
+  @who: Int
+  attr_reader :who
+  def initialize
+    @who = 7
+  end
+end
+class Z
+  def who(x: String) -> Int = 3
+end
+puts C.new.twice

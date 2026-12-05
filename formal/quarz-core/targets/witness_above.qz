@@ -1,0 +1,22 @@
+# expect: out of range: an abstract method who in front of the method that runs
+# A module's abstract method whose implementation is above the module in
+# the class's order (quarz#1456), with the declaration's signature: the
+# run time runs the implementation, the model's lookup finds the stub in
+# the class's copy of the module first. Out of range: the translator
+# checks the witness record against the lookup and changes nothing for
+# it.
+module M
+  abstract def who -> Int
+  def twice -> Int = who
+end
+class P
+  def who -> Int = 4
+end
+class C < P
+  include M
+end
+class D < C
+  override def who -> Int = 5
+end
+puts C.new.twice
+puts D.new.twice

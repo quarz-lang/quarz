@@ -8,6 +8,7 @@ usage: forge.py FROM TO < tree.json > forged.json
        forge.py tbounds drop < tree.json > forged.json
        forge.py when noelse|literal < tree.json > forged.json
        forge.py overrides drop|none|swap|class < tree.json > forged.json
+       forge.py witness drop|self|other|missing|twice|class|none < tree.json > forged.json
        forge.py groups add < tree.json > forged.json
        forge.py extension CLASS < tree.json > forged.json
 
@@ -51,6 +52,41 @@ if frm == "groups":
         k: [e["type"]["id"] for e in t if isinstance(e.get("type"), dict) and "id" in e["type"]]
         for k, t in tree["union_calls"].items()
     }
+    json.dump(tree, sys.stdout)
+    sys.exit(0)
+if frm == "witness":
+    # `witness drop`: the tree without its witness record; `witness
+    # self`: each row's witness made the abstract method itself (a row
+    # the checker never prints: nothing with a body runs for it).
+    if to == "drop":
+        del tree["witnesses"]
+    elif to == "self" and tree["witnesses"]:
+        for w in tree["witnesses"]:
+            w["witness"] = w["requirement"]
+    elif to == "other" and tree["witnesses"]:
+        # The first row's witness made another row's (a method that
+        # exists, of the name, and is not the one that runs).
+        first = tree["witnesses"][0]
+        first["witness"] = next(
+            w["witness"] for w in tree["witnesses"] if w["witness"] not in (None, first["witness"])
+        )
+    elif to == "missing" and tree["witnesses"]:
+        # Without the first row's class's rows.
+        c = tree["witnesses"][0]["class"]
+        tree["witnesses"] = [w for w in tree["witnesses"] if w["class"] != c]
+    elif to == "twice" and tree["witnesses"]:
+        # Every row twice (the same facts: nothing changes).
+        tree["witnesses"] = tree["witnesses"] + tree["witnesses"]
+    elif to == "none" and tree["witnesses"]:
+        # Every row without its witness (as an abstract class's).
+        for w in tree["witnesses"]:
+            w["witness"] = None
+    elif to == "class" and tree["witnesses"]:
+        # The first row said of another row's class.
+        first = tree["witnesses"][0]
+        first["class"] = next(w["class"] for w in tree["witnesses"] if w["class"] != first["class"])
+    else:
+        sys.exit(f"forge: witness {to}")
     json.dump(tree, sys.stdout)
     sys.exit(0)
 if frm == "overrides":

@@ -1,0 +1,20 @@
+# forge: witness twice
+# expect: agrees
+# Every row twice: the same facts.
+module M
+  abstract def who -> Int
+  def twice -> Int = who
+end
+class C
+  include M
+  def who -> Int = 4
+end
+class D
+  include M
+  def who -> Int = 5
+end
+class Pick
+  def of(m: M) -> Int = m.twice
+end
+d = D.new
+Pick.new.of(C.new)

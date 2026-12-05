@@ -1,0 +1,20 @@
+# forge: witness missing
+# expect: out of range: a class without a row of the witness record for who
+# The record without a class's rows: nothing says what runs for it.
+module M
+  abstract def who -> Int
+  def twice -> Int = who
+end
+class C
+  include M
+  def who -> Int = 4
+end
+class D
+  include M
+  def who -> Int = 5
+end
+class Pick
+  def of(m: M) -> Int = m.twice
+end
+d = D.new
+Pick.new.of(C.new)
