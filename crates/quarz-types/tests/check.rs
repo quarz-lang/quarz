@@ -6274,6 +6274,20 @@ fn clamp_gives_the_receiver_or_a_bound() {
         "p 2.5.clamp(1..2)",
         "`U <: T`: `Int` is not a `Float` (write the bounds as `Float` literals: `1.0..2.0`)",
     );
+    // (Only for a range of integer literals a parameter naming `U` took,
+    // mixed ends included; not for other overload failures.)
+    err(
+        "p 2.5.clamp(1..2.0)",
+        "(write the bounds as `Float` literals: `1.0..2.0`)",
+    );
+    let errors = diagnostics(
+        "def sc[U <: Float](x: U) -> Int = 0
+p sc(1)",
+    );
+    assert!(
+        !errors.iter().any(|e| e.contains("`Float` literals")),
+        "{errors:?}"
+    );
     // (Only for literals: a range of `Int` values gets no such advice.)
     let errors = diagnostics("lo = 1\nhi = 2\np 2.5.clamp(lo..hi)");
     assert!(
@@ -6361,11 +6375,13 @@ fn a_written_type_meets_the_bounds_through_its_parameters() {
         );
     }
     ok("r = Task.scope do |s|\n  t = s.spawn { [1, 2] }\n  t.await\nend\nch = Channel[Int].new\nTask.spawn { ch.send(1) }\nChannel.select do |s|\n  s.receive(ch) { |v| p v }\nend");
-    // A procedure passed with `&f`: its result's bound is checked (the
-    // task block's rule sees only a literal block).
-    err(
-        &format!("{mutable}class MutBox[T]\n  @v: T?\n  def initialize; @v = nil; end\n  def self.mk -> MutBox[Mut] = MutBox[Mut].new\nend\nt = Task.spawn(&-> {{ MutBox.mk }})"),
-        "does not satisfy the bound Shareable",
+    // A procedure passed with `&f` whose result is decided: the procedure
+    // rule refuses it, once (not the bound again).
+    let errors = diagnostics(&format!("{mutable}class MutBox[T]\n  @v: T?\n  def initialize; @v = nil; end\n  def self.mk -> MutBox[Mut] = MutBox[Mut].new\nend\nt = Task.spawn(&-> {{ MutBox.mk }})"));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].contains("returns the non-shareable type MutBox[Mut]"),
+        "{errors:?}"
     );
     // A method type parameter's lower bound; a type alias where it is
     // declared (#1498), once; the advice for a parameter.
@@ -6415,6 +6431,48 @@ fn a_written_type_meets_the_bounds_through_its_parameters() {
     );
     // `Self` in a `data` type's body is the type itself, too.
     ok("data D(n: Int)\n  include Comparable[D]\n  def <=>(o: D) -> Int = n <=> o.n\n  def r -> Self\n    x: Range[Self]? = nil\n    self\n  end\nend\np D.new(1).r");
+    // Round two (#1524): a signature, a field, an extension and an alias
+    // are checked in the scope a body is: the extensions active where
+    // they are written (a conformance a conditional extension or a
+    // `using` brings), and `Self` an extension's target.
+    let w = "data W[X](v: X)\nend\nextension W[T <: Comparable[T]]\n  include Comparable[W[T]]\n  def <=>(o: W[T]) -> Int = v <=> o.v\nend\n";
+    ok(&format!(
+        "{w}def g(r: Range[W[Int]]) -> Int = 0\np g(W.new(1)..W.new(2))"
+    ));
+    ok(&format!(
+        "{w}def g2[U <: Comparable[U]](r: Range[W[U]]) -> Int = 0"
+    ));
+    ok(&format!("{w}class F\n  @r: Range[W[Int]]? = nil\nend"));
+    ok("class Sc\n  def initialize(@v: Int); end\n  def v -> Int = @v\nend\nmodule ScS\n  extension Sc\n    include Comparable[Sc]\n    def <=>(o: Sc) -> Int = v <=> o.v\n  end\nend\nmodule UseS\n  using ScS\n  def self.r -> Range[Sc]? = nil\n  type RS = Range[Sc]\nend");
+    ok(&format!(
+        "{span}extension Array[U <: Comparable[U]]\n  def sp -> Span[Self]? = nil\nend"
+    ));
+    // An alias's parts that name none of its own parameters.
+    err(
+        &format!("{span}type A[U] = [U, Span[NC]]"),
+        "type argument NC for `T` of `Span` must be Comparable[NC]",
+    );
+    // The advice adds to an existing bound; an undecided argument is said
+    // to be not yet known, with no `?N`.
+    err(
+        &format!("{span}def f[U <: Int](x: Span[U]?) -> Int = 0"),
+        "(add the bound: `[U <: Int & Comparable[U]]`)",
+    );
+    let errors = diagnostics(&format!("{mutable}class MutBox[T]\n  @v: T?\n  def initialize; @v = nil; end\n  def self.mk -> MutBox[Mut] = MutBox[Mut].new\nend\nt = Task.spawn(&-> {{ MutBox.mk }})"));
+    assert!(
+        !errors
+            .iter()
+            .any(|e| e.contains('?') && e.contains("MutBox[?")),
+        "{errors:?}"
+    );
+    // One report: an enum's parameter bounds (not again per variant), a
+    // written construction.
+    let errors = diagnostics(&format!(
+        "{span}enum E[U, V <: Span[U]]\n  variant A(u: U)\n  variant B(v: V)\nend"
+    ));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let errors = diagnostics("def f[U](x: U) -> Int\n  c = Channel[U].new(1)\n  0\nend");
+    assert_eq!(errors.len(), 1, "{errors:?}");
 }
 
 /// #1464: a generic enum's variant is made under the enum's bounds, the

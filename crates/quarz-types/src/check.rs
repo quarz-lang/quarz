@@ -1714,6 +1714,20 @@ impl Checker {
             .push((self.env.file, Diagnostic::error(message, span)));
     }
 
+    /// `error`, unless the same error is reported where this place starts
+    /// already (a written type met by more than one walk: `Channel[U]` and
+    /// the construction `Channel[U].new` around it, #1524).
+    fn error_once(&mut self, message: impl Into<String>, span: Span) {
+        let message = message.into();
+        let file = self.env.file;
+        let seen = (self.diagnostics.iter()).any(|(f, d)| {
+            *f == file && d.span.start == span.start && d.message == message && d.is_error()
+        });
+        if !seen {
+            self.error(message, span);
+        }
+    }
+
     /// An error in `file`, which is not the environment's (a `static`
     /// statement reported after its check).
     pub(crate) fn error_in(&mut self, file: u32, message: impl Into<String>, span: Span) {
@@ -1922,6 +1936,7 @@ impl Checker {
     fn check_signature_bounds_of(&mut self, only: Option<u32>) {
         let saved_file = self.env.file;
         let saved_bound = self.world.self_bound.take();
+        let saved_active = self.world.active_extensions.get_mut().clone();
         let skip = |me: &Self, file: u32| {
             me.reused_files.contains(&file) || only.is_some_and(|f| f != file)
         };
@@ -1931,9 +1946,6 @@ impl Checker {
                 continue;
             }
             let (file, span) = (m.file, m.span);
-            // `Self` is a class below the owner (its own instance, a
-            // module's includer): bounded by the owner, as in a body.
-            let owner = m.owner;
             let mut types: Vec<(Type, Span)> =
                 m.params.iter().map(|p| (p.ty.clone(), p.span)).collect();
             // The bounds of its own type parameters (`[V <: H[Int]]`),
@@ -1947,7 +1959,12 @@ impl Checker {
                 types.push((t.clone(), span));
             }
             self.env.file = file;
-            self.world.self_bound = Some(self.own_instance(owner));
+            // (In the scope its body is checked in: the extensions active
+            // where it is written, `Self` its owner's, or an extension's
+            // target, `method_scope`.)
+            let (active, own) = self.method_scope(mid);
+            *self.world.active_extensions.get_mut() = active;
+            self.world.self_bound = Some(own);
             for (t, span) in types {
                 self.check_bounds_deep(&t, span);
             }
@@ -1959,6 +1976,7 @@ impl Checker {
             }
             self.env.file = c.file;
             let own = self.own_instance(cid);
+            let file = c.file;
             let fields: Vec<(Type, Span)> =
                 c.fields.iter().map(|f| (f.ty.clone(), f.span)).collect();
             // The superclass and the modules included, whose
@@ -1966,19 +1984,27 @@ impl Checker {
             // a parameter meets a bound its own bounds imply.
             let span = c.span;
             let heads: Vec<Type> = c.superclass.iter().chain(&c.includes).cloned().collect();
-            let param_bounds: Vec<Type> = c
-                .type_params
-                .iter()
-                .flat_map(|p| p.bounds.iter().cloned())
-                .collect();
+            // (A variant's parameters are its enum's, checked there.)
+            let param_bounds: Vec<Type> = if c.kind == ClassKind::Variant {
+                Vec::new()
+            } else {
+                c.type_params
+                    .iter()
+                    .flat_map(|p| p.bounds.iter().cloned())
+                    .collect()
+            };
             self.world.self_bound = Some(own);
+            *self.world.active_extensions.get_mut() =
+                self.world.extensions_active_at(Some(cid), file, span.start);
             for b in param_bounds {
                 self.check_bounds_deep(&b, span);
             }
-            for (t, span) in fields {
-                self.check_bounds_deep(&t, span);
-            }
             self.check_head_bounds(heads, span);
+            for (t, at) in fields {
+                *self.world.active_extensions.get_mut() =
+                    self.world.extensions_active_at(Some(cid), file, at.start);
+                self.check_bounds_deep(&t, at);
+            }
         }
         // An extension's included modules and its parameters' bounds.
         for i in 0..self.world.extensions.len() {
@@ -1988,6 +2014,10 @@ impl Checker {
             }
             self.env.file = e.file;
             self.world.self_bound = Some(Type::Class(e.target, e.target_args.clone()));
+            let active = self
+                .world
+                .extensions_active_at(e.module, e.file, e.span.start);
+            *self.world.active_extensions.get_mut() = active;
             let span = e.span;
             let heads = e.includes.clone();
             let bounds: Vec<Type> = e
@@ -2026,34 +2056,82 @@ impl Checker {
             std::mem::swap(&mut d.world, &mut self.world);
             let t = d.resolve_type(&al.expr, &scope);
             std::mem::swap(&mut d.world, &mut self.world);
-            let own = |t: &Type| al.type_params.iter().any(|q| t.mentions_param(q.id));
-            if let Some(t) = t.filter(|t| !own(t)) {
+            if let Some(t) = t {
                 self.env.file = al.file;
-                self.check_bounds_deep(&t, al.expr.span);
+                *self.world.active_extensions.get_mut() =
+                    self.world
+                        .extensions_active_at(al.owner, al.file, al.expr.span.start);
+                let own: Vec<TypeParamId> = al.type_params.iter().map(|q| q.id).collect();
+                self.check_bounds_apart(&t, &own, al.expr.span);
             }
         }
         self.world.self_bound = saved_bound;
+        *self.world.active_extensions.get_mut() = saved_active;
         self.env.file = saved_file;
     }
 
-    /// Whether `e` is an integer literal, or a range or array literal of
-    /// them (`1`, `1..2`, `[1, 2]`): what typed `Int` where a `Float` was
-    /// meant (the hint for #1532's literals).
-    fn int_literals_only(e: &Expr) -> bool {
-        match &e.kind {
-            ExprKind::Int(_) => true,
-            ExprKind::Range { lo, hi, .. } => {
-                [lo, hi]
-                    .into_iter()
-                    .flatten()
-                    .all(|x| Self::int_literals_only(x))
-                    && (lo.is_some() || hi.is_some())
+    /// The scope a method's written types are checked in, its signature's
+    /// as its body's: the extensions active where it is written (an
+    /// extension's method: in the extension's module), and what `Self`
+    /// is below (the owner's own instance; an extension's target). The
+    /// one place both take it from (#1524).
+    fn method_scope(&self, mid: MethodId) -> (Vec<ExtensionId>, Type) {
+        let m = self.world.method(mid);
+        let (lexical, own) = match m.extension {
+            Some(e) => {
+                let e = &self.world.extensions[e as usize];
+                (e.module, Type::Class(e.target, e.target_args.clone()))
             }
-            ExprKind::Array(items) => {
-                !items.is_empty()
-                    && items
+            None => (Some(m.owner), self.own_instance(m.owner)),
+        };
+        (
+            self.world
+                .extensions_active_at(lexical, m.file, m.span.start),
+            own,
+        )
+    }
+
+    /// `check_bounds_deep` for the parts of `t` that name none of `own`
+    /// (an alias's own parameters, checked at each use instead): a type
+    /// naming one is not checked itself, its arguments and members are
+    /// (`[U, Span[NC]]` checks `Span[NC]`).
+    fn check_bounds_apart(&mut self, t: &Type, own: &[TypeParamId], span: Span) {
+        if !own.iter().any(|p| t.mentions_param(*p)) {
+            self.check_bounds_deep(t, span);
+            return;
+        }
+        match t {
+            Type::Class(_, args) | Type::ClassObject(_, args) => args
+                .iter()
+                .for_each(|a| self.check_bounds_apart(a, own, span)),
+            Type::TypeOf(t) => self.check_bounds_apart(t, own, span),
+            Type::Union(ms) | Type::Tuple(ms) => ms
+                .iter()
+                .for_each(|m| self.check_bounds_apart(m, own, span)),
+            Type::Proc(rc, ps, r, _, kws) => {
+                if let Some(rc) = rc {
+                    self.check_bounds_apart(rc, own, span);
+                }
+                ps.iter()
+                    .chain(kws.iter().map(|k| &k.ty))
+                    .for_each(|p| self.check_bounds_apart(p, own, span));
+                self.check_bounds_apart(r, own, span);
+            }
+            Type::Nothing | Type::Void | Type::Param(_) | Type::Var(_) => {}
+        }
+    }
+
+    /// Whether `e` is a range literal with an integer literal end and no
+    /// end but a numeric literal (`1..2`, `1..2.0`, `1..`): what took `Int`
+    /// where a `Float` range was meant (the hint for #1532's literals).
+    fn int_literal_range(e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Range { lo, hi, .. } => {
+                let ends: Vec<&Expr> = [lo, hi].into_iter().flatten().map(|x| &**x).collect();
+                ends.iter().any(|x| matches!(x.kind, ExprKind::Int(_)))
+                    && ends
                         .iter()
-                        .all(|a| matches!(a, Arg::Positional(x) if Self::int_literals_only(x)))
+                        .all(|x| matches!(x.kind, ExprKind::Int(_) | ExprKind::Float(_)))
             }
             _ => false,
         }
@@ -4862,14 +4940,9 @@ impl Checker {
             });
         }
         // Active extensions: those where the method is written (an
-        // extension's method: in the extension's module).
-        let lexical = match info.extension {
-            Some(e) => self.world.extensions[e as usize].module,
-            None => Some(owner),
-        };
-        let active = self
-            .world
-            .extensions_active_at(lexical, info.file, info.span.start);
+        // extension's method: in the extension's module), as its
+        // signature's are checked (`method_scope`).
+        let (active, _) = self.method_scope(mid);
 
         let saved_env = std::mem::replace(&mut self.env, env);
         let saved_infer = std::mem::take(&mut self.infer);
@@ -16088,14 +16161,24 @@ impl Checker {
                 if !ok {
                     // (A type parameter's: what bound gives it, #1514.)
                     let advice = match a {
-                        Type::Param(q) if *q != SELF_PARAM => format!(
-                            " (bound it: `[{} <: {}]`)",
-                            self.world.type_param_name(*q),
-                            self.world.type_name(b)
-                        ),
+                        Type::Param(q) if *q != SELF_PARAM => {
+                            let name = self.world.type_param_name(*q);
+                            let has: Vec<String> = (self.world.param_bounds(*q).iter())
+                                .map(|t| self.world.type_name(t))
+                                .collect();
+                            if has.is_empty() {
+                                format!(" (bound it: `[{name} <: {}]`)", self.world.type_name(b))
+                            } else {
+                                format!(
+                                    " (add the bound: `[{name} <: {} & {}]`)",
+                                    has.join(" & "),
+                                    self.world.type_name(b)
+                                )
+                            }
+                        }
                         _ => String::new(),
                     };
-                    self.error(
+                    self.error_once(
                         format!(
                             "type argument {} for `{}` of `{}` must be {}{advice}",
                             self.world.type_name(a),
@@ -16789,7 +16872,10 @@ impl Checker {
                         // (A literal block only: a procedure passed with
                         // `&f` may still have an undecided result, which
                         // that rule does not see; the bound decides it.)
-                        let task_result = call.block.is_some()
+                        // (A literal block: the task block's rule; a
+                        // procedure passed with `&f` whose result is decided:
+                        // the procedure rule's. Undecided, the bound decides.)
+                        let task_result = (call.block.is_some() || !self.resolve(&rt).has_vars())
                             && Self::runs_block_in_task(&self.world, &m)
                             && matches!(&m.block, Some((_, Type::Proc(_, _, r, _, _)))
                                 if matches!(&**r, Type::Param(p) if *p == tp.id));
@@ -16812,30 +16898,46 @@ impl Checker {
                                     self.bound_failure(&tp.name, declared, &rt, &b, &note);
                                 // (Integer literals met a `Float` bound: `U`
                                 // is the literals' own type, #1532.)
-                                if self.resolve(&rt) == self.world.int()
-                                    && self.resolve(&b) == self.world.float()
-                                    && call.args.iter().any(|a| match a {
-                                        Arg::Positional(e) | Arg::Keyword { value: e, .. } => {
-                                            Self::int_literals_only(e)
-                                        }
-                                        _ => false,
+                                let int = self.world.int();
+                                let has_int = self.resolve(&rt).members().contains(&int);
+                                let positional: Vec<&Expr> = (call.args.iter())
+                                    .filter_map(|a| match a {
+                                        Arg::Positional(e) => Some(e),
+                                        _ => None,
                                     })
+                                    .collect();
+                                // (Only the range of integer literals the
+                                // parameter naming `U` took.)
+                                let literal_range =
+                                    (m.params.iter().zip(positional)).any(|(p, e)| {
+                                        p.ty.mentions_param(tp.id) && Self::int_literal_range(e)
+                                    });
+                                if has_int
+                                    && self.resolve(&b) == self.world.float()
+                                    && literal_range
                                 {
                                     why.push_str(
                                         " (write the bounds as `Float` literals: `1.0..2.0`)",
                                     );
                                 }
                                 bound_why.push(why);
-                                self.error(
+                                let text = if self.resolve(&rt).has_vars() {
+                                    // (Not yet decided: say so, not `?N`.)
+                                    format!(
+                                        "the type argument for `{}` is not yet known here, but it must be {}: annotate what decides it",
+                                        tp.name,
+                                        self.name(&b)
+                                    )
+                                } else {
                                     format!(
                                         "type argument {} for `{}` does not satisfy the bound {}{}",
                                         self.name(&rt),
                                         tp.name,
                                         self.name(&b),
                                         note
-                                    ),
-                                    expr.span,
-                                );
+                                    )
+                                };
+                                self.error(text, expr.span);
                             }
                         }
                     }
