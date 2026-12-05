@@ -6866,7 +6866,7 @@ class Task[out T <: Shareable]
   # a task ([#await]) or use a [Channel] to know that it did something.
   native def self.yield -> Void
   # The task running the caller (the main code is a task too).
-  native def self.current -> Task[Object]
+  native def self.current -> Task[Shareable]
   # Runs the block in a child task and returns its value, or raises
   # [Task::Timeout] when it has not finished within `duration`.
   #
