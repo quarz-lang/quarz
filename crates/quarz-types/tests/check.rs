@@ -5810,6 +5810,75 @@ fn clamp_gives_the_receiver_or_a_bound() {
     ok("x: Int = 5.clamp(1, 3)\ny: Int = 5.clamp(1..3)");
 }
 
+/// #1464: a generic enum's variant is made under the enum's bounds, the
+/// variants sharing its parameters bounds included.
+#[test]
+fn a_variant_is_made_under_its_enums_bounds() {
+    let bx = "enum Bx[T <: Comparable[T]]\n  variant Full(v: T)\n  variant Other(s: String)\n  variant Empty\n  def lt(a: T, b: T) -> Bool = a < b\nend\nclass NC\nend\n";
+    let must = "for `T` of `Bx::";
+    // Written, inferred from a field, a variant without fields written out.
+    err(&format!("{bx}a = Bx::Other[NC].new(\"s\")"), must);
+    err(&format!("{bx}c = Bx::Full.new(NC.new)"), must);
+    err(&format!("{bx}e = Bx::Empty[NC].new"), must);
+    // Within the bound: accepted, and the enum's method runs at it.
+    ok(&format!("{bx}c = Bx::Full.new(1)\np c.lt(1, 2)\nd = Bx::Other[String].new(\"s\")\ne = Bx::Empty[Int].new"));
+    // A pattern on a value of the enum is as before.
+    ok(&format!("{bx}def f(b: Bx[Int]) -> Int\n  case b\n  in Bx::Full(v:) then v\n  in Bx::Other(s:) then s.size\n  in Bx::Empty then 0\n  end\nend"));
+    // A Shareable bound, as std's `HTTP::Router`'s `Found[U <: Shareable]`.
+    let sh =
+        "class Mut\n  var @a: Int = 0\nend\nenum Sh[U <: Shareable]\n  variant Has(v: U)\nend\n";
+    err(
+        &format!("{sh}x = Sh::Has.new(Mut.new)"),
+        "for `U` of `Sh::Has` must be Shareable",
+    );
+    ok(&format!("{sh}x = Sh::Has.new(1)"));
+    // Costs, as for a class or a `data` type on main:
+    // 1. A variant that does not hold a `Shareable`-bounded parameter
+    //    writes its argument where nothing states it; the expected type
+    //    states it (#1471), its enum's arguments taken for the variant,
+    //    and checked there; an argument position does not yet (#1487).
+    let lbl = "enum Sl[U <: Shareable]\n  variant Has(v: U)\n  variant Lbl(s: String)\nend\n";
+    let unknown =
+        "the type argument for `U` of `Sl::Lbl` is not yet known here, but it must be Shareable";
+    err(&format!("{lbl}y = Sl::Lbl.new(\"s\")"), unknown);
+    ok(&format!("{lbl}x: Sl[Int] = Sl::Lbl.new(\"s\")"));
+    ok(&format!("{lbl}x: Sl[Int] = Sl::Lbl[Int].new(\"s\")"));
+    let errors = diagnostics(&format!(
+        "{lbl}class Mut\n  var @a: Int = 0\nend\nx: Sl[Mut] = Sl::Lbl.new(\"s\")"
+    ));
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert!(
+        errors[0].contains("type argument Mut for `U` of `Sl` must be Shareable")
+            && errors[1].contains("type argument Mut for `U` of `Sl::Lbl` must be Shareable"),
+        "{errors:?}"
+    );
+    err(
+        &format!("{lbl}def g(s: Sl[Int]) -> Int = 1\np g(Sl::Lbl.new(\"s\"))"),
+        unknown,
+    );
+    // 2. A deconstructing pattern on a subject that does not give the
+    //    arguments, `Object` not meeting the bound: one error naming it
+    //    and the way out, no follow-on for the field's name.
+    let errs = diagnostics(&format!(
+        "{bx}def f(x: Object) -> Int\n  case x\n  in Bx::Full(v:) then 1\n  else 0\n  end\nend"
+    ));
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(
+        errs[0].contains("cannot deconstruct a value of type Object as Bx::Full")
+            && errs[0].contains("would not meet `T`'s bound Comparable[T]")
+            && errs[0].contains("(as `Bx[Int]`)"),
+        "{errs:?}"
+    );
+    ok(&format!(
+        "{bx}def f(x: Bx[Int]) -> Int\n  case x\n  in Bx::Full(v:) then v\n  else 0\n  end\nend"
+    ));
+    // 3. A type parameter whose bound does not imply the enum's.
+    err(
+        &format!("{bx}def a[U <: Int](u: U) -> Int\n  Bx::Full.new(u)\n  0\nend"),
+        "must be Comparable[U]",
+    );
+}
+
 #[test]
 fn a_construction_takes_the_expected_types_arguments_for_its_bounds() {
     // #1471: a bounded class built where the expected type states its
