@@ -707,6 +707,10 @@ module Comparable[T]
   # 2.clamp(1, 3)   # => 2
   # ```
   native def clamp(min: T, max: T) -> Self | T
+end
+
+# Where a range of `T` can exist (`T` compares with itself).
+extension Comparable[T <: Comparable[T]]
   # The receiver limited to `range`, whose ends may be open (`1..`,
   # `..3`).
   #
@@ -6830,7 +6834,7 @@ class Task[out T <: Shareable]
   # and it cannot assign to outer variables. Without a [Task.scope], the
   # task belongs to the program's root scope and is dropped when the main
   # code finishes; [#await] it, or use [Task.scope], to wait for it.
-  native def self.spawn[R](&blk: shareable () -> R) -> Task[R]
+  native def self.spawn[R <: Shareable](&blk: shareable () -> R) -> Task[R]
   # Runs the block with a [Task::Scope], waits for every task started with
   # [Task::Scope#spawn] to finish, and returns the block's value.
   #
@@ -6955,7 +6959,7 @@ class Task[out T <: Shareable]
   # :nodoc:
   # `Task.spawn` outside any `Task.__contain` block: a service the library
   # starts once for the program.
-  native def self.__spawn_service[R](&blk: shareable () -> R) -> Task[R]
+  native def self.__spawn_service[R <: Shareable](&blk: shareable () -> R) -> Task[R]
 
   # Waits for the task to finish and returns its value (at once when it has
   # finished); only the calling task waits.
@@ -7067,7 +7071,7 @@ class Task[out T <: Shareable]
     # returns it.
     #
     # [Task.scope] waits for it before it returns.
-    native def spawn[T](&blk: shareable () -> T) -> Task[T]
+    native def spawn[T <: Shareable](&blk: shareable () -> T) -> Task[T]
     # Cancels the scope's tasks ([Task#cancel]); [Task.scope] then waits for
     # them and returns the block's value normally.
     native def cancel -> Void
@@ -7207,10 +7211,10 @@ class Channel[T <: Shareable]
 
     # Receive from `channel`: the block gets the value, if this case is the
     # one chosen.
-    native def receive[T](channel: Channel[T], &blk: (T) -> Void) -> Void
+    native def receive[T <: Shareable](channel: Channel[T], &blk: (T) -> Void) -> Void
     # Send `value` on `channel`: the block runs once it is sent, if this case
     # is the one chosen.
-    native def send[T](channel: Channel[T], value: T, &blk: () -> Void) -> Void
+    native def send[T <: Shareable](channel: Channel[T], value: T, &blk: () -> Void) -> Void
     # A timeout: the block runs if no other case is ready within `duration`
     # (with several, the shortest wins).
     native def after(duration: Duration, &blk: () -> Void) -> Void
