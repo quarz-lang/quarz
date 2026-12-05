@@ -122,37 +122,33 @@ pub struct InitCheck<'a> {
     /// the object may have left; none where that is not checked (a
     /// field's default, `deinitialize`).
     pub immutable: Option<&'a BTreeSet<String>>,
-    /// Whether `method` may keep the block it is given
-    /// (`Method::may_keep_block`): a block given to it may run later.
-    pub keeps_block: &'a dyn Fn(MethodId) -> bool,
-    /// Whether the block given to the call `id` is checked with another
-    /// receiver as its `self` (`Output::receiver_blocks`: `T.() -> R`,
-    /// `instance_exec`'s).
-    pub receiver_block: &'a dyn Fn(NodeId) -> bool,
-    /// For a call on the implicit receiver inside blocks with another
-    /// receiver that the checker sent to an enclosing `self`
-    /// (`Output::outer_self_calls`), how many of those blocks out
-    /// (`Output::outer_self_depths`; `None` past the outermost).
-    pub outer_self: &'a dyn Fn(NodeId) -> Option<Option<u32>>,
-    /// The blocks with another receiver around the point.
-    receivers: u32,
+    /// Whether the block given to the call `id` may run after the call
+    /// (`Output::blocks_run_later`); a lambda always may.
+    pub run_later: &'a dyn Fn(NodeId) -> bool,
+    /// Whether the `self` or the call on the implicit receiver `id` is on
+    /// the method's own `self` (`Output::lexical_self_uses`).
+    pub lexical: &'a dyn Fn(NodeId) -> bool,
+    /// Whether the block given to the call `id`, or the lambda `id`, uses
+    /// the method's own `self` (`Output::closures_using_self`).
+    pub closure_uses: &'a dyn Fn(NodeId) -> bool,
     /// The block given to `super` being walked, until a use of the object
     /// in it is found.
     super_block: Option<Span>,
     /// The blocks given to `super` that use the object: the block, and
     /// the first use.
     pub super_uses: Vec<(Span, Span)>,
-    /// Whether the superclass's `initialize` assigns a field without
-    /// `var` (`super` then may not run once the object may have left).
-    pub super_assigns: bool,
+    /// Whether the `super` call `id` runs an `initialize` that assigns a
+    /// field without `var` (its target's owner's, `CallTarget::Super`):
+    /// it may not run once the object may have left.
+    pub super_assigns: &'a dyn Fn(NodeId) -> bool,
     /// The places the object may leave, in the order the walk meets
     /// them (`LEFT` markers index them).
     leaves: Vec<(Span, Leave)>,
     /// The fields assigned after the object may have left, one per field.
     pub left: Vec<LeftError>,
-    /// For each enclosing closure that may run later (innermost last):
-    /// where it is written, and whether it uses the object.
-    late: Vec<(Span, bool)>,
+    /// The enclosing closures that may run later (innermost last), where
+    /// each is written.
+    late: Vec<Span>,
     /// A `retry` seen in the rescue clauses being checked.
     retried: bool,
 }
@@ -184,13 +180,12 @@ impl<'a> InitCheck<'a> {
             rescues: Vec::new(),
             pattern_supers: 0,
             immutable: None,
-            keeps_block: &|_| false,
-            receiver_block: &|_| false,
-            outer_self: &|_| None,
-            receivers: 0,
+            run_later: &|_| false,
+            lexical: &|_| true,
+            closure_uses: &|_| false,
             super_block: None,
             super_uses: Vec::new(),
-            super_assigns: false,
+            super_assigns: &|_| false,
             leaves: Vec::new(),
             left: Vec::new(),
             late: Vec::new(),
@@ -344,37 +339,23 @@ impl<'a> InitCheck<'a> {
     /// A block may run at any later time, or never: what it uses is
     /// checked against the state where it is written, what it assigns
     /// does not count. The state after it: a closure that may run later
-    /// (`late`) and uses the object lets it leave where it is written;
+    /// (`late`) and uses the object (`closure_uses`, the checker's record
+    /// for `id`, its call or the lambda) lets it leave where it is written;
     /// one run at once may have let it leave inside, and may run again
     /// (walked a second time from there, for what it assigns after).
-    fn block(&mut self, b: &Block, st: St, late: bool) -> St {
-        self.block_with(b, st, late, false)
-    }
-
-    /// `block`, for a block whose `self` is another object when
-    /// `receiver` (`T.() -> R`, `instance_exec`'s).
-    fn block_with(&mut self, b: &Block, st: St, late: bool, receiver: bool) -> St {
-        self.receivers += receiver as u32;
-        let st = self.block_inner(b, st, late);
-        self.receivers -= receiver as u32;
-        st
-    }
-
-    fn block_inner(&mut self, b: &Block, st: St, late: bool) -> St {
+    fn block(&mut self, b: &Block, st: St, late: bool, id: NodeId) -> St {
         let from = self.leaves.len();
         // Its `next` and `break` leave the block, not a loop around it.
         self.exits.push(None);
         if late {
-            self.late.push((b.span, false));
+            self.late.push(b.span);
         }
         self.block_body(b, &st);
-        let used = late && self.late.pop().is_some_and(|(_, used)| used);
+        if late {
+            self.late.pop();
+        }
         self.exits.pop();
-        if used {
-            // (Inside a block with another receiver, the closure is that
-            // one's, but uses the object through what it reaches of it.)
-            // (Any enclosing closure that may run later uses it too.)
-            self.use_object(b.span);
+        if late && (self.closure_uses)(id) {
             return self.leave(st, b.span, Leave::Closure);
         }
         if late || self.leaves.len() == from {
@@ -389,43 +370,15 @@ impl<'a> InitCheck<'a> {
         self.left_since(st, from)
     }
 
-    /// Whether a block given to the call `id` may run later: a lambda's,
-    /// or one given to a method that may keep it (a task's), or to a call
-    /// not resolved to a method that does not (a constructor's
-    /// `initialize` is asked as a method).
+    /// Whether the block given to the call `id` may run later: the
+    /// checker's verdict (`Output::blocks_run_later`).
     fn late_block(&self, id: NodeId) -> bool {
-        match (self.calls)(id) {
-            Some(CallTarget::Method { method }) | Some(CallTarget::Super { method }) => {
-                (self.keeps_block)(method)
-            }
-            Some(CallTarget::Constructor { init, .. }) => {
-                init.is_some_and(|m| (self.keeps_block)(m))
-            }
-            Some(CallTarget::InstanceExec) => false,
-            _ => true,
-        }
+        (self.run_later)(id)
     }
 
-    /// Whether a call on the implicit receiver at `id` is a call on the
-    /// object: outside blocks with another receiver, or sent past all of
-    /// them to the lexical `self`.
-    fn on_object(&self, id: NodeId) -> bool {
-        if self.receivers == 0 {
-            return true;
-        }
-        match (self.outer_self)(id) {
-            Some(None) => true,
-            Some(Some(d)) => d >= self.receivers,
-            None => false,
-        }
-    }
-
-    /// The object is used inside the closures that may run later around
-    /// the point (each lets it leave where it is written).
+    /// The object is used at `span` (in a block given to `super`, an
+    /// error for the block).
     fn use_object(&mut self, span: Span) {
-        for l in self.late.iter_mut() {
-            l.1 = true;
-        }
         // In a block given to `super`, which the parent's `initialize`
         // may run before it has assigned its fields (decided 2026-12-05,
         // #1423): one error for the block, at the first use.
@@ -475,7 +428,7 @@ impl<'a> InitCheck<'a> {
         }
         let (leave, kind) = match (self.late.first(), self.first_left(st)) {
             (_, Some(i)) => self.leaves[i].clone(),
-            (Some(&(at, _)), None) => (at, Leave::Closure),
+            (Some(&at), None) => (at, Leave::Closure),
             (None, None) => return,
         };
         self.left.push(LeftError {
@@ -693,8 +646,9 @@ impl<'a> InitCheck<'a> {
             ExprKind::Local(_) => st,
             ExprKind::SelfRef => {
                 self.self_use(&st, e.span);
-                // (In a block with another receiver, `self` is that one.)
-                if self.receivers > 0 {
+                // (In a block with another receiver, `self` is that one;
+                // `self.class` names the class: the checker's record.)
+                if !(self.lexical)(e.id) {
                     return st;
                 }
                 self.use_object(e.span);
@@ -739,7 +693,7 @@ impl<'a> InitCheck<'a> {
             }
             ExprKind::Lambda(b) => {
                 self.lambdas += 1;
-                let st = self.block(b, st, true);
+                let st = self.block(b, st, true, e.id);
                 self.lambdas -= 1;
                 st
             }
@@ -779,16 +733,15 @@ impl<'a> InitCheck<'a> {
                     if uses {
                         self.self_use(&st, e.span);
                     }
-                    // What lets the object leave: a method that takes it
-                    // as `self`, and `instance_exec` and `as`, which give
-                    // it to a block or back (the keyword form of
-                    // `instance_exec` is not a method).
-                    let leaves = uses
-                        || matches!(
-                            target,
-                            Some(CallTarget::InstanceExec) | Some(CallTarget::As { .. })
-                        );
-                    if leaves && self.on_object(e.id) {
+                    // What lets the object leave: a call on the method's
+                    // own `self` (the checker's record) that it did not
+                    // resolve to a `Kernel` function or a function, by
+                    // name or by a table too, and `instance_exec` and `as`.
+                    let kernel = matches!(
+                        target,
+                        Some(CallTarget::Method { method }) if !(self.uses_self)(method)
+                    );
+                    if (self.lexical)(e.id) && !kernel {
                         self.use_object(e.span);
                         let method = match target {
                             Some(CallTarget::Method { method }) => Some(method),
@@ -800,8 +753,7 @@ impl<'a> InitCheck<'a> {
                 }
                 if let Some(b) = &call.block {
                     let late = self.late_block(e.id);
-                    let receiver = (self.receiver_block)(e.id);
-                    st = self.block_with(b, st, late, receiver);
+                    st = self.block(b, st, late, e.id);
                 }
                 if let Some(CallTarget::Method { method }) = (self.calls)(e.id) {
                     // (Unless `recv&.m` skipped it.)
@@ -846,7 +798,7 @@ impl<'a> InitCheck<'a> {
                     s.remove(NO_SUPER);
                     s
                 });
-                if self.super_assigns && !self.left.iter().any(|l| l.field.is_none()) {
+                if (self.super_assigns)(e.id) && !self.left.iter().any(|l| l.field.is_none()) {
                     if let Some(i) = self.first_left(&st) {
                         let (leave, kind) = self.leaves[i].clone();
                         self.left.push(LeftError {
@@ -873,7 +825,7 @@ impl<'a> InitCheck<'a> {
                             Some(_) => self.super_block.replace(b.span),
                             None => self.super_block.take(),
                         };
-                        let st = self.block(b, st, late);
+                        let st = self.block(b, st, late, e.id);
                         self.super_block = saved;
                         st
                     }
@@ -1062,9 +1014,13 @@ impl<'a> InitCheck<'a> {
                 } else {
                     entry
                 };
+                let after_body = self.leaves.len();
                 if let Some(els) = &b.else_body {
                     end = self.body(els, end);
                 }
+                // (The `else` runs only when nothing was raised: `retry`
+                // never follows it.)
+                let after_else = self.leaves.len();
                 let retried = std::mem::replace(&mut self.retried, false);
                 for r in &b.rescues {
                     // Raised from anywhere in the body.
@@ -1076,16 +1032,26 @@ impl<'a> InitCheck<'a> {
                 }
                 // `retry` runs the body again, after a leave in the body
                 // or a clause.
-                if std::mem::replace(&mut self.retried, retried) && self.leaves.len() > from {
-                    // (From the state with every leave of the `begin`: a
-                    // second round can reach no place the first did not.)
-                    let again = self.left_since(first, from);
+                let retry_leaves: Vec<usize> = (from..after_body)
+                    .chain(after_else..self.leaves.len())
+                    .collect();
+                if std::mem::replace(&mut self.retried, retried) && !retry_leaves.is_empty() {
+                    // (From the state with every leave of the body and the
+                    // clauses: a second round can reach no place the first
+                    // did not.)
+                    let again = first.map(|mut s| {
+                        s.extend(retry_leaves.iter().map(|i| format!("{LEFT}{i}")));
+                        s
+                    });
                     self.walk_again(|c| {
+                        let round = c.leaves.len();
                         let end = c.body(&b.body, again.clone());
+                        // (The clauses see the body's leaves of this round
+                        // too, not the `else`'s.)
+                        let entry = c.left_since(again.clone(), round);
                         if let Some(els) = &b.else_body {
                             c.body(els, end);
                         }
-                        let entry = c.left_since(again.clone(), from);
                         for r in &b.rescues {
                             c.rescues.push((false, false));
                             c.body(&r.body, entry.clone());

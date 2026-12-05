@@ -167,6 +167,36 @@ pub struct Output {
     /// (`T.() -> R`): a quoted tree counts them for `SelfRef(depth)`.
     #[serde(default)]
     pub receiver_blocks: rustc_hash::FxHashSet<NodeId>,
+    /// The `self`s and the calls on the implicit receiver whose receiver
+    /// is the method's own `self`, not the receiver of a block around
+    /// them (`T.() -> R`, `instance_exec`'s): decided where the checker
+    /// resolves them (`own_self`, or a call falling through to the
+    /// outermost receiver's `self`, `bind_outer_self`), by
+    /// `note_object_use`, and nowhere else. Read by `InitCheck` (#1423).
+    #[serde(default)]
+    pub lexical_self_uses: rustc_hash::FxHashSet<NodeId>,
+    /// The blocks (by their call) and lambdas whose body, closures in it
+    /// included, uses the method's own `self`: a `self`, a call on it
+    /// other than a `Kernel` function, a field, `super`. Decided by
+    /// `note_object_use` at each such use, for every closure being
+    /// checked around it, and nowhere else. Read by `InitCheck` (#1423):
+    /// a closure that may run later and uses the object lets it leave,
+    /// and a block given to `super` may not use it.
+    #[serde(default)]
+    pub closures_using_self: rustc_hash::FxHashSet<NodeId>,
+    /// The calls whose block may run after the call returns: one given to
+    /// a method that may keep it (`escapes`, `Method::may_keep_block`,
+    /// which trusts an `&:` native, #1299), run in a task, as a shareable
+    /// procedure, or lifted to a method. Written by `check_block_as` where
+    /// it takes that verdict for narrowing and late closures, the value
+    /// stored, and nowhere else; over a call checked more than once (a
+    /// union receiver's members), any check's. Read by `InitCheck`
+    /// (#1518). Not `block_kept_within_call`, the lowering's narrower
+    /// guarantee for compiled stack closures (a native only when
+    /// `BLOCK_ONLY_DURING_CALL` lists it): a block outside that set may
+    /// still run only during the call, as `Array#each`'s does.
+    #[serde(default)]
+    pub blocks_run_later: rustc_hash::FxHashSet<NodeId>,
     /// Calls on a union-typed receiver whose members resolve to different
     /// methods with no common ancestor declaring the name: looked up by
     /// name on the receiver's class at run time.
@@ -729,6 +759,9 @@ struct Env {
     /// Every task block and shareable procedure being checked, outermost
     /// first: its frame and its key in `Output::proc_uses`.
     task_procs: Vec<(usize, NodeId)>,
+    /// Every block (by its call) and lambda being checked, outermost
+    /// first (`Output::closures_using_self`).
+    closures: Vec<NodeId>,
     /// The frame of the innermost block given to `def_method` (docs/14
     /// §5), which becomes a method's body: it captures by value too, and
     /// cannot leave the enclosing method or use its `self`.
@@ -864,6 +897,12 @@ enum TableUndo {
     /// A call's `Output::receiver_blocks` membership before a check
     /// changed it.
     ReceiverBlock(NodeId, bool),
+    /// A node added to `Output::lexical_self_uses` by a check.
+    LexicalSelf(NodeId),
+    /// A call added to `Output::blocks_run_later` by a check.
+    RunLater(NodeId),
+    /// A closure added to `Output::closures_using_self` by a check.
+    ClosureSelf(NodeId),
     /// A pattern's `Output::proc_patterns` membership before a check
     /// changed it (#1085).
     ProcPattern(NodeId, bool),
@@ -1308,6 +1347,9 @@ pub struct Checker {
     logical_seen: HashMap<NodeId, LogicalSeen>,
     /// Files whose checks were read back (`mark_reused`).
     reused_files: rustc_hash::FxHashSet<u32>,
+    /// The `self`s that are the receiver of `self.class`, which is no use
+    /// of the object (`note_object_use`).
+    self_class_receivers: rustc_hash::FxHashSet<NodeId>,
     /// Whether each check of a call (a union receiver's members, a block
     /// checked once per type) found its block parameter a `Quoted`: they
     /// must agree, the call passing one value (docs/14 §6).
@@ -1547,6 +1589,7 @@ impl Checker {
             task_frame: None,
             task_shareable_proc: false,
             task_procs: Vec::new(),
+            closures: Vec::new(),
             reassigned: None,
             late_assigned: Rc::default(),
             never_narrow: Rc::default(),
@@ -1568,6 +1611,7 @@ impl Checker {
             op_seen: HashMap::default(),
             logical_seen: HashMap::default(),
             reused_files: Default::default(),
+            self_class_receivers: Default::default(),
             static_done: Vec::new(),
             quoted_seen: HashMap::default(),
             static_expr_call: None,
@@ -2818,14 +2862,33 @@ impl Checker {
             .collect()
     }
 
-    /// Whether a superclass of `cid` declares a field without `var`, which
-    /// its `initialize` assigns when `super` runs.
-    fn inherited_immutable(&self, cid: ClassId) -> bool {
-        let own: std::collections::BTreeSet<&str> = (self.world.class(cid).fields.iter())
-            .map(|f| f.name.as_str())
-            .collect();
-        (self.world.all_fields(cid).into_iter())
-            .any(|(f, _)| !f.mutable && !own.contains(f.name.as_str()))
+    /// Whether the `super` call `id` runs an `initialize` that assigns a
+    /// field without `var`: its target's owner's fields (`CallTarget::Super`),
+    /// own and inherited.
+    fn super_assigns_immutable(&self, id: NodeId) -> bool {
+        match self.out.calls.get(&id) {
+            Some(CallTarget::Super { method }) => {
+                let owner = self.world.method(*method).owner;
+                (self.world.all_fields(owner).into_iter()).any(|(f, _)| !f.mutable)
+            }
+            _ => false,
+        }
+    }
+
+    /// The blocks given to `super` that use the object (`InitCheck`): an
+    /// error at each, with a note at its first use.
+    fn report_super_uses(&mut self, uses: Vec<(Span, Span)>) {
+        let file = self.env.file;
+        for (block, used) in uses {
+            self.diagnostics.push((
+                file,
+                Diagnostic::error(
+                    "the block given to `super` may run before the parent's `initialize` has finished: it cannot use the object (pass what it needs in local variables or arguments)",
+                    block,
+                )
+                .with_note("it uses the object here", file, used),
+            ));
+        }
     }
 
     /// The errors of fields assigned after the object may have left
@@ -2844,7 +2907,11 @@ impl Checker {
                     "this closure may run later and uses the object, which leaves here".to_string()
                 }
             };
-            let first = "assign every field before the object is used";
+            // (After `super`, decided 2026-12-05 (i): its way out first.)
+            let first = match l.kind {
+                Leave::Super => "assign the field before `super`",
+                _ => "assign every field before the object is used",
+            };
             // (The value from a method the class side has too: the class
             // side reaches it without the object.)
             let class_side = match &l.kind {
@@ -2857,7 +2924,10 @@ impl Checker {
                         .into_iter()
                         .any(|(m, _)| {
                             let m = world.method(m);
+                            // (Only what the checker's resolution accepts
+                            // written there: a public class method, #1518.)
                             m.singleton
+                                && m.visibility == Visibility::Public
                                 && world.class_is_a(owner, m.owner)
                                 && world.same_signature(m, inst)
                         });
@@ -2901,26 +2971,31 @@ impl Checker {
             let world = &self.world;
             let uses_self = |mid: MethodId| !world.takes_no_self(mid);
             let diverges = |mid: MethodId| world.method(mid).ret.is_nothing();
-            let keeps_block = |mid: MethodId| world.method(mid).may_keep_block();
             let out = &self.out;
-            let receiver_block = |id: NodeId| out.receiver_blocks.contains(&id);
-            let outer_self = |id: NodeId| {
-                out.outer_self_calls
-                    .contains(&id)
-                    .then(|| out.outer_self_depths.get(&id).copied())
-            };
+            let run_later = |id: NodeId| out.blocks_run_later.contains(&id);
+            let lexical = |id: NodeId| out.lexical_self_uses.contains(&id);
+            let closure_uses = |id: NodeId| out.closures_using_self.contains(&id);
+            let super_assigns = |id: NodeId| self.super_assigns_immutable(id);
             let immutable = self.immutable_fields(bound);
             let mut c = crate::init::InitCheck::new(&required, &own, &calls, &uses_self, &diverges);
             c.immutable = Some(&immutable);
-            c.keeps_block = &keeps_block;
-            c.receiver_block = &receiver_block;
-            c.outer_self = &outer_self;
+            c.run_later = &run_later;
+            c.lexical = &lexical;
+            c.closure_uses = &closure_uses;
+            c.super_assigns = &super_assigns;
             c.lifted_block(&block.body, block.span);
-            (c.errors, c.usable_after, c.usable_on_entry, c.left)
+            (
+                c.errors,
+                c.usable_after,
+                c.usable_on_entry,
+                (c.left, c.super_uses),
+            )
         };
+        let (left, super_uses) = left;
         for (msg, span, _) in errors {
             self.error(msg, span);
         }
+        self.report_super_uses(super_uses);
         self.report_left(bound, left, "the generated `initialize`");
         self.out.usable_after.extend(usable_after);
         if usable_on_entry {
@@ -3420,6 +3495,15 @@ impl Checker {
                     } else {
                         self.out.receiver_blocks.remove(&id);
                     }
+                }
+                TableUndo::LexicalSelf(id) => {
+                    self.out.lexical_self_uses.remove(&id);
+                }
+                TableUndo::RunLater(id) => {
+                    self.out.blocks_run_later.remove(&id);
+                }
+                TableUndo::ClosureSelf(id) => {
+                    self.out.closures_using_self.remove(&id);
                 }
                 TableUndo::ProcPattern(id, was) => {
                     if was {
@@ -4306,6 +4390,7 @@ impl Checker {
             task_frame: None,
             task_shareable_proc: false,
             task_procs: Vec::new(),
+            closures: Vec::new(),
             reassigned: None,
             late_assigned: Rc::default(),
             never_narrow: Rc::default(),
@@ -4820,23 +4905,19 @@ impl Checker {
                 // fields.
                 let uses_self = |mid: MethodId| !world.takes_no_self(mid);
                 let diverges = |mid: MethodId| world.method(mid).ret.is_nothing();
-                let keeps_block = |mid: MethodId| world.method(mid).may_keep_block();
                 let out = &self.out;
-                let receiver_block = |id: NodeId| out.receiver_blocks.contains(&id);
-                let outer_self = |id: NodeId| {
-                    out.outer_self_calls
-                        .contains(&id)
-                        .then(|| out.outer_self_depths.get(&id).copied())
-                };
+                let run_later = |id: NodeId| out.blocks_run_later.contains(&id);
+                let lexical = |id: NodeId| out.lexical_self_uses.contains(&id);
+                let closure_uses = |id: NodeId| out.closures_using_self.contains(&id);
+                let super_assigns = |id: NodeId| self.super_assigns_immutable(id);
                 let immutable = self.immutable_fields(owner);
-                let super_assigns = self.inherited_immutable(owner);
                 let mut c =
                     crate::init::InitCheck::new(&required, &own, &calls, &uses_self, &diverges);
                 c.immutable = Some(&immutable);
-                c.keeps_block = &keeps_block;
-                c.receiver_block = &receiver_block;
-                c.outer_self = &outer_self;
-                c.super_assigns = super_assigns;
+                c.run_later = &run_later;
+                c.lexical = &lexical;
+                c.closure_uses = &closure_uses;
+                c.super_assigns = &super_assigns;
                 c.method(&params, &body, info.span);
                 (
                     c.errors,
@@ -4846,17 +4927,7 @@ impl Checker {
                 )
             };
             let (errors, usable_after, usable_on_entry, (left, super_uses)) = errors;
-            let file = self.env.file;
-            for (block, used) in super_uses {
-                self.diagnostics.push((
-                    file,
-                    Diagnostic::error(
-                        "the block given to `super` may run before the parent's `initialize` has finished: it cannot use the object (pass what it needs in local variables or arguments)",
-                        block,
-                    )
-                    .with_note("it uses the object here", file, used),
-                ));
-            }
+            self.report_super_uses(super_uses);
             for (msg, span, field) in errors {
                 let msg = self.unassigned_field_note(owner, &info.params, msg, field);
                 self.error(msg, span);
@@ -8647,6 +8718,9 @@ impl Checker {
                     return Type::Nothing;
                 }
                 self.check_task_self("`self`", expr.span);
+                if self.own_self() && !self.self_class_receivers.contains(&expr.id) {
+                    self.note_object_use(Some(expr.id), true);
+                }
                 if self.self_is_opaque() {
                     Type::Param(SELF_PARAM)
                 } else {
@@ -8781,6 +8855,17 @@ impl Checker {
                 }
             }
             Call(call) => {
+                // (`self.class` names the class, nothing of the object: not
+                // a use of it, #1423.)
+                if let Some(r) = &call.recv {
+                    if matches!(r.kind, SelfRef)
+                        && call.name == "class"
+                        && call.args.is_empty()
+                        && call.block.is_none()
+                    {
+                        self.self_class_receivers.insert(r.id);
+                    }
+                }
                 let uses = self.self_uses.len();
                 let t = match call.args.as_slice() {
                     [Arg::Forward { id, span }] => {
@@ -8876,6 +8961,16 @@ impl Checker {
                 // (A call that fell through to an enclosing `self` was
                 // checked where it bound it, `bind_outer_self`.)
                 if call.recv.is_none() && !self.out.outer_self_calls.contains(&expr.id) {
+                    // (On the method's own `self`: a use of it unless the
+                    // checker resolved a `Kernel` function or a function;
+                    // a call by name or by a table is one, #1423.)
+                    if self.own_self() {
+                        let uses = !matches!(
+                            self.out.calls.get(&expr.id),
+                            Some(CallTarget::Method { method }) if self.world.takes_no_self(*method)
+                        );
+                        self.note_object_use(Some(expr.id), uses);
+                    }
                     if let Some(CallTarget::Method { method }) = self.out.calls.get(&expr.id) {
                         let method = *method;
                         if !self.world.takes_no_self(method) {
@@ -14898,6 +14993,16 @@ impl Checker {
     /// that function keeps its `self` in a hidden frame slot the block
     /// reads like a captured variable.
     fn bind_outer_self(&mut self, expr: &Expr, k: usize) {
+        // (The `self` it reaches is the method's own: the outermost
+        // receiver's outer `self`, or in a block lifted to a method
+        // (`def_initialize`), the `self` of that block, as `own_self`.)
+        let own = match self.env.lifted_frame {
+            None => k == 0,
+            Some(lf) => self.env.receivers[k].outer_frame + 1 == lf,
+        };
+        if own {
+            self.note_object_use(Some(expr.id), true);
+        }
         let owner_frame = self.env.receivers[k].outer_frame;
         // The hidden slot is filled where that `self` is: by a task block
         // or shareable procedure at or around its frame, from the `self`
@@ -18813,6 +18918,18 @@ impl Checker {
     }
 
     fn check_block_as(&mut self, call_id: NodeId, block: &Block, proc_ty: &Type, is_task: bool) {
+        self.env.closures.push(call_id);
+        self.check_block_as_inner(call_id, block, proc_ty, is_task);
+        self.env.closures.pop();
+    }
+
+    fn check_block_as_inner(
+        &mut self,
+        call_id: NodeId,
+        block: &Block,
+        proc_ty: &Type,
+        is_task: bool,
+    ) {
         let callee = self.block_callee.take();
         let Type::Proc(recv, params, ret, shareable0, kws) = proc_ty else {
             self.error("internal: block type is not a procedure", block.span);
@@ -19030,6 +19147,13 @@ impl Checker {
         // (The converse of `escapes` below, for the lowering, #1292: this
         // check's verdict, undone with the tables when the check is, as a
         // candidate tried and given up is.)
+        // (Whether it may run after the call, for `InitCheck`, #1518: the
+        // verdict this check takes for narrowing and late closures,
+        // stored; any check's, over a call checked more than once.)
+        let later = escapes || is_task || shareable || lifted;
+        if later && self.out.blocks_run_later.insert(call_id) {
+            self.table_journal.push(TableUndo::RunLater(call_id));
+        }
         let kept = within && !escapes && !is_task && !shareable && !lifted;
         let was = self.out.block_kept_within_call.contains(&call_id);
         if kept != was {
@@ -19537,6 +19661,26 @@ impl Checker {
         }
     }
 
+    /// Record a use of the method's own `self` (`Output::lexical_self_uses`
+    /// for `node`, when given; `Output::closures_using_self` for every
+    /// closure being checked around, when `uses` — a call of a `Kernel`
+    /// function names `self` without using it). The one place these two
+    /// records are decided.
+    fn note_object_use(&mut self, node: Option<NodeId>, uses: bool) {
+        if let Some(id) = node {
+            if self.out.lexical_self_uses.insert(id) {
+                self.table_journal.push(TableUndo::LexicalSelf(id));
+            }
+        }
+        if uses {
+            for id in self.env.closures.clone() {
+                if self.out.closures_using_self.insert(id) {
+                    self.table_journal.push(TableUndo::ClosureSelf(id));
+                }
+            }
+        }
+    }
+
     /// Record a use of the method's `self` (`super`'s, which is the
     /// method's whatever the receivers around) and of its block (`yield`,
     /// `super` passing it on) by every task block and shareable
@@ -19587,6 +19731,8 @@ impl Checker {
     }
 
     fn check_ivar_access(&mut self, span: Span) -> bool {
+        // (A field is the method's own `self`'s.)
+        self.note_object_use(None, true);
         if self.function_self() {
             self.error(
                 "a function has no `self`, so no fields: keep state in an object of a class (a field in its methods), or pass it as an argument",
@@ -19618,6 +19764,13 @@ impl Checker {
     }
 
     fn check_lambda(&mut self, id: NodeId, block: &Block, expected: Option<&Type>) -> Type {
+        self.env.closures.push(id);
+        let t = self.check_lambda_inner(id, block, expected);
+        self.env.closures.pop();
+        t
+    }
+
+    fn check_lambda_inner(&mut self, id: NodeId, block: &Block, expected: Option<&Type>) -> Type {
         // The expected procedure, also as the one procedure of a union
         // (an optional argument, `f: ((A) -> R)? = nil`).
         let expected_proc_type = match expected.map(|e| self.resolve(e)) {
@@ -20489,6 +20642,7 @@ impl Checker {
         // The method's `self`, and its block when none is written (passed
         // on as it is).
         self.note_method_use(true, block.is_none());
+        self.note_object_use(None, true);
         // (The method's `self`, outside the block of `static(...)`.)
         if self.env.static_frame.is_some() {
             self.error(

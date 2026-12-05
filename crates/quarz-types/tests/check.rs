@@ -627,6 +627,70 @@ fn no_field_is_assigned_once_the_object_may_have_left_initialize() {
 }
 
 #[test]
+fn initialize_reads_what_the_checker_recorded_of_its_object() {
+    // #1518's rebuild: `InitCheck` reads three records the checker
+    // decides (`Output::blocks_run_later`, `lexical_self_uses`,
+    // `closures_using_self`), not a second computation of its own.
+    let left = "field `@x` is assigned after the object may have left `initialize`";
+    let c = |members: &str, body: &str| {
+        format!("{members}class C\n  @x: Int | String\n  def initialize(u: B | A)\n    @x = 10\n{body}    @x = \"s\"\n  end\nend\n")
+    };
+    let keeper = "class A\n  def run(&: () -> Int) -> Int = yield\nend\nclass B\n  var @f: (() -> Int)? = nil\n  def run(&blk: () -> Int) -> Int\n    @f = blk\n    0\n  end\nend\n";
+    // `blocks_run_later`: a block given to a union receiver one member of
+    // which keeps it; a user method that keeps it; a task's block.
+    err(&c(keeper, "    u.run { @x.is_a?(Int) ? 1 : 0 }\n"), left);
+    err(
+        &c(keeper, "    B.new.run { @x.is_a?(Int) ? 1 : 0 }\n"),
+        left,
+    );
+    err(
+        "class C\n  include Shareable\n  @x: Int | String\n  def initialize\n    @x = 10\n    t = Task.spawn { @x.is_a?(Int) ? 1 : 0 }\n    @x = \"s\"\n    t.await\n  end\nend",
+        left,
+    );
+    // An `&:` native's block runs only during the call, and one given to
+    // a method that yields only (`A#run`).
+    ok("class C\n  @x: Int\n  def initialize\n    @x = 1\n    [1, 2].each { |i| @x = i }\n  end\nend\np C.new");
+    ok(&c(keeper, "    A.new.run { 1 }\n").replace("u: B | A", "u: A"));
+    // `lexical_self_uses`: in a block whose `self` is another object, a
+    // call is that object's (R1, R2: a `super` block with a receiver, a
+    // lambda typed with one, kept in a field); a call falling through to
+    // the method's `self` is the object's.
+    let html = "class Html\n  var @n: Int\n  def initialize; @n = 0; end\n  def div -> Void\n    @n += 1\n  end\nend\n";
+    ok(&format!("{html}class P\n  def initialize(&blk: Html.() -> Void)\n    h = Html.new\n    h.instance_exec(&blk)\n  end\nend\nclass Q < P\n  @b: Int = 0\n  def initialize\n    @b = 1\n    super() {{ div }}\n  end\nend\np Q.new"));
+    ok(&format!("{html}class Page\n  @f: (Html.() -> Void)? = nil\n  @b: Int = 0\n  def initialize\n    @f = -> {{ div }}\n    @b = 1\n  end\nend\np Page.new"));
+    err(
+        &format!("{html}class Page\n  @x: Int | String\n  def initialize\n    @x = 1\n    Html.new.instance_exec {{ helper }}\n    @x = \"s\"\n  end\n  def helper -> Int = 1\nend"),
+        left,
+    );
+    // Both `super` clauses in a generated `initialize` (Hole 2): a block
+    // lifted to a method, checked where `def_initialize` takes it.
+    let gen = |body: &str| {
+        format!("class Base\n  @n: Int | String\n  def initialize(@n: Int | String); end\n  def helper -> Int = 1\n  static def self.gen -> Void\n    def_initialize(:n) do |n: Int|\n{body}    end\n  end\nend\n")
+    };
+    err(
+        &gen("      helper\n      super(n)\n"),
+        "`super` assigns the inherited fields after the object may have left the generated `initialize`",
+    );
+    err(
+        &gen("      super(n) { helper }\n"),
+        "the block given to `super` may run before the parent's `initialize` has finished",
+    );
+    // `retry` after a leave in a clause; a leave only in `else` does not
+    // reach the body again (R3).
+    let r = |clause: &str, els: &str| {
+        format!("class C\n  @x: Int | String\n  def initialize\n    @x = 10\n    n = 0\n    begin\n      n += 1\n      @x = n\n      raise \"e\" if n < 2\n    rescue\n{clause}      retry\n{els}    end\n  end\n  def helper -> Int = 1\nend\np C.new")
+    };
+    err(&r("      helper\n", ""), left);
+    ok(&r("", "    else\n      helper\n"));
+    // The class-side hint only for a public class method.
+    let errors = diagnostics("class D\n  @x: Int\n  def initialize\n    @x = 1\n    @x = helper\n  end\n  def helper -> Int = 1\n  private def self.helper -> Int = 2\nend\nD.new");
+    assert!(
+        !errors.iter().any(|e| e.contains("self.class.as")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn initialize_only_from_new() {
     // `initialize` runs only from `new` and from `super` in an
     // `initialize` (docs/01 §3).
@@ -8741,7 +8805,13 @@ fn a_def_initialize_block_is_checked_as_an_initialize() {
         )
     };
     ok(&class("@c = nil\n      @a = x\n      show"));
-    ok(&class("super(x)\n      @a = 2"));
+    ok(&class("super(x)"));
+    // (Not a field assigned after `super`, decided 2026-12-05 on #1423: the
+    // parent may have let the object leave; assign it before.)
+    err(
+        &class("super(x)\n      @a = 2"),
+        "field `@a` is assigned after the object may have left the generated `initialize`: a method running meanwhile may have seen it; assign the field before `super`",
+    );
     ok(&class(
         "raise \"no\" if x < 0\n      @c = \"c\"\n      @a = x",
     ));

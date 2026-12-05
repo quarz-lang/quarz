@@ -4004,8 +4004,8 @@ class Base
   def moved -> Self = Self.new(Point.new(@point.x + 1, @point.y))
   static def self.ctor(keys: Array[Meta::Keyword]) -> Void
     def_initialize(:point) do |pt: Point|
-      super(pt)
       @n = 1
+      super(pt)
     end
     def_initialize(keywords: keys) do |given|
       @point = Point.new(0, 0)
