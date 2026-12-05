@@ -27,3 +27,17 @@ end
 w: Int | String = 1
 puts K.new.m(2) { |i| w = "s"; i }
 puts w
+
+# `widen_from_args` types the literals for a `U >: T` bound in their
+# order, each after the earlier ones' effects (#1520's review, e01).
+v: Int | String = 1
+a: Array[Array[String]] = []
+r = a.push([(v = "s")], [v])
+puts r[1][0].upcase
+
+# A variable an undone check declared goes with it (#1522): the next
+# check declares it again.
+def j(b: Array[String]) -> Int = 1
+def j(b: Array[Int]) -> Int = 2
+puts j([(q := 5)])
+puts q
