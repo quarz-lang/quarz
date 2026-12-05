@@ -5351,9 +5351,14 @@ fn rescue_and_raise_build_what_they_say() {
 
 #[test]
 fn a_kept_closure_reads_fields_as_declared() {
-    // `initialize` may assign a field after a method it calls made the
-    // closure (docs/02 §6).
-    let c = "class C\n  @a: Int?\n  var @f: (() -> Int)?\n  def initialize\n    @a = 1\n    @f = nil\n    make\n    @a = nil\n  end\n";
+    // A kept closure reads an immutable field as declared (docs/02 §6).
+    // `initialize` assigning the field after the method that made the
+    // closure is refused now (#1423).
+    err(
+        "class C\n  @a: Int?\n  var @f: (() -> Int)?\n  def initialize\n    @a = 1\n    @f = nil\n    make\n    @a = nil\n  end\n  def make -> Nil = nil\nend",
+        "field `@a` is assigned after the object may have left `initialize`",
+    );
+    let c = "class C\n  @a: Int?\n  var @f: (() -> Int)?\n  def initialize\n    @a = 1\n    @f = nil\n    make\n  end\n";
     err(
         &format!("{c}  def make -> Nil\n    if @a\n      @f = ->() -> Int {{ @a + 1 }}\n    end\n    nil\n  end\nend"),
         "undefined method `+` for Nil",

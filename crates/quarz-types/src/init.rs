@@ -439,9 +439,7 @@ impl<'a> InitCheck<'a> {
         if self.immutable.is_none() {
             return st;
         }
-        let Some(mut s) = st else {
-            return None;
-        };
+        let mut s = st?;
         let i = self.leaves.len();
         self.leaves.push((span, kind));
         s.insert(format!("{LEFT}{i}"));
@@ -1105,6 +1103,7 @@ impl<'a> InitCheck<'a> {
                     };
                     let entry = self.left_since(entry, from);
                     let before = self.supers;
+                    let ensure_from = self.leaves.len();
                     let at_ensure = self.body(ens, entry);
                     // (What falls through called `super` if it did before
                     // the `ensure`, or the `ensure` does.)
@@ -1116,7 +1115,16 @@ impl<'a> InitCheck<'a> {
                     }
                     if let (Some(e), Some(a)) = (end.as_mut(), at_ensure) {
                         let had = e.contains(NO_SUPER);
-                        e.extend(a);
+                        // (What falls through left where it did before the
+                        // `ensure`, or in it: not where a path that did
+                        // not fall through left, which the `ensure`'s own
+                        // entry holds.)
+                        let own = |m: &String| {
+                            m.strip_prefix(LEFT)
+                                .and_then(|i| i.parse::<usize>().ok())
+                                .is_none_or(|i| i >= ensure_from)
+                        };
+                        e.extend(a.into_iter().filter(own));
                         if !had || ensure_super {
                             e.remove(NO_SUPER);
                         }
