@@ -12430,8 +12430,10 @@ impl Checker {
             self.restore_union_record(expr.id, (None, false));
             self.out.dynamic_calls.remove(&expr.id);
         }
+        let before_call = self.error_mark();
         let result = self.check_call_on(expr, call, &recv_ty, implicit_self, expected);
-        if !receiver_vars.is_empty() {
+        // (A call refused already keeps its own error alone.)
+        if !receiver_vars.is_empty() && !self.errors_since(&before_call) {
             self.check_call_exits(expr, call, &recv_ty, &receiver_vars);
         }
         // `type` in a class's `static def`: the class it runs on, as a
@@ -13534,12 +13536,14 @@ impl Checker {
                             self.bind_outer_self(expr, k);
                             let outer_saved = self.in_outer_self.replace(expr.id);
                             let recheck = self.outer_recheck.replace(expr.id);
+                            let before_call = self.error_mark();
                             let t = self.check_call_on(expr, call, &outer, true, expected);
                             self.outer_recheck = recheck;
                             self.in_outer_self = outer_saved;
                             // (Fallen through to a class object: its exits
-                            // as for a call written on it, #1470.)
-                            if !vars.is_empty() {
+                            // as for a call written on it, #1470; not after
+                            // the call's own error.)
+                            if !vars.is_empty() && !self.errors_since(&before_call) {
                                 self.check_call_exits(expr, call, &outer, &vars);
                             }
                             return t;
@@ -15455,21 +15459,22 @@ impl Checker {
     /// the construction, naming each such parameter, and a written type
     /// with a placeholder for every parameter (`Two[Int, Int].new`).
     fn check_class_bounds(&mut self, instance: &Type, span: Span) {
-        self.class_bounds_hinted(instance, span, None, true);
+        self.class_bounds_hinted(instance, span, None, &|_| true);
     }
 
     /// `check_class_bounds` with the written form its message suggests:
     /// `None` for a construction (`Two[Int, Int].new`), or the call on a
     /// class object whose exits are checked (`Span[Int].mk`, #1470).
-    /// `refuse_undecided`: whether an undecided bounded argument is an
-    /// error (always but for a class method's receiver its call does not
-    /// tie, `check_call_exits`); a decided one is checked either way.
+    /// `refuse_undecided`: whether an undecided bounded argument, by its
+    /// index, is an error (always but for a class method's receiver whose
+    /// argument the call's signature does not mention, `check_call_exits`);
+    /// a decided one is checked either way.
     fn class_bounds_hinted(
         &mut self,
         instance: &Type,
         span: Span,
         hint: Option<&str>,
-        refuse_undecided: bool,
+        refuse_undecided: &dyn Fn(usize) -> bool,
     ) {
         let Type::Class(cid, args) = self.resolve(instance) else {
             return;
@@ -15478,14 +15483,16 @@ impl Checker {
         let undecided: Vec<(String, String)> = params
             .iter()
             .zip(args.iter())
-            .filter(|(p, a)| a.has_vars() && !p.bounds.is_empty())
+            .enumerate()
+            .filter(|(i, (p, a))| a.has_vars() && !p.bounds.is_empty() && refuse_undecided(*i))
+            .map(|(_, pa)| pa)
             .map(|(p, _)| {
                 let bounds: Vec<String> =
                     p.bounds.iter().map(|b| self.world.type_name(b)).collect();
                 (self.world.type_param_name(p.id), bounds.join(" and "))
             })
             .collect();
-        if refuse_undecided && !undecided.is_empty() && self.world.refuse_undecided() {
+        if !undecided.is_empty() && self.world.refuse_undecided() {
             let class = self.world.class(cid).name.clone();
             let written = match hint {
                 Some(h) => h.to_string(),
@@ -15610,7 +15617,7 @@ impl Checker {
         // signature to read: a dynamic one. Its receiver's instance is
         // checked, as conservative as a construction.)
         let Some(CallTarget::Method { method }) = self.out.calls.get(&expr.id).cloned() else {
-            self.class_bounds_hinted(&receiver, expr.span, Some(&hint_call), true);
+            self.class_bounds_hinted(&receiver, expr.span, Some(&hint_call), &|_| true);
             return;
         };
         let m = self.world.method(method).clone();
@@ -15633,7 +15640,7 @@ impl Checker {
                 false,
                 "a resolved class method not found again on its receiver"
             );
-            self.class_bounds_hinted(&receiver, expr.span, Some(&hint_call), true);
+            self.class_bounds_hinted(&receiver, expr.span, Some(&hint_call), &|_| true);
             return;
         };
         let hint_call = hint(&m.name);
@@ -15659,55 +15666,41 @@ impl Checker {
             .collect();
         let before = self.error_mark().errors();
         let mut any = false;
-        let mut ancestor_leaves = false;
         for t in &outs {
             if mentions(t) {
                 any = true;
-                ancestor_leaves |= self.holds_proper_ancestor(t, *rid, &mentions);
                 self.exit_bounds(t, expr.span, &hint_call);
             }
         }
+        any |= bounds.iter().any(mentions);
         // The receiver's own instance, once any part of the signature
-        // mentions its variables (the body may build it, `new` building the
-        // receiver's class): its decided arguments always meet their
-        // bounds (`def self.arr(xs: Array[T]) = new.cmp(...)` given an
-        // `NC`); an undecided one is an error only where the call ties it,
-        // a bound of the method's own type parameter mentioning it (`[U <:
-        // T]`) or an exit being a proper ancestor of the receiver's class
-        // at it (an inherited `-> Base[A] = new`). `def self.keep(a: P) ->
-        // Int` leaves its `Q` free. One error for the call.
-        let tied = ancestor_leaves || bounds.iter().any(|b| mentions(b));
-        if (any || tied) && self.error_mark().errors() == before {
-            self.class_bounds_hinted(&receiver, expr.span, Some(&hint_call), tied);
-        }
-    }
-
-    /// Whether `t` holds, at any depth, a class that is a proper ancestor
-    /// of `rid` with arguments mentioning the receiver's variables
-    /// (`check_call_exits`).
-    fn holds_proper_ancestor(
-        &self,
-        t: &Type,
-        rid: ClassId,
-        mentions: &dyn Fn(&Type) -> bool,
-    ) -> bool {
-        match t {
-            Type::Class(c, args) | Type::ClassObject(c, args) => {
-                (*c != rid && self.world.class_is_a(rid, *c) && args.iter().any(mentions))
-                    || args
-                        .iter()
-                        .any(|a| self.holds_proper_ancestor(a, rid, mentions))
+        // mentions its variables (decided 2026-12-05, (A)): its decided
+        // arguments meet their bounds (the body may build it at them, `new`
+        // building the receiver's class: `def self.arr(xs: Array[T]) =
+        // new.cmp(...)` given an `NC`); an undecided one is an error iff its
+        // variable appears anywhere in the instantiated signature
+        // (parameters, block, result, the method's own type parameters'
+        // bounds), which a later use could decide. One that appears nowhere
+        // (`def self.keep(a: P) -> Int` leaving `Q`) is left alone. One
+        // error for the call.
+        if any && self.error_mark().errors() == before {
+            let mut seen = Vec::new();
+            for t in outs.iter().chain(&bounds) {
+                self.infer.resolve(t).for_each_var(&mut |v| seen.push(v));
             }
-            Type::TypeOf(inner) => self.holds_proper_ancestor(inner, rid, mentions),
-            Type::Union(ms) | Type::Tuple(ms) => ms
-                .iter()
-                .any(|m| self.holds_proper_ancestor(m, rid, mentions)),
-            Type::Proc(rc, ps, r, _, _) => ps
-                .iter()
-                .chain(rc.as_deref())
-                .chain(std::iter::once(&**r))
-                .any(|p| self.holds_proper_ancestor(p, rid, mentions)),
-            _ => false,
+            let arg_vars: Vec<Vec<InferVar>> = (rargs.iter())
+                .map(|a| {
+                    let mut vs = Vec::new();
+                    self.infer.resolve(a).for_each_var(&mut |v| vs.push(v));
+                    vs
+                })
+                .collect();
+            let appears = |i: usize| {
+                arg_vars
+                    .get(i)
+                    .is_some_and(|vs| vs.iter().any(|v| seen.contains(v)))
+            };
+            self.class_bounds_hinted(&receiver, expr.span, Some(&hint_call), &appears);
         }
     }
 
@@ -15716,7 +15709,9 @@ impl Checker {
     fn exit_bounds(&mut self, t: &Type, span: Span, hint: &str) {
         match self.resolve(t) {
             Type::Class(c, args) | Type::ClassObject(c, args) => {
-                self.class_bounds_hinted(&Type::Class(c, args.clone()), span, Some(hint), true);
+                self.class_bounds_hinted(&Type::Class(c, args.clone()), span, Some(hint), &|_| {
+                    true
+                });
                 for a in &args {
                     self.exit_bounds(a, span, hint);
                 }

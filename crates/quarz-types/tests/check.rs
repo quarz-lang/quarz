@@ -6233,6 +6233,49 @@ fn what_leaves_a_class_methods_call_meets_the_class_bounds() {
         ),
         "write it (as `Span[Int].mk2`)",
     );
+    // (A), decided 2026-12-05: an undecided receiver variable appearing
+    // anywhere in the instantiated signature is refused, whatever later
+    // use would decide it: a procedure, an array or an optional of one, an
+    // argument given `[]` or `nil`.
+    let undecided =
+        "the type argument for `T` of `Span` is not yet known here, but it must be Comparable[T]";
+    for (method, call) in [
+        (
+            "  def self.lt -> (T) -> Bool = ->(a: T) { a < a }\n",
+            "f = Span.lt\np f.(NC.new)",
+        ),
+        (
+            "  def self.lts -> Array[(T) -> Bool] = [->(a: T) { a < a }]\n",
+            "f = Span.lts\np f[0].(NC.new)",
+        ),
+        (
+            "  def self.ltq(xs: Array[T]) -> (T) -> Bool = ->(a: T) { a < a }\n",
+            "f = Span.ltq([])\np f.(NC.new)",
+        ),
+        (
+            "  def self.ltn(x: T?) -> (T) -> Bool = ->(a: T) { a < a }\n",
+            "f = Span.ltn(nil)\np f.(NC.new)",
+        ),
+    ] {
+        err(&format!("{}{call}", span(method)), undecided);
+    }
+    // Only the variable that appears: `P` decided, `Q` refused.
+    err(
+        "class NC\nend\nclass Two[P <: Comparable[P], Q <: Comparable[Q]]\n  def initialize; end\n  def self.half(a: P) -> (Q) -> Bool = ->(q: Q) { q < q }\nend\nf = Two.half(1)\np f.(NC.new)",
+        "the type argument for `Q` of `Two` is not yet known here",
+    );
+    // A class object passed through a generic method keeps its undecided
+    // argument (#1524's f10).
+    err(
+        &format!(
+            "{}def mk[Z](t: Type[Z]) -> Type[Z] = t\nk = mk(Span)\np k.mk.cmp(NC.new, NC.new)",
+            span("  def self.mk -> Self = new\n")
+        ),
+        undecided,
+    );
+    // A call the checker refused already has its one error.
+    let errors = diagnostics(&format!("{}p Span.nosuch", span("")));
+    assert_eq!(errors.len(), 1, "{errors:?}");
 }
 
 #[test]
