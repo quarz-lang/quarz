@@ -436,6 +436,46 @@ fn definite_initialization() {
     ok(&format!(
         "{k}y: Int | String = 1\nk&.n((y = 2; 1))\nn: Int = y\n"
     ));
+    // Every `&.` form, one join (`safe_nav_skip`): a compound assignment
+    // with each operator, its value's declaration, a setter's value.
+    let kv = "class K\n  var @v: Int = 0\n  var @s: String? = nil\n  def initialize; end\nend\ndef mk(f: Bool) -> K? = f ? K.new : nil\nk = mk(false)\ny: Int | String = 1\n";
+    for form in [
+        "k&.v += (y = \"s\"; 1)",
+        "k&.s ||= (y = \"s\"; \"t\")",
+        "k&.s &&= (y = \"s\"; \"t\")",
+    ] {
+        err(
+            &format!("{kv}{form}\nn: String = y\n"),
+            "cannot assign String | Int to `n` of type String",
+        );
+    }
+    err(
+        &format!("{kv}k&.v += (z = 2; 1)\nw: Int = z\n"),
+        "cannot assign Int? to `w` of type Int",
+    );
+    err(
+        &format!("{kv}x: Int = (k&.v = 1)\n"),
+        "cannot assign Int? to `x` of type Int",
+    );
+    // A receiver that may be nil without `Nil` in its type: a type
+    // parameter, `Object`; and no "never nil" warning there.
+    err(
+        "def f[T](k: T) -> Void\n  y: Int | String = 1\n  k&.==((y = \"s\"))\n  n: String = y\nend\n",
+        "cannot assign String | Int to `n` of type String",
+    );
+    let src = "def f(k: Object) -> Void\n  y: Int | String = 1\n  k&.inspect\nend\n";
+    assert!(
+        warnings(src).iter().all(|w| !w.contains("never nil")),
+        "{:?}",
+        warnings(src)
+    );
+    // A lambda made in a skipped argument that assigns a capture: the
+    // closure facts are kept after the join (they only keep `y` from
+    // being narrowed), so `y` is not narrowed past a call that may run it.
+    err(
+        &format!("{k}y: Int | String = 1\npr = -> {{ 1 }}\nk&.n((pr = -> {{ y = \"s\"; 1 }}; 1))\ny = 2\npr.call\nm: Int = y\n"),
+        "cannot assign Int | String to `m` of type Int",
+    );
     // A receiver that is always nil: the arguments never run.
     err(
         "class K\n  def initialize; end\n  def m(b: String) -> Int = 2\nend\nk: K? = nil\ny: Int | String = 1\nk&.m((y = \"s\"))\nn: String = y\n",
