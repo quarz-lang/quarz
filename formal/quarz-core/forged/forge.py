@@ -53,9 +53,9 @@ if frm == "groups":
     json.dump(tree, sys.stdout)
     sys.exit(0)
 if frm == "when":
-    # `when noelse`: every `case/when` without its `else` (the `case`
-    # keeps the type the checker gave it, so the arms must cover the
-    # subject); `when literal`: every class item made the literal `1`
+    # `when noelse`: every `case/when` without its `else`, and said to
+    # cover its subject in the checker's record (`covering_cases`), so
+    # the arms must cover it; `when literal`: every class item made the literal `1`
     # (a test that narrows nothing, before an arm checked as narrowed).
     if to not in ("noelse", "literal"):
         sys.exit(f"forge: when {to}")

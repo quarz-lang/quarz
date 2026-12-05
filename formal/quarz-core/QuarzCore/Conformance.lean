@@ -2580,13 +2580,11 @@ constant (nothing an item does can assign the subject, quarz#1447):
   `Interp::case_eq` does for a literal today (`values_equal` with the
   literal first runs no method of the program).
 Without `else` the `case` gives `nil` when nothing matches; where the
-Rust checker's type for the `case` has no member that holds `nil` (it
-found the class items to cover the subject), `.absurd`, which the model
-accepts only where its own narrowing leaves nothing. (A cover the type
-does not show, the arms' type holding `nil` themselves, ends in `nil`
-too: a branch the run time never takes, harmless to the result's type,
-but a local the arms all assign is then not assigned on every path for
-the model, and the program is out of range.) -/
+Rust checker found the class items to cover the subject (its record,
+the tree's `covering_cases`, whatever the `case`'s type shows),
+`.absurd`, which the model accepts only where its own narrowing leaves
+nothing. (A cover left out of the record ends in `nil`: a branch the
+run time never takes.) -/
 partial def caseWhen (T : Tables) (id : Nat) (v : Json) : CM Expr := do
   let subjJ ← field v "subject"
   if subjJ == .null then throw "a case without a subject"
