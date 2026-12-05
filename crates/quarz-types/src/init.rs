@@ -14,6 +14,16 @@
 //! ones (so a method the superclass's `initialize` calls, and the
 //! subclass overrides, sees them). Hence a field's value always has the
 //! field's declared type, which compiled code relies on.
+//!
+//! A field declared without `var` is not assigned once the object may
+//! have left `initialize` (#1423, decided 2026-12-04), so that a method
+//! running meanwhile, in a task or called from `initialize`, never sees
+//! it change under a narrowing. The object leaves at an explicit `self`
+//! (but `self.class`), a call on the implicit receiver that uses the
+//! object (`uses_self`), `super`, and a closure that may run later (a
+//! lambda, a block given to a method that may keep it) and uses the
+//! object. Each leave is a marker in the state (`LEFT`), kept on a join
+//! when a path has it: "may have left on some path".
 
 use rustc_hash::FxHashSet as HashSet;
 use std::collections::BTreeSet;
@@ -32,6 +42,33 @@ type St = Option<BTreeSet<String>>;
 
 /// In a state: no path to the point called `super` (no field name).
 const NO_SUPER: &str = "\0super";
+
+/// In a state, followed by an index into `InitCheck::leaves`: a path to
+/// the point lets the object leave there (joins keep it).
+const LEFT: &str = "\0left:";
+
+/// How the object may leave `initialize`, for the note at the place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Leave {
+    /// An explicit `self`.
+    SelfRef,
+    /// A call of the method of this name on the implicit receiver.
+    Call(String),
+    /// `super`.
+    Super,
+    /// A closure that may run later and uses the object.
+    Closure,
+}
+
+/// A field assigned after the object may have left (`InitCheck::left`):
+/// the field, the assignment, and the first place it may have left.
+#[derive(Clone, Debug)]
+pub struct LeftError {
+    pub field: String,
+    pub at: Span,
+    pub leave: Span,
+    pub kind: Leave,
+}
 
 pub struct InitCheck<'a> {
     /// Every required field, own and inherited.
@@ -78,6 +115,23 @@ pub struct InitCheck<'a> {
     /// The `super` calls seen when the pattern being checked began
     /// (`pattern_st`): one of its expressions sees those after as called.
     pattern_supers: u32,
+    /// The fields declared without `var`, which may not be assigned once
+    /// the object may have left; none where that is not checked (a
+    /// field's default, `deinitialize`).
+    pub immutable: Option<&'a BTreeSet<String>>,
+    /// Whether `method` may keep the block it is given
+    /// (`Method::may_keep_block`): a block given to it may run later.
+    pub keeps_block: &'a dyn Fn(MethodId) -> bool,
+    /// The places the object may leave, in the order the walk meets
+    /// them (`LEFT` markers index them).
+    leaves: Vec<(Span, Leave)>,
+    /// The fields assigned after the object may have left, one per field.
+    pub left: Vec<LeftError>,
+    /// For each enclosing closure that may run later (innermost last):
+    /// where it is written, and whether it uses the object.
+    late: Vec<(Span, bool)>,
+    /// A `retry` seen in the rescue clauses being checked.
+    retried: bool,
 }
 
 impl<'a> InitCheck<'a> {
@@ -106,6 +160,12 @@ impl<'a> InitCheck<'a> {
             loops: 0,
             rescues: Vec::new(),
             pattern_supers: 0,
+            immutable: None,
+            keeps_block: &|_| false,
+            leaves: Vec::new(),
+            left: Vec::new(),
+            late: Vec::new(),
+            retried: false,
         }
     }
 
@@ -131,11 +191,16 @@ impl<'a> InitCheck<'a> {
                 self.expr(d, at);
             }
         }
-        // (A `super` in a default may have run before the body.)
+        // (A `super` in a default may have run before the body, and the
+        // object may have left in one.)
         if self.supers != supers {
             st = Self::called(st);
         }
+        st = self.left_since(st, 0);
         self.usable_after.truncate(noted);
+        for f in params.iter().filter_map(|(_, f)| f.as_ref()) {
+            self.check_left(f, &st, span);
+        }
         if let Some(s) = st.as_mut() {
             s.extend(params.iter().filter_map(|(_, f)| f.clone()));
         }
@@ -249,12 +314,133 @@ impl<'a> InitCheck<'a> {
 
     /// A block may run at any later time, or never: what it uses is
     /// checked against the state where it is written, what it assigns
-    /// does not count.
-    fn block(&mut self, b: &Block, st: &St) {
+    /// does not count. The state after it: a closure that may run later
+    /// (`late`) and uses the object lets it leave where it is written;
+    /// one run at once may have let it leave inside, and may run again
+    /// (walked a second time from there, for what it assigns after).
+    fn block(&mut self, b: &Block, st: St, late: bool) -> St {
+        let from = self.leaves.len();
         // Its `next` and `break` leave the block, not a loop around it.
         self.exits.push(None);
-        self.block_body(b, st);
+        if late {
+            self.late.push((b.span, false));
+        }
+        self.block_body(b, &st);
+        let used = late && self.late.pop().is_some_and(|(_, used)| used);
         self.exits.pop();
+        if used {
+            // (Any enclosing closure that may run later uses it too.)
+            self.use_object();
+            return self.leave(st, b.span, Leave::Closure);
+        }
+        if late || self.leaves.len() == from {
+            return st;
+        }
+        let again = self.left_since(st.clone(), from);
+        self.walk_again(|c| {
+            c.exits.push(None);
+            c.block_body(b, &again);
+            c.exits.pop();
+        });
+        self.left_since(st, from)
+    }
+
+    /// Whether a block given to the call `id` may run later: a lambda's,
+    /// or one given to a method that may keep it (a task's), or to a call
+    /// not resolved to a method that does not (a constructor's
+    /// `initialize` is asked as a method).
+    fn late_block(&self, id: NodeId) -> bool {
+        match (self.calls)(id) {
+            Some(CallTarget::Method { method }) | Some(CallTarget::Super { method }) => {
+                (self.keeps_block)(method)
+            }
+            Some(CallTarget::Constructor { init, .. }) => {
+                init.is_some_and(|m| (self.keeps_block)(m))
+            }
+            Some(CallTarget::InstanceExec) => false,
+            _ => true,
+        }
+    }
+
+    /// The object is used inside the closures that may run later around
+    /// the point (each lets it leave where it is written).
+    fn use_object(&mut self) {
+        for l in self.late.iter_mut() {
+            l.1 = true;
+        }
+    }
+
+    /// `st` after the object may leave at `span`.
+    fn leave(&mut self, st: St, span: Span, kind: Leave) -> St {
+        if self.immutable.is_none() {
+            return st;
+        }
+        let Some(mut s) = st else {
+            return None;
+        };
+        let i = self.leaves.len();
+        self.leaves.push((span, kind));
+        s.insert(format!("{LEFT}{i}"));
+        Some(s)
+    }
+
+    /// `st` where the object may have left at any place met since the
+    /// `from`th (in code whose state is not carried on).
+    fn left_since(&self, st: St, from: usize) -> St {
+        st.map(|mut s| {
+            s.extend((from..self.leaves.len()).map(|i| format!("{LEFT}{i}")));
+            s
+        })
+    }
+
+    /// The first place the object may have left on a path to `st`.
+    fn first_left(&self, st: &St) -> Option<usize> {
+        st.as_ref()?
+            .iter()
+            .filter_map(|m| m.strip_prefix(LEFT)?.parse::<usize>().ok())
+            .min()
+    }
+
+    /// An assignment to field `f` at `span` from `st`: an error for a
+    /// field without `var` once the object may have left, or inside a
+    /// closure that may run later (which leaves where it is written).
+    fn check_left(&mut self, f: &str, st: &St, span: Span) {
+        let Some(immutable) = self.immutable else {
+            return;
+        };
+        if !immutable.contains(f) || self.left.iter().any(|l| l.field == f) {
+            return;
+        }
+        let (leave, kind) = match (self.late.first(), self.first_left(st)) {
+            (_, Some(i)) => self.leaves[i].clone(),
+            (Some(&(at, _)), None) => (at, Leave::Closure),
+            (None, None) => return,
+        };
+        self.left.push(LeftError {
+            field: f.to_string(),
+            at: span,
+            leave,
+            kind,
+        });
+    }
+
+    /// Walk code a second time, for the fields it assigns after a leave
+    /// it makes itself (a loop's next round): every other finding of the
+    /// walk is the first walk's.
+    fn walk_again(&mut self, walk: impl FnOnce(&mut Self)) {
+        let saved = (
+            self.errors.len(),
+            self.usable_after.len(),
+            self.supers,
+            self.reported.clone(),
+            self.leaves.len(),
+        );
+        walk(self);
+        self.errors.truncate(saved.0);
+        self.usable_after.truncate(saved.1);
+        self.supers = saved.2;
+        self.reported = saved.3;
+        self.leaves.truncate(saved.4);
     }
 
     fn block_body(&mut self, b: &Block, st: &St) {
@@ -313,9 +499,11 @@ impl<'a> InitCheck<'a> {
     /// does not count, but a `super` in one has been called.
     fn pattern_st(&mut self, p: &Pattern, st: St) -> St {
         let supers = self.supers;
+        let from = self.leaves.len();
         let outer = std::mem::replace(&mut self.pattern_supers, supers);
         self.pattern(p, &st);
         self.pattern_supers = outer;
+        let st = self.left_since(st, from);
         if self.supers != supers {
             Self::called(st)
         } else {
@@ -344,13 +532,19 @@ impl<'a> InitCheck<'a> {
     fn join(a: St, b: St) -> St {
         match (a, b) {
             (None, x) | (x, None) => x,
-            (Some(a), Some(b)) => Some(a.intersection(&b).cloned().collect()),
+            // (A leave on either path is kept: "may have left".)
+            (Some(a), Some(b)) => Some(
+                a.intersection(&b)
+                    .chain(a.iter().chain(&b).filter(|m| m.starts_with(LEFT)))
+                    .cloned()
+                    .collect(),
+            ),
         }
     }
 
-    fn assign(&mut self, target: &LValue, st: St) -> St {
+    fn assign(&mut self, target: &LValue, st: St, span: Span) -> St {
         let st = self.operands(target, st);
-        Self::set(target, st)
+        self.set(target, st, span)
     }
 
     /// What a target evaluates before the value it is given (the
@@ -367,22 +561,26 @@ impl<'a> InitCheck<'a> {
     }
 
     /// The assignment itself, once the operands and the value ran.
-    fn set(target: &LValue, st: St) -> St {
+    fn set(&mut self, target: &LValue, st: St, span: Span) -> St {
         match target {
-            LValue::IVar(name) => st.map(|mut s| {
-                s.insert(name.clone());
-                s
-            }),
+            LValue::IVar(name) => {
+                self.use_object();
+                self.check_left(name, &st, span);
+                st.map(|mut s| {
+                    s.insert(name.clone());
+                    s
+                })
+            }
             _ => st,
         }
     }
 
-    fn multi(&mut self, targets: &[MultiTarget], mut st: St) -> St {
+    fn multi(&mut self, targets: &[MultiTarget], mut st: St, span: Span) -> St {
         for t in targets {
             st = match t {
-                MultiTarget::Single(l) | MultiTarget::Splat(Some(l)) => self.assign(l, st),
+                MultiTarget::Single(l) | MultiTarget::Splat(Some(l)) => self.assign(l, st, span),
                 MultiTarget::Splat(None) => st,
-                MultiTarget::Nested(ts) => self.multi(ts, st),
+                MultiTarget::Nested(ts) => self.multi(ts, st, span),
             };
         }
         st
@@ -433,9 +631,11 @@ impl<'a> InitCheck<'a> {
             | ExprKind::Extern { .. } => st,
             ExprKind::SelfRef => {
                 self.self_use(&st, e.span);
-                st
+                self.use_object();
+                self.leave(st, e.span, Leave::SelfRef)
             }
             ExprKind::IVar(name) => {
+                self.use_object();
                 if self.required.contains(name)
                     && st.as_ref().is_some_and(|s| !s.contains(name))
                     && self.reported.insert("read")
@@ -473,23 +673,37 @@ impl<'a> InitCheck<'a> {
             }
             ExprKind::Lambda(b) => {
                 self.lambdas += 1;
-                self.block(b, &st);
+                let st = self.block(b, st, true);
                 self.lambdas -= 1;
                 st
             }
             ExprKind::Call(call) => {
                 let st = match &call.recv {
+                    // `self.class`: the class, nothing of the object, does
+                    // not let it leave (it is still a use of `self` before
+                    // the fields are assigned).
+                    Some(r)
+                        if matches!(r.kind, ExprKind::SelfRef)
+                            && call.name == "class"
+                            && call.args.is_empty()
+                            && call.block.is_none() =>
+                    {
+                        self.self_use(&st, r.span);
+                        st
+                    }
                     Some(r) => self.expr(r, st),
                     None => st,
                 };
                 // `recv&.m(args)` runs nothing more on a nil receiver.
                 let skipped = call.safe_nav.then(|| st.clone());
+                let from = self.leaves.len();
                 let st = self.args(&call.args, st);
                 // `raise` (the special form, docs/02): control does not
                 // get past it.
                 if call.recv.is_none() && call.name == "raise" {
                     return None;
                 }
+                let mut st = st;
                 if call.recv.is_none() {
                     let uses = match (self.calls)(e.id) {
                         Some(CallTarget::Method { method }) => (self.uses_self)(method),
@@ -497,10 +711,14 @@ impl<'a> InitCheck<'a> {
                     };
                     if uses {
                         self.self_use(&st, e.span);
+                        self.use_object();
+                        // (Before its block runs: `chk { @x = 1 }`.)
+                        st = self.leave(st, e.span, Leave::Call(call.name.clone()));
                     }
                 }
                 if let Some(b) = &call.block {
-                    self.block(b, &st);
+                    let late = self.late_block(e.id);
+                    st = self.block(b, st, late);
                 }
                 if let Some(CallTarget::Method { method }) = (self.calls)(e.id) {
                     // (Unless `recv&.m` skipped it.)
@@ -509,7 +727,7 @@ impl<'a> InitCheck<'a> {
                     }
                 }
                 match skipped {
-                    Some(nil) => Self::join(st, nil),
+                    Some(nil) => Self::join(st, self.left_since(nil, from)),
                     None => st,
                 }
             }
@@ -541,6 +759,8 @@ impl<'a> InitCheck<'a> {
                     s.remove(NO_SUPER);
                     s
                 });
+                self.use_object();
+                let st = self.leave(st, e.span, Leave::Super);
                 if let Some(f) = self.missing(&st, self.own) {
                     self.errors.push((
                         format!("field `@{f}` must be assigned before `super`"),
@@ -548,9 +768,13 @@ impl<'a> InitCheck<'a> {
                         None,
                     ));
                 }
-                if let Some(b) = block {
-                    self.block(b, &st);
-                }
+                let st = match block {
+                    Some(b) => {
+                        let late = self.late_block(e.id);
+                        self.block(b, st, late)
+                    }
+                    None => st,
+                };
                 // The superclass's `initialize` assigned the rest.
                 st.map(|mut s| {
                     s.extend(self.required.iter().cloned());
@@ -571,7 +795,7 @@ impl<'a> InitCheck<'a> {
                 _ => {
                     let st = self.operands(target, st);
                     let st = self.expr(value, st);
-                    Self::set(target, st)
+                    self.set(target, st, e.span)
                 }
             },
             ExprKind::OpAssign { target, op, value } => {
@@ -589,16 +813,17 @@ impl<'a> InitCheck<'a> {
                 let st = self.operands(target, st);
                 // `x ||= v` and `x &&= v` may leave `v` unevaluated.
                 let skipped = matches!(op, OpAssign::OrOr | OpAssign::AndAnd).then(|| st.clone());
+                let from = self.leaves.len();
                 let st = self.expr(value, st);
-                let st = Self::set(target, st);
+                let st = self.set(target, st, e.span);
                 match skipped {
-                    Some(kept) => Self::join(st, kept),
+                    Some(kept) => Self::join(st, self.left_since(kept, from)),
                     None => st,
                 }
             }
             ExprKind::MultiAssign { targets, value } => {
                 let st = self.expr(value, st);
-                self.multi(targets, st)
+                self.multi(targets, st, e.span)
             }
             ExprKind::TypedDecl { value, .. } => self.expr(value, st),
             ExprKind::And(a, b) | ExprKind::Or(a, b) => {
@@ -624,6 +849,8 @@ impl<'a> InitCheck<'a> {
                 ..
             } => {
                 let supers = self.supers;
+                let from = self.leaves.len();
+                let entry = st.clone();
                 self.loops += 1;
                 let out = if *do_while {
                     // A `next` goes to the test and a `break` out of the
@@ -642,7 +869,18 @@ impl<'a> InitCheck<'a> {
                     self.exits.pop();
                     st
                 };
+                // (A next round, after a leave in this one.)
+                if self.leaves.len() > from {
+                    let again = self.left_since(entry, from);
+                    self.walk_again(|c| {
+                        let st = c.expr(cond, again);
+                        c.exits.push(None);
+                        c.body(body, st);
+                        c.exits.pop();
+                    });
+                }
                 self.loops -= 1;
+                let out = self.left_since(out, from);
                 // (A `super` in it may have run.)
                 if self.supers != supers {
                     Self::called(out)
@@ -707,7 +945,11 @@ impl<'a> InitCheck<'a> {
             ExprKind::Begin(b) => {
                 let entry = st.clone();
                 let supers = self.supers;
+                let from = self.leaves.len();
                 let mut end = self.body(&b.body, st);
+                // (Raised from anywhere in the body, after a leave there.)
+                let first = entry.clone();
+                let entry = self.left_since(entry, from);
                 // A `super` in the body may have run before a rescue
                 // clause (and `retry` would run it again).
                 let body_super = self.supers != supers;
@@ -719,6 +961,7 @@ impl<'a> InitCheck<'a> {
                 if let Some(els) = &b.else_body {
                     end = self.body(els, end);
                 }
+                let retried = std::mem::replace(&mut self.retried, false);
                 for r in &b.rescues {
                     // Raised from anywhere in the body.
                     let fresh = entry.as_ref().is_some_and(|s| s.contains(NO_SUPER));
@@ -726,6 +969,14 @@ impl<'a> InitCheck<'a> {
                     let rescued = self.body(&r.body, entry.clone());
                     self.rescues.pop();
                     end = Self::join(end, rescued);
+                }
+                // `retry` runs the body again, after a leave in the body
+                // or a clause.
+                if std::mem::replace(&mut self.retried, retried) && self.leaves.len() > from {
+                    let again = self.left_since(first, from);
+                    self.walk_again(|c| {
+                        c.body(&b.body, again);
+                    });
                 }
                 if let Some(ens) = &b.ensure {
                     // Runs on every exit, possibly right after the entry
@@ -735,6 +986,7 @@ impl<'a> InitCheck<'a> {
                     } else {
                         entry
                     };
+                    let entry = self.left_since(entry, from);
                     let before = self.supers;
                     let at_ensure = self.body(ens, entry);
                     // (What falls through called `super` if it did before
@@ -756,6 +1008,7 @@ impl<'a> InitCheck<'a> {
                 end
             }
             ExprKind::Retry => {
+                self.retried = true;
                 let again = self.rescues.last().is_some_and(|&(body, fresh)| {
                     body || (fresh && st.as_ref().is_some_and(|s| !s.contains(NO_SUPER)))
                 });
