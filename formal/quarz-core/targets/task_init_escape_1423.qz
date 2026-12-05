@@ -1,11 +1,10 @@
-# expect: out of range: a program with tasks: a value of Task
+# expect: refused
 # quarz#1423: `self` leaves `initialize` through a method of another
 # class, which spawns a task; `initialize` then assigns the immutable
-# field again, and the task, which narrowed `@x` to an `A`, calls `take`
-# on nil. The checker accepts it, and so did the model (each body is
-# well typed run alone): a false agreement, which this was until
-# programs with tasks left the range. Stays out of range when the
-# checker refuses it: the reason is the model's, not the hole's.
+# field again, and the task, which narrowed `@x` to an `A`, would call
+# `take` on nil. The checker accepted it until its fix, and so did the
+# model before programs with tasks left the range (each body is well
+# typed run alone): a false agreement then. The checker refuses it now.
 class A
   include Shareable
   @n: Int

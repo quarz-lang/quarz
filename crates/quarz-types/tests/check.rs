@@ -474,6 +474,159 @@ fn definite_initialization() {
 }
 
 #[test]
+fn no_field_is_assigned_once_the_object_may_have_left_initialize() {
+    // A field without `var` is not assigned after the object may have
+    // left `initialize` (#1423): a method running meanwhile keeps its
+    // narrowing. The body is `initialize`'s.
+    let class = |body: &str| {
+        format!(
+            "class C\n  @x: Int?\n  var @v: Int?\n  def initialize(c: Bool)\n{body}  end\n  def helper -> Int = 1\n  def self.helper -> Int = 2\n  def other(o: Object) -> Int = 1\n  def keep(&blk: () -> Int) -> Int = 1\n  def at_once(&: () -> Int) -> Int = yield\n  def +(n: Int) -> Int = n\n  def [](i: Int) -> Int = i\n  attr_reader :x\nend\np C.new(true)"
+        )
+    };
+    let left = "field `@x` is assigned after the object may have left `initialize`";
+    for body in [
+        // `self`, in any position.
+        "    @x = 1\n    y = self\n    @x = 2\n",
+        "    @x = 1\n    other(self)\n    @x = 2\n",
+        "    @x = 1\n    self.helper\n    @x = 2\n",
+        "    @x = 1\n    q = self + 1\n    @x = 2\n",
+        "    @x = 1\n    q = self[1]\n    @x = 2\n",
+        "    @x = 1\n    s = \"#{self}\"\n    @x = 2\n",
+        "    @x = 1\n    q = self.as(C)\n    @x = 2\n",
+        // A call on the implicit receiver, a reader's too.
+        "    @x = 1\n    helper\n    @x = 2\n",
+        "    @x = 1\n    q = x\n    @x = 2\n",
+        "    @x = 1\n    helper\n    @x ||= 3\n",
+        "    @x = 1\n    helper\n    @x, z = 2, 3\n",
+        // On one path: a branch, a loop's next round, a block's, a rescue
+        // clause, and `retry`.
+        "    @x = 1\n    if c\n      helper\n    end\n    @x = 2\n",
+        "    @x = 1\n    i = 0\n    while i < 2\n      @x = i\n      helper\n      i += 1\n    end\n",
+        "    @x = 1\n    [1, 2].each { |i| @x = i; helper }\n",
+        "    @x = 1\n    begin\n      helper\n    rescue\n      @x = 2\n    end\n",
+        "    @x = 1\n    n = 0\n    begin\n      @x = n\n      raise \"e\" if n == 0\n    rescue\n      helper\n      n += 1\n      retry\n    end\n",
+        // A closure that may run later and uses the object.
+        "    @x = 1\n    f = -> { @x }\n    @x = 2\n",
+        "    @x = 1\n    f = -> { @v = 3; 1 }\n    @x = 2\n",
+    ] {
+        err(&class(body), left);
+    }
+    // The inline block: the call lets the object leave before its block
+    // runs, which assigns the field while `chk` keeps it narrowed.
+    err(
+        "class F\n  @x: Int | String\n  var @r: Int\n  def initialize\n    @x = 10\n    @r = 0\n    @r = chk { @x = \"s\"; false }\n  end\n  def chk(&: () -> Bool) -> Int\n    if @x.is_a?(Int)\n      yield\n      @x + 1\n    else\n      0\n    end\n  end\nend\nF.new",
+        "field `@x` is assigned after the object may have left `initialize`",
+    );
+    // A task's block, `super` (with arguments or none), an `@x` parameter
+    // after a default that calls a method.
+    err(
+        "class A\n  include Shareable\nend\nclass Shop\n  include Shareable\n  @x: A?\n  def initialize\n    @x = A.new\n    t = Task.spawn { helper }\n    @x = nil\n    t.await\n  end\n  def helper -> Int = 0\nend\nShop.new",
+        "field `@x` is assigned after the object may have left `initialize`",
+    );
+    err(
+        "class B\n  @y: Int?\n  def initialize(x: Int); @y = x; end\nend\nclass S < B\n  @z: Int?\n  def initialize\n    @z = 1\n    super(1)\n    @z = 2\n  end\nend\nS.new",
+        "field `@z` is assigned after the object may have left `initialize`",
+    );
+    err(
+        "class C\n  @x: Int?\n  def initialize(a: Int = helper, @x: Int? = 1); end\n  def helper -> Int = 1\nend\nC.new",
+        "field `@x` is assigned after the object may have left `initialize`",
+    );
+    // One error per field, with a note at the first place it may have
+    // left; a value the class side computes too is shown there.
+    let errors = diagnostics(&class(
+        "    @x = 1\n    helper\n    other(self)\n    @x = 2\n    @x = 3\n",
+    ));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].contains("`self.class.as(Type[C]).helper`"),
+        "{errors:?}"
+    );
+    let errors = diagnostics(&class("    @x = 1\n    other(self)\n    @x = 2\n"));
+    assert!(!errors[0].contains("self.class.as"), "{errors:?}");
+    // Not leaving: `self.class` (and a cast of it), a `Kernel` function, a
+    // lambda that does not use the object, a block run at once with no
+    // leave before, `yield`, a `var` field, `data` types and classes with
+    // only `@x` parameters.
+    for body in [
+        "    @x = 1\n    k = self.class\n    q = self.class.as(Type[C]).helper\n    @x = 2\n",
+        "    @x = 1\n    puts \"a\"\n    @x = 2\n",
+        "    @x = 1\n    f = -> { 1 }\n    @x = 2\n",
+        "    @x = 1\n    [1, 2].each { |i| @x = i }\n",
+        "    @x = 1\n    helper\n    @v = 2\n",
+        "    @x = 1\n    @x = 2\n    at_once { 1 }\n",
+    ] {
+        ok(&class(body));
+    }
+    // `yield`, and a call of the block parameter, do not let the object
+    // leave: the block is `new`'s caller's, which cannot name the object,
+    // or a subclass's `super` block, which may not use it (decided
+    // 2026-12-05, #1423).
+    ok("class Mk\n  @v: Int\n  def initialize(&blk: () -> Int)\n    @v = yield\n  end\nend\np Mk.new { 3 }");
+    ok("class Y\n  @n: Int\n  def initialize(c: Bool, &blk: () -> Void)\n    blk.call if c\n    @n = 1\n    blk.call\n  end\nend\np Y.new(true) { }");
+    // A block given to `super` that uses the object, refused at the block
+    // (a field not required, which "used before assigned" does not see),
+    // with a note at the use; one that uses only locals and arguments, and
+    // `new`'s block passed on, accepted.
+    let parent = "class P\n  @n: Int | String | Nil\n  def initialize(&blk: () -> Int)\n    @n = 10\n    @n = yield\n  end\n  def n -> Int | String | Nil = @n\nend\n";
+    let errors = diagnostics(&format!(
+        "{parent}class C < P\n  def initialize\n    super() {{ n.is_a?(Int) ? 1 : 2 }}\n  end\nend\np C.new"
+    ));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].contains("the block given to `super` may run before the parent's `initialize` has finished: it cannot use the object"),
+        "{errors:?}"
+    );
+    ok(&format!("{parent}class C < P\n  def initialize(k: Int)\n    super() {{ k + 5 }}\n  end\nend\np C.new(1)"));
+    ok(&format!("{parent}class C < P\n  def initialize(&blk: () -> Int)\n    super(&blk)\n  end\nend\np(C.new {{ 2 }})"));
+    // A lambda using the object, made before `super` and passed to it: the
+    // object left before `super`.
+    err(
+        &format!("{parent}class C < P\n  def initialize\n    f = -> {{ n.is_a?(Int) ? 1 : 2 }}\n    super(&f)\n  end\nend"),
+        "`super` assigns the inherited fields after the object may have left `initialize`",
+    );
+    // `super` once the object may have left: the parent assigns the
+    // inherited fields then (decided 2026-12-05); on the other branch
+    // only, or first, it may.
+    let sub = |body: &str| {
+        format!(
+            "class B\n  @y: Int?\n  def initialize; @y = 1; end\nend\nclass S < B\n  @z: Int?\n  def initialize(c: Bool)\n    @z = 1\n{body}  end\n  def helper -> Int = 1\nend\np S.new(true)"
+        )
+    };
+    let after = "`super` assigns the inherited fields after the object may have left `initialize`";
+    err(&sub("    helper\n    super\n"), after);
+    err(&sub("    helper if c\n    super\n"), after);
+    err(
+        &sub("    t = Task.spawn { helper }\n    super\n    t.await\n"),
+        after,
+    );
+    ok(&sub(
+        "    if c\n      helper\n    else\n      super\n    end\n",
+    ));
+    ok(&sub("    super\n    helper\n    p self\n"));
+    ok("class B\n  var @y: Int?\n  def initialize; @y = 1; end\nend\nclass S < B\n  @z: Int?\n  def initialize\n    @z = 1\n    helper\n    super\n  end\n  def helper -> Int = 1\nend\np S.new");
+    // The keyword form of `instance_exec` on the implicit receiver.
+    err(
+        "class C\n  @x: Int | String\n  def initialize(f: C.(*, k: Int) -> C)\n    @x = 10\n    me = instance_exec(k: 1, &f)\n    p me.go { @x = \"s\" }\n  end\n  def go(&: () -> Void) -> Int = 0\nend",
+        "field `@x` is assigned after the object may have left `initialize`",
+    );
+    // `retry` runs the rescue clause again after a leave in it.
+    err(
+        "class C\n  @x: Int | String\n  def initialize\n    @x = 10\n    n = 0\n    begin\n      n += 1\n      raise \"e\" if n < 3\n    rescue\n      @x = \"s\" if n == 2\n      helper if n == 1\n      retry\n    end\n  end\n  def helper -> Int = 1\nend",
+        "field `@x` is assigned after the object may have left `initialize`",
+    );
+    // A call inside a block whose `self` is another object is that
+    // object's: not a leave.
+    ok("class Html\n  var @n: Int\n  def initialize; @n = 0; end\n  def div\n    @n += 1\n  end\nend\nclass Page\n  @a: Html\n  @b: Int = 0\n  def initialize\n    @a = Html.new\n    @a.instance_exec { div }\n    @b = 1\n  end\nend\np Page.new");
+    // The hint only where it type-checks as written: not for a generic
+    // class, nor a class-side method of other parameters.
+    let errors = diagnostics("class D\n  @x: Int\n  def initialize\n    @x = 1\n    @x = helper\n  end\n  def helper -> Int = 1\n  def self.helper(a: Int) -> Int = 2\nend\nD.new");
+    assert!(!errors[0].contains("self.class.as"), "{errors:?}");
+    let errors = diagnostics("class D[T]\n  @x: Int\n  def initialize\n    @x = 1\n    @x = helper\n  end\n  def helper -> Int = 1\n  def self.helper -> Int = 2\nend\nD[Int].new");
+    assert!(!errors[0].contains("self.class.as"), "{errors:?}");
+    ok("class P\n  @x: Int?\n  def initialize(@x: Int?); end\nend\ndata D(a: Int, b: String)\nend\np P.new(1)\np D.new(1, \"s\")");
+}
+
+#[test]
 fn initialize_only_from_new() {
     // `initialize` runs only from `new` and from `super` in an
     // `initialize` (docs/01 §3).

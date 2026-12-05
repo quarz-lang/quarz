@@ -2769,6 +2769,85 @@ impl Checker {
         }
     }
 
+    /// The fields of `cid`, own and inherited, declared without `var`:
+    /// those an `initialize` may not assign once the object may have left
+    /// it (#1423).
+    fn immutable_fields(&self, cid: ClassId) -> std::collections::BTreeSet<String> {
+        (self.world.all_fields(cid).into_iter())
+            .filter(|(f, _)| !f.mutable)
+            .map(|(f, _)| f.name.clone())
+            .collect()
+    }
+
+    /// Whether a superclass of `cid` declares a field without `var`, which
+    /// its `initialize` assigns when `super` runs.
+    fn inherited_immutable(&self, cid: ClassId) -> bool {
+        let own: std::collections::BTreeSet<&str> = (self.world.class(cid).fields.iter())
+            .map(|f| f.name.as_str())
+            .collect();
+        (self.world.all_fields(cid).into_iter())
+            .any(|(f, _)| !f.mutable && !own.contains(f.name.as_str()))
+    }
+
+    /// The errors of fields assigned after the object may have left
+    /// `what` (`InitCheck::left`), each with a note at the place it may
+    /// have left and the ways out.
+    fn report_left(&mut self, owner: ClassId, left: Vec<crate::init::LeftError>, what: &str) {
+        use crate::init::Leave;
+        for l in left {
+            let place = match &l.kind {
+                Leave::SelfRef => "`self` lets the object leave here".to_string(),
+                Leave::Call(name, _) => {
+                    format!("the call of `{name}` on the object lets it leave here")
+                }
+                Leave::Super => "`super` lets the object leave here".to_string(),
+                Leave::Closure => {
+                    "this closure may run later and uses the object, which leaves here".to_string()
+                }
+            };
+            let first = "assign every field before the object is used";
+            // (The value from a method the class side has too: the class
+            // side reaches it without the object.)
+            let class_side = match &l.kind {
+                Leave::Call(name, Some(inst)) if self.world.class(owner).type_params.is_empty() => {
+                    let class = Type::ClassObject(owner, Vec::new());
+                    let world = &self.world;
+                    let inst = world.method(*inst);
+                    let fits = world
+                        .lookup_methods(&class, name)
+                        .into_iter()
+                        .any(|(m, _)| {
+                            let m = world.method(m);
+                            m.singleton
+                                && world.class_is_a(owner, m.owner)
+                                && world.same_signature(m, inst)
+                        });
+                    fits.then(|| {
+                        format!(
+                            ", as `self.class.as(Type[{}]).{name}`",
+                            self.world.class(owner).name
+                        )
+                    })
+                }
+                _ => None,
+            };
+            let message = match &l.field {
+                Some(f) => format!(
+                    "field `@{f}` is assigned after the object may have left {what}: a method running meanwhile may have seen it; {first}, compute the value without the object (a class method or a function{}), or declare the field `var`",
+                    class_side.unwrap_or_default()
+                ),
+                None => format!(
+                    "`super` assigns the inherited fields after the object may have left {what}: a method running meanwhile may have seen them; call `super` before the object is used"
+                ),
+            };
+            let file = self.env.file;
+            self.diagnostics.push((
+                file,
+                Diagnostic::error(message, l.at).with_note(place, file, l.leave),
+            ));
+        }
+    }
+
     /// The definite initialization of a block given to `def_initialize`
     /// (docs/14 §5), as of a written `initialize` of a class below
     /// `bound` (see `init`): every field of `bound` to assign, on every
@@ -2778,18 +2857,32 @@ impl Checker {
     fn check_init_block(&mut self, call_id: NodeId, block: &Block, bound: ClassId) {
         let (required, _) = self.required_fields(bound);
         let own = std::collections::BTreeSet::new();
-        let (errors, usable_after, usable_on_entry) = {
+        let (errors, usable_after, usable_on_entry, left) = {
             let calls = |id: NodeId| self.out.calls.get(&id).cloned();
             let world = &self.world;
             let uses_self = |mid: MethodId| !world.takes_no_self(mid);
             let diverges = |mid: MethodId| world.method(mid).ret.is_nothing();
+            let keeps_block = |mid: MethodId| world.method(mid).may_keep_block();
+            let out = &self.out;
+            let receiver_block = |id: NodeId| out.receiver_blocks.contains(&id);
+            let outer_self = |id: NodeId| {
+                out.outer_self_calls
+                    .contains(&id)
+                    .then(|| out.outer_self_depths.get(&id).copied())
+            };
+            let immutable = self.immutable_fields(bound);
             let mut c = crate::init::InitCheck::new(&required, &own, &calls, &uses_self, &diverges);
+            c.immutable = Some(&immutable);
+            c.keeps_block = &keeps_block;
+            c.receiver_block = &receiver_block;
+            c.outer_self = &outer_self;
             c.lifted_block(&block.body, block.span);
-            (c.errors, c.usable_after, c.usable_on_entry)
+            (c.errors, c.usable_after, c.usable_on_entry, c.left)
         };
         for (msg, span, _) in errors {
             self.error(msg, span);
         }
+        self.report_left(bound, left, "the generated `initialize`");
         self.out.usable_after.extend(usable_after);
         if usable_on_entry {
             self.out.usable_on_entry.insert(SelfOwner::Block(call_id));
@@ -4688,16 +4781,48 @@ impl Checker {
                 // fields.
                 let uses_self = |mid: MethodId| !world.takes_no_self(mid);
                 let diverges = |mid: MethodId| world.method(mid).ret.is_nothing();
+                let keeps_block = |mid: MethodId| world.method(mid).may_keep_block();
+                let out = &self.out;
+                let receiver_block = |id: NodeId| out.receiver_blocks.contains(&id);
+                let outer_self = |id: NodeId| {
+                    out.outer_self_calls
+                        .contains(&id)
+                        .then(|| out.outer_self_depths.get(&id).copied())
+                };
+                let immutable = self.immutable_fields(owner);
+                let super_assigns = self.inherited_immutable(owner);
                 let mut c =
                     crate::init::InitCheck::new(&required, &own, &calls, &uses_self, &diverges);
+                c.immutable = Some(&immutable);
+                c.keeps_block = &keeps_block;
+                c.receiver_block = &receiver_block;
+                c.outer_self = &outer_self;
+                c.super_assigns = super_assigns;
                 c.method(&params, &body, info.span);
-                (c.errors, c.usable_after, c.usable_on_entry)
+                (
+                    c.errors,
+                    c.usable_after,
+                    c.usable_on_entry,
+                    (c.left, c.super_uses),
+                )
             };
-            let (errors, usable_after, usable_on_entry) = errors;
+            let (errors, usable_after, usable_on_entry, (left, super_uses)) = errors;
+            let file = self.env.file;
+            for (block, used) in super_uses {
+                self.diagnostics.push((
+                    file,
+                    Diagnostic::error(
+                        "the block given to `super` may run before the parent's `initialize` has finished: it cannot use the object (pass what it needs in local variables or arguments)",
+                        block,
+                    )
+                    .with_note("it uses the object here", file, used),
+                ));
+            }
             for (msg, span, field) in errors {
                 let msg = self.unassigned_field_note(owner, &info.params, msg, field);
                 self.error(msg, span);
             }
+            self.report_left(owner, left, "`initialize`");
             self.out.usable_after.extend(usable_after);
             if usable_on_entry {
                 self.out.usable_on_entry.insert(SelfOwner::Method(mid));
