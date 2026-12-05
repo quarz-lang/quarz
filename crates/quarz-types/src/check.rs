@@ -1814,12 +1814,14 @@ impl Checker {
     }
 
     /// The type arguments written in method signatures and field
-    /// declarations meet their parameters' bounds (`x: Acc[Other]?`).
+    /// declarations meet their parameters' bounds (`x: Acc[Other]?`), the
+    /// prelude's included (#1506: its `Task.current -> Task[Object]` was
+    /// unchecked, #1504).
     fn check_signature_bounds(&mut self) {
         let saved_file = self.env.file;
         for mid in 0..self.world.methods.len() as MethodId {
             let m = self.world.method(mid);
-            if m.file == 0 || m.synth != Synth::None || self.reused_files.contains(&m.file) {
+            if m.synth != Synth::None || self.reused_files.contains(&m.file) {
                 continue;
             }
             let (file, span) = (m.file, m.span);
@@ -1840,7 +1842,7 @@ impl Checker {
         }
         for cid in 0..self.world.classes.len() as ClassId {
             let c = self.world.class(cid);
-            if c.file == 0 || self.reused_files.contains(&c.file) {
+            if self.reused_files.contains(&c.file) {
                 continue;
             }
             self.env.file = c.file;
@@ -1867,7 +1869,7 @@ impl Checker {
         // An extension's included modules and its parameters' bounds.
         for i in 0..self.world.extensions.len() {
             let e = &self.world.extensions[i];
-            if e.file == 0 || self.reused_files.contains(&e.file) {
+            if self.reused_files.contains(&e.file) {
                 continue;
             }
             self.env.file = e.file;
