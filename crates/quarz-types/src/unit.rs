@@ -206,6 +206,9 @@ pub(crate) fn unit_output(world: &World, out: &Output, base: u32, file: u32) -> 
         outer_self_calls: set!(outer_self_calls),
         outer_self_depths: map!(outer_self_depths),
         receiver_blocks: set!(receiver_blocks),
+        lexical_self_uses: set!(lexical_self_uses),
+        closures_using_self: set!(closures_using_self),
+        blocks_run_later: set!(blocks_run_later),
         dynamic_calls: set!(dynamic_calls),
         lexical_class_calls: set!(lexical_class_calls),
         union_calls: map!(union_calls),
@@ -351,6 +354,9 @@ pub(crate) fn merge_output(out: &mut Output, o: Output) {
     out.outer_self_calls.extend(o.outer_self_calls);
     out.outer_self_depths.extend(o.outer_self_depths);
     out.receiver_blocks.extend(o.receiver_blocks);
+    out.lexical_self_uses.extend(o.lexical_self_uses);
+    out.closures_using_self.extend(o.closures_using_self);
+    out.blocks_run_later.extend(o.blocks_run_later);
     out.dynamic_calls.extend(o.dynamic_calls);
     out.lexical_class_calls.extend(o.lexical_class_calls);
     out.union_calls.extend(o.union_calls);

@@ -1200,7 +1200,7 @@ fn an_inherited_new_checks_the_subclass_initialize() {
     let (out, _) = values(&[
         "class A; @x: Int; def initialize(@x: Int); end; def self.build -> A = new(1); def copy -> Self = Self.new(@x); def x -> Int = @x; end",
         "class B < A; def initialize(s: String); super(s.size); end; end",
-        "class C < A; @y: Int = 0; def initialize(x: Int, y: Int = 2); super(x); @y = y; end; end",
+        "class C < A; @y: Int = 0; def initialize(x: Int, y: Int = 2); @y = y; super(x); end; end",
         "C.build.x + C.new(3).copy.x",
         "B",
     ]);

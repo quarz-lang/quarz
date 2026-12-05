@@ -1315,7 +1315,8 @@ in.
   and two false agreements were of that kind (a value typed `Shareable`
   that was not, captured by a task; `self` leaving `initialize` to a
   task before its last field assignment, quarz#1423:
-  `targets/task_init_escape_1423.qz`). Told from the standard library's
+  `targets/task_init_escape_1423.qz`, which the checker refuses since
+  its fix). Told from the standard library's
   declarations, not by name. The task classes are the built-in classes
   with a type parameter bounded by `Shareable` (today `Task`,
   `Channel`, `Atom`, `Task::Local`). A program has tasks when one of
