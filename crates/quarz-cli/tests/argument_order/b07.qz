@@ -1,0 +1,5 @@
+def h(b: Array[Float]) -> Int = 1
+def h(b: Array[Int]) -> Int = 2
+y: Int | Float = 1.5
+puts h([(y = 1)])
+puts y + 1

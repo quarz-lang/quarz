@@ -1,0 +1,23 @@
+class A
+  def initialize(b: Array[Int], s: Object); end
+end
+class B < A
+  def initialize(y: Int | String)
+    super([1], (y = "s"))
+  end
+end
+y: Int | String = 1
+A.new([1], (y = "s"))
+B.new(1)
+3.times do |i|
+  A.new([i], (y = 1))
+end
+def f(y: Int | String) -> Int
+  x = 0
+  while x < 3
+    A.new([x], (y = 1))
+    x += 1
+    y = "s"
+  end
+  x
+end

@@ -1,0 +1,5 @@
+def g(b: Object, &blk: () -> String) -> String = blk.call
+y: Int | String = 1
+pr = -> { "a" }
+puts g((y = "s"), &(y.upcase; pr))
+puts y.upcase

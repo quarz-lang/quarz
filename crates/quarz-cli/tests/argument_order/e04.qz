@@ -1,0 +1,7 @@
+def h(x: Int) -> Int = x + 1
+def g(b: Array[Int], n: Int) -> Int = b[0]
+def f(x: Int | String) -> Int
+  return 0 if x.is_a?(Int)
+  g([h(...)], (x = 1))
+end
+puts f("a")

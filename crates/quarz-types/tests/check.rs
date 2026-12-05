@@ -992,6 +992,80 @@ fn overload_resolution() {
     ok("class A\n  def initialize(s: String = \"a\"); end\nend\nclass B < A\n  def initialize(n: Int = 0, s: String = \"b\"); end\nend\nB.new");
 }
 
+/// #1490 (decided 2026-12-05, (ii-b)): a call's arguments are checked in
+/// their written order, a literal's elements too; only an argument's shape
+/// waits for each overload's parameter.
+#[test]
+fn arguments_are_checked_in_their_written_order() {
+    let g = "def g(b: Array[String], s: Object) -> String = b[0]\ndef h(a: Object, b: Array[String], c: Object) -> String = b[0]\ndef kw(*, a: Array[Int], b: Array[String]) -> Int = a[0]\n";
+    // A later argument's assignment or narrowing is not seen by an earlier
+    // literal's element (a01, a04).
+    err(
+        &format!("{g}y: Int | String = 1\ng([y], (y = \"s\"))\n"),
+        "array elements have type Int but String was expected",
+    );
+    err(
+        &format!("{g}def f(y: Int | String) -> String = g([y.upcase], (y.is_a?(String) ? 1 : raise(\"no\")))\n"),
+        "undefined method `upcase` for Int",
+    );
+    // An earlier argument's is (b01's keywords, in written order).
+    ok(&format!(
+        "{g}y: Int | String = 1\nputs g([(y = \"s\")], y).upcase\n"
+    ));
+    err(
+        &format!("{g}y: Int | String = 1\nkw(b: [(y = \"s\")], a: [y])\n"),
+        "array elements have type String but Int was expected",
+    );
+    // A variable declared in one argument and assigned in a later one
+    // (H1), and a shadowing declaration (H2): each element sees the
+    // variable as it is where it is written.
+    err(
+        &format!("{g}h((t: Int | String = 1; 0), [t], (t = \"s\"; 0))\n"),
+        "array elements have type Int but String was expected",
+    );
+    err(
+        &format!("{g}def f -> Int\n  y: Int = 1\n  [1].each do |i|\n    return kw(b: [(y := \"s\")], a: [y + 1])\n  end\n  0\nend\n"),
+        "argument `other` of +(other: String) -> String expects String but found Int",
+    );
+    // A lambda that captures and assigns (H3): its effect applies where it
+    // is made, so a later argument does not keep `y` narrowed past a call
+    // that may run it.
+    err(
+        &format!("{g}y: Int | String = 1\ng([(pr = -> {{ y = \"s\" }}; \"a\")], (y.is_a?(Int) ? (pr.call; y + 1) : 0))\n"),
+        "argument `other` of +(other: String) -> String expects String but found Int",
+    );
+    // A lambda reading a capture a later argument assigns: the closure rules.
+    ok(&format!(
+        "{g}y: Int | String = 1\ng([\"a\"], -> {{ y }})\ng([\"a\"], (y = 3))\n"
+    ));
+    // An argument alone, and an assignment of the same type (b07, d10).
+    ok("def k(b: Array[String]) -> Int = 1\ndef k(b: Array[Int]) -> Int = 2\ny: Int | String = 1\nn: Int = k([(y = 1)]) + y\n");
+    // A field assigned outside `initialize`, a read-only test (R1, R2):
+    // ordinary.
+    ok(&format!(
+        "{g}class C\n  var @c: Int = 0\n  def initialize; end\n  def m -> String = g([\"a\"], (@c += 1))\nend\n"
+    ));
+    ok(&format!(
+        "{g}def f(x: String?) -> String\n  return \"n\" if x.nil?\n  g([x], x.nil? ? 0 : 1)\nend\n"
+    ));
+    // A compound element has no element type to check its literals at.
+    err(
+        "def fl(b: Array[Float]) -> Float = b[0]\nc = true\nfl([c ? 1 : 2.5])\n",
+        "an element other than a literal is typed where it is written",
+    );
+    // (No hint where no literal of the element would change: a call.)
+    let src = "class G\n  def initialize; end\nend\nclass O\n  def initialize; end\nend\ndef gl(b: Array[G]) -> Int = 1\ngl([O.new])\n";
+    let errs = diagnostics(src);
+    assert!(
+        errs.iter().any(
+            |e| e.contains("array elements have type O but G was expected")
+                && !e.contains("typed where it is written")
+        ),
+        "{errs:?}"
+    );
+    ok("def fl(b: Array[Float]) -> Float = b[0]\nc = true\nfl([1, c ? 1.0 : 2.5])\n");
+}
+
 /// #1490's case (7): each overload's check starts from the flow state the
 /// arguments run in. A literal typed for a `U >: T` bound
 /// (`widen_from_args`) and then for its candidate is typed from that state

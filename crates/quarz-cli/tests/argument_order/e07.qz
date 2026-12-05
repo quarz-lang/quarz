@@ -1,0 +1,11 @@
+class A
+  def m(x: Int) -> Int = x + 1
+end
+class B < A
+  def g(b: Array[Int], n: Int) -> Int = b[0]
+  override def m(x: Int | String) -> Int
+    return 0 if x.is_a?(Int)
+    g([super(...)], (x = 1))
+  end
+end
+puts B.new.m("a")

@@ -1,0 +1,9 @@
+def g(b: Array[String], n: Int) -> String = b[0]
+def f -> String
+  y: Int = 1
+  [1].each do |i|
+    return g([y], (y: String = "s"; 0))
+  end
+  "z"
+end
+puts f.upcase

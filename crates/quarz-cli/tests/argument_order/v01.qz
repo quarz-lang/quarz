@@ -1,0 +1,9 @@
+def kw(*, a: Array[Int], b: Array[String]) -> Int = a[0]
+def f -> Int
+  y: Int = 1
+  [1].each do |i|
+    return kw(b: [(y := "s")], a: [y + 1])
+  end
+  0
+end
+puts f

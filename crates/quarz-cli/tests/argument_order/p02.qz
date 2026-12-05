@@ -1,0 +1,4 @@
+def g(a: Int, b: Array[Int], c: Int) -> Int = b[0]
+def src -> Int | String = "s"
+r = g((t = src; 0), [t + 1], (t.is_a?(Int) ? 0 : raise("no")))
+puts r

@@ -1,0 +1,32 @@
+def m(a: Object, b: Object) -> Int = 1
+def g(b: Array[Int], n: Object) -> Int = b[0]
+def gb(b: Array[Int], n: Object, &blk: () -> Int) -> Int = yield
+def h(b: Array[Int | String]) -> Int = b.size
+class S
+  def m(b: Array[Int], n: Object) -> Int = b[0]
+end
+y: Int | String = 1
+puts m(y, (y = 2))
+puts m((y = "s"), y.upcase)
+y = 1
+puts h([(y = "s")])
+puts y.upcase
+x: String? = nil
+puts g([1], x || "")
+puts g([1], (t = 2))
+puts t + 1
+puts g([1], (u: Int | String = 2; u = "s"; u.size))
+puts gb([1], 2) { y = 3 }
+puts y + 1
+puts (y = "s"; S.new).m([y.size], y)
+puts g([y.size], y.is_a?(String) ? 1 : 2)
+puts g([1], (y in String))
+puts g([1], [1, 2].map { |y| y + 1 }.size)
+z: Int | String = 1
+puts g([z], (z = 3))
+puts g([1], (begin; Integer("x"); rescue => e; 0; end))
+puts g([1], (case z; in Int => q; q; in String; 0; end))
+i = 0
+puts g([0], (i += 1))
+puts g([1], (while i < 3; i += 1; end; i))
+puts g([1], -> { z })

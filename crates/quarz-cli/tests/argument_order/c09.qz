@@ -1,0 +1,19 @@
+def g(b: Object, s: Object) -> Int = 1
+def gb(b: Object, s: Object, &blk: () -> Int) -> Int = yield
+class O
+  var @y: Int = 0
+  def y=(v: Int) -> Int
+    @y = v
+  end
+end
+o = O.new
+y: Int | String = 1
+puts g(y, (y = 2))
+puts g((y = "s"), [y])
+puts g([y], (o.y = 2))
+puts g([y], [1].map { |y| y + 1 }.size)
+puts g([1], (y = 3))
+puts g(nil, (y = 3))
+puts gb([y], 3) { y = 3 }
+puts (y = 5).then { |v| g([y], v) }
+puts g([[1].map { |y| y + 1 }], (y = 4))

@@ -1,0 +1,14 @@
+class H
+  var @k: () -> String = -> { "" }
+  def set(b: () -> String, n: Int) -> Int
+    @k = b
+    n
+  end
+  def run -> String = @k.call
+end
+def g(a: Int, n: Int) -> Int = n
+def f(y: Int | String) -> Int
+  h = H.new
+  g(h.set(-> { y = "s" }, 1), (y.is_a?(Int) ? (h.run; y + 1) : 0))
+end
+puts f(1)

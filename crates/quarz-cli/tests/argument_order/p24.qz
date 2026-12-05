@@ -1,0 +1,4 @@
+pr = ->(s: String, b: Array[String]) -> String { b[0] }
+y: Int | String = 1
+r = pr.call((y = "s"), [y])
+puts r.upcase

@@ -1,0 +1,9 @@
+class K
+  def []=(i: Array[String], v: String) -> String = i[0]
+  def go -> String
+    y: Int | String = 1
+    self[[y]] = (y = "s")
+    "x"
+  end
+end
+puts K.new.go

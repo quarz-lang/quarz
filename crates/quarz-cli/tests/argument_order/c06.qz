@@ -1,0 +1,9 @@
+class K
+  def m(b: Array[String], s: String) -> String = b[0]
+  def m(b: Array[String], s: Int) -> String = b[0]
+  def go -> String
+    y: Int | String = 1
+    m([y], (y = "s"))
+  end
+end
+puts K.new.go.upcase

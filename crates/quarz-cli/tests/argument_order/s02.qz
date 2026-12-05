@@ -1,0 +1,8 @@
+class K
+  def [](i: Array[Int]) -> Int = i[0]
+  def []=(i: Array[Int], v: Int) -> Int = i[0] + v
+end
+k = K.new
+y: Int | String = "s"
+k[[y]] += (y = 1)
+puts 1

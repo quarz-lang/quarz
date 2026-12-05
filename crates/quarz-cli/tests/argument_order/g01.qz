@@ -1,0 +1,23 @@
+class K
+  def initialize(b: Array[String] = [], s: String = ""); end
+  def m(b: Array[String], s: String) -> String = b[0]
+  def self.c(b: Array[String], s: String) -> String = b[0]
+  def self.mk -> K
+    y: Int | String = 1
+    new([y], (y = "s"))
+  end
+  def dup2 -> K
+    y: Int | String = 1
+    Self.new([y], (y = "s"))
+  end
+end
+k: K? = K.new
+y: Int | String = 1
+k&.m([y], (y = "s"))
+y = 1
+K.c([y], (y = "s"))
+y = 1
+k2 = K.new
+k2.m([y], (y = "s")).upcase
+y = 1
+m = k2.method(:m)

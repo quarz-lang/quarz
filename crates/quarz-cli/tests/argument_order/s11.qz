@@ -1,0 +1,11 @@
+def g(b: Array[Int], n: Int) -> Int = b[0]
+def f(y: Int | String) -> Int
+  r = 0
+  while true
+    y = 1
+    r = g([y], (if r > 5; y = "s"; break; end; 1))
+    break
+  end
+  y + 1
+end
+puts f(1)

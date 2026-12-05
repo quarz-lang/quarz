@@ -1,0 +1,15 @@
+class A
+  def m(b: Array[Int], s: Object) -> Int = b[0]
+end
+class B
+  def m(b: Array[Int | String], s: Object) -> Int = b.size
+end
+def pick(c: Bool) -> A | B = c ? A.new : B.new
+def f(y: Int | String) -> Int
+  y = 1
+  a = pick(true).m([y], (t = 2))
+  b = pick(false).m([y], y)
+  c = pick(true).m([1], [y, t].size) { }
+  a + b + t
+end
+puts f("s")
