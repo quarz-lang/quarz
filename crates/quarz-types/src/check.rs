@@ -5879,10 +5879,9 @@ impl Checker {
     /// another method than m (`same_method`) must be one the class test
     /// tells apart from the entry's type, when m is tied to the
     /// instantiation (`tied_to_instantiation`): the relation an explicit
-    /// `is_a?` must satisfy (`untestable`, class-level: `class_only`); and
-    /// when it is not, m must take that member's call (`World::replaces`,
-    /// a result within the member's method's; #1507). What is left is then
-    /// the no parts. A type-parameter member is tested at
+    /// `is_a?` must satisfy (`untestable`, class-level: `class_only`); and,
+    /// tied or not, m must take that member's call (`World::replaces` and
+    /// `World::override_fault`, #1507). What is left is then the no parts. A type-parameter member is tested at
     /// its bound's instantiation of the entry's class; one whose bounds give
     /// none may be anything within them.
     ///
@@ -5950,15 +5949,16 @@ impl Checker {
             if others.is_empty() {
                 continue;
             }
-            // (#1507, R-type′'s untied clause, decided 2026-12-06: a member
-            // that may be of class `c` and resolved a method `em` does not
-            // replace by dispatch (`same_method`) runs `em` on its values of
-            // `c`. When `em` does not depend on the type arguments, it is
-            // right for them when it takes that member's call: `mj`'s
-            // parameters each at least as wide in `em` (`World::replaces`,
-            // the override relation's pairing rule) and a result within
-            // `mj`'s, as an override's. Else refused.)
-            if !self.tied_to_instantiation(*em) {
+            // (#1507, R-type′'s clause, decided 2026-12-06 for every entry:
+            // a member that may be of class `c` and resolved a method `em`
+            // does not replace by dispatch (`same_method`) runs `em` on its
+            // values of `c`, which is right for them only when `em` takes
+            // that member's call: paired by the override relation's rule
+            // (`World::replaces`) and a valid override of it
+            // (`World::override_fault`). Else refused. A tied entry must
+            // also pass the class test below.)
+            let tied = self.tied_to_instantiation(*em);
+            {
                 // (Each side as `c` sees its owner, `Self` as each was
                 // checked: the override pair's decision, `World::override_fault`,
                 // where `em` takes the member's calls at all,
@@ -6005,25 +6005,26 @@ impl Checker {
                         wrong.push((written.clone(), tj.clone(), Some(mj), Some(fault)));
                     }
                 }
-                if wrong.is_empty() {
+                if wrong.is_empty() && !tied {
                     continue;
                 }
-                let (written, _, mj, fault) = wrong[0].clone();
-                let why = fault
-                    .map(|f| format!(": {}", self.world.override_fault_text(&f)))
-                    .unwrap_or_default();
-                let theirs = match mj {
-                    Some(mj) => format!("`{}`", self.method_label(mj)),
-                    None => "the built-in one".to_string(),
-                };
-                let text = format!(
+                if let Some((written, _, mj, fault)) = wrong.first().cloned() {
+                    let why = fault
+                        .map(|f| format!(": {}", self.world.override_fault_text(&f)))
+                        .unwrap_or_default();
+                    let theirs = match mj {
+                        Some(mj) => format!("`{}`", self.method_label(mj)),
+                        None => "the built-in one".to_string(),
+                    };
+                    let text = format!(
                     "cannot tell at run time which `{name}` to call: a value of type {} may be a {}, and the run time would call `{}`, which does not take the calls of {theirs}, the method its type calls{why} (give the value one type first)",
                     self.member_name(&written),
                     self.world.class(*c).name,
                     self.method_label(*em),
                 );
-                self.refuse_table(id, text, span);
-                return;
+                    self.refuse_table(id, text, span);
+                    return;
+                }
             }
             let left = Type::union_of(others.iter().map(|(_, t, _)| t.clone()).collect());
             // The entry's method runs on a value of class `c` for each

@@ -1,0 +1,22 @@
+class A
+  def initialize; end
+  def v=(x: Int)
+    puts "A" + x.to_s
+  end
+end
+class B < A
+  var @v: String = "init"
+  attr_accessor :v
+  def initialize; end
+end
+def pk(bb: B, i: Int) -> Array[[A, Int]] | Array[[B, String]]
+  a: Array[[A, Int]] = [[bb, 1]]
+  b: Array[[B, String]] = [[bb, "s"]]
+  i == 0 ? a : b
+end
+bb = B.new
+pk(bb, 0).each { |t| t[0].v = t[1] }
+s: String = bb.v
+p s
+puts s.size
+puts s + "!"

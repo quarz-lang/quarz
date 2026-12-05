@@ -423,3 +423,7 @@ refute1538_b05.qz	refused	main: runs (refused: the override relation's pairing r
 refute1538_g04.qz	refused	main: runs (refused: the pairing rule does not pair a `Void`-result block with a `String`-result one; a decision)
 refute1538_c06.qz	accepted	main: runs
 refute1538_c33.qz	accepted	main: runs
+refute1538_i01.qz	refused	main: fails (TypeError: other must be a String, got Int)
+refute1538_i04.qz	refused	main: fails (TypeError: other must be a String, got Int)
+refute1538_i05.qz	refused	main: fails (TypeError: receiver must be a String, got Int)
+refute1538_i06.qz	refused	main: fails (TypeError: receiver must be a String, got Int)
