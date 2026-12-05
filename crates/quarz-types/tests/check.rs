@@ -6260,11 +6260,29 @@ fn clamp_gives_the_receiver_or_a_bound() {
     ));
     // When `T` is the class itself, it is that class.
     ok("x: Int = 5.clamp(1, 3)\ny: Int = 5.clamp(1..3)\nz = \"b\".clamp(\"a\"..\"c\")");
-    // `clamp(range:)` only where a range of `T` can exist (`T <:
-    // Comparable[T]`, an extension, #1514): not on `Comparable[B]`.
+    // `clamp(range:)` takes a range of a `U` the receiver compares with
+    // and that compares with itself (`[U <: T & Comparable[U]]`, #1514),
+    // as a `Range` needs: not a range of `B` on `Comparable[B]`.
     err(
         &format!("{include}r = A.new.clamp(B.new..B.new)"),
         "no overload of `clamp` on A matches",
+    );
+    // `U` is the range's own type: a `Float` takes a range of `Float`s, not
+    // one of `Int` literals.
+    ok("x: Float = 2.5.clamp(1.0..2.0)");
+    err(
+        "p 2.5.clamp(1..2)",
+        "no overload of `clamp` on Float matches",
+    );
+    // A class's own `clamp(range:)` overrides it with the same generic
+    // signature; a concrete one does not, and says so.
+    let w = "class W\n  include Comparable[W]\n  def initialize; end\n  def <=>(o: W) -> Int = 0\n";
+    ok(&format!(
+        "{w}  override def clamp[U <: W & Comparable[U]](range: Range[U]) -> Self | U = self\nend"
+    ));
+    err(
+        &format!("{w}  def clamp(range: Range[W]) -> W = W.new\nend"),
+        "`W#clamp` replaces `Comparable#clamp`, which has a body: write `override def`",
     );
 }
 

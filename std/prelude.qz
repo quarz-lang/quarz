@@ -707,17 +707,14 @@ module Comparable[T]
   # 2.clamp(1, 3)   # => 2
   # ```
   native def clamp(min: T, max: T) -> Self | T
-end
-
-# Where a range of `T` can exist (`T` compares with itself).
-extension Comparable[T <: Comparable[T]]
   # The receiver limited to `range`, whose ends may be open (`1..`,
-  # `..3`).
+  # `..3`). The range's ends are of a type `U` the receiver compares with
+  # and that compares with itself, as a [Range] needs.
   #
   # ## Raises
   #
   # [ArgumentError] for an exclusive range (`1...3`).
-  native def clamp(range: Range[T]) -> Self | T
+  native def clamp[U <: T & Comparable[U]](range: Range[U]) -> Self | U
 end
 
 # A 64-bit integer: arithmetic that leaves the range raises
