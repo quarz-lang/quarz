@@ -375,6 +375,15 @@ fn an_in_patterns_line_ends_at_then_or_the_line_end() {
         sexp(&arm(line));
     }
     sexp("p(case 2 in 1 then :a else :b end)");
+    // `else` or `end` right after a pattern on its line: an empty arm on
+    // main, a parse error by the rule (as in Ruby).
+    for (src, tok) in [
+        ("x = 2\np(case x\nin 1 else 0 end)", "else"),
+        ("x = 1\np(case x\nin 1 end)", "end"),
+    ] {
+        let errs = errors(src);
+        assert_eq!(errs.first(), Some(&not_part(tok)), "{src}: {errs:?}");
+    }
     // An arm's names are its own, even when its line is refused: the next
     // arm parses as usual.
     let errs = errors("case s\nin [a] x\n  1\nin [b]\n  b\nend\n");
