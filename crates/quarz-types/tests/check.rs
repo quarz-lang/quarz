@@ -780,6 +780,19 @@ fn each_overload_check_starts_from_the_arguments_flow_state() {
             "cannot assign String to `n` of type Int",
         );
     }
+    // A losing check's `break` leaves no state for after the loop (#1527):
+    // `y` is what the winner's check assigned, in either declaration order.
+    for decls in [
+        "def j(b: Array[Array[String]], c: Array[String]) -> Int = 1\ndef j(b: Array[Array[Int]], c: Array[Int]) -> Int = 2\n",
+        "def j(b: Array[Array[Int]], c: Array[Int]) -> Int = 2\ndef j(b: Array[Array[String]], c: Array[String]) -> Int = 1\n",
+    ] {
+        let src = format!("{decls}def k(a: Array[String]) -> String = \"strings\"\ndef k(a: Array[Int]) -> String = \"ints\"\ny: Object = \"o\"\nc = 0\nwhile true\n  j([(z = [])], [(y = z; break if c > 0; 1)])\n  c += 1\nend\nputs k(y)\n");
+        ok(&src);
+        err(
+            &src.replace("puts k(y)", "n: Array[String] = y"),
+            "cannot assign Array[Int] to `n` of type Array[String]",
+        );
+    }
 }
 
 #[test]

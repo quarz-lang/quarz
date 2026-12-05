@@ -514,13 +514,15 @@ type Snapshot = (Vec<FrameSnap>, HashMap<String, Type>);
 /// narrowings (`snap`), the fields `initialize` has assigned, the closure
 /// facts (`reassigned`, `late_assigned`, `never_narrow`: a losing check's
 /// closure would keep a name narrowed that the winner's must not narrow),
-/// and the flags a block's check takes (`next_block_*`). The rest of `Env`
-/// is the method's or the block's own (`self_type` to `file`, `scope`,
-/// `task_shareable_proc`), kept balanced by the expression that changes
-/// it (`receivers`, `blocks`, the depths, `pattern_base`, `arm_local`,
-/// `decl_scope`, whose slots are cut with the variables, the frames
-/// pushed), or a union of what every path adds, which a losing check can
-/// only widen (`loop_exits`, `ensure_assigns`, `task_procs`).
+/// the flags a block's check takes (`next_block_*`), and the records every
+/// path adds to (`loop_exits`, the states a `break` leaves with,
+/// `ensure_assigns`, `task_procs`): a losing check's would widen the state
+/// after a loop beyond any run, its types holding the undone check's
+/// inference variables (#1527). The rest of `Env` is the method's or the
+/// block's own (`self_type` to `file`, `scope`, `task_shareable_proc`), or
+/// kept balanced by the expression that changes it (`receivers`, `blocks`,
+/// the depths, `pattern_base`, `arm_local`, `decl_scope`, whose slots are
+/// cut with the variables, the frames pushed).
 struct TrialState {
     snap: Snapshot,
     assigned_fields: HashSet<String>,
@@ -529,6 +531,9 @@ struct TrialState {
     never_narrow: Rc<HashSet<String>>,
     #[allow(clippy::type_complexity)]
     flags: (bool, bool, bool, bool, bool, Option<NodeId>, Option<String>),
+    loop_exits: LoopExits,
+    ensure_assigns: Option<HashMap<(usize, usize), Type>>,
+    task_procs: Vec<(usize, NodeId)>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -7060,6 +7065,11 @@ impl Checker {
         );
         let (assigned_fields, reassigned) = (e.assigned_fields.clone(), e.reassigned.clone());
         let (late_assigned, never_narrow) = (e.late_assigned.clone(), e.never_narrow.clone());
+        let (loop_exits, ensure_assigns, task_procs) = (
+            e.loop_exits.clone(),
+            e.ensure_assigns.clone(),
+            e.task_procs.clone(),
+        );
         TrialState {
             snap: self.snapshot(),
             assigned_fields,
@@ -7067,6 +7077,9 @@ impl Checker {
             late_assigned,
             never_narrow,
             flags,
+            loop_exits,
+            ensure_assigns,
+            task_procs,
         }
     }
 
@@ -7090,6 +7103,9 @@ impl Checker {
         e.reassigned = state.reassigned.clone();
         e.late_assigned = state.late_assigned.clone();
         e.never_narrow = state.never_narrow.clone();
+        e.loop_exits = state.loop_exits.clone();
+        e.ensure_assigns = state.ensure_assigns.clone();
+        e.task_procs = state.task_procs.clone();
         (
             e.next_block_lifted,
             e.next_block_init,
