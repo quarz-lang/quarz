@@ -1,0 +1,25 @@
+Iv::None
+Cv::None
+Bd::None
+"Iv::None"
+"Cv::None"
+"Bd::None"
+Iv::None
+Cv::None
+Bd::None
+[Iv::Some(v: 1), Iv::None]
+[Cv::Some(v: 1), Cv::None]
+[Bd::Some(v: 1), Bd::None]
+Iv::Some(v: 2)
+Iv::None
+Cv::None
+Cv::Some(v: 2)
+Bd::Some(v: 2)
+Bd::None
+Iv::None
+Cv::None
+"Iv::None"
+"some"
+Iv::Some(v: 4)
+Cv::Some(v: 5)
+Bd::Some(v: 6)

@@ -10595,6 +10595,52 @@ fn what_leaves_a_class_methods_call_meets_the_class_bounds() {
 }
 
 #[test]
+fn a_variant_is_its_enum_at_any_argument_its_fields_do_not_mention() {
+    // #1459 (decided 2026-12-05, (a)): a variant against its enum compares
+    // only the arguments of the parameters its fields mention
+    // (`World::variant_as_enum`); the accepted cells run in the fixture
+    // `variant_free_params_matrix.qz`. Here, what stays refused.
+    let iv = "enum Iv[T]\n  variant Some(v: T)\n  variant None\nend\n";
+    ok(&format!(
+        "{iv}a: Iv[Int] = Iv::None\nn = Iv::None\ns: Iv[String] = n"
+    ));
+    // A variant holding the parameter, at another argument.
+    err(
+        &format!("{iv}s = Iv::Some.new(1)\nx: Iv[String] = s"),
+        "cannot assign Iv::Some[Int] to `x` of type Iv[String]",
+    );
+    // The enum where the variant is expected (the reverse direction).
+    err(
+        &format!("{iv}def r(o: Iv::None[Int]) -> Int = 1\ndef s(o: Iv[Int]) -> Int = r(o)"),
+        "expects Iv::None[Int] but found Iv[Int]",
+    );
+    // Only the enum itself: a type reached through it is as before.
+    err(
+        "module Has[T]\n  def holds(x: T) -> Bool = true\nend\nenum Op[T]\n  include Has[T]\n  variant Some(v: T)\n  variant None\nend\ndef q(h: Has[Int]) -> Bool = h.holds(1)\np q(Op::None)",
+        "expects Has[Int] but found Op::None",
+    );
+    // Shareable, the sound direction: a free variant held as an enum of a
+    // non-shareable argument is not shareable; the bare value is.
+    let mt = "class Mut\n  var @a: Int = 0\nend\n";
+    err(
+        &format!("{iv}{mt}def g(o: Iv[Mut]) -> Int = Task.spawn {{ o; 1 }}.await\np g(Iv::None)"),
+        "`o` has the non-shareable type Iv[Mut]",
+    );
+    ok(&format!(
+        "{iv}n = Iv::None\nt = Task.spawn {{ n; 1 }}\np t.await"
+    ));
+    // A variant of two parameters: only the one it mentions is compared.
+    let res = "enum Res[T, E]\n  variant Ok(v: T)\n  variant Err(e: E)\nend\n";
+    ok(&format!(
+        "{res}e = Res::Err.new(\"x\")\nr: Res[Int, String] = e\nq: Res[Bool, String] = e"
+    ));
+    err(
+        &format!("{res}e = Res::Err.new(\"x\")\nr: Res[Int, Int] = e"),
+        "cannot assign",
+    );
+}
+
+#[test]
 fn a_range_compares_its_bounds() {
     // #559: `Range[T <: Comparable[T]]`, checked where a range is made
     // (`a..b`) and where a range pattern compares (`in a..b`), as a written
