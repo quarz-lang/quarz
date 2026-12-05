@@ -127,6 +127,10 @@ class TaskTest < Test::Case
     assert_equal(7, t.await)
     assert_false(ch.closed?)
     assert_false(Task.current.done?)
+    # The current task is a `Task[Shareable]` (#1504): its result is a
+    # Shareable value, whatever the task computes.
+    me: Task[Shareable] = Task.current
+    assert_false(me.done?)
   end
 end
 
