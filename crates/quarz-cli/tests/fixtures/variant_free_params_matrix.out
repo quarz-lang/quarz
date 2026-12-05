@@ -23,3 +23,7 @@ Cv::None
 Iv::Some(v: 4)
 Cv::Some(v: 5)
 Bd::Some(v: 6)
+Result::Err(error: "boom")
+Result::Ok(value: 3)
+Result::Err(error: 1)
+1

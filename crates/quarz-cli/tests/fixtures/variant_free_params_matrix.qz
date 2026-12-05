@@ -71,3 +71,17 @@ h: Iv[Int] = Iv::Some.new(4)
 k: Cv[Object] = Cv::Some.new(5)
 q: Bd[Int] = Bd::Some.new(6)
 p h, k, q
+
+# A constructed variant's undecided free argument is still decided by
+# the expected type (std `Result`): `e`'s `Err` is a `Result::Err[Int,
+# String]`, so `map`'s block sees `Int`.
+e: Result[Int, String] = Result::Err.new("boom")
+p e.map { |v| v + 1 }
+f: Result[Int, String] = Result::Ok.new(2)
+p f.map { |v| v + 1 }
+g: Result[Int, String] = Result::Err.new("x")
+p g.map_err { |m| m.size }
+case g
+in Result::Err(error:) then p error.size
+else p 0
+end
