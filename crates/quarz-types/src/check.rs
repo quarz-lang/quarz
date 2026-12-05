@@ -5587,15 +5587,17 @@ impl Checker {
                 // parameters its fields do not mention are the enum's,
                 // `World::variant_as_enum`, #1459.)
                 let as_enum = self.world.variant_as_enum(*aid, aargs, *eid, eargs);
-                // (An undecided argument there is still decided by the
-                // enum's, as for any class: `e: Result[Int, String] =
+                // (A free position still decides an undecided variable on
+                // either side, as for any class: `e: Result[Int, String] =
                 // Result::Err.new("boom")` makes the `Err` a
-                // `Result::Err[Int, String]`. Only a decided one that
-                // differs is no failure.)
+                // `Result::Err[Int, String]`, and a `Result::Ok[Int,
+                // String]` given for `Result[T, E]` decides `E`. Only two
+                // decided ones that differ are no failure.)
                 if as_enum.is_some() {
                     for (i, (x, y)) in aargs.iter().zip(eargs.iter()).enumerate() {
                         if !self.world.variant_holds_param(*aid, i)
-                            && self.infer.resolve(x).has_vars()
+                            && (self.infer.resolve(x).has_vars()
+                                || self.infer.resolve(y).has_vars())
                         {
                             let saved = self.infer.save();
                             if !self.unify(x, y) {
@@ -7733,14 +7735,19 @@ impl Checker {
             Type::Union(ms) => ms.clone(),
             d => vec![d.clone()],
         };
-        for m in members {
-            if let Type::Class(e, eargs) = &m {
-                if let Some(args) = self.world.variant_as_enum(v, &vargs, *e, eargs) {
-                    return Type::Class(v, args);
-                }
-            }
+        // (The one member that fits: two give none, as an expected type
+        // with two does.)
+        let fits: Vec<Vec<Type>> = members
+            .iter()
+            .filter_map(|m| match m {
+                Type::Class(e, eargs) => self.world.variant_as_enum(v, &vargs, *e, eargs),
+                _ => None,
+            })
+            .collect();
+        match fits.as_slice() {
+            [args] => Type::Class(v, args.clone()),
+            _ => t.clone(),
         }
-        t.clone()
     }
 
     /// Narrow the subject of a `case` in a branch (a fact).
