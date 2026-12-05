@@ -1,0 +1,73 @@
+# A variant against its enum (#1459, decided 2026-12-05, (a)): its
+# arguments are compared only for the parameters its fields mention
+# (`World::variant_as_enum`, read by `is_subtype` and the checker's
+# `coerce`); one it does not mention is free, and a bare variant whose
+# fields mention none (`None`) is its enum at any arguments. Axes: the
+# variant (free / holding the parameter) x the position (declaration,
+# argument, result, array element, a join of two arms, a pattern's
+# binding re-typed) x the enum parameter's variance (invariant `Iv`,
+# covariant `Cv`) x bounded (`Bd`, `T <: Comparable[T]`). Every cell here
+# is accepted by the rule and prints the value it holds; expected output
+# computed from the rule, not from a run. The refused cells (a holding
+# variant at another argument, an enum value where a variant is
+# expected) are in quarz-types' tests/check.rs,
+# `a_variant_is_its_enum_at_any_argument_its_fields_do_not_mention`.
+# Skipped: a type reached through the enum (a module it includes): as
+# before (the ancestors' walk), not this rule; a bounded covariant enum:
+# its cells are the covariant ones, the bound met at `Int`.
+enum Iv[T]
+  variant Some(v: T)
+  variant None
+end
+enum Cv[out T]
+  variant Some(v: T)
+  variant None
+end
+enum Bd[T <: Comparable[T]]
+  variant Some(v: T)
+  variant None
+end
+
+# The free variant, bare, in each position.
+a: Iv[Int] = Iv::None
+b: Cv[Int] = Cv::None
+c: Bd[Int] = Bd::None
+p a, b, c
+def ti(x: Iv[String]) -> String = x.to_s
+def tc(x: Cv[String]) -> String = x.to_s
+def tb(x: Bd[String]) -> String = x.to_s
+p ti(Iv::None), tc(Cv::None), tb(Bd::None)
+def ri -> Iv[Int] = Iv::None
+def rc -> Cv[Int] = Cv::None
+def rb -> Bd[Int] = Bd::None
+p ri, rc, rb
+ai: Array[Iv[Int]] = [Iv::Some.new(1), Iv::None]
+ac: Array[Cv[Int]] = [Cv::Some.new(1), Cv::None]
+ab: Array[Bd[Int]] = [Bd::Some.new(1), Bd::None]
+p ai, ac, ab
+def ji(k: Bool) -> Iv[Int] = k ? Iv::Some.new(2) : Iv::None
+def jc(k: Bool) -> Cv[Int] = k ? Cv::None : Cv::Some.new(2)
+def jb(k: Bool) -> Bd[Int] = k ? Bd::Some.new(2) : Bd::None
+p ji(true), ji(false), jc(true), jc(false), jb(true), jb(false)
+
+# The free variant held at one argument, seen at another.
+n = Iv::None
+s: Iv[String] = n
+m: Cv[Bool] = Cv::None
+p s, m
+def rebind(x: Iv[Int]) -> String
+  case x
+  in Iv::None => none
+    y: Iv[String] = none
+    y.to_s
+  else
+    "some"
+  end
+end
+p rebind(Iv::None), rebind(Iv::Some.new(3))
+
+# The holding variant at its own arguments, as before; covariant upward.
+h: Iv[Int] = Iv::Some.new(4)
+k: Cv[Object] = Cv::Some.new(5)
+q: Bd[Int] = Bd::Some.new(6)
+p h, k, q

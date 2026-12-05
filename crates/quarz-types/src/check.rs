@@ -5020,7 +5020,14 @@ impl Checker {
                 false
             }
             (Type::Class(aid, aargs), Type::Class(eid, eargs)) => {
-                let ancestors = self.world.ancestors(*aid, aargs);
+                // (A variant against its enum: its arguments for the
+                // parameters its fields do not mention are the enum's,
+                // `World::variant_as_enum`, #1459.)
+                let as_enum = self.world.variant_as_enum(*aid, aargs, *eid, eargs);
+                let ancestors = match &as_enum {
+                    Some(vargs) => vec![(*eid, vargs.clone())],
+                    None => self.world.ancestors(*aid, aargs),
+                };
                 let Some((_, anc_args)) = ancestors.into_iter().find(|(id, _)| id == eid) else {
                     // (A `data` type or enum Shareable by its fields.)
                     return *eid == self.world.builtin.shareable
