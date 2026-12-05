@@ -1998,15 +1998,16 @@ impl Checker {
         }
     }
 
-    /// `check_class_bounds` for every class type in `t` whose arguments
-    /// are known (not type parameters, whose bounds the signature states).
+    /// `check_class_bounds` for every class type, and every class object
+    /// (`Type[Span[X]]`, #1502), in `t` whose arguments are decided. An
+    /// argument naming a type parameter is checked too, through the
+    /// parameter's bounds (`World::is_subtype`): `Span[U]` needs `U`'s
+    /// bounds to imply `Span`'s (#1514).
     fn check_bounds_deep(&mut self, t: &Type, span: Span) {
         match t {
-            Type::Class(_, args) | Type::ClassObject(_, args) => {
-                if matches!(t, Type::Class(..))
-                    && !args.iter().any(|a| a.has_vars() || a.mentions_any_param())
-                {
-                    self.check_class_bounds(t, span);
+            Type::Class(c, args) | Type::ClassObject(c, args) => {
+                if !args.iter().any(|a| a.has_vars()) {
+                    self.check_class_bounds(&Type::Class(*c, args.clone()), span);
                 }
                 args.iter().for_each(|a| self.check_bounds_deep(a, span));
             }
@@ -16664,7 +16665,20 @@ impl Checker {
                                 );
                             }
                         }
+                        // A task's block result (`Task.spawn[R <: Shareable]`
+                        // given `-> R`): its `Shareable` bound is the task
+                        // block's rule, which says why ("a task block
+                        // returns the non-shareable type ..."), not checked
+                        // here a second time.
+                        let task_result = Self::runs_block_in_task(&self.world, &m)
+                            && matches!(&m.block, Some((_, Type::Proc(_, _, r, _, _)))
+                                if matches!(&**r, Type::Param(p) if *p == tp.id));
                         for declared in &tp.bounds {
+                            if task_result
+                                && matches!(declared, Type::Class(c, _) if *c == self.world.builtin.shareable)
+                            {
+                                continue;
+                            }
                             let b = declared.subst(&subst);
                             // (A bound is no holder: the call's result may
                             // be, so a literal is not decided here.)
