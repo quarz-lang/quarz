@@ -1,0 +1,64 @@
+# A call whose checks (a block's, once per element type) find different
+# methods for one receiver class gets a table as any union call does
+# (#1450, #1333's conflict (b)), and nothing goes by name: overloads of
+# one native (`Float#+`, `Time#-`, `String#[]`) are one entry, that native,
+# which serves each overload by the values; other classes keep their own
+# entries, an extension's method or a user method among them. Interpreted
+# and compiled.
+
+# `Float#+(Int)` and `Float#+(Float)`.
+def fl(i: Int) -> Array[[Float, Int]] | Array[[Float, Float]]
+  a: Array[[Float, Int]] = [[1.5, 2]]
+  b: Array[[Float, Float]] = [[1.5, 2.5]]
+  i == 0 ? a : b
+end
+fl(0).each { |t| p(t[0] + t[1]) }
+fl(1).each { |t| p(t[0] + t[1]) }
+
+# `Time#-(Time) -> Duration` and `Time#-(Duration) -> Time`: results of
+# two classes, each as its overload gives (the call varies: no shortcut
+# from one overload).
+def tm(i: Int) -> Array[[Time, Time]] | Array[[Time, Duration]]
+  t1 = Time.at(100)
+  t2 = Time.at(160)
+  a: Array[[Time, Time]] = [[t2, t1]]
+  b: Array[[Time, Duration]] = [[t2, t2 - t1]]
+  i == 0 ? a : b
+end
+tm(0).each { |t| puts (t[0] - t[1]).class.name }
+tm(1).each { |t| puts (t[0] - t[1]).class.name }
+
+# `String#[]`'s two natives, and a class with its own `[]` and an
+# extension's: the extension's runs for `Qx` (#1450's cf2; by name, the
+# class's own ran), and `Qu`'s own overload chosen by the check runs
+# (by name, the first of its arity ran).
+class Qx
+  def initialize; end
+  def [](i: Int) -> Int = 7
+end
+extension Qx
+  def [](i: Int) -> String = "ext"
+end
+class Qu
+  def initialize; end
+  def [](i: String) -> String = "str"
+  def [](i: Int) -> String = "int"
+end
+class A1
+  def initialize; end
+  def go(&: (String, Int) -> String) -> String = yield "abc", 1
+end
+class B1
+  def initialize; end
+  def go(&: (String, Range[Int]) -> String) -> String = yield "abc", (0..1)
+end
+class C1
+  def initialize; end
+  def go(&: (Qx, Int) -> String) -> String = yield Qx.new, 1
+end
+class D1
+  def initialize; end
+  def go(&: (Qu, Int) -> String) -> String = yield Qu.new, 1
+end
+def f(w: A1 | B1 | C1 | D1) -> String = w.go { |x, k| x[k] }
+puts f(A1.new), f(B1.new), f(C1.new).upcase, f(D1.new).upcase

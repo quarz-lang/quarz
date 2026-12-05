@@ -3307,6 +3307,14 @@ impl<'a> FnBuilder<'a> {
     /// methods: the recorded one is the last check's.
     fn varies(&self, id: u32) -> bool {
         self.conflict_of(id)
+            // (Checks that found overloads of one native, merged into one
+            // entry, #1450: the entry's method is one of them.)
+            || (self.record_for.is_none_or(|(r, _)| r != id)
+                && self
+                    .out
+                    .union_methods
+                    .get(&id)
+                    .is_some_and(|ms| ms.iter().any(|m| *m != ms[0])))
             || self
                 .table_of(id)
                 .is_some_and(|t| t.iter().any(|(_, m)| *m != t[0].1))
@@ -3565,52 +3573,13 @@ impl<'a> FnBuilder<'a> {
     /// for each member and calls its method: an extension's, active where
     /// the call is, would not be found by name at run time, nor through
     /// a common ancestor's method.
-    fn emit_call(&mut self, id: u32, mut inst: Inst) {
+    fn emit_call(&mut self, id: u32, inst: Inst) {
         let base = self.class_object_base(id);
         let conflict = self.conflict_of(id);
-        // Checks that found overloads of one native (#1333's conflict (a)):
-        // that native, which tells them apart from the values.
-        if conflict && base.is_none() && self.record_for.is_none_or(|(r, _)| r != id) {
-            let sent = match &inst {
-                Inst::Call {
-                    kind: CallKind::Send(n),
-                    ..
-                } => Some(n.clone()),
-                Inst::Call {
-                    kind: CallKind::Method(m),
-                    ..
-                } => Some(self.world.method(*m).name.clone()),
-                _ => None,
-            };
-            if let Some(m) = sent.and_then(|n| {
-                (self.out.union_methods.get(&id)).and_then(|ms| self.one_native(&n, ms))
-            }) {
-                if let Inst::Call { kind, .. } = &mut inst {
-                    *kind = CallKind::Method(m);
-                }
-                self.emit(inst);
-                return;
-            }
-        }
-        if conflict && base.is_none() {
-            let name = match &inst {
-                Inst::Call {
-                    kind: CallKind::Send(n),
-                    ..
-                } => Some(n.clone()),
-                Inst::Call {
-                    kind: CallKind::Method(m),
-                    ..
-                } => Some(self.world.method(*m).name.clone()),
-                _ => None,
-            };
-            // (A site's own reason, `Dynamic` or another, stands.)
-            if let Some(name) = name {
-                if self.by_name.as_ref().is_none_or(|(i, _, _)| *i != id) {
-                    self.note_by_name(id, &name, crate::by_name::ByName::Conflict);
-                }
-            }
-        }
+        // (No accepted call has checks that disagree: the checker gives it a
+        // table, or one entry for overloads of one native, or refuses it,
+        // #1450. `union_conflicts` is written for a call only where that
+        // refusal is reported.)
         let table = self.table_of(id).cloned();
         self.emit_call_by(base, conflict, table, inst);
     }
@@ -3669,15 +3638,12 @@ impl<'a> FnBuilder<'a> {
             self.emit(inst);
             return;
         }
-        // Checks of the call (a block's, once per type) that disagree, or
-        // members a class test cannot tell apart: by name, as before.
-        if conflict {
-            if let Inst::Call { kind, .. } = &mut inst {
-                *kind = CallKind::Send(name);
-            }
-            self.emit(inst);
-            return;
-        }
+        // (A call whose checks disagree is refused by the checker, #1450:
+        // no accepted program has one. A refused one is lowered only for a
+        // compile-time run of a program with errors held aside, which runs
+        // no code that reaches it (`static_run`: "did not run: it may
+        // reach ..., which has errors"): the instruction stays as the
+        // checks left it, never run.)
         let Some(table) = table else {
             self.emit(inst);
             return;

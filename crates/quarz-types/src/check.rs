@@ -5339,7 +5339,12 @@ impl Checker {
             .map(|(_, m)| *m)
             .collect();
         self.note_union_table_in(id, table, span);
-        if self.out.union_conflicts.contains(&id) {
+        // (Kept for a call by name, and wherever the checks found more
+        // than one method: overloads of one native merged into one entry
+        // still vary, so the lowering takes no shortcut from the entry's
+        // overload, #1450.)
+        let several = found.iter().any(|m| *m != found[0]);
+        if self.out.union_conflicts.contains(&id) || several {
             self.note_union_methods(id, found);
         }
     }
@@ -5392,12 +5397,21 @@ impl Checker {
         self.journal_union(id);
         let mut merged = self.out.union_calls.remove(&id).unwrap_or_default();
         for (t, m) in table {
-            match merged.iter().find(|(u, _)| *u == t) {
-                Some((_, n)) if *n != m => {
-                    // (Overloads chosen by the arguments' types.)
-                    let n = *n;
-                    self.ambiguous_call(id, &t, &t, n, m, span);
-                    return;
+            match merged.iter().position(|(u, _)| *u == t) {
+                Some(i) if merged[i].1 != m => {
+                    // (Overloads chosen by the arguments' types: those of
+                    // one native are that native, which serves each by the
+                    // values, #1415; any other pair no test can choose,
+                    // and a lookup by name picks by arity, #1450.)
+                    let n = merged[i].1;
+                    let name = self.world.method(n).name.clone();
+                    match self.world.one_native(&name, &[n, m]) {
+                        Some(one) => merged[i].1 = one,
+                        None => {
+                            self.ambiguous_call(id, &t, &t, n, m, span);
+                            return;
+                        }
+                    }
                 }
                 Some(_) => {}
                 None => merged.push((t, m)),
@@ -5431,31 +5445,35 @@ impl Checker {
                     tested = Type::Class(owner, Vec::new());
                     (owner, &tested)
                 }
-                // (A member no class test tells, an unresolved type: an
-                // error where the checks found different methods and a
-                // lookup by name would not find the right one, as for two
-                // members of one class.)
+                // (A member no class test tells: an undecided type, a type
+                // parameter's class-side call, `Nothing`. When every check
+                // resolved one method, or overloads of one native, the call
+                // is the ordinary call of it, dispatched as any call of it
+                // is, and needs no test: one entry. Otherwise no test can
+                // choose, and a lookup by name picks by arity: refused,
+                // #1450.)
                 None => {
-                    // (The pair `ambiguous_call` reports, if any.)
-                    let wrong = |n: MethodId, m: MethodId| {
-                        let (ni, mi) = (self.world.method(n), self.world.method(m));
-                        ni.extension.is_some()
-                            || mi.extension.is_some()
-                            || (!ni.is_native && !mi.is_native)
-                    };
-                    let other = merged
-                        .iter()
-                        .filter(|(_, n)| n != m)
-                        .find(|(_, n)| wrong(*n, *m))
-                        .or_else(|| merged.iter().find(|(_, n)| n != m));
-                    match other {
-                        Some((u, n)) => {
-                            let (u, n) = (u.clone(), *n);
+                    let one = merged.iter().try_fold(*m, |acc, (_, n)| {
+                        if *n == acc {
+                            Some(acc)
+                        } else {
+                            self.world
+                                .one_native(&self.world.method(acc).name, &[acc, *n])
+                        }
+                    });
+                    match one {
+                        Some(one) => {
                             let t = t.clone();
-                            self.ambiguous_call(id, &u, &t, n, *m, span);
+                            self.out.union_calls.insert(id, vec![(t, one)]);
                         }
                         None => {
-                            self.out.union_conflicts.insert(id);
+                            let (u, n) = merged
+                                .iter()
+                                .find(|(_, n)| n != m)
+                                .map(|(u, n)| (u.clone(), *n))
+                                .expect("a method other than this member's");
+                            let t = t.clone();
+                            self.ambiguous_call(id, &u, &t, n, *m, span);
                         }
                     }
                     return;
@@ -5471,7 +5489,13 @@ impl Checker {
                             && !self.world.class_is_a(*d, c)
                             && !self.world.class_is_a(c, *d)))
             });
-            if let Some((_, u, n)) = clash {
+            if let Some((d, u, n)) = clash {
+                // (Overloads of one native for one class: one entry,
+                // that native, #1415.)
+                let name = self.world.method(*n).name.clone();
+                if *d == c && self.world.one_native(&name, &[*n, *m]).is_some() {
+                    continue;
+                }
                 let (u, n) = (u.clone(), *n);
                 self.ambiguous_call(id, &u, t, n, *m, span);
                 return;
@@ -5615,7 +5639,15 @@ impl Checker {
             let mut others: Vec<(Type, Type, Option<MethodId>)> = Vec::new();
             for (written, tj, mj) in &remaining {
                 let (yes, no) = self.split_by_type(tj, &bare);
-                if !yes.is_nothing() && !mj.is_some_and(|mj| self.same_method(mj, *em)) {
+                // (Overloads of one native are that native, #1415.)
+                let one = |me: &Self, a: MethodId| {
+                    me.same_method(a, *em)
+                        || me
+                            .world
+                            .one_native(&me.world.method(a).name, &[a, *em])
+                            .is_some()
+                };
+                if !yes.is_nothing() && !mj.is_some_and(|mj| one(self, mj)) {
                     others.push((written.clone(), tj.clone(), *mj));
                 }
                 if !no.is_nothing() {
@@ -5635,7 +5667,12 @@ impl Checker {
             let mut keyed: Vec<(Type, Type)> = Vec::new();
             for (mt, mm) in members {
                 let Some(mm) = mm else { continue };
-                if !self.same_method(*mm, *em) {
+                if !self.same_method(*mm, *em)
+                    && self
+                        .world
+                        .one_native(&self.world.method(*mm).name, &[*mm, *em])
+                        .is_none()
+                {
                     continue;
                 }
                 match mt {
@@ -5830,16 +5867,11 @@ impl Checker {
         n: MethodId,
         span: Span,
     ) {
+        // (Refused: two methods no class test chooses between, #1450. A
+        // lookup by name picks by arity, not by the overload a check typed,
+        // and never finds an extension's method; overloads of one native
+        // are kept as that native by the callers.)
         self.out.union_conflicts.insert(id);
-        // Called by name, a native finds its overload: wrong only for an
-        // extension's method (not found by name) or user overloads (the
-        // first a lookup finds).
-        let (mi, ni) = (self.world.method(m), self.world.method(n));
-        let wrong =
-            mi.extension.is_some() || ni.extension.is_some() || (!mi.is_native && !ni.is_native);
-        if !wrong {
-            return;
-        }
         let name = self.world.method(m).name.clone();
         let (wm, wn) = (self.method_label(m), self.method_label(n));
         let what = if a == b {
@@ -14849,12 +14881,18 @@ impl Checker {
     /// time) are chosen by a test of its class: overrides, or overloads on
     /// types no value is of both. A function (`Kernel`'s, a top-level
     /// `def`, which uses no `self`) agrees only with the same function.
-    /// Built-in overloads are called by name (`union_conflicts`).
+    /// Overloads of one native are that native (`World::one_native`).
     fn self_uses_differ(&self, a: usize, b: usize) -> bool {
         let (ua, ub) = (&self.self_uses[a], &self.self_uses[b]);
         let function = |u: &SelfUse| u.method.is_some_and(|m| self.world.takes_no_self(m));
-        let native = |u: &SelfUse| u.method.is_some_and(|m| self.world.method(m).is_native);
-        let other_method = ua.method != ub.method && !(native(ua) && native(ub));
+        let one_native = match (ua.method, ub.method) {
+            (Some(x), Some(y)) => self
+                .world
+                .one_native(&self.world.method(x).name, &[x, y])
+                .is_some(),
+            _ => false,
+        };
+        let other_method = ua.method != ub.method && !one_native;
         match (function(ua), function(ub)) {
             (true, true) => return other_method,
             (false, false) => {}

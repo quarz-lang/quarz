@@ -83,6 +83,21 @@ fn a_static_expression_does_not_run_past_a_refusal_held_aside() {
     assert!(!printed.contains("raised"), "{printed}");
 }
 
+/// #1450 (#1501's review): an extension of `Int` defining `+`, made in a
+/// later input and chosen by no check, leaves `1 + x` over `Int` and
+/// `Float` elements one native, as before it: no error, the natives run.
+#[test]
+fn an_extension_defining_the_name_leaves_one_natives_overloads_one() {
+    let (out, printed) = values(&[
+        "def pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [3, 2] : [1.5]",
+        "extension Int; def +(o: String) -> String = \"ext:\" + o; end",
+        "pk(1).each { |x| p(1 + x) }",
+        "pk(0).each { |x| p(1 + x) }",
+    ]);
+    assert!(out.iter().all(|o| !o.starts_with("error:")), "{out:?}");
+    assert!(printed.contains("4\n3\n2.5\n"), "{printed}");
+}
+
 #[test]
 fn require_loads_libraries_once() {
     let (out, printed) = values(&[

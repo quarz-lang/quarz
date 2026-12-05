@@ -92,6 +92,10 @@ pub fn shape(e: &Expr, call: &ast::Call, out: &Output, world: &World) -> Option<
     // block's once per type: the recorded ones are the last check's.)
     let varies = out.union_conflicts.contains(&e.id)
         || out
+            .union_methods
+            .get(&e.id)
+            .is_some_and(|ms| ms.iter().any(|m| *m != ms[0]))
+        || out
             .union_calls
             .get(&e.id)
             .is_some_and(|t| t.iter().any(|(_, m)| *m != t[0].1));

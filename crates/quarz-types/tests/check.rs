@@ -8725,6 +8725,34 @@ fn not_on_a_union_has_one_table_and_the_rule() {
     ok("class P[T]\n  var @v: T\n  def initialize(@v: T); end\n  def v -> T = @v\n  def v=(x: T) -> T\n    @v = x\n  end\nend\nclass Q[T] < P[T]\nend\ndef up(q: Q[String]) -> P[String] = q\nextension P[T]\n  def set(x: Object) -> String = \"P\"\nend\nextension Q[T]\n  def set[U](x: U) -> String\n    \"Q\"\n  end\nend\ndef f(v: Q[Int] | P[String]) -> String = v.set(1)\n\n");
 }
 
+/// #1450 (#1333's conflict (b)): a call whose checks find, for one
+/// receiver class, overloads of one native gets one entry, that native
+/// (#1415); any other pair for one class (user overloads, a user method
+/// beside a native, natives with keys of their own as `String#%`'s, an
+/// extension's method) is refused: no class test chooses, and a lookup by
+/// name picks by arity (decided 2026-12-05, the maintainer).
+#[test]
+fn one_classs_methods_found_by_different_checks() {
+    let refused = "cannot tell at run time which";
+    // User overloads of one class (#1457's review: g1 ran by chance, g2
+    // ran the wrong one).
+    err("class P[T]\n  var @v: T\n  def initialize(@v: T); end\n  def [](x: Object) -> String = \"obj\"\n  def [](x: T) -> String\n    @v = x\n    \"t\"\n  end\n  def v -> T = @v\nend\nclass A1\n  def initialize; end\n  def go(&: (String, Int) -> String) -> String = yield \"abc\", 1\nend\nclass B1\n  def initialize; end\n  def go(&: (String, Range[Int]) -> String) -> String = yield \"abc\", (0..1)\nend\n\nclass C1\n  @p: P[Int] | P[String]\n  def initialize(@p: P[Int] | P[String]); end\n  def go(&: (P[Int] | P[String], Int) -> String) -> String = yield @p, 1\nend\ndef f(w: A1 | B1 | C1) -> String = w.go { |x, k| x[k] }\n\n", refused);
+    err("class P[T]\n  var @v: T\n  def initialize(@v: T); end\n  def [](x: T) -> String\n    @v = x\n    \"t\"\n  end\n  def [](x: Object) -> String = \"obj\"\n  def v -> T = @v\nend\nclass A1\n  def initialize; end\n  def go(&: (String, Int) -> String) -> String = yield \"abc\", 1\nend\nclass B1\n  def initialize; end\n  def go(&: (String, Range[Int]) -> String) -> String = yield \"abc\", (0..1)\nend\n\nclass C1\n  @p: P[Int] | P[String]\n  def initialize(@p: P[Int] | P[String]); end\n  def go(&: (P[Int] | P[String], Int) -> String) -> String = yield @p, 1\nend\ndef f(w: A1 | B1 | C1) -> String = w.go { |x, k| x[k] }\n\n", refused);
+    // A user `clamp` beside `Comparable`'s native one, for one class.
+    err("class Tm\n  include Comparable[Tm]\n  var @n: Int = 3\n  def n -> Int = @n\n  def <=>(o: Tm) -> Int = @n <=> o.n\n  def clamp(lo: String) -> String = \"str:\" + lo\nend\ndef pk(i: Int) -> Array[Range[Tm]] | Array[String] = i > 0 ? [(Tm.new..Tm.new)] : [\"s\"]\nt = Tm.new\npk(0).each { |x| p(t.clamp(x).class.name) }\npk(1).each { |x| p(t.clamp(x).class.name) }\n", refused);
+    // `String#%`'s two natives, each serving its own overload only (main
+    // failed with "`String#%(args: Array[Object])` given Int").
+    err("def pk(i: Int) -> Array[Int] | Array[Array[Int]]\n  a: Array[Int] = [7]\n  b: Array[Array[Int]] = [[1, 2]]\n  i == 0 ? a : b\nend\npk(0).each { |x| p(\"<%s>\" % x) }\n", refused);
+    // An extension of the owner defining the name, which no check chose
+    // (#1501's review, u01): the overloads are still one native, accepted.
+    ok("module Shout\n  extension Int\n    def +(o: String) -> String = \"ext:\" + o\n  end\nend\ndef pk(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [3, 2] : [1.5]\n[0, 1].each { |i| pk(i).each { |k| p(1 + k) } }\ndef g -> String\n  using Shout\n  1 + \"x\"\nend\nputs g\n");
+    // An extension's `+` that one check chose, beside `Int`'s natives:
+    // refused.
+    err("extension Int\n  def +(o: String) -> String = \"e\"\nend\ndef pk(i: Int) -> Array[Int] | Array[String] = i > 0 ? [3] : [\"s\"]\npk(0).each { |x| p(1 + x) }\n", refused);
+    // Overloads of one native: one entry, accepted.
+    ok("def fl(i: Int) -> Array[[Float, Int]] | Array[[Float, Float]]\n  a: Array[[Float, Int]] = [[1.5, 2]]\n  b: Array[[Float, Float]] = [[1.5, 2.5]]\n  i == 0 ? a : b\nend\nfl(0).each { |t| p(t[0] + t[1]) }\n");
+}
+
 #[test]
 fn every_class_tested_table_goes_through_the_rule() {
     let src =
