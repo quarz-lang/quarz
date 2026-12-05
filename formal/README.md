@@ -622,7 +622,18 @@ stricter, not unsound.
   checker's annotation, where its type of another expression is its
   own. A receiver of
   a module's type is out of range there too (the model has the classes
-  that include it, the Rust checker any class that might). The
+  that include it, the Rust checker any class that might). So is a
+  test, by `is_a?`, `case` or a pattern, of a value whose type is a
+  class's object's (`Class`, `Type[C]`, a type parameter's), or a
+  union with one (`a test of a value typed a class's object`,
+  `targets/class_object_tested.qz`): of a value typed `Class` the Rust
+  checker narrows it to the tested class and accepts that class's
+  methods in the branch, which no class's object reaches, and the
+  model keeps the value's type and refuses them (quarz#1537). The rule
+  is by the tested value's type alone, so it also takes out programs
+  that agreed rightly: a test whose branch does not use the value, a
+  test of a `Type[C]` of a program's class, of a local declared
+  `Object` that was assigned a class's object. The
   invariant, for every stage that gives the model a test: each input
   of the decision whether a test may be made is the translation of one
   Rust annotation, or the program is out of range. What a test narrows

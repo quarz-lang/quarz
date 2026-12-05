@@ -321,6 +321,18 @@ partial def Tables.namesModule (T : Tables) : Json → Bool
   | .arr xs => xs.any T.namesModule
   | _ => false
 
+/-- Whether a Rust type is a class's object's (`Class`, `Type[C]`, a
+type parameter's), or a union with such a member. A class test of a
+value of such a type is out of range: the Rust checker narrows the value
+to the tested class and accepts its methods in the branch, which no
+class's object reaches, where the model types the value its class's
+object still and refuses them (quarz#1537). -/
+def namesClassObject (j : Json) : Bool :=
+  let one (m : Json) : Bool :=
+    ["class_object", "type_of"].contains ((m.getObjValAs? String "t").toOption.getD "")
+  one j || ((j.getObjValAs? String "t").toOption == some "union" &&
+    ((j.getObjValAs? (Array Json) "members").toOption.getD #[]).any one)
+
 /-- The node ids in a piece of the tree. -/
 partial def nodeIds : Json → List Nat
   | .obj kvs =>
@@ -2499,6 +2511,7 @@ partial def caseIn (T : Tables) (id : Nat) (v : Json) : CM Expr := do
   let subjJ ← field v "subject"
   let st ← field T.nodeTypes (toString (← nat (← field subjJ "id")))
   if T.namesModule st then throw "a test of a value of a program's module's type"
+  if namesClassObject st then throw "a test of a value typed a class's object"
   let stTy ← T.ty st
   let before ← get
   -- A name no program can spell.
@@ -2592,6 +2605,7 @@ partial def caseWhen (T : Tables) (id : Nat) (v : Json) : CM Expr := do
   if T.varied.contains (.num sid) || T.varied.contains (.num id) then throw s!"node {id} checked with different types"
   let st ← field T.nodeTypes (toString sid)
   if T.namesModule st then throw "a test of a value of a program's module's type"
+  if namesClassObject st then throw "a test of a value typed a class's object"
   let stTy ← T.ty st
   let (pre, rd, _) ← withReader (fun w => { w with stmtPos := false }) (subject T s!"case#{id}" subjJ stTy)
   -- The classes the subject may be, for a literal item.
@@ -2650,6 +2664,7 @@ partial def matchPattern (T : Tables) (id : Nat) (v : Json) : CM Expr := do
   let valJ ← field v "value"
   let st ← field T.nodeTypes (toString (← nat (← field valJ "id")))
   if T.namesModule st then throw "a test of a value of a program's module's type"
+  if namesClassObject st then throw "a test of a value typed a class's object"
   let stTy ← T.ty st
   let before ← get
   let (pre, rd, subjLocal) ← subject T s!"match#{id}" valJ stTy
@@ -2860,6 +2875,10 @@ partial def call (T : Tables) (id : Nat) (c : Json) : CM Expr := do
           | .error _ => pure (.error s!"node {rid} has no type")
       | _, _ => pure (.error "a test of a generic class on a receiver that is not a local or a field")
     T.testTarget true tj rty
+    -- (After the target's own reasons: quarz#1537, `namesClassObject`.)
+    if let .ok rid := recvJ.getObjValAs? Nat "id" then
+      if let .ok rt := T.nodeTypes.getObjVal? (toString rid) then
+        if namesClassObject rt then throw "a test of a value typed a class's object"
     match ← T.ty tj with
     | [a] => return .isA r a
     | _ => throw "is_a? of a union"

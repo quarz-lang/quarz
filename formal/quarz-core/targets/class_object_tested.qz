@@ -1,0 +1,19 @@
+# expect: out of range: a test of a value typed a class's object
+# quarz#1537: a value typed `Class` tested against a class. The checker
+# narrows it to the tested class and accepts `k.area` in the branch,
+# which no class's object reaches; the model keeps the value's type and
+# refuses the call.
+class Shape
+  def area -> Int = 0
+end
+class Circle < Shape
+  override def area -> Int = 3
+end
+def g(k: Class) -> Int
+  if k.is_a?(Circle)
+    k.area
+  else
+    2
+  end
+end
+g(Circle)
