@@ -68,7 +68,9 @@ if frm == "when":
             case = x["kind"].get("Case") if isinstance(x.get("kind"), dict) else None
             if case is not None:
                 if to == "noelse" and case["els"] is not None:
+                    # (And the checker's record says it covers.)
                     case["els"] = None
+                    tree["covering_cases"].append(x["id"])
                     n += 1
                 if to == "literal":
                     for w in case["whens"]:

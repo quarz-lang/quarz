@@ -1,0 +1,16 @@
+# A `case` whose class items cover its subject and whose arms end in a
+# nil: its type does not show the cover, which the tree says
+# (`covering_cases`), so the chain ends in `absurd` and a local every
+# arm assigns is assigned on every path.
+def f(x: Int | String) -> String
+  case x
+  when Int
+    s = "i"
+    puts "a"
+  when String
+    s = x
+    puts "b"
+  end
+  s
+end
+puts f(1)

@@ -128,6 +128,9 @@ structure Tables where
   being translated is in (a function is copied into every class: its
   own parameters come after that class's, whichever it is). -/
   classN : Nat := 0
+  /-- The `case … when` without `else` the checker took as covering their
+  subject (`covering_cases`, format 12: `Output::covering_cases`). -/
+  covering : Array Json := #[]
 
 def Tables.cls (T : Tables) (id : Nat) : M Json := do
   match T.classes.find? fun c => (c.getObjValAs? Nat "id").toOption == some id with
@@ -2635,14 +2638,11 @@ partial def caseWhen (T : Tables) (id : Nat) (v : Json) : CM Expr := do
     pure (ts.foldl Expr.or t, bd)
   let last ← match ← field v "els" with
     | .null =>
-      let ct ← field T.nodeTypes (toString id)
-      let nilIn ← (← patMembers ct).anyM fun m => do
-        match ← str (← field m "t") with
-        -- (`Object` holds nil: the join of an `Object` arm and nil is `Object`.)
-        | "class" => pure (["Nil", "Object", "Shareable"].contains (← T.className (← nat (← field m "id"))))
-        | "nothing" => pure false
-        | _ => pure true
-      pure (if nilIn then Expr.nil else Expr.absurd)
+      -- Nothing matches: `nil`; or nothing is left, where the checker
+      -- found the class items to cover the subject (its record, not a
+      -- reading of the `case`'s type). The model accepts the `absurd`
+      -- only where its own narrowing leaves nothing.
+      pure (if T.covering.contains (.num id) then Expr.absurd else Expr.nil)
     | e => body T (← arr e)
   return .seq pre (arms.foldr (fun (t, bd) rest => .ite t bd rest) last)
 
@@ -4103,8 +4103,12 @@ def program (j : Json) : M Program := do
     (j.getObjVal? "op_targets").toOption.getD Json.null,
     (j.getObjVal? "block_results").toOption.getD Json.null, [], ← arr (← field j "extensions"), modCopies,
     (fun cid => (ownMods.find? (·.1 == cid)).bind fun (_, ms) => ms.head?.bind (copyOf · cid)),
-    builtIds, metaOf, [], [], Json.null, Json.null, #[], [], [], 0⟩
+    builtIds, metaOf, [], [], Json.null, Json.null, #[], [], [], 0, #[]⟩
+  let covering ← match j.getObjVal? "covering_cases" with
+    | .ok c => arr c
+    | .error _ => throw "a tree without the covering cases"
   let T := { T with
+    covering := covering,
     unionCalls := (j.getObjVal? "union_calls").toOption.getD Json.null,
     rescueClasses := (j.getObjVal? "rescue_classes").toOption.getD Json.null,
     unionConflicts := ((j.getObjValAs? (Array Json) "union_conflicts").toOption.getD #[]) }
