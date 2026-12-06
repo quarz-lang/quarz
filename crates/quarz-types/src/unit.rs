@@ -219,11 +219,7 @@ pub(crate) fn unit_output(world: &World, out: &Output, base: u32, file: u32) -> 
         varied_symbols: set!(varied_symbols),
         interp_conflicts: set!(interp_conflicts),
         interp_to_s: map!(interp_to_s),
-        op_getters: map!(op_getters),
-        op_operators: map!(op_operators),
-        op_operator_methods: map!(op_operator_methods),
         ne_negated: map!(ne_negated),
-        op_getter_tables: map!(op_getter_tables),
         op_logical_calls: map!(op_logical_calls),
         run_time_tests: map!(run_time_tests),
         bang_assign: set!(bang_assign),
@@ -367,11 +363,7 @@ pub(crate) fn merge_output(out: &mut Output, o: Output) {
     out.varied_symbols.extend(o.varied_symbols);
     out.interp_conflicts.extend(o.interp_conflicts);
     out.interp_to_s.extend(o.interp_to_s);
-    out.op_getters.extend(o.op_getters);
-    out.op_operators.extend(o.op_operators);
-    out.op_operator_methods.extend(o.op_operator_methods);
     out.ne_negated.extend(o.ne_negated);
-    out.op_getter_tables.extend(o.op_getter_tables);
     out.op_logical_calls.extend(o.op_logical_calls);
     out.run_time_tests.extend(o.run_time_tests);
     out.bang_assign.extend(o.bang_assign);
