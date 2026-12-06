@@ -2470,6 +2470,67 @@ end
 const FIELD_INIT_EXPECTED: &str =
     "dark/20\nja\nlight\n3\nblue/5\nnil\nunset\n1\nen\nsub\n3\nrefused: x\n";
 
+/// #1550 (decided 2026-12-06, (d)): a field initializer runs while the
+/// object is built and may not let it leave (an error where it does); the
+/// generated `initialize` runs the initializers at each normal return of
+/// its block (its end, a top-level `next`), so where the block may have
+/// let the object leave, each field without `var` one assigns is refused
+/// at its `def_field`. An initializer reading fields, and a block that
+/// does not leave, run as before.
+#[test]
+fn a_field_initializer_and_the_generated_initialize_before_it_do_not_leave() {
+    let d = dir();
+    let env: [(&str, &str); 0] = [];
+    let reg = "class Reg\n  include Shareable\n  def initialize; end\n  def add(o: Object) -> Void\n  end\nend\n";
+    let base = |init: &str, block: &str| {
+        format!("{reg}class Base\n  include Shareable\n  @x: Int = 0\n  def helper -> Int = @x\n  static def self.gen -> Void\n    def_field(:twice, Int, 0, reader: true) {{ {init} }}\n    def_initialize(:x) do |x: Int|\n{block}    end\n  end\nend\n")
+    };
+    let run = |name: &str, lib: String, app: &str| {
+        write(&d.0, &format!("{name}.qz"), &lib);
+        let app = write(
+            &d.0,
+            &format!("{name}_app.qz"),
+            &format!("require_relative \"{name}\"\nclass C < Base\n  gen\nend\n{app}"),
+        );
+        quarz(&d.0, &["run", app.to_str().unwrap()], &env)
+    };
+    // Reading fields, no leave: as before.
+    let (ok, out, err) = run(
+        "reads",
+        base(
+            "@x * 2",
+            "      @x = x\n      next if x > 5\n      @x = x + 1\n",
+        ),
+        "puts C.new(2).twice, C.new(7).twice\n",
+    );
+    assert!(ok, "{err}");
+    assert_eq!(out, "6\n14\n");
+    // A call on the object in the initializer.
+    let (ok, _, err) = run(
+        "calls",
+        base("helper * 2", "      @x = x\n"),
+        "puts C.new(2).twice\n",
+    );
+    assert!(!ok);
+    assert!(
+        err.contains("a field initializer runs while the object is built: compute the value without the object (the call of `helper` on the object lets it leave here)"),
+        "{err}"
+    );
+    // The block lets the object leave: at its end, and before a `next`.
+    let refused =
+        "field `@twice` is assigned after the object may have left the generated `initialize`";
+    let (ok, _, err) = run(
+        "leaks",
+        base("@x * 2", "      @x = x\n      Reg.new.add(self)\n"),
+        "puts C.new(2).twice\n",
+    );
+    assert!(!ok);
+    assert!(err.contains(refused), "{err}");
+    let (ok, _, err) = run("leaks_next", base("@x * 2", "      @x = x\n      if x > 5\n        Reg.new.add(self)\n        next\n      end\n      @x = x + 1\n"), "puts C.new(2).twice\n");
+    assert!(!ok);
+    assert!(err.contains(refused), "{err}");
+}
+
 #[test]
 fn field_initializers_fill_generated_fields_when_constructed() {
     let d = dir();
