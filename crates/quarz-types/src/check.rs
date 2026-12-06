@@ -539,6 +539,17 @@ struct LeaveScope {
     initializer: bool,
 }
 
+/// The enclosing leave state, saved while a generated `initialize`'s or a
+/// field initializer's own is followed: `Env::left`, `leave_scope`,
+/// `late_uses`, `pending`, `init_next_left`.
+type SavedLeave = (
+    LeftAt,
+    Option<LeaveScope>,
+    Vec<(Span, bool)>,
+    Vec<Vec<(String, Span)>>,
+    LeftAt,
+);
+
 /// What a block's check changes of the leave state (`enter_leave_frame`).
 struct LeaveFrame {
     /// A closure that may run later.
@@ -546,13 +557,7 @@ struct LeaveFrame {
     /// A block run at once, which may run again.
     again: bool,
     /// The generated `initialize`'s own state, the enclosing one saved.
-    init: Option<(
-        LeftAt,
-        Option<LeaveScope>,
-        Vec<(Span, bool)>,
-        Vec<Vec<(String, Span)>>,
-        LeftAt,
-    )>,
+    init: Option<SavedLeave>,
     /// The block given to `super`: the enclosing one saved.
     super_block: Option<Option<Span>>,
 }

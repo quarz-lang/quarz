@@ -349,7 +349,6 @@ impl<'a> InitCheck<'a> {
         let outer = std::mem::replace(&mut self.pattern_supers, supers);
         self.pattern(p, &st);
         self.pattern_supers = outer;
-        let st = st;
         if self.supers != supers {
             Self::called(st)
         } else {
@@ -411,12 +410,12 @@ impl<'a> InitCheck<'a> {
         }
     }
 
-    fn multi(&mut self, targets: &[MultiTarget], mut st: St, span: Span) -> St {
+    fn multi(&mut self, targets: &[MultiTarget], mut st: St) -> St {
         for t in targets {
             st = match t {
                 MultiTarget::Single(l) | MultiTarget::Splat(Some(l)) => self.assign(l, st),
                 MultiTarget::Splat(None) => st,
-                MultiTarget::Nested(ts) => self.multi(ts, st, span),
+                MultiTarget::Nested(ts) => self.multi(ts, st),
             };
         }
         st
@@ -654,7 +653,7 @@ impl<'a> InitCheck<'a> {
             }
             ExprKind::MultiAssign { targets, value } => {
                 let st = self.expr(value, st);
-                self.multi(targets, st, e.span)
+                self.multi(targets, st)
             }
             ExprKind::TypedDecl { value, .. } => self.expr(value, st),
             ExprKind::And(a, b) | ExprKind::Or(a, b) => {
@@ -699,7 +698,6 @@ impl<'a> InitCheck<'a> {
                     st
                 };
                 self.loops -= 1;
-                let out = out;
                 // (A `super` in it may have run.)
                 if self.supers != supers {
                     Self::called(out)
@@ -765,7 +763,6 @@ impl<'a> InitCheck<'a> {
                 let entry = st.clone();
                 let supers = self.supers;
                 let mut end = self.body(&b.body, st);
-                let entry = entry;
                 // A `super` in the body may have run before a rescue
                 // clause (and `retry` would run it again).
                 let body_super = self.supers != supers;
@@ -795,7 +792,6 @@ impl<'a> InitCheck<'a> {
                     } else {
                         entry
                     };
-                    let entry = entry;
                     let before = self.supers;
                     let at_ensure = self.body(ens, entry);
                     // (What falls through called `super` if it did before
