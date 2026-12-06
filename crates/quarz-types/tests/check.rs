@@ -6849,6 +6849,15 @@ fn a_class_objects_instantiation_is_checked_at_every_site() {
         errors[0].contains("the type argument for `P` of `Two` is not yet known here, but `Q`'s bound Comparable[P] names it"),
         "{errors:?}"
     );
+    // `!=` where a class-side `==` of an extension answers is `!(a == b)`:
+    // the receiver is freshened for the `==` (not kept bare by (b'), which
+    // would skip it), and the `==`'s instantiation is checked.
+    let eq_ext = "extension Span[T]\n  def self.==(a: T) -> Bool = of(a) == 0\nend\n";
+    err(
+        &format!("{span}{eq_ext}p Span != NC.new"),
+        "type argument NC for `T` of `Span` must be Comparable[NC]",
+    );
+    ok(&format!("{span}{eq_ext}p Span != 1\np Span == 1"));
     // A conditional extension's requirement at a method reference, as at
     // a call and at `&:m` (#1524's F1, one function for the three): on an
     // instance and on the class.

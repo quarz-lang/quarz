@@ -13420,7 +13420,9 @@ impl Checker {
             self.out.dynamic_calls.remove(&expr.id);
         }
         self.out.calls.remove(&expr.id);
-        let eq_ty = self.check_call_on(expr, &call, &recv_ty, false, None);
+        // (As an operator's call: on a class object with undecided
+        // arguments, the `==`'s instantiation is checked, #1535.)
+        let eq_ty = self.check_operator_call_on(expr, &call, &recv_ty);
         self.op_values = saved;
         // Members a class test cannot choose between (`ambiguous_call`):
         // never called by name, which would be `!=`, then negated, so an
@@ -16529,7 +16531,9 @@ impl Checker {
                 Some(CallTarget::Method { method }) => Some(*method),
                 _ => None,
             };
-            let recv = self.resolve(&recv);
+            // (The receiver as it was before the call, its variables
+            // unresolved: what the call decided of them is read through
+            // them, as a call's member is.)
             self.check_class_object_instantiation(
                 expr.id, expr.span, &recv, method, None, &call.name, &vars,
             );
@@ -16600,7 +16604,12 @@ impl Checker {
             return false;
         }
         let found = self.world.lookup_methods(recv, name);
-        !found.is_empty() && found.iter().all(|(m, _)| !self.world.method(*m).singleton)
+        let instance_only =
+            |found: &[(MethodId, _)]| found.iter().all(|(m, _)| !self.world.method(*m).singleton);
+        // (`a != b` runs as `!(a == b)` where a class-side `==` answers,
+        // `ne_by_extension_eq`: that `==` is the call's too.)
+        let eq_too = name != "!=" || instance_only(&self.world.lookup_methods(recv, "=="));
+        !found.is_empty() && instance_only(&found) && eq_too
     }
 
     /// Every instantiation of a class-side method's signature on a class
