@@ -1408,6 +1408,12 @@ pub struct Checker {
     /// The `self`s that are the receiver of `self.class`, which is no use
     /// of the object (`note_leave`).
     self_class_receivers: rustc_hash::FxHashSet<NodeId>,
+    /// The bare `self` given as the one argument of a call of `get` being
+    /// checked, and whether its leave was held back: `ref.get(self)` on a
+    /// `Meta::FieldRef` is a read of the field, no leave (decided
+    /// 2026-12-06 for #1550, (a)); after the call, another `get`'s is
+    /// noted after all.
+    field_get_self: Option<(NodeId, Span, bool)>,
     /// Whether each check of a call (a union receiver's members, a block
     /// checked once per type) found its block parameter a `Quoted`: they
     /// must agree, the call passing one value (docs/14 §6).
@@ -1697,6 +1703,7 @@ impl Checker {
             logical_seen: HashMap::default(),
             reused_files: Default::default(),
             self_class_receivers: Default::default(),
+            field_get_self: None,
             static_done: Vec::new(),
             quoted_seen: HashMap::default(),
             static_expr_call: None,
@@ -9276,7 +9283,11 @@ impl Checker {
                 }
                 self.check_task_self("`self`", expr.span);
                 if self.own_self() && !self.self_class_receivers.contains(&expr.id) {
-                    self.note_leave(expr.span, Some(crate::init::Leave::SelfRef));
+                    match &mut self.field_get_self {
+                        // (Held back: the argument of a `get`, #1550 (a).)
+                        Some((id, _, held)) if *id == expr.id => *held = true,
+                        _ => self.note_leave(expr.span, Some(crate::init::Leave::SelfRef)),
+                    }
                 }
                 if self.self_is_opaque() {
                     Type::Param(SELF_PARAM)
@@ -9433,6 +9444,15 @@ impl Checker {
                     let this = (expr.id, expr.span, call.name.clone());
                     self.env.implicit_call.replace(this)
                 });
+                // (`ref.get(self)`: its `self` held back until the call is
+                // resolved, #1550 (a).)
+                let get_self = match (call.name.as_str(), &call.recv, call.args.as_slice()) {
+                    ("get", Some(_), [Arg::Positional(a)]) if matches!(a.kind, SelfRef) => {
+                        Some((a.id, a.span, false))
+                    }
+                    _ => None,
+                };
+                let saved_get = get_self.map(|g| self.field_get_self.replace(g));
                 let uses = self.self_uses.len();
                 let t = match call.args.as_slice() {
                     [Arg::Forward { id, span }] => {
@@ -9440,6 +9460,20 @@ impl Checker {
                     }
                     _ => self.check_call(expr, call, expected),
                 };
+                if let Some(saved) = saved_get {
+                    let mine = std::mem::replace(&mut self.field_get_self, saved);
+                    if let Some((_, span, true)) = mine {
+                        // (A `Meta::FieldRef`'s `get`: a read of the field.)
+                        let read = matches!(
+                            self.out.calls.get(&expr.id),
+                            Some(CallTarget::Method { method })
+                                if self.world.method(*method).owner == self.world.builtin.meta_field_ref
+                        );
+                        if !read {
+                            self.note_leave(span, Some(crate::init::Leave::SelfRef));
+                        }
+                    }
+                }
                 if let Some(saved) = saved_implicit {
                     self.env.implicit_call = saved;
                 }

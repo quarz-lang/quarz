@@ -654,6 +654,22 @@ fn the_leave_state_is_part_of_the_checks_flow_state() {
     let errors = diagnostics(&c("", "    @a = 1\n    f = -> { @a = \"s\" }\n    f.()\n"));
     assert_eq!(errors.len(), 1, "{errors:?}");
     err(&format!("{reg}class C\n  @a: Int | String | Nil\n  def initialize(r: Reg, x: Bool = r.addb(self), @a: Int | String = 1)\n  end\nend\n"), left);
+    // `ref.get(self)` on a `Meta::FieldRef` is a read of the field, not a
+    // leave (decided 2026-12-06, #1550 (a)), in an `initialize` as in a
+    // field initializer; every other use of `self` stays one: another
+    // argument, a `self` inside a larger argument, `set`, a handle passed
+    // on with `self`, and a `get(self)` of a class that is no `FieldRef`.
+    let refs = "class Other\n  def initialize; end\nend\nclass G\n  def initialize; end\n  def get(o: Object) -> Int = 1\nend\n";
+    let fc = |body: &str| {
+        format!("{reg}{refs}class C\n  @a: Int | String | Nil\n  var @n: Int = 3\n  def initialize(@a: Int | String | Nil); end\n  def leak(r: Reg) -> Void\n    r.add(self)\n  end\n  static def self.gen -> Void\n    h = field_ref[Int](:n)\n    def_initialize([:r, :g]) do |r: Reg, g: G|\n{body}      @a = 1\n    end\n  end\nend\n")
+    };
+    let gen_left =
+        "field `@a` is assigned after the object may have left the generated `initialize`";
+    ok(&fc("      p h.get(self)\n"));
+    err(&fc("      p h.get((leak(r); self))\n"), gen_left);
+    err(&fc("      h.set(self, 4)\n"), gen_left);
+    err(&fc("      r.add(h)\n      r.add(self)\n"), gen_left);
+    err(&fc("      p g.get(self)\n"), gen_left);
     // `raise` ends a path: no leave.
     ok(&c(
         "k: Bool",
