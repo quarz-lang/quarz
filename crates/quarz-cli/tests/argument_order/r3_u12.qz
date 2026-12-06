@@ -1,0 +1,14 @@
+class A
+  def m(b: Object, s: Object) -> Int = 0
+end
+class B
+  def m(b: Object, s: Object) -> Int = 1
+end
+def pick(c: Bool) -> A | B = c ? A.new : B.new
+def f(y: Int | String) -> Int
+  y = 1
+  w: Int | String = 0
+  pick(false).m((w = y; 0), (y = "s"))
+  w + 1
+end
+puts f(1)

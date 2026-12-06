@@ -1,0 +1,17 @@
+class A
+  def initialize; end
+  def m(&blk: (Int) -> Void) -> Void
+    blk.(1)
+  end
+end
+class B
+  def initialize; end
+  def m(&blk: (String) -> Void) -> Void
+    blk.("s")
+  end
+end
+def pick(i: Int) -> A | B = i == 0 ? A.new : B.new
+y: Int | String = 1
+pick(0).m { |v| y = v }
+n: String = y
+puts n.upcase

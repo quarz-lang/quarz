@@ -1,0 +1,7 @@
+def g(b: Array[Int], &blk: () -> Int) -> Int = b[0] + 1
+def f(y: Int | String) -> Int
+  pr = -> { 1 }
+  y = 1
+  g(&(y = "s"; pr), [y])
+end
+puts f(1)

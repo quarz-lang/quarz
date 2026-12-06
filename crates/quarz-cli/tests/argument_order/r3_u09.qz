@@ -1,0 +1,12 @@
+class A
+  def m(b: Array[Int | String], s: Object) -> Int = b.size
+end
+class B < A
+  override def m(b: Array[Int | String], s: Object) -> Int = b.size + 1
+end
+class C
+  def m(b: Array[String], s: Object) -> Int = b[0].size
+end
+def pick(c: Int) -> A | C = c == 0 ? A.new : C.new
+y: Int | String = 1
+puts pick(1).m([y], (y = "s"))

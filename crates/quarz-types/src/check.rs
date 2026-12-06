@@ -1352,6 +1352,10 @@ pub struct Checker {
     /// element no more (`check_expr`), so nothing that reads or writes the
     /// flow state is typed out of its order.
     kept_elements: HashMap<NodeId, Type>,
+    /// A call on a union receiver whose arguments are checked once, before
+    /// its members are (#1548): the call's node and the arguments' types
+    /// (`pretype_args`), which each member's check reads.
+    union_pretyped: Option<(NodeId, HashMap<NodeId, Type>)>,
     /// A compound assignment's reader (`false`) and operator (`true`)
     /// found by each check, and those given up (`note_op_method`).
     op_seen: HashMap<(NodeId, bool), Option<MethodId>>,
@@ -1627,6 +1631,7 @@ impl Checker {
             forward_vars: None,
             op_values: Vec::new(),
             kept_elements: HashMap::default(),
+            union_pretyped: None,
             op_seen: HashMap::default(),
             logical_seen: HashMap::default(),
             reused_files: Default::default(),
@@ -13777,7 +13782,26 @@ impl Checker {
                 // through to, already bound to its slot, #429.)
                 let on_union_self = call.recv.is_none() && self.in_outer_self != Some(expr.id);
                 let mut falls = Vec::new();
-                for m in &members {
+                // The arguments are checked once, in their written order,
+                // before the members (#1548): each member's check reads
+                // their types (`union_pretyped`) and starts from the state
+                // after them (`TrialState`); the state after the call is
+                // the join of the members' (one of them runs).
+                let fresh = self
+                    .union_pretyped
+                    .as_ref()
+                    .is_none_or(|(id, _)| *id != expr.id);
+                let prepass = fresh.then(|| self.pretype_args(call));
+                let saved_pretyped = match &prepass {
+                    Some((pre, _)) => self.union_pretyped.replace((expr.id, pre.clone())),
+                    None => self.union_pretyped.clone(),
+                };
+                let member_state = self.trial_state();
+                let mut ends: Option<Snapshot> = None;
+                for (i, m) in members.iter().enumerate() {
+                    if i > 0 {
+                        self.restore_trial(&member_state);
+                    }
                     if let (Some(k), Some(saved)) = (&bang, &bang_saved) {
                         self.narrow_subject(k, saved.clone());
                     }
@@ -13787,6 +13811,10 @@ impl Checker {
                         self.out.outer_self_depths.remove(&expr.id);
                     }
                     let t = self.check_call_on(expr, call, m, implicit_self, expected);
+                    if let Some(prev) = ends.take() {
+                        self.merge_with(&prev, false, false);
+                    }
+                    ends = Some(self.snapshot());
                     if on_union_self {
                         falls.push(self.fell_through(expr));
                     }
@@ -13824,7 +13852,9 @@ impl Checker {
                     targets.clear();
                     uses.clear();
                     falls.clear();
+                    let mut ends: Option<Snapshot> = None;
                     for m in &members {
+                        self.restore_trial(&member_state);
                         if let (Some(k), Some(saved)) = (&bang, &bang_saved) {
                             self.narrow_subject(k, saved.clone());
                         }
@@ -13834,6 +13864,10 @@ impl Checker {
                             self.out.outer_self_depths.remove(&expr.id);
                         }
                         let t = self.check_call_on(expr, call, m, implicit_self, expected);
+                        if let Some(prev) = ends.take() {
+                            self.merge_with(&prev, false, false);
+                        }
+                        ends = Some(self.snapshot());
                         if on_union_self {
                             falls.push(self.fell_through(expr));
                         }
@@ -13846,6 +13880,12 @@ impl Checker {
                     }
                     for id in added {
                         self.int_literals.remove(&id);
+                    }
+                }
+                self.union_pretyped = saved_pretyped;
+                if let Some((_, kept)) = prepass {
+                    for id in kept {
+                        self.kept_elements.remove(&id);
                     }
                 }
                 // A procedure member's `call`, `[]` or `===` runs the
@@ -16481,23 +16521,17 @@ impl Checker {
         expected: Option<&Type>,
         is_init: bool,
     ) -> Type {
-        // Pre-type arguments that do not benefit from an expected type, in
-        // their order; of the others, all but their shape (`pretype_shape`).
-        let mut pre: HashMap<NodeId, Type> = HashMap::default();
-        let mut kept: Vec<NodeId> = Vec::new();
-        for a in &call.args {
-            let e = match a {
-                Arg::Positional(e) | Arg::Splat(e) | Arg::DoubleSplat(e) => e,
-                Arg::Keyword { value, .. } => value,
-                Arg::BlockPass(_) | Arg::Forward { .. } => continue,
-            };
-            if !Self::needs_expectation(e) {
-                let t = self.check_expr(e, None);
-                pre.insert(e.id, t);
-            } else {
-                self.pretype_shape(e, &mut kept);
-            }
-        }
+        // The arguments, in their written order, but for their shapes
+        // (`pretype_args`): once for the call, also where a union
+        // receiver's members are checked in turn (`union_pretyped`).
+        let (pre, kept) = match self
+            .union_pretyped
+            .as_ref()
+            .filter(|(id, _)| *id == expr.id)
+        {
+            Some((_, pre)) => (pre.clone(), Vec::new()),
+            None => self.pretype_args(call),
+        };
         let t = self.resolve_pretyped(
             expr,
             call,
@@ -16512,6 +16546,44 @@ impl Checker {
             self.kept_elements.remove(&id);
         }
         t
+    }
+
+    /// A call's arguments, checked in their written order (#1490): one that
+    /// needs no expected type in full, its type kept for each candidate's
+    /// check (`pre`); one that does, but for its shape (`pretype_shape`,
+    /// its elements kept in `kept_elements`, their nodes returned for the
+    /// caller to forget); a block pass where it is written too (#1548):
+    /// `&:name` and a lambda are shapes, anything else is checked here and
+    /// kept, the candidate's check reading it.
+    fn pretype_args(&mut self, call: &Call) -> (HashMap<NodeId, Type>, Vec<NodeId>) {
+        let mut pre: HashMap<NodeId, Type> = HashMap::default();
+        let mut kept: Vec<NodeId> = Vec::new();
+        for a in &call.args {
+            let e = match a {
+                Arg::Positional(e) | Arg::Splat(e) | Arg::DoubleSplat(e) => e,
+                Arg::Keyword { value, .. } => value,
+                Arg::BlockPass(e) => {
+                    match &e.kind {
+                        ExprKind::Symbol(_) => {}
+                        ExprKind::Lambda(_) => self.pretype_shape(e, &mut kept),
+                        _ => {
+                            let t = self.check_expr(e, None);
+                            self.kept_elements.insert(e.id, t);
+                            kept.push(e.id);
+                        }
+                    }
+                    continue;
+                }
+                Arg::Forward { .. } => continue,
+            };
+            if !Self::needs_expectation(e) {
+                let t = self.check_expr(e, None);
+                pre.insert(e.id, t);
+            } else {
+                self.pretype_shape(e, &mut kept);
+            }
+        }
+        (pre, kept)
     }
 
     /// #1490 (decided 2026-12-05, (ii-b)): an argument that waits for its

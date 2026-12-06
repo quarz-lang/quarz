@@ -1,0 +1,4 @@
+def g(b: Int, &blk: () -> Int) -> Int = b + 1
+y: Int | String = 1
+pr = -> { 1 }
+puts g(&(y = "s"; pr), y)

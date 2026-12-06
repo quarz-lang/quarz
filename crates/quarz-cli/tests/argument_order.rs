@@ -1,8 +1,9 @@
 //! #1490 (decided 2026-12-05, (ii-b)): a call's arguments are typed in
 //! their written order, a literal's elements too; only the shape of an
 //! argument that waits for its parameter's type is typed per candidate.
-//! The probes of #1511's two reviews (the second's, where a name was taken,
-//! prefixed `r2_`), with the verdict each gets (`argument_order/
+//! The probes of #1511's three reviews (the second's, where a name was
+//! taken, prefixed `r2_`; the third's, on a union receiver's members and a
+//! block pass written before other arguments, #1548, `r3_`), with the verdict each gets (`argument_order/
 //! verdicts.txt`: file, `refused` or `accepted`, then what main did with
 //! it). A refused one is ill-typed in written order (main ran most of them
 //! into a type error or a fact violation). An accepted one runs: exit 0
@@ -24,7 +25,7 @@ fn every_argument_order_probe_has_its_verdict() {
             (f.next().unwrap().to_string(), f.next().unwrap().to_string())
         })
         .collect();
-    assert_eq!(cases.len(), 151);
+    assert_eq!(cases.len(), 164);
     let wrong: Vec<String> = std::thread::scope(|s| {
         let chunks: Vec<_> = cases.chunks(cases.len().div_ceil(8)).collect();
         let handles: Vec<_> = chunks

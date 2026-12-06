@@ -1,0 +1,9 @@
+class A
+  def m(b: Array[Object], n: Object) -> Int = 0
+end
+class B
+  def m(b: Array[Object], n: Object) -> Int = 1
+end
+def pick(c: Bool) -> A | B = c ? A.new : B.new
+puts pick(false).m([(t := 1)], (u: Int = 2))
+puts t + u
