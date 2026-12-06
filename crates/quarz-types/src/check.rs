@@ -18602,9 +18602,11 @@ impl Checker {
     /// "`m` requires T to be B (found F)", for one of
     /// `extension_requirement_faults`.
     fn requirement_text(&self, name: &str, fault: &RequirementFault) -> String {
-        // (An argument not decided yet: the bound as written, and no
-        // `?N`; refused as a call on it is, #1535.)
-        if self.infer.resolve(&fault.found).has_vars() {
+        // (An argument not decided at all, a bare variable: the bound as
+        // written, and no `?N`; refused as a call on it is, #1535. One
+        // decided in part keeps its shape, which may never fit:
+        // `Array[Array[?1]]` for `Array[Int]`.)
+        if matches!(self.infer.resolve(&fault.found), Type::Var(_)) {
             return format!(
                 "`{name}` requires {} to be {}, which is not known here: the receiver's type argument is not decided yet (annotate it)",
                 fault.param,
