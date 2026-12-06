@@ -1,0 +1,18 @@
+class A[T]
+  @v: T
+  def initialize(@v: T); end
+  def m(x: Int) -> T = @v
+end
+class B < A[String]
+  def initialize; super("bv"); end
+end
+extension B
+  def m(x: Object) -> String = "B"
+end
+def pk(i: Int) -> Array[[A[String], Int]] | Array[[B, String]]
+  a: Array[[A[String], Int]] = [[B.new, 1]]
+  b: Array[[B, String]] = [[B.new, "s"]]
+  i == 0 ? a : b
+end
+pk(1).each { |t| puts t[0].m(t[1]) }
+pk(0).each { |t| puts t[0].m(t[1]) }

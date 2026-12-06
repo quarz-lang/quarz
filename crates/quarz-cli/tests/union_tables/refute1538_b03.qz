@@ -1,0 +1,18 @@
+module M
+  def m[U](x: U) -> String = "M"
+end
+class C
+  def initialize; end
+  def m(x: String) -> String = "C" + x
+end
+class D < C
+  include M
+  def initialize; end
+end
+def pk(i: Int) -> Array[[M, Int]] | Array[[C, String]]
+  a: Array[[M, Int]] = [[D.new, 1]]
+  b: Array[[C, String]] = [[C.new, "s"]]
+  i == 0 ? a : b
+end
+pk(1).each { |t| puts t[0].m(t[1]) }
+pk(0).each { |t| puts t[0].m(t[1]) }

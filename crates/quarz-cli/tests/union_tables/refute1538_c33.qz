@@ -1,0 +1,19 @@
+class A
+  def initialize; end
+  def m(x: Int) -> Self = self
+  def nm -> String = "A"
+end
+class B < A
+  def initialize; end
+  override def nm -> String = "B"
+end
+extension B
+  def m(x: Object, y: Int = 0) -> B = self
+end
+def pk(i: Int) -> Array[[A, Int]] | Array[[B, String]]
+  a: Array[[A, Int]] = [[B.new, 1]]
+  b: Array[[B, String]] = [[B.new, "s"]]
+  i == 0 ? a : b
+end
+pk(1).each { |t| puts t[0].m(t[1]).nm }
+pk(0).each { |t| puts t[0].m(t[1]).nm }

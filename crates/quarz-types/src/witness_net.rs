@@ -177,7 +177,7 @@ fn check_row(d: &mut Declarer, c: ClassId, req: MethodId, by: MethodId) -> Verdi
             (mine, Bound::None)
         }
     };
-    let (subst, mine_subst) = d.implementation_substs(by, req, req_owner, &aargs, own, mine);
+    let (subst, mine_subst) = d.implementation_substs(req_owner, &aargs, own, mine);
     let before = d.diagnostics.len();
     d.check_override_pair(by, req, &subst, &mine_subst, None);
     let reasons: Vec<String> = d.diagnostics[before..]

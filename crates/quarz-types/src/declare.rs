@@ -3389,12 +3389,7 @@ impl<'ast> Declarer<'ast> {
         }
         let mut subst = self.world.class_subst(a, aargs);
         subst.insert(SELF_PARAM, own.clone());
-        let (om, m) = (self.world.method(o), self.world.method(mid));
-        if om.type_params.len() == m.type_params.len() {
-            for (p, q) in om.type_params.iter().zip(&m.type_params) {
-                subst.insert(p.id, Type::Param(q.id));
-            }
-        }
+        // (The type parameters' mapping: `World::override_substs`.)
         let mut mine_subst = HashMap::default();
         mine_subst.insert(SELF_PARAM, own);
         self.check_override_pair(mid, o, &subst, &mine_subst, None);
@@ -3424,7 +3419,7 @@ impl<'ast> Declarer<'ast> {
             Some(args) => self.world.class_subst(owner, &args),
             None => HashMap::default(),
         };
-        let (subst, mine_subst) = self.implementation_substs(mid, o, a, aargs, own, mine);
+        let (subst, mine_subst) = self.implementation_substs(a, aargs, own, mine);
         self.check_override_pair(mid, o, &subst, &mine_subst, None);
     }
 
@@ -3432,11 +3427,10 @@ impl<'ast> Declarer<'ast> {
     /// `mid` and the method `o` it stands in for with, for values of type
     /// `own` (`Self`): `o`'s owner `a` seen through `aargs`, `mid`'s own
     /// parameters through `mine` (its owner's arguments as the class has
-    /// them), and their type parameters matched in order.
+    /// them); their type parameters are matched in order by
+    /// `World::override_substs`, which `check_override_pair` asks.
     pub(crate) fn implementation_substs(
         &self,
-        mid: MethodId,
-        o: MethodId,
         a: ClassId,
         aargs: &[Type],
         own: Type,
@@ -3444,13 +3438,8 @@ impl<'ast> Declarer<'ast> {
     ) -> (HashMap<TypeParamId, Type>, HashMap<TypeParamId, Type>) {
         let mut subst = self.world.class_subst(a, aargs);
         subst.insert(SELF_PARAM, own.clone());
-        // (Their type parameters as the implementation's, in order.)
-        let (om, m) = (self.world.method(o), self.world.method(mid));
-        if om.type_params.len() == m.type_params.len() {
-            for (p, q) in om.type_params.iter().zip(&m.type_params) {
-                subst.insert(p.id, Type::Param(q.id));
-            }
-        }
+        // (Their type parameters as the implementation's, in order:
+        // `World::override_substs`.)
         let mut mine_subst = mine;
         mine_subst.insert(SELF_PARAM, own);
         (subst, mine_subst)
@@ -4098,15 +4087,9 @@ impl<'ast> Declarer<'ast> {
                         let mut subst = self.world.class_subst(*a, aargs);
                         subst.insert(SELF_PARAM, own.clone());
                         let mine_subst = x_subst.clone();
-                        let (om, m) = (self.world.method(o), self.world.method(mid));
-                        // Its type parameters as the override's, in order
-                        // (with another number of them, they are compared
-                        // as they are: a caller may pick any).
-                        if om.type_params.len() == m.type_params.len() {
-                            for (p, q) in om.type_params.iter().zip(&m.type_params) {
-                                subst.insert(p.id, Type::Param(q.id));
-                            }
-                        }
+                        let m = self.world.method(mid);
+                        // (Its type parameters as the override's, in order:
+                        // `World::override_substs`.)
                         // (One error for each pair a module brings, naming
                         // the class that includes it.)
                         // (A class's own method against an included
@@ -4535,13 +4518,8 @@ impl<'ast> Declarer<'ast> {
                     }
                     let mut subst = osubst;
                     subst.insert(SELF_PARAM, on.clone());
-                    // (Their type parameters as the class method's, in order.)
-                    let (om, cm) = (self.world.method(o), self.world.method(mid));
-                    if om.type_params.len() == cm.type_params.len() {
-                        for (p, q) in om.type_params.iter().zip(&cm.type_params) {
-                            subst.insert(p.id, Type::Param(q.id));
-                        }
-                    }
+                    // (Their type parameters as the class method's, in order:
+                    // `World::override_substs`.)
                     if within.is_some() {
                         self.override_span = Some(self.world.class(id).span);
                     }
@@ -4735,17 +4713,6 @@ impl<'ast> Declarer<'ast> {
         }
     }
 
-    /// Whether `p` and `q` are the same keyword parameter: by name, or both
-    /// `**rest`.
-    fn same_keyword(p: &ParamInfo, q: &ParamInfo) -> bool {
-        p.kind == q.kind
-            && match p.kind {
-                ParamKind::KeywordRest => true,
-                ParamKind::KeywordOnly => p.name == q.name,
-                _ => false,
-            }
-    }
-
     /// An override `m` of `o` (their types seen through `subst` and
     /// `mine_subst`) takes what callers of `o` pass, returns what they
     /// expect, and takes their block (docs/01 §3). False after an error.
@@ -4775,42 +4742,28 @@ impl<'ast> Declarer<'ast> {
         // Where the overridden signature says `Self`, the override says
         // `Self` too (docs/01 §3): compared opaquely, `Self` bounded by the
         // class, unless no class can inherit from it (`Self` is then the
-        // class itself). Its own name there would reach a subclass typed
-        // as that subclass.
-        // (Only where both sides' `Self` is the same type: a class method
-        // overriding an `Object`/`Type` method has the class value there,
-        // `Type[C]`, and its own `Self` the instance.)
-        let own_class = match (mine_subst.get(&SELF_PARAM), subst.get(&SELF_PARAM)) {
-            (Some(Type::Class(c, a)), Some(Type::Class(d, b))) if c == d && a == b => Some(*c),
-            (Some(Type::ClassObject(c, a)), Some(Type::ClassObject(d, b))) if c == d && a == b => {
-                Some(*c)
-            }
-            _ => None,
+        // class itself), `World::override_substs`. Its own name there would
+        // reach a subclass typed as that subclass.
+        let (own, osubst, msubst) = self.world.override_substs(mid, o, subst, mine_subst);
+        let fault = self.world.override_fault(mid, o, subst, mine_subst);
+        let Some(fault) = fault else {
+            return true;
         };
-        if let Some(c) = own_class.filter(|c| !self.world.has_no_subclass(*c)) {
-            let mut subst = subst.clone();
-            let mut mine_subst = mine_subst.clone();
-            let own = mine_subst.remove(&SELF_PARAM);
-            subst.remove(&SELF_PARAM);
-            let bound = own.map(|t| match t {
-                Type::ClassObject(c, args) => Type::Class(c, args),
-                t => t,
-            });
-            let saved = std::mem::replace(&mut self.world.self_bound, bound);
-            let saved_self = self.self_opaque_class.replace(c);
-            let before = self.diagnostics.len();
-            let at = (om.file, om.span);
-            let ok = self.check_override_pair_in(&subst, &mine_subst, within, m, om);
-            self.note_overridden(before, at);
-            self.self_opaque_class = saved_self;
-            self.world.self_bound = saved;
-            return ok;
-        }
+        let saved_self = own
+            .as_ref()
+            .map(|(c, _)| self.self_opaque_class.replace(*c));
+        let saved_bound = own.map(|(_, b)| std::mem::replace(&mut self.world.self_bound, b));
         let before = self.diagnostics.len();
         let at = (om.file, om.span);
-        let ok = self.check_override_pair_in(subst, mine_subst, within, m, om);
+        self.report_override_fault(&osubst, &msubst, within, m, om, fault);
         self.note_overridden(before, at);
-        ok
+        if let Some(saved) = saved_bound {
+            self.world.self_bound = saved;
+        }
+        if let Some(saved) = saved_self {
+            self.self_opaque_class = saved;
+        }
+        false
     }
 
     /// The errors from `before` on, an override's, with a note at the
@@ -4831,14 +4784,17 @@ impl<'ast> Declarer<'ast> {
         }
     }
 
-    fn check_override_pair_in(
+    /// The error for an override pair's first failing condition
+    /// (`World::override_fault`, which decides it).
+    fn report_override_fault(
         &mut self,
         subst: &HashMap<TypeParamId, Type>,
         mine_subst: &HashMap<TypeParamId, Type>,
         within: Option<String>,
         m: MethodInfo,
         om: MethodInfo,
-    ) -> bool {
+        fault: OverrideFault,
+    ) {
         let owner = self.world.class(om.owner).name.clone();
         let sep = if om.singleton { "." } else { "#" };
         // (`M#f` against `A#f` in `C`, which includes `M`.)
@@ -4887,170 +4843,66 @@ impl<'ast> Declarer<'ast> {
                 t.subst(mine_subst)
             }
         };
-        let keyword =
-            |p: &ParamInfo| matches!(p.kind, ParamKind::KeywordOnly | ParamKind::KeywordRest);
-        let pairs: Vec<(&ParamInfo, &ParamInfo)> =
-            om.positional_params()
-                .into_iter()
-                .zip(m.positional_params())
-                .chain(
-                    om.params.iter().filter(|p| keyword(p)).filter_map(|p| {
-                        Some((p, m.params.iter().find(|q| Self::same_keyword(p, q))?))
-                    }),
-                )
-                .collect();
-        // A parameter before `*` may be passed by keyword (`f(x: 3)`): an
-        // override keeps its name (docs/01 §3). (An operator's may not:
-        // it takes no keyword argument.)
-        let named = !quarz_syntax::positional_only_name(&mname);
-        for (p, q) in om
-            .positional_params()
-            .into_iter()
-            .zip(m.positional_params())
-        {
-            if named && p.kind == ParamKind::Positional && p.name != q.name {
-                self.error(
-                    format!(
-                        "`{lead}` renames parameter `{}` to `{}`; callers of `{owner}{}{mname}`, which it overrides{context}, may pass it as `{}:`",
-                        p.name, q.name, if om.singleton { "." } else { "#" }, p.name
-                    ),
-                    span,
-                );
-                return false;
-            }
-        }
-        // Its own type parameters take what the overridden method's do
-        // (as its parameters, contravariantly): each bound at least as
-        // wide, a lower bound at most as narrow. A call through the
-        // overridden method may pass any type its bounds admit.
-        if om.type_params.len() == m.type_params.len() {
-            for (p, q) in om.type_params.iter().zip(&m.type_params) {
-                let theirs: Vec<Type> = p.bounds.iter().map(|b| b.subst(subst)).collect();
-                // (A bound every type meets, `Object?`, narrows nothing.)
-                let top = self.world.nilable(Type::class(self.world.builtin.object));
-                let narrowed = q.bounds.iter().map(&see).find(|c| {
-                    !self.world.is_subtype(&top, c)
-                        && !theirs.iter().any(|b| b == c || self.world.is_subtype(b, c))
-                });
-                let lower_narrowed = q.lower.as_ref().map(see).filter(|l| {
-                    !p.lower
-                        .as_ref()
-                        .map(|pl| pl.subst(subst))
-                        .is_some_and(|pl| pl == *l || self.world.is_subtype(l, &pl))
-                });
-                let message = match (narrowed, lower_narrowed) {
-                    (Some(c), _) => format!(
-                        "`{lead}` bounds its type parameter `{}` by {}, but `{owner}{sep}{mname}`, which it overrides{context}, admits {}: an override's type parameters take what the method it overrides does",
-                        q.name,
-                        self.world.type_name(&c),
-                        match theirs.as_slice() {
-                            [] => "any type".to_string(),
-                            bs => bs.iter().map(|b| self.world.type_name(b)).collect::<Vec<_>>().join(" & "),
-                        }
-                    ),
-                    (None, Some(l)) => format!(
-                        "`{lead}` gives its type parameter `{}` the lower bound {}, but `{owner}{sep}{mname}`, which it overrides{context}, admits types below it: an override's type parameters take what the method it overrides does",
-                        q.name,
-                        self.world.type_name(&l),
-                    ),
-                    (None, None) => continue,
-                };
-                self.error(message, span);
-                return false;
-            }
-        }
-        // A default is kept: a call through the method it overrides may
-        // leave the argument out (the override's default is its own).
-        for (p, q) in &pairs {
-            if p.default.is_some() && q.default.is_none() {
-                self.error(
-                    format!(
-                        "`{}` overrides `{owner}{sep}{}`{context}{} but drops the default of `{}`",
-                        self.params_text(&m, &see),
-                        self.params_text(&om, &|t: &Type| t.subst(subst)),
-                        if context.is_empty() { "" } else { "," },
-                        q.name
-                    ),
-                    span,
-                );
-                return false;
-            }
-        }
-        for (p, q) in pairs {
-            let (theirs, mine) = (p.ty.subst(subst), see(&q.ty));
-            if !self.world.is_subtype(&theirs, &mine) {
-                let (mine_s, theirs_s) =
-                    (self.world.type_name(&mine), self.world.type_name(&theirs));
-                self.error(
-                    format!(
-                        "`{lead}` takes {mine_s} for `{}` but `{owner}{sep}{mname}`, which it overrides{context}, is given {theirs_s}: an override takes what the method it overrides does",
-                        q.name
-                    ),
-                    span,
-                );
-                return false;
-            }
-        }
-        if let (Some((_, theirs)), Some((_, mine))) = (&om.block, &m.block) {
-            let theirs = theirs.subst(subst);
-            let mine = see(mine);
-            // (A block whose result is `Void` takes any: its result is
-            // dropped, as where one is given.)
-            let theirs = match (&theirs, &mine) {
-                (Type::Proc(r, ps, _, sh, kws), Type::Proc(_, _, v, _, _)) if **v == Type::Void => {
-                    Type::Proc(
-                        r.clone(),
-                        ps.clone(),
-                        Box::new(Type::Void),
-                        *sh,
-                        kws.clone(),
-                    )
+        let message = match fault {
+            OverrideFault::Renamed { from, to } => format!(
+                "`{lead}` renames parameter `{from}` to `{to}`; callers of `{owner}{sep}{mname}`, which it overrides{context}, may pass it as `{from}:`"
+            ),
+            OverrideFault::BoundNarrowed {
+                param,
+                bound,
+                theirs,
+            } => format!(
+                "`{lead}` bounds its type parameter `{param}` by {}, but `{owner}{sep}{mname}`, which it overrides{context}, admits {}: an override's type parameters take what the method it overrides does",
+                self.world.type_name(&bound),
+                match theirs.as_slice() {
+                    [] => "any type".to_string(),
+                    bs => bs.iter().map(|b| self.world.type_name(b)).collect::<Vec<_>>().join(" & "),
                 }
-                _ => theirs,
-            };
-            if !self.world.is_subtype(&theirs, &mine) {
-                let (mine_s, theirs_s) =
-                    (self.world.type_name(&mine), self.world.type_name(&theirs));
+            ),
+            OverrideFault::LowerNarrowed { param, lower } => format!(
+                "`{lead}` gives its type parameter `{param}` the lower bound {}, but `{owner}{sep}{mname}`, which it overrides{context}, admits types below it: an override's type parameters take what the method it overrides does",
+                self.world.type_name(&lower),
+            ),
+            OverrideFault::DefaultDropped { param } => format!(
+                "`{}` overrides `{owner}{sep}{}`{context}{} but drops the default of `{param}`",
+                self.params_text(&m, &see),
+                self.params_text(&om, &|t: &Type| t.subst(subst)),
+                if context.is_empty() { "" } else { "," },
+            ),
+            OverrideFault::Param {
+                param,
+                mine,
+                theirs,
+            } => format!(
+                "`{lead}` takes {} for `{param}` but `{owner}{sep}{mname}`, which it overrides{context}, is given {}: an override takes what the method it overrides does",
+                self.world.type_name(&mine),
+                self.world.type_name(&theirs)
+            ),
+            OverrideFault::Block { mine, theirs } => {
                 let hint = self.write_self_hint(&theirs, &mine);
-                self.error(
-                    format!(
-                        "`{lead}` takes a block of type {mine_s} but `{owner}{sep}{mname}`, which it overrides{context}, is given one of type {theirs_s}{hint}"
-                    ),
-                    span,
-                );
-                return false;
-            }
-            if om.block_optional && !m.block_optional {
-                self.error(
-                    format!(
-                        "`{lead}` requires a block but `{owner}{sep}{mname}`, which it overrides{context}, may be called without one: make it optional"
-                    ),
-                    span,
-                );
-                return false;
-            }
-        }
-        let theirs = om.ret.subst(subst);
-        let mine_ret = see(&m.ret);
-        if !self.world.is_subtype(&mine_ret, &theirs) {
-            let (mine_s, theirs_s) = (
-                self.world.type_name(&mine_ret),
-                self.world.type_name(&theirs),
-            );
-            let hint = if m.ret == Type::Void {
-                " (a `-> Void` method, as one without a return type, returns nil)".to_string()
-            } else {
-                self.write_self_hint(&theirs, &mine_ret)
-            };
-            self.error(
                 format!(
-                    "`{lead}` returns {mine_s} but `{owner}{sep}{mname}`, which it overrides{context}, returns {theirs_s}{hint}"
-                ),
-                span,
-            );
-            return false;
-        }
-        true
+                    "`{lead}` takes a block of type {} but `{owner}{sep}{mname}`, which it overrides{context}, is given one of type {}{hint}",
+                    self.world.type_name(&mine),
+                    self.world.type_name(&theirs)
+                )
+            }
+            OverrideFault::BlockRequired => format!(
+                "`{lead}` requires a block but `{owner}{sep}{mname}`, which it overrides{context}, may be called without one: make it optional"
+            ),
+            OverrideFault::Result { mine, theirs } => {
+                let hint = if m.ret == Type::Void {
+                    " (a `-> Void` method, as one without a return type, returns nil)".to_string()
+                } else {
+                    self.write_self_hint(&theirs, &mine)
+                };
+                format!(
+                    "`{lead}` returns {} but `{owner}{sep}{mname}`, which it overrides{context}, returns {}{hint}",
+                    self.world.type_name(&mine),
+                    self.world.type_name(&theirs)
+                )
+            }
+        };
+        self.error(message, span);
     }
 
     /// Where an override compared with `Self` opaque fails on a signature

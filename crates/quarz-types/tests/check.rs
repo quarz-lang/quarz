@@ -9313,7 +9313,7 @@ fn not_on_a_union_has_one_table_and_the_rule() {
     ok("class P[T]\n  var @v: T\n  def initialize(@v: T); end\n  def v -> T = @v\n  def v=(x: T) -> T\n    @v = x\n  end\nend\nclass Q[T] < P[T]\nend\ndef up(q: Q[String]) -> P[String] = q\nextension P[T <: Int]\n  def ! -> Int = @v + 1\nend\nextension Q[T]\n  def ! -> Int = 7\nend\ndef f(c: Int, p: P[Int], q: Q[String]) -> String\n  v = if c == 0\n    p\n  elsif c == 1\n    q\n  else\n    nil\n  end\n  (!v).to_s\nend\ndef g(c: Int, p: P[Int], q: Q[String]) -> String\n  v = if c == 0\n    q\n  elsif c == 1\n    p\n  else\n    nil\n  end\n  (!v).to_s\nend\n\n");
     // (tp3) A type-parameter member is named as written, with the
     // instantiation its entry was checked for.
-    err("class P[T]\n  var @v: T\n  def initialize(@v: T); end\n  def v -> T = @v\n  def v=(x: T) -> T\n    @v = x\n  end\nend\nclass Q[T] < P[T]\nend\ndef up(q: Q[String]) -> P[String] = q\nextension P[T]\n  def get -> Int = 0\nend\nextension Q[T]\n  def get -> T = @v\nend\ndef f[A <: Q[String]](v: A | P[Bool]) -> String\n  x = v.get\n  case x\n  in Int then \"int #{x + 1}\"\n  in String then \"str #{x.upcase}\"\n  end\nend\ndef upb(q: Q[Bool]) -> P[Bool] = q\n\n", "checked for A (a Q[String])");
+    err("class P[T]\n  var @v: T\n  def initialize(@v: T); end\n  def v -> T = @v\n  def v=(x: T) -> T\n    @v = x\n  end\nend\nclass Q[T] < P[T]\nend\ndef up(q: Q[String]) -> P[String] = q\nextension P[T]\n  def get -> Int = 0\nend\nextension Q[T]\n  def get -> T = @v\nend\ndef f[A <: Q[String]](v: A | P[Bool]) -> String\n  x = v.get\n  case x\n  in Int then \"int #{x + 1}\"\n  in String then \"str #{x.upcase}\"\n  end\nend\ndef upb(q: Q[Bool]) -> P[Bool] = q\n\n", "which does not take the calls of `extension P[T]#get`, the method its type calls: it returns T, where Int is expected");
     // (i6) One class's two members, one of them tied: refused, by the
     // interpolation's record for the class.
     err("class P[T]\n  var @v: T\n  def initialize(@v: T); end\n  def v -> T = @v\n  def v=(x: T) -> T\n    @v = x\n  end\nend\nclass Q[T] < P[T]\nend\ndef up(q: Q[String]) -> P[String] = q\nextension Array[T <: Int]\n  def to_s -> String = \"ints #{sum}\"\nend\ndef f(v: [Int, Int] | String) -> String = \"#{v}\"\ndef g(v: Array[Int] | [String, String]) -> String = \"#{v}\"\ndef h(v: [String, String] | Array[Int]) -> String = \"#{v}\"\ndef i(v: [Int, String] | Nil) -> String = \"#{v}\"\ndef j(v: Array[Int] | Array[String]) -> String = \"#{v}\"\ndef k(v: Array[Int | String]) -> String = \"#{v}\"\n\n", "which `to_s` the interpolation calls for Array");
@@ -9335,8 +9335,11 @@ fn not_on_a_union_has_one_table_and_the_rule() {
             "which `set` to call",
         );
     }
-    // With an unrelated type parameter, `Q#set` is right for every `Q`.
-    ok("class P[T]\n  var @v: T\n  def initialize(@v: T); end\n  def v -> T = @v\n  def v=(x: T) -> T\n    @v = x\n  end\nend\nclass Q[T] < P[T]\nend\ndef up(q: Q[String]) -> P[String] = q\nextension P[T]\n  def set(x: Object) -> String = \"P\"\nend\nextension Q[T]\n  def set[U](x: U) -> String\n    \"Q\"\n  end\nend\ndef f(v: Q[Int] | P[String]) -> String = v.set(1)\n\n");
+    // With an unrelated method type parameter, `Q#set[U]` against
+    // `P#set(Object)`: the override pair's decision reads `U` as itself,
+    // as the override check does for the same methods written in the
+    // class (#1538's review), so the call is refused: conservative.
+    err("class P[T]\n  var @v: T\n  def initialize(@v: T); end\n  def v -> T = @v\n  def v=(x: T) -> T\n    @v = x\n  end\nend\nclass Q[T] < P[T]\nend\ndef up(q: Q[String]) -> P[String] = q\nextension P[T]\n  def set(x: Object) -> String = \"P\"\nend\nextension Q[T]\n  def set[U](x: U) -> String\n    \"Q\"\n  end\nend\ndef f(v: Q[Int] | P[String]) -> String = v.set(1)\n\n", "it takes U for `x`, where Object is given");
 }
 
 /// #1450 (#1333's conflict (b)): a call whose checks find, for one
@@ -9365,6 +9368,38 @@ fn one_classs_methods_found_by_different_checks() {
     err("extension Int\n  def +(o: String) -> String = \"e\"\nend\ndef pk(i: Int) -> Array[Int] | Array[String] = i > 0 ? [3] : [\"s\"]\npk(0).each { |x| p(1 + x) }\n", refused);
     // Overloads of one native: one entry, accepted.
     ok("def fl(i: Int) -> Array[[Float, Int]] | Array[[Float, Float]]\n  a: Array[[Float, Int]] = [[1.5, 2]]\n  b: Array[[Float, Float]] = [[1.5, 2.5]]\n  i == 0 ? a : b\nend\nfl(0).each { |t| p(t[0] + t[1]) }\n");
+}
+
+/// #1507 (R-type′'s untied clause, decided 2026-12-06): an entry's method
+/// that does not depend on the type arguments, reached by a member whose
+/// check chose another method it does not replace by dispatch, must take
+/// that member's call (`World::replaces`, a result within its method's).
+#[test]
+fn an_untied_entry_takes_the_calls_of_the_members_that_reach_it() {
+    let text = "which does not take the calls of `A#m(Int)`, the method its type calls";
+    // A subclass's added overload, a module's member, an extension's
+    // overload, one beside an override, one under `using` (lexical: the
+    // call's own check guards it): refused.
+    for f in ["class A\n  def initialize; end\n  def m(x: Int) -> String = \"A\" + x.to_s\nend\nclass B < A\n  def initialize; end\n  def m(x: String) -> String = \"B\" + x\nend\ndef pk(i: Int) -> Array[[A, Int]] | Array[[B, String]]\n  a: Array[[A, Int]] = [[B.new, 1]]\n  b: Array[[B, String]] = [[B.new, \"s\"]]\n  i == 0 ? a : b\nend\npk(1).each { |t| puts t[0].m(t[1]) }\npk(0).each { |t| puts t[0].m(t[1]) }\n", "module A\n  def m(x: Int) -> String = \"A\" + x.to_s\nend\nclass B\n  include A\n  def initialize; end\n  def m(x: String) -> String = \"B\" + x\nend\ndef pk(i: Int) -> Array[[A, Int]] | Array[[B, String]]\n  a: Array[[A, Int]] = [[B.new, 1]]\n  b: Array[[B, String]] = [[B.new, \"s\"]]\n  i == 0 ? a : b\nend\npk(1).each { |t| puts t[0].m(t[1]) }\npk(0).each { |t| puts t[0].m(t[1]) }\n", "class A\n  def initialize; end\n  def m(x: Int) -> String = \"A\" + x.to_s\nend\nclass B < A\n  def initialize; end\nend\nextension B\n  def m(x: String) -> String = \"B\" + x\nend\ndef pk(i: Int) -> Array[[A, Int]] | Array[[B, String]]\n  a: Array[[A, Int]] = [[B.new, 1]]\n  b: Array[[B, String]] = [[B.new, \"s\"]]\n  i == 0 ? a : b\nend\npk(1).each { |t| puts t[0].m(t[1]) }\npk(0).each { |t| puts t[0].m(t[1]) }\n", "class A\n  def initialize; end\n  def m(x: Int) -> String = \"A\" + x.to_s\nend\nclass B < A\n  def initialize; end\n  override def m(x: Int) -> String = \"B\" + x.to_s\n  def m(x: String) -> String = \"B\" + x\nend\ndef pk(i: Int) -> Array[[A, Int]] | Array[[B, String]]\n  a: Array[[A, Int]] = [[B.new, 1]]\n  b: Array[[B, String]] = [[B.new, \"s\"]]\n  i == 0 ? a : b\nend\npk(1).each { |t| puts t[0].m(t[1]) }\npk(0).each { |t| puts t[0].m(t[1]) }\n", "class A\n  def initialize; end\n  def m(x: Int) -> String = \"A\" + x.to_s\nend\nclass B < A\n  def initialize; end\nend\nmodule Ext\n  extension B\n    def m(x: String) -> String = \"B\" + x\n  end\nend\ndef pk(i: Int) -> Array[[A, Int]] | Array[[B, String]]\n  a: Array[[A, Int]] = [[B.new, 1]]\n  b: Array[[B, String]] = [[B.new, \"s\"]]\n  i == 0 ? a : b\nend\ndef go -> Void\n  using Ext\n  pk(1).each { |t| puts t[0].m(t[1]) }\n  pk(0).each { |t| puts t[0].m(t[1]) }\nend\ngo\n"] {
+        err(f, text);
+    }
+    // An extension's method taking the call with a wider result: refused,
+    // with the condition the override pair's decision found.
+    err("class A\n  def initialize; end\n  def m(x: Int) -> String = \"A\" + x.to_s\nend\nclass B < A\n  def initialize; end\nend\nextension B\n  def m(x: Object) -> Object = \"B\"\nend\ndef pk(i: Int) -> Array[[A, Int]] | Array[[B, String]]\n  a: Array[[A, Int]] = [[B.new, 1]]\n  b: Array[[B, String]] = [[B.new, \"s\"]]\n  i == 0 ? a : b\nend\npk(1).each { |t| puts t[0].m(t[1]) }\npk(0).each { |t| puts t[0].m(t[1]) }\n", text);
+    // One taking the call with a result within: accepted; an override, a
+    // class unrelated to the member's: accepted.
+    ok("class A\n  def initialize; end\n  def m(x: Int) -> String = \"A\" + x.to_s\nend\nclass B < A\n  def initialize; end\nend\nextension B\n  def m(x: Object) -> String = \"B\"\nend\ndef pk(i: Int) -> Array[[A, Int]] | Array[[B, String]]\n  a: Array[[A, Int]] = [[B.new, 1]]\n  b: Array[[B, String]] = [[B.new, \"s\"]]\n  i == 0 ? a : b\nend\npk(1).each { |t| puts t[0].m(t[1]) }\npk(0).each { |t| puts t[0].m(t[1]) }\n");
+    ok("class A\n  def initialize; end\n  def m(x: Int) -> String = \"A\" + x.to_s\nend\nclass B < A\n  def initialize; end\n  override def m(x: Int) -> String = \"B\" + x.to_s\nend\nclass C\n  def initialize; end\n  def m(x: String) -> String = \"C\" + x\nend\ndef pk(i: Int) -> Array[[A, Int]] | Array[[C, String]]\n  a: Array[[A, Int]] = [[B.new, 1]]\n  b: Array[[C, String]] = [[C.new, \"s\"]]\n  i == 0 ? a : b\nend\npk(1).each { |t| puts t[0].m(t[1]) }\npk(0).each { |t| puts t[0].m(t[1]) }\n");
+    // A tied entry in a plain subclass (`-> Self` on the added overload; a
+    // synthesized writer, tied as generated): the clause applies to it
+    // too, decided 2026-12-06.
+    err(
+        "class A\n  def initialize; end\n  def m(x: Int) -> Self = self\nend\nclass B < A\n  def initialize; end\n  def m(x: String) -> Self = self\nend\ndef pk(i: Int) -> Array[[A, Int]] | Array[[B, String]]\n  a: Array[[A, Int]] = [[B.new, 1]]\n  b: Array[[B, String]] = [[B.new, \"s\"]]\n  i == 0 ? a : b\nend\npk(1).each { |t| t[0].m(t[1]) }\n",
+        "which does not take the calls of `A#m(Int)`",
+    );
+    // A tied entry (a generic subclass's overload): the clause refuses
+    // it before the class test, decided 2026-12-06.
+    err("class A\n  def initialize; end\n  def m(x: Int, y: Int) -> String = \"A\" + (x + y).to_s\nend\nclass B[T] < A\n  @v: T\n  def initialize(@v: T); end\n  def m(x: T, y: String) -> String = \"B\" + x.to_s + y\nend\ndef pk(i: Int) -> Array[[A, Int, Int]] | Array[[B[String], String, String]]\n  a: Array[[A, Int, Int]] = [[B.new(\"q\"), 1, 2]]\n  b: Array[[B[String], String, String]] = [[B.new(\"q\"), \"s\", \"t\"]]\n  i == 0 ? a : b\nend\npk(1).each { |t| puts t[0].m(t[1], t[2]) }\npk(0).each { |t| puts t[0].m(t[1], t[2]) }\n", "which does not take the calls of `A#m(Int, Int)`");
 }
 
 #[test]

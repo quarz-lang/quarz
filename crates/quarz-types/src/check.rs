@@ -3694,7 +3694,15 @@ impl Checker {
         self.ambiguous.splice(0..0, kept);
         let mut seen: rustc_hash::FxHashSet<AmbiguousKey> = Default::default();
         for (file, id, d) in std::mem::take(&mut self.ambiguous) {
-            if seen.insert(id) {
+            // (A call whose check reported an error at it already, as one
+            // checked again after its block failed, its receiver unknown
+            // (#1507's review: an `Object` member from that check): its
+            // records judge nothing more.)
+            let reported = self
+                .diagnostics
+                .iter()
+                .any(|(f, x)| *f == file && x.is_error() && x.span == d.span);
+            if !reported && seen.insert(id) {
                 self.diagnostics.push((file, d));
             }
         }
@@ -5871,8 +5879,9 @@ impl Checker {
     /// another method than m (`same_method`) must be one the class test
     /// tells apart from the entry's type, when m is tied to the
     /// instantiation (`tied_to_instantiation`): the relation an explicit
-    /// `is_a?` must satisfy (`untestable`, class-level: `class_only`). What
-    /// is left is then the no parts. A type-parameter member is tested at
+    /// `is_a?` must satisfy (`untestable`, class-level: `class_only`); and,
+    /// tied or not, m must take that member's call (`World::replaces` and
+    /// `World::override_fault`, #1507). What is left is then the no parts. A type-parameter member is tested at
     /// its bound's instantiation of the entry's class; one whose bounds give
     /// none may be anything within them.
     ///
@@ -5937,8 +5946,98 @@ impl Checker {
                 }
             }
             remaining = next;
-            if others.is_empty() || !self.tied_to_instantiation(*em) {
+            if others.is_empty() {
                 continue;
+            }
+            // (#1507, R-type′'s clause, decided 2026-12-06 for every entry:
+            // a member that may be of class `c` and resolved a method `em`
+            // does not replace by dispatch (`same_method`) runs `em` on its
+            // values of `c`, which is right for them only when `em` takes
+            // that member's call: paired by the override relation's rule
+            // (`World::replaces`) and a valid override of it
+            // (`World::override_fault`). Else refused. A tied entry must
+            // also pass the class test below.)
+            let tied = self.tied_to_instantiation(*em);
+            {
+                // (Each side as `c` sees its owner, `Self` as each was
+                // checked: the override pair's decision, `World::override_fault`,
+                // where `em` takes the member's calls at all,
+                // `World::replaces`; the signatures as written when `mj`'s
+                // owner is no ancestor of `c`.)
+                // (`c` with its own type parameters, so that both sides
+                // speak of the same ones: an owner's arguments as `c` sees
+                // them, an extension's own parameters through its target's,
+                // `World::extension_subst`; #1538's review, F3.)
+                let own = self.world.own_args(*c);
+                let seen = |me: &Self, m: MethodId| {
+                    let o = me.world.method(m).owner;
+                    (me.world.ancestors(*c, &own).into_iter()).find(|(a, _)| *a == o)
+                };
+                let subst_of = |me: &Self, m: MethodId, o: ClassId, args: &[Type]| {
+                    let mut sub = me.world.class_subst(o, args);
+                    if let Some(eid) = me.world.method(m).extension {
+                        let ext = &me.world.extensions[eid as usize];
+                        sub.extend(me.world.extension_subst(ext, args));
+                    }
+                    sub
+                };
+                let mut wrong: Vec<(Type, Type, Option<MethodId>, Option<OverrideFault>)> =
+                    Vec::new();
+                for (written, tj, mj) in &others {
+                    let Some(mj) = *mj else {
+                        wrong.push((written.clone(), tj.clone(), None, None));
+                        continue;
+                    };
+                    let self_ty = Type::Class(*c, own.clone());
+                    let mut subst = HashMap::default();
+                    let takes = match seen(self, mj) {
+                        Some((o, args)) => {
+                            subst = subst_of(self, mj, o, &args);
+                            self.world.replaces(*em, mj, o, &args)
+                        }
+                        None => self.world.replaces_seen(
+                            *em,
+                            &HashMap::default(),
+                            mj,
+                            &HashMap::default(),
+                        ),
+                    };
+                    if !takes {
+                        wrong.push((written.clone(), tj.clone(), Some(mj), None));
+                        continue;
+                    }
+                    let mut mine_subst = match seen(self, *em) {
+                        Some((o, args)) => subst_of(self, *em, o, &args),
+                        None => HashMap::default(),
+                    };
+                    // (`mj`'s `Self` as the member's call was checked: the
+                    // member's type; `em`'s, the value's class, `c` or below.)
+                    subst.insert(SELF_PARAM, written.clone());
+                    mine_subst.insert(SELF_PARAM, self_ty);
+                    if let Some(fault) = self.world.override_fault(*em, mj, &subst, &mine_subst) {
+                        wrong.push((written.clone(), tj.clone(), Some(mj), Some(fault)));
+                    }
+                }
+                if wrong.is_empty() && !tied {
+                    continue;
+                }
+                if let Some((written, _, mj, fault)) = wrong.first().cloned() {
+                    let why = fault
+                        .map(|f| format!(": {}", self.world.override_fault_text(&f)))
+                        .unwrap_or_default();
+                    let theirs = match mj {
+                        Some(mj) => format!("`{}`", self.method_label(mj)),
+                        None => "the built-in one".to_string(),
+                    };
+                    let text = format!(
+                    "cannot tell at run time which `{name}` to call: a value of type {} may be a {}, and the run time would call `{}`, which does not take the calls of {theirs}, the method its type calls{why} (give the value one type first)",
+                    self.member_name(&written),
+                    self.world.class(*c).name,
+                    self.method_label(*em),
+                );
+                    self.refuse_table(id, text, span);
+                    return;
+                }
             }
             let left = Type::union_of(others.iter().map(|(_, t, _)| t.clone()).collect());
             // The entry's method runs on a value of class `c` for each
