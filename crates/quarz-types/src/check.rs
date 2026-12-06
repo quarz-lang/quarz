@@ -896,6 +896,8 @@ enum TableUndo {
     NotBuiltin(NodeId),
     /// A node marked in `Output::covering_cases`.
     CoveringCase(NodeId),
+    /// An `&.`'s `Checker::safe_nav_never` entry before a check changed it.
+    SafeNav(NodeId, Option<(u32, Span, bool)>),
     /// A call's `Output::quoted_blocks` entry and `Checker::quoted_seen`
     /// before a check changed them (docs/14 §6).
     Quoted(NodeId, Option<bool>, Option<bool>, Option<(u32, Span)>),
@@ -1375,6 +1377,11 @@ pub struct Checker {
     /// reported once the check ends (`flush_ambiguous`), so that the
     /// order the checks ran in (a union's members) does not matter.
     quoted_conflicts: HashMap<NodeId, (u32, Span)>,
+    /// Whether every check of an `&.` (a union's members, a block checked
+    /// once per type) found a receiver that cannot be nil
+    /// (`safe_nav_may_skip`), with where it is (#1553): an error once the
+    /// check ends (`flush_ambiguous`) only if all of them did.
+    safe_nav_never: HashMap<NodeId, (u32, Span, bool)>,
     /// How many of `world.static_stmts` have been checked (and run):
     /// the extra units of a test run add theirs later.
     static_done: Vec<bool>,
@@ -1629,6 +1636,7 @@ impl Checker {
             static_expr_call: None,
             block_callee: None,
             quoted_conflicts: HashMap::default(),
+            safe_nav_never: HashMap::default(),
             repl_unit: None,
             recording_span: Span::empty(0),
             untestable_memo: Default::default(),
@@ -3561,6 +3569,7 @@ impl Checker {
         self.repl_test_marks = s.repl_test_marks;
         self.quoted_seen.clear();
         self.quoted_conflicts.clear();
+        self.safe_nav_never.clear();
         self.table_journal.clear();
     }
 
@@ -3638,6 +3647,12 @@ impl Checker {
                     match recorded {
                         Some(m) => map.insert(key.0, m),
                         None => map.remove(&key.0),
+                    };
+                }
+                TableUndo::SafeNav(id, before) => {
+                    match before {
+                        Some(e) => self.safe_nav_never.insert(id, e),
+                        None => self.safe_nav_never.remove(&id),
                     };
                 }
                 TableUndo::Quoted(id, blocks, seen, conflict) => {
@@ -3890,6 +3905,21 @@ impl Checker {
             if !reported && seen.insert(id) {
                 self.diagnostics.push((file, d));
             }
+        }
+        // The `&.`s every check of which found a receiver that cannot be
+        // nil (#1553): after the refusals above, which an error at their
+        // span would hide.
+        let mut never: Vec<(u32, Span)> = std::mem::take(&mut self.safe_nav_never)
+            .into_values()
+            .filter_map(|(f, s, never)| never.then_some((f, s)))
+            .collect();
+        never.sort_by_key(|(f, s)| (*f, s.start));
+        for (file, span) in never {
+            self.error_in(
+                file,
+                "`&.` on a receiver that cannot be nil: write `.`",
+                span,
+            );
         }
     }
 
@@ -5707,6 +5737,24 @@ impl Checker {
     fn safe_nav_may_skip(&self, t: &Type) -> bool {
         (self.falsy_part(t).members().iter())
             .any(|m| self.world.is_nil_type(m) || matches!(m, Type::Var(_) | Type::Param(_)))
+    }
+
+    /// An `&.`'s receiver type as this check found it (#1553, decided
+    /// 2026-12-06): whether it may skip (`safe_nav_may_skip`), recorded on
+    /// the node through the journal and ANDed over the checks that are
+    /// kept, so that an `&.` is refused only where every check found a
+    /// receiver that cannot be nil (`flush_ambiguous`). A receiver whose
+    /// check failed (`Nothing`) judges nothing.
+    fn note_safe_nav(&mut self, id: NodeId, span: Span, recv: &Type) -> bool {
+        let may_skip = self.safe_nav_may_skip(recv);
+        if recv.is_nothing() {
+            return may_skip;
+        }
+        let before = self.safe_nav_never.get(&id).copied();
+        self.table_journal.push(TableUndo::SafeNav(id, before));
+        let never = before.is_none_or(|(_, _, n)| n) && !may_skip;
+        self.safe_nav_never.insert(id, (self.env.file, span, never));
+        may_skip
     }
 
     /// Check what an `&.` evaluates after its receiver (`f`): when it may
@@ -11973,10 +12021,7 @@ impl Checker {
                 let rt = self.resolve(&rt);
                 let nil = self.world.builtin.nil;
                 if *safe_nav && !rt.is_nothing() {
-                    safe_nil = self.safe_nav_may_skip(&rt);
-                    if !safe_nil {
-                        self.warning("`&.` on a receiver that is never nil", expr.span);
-                    }
+                    safe_nil = self.note_safe_nav(expr.id, expr.span, &rt);
                     // Always nil: nothing is read or written, nor the value
                     // evaluated.
                     if rt.without_nil(nil).is_nothing() {
@@ -13031,10 +13076,7 @@ impl Checker {
         // Safe navigation: `nil` passes through.
         let (recv_ty, nil_passthrough) = if call.safe_nav {
             let without = recv_ty.without_nil(self.world.builtin.nil);
-            let had_nil = self.safe_nav_may_skip(&recv_ty);
-            if !had_nil {
-                self.warning("`&.` on a receiver that is never nil", expr.span);
-            }
+            let had_nil = self.note_safe_nav(expr.id, expr.span, &recv_ty);
             if without.is_nothing() {
                 // Always nil: the call never happens, nor its arguments
                 // (#1521: what they would assign or narrow does not hold).
