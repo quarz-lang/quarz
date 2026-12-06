@@ -13237,24 +13237,29 @@ impl Checker {
             for (member, vars) in &receiver_members {
                 // (The method the checker resolved for this member: the
                 // union's table where members differ, else the call's.)
-                let method = match &table {
-                    Some(rows) => rows
-                        .iter()
-                        .find(|(t, _)| self.resolve(t) == *member)
-                        .map(|(_, m)| *m),
-                    // (The call's method, where it is this member's; a
-                    // member it is not found on was resolved by name: no
-                    // method, checked as a construction's receiver is.)
-                    None => match self.out.calls.get(&expr.id) {
-                        Some(CallTarget::Method { method })
-                            if (self.world.lookup_methods(member, &call.name).iter())
-                                .any(|(k, _)| k == method) =>
-                        {
-                            Some(*method)
-                        }
-                        _ => None,
-                    },
+                // (A row of the table is this member's by its class: a
+                // block checked once per type records the call each time
+                // with the class object freshened anew, `Task[?3]` for
+                // this check's `Task[?7]`.)
+                let class_of = |t: &Type| match t {
+                    Type::ClassObject(c, _) => Some(*c),
+                    _ => None,
                 };
+                let row = (table.iter().flatten())
+                    .find(|(t, _)| class_of(&self.resolve(t)) == class_of(member))
+                    .map(|(_, m)| *m);
+                // (Else the call's method, where it is this member's; a
+                // member it is not found on was resolved by name: no
+                // method, checked as a construction's receiver is.)
+                let method = row.or_else(|| match self.out.calls.get(&expr.id) {
+                    Some(CallTarget::Method { method })
+                        if (self.world.lookup_methods(member, &call.name).iter())
+                            .any(|(k, _)| k == method) =>
+                    {
+                        Some(*method)
+                    }
+                    _ => None,
+                });
                 self.check_class_object_instantiation(
                     expr.id,
                     expr.span,

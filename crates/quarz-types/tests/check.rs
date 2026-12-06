@@ -6849,6 +6849,11 @@ fn a_class_objects_instantiation_is_checked_at_every_site() {
         errors[0].contains("the type argument for `P` of `Two` is not yet known here, but `Q`'s bound Comparable[P] names it"),
         "{errors:?}"
     );
+    // In a block checked once per type, a call on a class object finds its
+    // method in the call's table by the member's class (each check
+    // freshens the class object anew): `Task.spawn` there is checked as
+    // anywhere (the fixture `threads/symbol_proc_shared.qz`).
+    ok("def pick(i: Int) -> Array[Int] | Array[String]\n  i > 0 ? [1] : [\"a\"]\nend\n[0, 1].each do |i|\n  pick(i).each do |x|\n    t = Task.spawn do\n      1\n    end\n    p t.await\n  end\nend");
     // `!=` where a class-side `==` of an extension answers is `!(a == b)`:
     // the receiver is freshened for the `==` (not kept bare by (b'), which
     // would skip it), and the `==`'s instantiation is checked.
