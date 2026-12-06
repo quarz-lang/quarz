@@ -17,12 +17,6 @@ pub enum ByName {
     Conflict,
     /// No method recorded for an accepted call.
     Unresolved,
-    /// A compound assignment's read (`f.w` in `f.w += 1`) with no method
-    /// recorded (`Output::op_getters`).
-    OpReader,
-    /// A compound assignment's operator on checks that found different
-    /// natives, or by the receiver's type.
-    OpOperator,
     /// A compound assignment's writer with no method recorded.
     OpWriter,
     /// An attribute writer in a multiple assignment (`a.x, b = 1, 2`).
@@ -42,8 +36,6 @@ impl ByName {
             ByName::Dynamic => "dynamic",
             ByName::Conflict => "conflict",
             ByName::Unresolved => "unresolved",
-            ByName::OpReader => "op-reader",
-            ByName::OpOperator => "op-operator",
             ByName::OpWriter => "op-writer",
             ByName::MultiAssignWriter => "multi-assign-writer",
             ByName::MethodRef => "method-ref",

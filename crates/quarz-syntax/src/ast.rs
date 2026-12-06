@@ -103,6 +103,13 @@ pub enum ExprKind {
         target: Box<LValue>,
         op: crate::token::OpAssign,
         value: Box<Expr>,
+        /// The nodes of its reader (`o.w`, `o[i]` read before the
+        /// operator) and of its operator (`+` of `+=`), each a call the
+        /// checker records and the lowering makes on its own, as the
+        /// writer is on the expression's own node (#1517). Allocated for
+        /// every compound assignment, used where the call is made.
+        reader_id: NodeId,
+        op_id: NodeId,
     },
     /// `a, b = ...`, `a, *b = ...`
     MultiAssign {

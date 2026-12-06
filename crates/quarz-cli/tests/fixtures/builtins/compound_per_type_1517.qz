@@ -1,0 +1,68 @@
+# #1517: a compound assignment's reader and operator are calls of their own,
+# each with its table where a block is checked once per type: here `Int`
+# and `Float` members, through an attribute, an index, a local and a field.
+class A
+  var @v: Int = 1
+  def initialize; end
+  def v -> Int = @v
+  def v=(x: Int) -> Int
+    @v = x
+  end
+end
+class B
+  var @v: Float = 1.5
+  def initialize; end
+  def v -> Float = @v
+  def v=(x: Float) -> Float
+    @v = x
+  end
+end
+class Acc
+  var @n: Int = 0
+  def initialize; end
+  def add(x: Int) -> Int
+    @n += x
+    @n
+  end
+end
+def pk(i: Int) -> Array[A] | Array[B] = i > 0 ? [A.new] : [B.new]
+def nums(i: Int) -> Array[Int] | Array[Float] = i > 0 ? [10, 20] : [0.5, 1.5]
+def bi -> Array::Builder[Int]
+  b = Array::Builder[Int].new
+  b << 1
+  b << 2
+  b
+end
+def bf -> Array::Builder[Float]
+  b = Array::Builder[Float].new
+  b << 0.5
+  b
+end
+def bl(i: Int) -> Array[Array::Builder[Int]] | Array[Array::Builder[Float]] = i > 0 ? [bi] : [bf]
+[0, 1].each do |i|
+  pk(i).each do |k|
+    k.v += 1
+    k.v *= 2
+    p(k.v)
+  end
+  xs = nums(i)
+  xs.each do |x|
+    y = x
+    y += 1
+    y -= 0
+    p(y)
+  end
+  bl(i).each do |b|
+    b[0] += 1
+    p(b[0])
+  end
+end
+a = bi
+a[0] += 5
+p(a[0])
+f = bf
+f[0] *= 4
+p(f[0])
+c = Acc.new
+p(c.add(3))
+p(c.add(4))
