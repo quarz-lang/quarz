@@ -3219,6 +3219,14 @@ impl Checker {
                     "`super` assigns the inherited fields after the object may have left {what}: a method running meanwhile may have seen them; call `super` before the object is used"
                 ),
             };
+            // (An assignment written before the place: the code around runs
+            // again, a loop's next round, a `retry`, a block run again,
+            // and reaches it after the leave, #1550.)
+            let place = if l.at.start < l.leave.start {
+                format!("{place}, and the code around runs again, reaching the assignment above after it")
+            } else {
+                place
+            };
             let file = self.env.file;
             self.diagnostics.push((
                 file,
