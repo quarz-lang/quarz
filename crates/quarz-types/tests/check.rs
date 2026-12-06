@@ -686,6 +686,3308 @@ fn the_leave_state_is_part_of_the_checks_flow_state() {
 }
 
 #[test]
+fn the_leave_state_keeps_what_a_rewind_ran() {
+    // #1566's first review: programs main refuses (#1518's walk, its
+    // `left_since`) that the leave state lost where the checker rewinds
+    // its flow state rather than choosing an alternative (a loop's exits,
+    // a `rescue` clause's or an `ensure`'s entry, a block's or a loop's
+    // `next` and `break` paths, an `else` after a `retry`, a later
+    // `case`/`in` arm, a loop's condition), kept by the leave log
+    // (`keep_left_since`). Each is refused, as on main.
+    for src in [
+        // refute1518b/old/d4.qz
+        r##"class C
+  include Shareable
+  @x: Int | String
+  def initialize
+    @x = 10
+    n = 0
+    t: Task[Int]? = nil
+    begin
+      n += 1
+      raise "e" if n < 2
+    rescue
+      t = start
+      Task.sleep(20.ms)
+      retry
+    else
+      @x = "s"
+    end
+    p t&.await
+  end
+  def start -> Task[Int]
+    Task.spawn { go }
+  end
+  def go -> Int
+    if @x.is_a?(Int)
+      Task.sleep(60.ms)
+      @x + 1
+    else
+      0
+    end
+  end
+end
+C.new
+puts "ok"
+"##,
+        // refute1518c/m/c3/ens_break2.qz
+        r##"class Reg
+  var @o: C? = nil
+  def add(o: C) -> Void
+    @o = o
+  end
+  def addo(o: Object) -> Void
+    if o.is_a?(C)
+      @o = o
+    end
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+end
+class H
+  def run(&: () -> Void) -> Void = yield
+  def keep(&blk: () -> Void) -> Void
+  end
+end
+
+class C
+  @a: Int | String
+  var @v: Int = 0
+  def initialize(r: Reg)
+    @a = 10
+    i = 0
+    while i < 2
+      begin
+        break if i == 1
+        i += 1
+      ensure
+        leak(r)
+      end
+    end
+    r.go { @a = "s" }
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts "STALE" unless @a.is_a?(Int)
+      puts @a + 1
+    end
+  end
+  def helper -> Int = 1
+  def leak(r: Reg) -> Bool
+    r.add(self)
+    true
+  end
+  def boom(r: Reg) -> Nothing
+    r.add(self)
+    raise "e"
+  end
+end
+C.new(Reg.new)
+puts "ok"
+"##,
+        // refute1518c/m/c3/ens_raise_in.qz
+        r##"class Reg
+  var @o: C? = nil
+  def add(o: C) -> Void
+    @o = o
+  end
+  def addo(o: Object) -> Void
+    if o.is_a?(C)
+      @o = o
+    end
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+end
+class H
+  def run(&: () -> Void) -> Void = yield
+  def keep(&blk: () -> Void) -> Void
+  end
+end
+
+class C
+  @a: Int | String
+  var @v: Int = 0
+  def initialize(r: Reg)
+    @a = 10
+    begin
+      begin
+        raise "x"
+      ensure
+        leak(r)
+      end
+    rescue
+      nil
+    end
+    r.go { @a = "s" }
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts "STALE" unless @a.is_a?(Int)
+      puts @a + 1
+    end
+  end
+  def helper -> Int = 1
+  def leak(r: Reg) -> Bool
+    r.add(self)
+    true
+  end
+  def boom(r: Reg) -> Nothing
+    r.add(self)
+    raise "e"
+  end
+end
+C.new(Reg.new)
+puts "ok"
+"##,
+        // refute1518c/m/c3/loop_in_blk.qz
+        r##"class Reg
+  var @o: C? = nil
+  def add(o: C) -> Void
+    @o = o
+  end
+  def addo(o: Object) -> Void
+    if o.is_a?(C)
+      @o = o
+    end
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+end
+class H
+  def run(&: () -> Void) -> Void = yield
+  def keep(&blk: () -> Void) -> Void
+  end
+end
+
+class C
+  @a: Int | String
+  var @v: Int = 0
+  def initialize(r: Reg)
+    @a = 10
+    [1, 2].each do |i|
+      @a = "s" if i == 2
+      j = 0
+      while j < 1
+        leak(r)
+        j += 1
+      end
+    end
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts "STALE" unless @a.is_a?(Int)
+      puts @a + 1
+    end
+  end
+  def helper -> Int = 1
+  def leak(r: Reg) -> Bool
+    r.add(self)
+    true
+  end
+  def boom(r: Reg) -> Nothing
+    r.add(self)
+    raise "e"
+  end
+end
+C.new(Reg.new)
+puts "ok"
+"##,
+        // refute1518c/m/c3/nested_loops.qz
+        r##"class Reg
+  var @o: C? = nil
+  def add(o: C) -> Void
+    @o = o
+  end
+  def addo(o: Object) -> Void
+    if o.is_a?(C)
+      @o = o
+    end
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+end
+class H
+  def run(&: () -> Void) -> Void = yield
+  def keep(&blk: () -> Void) -> Void
+  end
+end
+
+class C
+  @a: Int | String
+  var @v: Int = 0
+  def initialize(r: Reg)
+    @a = 10
+    i = 0
+    while i < 2
+      @a = "s" if i == 1
+      j = 0
+      while j < 1
+        leak(r)
+        j += 1
+      end
+      i += 1
+    end
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts "STALE" unless @a.is_a?(Int)
+      puts @a + 1
+    end
+  end
+  def helper -> Int = 1
+  def leak(r: Reg) -> Bool
+    r.add(self)
+    true
+  end
+  def boom(r: Reg) -> Nothing
+    r.add(self)
+    raise "e"
+  end
+end
+C.new(Reg.new)
+puts "ok"
+"##,
+        // refute1518/m/m1_13.qz
+        r##"class H
+  def run(&: () -> Void) -> Void = yield
+  def twice(&: (Int) -> Void) -> Void
+    yield 0
+    yield 1
+  end
+  def keep(&blk: () -> Int) -> Int = 1
+  def take(f: () -> Int) -> Int = 1
+end
+class C
+  @x: Int | String
+  var @v: Int
+  def initialize(c: Bool, h: H)
+    @v = 0
+    @x = 10
+    begin
+      @v = 1
+    ensure
+      helper
+    end
+    @x = "s"
+  end
+  def helper -> Int = 1
+  def self.helper -> Int = 2
+  def other(o: Object) -> Int = 1
+  def at_once(&: () -> Int) -> Int = yield
+  attr_reader :v
+end
+C.new(true, H.new)
+puts "ok"
+"##,
+        // refute1518/m/m1_51.qz
+        r##"class H
+  def run(&: () -> Void) -> Void = yield
+  def twice(&: (Int) -> Void) -> Void
+    yield 0
+    yield 1
+  end
+  def keep(&blk: () -> Int) -> Int = 1
+  def take(f: () -> Int) -> Int = 1
+end
+class C
+  @x: Int | String
+  var @v: Int
+  def initialize(c: Bool, h: H)
+    @v = 0
+    @x = 10
+    i = 0
+    while i < 2
+      i += 1
+      begin
+        @x = "s"
+      ensure
+        helper
+      end
+    end
+  end
+  def helper -> Int = 1
+  def self.helper -> Int = 2
+  def other(o: Object) -> Int = 1
+  def at_once(&: () -> Int) -> Int = yield
+  attr_reader :v
+end
+C.new(true, H.new)
+puts "ok"
+"##,
+        // refute1518/m/m2_11.qz
+        r##"class H
+  def run(&: () -> Void) -> Void = yield
+  def twice(&: (Int) -> Void) -> Void
+    yield 0
+    yield 1
+  end
+  def keep(&blk: () -> Int) -> Int = 1
+  def take(f: () -> Int) -> Int = 1
+end
+class C
+  @x: Int | String
+  var @v: Int
+  def initialize(c: Bool, h: H)
+    @v = 0
+    @x = 10
+    n = 0
+    begin
+      n += 1
+      raise "e" if n < 3
+    rescue
+      helper
+      retry
+    else
+      @x = "s"
+    end
+  end
+  def helper -> Int = 1
+  def self.helper -> Int = 2
+  def other(o: Object) -> Int = 1
+  def at_once(&: () -> Int) -> Int = yield
+  attr_reader :v
+end
+C.new(true, H.new)
+puts "ok"
+"##,
+        // refute1518/m/m2_6.qz
+        r##"class H
+  def run(&: () -> Void) -> Void = yield
+  def twice(&: (Int) -> Void) -> Void
+    yield 0
+    yield 1
+  end
+  def keep(&blk: () -> Int) -> Int = 1
+  def take(f: () -> Int) -> Int = 1
+end
+class C
+  @x: Int | String
+  var @v: Int
+  def initialize(c: Bool, h: H)
+    @v = 0
+    @x = 10
+    n = 0
+    begin
+      n += 1
+      raise "e" if n < 3
+    rescue
+      begin
+        @x = "s"
+      ensure
+        helper
+      end
+      retry
+    end
+  end
+  def helper -> Int = 1
+  def self.helper -> Int = 2
+  def other(o: Object) -> Int = 1
+  def at_once(&: () -> Int) -> Int = yield
+  attr_reader :v
+end
+C.new(true, H.new)
+puts "ok"
+"##,
+        // refute1518/p/d4.qz
+        r##"class C
+  include Shareable
+  @x: Int | String
+  def initialize
+    @x = 10
+    n = 0
+    t: Task[Int]? = nil
+    begin
+      n += 1
+      raise "e" if n < 2
+    rescue
+      t = start
+      Task.sleep(20.ms)
+      retry
+    else
+      @x = "s"
+    end
+    p t&.await
+  end
+  def start -> Task[Int]
+    Task.spawn { go }
+  end
+  def go -> Int
+    if @x.is_a?(Int)
+      Task.sleep(60.ms)
+      @x + 1
+    else
+      0
+    end
+  end
+end
+C.new
+puts "ok"
+"##,
+        // refute1566/a/j_eachbreak.qz
+        r##"def fn_true -> Bool = true
+class G
+  def get(o: C) -> Int
+    o.reg.add(o)
+    1
+  end
+end
+class Reg
+  var @o: C? = nil
+  var @fs: Array[() -> Void] = []
+  var @n: Int = 0
+  def add(o: C) -> Void
+    @o = o
+  end
+  def addb(o: C) -> Bool
+    @o = o
+    true
+  end
+  def addi(o: C) -> Int
+    @o = o
+    0
+  end
+  def t -> Bool = true
+  def f -> Bool = false
+  def i -> Int = 1
+  def once -> Bool
+    @n += 1
+    @n < 3
+  end
+  def boom -> Void
+    raise "boom" if @n < 2
+  end
+  def bump -> Void
+    @n += 1
+  end
+  def nilr -> Reg? = nil
+  def two(a: Bool, b: Bool) -> Void
+  end
+  def keep(f: () -> Void) -> Void
+    @fs = @fs.push(f)
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+  def gob(&: () -> Void) -> Bool
+    go { yield }
+    true
+  end
+  def twice(&: () -> Void) -> Void
+    yield
+    yield
+  end
+  def ov(&blk: () -> Void) -> Void
+    yield
+  end
+  def ov(f: () -> Int) -> Void
+    @fs = @fs.push(-> { f.call; nil })
+  end
+end
+class C
+  @a: Int | String
+  @reg: Reg
+  def reg -> Reg = @reg
+  def initialize(r: Reg)
+    @reg = r
+    @a = 10
+    [1].each do |i|
+     if r.t
+      r.add(self)
+      break
+     end
+    end
+    r.go { @a = "s" }
+  end
+  def leak -> Bool
+    @reg.add(self)
+    true
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts @a + 1
+    end
+  end
+  def self.reg(o: C) -> Void
+    o.reg.add(o)
+  end
+end
+C.new(Reg.new)
+puts "ok"
+"##,
+        // refute1566/a/j_ensure.qz
+        r##"def fn_true -> Bool = true
+class G
+  def get(o: C) -> Int
+    o.reg.add(o)
+    1
+  end
+end
+class Reg
+  var @o: C? = nil
+  var @fs: Array[() -> Void] = []
+  var @n: Int = 0
+  def add(o: C) -> Void
+    @o = o
+  end
+  def addb(o: C) -> Bool
+    @o = o
+    true
+  end
+  def addi(o: C) -> Int
+    @o = o
+    0
+  end
+  def t -> Bool = true
+  def f -> Bool = false
+  def i -> Int = 1
+  def once -> Bool
+    @n += 1
+    @n < 3
+  end
+  def boom -> Void
+    raise "boom" if @n < 2
+  end
+  def bump -> Void
+    @n += 1
+  end
+  def nilr -> Reg? = nil
+  def two(a: Bool, b: Bool) -> Void
+  end
+  def keep(f: () -> Void) -> Void
+    @fs = @fs.push(f)
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+  def gob(&: () -> Void) -> Bool
+    go { yield }
+    true
+  end
+  def twice(&: () -> Void) -> Void
+    yield
+    yield
+  end
+  def ov(&blk: () -> Void) -> Void
+    yield
+  end
+  def ov(f: () -> Int) -> Void
+    @fs = @fs.push(-> { f.call; nil })
+  end
+end
+class C
+  @a: Int | String
+  @reg: Reg
+  def reg -> Reg = @reg
+  def initialize(r: Reg)
+    @reg = r
+    @a = 10
+    begin
+     r.t
+    ensure
+     r.add(self)
+    end
+    r.go { @a = "s" }
+  end
+  def leak -> Bool
+    @reg.add(self)
+    true
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts @a + 1
+    end
+  end
+  def self.reg(o: C) -> Void
+    o.reg.add(o)
+  end
+end
+C.new(Reg.new)
+puts "ok"
+"##,
+        // refute1566/a/j_loopbreak2.qz
+        r##"def fn_true -> Bool = true
+class G
+  def get(o: C) -> Int
+    o.reg.add(o)
+    1
+  end
+end
+class Reg
+  var @o: C? = nil
+  var @fs: Array[() -> Void] = []
+  var @n: Int = 0
+  def add(o: C) -> Void
+    @o = o
+  end
+  def addb(o: C) -> Bool
+    @o = o
+    true
+  end
+  def addi(o: C) -> Int
+    @o = o
+    0
+  end
+  def t -> Bool = true
+  def f -> Bool = false
+  def i -> Int = 1
+  def once -> Bool
+    @n += 1
+    @n < 3
+  end
+  def boom -> Void
+    raise "boom" if @n < 2
+  end
+  def bump -> Void
+    @n += 1
+  end
+  def nilr -> Reg? = nil
+  def two(a: Bool, b: Bool) -> Void
+  end
+  def keep(f: () -> Void) -> Void
+    @fs = @fs.push(f)
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+  def gob(&: () -> Void) -> Bool
+    go { yield }
+    true
+  end
+  def twice(&: () -> Void) -> Void
+    yield
+    yield
+  end
+  def ov(&blk: () -> Void) -> Void
+    yield
+  end
+  def ov(f: () -> Int) -> Void
+    @fs = @fs.push(-> { f.call; nil })
+  end
+end
+class C
+  @a: Int | String
+  @reg: Reg
+  def reg -> Reg = @reg
+  def initialize(r: Reg)
+    @reg = r
+    @a = 10
+    loop do
+     if r.t
+      r.add(self)
+      break
+     end
+    end
+    r.go { @a = "s" }
+  end
+  def leak -> Bool
+    @reg.add(self)
+    true
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts @a + 1
+    end
+  end
+  def self.reg(o: C) -> Void
+    o.reg.add(o)
+  end
+end
+C.new(Reg.new)
+puts "ok"
+"##,
+        // refute1566/a/j_nestedloop.qz
+        r##"def fn_true -> Bool = true
+class G
+  def get(o: C) -> Int
+    o.reg.add(o)
+    1
+  end
+end
+class Reg
+  var @o: C? = nil
+  var @fs: Array[() -> Void] = []
+  var @n: Int = 0
+  def add(o: C) -> Void
+    @o = o
+  end
+  def addb(o: C) -> Bool
+    @o = o
+    true
+  end
+  def addi(o: C) -> Int
+    @o = o
+    0
+  end
+  def t -> Bool = true
+  def f -> Bool = false
+  def i -> Int = 1
+  def once -> Bool
+    @n += 1
+    @n < 3
+  end
+  def boom -> Void
+    raise "boom" if @n < 2
+  end
+  def bump -> Void
+    @n += 1
+  end
+  def nilr -> Reg? = nil
+  def two(a: Bool, b: Bool) -> Void
+  end
+  def keep(f: () -> Void) -> Void
+    @fs = @fs.push(f)
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+  def gob(&: () -> Void) -> Bool
+    go { yield }
+    true
+  end
+  def twice(&: () -> Void) -> Void
+    yield
+    yield
+  end
+  def ov(&blk: () -> Void) -> Void
+    yield
+  end
+  def ov(f: () -> Int) -> Void
+    @fs = @fs.push(-> { f.call; nil })
+  end
+end
+class C
+  @a: Int | String
+  @reg: Reg
+  def reg -> Reg = @reg
+  def initialize(r: Reg)
+    @reg = r
+    @a = 10
+    for i in [1] do
+     [1].each { |j| while r.once
+     r.add(self)
+     end }
+    end
+    r.go { @a = "s" }
+  end
+  def leak -> Bool
+    @reg.add(self)
+    true
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts @a + 1
+    end
+  end
+  def self.reg(o: C) -> Void
+    o.reg.add(o)
+  end
+end
+C.new(Reg.new)
+puts "ok"
+"##,
+        // refute1566/a/j_whilenext.qz
+        r##"def fn_true -> Bool = true
+class G
+  def get(o: C) -> Int
+    o.reg.add(o)
+    1
+  end
+end
+class Reg
+  var @o: C? = nil
+  var @fs: Array[() -> Void] = []
+  var @n: Int = 0
+  def add(o: C) -> Void
+    @o = o
+  end
+  def addb(o: C) -> Bool
+    @o = o
+    true
+  end
+  def addi(o: C) -> Int
+    @o = o
+    0
+  end
+  def t -> Bool = true
+  def f -> Bool = false
+  def i -> Int = 1
+  def once -> Bool
+    @n += 1
+    @n < 3
+  end
+  def boom -> Void
+    raise "boom" if @n < 2
+  end
+  def bump -> Void
+    @n += 1
+  end
+  def nilr -> Reg? = nil
+  def two(a: Bool, b: Bool) -> Void
+  end
+  def keep(f: () -> Void) -> Void
+    @fs = @fs.push(f)
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+  def gob(&: () -> Void) -> Bool
+    go { yield }
+    true
+  end
+  def twice(&: () -> Void) -> Void
+    yield
+    yield
+  end
+  def ov(&blk: () -> Void) -> Void
+    yield
+  end
+  def ov(f: () -> Int) -> Void
+    @fs = @fs.push(-> { f.call; nil })
+  end
+end
+class C
+  @a: Int | String
+  @reg: Reg
+  def reg -> Reg = @reg
+  def initialize(r: Reg)
+    @reg = r
+    @a = 10
+    k = 0
+    while k < 2
+     k += 1
+     next if r.addb(self)
+    end
+    r.go { @a = "s" }
+  end
+  def leak -> Bool
+    @reg.add(self)
+    true
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts @a + 1
+    end
+  end
+  def self.reg(o: C) -> Void
+    o.reg.add(o)
+  end
+end
+C.new(Reg.new)
+puts "ok"
+"##,
+        // refute1566/a/j_while.qz
+        r##"def fn_true -> Bool = true
+class G
+  def get(o: C) -> Int
+    o.reg.add(o)
+    1
+  end
+end
+class Reg
+  var @o: C? = nil
+  var @fs: Array[() -> Void] = []
+  var @n: Int = 0
+  def add(o: C) -> Void
+    @o = o
+  end
+  def addb(o: C) -> Bool
+    @o = o
+    true
+  end
+  def addi(o: C) -> Int
+    @o = o
+    0
+  end
+  def t -> Bool = true
+  def f -> Bool = false
+  def i -> Int = 1
+  def once -> Bool
+    @n += 1
+    @n < 3
+  end
+  def boom -> Void
+    raise "boom" if @n < 2
+  end
+  def bump -> Void
+    @n += 1
+  end
+  def nilr -> Reg? = nil
+  def two(a: Bool, b: Bool) -> Void
+  end
+  def keep(f: () -> Void) -> Void
+    @fs = @fs.push(f)
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+  def gob(&: () -> Void) -> Bool
+    go { yield }
+    true
+  end
+  def twice(&: () -> Void) -> Void
+    yield
+    yield
+  end
+  def ov(&blk: () -> Void) -> Void
+    yield
+  end
+  def ov(f: () -> Int) -> Void
+    @fs = @fs.push(-> { f.call; nil })
+  end
+end
+class C
+  @a: Int | String
+  @reg: Reg
+  def reg -> Reg = @reg
+  def initialize(r: Reg)
+    @reg = r
+    @a = 10
+    while r.once
+     r.add(self)
+    end
+    r.go { @a = "s" }
+  end
+  def leak -> Bool
+    @reg.add(self)
+    true
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts @a + 1
+    end
+  end
+  def self.reg(o: C) -> Void
+    o.reg.add(o)
+  end
+end
+C.new(Reg.new)
+puts "ok"
+"##,
+        // refute1566/a/p_ensureloop.qz
+        r##"def fn_true -> Bool = true
+class G
+  def get(o: C) -> Int
+    o.reg.add(o)
+    1
+  end
+end
+class Reg
+  var @o: C? = nil
+  var @fs: Array[() -> Void] = []
+  var @n: Int = 0
+  def add(o: C) -> Void
+    @o = o
+  end
+  def addb(o: C) -> Bool
+    @o = o
+    true
+  end
+  def addi(o: C) -> Int
+    @o = o
+    0
+  end
+  def t -> Bool = true
+  def f -> Bool = false
+  def i -> Int = 1
+  def once -> Bool
+    @n += 1
+    @n < 3
+  end
+  def boom -> Void
+    raise "boom" if @n < 2
+  end
+  def bump -> Void
+    @n += 1
+  end
+  def nilr -> Reg? = nil
+  def two(a: Bool, b: Bool) -> Void
+  end
+  def keep(f: () -> Void) -> Void
+    @fs = @fs.push(f)
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+  def gob(&: () -> Void) -> Bool
+    go { yield }
+    true
+  end
+  def twice(&: () -> Void) -> Void
+    yield
+    yield
+  end
+  def ov(&blk: () -> Void) -> Void
+    yield
+  end
+  def ov(f: () -> Int) -> Void
+    @fs = @fs.push(-> { f.call; nil })
+  end
+end
+class C
+  @a: Int | String
+  @reg: Reg
+  def reg -> Reg = @reg
+  def initialize(r: Reg)
+    @reg = r
+    @a = 10
+    [10, "s", 10].each do |v|
+     begin
+      r.go { @a = v }
+     ensure
+      r.add(self)
+     end
+    end
+  end
+  def leak -> Bool
+    @reg.add(self)
+    true
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts @a + 1
+    end
+  end
+  def self.reg(o: C) -> Void
+    o.reg.add(o)
+  end
+end
+C.new(Reg.new)
+puts "ok"
+"##,
+        // refute1566/a/p_innerleak.qz
+        r##"def fn_true -> Bool = true
+class G
+  def get(o: C) -> Int
+    o.reg.add(o)
+    1
+  end
+end
+class Reg
+  var @o: C? = nil
+  var @fs: Array[() -> Void] = []
+  var @n: Int = 0
+  def add(o: C) -> Void
+    @o = o
+  end
+  def addb(o: C) -> Bool
+    @o = o
+    true
+  end
+  def addi(o: C) -> Int
+    @o = o
+    0
+  end
+  def t -> Bool = true
+  def f -> Bool = false
+  def i -> Int = 1
+  def once -> Bool
+    @n += 1
+    @n < 3
+  end
+  def boom -> Void
+    raise "boom" if @n < 2
+  end
+  def bump -> Void
+    @n += 1
+  end
+  def nilr -> Reg? = nil
+  def two(a: Bool, b: Bool) -> Void
+  end
+  def keep(f: () -> Void) -> Void
+    @fs = @fs.push(f)
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+  def gob(&: () -> Void) -> Bool
+    go { yield }
+    true
+  end
+  def twice(&: () -> Void) -> Void
+    yield
+    yield
+  end
+  def ov(&blk: () -> Void) -> Void
+    yield
+  end
+  def ov(f: () -> Int) -> Void
+    @fs = @fs.push(-> { f.call; nil })
+  end
+end
+class C
+  @a: Int | String
+  @reg: Reg
+  def reg -> Reg = @reg
+  def initialize(r: Reg)
+    @reg = r
+    @a = 10
+    [10, "s", 10].each do |v|
+     r.go { @a = v }
+     while r.once
+      r.add(self)
+     end
+    end
+  end
+  def leak -> Bool
+    @reg.add(self)
+    true
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts @a + 1
+    end
+  end
+  def self.reg(o: C) -> Void
+    o.reg.add(o)
+  end
+end
+C.new(Reg.new)
+puts "ok"
+"##,
+        // refute1566/a/p_retryensure.qz
+        r##"def fn_true -> Bool = true
+class G
+  def get(o: C) -> Int
+    o.reg.add(o)
+    1
+  end
+end
+class Reg
+  var @o: C? = nil
+  var @fs: Array[() -> Void] = []
+  var @n: Int = 0
+  def add(o: C) -> Void
+    @o = o
+  end
+  def addb(o: C) -> Bool
+    @o = o
+    true
+  end
+  def addi(o: C) -> Int
+    @o = o
+    0
+  end
+  def t -> Bool = true
+  def f -> Bool = false
+  def i -> Int = 1
+  def once -> Bool
+    @n += 1
+    @n < 3
+  end
+  def boom -> Void
+    raise "boom" if @n < 2
+  end
+  def bump -> Void
+    @n += 1
+  end
+  def nilr -> Reg? = nil
+  def two(a: Bool, b: Bool) -> Void
+  end
+  def keep(f: () -> Void) -> Void
+    @fs = @fs.push(f)
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+  def gob(&: () -> Void) -> Bool
+    go { yield }
+    true
+  end
+  def twice(&: () -> Void) -> Void
+    yield
+    yield
+  end
+  def ov(&blk: () -> Void) -> Void
+    yield
+  end
+  def ov(f: () -> Int) -> Void
+    @fs = @fs.push(-> { f.call; nil })
+  end
+end
+class C
+  @a: Int | String
+  @reg: Reg
+  def reg -> Reg = @reg
+  def initialize(r: Reg)
+    @reg = r
+    @a = 10
+    k = 0
+    begin
+     begin
+      k += 1
+      r.go { @a = (k == 1 ? 10 : "s") }
+      raise "x" if k < 2
+     ensure
+      r.add(self)
+     end
+    rescue
+     retry
+    end
+  end
+  def leak -> Bool
+    @reg.add(self)
+    true
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts @a + 1
+    end
+  end
+  def self.reg(o: C) -> Void
+    o.reg.add(o)
+  end
+end
+C.new(Reg.new)
+puts "ok"
+"##,
+        // refute1566/a/p_retrynested.qz
+        r##"def fn_true -> Bool = true
+class G
+  def get(o: C) -> Int
+    o.reg.add(o)
+    1
+  end
+end
+class Reg
+  var @o: C? = nil
+  var @fs: Array[() -> Void] = []
+  var @n: Int = 0
+  def add(o: C) -> Void
+    @o = o
+  end
+  def addb(o: C) -> Bool
+    @o = o
+    true
+  end
+  def addi(o: C) -> Int
+    @o = o
+    0
+  end
+  def t -> Bool = true
+  def f -> Bool = false
+  def i -> Int = 1
+  def once -> Bool
+    @n += 1
+    @n < 3
+  end
+  def boom -> Void
+    raise "boom" if @n < 2
+  end
+  def bump -> Void
+    @n += 1
+  end
+  def nilr -> Reg? = nil
+  def two(a: Bool, b: Bool) -> Void
+  end
+  def keep(f: () -> Void) -> Void
+    @fs = @fs.push(f)
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+  def gob(&: () -> Void) -> Bool
+    go { yield }
+    true
+  end
+  def twice(&: () -> Void) -> Void
+    yield
+    yield
+  end
+  def ov(&blk: () -> Void) -> Void
+    yield
+  end
+  def ov(f: () -> Int) -> Void
+    @fs = @fs.push(-> { f.call; nil })
+  end
+end
+class C
+  @a: Int | String
+  @reg: Reg
+  def reg -> Reg = @reg
+  def initialize(r: Reg)
+    @reg = r
+    @a = 10
+    k = 0
+    begin
+     k += 1
+     r.go { @a = (k == 1 ? 10 : "s") }
+     begin
+      raise "x" if k < 2
+     rescue
+      r.add(self)
+      raise "y"
+     end
+    rescue
+     retry
+    end
+  end
+  def leak -> Bool
+    @reg.add(self)
+    true
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts @a + 1
+    end
+  end
+  def self.reg(o: C) -> Void
+    o.reg.add(o)
+  end
+end
+C.new(Reg.new)
+puts "ok"
+"##,
+        // refute1566/a/p_whilecondasg.qz
+        r##"def fn_true -> Bool = true
+class G
+  def get(o: C) -> Int
+    o.reg.add(o)
+    1
+  end
+end
+class Reg
+  var @o: C? = nil
+  var @fs: Array[() -> Void] = []
+  var @n: Int = 0
+  def add(o: C) -> Void
+    @o = o
+  end
+  def addb(o: C) -> Bool
+    @o = o
+    true
+  end
+  def addi(o: C) -> Int
+    @o = o
+    0
+  end
+  def t -> Bool = true
+  def f -> Bool = false
+  def i -> Int = 1
+  def once -> Bool
+    @n += 1
+    @n < 3
+  end
+  def boom -> Void
+    raise "boom" if @n < 2
+  end
+  def bump -> Void
+    @n += 1
+  end
+  def nilr -> Reg? = nil
+  def two(a: Bool, b: Bool) -> Void
+  end
+  def keep(f: () -> Void) -> Void
+    @fs = @fs.push(f)
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+  def gob(&: () -> Void) -> Bool
+    go { yield }
+    true
+  end
+  def twice(&: () -> Void) -> Void
+    yield
+    yield
+  end
+  def ov(&blk: () -> Void) -> Void
+    yield
+  end
+  def ov(f: () -> Int) -> Void
+    @fs = @fs.push(-> { f.call; nil })
+  end
+end
+class C
+  @a: Int | String
+  @reg: Reg
+  def reg -> Reg = @reg
+  def initialize(r: Reg)
+    @reg = r
+    @a = 10
+    k = 0
+    while r.gob { @a = (k == 0 ? 10 : "s") } && k < 2
+     k += 1
+     r.add(self)
+    end
+  end
+  def leak -> Bool
+    @reg.add(self)
+    true
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts @a + 1
+    end
+  end
+  def self.reg(o: C) -> Void
+    o.reg.add(o)
+  end
+end
+C.new(Reg.new)
+puts "ok"
+"##,
+        // refute1566/b/d_condasg_while.qz
+        r##"def fn_true -> Bool = true
+class G
+  def get(o: C) -> Int
+    o.reg.add(o)
+    1
+  end
+end
+class Reg
+  var @o: C? = nil
+  var @fs: Array[() -> Void] = []
+  var @n: Int = 0
+  def add(o: C) -> Void
+    @o = o
+  end
+  def addb(o: C) -> Bool
+    @o = o
+    true
+  end
+  def addi(o: C) -> Int
+    @o = o
+    0
+  end
+  def t -> Bool = true
+  def f -> Bool = false
+  def i -> Int = 1
+  def once -> Bool
+    @n += 1
+    @n < 3
+  end
+  def boom -> Void
+    raise "boom" if @n < 2
+  end
+  def bump -> Void
+    @n += 1
+  end
+  def nilr -> Reg? = nil
+  def two(a: Bool, b: Bool) -> Void
+  end
+  def keep(f: () -> Void) -> Void
+    @fs = @fs.push(f)
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+  def gob(&: () -> Void) -> Bool
+    go { yield }
+    true
+  end
+  def twice(&: () -> Void) -> Void
+    yield
+    yield
+  end
+  def ov(&blk: () -> Void) -> Void
+    yield
+  end
+  def ov(f: () -> Int) -> Void
+    @fs = @fs.push(-> { f.call; nil })
+  end
+end
+class C
+  @a: Int | String
+  @reg: Reg
+  def reg -> Reg = @reg
+  def initialize(r: Reg)
+    @reg = r
+    @a = 10
+    k = 0
+    while (@a = (k == 0 ? 10 : "s")).is_a?(Int) || k < 3
+     k += 1
+     r.add(self)
+     r.go { nil }
+    end
+  end
+  def leak -> Bool
+    @reg.add(self)
+    true
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts @a + 1
+    end
+  end
+  def self.reg(o: C) -> Void
+    o.reg.add(o)
+  end
+end
+C.new(Reg.new)
+puts "ok"
+"##,
+        // refute1566/b/d_dowhile.qz
+        r##"def fn_true -> Bool = true
+class G
+  def get(o: C) -> Int
+    o.reg.add(o)
+    1
+  end
+end
+class Reg
+  var @o: C? = nil
+  var @fs: Array[() -> Void] = []
+  var @n: Int = 0
+  def add(o: C) -> Void
+    @o = o
+  end
+  def addb(o: C) -> Bool
+    @o = o
+    true
+  end
+  def addi(o: C) -> Int
+    @o = o
+    0
+  end
+  def t -> Bool = true
+  def f -> Bool = false
+  def i -> Int = 1
+  def once -> Bool
+    @n += 1
+    @n < 3
+  end
+  def boom -> Void
+    raise "boom" if @n < 2
+  end
+  def bump -> Void
+    @n += 1
+  end
+  def nilr -> Reg? = nil
+  def two(a: Bool, b: Bool) -> Void
+  end
+  def keep(f: () -> Void) -> Void
+    @fs = @fs.push(f)
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+  def gob(&: () -> Void) -> Bool
+    go { yield }
+    true
+  end
+  def twice(&: () -> Void) -> Void
+    yield
+    yield
+  end
+  def ov(&blk: () -> Void) -> Void
+    yield
+  end
+  def ov(f: () -> Int) -> Void
+    @fs = @fs.push(-> { f.call; nil })
+  end
+end
+class C
+  @a: Int | String
+  @reg: Reg
+  def reg -> Reg = @reg
+  def initialize(r: Reg)
+    @reg = r
+    @a = 10
+    begin
+     r.add(self)
+    end while r.f
+    r.go { @a = "s" }
+  end
+  def leak -> Bool
+    @reg.add(self)
+    true
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts @a + 1
+    end
+  end
+  def self.reg(o: C) -> Void
+    o.reg.add(o)
+  end
+end
+C.new(Reg.new)
+puts "ok"
+"##,
+        // refute1566/b/d_eachnextafter.qz
+        r##"def fn_true -> Bool = true
+class G
+  def get(o: C) -> Int
+    o.reg.add(o)
+    1
+  end
+end
+class Reg
+  var @o: C? = nil
+  var @fs: Array[() -> Void] = []
+  var @n: Int = 0
+  def add(o: C) -> Void
+    @o = o
+  end
+  def addb(o: C) -> Bool
+    @o = o
+    true
+  end
+  def addi(o: C) -> Int
+    @o = o
+    0
+  end
+  def t -> Bool = true
+  def f -> Bool = false
+  def i -> Int = 1
+  def once -> Bool
+    @n += 1
+    @n < 3
+  end
+  def boom -> Void
+    raise "boom" if @n < 2
+  end
+  def bump -> Void
+    @n += 1
+  end
+  def nilr -> Reg? = nil
+  def two(a: Bool, b: Bool) -> Void
+  end
+  def keep(f: () -> Void) -> Void
+    @fs = @fs.push(f)
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+  def gob(&: () -> Void) -> Bool
+    go { yield }
+    true
+  end
+  def twice(&: () -> Void) -> Void
+    yield
+    yield
+  end
+  def ov(&blk: () -> Void) -> Void
+    yield
+  end
+  def ov(f: () -> Int) -> Void
+    @fs = @fs.push(-> { f.call; nil })
+  end
+end
+class C
+  @a: Int | String
+  @reg: Reg
+  def reg -> Reg = @reg
+  def initialize(r: Reg)
+    @reg = r
+    @a = 10
+    [1].each do |v|
+     if r.t
+      r.add(self)
+      next
+     end
+     r.t
+    end
+    r.go { @a = "s" }
+  end
+  def leak -> Bool
+    @reg.add(self)
+    true
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts @a + 1
+    end
+  end
+  def self.reg(o: C) -> Void
+    o.reg.add(o)
+  end
+end
+C.new(Reg.new)
+puts "ok"
+"##,
+        // refute1566/b/d_eachnext.qz
+        r##"def fn_true -> Bool = true
+class G
+  def get(o: C) -> Int
+    o.reg.add(o)
+    1
+  end
+end
+class Reg
+  var @o: C? = nil
+  var @fs: Array[() -> Void] = []
+  var @n: Int = 0
+  def add(o: C) -> Void
+    @o = o
+  end
+  def addb(o: C) -> Bool
+    @o = o
+    true
+  end
+  def addi(o: C) -> Int
+    @o = o
+    0
+  end
+  def t -> Bool = true
+  def f -> Bool = false
+  def i -> Int = 1
+  def once -> Bool
+    @n += 1
+    @n < 3
+  end
+  def boom -> Void
+    raise "boom" if @n < 2
+  end
+  def bump -> Void
+    @n += 1
+  end
+  def nilr -> Reg? = nil
+  def two(a: Bool, b: Bool) -> Void
+  end
+  def keep(f: () -> Void) -> Void
+    @fs = @fs.push(f)
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+  def gob(&: () -> Void) -> Bool
+    go { yield }
+    true
+  end
+  def twice(&: () -> Void) -> Void
+    yield
+    yield
+  end
+  def ov(&blk: () -> Void) -> Void
+    yield
+  end
+  def ov(f: () -> Int) -> Void
+    @fs = @fs.push(-> { f.call; nil })
+  end
+end
+class C
+  @a: Int | String
+  @reg: Reg
+  def reg -> Reg = @reg
+  def initialize(r: Reg)
+    @reg = r
+    @a = 10
+    [10, "s", 10].each do |v|
+     r.go { @a = v }
+     if r.t
+      r.add(self)
+      next
+     end
+     r.t
+    end
+  end
+  def leak -> Bool
+    @reg.add(self)
+    true
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts @a + 1
+    end
+  end
+  def self.reg(o: C) -> Void
+    o.reg.add(o)
+  end
+end
+C.new(Reg.new)
+puts "ok"
+"##,
+        // refute1566/b/d_ensdirect.qz
+        r##"def fn_true -> Bool = true
+class G
+  def get(o: C) -> Int
+    o.reg.add(o)
+    1
+  end
+end
+class Reg
+  var @o: C? = nil
+  var @fs: Array[() -> Void] = []
+  var @n: Int = 0
+  def add(o: C) -> Void
+    @o = o
+  end
+  def addb(o: C) -> Bool
+    @o = o
+    true
+  end
+  def addi(o: C) -> Int
+    @o = o
+    0
+  end
+  def t -> Bool = true
+  def f -> Bool = false
+  def i -> Int = 1
+  def once -> Bool
+    @n += 1
+    @n < 3
+  end
+  def boom -> Void
+    raise "boom" if @n < 2
+  end
+  def bump -> Void
+    @n += 1
+  end
+  def nilr -> Reg? = nil
+  def two(a: Bool, b: Bool) -> Void
+  end
+  def keep(f: () -> Void) -> Void
+    @fs = @fs.push(f)
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+  def gob(&: () -> Void) -> Bool
+    go { yield }
+    true
+  end
+  def twice(&: () -> Void) -> Void
+    yield
+    yield
+  end
+  def ov(&blk: () -> Void) -> Void
+    yield
+  end
+  def ov(f: () -> Int) -> Void
+    @fs = @fs.push(-> { f.call; nil })
+  end
+end
+class C
+  @a: Int | String
+  @reg: Reg
+  def reg -> Reg = @reg
+  def initialize(r: Reg)
+    @reg = r
+    @a = 10
+    begin
+     r.t
+    ensure
+     r.add(self)
+    end
+    @a = "s"
+    r.go { nil }
+  end
+  def leak -> Bool
+    @reg.add(self)
+    true
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts @a + 1
+    end
+  end
+  def self.reg(o: C) -> Void
+    o.reg.add(o)
+  end
+end
+C.new(Reg.new)
+puts "ok"
+"##,
+        // refute1566/b/d_ensloopbreak.qz
+        r##"def fn_true -> Bool = true
+class G
+  def get(o: C) -> Int
+    o.reg.add(o)
+    1
+  end
+end
+class Reg
+  var @o: C? = nil
+  var @fs: Array[() -> Void] = []
+  var @n: Int = 0
+  def add(o: C) -> Void
+    @o = o
+  end
+  def addb(o: C) -> Bool
+    @o = o
+    true
+  end
+  def addi(o: C) -> Int
+    @o = o
+    0
+  end
+  def t -> Bool = true
+  def f -> Bool = false
+  def i -> Int = 1
+  def once -> Bool
+    @n += 1
+    @n < 3
+  end
+  def boom -> Void
+    raise "boom" if @n < 2
+  end
+  def bump -> Void
+    @n += 1
+  end
+  def nilr -> Reg? = nil
+  def two(a: Bool, b: Bool) -> Void
+  end
+  def keep(f: () -> Void) -> Void
+    @fs = @fs.push(f)
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+  def gob(&: () -> Void) -> Bool
+    go { yield }
+    true
+  end
+  def twice(&: () -> Void) -> Void
+    yield
+    yield
+  end
+  def ov(&blk: () -> Void) -> Void
+    yield
+  end
+  def ov(f: () -> Int) -> Void
+    @fs = @fs.push(-> { f.call; nil })
+  end
+end
+class C
+  @a: Int | String
+  @reg: Reg
+  def reg -> Reg = @reg
+  def initialize(r: Reg)
+    @reg = r
+    @a = 10
+    while true
+     begin
+      break
+     ensure
+      r.add(self)
+     end
+    end
+    r.go { @a = "s" }
+  end
+  def leak -> Bool
+    @reg.add(self)
+    true
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts @a + 1
+    end
+  end
+  def self.reg(o: C) -> Void
+    o.reg.add(o)
+  end
+end
+C.new(Reg.new)
+puts "ok"
+"##,
+        // refute1566/b/d_ensraise.qz
+        r##"def fn_true -> Bool = true
+class G
+  def get(o: C) -> Int
+    o.reg.add(o)
+    1
+  end
+end
+class Reg
+  var @o: C? = nil
+  var @fs: Array[() -> Void] = []
+  var @n: Int = 0
+  def add(o: C) -> Void
+    @o = o
+  end
+  def addb(o: C) -> Bool
+    @o = o
+    true
+  end
+  def addi(o: C) -> Int
+    @o = o
+    0
+  end
+  def t -> Bool = true
+  def f -> Bool = false
+  def i -> Int = 1
+  def once -> Bool
+    @n += 1
+    @n < 3
+  end
+  def boom -> Void
+    raise "boom" if @n < 2
+  end
+  def bump -> Void
+    @n += 1
+  end
+  def nilr -> Reg? = nil
+  def two(a: Bool, b: Bool) -> Void
+  end
+  def keep(f: () -> Void) -> Void
+    @fs = @fs.push(f)
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+  def gob(&: () -> Void) -> Bool
+    go { yield }
+    true
+  end
+  def twice(&: () -> Void) -> Void
+    yield
+    yield
+  end
+  def ov(&blk: () -> Void) -> Void
+    yield
+  end
+  def ov(f: () -> Int) -> Void
+    @fs = @fs.push(-> { f.call; nil })
+  end
+end
+class C
+  @a: Int | String
+  @reg: Reg
+  def reg -> Reg = @reg
+  def initialize(r: Reg)
+    @reg = r
+    @a = 10
+    begin
+     begin
+      if r.t
+       r.add(self)
+       raise "x"
+      end
+     ensure
+      r.go { @a = "s" }
+     end
+    rescue
+     nil
+    end
+  end
+  def leak -> Bool
+    @reg.add(self)
+    true
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts @a + 1
+    end
+  end
+  def self.reg(o: C) -> Void
+    o.reg.add(o)
+  end
+end
+C.new(Reg.new)
+puts "ok"
+"##,
+        // refute1566/b/d_ensret.qz
+        r##"def fn_true -> Bool = true
+class G
+  def get(o: C) -> Int
+    o.reg.add(o)
+    1
+  end
+end
+class Reg
+  var @o: C? = nil
+  var @fs: Array[() -> Void] = []
+  var @n: Int = 0
+  def add(o: C) -> Void
+    @o = o
+  end
+  def addb(o: C) -> Bool
+    @o = o
+    true
+  end
+  def addi(o: C) -> Int
+    @o = o
+    0
+  end
+  def t -> Bool = true
+  def f -> Bool = false
+  def i -> Int = 1
+  def once -> Bool
+    @n += 1
+    @n < 3
+  end
+  def boom -> Void
+    raise "boom" if @n < 2
+  end
+  def bump -> Void
+    @n += 1
+  end
+  def nilr -> Reg? = nil
+  def two(a: Bool, b: Bool) -> Void
+  end
+  def keep(f: () -> Void) -> Void
+    @fs = @fs.push(f)
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+  def gob(&: () -> Void) -> Bool
+    go { yield }
+    true
+  end
+  def twice(&: () -> Void) -> Void
+    yield
+    yield
+  end
+  def ov(&blk: () -> Void) -> Void
+    yield
+  end
+  def ov(f: () -> Int) -> Void
+    @fs = @fs.push(-> { f.call; nil })
+  end
+end
+class C
+  @a: Int | String
+  @reg: Reg
+  def reg -> Reg = @reg
+  def initialize(r: Reg)
+    @reg = r
+    @a = 10
+    begin
+     if r.t
+      r.add(self)
+      return
+     end
+    ensure
+     r.go { @a = "s" }
+    end
+  end
+  def leak -> Bool
+    @reg.add(self)
+    true
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts @a + 1
+    end
+  end
+  def self.reg(o: C) -> Void
+    o.reg.add(o)
+  end
+end
+C.new(Reg.new)
+puts "ok"
+"##,
+        // refute1566/b/d_rescraise_in.qz
+        r##"def fn_true -> Bool = true
+class G
+  def get(o: C) -> Int
+    o.reg.add(o)
+    1
+  end
+end
+class Reg
+  var @o: C? = nil
+  var @fs: Array[() -> Void] = []
+  var @n: Int = 0
+  def add(o: C) -> Void
+    @o = o
+  end
+  def addb(o: C) -> Bool
+    @o = o
+    true
+  end
+  def addi(o: C) -> Int
+    @o = o
+    0
+  end
+  def t -> Bool = true
+  def f -> Bool = false
+  def i -> Int = 1
+  def once -> Bool
+    @n += 1
+    @n < 3
+  end
+  def boom -> Void
+    raise "boom" if @n < 2
+  end
+  def bump -> Void
+    @n += 1
+  end
+  def nilr -> Reg? = nil
+  def two(a: Bool, b: Bool) -> Void
+  end
+  def keep(f: () -> Void) -> Void
+    @fs = @fs.push(f)
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+  def gob(&: () -> Void) -> Bool
+    go { yield }
+    true
+  end
+  def twice(&: () -> Void) -> Void
+    yield
+    yield
+  end
+  def ov(&blk: () -> Void) -> Void
+    yield
+  end
+  def ov(f: () -> Int) -> Void
+    @fs = @fs.push(-> { f.call; nil })
+  end
+end
+class C
+  @a: Int | String
+  @reg: Reg
+  def reg -> Reg = @reg
+  def initialize(r: Reg)
+    @reg = r
+    @a = 10
+    begin
+     if r.t
+      r.add(self)
+      raise "x"
+     end
+    rescue
+     r.go { @a = "s" }
+    end
+  end
+  def leak -> Bool
+    @reg.add(self)
+    true
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts @a + 1
+    end
+  end
+  def self.reg(o: C) -> Void
+    o.reg.add(o)
+  end
+end
+C.new(Reg.new)
+puts "ok"
+"##,
+        // refute1566/b/d_rescraise.qz
+        r##"def fn_true -> Bool = true
+class G
+  def get(o: C) -> Int
+    o.reg.add(o)
+    1
+  end
+end
+class Reg
+  var @o: C? = nil
+  var @fs: Array[() -> Void] = []
+  var @n: Int = 0
+  def add(o: C) -> Void
+    @o = o
+  end
+  def addb(o: C) -> Bool
+    @o = o
+    true
+  end
+  def addi(o: C) -> Int
+    @o = o
+    0
+  end
+  def t -> Bool = true
+  def f -> Bool = false
+  def i -> Int = 1
+  def once -> Bool
+    @n += 1
+    @n < 3
+  end
+  def boom -> Void
+    raise "boom" if @n < 2
+  end
+  def bump -> Void
+    @n += 1
+  end
+  def nilr -> Reg? = nil
+  def two(a: Bool, b: Bool) -> Void
+  end
+  def keep(f: () -> Void) -> Void
+    @fs = @fs.push(f)
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+  def gob(&: () -> Void) -> Bool
+    go { yield }
+    true
+  end
+  def twice(&: () -> Void) -> Void
+    yield
+    yield
+  end
+  def ov(&blk: () -> Void) -> Void
+    yield
+  end
+  def ov(f: () -> Int) -> Void
+    @fs = @fs.push(-> { f.call; nil })
+  end
+end
+class C
+  @a: Int | String
+  @reg: Reg
+  def reg -> Reg = @reg
+  def initialize(r: Reg)
+    @reg = r
+    @a = 10
+    begin
+     if r.t
+      r.add(self)
+      raise "x"
+     end
+    rescue
+     nil
+    end
+    r.go { @a = "s" }
+  end
+  def leak -> Bool
+    @reg.add(self)
+    true
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts @a + 1
+    end
+  end
+  def self.reg(o: C) -> Void
+    o.reg.add(o)
+  end
+end
+C.new(Reg.new)
+puts "ok"
+"##,
+        // refute1566/b/d_retryraise.qz
+        r##"def fn_true -> Bool = true
+class G
+  def get(o: C) -> Int
+    o.reg.add(o)
+    1
+  end
+end
+class Reg
+  var @o: C? = nil
+  var @fs: Array[() -> Void] = []
+  var @n: Int = 0
+  def add(o: C) -> Void
+    @o = o
+  end
+  def addb(o: C) -> Bool
+    @o = o
+    true
+  end
+  def addi(o: C) -> Int
+    @o = o
+    0
+  end
+  def t -> Bool = true
+  def f -> Bool = false
+  def i -> Int = 1
+  def once -> Bool
+    @n += 1
+    @n < 3
+  end
+  def boom -> Void
+    raise "boom" if @n < 2
+  end
+  def bump -> Void
+    @n += 1
+  end
+  def nilr -> Reg? = nil
+  def two(a: Bool, b: Bool) -> Void
+  end
+  def keep(f: () -> Void) -> Void
+    @fs = @fs.push(f)
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+  def gob(&: () -> Void) -> Bool
+    go { yield }
+    true
+  end
+  def twice(&: () -> Void) -> Void
+    yield
+    yield
+  end
+  def ov(&blk: () -> Void) -> Void
+    yield
+  end
+  def ov(f: () -> Int) -> Void
+    @fs = @fs.push(-> { f.call; nil })
+  end
+end
+class C
+  @a: Int | String
+  @reg: Reg
+  def reg -> Reg = @reg
+  def initialize(r: Reg)
+    @reg = r
+    @a = 10
+    k = 0
+    begin
+     k += 1
+     r.go { @a = (k == 1 ? 10 : "s") }
+     if k < 2
+      r.add(self)
+      raise "x"
+     end
+    rescue
+     retry
+    end
+  end
+  def leak -> Bool
+    @reg.add(self)
+    true
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts @a + 1
+    end
+  end
+  def self.reg(o: C) -> Void
+    o.reg.add(o)
+  end
+end
+C.new(Reg.new)
+puts "ok"
+"##,
+        // refute1566/b/d_untilbody.qz
+        r##"def fn_true -> Bool = true
+class G
+  def get(o: C) -> Int
+    o.reg.add(o)
+    1
+  end
+end
+class Reg
+  var @o: C? = nil
+  var @fs: Array[() -> Void] = []
+  var @n: Int = 0
+  def add(o: C) -> Void
+    @o = o
+  end
+  def addb(o: C) -> Bool
+    @o = o
+    true
+  end
+  def addi(o: C) -> Int
+    @o = o
+    0
+  end
+  def t -> Bool = true
+  def f -> Bool = false
+  def i -> Int = 1
+  def once -> Bool
+    @n += 1
+    @n < 3
+  end
+  def boom -> Void
+    raise "boom" if @n < 2
+  end
+  def bump -> Void
+    @n += 1
+  end
+  def nilr -> Reg? = nil
+  def two(a: Bool, b: Bool) -> Void
+  end
+  def keep(f: () -> Void) -> Void
+    @fs = @fs.push(f)
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+  def gob(&: () -> Void) -> Bool
+    go { yield }
+    true
+  end
+  def twice(&: () -> Void) -> Void
+    yield
+    yield
+  end
+  def ov(&blk: () -> Void) -> Void
+    yield
+  end
+  def ov(f: () -> Int) -> Void
+    @fs = @fs.push(-> { f.call; nil })
+  end
+end
+class C
+  @a: Int | String
+  @reg: Reg
+  def reg -> Reg = @reg
+  def initialize(r: Reg)
+    @reg = r
+    @a = 10
+    until !r.once
+     r.add(self)
+    end
+    r.go { @a = "s" }
+  end
+  def leak -> Bool
+    @reg.add(self)
+    true
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts @a + 1
+    end
+  end
+  def self.reg(o: C) -> Void
+    o.reg.add(o)
+  end
+end
+C.new(Reg.new)
+puts "ok"
+"##,
+        // refute1566/b/d_untilcondasg.qz
+        r##"def fn_true -> Bool = true
+class G
+  def get(o: C) -> Int
+    o.reg.add(o)
+    1
+  end
+end
+class Reg
+  var @o: C? = nil
+  var @fs: Array[() -> Void] = []
+  var @n: Int = 0
+  def add(o: C) -> Void
+    @o = o
+  end
+  def addb(o: C) -> Bool
+    @o = o
+    true
+  end
+  def addi(o: C) -> Int
+    @o = o
+    0
+  end
+  def t -> Bool = true
+  def f -> Bool = false
+  def i -> Int = 1
+  def once -> Bool
+    @n += 1
+    @n < 3
+  end
+  def boom -> Void
+    raise "boom" if @n < 2
+  end
+  def bump -> Void
+    @n += 1
+  end
+  def nilr -> Reg? = nil
+  def two(a: Bool, b: Bool) -> Void
+  end
+  def keep(f: () -> Void) -> Void
+    @fs = @fs.push(f)
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+  def gob(&: () -> Void) -> Bool
+    go { yield }
+    true
+  end
+  def twice(&: () -> Void) -> Void
+    yield
+    yield
+  end
+  def ov(&blk: () -> Void) -> Void
+    yield
+  end
+  def ov(f: () -> Int) -> Void
+    @fs = @fs.push(-> { f.call; nil })
+  end
+end
+class C
+  @a: Int | String
+  @reg: Reg
+  def reg -> Reg = @reg
+  def initialize(r: Reg)
+    @reg = r
+    @a = 10
+    k = 0
+    until r.gob { @a = (k == 0 ? 10 : "s") } && k >= 2
+     k += 1
+     r.add(self)
+    end
+  end
+  def leak -> Bool
+    @reg.add(self)
+    true
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts @a + 1
+    end
+  end
+  def self.reg(o: C) -> Void
+    o.reg.add(o)
+  end
+end
+C.new(Reg.new)
+puts "ok"
+"##,
+        // refute1566/b/d_whilebreakcond.qz
+        r##"def fn_true -> Bool = true
+class G
+  def get(o: C) -> Int
+    o.reg.add(o)
+    1
+  end
+end
+class Reg
+  var @o: C? = nil
+  var @fs: Array[() -> Void] = []
+  var @n: Int = 0
+  def add(o: C) -> Void
+    @o = o
+  end
+  def addb(o: C) -> Bool
+    @o = o
+    true
+  end
+  def addi(o: C) -> Int
+    @o = o
+    0
+  end
+  def t -> Bool = true
+  def f -> Bool = false
+  def i -> Int = 1
+  def once -> Bool
+    @n += 1
+    @n < 3
+  end
+  def boom -> Void
+    raise "boom" if @n < 2
+  end
+  def bump -> Void
+    @n += 1
+  end
+  def nilr -> Reg? = nil
+  def two(a: Bool, b: Bool) -> Void
+  end
+  def keep(f: () -> Void) -> Void
+    @fs = @fs.push(f)
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+  def gob(&: () -> Void) -> Bool
+    go { yield }
+    true
+  end
+  def twice(&: () -> Void) -> Void
+    yield
+    yield
+  end
+  def ov(&blk: () -> Void) -> Void
+    yield
+  end
+  def ov(f: () -> Int) -> Void
+    @fs = @fs.push(-> { f.call; nil })
+  end
+end
+class C
+  @a: Int | String
+  @reg: Reg
+  def reg -> Reg = @reg
+  def initialize(r: Reg)
+    @reg = r
+    @a = 10
+    while r.once
+     if r.t
+      r.add(self)
+      break
+     end
+    end
+    r.go { @a = "s" }
+  end
+  def leak -> Bool
+    @reg.add(self)
+    true
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts @a + 1
+    end
+  end
+  def self.reg(o: C) -> Void
+    o.reg.add(o)
+  end
+end
+C.new(Reg.new)
+puts "ok"
+"##,
+        // refute1566/b/d_whiledirect.qz
+        r##"def fn_true -> Bool = true
+class G
+  def get(o: C) -> Int
+    o.reg.add(o)
+    1
+  end
+end
+class Reg
+  var @o: C? = nil
+  var @fs: Array[() -> Void] = []
+  var @n: Int = 0
+  def add(o: C) -> Void
+    @o = o
+  end
+  def addb(o: C) -> Bool
+    @o = o
+    true
+  end
+  def addi(o: C) -> Int
+    @o = o
+    0
+  end
+  def t -> Bool = true
+  def f -> Bool = false
+  def i -> Int = 1
+  def once -> Bool
+    @n += 1
+    @n < 3
+  end
+  def boom -> Void
+    raise "boom" if @n < 2
+  end
+  def bump -> Void
+    @n += 1
+  end
+  def nilr -> Reg? = nil
+  def two(a: Bool, b: Bool) -> Void
+  end
+  def keep(f: () -> Void) -> Void
+    @fs = @fs.push(f)
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+  def gob(&: () -> Void) -> Bool
+    go { yield }
+    true
+  end
+  def twice(&: () -> Void) -> Void
+    yield
+    yield
+  end
+  def ov(&blk: () -> Void) -> Void
+    yield
+  end
+  def ov(f: () -> Int) -> Void
+    @fs = @fs.push(-> { f.call; nil })
+  end
+end
+class C
+  @a: Int | String
+  @reg: Reg
+  def reg -> Reg = @reg
+  def initialize(r: Reg)
+    @reg = r
+    @a = 10
+    while r.once
+     r.add(self)
+    end
+    @a = "s"
+    r.go { nil }
+  end
+  def leak -> Bool
+    @reg.add(self)
+    true
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts @a + 1
+    end
+  end
+  def self.reg(o: C) -> Void
+    o.reg.add(o)
+  end
+end
+C.new(Reg.new)
+puts "ok"
+"##,
+        // refute1566/b/d_whilenext2.qz
+        r##"def fn_true -> Bool = true
+class G
+  def get(o: C) -> Int
+    o.reg.add(o)
+    1
+  end
+end
+class Reg
+  var @o: C? = nil
+  var @fs: Array[() -> Void] = []
+  var @n: Int = 0
+  def add(o: C) -> Void
+    @o = o
+  end
+  def addb(o: C) -> Bool
+    @o = o
+    true
+  end
+  def addi(o: C) -> Int
+    @o = o
+    0
+  end
+  def t -> Bool = true
+  def f -> Bool = false
+  def i -> Int = 1
+  def once -> Bool
+    @n += 1
+    @n < 3
+  end
+  def boom -> Void
+    raise "boom" if @n < 2
+  end
+  def bump -> Void
+    @n += 1
+  end
+  def nilr -> Reg? = nil
+  def two(a: Bool, b: Bool) -> Void
+  end
+  def keep(f: () -> Void) -> Void
+    @fs = @fs.push(f)
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+  def gob(&: () -> Void) -> Bool
+    go { yield }
+    true
+  end
+  def twice(&: () -> Void) -> Void
+    yield
+    yield
+  end
+  def ov(&blk: () -> Void) -> Void
+    yield
+  end
+  def ov(f: () -> Int) -> Void
+    @fs = @fs.push(-> { f.call; nil })
+  end
+end
+class C
+  @a: Int | String
+  @reg: Reg
+  def reg -> Reg = @reg
+  def initialize(r: Reg)
+    @reg = r
+    @a = 10
+    k = 0
+    while k < 2
+     k += 1
+     r.go { @a = (k == 1 ? 10 : "s") }
+     if k == 1
+      r.add(self)
+      next
+     end
+    end
+  end
+  def leak -> Bool
+    @reg.add(self)
+    true
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts @a + 1
+    end
+  end
+  def self.reg(o: C) -> Void
+    o.reg.add(o)
+  end
+end
+C.new(Reg.new)
+puts "ok"
+"##,
+        // refute1566/b/d_whilenext.qz
+        r##"def fn_true -> Bool = true
+class G
+  def get(o: C) -> Int
+    o.reg.add(o)
+    1
+  end
+end
+class Reg
+  var @o: C? = nil
+  var @fs: Array[() -> Void] = []
+  var @n: Int = 0
+  def add(o: C) -> Void
+    @o = o
+  end
+  def addb(o: C) -> Bool
+    @o = o
+    true
+  end
+  def addi(o: C) -> Int
+    @o = o
+    0
+  end
+  def t -> Bool = true
+  def f -> Bool = false
+  def i -> Int = 1
+  def once -> Bool
+    @n += 1
+    @n < 3
+  end
+  def boom -> Void
+    raise "boom" if @n < 2
+  end
+  def bump -> Void
+    @n += 1
+  end
+  def nilr -> Reg? = nil
+  def two(a: Bool, b: Bool) -> Void
+  end
+  def keep(f: () -> Void) -> Void
+    @fs = @fs.push(f)
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+  def gob(&: () -> Void) -> Bool
+    go { yield }
+    true
+  end
+  def twice(&: () -> Void) -> Void
+    yield
+    yield
+  end
+  def ov(&blk: () -> Void) -> Void
+    yield
+  end
+  def ov(f: () -> Int) -> Void
+    @fs = @fs.push(-> { f.call; nil })
+  end
+end
+class C
+  @a: Int | String
+  @reg: Reg
+  def reg -> Reg = @reg
+  def initialize(r: Reg)
+    @reg = r
+    @a = 10
+    k = 0
+    while k < 2
+     k += 1
+     r.go { @a = (k == 1 ? 10 : "s") }
+     if r.t
+      r.add(self)
+      next
+     end
+     break
+    end
+  end
+  def leak -> Bool
+    @reg.add(self)
+    true
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts @a + 1
+    end
+  end
+  def self.reg(o: C) -> Void
+    o.reg.add(o)
+  end
+end
+C.new(Reg.new)
+puts "ok"
+"##,
+        // refute1566/g/while_blk/lib.qz
+        r##"class Reg
+  var @o: Base? = nil
+  var @n: Int = 0
+  def add(o: Base) -> Void
+    @o = o
+  end
+  def t -> Bool = true
+  def once -> Bool
+    @n += 1
+    @n < 3
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+end
+class Html
+  def div -> Void
+  end
+end
+class Base
+  @a: Int | String = 1
+  def leak(r: Reg) -> Void
+    r.add(self)
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts @a + 1
+    end
+  end
+  static def self.gen -> Void
+
+    def_initialize(:r) do |r: Reg|
+@a = 10
+while r.once
+ leak(r)
+end
+r.go { @a = "s" }
+    end
+  end
+end
+"##,
+        // refute1566/g/ens_blk/lib.qz
+        r##"class Reg
+  var @o: Base? = nil
+  var @n: Int = 0
+  def add(o: Base) -> Void
+    @o = o
+  end
+  def t -> Bool = true
+  def once -> Bool
+    @n += 1
+    @n < 3
+  end
+  def go(&: () -> Void) -> Void
+    o = @o
+    if o
+      o.peek { yield }
+    else
+      yield
+    end
+  end
+end
+class Html
+  def div -> Void
+  end
+end
+class Base
+  @a: Int | String = 1
+  def leak(r: Reg) -> Void
+    r.add(self)
+  end
+  def peek(&: () -> Void) -> Void
+    if @a.is_a?(Int)
+      yield
+      puts @a + 1
+    end
+  end
+  static def self.gen -> Void
+
+    def_initialize(:r) do |r: Reg|
+@a = 10
+begin
+ r.t
+ensure
+ leak(r)
+end
+r.go { @a = "s" }
+    end
+  end
+end
+"##,
+    ] {
+        let errors = diagnostics(src);
+        assert!(
+            errors.iter().any(|e| e.contains("may have left")),
+            "{errors:?}\n{src}"
+        );
+    }
+}
+
+#[test]
 fn the_leave_matrix() {
     // #1550's matrix: leave kind × position × field. The verdicts are the
     // rule's (#1423), not a run's: a field with `var` is never refused;

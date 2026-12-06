@@ -2526,6 +2526,23 @@ fn a_field_initializer_and_the_generated_initialize_before_it_do_not_leave() {
     );
     assert!(!ok);
     assert!(err.contains(refused), "{err}");
+    // With the cache: the library read back (its block not checked again,
+    // cached by a run that does not call `gen`), the application calling
+    // `gen` checked: the block's record still counts
+    // (`Output::init_block_left`, carried with the file's results).
+    let cache = d.0.join("cache");
+    let cenv = [("QUARZ_CACHE_DIR", cache.to_str().unwrap())];
+    let plain = write(
+        &d.0,
+        "leaks_plain.qz",
+        "require_relative \"leaks\"\nputs 1\n",
+    );
+    let first = quarz(&d.0, &["check", plain.to_str().unwrap()], &cenv);
+    assert!(first.0, "{}", first.2);
+    assert!(cache.exists(), "no cache directory was made");
+    let app = d.0.join("leaks_app.qz");
+    let warm = quarz(&d.0, &["check", app.to_str().unwrap()], &cenv);
+    assert!(!warm.0 && warm.2.contains(refused), "{}", warm.2);
     let (ok, _, err) = run("leaks_next", base("@x * 2", "      @x = x\n      if x > 5\n        Reg.new.add(self)\n        next\n      end\n      @x = x + 1\n"), "puts C.new(2).twice\n");
     assert!(!ok);
     assert!(err.contains(refused), "{err}");

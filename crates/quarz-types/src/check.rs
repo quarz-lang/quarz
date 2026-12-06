@@ -541,13 +541,14 @@ struct LeaveScope {
 
 /// The enclosing leave state, saved while a generated `initialize`'s or a
 /// field initializer's own is followed: `Env::left`, `leave_scope`,
-/// `late_uses`, `pending`, `init_next_left`.
+/// `late_uses`, `pending`, `init_next_left`, `leave_log`.
 type SavedLeave = (
     LeftAt,
     Option<LeaveScope>,
     Vec<(Span, bool)>,
     Vec<Vec<(String, Span)>>,
     LeftAt,
+    Vec<(Span, crate::init::Leave)>,
 );
 
 /// What a block's check changes of the leave state (`enter_leave_frame`).
@@ -560,6 +561,8 @@ struct LeaveFrame {
     init: Option<SavedLeave>,
     /// The block given to `super`: the enclosing one saved.
     super_block: Option<Option<Span>>,
+    /// Where the leave log stood as the block began (`Env::leave_log`).
+    start: usize,
 }
 
 /// What an overload's check may change of `Env`, restored before the next
@@ -588,6 +591,9 @@ struct TrialState {
     loop_exits: LoopExits,
     ensure_assigns: Option<HashMap<(usize, usize), Type>>,
     task_procs: Vec<(usize, NodeId)>,
+    /// The leave log's length (`Env::leave_log`): a trial given up
+    /// leaves nothing in it.
+    leave_log: usize,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -819,6 +825,13 @@ struct Env {
     /// left at its top-level `next`s, normal returns as its end is, where
     /// the field initializers run (#1550 §3).
     init_next_left: LeftAt,
+    /// Every leave `note_leave` noted in this `initialize`, in order: on a
+    /// path that had left already, and on one that then ends, too (#1566).
+    /// A rewind of the flow state (a loop's exit, a `rescue` clause's or
+    /// an `ensure`'s entry, a later `case`/`in` arm, a block run again)
+    /// joins in the leaves since its region began (`left_since`), as main's
+    /// walk did with its `left_since`: along one run the state only grows.
+    leave_log: Vec<(Span, crate::init::Leave)>,
     /// The frame of the innermost block given to `def_method` (docs/14
     /// §5), which becomes a method's body: it captures by value too, and
     /// cannot leave the enclosing method or use its `self`.
@@ -1685,6 +1698,7 @@ impl Checker {
             super_block: None,
             implicit_call: None,
             init_next_left: None,
+            leave_log: Vec::new(),
             reassigned: None,
             late_assigned: Rc::default(),
             never_narrow: Rc::default(),
@@ -4707,6 +4721,7 @@ impl Checker {
             super_block: None,
             implicit_call: None,
             init_next_left: None,
+            leave_log: Vec::new(),
             reassigned: None,
             late_assigned: Rc::default(),
             never_narrow: Rc::default(),
@@ -7746,6 +7761,7 @@ impl Checker {
             loop_exits,
             ensure_assigns,
             task_procs,
+            leave_log: self.env.leave_log.len(),
         }
     }
 
@@ -7767,7 +7783,10 @@ impl Checker {
             self.env.ensure_assigns.clone(),
             self.env.task_procs.clone(),
         );
+        // (A member's check is kept, not given up: its leaves stay logged.)
+        let log = std::mem::take(&mut self.env.leave_log);
         self.restore_trial(state);
+        self.env.leave_log = log;
         let e = &mut self.env;
         e.reassigned = reassigned;
         e.late_assigned = late;
@@ -7801,6 +7820,7 @@ impl Checker {
         e.loop_exits = state.loop_exits.clone();
         e.ensure_assigns = state.ensure_assigns.clone();
         e.task_procs = state.task_procs.clone();
+        e.leave_log.truncate(state.leave_log);
         (
             e.next_block_lifted,
             e.next_block_init,
@@ -9835,6 +9855,13 @@ impl Checker {
                 self.widen_assigned(body);
                 self.widen_assigned(std::slice::from_ref(cond));
                 self.prescan_repeated(body.iter().chain(std::iter::once(&**cond)), false);
+                // (Its next round, after a leave in this one, its condition
+                // included; the log from here, for the exits, #1550, #1566.)
+                let loop_start = self.env.leave_log.len();
+                let again = self.env.leave_scope.is_some();
+                if again {
+                    self.env.pending.push(Vec::new());
+                }
                 let (ct, facts_true, facts_false) = self.check_cond(cond);
                 let (body_facts, exit_facts) = if *negate {
                     (facts_false, facts_true)
@@ -9847,16 +9874,13 @@ impl Checker {
                 }
                 self.env.loop_depth += 1;
                 let saved_exits = std::mem::take(&mut self.env.loop_exits);
-                // (Its next round, after a leave in this one, #1550.)
-                let again = self.env.leave_scope.is_some();
-                if again {
-                    self.env.pending.push(Vec::new());
-                }
                 self.check_body(body, None);
                 let end_of_body = self.snapshot();
                 if again {
+                    // (Any round's leave, on a `next` path too.)
+                    let left = Self::join_left(end_of_body.2.clone(), self.left_since(loop_start));
                     let list = self.env.pending.pop().unwrap();
-                    self.flush_pending(list, end_of_body.2.clone());
+                    self.flush_pending(list, left);
                 }
                 let exits = std::mem::replace(&mut self.env.loop_exits, saved_exits);
                 let broke = !exits.breaks.is_empty();
@@ -9871,8 +9895,11 @@ impl Checker {
                             self.merge_with(b, false, false);
                         }
                     }
+                    self.keep_left_since(loop_start);
                 } else {
                     self.restore(&snap);
+                    // (The body ran zero or more rounds: a rewind, #1566.)
+                    self.keep_left_since(loop_start);
                     self.widen_assigned(body);
                     // Variables the body declares are unassigned when it
                     // does not run, or leaves before assigning them; a
@@ -11894,6 +11921,7 @@ impl Checker {
         if retried {
             self.env.pending.push(Vec::new());
         }
+        let begin_start = self.env.leave_log.len();
         let before = self.snapshot();
         let bt = self.check_body(&block.body, expected);
         let body_dead = bt.is_nothing();
@@ -11903,8 +11931,9 @@ impl Checker {
         let mut snaps = Vec::new();
         for r in &block.rescues {
             self.restore(&before);
-            // (Raised from anywhere in the body: after a leave in it too.)
-            self.env.left = Self::join_left(self.env.left.take(), after_body.2.clone());
+            // (Raised from anywhere in the body, any path: after a leave in
+            // it too, a rewind, #1566.)
+            self.keep_left_since(begin_start);
             // Variables assigned in the body may or may not have been.
             self.widen_assigned(&block.body);
             self.unset_since(&before);
@@ -11961,10 +11990,17 @@ impl Checker {
             result = self.join(&result, &rt);
         }
         if retried {
+            any_left = Self::join_left(any_left, self.left_since(begin_start));
             let list = self.env.pending.pop().unwrap();
             self.flush_pending(list, any_left.clone());
         }
         self.restore(&after_body);
+        // (After a `retry`, the body's normal end, and the `else`, come
+        // after any leave of an earlier round, a clause's included: a
+        // rewind, #1566.)
+        if block.rescues.iter().any(|r| Self::mentions_retry(&r.body)) {
+            self.keep_left_since(begin_start);
+        }
         if let Some(else_body) = &block.else_body {
             if !body_dead {
                 let et = self.check_body(else_body, expected);
@@ -11992,9 +12028,10 @@ impl Checker {
             }
             self.unset_since(&before);
             let outer = self.env.ensure_assigns.replace(HashMap::default());
-            // (Run after the body, a clause or a raise anywhere in them:
-            // after a leave in any, #1550.)
-            self.env.left = Self::join_left(self.env.left.take(), any_left.clone());
+            // (Run after the body, a clause or a raise anywhere in them,
+            // any path: after a leave in any, a rewind, #1550, #1566.)
+            self.keep_left_since(begin_start);
+            let ensure_start = self.env.leave_log.len();
             // Not in the clause it may be nested in: a `retry` there would
             // restart a `begin` the jump through the `ensure` has left.
             let rescuing = std::mem::take(&mut self.env.in_rescue);
@@ -12007,6 +12044,8 @@ impl Checker {
             // assigns, no longer narrowed.
             let end = self.snapshot();
             self.restore(&saved);
+            // (After it: its own leaves stand, #1566.)
+            self.keep_left_since(ensure_start);
             self.keep_since(&saved, &end);
             let mut in_ensure = Assigned::default();
             Self::assigned_names(ensure, &mut in_ensure);
@@ -20922,9 +20961,35 @@ impl Checker {
             self.ambiguous.push((self.env.file, key, d));
             return;
         }
+        self.env.leave_log.push((at, kind.clone()));
         if self.env.left.is_none() {
             self.env.left = Some((at, kind));
         }
+    }
+
+    /// After a rewind to before a `case`'s arms: every leave in the
+    /// patterns and guards tried (`ranges` of the log), not in their bodies.
+    fn keep_tried(&mut self, ranges: &[(usize, usize)]) {
+        let tried = (ranges.iter())
+            .flat_map(|&(a, b)| self.env.leave_log.get(a..b).into_iter().flatten())
+            .fold(None, |acc, l| Self::join_left(acc, Some(l.clone())));
+        self.env.left = Self::join_left(self.env.left.take(), tried);
+    }
+
+    /// The first leave noted since the `p`th (`Env::leave_log`).
+    fn left_since(&self, p: usize) -> LeftAt {
+        (self.env.leave_log.get(p..).into_iter().flatten())
+            .fold(None, |acc, l| Self::join_left(acc, Some(l.clone())))
+    }
+
+    /// After a rewind of the flow state (one that is not "this alternative
+    /// did not happen"): the state keeps every leave since `p`, its
+    /// region's start. The one way such a site rewinds `left` (#1566). (A
+    /// site that forgot it fails a cell of
+    /// `the_leave_state_keeps_what_a_rewind_ran`, one per kind of rewind.)
+    fn keep_left_since(&mut self, p: usize) {
+        let since = self.left_since(p);
+        self.env.left = Self::join_left(self.env.left.take(), since);
     }
 
     /// At a normal return of the block given to `def_initialize` (its end;
@@ -21078,6 +21143,7 @@ impl Checker {
             again: false,
             init: None,
             super_block: None,
+            start: self.env.leave_log.len(),
         };
         // (The generated `initialize`'s body, or a field initializer's: a
         // leave state of its own, in a class with a field without `var`.)
@@ -21101,6 +21167,7 @@ impl Checker {
                 std::mem::take(&mut self.env.late_uses),
                 std::mem::take(&mut self.env.pending),
                 self.env.init_next_left.take(),
+                std::mem::take(&mut self.env.leave_log),
             ));
             return f;
         }
@@ -21133,7 +21200,8 @@ impl Checker {
     }
 
     fn exit_leave_frame(&mut self, f: LeaveFrame, span: Span) {
-        if let Some((left, scope, late, pending, next_left)) = f.init {
+        if let Some((left, scope, late, pending, next_left, log)) = f.init {
+            self.env.leave_log = log;
             self.env.left = left;
             self.env.leave_scope = scope;
             self.env.late_uses = late;
@@ -21154,6 +21222,9 @@ impl Checker {
             }
         }
         if f.again {
+            // (Any round's leave, on a `next` or `break` path too: the next
+            // round, and what follows the block, come after it.)
+            self.keep_left_since(f.start);
             let list = self.env.pending.pop().unwrap();
             let left = self.env.left.clone();
             self.flush_pending(list, left);
@@ -23771,8 +23842,13 @@ impl Checker {
         // variable: it no longer holds the value matched, so is not
         // narrowed by the later patterns.
         let mut subject_rebound = false;
+        // The log's ranges of the arms' patterns and guards tried so far: a
+        // later arm, and the `else`, come after them (#1566).
+        let mut tried: Vec<(usize, usize)> = Vec::new();
         for arm in arms {
             self.restore(&before);
+            self.keep_tried(&tried);
+            let arm_start = self.env.leave_log.len();
             self.widen_rebound(&rebound);
             self.widen_ivars(&ivars_assigned);
             let at_arm = self.snapshot();
@@ -23832,6 +23908,7 @@ impl Checker {
             for (fi, slot, _, _, now) in self.rebound_since(&at_arm) {
                 rebound.push((fi, slot, now));
             }
+            tried.push((arm_start, self.env.leave_log.len()));
             let bt = self.check_body(&arm.body, expected);
             self.leave_decl_scope(saved_scope);
             snaps.push((self.snapshot(), bt.is_nothing()));
@@ -23846,6 +23923,7 @@ impl Checker {
         }
         self.env.pattern_base = saved_base;
         self.restore(&before);
+        self.keep_tried(&tried);
         self.widen_rebound(&rebound);
         self.widen_ivars(&ivars_assigned);
         let et = match els {
