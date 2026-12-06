@@ -1352,10 +1352,6 @@ pub struct Checker {
     /// element no more (`check_expr`), so nothing that reads or writes the
     /// flow state is typed out of its order.
     kept_elements: HashMap<NodeId, Type>,
-    /// A call on a union receiver whose arguments are checked once, before
-    /// its members are (#1548): the call's node and the arguments' types
-    /// (`pretype_args`), which each member's check reads.
-    union_pretyped: Option<(NodeId, HashMap<NodeId, Type>)>,
     /// A compound assignment's reader (`false`) and operator (`true`)
     /// found by each check, and those given up (`note_op_method`).
     op_seen: HashMap<(NodeId, bool), Option<MethodId>>,
@@ -1631,7 +1627,6 @@ impl Checker {
             forward_vars: None,
             op_values: Vec::new(),
             kept_elements: HashMap::default(),
-            union_pretyped: None,
             op_seen: HashMap::default(),
             logical_seen: HashMap::default(),
             reused_files: Default::default(),
@@ -7651,6 +7646,34 @@ impl Checker {
             ensure_assigns,
             task_procs,
         }
+    }
+
+    /// Before a union receiver's next member's check (#1548): the flow
+    /// state as `state` had it (the variables declared since cut, the
+    /// narrowings, the fields' narrowings, the flags a block's check
+    /// takes) and the fields `initialize` has assigned as at the start (the
+    /// caller intersects the members'); the records every path adds to
+    /// are left as they are, since every member may run (the closure
+    /// facts, a loop's exits, the ensure and task records).
+    fn restore_member(&mut self, state: &TrialState) {
+        let (reassigned, late, never) = (
+            self.env.reassigned.clone(),
+            self.env.late_assigned.clone(),
+            self.env.never_narrow.clone(),
+        );
+        let (exits, ensure, procs) = (
+            self.env.loop_exits.clone(),
+            self.env.ensure_assigns.clone(),
+            self.env.task_procs.clone(),
+        );
+        self.restore_trial(state);
+        let e = &mut self.env;
+        e.reassigned = reassigned;
+        e.late_assigned = late;
+        e.never_narrow = never;
+        e.loop_exits = exits;
+        e.ensure_assigns = ensure;
+        e.task_procs = procs;
     }
 
     fn restore_trial(&mut self, state: &TrialState) {
@@ -13782,25 +13805,21 @@ impl Checker {
                 // through to, already bound to its slot, #429.)
                 let on_union_self = call.recv.is_none() && self.in_outer_self != Some(expr.id);
                 let mut falls = Vec::new();
-                // The arguments are checked once, in their written order,
-                // before the members (#1548): each member's check reads
-                // their types (`union_pretyped`) and starts from the state
-                // after them (`TrialState`); the state after the call is
-                // the join of the members' (one of them runs).
-                let fresh = self
-                    .union_pretyped
-                    .as_ref()
-                    .is_none_or(|(id, _)| *id != expr.id);
-                let prepass = fresh.then(|| self.pretype_args(call));
-                let saved_pretyped = match &prepass {
-                    Some((pre, _)) => self.union_pretyped.replace((expr.id, pre.clone())),
-                    None => self.union_pretyped.clone(),
-                };
+                // Every member's check starts from the state after the
+                // receiver and types the arguments itself, on its own path
+                // (#1548): the flow state is restored before each member
+                // (`restore_member`); the records every path adds to (the
+                // closure facts, a loop's exits, the ensure and task
+                // records) accumulate; after the call the narrowings are
+                // the join of the members' (`merge_with`) and the fields
+                // `initialize` has assigned their intersection: one member
+                // runs.
                 let member_state = self.trial_state();
                 let mut ends: Option<Snapshot> = None;
+                let mut assigned: Option<HashSet<String>> = None;
                 for (i, m) in members.iter().enumerate() {
                     if i > 0 {
-                        self.restore_trial(&member_state);
+                        self.restore_member(&member_state);
                     }
                     if let (Some(k), Some(saved)) = (&bang, &bang_saved) {
                         self.narrow_subject(k, saved.clone());
@@ -13815,6 +13834,11 @@ impl Checker {
                         self.merge_with(&prev, false, false);
                     }
                     ends = Some(self.snapshot());
+                    let here = self.env.assigned_fields.clone();
+                    assigned = Some(match assigned.take() {
+                        Some(a) => a.intersection(&here).cloned().collect(),
+                        None => here,
+                    });
                     if on_union_self {
                         falls.push(self.fell_through(expr));
                     }
@@ -13853,8 +13877,9 @@ impl Checker {
                     uses.clear();
                     falls.clear();
                     let mut ends: Option<Snapshot> = None;
+                    let mut assigned2: Option<HashSet<String>> = None;
                     for m in &members {
-                        self.restore_trial(&member_state);
+                        self.restore_member(&member_state);
                         if let (Some(k), Some(saved)) = (&bang, &bang_saved) {
                             self.narrow_subject(k, saved.clone());
                         }
@@ -13868,6 +13893,11 @@ impl Checker {
                             self.merge_with(&prev, false, false);
                         }
                         ends = Some(self.snapshot());
+                        let here = self.env.assigned_fields.clone();
+                        assigned2 = Some(match assigned2.take() {
+                            Some(a) => a.intersection(&here).cloned().collect(),
+                            None => here,
+                        });
                         if on_union_self {
                             falls.push(self.fell_through(expr));
                         }
@@ -13881,12 +13911,10 @@ impl Checker {
                     for id in added {
                         self.int_literals.remove(&id);
                     }
+                    assigned = assigned2;
                 }
-                self.union_pretyped = saved_pretyped;
-                if let Some((_, kept)) = prepass {
-                    for id in kept {
-                        self.kept_elements.remove(&id);
-                    }
+                if let Some(a) = assigned {
+                    self.env.assigned_fields = a;
                 }
                 // A procedure member's `call`, `[]` or `===` runs the
                 // procedure, not a method: no table dispatches between the
@@ -16522,16 +16550,10 @@ impl Checker {
         is_init: bool,
     ) -> Type {
         // The arguments, in their written order, but for their shapes
-        // (`pretype_args`): once for the call, also where a union
-        // receiver's members are checked in turn (`union_pretyped`).
-        let (pre, kept) = match self
-            .union_pretyped
-            .as_ref()
-            .filter(|(id, _)| *id == expr.id)
-        {
-            Some((_, pre)) => (pre.clone(), Vec::new()),
-            None => self.pretype_args(call),
-        };
+        // (`pretype_args`); a block pass against the block type the
+        // candidates agree on, where they do.
+        let block = self.agreed_block_type(&cands);
+        let (pre, kept) = self.pretype_args(call, block.as_ref());
         let t = self.resolve_pretyped(
             expr,
             call,
@@ -16548,6 +16570,60 @@ impl Checker {
         t
     }
 
+    /// The block type the candidates of a call that take a block agree on,
+    /// each seen through its class's substitution, a method's own type
+    /// parameters compared as placeholders: the type a block pass is checked
+    /// against where it is written (#1548), the first candidate's with a
+    /// fresh inference variable for each of its own type parameters (a
+    /// lambda's parameters typed, its result left to each candidate's
+    /// check). `None` where they differ or none takes a block. (Nilable
+    /// where a candidate's block may be left out, as `try_candidate`
+    /// expects it.)
+    fn agreed_block_type(
+        &mut self,
+        cands: &[(MethodId, HashMap<TypeParamId, Type>)],
+    ) -> Option<Type> {
+        let mut agreed: Option<(Type, MethodId, HashMap<TypeParamId, Type>)> = None;
+        for (mid, subst) in cands {
+            let m = self.world.method(*mid);
+            let Some((_, t)) = m.block.as_ref() else {
+                continue;
+            };
+            let t = t.subst(subst);
+            let t = if m.block_optional {
+                self.world.nilable(t)
+            } else {
+                t
+            };
+            let masked: HashMap<TypeParamId, Type> = m
+                .type_params
+                .iter()
+                .map(|tp| (tp.id, Type::Nothing))
+                .collect();
+            let key = t.subst(&masked);
+            match &agreed {
+                None => agreed = Some((key, *mid, subst.clone())),
+                Some((a, _, _)) if *a == key => {}
+                Some(_) => return None,
+            }
+        }
+        let (_, mid, subst) = agreed?;
+        let m = self.world.method(mid).clone();
+        let (_, t) = m.block.as_ref()?;
+        let t = t.subst(&subst);
+        let t = if m.block_optional {
+            self.world.nilable(t)
+        } else {
+            t
+        };
+        let fresh: HashMap<TypeParamId, Type> = m
+            .type_params
+            .iter()
+            .map(|tp| (tp.id, self.infer.fresh()))
+            .collect();
+        Some(t.subst(&fresh))
+    }
+
     /// A call's arguments, checked in their written order (#1490): one that
     /// needs no expected type in full, its type kept for each candidate's
     /// check (`pre`); one that does, but for its shape (`pretype_shape`,
@@ -16555,7 +16631,11 @@ impl Checker {
     /// caller to forget); a block pass where it is written too (#1548):
     /// `&:name` and a lambda are shapes, anything else is checked here and
     /// kept, the candidate's check reading it.
-    fn pretype_args(&mut self, call: &Call) -> (HashMap<NodeId, Type>, Vec<NodeId>) {
+    fn pretype_args(
+        &mut self,
+        call: &Call,
+        block: Option<&Type>,
+    ) -> (HashMap<NodeId, Type>, Vec<NodeId>) {
         let mut pre: HashMap<NodeId, Type> = HashMap::default();
         let mut kept: Vec<NodeId> = Vec::new();
         for a in &call.args {
@@ -16567,7 +16647,7 @@ impl Checker {
                         ExprKind::Symbol(_) => {}
                         ExprKind::Lambda(_) => self.pretype_shape(e, &mut kept),
                         _ => {
-                            let t = self.check_expr(e, None);
+                            let t = self.check_expr(e, block);
                             self.kept_elements.insert(e.id, t);
                             kept.push(e.id);
                         }

@@ -1,0 +1,32 @@
+class A
+  var @k: (() -> Void)?
+  def initialize
+    @k = nil
+  end
+  def m(&blk: () -> Void) -> Void
+    @k = blk
+  end
+  def run -> Void
+    k = @k
+    k.() if k
+  end
+end
+class B
+  def initialize; end
+  def m(&: () -> Void) -> Void
+    yield
+  end
+  def run -> Void
+  end
+end
+def pick(c: Bool) -> A | B = c ? A.new : B.new
+def f(c: Bool) -> Void
+  y: Int | String = 1
+  u = pick(c)
+  u.m { y = "s" }
+  y = 1
+  u.run
+  puts y + 1
+end
+f(false)
+f(true)

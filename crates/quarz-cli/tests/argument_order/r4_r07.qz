@@ -1,0 +1,17 @@
+class Html
+  var @s: String
+  def initialize
+    @s = ""
+  end
+  def tag(n: String) -> Void
+    @s += "<#{n}>"
+  end
+  def s -> String = @s
+end
+def build(&b: Html.() -> Void) -> String
+  h = Html.new
+  h.instance_exec(&b)
+  h.s
+end
+c = ARGV.size == 0
+puts build(&(c ? -> { tag("a") } : -> { tag("b") }))

@@ -1,0 +1,20 @@
+class A
+  def initialize; end
+  def m(&blk: () -> Void) -> Void
+    blk.()
+  end
+end
+class B
+  def initialize; end
+  def m(&blk: () -> Void) -> Void
+  end
+end
+def pick(i: Int) -> A | B = i == 0 ? A.new : B.new
+class K
+  @f: Int
+  def initialize(i: Int)
+    pick(i).m { @f = 1 }
+    p @f
+  end
+end
+K.new(1)

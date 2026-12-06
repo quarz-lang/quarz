@@ -162,3 +162,22 @@ r3_v03.qz	refused	main: fails (QIR fact violated: a parameter's declared type)
 r3_v04.qz	refused	main: fails (QIR fact violated: ArrayIndex)
 r3_v05.qz	refused	main: fails (QIR fact violated: ArrayIndex)
 r3_join.qz	refused	main: refused (a block's assigned local is widened; the members' states joined after the call)
+r4_p01.qz	refused	main: refused or fails (error: expected String but found Int)
+r4_p05.qz	refused	main: refused or fails (error: expected String but found Int)
+r4_p08.qz	refused	main: refused or fails (error: `===` calls the procedure with the subject:)
+r4_p09.qz	refused	main: refused or fails (error: expected String but found Int)
+r4_d01.qz	refused	main: refused or fails (error: undefined method `m` for B)
+r4_s09.qz	refused	main: refused or fails (error: argument `other` of +(other: String) -> Str)
+r4_s03.qz	refused	main: refused or fails (error: argument `other` of +(other: String) -> Str)
+r4_s03b.qz	refused	main: refused or fails (error: argument `other` of +(other: String) -> Str)
+r4_r01.qz	accepted	main: runs
+r4_r02.qz	accepted	main: runs
+r4_r03.qz	accepted	main: runs
+r4_r04.qz	accepted	main: runs
+r4_r07.qz	accepted	main: runs
+r4_b04.qz	accepted	main: runs
+r4_g02.qz	accepted	main: runs
+r4_s09x3.qz	refused	main: refused or fails (error: argument `other` of +(other: String) -> Str)
+r4_s09x3b.qz	refused	main: refused or fails (error: argument `other` of +(other: String) -> Str)
+r4_af.qz	refused	main: refused or fails (error: field `@f` is not assigned on every path th)
+r4_lit.qz	refused	main: refused or fails (error: no overload of `each` on Array[Int] matches)

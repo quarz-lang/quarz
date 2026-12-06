@@ -1,0 +1,10 @@
+xs = [1, 2, 3]
+pr: ((Int) -> Int)? = nil
+puts xs.map(&(pr || ->(x) { x * 3 })).inspect
+f = if xs.size > 1
+  ->(x: Int) { x + 1 }
+else
+  ->(x: Int) { x - 1 }
+end
+puts xs.map(&f).inspect
+puts xs.map(&(if xs.size > 1 then ->(x) { x + 1 } else ->(x) { x - 1 } end)).inspect

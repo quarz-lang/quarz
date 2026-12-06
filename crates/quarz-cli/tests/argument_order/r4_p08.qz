@@ -1,0 +1,8 @@
+def pick(c: Bool) -> ((String | Symbol) -> Bool) | ((String | Float) -> Bool)
+  f = ->(a: String | Symbol) { a.to_s.size > 0 }
+  g = ->(a: String | Float) { a.is_a?(String) ? a.upcase == "S" : a > 1.0 }
+  c ? f : g
+end
+y: Int | String = 1
+t: Int | String = 0
+puts pick(false) === (t = y; y = "s"; t)
