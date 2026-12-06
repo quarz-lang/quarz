@@ -157,7 +157,7 @@ r3_u10.qz	accepted	main: refused (a member's argument checked in the state anoth
 r3_u11.qz	accepted	main: refused (a member's argument checked in the state another member left)
 r3_u12.qz	accepted	main: refused (a member's argument checked in the state another member left)
 r3_v01.qz	refused	main: fails (QIR fact violated: ArrayIndex)
-r3_v02.qz	accepted	main: runs
+r3_v02.qz	refused	main: runs (refused by #1557: a block pass `&…` is the last argument)
 r3_v03.qz	refused	main: fails (QIR fact violated: a parameter's declared type)
 r3_v04.qz	refused	main: fails (QIR fact violated: ArrayIndex)
 r3_v05.qz	refused	main: fails (QIR fact violated: ArrayIndex)
