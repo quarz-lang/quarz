@@ -286,6 +286,23 @@ fn nil_safety_and_narrowing() {
         "does not cover: String",
     );
     ok("x: String? = nil\ny = x&.size\nputs y || 0");
+    // `&.` on a receiver that cannot be nil is an error (#1553, decided
+    // 2026-12-06); a type parameter may stand for a nilable type; checked
+    // more than once, it is refused only if every check finds so.
+    let k = "class K\n  var @v: Int = 0\n  def initialize; end\n  def tag -> Int = 1\nend\n";
+    let never = "`&.` on a receiver that cannot be nil: write `.`";
+    err(&format!("{k}k = K.new\np k&.tag\n"), never);
+    err(&format!("{k}k = K.new\nk&.v += 1\n"), never);
+    err(&format!("{k}k = K.new\nk&.v = 2\n"), never);
+    ok(&format!("{k}k: K? = nil\np k&.tag\nk&.v += 1\n"));
+    ok("def h[T](x: T) -> String? = x&.to_s\np h(1)\n");
+    ok(&format!(
+        "{k}def pick(c: Bool) -> Array[K?] | Array[K] = c ? [K.new, nil] : [K.new]\npick(true).each {{ |x| p x&.tag }}\n"
+    ));
+    err(
+        &format!("{k}def pick(c: Bool) -> Array[K] | Set[K] = c ? [K.new] : Set[K].new\npick(true).each {{ |x| p x&.tag }}\n"),
+        never,
+    );
     ok("x: Int? = nil\nputs(x && x + 1)");
     ok("lines = [\"a\", \"bb\"]\ni = 0\nwhile (line = lines[i]?)\n  puts line.size\n  i += 1\nend");
     err("line: String? = \"a\"\nwhile (line = line.size > 3 ? nil : line + \"b\")\n  puts line\nend", "undefined method `size` for Nil");
@@ -3231,7 +3248,7 @@ fn quoted_trees_and_shareable_captures_are_shareable() {
     let defs = "def take(&q: Quoted[shareable (Int) -> Bool]) -> Quoted[shareable (Int) -> Bool] = q\ndef plain(&q: Quoted[(Int) -> Bool]) -> Quoted[(Int) -> Bool] = q\n";
     ok("TREES = Atom.new(Hash[Meta::Expr, Int].new)\nREFS = Atom.new(Array[Meta::MethodRef].new)");
     ok(&format!("{defs}class Holder\n  include Shareable\n  @q: Quoted[shareable (Int) -> Bool]\n  @c: Array[Shareable]\n  def initialize(@q: Quoted[shareable (Int) -> Bool]); @c = @q.captures; end\nend\nn = 1\nh = Holder.new(take {{ |x| x > n }})\nTask.spawn {{ h }}.await"));
-    ok(&format!("{defs}n = 1\nq = take {{ |x| x > n }}\nc = q.captures\nTask.spawn {{ [q.expr, c] }}.await\nall: Array[Object] = q.captures\ns: Int = q.site\nm: Quoted[shareable (Int) -> Bool]? = q\nsafe: Array[Shareable]? = m&.captures"));
+    ok(&format!("{defs}n = 1\nq = take {{ |x| x > n }}\nc = q.captures\nTask.spawn {{ [q.expr, c] }}.await\nall: Array[Object] = q.captures\ns: Int = q.site\nm: Quoted[shareable (Int) -> Bool]? = n > 0 ? q : nil\nsafe: Array[Shareable]? = m&.captures"));
     err(
         &format!("{defs}class Holder\n  include Shareable\n  @c: Array[Shareable]\n  def initialize(q: Quoted[(Int) -> Bool]); @c = q.captures; end\nend"),
         "cannot assign Array[Object] to `@c` of type Array[Shareable]",

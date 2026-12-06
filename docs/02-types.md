@@ -118,6 +118,7 @@ u = find(1) || raise NotFound    # raise has type Nothing, so u is User
 
 - `nil` is the only value of type `Nil`, and is not a value of any other type.
 - `T?` is sugar for `T | Nil`. Arbitrary unions such as `Int | String | Nil` can also be written.
+- `&.` is for a receiver that may be nil: on one whose type cannot hold nil it is an error, "`&.` on a receiver that cannot be nil: write `.`" (#1553). A type parameter may stand for a type that holds nil, so `x&.m` on a `T` in a generic body is accepted. An `&.` checked more than once (in a block checked once per member of a union, or once per type) is refused only when every check finds its receiver cannot be nil.
 - On a value of union type you can only call methods that are common to all member types (with compatible return types). Anything else requires narrowing first.
 - Unions are normalized: `Int | Int` → `Int`, `Int | Object` → `Object`, `(Int | String) | Nil` → `Int | String | Nil`.
 
