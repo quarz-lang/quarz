@@ -12166,14 +12166,24 @@ impl Checker {
                 self.check_op_logical(expr, name, &current, value)
             }
             OpAssign::OrOr => {
-                // `x ||= v`: v is evaluated only when x is falsy.
-                let vt = self.check_expr(value, Some(&current));
+                // `x ||= v`: v is evaluated only when x is falsy: where x may
+                // be truthy, the state after is the join of the states
+                // before and after v (#1552), as for `x || v`.
                 let truthy = self.truthy_part(&current);
+                let before = self.safe_nav_begin(!truthy.is_nothing());
+                let vt = self.check_expr(value, Some(&current));
+                self.safe_nav_end(before);
                 self.join(&truthy, &vt)
             }
             OpAssign::AndAnd => {
-                let vt = self.check_expr(value, Some(&current));
+                // `x &&= v`: v only when x is truthy, the same join where x
+                // may be falsy (or is not known yet).
                 let falsy = self.falsy_part(&current);
+                let unknown = (self.resolve(&current).members().iter())
+                    .any(|m| matches!(m, Type::Var(_) | Type::Param(_)));
+                let before = self.safe_nav_begin(!falsy.is_nothing() || unknown);
+                let vt = self.check_expr(value, Some(&current));
+                self.safe_nav_end(before);
                 self.join(&falsy, &vt)
             }
             _ => {

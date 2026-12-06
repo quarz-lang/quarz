@@ -439,6 +439,25 @@ fn definite_initialization() {
         "class D\n  def f(x: Bool) -> Void = nil\nend\nclass C\n  @b: Int\n  def initialize(d: D?)\n    d&.f((@b = 1) == 1)\n  end\nend",
         "field `@b` is not assigned on every path",
     );
+    // Nor what `x ||= v` and `x &&= v` may skip (#1552): the state after is
+    // the join of the states before and after `v`, where `x` may make it
+    // skip; where it cannot, `v`'s narrowing holds.
+    let ms = "def ms(f: Bool) -> String? = f ? \"a\" : nil\nx = ms(true)\ny: Int | String = 1\n";
+    for form in ["x ||= (y = \"s\"; \"t\")", "x &&= (y = \"s\"; \"t\")"] {
+        err(
+            &format!("{ms}{form}\nn: String = y\n"),
+            "cannot assign String | Int to `n` of type String",
+        );
+    }
+    err(
+        &format!("{ms}x ||= (z := \"t\")\nw: String = z\n"),
+        "cannot assign String? to `w` of type String",
+    );
+    err(
+        "class K\n  var @s: String? = nil\n  def initialize; end\n  def s -> String? = @s\n  def s=(v: String?) -> String? = (@s = v)\nend\nk = K.new\ny: Int | String = 1\nk.s ||= (y = \"s\"; \"t\")\nn: String = y\n",
+        "cannot assign String | Int to `n` of type String",
+    );
+    ok("x: String? = nil\ny: Int | String = 1\nx ||= (y = \"s\"; \"t\")\nn: String = y\n");
     // Nor narrows nor declares for sure (#1521): after `k&.m(...)` the state
     // is the join of the one before its arguments and the one after them.
     let k = "class K\n  def initialize; end\n  def m(b: String) -> Int = 2\n  def n(b: Int) -> Int = 3\nend\ndef mk(f: Bool) -> K? = f ? K.new : nil\nk = mk(false)\n";
