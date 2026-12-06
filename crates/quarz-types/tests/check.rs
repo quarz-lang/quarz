@@ -569,6 +569,107 @@ fn definite_initialization() {
 }
 
 #[test]
+fn the_leave_state_is_part_of_the_checks_flow_state() {
+    // #1550: whether the object may have left `initialize` is part of the
+    // checker's flow state (`Env::left`, in `Snapshot`), set where the
+    // checker decides a leave and read at an assignment to a field
+    // without `var`: no second walk mirrors the flow.
+    let reg = "class Reg\n  def initialize; end\n  def add(o: Object) -> Void\n  end\n  def addb(o: Object) -> Bool = true\n  def gob(&: () -> Void) -> Bool\n    yield\n    true\n  end\nend\n";
+    let left = "field `@a` is assigned after the object may have left `initialize`";
+    let c = |sig: &str, body: &str| {
+        format!(
+            "{reg}class C\n  @a: Int | String | Nil\n  def initialize({sig})\n{body}  end\nend\n"
+        )
+    };
+    // The reproducers: a `for` (its body and its `when`, checked as its
+    // `each`), a parameter default, pattern expressions (`case`/`in`, an
+    // alternative, a hash pattern, `expr in`).
+    err(
+        &c(
+            "r: Reg",
+            "    @a = 10\n    for i in [1, 2] do\n      @a = i\n      r.add(self)\n    end\n",
+        ),
+        left,
+    );
+    err(&c("r: Reg", "    for i in [1, 2] when r.gob { @a = (i == 1 ? 10 : \"s\") } do\n      r.add(self)\n    end\n"), left);
+    err(
+        &c(
+            "r: Reg, x: Bool = r.addb(self), y: Bool = r.gob { @a = \"s\" }",
+            "",
+        ),
+        left,
+    );
+    err(&c("r: Reg", "    @a = 1\n    case [true, true]\n    in [^(r.addb(self)), ^(r.gob { @a = \"s\" })] then p 1\n    else p 2\n    end\n"), left);
+    err(&c("r: Reg", "    @a = 1\n    case true\n    in false | ^(r.addb(self) && r.gob { @a = \"s\" }) then p 1\n    else p 2\n    end\n"), left);
+    err(&c("r: Reg", "    @a = 1\n    case {k: true}\n    in {k: ^(r.addb(self) && r.gob { @a = \"s\" })} then p 1\n    else p 2\n    end\n"), left);
+    err(
+        &c(
+            "r: Reg",
+            "    @a = 1\n    p([true, true] in [^(r.addb(self)), ^(r.gob { @a = \"s\" })])\n",
+        ),
+        left,
+    );
+    // Code run again reaches an assignment after a leave its own round
+    // made (`Env::pending`): a loop's next round, a block run again, a
+    // `begin` a `retry` runs again (the body; a clause), nested loops (the
+    // outer round's leave reaches the inner loop's assignment). (The note
+    // saying the code runs again: diagnostics.rs.)
+    let errors = diagnostics(&c(
+        "r: Reg",
+        "    i = 0\n    while i < 2\n      @a = i\n      r.add(self)\n      i += 1\n    end\n",
+    ));
+    assert!(errors.iter().any(|e| e.contains(left)), "{errors:?}");
+    err(
+        &c(
+            "r: Reg",
+            "    [1, 2].each do |i|\n      @a = i\n      r.add(self)\n    end\n",
+        ),
+        left,
+    );
+    err(&c("r: Reg", "    n = 0\n    begin\n      @a = n\n      r.add(self)\n      n += 1\n      raise \"x\" if n < 2\n    rescue\n      retry\n    end\n"), left);
+    err(&c("r: Reg", "    n = 0\n    begin\n      @a = n\n      n += 1\n      raise \"x\" if n < 2\n    rescue\n      r.add(self)\n      retry\n    end\n"), left);
+    err(&c("r: Reg", "    i = 0\n    while i < 2\n      j = 0\n      while j < 1\n        @a = j\n        j += 1\n      end\n      r.add(self)\n      i += 1\n    end\n"), left);
+    let errors = diagnostics(&format!("{reg}class C\n  @a: Int | String | Nil\n  def initialize(r: Reg)\n    i = 0\n    while i < 2\n      @a = i\n      r.add(self)\n      i += 1\n    end\n  end\nend\n"));
+    let joined = errors.join("\n");
+    assert!(joined.contains(left), "{joined}");
+    // A leave in no round before the assignment: accepted.
+    ok(&c(
+        "r: Reg",
+        "    i = 0\n    while i < 2\n      @a = i\n      i += 1\n    end\n    r.add(self)\n",
+    ));
+    // The joins: a leave on one path is "may have left" (`merge_with`), a
+    // skipped `&.`'s argument too (#1542's join), and a union receiver's
+    // members, each checked from the state after the receiver (#1555).
+    err(
+        &c("r: Reg, k: Bool", "    r.add(self) if k\n    @a = 1\n"),
+        left,
+    );
+    err(
+        &c("r: Reg?", "    @a = 0\n    r&.add(self)\n    @a = 1\n"),
+        left,
+    );
+    err("class P\n  def initialize; end\n  def take(o: Object) -> Void\n  end\nend\nclass Q\n  def initialize; end\n  def take(o: Object) -> Void\n  end\nend\nclass C\n  @a: Int | String | Nil\n  def initialize(k: Bool)\n    x = k ? P.new : Q.new\n    @a = 0\n    x.take(self)\n    @a = 1\n  end\nend\n", left);
+    // One error for a closure's assignment (the closure's own), at an `@`
+    // parameter after a default's leave the parameter's span.
+    let errors = diagnostics(&c("", "    @a = 1\n    f = -> { @a = \"s\" }\n    f.()\n"));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    err(&format!("{reg}class C\n  @a: Int | String | Nil\n  def initialize(r: Reg, x: Bool = r.addb(self), @a: Int | String = 1)\n  end\nend\n"), left);
+    // `raise` ends a path: no leave.
+    ok(&c(
+        "k: Bool",
+        "    @a = 1\n    raise \"no\" if k\n    @a = 2\n",
+    ));
+    // `object_level`, for `own_self`, `bind_outer_self` and `super`: in a
+    // block lifted to the generated `initialize`, a call falling through
+    // a receiver block (`instance_exec`) to the object lets it leave.
+    let html = "class Html\n  var @n: Int\n  def initialize; @n = 0; end\nend\n";
+    err(
+        &format!("{reg}{html}class Base\n  @a: Int | String\n  def initialize(@a: Int | String); end\n  def leak(r: Reg) -> Void\n    r.add(self)\n  end\n  static def self.gen -> Void\n    def_initialize(:r) do |r: Reg|\n      @a = 10\n      Html.new.instance_exec {{ leak(r) }}\n      r.gob {{ @a = \"s\" }}\n    end\n  end\nend\n"),
+        "field `@a` is assigned after the object may have left the generated `initialize`",
+    );
+}
+
+#[test]
 fn no_field_is_assigned_once_the_object_may_have_left_initialize() {
     // A field without `var` is not assigned after the object may have
     // left `initialize` (#1423): a method running meanwhile keeps its
