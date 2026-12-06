@@ -6863,6 +6863,37 @@ fn a_class_objects_instantiation_is_checked_at_every_site() {
         "type argument NC for `T` of `Span` must be Comparable[NC]",
     );
     ok(&format!("{span}{eq_ext}p Span != 1\np Span == 1"));
+    // Round one of #1559's review: an operator's call takes the one member
+    // loop a call does (`check_receiver_members`): `!k` on a union of
+    // class objects that all answer `!`, refused where an undecided
+    // argument leaves.
+    let ab = "class Base\n  def self.! -> Self = new\n  def initialize; end\nend\nclass A[T <: Comparable[T]] < Base\n  def cmp(a: T, b: T) -> Int = a <=> b\nend\nclass B < Base\nend\nc = ARGV.size == 0\n";
+    err(
+        &format!("{ab}k = c ? A : B\ns = !k\np s"),
+        "the type argument for `T` of `A` is not yet known here",
+    );
+    // `==` and `!=` on a union keep main's dispatch (#1563): no extension's
+    // class-side `==` runs on a nilable class object, so none on NC.
+    ok(&format!(
+        "{span}{eq_ext}k = c ? Span : nil\np k != NC.new\np k == 1"
+    ));
+    // A call resolved to a function takes no class side: not judged, with
+    // `self` a bare bounded generic class object.
+    ok("class Span[T <: Comparable[T]]\n  WIDTH = format(\"%d\", 2)\nend\np Span::WIDTH");
+    ok("Task.instance_exec { p 1 }");
+    // (b') member by member: `Object`'s instance methods on a union or a
+    // nilable of class objects keep them bare.
+    ok(&format!("{span}k = c ? Span : nil\np k&.dup\n[Channel, Task].each {{ |x| x.tap {{ |y| p y }} }}\np((c ? Range : Array).then {{ |x| x.name }})"));
+    // The requirement on an undecided receiver, as the call's: no `?N`; in
+    // a block checked once per type, at the reference (not "no overload").
+    let errors = diagnostics("xs = []\nf = xs.:max\nxs.push!(2)\np f.()");
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.contains("`max` requires T to be Comparable[T], which is not known here")),
+        "{errors:?}"
+    );
+    assert!(!errors.iter().any(|e| e.contains("?0")), "{errors:?}");
     // A conditional extension's requirement at a method reference, as at
     // a call and at `&:m` (#1524's F1, one function for the three): on an
     // instance and on the class.
@@ -6880,6 +6911,10 @@ fn a_class_objects_instantiation_is_checked_at_every_site() {
         "`sp` requires T to be Comparable[NC] (found NC)",
     );
     ok(&format!("{boxed}f = Box[Int].new.:sp\np f.().cmp(1, 2)"));
+    err(
+        &format!("{boxed}def pick(i: Int) -> Array[Box[NC]] | Array[Box[Int]]\n  i > 0 ? [Box[NC].new] : [Box[Int].new]\nend\n[0, 1].each {{ |i| pick(i).each {{ |q| f = q.:sp }} }}"),
+        "`sp` requires T to be Comparable[NC] (found NC) (in `.:sp`)",
+    );
     // A call the checker refused keeps its one error (the skip by
     // `note_refused`'s predicate).
     let errors = diagnostics(&format!("{span}p Span.nosuch"));

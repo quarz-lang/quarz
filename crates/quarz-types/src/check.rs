@@ -9491,10 +9491,12 @@ impl Checker {
                 // (A conditional extension's method: its requirement, as
                 // a call's and `&:m`'s, #1535.)
                 let mref = self.world.method(mid).clone();
+                // (Kept with the check, as `refuse_table`'s: not inside an
+                // overload search, where it would make the method given the
+                // block around fail to match.)
                 if let Some(fault) = self.extension_requirement_faults(&mref, &subst).first() {
                     let text = format!("{} (in `.:{name}`)", self.requirement_text(name, fault));
-                    self.error(text, expr.span);
-                    return Type::Nothing;
+                    self.refuse_table(expr.id, text, expr.span);
                 }
                 // (On a class object with undecided arguments: the
                 // reference's instantiation, as a call's, #1535.)
@@ -13156,23 +13158,13 @@ impl Checker {
         // instance method of `Object` or `Type` answers (`Span.dup`,
         // `Span.tap { }`): their `Self` is the class object itself, which
         // stays bare, so no undecided argument leaves with it (#1535, (b')).
-        let recv_ty = if self.only_instance_methods(&recv_ty, &call.name) {
-            recv_ty
-        } else {
-            self.fresh_class_object(recv_ty)
-        };
+        let recv_ty = self.fresh_receiver(recv_ty, &call.name);
         // A class method called on a class object whose arguments are
         // inference variables (#1470): what leaves the call is checked
         // after it, `check_call_exits`. (`new` checks what it makes.)
         // (Each class-object member's: through a nil, `k&.mk`, and of a
         // union, `(c ? A : B).mk`, as well as a class object's, #1535.)
-        let receiver_members: Vec<(Type, Vec<InferVar>)> = (self.resolve(&recv_ty).members())
-            .into_iter()
-            .filter_map(|m| {
-                let vs = self.class_object_vars_of(&m, &call.name);
-                (!vs.is_empty()).then(|| (self.resolve(&m), vs))
-            })
-            .collect();
+        let receiver_members = self.class_object_members(&recv_ty, &call.name);
         if recv_ty.is_nothing() {
             // Error already reported, or unreachable code.
             self.check_args_blindly(call);
@@ -13231,46 +13223,7 @@ impl Checker {
             c.check_call_on(expr, call, &recv_ty, implicit_self, expected)
         });
         // (A call the checker refused keeps its own error alone.)
-        if !receiver_members.is_empty() && !self.refused_since(expr.id, reported) {
-            let targs = self.out.call_type_args.get(&expr.id).cloned();
-            let table = self.out.union_calls.get(&expr.id).cloned();
-            for (member, vars) in &receiver_members {
-                // (The method the checker resolved for this member: the
-                // union's table where members differ, else the call's.)
-                // (A row of the table is this member's by its class: a
-                // block checked once per type records the call each time
-                // with the class object freshened anew, `Task[?3]` for
-                // this check's `Task[?7]`.)
-                let class_of = |t: &Type| match t {
-                    Type::ClassObject(c, _) => Some(*c),
-                    _ => None,
-                };
-                let row = (table.iter().flatten())
-                    .find(|(t, _)| class_of(&self.resolve(t)) == class_of(member))
-                    .map(|(_, m)| *m);
-                // (Else the call's method, where it is this member's; a
-                // member it is not found on was resolved by name: no
-                // method, checked as a construction's receiver is.)
-                let method = row.or_else(|| match self.out.calls.get(&expr.id) {
-                    Some(CallTarget::Method { method })
-                        if (self.world.lookup_methods(member, &call.name).iter())
-                            .any(|(k, _)| k == method) =>
-                    {
-                        Some(*method)
-                    }
-                    _ => None,
-                });
-                self.check_class_object_instantiation(
-                    expr.id,
-                    expr.span,
-                    member,
-                    method,
-                    targs.as_deref(),
-                    call.name.trim_end_matches('!'),
-                    vars,
-                );
-            }
-        }
+        self.check_receiver_members(expr, &call.name, &receiver_members, reported);
         // `type` in a class's `static def`: the class it runs on, as a
         // class value whose instances are `Self` (docs/14 §4), so that a
         // block given to `def_method` that captures it builds the class
@@ -14414,7 +14367,7 @@ impl Checker {
                         Some((outer, k)) if no_method => {
                             // (A bare generic class object gets fresh
                             // variables, as a written receiver does.)
-                            let outer = self.fresh_class_object(outer);
+                            let outer = self.fresh_receiver(outer, name);
                             // (Its variables as they are before the call
                             // decides them, as for a written receiver.)
                             let vars = self.class_object_vars(&outer, call);
@@ -14429,7 +14382,8 @@ impl Checker {
                             // as for a call written on it, #1470; not after
                             // the checker refused the call.)
                             if !vars.is_empty() && !self.refused_since(expr.id, reported) {
-                                self.check_call_exits(expr, call, &outer, &vars);
+                                let members = [(outer.clone(), vars.clone())];
+                                self.check_receiver_members(expr, &call.name, &members, reported);
                             }
                             return t;
                         }
@@ -16505,44 +16459,116 @@ impl Checker {
                 let fresh: Vec<Type> = (0..n).map(|_| self.infer.fresh()).collect();
                 Type::ClassObject(cid, fresh)
             }
-            // (Each member: `k&.mk` with `k = c ? Span : nil`, a union of
-            // class objects, #1535 closing #1516's forms.)
-            Type::Union(ms)
-                if ms
-                    .iter()
-                    .any(|m| matches!(m, Type::ClassObject(_, a) if a.is_empty())) =>
-            {
-                Type::Union(ms.into_iter().map(|m| self.fresh_class_object(m)).collect())
-            }
             t => t,
         }
     }
 
-    /// `check_call_on` for an operator's call on `recv` (`!k`): the
-    /// receiver freshened as a written receiver is (`fresh_class_object`,
-    /// but where only an instance method answers, (b')), and a class
-    /// object's instantiation checked after (#1535).
-    fn check_operator_call_on(&mut self, expr: &Expr, call: &Call, recv: &Type) -> Type {
-        let recv = if self.only_instance_methods(recv, &call.name) {
-            recv.clone()
-        } else {
-            self.fresh_class_object(recv.clone())
+    /// A receiver as a call of `name` takes it (#1470, #1535): each bare
+    /// generic class object, alone or a member of a union (`k&.mk` with
+    /// `k = c ? Span : nil`), gets fresh variables, unless only instance
+    /// methods of `Object` or `Type` answer the name on it ((b'), member
+    /// by member). (`==` and `!=` on a union keep main's dispatch, its
+    /// members bare: main runs an extension's class-side `==` on a class
+    /// object only where its type is that alone, #1563.)
+    fn fresh_receiver(&mut self, t: Type, name: &str) -> Type {
+        match t {
+            Type::Union(ms) if name == "==" || name == "!=" => Type::Union(ms),
+            Type::Union(ms) => Type::Union(
+                ms.into_iter()
+                    .map(|m| self.fresh_receiver(m, name))
+                    .collect(),
+            ),
+            t if self.only_instance_methods(&t, name) => t,
+            t => self.fresh_class_object(t),
+        }
+    }
+
+    /// The members of `recv` (a call's receiver, freshened) that are class
+    /// objects with inference variables, each with them, as they are
+    /// before the call decides them: what `check_receiver_members` checks.
+    fn class_object_members(&self, recv: &Type, name: &str) -> Vec<(Type, Vec<InferVar>)> {
+        (self.resolve(recv).members().into_iter())
+            .filter_map(|m| {
+                let vs = self.class_object_vars_of(&m, name);
+                (!vs.is_empty()).then(|| (self.resolve(&m), vs))
+            })
+            .collect()
+    }
+
+    /// After a call on a receiver with such members (`class_object_members`),
+    /// each member's instantiation, with the method the checker resolved
+    /// for it: the one loop a call, an operator's call and a call falling
+    /// through to an enclosing class object all take (#1535). Not for a
+    /// call the checker refused (`refused_since`), nor one it resolved to
+    /// what takes no class side: a function (`Kernel`'s, a top-level one),
+    /// `instance_exec`, a test, a cast, `raise`.
+    fn check_receiver_members(
+        &mut self,
+        expr: &Expr,
+        name: &str,
+        members: &[(Type, Vec<InferVar>)],
+        reported: usize,
+    ) {
+        if members.is_empty() || self.refused_since(expr.id, reported) {
+            return;
+        }
+        match self.out.calls.get(&expr.id) {
+            Some(CallTarget::Method { method }) if self.world.takes_no_self(*method) => return,
+            None | Some(CallTarget::Method { .. } | CallTarget::Super { .. }) => {}
+            Some(_) => return,
+        }
+        let targs = self.out.call_type_args.get(&expr.id).cloned();
+        let table = self.out.union_calls.get(&expr.id).cloned();
+        let class_of = |t: &Type| match t {
+            Type::ClassObject(c, _) => Some(*c),
+            _ => None,
         };
-        let vars = self.class_object_vars_of(&recv, &call.name);
-        let reported = self.diagnostics.len();
-        let rt = self.check_call_on(expr, call, &recv, false, None);
-        if !vars.is_empty() && !self.refused_since(expr.id, reported) {
-            let method = match self.out.calls.get(&expr.id) {
-                Some(CallTarget::Method { method }) => Some(*method),
+        for (member, vars) in members {
+            // (The method the checker resolved for this member: its row
+            // of the union's table, the very type first, else one of its
+            // class (a block checked once per type records the call each
+            // time with the class object freshened anew, `Task[?3]` for
+            // this check's `Task[?7]`); else the call's method, where it
+            // is this member's. A member it is not found on was resolved
+            // by name: no method, checked as a construction's receiver.)
+            let rows = table.iter().flatten();
+            let row = (rows.clone().find(|(t, _)| self.resolve(t) == *member))
+                .or_else(|| {
+                    rows.clone()
+                        .find(|(t, _)| class_of(&self.resolve(t)) == class_of(member))
+                })
+                .map(|(_, m)| *m);
+            let method = row.or_else(|| match self.out.calls.get(&expr.id) {
+                Some(CallTarget::Method { method })
+                    if (self.world.lookup_methods(member, name).iter())
+                        .any(|(k, _)| k == method) =>
+                {
+                    Some(*method)
+                }
                 _ => None,
-            };
-            // (The receiver as it was before the call, its variables
-            // unresolved: what the call decided of them is read through
-            // them, as a call's member is.)
+            });
             self.check_class_object_instantiation(
-                expr.id, expr.span, &recv, method, None, &call.name, &vars,
+                expr.id,
+                expr.span,
+                member,
+                method,
+                targs.as_deref(),
+                name.trim_end_matches('!'),
+                vars,
             );
         }
+    }
+
+    /// `check_call_on` for an operator's call on `recv` (`!k`, the `==` a
+    /// `!=` stands for): the receiver taken as a call's
+    /// (`fresh_receiver`), and its members checked after, as a call's
+    /// (`check_receiver_members`, #1535).
+    fn check_operator_call_on(&mut self, expr: &Expr, call: &Call, recv: &Type) -> Type {
+        let recv = self.fresh_receiver(recv.clone(), &call.name);
+        let members = self.class_object_members(&recv, &call.name);
+        let reported = self.diagnostics.len();
+        let rt = self.check_call_on(expr, call, &recv, false, None);
+        self.check_receiver_members(expr, &call.name, &members, reported);
         rt
     }
 
@@ -16566,36 +16592,6 @@ impl Checker {
             }
             _ => Vec::new(),
         }
-    }
-
-    /// A call on a class object whose arguments are inference variables
-    /// (`Span.mk`, `k.mk` with `k = Span`), #1470, decided with #1439's
-    /// (B): the rule of a construction at the call's other exits. Every
-    /// type of the called method's signature instantiated at the receiver
-    /// (its parameters, block and result, through the class's or an
-    /// ancestor's substitution, `Self` the receiver's instance, the
-    /// method's own type arguments put in, and the bounds of its own type
-    /// parameters) that mentions one of those variables is checked deeply,
-    /// with the receiver's own instance, as decided by the call and the
-    /// expected type: every class in it meets its bounds, and an argument
-    /// still undecided for a bounded parameter is an error. A type of the
-    /// signature made of none of them (`Task.current -> Task[...]`) is the
-    /// declaration's, not the call's.
-    fn check_call_exits(&mut self, expr: &Expr, call: &Call, recv: &Type, vars: &[InferVar]) {
-        let method = match self.out.calls.get(&expr.id) {
-            Some(CallTarget::Method { method }) => Some(*method),
-            _ => None,
-        };
-        let targs = self.out.call_type_args.get(&expr.id).cloned();
-        self.check_class_object_instantiation(
-            expr.id,
-            expr.span,
-            recv,
-            method,
-            targs.as_deref(),
-            call.name.trim_end_matches('!'),
-            vars,
-        );
     }
 
     /// Whether every method `name` finds on `recv`, a bare generic class
@@ -18606,6 +18602,15 @@ impl Checker {
     /// "`m` requires T to be B (found F)", for one of
     /// `extension_requirement_faults`.
     fn requirement_text(&self, name: &str, fault: &RequirementFault) -> String {
+        // (An argument not decided yet: the bound as written, and no
+        // `?N`; refused as a call on it is, #1535.)
+        if self.infer.resolve(&fault.found).has_vars() {
+            return format!(
+                "`{name}` requires {} to be {}, which is not known here: the receiver's type argument is not decided yet (annotate it)",
+                fault.param,
+                self.world.type_name(&fault.declared)
+            );
+        }
         format!(
             "`{name}` requires {} to be {} (found {})",
             fault.param,
