@@ -1064,6 +1064,22 @@ fn arguments_are_checked_in_their_written_order() {
         "{errs:?}"
     );
     ok("def fl(b: Array[Float]) -> Float = b[0]\nc = true\nfl([1, c ? 1.0 : 2.5])\n");
+    // No hint where writing the integer literals as `Float`s is not the
+    // fix: another element type (`Array[Integer]`), a `nil`, a `String`.
+    for src in [
+        "def fi(b: Array[Integer]) -> Int = 1\nc = true\nfi([c ? 1 : 2.5])\n",
+        "def fs(b: Array[String]) -> Int = 1\nc = true\ns = \"a\"\nfs([c ? nil : s])\n",
+        "def fs(b: Array[String]) -> Int = 1\nc = true\nfs([c ? 1 : \"s\"])\n",
+    ] {
+        let errs = diagnostics(src);
+        assert!(
+            errs.iter().any(|e| e.contains("array elements have type"))
+                && errs
+                    .iter()
+                    .all(|e| !e.contains("typed where it is written")),
+            "{src:?}: {errs:?}"
+        );
+    }
 }
 
 /// #1490's case (7): each overload's check starts from the flow state the

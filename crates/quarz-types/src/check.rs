@@ -9826,23 +9826,37 @@ impl Checker {
                 return self.world.array_of(et.clone());
             }
             // (An element typed where it is written, `kept_elements`, has no
-            // element type to type its literals at, #1490.)
-            let kept = items.iter().any(|a| match a {
-                Arg::Positional(e) if Self::literal_valued(e) => {
-                    match self.kept_elements.get(&e.id).cloned() {
-                        Some(t) => {
-                            let saved = self.infer.save();
-                            let fits = self.coerce(&t, et);
-                            self.infer.restore(saved);
-                            !fits
+            // element type to type its literals at, #1490: the hint where
+            // that is the cause, exactly: a `Float` element type, an integer
+            // literal in a value position of the element, and the element's
+            // type fitting with its `Int` members as `Float`s.)
+            let (int, float) = (self.world.builtin.int, self.world.builtin.float);
+            let float_expected = matches!(self.resolve(et), Type::Class(c, _) if c == float);
+            let kept = float_expected
+                && items.iter().any(|a| match a {
+                    Arg::Positional(e) if Self::literal_valued(e) => {
+                        match self.kept_elements.get(&e.id).cloned() {
+                            Some(t) => {
+                                let as_float = Type::union_of(
+                                    (self.resolve(&t).members().into_iter())
+                                        .map(|m| match m {
+                                            Type::Class(c, _) if c == int => Type::class(float),
+                                            m => m,
+                                        })
+                                        .collect(),
+                                );
+                                let saved = self.infer.save();
+                                let fits = self.coerce(&as_float, et);
+                                self.infer.restore(saved);
+                                fits
+                            }
+                            None => false,
                         }
-                        None => false,
                     }
-                }
-                _ => false,
-            });
+                    _ => false,
+                });
             let hint = if kept {
-                ": an element other than a literal is typed where it is written, before the parameter's type is known, its literals at their own types; write them at the element type (`1.0` for a `Float`)"
+                ": an element other than a literal is typed where it is written, before the parameter's type is known, its integer literals as `Int`s; write them as `Float`s (`1.0`)"
             } else {
                 ""
             };
