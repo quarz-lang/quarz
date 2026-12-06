@@ -1,5 +1,6 @@
-# expect: out of range: a block pass after a call
-# The same with the arguments given by keyword.
+# expect: refused
+# The same with the arguments given by keyword: a block pass is the last
+# argument (quarz#1557).
 class K
   def f(a: Int, b: Int, &blk: (Int) -> Int) -> Int = blk.call(a)
 end

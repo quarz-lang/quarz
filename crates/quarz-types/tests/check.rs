@@ -995,6 +995,50 @@ fn overload_resolution() {
 /// #1490 (decided 2026-12-05, (ii-b)): a call's arguments are checked in
 /// their written order, a literal's elements too; only an argument's shape
 /// waits for each overload's parameter.
+/// #1557 (decided 2026-12-06): one block parameter at most, the last; one
+/// block pass `&…` at most, the last argument, not beside a literal block.
+#[test]
+fn a_block_parameter_and_a_block_pass_come_last() {
+    let g = "def g(b: Array[Int], &blk: () -> Int) -> Int = blk.() + b[0]\npr = -> { 1 }\n";
+    ok(&format!("{g}p g([1], &pr)\np g([1]) {{ 2 }}\n"));
+    err(
+        &format!("{g}p g(&pr, [1])\n"),
+        "a block pass `&…` is the last argument",
+    );
+    err(
+        &format!("{g}p g([1], &pr) {{ 9 }}\n"),
+        "a call takes a block pass `&…` or a literal block, not both",
+    );
+    err(
+        &format!("{g}p g([1], &pr, &pr)\n"),
+        "a call takes one block pass `&…`, not two",
+    );
+    err(
+        "def h(&blk: () -> Int, b: Array[Int]) -> Int = 1\n",
+        "a block parameter is the last parameter",
+    );
+    err(
+        "def k(&a: () -> Int, &b: () -> Int) -> Int = 1\n",
+        "a parameter list takes one block parameter, not two",
+    );
+    ok("def ok(a: Int, *r: Int, k: Int = 0, **o: Int, &blk: () -> Int) -> Int = 1\n");
+    ok("def anon(a: Int, &: () -> Int) -> Int = yield\n");
+    // A block's and a lambda's parameter lists too.
+    err(
+        "p [1].map { |&b, x| x }\n",
+        "a block parameter is the last parameter",
+    );
+    err(
+        "f = ->(&b: () -> Int, x: Int) { x }\n",
+        "a block parameter is the last parameter",
+    );
+    err(
+        "class A\n  def m(x: Int, &blk: () -> Int) -> Int = blk.()\nend\nclass B < A\n  override def m(x: Int, &blk: () -> Int) -> Int = super(&blk, x)\nend\n",
+        "a block pass `&…` is the last argument",
+    );
+    ok("class A\n  def m(x: Int, &blk: () -> Int) -> Int = blk.()\nend\nclass B < A\n  override def m(x: Int, &blk: () -> Int) -> Int = super(x, &blk)\nend\n");
+}
+
 #[test]
 fn arguments_are_checked_in_their_written_order() {
     let g = "def g(b: Array[String], s: Object) -> String = b[0]\ndef h(a: Object, b: Array[String], c: Object) -> String = b[0]\ndef kw(*, a: Array[Int], b: Array[String]) -> Int = a[0]\n";

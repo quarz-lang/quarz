@@ -4,4 +4,4 @@ class K
   def f(a: Int, &blk: (Int) -> Int) -> Int = blk.call(a)
 end
 p = -> (x: Int) { x }
-puts K.new.f(&p, 1)
+puts K.new.f(1, &p)

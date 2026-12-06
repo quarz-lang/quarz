@@ -1,8 +1,7 @@
-# expect: out of range: a block pass after a call
-# `&p` is read where it is written: before the argument that assigns `p`
-# (the method runs the first procedure, 1). The translation passes a
-# kept block's procedure last, so an argument with an effect beside a
-# block pass is out of range (quarz#1489).
+# expect: refused
+# A block pass written before another argument: "a block pass `&…` is the
+# last argument" (quarz#1557). It was out of range before, `&p` read
+# before the argument that assigns `p` (quarz#1489).
 class K
   def f(a: Int, b: Int, &blk: (Int) -> Int) -> Int = blk.call(a)
 end
