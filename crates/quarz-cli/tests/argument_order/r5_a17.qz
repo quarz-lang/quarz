@@ -1,0 +1,32 @@
+class A
+  var @v: Array::Builder[Int]
+  def initialize
+    @v = Array::Builder[Int].new
+  end
+  def v=(b: Array::Builder[Int]) -> Void
+    b << 1
+    @v = b
+  end
+  def [](b: Array::Builder[Int]) -> Int
+    b << 1
+    0
+  end
+end
+class B
+  var @v: Array::Builder[String]
+  def initialize
+    @v = Array::Builder[String].new
+  end
+  def v=(b: Array::Builder[String]) -> Void
+    b << "s"
+    @v = b
+  end
+  def [](b: Array::Builder[String]) -> Int
+    b << "s"
+    1
+  end
+end
+def pick(c: Bool) -> A | B = c ? A.new : B.new
+u = pick(true)
+u.v = (t := Array::Builder.new)
+puts t[0].upcase

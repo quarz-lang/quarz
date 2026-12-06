@@ -1,0 +1,20 @@
+class A
+  def initialize; end
+  def m(x: Int) -> Int = x
+  def k(f: () -> Int) -> Int = f.()
+  def b(&: (Int) -> Int) -> Int = yield(1)
+  def e(xs: Array[Int]) -> Int = xs.size
+end
+class B
+  def initialize; end
+  def m(x: Int) -> Int = x + 1
+  def k(f: () -> Int) -> Int = f.() + 1
+  def b(&: (Int) -> Int) -> Int = yield(2)
+  def e(xs: Array[Int]) -> Int = xs.size + 1
+end
+def pick(c: Bool) -> A | B = c ? A.new : B.new
+p (t := pick(true)).m(1)
+p t.m(2)
+p pick(false).k(-> { u := 5; u + 1 })
+p pick(true).b { |x| v := x * 3; v }
+p pick(false).e([1, 2].map { |y| w := y; w })

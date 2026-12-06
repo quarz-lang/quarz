@@ -1056,6 +1056,31 @@ fn a_block_parameter_and_a_block_pass_come_last() {
     ok("class A\n  def m(x: Int, &blk: () -> Int) -> Int = blk.()\nend\nclass B < A\n  override def m(x: Int, &blk: () -> Int) -> Int = super(x, &blk)\nend\n");
 }
 
+/// #1548 (decided 2026-12-06): no variable is declared in an argument of a
+/// call on a receiver of several types, each member would declare it at its
+/// own type; every declaring form, reported once. A receiver of one type
+/// (`&.`), the receiver itself, a block's or lambda's own variables, and an
+/// assignment to a variable declared before are not that.
+#[test]
+fn no_variable_is_declared_in_an_argument_of_a_union_receivers_call() {
+    let h = "class A\n  def initialize; end\n  def m(x: Int) -> Int = x\n  def k(f: () -> Int) -> Int = f.()\nend\nclass B\n  def initialize; end\n  def m(x: Int) -> Int = x + 1\n  def k(f: () -> Int) -> Int = f.() + 1\nend\ndef pick(c: Bool) -> A | B = c ? A.new : B.new\n";
+    let text = "a variable is not declared in an argument of a call on a receiver of several types (A | B): declare `t` before the call";
+    for form in ["(t := 1)", "(t = 1)", "(t: Int = 1)", "(t, u = 1, 2; t)"] {
+        err(&format!("{h}p pick(true).m({form})\n"), text);
+    }
+    assert_eq!(
+        diagnostics(&format!("{h}p pick(true).m((t := 1))\n"))
+            .iter()
+            .filter(|e| e.contains(text))
+            .count(),
+        1
+    );
+    ok(&format!("{h}a: A? = A.new\np a&.m((t := 1))\np t\n"));
+    ok(&format!("{h}p (t := pick(true)).m(1)\np t.m(2)\n"));
+    ok(&format!("{h}p pick(false).k(-> {{ t := 5; t + 1 }})\n"));
+    ok(&format!("{h}t = 0\np pick(true).m((t = 4))\np t\n"));
+}
+
 #[test]
 fn arguments_are_checked_in_their_written_order() {
     let g = "def g(b: Array[String], s: Object) -> String = b[0]\ndef h(a: Object, b: Array[String], c: Object) -> String = b[0]\ndef kw(*, a: Array[Int], b: Array[String]) -> Int = a[0]\n";

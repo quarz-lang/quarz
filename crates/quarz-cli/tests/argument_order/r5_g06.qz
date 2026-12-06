@@ -1,0 +1,17 @@
+def go(x: Int | Float) -> Void
+  z = x + (t := 1)
+  p z
+  p t
+  p t.class
+  puts t + 1
+  q = x * (u := [3][0])
+  p q
+  p u.class
+  r = x < (s := 2)
+  p r
+  p s.class
+  i = [10, 20, 30][s]
+  p i
+end
+go(1)
+go(1.5)

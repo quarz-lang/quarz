@@ -1,0 +1,21 @@
+class S
+  var @b: Array::Builder[Int]
+  def initialize
+    @b = Array::Builder[Int].new
+  end
+  def keep(b: Array::Builder[Int]) -> Void
+    @b = b
+  end
+  def sum -> Int = @b.to_a.sum
+end
+class T
+  def initialize; end
+  def keep(b: Array::Builder[String]) -> Void
+  end
+  def sum -> Int = 0
+end
+def pick(c: Bool) -> S | T = c ? S.new : T.new
+u = pick(true)
+u.keep((t := Array::Builder.new))
+t << "boom"
+puts u.sum

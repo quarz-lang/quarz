@@ -726,6 +726,11 @@ struct Env {
     /// at compile time, which may call compile-time-only methods.
     is_static: bool,
     assigned_fields: HashSet<String>,
+    /// While the members of a call on a receiver of two or more types
+    /// type its arguments: the frame the call is in and the receiver's
+    /// type. A variable is not declared there (#1548, decided 2026-12-06:
+    /// each member would declare it, at its own type), `declare_var`.
+    union_args: Option<(usize, Type)>,
     loop_depth: u32,
     /// Whether a `break`, and a `next`, of the innermost loop has been
     /// checked.
@@ -1594,6 +1599,7 @@ impl Checker {
             assigned_fields: HashSet::default(),
             loop_depth: 0,
             loop_exits: LoopExits::default(),
+            union_args: None,
             ensure_assigns: None,
             applying_facts: false,
             blocks: Vec::new(),
@@ -4612,6 +4618,7 @@ impl Checker {
             assigned_fields: HashSet::default(),
             loop_depth: 0,
             loop_exits: LoopExits::default(),
+            union_args: None,
             ensure_assigns: None,
             applying_facts: false,
             blocks: Vec::new(),
@@ -7528,6 +7535,24 @@ impl Checker {
 
     fn declare_var(&mut self, name: &str, ty: Type, span: Span) -> VarRef {
         self.held(&ty);
+        // In an argument of a call on a receiver of several types (#1548):
+        // every declaring form comes here. A block's or a lambda's own
+        // frame is deeper: its variables do not outlive it.
+        if let Some((frame, recv)) = &self.env.union_args {
+            if *frame + 1 == self.env.frames.len() {
+                let text = format!(
+                    "a variable is not declared in an argument of a call on a receiver of several types ({}): declare `{name}` before the call",
+                    self.name(recv)
+                );
+                // (Once, not once per member.)
+                let file = self.env.file;
+                let reported = (self.diagnostics.iter())
+                    .any(|(f, d)| *f == file && d.span == span && d.message == text);
+                if !reported {
+                    self.error(&text, span);
+                }
+            }
+        }
         let frame = self.env.frames.last_mut().unwrap();
         frame.vars.push(VarInfo {
             name: name.to_string(),
@@ -13815,6 +13840,13 @@ impl Checker {
                 // `initialize` has assigned their intersection: one member
                 // runs.
                 let member_state = self.trial_state();
+                // (No variable is declared in the arguments while two or
+                // more members type them, #1548.)
+                let union_args = self.env.union_args.take();
+                if members.len() >= 2 {
+                    self.env.union_args =
+                        Some((self.env.frames.len() - 1, Type::union_of(members.clone())));
+                }
                 let mut ends: Option<Snapshot> = None;
                 let mut assigned: Option<HashSet<String>> = None;
                 for (i, m) in members.iter().enumerate() {
@@ -13916,6 +13948,7 @@ impl Checker {
                 if let Some(a) = assigned {
                     self.env.assigned_fields = a;
                 }
+                self.env.union_args = union_args;
                 // A procedure member's `call`, `[]` or `===` runs the
                 // procedure, not a method: no table dispatches between the
                 // two, so the call would run one way for every member

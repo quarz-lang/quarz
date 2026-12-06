@@ -181,3 +181,26 @@ r4_s09x3.qz	refused	main: refused or fails (error: argument `other` of +(other: 
 r4_s09x3b.qz	refused	main: refused or fails (error: argument `other` of +(other: String) -> Str)
 r4_af.qz	refused	main: refused or fails (error: field `@f` is not assigned on every path th)
 r4_lit.qz	refused	main: refused or fails (error: no overload of `each` on Array[Int] matches)
+r5_a01.qz	refused	main: refused or fails (error: `t` is already declared in this scope; a local variab)
+r5_a04.qz	refused	main: refused or fails (error: `t` is already declared in this scope; a local variab)
+r5_a05.qz	refused	main: refused or fails (error: `t` is already declared in this scope; a local variab)
+r5_a06.qz	refused	main: refused or fails (error: `t` is already declared in this scope; a local variab)
+r5_a09.qz	refused	main: refused or fails (error: `t` is already declared in this scope; a local variab)
+r5_a10.qz	refused	main: refused or fails (error: `t` is already declared in this scope; a local variab)
+r5_a15.qz	refused	main: refused or fails (error: `acc` is already declared in this scope; a local vari)
+r5_a17.qz	refused	main: refused or fails (error: `t` is already declared in this scope; a local variab)
+r5_a18.qz	refused	main: refused or fails (error: `t` is already declared in this scope; a local variab)
+r5_a20.qz	refused	main: refused or fails (error: `t` is already declared in this scope; a local variab)
+r5_a21.qz	refused	main: refused or fails (error: `t` is already declared in this scope; a local variab)
+r5_a22.qz	refused	main: refused or fails (error: `t` is already declared in this scope; a local variab)
+r5_a26.qz	refused	main: refused or fails (error: `t` is already declared in this scope; a local variab)
+r5_g02.qz	refused	main: refused or fails (error: `t` is already declared in this scope; a local variab)
+r5_g06.qz	refused	main: refused or fails (error: `t` is already declared in this scope; a local variab)
+r5_e1.qz	refused	main: refused or fails (error: argument `b` of m(b: Array::Builder[String]) -> Void )
+r5_e2.qz	refused	main: runs
+r5_k3.qz	accepted	main: runs
+r5_ok1.qz	accepted	main: runs
+r5_ok2.qz	accepted	main: runs
+r5_pat.qz	refused	main: runs
+r5_multi.qz	refused	main: runs
+r5_typed.qz	refused	main: refused or fails (error: `t` is already declared in this scope; a local variab)

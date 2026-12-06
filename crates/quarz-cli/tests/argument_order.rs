@@ -25,7 +25,7 @@ fn every_argument_order_probe_has_its_verdict() {
             (f.next().unwrap().to_string(), f.next().unwrap().to_string())
         })
         .collect();
-    assert_eq!(cases.len(), 183);
+    assert_eq!(cases.len(), 206);
     let wrong: Vec<String> = std::thread::scope(|s| {
         let chunks: Vec<_> = cases.chunks(cases.len().div_ceil(8)).collect();
         let handles: Vec<_> = chunks
