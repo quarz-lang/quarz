@@ -9011,10 +9011,25 @@ impl Checker {
         self.env.self_opaque && self.own_self() && self.env.self_is_self
     }
 
+    /// The receiver level whose outer `self` is the method's own object:
+    /// the outermost block with a receiver around, or in a block lifted to
+    /// a generated method (`def_initialize`, docs/14 §5), the outermost
+    /// one inside it (the lifted block's own `self` is the generated
+    /// method's). `None`: no such block is around. The one place this is
+    /// decided, for `own_self`, `bind_outer_self` and `super` (#1550).
+    fn object_level(&self) -> Option<usize> {
+        let lifted = self.env.lifted_frame;
+        (self.env.receivers.iter()).position(|r| lifted.is_none_or(|lf| r.outer_frame >= lf))
+    }
+
     /// Whether `self` here is the method's own: no block with a receiver
-    /// is around, or the innermost is a block lifted to a generated
-    /// method, whose receiver is that method's `self` (docs/14 §5).
+    /// is around it (`object_level`), and the innermost one is none or a
+    /// block lifted to a generated method, whose receiver is that
+    /// method's `self` (docs/14 §5).
     fn own_self(&self) -> bool {
+        if self.object_level().is_some() {
+            return false;
+        }
         match (self.env.receivers.last(), self.env.lifted_frame) {
             (None, _) => true,
             (Some(r), Some(lf)) => r.outer_frame + 1 == lf,
@@ -15782,10 +15797,7 @@ impl Checker {
         // (The `self` it reaches is the method's own: the outermost
         // receiver's outer `self`, or in a block lifted to a method
         // (`def_initialize`), the `self` of that block, as `own_self`.)
-        let own = match self.env.lifted_frame {
-            None => k == 0,
-            Some(lf) => self.env.receivers[k].outer_frame + 1 == lf,
-        };
+        let own = self.object_level() == Some(k);
         if own {
             self.note_object_use(Some(expr.id), true);
             if let ExprKind::Call(call) = &expr.kind {
@@ -22194,11 +22206,7 @@ impl Checker {
         // outside the outermost such block, or, in a block given to
         // `def_method`, outside the outermost one inside it (the lifted
         // block's own is the generated method's).
-        let method_self = self
-            .env
-            .receivers
-            .iter()
-            .position(|r| self.env.lifted_frame.is_none_or(|lf| r.outer_frame >= lf));
+        let method_self = self.object_level();
         let self_ty = match method_self {
             Some(k) => self.env.receivers[k].outer_self.clone(),
             None => self.env.self_type.clone(),
