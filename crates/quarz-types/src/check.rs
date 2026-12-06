@@ -5593,14 +5593,18 @@ impl Checker {
                 // `Result::Err[Int, String]`, and a `Result::Ok[Int,
                 // String]` given for `Result[T, E]` decides `E`. Only two
                 // decided ones that differ are no failure.)
+                // (Main's step at that position, by its parameter's variance,
+                // `arg_step`; one that fails is undone and fails nothing,
+                // decided 2026-12-05 for the #1459 pair.)
                 if as_enum.is_some() {
+                    let params = self.world.class(*eid).type_params.clone();
                     for (i, (x, y)) in aargs.iter().zip(eargs.iter()).enumerate() {
                         if !self.world.variant_holds_param(*aid, i)
                             && (self.infer.resolve(x).has_vars()
                                 || self.infer.resolve(y).has_vars())
                         {
                             let saved = self.infer.save();
-                            if !self.unify(x, y) {
+                            if !self.arg_step(params.get(i).map(|p| p.variance), x, y) {
                                 self.infer.restore(saved);
                             }
                         }
@@ -5625,12 +5629,7 @@ impl Checker {
                 }
                 let params = self.world.class(*eid).type_params.clone();
                 for (i, (x, y)) in anc_args.iter().zip(eargs.iter()).enumerate() {
-                    let ok = match params.get(i).map(|p| p.variance) {
-                        Some(Variance::Covariant) => self.coerce(x, y),
-                        Some(Variance::Contravariant) => self.coerce(y, x),
-                        _ => self.unify(x, y),
-                    };
-                    if !ok {
+                    if !self.arg_step(params.get(i).map(|p| p.variance), x, y) {
                         return false;
                     }
                 }
@@ -7718,6 +7717,18 @@ impl Checker {
                     self.env.ivar_narrow.remove(name);
                 }
             },
+        }
+    }
+
+    /// One type argument of a class against the expected one, by its
+    /// parameter's variance: an `out` parameter's as a subtype, an `in`
+    /// one's the other way, an invariant one's equal. The one step `coerce`
+    /// takes for a class's arguments, and for a variant's free ones (#1459).
+    fn arg_step(&mut self, variance: Option<Variance>, x: &Type, y: &Type) -> bool {
+        match variance {
+            Some(Variance::Covariant) => self.coerce(x, y),
+            Some(Variance::Contravariant) => self.coerce(y, x),
+            _ => self.unify(x, y),
         }
     }
 
