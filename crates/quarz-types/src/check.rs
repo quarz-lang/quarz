@@ -2097,11 +2097,13 @@ impl Checker {
         self.env.file = saved_file;
     }
 
-    /// The scope a method's written types are checked in, its signature's
-    /// as its body's: the extensions active where it is written (an
-    /// extension's method: in the extension's module), and what `Self`
-    /// is below (the owner's own instance; an extension's target). The
-    /// one place both take it from (#1524).
+    /// The scope a method's written types are checked in: the extensions
+    /// active where it is written (an extension's method: in the
+    /// extension's module), and what `Self` is below (the owner's own
+    /// instance; an extension's target). The signature walk takes both
+    /// (#1524). The body's check takes only the extensions from here: its
+    /// `Self` is its receiver's type (`self_type`, which its `env` is
+    /// made with), not this one.
     fn method_scope(&self, mid: MethodId) -> (Vec<ExtensionId>, Type) {
         let m = self.world.method(mid);
         let (lexical, own) = match m.extension {
@@ -4999,7 +5001,8 @@ impl Checker {
         }
         // Active extensions: those where the method is written (an
         // extension's method: in the extension's module), as its
-        // signature's are checked (`method_scope`).
+        // signature's are checked (`method_scope`; its `Self` is not
+        // taken: the body's is `self_type`, above).
         let (active, _) = self.method_scope(mid);
 
         let saved_env = std::mem::replace(&mut self.env, env);
