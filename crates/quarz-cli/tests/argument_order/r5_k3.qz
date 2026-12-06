@@ -12,6 +12,7 @@ class C
   def initialize; end
 end
 def pick(c: Bool) -> A | B = c ? A.new : B.new
-a: A? = A.new
+def maybe(c: Bool) -> A? = c ? A.new : nil
+a = maybe(true)
 p a&.m((t := 1))
 p t

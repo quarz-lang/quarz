@@ -1075,7 +1075,9 @@ fn no_variable_is_declared_in_an_argument_of_a_union_receivers_call() {
             .count(),
         1
     );
-    ok(&format!("{h}a: A? = A.new\np a&.m((t := 1))\np t\n"));
+    ok(&format!(
+        "{h}def maybe(c: Bool) -> A? = c ? A.new : nil\na = maybe(true)\np a&.m((t := 1))\np t\n"
+    ));
     ok(&format!("{h}p (t := pick(true)).m(1)\np t.m(2)\n"));
     ok(&format!("{h}p pick(false).k(-> {{ t := 5; t + 1 }})\n"));
     ok(&format!("{h}t = 0\np pick(true).m((t = 4))\np t\n"));
