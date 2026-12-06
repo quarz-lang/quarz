@@ -7958,6 +7958,12 @@ impl<'ast> Declarer<'ast> {
         }
         let spans: Vec<Span> = def.type_params.iter().map(|tp| tp.span).collect();
         self.refuse_bound_cycles(&mut type_params, &spans);
+        // A parameter list has one block parameter at most, its last
+        // (decided 2026-12-06, #1557, as in Ruby): every method, written or
+        // generated (`def_method`), is declared here.
+        if let Some((p, text)) = def.params.misplaced_block_param() {
+            self.error(text, p.span);
+        }
         let mut params = Vec::new();
         let mut block = None;
         let mut block_optional = false;

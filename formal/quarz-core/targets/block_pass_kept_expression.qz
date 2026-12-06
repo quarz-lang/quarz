@@ -1,6 +1,7 @@
 # expect: out of range: a block pass of an expression
-# A block pass that is not a local's read: its effect would run after
-# the arguments in the translation, before them in Quarz.
+# A block pass that is not a local's read (written last, quarz#1557: its
+# effect runs after the arguments in Quarz too; the translation still
+# takes only a read).
 class K
   def f(a: Int, b: Int, &blk: (Int) -> Int) -> Int = blk.call(a)
 end
@@ -8,6 +9,6 @@ def t -> Int
   p = -> (x: Int) { 1 }
   n = 5
   k = K.new
-  k.f(&(n = 6; p), n, 0)
+  k.f(n, 0, &(n = 6; p))
 end
 puts t

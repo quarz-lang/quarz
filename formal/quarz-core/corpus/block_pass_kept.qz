@@ -1,10 +1,10 @@
-# A block pass to a method that keeps its block, beside plain arguments.
+# A block pass to a method that keeps its block, beside plain arguments
+# (the last argument, quarz#1557).
 class K
   def f(a: Int, b: Int, &blk: (Int) -> Int) -> Int = blk.call(a)
 end
 p = -> (x: Int) { x + 1 }
 n = 5
 k = K.new
-puts k.f(&p, n, 0)
 puts k.f(n, 0, &p)
-puts k.f(&p, a: 1, b: 2)
+puts k.f(a: 1, b: 2, &p)

@@ -602,6 +602,25 @@ impl Params {
     pub fn block_param(&self) -> Option<&Param> {
         self.list.iter().find(|p| p.kind == ParamKind::Block)
     }
+
+    /// A parameter list has one block parameter at most, its last
+    /// (#1557, as in Ruby): the offending parameter and the error, for a
+    /// method's, a block's or a lambda's list.
+    pub fn misplaced_block_param(&self) -> Option<(&Param, &'static str)> {
+        let mut blocks = self
+            .list
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.kind == ParamKind::Block);
+        let (i, first) = blocks.next()?;
+        if let Some((_, second)) = blocks.next() {
+            return Some((
+                second,
+                "a parameter list takes one block parameter, not two",
+            ));
+        }
+        (i + 1 != self.list.len()).then_some((first, "a block parameter is the last parameter"))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

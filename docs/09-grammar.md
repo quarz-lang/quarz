@@ -49,10 +49,14 @@ operator       = "+" | "-" | "*" | "/" | "%" | "**" | "==" | "!=" | "<" | "<=" |
                | "<=>" | "===" | "=~" | "<<" | ">>" | "&" | "|" | "^" | "~" | "!"
                | "[]" | "[]=" | "+@" | "-@" | "call" ;
 
-param_list     = param { "," param } ;
-param          = positional_param | "*" [ IDENT [ ":" type ] ] | "**" IDENT [ ":" type ]
-               | "&" IDENT [ ":" proc_type ]
+param_list     = param { "," param } [ "," block_param ] | block_param ;
+param          = positional_param | "*" [ IDENT [ ":" type ] ] | "**" IDENT [ ":" type ] ;
+block_param    = "&" IDENT [ ":" proc_type ]
                | "&" ":" proc_type ;
+    (* one block parameter at most, the last (quarz#1557); a call's block pass
+       "&" expression, likewise, is its last argument, one at most, and not
+       beside a literal block: checked, so that what generates a method or a
+       call (def_method, a quote) meets it too *)
 positional_param = [ "@" ] IDENT [ ":" type ] [ "=" expression ] ;
     (* a positional_param after a bare "*" is a keyword-only parameter *)
 

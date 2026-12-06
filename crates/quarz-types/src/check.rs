@@ -12698,7 +12698,34 @@ impl Checker {
         self.resolve_overloads(expr, call, &on, cands, true, expected)
     }
 
+    /// An argument list has one block pass `&expr` at most, its last, and
+    /// not beside a literal block (decided 2026-12-06, #1557, as in Ruby):
+    /// asked of every call and `super`, written or generated. A block pass
+    /// so is evaluated last, where each candidate's check types it.
+    fn check_block_pass_place(&mut self, args: &[Arg], literal_block: bool) {
+        let passes: Vec<usize> = (args.iter().enumerate())
+            .filter(|(_, a)| matches!(a, Arg::BlockPass(_)))
+            .map(|(i, _)| i)
+            .collect();
+        if let Some(&second) = passes.get(1) {
+            self.error(
+                "a call takes one block pass `&…`, not two",
+                args[second].span(),
+            );
+        } else if let Some(&i) = passes.first() {
+            if i + 1 != args.len() {
+                self.error("a block pass `&…` is the last argument", args[i].span());
+            } else if literal_block {
+                self.error(
+                    "a call takes a block pass `&…` or a literal block, not both",
+                    args[i].span(),
+                );
+            }
+        }
+    }
+
     fn check_call(&mut self, expr: &Expr, call: &Call, expected: Option<&Type>) -> Type {
+        self.check_block_pass_place(&call.args, call.block.is_some());
         let reported = self.diagnostics.len();
         let t = self.check_call_with_types(expr, call, expected, false);
         self.note_refused(expr.id, reported);
@@ -19481,6 +19508,10 @@ impl Checker {
     }
 
     fn check_block_as(&mut self, call_id: NodeId, block: &Block, proc_ty: &Type, is_task: bool) {
+        // (A block's parameter list as a method's, #1557.)
+        if let Some((p, text)) = block.params.misplaced_block_param() {
+            self.error(text, p.span);
+        }
         self.env.closures.push(call_id);
         self.check_block_as_inner(call_id, block, proc_ty, is_task);
         self.env.closures.pop();
@@ -20327,6 +20358,10 @@ impl Checker {
     }
 
     fn check_lambda(&mut self, id: NodeId, block: &Block, expected: Option<&Type>) -> Type {
+        // (A lambda's parameter list as a method's, #1557.)
+        if let Some((p, text)) = block.params.misplaced_block_param() {
+            self.error(text, p.span);
+        }
         self.env.closures.push(id);
         let t = self.check_lambda_inner(id, block, expected);
         self.env.closures.pop();
@@ -21195,6 +21230,9 @@ impl Checker {
     }
 
     fn check_super(&mut self, expr: &Expr, args: Option<&[Arg]>, block: Option<&Block>) -> Type {
+        if let Some(args) = args {
+            self.check_block_pass_place(args, block.is_some());
+        }
         if self.in_function() && self.env.lifted_frame.is_none() {
             self.error(
                 "a function has no `self`, so no `super`: `super` calls the overridden method from a method of a class; call another function by its name",
