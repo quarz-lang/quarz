@@ -151,10 +151,10 @@ y01.qz	refused	main: error: m(b: Array[Int], s: Object) -> Int does not take a b
 y02.qz	refused	main: error: undefined local variable or method `spawn` for main
 r3_u01.qz	refused	main: fails (TypeError: receiver must be a String, got Int)
 r3_u02.qz	refused	main: fails (TypeError: receiver must be a String, got Int)
-r3_u04.qz	accepted	main: refused ("`t` is already declared": the arguments checked once per member)
+r3_u04.qz	refused	main: refused ("`t` is already declared": the arguments checked once per member) (refused by #1548's rule: a variable declared in an argument)
 r3_u09.qz	refused	main: fails (TypeError: receiver must be a String, got Int)
-r3_u10.qz	accepted	main: refused (a member's argument checked in the state another member left)
-r3_u11.qz	accepted	main: refused (a member's argument checked in the state another member left)
+r3_u10.qz	refused	main: refused (a member's argument checked in the state another member left) (refused by #1548's rule: a variable declared in an argument)
+r3_u11.qz	refused	main: refused (a member's argument checked in the state another member left) (refused by #1548's rule: a variable declared in an argument)
 r3_u12.qz	accepted	main: refused (a member's argument checked in the state another member left)
 r3_v01.qz	refused	main: fails (QIR fact violated: ArrayIndex)
 r3_v02.qz	refused	main: runs (refused by #1557: a block pass `&…` is the last argument)
