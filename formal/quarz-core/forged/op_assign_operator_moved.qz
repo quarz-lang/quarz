@@ -1,0 +1,11 @@
+# expect: out of range: an op-assign whose operator is another method
+# forge: opid other
+# A compound assignment's operator is a call of its own, on the node's
+# `op_id` (format 15, quarz#1517). In the forged tree `x += 2` names the
+# node of `x - 1` instead. The model's typing of a built-in does not read
+# its name, so the translator checks that the method is the operator's.
+x = 5
+y = x - 1
+x += 2
+p x
+p y

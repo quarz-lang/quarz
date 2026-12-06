@@ -29,8 +29,11 @@ use quarz_types::types::{MethodId, Type};
 use quarz_types::world::{ClassInfo, TypeParamInfo, View, World};
 use quarz_types::Checked;
 
-/// The version of the format, bumped when it changes.
-const FORMAT: u32 = 14;
+/// The version of the format, bumped when it changes. (15: a compound
+/// assignment's node carries `reader_id` and `op_id`, its reader's and
+/// its operator's own call nodes, whose records are in `calls`,
+/// `union_calls` and `union_conflicts`, #1517.)
+const FORMAT: u32 = 15;
 
 /// An AST node as JSON, a block's implicit `it` (docs/01 §9) shown as the
 /// parameter it is.
@@ -386,7 +389,8 @@ fn narrowed_params(world: &World) -> Vec<Value> {
 }
 
 /// The ids of the expressions in a serialized tree (objects with an
-/// `id`, a `span` and a `kind`).
+/// `id`, a `span` and a `kind`), and a compound assignment's reader's and
+/// operator's call nodes (`reader_id`, `op_id`, #1517).
 fn node_ids(v: &Value, ids: &mut Vec<u64>) {
     match v {
         Value::Object(o) => {
@@ -396,6 +400,10 @@ fn node_ids(v: &Value, ids: &mut Vec<u64>) {
                 if let Some(n) = n.as_u64() {
                     ids.push(n);
                 }
+            }
+            if let (Some(r), Some(op)) = (o.get("reader_id"), o.get("op_id")) {
+                ids.extend(r.as_u64());
+                ids.extend(op.as_u64());
             }
             for x in o.values() {
                 node_ids(x, ids);

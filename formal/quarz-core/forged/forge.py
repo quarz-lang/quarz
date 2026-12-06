@@ -11,6 +11,7 @@ usage: forge.py FROM TO < tree.json > forged.json
        forge.py witness drop|self|other|missing|twice|class|none < tree.json > forged.json
        forge.py groups add < tree.json > forged.json
        forge.py extension CLASS < tree.json > forged.json
+       forge.py opid other < tree.json > forged.json
 
 Every call the checker resolved to the method named FROM is made a call
 of the method named TO: the call's recorded target and the name the node
@@ -147,6 +148,40 @@ if frm == "when":
         sys.exit("forge: no case/when to change")
     json.dump(tree, sys.stdout)
     sys.exit(0)
+if frm == "opid":
+    # `opid other`: each compound assignment's operator node (`op_id`,
+    # format 15) made the node of another call the checker resolved to
+    # another arithmetic method (`x += 2` read as the `-` of an `x - 1`
+    # elsewhere in the program). `||=`, `&&=` have no operator call.
+    if to != "other":
+        sys.exit(f"forge: opid {to}")
+    calls = tree["calls"]
+    names = {m["id"]: m["name"] for m in tree["methods"]}
+    changed = 0
+
+    def walk_opid(x):
+        global changed
+        if isinstance(x, dict):
+            if "op_id" in x and "reader_id" in x and x.get("op") not in ("OrOr", "AndAnd"):
+                mine = calls.get(str(x["op_id"]), {}).get("method")
+                for k, c in calls.items():
+                    m = c.get("method")
+                    if c.get("t") == "method" and m != mine and names.get(m) in ("+", "-", "*"):
+                        x["op_id"] = int(k)
+                        changed += 1
+                        break
+            for v in x.values():
+                walk_opid(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk_opid(v)
+
+    walk_opid(tree["units"])
+    walk_opid(tree["definitions"])
+    if changed == 0:
+        sys.exit("forge: no op-assign moved")
+    json.dump(tree, sys.stdout)
+    sys.exit(0)
 if frm == "extension":
     # `extension C`: every extension that includes modules, declared in
     # the file of the class named C and not C's, made an extension of C:
@@ -260,7 +295,7 @@ def walk(x):
 
 for d in tree["definitions"]:
     walk(d.get("def"))
-walk(tree.get("main"))
+walk(tree["units"])
 if targets == 0 or nodes != targets:
     sys.exit(f"forge: {targets} targets, {nodes} nodes changed")
 json.dump(tree, sys.stdout)
