@@ -48,7 +48,7 @@ const NO_SUPER: &str = "\0super";
 const LEFT: &str = "\0left:";
 
 /// How the object may leave `initialize`, for the note at the place.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Leave {
     /// An explicit `self`.
     SelfRef,

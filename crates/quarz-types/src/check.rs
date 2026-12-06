@@ -536,7 +536,43 @@ type UnionSymbol = (
 /// Narrowed types of all variables and immutable fields at a point.
 /// The narrowings at a point: per frame, its number of variables and
 /// the narrowed ones (by slot), and the fields'.
-type Snapshot = (Vec<FrameSnap>, HashMap<String, Type>);
+/// Where the object may have left `initialize` on some path to here
+/// (#1423, #1550): the first such place met, and how. Part of the flow
+/// state (`Snapshot`), so it is joined, restored and saved where the
+/// narrowings are.
+type LeftAt = Option<(Span, crate::init::Leave)>;
+
+type Snapshot = (Vec<FrameSnap>, HashMap<String, Type>, LeftAt);
+
+/// An `initialize` (or the block given to `def_initialize`) being
+/// checked whose class has fields without `var` (`Env::leave_scope`):
+/// those fields may not be assigned once the object may have left it.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+struct LeaveScope {
+    owner: ClassId,
+    immutable: std::collections::BTreeSet<String>,
+    /// The method, as messages name it.
+    what: String,
+    /// Where it is written: its errors are the ones found in it.
+    span: Span,
+}
+
+/// What a block's check changes of the leave state (`enter_leave_frame`).
+struct LeaveFrame {
+    /// A closure that may run later.
+    late: bool,
+    /// A block run at once, which may run again.
+    again: bool,
+    /// The generated `initialize`'s own state, the enclosing one saved.
+    init: Option<(
+        LeftAt,
+        Option<LeaveScope>,
+        Vec<(Span, bool)>,
+        Vec<Vec<(String, Span)>>,
+    )>,
+    /// The block given to `super`: the enclosing one saved.
+    super_block: Option<Option<Span>>,
+}
 
 /// What an overload's check may change of `Env`, restored before the next
 /// candidate's (#1490's case (7)): the variables it declared (whose types
@@ -772,6 +808,28 @@ struct Env {
     /// Every block (by its call) and lambda being checked, outermost
     /// first (`Output::closures_using_self`).
     closures: Vec<NodeId>,
+    /// Where the object may have left (`LeftAt`, #1550).
+    left: LeftAt,
+    /// The `initialize` whose leaves are followed (`LeaveScope`); none
+    /// elsewhere, where no leave is.
+    leave_scope: Option<LeaveScope>,
+    /// The closures that may run later being checked in it, outermost
+    /// first: where each is written, and whether it uses the object (it
+    /// then leaves where it is written).
+    late_uses: Vec<(Span, bool)>,
+    /// For each piece of code being checked that may run again (a loop's
+    /// body, a block run at once, a `begin` a `retry` runs again),
+    /// outermost first: the assignments to fields without `var` met
+    /// while the object had not left, which its next round reaches after
+    /// a leave it makes (each list also holds its inner ones').
+    pending: Vec<Vec<(String, Span)>>,
+    /// The `super` call whose block is to be checked, and that block while
+    /// it is, until a use of the object in it (an error, #1423 (beta)).
+    super_call: Option<NodeId>,
+    super_block: Option<Span>,
+    /// The implicit call on the object being checked, with a block: it
+    /// lets the object leave before its block runs (`chk { @x = 1 }`).
+    implicit_call: Option<(NodeId, Span, String)>,
     /// The frame of the innermost block given to `def_method` (docs/14
     /// §5), which becomes a method's body: it captures by value too, and
     /// cannot leave the enclosing method or use its `self`.
@@ -1627,6 +1685,13 @@ impl Checker {
             task_shareable_proc: false,
             task_procs: Vec::new(),
             closures: Vec::new(),
+            left: None,
+            leave_scope: None,
+            late_uses: Vec::new(),
+            pending: Vec::new(),
+            super_call: None,
+            super_block: None,
+            implicit_call: None,
             reassigned: None,
             late_assigned: Rc::default(),
             never_narrow: Rc::default(),
@@ -3201,7 +3266,7 @@ impl Checker {
             let super_assigns = |id: NodeId| self.super_assigns_immutable(id);
             let immutable = self.immutable_fields(bound);
             let mut c = crate::init::InitCheck::new(&required, &own, &calls, &uses_self, &diverges);
-            c.immutable = Some(&immutable);
+            let _ = &immutable;
             c.run_later = &run_later;
             c.lexical = &lexical;
             c.closure_uses = &closure_uses;
@@ -4656,6 +4721,13 @@ impl Checker {
             task_shareable_proc: false,
             task_procs: Vec::new(),
             closures: Vec::new(),
+            left: None,
+            leave_scope: None,
+            late_uses: Vec::new(),
+            pending: Vec::new(),
+            super_call: None,
+            super_block: None,
+            implicit_call: None,
             reassigned: None,
             late_assigned: Rc::default(),
             never_narrow: Rc::default(),
@@ -4976,6 +5048,17 @@ impl Checker {
         env.block_type = info.block.as_ref().map(|(_, t)| t.subst(&self_subst));
         env.block_optional = info.block_optional;
         env.in_initialize = info.name == "initialize" && !info.singleton;
+        // (Its leaves followed where a field has no `var`, #1550.)
+        env.leave_scope = env
+            .in_initialize
+            .then(|| self.immutable_fields(owner))
+            .filter(|f| !f.is_empty())
+            .map(|immutable| LeaveScope {
+                owner,
+                immutable,
+                what: "`initialize`".to_string(),
+                span: info.span,
+            });
         env.is_static = info.is_static;
         env.frames[0].vars = Vars::default();
         for p in &info.params {
@@ -5103,6 +5186,9 @@ impl Checker {
                     }
                 }
                 self.env.assigned_fields.insert(p.name.clone());
+                // (After every default: an `@` parameter is assigned once
+                // the parameters are, docs/01 §3.)
+                self.note_field_assign(&p.name, p.span);
             }
         }
 
@@ -5174,7 +5260,7 @@ impl Checker {
                 let immutable = self.immutable_fields(owner);
                 let mut c =
                     crate::init::InitCheck::new(&required, &own, &calls, &uses_self, &diverges);
-                c.immutable = Some(&immutable);
+                let _ = &immutable;
                 c.run_later = &run_later;
                 c.lexical = &lexical;
                 c.closure_uses = &closure_uses;
@@ -7653,6 +7739,7 @@ impl Checker {
                 .map(|f| f.vars.snapshot())
                 .collect(),
             self.env.ivar_narrow.clone(),
+            self.env.left.clone(),
         )
     }
 
@@ -7662,6 +7749,7 @@ impl Checker {
         self.restore_narrowings(snap);
         self.unset_since(snap);
         self.env.ivar_narrow = snap.1.clone();
+        self.env.left = snap.2.clone();
     }
 
     /// What an overload's check may change of the flow state, to start
@@ -7741,6 +7829,7 @@ impl Checker {
         self.restore_narrowings(&state.snap);
         let e = &mut self.env;
         e.ivar_narrow = state.snap.1.clone();
+        e.left = state.snap.2.clone();
         e.assigned_fields = state.assigned_fields.clone();
         e.reassigned = state.reassigned.clone();
         e.late_assigned = state.late_assigned.clone();
@@ -8032,6 +8121,17 @@ impl Checker {
                     self.env.ivar_narrow.remove(&k);
                 }
             }
+        }
+        // (May have left on either path: the earlier place.)
+        self.env.left = Self::join_left(self.env.left.take(), other.2.clone());
+    }
+
+    /// "May have left" on either of two paths (`LeftAt`): the place met
+    /// first in the source.
+    fn join_left(a: LeftAt, b: LeftAt) -> LeftAt {
+        match (a, b) {
+            (Some(a), Some(b)) => Some(if b.0.start < a.0.start { b } else { a }),
+            (a, b) => a.or(b),
         }
     }
 
@@ -9187,6 +9287,7 @@ impl Checker {
                 self.check_task_self("`self`", expr.span);
                 if self.own_self() && !self.self_class_receivers.contains(&expr.id) {
                     self.note_object_use(Some(expr.id), true);
+                    self.note_leave(expr.span, Some(crate::init::Leave::SelfRef));
                 }
                 if self.self_is_opaque() {
                     Type::Param(SELF_PARAM)
@@ -9333,6 +9434,16 @@ impl Checker {
                         self.self_class_receivers.insert(r.id);
                     }
                 }
+                // (A call on the object with a block lets it leave before
+                // the block runs, #1550: `enter_leave_frame`.)
+                let saved_implicit = (call.recv.is_none()
+                    && call.block.is_some()
+                    && self.env.leave_scope.is_some()
+                    && self.own_self())
+                .then(|| {
+                    let this = (expr.id, expr.span, call.name.clone());
+                    self.env.implicit_call.replace(this)
+                });
                 let uses = self.self_uses.len();
                 let t = match call.args.as_slice() {
                     [Arg::Forward { id, span }] => {
@@ -9340,6 +9451,9 @@ impl Checker {
                     }
                     _ => self.check_call(expr, call, expected),
                 };
+                if let Some(saved) = saved_implicit {
+                    self.env.implicit_call = saved;
+                }
                 // The built-in `==` (or `!=`) between values that are never
                 // equal (`World::may_equal`, #1087; #879, #884's pairs with
                 // their own texts).
@@ -9437,6 +9551,14 @@ impl Checker {
                             Some(CallTarget::Method { method }) if self.world.takes_no_self(*method)
                         );
                         self.note_object_use(Some(expr.id), uses);
+                        if uses {
+                            let method = match self.out.calls.get(&expr.id) {
+                                Some(CallTarget::Method { method }) => Some(*method),
+                                _ => None,
+                            };
+                            let kind = crate::init::Leave::Call(call.name.clone(), method);
+                            self.note_leave(expr.span, Some(kind));
+                        }
                     }
                     if let Some(CallTarget::Method { method }) = self.out.calls.get(&expr.id) {
                         let method = *method;
@@ -9694,8 +9816,17 @@ impl Checker {
                 }
                 self.env.loop_depth += 1;
                 let saved_exits = std::mem::take(&mut self.env.loop_exits);
+                // (Its next round, after a leave in this one, #1550.)
+                let again = self.env.leave_scope.is_some();
+                if again {
+                    self.env.pending.push(Vec::new());
+                }
                 self.check_body(body, None);
                 let end_of_body = self.snapshot();
+                if again {
+                    let list = self.env.pending.pop().unwrap();
+                    self.flush_pending(list, end_of_body.2.clone());
+                }
                 let exits = std::mem::replace(&mut self.env.loop_exits, saved_exits);
                 let broke = !exits.breaks.is_empty();
                 self.env.loop_depth -= 1;
@@ -11717,14 +11848,24 @@ impl Checker {
                 self.widen_assigned_except(&r.body, r.var.as_deref());
             }
         }
+        // (A `retry` runs the body and its clauses again, after a leave in
+        // either, #1550.)
+        let retried = self.env.leave_scope.is_some()
+            && block.rescues.iter().any(|r| Self::mentions_retry(&r.body));
+        if retried {
+            self.env.pending.push(Vec::new());
+        }
         let before = self.snapshot();
         let bt = self.check_body(&block.body, expected);
         let body_dead = bt.is_nothing();
         let after_body = self.snapshot();
+        let mut any_left = after_body.2.clone();
         let mut result = bt;
         let mut snaps = Vec::new();
         for r in &block.rescues {
             self.restore(&before);
+            // (Raised from anywhere in the body: after a leave in it too.)
+            self.env.left = Self::join_left(self.env.left.take(), after_body.2.clone());
             // Variables assigned in the body may or may not have been.
             self.widen_assigned(&block.body);
             self.unset_since(&before);
@@ -11777,7 +11918,12 @@ impl Checker {
                 frame.vars.rename(slot, hidden);
             }
             snaps.push((self.snapshot(), rt.is_nothing()));
+            any_left = Self::join_left(any_left, self.env.left.clone());
             result = self.join(&result, &rt);
+        }
+        if retried {
+            let list = self.env.pending.pop().unwrap();
+            self.flush_pending(list, any_left.clone());
         }
         self.restore(&after_body);
         if let Some(else_body) = &block.else_body {
@@ -11807,6 +11953,9 @@ impl Checker {
             }
             self.unset_since(&before);
             let outer = self.env.ensure_assigns.replace(HashMap::default());
+            // (Run after the body, a clause or a raise anywhere in them:
+            // after a leave in any, #1550.)
+            self.env.left = Self::join_left(self.env.left.take(), any_left.clone());
             // Not in the clause it may be nested in: a `retry` there would
             // restart a `begin` the jump through the `ensure` has left.
             let rescuing = std::mem::take(&mut self.env.in_rescue);
@@ -11979,6 +12128,7 @@ impl Checker {
                 let index = self.world.field_index(cid, name).unwrap();
                 self.out.ivar_fields.insert(expr.id, index);
                 self.env.assigned_fields.insert(name.clone());
+                self.note_field_assign(name, expr.span);
                 if !field.mutable {
                     let narrowed = self.resolve(&vt);
                     self.env.ivar_narrow.insert(name.clone(), narrowed);
@@ -12294,6 +12444,7 @@ impl Checker {
                             );
                         }
                         self.env.assigned_fields.insert(name.clone());
+                        self.note_field_assign(name, expr.span);
                         // Narrowed to what it now holds, as by `@x = v`
                         // (`@x &&= nil` leaves no `Int`).
                         if !f.mutable {
@@ -12701,6 +12852,7 @@ impl Checker {
                             );
                         }
                         self.env.assigned_fields.insert(name.clone());
+                        self.note_field_assign(name, span);
                         if !f.mutable {
                             let narrowed = self.resolve(ty);
                             self.env.ivar_narrow.insert(name.clone(), narrowed);
@@ -15029,6 +15181,7 @@ impl Checker {
                 }
                 // As an assignment to the field narrows it.
                 self.env.assigned_fields.insert(name.clone());
+                self.note_field_assign(name, expr.span);
                 if !field.mutable {
                     let narrowed = self.resolve(&vt);
                     self.env.ivar_narrow.insert(name.clone(), narrowed);
@@ -15631,6 +15784,14 @@ impl Checker {
         };
         if own {
             self.note_object_use(Some(expr.id), true);
+            if let ExprKind::Call(call) = &expr.kind {
+                let method = match self.out.calls.get(&expr.id) {
+                    Some(CallTarget::Method { method }) => Some(*method),
+                    _ => None,
+                };
+                let kind = crate::init::Leave::Call(call.name.clone(), method);
+                self.note_leave(expr.span, Some(kind));
+            }
         }
         let owner_frame = self.env.receivers[k].outer_frame;
         // The hidden slot is filled where that `self` is: by a task block
@@ -20186,6 +20347,7 @@ impl Checker {
         // verdict this check takes for narrowing and late closures,
         // stored; any check's, over a call checked more than once.)
         let later = escapes || is_task || shareable || lifted;
+        let leave_frame = self.enter_leave_frame(later, block.span, init_bound, call_id);
         if later && self.out.blocks_run_later.insert(call_id) {
             self.table_journal.push(TableUndo::RunLater(call_id));
         }
@@ -20474,6 +20636,7 @@ impl Checker {
             Some(snap) => self.leave_late_closure(&snap, &code),
             None => self.widen_assigned(&code),
         }
+        self.exit_leave_frame(leave_frame, block.span);
         if let (Some(before), Some(now)) = (lifted_before, self.out.lifted_blocks.get(&call_id)) {
             let now = now.clone();
             let seen = self.lifted_seen.entry(call_id).or_insert_with(|| {
@@ -20716,6 +20879,208 @@ impl Checker {
         }
     }
 
+    /// A use of the object at `at` in an `initialize` whose leaves are
+    /// followed (#1550): inside a closure that may run later, that closure
+    /// uses it (and leaves where it is written); else, when the use lets
+    /// it leave (`kind`), it may have left from here on. Inside the block
+    /// given to `super`, the first use is an error for the block (#1423,
+    /// decided 2026-12-05 (beta)).
+    fn note_leave(&mut self, at: Span, kind: Option<crate::init::Leave>) {
+        if self.env.leave_scope.is_none() {
+            return;
+        }
+        if let Some(block) = self.env.super_block.take() {
+            self.report_super_uses(vec![(block, at)]);
+        }
+        if !self.env.late_uses.is_empty() {
+            for l in &mut self.env.late_uses {
+                l.1 = true;
+            }
+            return;
+        }
+        if let Some(kind) = kind {
+            if self.env.left.is_none() {
+                self.env.left = Some((at, kind));
+            }
+        }
+    }
+
+    /// An assignment to field `name` at `span`: once the object may have
+    /// left, or in a closure that may run later, an error for a field
+    /// without `var`; before, one the next round of the code around may
+    /// reach after a leave (`Env::pending`).
+    fn note_field_assign(&mut self, name: &str, span: Span) {
+        let Some(scope) = &self.env.leave_scope else {
+            return;
+        };
+        // (In a closure the checker already refuses it in, its error
+        // alone: one per assignment, #1550.)
+        if !scope.immutable.contains(name) || self.in_late_closure() {
+            return;
+        }
+        if let Some(&(at, _)) = self.env.late_uses.first() {
+            self.report_left_at(Some(name), span, at, crate::init::Leave::Closure);
+            return;
+        }
+        match self.env.left.clone() {
+            Some((at, kind)) => self.report_left_at(Some(name), span, at, kind),
+            None => {
+                for list in &mut self.env.pending {
+                    list.push((name.to_string(), span));
+                }
+            }
+        }
+    }
+
+    /// The assignments `list` met before a leave in code that runs again
+    /// (`Env::pending`): errors when the object may have left at the end
+    /// of a round (`left`), the next round reaching them after it.
+    fn flush_pending(&mut self, list: Vec<(String, Span)>, left: LeftAt) {
+        let Some((at, kind)) = left else {
+            return;
+        };
+        for (name, span) in list {
+            self.report_left_at(Some(&name), span, at, kind.clone());
+        }
+    }
+
+    /// One error of `report_left`, unless one is reported for the field
+    /// (or for `super`, `field` none) in this method already.
+    fn report_left_at(
+        &mut self,
+        field: Option<&str>,
+        at: Span,
+        leave: Span,
+        kind: crate::init::Leave,
+    ) {
+        let Some(scope) = self.env.leave_scope.clone() else {
+            return;
+        };
+        let prefix = match field {
+            Some(f) => format!("field `@{f}` is assigned after the object may have left"),
+            None => "`super` assigns the inherited fields after".to_string(),
+        };
+        let file = self.env.file;
+        let within = |sp: Span| sp.start >= scope.span.start && sp.end <= scope.span.end;
+        if (self.diagnostics.iter()).any(|(f, d)| {
+            *f == file && d.is_error() && within(d.span) && d.message.starts_with(&prefix)
+        }) {
+            return;
+        }
+        let l = crate::init::LeftError {
+            field: field.map(str::to_string),
+            at,
+            leave,
+            kind,
+        };
+        self.report_left(scope.owner, vec![l], &scope.what);
+    }
+
+    /// The leave state a block's check starts with (#1550): the generated
+    /// `initialize`'s own (`init`, its class); a closure that may run
+    /// later (`later`); a block run at once, which may run again; and the
+    /// block given to `super`.
+    fn enter_leave_frame(
+        &mut self,
+        later: bool,
+        span: Span,
+        init: Option<ClassId>,
+        call_id: NodeId,
+    ) -> LeaveFrame {
+        let mut f = LeaveFrame {
+            late: false,
+            again: false,
+            init: None,
+            super_block: None,
+        };
+        if let Some(bound) = init {
+            let immutable = self.immutable_fields(bound);
+            let scope = (!immutable.is_empty()).then(|| LeaveScope {
+                owner: bound,
+                immutable,
+                what: "the generated `initialize`".to_string(),
+                span,
+            });
+            f.init = Some((
+                self.env.left.take(),
+                std::mem::replace(&mut self.env.leave_scope, scope),
+                std::mem::take(&mut self.env.late_uses),
+                std::mem::take(&mut self.env.pending),
+            ));
+            return f;
+        }
+        if self.env.leave_scope.is_none() {
+            return f;
+        }
+        // (The call it is given to, on the object, leaves first: unless
+        // no method of the name uses it, a `Kernel` function.)
+        if let Some((id, at, name)) = self.env.implicit_call.clone() {
+            if id == call_id {
+                let world = &self.world;
+                let found = world.lookup_methods(&self.env.self_type, &name);
+                if found.iter().any(|(m, _)| !world.takes_no_self(*m)) {
+                    self.note_leave(at, Some(crate::init::Leave::Call(name, None)));
+                }
+            }
+        }
+        if self.env.super_call == Some(call_id) {
+            self.env.super_call = None;
+            f.super_block = Some(self.env.super_block.replace(span));
+        }
+        if later {
+            self.env.late_uses.push((span, false));
+            f.late = true;
+        } else {
+            self.env.pending.push(Vec::new());
+            f.again = true;
+        }
+        f
+    }
+
+    fn exit_leave_frame(&mut self, f: LeaveFrame, span: Span) {
+        if let Some((left, scope, late, pending)) = f.init {
+            self.env.left = left;
+            self.env.leave_scope = scope;
+            self.env.late_uses = late;
+            self.env.pending = pending;
+            return;
+        }
+        // (The block given to `super`: a use of the object in it is its
+        // own error, and `super` lets the object leave anyway.)
+        let given_to_super = f.super_block.is_some();
+        if let Some(saved) = f.super_block {
+            self.env.super_block = saved;
+        }
+        if f.late {
+            let (_, used) = self.env.late_uses.pop().unwrap();
+            if used && !given_to_super {
+                self.note_leave(span, Some(crate::init::Leave::Closure));
+            }
+        }
+        if f.again {
+            let list = self.env.pending.pop().unwrap();
+            let left = self.env.left.clone();
+            self.flush_pending(list, left);
+        }
+    }
+
+    /// `super` in an `initialize` whose leaves are followed: one that runs
+    /// an `initialize` assigning a field without `var` may not run once
+    /// the object may have left; and it lets it leave (decided
+    /// 2026-12-05 (i)).
+    fn super_leaves(&mut self, expr: &Expr) {
+        self.env.super_call = None;
+        if self.env.leave_scope.is_none() {
+            return;
+        }
+        if self.super_assigns_immutable(expr.id) {
+            if let Some((at, kind)) = self.env.left.clone() {
+                self.report_left_at(None, expr.span, at, kind);
+            }
+        }
+        self.note_leave(expr.span, Some(crate::init::Leave::Super));
+    }
+
     /// Record a use of the method's `self` (`super`'s, which is the
     /// method's whatever the receivers around) and of its block (`yield`,
     /// `super` passing it on) by every task block and shareable
@@ -20768,6 +21133,7 @@ impl Checker {
     fn check_ivar_access(&mut self, span: Span) -> bool {
         // (A field is the method's own `self`'s.)
         self.note_object_use(None, true);
+        self.note_leave(span, None);
         if self.function_self() {
             self.error(
                 "a function has no `self`, so no fields: keep state in an object of a class (a field in its methods), or pass it as an argument",
@@ -20804,8 +21170,18 @@ impl Checker {
             self.error(text, p.span);
         }
         self.env.closures.push(id);
+        let late = self.env.leave_scope.is_some();
+        if late {
+            self.env.late_uses.push((block.span, false));
+        }
         let t = self.check_lambda_inner(id, block, expected);
         self.env.closures.pop();
+        if late {
+            let (_, used) = self.env.late_uses.pop().unwrap();
+            if used {
+                self.note_leave(block.span, Some(crate::init::Leave::Closure));
+            }
+        }
         t
     }
 
@@ -21720,7 +22096,12 @@ impl Checker {
         // `initialize`'s `super`.
         if let Some(pos) = self.env.blocks.iter().rposition(|b| b.lifted) {
             if self.env.blocks[pos].init {
-                return self.check_init_super(expr, args, block, pos);
+                if block.is_some() && self.env.leave_scope.is_some() {
+                    self.env.super_call = Some(expr.id);
+                }
+                let t = self.check_init_super(expr, args, block, pos);
+                self.super_leaves(expr);
+                return t;
             }
         }
         let Some(mid) = self.env.method else {
@@ -22147,7 +22528,11 @@ impl Checker {
             && (!m.params.is_empty() || m.block.is_some())
             && self.forwarding_resolves(expr, &call, &self_ty, cands.clone(), initish);
         let reported = self.diagnostics.len();
+        if block.is_some() && self.env.leave_scope.is_some() {
+            self.env.super_call = Some(expr.id);
+        }
         let t = self.resolve_overloads_as(expr, &call, &self_ty, cands, true, None, initish);
+        self.env.super_call = None;
         self.forward_vars = saved;
         if both {
             self.bare_super_readings(expr, reported);
@@ -22157,6 +22542,10 @@ impl Checker {
             if let (Some(args), None) = (args, forward) {
                 self.note_abstract_type_args(method, args);
             }
+        }
+        // (Read from the target just recorded, `super_assigns_immutable`.)
+        if m.name == "initialize" {
+            self.super_leaves(expr);
         }
         // (The lowering passes that `self` as the receiver, read from the
         // hidden slot, as an implicit call falling through to it.)
