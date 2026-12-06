@@ -2040,6 +2040,43 @@ puts f(R) + " " + f(X)
     assert_eq!(out.matches("error:").count(), 1, "{out}");
 }
 
+/// #1550: an assignment to a field without `var` that a loop's next round
+/// reaches after a leave its own round made is refused at the assignment,
+/// with a note at the leave saying the code runs again.
+#[test]
+fn a_next_round_after_a_leave_is_said_in_the_note() {
+    let out = common::diagnostics(
+        r#"class Reg
+  def initialize; end
+  def add(o: Object) -> Void
+  end
+end
+class C
+  @a: Int | String
+  def initialize(r: Reg)
+    @a = 0
+    i = 0
+    while i < 2
+      @a = i
+      r.add(self)
+      i += 1
+    end
+  end
+end
+"#,
+    )
+    .join("\n");
+    assert!(
+        out.contains("field `@a` is assigned after the object may have left `initialize`"),
+        "{out}"
+    );
+    assert!(
+        out.contains("`self` lets the object leave here, and the code around runs again, reaching the assignment above after it"),
+        "{out}"
+    );
+    assert_eq!(out.matches("error:").count(), 1, "{out}");
+}
+
 /// #1328: the subclass whose `initialize` keeps the block `new` on `Self`
 /// passes may be in another file than the class making it: refused at
 /// the subclass's `initialize`, in its file.

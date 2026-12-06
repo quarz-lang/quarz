@@ -2395,7 +2395,7 @@ abstract class Store
   static def self.document[T](name: Symbol, type: Type[T]) -> Void
     n = name
     def_field(name, type, nil, nullable: true, reader: true) do -> T?
-      (s = raw(n)) ? JSON.decode[T](s) : nil
+      (s = @raw[n]?) ? JSON.decode[T](s) : nil
     end
   end
 
@@ -2407,20 +2407,20 @@ abstract class Store
   static def self.add_document[V](name: Symbol, type: Type[V]) -> Void
     n = name
     def_field(name, type, nil, nullable: true, reader: true) do -> V?
-      (s = raw(n)) ? JSON.decode[V](s) : nil
+      (s = @raw[n]?) ? JSON.decode[V](s) : nil
     end
   end
 
   # A field read by a later initializer, and one that raises.
   static def self.themed -> Void
     ref = def_field(:look, Settings, nil, nullable: true) do -> Settings?
-      (s = raw(:look)) ? JSON.decode[Settings](s) : nil
+      (s = @raw[:look]?) ? JSON.decode[Settings](s) : nil
     end
     def_field(:theme, String, "none", reader: true) do -> String
       (s = ref.get(self)) ? s.theme : "unset"
     end
     def_field(:checked, Int, 0, reader: true) do -> Int
-      raise ArgumentError.new("refused: #{raw(:fail) || ""}") if raw(:fail)
+      raise ArgumentError.new("refused: #{@raw[:fail]? || ""}") if @raw[:fail]?
       @raw.size
     end
   end
@@ -2469,6 +2469,84 @@ end
 
 const FIELD_INIT_EXPECTED: &str =
     "dark/20\nja\nlight\n3\nblue/5\nnil\nunset\n1\nen\nsub\n3\nrefused: x\n";
+
+/// #1550 (decided 2026-12-06, (d)): a field initializer runs while the
+/// object is built and may not let it leave (an error where it does); the
+/// generated `initialize` runs the initializers at each normal return of
+/// its block (its end, a top-level `next`), so where the block may have
+/// let the object leave, each field without `var` one assigns is refused
+/// at its `def_field`. An initializer reading fields, and a block that
+/// does not leave, run as before.
+#[test]
+fn a_field_initializer_and_the_generated_initialize_before_it_do_not_leave() {
+    let d = dir();
+    let env: [(&str, &str); 0] = [];
+    let reg = "class Reg\n  include Shareable\n  def initialize; end\n  def add(o: Object) -> Void\n  end\nend\n";
+    let base = |init: &str, block: &str| {
+        format!("{reg}class Base\n  include Shareable\n  @x: Int = 0\n  def helper -> Int = @x\n  static def self.gen -> Void\n    def_field(:twice, Int, 0, reader: true) {{ {init} }}\n    def_initialize(:x) do |x: Int|\n{block}    end\n  end\nend\n")
+    };
+    let run = |name: &str, lib: String, app: &str| {
+        write(&d.0, &format!("{name}.qz"), &lib);
+        let app = write(
+            &d.0,
+            &format!("{name}_app.qz"),
+            &format!("require_relative \"{name}\"\nclass C < Base\n  gen\nend\n{app}"),
+        );
+        quarz(&d.0, &["run", app.to_str().unwrap()], &env)
+    };
+    // Reading fields, no leave: as before.
+    let (ok, out, err) = run(
+        "reads",
+        base(
+            "@x * 2",
+            "      @x = x\n      next if x > 5\n      @x = x + 1\n",
+        ),
+        "puts C.new(2).twice, C.new(7).twice\n",
+    );
+    assert!(ok, "{err}");
+    assert_eq!(out, "6\n14\n");
+    // A call on the object in the initializer.
+    let (ok, _, err) = run(
+        "calls",
+        base("helper * 2", "      @x = x\n"),
+        "puts C.new(2).twice\n",
+    );
+    assert!(!ok);
+    assert!(
+        err.contains("a field initializer runs while the object is built: compute the value without the object (the call of `helper` on the object lets it leave here)"),
+        "{err}"
+    );
+    // The block lets the object leave: at its end, and before a `next`.
+    let refused =
+        "field `@twice` is assigned after the object may have left the generated `initialize`";
+    let (ok, _, err) = run(
+        "leaks",
+        base("@x * 2", "      @x = x\n      Reg.new.add(self)\n"),
+        "puts C.new(2).twice\n",
+    );
+    assert!(!ok);
+    assert!(err.contains(refused), "{err}");
+    // With the cache: the library read back (its block not checked again,
+    // cached by a run that does not call `gen`), the application calling
+    // `gen` checked: the block's record still counts
+    // (`Output::init_block_left`, carried with the file's results).
+    let cache = d.0.join("cache");
+    let cenv = [("QUARZ_CACHE_DIR", cache.to_str().unwrap())];
+    let plain = write(
+        &d.0,
+        "leaks_plain.qz",
+        "require_relative \"leaks\"\nputs 1\n",
+    );
+    let first = quarz(&d.0, &["check", plain.to_str().unwrap()], &cenv);
+    assert!(first.0, "{}", first.2);
+    assert!(cache.exists(), "no cache directory was made");
+    let app = d.0.join("leaks_app.qz");
+    let warm = quarz(&d.0, &["check", app.to_str().unwrap()], &cenv);
+    assert!(!warm.0 && warm.2.contains(refused), "{}", warm.2);
+    let (ok, _, err) = run("leaks_next", base("@x * 2", "      @x = x\n      if x > 5\n        Reg.new.add(self)\n        next\n      end\n      @x = x + 1\n"), "puts C.new(2).twice\n");
+    assert!(!ok);
+    assert!(err.contains(refused), "{err}");
+}
 
 #[test]
 fn field_initializers_fill_generated_fields_when_constructed() {
@@ -2596,7 +2674,7 @@ abstract class Store
   static def self.kept[T](field: Symbol, reader: Symbol, type: Type[T]) -> Void
     n = field
     ref = def_field(field, type, nil, nullable: true) do -> T?
-      (s = raw(n)) ? JSON.decode[T](s) : nil
+      (s = @raw[n]?) ? JSON.decode[T](s) : nil
     end
     def_method(reader) do -> T?
       ref.get(self)
