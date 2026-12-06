@@ -16550,10 +16550,8 @@ impl Checker {
         is_init: bool,
     ) -> Type {
         // The arguments, in their written order, but for their shapes
-        // (`pretype_args`); a block pass against the block type the
-        // candidates agree on, where they do.
-        let block = self.agreed_block_type(&cands);
-        let (pre, kept) = self.pretype_args(call, block.as_ref());
+        // (`pretype_args`).
+        let (pre, kept) = self.pretype_args(call);
         let t = self.resolve_pretyped(
             expr,
             call,
@@ -16570,91 +16568,20 @@ impl Checker {
         t
     }
 
-    /// The block type the candidates of a call that take a block agree on,
-    /// each seen through its class's substitution, a method's own type
-    /// parameters compared as placeholders: the type a block pass is checked
-    /// against where it is written (#1548), the first candidate's with a
-    /// fresh inference variable for each of its own type parameters (a
-    /// lambda's parameters typed, its result left to each candidate's
-    /// check). `None` where they differ or none takes a block. (Nilable
-    /// where a candidate's block may be left out, as `try_candidate`
-    /// expects it.)
-    fn agreed_block_type(
-        &mut self,
-        cands: &[(MethodId, HashMap<TypeParamId, Type>)],
-    ) -> Option<Type> {
-        let mut agreed: Option<(Type, MethodId, HashMap<TypeParamId, Type>)> = None;
-        for (mid, subst) in cands {
-            let m = self.world.method(*mid);
-            let Some((_, t)) = m.block.as_ref() else {
-                continue;
-            };
-            let t = t.subst(subst);
-            let t = if m.block_optional {
-                self.world.nilable(t)
-            } else {
-                t
-            };
-            let masked: HashMap<TypeParamId, Type> = m
-                .type_params
-                .iter()
-                .map(|tp| (tp.id, Type::Nothing))
-                .collect();
-            let key = t.subst(&masked);
-            match &agreed {
-                None => agreed = Some((key, *mid, subst.clone())),
-                Some((a, _, _)) if *a == key => {}
-                Some(_) => return None,
-            }
-        }
-        let (_, mid, subst) = agreed?;
-        let m = self.world.method(mid).clone();
-        let (_, t) = m.block.as_ref()?;
-        let t = t.subst(&subst);
-        let t = if m.block_optional {
-            self.world.nilable(t)
-        } else {
-            t
-        };
-        let fresh: HashMap<TypeParamId, Type> = m
-            .type_params
-            .iter()
-            .map(|tp| (tp.id, self.infer.fresh()))
-            .collect();
-        Some(t.subst(&fresh))
-    }
-
     /// A call's arguments, checked in their written order (#1490): one that
     /// needs no expected type in full, its type kept for each candidate's
     /// check (`pre`); one that does, but for its shape (`pretype_shape`,
     /// its elements kept in `kept_elements`, their nodes returned for the
-    /// caller to forget); a block pass where it is written too (#1548):
-    /// `&:name` and a lambda are shapes, anything else is checked here and
-    /// kept, the candidate's check reading it.
-    fn pretype_args(
-        &mut self,
-        call: &Call,
-        block: Option<&Type>,
-    ) -> (HashMap<NodeId, Type>, Vec<NodeId>) {
+    /// caller to forget). A block pass is the last argument (#1557), so
+    /// each candidate's check types it last, with its block type.
+    fn pretype_args(&mut self, call: &Call) -> (HashMap<NodeId, Type>, Vec<NodeId>) {
         let mut pre: HashMap<NodeId, Type> = HashMap::default();
         let mut kept: Vec<NodeId> = Vec::new();
         for a in &call.args {
             let e = match a {
                 Arg::Positional(e) | Arg::Splat(e) | Arg::DoubleSplat(e) => e,
                 Arg::Keyword { value, .. } => value,
-                Arg::BlockPass(e) => {
-                    match &e.kind {
-                        ExprKind::Symbol(_) => {}
-                        ExprKind::Lambda(_) => self.pretype_shape(e, &mut kept),
-                        _ => {
-                            let t = self.check_expr(e, block);
-                            self.kept_elements.insert(e.id, t);
-                            kept.push(e.id);
-                        }
-                    }
-                    continue;
-                }
-                Arg::Forward { .. } => continue,
+                Arg::BlockPass(_) | Arg::Forward { .. } => continue,
             };
             if !Self::needs_expectation(e) {
                 let t = self.check_expr(e, None);
