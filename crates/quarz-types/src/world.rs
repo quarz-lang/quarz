@@ -4639,16 +4639,22 @@ impl World {
         open(om, t) || open(m, u) || self.same_type(t, u)
     }
 
-    /// The substitutions an override pair is compared under (docs/01 §3):
-    /// where both sides' `Self` is one class (or class object) that may be
-    /// inherited from, `Self` is compared opaquely, bounded by the class:
-    /// it is taken out of both, and the class and the bound are given.
+    /// The substitutions an override pair (`m` of `o`) is compared under
+    /// (docs/01 §3): `o`'s own type parameters as `m`'s, in order, where
+    /// they are as many (with another number of them, they are compared as
+    /// they are: a caller may pick any); and where both sides' `Self` is
+    /// one class (or class object) that may be inherited from, `Self`
+    /// compared opaquely, bounded by the class: it is taken out of both,
+    /// and the class and the bound are given. The one preparation every
+    /// asker of `override_fault` and its report use (#1538's review).
     /// (Only where both sides' `Self` is the same type: a class method
     /// overriding an `Object`/`Type` method has the class value there,
     /// `Type[C]`, and its own `Self` the instance.)
     #[allow(clippy::type_complexity)]
     pub fn override_substs(
         &self,
+        m: MethodId,
+        o: MethodId,
         subst: &HashMap<TypeParamId, Type>,
         mine_subst: &HashMap<TypeParamId, Type>,
     ) -> (
@@ -4657,6 +4663,14 @@ impl World {
         HashMap<TypeParamId, Type>,
     ) {
         use crate::declare::SELF_PARAM;
+        let mut subst = subst.clone();
+        let (om, mm) = (self.method(o), self.method(m));
+        if om.type_params.len() == mm.type_params.len() {
+            for (p, q) in om.type_params.iter().zip(&mm.type_params) {
+                subst.entry(p.id).or_insert(Type::Param(q.id));
+            }
+        }
+        let subst = &subst;
         let own_class = match (mine_subst.get(&SELF_PARAM), subst.get(&SELF_PARAM)) {
             (Some(Type::Class(c, a)), Some(Type::Class(d, b))) if c == d && a == b => Some(*c),
             (Some(Type::ClassObject(c, a)), Some(Type::ClassObject(d, b))) if c == d && a == b => {
@@ -4695,7 +4709,7 @@ impl World {
         subst: &HashMap<TypeParamId, Type>,
         mine_subst: &HashMap<TypeParamId, Type>,
     ) -> Option<OverrideFault> {
-        let (own, subst, mine_subst) = self.override_substs(subst, mine_subst);
+        let (own, subst, mine_subst) = self.override_substs(m, o, subst, mine_subst);
         let saved = match &own {
             Some((_, bound)) => Some(std::mem::replace(&mut self.self_bound, bound.clone())),
             None => None,

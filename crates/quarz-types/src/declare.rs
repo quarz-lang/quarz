@@ -3389,12 +3389,7 @@ impl<'ast> Declarer<'ast> {
         }
         let mut subst = self.world.class_subst(a, aargs);
         subst.insert(SELF_PARAM, own.clone());
-        let (om, m) = (self.world.method(o), self.world.method(mid));
-        if om.type_params.len() == m.type_params.len() {
-            for (p, q) in om.type_params.iter().zip(&m.type_params) {
-                subst.insert(p.id, Type::Param(q.id));
-            }
-        }
+        // (The type parameters' mapping: `World::override_substs`.)
         let mut mine_subst = HashMap::default();
         mine_subst.insert(SELF_PARAM, own);
         self.check_override_pair(mid, o, &subst, &mine_subst, None);
@@ -3424,7 +3419,7 @@ impl<'ast> Declarer<'ast> {
             Some(args) => self.world.class_subst(owner, &args),
             None => HashMap::default(),
         };
-        let (subst, mine_subst) = self.implementation_substs(mid, o, a, aargs, own, mine);
+        let (subst, mine_subst) = self.implementation_substs(a, aargs, own, mine);
         self.check_override_pair(mid, o, &subst, &mine_subst, None);
     }
 
@@ -3432,11 +3427,10 @@ impl<'ast> Declarer<'ast> {
     /// `mid` and the method `o` it stands in for with, for values of type
     /// `own` (`Self`): `o`'s owner `a` seen through `aargs`, `mid`'s own
     /// parameters through `mine` (its owner's arguments as the class has
-    /// them), and their type parameters matched in order.
+    /// them); their type parameters are matched in order by
+    /// `World::override_substs`, which `check_override_pair` asks.
     pub(crate) fn implementation_substs(
         &self,
-        mid: MethodId,
-        o: MethodId,
         a: ClassId,
         aargs: &[Type],
         own: Type,
@@ -3444,13 +3438,8 @@ impl<'ast> Declarer<'ast> {
     ) -> (HashMap<TypeParamId, Type>, HashMap<TypeParamId, Type>) {
         let mut subst = self.world.class_subst(a, aargs);
         subst.insert(SELF_PARAM, own.clone());
-        // (Their type parameters as the implementation's, in order.)
-        let (om, m) = (self.world.method(o), self.world.method(mid));
-        if om.type_params.len() == m.type_params.len() {
-            for (p, q) in om.type_params.iter().zip(&m.type_params) {
-                subst.insert(p.id, Type::Param(q.id));
-            }
-        }
+        // (Their type parameters as the implementation's, in order:
+        // `World::override_substs`.)
         let mut mine_subst = mine;
         mine_subst.insert(SELF_PARAM, own);
         (subst, mine_subst)
@@ -4098,15 +4087,9 @@ impl<'ast> Declarer<'ast> {
                         let mut subst = self.world.class_subst(*a, aargs);
                         subst.insert(SELF_PARAM, own.clone());
                         let mine_subst = x_subst.clone();
-                        let (om, m) = (self.world.method(o), self.world.method(mid));
-                        // Its type parameters as the override's, in order
-                        // (with another number of them, they are compared
-                        // as they are: a caller may pick any).
-                        if om.type_params.len() == m.type_params.len() {
-                            for (p, q) in om.type_params.iter().zip(&m.type_params) {
-                                subst.insert(p.id, Type::Param(q.id));
-                            }
-                        }
+                        let m = self.world.method(mid);
+                        // (Its type parameters as the override's, in order:
+                        // `World::override_substs`.)
                         // (One error for each pair a module brings, naming
                         // the class that includes it.)
                         // (A class's own method against an included
@@ -4535,13 +4518,8 @@ impl<'ast> Declarer<'ast> {
                     }
                     let mut subst = osubst;
                     subst.insert(SELF_PARAM, on.clone());
-                    // (Their type parameters as the class method's, in order.)
-                    let (om, cm) = (self.world.method(o), self.world.method(mid));
-                    if om.type_params.len() == cm.type_params.len() {
-                        for (p, q) in om.type_params.iter().zip(&cm.type_params) {
-                            subst.insert(p.id, Type::Param(q.id));
-                        }
-                    }
+                    // (Their type parameters as the class method's, in order:
+                    // `World::override_substs`.)
                     if within.is_some() {
                         self.override_span = Some(self.world.class(id).span);
                     }
@@ -4766,7 +4744,7 @@ impl<'ast> Declarer<'ast> {
         // class, unless no class can inherit from it (`Self` is then the
         // class itself), `World::override_substs`. Its own name there would
         // reach a subclass typed as that subclass.
-        let (own, osubst, msubst) = self.world.override_substs(subst, mine_subst);
+        let (own, osubst, msubst) = self.world.override_substs(mid, o, subst, mine_subst);
         let fault = self.world.override_fault(mid, o, subst, mine_subst);
         let Some(fault) = fault else {
             return true;

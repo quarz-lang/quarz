@@ -5964,9 +5964,22 @@ impl Checker {
                 // where `em` takes the member's calls at all,
                 // `World::replaces`; the signatures as written when `mj`'s
                 // owner is no ancestor of `c`.)
+                // (`c` with its own type parameters, so that both sides
+                // speak of the same ones: an owner's arguments as `c` sees
+                // them, an extension's own parameters through its target's,
+                // `World::extension_subst`; #1538's review, F3.)
+                let own = self.world.own_args(*c);
                 let seen = |me: &Self, m: MethodId| {
                     let o = me.world.method(m).owner;
-                    (me.world.ancestors(*c, &[]).into_iter()).find(|(a, _)| *a == o)
+                    (me.world.ancestors(*c, &own).into_iter()).find(|(a, _)| *a == o)
+                };
+                let subst_of = |me: &Self, m: MethodId, o: ClassId, args: &[Type]| {
+                    let mut sub = me.world.class_subst(o, args);
+                    if let Some(eid) = me.world.method(m).extension {
+                        let ext = &me.world.extensions[eid as usize];
+                        sub.extend(me.world.extension_subst(ext, args));
+                    }
+                    sub
                 };
                 let mut wrong: Vec<(Type, Type, Option<MethodId>, Option<OverrideFault>)> =
                     Vec::new();
@@ -5975,11 +5988,11 @@ impl Checker {
                         wrong.push((written.clone(), tj.clone(), None, None));
                         continue;
                     };
-                    let self_ty = Type::Class(*c, Vec::new());
+                    let self_ty = Type::Class(*c, own.clone());
                     let mut subst = HashMap::default();
                     let takes = match seen(self, mj) {
                         Some((o, args)) => {
-                            subst = self.world.class_subst(o, &args);
+                            subst = subst_of(self, mj, o, &args);
                             self.world.replaces(*em, mj, o, &args)
                         }
                         None => self.world.replaces_seen(
@@ -5994,7 +6007,7 @@ impl Checker {
                         continue;
                     }
                     let mut mine_subst = match seen(self, *em) {
-                        Some((o, args)) => self.world.class_subst(o, &args),
+                        Some((o, args)) => subst_of(self, *em, o, &args),
                         None => HashMap::default(),
                     };
                     // (`mj`'s `Self` as the member's call was checked: the
