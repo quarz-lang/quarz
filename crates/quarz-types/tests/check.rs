@@ -10372,11 +10372,26 @@ fn a_class_objects_instantiation_is_checked_at_every_site() {
         &format!("{ab}k = c ? A : B\ns = !k\np s"),
         "the type argument for `T` of `A` is not yet known here",
     );
-    // `==` and `!=` on a union keep main's dispatch (#1563): no extension's
-    // class-side `==` runs on a nilable class object, so none on NC.
-    ok(&format!(
-        "{span}{eq_ext}k = c ? Span : nil\np k != NC.new\np k == 1"
-    ));
+    // An extension's class-side `==` runs on a class object whatever the
+    // receiver's static type (decided 2026-12-06, #1563): on a nilable one
+    // too, so `!=` against NC is checked as `==` is, and `k == 1` runs it
+    // with no "never equal" warning; on a union of two classes' objects,
+    // one of whose `==` is an extension's, the run time cannot choose
+    // (dispatch never reaches an extension's method): refused.
+    err(
+        &format!("{span}{eq_ext}k = c ? Span : nil\np k != NC.new"),
+        "type argument NC for `T` of `Span` must be Comparable[NC]",
+    );
+    assert!(warnings(&format!(
+        "{span}{eq_ext}k = c ? Span : nil\np k == 1\np k != 1"
+    ))
+    .is_empty());
+    err(
+        &format!(
+            "{span}{eq_ext}class Bx[X]\n  def initialize; end\nend\nk = c ? Span : Bx\np k == 1"
+        ),
+        "cannot tell at run time which `==` to call",
+    );
     // A call resolved to a function takes no class side: not judged, with
     // `self` a bare bounded generic class object.
     ok("class Span[T <: Comparable[T]]\n  WIDTH = format(\"%d\", 2)\nend\np Span::WIDTH");
