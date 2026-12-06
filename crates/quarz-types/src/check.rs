@@ -1572,6 +1572,19 @@ struct MatchedArg<'a> {
     pre_type: Option<Type>,
 }
 
+/// A bound of a conditional extension's parameter a method of it does
+/// not meet at a receiver's instantiation (`extension_requirement_faults`).
+struct RequirementFault {
+    /// The extension's parameter.
+    param: String,
+    /// Its bound as written.
+    declared: Type,
+    /// The parameter's argument.
+    found: Type,
+    /// The bound at the instantiation.
+    bound: Type,
+}
+
 impl Checker {
     pub fn new(mut world: World, file_mains: Vec<Option<ClassId>>) -> Checker {
         world.file_mains = file_mains.clone();
@@ -9472,6 +9485,14 @@ impl Checker {
                     }
                 };
                 self.refuse_std_private(mid, expr.span);
+                // (A conditional extension's method: its requirement, as
+                // a call's and `&:m`'s, #1535.)
+                let mref = self.world.method(mid).clone();
+                if let Some(fault) = self.extension_requirement_faults(&mref, &subst).first() {
+                    let text = format!("{} (in `.:{name}`)", self.requirement_text(name, fault));
+                    self.error(text, expr.span);
+                    return Type::Nothing;
+                }
                 // (On a class object with undecided arguments: the
                 // reference's instantiation, as a call's, #1535.)
                 let vars = self.class_object_vars_of(&rt, name);
@@ -17330,37 +17351,18 @@ impl Checker {
                         }
                     }
                     // Bounds of the extension's parameters.
-                    if let Some(ext) = m.extension {
-                        let ext = self.world.extensions[ext as usize].clone();
-                        for tp in &ext.type_params {
-                            let Some(t) = subst.get(&tp.id).cloned() else {
-                                continue;
-                            };
-                            let rt = if tp.bounds.is_empty() {
-                                self.infer.resolve(&t)
-                            } else {
-                                self.settle_vars(&t)
-                            };
-                            for declared in &tp.bounds {
-                                let b = declared.subst(&subst);
-                                if !self.coerce(&rt, &b) {
-                                    ok = false;
-                                    bound_why
-                                        .push(self.bound_failure(&tp.name, declared, &rt, &b, ""));
-                                    if single {
-                                        self.error(
-                                            format!(
-                                                "`{}` requires {} to be {} (found {})",
-                                                m.name,
-                                                tp.name,
-                                                self.name(&b),
-                                                self.name(&rt)
-                                            ),
-                                            expr.span,
-                                        );
-                                    }
-                                }
-                            }
+                    for fault in self.extension_requirement_faults(&m, &subst) {
+                        ok = false;
+                        bound_why.push(self.bound_failure(
+                            &fault.param,
+                            &fault.declared,
+                            &fault.found,
+                            &fault.bound,
+                            "",
+                        ));
+                        if single {
+                            let text = self.requirement_text(&m.name, &fault);
+                            self.error(text, expr.span);
                         }
                     }
                     if !ok && !single {
@@ -18535,32 +18537,64 @@ impl Checker {
                 }
             ));
         }
+        let m = m.clone();
+        match self.extension_requirement_faults(&m, subst).first() {
+            Some(fault) => Err(format!(
+                "{} (in `&:{name}`)",
+                self.requirement_text(name, fault)
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// The bounds of a conditional extension's parameters that `m`, one
+    /// of its methods, does not meet at `subst` (the receiver's
+    /// instantiation): what a call, a symbol procedure (`&:m`) and a
+    /// method reference (`.:m`) each refuse (#1535, the one function the
+    /// three take). Empty for a method of no extension.
+    fn extension_requirement_faults(
+        &mut self,
+        m: &MethodInfo,
+        subst: &FxHashMap<TypeParamId, Type>,
+    ) -> Vec<RequirementFault> {
         let Some(ext) = m.extension else {
-            return Ok(());
+            return Vec::new();
         };
         let ext = self.world.extensions[ext as usize].clone();
+        let mut faults = Vec::new();
         for tp in &ext.type_params {
             let Some(t) = subst.get(&tp.id).cloned() else {
                 continue;
             };
-            let rt = if tp.bounds.is_empty() {
+            let found = if tp.bounds.is_empty() {
                 self.infer.resolve(&t)
             } else {
                 self.settle_vars(&t)
             };
-            for b in &tp.bounds {
-                let b = b.subst(subst);
-                if !self.coerce(&rt, &b) {
-                    return Err(format!(
-                        "`{name}` requires {} to be {} (found {}) (in `&:{name}`)",
-                        tp.name,
-                        self.name(&b),
-                        self.name(&rt)
-                    ));
+            for declared in &tp.bounds {
+                let bound = declared.subst(subst);
+                if !self.coerce(&found, &bound) {
+                    faults.push(RequirementFault {
+                        param: tp.name.clone(),
+                        declared: declared.clone(),
+                        found: found.clone(),
+                        bound,
+                    });
                 }
             }
         }
-        Ok(())
+        faults
+    }
+
+    /// "`m` requires T to be B (found F)", for one of
+    /// `extension_requirement_faults`.
+    fn requirement_text(&self, name: &str, fault: &RequirementFault) -> String {
+        format!(
+            "`{name}` requires {} to be {} (found {})",
+            fault.param,
+            self.name(&fault.bound),
+            self.name(&fault.found)
+        )
     }
 
     /// Try to apply a method to the call's arguments. Returns the return type

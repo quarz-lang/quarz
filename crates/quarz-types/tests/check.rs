@@ -6849,6 +6849,23 @@ fn a_class_objects_instantiation_is_checked_at_every_site() {
         errors[0].contains("the type argument for `P` of `Two` is not yet known here, but `Q`'s bound Comparable[P] names it"),
         "{errors:?}"
     );
+    // A conditional extension's requirement at a method reference, as at
+    // a call and at `&:m` (#1524's F1, one function for the three): on an
+    // instance and on the class.
+    let boxed = "class Span[T <: Comparable[T]]\n  def initialize; end\n  def cmp(a: T, b: T) -> Int = a <=> b\nend\nclass Box[T]\n  def initialize; end\nend\nextension Box[T <: Comparable[T]]\n  def sp -> Span[T] = Span[T].new\n  def self.mk -> Span[T] = Span[T].new\nend\nclass NC\nend\n";
+    err(
+        &format!("{boxed}f = Box[NC].new.:sp\np f.().cmp(NC.new, NC.new)"),
+        "`sp` requires T to be Comparable[NC] (found NC) (in `.:sp`)",
+    );
+    err(
+        &format!("{boxed}g = Box[NC].:mk\np g.().cmp(NC.new, NC.new)"),
+        "`mk` requires T to be Comparable[NC] (found NC) (in `.:mk`)",
+    );
+    err(
+        &format!("{boxed}p Box[NC].new.sp"),
+        "`sp` requires T to be Comparable[NC] (found NC)",
+    );
+    ok(&format!("{boxed}f = Box[Int].new.:sp\np f.().cmp(1, 2)"));
     // A call the checker refused keeps its one error (the skip by
     // `note_refused`'s predicate).
     let errors = diagnostics(&format!("{span}p Span.nosuch"));
