@@ -16549,32 +16549,8 @@ impl Checker {
         expected: Option<&Type>,
         is_init: bool,
     ) -> Type {
-        // The arguments, in their written order, but for their shapes
-        // (`pretype_args`).
-        let (pre, kept) = self.pretype_args(call);
-        let t = self.resolve_pretyped(
-            expr,
-            call,
-            recv_ty,
-            cands,
-            implicit_self,
-            expected,
-            is_init,
-            &pre,
-        );
-        for id in kept {
-            self.kept_elements.remove(&id);
-        }
-        t
-    }
-
-    /// A call's arguments, checked in their written order (#1490): one that
-    /// needs no expected type in full, its type kept for each candidate's
-    /// check (`pre`); one that does, but for its shape (`pretype_shape`,
-    /// its elements kept in `kept_elements`, their nodes returned for the
-    /// caller to forget). A block pass is the last argument (#1557), so
-    /// each candidate's check types it last, with its block type.
-    fn pretype_args(&mut self, call: &Call) -> (HashMap<NodeId, Type>, Vec<NodeId>) {
+        // Pre-type arguments that do not benefit from an expected type, in
+        // their order; of the others, all but their shape (`pretype_shape`).
         let mut pre: HashMap<NodeId, Type> = HashMap::default();
         let mut kept: Vec<NodeId> = Vec::new();
         for a in &call.args {
@@ -16590,7 +16566,20 @@ impl Checker {
                 self.pretype_shape(e, &mut kept);
             }
         }
-        (pre, kept)
+        let t = self.resolve_pretyped(
+            expr,
+            call,
+            recv_ty,
+            cands,
+            implicit_self,
+            expected,
+            is_init,
+            &pre,
+        );
+        for id in kept {
+            self.kept_elements.remove(&id);
+        }
+        t
     }
 
     /// #1490 (decided 2026-12-05, (ii-b)): an argument that waits for its
