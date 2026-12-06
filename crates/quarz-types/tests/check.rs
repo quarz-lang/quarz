@@ -670,6 +670,68 @@ fn the_leave_state_is_part_of_the_checks_flow_state() {
 }
 
 #[test]
+fn the_leave_matrix() {
+    // #1550's matrix: leave kind × position × field. The verdicts are the
+    // rule's (#1423), not a run's: a field with `var` is never refused;
+    // one without is refused where an assignment comes after a leave on
+    // its path, or where a round of code run again reaches it after a
+    // leave of an earlier round; a closure that may run later and uses
+    // the object leaves where it is written, and a use inside it is no
+    // leave of its own.
+    let reg = "class Reg\n  def initialize; end\n  def add(o: Object) -> Void\n  end\n  def keep(&blk: () -> Void) -> Void\n  end\nend\n";
+    let kinds: [(&str, &str); 4] = [
+        ("self", "r.add(self)"),
+        ("call", "touch"),
+        ("closure", "r.keep { touch }"),
+        ("lambda", "g = -> { touch }"),
+    ];
+    // (name, the body around a leave `L` and an assignment `A`, whether the
+    // assignment follows a leave on some path or in a next round)
+    let positions: [(&str, &str, bool); 6] = [
+        ("before", "    A\n    L\n", false),
+        ("after", "    L\n    A\n", true),
+        ("branch", "    L if k\n    A\n", true),
+        (
+            "other branch",
+            "    if k\n      L\n    else\n      A\n    end\n",
+            false,
+        ),
+        (
+            "loop, next round",
+            "    i = 0\n    while i < 2\n      A\n      L\n      i += 1\n    end\n",
+            true,
+        ),
+        (
+            "after a loop that does not leave",
+            "    i = 0\n    while i < 2\n      A\n      i += 1\n    end\n    L\n",
+            false,
+        ),
+    ];
+    for (kind, leave) in kinds {
+        for (pos, body, after) in positions {
+            for var in [false, true] {
+                let decl = if var {
+                    "var @a: Int = 0"
+                } else {
+                    "@a: Int | String | Nil"
+                };
+                let body = body.replace('L', leave).replace('A', "@a = 1");
+                let src = format!("{reg}class C\n  {decl}\n  def initialize(r: Reg, k: Bool)\n{body}  end\n  def touch -> Int = 1\nend\n");
+                let errors = diagnostics(&src);
+                let refused = errors
+                    .iter()
+                    .any(|e| e.contains("is assigned after the object may have left"));
+                let want = after && !var;
+                assert_eq!(
+                    refused, want,
+                    "{kind} / {pos} / var: {var}: {errors:?}\n{src}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn no_field_is_assigned_once_the_object_may_have_left_initialize() {
     // A field without `var` is not assigned after the object may have
     // left `initialize` (#1423): a method running meanwhile keeps its
