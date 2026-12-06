@@ -16921,12 +16921,19 @@ impl Checker {
                                     );
                                 }
                                 bound_why.push(why);
-                                let text = if self.resolve(&rt).has_vars() {
-                                    // (Not yet decided: say so, not `?N`.)
+                                // (Not yet decided, and no note saying why the
+                                // bound fails: say so, not `?N`. A note, an
+                                // extension's condition, explains it better.)
+                                let text = if self.resolve(&rt).has_vars() && note.is_empty() {
+                                    let rb = self.resolve(&b);
+                                    let bound = if rb.has_vars() {
+                                        format!("it must meet `{}`'s bound", tp.name)
+                                    } else {
+                                        format!("it must be {}", self.name(&rb))
+                                    };
                                     format!(
-                                        "the type argument for `{}` is not yet known here, but it must be {}: annotate what decides it",
-                                        tp.name,
-                                        self.name(&b)
+                                        "the type argument for `{}` is not yet known here, but {bound}: annotate what decides it",
+                                        tp.name
                                     )
                                 } else {
                                     format!(
