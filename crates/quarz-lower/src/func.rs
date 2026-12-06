@@ -2060,7 +2060,13 @@ impl<'a> FnBuilder<'a> {
             }
             Super { args, block } => self.super_call(e, args.as_deref(), block.as_deref()),
             Assign { target, value } => self.assign(e, target, value),
-            OpAssign { target, op, value } => self.op_assign(e, target, *op, value),
+            OpAssign {
+                target,
+                op,
+                value,
+                reader_id,
+                op_id,
+            } => self.op_assign(e, target, *op, value, (*reader_id, *op_id)),
             MultiAssign { targets, value } => {
                 let v = self.expr(value);
                 self.assign_multi(targets, v);
@@ -3322,12 +3328,6 @@ impl<'a> FnBuilder<'a> {
             Some((r, rec)) if r == id => rec.table.as_ref(),
             _ => self.out.union_calls.get(&id),
         }
-    }
-
-    /// `World::one_native`: the method to call for what the checks found,
-    /// when they are overloads of one native of the name sent.
-    fn one_native(&self, name: &str, methods: &[MethodId]) -> Option<MethodId> {
-        self.world.one_native(name, methods)
     }
 
     fn conflict_of(&self, id: u32) -> bool {
@@ -5452,67 +5452,50 @@ impl<'a> FnBuilder<'a> {
         );
     }
 
-    /// A compound assignment's read (`f.w` in `f.w += 1`), by the method
-    /// the checker resolved (`Output::op_getters`), else by name.
-    fn op_read(&mut self, id: u32, recv: Reg, name: &str, args: Vec<Reg>, splat: bool) -> Reg {
-        let kind = match self.out.op_getters.get(&id) {
-            Some(m) => CallKind::Method(*m),
-            None => {
-                self.note_by_name(id, name, crate::by_name::ByName::OpReader);
-                CallKind::Send(name.to_string())
-            }
-        };
+    /// A compound assignment's read (`f.w` in `f.w += 1`, `o[i]` in
+    /// `o[i] += 1`): a call of its own on its node (`reader_id`, #1517), as
+    /// the checker recorded it (its method, its table on a union).
+    fn op_read(
+        &mut self,
+        reader_id: u32,
+        recv: Reg,
+        name: &str,
+        args: Vec<Reg>,
+        splat: bool,
+    ) -> Reg {
+        let kind = self.resolved_kind(reader_id, name);
         let dst = self.reg();
-        // On a union whose members answer differently: by the receiver's
-        // class, as a call (`Output::op_getter_tables`).
-        if let Some((table, conflict)) = self.out.op_getter_tables.get(&id).cloned() {
-            let base = (!conflict)
-                .then(|| self.world.class_object_base(&table))
-                .flatten();
-            let table = (!table.is_empty()).then_some(table);
-            self.emit_call_by(
-                base,
-                conflict,
-                table,
-                Inst::Call {
-                    dst,
-                    kind,
-                    recv: Some(recv),
-                    args,
-                    splat,
-                    kw: Vec::new(),
-                    kw_splat: None,
-                    block: None,
-                    own_block: false,
-                    moved: 0,
-                    kw_moved: 0,
-                    recv_classes: None,
-                    recv_class_objects: None,
-                    on_self: false,
-                },
-            );
-            return dst;
-        }
-        self.emit(Inst::Call {
-            dst,
-            kind,
-            recv: Some(recv),
-            args,
-            splat,
-            kw: Vec::new(),
-            kw_splat: None,
-            block: None,
-            own_block: false,
-            moved: 0,
-            kw_moved: 0,
-            recv_classes: None,
-            recv_class_objects: None,
-            on_self: false,
-        });
+        self.emit_call(
+            reader_id,
+            Inst::Call {
+                dst,
+                kind,
+                recv: Some(recv),
+                args,
+                splat,
+                kw: Vec::new(),
+                kw_splat: None,
+                block: None,
+                own_block: false,
+                moved: 0,
+                kw_moved: 0,
+                recv_classes: None,
+                recv_class_objects: None,
+                on_self: false,
+            },
+        );
         dst
     }
 
-    fn op_assign(&mut self, e: &'a Expr, target: &'a LValue, op: OpAssign, value: &'a Expr) -> Reg {
+    fn op_assign(
+        &mut self,
+        e: &'a Expr,
+        target: &'a LValue,
+        op: OpAssign,
+        value: &'a Expr,
+        ids: (u32, u32),
+    ) -> Reg {
+        let (reader_id, op_id) = ids;
         // Read.
         enum Place {
             Local(Option<VarRef>),
@@ -5567,13 +5550,13 @@ impl<'a> FnBuilder<'a> {
                     self.switch(go);
                     safe = Some((out, done));
                 }
-                let cur = self.op_read(e.id, r, name, Vec::new(), false);
+                let cur = self.op_read(reader_id, r, name, Vec::new(), false);
                 (cur, Place::Attr(r, name.clone()))
             }
             LValue::Index { recv, args } => {
                 let r = self.expr(recv);
                 let a = self.args(args);
-                let dst = self.op_read(e.id, r, "[]", a.pos.clone(), a.splat);
+                let dst = self.op_read(reader_id, r, "[]", a.pos.clone(), a.splat);
                 (dst, Place::Index(r, a.pos, a.splat))
             }
             LValue::Const(_) => return self.nil(),
@@ -5613,57 +5596,47 @@ impl<'a> FnBuilder<'a> {
             _ => {
                 let rhs = self.expr(value);
                 let name = op.as_str().trim_end_matches('=').to_string();
-                // The checker resolved the operator (`x += 1` is `x + 1`);
-                // the method tells the compiler the operand types. (The
-                // node's `calls` entry is the writer for an attribute or an
-                // index.)
-                let method = self.out.op_operators.get(&e.id).copied();
-                // Checks that found different operators (a block's, once
-                // per type) for a variable: by the type of its value.
-                let by_type = method.is_none()
-                    && matches!(place, Place::Local(_) | Place::IVar(_))
-                    && self.out.union_calls.contains_key(&e.id);
-                // (Checks that found different natives, which the checker
-                // allows and records no method for: by name, as a union
-                // variable's, until #1333's PR 3b gives them one.)
-                let natives_varied = method.is_none() && FastOp::from_name(&name).is_some();
-                // (Overloads of one native: that native, as a call, never
-                // the typed `BinOp`, #1333's conflict (a).)
-                let one = if method.is_none() {
-                    (self.out.op_operator_methods.get(&e.id))
-                        .and_then(|ms| self.one_native(&name, ms))
-                } else {
-                    None
+                // The operator, a call of its own on its node (`op_id`,
+                // #1517), as the checker recorded it: an `Int` or `Float`
+                // native that every check found is the typed `BinOp`; anything else a
+                // call, by the receiver's class where a block's checks saw
+                // different types (`k.v += 1` with `Int` and `Float`
+                // readers).
+                let kind = self.resolved_kind(op_id, &name);
+                // (A table whose entries are all that method, a block's
+                // checks agreeing, is no dispatch.)
+                let fast = match &kind {
+                    CallKind::Method(m)
+                        if self
+                            .table_of(op_id)
+                            .is_none_or(|t| t.iter().all(|(_, x)| x == m)) =>
+                    {
+                        let m = self.world.method(*m);
+                        m.is_native
+                            && (m.owner == self.world.builtin.int
+                                || m.owner == self.world.builtin.float)
+                    }
+                    _ => false,
                 };
-                let v = match FastOp::from_name(&name) {
-                    _ if one.is_some() && !by_type => {
+                let v = match (FastOp::from_name(&name), &kind) {
+                    (Some(fop), CallKind::Method(method)) if fast => {
                         let dst = self.reg();
-                        self.emit(Inst::Call {
+                        self.emit(Inst::BinOp {
                             dst,
-                            kind: CallKind::Method(one.expect("checked")),
-                            recv: Some(current),
-                            args: vec![rhs],
-                            splat: false,
-                            kw: Vec::new(),
-                            kw_splat: None,
-                            block: None,
-                            own_block: false,
-                            moved: 0,
-                            kw_moved: 0,
-                            recv_classes: None,
-                            recv_class_objects: None,
-                            on_self: false,
+                            op: fop,
+                            lhs: current,
+                            rhs,
+                            method: *method,
                         });
                         dst
                     }
-                    _ if by_type || natives_varied => {
+                    _ => {
                         let dst = self.reg();
-                        self.note_by_name(e.id, &name, crate::by_name::ByName::OpOperator);
                         self.emit_call(
-                            e.id,
+                            op_id,
                             Inst::Call {
                                 dst,
-                                kind: CallKind::Send(name.clone()),
+                                kind,
                                 recv: Some(current),
                                 args: vec![rhs],
                                 splat: false,
@@ -5680,45 +5653,6 @@ impl<'a> FnBuilder<'a> {
                         );
                         dst
                     }
-                    Some(fop) => {
-                        let dst = self.reg();
-                        let method =
-                            method.expect("a fast operator without a method is sent by name above");
-                        self.emit(Inst::BinOp {
-                            dst,
-                            op: fop,
-                            lhs: current,
-                            rhs,
-                            method,
-                        });
-                        dst
-                    }
-                    None => match self.out.op_operators.get(&e.id) {
-                        Some(m) => {
-                            let dst = self.reg();
-                            self.emit(Inst::Call {
-                                dst,
-                                kind: CallKind::Method(*m),
-                                recv: Some(current),
-                                args: vec![rhs],
-                                splat: false,
-                                kw: Vec::new(),
-                                kw_splat: None,
-                                block: None,
-                                own_block: false,
-                                moved: 0,
-                                kw_moved: 0,
-                                recv_classes: None,
-                                recv_class_objects: None,
-                                on_self: false,
-                            });
-                            dst
-                        }
-                        None => {
-                            self.note_by_name(e.id, &name, crate::by_name::ByName::OpOperator);
-                            self.send(current, &name, vec![rhs])
-                        }
-                    },
                 };
                 self.emit(Inst::Move { dst: res, src: v });
             }
