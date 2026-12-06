@@ -9508,8 +9508,16 @@ impl Checker {
                 if let (Some(recv), "==" | "!=", [Arg::Positional(a)]) =
                     (&call.recv, call.name.as_str(), call.args.as_slice())
                 {
+                    // (Not where a member of a union runs another `==`, an
+                    // extension's class-side one: it agrees with what runs,
+                    // #1563.)
+                    let native = |m: &MethodId| self.world.method(*m).is_native;
+                    let rows_native = (self.out.union_calls.get(&expr.id).into_iter().flatten())
+                        .all(|(_, m)| native(m));
                     let builtin = matches!(self.out.calls.get(&expr.id),
-                        Some(CallTarget::Method { method }) if self.world.method(*method).is_native);
+                        Some(CallTarget::Method { method }) if native(method))
+                        && rows_native
+                        && !self.out.union_conflicts.contains(&expr.id);
                     if builtin {
                         if let Some(why) = self.never_equal(&call.name, recv, a) {
                             self.warning_once(why, expr.span);
@@ -16712,12 +16720,11 @@ impl Checker {
     /// generic class object, alone or a member of a union (`k&.mk` with
     /// `k = c ? Span : nil`), gets fresh variables, unless only instance
     /// methods of `Object` or `Type` answer the name on it ((b'), member
-    /// by member). (`==` and `!=` on a union keep main's dispatch, its
-    /// members bare: main runs an extension's class-side `==` on a class
-    /// object only where its type is that alone, #1563.)
+    /// by member). (`==` and `!=` too: an extension's class-side `==` runs
+    /// on a class object whatever the receiver's static type, decided
+    /// 2026-12-06 for #1563.)
     fn fresh_receiver(&mut self, t: Type, name: &str) -> Type {
         match t {
-            Type::Union(ms) if name == "==" || name == "!=" => Type::Union(ms),
             Type::Union(ms) => Type::Union(
                 ms.into_iter()
                     .map(|m| self.fresh_receiver(m, name))
