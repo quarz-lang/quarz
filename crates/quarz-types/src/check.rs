@@ -9535,9 +9535,13 @@ impl Checker {
                     // checker resolved a `Kernel` function or a function;
                     // a call by name or by a table is one, #1423.)
                     if self.own_self() {
+                        // (`raise` ends the path: the object goes nowhere.)
                         let uses = !matches!(
                             self.out.calls.get(&expr.id),
                             Some(CallTarget::Method { method }) if self.world.takes_no_self(*method)
+                        ) && !matches!(
+                            self.out.calls.get(&expr.id),
+                            Some(CallTarget::Raise { .. })
                         );
                         if uses {
                             let method = match self.out.calls.get(&expr.id) {

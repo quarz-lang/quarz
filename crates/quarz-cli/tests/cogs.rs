@@ -1367,7 +1367,7 @@ fn a_librarys_field_initializers_run_in_an_applications_classes() {
   static def self.document[T](name: Symbol, type: Type[T]) -> Void
     n = name
     def_field(name, type, nil, nullable: true, reader: true) do -> T?
-      (s = raw(n)) ? JSON.decode[T](s) : nil
+      (s = @raw[n]?) ? JSON.decode[T](s) : nil
     end
   end
   static def self.table -> Void

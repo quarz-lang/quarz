@@ -2395,7 +2395,7 @@ abstract class Store
   static def self.document[T](name: Symbol, type: Type[T]) -> Void
     n = name
     def_field(name, type, nil, nullable: true, reader: true) do -> T?
-      (s = raw(n)) ? JSON.decode[T](s) : nil
+      (s = @raw[n]?) ? JSON.decode[T](s) : nil
     end
   end
 
@@ -2407,20 +2407,20 @@ abstract class Store
   static def self.add_document[V](name: Symbol, type: Type[V]) -> Void
     n = name
     def_field(name, type, nil, nullable: true, reader: true) do -> V?
-      (s = raw(n)) ? JSON.decode[V](s) : nil
+      (s = @raw[n]?) ? JSON.decode[V](s) : nil
     end
   end
 
   # A field read by a later initializer, and one that raises.
   static def self.themed -> Void
     ref = def_field(:look, Settings, nil, nullable: true) do -> Settings?
-      (s = raw(:look)) ? JSON.decode[Settings](s) : nil
+      (s = @raw[:look]?) ? JSON.decode[Settings](s) : nil
     end
     def_field(:theme, String, "none", reader: true) do -> String
       (s = ref.get(self)) ? s.theme : "unset"
     end
     def_field(:checked, Int, 0, reader: true) do -> Int
-      raise ArgumentError.new("refused: #{raw(:fail) || ""}") if raw(:fail)
+      raise ArgumentError.new("refused: #{@raw[:fail]? || ""}") if @raw[:fail]?
       @raw.size
     end
   end
@@ -2596,7 +2596,7 @@ abstract class Store
   static def self.kept[T](field: Symbol, reader: Symbol, type: Type[T]) -> Void
     n = field
     ref = def_field(field, type, nil, nullable: true) do -> T?
-      (s = raw(n)) ? JSON.decode[T](s) : nil
+      (s = @raw[n]?) ? JSON.decode[T](s) : nil
     end
     def_method(reader) do -> T?
       ref.get(self)
