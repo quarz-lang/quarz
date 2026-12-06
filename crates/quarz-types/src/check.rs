@@ -299,6 +299,14 @@ pub struct Output {
     /// the class it ran on against.
     #[serde(default)]
     pub init_blocks: FxHashMap<NodeId, ClassId>,
+    /// Each block given to `def_initialize` (by its span, as the method
+    /// generated from it records, `Generated::block`) at whose normal
+    /// return the object may have left, and where first (#1550 §3): the
+    /// field initializers that run there may not assign a field without
+    /// `var`. Read once the statements have run, for the classes they
+    /// generated into.
+    #[serde(default)]
+    pub init_block_left: FxHashMap<Span, (Span, crate::init::Leave)>,
     /// Calls whose block literal is given as a `Quoted` (docs/14 §6), and
     /// whether its procedure type has a receiver (the tree's `SelfRef`):
     /// the lowering builds its tree.
@@ -555,6 +563,10 @@ struct LeaveScope {
     what: String,
     /// Where it is written: its errors are the ones found in it.
     span: Span,
+    /// A `def_field` initializer's body (decided 2026-12-06 for #1550,
+    /// (d)): it runs while the object is built, and may not let it leave
+    /// at all, so that calling it is never a leave.
+    initializer: bool,
 }
 
 /// What a block's check changes of the leave state (`enter_leave_frame`).
@@ -569,6 +581,7 @@ struct LeaveFrame {
         Option<LeaveScope>,
         Vec<(Span, bool)>,
         Vec<Vec<(String, Span)>>,
+        LeftAt,
     )>,
     /// The block given to `super`: the enclosing one saved.
     super_block: Option<Option<Span>>,
@@ -830,6 +843,10 @@ struct Env {
     /// The implicit call on the object being checked, with a block: it
     /// lets the object leave before its block runs (`chk { @x = 1 }`).
     implicit_call: Option<(NodeId, Span, String)>,
+    /// In the block given to `def_initialize`: where the object may have
+    /// left at its top-level `next`s, normal returns as its end is, where
+    /// the field initializers run (#1550 §3).
+    init_next_left: LeftAt,
     /// The frame of the innermost block given to `def_method` (docs/14
     /// §5), which becomes a method's body: it captures by value too, and
     /// cannot leave the enclosing method or use its `self`.
@@ -1696,6 +1713,7 @@ impl Checker {
             super_call: None,
             super_block: None,
             implicit_call: None,
+            init_next_left: None,
             reassigned: None,
             late_assigned: Rc::default(),
             never_narrow: Rc::default(),
@@ -4239,7 +4257,9 @@ impl Checker {
         // (A written one, or one generated before them, is refused at
         // the statement.)
         for cid in 0..self.world.classes.len() as ClassId {
-            let Some(&(m, field)) = self.world.field_initializers(cid).first() else {
+            let Some((m, field)) =
+                (self.world.field_initializers(cid).first()).map(|(m, f)| (*m, f.to_string()))
+            else {
                 continue;
             };
             let Some((file, span)) = self.world.method(m).generated.as_ref().map(|g| g.by) else {
@@ -4248,6 +4268,7 @@ impl Checker {
             if !in_files(file) || failed.contains(&cid) {
                 continue;
             }
+            self.check_initializers_after(cid);
             if self
                 .world
                 .class(cid)
@@ -4732,6 +4753,7 @@ impl Checker {
             super_call: None,
             super_block: None,
             implicit_call: None,
+            init_next_left: None,
             reassigned: None,
             late_assigned: Rc::default(),
             never_narrow: Rc::default(),
@@ -5062,6 +5084,7 @@ impl Checker {
                 immutable,
                 what: "`initialize`".to_string(),
                 span: info.span,
+                initializer: false,
             });
         env.is_static = info.is_static;
         env.frames[0].vars = Vars::default();
@@ -9011,6 +9034,29 @@ impl Checker {
         self.env.self_opaque && self.own_self() && self.env.self_is_self
     }
 
+    /// The class a lifted block generates into (`World::self_bound`): a
+    /// type parameter's class bound, as `T` of `module Gen[T <: Model]`'s
+    /// `static def`.
+    fn self_bound_class(&self) -> Option<ClassId> {
+        let mut bound = self.world.self_bound.clone();
+        let mut seen = 0;
+        while let Some(Type::Param(p)) = &bound {
+            seen += 1;
+            bound = if seen > 16 {
+                None
+            } else {
+                self.world
+                    .param_bounds(*p)
+                    .into_iter()
+                    .find(|b| matches!(b, Type::Class(..) | Type::Param(_)))
+            };
+        }
+        match bound {
+            Some(Type::Class(id, _)) => Some(id),
+            _ => None,
+        }
+    }
+
     /// The receiver level whose outer `self` is the method's own object:
     /// the outermost block with a receiver around, or in a block lifted to
     /// a generated method (`def_initialize`, docs/14 §5), the outermost
@@ -10115,6 +10161,9 @@ impl Checker {
                     self.env.loop_exits.skipped = true;
                 }
                 if in_block && self.env.loop_depth == 0 {
+                    // (A normal return of the generated `initialize`'s body:
+                    // the field initializers run after it, #1550 §3.)
+                    let init_block = self.env.blocks.last().is_some_and(|b| b.init);
                     let ret = self.env.blocks.last().unwrap().ret.clone();
                     let void = self.resolve(&ret) == Type::Void;
                     let t = match value {
@@ -10122,6 +10171,11 @@ impl Checker {
                         None => self.world.nil(),
                     };
                     self.mark_discarded(value.as_deref(), void);
+                    if init_block {
+                        let here = self.env.left.clone();
+                        self.env.init_next_left =
+                            Self::join_left(self.env.init_next_left.take(), here);
+                    }
                     // A block whose result is `Void` gives no value, as a
                     // `-> Void` method's `return` does not.
                     let rt = self.resolve(&t);
@@ -20285,23 +20339,8 @@ impl Checker {
         // `initialize`'s body: it assigns the fields of the class it is
         // bounded by (those it can name), under `initialize`'s rules.
         let init_bound = if init {
-            // (A type parameter's class bound: `T` of `module Gen[T <:
-            // Model]`'s `static def`.)
-            let mut bound = self.world.self_bound.clone();
-            let mut seen = 0;
-            while let Some(Type::Param(p)) = &bound {
-                seen += 1;
-                bound = if seen > 16 {
-                    None
-                } else {
-                    self.world
-                        .param_bounds(*p)
-                        .into_iter()
-                        .find(|b| matches!(b, Type::Class(..) | Type::Param(_)))
-                };
-            }
-            match &bound {
-                Some(Type::Class(id, _)) => Some(*id),
+            match self.self_bound_class() {
+                Some(id) => Some(id),
                 _ => {
                     self.error(
                         "`def_initialize` generates into a class: its `Meta::ClassDef`'s type must be one",
@@ -20363,7 +20402,12 @@ impl Checker {
         // verdict this check takes for narrowing and late closures,
         // stored; any check's, over a call checked more than once.)
         let later = escapes || is_task || shareable || lifted;
-        let leave_frame = self.enter_leave_frame(later, block.span, init_bound, call_id);
+        // (A `def_field` initializer's body, #1550 (d).)
+        let initializer = (lifted && callee.as_deref() == Some("def_field"))
+            .then(|| self.self_bound_class())
+            .flatten();
+        let leave_frame =
+            self.enter_leave_frame(later, block.span, init_bound, initializer, call_id);
         if later && self.out.blocks_run_later.insert(call_id) {
             self.table_journal.push(TableUndo::RunLater(call_id));
         }
@@ -20530,6 +20574,8 @@ impl Checker {
         let bt = self.check_body(&block.body, if void { None } else { Some(&ret) });
         self.mark_discarded(block.body.last(), void);
         if let Some(bound) = init_bound {
+            // (At its end, before the closure's state is put back, #1550.)
+            self.record_init_block_left(block.span);
             self.check_init_block(call_id, block, bound);
         }
         if let Some(saved) = saved_assigned {
@@ -20914,10 +20960,92 @@ impl Checker {
             }
             return;
         }
-        if let Some(kind) = kind {
-            if self.env.left.is_none() {
-                self.env.left = Some((at, kind));
-            }
+        let Some(kind) = kind else {
+            return;
+        };
+        // (In a field initializer, any leave is an error where it is,
+        // decided 2026-12-06 (d): once per initializer.)
+        if let Some(scope) = self.env.leave_scope.as_ref().filter(|s| s.initializer) {
+            let key = AmbiguousKey::Left(scope.span.start, u32::MAX - 1);
+            let place = match &kind {
+                crate::init::Leave::SelfRef => "`self`".to_string(),
+                crate::init::Leave::Call(name, _) => format!("the call of `{name}` on the object"),
+                crate::init::Leave::Super => "`super`".to_string(),
+                crate::init::Leave::Closure => {
+                    "a closure that may run later and uses the object".to_string()
+                }
+            };
+            let d = Diagnostic::error(
+                format!("a field initializer runs while the object is built: compute the value without the object ({place} lets it leave here)"),
+                at,
+            );
+            self.ambiguous.push((self.env.file, key, d));
+            return;
+        }
+        if self.env.left.is_none() {
+            self.env.left = Some((at, kind));
+        }
+    }
+
+    /// At a normal return of the block given to `def_initialize` (its end;
+    /// its top-level `next`s, `Env::init_next_left`), where the generated
+    /// `initialize` runs the class's field initializers: where the object
+    /// may have left, recorded for the block (`Output::init_block_left`),
+    /// for the classes it generates into (`check_initializers_after`).
+    fn record_init_block_left(&mut self, block: Span) {
+        let Some(scope) = self.env.leave_scope.clone() else {
+            return;
+        };
+        if scope.initializer {
+            return;
+        }
+        let left = Self::join_left(self.env.left.clone(), self.env.init_next_left.clone());
+        if let Some(left) = left {
+            self.out.init_block_left.insert(block, left);
+        }
+    }
+
+    /// For class `cid`, which has field initializers (#890): each of its
+    /// generated `initialize`s whose block may have let the object leave
+    /// (`Output::init_block_left`) runs them after that, so each field
+    /// without `var` one assigns is an error, at its `def_field`'s block
+    /// (#1550 §3; the initializers themselves never leave, (d)).
+    fn check_initializers_after(&mut self, cid: ClassId) {
+        let immutable = self.immutable_fields(cid);
+        let inits: Vec<(MethodId, String)> = (self.world.field_initializers(cid).into_iter())
+            .map(|(m, f)| (m, f.to_string()))
+            .filter(|(_, f)| immutable.contains(f))
+            .collect();
+        if inits.is_empty() {
+            return;
+        }
+        let blocks: Vec<Span> = (self.world.class(cid).methods.get("initialize").into_iter())
+            .flatten()
+            .filter_map(|m| {
+                let g = self.world.method(*m).generated.as_ref()?;
+                g.initialize.then_some(g.block)
+            })
+            .collect();
+        let Some((leave, kind)) = blocks
+            .iter()
+            .find_map(|b| self.out.init_block_left.get(b).cloned())
+        else {
+            return;
+        };
+        for (m, field) in inits {
+            let Some(g) = self.world.method(m).generated.clone() else {
+                continue;
+            };
+            let file = g.written_at.map_or(g.by.0, |w| w.1);
+            let saved = std::mem::replace(&mut self.env.file, file);
+            let l = crate::init::LeftError {
+                field: Some(field),
+                at: g.block,
+                leave,
+                kind: kind.clone(),
+            };
+            self.report_left(cid, vec![l], "the generated `initialize`");
+            self.env.file = saved;
         }
     }
 
@@ -21002,6 +21130,7 @@ impl Checker {
         later: bool,
         span: Span,
         init: Option<ClassId>,
+        initializer: Option<ClassId>,
         call_id: NodeId,
     ) -> LeaveFrame {
         let mut f = LeaveFrame {
@@ -21010,19 +21139,28 @@ impl Checker {
             init: None,
             super_block: None,
         };
-        if let Some(bound) = init {
-            let immutable = self.immutable_fields(bound);
+        // (The generated `initialize`'s body, or a field initializer's: a
+        // leave state of its own, in a class with a field without `var`.)
+        let own = match (init, initializer) {
+            (Some(bound), _) => Some((bound, "the generated `initialize`", false)),
+            (None, Some(class)) => Some((class, "a field initializer", true)),
+            _ => None,
+        };
+        if let Some((owner, what, initializer)) = own {
+            let immutable = self.immutable_fields(owner);
             let scope = (!immutable.is_empty()).then(|| LeaveScope {
-                owner: bound,
+                owner,
                 immutable,
-                what: "the generated `initialize`".to_string(),
+                what: what.to_string(),
                 span,
+                initializer,
             });
             f.init = Some((
                 self.env.left.take(),
                 std::mem::replace(&mut self.env.leave_scope, scope),
                 std::mem::take(&mut self.env.late_uses),
                 std::mem::take(&mut self.env.pending),
+                self.env.init_next_left.take(),
             ));
             return f;
         }
@@ -21055,11 +21193,12 @@ impl Checker {
     }
 
     fn exit_leave_frame(&mut self, f: LeaveFrame, span: Span) {
-        if let Some((left, scope, late, pending)) = f.init {
+        if let Some((left, scope, late, pending, next_left)) = f.init {
             self.env.left = left;
             self.env.leave_scope = scope;
             self.env.late_uses = late;
             self.env.pending = pending;
+            self.env.init_next_left = next_left;
             return;
         }
         // (The block given to `super`: a use of the object in it is its
