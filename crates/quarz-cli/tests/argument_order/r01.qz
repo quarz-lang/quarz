@@ -1,0 +1,5 @@
+def g(b: Array[Int], n: Int) -> Int = b[0]
+def f -> Int
+  g([z], (z := 1; 0))
+end
+puts f

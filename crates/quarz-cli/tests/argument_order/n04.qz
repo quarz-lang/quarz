@@ -1,0 +1,11 @@
+def g(n: Object, k: Int) -> Int = k
+def f(s: String?) -> Int
+  y: Int | String = 1
+  a = g((y = 2), 0)
+  node: String? = "a"
+  b = g((node = s), 1)
+  c = g((line = s), 2)
+  d = g((y = "s"), 3)
+  a + b + c + d
+end
+puts f(nil)

@@ -1,0 +1,5 @@
+def g(b: Array[Int], n: Int, c: Int) -> Int = b[0]
+a, b = 1, 2
+y: Int | String = 1
+puts g([y], ((a, y = 1, 2); 1), 0)
+puts g([1], 2, 3) + g([(y = 1)], 0, y)

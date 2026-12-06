@@ -1,0 +1,9 @@
+def g(b: Array[Int], n: Int) -> Int = b[0]
+class K
+  @f: Int | String
+  def initialize(@f); end
+  def m -> Int
+    g([@f + 1], (@f.is_a?(Int) ? 0 : raise("no")))
+  end
+end
+puts K.new("s").m

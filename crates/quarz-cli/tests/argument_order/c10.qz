@@ -1,0 +1,3 @@
+def g(b: Object, s: Object) -> Int = 1
+y: Int | String = 1
+puts g(-> { y = 3 }, y)

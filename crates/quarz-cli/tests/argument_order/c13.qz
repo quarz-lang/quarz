@@ -1,0 +1,4 @@
+def g(b: Object, s: Object) -> Int = 1
+y: Int | String = 1
+puts g([1].map { |y| y = 2; y }, y)
+puts g([[1].map { |y| y = 2; y }], y)

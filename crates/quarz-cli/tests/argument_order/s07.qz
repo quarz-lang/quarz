@@ -1,0 +1,3 @@
+def h(b: Hash[String, String]) -> String = b.values[0]
+y: Int | String = 1
+puts h({ "k" => (y = "s"), "j" => y }).upcase

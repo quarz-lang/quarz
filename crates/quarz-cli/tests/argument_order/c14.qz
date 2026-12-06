@@ -1,0 +1,8 @@
+def g(b: Object, s: Object) -> Int = 1
+class K
+  var @f: Int = 1
+  def m(f: Int) -> Int
+    g([f], (@f = 2)) + g([@f], (f = 3))
+  end
+end
+puts K.new.m(1)

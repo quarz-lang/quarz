@@ -1,0 +1,8 @@
+def g(b: () -> String, n: Int) -> Int = n
+def run(b: () -> String) -> String = b.call
+def f -> Int
+  y: Int | String = 1
+  pr: () -> String = -> { "x" }
+  g((pr = -> { y = "s" }), (y.is_a?(Int) ? (pr.call; y + 1) : 0))
+end
+puts f

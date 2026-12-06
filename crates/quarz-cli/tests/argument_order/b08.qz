@@ -1,0 +1,5 @@
+def h(b: Array[Int], s: String) -> Int = 1
+def h(b: Array[Int | String]) -> Int = 2
+y: Int | String = 1
+puts h([(y = "s")])
+puts y.upcase

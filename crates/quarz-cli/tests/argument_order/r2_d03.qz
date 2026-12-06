@@ -1,0 +1,20 @@
+class A
+  def m(b: Array[Int], s: Object) -> Int = 1
+end
+class B
+  def m(b: Array[Int], s: Object) -> Int = 2
+end
+def pick(c: Bool) -> A | B = c ? A.new : B.new
+y: Int | String = 1
+pick(true).m([1], (y = "s"))
+class K
+  @f: Int | String
+  def initialize(@f); end
+  def m(b: Array[Int], s: Object) -> Int = 1
+  def go -> Int
+    m([1], (@f.is_a?(Int) || raise("x")))
+  end
+end
+def gen[T](b: Array[T], s: T) -> T = s
+w: Int | String = 1
+gen([], (w = "s"))

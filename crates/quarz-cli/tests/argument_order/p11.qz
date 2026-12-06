@@ -1,0 +1,7 @@
+def g(a: Object, b: Array[Int], c: Object) -> Int = 0
+def src -> Int | String = 1
+def f -> Int
+  g((t = src), [1], (t = 2))
+  t + 1
+end
+puts f

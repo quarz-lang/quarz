@@ -1,0 +1,5 @@
+def run(&blk: (Int, k: String) -> Int) -> Int
+  y: Int | String = 1
+  yield k: (y = "s"), y
+end
+puts run { |n, k:| n + 1 }

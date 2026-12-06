@@ -1,0 +1,11 @@
+def g(b: Array[String], n: Int) -> String = b[0]
+def f -> String
+  y: Int = 1
+  [1].each do |i|
+    r = g([y], (y := "s"; 0))
+    puts y
+    return r
+  end
+  "z"
+end
+puts f

@@ -1,0 +1,5 @@
+def g(b: Array[Int], n: Int) -> Int = b[0] + n
+def f(x: Int | String) -> Int
+  g([n], (case x in Int => n then n else 0 end))
+end
+puts f(3)

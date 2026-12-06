@@ -1,0 +1,11 @@
+def g(b: Array[Int], n: Int) -> Int = b[0]
+def f(y: Int | String) -> Int
+  y = 1
+  begin
+    g([1], (y = "s"; raise "x"; 1))
+  rescue
+    return y + 1
+  end
+  0
+end
+puts f(1)

@@ -1,0 +1,7 @@
+def g(a: Object, b: (Int) -> Int, c: Object) -> Int = b.call(1)
+def src -> Int | String = "s"
+def f -> Int
+  g((t = src), ->(i: Int) { i }, 0)
+  g((u = src), ->(i: Int) { u.is_a?(Int) ? u + i : 0 }, (u = 1))
+end
+puts f

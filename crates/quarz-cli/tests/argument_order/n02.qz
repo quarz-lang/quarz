@@ -1,0 +1,21 @@
+def g(b: Array[Int], n: Object) -> Int = b[0]
+def f(c: Bool) -> Int
+  g([1], (raise "x" if c; 2))
+end
+def f2(c: Bool) -> Int
+  return g([1], raise("x")) if c
+  g([1], (return 5))
+end
+def f3(y: Int | String) -> Int
+  r = 0
+  3.times do |i|
+    r += g([i], (next if i == 1; 2))
+  end
+  while r < 100
+    r += g([1], (break if r > 50; 2))
+  end
+  r
+end
+puts f(false)
+puts f2(false)
+puts f3(1)

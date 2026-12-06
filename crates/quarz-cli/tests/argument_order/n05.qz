@@ -1,0 +1,24 @@
+def g(b: () -> Int, n: Object) -> Int = b.call
+def g2(b: Array[Int], n: Object) -> Int = b[0]
+class K
+  @f: Int | String
+  @h: Int
+  def initialize(v: Int | String)
+    @f = v
+    @f = 1 unless @f.is_a?(Int)
+    @h = g(-> { 1 }, 2)
+    @h = g2([1], [1].map { |x| x + 1 })
+    @h = g2([1], (z = [1].map { |x| x + 1 }))
+    puts @f
+  end
+end
+K.new("s")
+def f(y: Int | String) -> Int
+  y = 1
+  a = g(-> { 1 }, 2)
+  b = g(-> { y.to_s.size }, 2)
+  c = g2([1], [1].each { |x| x + 1 })
+  d = g2([1], -> { y })
+  y + a + b + c + d
+end
+puts f("s")

@@ -1,0 +1,10 @@
+def g(b: Array[String], n: Int) -> String = b[0]
+class K
+  @f: Int | String
+  def initialize
+    @f = 1
+    r = g([@f], (@f = "s"; 1))
+    puts r.upcase
+  end
+end
+K.new

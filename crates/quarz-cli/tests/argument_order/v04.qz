@@ -1,0 +1,6 @@
+def kw(*, a: Array[Int], b: Array[() -> String]) -> Int = a[0]
+def f(y: Int | String) -> Int
+  pr: () -> String = -> { "x" }
+  kw(b: [(pr = -> { y = "s" })], a: [(y.is_a?(Int) ? (pr.call; y + 1) : 0)])
+end
+puts f(1)

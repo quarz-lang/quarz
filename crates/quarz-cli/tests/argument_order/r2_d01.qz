@@ -1,0 +1,7 @@
+def g(b: Array[String], s: Object, t: Object) -> String = b[0]
+y: Int | String = 1
+z: Int | String = 1
+g([y], (y = "s"), (z = "s"))
+g([(y = 1)], [(z = 1)], 0)
+g([y], (y = "s"), 5.nope)
+g(["a"], (y = 1), [(z = "s")])

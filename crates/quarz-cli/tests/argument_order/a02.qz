@@ -1,0 +1,4 @@
+def g(b: Array[String], n: Int) -> Int = n
+y: Int | String = 1
+g([(y = "s")], (y = 2))
+puts y.upcase

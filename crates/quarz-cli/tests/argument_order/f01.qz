@@ -1,0 +1,3 @@
+f = ->(n: Int, k: String) { n + 1 }
+y: Int | String = 1
+puts f.call(k: (y = "s"), y)
