@@ -1,0 +1,11 @@
+x: Int | Float = 1.5
+y: Int | String = 1
+z = x + (y = "s"; 2)
+puts z
+def f(v: Int | Float, y: Int | String) -> Float
+  y = 1
+  r = v * (w = y; y = "s"; 2)
+  puts w + 1
+  r.to_f
+end
+puts f(2, 1)

@@ -1,0 +1,7 @@
+def pick(c: Bool) -> ((String, Object) -> Int) | ((String, String) -> String)
+  f = ->(a: String, b: Object) { a.size }
+  g = ->(a: String, b: String) { a.upcase + b }
+  c ? f : g
+end
+y: Int | String = 1
+puts pick(false).call(y, (y = "s"))

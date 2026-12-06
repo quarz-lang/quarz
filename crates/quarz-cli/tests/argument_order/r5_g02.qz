@@ -1,0 +1,7 @@
+def pick(c: Bool) -> ((Array::Builder[Int]) -> Int) | ((Array::Builder[String]) -> Int)
+  f = ->(a: Array::Builder[Int]) { a << 1; 1 }
+  g = ->(a: Array::Builder[String]) { a << "s"; 2 }
+  c ? f : g
+end
+p pick(true).call((t := Array::Builder.new))
+puts t[0].upcase

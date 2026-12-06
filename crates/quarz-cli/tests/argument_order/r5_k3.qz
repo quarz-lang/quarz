@@ -1,0 +1,18 @@
+class A
+  def initialize; end
+  def m(x: Int) -> Int = x
+  var @w: Int = 0
+end
+class B
+  def initialize; end
+  def m(x: Int) -> Int = x + 1
+  var @w: Int = 0
+end
+class C
+  def initialize; end
+end
+def pick(c: Bool) -> A | B = c ? A.new : B.new
+def maybe(c: Bool) -> A? = c ? A.new : nil
+a = maybe(true)
+p a&.m((t := 1))
+p t

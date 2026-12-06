@@ -1,0 +1,9 @@
+class A
+  def m(b: Int | String, s: Object) -> Int = 0
+end
+class B
+  def m(b: String, s: Object) -> Int = b.size
+end
+def pick(c: Bool) -> A | B = c ? A.new : B.new
+y: Int | String = 1
+puts pick(false).m(y, (y = "s"))

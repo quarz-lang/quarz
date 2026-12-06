@@ -1,0 +1,10 @@
+class A
+  def m(a: Object, b: Object) -> Int = 1
+end
+class B
+  def n -> Int = 2
+end
+def pick(c: Bool) -> A | B = c ? A.new : B.new
+puts pick(true).m((t := 1), (u: Int = 2))
+puts pick(true).m(nope, 1)
+puts pick(true).m([nope2], 1)

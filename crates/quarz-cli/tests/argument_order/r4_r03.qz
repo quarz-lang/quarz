@@ -1,0 +1,2 @@
+def twice[T](&b: (T) -> T) -> (T) -> T = ->(x: T) { b.(b.(x)) }
+puts [1, 2, 3].map(&twice { |x| x + 1 }).inspect

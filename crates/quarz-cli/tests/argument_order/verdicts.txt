@@ -1,15 +1,15 @@
-a01.qz	refused	main: receiver must be a String, got Int
-a02.qz	refused	main: receiver must be a String, got Int
+a01.qz	refused	main: fails (TypeError: receiver must be a String, got Int)
+a02.qz	refused	main: fails (TypeError: receiver must be a String, got Int)
 a03.qz	refused	main: internal error: QIR fact violated: BinOp Int#+ on another value
-a04.qz	refused	main: receiver must be a String, got Int
-a05.qz	refused	main: receiver must be a String, got Int
+a04.qz	refused	main: fails (TypeError: receiver must be a String, got Int)
+a05.qz	refused	main: fails (TypeError: receiver must be a String, got Int)
 a06.qz	refused	main: receiver must be a String, got Nil
 a07.qz	refused	main: error: array elements have type Int | String but String was expected
 a08.qz	refused	main: error: array elements have type Int | String but String was expected
 a09.qz	refused	main: error: array elements have type Int but String was expected
-b01.qz	refused	main: internal error: QIR fact violated: ArrayIndex of an Array[Int] gives a
+b01.qz	refused	main: fails (QIR fact violated: ArrayIndex)t] gives a
 b02.qz	refused	main: internal error: QIR fact violated: BinOp Int#+ on another value
-b03.qz	refused	main: error: argument `other` of +(other: String) -> String expects String b
+b03.qz	refused	main: refused (a member's argument checked in the state another member left)s String b
 b04.qz	refused	main: error: array elements have type Int but String was expected
 b05.qz	refused	main: error: array elements have type Int but String was expected
 b06.qz	refused	main: runs
@@ -18,16 +18,16 @@ b08.qz	accepted	main: runs
 b09.qz	accepted	main: runs
 b10.qz	accepted	main: runs
 b11.qz	refused	main: internal error: QIR fact violated: BinOp Int#+ on another value
-b12.qz	refused	main: error: argument `other` of +(other: String) -> String expects String b
+b12.qz	refused	main: refused (a member's argument checked in the state another member left)s String b
 b13.qz	refused	main: internal error: QIR fact violated: BinOp Int#+ on another value
 b14.qz	refused	main: error: array elements have type Int | String but String was expected
 c01.qz	accepted	main: runs
 c02.qz	accepted	main: runs
 c03.qz	accepted	main: index 0 out of bounds (size 0)
 c04.qz	refused	main: error: g(b: Array[String], s: String) -> String does not take a variab
-c05.qz	refused	main: receiver must be a String, got Int
-c06.qz	refused	main: receiver must be a String, got Int
-c07.qz	refused	main: receiver must be a String, got Int
+c05.qz	refused	main: fails (TypeError: receiver must be a String, got Int)
+c06.qz	refused	main: fails (TypeError: receiver must be a String, got Int)
+c07.qz	refused	main: fails (TypeError: receiver must be a String, got Int)
 c08.qz	accepted	main: internal error: QIR fact violated: native `String#to_s` returned a val
 c09.qz	accepted	main: runs
 c10.qz	accepted	main: runs
@@ -43,7 +43,7 @@ d05.qz	refused	main: error: undefined local variable or method `n` for main
 d06.qz	refused	main: internal error: QIR fact violated: native `String#to_s` returned a val
 d07.qz	refused	main: x
 d08.qz	refused	main: error: expected a type, found identifier `e`
-d09.qz	refused	main: receiver must be a String, got Int
+d09.qz	refused	main: fails (TypeError: receiver must be a String, got Int)
 d10.qz	accepted	main: runs
 e01.qz	refused	main: internal error: QIR fact violated: BinOp Int#+ on another value
 e02.qz	refused	main: internal error: QIR fact violated: BinOp Int#+ on another value
@@ -56,7 +56,7 @@ f01.qz	refused	main: error: positional argument after a keyword argument; keywor
 f02.qz	refused	main: error: expected a type, found identifier `k`
 f03.qz	refused	main: error: positional argument after a keyword argument; keyword arguments
 g01.qz	refused	main: error: undefined method `method` for K
-n01.qz	refused	main: error: argument `other` of +(other: String) -> String expects String b
+n01.qz	refused	main: refused (a member's argument checked in the state another member left)s String b
 n02.qz	accepted	main: runs
 n03.qz	accepted	main: runs
 n04.qz	accepted	main: runs
@@ -65,19 +65,19 @@ n06.qz	refused	main: error: the call of `sum` is ambiguous: two top-level extens
 n07.qz	accepted	main: runs
 p01.qz	accepted	main: error: array elements have type Int but String was expected
 p02.qz	refused	main: internal error: QIR fact violated: BinOp Int#+ on another value
-p03.qz	refused	main: receiver must be a String, got Int
-p04.qz	refused	main: receiver must be a String, got Int
-p05.qz	refused	main: receiver must be a String, got Int
+p03.qz	refused	main: fails (TypeError: receiver must be a String, got Int)
+p04.qz	refused	main: fails (TypeError: receiver must be a String, got Int)
+p05.qz	refused	main: fails (TypeError: receiver must be a String, got Int)
 p06.qz	refused	main: internal error: QIR fact violated: BinOp Int#+ on nil
 p07.qz	refused	main: error: lambda returns Int | String but String was expected
-p08.qz	refused	main: error: argument `other` of +(other: String) -> String expects String b
+p08.qz	refused	main: refused (a member's argument checked in the state another member left)s String b
 p09.qz	refused	main: internal error: QIR fact violated: an Int is not a receiver `to_s` was
-p10.qz	refused	main: receiver must be a String, got Int
+p10.qz	refused	main: fails (TypeError: receiver must be a String, got Int)
 p11.qz	accepted	main: runs
 p12.qz	refused	main: error: `y` is already declared in this scope; a local variable's type 
 p13.qz	refused	main: receiver must be a String, got Nil
 p14.qz	refused	main: receiver must be a String, got Nil
-p15.qz	refused	main: internal error: QIR fact violated: ArrayIndex of an Array[Int] gives n
+p15.qz	refused	main: fails (QIR fact violated: ArrayIndex)t] gives n
 p16.qz	refused	main: internal error: QIR fact violated: BinOp Int#+ on nil
 p17.qz	refused	main: error: field `@f` is read before it is assigned
 p18.qz	accepted	main: runs
@@ -93,7 +93,7 @@ r03.qz	refused	main: error: undefined local variable or method `z` for main
 r04.qz	accepted	main: runs
 r05.qz	accepted	main: runs
 r06.qz	accepted	main: runs
-r07.qz	refused	main: error: argument `other` of +(other: String) -> String expects String b
+r07.qz	refused	main: refused (a member's argument checked in the state another member left)s String b
 r08.qz	refused	main: runs
 r09.qz	refused	main: receiver must be a String, got Nil
 r10.qz	refused	main: internal error: QIR fact violated: BinOp Int#+ on nil
@@ -102,7 +102,7 @@ r2_d02.qz	refused	main: error: no overload of `g` on main matches (Array[String]
 r2_d03.qz	accepted	main: runs
 r2_d04.qz	accepted	main: runs
 r2_d05.qz	refused	main: error: no overload of `times` on Int matches ({ block }):
-s01.qz	refused	main: receiver must be a String, got Int
+s01.qz	refused	main: fails (TypeError: receiver must be a String, got Int)
 s02.qz	refused	main: error: array elements have type String but Int was expected
 s03.qz	accepted	main: runs
 s04.qz	refused	main: error: argument `v` of []=(i: Object, v: Array[String]) -> Array[Strin
@@ -112,8 +112,8 @@ s07.qz	accepted	main: runs
 s08.qz	accepted	main: runs
 s09.qz	refused	main: error: a lambda's parameters take no default: each call gives every ar
 s10.qz	refused	main: runs
-s11.qz	refused	main: error: argument `other` of +(other: String) -> String expects String b
-s12.qz	refused	main: error: argument `other` of +(other: String) -> String expects String b
+s11.qz	refused	main: refused (a member's argument checked in the state another member left)s String b
+s12.qz	refused	main: refused (a member's argument checked in the state another member left)s String b
 s13.qz	refused	main: runs
 s14.qz	refused	main: no
 s15.qz	refused	main: error: array elements have type Int | String but String was expected
@@ -123,8 +123,8 @@ s18.qz	refused	main: error: array elements have type Int but String was expected
 s19.qz	accepted	main: runs
 s20.qz	accepted	main: runs
 u01.qz	refused	main: internal error: QIR fact violated: BinOp Int#+ on another value
-u02.qz	refused	main: error: argument `other` of +(other: String) -> String expects String b
-u03.qz	refused	main: error: argument `other` of +(other: String) -> String expects String b
+u02.qz	refused	main: refused (a member's argument checked in the state another member left)s String b
+u03.qz	refused	main: refused (a member's argument checked in the state another member left)s String b
 u04.qz	refused	main: internal error: QIR fact violated: BinOp Int#+ on another value
 u05.qz	refused	main: error: undefined method `<<` for Array[?0]; Array is immutable: write 
 u06.qz	refused	main: error: undefined method `<<` for Array[Int]; Array is immutable: write
@@ -132,9 +132,9 @@ u07.qz	refused	main: error: undefined method `<<` for Array[() -> String]; Array
 u11.qz	refused	main: internal error: QIR fact violated: BinOp Int#+ on another value
 u12.qz	refused	main: internal error: QIR fact violated: BinOp Int#+ on another value
 u13.qz	refused	main: internal error: QIR fact violated: BinOp Int#+ on another value
-u14.qz	refused	main: error: argument `other` of +(other: String) -> String expects String b
-u15.qz	refused	main: error: argument `other` of +(other: String) -> String expects String b
-u16.qz	refused	main: error: argument `other` of +(other: String) -> String expects String b
+u14.qz	refused	main: refused (a member's argument checked in the state another member left)s String b
+u15.qz	refused	main: refused (a member's argument checked in the state another member left)s String b
+u16.qz	refused	main: refused (a member's argument checked in the state another member left)s String b
 u17.qz	refused	main: internal error: QIR fact violated: BinOp Int#+ on another value
 v01.qz	refused	main: runs
 v02.qz	refused	main: error: g(a: Object, b: Array[String]) -> String does not take `**`
@@ -142,10 +142,65 @@ v03.qz	refused	main: error: g(a: Object, b: Array[String]) -> String does not ta
 v04.qz	refused	main: internal error: QIR fact violated: BinOp Int#+ on another value
 v05.qz	accepted	main: runs
 x01.qz	refused	main: error: undefined method `upcase` for Int
-x02.qz	refused	main: receiver must be a String, got Int
-x03.qz	refused	main: receiver must be a String, got Int
-x04.qz	refused	main: receiver must be a String, got Int
+x02.qz	refused	main: fails (TypeError: receiver must be a String, got Int)
+x03.qz	refused	main: fails (TypeError: receiver must be a String, got Int)
+x04.qz	refused	main: fails (TypeError: receiver must be a String, got Int)
 x05.qz	refused	main: internal error: QIR fact violated: BinOp Int#+ on another value
 x06.qz	accepted	main: runs
 y01.qz	refused	main: error: m(b: Array[Int], s: Object) -> Int does not take a block
 y02.qz	refused	main: error: undefined local variable or method `spawn` for main
+r3_u01.qz	refused	main: fails (TypeError: receiver must be a String, got Int)
+r3_u02.qz	refused	main: fails (TypeError: receiver must be a String, got Int)
+r3_u04.qz	refused	main: refused ("`t` is already declared": the arguments checked once per member) (refused by #1548's rule: a variable declared in an argument)
+r3_u09.qz	refused	main: fails (TypeError: receiver must be a String, got Int)
+r3_u10.qz	refused	main: refused (a member's argument checked in the state another member left) (refused by #1548's rule: a variable declared in an argument)
+r3_u11.qz	refused	main: refused (a member's argument checked in the state another member left) (refused by #1548's rule: a variable declared in an argument)
+r3_u12.qz	accepted	main: refused (a member's argument checked in the state another member left)
+r3_v01.qz	refused	main: fails (QIR fact violated: ArrayIndex)
+r3_v02.qz	refused	main: runs (refused by #1557: a block pass `&…` is the last argument)
+r3_v03.qz	refused	main: fails (QIR fact violated: a parameter's declared type)
+r3_v04.qz	refused	main: fails (QIR fact violated: ArrayIndex)
+r3_v05.qz	refused	main: fails (QIR fact violated: ArrayIndex)
+r3_join.qz	refused	main: refused (a block's assigned local is widened; the members' states joined after the call)
+r4_p01.qz	refused	main: refused or fails (error: expected String but found Int)
+r4_p05.qz	refused	main: refused or fails (error: expected String but found Int)
+r4_p08.qz	refused	main: refused or fails (error: `===` calls the procedure with the subject:)
+r4_p09.qz	refused	main: refused or fails (error: expected String but found Int)
+r4_d01.qz	refused	main: refused or fails (error: undefined method `m` for B)
+r4_s09.qz	refused	main: refused or fails (error: argument `other` of +(other: String) -> Str)
+r4_s03.qz	refused	main: refused or fails (error: argument `other` of +(other: String) -> Str)
+r4_s03b.qz	refused	main: refused or fails (error: argument `other` of +(other: String) -> Str)
+r4_r01.qz	accepted	main: runs
+r4_r02.qz	accepted	main: runs
+r4_r03.qz	accepted	main: runs
+r4_r04.qz	accepted	main: runs
+r4_r07.qz	accepted	main: runs
+r4_b04.qz	accepted	main: runs
+r4_g02.qz	accepted	main: runs
+r4_s09x3.qz	refused	main: refused or fails (error: argument `other` of +(other: String) -> Str)
+r4_s09x3b.qz	refused	main: refused or fails (error: argument `other` of +(other: String) -> Str)
+r4_af.qz	refused	main: refused or fails (error: field `@f` is not assigned on every path th)
+r4_lit.qz	refused	main: refused or fails (error: no overload of `each` on Array[Int] matches)
+r5_a01.qz	refused	main: refused or fails (error: `t` is already declared in this scope; a local variab)
+r5_a04.qz	refused	main: refused or fails (error: `t` is already declared in this scope; a local variab)
+r5_a05.qz	refused	main: refused or fails (error: `t` is already declared in this scope; a local variab)
+r5_a06.qz	refused	main: refused or fails (error: `t` is already declared in this scope; a local variab)
+r5_a09.qz	refused	main: refused or fails (error: `t` is already declared in this scope; a local variab)
+r5_a10.qz	refused	main: refused or fails (error: `t` is already declared in this scope; a local variab)
+r5_a15.qz	refused	main: refused or fails (error: `acc` is already declared in this scope; a local vari)
+r5_a17.qz	refused	main: refused or fails (error: `t` is already declared in this scope; a local variab)
+r5_a18.qz	refused	main: refused or fails (error: `t` is already declared in this scope; a local variab)
+r5_a20.qz	refused	main: refused or fails (error: `t` is already declared in this scope; a local variab)
+r5_a21.qz	refused	main: refused or fails (error: `t` is already declared in this scope; a local variab)
+r5_a22.qz	refused	main: refused or fails (error: `t` is already declared in this scope; a local variab)
+r5_a26.qz	refused	main: refused or fails (error: `t` is already declared in this scope; a local variab)
+r5_g02.qz	refused	main: refused or fails (error: `t` is already declared in this scope; a local variab)
+r5_g06.qz	refused	main: refused or fails (error: `t` is already declared in this scope; a local variab)
+r5_e1.qz	refused	main: refused or fails (error: argument `b` of m(b: Array::Builder[String]) -> Void )
+r5_e2.qz	refused	main: runs
+r5_k3.qz	accepted	main: runs
+r5_ok1.qz	accepted	main: runs
+r5_ok2.qz	accepted	main: runs
+r5_pat.qz	refused	main: runs
+r5_multi.qz	refused	main: runs
+r5_typed.qz	refused	main: refused or fails (error: `t` is already declared in this scope; a local variab)

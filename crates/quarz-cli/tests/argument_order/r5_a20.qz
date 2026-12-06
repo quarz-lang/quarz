@@ -1,0 +1,39 @@
+class P
+  @a: Int
+  @b: Int
+  @c: String
+  def initialize
+    @a = 1
+    @b = 2
+    @c = "ccc"
+  end
+  def c -> String = @c
+end
+class Q
+  @x: Float
+  def initialize
+    @x = 1.5
+  end
+  def x -> Float = @x
+end
+class A
+  def initialize; end
+  def m(b: Array::Builder[Q]) -> Void
+    b << Q.new
+  end
+end
+class B
+  def initialize; end
+  def m(b: Array::Builder[P]) -> Void
+    b << P.new
+  end
+end
+def pick(c: Bool) -> A | B = c ? A.new : B.new
+def go(c: Bool) -> Void
+  pick(c).m((t := Array::Builder.new))
+  o = t[0]
+  puts o.c.size
+  puts o.c
+end
+go(false)
+go(true)

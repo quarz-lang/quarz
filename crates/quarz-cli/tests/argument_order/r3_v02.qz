@@ -1,0 +1,6 @@
+def g(b: Int | String, &blk: () -> Int) -> Int = 0
+y: Int | String = 1
+pr = -> { 1 }
+puts g(&(y = "s"; pr), y)
+puts y.upcase
+puts g(&(puts "blockpass"; pr), (puts "arg"; 1))

@@ -726,6 +726,11 @@ struct Env {
     /// at compile time, which may call compile-time-only methods.
     is_static: bool,
     assigned_fields: HashSet<String>,
+    /// While the members of a call on a receiver of two or more types
+    /// type its arguments: the frame the call is in and the receiver's
+    /// type. A variable is not declared there (#1548, decided 2026-12-06:
+    /// each member would declare it, at its own type), `declare_var`.
+    union_args: Option<(usize, Type)>,
     loop_depth: u32,
     /// Whether a `break`, and a `next`, of the innermost loop has been
     /// checked.
@@ -1594,6 +1599,7 @@ impl Checker {
             assigned_fields: HashSet::default(),
             loop_depth: 0,
             loop_exits: LoopExits::default(),
+            union_args: None,
             ensure_assigns: None,
             applying_facts: false,
             blocks: Vec::new(),
@@ -4612,6 +4618,7 @@ impl Checker {
             assigned_fields: HashSet::default(),
             loop_depth: 0,
             loop_exits: LoopExits::default(),
+            union_args: None,
             ensure_assigns: None,
             applying_facts: false,
             blocks: Vec::new(),
@@ -7528,6 +7535,24 @@ impl Checker {
 
     fn declare_var(&mut self, name: &str, ty: Type, span: Span) -> VarRef {
         self.held(&ty);
+        // In an argument of a call on a receiver of several types (#1548):
+        // every declaring form comes here. A block's or a lambda's own
+        // frame is deeper: its variables do not outlive it.
+        if let Some((frame, recv)) = &self.env.union_args {
+            if *frame + 1 == self.env.frames.len() {
+                let text = format!(
+                    "a variable is not declared in an argument of a call on a receiver of several types ({}): declare `{name}` before the call",
+                    self.name(recv)
+                );
+                // (Once, not once per member.)
+                let file = self.env.file;
+                let reported = (self.diagnostics.iter())
+                    .any(|(f, d)| *f == file && d.span == span && d.message == text);
+                if !reported {
+                    self.error(&text, span);
+                }
+            }
+        }
         let frame = self.env.frames.last_mut().unwrap();
         frame.vars.push(VarInfo {
             name: name.to_string(),
@@ -7646,6 +7671,34 @@ impl Checker {
             ensure_assigns,
             task_procs,
         }
+    }
+
+    /// Before a union receiver's next member's check (#1548): the flow
+    /// state as `state` had it (the variables declared since cut, the
+    /// narrowings, the fields' narrowings, the flags a block's check
+    /// takes) and the fields `initialize` has assigned as at the start (the
+    /// caller intersects the members'); the records every path adds to
+    /// are left as they are, since every member may run (the closure
+    /// facts, a loop's exits, the ensure and task records).
+    fn restore_member(&mut self, state: &TrialState) {
+        let (reassigned, late, never) = (
+            self.env.reassigned.clone(),
+            self.env.late_assigned.clone(),
+            self.env.never_narrow.clone(),
+        );
+        let (exits, ensure, procs) = (
+            self.env.loop_exits.clone(),
+            self.env.ensure_assigns.clone(),
+            self.env.task_procs.clone(),
+        );
+        self.restore_trial(state);
+        let e = &mut self.env;
+        e.reassigned = reassigned;
+        e.late_assigned = late;
+        e.never_narrow = never;
+        e.loop_exits = exits;
+        e.ensure_assigns = ensure;
+        e.task_procs = procs;
     }
 
     fn restore_trial(&mut self, state: &TrialState) {
@@ -13777,7 +13830,29 @@ impl Checker {
                 // through to, already bound to its slot, #429.)
                 let on_union_self = call.recv.is_none() && self.in_outer_self != Some(expr.id);
                 let mut falls = Vec::new();
-                for m in &members {
+                // Every member's check starts from the state after the
+                // receiver and types the arguments itself, on its own path
+                // (#1548): the flow state is restored before each member
+                // (`restore_member`); the records every path adds to (the
+                // closure facts, a loop's exits, the ensure and task
+                // records) accumulate; after the call the narrowings are
+                // the join of the members' (`merge_with`) and the fields
+                // `initialize` has assigned their intersection: one member
+                // runs.
+                let member_state = self.trial_state();
+                // (No variable is declared in the arguments while two or
+                // more members type them, #1548.)
+                let union_args = self.env.union_args.take();
+                if members.len() >= 2 {
+                    self.env.union_args =
+                        Some((self.env.frames.len() - 1, Type::union_of(members.clone())));
+                }
+                let mut ends: Option<Snapshot> = None;
+                let mut assigned: Option<HashSet<String>> = None;
+                for (i, m) in members.iter().enumerate() {
+                    if i > 0 {
+                        self.restore_member(&member_state);
+                    }
                     if let (Some(k), Some(saved)) = (&bang, &bang_saved) {
                         self.narrow_subject(k, saved.clone());
                     }
@@ -13787,6 +13862,15 @@ impl Checker {
                         self.out.outer_self_depths.remove(&expr.id);
                     }
                     let t = self.check_call_on(expr, call, m, implicit_self, expected);
+                    if let Some(prev) = ends.take() {
+                        self.merge_with(&prev, false, false);
+                    }
+                    ends = Some(self.snapshot());
+                    let here = self.env.assigned_fields.clone();
+                    assigned = Some(match assigned.take() {
+                        Some(a) => a.intersection(&here).cloned().collect(),
+                        None => here,
+                    });
                     if on_union_self {
                         falls.push(self.fell_through(expr));
                     }
@@ -13824,7 +13908,10 @@ impl Checker {
                     targets.clear();
                     uses.clear();
                     falls.clear();
+                    let mut ends: Option<Snapshot> = None;
+                    let mut assigned2: Option<HashSet<String>> = None;
                     for m in &members {
+                        self.restore_member(&member_state);
                         if let (Some(k), Some(saved)) = (&bang, &bang_saved) {
                             self.narrow_subject(k, saved.clone());
                         }
@@ -13834,6 +13921,15 @@ impl Checker {
                             self.out.outer_self_depths.remove(&expr.id);
                         }
                         let t = self.check_call_on(expr, call, m, implicit_self, expected);
+                        if let Some(prev) = ends.take() {
+                            self.merge_with(&prev, false, false);
+                        }
+                        ends = Some(self.snapshot());
+                        let here = self.env.assigned_fields.clone();
+                        assigned2 = Some(match assigned2.take() {
+                            Some(a) => a.intersection(&here).cloned().collect(),
+                            None => here,
+                        });
                         if on_union_self {
                             falls.push(self.fell_through(expr));
                         }
@@ -13847,7 +13943,12 @@ impl Checker {
                     for id in added {
                         self.int_literals.remove(&id);
                     }
+                    assigned = assigned2;
                 }
+                if let Some(a) = assigned {
+                    self.env.assigned_fields = a;
+                }
+                self.env.union_args = union_args;
                 // A procedure member's `call`, `[]` or `===` runs the
                 // procedure, not a method: no table dispatches between the
                 // two, so the call would run one way for every member
