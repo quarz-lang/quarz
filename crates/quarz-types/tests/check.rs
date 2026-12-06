@@ -3701,27 +3701,29 @@ fn reraise_block_params_narrowing() {
     // The hint follows the variance (#1375): a covariant `T` where values
     // go in takes a `U >: T`, a contravariant one where they come out a
     // `U <: T`, and the form it advises is accepted. (An invariant
-    // position takes the same, as `Range[T]` does.)
+    // position takes the same, as `Inv[T]` does.)
     err(
         "class B[out T]\n  def put(x: T) -> Void = nil\nend",
         "against its variance in B (take a method type parameter such as `[U >: T]` instead)",
     );
     ok("class B[out T]\n  def put[U >: T](x: U) -> Void = nil\nend");
     err(
-        "class B[out T]\n  def put(r: Range[T]) -> Void = nil\nend",
+        "class Inv[T]\nend\nclass B[out T]\n  def put(r: Inv[T]) -> Void = nil\nend",
         "`T` appears in an invariant position of `put`, against its variance in B (take a method type parameter such as `[U >: T]` instead)",
     );
-    ok("class B[out T]\n  def put[U >: T](r: Range[U]) -> Void = nil\nend");
+    // (An invariant class of its own: `Range[U]` needs `U <: Comparable[U]`,
+    // #1514.)
+    ok("class Inv[T]\nend\nclass B[out T]\n  def put[U >: T](r: Inv[U]) -> Void = nil\nend");
     err(
         "module C[in T]\n  abstract def cmp(o: T) -> Int\n  def clamp(a: T, b: T) -> Self | T = self\nend",
         "`T` appears in a result position of `clamp`, against its variance in C (take a method type parameter such as `[U <: T]` instead)",
     );
     ok("module C[in T]\n  abstract def cmp(o: T) -> Int\n  def clamp[U <: T](a: U, b: U) -> Self | U = self\nend");
     err(
-        "module C[in T]\n  def clamp(r: Range[T]) -> Self = self\nend",
+        "class Inv[T]\nend\nmodule C[in T]\n  def clamp(r: Inv[T]) -> Self = self\nend",
         "`T` appears in an invariant position of `clamp`, against its variance in C (take a method type parameter such as `[U <: T]` instead)",
     );
-    ok("module C[in T]\n  def clamp[U <: T](r: Range[U]) -> Self | U = self\nend");
+    ok("class Inv[T]\nend\nmodule C[in T]\n  def clamp[U <: T](r: Inv[U]) -> Self | U = self\nend");
     // The old advice, `[U >: T]` for a contravariant `T`, is refused.
     err(
         "module C[in T]\n  def clamp[U >: T](a: U, b: U) -> Self | U = self\nend",
@@ -6257,7 +6259,220 @@ fn clamp_gives_the_receiver_or_a_bound() {
         "{sub}r = Q.new(5).clamp(P.new(0), P.new(3))\nputs r.v"
     ));
     // When `T` is the class itself, it is that class.
-    ok("x: Int = 5.clamp(1, 3)\ny: Int = 5.clamp(1..3)");
+    ok("x: Int = 5.clamp(1, 3)\ny: Int = 5.clamp(1..3)\nz = \"b\".clamp(\"a\"..\"c\")");
+    // `clamp(range:)` takes a range of a `U` the receiver compares with
+    // and that compares with itself (`[U <: T & Comparable[U]]`, #1514),
+    // as a `Range` needs: not a range of `B` on `Comparable[B]`.
+    err(
+        &format!("{include}r = A.new.clamp(B.new..B.new)"),
+        "no overload of `clamp` on A matches",
+    );
+    // `U` is the range's own type: a `Float` takes a range of `Float`s, not
+    // one of `Int` literals.
+    ok("x: Float = 2.5.clamp(1.0..2.0)");
+    err(
+        "p 2.5.clamp(1..2)",
+        "`U <: T`: `Int` is not a `Float` (write the bounds as `Float` literals: `1.0..2.0`)",
+    );
+    // (Only for a range of integer literals a parameter naming `U` took,
+    // mixed ends included; not for other overload failures.)
+    err(
+        "p 2.5.clamp(1..2.0)",
+        "(write the bounds as `Float` literals: `1.0..2.0`)",
+    );
+    let errors = diagnostics(
+        "def sc[U <: Float](x: U) -> Int = 0
+p sc(1)",
+    );
+    assert!(
+        !errors.iter().any(|e| e.contains("`Float` literals")),
+        "{errors:?}"
+    );
+    // (Only for literals: a range of `Int` values gets no such advice.)
+    let errors = diagnostics("lo = 1\nhi = 2\np 2.5.clamp(lo..hi)");
+    assert!(
+        !errors.iter().any(|e| e.contains("`Float` literals")),
+        "{errors:?}"
+    );
+    // A class's own `clamp(range:)` overrides it with the same generic
+    // signature; a concrete one does not, and says so.
+    let w = "class W\n  include Comparable[W]\n  def initialize; end\n  def <=>(o: W) -> Int = 0\n";
+    ok(&format!(
+        "{w}  override def clamp[U <: W & Comparable[U]](range: Range[U]) -> Self | U = self\nend"
+    ));
+    err(
+        &format!("{w}  def clamp(range: Range[W]) -> W = W.new\nend"),
+        "`W#clamp` replaces `Comparable#clamp`, which has a body: write `override def`",
+    );
+}
+
+/// #1514, #1502: a written type naming a type parameter meets the class's
+/// bounds through the parameter's bounds, in every position, and a
+/// written class object (`Type[Span[X]]`) meets them too.
+#[test]
+fn a_written_type_meets_the_bounds_through_its_parameters() {
+    let span = "class Span[T <: Comparable[T]]\n  def initialize; end\n  def cmp(a: T, b: T) -> Int = a <=> b\n  def self.mk -> Self = new\nend\nmodule Cmp[T <: Comparable[T]]\nend\nclass NC\nend\n";
+    let refused = "type argument U for `T` of `Span` must be Comparable[U]";
+    for body in [
+        // A parameter, a result, a block, a field, a local, a cast, an
+        // alias's use, a written receiver, a type argument, a class
+        // object.
+        "def f[U](x: Span[U]) -> Int = 0",
+        "def f[U](x: U) -> Span[U]? = nil",
+        "def f[U](&: (Span[U]) -> Int) -> Int = 0",
+        "class G[U]\n  @s: Span[U]?\n  def initialize; @s = nil; end\nend",
+        "def f[U](x: U) -> Int\n  s: Span[U]? = nil\n  0\nend",
+        "def f[U](o: Object) -> Int\n  q = o.as?(Span[U])\n  0\nend",
+        "type SpanOf[U] = Span[U]\ndef f[U](x: SpanOf[U]) -> Int = 0",
+        "def f[U](x: U) -> Int = Span[U].mk.cmp(x, x)",
+        "def g[V](a: Array[V]) -> Int = 0\ndef f[U](x: U) -> Int = g(Array[Span[U]].new)",
+        "def f[U](k: Type[Span[U]]) -> Int = 0",
+        // The enclosing class's, an enum's, an extension's parameter.
+        "class G[U]\n  def initialize; end\n  def h(x: Span[U]?) -> Int = 0\nend",
+        "enum E[U]\n  variant A(s: Span[U])\nend",
+        "extension Array[U]\n  def h(x: Span[U]?) -> Int = 0\nend",
+        // Bounds that do not imply `Comparable[U]`: `Comparable` is
+        // invariant, so neither `U <: Int` nor `U <: V <: Comparable[V]`.
+        "def f[U <: Object](x: Span[U]?) -> Int = 0",
+        "def f[U <: Int](x: Span[U]?) -> Int = 0",
+        "def f[V <: Comparable[V], U <: V](x: Span[U]?) -> Int = 0",
+    ] {
+        err(&format!("{span}{body}"), refused);
+    }
+    err(
+        &format!("{span}def f[U](x: Cmp[U]?) -> Int = 0"),
+        "type argument U for `T` of `Cmp` must be Comparable[U]",
+    );
+    // #1502: a written class object at a concrete argument.
+    err(
+        &format!("{span}def f(k: Type[Span[NC]]) -> Int = 0"),
+        "type argument NC for `T` of `Span` must be Comparable[NC]",
+    );
+    for body in [
+        "def f[U <: Comparable[U]](x: Span[U]?) -> Int = 0",
+        "class G[U <: Comparable[U]]\n  def initialize; end\n  def h(x: Span[U]?) -> Int = 0\nend",
+        "enum E[U <: Comparable[U]]\n  variant A(s: Span[U])\nend",
+        "extension Array[U <: Comparable[U]]\n  def h(x: Span[U]?) -> Int = 0\nend",
+        "def f(k: Type[Span[Int]]) -> Int = 0",
+        "def f[U <: Comparable[U]](x: U) -> Int = Span[U].mk.cmp(x, x)\np f(1)",
+        // Through another parameter's bound.
+        "def f[V <: Shareable, U <: V](x: Channel[U]?) -> Int = 0",
+    ] {
+        ok(&format!("{span}{body}"));
+    }
+    // The prelude's task and channel methods bound their parameters; a
+    // task's non-shareable result keeps its own message.
+    let mutable = "class Mut\n  var @n: Int = 0\nend\n";
+    for body in [
+        "t = Task.spawn { Mut.new }",
+        "r = Task.scope do |s|\n  t = s.spawn { Mut.new }\n  1\nend",
+    ] {
+        let errors = diagnostics(&format!("{mutable}{body}"));
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(
+            errors[0].contains("a task block returns the non-shareable type Mut"),
+            "{errors:?}"
+        );
+    }
+    ok("r = Task.scope do |s|\n  t = s.spawn { [1, 2] }\n  t.await\nend\nch = Channel[Int].new\nTask.spawn { ch.send(1) }\nChannel.select do |s|\n  s.receive(ch) { |v| p v }\nend");
+    // A procedure passed with `&f` whose result is decided: the procedure
+    // rule refuses it, once (not the bound again).
+    let errors = diagnostics(&format!("{mutable}class MutBox[T]\n  @v: T?\n  def initialize; @v = nil; end\n  def self.mk -> MutBox[Mut] = MutBox[Mut].new\nend\nt = Task.spawn(&-> {{ MutBox.mk }})"));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].contains("returns the non-shareable type MutBox[Mut]"),
+        "{errors:?}"
+    );
+    // A method type parameter's lower bound; a type alias where it is
+    // declared (#1498), once; the advice for a parameter.
+    err(
+        &format!("{span}def f[U, V >: Span[U]](x: V) -> Int = 0"),
+        "type argument U for `T` of `Span` must be Comparable[U] (bound it: `[U <: Comparable[U]]`)",
+    );
+    let errors = diagnostics(&format!("{span}type Bad = Span[NC]"));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].contains("type argument NC for `T` of `Span` must be Comparable[NC]"),
+        "{errors:?}"
+    );
+    // (One naming its own parameters is checked at each use, where it is
+    // expanded.)
+    err(
+        &format!("{span}type A[U] = Span[U]\nx: A[NC]? = nil"),
+        "type argument NC for `T` of `Span` must be Comparable[NC]",
+    );
+    // A written construction reports once; an implicit `new` in an
+    // extension's class method is checked at the extension's arguments.
+    let errors = diagnostics(&format!(
+        "{span}def f[U](x: U) -> Int\n  s = Span[U].new\n  0\nend"
+    ));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    err(
+        &format!("{span}extension Span[U]\n  def self.make3(x: U) -> Int = new.cmp(x, x)\nend"),
+        refused,
+    );
+    // `Self` in a signature is bounded by the declaring class (a module:
+    // the module), as in a body.
+    let model = "class Changeset[M <: Model]\n  def initialize; end\nend\n";
+    for body in [
+        "class Model\n  def initialize; end\n  def changes -> Changeset[Self] = Changeset[Self].new\nend\nclass Post < Model\nend\np Post.new.changes",
+        "class Model\n  def initialize; end\n  def self.blank -> Changeset[Self] = Changeset[Self].new\nend",
+        "class Model\n  def initialize; end\nend\nmodule Tracked\n  def track(c: Changeset[Model]) -> Int = 0\nend",
+        "class Model\n  def initialize; end\nend\nextension Model\n  def changes2 -> Changeset[Self] = Changeset[Self].new\nend",
+    ] {
+        ok(&format!("{model}{body}"));
+    }
+    ok("data D(n: Int)\n  include Comparable[D]\n  def <=>(o: D) -> Int = n <=> o.n\n  def r -> Range[Self]? = nil\nend");
+    // An enum's `Self` may be a variant, which `Comparable[E]` does not
+    // make comparable to itself (`Comparable` is invariant, #1367).
+    err(
+        "enum E\n  variant A(n: Int)\n  include Comparable[E]\n  def <=>(o: E) -> Int = 0\n  def r -> Range[Self]? = nil\nend",
+        "type argument Self for `T` of `Range` must be Comparable[Self]",
+    );
+    // `Self` in a `data` type's body is the type itself, too.
+    ok("data D(n: Int)\n  include Comparable[D]\n  def <=>(o: D) -> Int = n <=> o.n\n  def r -> Self\n    x: Range[Self]? = nil\n    self\n  end\nend\np D.new(1).r");
+    // Round two (#1524): a signature, a field, an extension and an alias
+    // are checked in the scope a body is: the extensions active where
+    // they are written (a conformance a conditional extension or a
+    // `using` brings), and `Self` an extension's target.
+    let w = "data W[X](v: X)\nend\nextension W[T <: Comparable[T]]\n  include Comparable[W[T]]\n  def <=>(o: W[T]) -> Int = v <=> o.v\nend\n";
+    ok(&format!(
+        "{w}def g(r: Range[W[Int]]) -> Int = 0\np g(W.new(1)..W.new(2))"
+    ));
+    ok(&format!(
+        "{w}def g2[U <: Comparable[U]](r: Range[W[U]]) -> Int = 0"
+    ));
+    ok(&format!("{w}class F\n  @r: Range[W[Int]]? = nil\nend"));
+    ok("class Sc\n  def initialize(@v: Int); end\n  def v -> Int = @v\nend\nmodule ScS\n  extension Sc\n    include Comparable[Sc]\n    def <=>(o: Sc) -> Int = v <=> o.v\n  end\nend\nmodule UseS\n  using ScS\n  def self.r -> Range[Sc]? = nil\n  type RS = Range[Sc]\nend");
+    ok(&format!(
+        "{span}extension Array[U <: Comparable[U]]\n  def sp -> Span[Self]? = nil\nend"
+    ));
+    // An alias's parts that name none of its own parameters.
+    err(
+        &format!("{span}type A[U] = [U, Span[NC]]"),
+        "type argument NC for `T` of `Span` must be Comparable[NC]",
+    );
+    // The advice adds to an existing bound; an undecided argument is said
+    // to be not yet known, with no `?N`.
+    err(
+        &format!("{span}def f[U <: Int](x: Span[U]?) -> Int = 0"),
+        "(add the bound: `[U <: Int & Comparable[U]]`)",
+    );
+    let errors = diagnostics(&format!("{mutable}class MutBox[T]\n  @v: T?\n  def initialize; @v = nil; end\n  def self.mk -> MutBox[Mut] = MutBox[Mut].new\nend\nt = Task.spawn(&-> {{ MutBox.mk }})"));
+    assert!(
+        !errors
+            .iter()
+            .any(|e| e.contains('?') && e.contains("MutBox[?")),
+        "{errors:?}"
+    );
+    // One report: an enum's parameter bounds (not again per variant), a
+    // written construction.
+    let errors = diagnostics(&format!(
+        "{span}enum E[U, V <: Span[U]]\n  variant A(u: U)\n  variant B(v: V)\nend"
+    ));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let errors = diagnostics("def f[U](x: U) -> Int\n  c = Channel[U].new(1)\n  0\nend");
+    assert_eq!(errors.len(), 1, "{errors:?}");
 }
 
 /// #1464: a generic enum's variant is made under the enum's bounds, the
@@ -9356,7 +9571,7 @@ fn one_classs_methods_found_by_different_checks() {
     err("class P[T]\n  var @v: T\n  def initialize(@v: T); end\n  def [](x: Object) -> String = \"obj\"\n  def [](x: T) -> String\n    @v = x\n    \"t\"\n  end\n  def v -> T = @v\nend\nclass A1\n  def initialize; end\n  def go(&: (String, Int) -> String) -> String = yield \"abc\", 1\nend\nclass B1\n  def initialize; end\n  def go(&: (String, Range[Int]) -> String) -> String = yield \"abc\", (0..1)\nend\n\nclass C1\n  @p: P[Int] | P[String]\n  def initialize(@p: P[Int] | P[String]); end\n  def go(&: (P[Int] | P[String], Int) -> String) -> String = yield @p, 1\nend\ndef f(w: A1 | B1 | C1) -> String = w.go { |x, k| x[k] }\n\n", refused);
     err("class P[T]\n  var @v: T\n  def initialize(@v: T); end\n  def [](x: T) -> String\n    @v = x\n    \"t\"\n  end\n  def [](x: Object) -> String = \"obj\"\n  def v -> T = @v\nend\nclass A1\n  def initialize; end\n  def go(&: (String, Int) -> String) -> String = yield \"abc\", 1\nend\nclass B1\n  def initialize; end\n  def go(&: (String, Range[Int]) -> String) -> String = yield \"abc\", (0..1)\nend\n\nclass C1\n  @p: P[Int] | P[String]\n  def initialize(@p: P[Int] | P[String]); end\n  def go(&: (P[Int] | P[String], Int) -> String) -> String = yield @p, 1\nend\ndef f(w: A1 | B1 | C1) -> String = w.go { |x, k| x[k] }\n\n", refused);
     // A user `clamp` beside `Comparable`'s native one, for one class.
-    err("class Tm\n  include Comparable[Tm]\n  var @n: Int = 3\n  def n -> Int = @n\n  def <=>(o: Tm) -> Int = @n <=> o.n\n  def clamp(lo: String) -> String = \"str:\" + lo\nend\ndef pk(i: Int) -> Array[Range[Tm]] | Array[String] = i > 0 ? [(Tm.new..Tm.new)] : [\"s\"]\nt = Tm.new\npk(0).each { |x| p(t.clamp(x).class.name) }\npk(1).each { |x| p(t.clamp(x).class.name) }\n", refused);
+    err("class Tm\n  include Comparable[Tm]\n  var @n: Int = 3\n  def n -> Int = @n\n  def <=>(o: Tm) -> Int = @n <=> o.n\n  def clamp(lo: String, hi: String = \"\") -> String = \"str:\" + lo\nend\ndef pk(i: Int) -> Array[Range[Tm]] | Array[String] = i > 0 ? [(Tm.new..Tm.new)] : [\"s\"]\nt = Tm.new\npk(0).each { |x| p(t.clamp(x).class.name) }\npk(1).each { |x| p(t.clamp(x).class.name) }\n", refused);
     // `String#%`'s two natives, each serving its own overload only (main
     // failed with "`String#%(args: Array[Object])` given Int").
     err("def pk(i: Int) -> Array[Int] | Array[Array[Int]]\n  a: Array[Int] = [7]\n  b: Array[Array[Int]] = [[1, 2]]\n  i == 0 ? a : b\nend\npk(0).each { |x| p(\"<%s>\" % x) }\n", refused);

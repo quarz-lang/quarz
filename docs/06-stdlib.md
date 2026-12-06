@@ -16,7 +16,7 @@ These are functions, not methods of `self` (01-syntax.md §1): a class's method 
 
 `==`, `!=`, `equal?`, `hash`, `to_s` (as in Ruby, the class name, `#<Point>`, for an instance of a class, an exception's message, and the default `inspect` of a `data` value or an enum variant (`main` for the top-level `self`); it does not call an `inspect` the class defines), `inspect`, `class` (a `Class`, that is a `Type[Object]`, with `name` and `<=`; [02-types.md](02-types.md) §1), `is_a?` (a type written as a constant, which narrows, or a `Class` value, tested at run time), `nil?`, `tap`, `then`, `dup` (returns a built-in immutable value such as an array or a string as it is, and copies builders and objects), `as`, `as?`, `frozen?` (false only for builders), `instance_exec` (runs a block with a receiver, `self.() -> R`, with `self` = the object; see [01-syntax.md](01-syntax.md) §9).
 
-`Comparable[T]` gives `< <= > >= between? clamp(min, max) clamp(range)` to a class that defines `<=>`.
+`Comparable[T]` gives `< <= > >= between? clamp(min, max) clamp(range)` to a class that defines `<=>`. `clamp(range)` takes a `Range[U]` with `U <: T` and `U` comparable with itself, and gives the receiver or a bound (`Self | U`): `U` is the range's own type, so a `Float` is clamped by a range of `Float`s (`2.5.clamp(1.0..2.0)`; `1..2` is a `Range[Int]`, an error). A class's own one-parameter `clamp` overrides it (`override def`).
 
 `Nil` has `to_a`, `&` and `|`; `Bool` has `&`, `|` and `^`.
 

@@ -1,0 +1,19 @@
+# A class overriding `Comparable#clamp(range:)` with its generic signature:
+# called directly, through a bounded type parameter and through
+# `Comparable[W]`, the class's own runs each time (#1514).
+class W
+  include Comparable[W]
+  def initialize(@t: String); end
+  def t -> String = @t
+  def <=>(o: W) -> Int = 0
+  override def clamp[U <: W & Comparable[U]](range: Range[U]) -> Self | U
+    puts "own"
+    self
+  end
+end
+def f[T <: Comparable[T]](x: T, r: Range[T]) -> T = x.clamp(r)
+w = W.new("recv")
+w.clamp(W.new("a")..W.new("b"))
+f(w, W.new("a")..W.new("b"))
+x: Comparable[W] = w
+x.clamp(W.new("a")..W.new("b"))
