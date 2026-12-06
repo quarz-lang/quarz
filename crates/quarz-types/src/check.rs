@@ -914,6 +914,10 @@ impl ErrorMark {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 enum AmbiguousKey {
     Node(NodeId),
+    /// A field assigned after the object may have left (#1550): the
+    /// method's start and the field's place among its fields without
+    /// `var` (`u32::MAX`: `super`), one error each.
+    Left(u32, u32),
 }
 
 /// A class method calling `new` on its own class (`Checker::self_news`):
@@ -20956,24 +20960,25 @@ impl Checker {
         let Some(scope) = self.env.leave_scope.clone() else {
             return;
         };
-        let prefix = match field {
-            Some(f) => format!("field `@{f}` is assigned after the object may have left"),
-            None => "`super` assigns the inherited fields after".to_string(),
+        let index = match field {
+            Some(f) => scope.immutable.iter().position(|g| g == f).unwrap_or(0) as u32,
+            None => u32::MAX,
         };
-        let file = self.env.file;
-        let within = |sp: Span| sp.start >= scope.span.start && sp.end <= scope.span.end;
-        if (self.diagnostics.iter()).any(|(f, d)| {
-            *f == file && d.is_error() && within(d.span) && d.message.starts_with(&prefix)
-        }) {
-            return;
-        }
         let l = crate::init::LeftError {
             field: field.map(str::to_string),
             at,
             leave,
             kind,
         };
+        // (Kept with the check, as `refuse_table`'s: never inside an
+        // overload search, where it would make the method given the block
+        // around fail to match; one per field, at the end.)
+        let mark = self.diagnostics.len();
         self.report_left(scope.owner, vec![l], &scope.what);
+        let key = AmbiguousKey::Left(scope.span.start, index);
+        for (file, d) in self.diagnostics.split_off(mark) {
+            self.ambiguous.push((file, key, d));
+        }
     }
 
     /// The leave state a block's check starts with (#1550): the generated
