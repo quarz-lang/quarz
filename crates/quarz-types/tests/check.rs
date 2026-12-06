@@ -6827,6 +6827,120 @@ fn an_undecided_bounded_argument_is_refused_where_it_is_made() {
 }
 
 #[test]
+fn a_class_objects_instantiation_is_checked_at_every_site() {
+    // #1535: one function checks a class-side method's instantiation on a
+    // class object, called at every site that resolves one; a bare
+    // generic class object stays bare where only `Object`'s or `Type`'s
+    // instance methods answer, (b').
+    let span = "class Span[T <: Comparable[T]]\n  def initialize; end\n  def cmp(a: T, b: T) -> Int = a <=> b\n  def self.mk -> Self = new\n  def self.of(a: T) -> Int = new.cmp(a, a)\n  def self.! -> Self = new\nend\nclass NC\nend\nc = ARGV.size == 0\n";
+    let undecided =
+        "the type argument for `T` of `Span` is not yet known here, but it must be Comparable[T]";
+    // `Object`'s and `Type`'s own methods keep the class object bare: no
+    // undecided argument leaves with it.
+    ok(&format!("{span}Span.tap {{ |k| p 1 }}\np Span.then {{ 3 }}\np Span.dup == Span\np Span.instance_exec {{ 1 }}\np Task.dup.to_s\nk = Span\np k.dup\np [Span.dup].map(&:mk).size"));
+    err(
+        &format!("{span}f = Span.dup.:of\np f.(NC.new)"),
+        "expected T but found NC",
+    );
+    err(
+        &format!("{span}p Span.tap {{ |x| x }}.mk.cmp(NC.new, NC.new)"),
+        undecided,
+    );
+    // Through a nil, and through a union (#1516's `k&.mk`).
+    err(&format!("{span}k = c ? Span : nil\np k&.mk"), undecided);
+    err(
+        &format!("{span}k = c ? Span : nil\np k&.of(NC.new)"),
+        "type argument NC for `T` of `Span` must be Comparable[NC]",
+    );
+    // An operator's call (`!`, #1516's `!Span`); one whose signature names
+    // no receiver variable is left alone.
+    err(&format!("{span}x = !Span\np x"), undecided);
+    ok("class Span[T <: Comparable[T]]\n  def initialize; end\n  def self.! -> Bool = false\nend\np(!Span)");
+    // A name both a class method and `Object`'s answer: the receiver is
+    // freshened, and the instance method's instantiation checked too.
+    let both = "class Span[T <: Comparable[T]]\n  def initialize; end\n  def self.then(x: Int) -> Span[T] = new\nend\n";
+    err(&format!("{both}k = Span.then {{ |s| s }}"), undecided);
+    // A decided argument whose bound names an undecided one (#1535 (c)),
+    // with no `?0` in the text.
+    let errors = diagnostics("class Two[P, Q <: Comparable[P]]\n  def initialize; end\n  def self.q1(a: Q) -> Int = 1\nend\np Two.q1(1)");
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].contains("the type argument for `P` of `Two` is not yet known here, but `Q`'s bound Comparable[P] names it"),
+        "{errors:?}"
+    );
+    // In a block checked once per type, a call on a class object finds its
+    // method in the call's table by the member's class (each check
+    // freshens the class object anew): `Task.spawn` there is checked as
+    // anywhere (the fixture `threads/symbol_proc_shared.qz`).
+    ok("def pick(i: Int) -> Array[Int] | Array[String]\n  i > 0 ? [1] : [\"a\"]\nend\n[0, 1].each do |i|\n  pick(i).each do |x|\n    t = Task.spawn do\n      1\n    end\n    p t.await\n  end\nend");
+    // `!=` where a class-side `==` of an extension answers is `!(a == b)`:
+    // the receiver is freshened for the `==` (not kept bare by (b'), which
+    // would skip it), and the `==`'s instantiation is checked.
+    let eq_ext = "extension Span[T]\n  def self.==(a: T) -> Bool = of(a) == 0\nend\n";
+    err(
+        &format!("{span}{eq_ext}p Span != NC.new"),
+        "type argument NC for `T` of `Span` must be Comparable[NC]",
+    );
+    ok(&format!("{span}{eq_ext}p Span != 1\np Span == 1"));
+    // Round one of #1559's review: an operator's call takes the one member
+    // loop a call does (`check_receiver_members`): `!k` on a union of
+    // class objects that all answer `!`, refused where an undecided
+    // argument leaves.
+    let ab = "class Base\n  def self.! -> Self = new\n  def initialize; end\nend\nclass A[T <: Comparable[T]] < Base\n  def cmp(a: T, b: T) -> Int = a <=> b\nend\nclass B < Base\nend\nc = ARGV.size == 0\n";
+    err(
+        &format!("{ab}k = c ? A : B\ns = !k\np s"),
+        "the type argument for `T` of `A` is not yet known here",
+    );
+    // `==` and `!=` on a union keep main's dispatch (#1563): no extension's
+    // class-side `==` runs on a nilable class object, so none on NC.
+    ok(&format!(
+        "{span}{eq_ext}k = c ? Span : nil\np k != NC.new\np k == 1"
+    ));
+    // A call resolved to a function takes no class side: not judged, with
+    // `self` a bare bounded generic class object.
+    ok("class Span[T <: Comparable[T]]\n  WIDTH = format(\"%d\", 2)\nend\np Span::WIDTH");
+    ok("Task.instance_exec { p 1 }");
+    // (b') member by member: `Object`'s instance methods on a union or a
+    // nilable of class objects keep them bare.
+    ok(&format!("{span}k = c ? Span : nil\np k&.dup\n[Channel, Task].each {{ |x| x.tap {{ |y| p y }} }}\np((c ? Range : Array).then {{ |x| x.name }})"));
+    // The requirement on an undecided receiver, as the call's: no `?N`; in
+    // a block checked once per type, at the reference (not "no overload").
+    let errors = diagnostics("xs = []\nf = xs.:max\nxs.push!(2)\np f.()");
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.contains("`max` requires T to be Comparable[T], which is not known here")),
+        "{errors:?}"
+    );
+    assert!(!errors.iter().any(|e| e.contains("?0")), "{errors:?}");
+    // A conditional extension's requirement at a method reference, as at
+    // a call and at `&:m` (#1524's F1, one function for the three): on an
+    // instance and on the class.
+    let boxed = "class Span[T <: Comparable[T]]\n  def initialize; end\n  def cmp(a: T, b: T) -> Int = a <=> b\nend\nclass Box[T]\n  def initialize; end\nend\nextension Box[T <: Comparable[T]]\n  def sp -> Span[T] = Span[T].new\n  def self.mk -> Span[T] = Span[T].new\nend\nclass NC\nend\n";
+    err(
+        &format!("{boxed}f = Box[NC].new.:sp\np f.().cmp(NC.new, NC.new)"),
+        "`sp` requires T to be Comparable[NC] (found NC) (in `.:sp`)",
+    );
+    err(
+        &format!("{boxed}g = Box[NC].:mk\np g.().cmp(NC.new, NC.new)"),
+        "`mk` requires T to be Comparable[NC] (found NC) (in `.:mk`)",
+    );
+    err(
+        &format!("{boxed}p Box[NC].new.sp"),
+        "`sp` requires T to be Comparable[NC] (found NC)",
+    );
+    ok(&format!("{boxed}f = Box[Int].new.:sp\np f.().cmp(1, 2)"));
+    err(
+        &format!("{boxed}def pick(i: Int) -> Array[Box[NC]] | Array[Box[Int]]\n  i > 0 ? [Box[NC].new] : [Box[Int].new]\nend\n[0, 1].each {{ |i| pick(i).each {{ |q| f = q.:sp }} }}"),
+        "`sp` requires T to be Comparable[NC] (found NC) (in `.:sp`)",
+    );
+    // A call the checker refused keeps its one error (the skip by
+    // `note_refused`'s predicate).
+    let errors = diagnostics(&format!("{span}p Span.nosuch"));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+}
+
+#[test]
 fn what_leaves_a_class_methods_call_meets_the_class_bounds() {
     // #1470, with #1439's (B): a class method called on a class object
     // whose arguments are undecided; every type of its signature
