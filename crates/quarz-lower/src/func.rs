@@ -5604,12 +5604,14 @@ impl<'a> FnBuilder<'a> {
                 // readers).
                 let kind = self.resolved_kind(op_id, &name);
                 // (A table whose entries are all that method, a block's
-                // checks agreeing, is no dispatch.)
+                // checks agreeing on the method and on the result's type,
+                // is no dispatch.)
                 let fast = match &kind {
                     CallKind::Method(m)
-                        if self
-                            .table_of(op_id)
-                            .is_none_or(|t| t.iter().all(|(_, x)| x == m)) =>
+                        if !self.varies(op_id)
+                            && self
+                                .table_of(op_id)
+                                .is_none_or(|t| t.iter().all(|(_, x)| x == m)) =>
                     {
                         let m = self.world.method(*m);
                         m.is_native

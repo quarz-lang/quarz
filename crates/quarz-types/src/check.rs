@@ -6749,6 +6749,21 @@ impl Checker {
     /// receiver type `t` (`note_union_table`): a class a run-time test
     /// tells, or a type parameter (tested by the class whose method it
     /// found).
+    /// A call `id` in a block checked once per type: its method recorded
+    /// by the receiver type this check saw (`note_union_table`, whose
+    /// rules judge it: #1450, #1507's clause), a type parameter's included
+    /// (`union_testable`). The one place a call's per-type entry is made:
+    /// a written call, a compound assignment's writer and operator.
+    fn note_block_call(&mut self, id: NodeId, rt: &Type, span: Span) {
+        if self.env.blocks.is_empty() || !self.union_testable(rt) {
+            return;
+        }
+        if let Some(CallTarget::Method { method }) = self.out.calls.get(&id) {
+            let m = *method;
+            self.note_union_table(id, vec![(rt.clone(), m)], span);
+        }
+    }
+
     fn union_testable(&self, t: &Type) -> bool {
         self.test_class(t).is_some() || matches!(t, Type::Param(_))
     }
@@ -12384,19 +12399,15 @@ impl Checker {
                     kind: ExprKind::Nil,
                 };
                 let t = self.check_operator_call(&operator, &current, &name, &vt, value);
-                let found = match self.out.calls.get(&op_id) {
-                    Some(CallTarget::Method { method }) => Some(*method),
-                    _ => None,
-                };
                 // In a block checked once per type, by the type each check
                 // saw (the reader's result for an attribute or an index:
-                // `k.v += 1` with `k: A | B` of `Int` and `Float` readers).
-                if let Some(m) = found {
-                    let ct = self.resolve(&current);
-                    if !self.env.blocks.is_empty() && self.test_class(&ct).is_some() {
-                        self.note_union_table(op_id, vec![(ct, m)], expr.span);
-                    }
-                }
+                // `k.v += 1` with `k: A | B` of `Int` and `Float` readers),
+                // as any call's: a type parameter's check judged too.
+                let ct = self.resolve(&current);
+                self.note_block_call(op_id, &ct, expr.span);
+                // (Its result, by node, as a call's: checks that give it
+                // different types mark it varied.)
+                self.record(op_id, &t);
                 t
             }
         };
@@ -12556,12 +12567,7 @@ impl Checker {
         self.check_call_on(expr, &call, rt, implicit_self, None);
         self.op_values = saved;
         // In a block checked once per type, as a call's (`check_call`).
-        if !self.env.blocks.is_empty() && self.union_testable(rt) {
-            if let Some(CallTarget::Method { method }) = self.out.calls.get(&expr.id) {
-                let m = *method;
-                self.note_union_table(expr.id, vec![(rt.clone(), m)], expr.span);
-            }
-        }
+        self.note_block_call(expr.id, rt, expr.span);
     }
 
     /// Type of `lhs <op> rhs` given the operand types (for compound
@@ -13405,12 +13411,7 @@ impl Checker {
         // In a block, checked again for each type of what it is given: a
         // call may resolve differently each time (`union_calls`).
         let rt = self.resolve(&recv_ty);
-        if !self.env.blocks.is_empty() && self.union_testable(&rt) {
-            if let Some(CallTarget::Method { method }) = self.out.calls.get(&expr.id) {
-                let m = *method;
-                self.note_union_table(expr.id, vec![(rt, m)], expr.span);
-            }
-        }
+        self.note_block_call(expr.id, &rt, expr.span);
         if nil_passthrough {
             let nil = self.world.nil();
             self.join(&result, &nil)

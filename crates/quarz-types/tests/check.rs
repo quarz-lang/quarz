@@ -8674,6 +8674,23 @@ fn calls_a_class_test_cannot_choose_are_errors() {
     ok("class C\n  var @n: Int = 1\n  def n -> Int = @n\n  def n=(v: Int) -> Int\n    @n = v\n  end\nend\ndef pick(i: Int) -> C? = i > 0 ? C.new : nil\nr: Int? = (pick(1)&.n += 4)\np r");
     // Always nil: nothing is read or written.
     ok("class C\n  var @n: Int = 1\n  def n -> Int = @n\n  def n=(v: Int) -> Int\n    @n = v\n  end\nend\nx = nil\nr = (x&.n += 1)\np r");
+    // A compound assignment's operator in a block checked once per type,
+    // judged as any call's (`note_block_call`): a type parameter's member
+    // too, which a class test cannot tell from `Int` (#1517's review: the
+    // other member's method ran alone). A local, through an attribute, in
+    // either member order.
+    err(
+        "class V\n  var @n: Int\n  def initialize(@n: Int); end\n  def n -> Int = @n\n  def +(o: Int) -> Self = self\n  override def to_s -> String = \"V#{@n}\"\nend\nclass V2 < V\nend\ndef g[T <: V](xs: Array[T] | Array[Int]) -> Void\n  xs.each do |x|\n    y = x\n    y += 1\n    puts y.to_s\n  end\nend\ng[V]([V.new(1)])\ng[V2]([V2.new(1)])\ng[V]([5])\n",
+        "cannot tell at run time which `+` to call: a value of type T may be a Int",
+    );
+    err(
+        "class V\n  var @n: Int\n  def initialize(@n: Int); end\n  def +(o: Int) -> Self = self\n  override def to_s -> String = \"V#{@n}\"\nend\ndef g[T <: V](xs: Array[Int] | Array[T]) -> Void\n  xs.each do |x|\n    y = x\n    y += 1\n    puts y.to_s\n  end\nend\ng[V]([V.new(1)])\ng[V]([5])\n",
+        "cannot tell at run time which `+` to call: a value of type T may be a Int",
+    );
+    err(
+        "class V\n  var @n: Int\n  def initialize(@n: Int); end\n  def n -> Int = @n\n  def +(o: Int) -> Self = self\n  override def to_s -> String = \"V#{@n}\"\nend\nclass Hold[T]\n  var @x: T\n  def initialize(@x: T); end\n  def x -> T = @x\n  def x=(v: T) -> T\n    @x = v\n  end\nend\ndef g[T <: V](xs: Array[Hold[T]] | Array[Hold[Int]]) -> Void\n  xs.each do |h|\n    h.x += 1\n    puts h.x.to_s\n  end\nend\ndef g2[T <: V](xs: Array[Hold[Int]] | Array[Hold[T]]) -> Void\n  xs.each do |h|\n    h.x += 1\n    puts h.x.to_s\n  end\nend\ng[V]([Hold[V].new(V.new(1))])\ng[V]([Hold[Int].new(1)])\ng2[V]([Hold[V].new(V.new(1))])\ng2[V]([Hold[Int].new(1)])\n",
+        "cannot tell at run time which `+` to call: a value of type T may be a Int",
+    );
     // A compound assignment's reader from two extensions: a call of its
     // own with a table by the receiver's class (#1517), as `o.w` alone is;
     // it was refused when the reader was kept aside and called by name.
