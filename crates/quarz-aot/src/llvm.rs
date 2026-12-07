@@ -57,9 +57,6 @@ struct BlockData {
 struct Ll<'a> {
     decls: &'a [FnDecl],
     sigs: &'a [SigDecl],
-    /// Pointers are `ptr` (LLVM 15 and later) or `i8*` with casts at
-    /// each access.
-    opaque: bool,
     nparams: u32,
     rets: Vec<Ty>,
     vals: Vec<Val>,
@@ -154,19 +151,13 @@ fn relocate_meta(text: &str, base: u32, linkage: &str, entry_linkage: &str) -> S
     out
 }
 
-fn ty_str(ty: Ty, opaque: bool) -> &'static str {
+fn ty_str(ty: Ty) -> &'static str {
     match ty {
         Ty::I8 => "i8",
         Ty::I32 => "i32",
         Ty::I64 => "i64",
         Ty::F64 => "double",
-        Ty::Ptr => {
-            if opaque {
-                "ptr"
-            } else {
-                "i8*"
-            }
-        }
+        Ty::Ptr => "ptr",
     }
 }
 
@@ -178,18 +169,12 @@ fn align_of(ty: Ty) -> u32 {
     }
 }
 
-/// The LLVM type of a function with these parameters and results.
-fn fn_type(params: &[Ty], rets: &[Ty], opaque: bool) -> String {
-    let ps: Vec<&str> = params.iter().map(|t| ty_str(*t, opaque)).collect();
-    format!("{} ({})", ret_type(rets, opaque), ps.join(", "))
-}
-
-fn ret_type(rets: &[Ty], opaque: bool) -> String {
+fn ret_type(rets: &[Ty]) -> String {
     match rets {
         [] => "void".to_string(),
-        [r] => ty_str(*r, opaque).to_string(),
+        [r] => ty_str(*r).to_string(),
         rs => {
-            let ts: Vec<&str> = rs.iter().map(|t| ty_str(*t, opaque)).collect();
+            let ts: Vec<&str> = rs.iter().map(|t| ty_str(*t)).collect();
             format!("{{ {} }}", ts.join(", "))
         }
     }
@@ -199,7 +184,6 @@ impl<'a> Ll<'a> {
     fn new(
         decls: &'a [FnDecl],
         sigs: &'a [SigDecl],
-        opaque: bool,
         params: &[Ty],
         rets: &[Ty],
         meta_base: u32,
@@ -207,7 +191,6 @@ impl<'a> Ll<'a> {
         let mut ll = Ll {
             decls,
             sigs,
-            opaque,
             nparams: params.len() as u32,
             rets: rets.to_vec(),
             vals: Vec::new(),
@@ -237,16 +220,12 @@ impl<'a> Ll<'a> {
     }
 
     fn t(&self, ty: Ty) -> &'static str {
-        ty_str(ty, self.opaque)
+        ty_str(ty)
     }
 
-    /// A pointer to `ty`.
-    fn pt(&self, ty: Ty) -> String {
-        if self.opaque {
-            "ptr".to_string()
-        } else {
-            format!("{}*", self.t(ty))
-        }
+    /// A pointer (to a value of any type: opaque, #1580).
+    fn pt(&self) -> &'static str {
+        "ptr"
     }
 
     fn val(&self, v: u32) -> &Val {
@@ -328,19 +307,13 @@ impl<'a> Ll<'a> {
         self.def(ty, inst)
     }
 
-    /// The address `p + off`, as a pointer to `ty`.
-    fn addr(&mut self, p: u32, off: i32, ty: Ty) -> String {
+    /// The address `p + off`.
+    fn addr(&mut self, p: u32, off: i32) -> String {
         let p = self.coerce(p, Ty::Ptr);
         let mut text = self.val(p).text.clone();
         if off != 0 {
             let pt = self.t(Ty::Ptr);
             text = self.emit_tmp(format!("getelementptr i8, {pt} {text}, i64 {off}"));
-        }
-        if !self.opaque && ty != Ty::Ptr {
-            let to = self.pt(ty);
-            text = self.emit_tmp(format!("bitcast i8* {text} to {to}"));
-        } else if !self.opaque {
-            text = self.emit_tmp(format!("bitcast i8* {text} to i8**"));
         }
         text
     }
@@ -445,7 +418,7 @@ impl<'a> Ll<'a> {
         let _ = writeln!(
             out,
             "define {LINKAGE} {} @{name}({}) {attrs} !dbg {} {{",
-            ret_type(&self.rets, self.opaque),
+            ret_type(&self.rets),
             ps.join(", "),
             meta_ref(self.meta_base)
         );
@@ -503,8 +476,8 @@ impl<'a> Ll<'a> {
 
 impl Ll<'_> {
     /// A new datum of the function, defined by `def` given its name, as a
-    /// pointer value (`ty` is its type, for the typed-pointer syntax).
-    fn datum(&mut self, def: impl FnOnce(&str) -> String, ty: &str) -> u32 {
+    /// pointer value.
+    fn datum(&mut self, def: impl FnOnce(&str) -> String) -> u32 {
         // (Numbered in its partition by `localize`.)
         let name = format!(
             "@{}",
@@ -512,12 +485,7 @@ impl Ll<'_> {
         );
         self.ndata += 1;
         self.data.push(def(&name));
-        let text = if self.opaque {
-            name
-        } else {
-            format!("bitcast ({ty}* {name} to i8*)")
-        };
-        self.new_val(text, Ty::Ptr)
+        self.new_val(name, Ty::Ptr)
     }
 }
 
@@ -531,12 +499,7 @@ impl Builder for Ll<'_> {
         let n = self.desc_base + self.descs.len() as u32;
         self.descs.push(words.to_vec());
         let name = format!("@{}", marker('W', &format!("{}.{n}", self.owner)));
-        let text = if self.opaque {
-            name
-        } else {
-            format!("bitcast ([{} x i32]* {name} to i8*)", words.len())
-        };
-        self.new_val(text, Ty::Ptr)
+        self.new_val(name, Ty::Ptr)
     }
 
     fn world_id(&mut self, kind: IdKind, id: u32) -> u32 {
@@ -544,7 +507,7 @@ impl Builder for Ll<'_> {
             return self.iconst(Ty::I32, -1);
         }
         let at = marker(kind.letter(), &id.to_string());
-        let pt = if self.opaque { "ptr" } else { "i32*" };
+        let pt = "ptr";
         self.def(Ty::I32, format!("load i32, {pt} {at}, align 4"))
     }
 
@@ -557,20 +520,14 @@ impl Builder for Ll<'_> {
             let _ = write!(text, "\\{b:02X}");
         }
         let ty = format!("[{} x i8]", bytes.len());
-        let t2 = ty.clone();
-        self.datum(
-            move |name| format!("{name} = private unnamed_addr constant {t2} c\"{text}\", align 1"),
-            &ty,
-        )
+        self.datum(move |name| {
+            format!("{name} = private unnamed_addr constant {ty} c\"{text}\", align 1")
+        })
     }
 
     fn data_cell(&mut self) -> u32 {
         let ptr = self.t(Ty::Ptr);
-        let ty = ptr.to_string();
-        self.datum(
-            move |name| format!("{name} = private global {ptr} null, align 8"),
-            &ty,
-        )
+        self.datum(move |name| format!("{name} = private global {ptr} null, align 8"))
     }
 
     type Value = u32;
@@ -640,14 +597,14 @@ impl Builder for Ll<'_> {
         let ty = self.val(var).ty;
         let v = self.coerce(v, ty);
         let (vt, name) = (self.tv(v), self.val(var).text.clone());
-        let pt = self.pt(ty);
+        let pt = self.pt();
         self.emit(&format!("store {vt}, {pt} {name}, align {}", align_of(ty)));
     }
 
     fn use_var(&mut self, var: u32) -> u32 {
         let ty = self.val(var).ty;
         let name = self.val(var).text.clone();
-        let (t, pt) = (self.t(ty), self.pt(ty));
+        let (t, pt) = (self.t(ty), self.pt());
         self.def(ty, format!("load {t}, {pt} {name}, align {}", align_of(ty)))
     }
 
@@ -660,15 +617,7 @@ impl Builder for Ll<'_> {
             "  %slot{id} = alloca [{size} x i8], align {}",
             align.max(8)
         );
-        if self.opaque {
-            self.new_val(format!("%slot{id}"), Ty::Ptr)
-        } else {
-            let _ = writeln!(
-                self.prologue,
-                "  %slotp{id} = bitcast [{size} x i8]* %slot{id} to i8*"
-            );
-            self.new_val(format!("%slotp{id}"), Ty::Ptr)
-        }
+        self.new_val(format!("%slot{id}"), Ty::Ptr)
     }
 
     fn get_stack_pointer(&mut self) -> u32 {
@@ -923,14 +872,14 @@ impl Builder for Ll<'_> {
     }
 
     fn load(&mut self, ty: Ty, p: u32, off: i32) -> u32 {
-        let addr = self.addr(p, off, ty);
-        let (t, pt) = (self.t(ty), self.pt(ty));
+        let addr = self.addr(p, off);
+        let (t, pt) = (self.t(ty), self.pt());
         self.def(ty, format!("load {t}, {pt} {addr}, align {}", align_of(ty)))
     }
 
     fn load_relaxed(&mut self, ty: Ty, p: u32, off: i32) -> u32 {
-        let addr = self.addr(p, off, ty);
-        let (t, pt) = (self.t(ty), self.pt(ty));
+        let addr = self.addr(p, off);
+        let (t, pt) = (self.t(ty), self.pt());
         self.def(
             ty,
             format!(
@@ -941,8 +890,8 @@ impl Builder for Ll<'_> {
     }
 
     fn load_acquire(&mut self, ty: Ty, p: u32, off: i32) -> u32 {
-        let addr = self.addr(p, off, ty);
-        let (t, pt) = (self.t(ty), self.pt(ty));
+        let addr = self.addr(p, off);
+        let (t, pt) = (self.t(ty), self.pt());
         self.def(
             ty,
             format!(
@@ -964,8 +913,8 @@ impl Builder for Ll<'_> {
 
     fn store(&mut self, v: u32, p: u32, off: i32) {
         let ty = self.val(v).ty;
-        let addr = self.addr(p, off, ty);
-        let (vt, pt) = (self.tv(v), self.pt(ty));
+        let addr = self.addr(p, off);
+        let (vt, pt) = (self.tv(v), self.pt());
         self.emit(&format!("store {vt}, {pt} {addr}, align {}", align_of(ty)));
     }
 
@@ -1032,7 +981,7 @@ impl Builder for Ll<'_> {
                 self.emit(&format!("ret {vt}"));
             }
             vs => {
-                let st = ret_type(&rets, self.opaque);
+                let st = ret_type(&rets);
                 let mut agg = "undef".to_string();
                 for (k, v) in vs.iter().enumerate() {
                     let vt = self.tv(*v);
@@ -1057,11 +1006,7 @@ impl Builder for Ll<'_> {
             self.sigs[sig as usize].rets.clone(),
         );
         let callee = self.coerce(callee, Ty::Ptr);
-        let mut text = self.val(callee).text.clone();
-        if !self.opaque {
-            let ft = fn_type(&params, &rets, false);
-            text = self.emit_tmp(format!("bitcast i8* {text} to {ft}*"));
-        }
+        let text = self.val(callee).text.clone();
         self.call_text(&text, &params, &rets, args)
     }
 
@@ -1082,7 +1027,7 @@ impl Ll<'_> {
             })
             .collect();
         let dbg = self.dbg();
-        let rt = ret_type(rets, self.opaque);
+        let rt = ret_type(rets);
         let call = format!("call {rt} {callee}({}){dbg}", args.join(", "));
         match rets {
             [] => {
@@ -1105,11 +1050,14 @@ impl Ll<'_> {
 
 /// The `clang` to compile with: `$QUARZ_CLANG`, or the first of `clang`
 /// and the versioned names on `PATH`; with its major version.
-fn find_clang() -> Result<(String, u32, String), String> {
+/// The clang to compile with and its `--version` text: clang 15 or later,
+/// whose IR has opaque pointers (`ptr`), the only form emitted (#1580). An
+/// older one is refused before anything is compiled.
+fn find_clang() -> Result<(String, String), String> {
     let candidates: Vec<String> = match std::env::var("QUARZ_CLANG") {
         Ok(c) => vec![c],
         Err(_) => std::iter::once("clang".to_string())
-            .chain((14..=22).rev().map(|v| format!("clang-{v}")))
+            .chain((15..=22).rev().map(|v| format!("clang-{v}")))
             .collect(),
     };
     for c in &candidates {
@@ -1127,12 +1075,15 @@ fn find_clang() -> Result<(String, u32, String), String> {
             .and_then(|rest| rest.split(['.', ' ']).next())
             .and_then(|v| v.parse::<u32>().ok())
             .unwrap_or(0);
-        if major < 14 {
-            return Err(format!("{c} is too old (clang 14 or later is needed)"));
+        if major < 15 {
+            let found = text.lines().next().unwrap_or("").trim();
+            return Err(format!(
+                "`quarz build` needs clang 15 or later; {c} is clang {major} ({found})"
+            ));
         }
-        return Ok((c.clone(), major, text.into_owned()));
+        return Ok((c.clone(), text.into_owned()));
     }
-    Err("cannot find clang (install clang 14 or later, or set QUARZ_CLANG)".to_string())
+    Err("cannot find clang (install clang 15 or later, or set QUARZ_CLANG)".to_string())
 }
 
 /// The signature of a typed entry: the interpreter, the caller's
@@ -1196,15 +1147,14 @@ pub fn compile(
     let opt = opt_level()?;
     // (`find_clang` runs `clang --version`: a process of its own.)
     let start = std::time::Instant::now();
-    let (clang, major, version) = find_clang()?;
+    let (clang, version) = find_clang()?;
     crate::report("clang_version", start, &[]);
-    let opaque = major >= 15;
     let start = std::time::Instant::now();
     let Emitted {
         parts,
         map,
         typed_names,
-    } = emit(module, groups, opaque)?;
+    } = emit(module, groups)?;
     let flags = [opt, "-c", "-x", "ir", "-Wno-override-module"];
     let identity = crate::objcache::clang_identity(&clang, &version);
     let cache = cache.map(crate::objcache::Cache::new);
@@ -1384,7 +1334,7 @@ const QZ_MAIN_PARAMS: [Ty; 15] = [
 ];
 
 /// The module as LLVM IR text.
-fn emit(module: &Module, groups: &FileGroups, opaque: bool) -> Result<Emitted, String> {
+fn emit(module: &Module, groups: &FileGroups) -> Result<Emitted, String> {
     let (p, i32_, i64_) = (Ty::Ptr, Ty::I32, Ty::I64);
     let mut decls: Vec<FnDecl> = Vec::new();
     fn push(decls: &mut Vec<FnDecl>, name: &str, params: &[Ty], rets: &[Ty]) -> u32 {
@@ -1523,25 +1473,25 @@ fn emit(module: &Module, groups: &FileGroups, opaque: bool) -> Result<Emitted, S
     }];
     // A function's declaration, for a partition that calls it in another.
     let declare_text = |d: &FnDecl| -> String {
-        let ps: Vec<&str> = d.params.iter().map(|t| ty_str(*t, opaque)).collect();
+        let ps: Vec<&str> = d.params.iter().map(|t| ty_str(*t)).collect();
         format!(
             "declare hidden {} @{}({})\n",
-            ret_type(&d.rets, opaque),
+            ret_type(&d.rets),
             d.name,
             ps.join(", ")
         )
     };
-    let ptr = ty_str(Ty::Ptr, opaque);
+    let ptr = ty_str(Ty::Ptr);
     // What every partition declares: the runtime's entries and the
     // intrinsics.
     let mut prelude = String::new();
     prelude.push_str("; generated by quarz\n");
     for d in &decls[..nrt] {
-        let ps: Vec<&str> = d.params.iter().map(|t| ty_str(*t, opaque)).collect();
+        let ps: Vec<&str> = d.params.iter().map(|t| ty_str(*t)).collect();
         let _ = writeln!(
             prelude,
             "declare {} @{}({})",
-            ret_type(&d.rets, opaque),
+            ret_type(&d.rets),
             d.name,
             ps.join(", ")
         );
@@ -1606,7 +1556,7 @@ fn emit(module: &Module, groups: &FileGroups, opaque: bool) -> Result<Emitted, S
                 Some(s) => typed_signature(s),
                 None => (body_params.to_vec(), vec![i32_]),
             };
-            let mut b = Ll::new(&decls, &sigs, opaque, &params, &rets, g.nmeta);
+            let mut b = Ll::new(&decls, &sigs, &params, &rets, g.nmeta);
             // (The function's data and descriptors so far, numbered on.)
             b.owner = i as FuncId;
             b.ndata = g.ndata;
@@ -1855,7 +1805,7 @@ fn emit(module: &Module, groups: &FileGroups, opaque: bool) -> Result<Emitted, S
     let mut outs: Vec<String> = locals.iter().map(|l| l.text.clone()).collect();
     if one {
         let mut t = String::new();
-        tables(&mut t, module, opaque, &body_params, &body_names);
+        tables(&mut t, module, &body_names);
         let at = outs[0].find(META_START).expect("the metadata");
         outs[0].insert_str(at, &t);
     } else {
@@ -1863,7 +1813,7 @@ fn emit(module: &Module, groups: &FileGroups, opaque: bool) -> Result<Emitted, S
         // last, declaring every function the table names, and defining
         // each partition's ids and descriptors (#1182).
         let mut out = prelude.clone();
-        let ptr = ty_str(Ty::Ptr, opaque);
+        let ptr = ty_str(Ty::Ptr);
         for name in &body_names {
             let _ = writeln!(out, "declare hidden i32 @{name}({ptr}, {ptr}, {ptr})");
         }
@@ -1888,7 +1838,7 @@ fn emit(module: &Module, groups: &FileGroups, opaque: bool) -> Result<Emitted, S
                 );
             }
         }
-        tables(&mut out, module, opaque, &body_params, &body_names);
+        tables(&mut out, module, &body_names);
         outs.push(out);
     }
     Ok(Emitted {
@@ -2110,15 +2060,8 @@ fn partition_bytes() -> usize {
 /// The serialized program, the natives' and the compiled bodies' tables and
 /// `main`, appended to `out` (`declared`: the bodies are declared, in a
 /// partition of their own).
-fn tables(
-    out: &mut String,
-    module: &Module,
-    opaque: bool,
-    body_params: &[Ty],
-    body_names: &[String],
-) {
-    let i32_ = Ty::I32;
-    let ptr = ty_str(Ty::Ptr, opaque);
+fn tables(out: &mut String, module: &Module, body_names: &[String]) {
+    let ptr = ty_str(Ty::Ptr);
     // The serialized program (the functions without their bodies, which
     // the machine code replaces) and the table of compiled bodies.
     let mut kept = quarz_ir::Image {
@@ -2182,13 +2125,7 @@ fn tables(
     }
     let native_entries: Vec<String> = all_natives
         .iter()
-        .map(|sym| {
-            if opaque {
-                format!("ptr {}", quoted(sym))
-            } else {
-                format!("i8* bitcast (void ()* {} to i8*)", quoted(sym))
-            }
-        })
+        .map(|sym| format!("ptr {}", quoted(sym)))
         .collect();
     let _ = writeln!(
         out,
@@ -2220,19 +2157,8 @@ fn tables(
             "@qz_cog_name_{i} = private constant [{} x i8] c\"{lit}\", align 1",
             name.len()
         );
-        let name_ptr = if opaque {
-            format!("ptr @qz_cog_name_{i}")
-        } else {
-            format!(
-                "i8* getelementptr ([{n} x i8], [{n} x i8]* @qz_cog_name_{i}, i64 0, i64 0)",
-                n = name.len()
-            )
-        };
-        let init_ptr = if opaque {
-            format!("ptr @{init}")
-        } else {
-            format!("i8* bitcast (i8* (i8*)* @{init} to i8*)")
-        };
+        let name_ptr = format!("ptr @qz_cog_name_{i}");
+        let init_ptr = format!("ptr @{init}");
         cog_entries.push(format!(
             "{{ {ptr}, i64, {ptr} }} {{ {name_ptr}, i64 {}, {init_ptr} }}",
             name.len()
@@ -2244,14 +2170,7 @@ fn tables(
         cog_entries.len(),
         cog_entries.join(", ")
     );
-    let cogs_ptr = if opaque {
-        "ptr @qz_cogs".to_string()
-    } else {
-        format!(
-            "i8* bitcast ([{} x {{ i8*, i64, i8* }}]* @qz_cogs to i8*)",
-            cog_entries.len()
-        )
-    };
+    let cogs_ptr = "ptr @qz_cogs".to_string();
     let n_cogs = cog_entries.len();
     let bytes = quarz_ir::encode_image(&kept);
     let mut blob = String::with_capacity(bytes.len() * 4);
@@ -2276,12 +2195,7 @@ fn tables(
     let entries: Vec<String> = (0..n)
         .map(|i| {
             let name = &body_names[i];
-            if opaque {
-                format!("ptr @{name}")
-            } else {
-                let ft = fn_type(body_params, &[i32_], false);
-                format!("i8* bitcast ({ft}* @{name} to i8*)")
-            }
+            format!("ptr @{name}")
         })
         .collect();
     let _ = writeln!(
@@ -2292,43 +2206,13 @@ fn tables(
     // main(argc, argv) -> qz_main(blob, len, methods, len, table, n,
     // natives, natives_len, cogs, n_cogs, argc, argv, layout, vec_layout,
     // flags): `QZ_MAIN_PARAMS`.
-    let methods_ptr = if opaque {
-        "ptr @qz_methods_blob".to_string()
-    } else {
-        format!(
-            "i8* getelementptr ([{} x i8], [{} x i8]* @qz_methods_blob, i64 0, i64 0)",
-            method_bytes.len(),
-            method_bytes.len()
-        )
-    };
-    let blob_ptr = if opaque {
-        "ptr @qz_module_blob".to_string()
-    } else {
-        format!(
-            "i8* getelementptr ([{} x i8], [{} x i8]* @qz_module_blob, i64 0, i64 0)",
-            bytes.len(),
-            bytes.len()
-        )
-    };
-    let table_ptr = if opaque {
-        "ptr @qz_fn_table".to_string()
-    } else {
-        format!("i8* bitcast ([{n} x i8*]* @qz_fn_table to i8*)")
-    };
-    let (natives_ptr, natives_len_ptr) = if opaque {
-        (
-            "ptr @qz_natives".to_string(),
-            "ptr @qz_natives_len".to_string(),
-        )
-    } else {
-        (
-            format!(
-                "i8* bitcast ([{} x i8*]* @qz_natives to i8*)",
-                native_entries.len()
-            ),
-            "i8* bitcast ([3 x i64]* @qz_natives_len to i8*)".to_string(),
-        )
-    };
+    let methods_ptr = "ptr @qz_methods_blob".to_string();
+    let blob_ptr = "ptr @qz_module_blob".to_string();
+    let table_ptr = "ptr @qz_fn_table".to_string();
+    let (natives_ptr, natives_len_ptr) = (
+        "ptr @qz_natives".to_string(),
+        "ptr @qz_natives_len".to_string(),
+    );
     let args: [String; QZ_MAIN_PARAMS.len()] = [
         blob_ptr,
         format!("i64 {}", bytes.len()),
@@ -2346,14 +2230,6 @@ fn tables(
         format!("i64 {}", L::vec_layout_packed() as i64),
         "i64 1".to_string(),
     ];
-    // (Each argument of its parameter's type, as the declaration says.)
-    for (a, t) in args.iter().zip(QZ_MAIN_PARAMS) {
-        let ty = ty_str(t, opaque);
-        assert!(
-            a.starts_with(&format!("{ty} ")),
-            "qz_main's argument `{a}` is not a {ty}"
-        );
-    }
     let _ = writeln!(
         out,
         "define i32 @main(i32 %argc, {ptr} %argv) {{\n  %code = call i32 @qz_main({})\n  ret i32 %code\n}}",
