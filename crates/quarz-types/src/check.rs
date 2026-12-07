@@ -773,6 +773,12 @@ struct Env {
     /// type. A variable is not declared there (#1548, decided 2026-12-06:
     /// each member would declare it, at its own type), `declare_var`.
     union_args: Option<(usize, Type)>,
+    /// The call whose receiver's two or more members are being checked,
+    /// each on its own (the union arm): a `&:name` passed to that very
+    /// call records each member's method in the call's table, as a block
+    /// checked once per type does (#1333). Not a call nested in its
+    /// arguments, nor one in a block or a default value: their own id.
+    union_member_call: Option<NodeId>,
     loop_depth: u32,
     /// Whether a `break`, and a `next`, of the innermost loop has been
     /// checked.
@@ -1691,6 +1697,7 @@ impl Checker {
             loop_depth: 0,
             loop_exits: LoopExits::default(),
             union_args: None,
+            union_member_call: None,
             ensure_assigns: None,
             applying_facts: false,
             blocks: Vec::new(),
@@ -4683,6 +4690,7 @@ impl Checker {
             loop_depth: 0,
             loop_exits: LoopExits::default(),
             union_args: None,
+            union_member_call: None,
             ensure_assigns: None,
             applying_facts: false,
             blocks: Vec::new(),
@@ -14361,9 +14369,11 @@ impl Checker {
                 // (No variable is declared in the arguments while two or
                 // more members type them, #1548.)
                 let union_args = self.env.union_args.take();
+                let union_member_call = self.env.union_member_call.take();
                 if members.len() >= 2 {
                     self.env.union_args =
                         Some((self.env.frames.len() - 1, Type::union_of(members.clone())));
+                    self.env.union_member_call = Some(expr.id);
                 }
                 let mut ends: Option<Snapshot> = None;
                 let mut assigned: Option<HashSet<String>> = None;
@@ -14467,6 +14477,7 @@ impl Checker {
                     self.env.assigned_fields = a;
                 }
                 self.env.union_args = union_args;
+                self.env.union_member_call = union_member_call;
                 // A procedure member's `call`, `[]` or `===` runs the
                 // procedure, not a method: no table dispatches between the
                 // two, so the call would run one way for every member
@@ -19796,7 +19807,8 @@ impl Checker {
                                 // procedure chooses by its argument's class,
                                 // which reaches an extension's method too;
                                 // otherwise it goes by name, which does not.
-                                let tabled = (!self.env.blocks.is_empty()
+                                let tabled = ((!self.env.blocks.is_empty()
+                                    || self.env.union_member_call == Some(expr.id))
                                     && self.union_testable(&recv)
                                     && self.out.union_calls.contains_key(&e.id))
                                     || union_table.is_some();
@@ -19835,8 +19847,37 @@ impl Checker {
                             if union_varied && self.out.varied_symbols.insert(e.id) {
                                 self.table_journal.push(TableUndo::VariedSymbol(e.id));
                             }
-                        } else if !self.env.blocks.is_empty() && self.union_testable(&recv) {
-                            self.note_union_table(e.id, vec![(recv.clone(), mid)], e.span);
+                        } else if !self.env.blocks.is_empty()
+                            || self.env.union_member_call == Some(expr.id)
+                        {
+                            // (In a block checked once per type, or in one
+                            // member's check of the union receiver's call it
+                            // is passed to: each check's method, by the
+                            // argument's class, never by name, #1333. A
+                            // receiver that is a union (`Mb?`) has one method
+                            // for all its members: each of them an entry,
+                            // so that no check leaves its classes out of the
+                            // table; one a class test cannot tell refuses.)
+                            let parts: Vec<Type> = match self.resolve(&recv) {
+                                Type::Union(ms) => ms.iter().map(|m| self.resolve(m)).collect(),
+                                t => vec![t],
+                            };
+                            if parts.iter().all(|t| self.union_testable(t)) {
+                                let table = parts.into_iter().map(|t| (t, mid)).collect();
+                                self.note_union_table(e.id, table, e.span);
+                            } else if self.out.varied_symbols.contains(&e.id)
+                                || self.out.union_calls.contains_key(&e.id)
+                            {
+                                let d = Diagnostic::error(
+                                    format!(
+                                        "cannot tell at run time which `{name}` `&:{name}` calls on a value of type {} (give the value one type first)",
+                                        self.name(&recv)
+                                    ),
+                                    e.span,
+                                );
+                                self.ambiguous
+                                    .push((self.env.file, AmbiguousKey::Node(e.id), d));
+                            }
                         }
                         // (Class objects: what each member found, which no
                         // table records.)
