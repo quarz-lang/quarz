@@ -874,6 +874,12 @@ impl<'a> FnBuilder<'a> {
             _ => None,
         };
         let (name, why) = match inst {
+            // (A call made `Dead`: still a site of its category, counted
+            // so that what moved to `Dead` shows in #1333's table.)
+            Inst::Call {
+                kind: CallKind::Dead(name),
+                ..
+            } => (name.clone(), ByName::DeadContext),
             Inst::Call {
                 kind: CallKind::Send(name),
                 ..
