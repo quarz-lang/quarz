@@ -221,6 +221,9 @@ pub struct Lowerer {
     /// than once (an `ensure`'s, on each way out) is one site. A new round
     /// (its world grown) numbers its sites anew.
     pub(crate) quoted_sites: HashMap<(u32, quarz_syntax::ast::NodeId), (i64, Option<ConstId>)>,
+    /// #1576's warnings found so far: (file, span start, span end) of a
+    /// conversion that reads its local for the last time.
+    pub(crate) drain_warnings: Vec<(u32, u32, u32)>,
     /// The constant each `static(...)` site's value was made into, in
     /// the final lowering (`FnBuilder::static_constant`).
     pub(crate) static_consts: HashMap<quarz_syntax::ast::NodeId, ConstId>,
@@ -450,6 +453,72 @@ impl Lowerer {
 
     pub fn new() -> Lowerer {
         Lowerer::default()
+    }
+
+    /// #1576's warnings for `quarz check`, which does not lower the
+    /// program: only the functions holding a site in the program's own
+    /// files (`Output::drain_sites`, `own`) are lowered, a method's body
+    /// through `lower_method`, top-level code through its unit's, each
+    /// decided as `finish` decides it (`quarz_ir::live` on the function as
+    /// lowered). The tables `declare` built are their context. Returns
+    /// (file, span start, span end).
+    pub fn drain_warnings_of(
+        &mut self,
+        world: &World,
+        out: &Output,
+        units: &[UnitInput],
+        files: Vec<SourceFile>,
+        own: &dyn Fn(u32) -> bool,
+    ) -> Vec<(u32, u32, u32)> {
+        use quarz_types::check::SelfOwner;
+        // (Only what is decided here: the static rounds lowered before the
+        // sites were known.)
+        self.drain_warnings.clear();
+        self.static_mode = false;
+        self.static_world = None;
+        // (A round of its own, as `lower` starts one: the functions made
+        // here are numbered from `next_func`.)
+        self.round_base = self.next_func;
+        self.quoted_sites.clear();
+        self.pending.clear();
+        self.files = std::rc::Rc::new(files);
+        self.sync_tables(world, out);
+        if self.method_funcs.len() < world.methods.len() {
+            self.method_funcs.resize(world.methods.len(), None);
+        }
+        if self.reached.len() < world.methods.len() {
+            self.reached.resize(world.methods.len(), false);
+        }
+        let mut methods: Vec<MethodId> = Vec::new();
+        let mut unit_files: Vec<u32> = Vec::new();
+        for site in out.drain_sites.values().filter(|s| own(s.file)) {
+            match site.owner {
+                SelfOwner::Method(m) => methods.push(m),
+                SelfOwner::Unit(f) => unit_files.push(f),
+                // (A block's or an initializer's: not lowered here.)
+                _ => {}
+            }
+        }
+        methods.sort_unstable();
+        methods.dedup();
+        unit_files.sort_unstable();
+        unit_files.dedup();
+        // (A method a static round lowered already was lowered before the
+        // sites were known: lowered again here, its function then
+        // dropped with the lowerer, which `check` does not keep.)
+        for mid in methods {
+            self.method_funcs[mid as usize] = None;
+            self.lower_method(world, out, mid);
+        }
+        for u in units.iter().filter(|u| unit_files.contains(&u.file)) {
+            let id = self.alloc_func();
+            let f = FnBuilder::top_level(self, world, out, u);
+            self.set_func(id, f);
+        }
+        let mut warnings = std::mem::take(&mut self.drain_warnings);
+        warnings.sort_unstable();
+        warnings.dedup();
+        warnings
     }
 
     /// Build the tables the declarations of a checked program decide, with
@@ -1908,6 +1977,40 @@ pub fn lower_checked(checked: &Checked, files: &[SourceFile]) -> Module {
 /// ran with (docs/14 §5): its functions so far (`Lowerer::done`) are the
 /// program's first, and the bodies of the methods they generated are
 /// copied from them.
+/// #1576's warnings under `quarz check`: `Lowerer::drain_warnings_of`
+/// over the program's units and files, for the sites in files `own`
+/// keeps.
+pub fn drain_warnings_checked(
+    mut lw: Lowerer,
+    checked: &Checked,
+    files: &[SourceFile],
+    own: &dyn Fn(u32) -> bool,
+) -> Vec<(u32, u32, u32)> {
+    let max_file = checked.units.iter().map(|u| u.file).max().unwrap_or(0);
+    let mut all: Vec<SourceFile> = files.to_vec();
+    while all.len() <= max_file as usize {
+        let name = checked
+            .units
+            .iter()
+            .find(|u| u.file as usize == all.len())
+            .map(|u| u.name.clone())
+            .unwrap_or_default();
+        all.push(SourceFile::new(name, ""));
+    }
+    let inputs: Vec<UnitInput> = checked
+        .units
+        .iter()
+        .map(|u| UnitInput {
+            file: u.file,
+            name: u.name.clone(),
+            main_class: u.main_class,
+            body: &u.body,
+            repl: false,
+        })
+        .collect();
+    lw.drain_warnings_of(&checked.world, &checked.output, &inputs, all, own)
+}
+
 pub fn lower_checked_with(mut lw: Lowerer, checked: &Checked, files: &[SourceFile]) -> Module {
     let max_file = checked.units.iter().map(|u| u.file).max().unwrap_or(0);
     let mut all: Vec<SourceFile> = files.to_vec();
@@ -1933,7 +2036,13 @@ pub fn lower_checked_with(mut lw: Lowerer, checked: &Checked, files: &[SourceFil
         .collect();
     lw.quoted_once = true;
     lw.relower_static_fallbacks();
+    // (#1576's warnings of the functions the static rounds lowered are
+    // kept: they are not lowered again.)
     let delta = lw.lower(&checked.world, &checked.output, &inputs, all);
+    // (#1576's, decided on each function as lowered, before any pass.)
+    let mut warnings = std::mem::take(&mut lw.drain_warnings);
+    warnings.sort_unstable();
+    warnings.dedup();
     let mut functions = std::mem::take(&mut lw.done);
     assert_eq!(functions.len(), delta.base as usize);
     functions.extend(delta.functions);
@@ -2007,6 +2116,7 @@ pub fn lower_checked_with(mut lw: Lowerer, checked: &Checked, files: &[SourceFil
         world: std::sync::Arc::try_unwrap(delta.world).unwrap_or_else(|w| (*w).clone()),
         functions,
         units: delta.units,
+        warnings,
     }
 }
 

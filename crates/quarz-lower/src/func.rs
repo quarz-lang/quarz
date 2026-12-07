@@ -166,6 +166,9 @@ pub struct FnBuilder<'a> {
     /// Its variables that live to the end of the function (`Inst::Release`
     /// before it returns) rather than their last use.
     lexical: Vec<Reg>,
+    /// #1576's conversions as emitted: block, index, the local's register,
+    /// span.
+    drain_calls: Vec<(BlockId, usize, Reg, Span)>,
     /// The lexical variables assigned so far (in lowering order).
     assigned: HashSet<Reg>,
     /// Lexical variables given a register ahead of where they are first
@@ -251,6 +254,7 @@ impl<'a> FnBuilder<'a> {
             inline: Vec::new(),
             owner: None,
             lexical: Vec::new(),
+            drain_calls: Vec::new(),
             deferred_lexical: Vec::new(),
             assigned: HashSet::default(),
             self_override: None,
@@ -308,6 +312,25 @@ impl<'a> FnBuilder<'a> {
     /// one it returns), a flow leaving through `ensure` bodies after the
     /// last of them.
     fn finish(mut self) -> Function {
+        // #1576: a conversion that reads its local for the last time, on
+        // the function as lowered, before any pass moves an instruction
+        // (`quarz_ir::live::last_reads`, what `mark_moves` decides by).
+        if !self.drain_calls.is_empty() {
+            let live = quarz_ir::live::liveness(&self.func);
+            for (b, i, v, span) in std::mem::take(&mut self.drain_calls) {
+                // (Not live after the call: nothing reads the local again
+                // before it is written.)
+                if live
+                    .get(b as usize)
+                    .and_then(|blk| blk.get(i + 1))
+                    .is_some_and(|after| !after.get(v as usize).copied().unwrap_or(true))
+                {
+                    self.lw
+                        .drain_warnings
+                        .push((self.file, span.start, span.end));
+                }
+            }
+        }
         if !self.lexical.is_empty() {
             for (bi, v) in releasing_exits(&self.func) {
                 let blk = &mut self.func.blocks[bi];
@@ -3623,7 +3646,35 @@ impl<'a> FnBuilder<'a> {
         // #1450. `union_conflicts` is written for a call only where that
         // refusal is reported.)
         let table = self.table_of(id).cloned();
+        // (#1576: a conversion the checker found on a local whose builder
+        // never leaves it; where it lands, if as one call on that register.)
+        // The receiver is a copy of the local (`load_var`'s `Move`): the
+        // local's own register is what must not be read again; one a block
+        // captures (a frame slot, `FrameGet`) is never a site.
+        let site = match (&inst, self.out.drain_sites.get(&id)) {
+            (Inst::Call { recv: Some(r), .. }, Some(site)) if !self.dead => {
+                let insts = &self.func.blocks[self.cur as usize].insts;
+                let var = insts.iter().rev().find_map(|i| match i {
+                    Inst::Move { dst, src } if dst == r => Some(Some(*src)),
+                    i if i.defs().contains(r) => Some(None),
+                    _ => None,
+                });
+                var.flatten()
+                    .map(|v| (self.cur, insts.len(), *r, v, site.span))
+            }
+            _ => None,
+        };
         self.emit_call_by(base, conflict, table, inst);
+        if let Some((b, i, r, v, span)) = site {
+            let landed = self
+                .func
+                .blocks
+                .get(b as usize)
+                .and_then(|blk| blk.insts.get(i));
+            if matches!(landed, Some(Inst::Call { recv: Some(x), .. }) if *x == r) {
+                self.drain_calls.push((b, i, v, span));
+            }
+        }
     }
 
     /// `emit_call` with the node's record given: the common class method

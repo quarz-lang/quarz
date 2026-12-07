@@ -372,6 +372,13 @@ pub struct Output {
     /// covering, not only when every check did.
     #[serde(default)]
     pub covering_cases: rustc_hash::FxHashSet<NodeId>,
+    /// The conversions (`to_a`, `to_h`, `to_s`, `to_set`, `to_bytes`,
+    /// `snapshot`) whose receiver is a local holding a builder that never
+    /// leaves it (`Checker::flush_drain_sites`), with their spans: the
+    /// lowering warns at the ones that read the local for the last time
+    /// (#1576).
+    #[serde(default)]
+    pub drain_sites: rustc_hash::FxHashMap<NodeId, DrainSite>,
     /// The variables (frame, slot) whose release may be observed
     /// (`World::release_observable`): they live to the end of their
     /// scope, not their last use.
@@ -408,6 +415,30 @@ struct Frame {
     /// Whose `self` this frame's function runs with (for the hidden
     /// slot that blocks with receivers read the enclosing `self` from).
     owner: SelfOwner,
+}
+
+/// A conversion #1576's warning may be about (`Output::drain_sites`):
+/// its file (as `World::file_groups` keys files), its span, and the
+/// function whose body holds it (the method's, the unit's for top-level
+/// code), the one `quarz check` lowers to decide it.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct DrainSite {
+    pub file: u32,
+    pub span: Span,
+    pub owner: SelfOwner,
+}
+
+/// A local, for #1576's precondition: its frame's owner (the method,
+/// function, unit or block it lives in) and its slot.
+type DrainKey = (SelfOwner, usize);
+
+/// What a local's uses say (#1576): whether a builder was assigned to it
+/// fresh, whether it left the local, and its conversions.
+#[derive(Default)]
+struct DrainLocal {
+    fresh: bool,
+    escaped: bool,
+    sites: Vec<(NodeId, DrainSite)>,
 }
 
 /// The name of the hidden frame variable holding a function's `self`.
@@ -1599,6 +1630,12 @@ pub struct Checker {
     /// discards it). `check_expr` takes it, so only that statement itself
     /// sees it, not the expressions in it.
     stmt_unused: bool,
+    /// #1576's precondition (`flush_drain_sites`): the receivers of the
+    /// calls being checked, the expressions whose value is a local's
+    /// builder still only a receiver, and each local's uses.
+    drain_receivers: HashSet<NodeId>,
+    drain_roots: HashMap<NodeId, DrainKey>,
+    drain_locals: HashMap<DrainKey, DrainLocal>,
     /// Set before `check_body` by a caller whose body's value is discarded
     /// (it is declared to return `Nil`).
     next_body_void: bool,
@@ -1758,6 +1795,9 @@ impl Checker {
             abstract_receivers: Vec::new(),
             abstract_type_args: Vec::new(),
             stmt_unused: false,
+            drain_receivers: HashSet::default(),
+            drain_roots: HashMap::default(),
+            drain_locals: HashMap::default(),
             next_body_void: false,
         }
     }
@@ -9198,6 +9238,11 @@ impl Checker {
             return t.clone();
         }
         let unused = std::mem::take(&mut self.stmt_unused);
+        if let ExprKind::Call(c) = &expr.kind {
+            if let Some(r) = &c.recv {
+                self.drain_receivers.insert(r.id);
+            }
+        }
         let t = match &expr.kind {
             ExprKind::For(f) => self.check_for(expr, f, expected, unused),
             // An `if` whose value is not used: its branches' types are not
@@ -9213,7 +9258,161 @@ impl Checker {
         if unused {
             self.warn_discarded_pure(expr);
         }
+        self.note_drain_use(expr, &t, unused);
         t
+    }
+
+    /// The five builders (#1576).
+    fn is_builder_type(&self, t: &Type) -> bool {
+        let t = self.resolve(t);
+        let members = t.members();
+        !members.is_empty()
+            && members.iter().all(|m| match m {
+                Type::Class(c, _) => matches!(
+                    self.world.class(*c).name.as_str(),
+                    "Array::Builder"
+                        | "Hash::Builder"
+                        | "Set::Builder"
+                        | "String::Builder"
+                        | "Bytes::Builder"
+                ),
+                _ => false,
+            })
+    }
+
+    /// The local `name` names here, for #1576's precondition, and whether
+    /// it is the current frame's (else captured from an enclosing one).
+    fn drain_key(&self, name: &str) -> Option<(DrainKey, bool)> {
+        let (depth, slot) = self.lookup_var(name)?;
+        let frame = self.env.frames.len() - 1 - depth;
+        Some(((self.env.frames[frame].owner, slot), depth == 0))
+    }
+
+    /// An assignment to the local `name` of `value` (of type `vt`), for
+    /// #1576's precondition: a fresh builder (`….new`) or not.
+    fn note_drain_assign(&mut self, name: &str, value: &Expr, vt: &Type) {
+        let Some((key, here)) = self.drain_key(name) else {
+            return;
+        };
+        let fresh = here
+            && matches!(&value.kind, ExprKind::Call(c) if c.name == "new" && c.recv.is_some())
+            && self.is_builder_type(vt);
+        if fresh {
+            self.drain_locals.entry(key).or_default().fresh = true;
+        } else if self.is_builder_type(vt) || !here {
+            self.drain_escape(key);
+        }
+    }
+
+    fn drain_escape(&mut self, key: DrainKey) {
+        self.drain_locals.entry(key).or_default().escaped = true;
+    }
+
+    /// #1576's precondition, as `expr` (of type `t`) is checked: a local's
+    /// builder leaves it when the local is read other than as a call's
+    /// receiver, from another frame (a block capturing it), or when a call
+    /// on it gives the builder back (`<<`, `push`) to anything but another
+    /// call or a discarded statement; `tap`, `then` and `instance_exec`
+    /// hand it to their block. A conversion on such a local is a site.
+    fn note_drain_use(&mut self, expr: &Expr, t: &Type, unused: bool) {
+        match &expr.kind {
+            ExprKind::Local(name) => {
+                let Some((key, here)) = self.drain_key(name) else {
+                    return;
+                };
+                // (A receiver read from a block too: a block lowered in
+                // place keeps the local a register, where the lowering's
+                // liveness is exact; one lowered as a closure makes it a
+                // frame slot, which the lowering never takes as a site.)
+                let _ = here;
+                if self.drain_receivers.contains(&expr.id) {
+                    self.drain_roots.insert(expr.id, key);
+                } else {
+                    self.drain_escape(key);
+                }
+            }
+            ExprKind::Call(c) => {
+                let Some(r) = &c.recv else {
+                    return;
+                };
+                let Some(&key) = self.drain_roots.get(&r.id) else {
+                    return;
+                };
+                let rt = self.out.node_types.get(&r.id).cloned();
+                if matches!(
+                    c.name.as_str(),
+                    "tap" | "then" | "instance_exec" | "yield_self"
+                ) {
+                    self.drain_escape(key);
+                    return;
+                }
+                if matches!(r.kind, ExprKind::Local(_))
+                    && matches!(
+                        c.name.as_str(),
+                        "to_a" | "to_h" | "to_s" | "to_set" | "to_bytes" | "snapshot"
+                    )
+                    && c.args.is_empty()
+                    && c.block.is_none()
+                    && rt.is_some_and(|rt| self.is_builder_type(&rt))
+                {
+                    let at = DrainSite {
+                        file: self.env.file,
+                        span: expr.span,
+                        owner: self.env.frames[0].owner,
+                    };
+                    self.drain_locals
+                        .entry(key)
+                        .or_default()
+                        .sites
+                        .push((expr.id, at));
+                }
+                if self.is_builder_type(t) {
+                    if unused || self.drain_receivers.contains(&expr.id) {
+                        self.drain_roots.insert(expr.id, key);
+                    } else {
+                        self.drain_escape(key);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// #1576's sites: the conversions on a local whose every assignment is
+    /// a fresh builder and whose builder never left it (`note_drain_use`):
+    /// the warning's precondition, not a relation. Who decides what: this
+    /// checker decides that the local's builder is held nowhere else (each
+    /// read the receiver of a call, in a nested block too; a `Self` result
+    /// unused or itself a receiver; never passed, stored, returned,
+    /// yielded or handed to `tap`'s block); the lowering decides capture
+    /// and "not read again" by how it holds the local: a register (a block
+    /// lowered in place keeps it one) is asked of `quarz_ir::live` on the
+    /// function as lowered; a frame slot (a block lowered as a closure
+    /// captures it, anywhere in the method) is never a site. An
+    /// approximation toward silence: a builder passed to a helper that
+    /// only reads it, then converted, is not a site (the known gap); a
+    /// site is never one whose builder someone else may hold, where
+    /// `drain` would empty it under them.
+    ///
+    /// Blocks, by the maintainer's decision (#1576, 2026-12-07): the
+    /// warning covers a builder used in no block or only in blocks lowered
+    /// in place (`n.times { b << i }`); it is silent for a builder used in
+    /// a block given to any other method: a user method that only yields
+    /// (`&:`), a named `&blk` called in place, one that keeps its block, a
+    /// lambda, a user class's `each`.
+    ///
+    /// `quarz check` lowers (to decide the sites) only a program with a
+    /// site in its own files: a dependency's or std's site is reported by
+    /// `run`, `build` and `test`, which lower the whole program anyway;
+    /// std and the cogs are kept free of it.
+    pub fn flush_drain_sites(&mut self) {
+        for (_, l) in std::mem::take(&mut self.drain_locals) {
+            if l.fresh && !l.escaped {
+                self.out.drain_sites.extend(l.sites);
+            }
+        }
+        self.drain_roots.clear();
+        self.drain_receivers.clear();
     }
 
     /// `xs.push(1)` as a statement: a method of a built-in immutable type
@@ -12147,6 +12346,10 @@ impl Checker {
         _expected: Option<&Type>,
     ) -> Type {
         self.refuse_index_block(target);
+        // (`b[i] = v`: the local is the receiver of `[]=`, #1576.)
+        if let LValue::Index { recv, .. } = target {
+            self.drain_receivers.insert(recv.id);
+        }
         match target {
             LValue::Local { name, span } => {
                 if let Some((depth, slot)) = self.lookup_var(name) {
@@ -12164,6 +12367,7 @@ impl Checker {
                         self.env.frames[n - 1 - depth].vars[slot].declared.clone()
                     };
                     let vt = self.check_expr(value, Some(&declared));
+                    self.note_drain_assign(name, value, &vt);
                     if !self.coerce_noting(&vt, &declared) {
                         self.error(
                             format!(
@@ -12206,6 +12410,7 @@ impl Checker {
                         return vt;
                     }
                     self.declare_var(name, declared, *span);
+                    self.note_drain_assign(name, value, &vt);
                     vt
                 }
             }
@@ -12344,6 +12549,10 @@ impl Checker {
     ) -> Type {
         let (reader_id, op_id) = ids;
         self.refuse_index_block(target);
+        // (`b[i] += v`: the local is the receiver of `[]` and `[]=`, #1576.)
+        if let LValue::Index { recv, .. } = target {
+            self.drain_receivers.insert(recv.id);
+        }
         // `o&.w += 1` on an `o` that may be nil: nil then.
         let mut safe_nil = false;
         // (What `o&.w += v` skips on a nil `o`, `safe_nav_begin`.)
@@ -24024,6 +24233,7 @@ impl Checker {
 impl Checker {
     pub fn into_output(mut self) -> (World, Output, Vec<(u32, Diagnostic)>) {
         self.flush_ambiguous();
+        self.flush_drain_sites();
         (self.world, self.out, self.diagnostics)
     }
 

@@ -573,6 +573,326 @@ fn a_negative_judgment_sees_another_files_extension_cold_and_warm() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// #1576: a conversion on a local builder that is its last use is told to
+/// `drain`, once, by `quarz check` and `quarz run` alike. The site is the
+/// checker's (a local whose every assignment is a fresh builder and whose
+/// builder never leaves it: only ever a call's receiver, a `Self` result
+/// unused or itself a receiver); "not read again" is the lowering's
+/// liveness on the function as lowered. Each cell: the warnings expected.
+/// Silent: read again (after, or by the next turn of a loop), a parameter,
+/// a field, an alias (`c = b`, `c = (b << 1)`), passed to a call, stored
+/// in an array or a field, returned later, captured by a closure, handed
+/// to `tap`'s block. Warned: each of the six conversions, `b << 1 << 2`,
+/// `b[0] = v` and `b[0] += v` as receivers, a `var` reassigned (each
+/// value's last conversion).
+#[test]
+fn a_builders_conversion_at_its_last_use_is_told_to_drain() {
+    let dir = std::env::temp_dir().join(format!("quarz-drain-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let cells: &[(&str, usize, &str)] = &[
+        (
+            "last",
+            1,
+            r#"def f -> Array[Int]
+  b = Array::Builder[Int].new
+  b << 1
+  b.to_a
+end
+p f
+"#,
+        ),
+        (
+            "chain",
+            1,
+            r#"def f -> Array[Int]
+  b = Array::Builder[Int].new
+  b << 1 << 2
+  b.to_a
+end
+p f
+"#,
+        ),
+        (
+            "loop",
+            0,
+            r#"def f -> Int
+  b = Array::Builder[Int].new
+  n = 0
+  3.times do |i|
+    b << i
+    n += b.to_a.size
+  end
+  n
+end
+p f
+"#,
+        ),
+        (
+            "readafter",
+            0,
+            r#"def f -> Int
+  b = Array::Builder[Int].new
+  b << 1
+  a = b.to_a
+  a.size + b.size
+end
+p f
+"#,
+        ),
+        (
+            "param",
+            0,
+            r#"def f(b: Array::Builder[Int]) -> Array[Int] = b.to_a
+p f(Array::Builder[Int].new)
+"#,
+        ),
+        (
+            "field",
+            0,
+            r#"class C
+  @b: Array::Builder[Int] = Array::Builder[Int].new
+  def g -> Array[Int] = @b.to_a
+end
+p C.new.g
+"#,
+        ),
+        (
+            "reassign",
+            2,
+            r#"def f -> Int
+  b = Array::Builder[Int].new
+  b << 1
+  x = b.to_a
+  b = Array::Builder[Int].new
+  b << 2
+  x.size + b.to_a.size
+end
+p f
+"#,
+        ),
+        (
+            "alias",
+            0,
+            r#"def f -> Int
+  b = Array::Builder[Int].new
+  c = b
+  b << 1
+  x = b.to_a
+  x.size + c.size
+end
+p f
+"#,
+        ),
+        (
+            "passed",
+            0,
+            r#"def keep(b: Array::Builder[Int]) -> Int = b.size
+def f -> Array[Int]
+  b = Array::Builder[Int].new
+  keep(b)
+  b.to_a
+end
+p f
+"#,
+        ),
+        (
+            "stored",
+            0,
+            r#"def f -> Array[Array::Builder[Int]]
+  b = Array::Builder[Int].new
+  xs = [b]
+  b.to_a
+  xs
+end
+p f.size
+"#,
+        ),
+        (
+            "field_store",
+            0,
+            r#"class C
+  var @k: Array::Builder[Int]? = nil
+  def g -> Array[Int]
+    b = Array::Builder[Int].new
+    @k = b
+    b.to_a
+  end
+end
+p C.new.g
+"#,
+        ),
+        (
+            "returned",
+            0,
+            r#"def f -> [Array[Int], Array::Builder[Int]]
+  b = Array::Builder[Int].new
+  x = b.to_a
+  [x, b]
+end
+p f[0]
+"#,
+        ),
+        (
+            "closure",
+            0,
+            r#"def f -> Array[Int]
+  b = Array::Builder[Int].new
+  g = -> { b.size }
+  b << 1
+  x = b.to_a
+  g.call
+  x
+end
+p f
+"#,
+        ),
+        (
+            "tap",
+            0,
+            r#"def f -> Array[Int]
+  b = Array::Builder[Int].new
+  b.tap { |z| z << 1 }
+  b.to_a
+end
+p f
+"#,
+        ),
+        (
+            "alias_self",
+            0,
+            r#"def f -> Int
+  b = Array::Builder[Int].new
+  c = (b << 1)
+  x = b.to_a
+  x.size + c.size
+end
+p f
+"#,
+        ),
+        (
+            "str",
+            1,
+            r#"def f -> String
+  b = String::Builder.new
+  b << "x"
+  b.to_s
+end
+p f
+"#,
+        ),
+        (
+            "hash",
+            1,
+            r#"def f -> Hash[Int, Int]
+  b = Hash::Builder[Int, Int].new
+  b[1] = 2
+  b.to_h
+end
+p f
+"#,
+        ),
+        (
+            "set",
+            1,
+            r#"def f -> Set[Int]
+  b = Set::Builder[Int].new
+  b << 1
+  b.to_set
+end
+p f
+"#,
+        ),
+        (
+            "bytes",
+            1,
+            r#"def f -> Bytes
+  b = Bytes::Builder.new
+  b << 1
+  b.to_bytes
+end
+p f
+"#,
+        ),
+        (
+            "snap",
+            1,
+            r#"def f -> Array[Int]
+  b = Array::Builder[Int].new
+  b << 1
+  b.snapshot
+end
+p f
+"#,
+        ),
+        (
+            "opidx",
+            1,
+            r#"def f -> Int
+  b = Array::Builder[Int].new
+  b << 1
+  b[0] += 2
+  b.to_a.sum
+end
+p f
+"#,
+        ),
+        // A block lowered in place for one call and as a closure for
+        // another: the local is a frame slot everywhere, silent.
+        (
+            "mixed",
+            0,
+            r#"def f -> Array[Int]
+  b = Array::Builder[Int].new
+  [1, 2].each { |x| b << x }
+  g = -> { b.size }
+  x = b.to_a
+  g.call
+  x
+end
+p f
+"#,
+        ),
+        // The conversion inside an in-place block: the next turn reads
+        // `b`, silent; the warning is the final `out.to_a`.
+        (
+            "inblock",
+            1,
+            r#"def f -> Array[Array[Int]]
+  b = Array::Builder[Int].new
+  out = Array::Builder[Array[Int]].new
+  [1, 2].each { |x| b << x; out << b.to_a }
+  out.to_a
+end
+p f
+"#,
+        ),
+    ];
+    let warning =
+        "this copies the builder's contents, and the builder is not used again: write `drain`";
+    for (name, expected, src) in cells {
+        let file = format!("{name}.qz");
+        std::fs::write(dir.join(&file), src).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+            .args(["check", &file])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{name}: {err}");
+        assert_eq!(err.matches(warning).count(), *expected, "{name}: {err}");
+    }
+    // `run` prints it too, once.
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+        .args(["run", "last.qz"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(err.matches(warning).count(), 1, "run: {err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The `case … when` without `else` the checker took as covering its
 /// subject are recorded (`Output::covering_cases`, the checker's record of
 /// its own verdict, which `check --tree` prints): one that covers is in,

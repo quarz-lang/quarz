@@ -1140,6 +1140,7 @@ impl Interp {
             world,
             functions,
             units,
+            ..
         } = module;
         Interp::with_state(std::sync::Arc::new(world), 0, functions, units, argv, state)
     }

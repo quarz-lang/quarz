@@ -780,6 +780,59 @@ fn a_negative_judgment_sees_a_dependency_cogs_extension() {
     assert_eq!(err.matches(": error:").count(), 1, "{err}");
 }
 
+/// #1576's warning under `quarz check`, in an application whose dependency
+/// cog has `static` statements (the static rounds lower methods before the
+/// sites are known): a site in the application's own method is warned once
+/// (its method is lowered again to decide it); a site in the dependency's
+/// file is not taken for the program's own (`World::file_groups`, the
+/// checker's file id, not the span's unit number), so `check` leaves it to
+/// `run`, which lowers the whole program and reports it.
+#[test]
+fn a_builders_last_conversion_is_told_to_drain_in_an_application() {
+    let w = World::new();
+    w.write(
+        "gen/Cog.toml",
+        "[cog]\nname = \"gen\"\nversion = \"0.1.0\"\n",
+    );
+    w.write(
+        "gen/src/gen.qz",
+        "class Base\n  static def self.tagged -> Void\n    def_method(:tag) { \"t\" }\n  end\nend\npublic def bytes_of(n: Int) -> Array[Int]\n  b = Array::Builder[Int].new\n  b << n\n  b.to_a\nend\n",
+    );
+    w.commit("gen", Some("v0.1.0"));
+    w.app(
+        &format!("Gen = {{ git = \"{}\", tag = \"v0.1.0\" }}\n", w.url("gen")),
+        "class K < Gen::Base\n  tagged\nend\ndef squares(n: Int) -> Array[Int]\n  b = Array::Builder[Int].new\n  n.times { |i| b << i * i }\n  b.to_a\nend\np squares(3)\np Gen.bytes_of(2)\n",
+    );
+    let warning =
+        "this copies the builder's contents, and the builder is not used again: write `drain`";
+    let out = w.quarz("app", &["check"]);
+    assert!(out.ok, "{}", out.stderr);
+    assert_eq!(
+        out.stderr.matches(warning).count(),
+        1,
+        "check: {}",
+        out.stderr
+    );
+    assert!(
+        out.stderr.contains("main.qz:7:3: warning"),
+        "check: {}",
+        out.stderr
+    );
+    let out = w.quarz("app", &["run"]);
+    assert!(out.ok, "{}", out.stderr);
+    assert_eq!(
+        out.stderr.matches(warning).count(),
+        2,
+        "run: {}",
+        out.stderr
+    );
+    assert!(
+        out.stderr.contains("gen.qz:9:3: warning"),
+        "run: {}",
+        out.stderr
+    );
+}
+
 /// #513: a superclass declared in a file after its subclass's, in one
 /// cog (files are declared in name order): its parameter-declared field is
 /// still an inherited field of the subclass (the parameter fields are

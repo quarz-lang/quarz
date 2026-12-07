@@ -1679,6 +1679,8 @@ pub fn check_with_extra(
     flush_override_word_errors(&mut checker.world, &mut all);
     all.sort_by_key(|(f, d)| (*f, d.span.start));
     diagnostics.extend(all);
+    // (#1576's sites, decided once every body was checked.)
+    checker.flush_drain_sites();
     // Keep what was checked, when it is free of errors (with its warnings,
     // reported again when it is read back).
     if !diagnostics.iter().any(|(_, d)| d.is_error()) {

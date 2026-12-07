@@ -33,7 +33,28 @@ pub fn own_in_app(world: &quarz_types::World, d: quarz_types::witness_net::Decl)
 
 pub fn run(checked: Checked, files: &[SourceFile], argv: Vec<String>) -> i32 {
     let module = quarz_lower::lower_checked(&checked, files);
+    print_lowering_warnings(&module, files);
     quarz_vm::run(module, argv)
+}
+
+/// The lowering's warnings (`Module::warnings`, #1576), on standard
+/// error as the checker's are, each at its file.
+pub fn print_lowering_warnings(module: &quarz_ir::Module, files: &[SourceFile]) {
+    for &(_, start, end) in &module.warnings {
+        let span = quarz_syntax::Span::new(start as usize, end as usize);
+        let Some(file) = files
+            .iter()
+            .filter(|f| f.base <= start)
+            .max_by_key(|f| f.base)
+        else {
+            continue;
+        };
+        let d = quarz_syntax::Diagnostic::warning(
+            "this copies the builder's contents, and the builder is not used again: write `drain`",
+            span,
+        );
+        eprint!("{}", d.render(file));
+    }
 }
 
 /// `run` continuing `lowerer`, the one the program's `static` statements
@@ -49,6 +70,7 @@ pub fn run_with(
     natives: &Natives,
 ) -> i32 {
     let module = quarz_lower::lower_checked_with(lowerer, &checked, files);
+    print_lowering_warnings(&module, files);
     if let Err(e) = load_natives(&module.world, natives) {
         eprintln!("quarz: {e}");
         return 1;
@@ -218,6 +240,7 @@ pub fn build_with_jobs(
 ) -> Result<(), String> {
     let start = std::time::Instant::now();
     let module = quarz_lower::lower_checked_with(lowerer, &checked, files);
+    print_lowering_warnings(&module, files);
     quarz_aot::report("lower", start, &[]);
     build_linked(&module, &checked, output, jobs, natives)
 }
@@ -232,6 +255,7 @@ pub fn build_with(
 ) -> Result<(), String> {
     let start = std::time::Instant::now();
     let module = quarz_lower::lower_checked_with(lowerer, &checked, files);
+    print_lowering_warnings(&module, files);
     quarz_aot::report("lower", start, &[]);
     let jobs = quarz_aot::build_jobs(None)?;
     build_linked(&module, &checked, output, jobs, natives)

@@ -754,7 +754,7 @@ module HTTP
       out << (plus && c == 43 ? 32 : c)
       i += 1
     end
-    out.to_bytes.decode?
+    out.drain.decode?
   end
 
   # :nodoc:
