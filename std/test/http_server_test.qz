@@ -56,7 +56,7 @@ class HttpServerTest < Test::Case
         break if part.nil?
         out << part
       end
-      out.to_s.gsub(/Date: [^\r]*\r\n/, "").gsub("\r\n", "|")
+      out.drain.gsub(/Date: [^\r]*\r\n/, "").gsub("\r\n", "|")
     end
   end
 

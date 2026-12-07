@@ -18,7 +18,7 @@ ints = {1 => 2, 3 => 4}
 ints.each { |k, v| p k + v }
 seen = Array::Builder[String].new
 h.each { |k, v| h.each { |k2, v2| seen << "#{k}#{k2}#{v * v2}" } }
-p seen.to_a
+p seen.drain
 b = Hash::Builder[String, Int].new
 b["x"] = 10
 b["y"] = 20

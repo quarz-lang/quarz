@@ -62,7 +62,7 @@ Task.scope do |scope|
   end
   workers.each(&:await)
 
-  done, failed = outcomes.to_a.partition { |o| o.is_a?(Outcome::Done) }
+  done, failed = outcomes.drain.partition { |o| o.is_a?(Outcome::Done) }
   done.sort_by { |o| o.as(Outcome::Done).id }.each do |o|
     case o
     in Outcome::Done(id:, checksum:) then puts "job #{id}: #{checksum}"

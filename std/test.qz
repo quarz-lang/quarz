@@ -841,7 +841,7 @@ module Test
         end
       end
     end
-    picked = out.to_a.select { |it| selected?(it, options) }
+    picked = out.drain.select { |it| selected?(it, options) }
     if options.random
       srand(options.seed)
       picked = picked.shuffle
@@ -920,8 +920,8 @@ module Test
       end
     end
     elapsed = Time.monotonic - started
-    done = results.to_a
-    failed_hooks = problems.to_a
+    done = results.drain
+    failed_hooks = problems.drain
     report(done, failed_hooks, elapsed, options)
     junit = options.junit
     write_junit(junit, done, elapsed) if junit
@@ -1074,6 +1074,6 @@ module Test
       out << "  </testsuite>\n"
     end
     out << "</testsuites>\n"
-    File.write(path, out.to_s)
+    File.write(path, out.drain)
   end
 end

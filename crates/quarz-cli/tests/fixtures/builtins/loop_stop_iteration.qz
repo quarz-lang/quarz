@@ -78,4 +78,4 @@ begin
   end
 rescue StopIteration
 end
-p got.to_a
+p got.drain

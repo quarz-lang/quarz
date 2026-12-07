@@ -21,7 +21,7 @@ def get(s: TCPSocket, req: String) -> String
     break if line == "\r\n"
     head << line
   end
-  len = head.to_s.lines.find { |l| l.start_with?("Content-Length:") }.to_s.split(":")[1].to_s.strip.to_i
+  len = head.drain.lines.find { |l| l.start_with?("Content-Length:") }.to_s.split(":")[1].to_s.strip.to_i
   s.read(len)
 end
 

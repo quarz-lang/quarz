@@ -12,7 +12,7 @@ def walk(h: Hash[String, Int], depth: Int, out: Array::Builder[String]) -> Void
 end
 out = Array::Builder[String].new
 walk({"a" => 1, "b" => 2}, 0, out)
-p out.to_a
+p out.drain
 
 def each_of(h: Hash[String, Int], &b: (String, Int) -> Void) -> Void = h.each_pair(&b)
 seen = Array::Builder[String].new
@@ -21,7 +21,7 @@ each_of({"x" => 1, "y" => 2}) do |k, v|
   blk_runs += 1
   each_of({"#{k}#{k}" => v * 100}) { |k2, v2| seen << "#{k2}=#{v2}" }
 end
-p blk_runs, seen.to_a
+p blk_runs, seen.drain
 
 h = {"a" => 1, "b" => 2, "c" => 3}
 r = h.each { |k, v| break k if v == 2 }

@@ -5,7 +5,7 @@ p s[0, 4], s[/o\s*w/], s[/z/], s.slice(6, 5), s.slice(-5..), s.slice(1, 100)
 p s.codepoints.first(3), s.getbyte(0), s.getbyte(-1), s.getbyte(99)
 bytes = Array::Builder[Int].new
 "hi".each_byte { |b| bytes << b }
-p bytes.to_a, "a👨‍👩‍👧é".graphemes, "a👨‍👩‍👧".chars.size
+p bytes.drain, "a👨‍👩‍👧é".graphemes, "a👨‍👩‍👧".chars.size
 "éa".each_grapheme { |g| print g, "|" }
 puts
 p s.partition(" "), s.partition("x"), s.rpartition("o"), s.rpartition("x"), s.partition(/o./), s.rpartition(/o./)
@@ -15,7 +15,7 @@ p "abcd".insert(2, "XX"), "abcd".insert(-1, "Z"), "abc".insert(-2, "_"), "world"
 p "abc".ascii_only?, "aé".ascii_only?, "az".next, "zz".succ
 ups = Array::Builder[String].new
 "a8".upto("b1") { |x| ups << x }
-p ups.to_a
+p ups.drain
 p "aaabbbccc".squeeze("ab"), "aaabbb".squeeze, "hello\n".chomp, "hello!".chomp("!"), "hi".chomp("x")
 p "hello".start_with?("x", "he"), "hello".start_with?(/h.l/), "hello".start_with?(/el/), "hello".end_with?("x", "llo")
 p "hello".index("l"), "hello".index("l", 3), "hello".index("l", -1), "hello".index(/l+/), "hello".index(/l/, 3), "hello".rindex("l"), "hello".rindex("l", 2), "hello".rindex(/l/), "hello".rindex(/l/, 2)
@@ -25,7 +25,7 @@ p "hello".sub(/l/) { |m| m.upcase }, "hello".gsub(/l/) { |m| "[#{m}]" }, "hello"
 p "cat hat".gsub(/[ch]at/, { "cat" => "dog", "hat" => "cap" }), "abc".gsub("", "-")
 words = Array::Builder[String].new
 "one two three".scan(/\w+/) { |w| words << w.upcase }
-p words.to_a
+p words.drain
 p "%05d" % 42, "%s and %s" % ["a", "b"], "%.2f" % 3.14159
 b = String::Builder.new
 b << "world"
@@ -34,7 +34,7 @@ p b.snapshot, b.delete_at(5), b.delete_at(99), b.snapshot, b.bytesize
 b.reverse!
 p b.snapshot
 b.replace("new")
-p b.freeze
+p b.drain
 p :abc.length, :"".empty?, :abc.upcase, :ABC.downcase, :abc.capitalize, :az.succ, :hello.start_with?("he"), :hello.end_with?("x", "lo")
 re = Regexp.new("h(?<rest>.+)o", "i")
 p re, re.options, re.source, re.names, re.match("HELLO"), Regexp.new("a+") == Regexp.new("a+"), Regexp.new("a") == /a/i

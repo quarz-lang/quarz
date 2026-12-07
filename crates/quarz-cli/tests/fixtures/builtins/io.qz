@@ -45,7 +45,7 @@ rescue ArgumentError => e
 end
 lines = Array::Builder[String].new
 File.each_line(path) { |l| lines << l.chomp }
-p lines.to_a
+p lines.drain
 File.open(path, "a") { |g| g.puts "appended" }
 File.open(path, "r+") { |g| p g.gets }
 p File.read(path).lines.last
@@ -57,7 +57,7 @@ File.write(File.join(dir, "sub", "deep", "b.rb"), "")
 p Dir.children(File.join(dir, "sub")), Dir.entries(File.join(dir, "sub")).first(2)
 names = Array::Builder[String].new
 Dir.each_child(File.join(dir, "sub")) { |n| names << n }
-p names.to_a
+p names.drain
 p Dir.glob("**/*.rb", base: dir), Dir.glob(File.join(dir, "sub", "*.{rb,txt}")).map { |x| File.basename(x) }, Dir.glob(["*.txt", "sub/*.bak"], dir), Dir.glob("nothing/*", dir)
 # A base is taken as written: its `[`, `*`, `?` and spaces are its name's.
 odd = File.join(dir, "g[1] *?")

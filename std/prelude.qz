@@ -3691,8 +3691,8 @@ class String
   native def scan(pattern: Regexp, &: (String, MatchData) -> Void) -> Void
 
   # A mutable buffer of text, to build a [String] in pieces without
-  # copying at each step. [to_s] (and [freeze]) hand the contents over
-  # without copying and leave the builder empty; [snapshot] copies.
+  # copying at each step. [drain] hands the contents over without copying
+  # and leaves the builder empty; [to_s] and [snapshot] copy them.
   # Indices count characters, as a string's do. A builder is
   # [Unshareable]: it stays in the task that made it.
   #
@@ -3700,7 +3700,7 @@ class String
   # b = String::Builder.new
   # b << "hé" << "llo"
   # b.size                  # => 5
-  # b.to_s                  # => "héllo"
+  # b.drain                 # => "héllo"
   # b.empty?                # => true
   # ```
   class Builder
@@ -3739,14 +3739,14 @@ class String
     native def replace(text: String) -> Self
     # Reverses the characters in place.
     native def reverse! -> Self
-    # The contents, handed over without copying: the builder is left empty
-    # and can be filled again.
+    # A copy of the contents; the builder keeps them ([#drain] hands them
+    # over without copying).
     #
     # ```
     # b = String::Builder.new
     # b << "ab"
     # b.to_s                  # => "ab"
-    # b.to_s                  # => ""
+    # b.to_s                  # => "ab"
     # ```
     native override def to_s -> String
     # A copy of the contents; the builder keeps them.
@@ -3770,8 +3770,6 @@ class String
     # b.size                  # => 0
     # ```
     native def drain -> String
-    # The contents, handed over as [to_s] does: the builder is left empty.
-    def freeze -> String = to_s
     # The number of characters.
     native def size -> Int
     # The number of bytes of the UTF-8 contents.
@@ -4345,7 +4343,7 @@ module Enumerable[out T]
       end
     end
     Hash.build do |out|
-      groups.each { |k, b| out[k] = b.to_a }
+      groups.each { |k, b| out[k] = b.drain }
     end
   end
 
@@ -4365,7 +4363,7 @@ module Enumerable[out T]
         no << x
       end
     end
-    [yes.to_a, no.to_a]
+    [yes.drain, no.drain]
   end
 
   # Calls the block with consecutive slices of `n` elements; the last one may
@@ -4376,11 +4374,11 @@ module Enumerable[out T]
     each do |x|
       chunk << x
       if chunk.size == n
-        yield chunk.to_a
+        yield chunk.drain
         chunk = Array::Builder[T].new
       end
     end
-    yield chunk.to_a unless chunk.empty?
+    yield chunk.drain unless chunk.empty?
   end
 
   # The elements without duplicates (by `==` and `hash`), each at its first
@@ -4575,15 +4573,15 @@ module Enumerable[out T]
     each do |x|
       last = previous
       if started && !last.nil? && !yield(last, x)
-        chunks << chunk.to_a
+        chunks << chunk.drain
         chunk = Array::Builder[T].new
       end
       chunk << x
       previous = x
       started = true
     end
-    chunks << chunk.to_a if started
-    chunks.to_a
+    chunks << chunk.drain if started
+    chunks.drain
   end
 
   # The chunk is cut where the block holds.
@@ -5328,9 +5326,9 @@ class Array[out T]
   # step by step. Its methods change it in place and most return the builder
   # itself, so calls chain (`b << 1 << 2`).
   #
-  # [#to_a] (or [#freeze]) hands the contents over as an immutable [Array]
-  # without copying and leaves the builder empty, ready to be filled again;
-  # [#snapshot] copies them and leaves the builder as it was. A builder is
+  # [#drain] hands the contents over as an immutable [Array] without
+  # copying and leaves the builder empty, ready to be filled again; [#to_a]
+  # and [#snapshot] copy them and leave the builder as it was. A builder is
   # not [Shareable]: it stays in the task that made it. [Array.build] is the
   # usual way to use one.
   #
@@ -5344,7 +5342,7 @@ class Array[out T]
   # b.sort!
   # b.pop       # => 3
   # b[-1]       # => 2
-  # xs = b.to_a
+  # xs = b.drain
   # xs          # => [1, 2]
   # b.empty?    # => true
   # ```
@@ -5489,16 +5487,13 @@ class Array[out T]
     native def delete_if(&: (T) -> Object) -> Self
     # Keeps the elements for which the block is truthy, and returns the builder.
     native def keep_if(&: (T) -> Object) -> Self
-    # The contents as an immutable array, leaving the builder empty: [#to_a].
-    def freeze -> Array[T] = to_a
-    # The contents as an immutable array, without copying; the builder is
-    # left empty and can be filled again. Use [#snapshot] to keep its
-    # contents.
+    # A copy of the contents as an immutable array; the builder keeps them
+    # ([#drain] hands them over without copying).
     #
     # ```
     # b = Array::Builder[Int].new.push(1, 2)
     # b.to_a   # => [1, 2]
-    # b.size   # => 0
+    # b.size   # => 2
     # ```
     native override def to_a -> Array[T]
     # A copy of the contents as an immutable array; the builder keeps them.
@@ -5755,9 +5750,9 @@ class Hash[K, out V]
   #
   # It keeps insertion order as [Hash] does: a new key comes last, a key
   # already there keeps its place, and a key deleted and stored again comes
-  # last. It is not [Shareable]. [#to_h] (and [#freeze]) hands the pairs
-  # over as a [Hash] without copying and leaves the builder empty, as
-  # [Array::Builder#to_a] does; [#snapshot] copies. A missing key is as in
+  # last. It is not [Shareable]. [#drain] hands the pairs over
+  # as a [Hash] without copying and leaves the builder empty, as
+  # [Array::Builder#drain] does; [#to_h] and [#snapshot] copy. A missing key is as in
   # [Hash]: [#\[\]] raises [KeyError], `#[]?` returns `nil`, [#fetch] takes a
   # default.
   #
@@ -5765,7 +5760,7 @@ class Hash[K, out V]
   # counts = Hash::Builder[String, Int].new
   # %w[b a b].each { |w| counts.update(w) { |n| (n || 0) + 1 } }
   # counts["b"]              # => 2
-  # counts.to_h              # => {"b" => 2, "a" => 1}
+  # counts.drain             # => {"b" => 2, "a" => 1}
   # counts.empty?            # => true
   # ```
   class Builder[K, V]
@@ -5849,10 +5844,8 @@ class Hash[K, out V]
     native def compact! -> Self
     # Replaces the pairs by those of `other` and returns the builder.
     native def replace(other: Hash[K, V]) -> Self
-    # The pairs as a [Hash], leaving the builder empty: the same as [#to_h].
-    def freeze -> Hash[K, V] = to_h
-    # The pairs as a [Hash], handed over without copying: the builder is left
-    # empty, and can be filled again.
+    # A copy of the pairs as a [Hash]; the builder keeps them ([#drain]
+    # hands them over without copying).
     native def to_h -> Hash[K, V]
     # A copy of the pairs as a [Hash]; the builder keeps them.
     #
@@ -6017,16 +6010,16 @@ class Set[out T]
   # A mutable set, for building a [Set] in place.
   #
   # It keeps insertion order as [Set] does. It is not [Shareable].
-  # [#to_set] (and [#freeze]) hands the members over as a [Set] without
-  # copying and leaves the builder empty, as [Array::Builder#to_a] does;
-  # [#to_a] copies.
+  # [#drain] hands the members over as a [Set] without copying and leaves
+  # the builder empty, as [Array::Builder#drain] does; [#to_set] and
+  # [#to_a] copy.
   #
   # ```
   # seen = Set::Builder[String].new
   # seen.add?("a")           # => true
   # seen.add?("a")           # => false
   # seen << "b"
-  # seen.to_set              # => Set["a", "b"]
+  # seen.drain               # => Set["a", "b"]
   # seen.empty?              # => true
   # ```
   class Builder[T]
@@ -6064,9 +6057,6 @@ class Set[out T]
     native def keep_if(&: (T) -> Object) -> Self
     # The number of members: the same as [#size].
     native def length -> Int
-    # The members as a [Set], leaving the builder empty: the same as
-    # [#to_set].
-    def freeze -> Set[T] = to_set
     # Adds `value`, unless it is a member already, and returns the builder.
     native def <<(value: T) -> Self
     # Adds `value`, unless it is a member already, and returns the builder:
@@ -6093,8 +6083,8 @@ class Set[out T]
     # b.size                   # => 0
     # ```
     native def drain -> Set[T]
-    # The members as a [Set], handed over without copying: the builder is left
-    # empty, and can be filled again.
+    # A copy of the members as a [Set]; the builder keeps them ([#drain]
+    # hands them over without copying).
     native override def to_set -> Set[T]
     # A copy of the members as an array, in insertion order; the builder keeps
     # them.
@@ -6660,7 +6650,7 @@ enum Result[T, E]
       in Err(error:) then return Result::Err[Array[T], E].new(error)
       end
     end
-    Result::Ok[Array[T], E].new(values.to_a)
+    Result::Ok[Array[T], E].new(values.drain)
   end
 
   # The values and the errors of `results`, each in order.
@@ -6678,7 +6668,7 @@ enum Result[T, E]
       in Err(error:) then errors << error
       end
     end
-    [values.to_a, errors.to_a]
+    [values.drain, errors.drain]
   end
 
   # Whether it is an [Ok].
@@ -7845,7 +7835,7 @@ module Signal
   def self.list -> Hash[String, Int]
     out = Hash::Builder[String, Int].new
     names.each { |n| out[n] = number(n) || 0 }
-    out.to_h
+    out.drain
   end
 
   # Runs `handler` whenever the signal `name` (`:TERM`, `"SIGTERM"`)

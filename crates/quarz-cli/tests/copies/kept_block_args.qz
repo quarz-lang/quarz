@@ -26,7 +26,7 @@ s.each { |r| n += r.push(0).size }
 
 pairs = Hash::Builder[Int, Int].new
 200.times { |i| pairs[i] = i }
-pairs.to_h.each { |pair| n += pair.push(0).size }
+pairs.drain.each { |pair| n += pair.push(0).size }
 
 text = "ab\n" * 200
 text.each_line { |l| n += (l + "!").size }

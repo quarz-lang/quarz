@@ -161,7 +161,7 @@ class ResultTest < Test::Case
     assert_equal(5, e.or_else { |s| Result[Int, Nil].ok(5) }.unwrap)
     seen = Array::Builder[String].new
     e.on_ok { |x| seen << "ok" }.on_err { |s| seen << s }
-    assert_equal(["no"], seen.to_a)
+    assert_equal(["no"], seen.drain)
   end
 
   def test_bridges

@@ -1001,7 +1001,7 @@ class CommandLine
       end
 
       def finish
-        @lists.each { |name, values| @values = @values.put(name, values.to_a) }
+        @lists.each { |name, values| @values = @values.put(name, values.drain) }
         if !@spec.commands.empty? && !@values.key?(:__command)
           fail("missing command (one of #{@spec.commands.map { |c| c.word }.join(", ")})")
         end

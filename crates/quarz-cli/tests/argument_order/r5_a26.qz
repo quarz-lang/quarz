@@ -6,7 +6,7 @@ class S
   def keep(b: Array::Builder[Int]) -> Void
     @b = b
   end
-  def sum -> Int = @b.to_a.sum
+  def sum -> Int = @b.drain.sum
 end
 class T
   def initialize; end

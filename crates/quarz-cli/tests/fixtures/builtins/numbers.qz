@@ -8,7 +8,7 @@ p 7.5.divmod(2), -7.5.divmod(2), 7.5.divmod(2.5), 7.5.fdiv(2), 1.0.integer?
 p 1.2345.floor(2), 1.2345.ceil(2), -1.2345.truncate(2), 1234.5.floor(-2), 1.0.next_float > 1.0, 1.0.prev_float < 1.0
 steps = Array::Builder[Float].new
 1.0.step(2.0, 0.5) { |x| steps << x }
-p steps.to_a
+p steps.drain
 p Float::EPSILON, Float::MAX, Float::MIN, Float::DIG, Float::INFINITY, -Float::INFINITY
 p Math.asin(1.0).round(4), Math.acos(1.0), Math.sinh(0.0), Math.cosh(0.0), Math.tanh(0.0), Math.asinh(0.0), Math.acosh(1.0), Math.atanh(0.0), Math.log1p(0.0), Math.expm1(0.0)
 p 15.clamp(1..10), -5.clamp(1..10), 5.clamp(1..10), 5.clamp(1..), 5.clamp(..3), "m".clamp("a".."f")

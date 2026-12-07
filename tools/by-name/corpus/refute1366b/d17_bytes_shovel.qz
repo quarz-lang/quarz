@@ -46,4 +46,4 @@ p b.to_bytes.decode
 sb = String::Builder.new
 pbs(0).each { |x| sb << x }
 pbs(1).each { |x| sb << x }
-p sb.to_s
+p sb.drain
