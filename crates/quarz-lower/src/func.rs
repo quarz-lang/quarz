@@ -823,7 +823,7 @@ impl<'a> FnBuilder<'a> {
         }
         match &self.by_name {
             Some((id, n, why)) if n == name => {
-                self.by_name_category(*id, *why) == crate::by_name::ByName::DeadContext
+                self.by_name_category(*why) == crate::by_name::ByName::DeadContext
             }
             _ => false,
         }
@@ -832,10 +832,10 @@ impl<'a> FnBuilder<'a> {
     /// The category of a call by name of node `id` that its site says is
     /// `why`: a call on a dead path (its node typed `Nothing`) is that
     /// first, whatever made it by name. The one place that decides it.
-    fn by_name_category(&self, id: u32, why: crate::by_name::ByName) -> crate::by_name::ByName {
-        let dead = self.lw.dead_depth > 0
-            || (self.out.node_types.get(&id)).is_some_and(|t| t.is_nothing());
-        if dead {
+    fn by_name_category(&self, why: crate::by_name::ByName) -> crate::by_name::ByName {
+        // (Inside a dead call only: a call typed `Nothing` is one that does
+        // not return, `die(m)`, made after its receiver and arguments.)
+        if self.lw.dead_depth > 0 {
             crate::by_name::ByName::DeadContext
         } else {
             why
@@ -879,7 +879,7 @@ impl<'a> FnBuilder<'a> {
                 ..
             } => {
                 let why = match pending {
-                    Some((id, n, why)) if n == *name => self.by_name_category(id, why),
+                    Some((_, n, why)) if n == *name => self.by_name_category(why),
                     _ => ByName::Other,
                 };
                 (name.clone(), why)
@@ -3169,10 +3169,15 @@ impl<'a> FnBuilder<'a> {
             });
             return dst;
         }
-        // (A call on a dead path, its node typed `Nothing`, makes what it
-        // holds a dead context: `dead_send`. A node with no type recorded
-        // is not taken as dead: what it holds keeps its own category.)
-        let dead = (self.out.node_types.get(&e.id)).is_some_and(|t| t.is_nothing());
+        // (A call whose receiver is on a dead path, typed `Nothing`, or
+        // `&.` on `Nil`, is never made: it and what it holds are a dead
+        // context, `dead_send`. Not a call typed `Nothing` itself, which
+        // does not return but is made (`die(m)`); a node with no type
+        // recorded is not taken as dead either. What follows an argument
+        // typed `Nothing` is not lowered: `emit` stops at a dead block.)
+        let recv = (call.recv.as_ref()).and_then(|r| self.out.node_types.get(&r.id));
+        let dead = recv.is_some_and(|t| t.is_nothing())
+            || (call.safe_nav && recv.is_some_and(|t| *t == self.world.nil()));
         if dead {
             self.lw.dead_depth += 1;
             let r = self.call_inner(e, call);

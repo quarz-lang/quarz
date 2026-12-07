@@ -1,0 +1,58 @@
+# #1333: a call typed `Nothing` does not return but is made, after its
+# receiver and arguments: it is no dead path (only a receiver typed
+# `Nothing`, `&.` on `Nil`, or inside such a call is). `-> Nothing`
+# functions and methods (on a union receiver too) with a by-name kind in
+# their arguments, `x.m(raise ..)`, `raise(..).m`, `f(g, raise .., h)`.
+class Ma
+  def initialize; end
+  def hi -> String = "ma"
+  def die(s: String) -> Nothing = raise "Ma.die " + s
+end
+class Mb
+  def initialize; end
+  def hi -> String = "mb"
+  def die(s: String) -> Nothing = raise "Mb.die " + s
+end
+def die(s: String) -> Nothing = raise "die " + s
+def g -> String
+  puts "g ran"
+  "g"
+end
+def h -> String
+  puts "h ran"
+  "h"
+end
+def f(a: String, b: String, c: String) -> String = a + b + c
+def pu(i: Int) -> Array[Ma] | Array[Mb] = i > 0 ? [Mb.new] : [Ma.new]
+def pk(i: Int) -> Ma | Mb = i > 0 ? Mb.new : Ma.new
+# a `-> Nothing` function and method with a by-name kind in their arguments
+begin
+  die(pu(0).map(&:hi).join + pu(1).map(&:hi).join)
+rescue => e
+  puts e.message
+end
+[0, 1].each do |i|
+  begin
+    pk(i).die(pu(i).map(&:hi).join)
+  rescue => e
+    puts e.message
+  end
+end
+# `x.m(raise "a")`, `raise("a").m`
+begin
+  puts pk(0).hi + (raise "a1")
+rescue => e
+  puts e.message
+end
+begin
+  (raise "a2").hi
+rescue => e
+  puts e.message
+end
+# `f(g(), raise("a"), h())`: g runs, h does not
+begin
+  puts f(g, (raise "a3"), h)
+rescue => e
+  puts e.message
+end
+puts "end"
