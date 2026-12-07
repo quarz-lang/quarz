@@ -91,6 +91,32 @@ class ArrayUpdateTest < Test::Case
     assert_equal(0, b.size)
   end
 
+  # `drain` hands each builder's contents over and leaves it empty and
+  # reusable (#1571).
+  def test_builder_drain
+    a = Array::Builder[Int].new.push(1, 2)
+    assert_equal([1, 2], a.drain)
+    assert_equal(0, a.size)
+    a << 3
+    assert_equal([3], a.drain)
+    h = Hash::Builder[String, Int].new
+    h["x"] = 1
+    assert_equal({"x" => 1}, h.drain)
+    assert_equal(0, h.size)
+    s = Set::Builder[Int].new
+    s << 1
+    assert_equal(Set[1], s.drain)
+    assert_equal(0, s.size)
+    t = String::Builder.new
+    t << "ab"
+    assert_equal("ab", t.drain)
+    assert_equal(0, t.size)
+    y = Bytes::Builder.new
+    y << b"ab"
+    assert_equal(b"ab", y.drain)
+    assert_equal(0, y.size)
+  end
+
   def test_persistent_updates
     xs = [1, 2, 3]
     ys = xs.push(4)
