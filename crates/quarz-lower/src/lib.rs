@@ -255,6 +255,10 @@ pub struct Lowerer {
     /// arguments and blocks, nested functions included): every call by
     /// name there is a dead context (#1333's count).
     pub(crate) dead_depth: u32,
+    /// The receivers of the dead calls `dead_depth` counts, innermost
+    /// last: a receiver is evaluated before its call, so it is lowered
+    /// outside that call's depth (`FnBuilder::expr`).
+    pub(crate) dead_recvs: Vec<u32>,
     /// Where each class's declared fields live (see `layout`).
     pub(crate) layouts: Vec<layout::Layout>,
     /// The prelude's methods are lowered only once something lowered may

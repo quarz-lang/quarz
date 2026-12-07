@@ -820,6 +820,7 @@ fn inline_into(
                                         CallKind::Method(_)
                                         | CallKind::Send(_)
                                         | CallKind::Refused(_)
+                                        | CallKind::Dead(_)
                                         | CallKind::Function(_),
                                     recv: recv @ None,
                                     ..

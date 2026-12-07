@@ -3880,6 +3880,7 @@ impl<B: Builder> Gen<'_, B> {
                     CallKind::Method(m) => (L::CALL_METHOD, *m, 0, ""),
                     CallKind::Send(n) => (L::CALL_SEND, 0, 0, n),
                     CallKind::Refused(n) => (L::CALL_REFUSED, 0, 0, n),
+                    CallKind::Dead(n) => (L::CALL_DEAD, 0, 0, n),
                     CallKind::Construct { class, init } => {
                         (L::CALL_CONSTRUCT, *class, opt(*init), "")
                     }
