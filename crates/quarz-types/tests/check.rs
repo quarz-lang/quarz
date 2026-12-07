@@ -11079,7 +11079,7 @@ fn an_implementation_is_at_least_as_visible_as_its_requirement() {
     // superclass's, a protected one. As visible, or a requirement itself
     // private, is accepted.
     let m = "module M\n  abstract def who -> Int\nend\n";
-    let why = "an implementation is at least as visible as the requirement it implements";
+    let why = "a method is at least as visible as the requirement it implements";
     err(
         &format!("{m}class C\n  include M\n  private def who -> Int = 4\nend\nputs C.new.who"),
         "`C#who` is private but implements `M#who`, which is public",
@@ -11119,6 +11119,84 @@ fn a_class_method_implementation_is_at_least_as_visible_as_its_requirement() {
         "{n}class C\n  include N\n  def self.who -> Int = 4\nend\nputs C.who"
     ));
     ok("module N\n  private abstract def self.who -> Int\nend\nclass C\n  include N\n  private def self.who -> Int = 4\nend\nputs 1");
+}
+
+#[test]
+fn an_override_is_at_least_as_visible_as_what_it_replaces() {
+    // #1578 (decided 2026-12-07, option 1): the matrix side (instance,
+    // class) x what is replaced (a superclass's method with a body, an
+    // abstract class's requirement, a module's default, a module's
+    // requirement) x the pair of visibilities (replaced, overrider).
+    // Expected from the rule: refused when the overrider is less visible
+    // (public > protected > private), "replaces" a method with a body,
+    // "implements" an abstract one; accepted when as visible or wider.
+    // Skipped, each a cell below: an instance `initialize` (exempt: reached
+    // only through `new`); an extension's own method over the class's own
+    // (bound statically, not a pair); `Type[P]`'s `new` (refused at the
+    // call whatever the constructor).
+    let vis = [
+        ("public", ""),
+        ("protected", "protected "),
+        ("private", "private "),
+    ];
+    let rank = |v: &str| match v {
+        "public" => 2,
+        "protected" => 1,
+        _ => 0,
+    };
+    for side in ["", "self."] {
+        let sep = if side.is_empty() { "#" } else { "." };
+        for (pn, pv) in vis {
+            for (cn, cv) in vis {
+                let kinds = [
+                    (
+                        format!("class A\n  {pv}def {side}x -> Int = 1\nend\nclass C < A\n  {cv}override def {side}x -> Int = 4\nend\nputs 0"),
+                        "replaces",
+                        "A",
+                    ),
+                    (
+                        format!("abstract class A\n  {pv}abstract def {side}x -> Int\nend\nclass C < A\n  {cv}def {side}x -> Int = 4\nend\nputs 0"),
+                        "implements",
+                        "A",
+                    ),
+                    (
+                        format!("module M\n  {pv}def {side}x -> Int = 1\nend\nclass C\n  include M\n  {cv}override def {side}x -> Int = 4\nend\nputs 0"),
+                        "replaces",
+                        "M",
+                    ),
+                    (
+                        format!("module M\n  {pv}abstract def {side}x -> Int\nend\nclass C\n  include M\n  {cv}def {side}x -> Int = 4\nend\nputs 0"),
+                        "implements",
+                        "M",
+                    ),
+                ];
+                for (src, verb, owner) in kinds {
+                    if rank(cn) < rank(pn) {
+                        err(
+                            &src,
+                            &format!("`C{sep}x` is {cn} but {verb} `{owner}{sep}x`, which is {pn}"),
+                        );
+                    } else {
+                        ok(&src);
+                    }
+                }
+            }
+        }
+    }
+    // `Object`'s own, an inherited method meeting a requirement (at the
+    // class), a module's default put over a superclass's by an `include`
+    // (at the class), through an extension's `include` (at the extension).
+    err(
+        "class C\n  private override def to_s -> String = \"c\"\nend\nputs 0",
+        "`C#to_s` is private but replaces `Object#to_s`, which is public",
+    );
+    err("module M\n  abstract def who -> Int\nend\nclass P\n  private def who -> Int = 4\nend\nclass C < P\n  include M\nend\nputs 0", "`P#who` is private but implements `M#who`, which is public");
+    err("module M\n  private def who -> Int = 1\nend\nclass P\n  def who -> Int = 2\nend\nclass C < P\n  include M\nend\nputs 0", "`M#who` is private but replaces `P#who`, which is public");
+    err("module M\n  abstract def who -> Int\nend\nclass C\n  private def who -> Int = 4\nend\nextension C\n  include M\nend\nputs 0", "`C#who` is private but implements `M#who`, which is public");
+    // The skipped cells.
+    ok("class P\n  def initialize\n  end\nend\nclass C < P\n  private def initialize\n    super\n  end\nend\nputs C.new.class.name");
+    ok("class A\n  def x -> Int = 1\nend\nclass C < A\nend\nextension C\n  private def x -> Int = 4\nend\nputs C.new.x");
+    err("class P\n  def initialize\n  end\nend\nclass C < P\n  private def initialize\n    super\n  end\nend\nk: Type[P] = C\nputs k.new.class.name", "cannot call `new` on a `Type[");
 }
 
 #[test]
@@ -11567,7 +11645,7 @@ fn the_module_extended_last_comes_first() {
 /// it from replacing each inherited method of its name.
 #[test]
 fn override_says_a_method_replaces_an_inherited_one() {
-    ok("module Describable\n  abstract def describe -> String\nend\nclass A\n  def f(x: Int) -> Int = x\n  override def to_s -> String = \"A\"\n  override def ==(other: Object) -> Bool = true\n  override def hash -> Int = 0\n  def self.make -> Int = 1\n  def deinitialize -> Void\n  end\nend\nclass B < A\n  include Describable\n  override def f(x: Int) -> Int = x + 1\n  override def to_s -> String = \"B\"\n  override def ==(other: Object) -> Bool = false\n  private override def hash -> Int = 1\n  override def self.make -> Int = 2\n  override def self.name -> String = \"Bee\"\n  override def describe -> String = \"b\"\n  override def deinitialize -> Void\n    super\n  end\nend\nabstract class C < A\n  abstract override def f(x: Int) -> Int\nend");
+    ok("module Describable\n  abstract def describe -> String\nend\nclass A\n  def f(x: Int) -> Int = x\n  override def to_s -> String = \"A\"\n  override def ==(other: Object) -> Bool = true\n  override def hash -> Int = 0\n  def self.make -> Int = 1\n  def deinitialize -> Void\n  end\nend\nclass B < A\n  include Describable\n  override def f(x: Int) -> Int = x + 1\n  override def to_s -> String = \"B\"\n  override def ==(other: Object) -> Bool = false\n  override def hash -> Int = 1\n  override def self.make -> Int = 2\n  override def self.name -> String = \"Bee\"\n  override def describe -> String = \"b\"\n  override def deinitialize -> Void\n    super\n  end\nend\nabstract class C < A\n  abstract override def f(x: Int) -> Int\nend");
     err(
         "class A\nend\nclass B < A\n  override def g -> Int = 1\nend",
         "`override def g`, but `B` inherits no method `g` to replace",

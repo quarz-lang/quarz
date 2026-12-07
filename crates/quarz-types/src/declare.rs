@@ -1412,6 +1412,7 @@ impl<'ast> Declarer<'ast> {
         self.mark_includer_methods(&modules);
         self.check_extensions_kept_blocks();
         self.check_kept_block_pairs();
+        self.check_visibility_pairs(None);
         self.check_extensions_overrides();
         self.check_extensions_duplicates();
         self.check_extensions_deinitialize();
@@ -1965,11 +1966,6 @@ impl<'ast> Declarer<'ast> {
                         };
                         if !self.world.class_ext_impls.contains(&w) {
                             self.world.class_ext_impls.push(w);
-                        }
-                        // (At least as visible as the requirement it
-                        // implements, #1575; at the extension.)
-                        if info.is_abstract && self.narrower_than(i, m) {
-                            self.narrower_error(i, m, true, span);
                         }
                         // The extension's own methods that take an
                         // abstract requirement's calls by arity only, with
@@ -4962,33 +4958,14 @@ impl<'ast> Declarer<'ast> {
             .filter(|m| m.may_keep_block() && !(m.name == "initialize" && !m.singleton))
             .map(|m| m.id)
             .collect();
-        let table = w.override_table();
-        let mut all =
-            w.dispatch_pairs_over(&table, &w.include_overrides(), &w.class_include_overrides());
-        for (c, r, wit, ext) in w.witness_record() {
-            if let Some(wit) = wit {
-                all.push(DispatchPair {
-                    by: wit,
-                    replaced: r,
-                    class: Some(c),
-                    ext,
-                });
-            }
-        }
-        all.retain(|p| {
+        let sites = dispatch_pair_sites(w, |p| {
             let d = w.method(p.replaced);
             keeping.contains(&p.by) && d.block.is_some() && !d.may_keep_block()
         });
-        let mut keys: Vec<(MethodId, MethodId)> = all.iter().map(|p| (p.by, p.replaced)).collect();
-        keys.sort();
-        keys.dedup();
         let mut errors: Vec<(u32, Span, String)> = Vec::new();
-        for (i, d) in keys {
+        let mut at_class: HashSet<ClassId> = HashSet::default();
+        for (i, d, sites) in sites {
             let (im, dm) = (w.method(i), w.method(d));
-            let here: Vec<&DispatchPair> = all
-                .iter()
-                .filter(|p| (p.by, p.replaced) == (i, d))
-                .collect();
             let name = im
                 .block
                 .as_ref()
@@ -4997,58 +4974,123 @@ impl<'ast> Declarer<'ast> {
             let sep = |m: &MethodInfo| if m.singleton { "." } else { "#" };
             let dname = format!("{}{}{}", w.class(dm.owner).name, sep(dm), dm.name);
             let iname = format!("{}{}{}", w.class(im.owner).name, sep(im), im.name);
-            // (The override table is asked with every extension's
-            // conformance: a pair whose declaration only an extension's
-            // include brings to the method's owner is that extension's.)
-            let own =
-                (w.ancestors_with_no_extensions(im.owner).into_iter()).any(|(c, _)| c == dm.owner);
-            let by_ext: Vec<ExtensionId> = if own {
-                Vec::new()
-            } else {
-                (0..w.extensions.len() as ExtensionId)
-                    .filter(|&e| {
+            for site in sites {
+                match site {
+                    PairSite::Method => errors.push((im.file, im.span, format!("`{}` cannot keep its block (`&{name}`): `{dname}`, which it overrides, only yields to it (`&:`), and callers rely on that", im.name))),
+                    PairSite::Extension(e) => {
                         let x = &w.extensions[e as usize];
-                        w.class_is_a(im.owner, x.target)
-                            && x.includes.iter().any(|t| {
-                                matches!(t, Type::Class(m, _) if w.ancestor_ids(*m).contains(&dm.owner))
-                            })
-                    })
-                    .collect()
-            };
-            if here.iter().any(|p| p.class.is_none()) && by_ext.is_empty() {
-                {
-                    errors.push((im.file, im.span, format!("`{}` cannot keep its block (`&{name}`): `{dname}`, which it overrides, only yields to it (`&:`), and callers rely on that", im.name)));
+                        let class = w.class(x.target).name.clone();
+                        errors.push((x.file, x.span, format!("this extension makes `{iname}`, which keeps its block (`&{name}`), run for `{dname}` on `{class}`, which only yields to it (`&:`), and callers rely on that")));
+                    }
+                    PairSite::Class(c) => {
+                        if !at_class.insert(c) {
+                            continue;
+                        }
+                        let cl = w.class(c);
+                        errors.push((cl.file, cl.span, format!("`{}` gets `{dname}`, which only yields to its block (`&:`), and its implementation is `{iname}`, which keeps it (`&{name}`): callers of `{dname}` rely on that; define `{}` in `{}` without keeping the block", cl.name, dm.name, cl.name)));
+                    }
                 }
-                continue;
-            }
-            let mut exts: Vec<ExtensionId> =
-                here.iter().filter_map(|p| p.ext).chain(by_ext).collect();
-            exts.sort();
-            exts.dedup();
-            for e in exts {
-                let x = &w.extensions[e as usize];
-                {
-                    let class = w.class(x.target).name.clone();
-                    errors.push((x.file, x.span, format!("this extension makes `{iname}`, which keeps its block (`&{name}`), run for `{dname}` on `{class}`, which only yields to it (`&:`), and callers rely on that")));
-                }
-            }
-            let classes: Vec<ClassId> = here
-                .iter()
-                .filter(|p| p.ext.is_none())
-                .filter_map(|p| p.class)
-                .collect();
-            for &c in &classes {
-                let above = w
-                    .ancestor_ids(c)
-                    .into_iter()
-                    .any(|a| a != c && classes.contains(&a));
-                if above || errors.iter().any(|e| e.1 == w.class(c).span) {
-                    continue;
-                }
-                let cl = w.class(c);
-                errors.push((cl.file, cl.span, format!("`{}` gets `{dname}`, which only yields to its block (`&:`), and its implementation is `{iname}`, which keeps it (`&{name}`): callers of `{dname}` rely on that; define `{}` in `{}` without keeping the block", cl.name, dm.name, cl.name)));
             }
         }
+        for (file, span, msg) in errors {
+            let saved = std::mem::replace(&mut self.file, file);
+            self.error(msg, span);
+            self.file = saved;
+        }
+    }
+
+    /// An override is at least as visible as what it replaces (#1578,
+    /// decided 2026-12-07, option 1; #1515's decision (i) its first case):
+    /// a call typed by the replaced method's owner reaches the overrider
+    /// from outside. Over every pair of the dispatch
+    /// (`dispatch_pair_sites`): a class's own method over a superclass's
+    /// (with a body, or abstract) or a module's (a default or a
+    /// requirement), on both sides; a module's method put over a
+    /// superclass's by an `include`; an inherited method meeting a module's
+    /// requirement; an extension's conformance. Widening is allowed. Not
+    /// checked: an instance `initialize` or `deinitialize`, reached only
+    /// through `new` (a constructor's visibility is `new`'s); an
+    /// extension's own method over the class's, bound statically where the
+    /// extension is active (docs/01 §7), not a pair.
+    ///
+    /// It runs once after the declarations (`only` None) and again after a
+    /// `static` statement generated methods (`recheck_classes`, `only` the
+    /// classes it reached): then over the pairs a generated method is in,
+    /// reported at the statement (`Generated::by`). A pair is reported
+    /// once (`World::visibility_said`).
+    fn check_visibility_pairs(&mut self, only: Option<&[ClassId]>) {
+        let w = &self.world;
+        let sites = dispatch_pair_sites(w, |p| {
+            if w.visibility_said.contains(&(p.by, p.replaced)) {
+                return false;
+            }
+            if let Some(todo) = only {
+                let generated =
+                    w.method(p.by).generated.is_some() || w.method(p.replaced).generated.is_some();
+                let touched = todo.contains(&w.method(p.by).owner)
+                    || p.class.is_some_and(|c| todo.contains(&c));
+                if !(generated && touched) {
+                    return false;
+                }
+            }
+            let bm = w.method(p.by);
+            // (An extension's own method over a method of the class's own
+            // side is bound statically, not a pair; over one of a module
+            // the extension includes, it is the conformance's.)
+            let static_over = bm.extension.is_some()
+                && p.ext.is_none()
+                && p.class.is_none()
+                && (w.ancestors_with_no_extensions(bm.owner).into_iter())
+                    .any(|(c, _)| c == w.method(p.replaced).owner);
+            !static_over
+                && !(!bm.singleton && (bm.name == "initialize" || bm.name == "deinitialize"))
+                && narrower_than(w, p.by, p.replaced)
+        });
+        let mut errors: Vec<(u32, Span, String)> = Vec::new();
+        // (A method replacing several, `Object#hash` and a superclass's,
+        // is told of the nearest, in its owner's ancestors: one error at
+        // the `def`.)
+        let mut said: HashSet<MethodId> = HashSet::default();
+        let mut sites = sites;
+        sites.sort_by_key(|(i, d, _)| {
+            let near = (w.ancestor_ids(w.method(*i).owner).iter())
+                .position(|c| *c == w.method(*d).owner)
+                .unwrap_or(usize::MAX);
+            (*i, near)
+        });
+        let mut reported: Vec<(MethodId, MethodId)> = Vec::new();
+        for (i, d, sites) in sites {
+            let im = w.method(i);
+            let text = narrower_text(w, i, d);
+            reported.push((i, d));
+            let sites: Vec<PairSite> = sites
+                .into_iter()
+                .filter(|s| !matches!(s, PairSite::Method) || said.insert(i))
+                .collect();
+            for site in sites {
+                // (A generated overrider at its `static` statement; one the
+                // class wrote at its `def`, also when an extension's
+                // include makes the pair.)
+                let written = im.extension.is_none() && im.generated.is_none();
+                let (file, span) = match (&im.generated, site) {
+                    (Some(g), _) => g.by,
+                    (None, PairSite::Method) => (im.file, im.span),
+                    (None, PairSite::Extension(_)) if written => (im.file, im.span),
+                    (None, PairSite::Extension(e)) => {
+                        let x = &w.extensions[e as usize];
+                        (x.file, x.span)
+                    }
+                    (None, PairSite::Class(c)) => (w.class(c).file, w.class(c).span),
+                };
+                if !errors
+                    .iter()
+                    .any(|(f, sp, t)| *f == file && *sp == span && *t == text)
+                {
+                    errors.push((file, span, text.clone()));
+                }
+            }
+        }
+        self.world.visibility_said.extend(reported);
         for (file, span, msg) in errors {
             let saved = std::mem::replace(&mut self.file, file);
             self.error(msg, span);
@@ -5813,6 +5855,7 @@ impl<'ast> Declarer<'ast> {
             }
         }
         todo.sort_unstable();
+        let rechecked = todo.clone();
         for id in todo {
             let class = self.world.class(id);
             self.file = class.file;
@@ -5850,7 +5893,9 @@ impl<'ast> Declarer<'ast> {
         self.check_json_hooks(Some(classes));
         // (No `check_kept_block_pairs` here: a `static` statement makes no
         // class and no include, and a method it generates takes no block,
-        // docs/14 §5, so it makes no pair a method keeping its block is in.)
+        // docs/14 §5, so it makes no pair a method keeping its block is in.
+        // The visibility rule does: a generated method has one, #1578.)
+        self.check_visibility_pairs(Some(&rechecked));
     }
 
     fn check_conformance(&mut self, p: &PendingClass<'ast>) {
@@ -5971,9 +6016,6 @@ impl<'ast> Declarer<'ast> {
             // (An abstract class's requirement implemented only above its
             // declaration: the requirement, its class, the hidden method.)
             let mut hidden: Vec<(String, ClassId, MethodId)> = Vec::new();
-            // (A module's requirement implemented by a less visible method:
-            // the implementation, the requirement, #1515.)
-            let mut narrower: Vec<(MethodId, MethodId)> = Vec::new();
             // (The class's dispatch by name, the order `own_witness` walks.)
             let lookup: Vec<ClassId> = self
                 .world
@@ -6040,17 +6082,6 @@ impl<'ast> Declarer<'ast> {
                             }
                             _ => None,
                         };
-                        // (An implementation is at least as visible as the
-                        // requirement it implements: a call through the
-                        // module is checked against the requirement's
-                        // visibility, decided 2026-12-05 (i) for #1515.)
-                        if let Some(j) = witness {
-                            if self.world.class(*anc).kind == ClassKind::Module
-                                && self.narrower_than(j, *mid)
-                            {
-                                narrower.push((j, *mid));
-                            }
-                        }
                         if let Some(e) = rule_a {
                             by_extension.push((
                                 m.name.clone(),
@@ -6156,11 +6187,6 @@ impl<'ast> Declarer<'ast> {
                     class.span,
                 );
             }
-            narrower.sort();
-            narrower.dedup();
-            for (j, req) in narrower {
-                self.narrower_error(j, req, false, class.span);
-            }
             by_extension.sort();
             by_extension.dedup();
             for (name, anc, ext) in by_extension {
@@ -6249,7 +6275,6 @@ impl<'ast> Declarer<'ast> {
             let mut missing: Vec<(String, ClassId)> = Vec::new();
             let mut by_extension: Vec<(String, ClassId, String)> = Vec::new();
             let mut class_impls: Vec<(MethodId, MethodId, ClassId, Vec<Type>)> = Vec::new();
-            let mut class_narrower: Vec<(MethodId, MethodId)> = Vec::new();
             for (mid, margs) in modules {
                 let ids: Vec<MethodId> = self
                     .world
@@ -6289,24 +6314,12 @@ impl<'ast> Declarer<'ast> {
                         by_extension.push((m.name.clone(), mid, self.world.extension_label(e)));
                         continue;
                     }
-                    // (An implementation is at least as visible as the
-                    // requirement it implements, as on the instance side:
-                    // a call on the class object binds to the module's
-                    // requirement, #1575.)
-                    if runs != abs && m.is_abstract && self.narrower_than(runs, abs) {
-                        class_narrower.push((runs, abs));
-                    }
                     if runs != abs {
                         class_impls.push((runs, abs, mid, margs.clone()));
                     } else if m.is_abstract && !class.is_abstract {
                         missing.push((m.name.clone(), mid));
                     }
                 }
-            }
-            class_narrower.sort();
-            class_narrower.dedup();
-            for (j, req) in class_narrower {
-                self.narrower_error(j, req, true, class.span);
             }
             missing.sort();
             missing.dedup();
@@ -6430,43 +6443,6 @@ impl<'ast> Declarer<'ast> {
     /// class's own side, where an extension's method never is one. With a
     /// witness `before`, only one whose target comes strictly before the
     /// witness's owner in `ancestors` (`check_conformance_of`'s order rule).
-    /// Whether `imp`, implementing the requirement `req`, is less visible
-    /// than it (#1515's decision (i), on both sides).
-    fn narrower_than(&self, imp: MethodId, req: MethodId) -> bool {
-        let rank = |v: Visibility| match v {
-            Visibility::Public => 2,
-            Visibility::Protected => 1,
-            Visibility::Private => 0,
-        };
-        rank(self.world.method(imp).visibility) < rank(self.world.method(req).visibility)
-    }
-
-    /// The error for an implementation `imp` less visible than the
-    /// requirement `req` it implements, at the class (`class_side`: a class
-    /// method, written `C.m`).
-    fn narrower_error(&mut self, imp: MethodId, req: MethodId, class_side: bool, span: Span) {
-        let (jm, rm) = (self.world.method(imp), self.world.method(req));
-        let vis = |v: Visibility| match v {
-            Visibility::Public => "public",
-            Visibility::Protected => "protected",
-            Visibility::Private => "private",
-        };
-        let sep = if class_side { "." } else { "#" };
-        let (jo, ro) = (
-            self.world.class(jm.owner).name.clone(),
-            self.world.class(rm.owner).name.clone(),
-        );
-        let text = format!(
-            "`{jo}{sep}{}` is {} but implements `{ro}{sep}{}`, which is {}: an implementation is at least as visible as the requirement it implements, since a call through `{ro}` reaches it from outside (make it {} in `{jo}`)",
-            jm.name,
-            vis(jm.visibility),
-            rm.name,
-            vis(rm.visibility),
-            vis(rm.visibility),
-        );
-        self.error(text, span);
-    }
-
     fn taken_extension(
         &self,
         ancestors: &[ClassId],
@@ -8894,4 +8870,143 @@ fn type_names_any(t: &TypeExpr, names: &[&str]) -> bool {
         // (No name in these; a new variant is a compile error here.)
         K::SelfType | K::Nothing | K::Void => false,
     }
+}
+
+/// Whether `by`, run in the place of `replaced` by a dispatch, is less
+/// visible than it (public > protected > private): #1578's rule, an
+/// override is at least as visible as what it replaces (#1515's decision
+/// (i) for a module's requirement, the first case of it).
+fn narrower_than(w: &World, by: MethodId, replaced: MethodId) -> bool {
+    let rank = |v: Visibility| match v {
+        Visibility::Public => 2,
+        Visibility::Protected => 1,
+        Visibility::Private => 0,
+    };
+    rank(w.method(by).visibility) < rank(w.method(replaced).visibility)
+}
+
+/// The error for `by`, less visible than `replaced`, which it replaces (a
+/// method with a body) or implements (an abstract one).
+fn narrower_text(w: &World, by: MethodId, replaced: MethodId) -> String {
+    let (bm, rm) = (w.method(by), w.method(replaced));
+    let vis = |v: Visibility| match v {
+        Visibility::Public => "public",
+        Visibility::Protected => "protected",
+        Visibility::Private => "private",
+    };
+    let sep = |m: &MethodInfo| if m.singleton { "." } else { "#" };
+    let (bo, ro) = (&w.class(bm.owner).name, &w.class(rm.owner).name);
+    let verb = if rm.is_abstract {
+        "implements"
+    } else {
+        "replaces"
+    };
+    let what = if rm.is_abstract {
+        "the requirement it implements"
+    } else {
+        "the method it replaces"
+    };
+    format!(
+        "`{bo}{}{}` is {} but {verb} `{ro}{}{}`, which is {}: a method is at least as visible as {what}, since a call through `{ro}` reaches it from outside (make it {} in `{bo}`)",
+        sep(bm),
+        bm.name,
+        vis(bm.visibility),
+        sep(rm),
+        rm.name,
+        vis(rm.visibility),
+        vis(rm.visibility),
+    )
+}
+
+/// Where a pair of the dispatch is reported (`dispatch_pair_sites`).
+enum PairSite {
+    /// At the method `by`: the override table pairs it, its owner made it.
+    Method,
+    /// At the extension whose conformance makes it.
+    Extension(ExtensionId),
+    /// At a class that has it (and whose ancestors do not).
+    Class(ClassId),
+}
+
+/// Every pair a dynamic dispatch can put one method in the place of
+/// another by, `World::dispatch_pairs_over` (the override table, the
+/// include pairs of both sides, the class side's extension witnesses) and
+/// the witness record (an abstract method's dispatch,
+/// `World::witness_record`), those `keep` takes, each with where it is
+/// reported: at the method when the override table pairs it (its owner
+/// made it), else at the extension whose conformance it is, else at each
+/// class that has it and whose ancestors do not. The one walk of the rules
+/// over dispatch pairs (#1322's kept blocks, #1578's visibility).
+fn dispatch_pair_sites(
+    w: &World,
+    keep: impl Fn(&DispatchPair) -> bool,
+) -> Vec<(MethodId, MethodId, Vec<PairSite>)> {
+    let table = w.override_table();
+    let mut all =
+        w.dispatch_pairs_over(&table, &w.include_overrides(), &w.class_include_overrides());
+    for (c, r, wit, ext) in w.witness_record() {
+        if let Some(wit) = wit {
+            all.push(DispatchPair {
+                by: wit,
+                replaced: r,
+                class: Some(c),
+                ext,
+            });
+        }
+    }
+    all.retain(|p| keep(p));
+    let mut keys: Vec<(MethodId, MethodId)> = all.iter().map(|p| (p.by, p.replaced)).collect();
+    keys.sort();
+    keys.dedup();
+    let mut out = Vec::new();
+    for (i, d) in keys {
+        let (im, dm) = (w.method(i), w.method(d));
+        let here: Vec<&DispatchPair> = all
+            .iter()
+            .filter(|p| (p.by, p.replaced) == (i, d))
+            .collect();
+        // (The override table is asked with every extension's
+        // conformance: a pair whose declaration only an extension's
+        // include brings to the method's owner is that extension's.)
+        let own =
+            (w.ancestors_with_no_extensions(im.owner).into_iter()).any(|(c, _)| c == dm.owner);
+        let by_ext: Vec<ExtensionId> = if own {
+            Vec::new()
+        } else {
+            (0..w.extensions.len() as ExtensionId)
+                .filter(|&e| {
+                    let x = &w.extensions[e as usize];
+                    w.class_is_a(im.owner, x.target)
+                        && x.includes.iter().any(|t| {
+                            matches!(t, Type::Class(m, _) if w.ancestor_ids(*m).contains(&dm.owner))
+                        })
+                })
+                .collect()
+        };
+        if here.iter().any(|p| p.class.is_none()) && by_ext.is_empty() {
+            out.push((i, d, vec![PairSite::Method]));
+            continue;
+        }
+        let mut sites = Vec::new();
+        let mut exts: Vec<ExtensionId> = here.iter().filter_map(|p| p.ext).chain(by_ext).collect();
+        exts.sort();
+        exts.dedup();
+        sites.extend(exts.into_iter().map(PairSite::Extension));
+        let classes: Vec<ClassId> = here
+            .iter()
+            .filter(|p| p.ext.is_none())
+            .filter_map(|p| p.class)
+            .collect();
+        for &c in &classes {
+            let above = w
+                .ancestor_ids(c)
+                .into_iter()
+                .any(|a| a != c && classes.contains(&a));
+            if !above {
+                sites.push(PairSite::Class(c));
+            }
+        }
+        out.push((i, d, sites));
+    }
+    out
 }
