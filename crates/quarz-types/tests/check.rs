@@ -313,6 +313,35 @@ fn nil_safety_and_narrowing() {
 /// a` do, and an assignment in `a` narrows the variable assigned.
 /// Without an exit nothing changes.
 #[test]
+fn a_safe_navigation_type_test_may_skip_on_a_nil_receiver() {
+    // #1544: `k&.as(K)`, `k&.as?(K)` and `k&.is_a?(K)` skip the test on a
+    // nil `k`, as every `&.` form (`note_safe_nav`): the result may be
+    // nil, and `is_a?`'s false branch holds the nil `k`.
+    let k = "class K\n  @v: Int = 1\n  def initialize; end\n  def v -> Int = @v\nend\ndef mk(f: Bool) -> K? = f ? K.new : nil\nk = mk(false)\n";
+    err(
+        &format!("{k}p k&.as(K).v\n"),
+        "undefined method `v` for Nil",
+    );
+    err(
+        &format!("{k}b: Bool = k&.is_a?(K)\n"),
+        "cannot assign Bool? to `b` of type Bool",
+    );
+    err(
+        &format!("{k}if k&.is_a?(Object)\n  p 1\nelse\n  j: K = k\n  p j.v\nend\n"),
+        "cannot assign Nil to `j` of type K",
+    );
+    // What may be nil is read with `&.` again; a receiver that cannot be
+    // nil is refused as for any `&.`.
+    ok(&format!(
+        "{k}p k&.as(K)&.v, k&.as?(K)&.v\nif k&.is_a?(K)\n  p k.v\nend\n"
+    ));
+    err(
+        &format!("{k}j = K.new\np j&.is_a?(K)\n"),
+        "`&.` on a receiver that cannot be nil",
+    );
+}
+
+#[test]
 fn and_or_with_an_exit_narrow_after_them() {
     let pre = "class Foo\n  def name -> String = \"foo\"\nend\ndef maybe(n: Int) -> Foo? = n > 0 ? Foo.new : nil\n";
     for exit in ["return \"none\"", "raise ArgumentError, \"none\""] {

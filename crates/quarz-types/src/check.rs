@@ -11299,6 +11299,20 @@ impl Checker {
                         else {
                             return (t, Vec::new(), Vec::new());
                         };
+                        // (`k&.is_a?(K)`: tested on `k` not nil; a nil `k`
+                        // skips the test and is falsy, #1544.)
+                        if call.safe_nav {
+                            let nil = self.world.builtin.nil;
+                            let without = recv_ty.without_nil(nil);
+                            let (yes, no) = self.split_by_type(&without, &target);
+                            let no = if without != recv_ty {
+                                let n = self.world.nil();
+                                self.join(&no, &n)
+                            } else {
+                                no
+                            };
+                            return (t, vec![(key.clone(), yes)], vec![(key, no)]);
+                        }
                         let (yes, no) = self.split_by_type(&recv_ty, &target);
                         (t, vec![(key.clone(), yes)], vec![(key, no)])
                     }
@@ -23406,6 +23420,30 @@ impl Checker {
 
     fn check_type_test(&mut self, expr: &Expr, call: &Call, recv: &Expr) -> Type {
         let rt = self.check_expr(recv, None);
+        // `k&.as(K)`, `k&.is_a?(K)`: tested on the receiver not nil, and
+        // nil where it may be (`note_safe_nav`, as every `&.` form, #1544;
+        // the type argument evaluates nothing to skip).
+        let (rt, nil_passthrough) = if call.safe_nav && !self.resolve(&rt).is_nothing() {
+            let rt = self.resolve(&rt);
+            let may_skip = self.note_safe_nav(expr.id, expr.span, &rt);
+            let without = rt.without_nil(self.world.builtin.nil);
+            if without.is_nothing() {
+                return self.world.nil();
+            }
+            (without, may_skip)
+        } else {
+            (rt, false)
+        };
+        let t = self.check_type_test_on(expr, call, rt);
+        if nil_passthrough && !t.is_nothing() {
+            let nil = self.world.nil();
+            self.join(&t, &nil)
+        } else {
+            t
+        }
+    }
+
+    fn check_type_test_on(&mut self, expr: &Expr, call: &Call, rt: Type) -> Type {
         let Arg::Positional(arg) = &call.args[0] else {
             self.error("expected a type", call.args[0].span());
             return Type::Nothing;
