@@ -10980,6 +10980,30 @@ fn an_extension_or_class_method_in_place_of_a_modules_keeps_its_types() {
 }
 
 #[test]
+fn an_implementation_is_at_least_as_visible_as_its_requirement() {
+    // #1515 (decided 2026-12-05, (i)): a method narrower than the module's
+    // requirement it implements is an error at the class, since a call
+    // through the module reaches it from outside: the class's own, a
+    // superclass's, a protected one. As visible, or a requirement itself
+    // private, is accepted.
+    let m = "module M\n  abstract def who -> Int\nend\n";
+    let why = "an implementation is at least as visible as the requirement it implements";
+    err(
+        &format!("{m}class C\n  include M\n  private def who -> Int = 4\nend\nputs C.new.who"),
+        "`C#who` is private but implements `M#who`, which is public",
+    );
+    err(&format!("{m}class P\n  private def who -> Int = 4\nend\nclass C < P\n  include M\nend\nputs C.new.who"), "`P#who` is private but implements `M#who`, which is public");
+    err(
+        &format!("{m}class C\n  include M\n  protected def who -> Int = 4\nend\nputs C.new.who"),
+        why,
+    );
+    ok(&format!(
+        "{m}class C\n  include M\n  def who -> Int = 4\nend\nputs C.new.who"
+    ));
+    ok("module M\n  private abstract def who -> Int\n  def show -> Int = who\nend\nclass C\n  include M\n  private def who -> Int = 4\nend\nputs C.new.show");
+}
+
+#[test]
 fn an_extension_implementing_an_abstract_method_keeps_its_types_anywhere() {
     // What `ext_impl` runs for an abstract method is checked for a prelude
     // class's extension and for one in a module, active through `using`.
