@@ -5622,7 +5622,11 @@ impl Checker {
                         && self.world.derived_shareable(*aid, aargs);
                 };
                 self.decide_literals_for(*eid, aargs);
-                let resolved: Vec<Type> = aargs.iter().map(|t| self.infer.resolve(t)).collect();
+                // (At the arguments `is_subtype` asks it at: the enum's,
+                // `variant_as_enum`'s result, for a variant; one relation's
+                // two readers alike, #1569.)
+                let at = as_enum.as_deref().unwrap_or(aargs);
+                let resolved: Vec<Type> = at.iter().map(|t| self.infer.resolve(t)).collect();
                 if !self.world.keeps_shareable(*aid, &resolved, *eid) {
                     return false;
                 }
@@ -7760,13 +7764,18 @@ impl Checker {
             d => vec![d.clone()],
         };
         // (The one member that fits: two give none, as an expected type
-        // with two does.)
+        // with two does. A member fits when the variant at its arguments is
+        // the value's type or narrower, by the one relation, `is_subtype`:
+        // `variant_as_enum` alone says only that `v` is the member's
+        // variant, whatever its held arguments, #1569.)
+        let value = Type::Class(v, vargs.clone());
         let fits: Vec<Vec<Type>> = members
             .iter()
             .filter_map(|m| match m {
                 Type::Class(e, eargs) => self.world.variant_as_enum(v, &vargs, *e, eargs),
                 _ => None,
             })
+            .filter(|args| self.world.is_subtype(&Type::Class(v, args.clone()), &value))
             .collect();
         match fits.as_slice() {
             [args] => Type::Class(v, args.clone()),

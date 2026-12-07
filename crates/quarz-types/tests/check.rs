@@ -11310,6 +11310,18 @@ fn a_negative_judgment_sees_every_extension() {
 }
 
 #[test]
+fn a_variable_narrowed_to_a_variant_keeps_the_held_arguments_it_has() {
+    // #1569: a declared member's arguments are taken only where the variant
+    // at them is the value's type or narrower (`is_subtype`); k08, refused
+    // on main, is accepted, `x` staying a `Res::Ok[Bool, Int]`.
+    let res = "enum Res[T, E]\n  variant Ok(v: T)\n  variant Err(e: E)\nend\n";
+    ok(&format!("{res}def f(k: Res::Ok[Bool, Int]) -> Void\n  x: Res[Int, String] | Res::Ok[Bool, Int] = k\n  y = x\n  w: Res::Ok[Bool, Int] = x\n  p y, w\nend\nputs 0"));
+    // What the narrowing is for: a variant whose arguments are free takes
+    // the declared enum's (`Opt::None` under `Opt[Int]`).
+    ok("enum Opt[T]\n  variant Some(v: T)\n  variant None\nend\ndef g(n: Int) -> Int\n  o: Opt[Int] = Opt::None\n  case o\n  in Opt::Some(v) then v + 1\n  in Opt::None then n\n  end\nend\nputs g(3)");
+}
+
+#[test]
 fn an_extension_implementing_an_abstract_method_keeps_its_types_anywhere() {
     // What `ext_impl` runs for an abstract method is checked for a prelude
     // class's extension and for one in a module, active through `using`.

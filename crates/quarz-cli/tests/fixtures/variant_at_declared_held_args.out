@@ -1,0 +1,4 @@
+Res::Ok(v: true) true
+Res::Ok(v: false) false
+ok 7
+err no

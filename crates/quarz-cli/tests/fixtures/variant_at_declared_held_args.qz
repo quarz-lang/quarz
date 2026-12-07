@@ -1,0 +1,27 @@
+# #1569: a variable declared as a union holding an enum and a variant of
+# it, narrowed to a variant, takes a declared member's arguments only where
+# the variant at them is the value's type or narrower (`is_subtype`): a
+# `Res::Ok[Bool, Int]` assigned to `x` stays one, not `Res::Ok[Bool,
+# String]` from the member `Res[Int, String]`. Every variant arrives: an
+# `Ok` and an `Err` of the enum member, and an `Ok` of the variant member.
+enum Res[T, E]
+  variant Ok(v: T)
+  variant Err(e: E)
+end
+def from_variant(k: Res::Ok[Bool, Int]) -> String
+  x: Res[Int, String] | Res::Ok[Bool, Int] = k
+  y = x
+  w: Res::Ok[Bool, Int] = x
+  "#{y.inspect} #{w.v}"
+end
+def from_enum(r: Res[Int, String]) -> String
+  x: Res[Int, String] | Res::Ok[Bool, Int] = r
+  case x
+  in Res::Ok(v) then "ok #{v}"
+  in Res::Err(e) then "err #{e}"
+  end
+end
+puts from_variant(Res::Ok[Bool, Int].new(true))
+puts from_variant(Res::Ok[Bool, Int].new(false))
+puts from_enum(Res::Ok[Int, String].new(7))
+puts from_enum(Res::Err[Int, String].new("no"))
