@@ -201,25 +201,11 @@ pub struct Output {
     /// extension's active there: called for the piece, which otherwise
     /// takes the class's own.
     pub interp_to_s: HashMap<NodeId, Vec<(ClassId, Option<MethodId>)>>,
-    /// A compound assignment's reader and operator (`f.w += 1`: `w` and
-    /// `+`); its writer is the node's `calls` entry.
-    pub op_getters: HashMap<NodeId, MethodId>,
     /// `a != b` where an extension's `==` (with a `Bool` result) is the
     /// method `a == b` finds and the extension defines no `!=` that fits:
     /// `!(a == b)`, the node's `calls` entry being that `==` (true), or
     /// the `!=` found (false, recorded to tell the checks of a block).
     pub ne_negated: HashMap<NodeId, bool>,
-    pub op_operators: HashMap<NodeId, MethodId>,
-    /// The operators a compound assignment's checks found, each once, in
-    /// the order found, where they disagree (`op_operators` then holds
-    /// none): the lowering calls them as one native when they share one
-    /// (#1333's conflict (a), `FnBuilder::one_native`).
-    #[serde(default)]
-    pub op_operator_methods: HashMap<NodeId, Vec<MethodId>>,
-    /// A compound assignment's reader on a union receiver (`o.w += 1` on
-    /// `Cat | Dog`): its table and conflict flag, as `union_calls` and
-    /// `union_conflicts` are for a call (which hold the writer's).
-    pub op_getter_tables: HashMap<NodeId, (Vec<(Type, MethodId)>, bool)>,
     /// A compound assignment's logical call (`o.c ||= v` through the
     /// value's own `||`): its record, apart from the writer's.
     pub op_logical_calls: HashMap<NodeId, CallRecord>,
@@ -937,17 +923,7 @@ enum TableUndo {
     Refused(NodeId),
     /// A node's `Output::union_methods` before a change.
     UnionMethods(NodeId, Option<Vec<MethodId>>),
-    /// A node's `Output::op_operator_methods` before a change.
-    OpOperatorMethods(NodeId, Option<Vec<MethodId>>),
     Interp(NodeId, Option<Vec<(ClassId, Option<MethodId>)>>),
-    /// A compound assignment's reader or operator (`note_op_method`):
-    /// what the checks saw, whether it was given up, what was recorded.
-    Op(
-        (NodeId, bool),
-        Option<Option<MethodId>>,
-        bool,
-        Option<MethodId>,
-    ),
     /// A node marked in `Output::varied_types`.
     Varied(NodeId),
     /// A call's entry in `Output::block_kept_within_call` before a check
@@ -997,9 +973,6 @@ enum TableUndo {
     NodeType(NodeId, Option<Type>),
     /// An `!=`'s `Output::ne_negated` entry before a check changed it.
     NeNegated(NodeId, Option<bool>),
-    /// A compound assignment's reader record (`Output::op_getter_tables`)
-    /// before a check changed it.
-    OpGetterTable(NodeId, Option<(Vec<(Type, MethodId)>, bool)>),
     /// A class-tested table's members over the checks before a check
     /// added to them (`Checker::table_members`, #1344).
     TableMembers((NodeId, String), Option<Vec<(Type, MethodId)>>),
@@ -1413,9 +1386,6 @@ pub struct Checker {
     /// element no more (`check_expr`), so nothing that reads or writes the
     /// flow state is typed out of its order.
     kept_elements: HashMap<NodeId, Type>,
-    /// A compound assignment's reader (`false`) and operator (`true`)
-    /// found by each check, and those given up (`note_op_method`).
-    op_seen: HashMap<(NodeId, bool), Option<MethodId>>,
     /// What the checks of a block found for `a && b` / `a || b`: a type's
     /// own method, the built-in operator, and whether that was reported.
     logical_seen: HashMap<NodeId, LogicalSeen>,
@@ -1461,7 +1431,6 @@ pub struct Checker {
     recording_span: Span,
     /// `untestable_against`'s answers, per static type and module.
     untestable_memo: std::cell::RefCell<HashMap<(String, ClassId, bool), Untestable>>,
-    op_given_up: rustc_hash::FxHashSet<(NodeId, bool)>,
     /// `&:name` nodes some check of which had a class object for the
     /// receiver: found differently by another check, they cannot be called
     /// by name (whichever check came first).
@@ -1716,7 +1685,6 @@ impl Checker {
             forward_vars: None,
             op_values: Vec::new(),
             kept_elements: HashMap::default(),
-            op_seen: HashMap::default(),
             logical_seen: HashMap::default(),
             reused_files: Default::default(),
             self_class_receivers: Default::default(),
@@ -1730,7 +1698,6 @@ impl Checker {
             repl_unit: None,
             recording_span: Span::empty(0),
             untestable_memo: Default::default(),
-            op_given_up: Default::default(),
             symbol_on_class_object: Default::default(),
             world,
             diagnostics: Vec::new(),
@@ -3720,26 +3687,6 @@ impl Checker {
                         None => self.out.union_calls.remove(&id),
                     };
                 }
-                TableUndo::Op(key, seen, given_up, recorded) => {
-                    match seen {
-                        Some(f) => self.op_seen.insert(key, f),
-                        None => self.op_seen.remove(&key),
-                    };
-                    if given_up {
-                        self.op_given_up.insert(key);
-                    } else {
-                        self.op_given_up.remove(&key);
-                    }
-                    let map = if key.1 {
-                        &mut self.out.op_operators
-                    } else {
-                        &mut self.out.op_getters
-                    };
-                    match recorded {
-                        Some(m) => map.insert(key.0, m),
-                        None => map.remove(&key.0),
-                    };
-                }
                 TableUndo::SafeNav(id, before) => {
                     match before {
                         Some(e) => self.safe_nav_never.insert(id, e),
@@ -3893,12 +3840,6 @@ impl Checker {
                         None => self.not_members.remove(&id),
                     };
                 }
-                TableUndo::OpGetterTable(id, t) => {
-                    match t {
-                        Some(t) => self.out.op_getter_tables.insert(id, t),
-                        None => self.out.op_getter_tables.remove(&id),
-                    };
-                }
                 TableUndo::OpLogicalCall(id, t) => {
                     match t {
                         Some(t) => self.out.op_logical_calls.insert(id, t),
@@ -3918,12 +3859,6 @@ impl Checker {
                     match ms {
                         Some(ms) => self.out.union_methods.insert(id, ms),
                         None => self.out.union_methods.remove(&id),
-                    };
-                }
-                TableUndo::OpOperatorMethods(id, ms) => {
-                    match ms {
-                        Some(ms) => self.out.op_operator_methods.insert(id, ms),
-                        None => self.out.op_operator_methods.remove(&id),
                     };
                 }
                 TableUndo::Interp(id, t) => {
@@ -6814,6 +6749,21 @@ impl Checker {
     /// receiver type `t` (`note_union_table`): a class a run-time test
     /// tells, or a type parameter (tested by the class whose method it
     /// found).
+    /// A call `id` in a block checked once per type: its method recorded
+    /// by the receiver type this check saw (`note_union_table`, whose
+    /// rules judge it: #1450, #1507's clause), a type parameter's included
+    /// (`union_testable`). The one place a call's per-type entry is made:
+    /// a written call, a compound assignment's writer and operator.
+    fn note_block_call(&mut self, id: NodeId, rt: &Type, span: Span) {
+        if self.env.blocks.is_empty() || !self.union_testable(rt) {
+            return;
+        }
+        if let Some(CallTarget::Method { method }) = self.out.calls.get(&id) {
+            let m = *method;
+            self.note_union_table(id, vec![(rt.clone(), m)], span);
+        }
+    }
+
     fn union_testable(&self, t: &Type) -> bool {
         self.test_class(t).is_some() || matches!(t, Type::Param(_))
     }
@@ -6917,41 +6867,17 @@ impl Checker {
         t
     }
 
-    /// Check a compound assignment's reader (`w` of `o.w += 1`) on the
-    /// node, whose `union_calls` record (the writer's) is set aside: its
-    /// own record from earlier checks (`Output::op_getter_tables`) is put
-    /// there for the check to merge into, and kept after it.
-    fn check_op_reader(&mut self, expr: &Expr, getter: &Call) -> Type {
-        let id = expr.id;
-        let before = self.out.op_getter_tables.remove(&id);
-        self.table_journal
-            .push(TableUndo::OpGetterTable(id, before.clone()));
-        if let Some((table, conflict)) = before {
-            self.restore_union_record(id, ((!table.is_empty()).then_some(table), conflict));
-        }
-        let t = self.check_call_with_types(expr, getter, None, true);
-        let (table, conflict) = self.take_union_record(id);
-        if table.is_some() || conflict {
-            self.out
-                .op_getter_tables
-                .insert(id, (table.unwrap_or_default(), conflict));
-        }
-        self.note_op_getter(id, expr.span);
-        t
-    }
-
-    /// A compound assignment's reader, resolved just now (a union's
-    /// members answering differently are chosen by the receiver's class,
-    /// `Output::op_getter_tables`).
-    fn note_op_getter(&mut self, id: NodeId, span: Span) {
-        let found = match self.out.calls.get(&id) {
-            Some(CallTarget::Method { method }) => Some(*method),
-            _ => None,
+    /// Check a compound assignment's reader (`w` of `o.w += 1`, `o[i]` of
+    /// `o[i] += 1`) as a call of its own, on its node (`reader_id`, #1517):
+    /// recorded as any call is (its method, its table on a union), which
+    /// the lowering makes as any call.
+    fn check_op_reader(&mut self, expr: &Expr, getter: &Call, reader_id: NodeId) -> Type {
+        let reader = Expr {
+            id: reader_id,
+            span: expr.span,
+            kind: ExprKind::Call(Box::new(getter.clone())),
         };
-        self.note_op_method(id, false, found, span);
-        self.out.calls.remove(&id);
-        self.journal_union(id);
-        self.out.union_calls.remove(&id);
+        self.check_call_with_types(&reader, getter, None, true)
     }
 
     /// The writer's union record of a compound assignment's node, set
@@ -6973,73 +6899,6 @@ impl Checker {
         }
         if saved.1 {
             self.out.union_conflicts.insert(id);
-        }
-    }
-
-    /// Record a compound assignment's reader (`operator` false) or
-    /// operator: given up (called by name) when a check finds none or
-    /// another check (of a block, once per type) found another.
-    fn note_op_method(&mut self, id: NodeId, operator: bool, found: Option<MethodId>, span: Span) {
-        let key = (id, operator);
-        let recorded = if operator {
-            self.out.op_operators.get(&id).copied()
-        } else {
-            self.out.op_getters.get(&id).copied()
-        };
-        self.table_journal.push(TableUndo::Op(
-            key,
-            self.op_seen.get(&key).copied(),
-            self.op_given_up.contains(&key),
-            recorded,
-        ));
-        // Two checks found an extension's method and another: by name the
-        // extension's is not found (as `ambiguous_call`).
-        if let (Some(Some(before)), Some(now)) = (self.op_seen.get(&key).copied(), found) {
-            let (b, n) = (self.world.method(before), self.world.method(now));
-            // (User overloads, of one class or a class and its ancestor:
-            // the first a lookup finds.)
-            let related = b.owner == n.owner
-                || self.world.class_is_a(b.owner, n.owner)
-                || self.world.class_is_a(n.owner, b.owner);
-            let wrong = b.extension.is_some()
-                || n.extension.is_some()
-                || (related && !b.is_native && !n.is_native);
-            if before != now && wrong {
-                let name = self.world.method(now).name.clone();
-                let (wb, wn) = (self.method_label(before), self.method_label(now));
-                let d = Diagnostic::error(
-                    format!(
-                        "cannot tell at run time which `{name}` to call: {wb} or {wn} (give the value one type first)"
-                    ),
-                    span,
-                );
-                self.ambiguous
-                    .push((self.env.file, AmbiguousKey::Node(id), d));
-            }
-        }
-        // (An operator's methods over the checks, journaled: what the
-        // lowering reads when they disagree, `op_operator_methods`.)
-        if let (true, Some(m)) = (operator, found) {
-            let before = self.out.op_operator_methods.get(&id).cloned();
-            if before.as_ref().is_none_or(|b| !b.contains(&m)) {
-                self.table_journal
-                    .push(TableUndo::OpOperatorMethods(id, before.clone()));
-                let mut ms = before.unwrap_or_default();
-                ms.push(m);
-                self.out.op_operator_methods.insert(id, ms);
-            }
-        }
-        let map = if operator {
-            &mut self.out.op_operators
-        } else {
-            &mut self.out.op_getters
-        };
-        let disagree = self.op_seen.insert(key, found).is_some_and(|f| f != found);
-        if disagree || found.is_none() || self.op_given_up.contains(&key) {
-            map.remove(&id);
-            self.op_given_up.insert(key);
-        } else if let Some(m) = found {
-            map.insert(id, m);
         }
     }
 
@@ -9849,7 +9708,13 @@ impl Checker {
             Yield(args) => self.check_yield(expr, args),
             Super { args, block } => self.check_super(expr, args.as_deref(), block.as_deref()),
             Assign { target, value } => self.check_assign(expr, target, value, expected),
-            OpAssign { target, op, value } => self.check_op_assign(expr, target, *op, value),
+            OpAssign {
+                target,
+                op,
+                value,
+                reader_id,
+                op_id,
+            } => self.check_op_assign(expr, target, *op, value, (*reader_id, *op_id)),
             MultiAssign { targets, value } => self.check_multi_assign(expr, targets, value),
             TypedDecl { name, ty, value } => self.check_typed_decl(expr, name, ty.as_ref(), value),
             And(a, b) => {
@@ -12344,13 +12209,18 @@ impl Checker {
         }
     }
 
+    /// `ids`: the nodes of its reader and of its operator, each checked
+    /// and recorded as a call of its own (#1517); the writer is the
+    /// expression's own node.
     fn check_op_assign(
         &mut self,
         expr: &Expr,
         target: &LValue,
         op: OpAssign,
         value: &Expr,
+        ids: (NodeId, NodeId),
     ) -> Type {
+        let (reader_id, op_id) = ids;
         self.refuse_index_block(target);
         // `o&.w += 1` on an `o` that may be nil: nil then.
         let mut safe_nil = false;
@@ -12450,9 +12320,7 @@ impl Checker {
                 let saved_values = on
                     .as_ref()
                     .map(|(_, t)| std::mem::replace(&mut self.op_values, vec![t.clone()]));
-                let saved = self.take_union_record(expr.id);
-                let t = self.check_op_reader(expr, &getter);
-                self.restore_union_record(expr.id, saved);
+                let t = self.check_op_reader(expr, &getter, reader_id);
                 if let Some(v) = saved_values {
                     self.op_values = v;
                 }
@@ -12469,10 +12337,7 @@ impl Checker {
                     has_parens: true,
                     type_args: vec![],
                 };
-                let saved = self.take_union_record(expr.id);
-                let t = self.check_op_reader(expr, &getter);
-                self.restore_union_record(expr.id, saved);
-                t
+                self.check_op_reader(expr, &getter, reader_id)
             }
             LValue::Const(name) => {
                 self.error(format!("cannot reassign constant `{name}`"), expr.span);
@@ -12527,22 +12392,22 @@ impl Checker {
             _ => {
                 let name = op.as_str().trim_end_matches('=').to_string();
                 let vt = self.check_expr(value, None);
-                self.out.calls.remove(&expr.id);
-                let t = self.check_operator_call(expr, &current, &name, &vt, value);
-                let found = match self.out.calls.get(&expr.id) {
-                    Some(CallTarget::Method { method }) => Some(*method),
-                    _ => None,
+                // The operator, a call of its own on its node (#1517).
+                let operator = Expr {
+                    id: op_id,
+                    span: expr.span,
+                    kind: ExprKind::Nil,
                 };
-                self.note_op_method(expr.id, true, found, expr.span);
-                // A variable's operator in a block checked once per type: by
-                // the type each check saw (the node's table is free, which
-                // an attribute's or an index's writer takes).
-                if let (Some(m), LValue::Local { .. } | LValue::IVar(_)) = (found, target) {
-                    let ct = self.resolve(&current);
-                    if !self.env.blocks.is_empty() && self.test_class(&ct).is_some() {
-                        self.note_union_table(expr.id, vec![(ct, m)], expr.span);
-                    }
-                }
+                let t = self.check_operator_call(&operator, &current, &name, &vt, value);
+                // In a block checked once per type, by the type each check
+                // saw (the reader's result for an attribute or an index:
+                // `k.v += 1` with `k: A | B` of `Int` and `Float` readers),
+                // as any call's: a type parameter's check judged too.
+                let ct = self.resolve(&current);
+                self.note_block_call(op_id, &ct, expr.span);
+                // (Its result, by node, as a call's: checks that give it
+                // different types mark it varied.)
+                self.record(op_id, &t);
                 t
             }
         };
@@ -12702,12 +12567,7 @@ impl Checker {
         self.check_call_on(expr, &call, rt, implicit_self, None);
         self.op_values = saved;
         // In a block checked once per type, as a call's (`check_call`).
-        if !self.env.blocks.is_empty() && self.union_testable(rt) {
-            if let Some(CallTarget::Method { method }) = self.out.calls.get(&expr.id) {
-                let m = *method;
-                self.note_union_table(expr.id, vec![(rt.clone(), m)], expr.span);
-            }
-        }
+        self.note_block_call(expr.id, rt, expr.span);
     }
 
     /// Type of `lhs <op> rhs` given the operand types (for compound
@@ -13551,12 +13411,7 @@ impl Checker {
         // In a block, checked again for each type of what it is given: a
         // call may resolve differently each time (`union_calls`).
         let rt = self.resolve(&recv_ty);
-        if !self.env.blocks.is_empty() && self.union_testable(&rt) {
-            if let Some(CallTarget::Method { method }) = self.out.calls.get(&expr.id) {
-                let m = *method;
-                self.note_union_table(expr.id, vec![(rt, m)], expr.span);
-            }
-        }
+        self.note_block_call(expr.id, &rt, expr.span);
         if nil_passthrough {
             let nil = self.world.nil();
             self.join(&result, &nil)

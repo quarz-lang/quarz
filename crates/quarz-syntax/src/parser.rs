@@ -1264,12 +1264,17 @@ impl<'src> Parser<'src> {
                 self.skip_newlines();
                 let value = self.parse_expr()?;
                 let span = self.span_from(start);
+                let reader_id = self.next_id;
+                let op_id = self.next_id + 1;
+                self.next_id += 2;
                 Ok(self.node(
                     span,
                     ExprKind::OpAssign {
                         target: Box::new(target),
                         op,
                         value: Box::new(value),
+                        reader_id,
+                        op_id,
                     },
                 ))
             }

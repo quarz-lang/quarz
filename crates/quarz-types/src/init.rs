@@ -626,7 +626,9 @@ impl<'a> InitCheck<'a> {
                     self.set(target, st)
                 }
             },
-            ExprKind::OpAssign { target, op, value } => {
+            ExprKind::OpAssign {
+                target, op, value, ..
+            } => {
                 let st = match &**target {
                     LValue::IVar(name) => self.expr(
                         &Expr {

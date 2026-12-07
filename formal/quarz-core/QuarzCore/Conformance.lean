@@ -1597,7 +1597,12 @@ partial def nodeKinds : Json → List (Nat × String)
     (match (kvs.get? "id").bind (·.getNat?.toOption), kvs.get? "kind" with
       | some i, some (.obj ks) => (ks.toList.head?.map fun (k, _) => (i, k)).toList
       | some i, some (.str k) => [(i, k)]
-      | _, _ => []) ++ kvs.toList.flatMap fun (_, v) => nodeKinds v
+      | _, _ => []) ++
+    -- (A compound assignment's reader's and operator's call nodes, format
+    -- 15, quarz#1517: the compound assignment's.)
+    ((["reader_id", "op_id"].filterMap fun f => (kvs.get? f).bind (·.getNat?.toOption)).map
+      (·, "OpAssign")) ++
+    kvs.toList.flatMap fun (_, v) => nodeKinds v
   | .arr xs => xs.toList.flatMap nodeKinds
   | _ => []
 
@@ -2132,17 +2137,29 @@ partial def expr (T : Tables) (e : Json) : CM Expr := do
     | "OrOr" => pure (wr (.or rd value))
     | "AndAnd" => pure (wr (.and rd value))
     | _ =>
-      let target ← match T.calls.getObjVal? (toString id) with
+      -- The operator is a call of its own, on the node's `op_id` (format
+      -- 15, quarz#1517): its records are under that id, not the node's.
+      let opId ← match v.getObjVal? "op_id" with
+        | .ok n => nat n
+        | .error _ => throw "a tree without the op-assign's operator node"
+      let target ← match T.calls.getObjVal? (toString opId) with
         | .ok t => pure t
         | .error _ => throw "an op-assign not resolved"
       unless (← str (← field target "t")) == "method" do throw "an op-assign not to a method"
       -- (On a union receiver, by a table or by name: out of range.)
-      if T.unionConflicts.contains (.num id) then throw "an op-assign on a union receiver, by name"
-      if let .ok (.arr tbl) := T.unionCalls.getObjVal? (toString id) then
+      if T.unionConflicts.contains (.num opId) then throw "an op-assign on a union receiver, by name"
+      if let .ok (.arr tbl) := T.unionCalls.getObjVal? (toString opId) then
         let mids ← tbl.toList.mapM fun e => do nat (← field e "method")
         if mids.eraseDups.length > 1 then throw "an op-assign on a union receiver"
       let m ← T.method (← nat (← field target "method"))
       let name ← str (← field m "name")
+      -- (The record under `op_id` is this operator's: a method of its
+      -- name. The model's typing of a built-in does not read the name.)
+      let opName := match op with
+        | "Plus" => "+" | "Minus" => "-" | "Star" => "*" | "StarStar" => "**"
+        | "Slash" => "/" | "Percent" => "%" | "Shl" => "<<" | "Shr" => ">>"
+        | "Amp" => "&" | "Pipe" => "|" | "Caret" => "^" | _ => ""
+      unless name == opName do throw "an op-assign whose operator is another method"
       let mname ← T.modelName m
       if (← field m "native") == .bool true then
         if (← nat (← field m "owner")) == (← T.arrayInfo).1 then throw "an op-assign of an array"

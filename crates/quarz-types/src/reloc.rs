@@ -199,11 +199,6 @@ impl Remap for Output {
                 method(m, x);
             }
         });
-        values(&mut self.op_operator_methods, |ms| {
-            for x in ms {
-                method(m, x);
-            }
-        });
         values(&mut self.union_calls, |t| {
             for (ty, x) in t {
                 ty.remap(m);
@@ -219,12 +214,6 @@ impl Remap for Output {
                 method(m, x);
             }
         });
-        values(&mut self.op_getter_tables, |(t, _)| {
-            for (ty, x) in t {
-                ty.remap(m);
-                method(m, x);
-            }
-        });
         values(&mut self.interp_to_s, |t| {
             for (c, x) in t {
                 class(m, c);
@@ -233,8 +222,6 @@ impl Remap for Output {
                 }
             }
         });
-        values(&mut self.op_getters, |x| method(m, x));
-        values(&mut self.op_operators, |x| method(m, x));
         let old = std::mem::take(&mut self.self_slots);
         for (mut k, v) in old {
             k.remap(m);

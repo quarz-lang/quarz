@@ -458,6 +458,12 @@ fn definite_initialization() {
         "cannot assign String | Int to `n` of type String",
     );
     ok("x: String? = nil\ny: Int | String = 1\nx ||= (y = \"s\"; \"t\")\nn: String = y\n");
+    // Through `&.` too, with the reader and the operator calls of their
+    // own (#1517).
+    err(
+        "class K\n  var @v: Int = 0\n  def initialize; end\n  def v -> Int = @v\n  def v=(x: Int) -> Int\n    @v = x\n  end\nend\ndef mk(f: Bool) -> K? = f ? K.new : nil\nk = mk(false)\ny: Int | String = 1\nk&.v ||= (y = \"s\"; 1)\nn: String = y\n",
+        "cannot assign String | Int to `n` of type String",
+    );
     // Nor narrows nor declares for sure (#1521): after `k&.m(...)` the state
     // is the join of the one before its arguments and the one after them.
     let k = "class K\n  def initialize; end\n  def m(b: String) -> Int = 2\n  def n(b: Int) -> Int = 3\nend\ndef mk(f: Bool) -> K? = f ? K.new : nil\nk = mk(false)\n";
@@ -8668,10 +8674,28 @@ fn calls_a_class_test_cannot_choose_are_errors() {
     ok("class C\n  var @n: Int = 1\n  def n -> Int = @n\n  def n=(v: Int) -> Int\n    @n = v\n  end\nend\ndef pick(i: Int) -> C? = i > 0 ? C.new : nil\nr: Int? = (pick(1)&.n += 4)\np r");
     // Always nil: nothing is read or written.
     ok("class C\n  var @n: Int = 1\n  def n -> Int = @n\n  def n=(v: Int) -> Int\n    @n = v\n  end\nend\nx = nil\nr = (x&.n += 1)\np r");
-    // A compound assignment's reader from two extensions.
+    // A compound assignment's operator in a block checked once per type,
+    // judged as any call's (`note_block_call`): a type parameter's member
+    // too, which a class test cannot tell from `Int` (#1517's review: the
+    // other member's method ran alone). A local, through an attribute, in
+    // either member order.
     err(
+        "class V\n  var @n: Int\n  def initialize(@n: Int); end\n  def n -> Int = @n\n  def +(o: Int) -> Self = self\n  override def to_s -> String = \"V#{@n}\"\nend\nclass V2 < V\nend\ndef g[T <: V](xs: Array[T] | Array[Int]) -> Void\n  xs.each do |x|\n    y = x\n    y += 1\n    puts y.to_s\n  end\nend\ng[V]([V.new(1)])\ng[V2]([V2.new(1)])\ng[V]([5])\n",
+        "cannot tell at run time which `+` to call: a value of type T may be a Int",
+    );
+    err(
+        "class V\n  var @n: Int\n  def initialize(@n: Int); end\n  def +(o: Int) -> Self = self\n  override def to_s -> String = \"V#{@n}\"\nend\ndef g[T <: V](xs: Array[Int] | Array[T]) -> Void\n  xs.each do |x|\n    y = x\n    y += 1\n    puts y.to_s\n  end\nend\ng[V]([V.new(1)])\ng[V]([5])\n",
+        "cannot tell at run time which `+` to call: a value of type T may be a Int",
+    );
+    err(
+        "class V\n  var @n: Int\n  def initialize(@n: Int); end\n  def n -> Int = @n\n  def +(o: Int) -> Self = self\n  override def to_s -> String = \"V#{@n}\"\nend\nclass Hold[T]\n  var @x: T\n  def initialize(@x: T); end\n  def x -> T = @x\n  def x=(v: T) -> T\n    @x = v\n  end\nend\ndef g[T <: V](xs: Array[Hold[T]] | Array[Hold[Int]]) -> Void\n  xs.each do |h|\n    h.x += 1\n    puts h.x.to_s\n  end\nend\ndef g2[T <: V](xs: Array[Hold[Int]] | Array[Hold[T]]) -> Void\n  xs.each do |h|\n    h.x += 1\n    puts h.x.to_s\n  end\nend\ng[V]([Hold[V].new(V.new(1))])\ng[V]([Hold[Int].new(1)])\ng2[V]([Hold[V].new(V.new(1))])\ng2[V]([Hold[Int].new(1)])\n",
+        "cannot tell at run time which `+` to call: a value of type T may be a Int",
+    );
+    // A compound assignment's reader from two extensions: a call of its
+    // own with a table by the receiver's class (#1517), as `o.w` alone is;
+    // it was refused when the reader was kept aside and called by name.
+    ok(
         "class A\nend\nclass B\nend\nextension A\n  def w -> Int = 1\n  def w=(x: Int) -> Int = x\nend\nextension B\n  def w -> Int = 2\n  def w=(x: Int) -> Int = x\nend\ndef pk(i: Int) -> Array[A] | Array[B] = i > 0 ? [A.new] : [B.new]\npk(1).each { |o| o.w += 1 }",
-        "cannot tell at run time which `w` to call: extension A#w or extension B#w",
     );
     // A method body first checked within a check thrown away keeps what
     // it found (its errors too).

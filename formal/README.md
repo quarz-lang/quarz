@@ -1029,7 +1029,10 @@ in.
   `x` at the type the checker gave its current value (`op_targets`, the
   tree's format 5), so its narrowing there is checked; `||=` and `&&=`
   with the model's `||` and `&&` (out of range where a program defines
-  them), another operator the method the checker resolved. `a && b`
+  them), another operator the method the checker resolved: a call of
+  its own on the node's `op_id` (format 15, quarz#1517; a tree without
+  it is out of range), whose method must be named as the operator
+  (else out of range, which a forged tree checks). `a && b`
   and `a || b` themselves are the model's too, and out of range
   likewise in a program that defines either: a class's own `&&` is a
   call taking the right operand as a block, with its own value, where

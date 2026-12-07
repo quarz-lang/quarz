@@ -1,0 +1,26 @@
+# #1517: a compound assignment's operator in a block checked once per
+# type, with a type parameter's member (`T <: V`) and a class's (`W`): each
+# value runs its own class's `+` (the table has an entry for each).
+class V
+  var @n: Int
+  def initialize(@n: Int); end
+  def +(o: Int) -> Self = self
+  override def to_s -> String = "V#{@n}"
+end
+class W
+  var @n: Int
+  def initialize(@n: Int); end
+  def +(o: Int) -> Self
+    puts "W#+ #{@n}"
+    self
+  end
+end
+def g[T <: V](xs: Array[T] | Array[W]) -> Void
+  xs.each do |x|
+    y = x
+    y += 1
+    puts y.to_s
+  end
+end
+g[V]([V.new(1)])
+g[V]([W.new(5)])

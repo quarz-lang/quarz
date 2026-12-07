@@ -46,6 +46,27 @@ fn class_id(v: &Value, name: &str) -> u64 {
         .unwrap()
 }
 
+/// Format 15 (#1517): a compound assignment's node carries its reader's
+/// and its operator's call nodes, and the operator's resolution is
+/// recorded under `op_id`, not under the node.
+#[test]
+fn a_compound_assignment_carries_its_operator_node() {
+    let (ok, _, v) = tree("opassign", "x = 1\nx += 2\np x\n");
+    assert!(ok);
+    assert_eq!(v["format"], 15);
+    let mut all = Vec::new();
+    nodes(&v["units"], &mut all);
+    let op = all
+        .iter()
+        .find_map(|(_, n)| n["kind"].get("OpAssign"))
+        .expect("an OpAssign node");
+    let op_id = op["op_id"].as_u64().expect("op_id");
+    let reader_id = op["reader_id"].as_u64().expect("reader_id");
+    assert_ne!(op_id, reader_id);
+    let call = &v["calls"][op_id.to_string()];
+    assert_eq!(call["t"], "method", "{call}");
+}
+
 #[test]
 fn a_narrowed_read_has_the_narrowed_type() {
     let (ok, _, v) = tree(
@@ -53,7 +74,7 @@ fn a_narrowed_read_has_the_narrowed_type() {
         "def f(x: Int?) -> Int\n  if x\n    x + 1\n  else\n    0\n  end\nend\np f(1)\n",
     );
     assert!(ok);
-    assert_eq!(v["format"], 14);
+    assert_eq!(v["format"], 15);
     let mut all = Vec::new();
     nodes(&v["definitions"], &mut all);
     let int = class_id(&v, "Int");
@@ -775,7 +796,7 @@ fn a_union_calls_table_is_in_the_order_it_is_tested() {
         "class P[T]\nend\nclass Q < P[Int]\nend\nclass Other\nend\nextension P[T]\n  def g -> Int = 1\nend\nextension Q\n  def g -> Int = 2\nend\nextension Other\n  def g -> Int = 3\nend\ndef f(x: Other | P[String] | Q) -> Int = x.g\nputs f(Other.new)\n",
     );
     assert!(ok, "{out}");
-    assert_eq!(v["format"], 14);
+    assert_eq!(v["format"], 15);
     let mut all = Vec::new();
     nodes(&v["definitions"], &mut all);
     let id = all
@@ -826,7 +847,7 @@ fn an_extension_says_the_module_that_declares_it() {
         "module X\n  def x -> Int = 1\nend\nclass C\nend\nextension C\n  include X\nend\nmodule Sc\n  module Y\n    def y -> Int = 2\n  end\n  extension C\n    include Y\n  end\nend\nusing Sc\nputs C.new.x + C.new.y\n",
     );
     assert!(ok, "{out}");
-    assert_eq!(v["format"], 14);
+    assert_eq!(v["format"], 15);
     let class = |name: &str| {
         v["classes"]
             .as_array()
@@ -877,7 +898,7 @@ fn a_rescue_clause_has_the_classes_the_checker_resolved() {
         "class Foo < StandardError\nend\nmodule M\n  type Foo = ArgumentError\n  class C\n    def go -> Int\n      begin\n        raise ArgumentError, \"a\"\n      rescue Foo\n        1\n      end\n    end\n    def bare -> Int\n      begin\n        2\n      rescue\n        3\n      end\n    end\n  end\nend\nputs M::C.new.go\n",
     );
     assert!(ok, "{out}");
-    assert_eq!(v["format"], 14);
+    assert_eq!(v["format"], 15);
     fn rescues<'a>(v: &'a Value, out: &mut Vec<&'a Value>) {
         match v {
             Value::Object(o) => {

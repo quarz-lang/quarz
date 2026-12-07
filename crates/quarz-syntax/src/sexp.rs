@@ -509,7 +509,9 @@ pub fn expr_to_sexp(expr: &Expr, out: &mut String) {
             o.push(' ');
             expr_to_sexp(value, o);
         }),
-        OpAssign { target, op, value } => list(out, op.as_str(), |o| {
+        OpAssign {
+            target, op, value, ..
+        } => list(out, op.as_str(), |o| {
             o.push(' ');
             lvalue(o, target);
             o.push(' ');
