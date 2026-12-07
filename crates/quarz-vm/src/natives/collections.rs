@@ -557,6 +557,9 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
     native!(m, "Array::Builder#to_a", |i, r, _| {
         Ok(Value::array(std::mem::take(&mut *ab(i, r)?.borrow_mut())))
     });
+    native!(m, "Array::Builder#drain", |i, r, _| {
+        Ok(Value::array(std::mem::take(&mut *ab(i, r)?.borrow_mut())))
+    });
     native!(m, "Array::Builder#snapshot", |i, r, _| {
         Ok(Value::array(ab(i, r)?.borrow().clone()))
     });
@@ -797,6 +800,11 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         }
         Ok(Value::Nil)
     });
+    native!(m, "Hash::Builder#drain", |i, r, _| {
+        Ok(Value::Hash(Rc::new(crate::value::HashData::from(
+            std::mem::take(&mut *write(i, hb(i, r)?)?),
+        ))))
+    });
     native!(m, "Hash::Builder#to_h", |i, r, _| {
         Ok(Value::Hash(Rc::new(crate::value::HashData::from(
             std::mem::take(&mut *write(i, hb(i, r)?)?),
@@ -932,6 +940,12 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
             rb.call(i, smallvec![x])?;
         }
         Ok(Value::Nil)
+    });
+    native!(m, "Set::Builder#drain", |i, r, _| {
+        Ok(Value::Set(Rc::new(std::mem::take(&mut *write(
+            i,
+            sb(i, r)?,
+        )?))))
     });
     native!(m, "Set::Builder#to_set", |i, r, _| {
         Ok(Value::Set(Rc::new(std::mem::take(&mut *write(

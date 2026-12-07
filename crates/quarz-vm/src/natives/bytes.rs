@@ -161,6 +161,9 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
     native!(m, "Bytes::Builder#to_bytes", |i, r, _| {
         Ok(Value::bytes(bb(i, r)?.borrow().clone()))
     });
+    native!(m, "Bytes::Builder#drain", |i, r, _| {
+        Ok(Value::bytes(std::mem::take(&mut *bb(i, r)?.borrow_mut())))
+    });
     native!(m, "Bytes::Builder#snapshot", |i, r, _| {
         Ok(Value::bytes(bb(i, r)?.borrow().clone()))
     });

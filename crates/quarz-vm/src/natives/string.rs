@@ -109,6 +109,9 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
     native!(m, "String::Builder.new", |_, _, _| {
         Ok(Value::StringBuilder(Rc::new(RefCell::new(String::new()))))
     });
+    native!(m, "String::Builder#drain", |i, r, _| {
+        Ok(Value::string(std::mem::take(&mut *sb(i, r)?.borrow_mut())))
+    });
     native!(m, "String::Builder#to_s", |i, r, _| {
         Ok(Value::string(std::mem::take(&mut *sb(i, r)?.borrow_mut())))
     });

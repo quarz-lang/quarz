@@ -2182,6 +2182,17 @@ class Bytes
     native def clear -> Self
     # The bytes held, as [Bytes]. The builder keeps them: the result is a copy.
     native def to_bytes -> Bytes
+    # The contents as [Bytes], handed over without copying: the builder is
+    # left empty and can be filled again (O(1)). [#snapshot] copies and
+    # keeps them.
+    #
+    # ```
+    # b = Bytes::Builder.new
+    # b << b"ab"
+    # b.drain                 # => b"ab"
+    # b.size                  # => 0
+    # ```
+    native def drain -> Bytes
     # A copy of the bytes held, as [Bytes]; the builder keeps them.
     native def snapshot -> Bytes
     # The literal form of the bytes held, as [Bytes#to_s].
@@ -3748,6 +3759,17 @@ class String
     # b.to_s                  # => "abc"
     # ```
     native def snapshot -> String
+    # The contents as a [String], handed over without copying: the builder is
+    # left empty and can be filled again (O(1)). [#snapshot] copies and
+    # keeps them.
+    #
+    # ```
+    # b = String::Builder.new
+    # b << "ab"
+    # b.drain                 # => "ab"
+    # b.size                  # => 0
+    # ```
+    native def drain -> String
     # The contents, handed over as [to_s] does: the builder is left empty.
     def freeze -> String = to_s
     # The number of characters.
@@ -5487,6 +5509,16 @@ class Array[out T]
     # b.size       # => 2
     # ```
     native def snapshot -> Array[T]
+    # The contents as an immutable array, handed over without copying: the builder is
+    # left empty and can be filled again (O(1)). [#snapshot] copies and
+    # keeps them.
+    #
+    # ```
+    # b = Array::Builder[Int].new.push(1, 2)
+    # b.drain   # => [1, 2]
+    # b.size    # => 0
+    # ```
+    native def drain -> Array[T]
     # The elements' [inspect] in brackets, as [Array#to_s].
     native override def to_s -> String
     # The elements' [inspect] in brackets, as [Array#inspect].
@@ -5831,6 +5863,17 @@ class Hash[K, out V]
     # b.size                   # => 1
     # ```
     native def snapshot -> Hash[K, V]
+    # The contents as a [Hash], handed over without copying: the builder is
+    # left empty and can be filled again (O(1)). [#snapshot] copies and
+    # keeps them.
+    #
+    # ```
+    # b = Hash::Builder[Symbol, Int].new
+    # b[:a] = 1
+    # b.drain                  # => {a: 1}
+    # b.size                   # => 0
+    # ```
+    native def drain -> Hash[K, V]
     # The literal form of the pairs, as [Hash#inspect].
     native override def to_s -> String
     # The literal form of the pairs, as [Hash#inspect].
@@ -6040,6 +6083,16 @@ class Set[out T]
     native def empty? -> Bool
     # Calls the block with each member, in insertion order.
     native def each(&: (T) -> Void) -> Void
+    # The members as a [Set], handed over without copying: the builder is
+    # left empty and can be filled again (O(1)).
+    #
+    # ```
+    # b = Set::Builder[Int].new
+    # b << 1
+    # b.drain                  # => Set[1]
+    # b.size                   # => 0
+    # ```
+    native def drain -> Set[T]
     # The members as a [Set], handed over without copying: the builder is left
     # empty, and can be filled again.
     native override def to_set -> Set[T]

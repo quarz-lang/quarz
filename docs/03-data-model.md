@@ -82,7 +82,7 @@ str = String.build { |b| b << "x" * 3; b << "y" }
 ```
 
 - Builders have almost the same API as Ruby's mutable `Array`/`Hash`/`String` (`<<`, `[]=`, `push`, `pop`, `sort!`, `map!`, `delete`, `clear`, `concat`…). Destructive methods return `self`. Their `!` methods are the destructive ones, seen by every alias of the builder; `!` on an immutable value rebinds the variable instead.
-- `to_a`/`to_h`/`to_s`/`freeze` extract the immutable value in O(1): they hand the contents over and leave the Builder empty, ready to be filled again. If you only want to peek repeatedly, use `snapshot` (an O(n) copy).
+- `to_a`/`to_h`/`to_s`/`freeze` extract the immutable value in O(1): they hand the contents over and leave the Builder empty, ready to be filled again. If you only want to peek repeatedly, use `snapshot` (an O(n) copy). `drain` hands the contents over in O(1) the same way on every builder (`Bytes::Builder` and `Set::Builder` included); the conversions will copy in a later release (#1571), so code that means a hand-over writes `drain`.
 - Builders are **not Shareable**. Sending one over a channel, capturing one in a `Task.spawn` block, putting one in an `Atom` or making one a constant are compile errors, and a class with a Builder field is not Shareable.
 - In the `Array.build { }` form, the compiler can guarantee that the Builder does not escape the block, and can optimize the allocation.
 
