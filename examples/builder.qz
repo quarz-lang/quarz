@@ -44,5 +44,5 @@ puts render([{ name: "alice", email: "a@example.com" }, { name: "bob", email: "b
 # 5. A Builder cannot be passed to another task
 buf = Array::Builder[Int].new
 # Task.spawn { buf << 1 }        # compile error: Array::Builder[Int] is not Shareable
-frozen = buf.to_a           # O(1): hands the contents over, leaving buf empty
+frozen = buf.drain          # O(1): hands the contents over, leaving buf empty (`to_a` copies)
 Task.spawn { puts frozen.size }.await

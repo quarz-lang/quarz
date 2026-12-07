@@ -5,7 +5,7 @@
 # a fresh pair (200, as on main).
 src = Hash::Builder[Int, Array[Int]].new
 200.times { |i| src[i] = [i] }
-h = src.to_h
+h = src.drain
 n = 0
 h.each { |k, v| n += v.push(k).size }
 b = Hash::Builder[Int, Array[Int]].new
@@ -13,5 +13,5 @@ b = Hash::Builder[Int, Array[Int]].new
 b.each { |k, v| n += v.push(k).size }
 pairs = Hash::Builder[Int, Int].new
 200.times { |i| pairs[i] = i }
-pairs.to_h.each { |pair| n += pair.push(0).size }
+pairs.drain.each { |pair| n += pair.push(0).size }
 p n, h.size, b.size

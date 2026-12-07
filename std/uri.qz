@@ -149,7 +149,7 @@ data URI(
     out << "?" << q if q
     f = fragment
     out << "#" << f if f
-    out.to_s
+    out.drain
   end
 
   # `#<URI http://example.com/>`, the user information written `***`
@@ -340,7 +340,7 @@ data URI(
       end
     end
     Hash.build do |out|
-      groups.each { |name, values| out[name] = values.to_a }
+      groups.each { |name, values| out[name] = values.drain }
     end
   end
 
@@ -363,7 +363,7 @@ data URI(
         out << "%" << HEX[c / 16] << HEX[c % 16]
       end
     end
-    out.to_s
+    out.drain
   end
 
   # :nodoc:

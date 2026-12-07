@@ -6,14 +6,14 @@ b = Array::Builder[Int].new
 b << 3
 b << 1
 b << 2
-p b.sort!.to_a
+p b.sort!.drain
 
 o = Array::Builder[Object].new
 o << 2
 o << "x"
 o << 1
 o.sort! { |x, y| x.to_s <=> y.to_s }
-p o.to_a
+p o.drain
 
 # Comparable only through a scoped extension, active here: its `<=>`
 # (descending) is the one `sort!` runs.
@@ -33,4 +33,4 @@ s = Array::Builder[SB].new
 s << SB.new(1)
 s << SB.new(3)
 s << SB.new(2)
-p s.sort!.to_a.map { |x| x.v }
+p s.sort!.drain.map { |x| x.v }

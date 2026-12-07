@@ -39,5 +39,5 @@ class Holder
   end
 end
 def pa(i: Int) -> Array[String] | Array[Int] = i > 0 ? ["ab"] : [7]
-pa(0).each { |x| s = "x"; s += x.to_s; acc = [x]; acc += [x]; p acc; p s; b = Array::Builder[Object].new; b << x; p b.to_a; io = "#{x}|#{x}"; p io }
-pa(1).each { |x| s = "x"; s += x.to_s; acc = [x]; acc += [x]; p acc; p s; b = Array::Builder[Object].new; b << x; p b.to_a; io = "#{x}|#{x}"; p io }
+pa(0).each { |x| s = "x"; s += x.to_s; acc = [x]; acc += [x]; p acc; p s; b = Array::Builder[Object].new; b << x; p b.drain; io = "#{x}|#{x}"; p io }
+pa(1).each { |x| s = "x"; s += x.to_s; acc = [x]; acc += [x]; p acc; p s; b = Array::Builder[Object].new; b << x; p b.drain; io = "#{x}|#{x}"; p io }

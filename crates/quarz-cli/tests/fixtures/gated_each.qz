@@ -16,7 +16,7 @@ end
 def typed(e: Enumerable[Int]) -> Array[Int]
   out = Array::Builder[Int].new
   e.each { |x| out << x }
-  out.to_a
+  out.drain
 end
 b = Bag.new
 p typed(b), b.to_a, b.map { |x| x * 10 }, b.sum

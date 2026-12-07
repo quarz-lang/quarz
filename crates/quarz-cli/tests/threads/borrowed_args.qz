@@ -19,5 +19,5 @@ ch.each do |s|
   got << s
 end
 closer.await
-xs = got.to_a
+xs = got.drain
 p xs.size, xs.sort.first, xs.uniq.size

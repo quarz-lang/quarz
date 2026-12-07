@@ -87,8 +87,39 @@ class ArrayUpdateTest < Test::Case
     b.sort!
     b[0] = 10
     b.map! { |x| x + 1 }
+    # `to_a` copies and keeps the contents; `drain` hands them over and
+    # leaves the builder empty (#1571).
     assert_equal("[11, 3, 4]", b.to_a.inspect)
+    assert_equal(3, b.size)
+    assert_equal([11, 3, 4], b.drain)
     assert_equal(0, b.size)
+  end
+
+  # The conversions copy and keep the builder's contents, as a conversion
+  # does on any other type; a second one gives the same (#1571).
+  def test_builder_conversions_keep
+    a = Array::Builder[Int].new.push(1, 2)
+    assert_equal([1, 2], a.to_a)
+    assert_equal([1, 2], a.to_a)
+    h = Hash::Builder[String, Int].new
+    h["x"] = 1
+    assert_equal({"x" => 1}, h.to_h)
+    assert_equal(1, h.size)
+    s = Set::Builder[Int].new
+    s << 1
+    assert_equal(Set[1], s.to_set)
+    assert_equal(1, s.size)
+    t = String::Builder.new
+    t << "ab"
+    assert_equal("ab", t.to_s)
+    assert_equal("ab", t.to_s)
+    # Through `Enumerable` and `Object`, the caller's builder is kept.
+    e = ->(x: Enumerable[Int]) { x.to_a }
+    assert_equal([1, 2], e.call(a))
+    assert_equal(2, a.size)
+    o = ->(x: Object) { x.to_s }
+    assert_equal("ab", o.call(t))
+    assert_equal(2, t.size)
   end
 
   # `drain` hands each builder's contents over and leaves it empty and
@@ -251,7 +282,7 @@ class CollectionEdgeTest < Test::Case
     assert_raise(ArgumentError) { _ = Array::Builder[Int].new(400_000_000_000_000_000, 0); nil }
     assert_raise(ArgumentError) { _ = [1].fill(0, 0, 400_000_000_000_000_000); nil }
     assert_equal([1, 1, 1], [1] * 3)
-    assert_equal([0, 0], Array::Builder[Int].new(2, 0).to_a)
+    assert_equal([0, 0], Array::Builder[Int].new(2, 0).drain)
   end
 
   # Slices stepped by `next` are made as they fill: a huge slice size
@@ -267,7 +298,7 @@ class CollectionEdgeTest < Test::Case
     b << 1
     assert_raise(IndexError) { b[3] = 4 }
     b[1] = 4
-    assert_equal([1, 4], b.to_a)
+    assert_equal([1, 4], b.drain)
   end
 
   # Stepped as Ruby's `String#upto`: compared as strings, digits as

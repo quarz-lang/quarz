@@ -13,7 +13,7 @@ p ["a", "B", "c", "A"].uniq(&:downcase), ["a", "B", "c", "A"].tally_by(&:downcas
 p [[1, "a"], [2, "b"]].to_h { |pair| [pair[1], pair[0]] }
 out = Array::Builder[Int].new
 [1, 2].cycle(2) { |x| out << x }
-p out.to_a
+p out.drain
 p xs.sum { |x| x * 2 }, xs.sum { |x| x * 0.5 }
 p xs.each_with_index.map { |x, i| x * i }
 p xs.map.with_index { |x, i| [i, x] }
@@ -35,11 +35,11 @@ b = Array::Builder[Int].new
 b.push(5, 3, 1, 3)
 p b.map { |x| x * 2 }, b.sum, b.min, b[1..2], b.first(2), b.last(2), b.index(1), b.join("-")
 b.sort! { |x, y| y <=> x }
-p b.to_a
+p b.drain
 b.push(5, 3, 1, 3).uniq!.sort_by! { |x| -x }
 p b.snapshot, b.rotate!.snapshot, b.fill(0, 1, 5).snapshot, b.slice!(0, 2), b.snapshot
 b.replace([1, 2, 3, 4]).delete_if(&:even?)
-p b.freeze
+p b.drain
 h = { a: 1, b: nil, c: 3 }
 p h.key?(:a), h.key?(:z), h.has_value?(3), h.values_at(:a, :z), h.compact, h.except(:a), h.slice(:a, :c, :z)
 p h.fetch_values(:a, :c), h.filter { |k, v| v }, h.delete_if { |k, v| v.nil? }
@@ -52,14 +52,14 @@ hb.each_pair { |k, v| print k, v }
 puts
 hb.select! { |k, v| v > 1 }
 hb.transform_values! { |v| v * 2 }
-p hb.snapshot, hb.key?(:x), hb.length, hb.sort_by { |k, v| -v }, hb.to_h
+p hb.snapshot, hb.key?(:x), hb.length, hb.sort_by { |k, v| -v }, hb.drain
 s = Set[1, 2, 3]
 p s.proper_subset?(Set[1, 2, 3, 4]), s <= Set[1, 2, 3], s < Set[1, 2, 3], s.disjoint?(Set[9]), s.intersect?(Set[3])
 p s.merge([4, 5]), s.add?(1), s.add?(9), s.select(&:odd?), s.reject(&:odd?), s + Set[7], Set.new([3, 3, 4])
 sb = Set::Builder[Int].new
 p sb.add?(1), sb.add?(1), sb.merge([2, 3]).subtract([1]).to_a, sb.map { |x| x * 10 }
 sb.keep_if(&:odd?)
-p sb.freeze
+p sb.drain
 r = 1..5
 p r.empty?, (5..1).empty?, (1...1).empty?, r.step(2).to_a, r.each.next, r.last(2), r.each_slice(2).to_a
 r.reverse_each { |x| print x }

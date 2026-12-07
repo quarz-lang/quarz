@@ -127,7 +127,7 @@ class HttpBodyMaxServerTest < Test::Case
         out << part
       end
       # (A status line may follow the previous body on its line.)
-      out.to_s.scan(/HTTP\/1\.1 \d{3} [^\r]*/).join("|")
+      out.drain.scan(/HTTP\/1\.1 \d{3} [^\r]*/).join("|")
     end
   end
 

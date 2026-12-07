@@ -113,7 +113,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         Ok(Value::string(std::mem::take(&mut *sb(i, r)?.borrow_mut())))
     });
     native!(m, "String::Builder#to_s", |i, r, _| {
-        Ok(Value::string(std::mem::take(&mut *sb(i, r)?.borrow_mut())))
+        Ok(Value::string(sb(i, r)?.borrow().clone()))
     });
     native!(m, "String::Builder#size", |i, r, _| {
         Ok(Value::Int(sb(i, r)?.borrow().chars().count() as i64))

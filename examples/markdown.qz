@@ -35,11 +35,11 @@ def parse(source: String) -> Array[Block]
   lang = ""
 
   flush_paragraph = -> {
-    blocks << Block::Paragraph.new(paragraph.to_a.join(" ")) unless paragraph.empty?
+    blocks << Block::Paragraph.new(paragraph.drain.join(" ")) unless paragraph.empty?
     paragraph = Array::Builder[String].new
   }
   flush_list = -> {
-    blocks << Block::List.new(items.to_a, ordered) unless items.empty?
+    blocks << Block::List.new(items.drain, ordered) unless items.empty?
     items = Array::Builder[String].new
   }
 
@@ -47,7 +47,7 @@ def parse(source: String) -> Array[Block]
     current_code = code
     if current_code
       if line.start_with?("```")
-        blocks << Block::Code.new(lang, current_code.to_a)
+        blocks << Block::Code.new(lang, current_code.drain)
         code = nil
       else
         current_code << line
@@ -88,9 +88,9 @@ def parse(source: String) -> Array[Block]
   flush_paragraph.call
   flush_list.call
   if (unterminated = code)
-    blocks << Block::Code.new(lang, unterminated.to_a)
+    blocks << Block::Code.new(lang, unterminated.drain)
   end
-  blocks.to_a
+  blocks.drain
 end
 
 def render(blocks: Array[Block]) -> String

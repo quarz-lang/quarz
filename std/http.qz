@@ -794,7 +794,7 @@ module HTTP
       end
     end
     Hash.build do |out|
-      groups.each { |name, values| out[name] = values.to_a }
+      groups.each { |name, values| out[name] = values.drain }
     end
   end
 
@@ -1052,7 +1052,7 @@ module HTTP
     out << "HTTP/1.1 #{status} #{HTTP.reason(status)}\r\n"
     headers.each { |k, v| out << "#{Headers.canonical(k)}: #{v}\r\n" }
     out << "\r\n"
-    [out.to_s, chunked]
+    [out.drain, chunked]
   end
 
   # :nodoc:
@@ -2079,7 +2079,7 @@ module HTTP
           # `/files/{p...}` matches `/files/` (an empty rest), not `/files`.
           return nil if i >= path.size
           params[name] = path.drop(i).join("/")
-          return params.to_h
+          return params.drain
         in Segment::Param(name:)
           return nil if i >= path.size || path[i].empty?
           params[name] = path[i]
@@ -2087,7 +2087,7 @@ module HTTP
           return nil if i >= path.size || path[i] != text
         end
       end
-      segments.size == path.size ? params.to_h : nil
+      segments.size == path.size ? params.drain : nil
     end
 
     # The names of its parameters, in order.
@@ -3334,7 +3334,7 @@ module HTTP
       out << "Host: #{req.host}\r\n"
       headers.each { |k, v| out << "#{Headers.canonical(k)}: #{v}\r\n" }
       out << "\r\n"
-      [out.to_s, chunked]
+      [out.drain, chunked]
     end
 
     # :nodoc:
@@ -3478,7 +3478,7 @@ module HTTP
       auth = basic(proxy_url)
       out << "Proxy-Authorization: #{auth}\r\n" if auth
       out << "\r\n"
-      sock.write(out.to_s)
+      sock.write(out.drain)
       reader = Reader.new(sock)
       line = reader.read_line(max_header_bytes)
       raise ConnectError.new("the proxy closed the connection") if line.nil?

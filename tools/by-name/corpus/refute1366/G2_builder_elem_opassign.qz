@@ -3,4 +3,4 @@ h = Hash::Builder[String, Float].new
 h["a"] = 1.5
 pk(0).each { |y| h["a"] += y }
 pk(1).each { |y| h["a"] += y }
-p h.to_h
+p h.drain
