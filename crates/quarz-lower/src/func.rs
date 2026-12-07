@@ -2219,15 +2219,10 @@ impl<'a> FnBuilder<'a> {
                     return res;
                 }
                 let dst = self.reg();
-                // A type with its own `!` is called (by name when the
+                // A type with its own `!` is called (by the table when the
                 // members of a union have different ones).
                 if let Some(CallTarget::Method { method }) = self.out.calls.get(&e.id) {
-                    let kind = if self.out.dynamic_calls.contains(&e.id) {
-                        self.note_by_name(e.id, "!", crate::by_name::ByName::Dynamic);
-                        CallKind::Send("!".to_string())
-                    } else {
-                        CallKind::Method(*method)
-                    };
+                    let kind = CallKind::Method(*method);
                     self.emit_call(
                         e.id,
                         Inst::Call {
@@ -2553,7 +2548,7 @@ impl<'a> FnBuilder<'a> {
     /// appended to the builder as it is built (no string is made, no
     /// call is dispatched); the result is the builder, as `<<`'s. Only for
     /// a call the checker resolved to `String::Builder`'s native for one
-    /// receiver type (not a union's members, `dynamic_calls` or a table):
+    /// receiver type (not a union's members' table):
     /// the receiver is then a `String::Builder`, a class of values the
     /// runtime holds itself, with no subclass, which the interpreter's
     /// `Inst::Interpolate` relies on (#1333).
@@ -2562,7 +2557,7 @@ impl<'a> FnBuilder<'a> {
         if call.safe_nav || call.block.is_some() || call.args.len() != 1 {
             return None;
         }
-        if self.dynamic_of(e.id) || self.table_of(e.id).is_some() {
+        if self.table_of(e.id).is_some() {
             return None;
         }
         let ast::Arg::Positional(arg) = &call.args[0] else {
@@ -3342,11 +3337,13 @@ impl<'a> FnBuilder<'a> {
         }
     }
 
-    fn dynamic_of(&self, id: u32) -> bool {
-        match self.record_for {
-            Some((r, rec)) if r == id => rec.dynamic,
-            _ => self.out.dynamic_calls.contains(&id),
-        }
+    /// Whether the call's table (`table_of`) holds more than one method:
+    /// the members of a union, or a block's checks, answer differently,
+    /// so `emit_call` tests the receiver's class and no shortcut for one
+    /// method is taken (#1333: never a call by name).
+    fn several_methods(&self, id: u32) -> bool {
+        self.table_of(id)
+            .is_some_and(|t| t.iter().any(|(_, m)| *m != t[0].1))
     }
 
     /// The type the checker gave node `id`, unless its checks gave it
@@ -3362,8 +3359,8 @@ impl<'a> FnBuilder<'a> {
         let Some(CallTarget::Method { method }) = self.out.calls.get(id) else {
             return false;
         };
-        // (Members of a union with different methods: by name.)
-        if self.out.dynamic_calls.contains(id) || self.varies(*id) {
+        // (Members of a union with different methods: dispatched.)
+        if self.several_methods(*id) || self.varies(*id) {
             return false;
         }
         let m = self.world.method(*method);
@@ -3447,20 +3444,14 @@ impl<'a> FnBuilder<'a> {
             a.own_block = true;
         }
         let simple = a.block.is_none() && !a.splat && a.kw_splat.is_none();
-        // The members of a union receiver have different methods: called
-        // by name (`foo`, without the `!`).
-        let dynamic = self.out.dynamic_calls.contains(&e.id);
-        let kind = if dynamic {
-            let name = call.name.trim_end_matches('!');
-            self.note_by_name(e.id, name, crate::by_name::ByName::Dynamic);
-            CallKind::Send(name.to_string())
-        } else {
-            CallKind::Method(method)
-        };
+        // The members of a union receiver have different methods: the call
+        // is dispatched by its table (`emit_call`), and not made in place.
+        let several = self.several_methods(e.id);
+        let kind = CallKind::Method(method);
         let owned = simple
             && self.world.method(method).is_native
             && !chained
-            && !dynamic
+            && !several
             && !self.varies(e.id);
         match &root.kind {
             ExprKind::Local(_) => {
@@ -4672,12 +4663,9 @@ impl<'a> FnBuilder<'a> {
         // `emit_call` tests the receiver.
         let varies = self.varies(e.id);
         let kind = match target {
-            Some(CallTarget::Method { .. }) if self.dynamic_of(e.id) => {
-                let why = self.call_by_name_why(call, crate::by_name::ByName::Dynamic);
-                self.note_by_name(e.id, &call.name, why);
-                CallKind::Send(call.name.clone())
+            Some(CallTarget::Method { method }) if varies || self.several_methods(e.id) => {
+                CallKind::Method(*method)
             }
-            Some(CallTarget::Method { method }) if varies => CallKind::Method(*method),
             // A class written by name whose class method the checker found
             // in a module an active extension brought (#580): that method,
             // with the class object as `self`, not looked up again on it.
@@ -5316,18 +5304,12 @@ impl<'a> FnBuilder<'a> {
         }
     }
 
-    /// The call `id` the checker resolved, by its method; by name when it
-    /// did not, or when a union's members answer differently (see
-    /// `emit_call`).
+    /// The call `id` the checker resolved, by its method (a union's
+    /// members answering differently are dispatched by `emit_call`'s
+    /// table); by name when it did not.
     fn resolved_kind(&mut self, id: u32, name: &str) -> CallKind {
         match self.out.calls.get(&id) {
-            Some(CallTarget::Method { method }) if !self.out.dynamic_calls.contains(&id) => {
-                CallKind::Method(*method)
-            }
-            Some(CallTarget::Method { .. }) => {
-                self.note_by_name(id, name, crate::by_name::ByName::Dynamic);
-                CallKind::Send(name.to_string())
-            }
+            Some(CallTarget::Method { method }) => CallKind::Method(*method),
             _ => {
                 self.note_by_name(id, name, crate::by_name::ByName::Unresolved);
                 CallKind::Send(name.to_string())

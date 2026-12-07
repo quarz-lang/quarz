@@ -9,9 +9,6 @@ pub enum ByName {
     /// The call is on a dead path: its node typed `Nothing` (`x && x.m`
     /// with `x` narrowed to `Nil`, a call after `raise`, `&.` on `Nil`).
     DeadContext,
-    /// A union receiver whose members answer with different methods
-    /// (`Output::dynamic_calls`).
-    Dynamic,
     /// Checks of the call (a block's, once per type) that disagree, or
     /// members a class test cannot tell apart (`Output::union_conflicts`).
     Conflict,
@@ -39,7 +36,6 @@ impl ByName {
     pub fn as_str(self) -> &'static str {
         match self {
             ByName::DeadContext => "dead-context",
-            ByName::Dynamic => "dynamic",
             ByName::Conflict => "conflict",
             ByName::Unresolved => "unresolved",
             ByName::OpReader => "op-reader",

@@ -62,7 +62,7 @@ const BARE_SUPER_HINT: &str =
     " (a bare `super` passes nothing: write `super(...)` to pass the method's arguments)";
 
 /// A call's record kept apart from its node's own (`calls`,
-/// `union_calls`, `union_conflicts`, `dynamic_calls`): a compound
+/// `union_calls`, `union_conflicts`): a compound
 /// assignment's logical call (`o.c ||= v` through the value's own `||`),
 /// whose node's record is the writer's.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -70,7 +70,6 @@ pub struct CallRecord {
     pub target: Option<CallTarget>,
     pub table: Option<Vec<(Type, MethodId)>>,
     pub conflict: bool,
-    pub dynamic: bool,
 }
 
 /// What a call expression was resolved to.
@@ -167,10 +166,6 @@ pub struct Output {
     /// (`T.() -> R`): a quoted tree counts them for `SelfRef(depth)`.
     #[serde(default)]
     pub receiver_blocks: rustc_hash::FxHashSet<NodeId>,
-    /// Calls on a union-typed receiver whose members resolve to different
-    /// methods with no common ancestor declaring the name: looked up by
-    /// name on the receiver's class at run time.
-    pub dynamic_calls: rustc_hash::FxHashSet<NodeId>,
     /// Calls on a union receiver whose members answer with different
     /// methods: each member with its method, for a test of the
     /// receiver's type that calls the right one (an extension's method,
@@ -887,8 +882,11 @@ struct LogicalSeen {
     method: Option<MethodId>,
     /// The built-in operator.
     builtin: bool,
-    /// Reported, or called by name.
+    /// Reported.
     settled: bool,
+    /// A check found a method on a left side a class test cannot tell
+    /// (no table entry for it).
+    untested: bool,
 }
 
 /// The errors reported so far (`Checker::error_mark`): each store's
@@ -6893,7 +6891,6 @@ impl Checker {
         let id = expr.id;
         let writer = self.take_union_record(id);
         let writer_call = self.out.calls.remove(&id);
-        let writer_dynamic = self.out.dynamic_calls.remove(&id);
         let before = self.out.op_logical_calls.remove(&id);
         self.table_journal
             .push(TableUndo::OpLogicalCall(id, before.clone()));
@@ -6901,9 +6898,6 @@ impl Checker {
             self.restore_union_record(id, (r.table.clone(), r.conflict));
             if let Some(t) = &r.target {
                 self.out.calls.insert(id, t.clone());
-            }
-            if r.dynamic {
-                self.out.dynamic_calls.insert(id);
             }
         }
         let t = self
@@ -6914,15 +6908,11 @@ impl Checker {
             target: self.out.calls.remove(&id),
             table,
             conflict,
-            dynamic: self.out.dynamic_calls.remove(&id),
         };
         self.out.op_logical_calls.insert(id, record);
         self.restore_union_record(id, writer);
         if let Some(c) = writer_call {
             self.out.calls.insert(id, c);
-        }
-        if writer_dynamic {
-            self.out.dynamic_calls.insert(id);
         }
         t
     }
@@ -6954,16 +6944,12 @@ impl Checker {
     /// members answering differently are chosen by the receiver's class,
     /// `Output::op_getter_tables`).
     fn note_op_getter(&mut self, id: NodeId, span: Span) {
-        let found = match (
-            self.out.calls.get(&id),
-            self.out.dynamic_calls.contains(&id),
-        ) {
-            (Some(CallTarget::Method { method }), false) => Some(*method),
+        let found = match self.out.calls.get(&id) {
+            Some(CallTarget::Method { method }) => Some(*method),
             _ => None,
         };
         self.note_op_method(id, false, found, span);
         self.out.calls.remove(&id);
-        self.out.dynamic_calls.remove(&id);
         self.journal_union(id);
         self.out.union_calls.remove(&id);
     }
@@ -12717,10 +12703,7 @@ impl Checker {
         self.op_values = saved;
         // In a block checked once per type, as a call's (`check_call`).
         if !self.env.blocks.is_empty() && self.union_testable(rt) {
-            if let (Some(CallTarget::Method { method }), false) = (
-                self.out.calls.get(&expr.id),
-                self.out.dynamic_calls.contains(&expr.id),
-            ) {
+            if let Some(CallTarget::Method { method }) = self.out.calls.get(&expr.id) {
                 let m = *method;
                 self.note_union_table(expr.id, vec![(rt.clone(), m)], expr.span);
             }
@@ -13512,17 +13495,12 @@ impl Checker {
             (recv_ty, false)
         };
 
-        // (Called by name after an earlier check of the call, on a union
-        // whose members found different methods: this check's method is
-        // still one the table must choose for its type.)
-        let dynamic_before = self.out.dynamic_calls.contains(&expr.id);
         // (What earlier checks of an `!=` recorded on its node, which a
         // check of it as `!(a == b)` starts from.)
         let ne_before = (call.name == "!=").then(|| {
             (
                 self.out.union_calls.get(&expr.id).cloned(),
                 self.out.union_conflicts.contains(&expr.id),
-                self.out.dynamic_calls.contains(&expr.id),
             )
         });
         // (Earlier checks took it as `!(a == b)`: their records are the
@@ -13530,7 +13508,6 @@ impl Checker {
         // are restored for its own check as `==`.)
         if ne_before.is_some() && self.out.ne_negated.get(&expr.id) == Some(&true) {
             self.restore_union_record(expr.id, (None, false));
-            self.out.dynamic_calls.remove(&expr.id);
         }
         let reported = self.diagnostics.len();
         // (`&.`: with a nil receiver the arguments do not run,
@@ -13575,10 +13552,7 @@ impl Checker {
         // call may resolve differently each time (`union_calls`).
         let rt = self.resolve(&recv_ty);
         if !self.env.blocks.is_empty() && self.union_testable(&rt) {
-            let dynamic = self.out.dynamic_calls.contains(&expr.id) && !dynamic_before;
-            if let (Some(CallTarget::Method { method }), false) =
-                (self.out.calls.get(&expr.id), dynamic)
-            {
+            if let Some(CallTarget::Method { method }) = self.out.calls.get(&expr.id) {
                 let m = *method;
                 self.note_union_table(expr.id, vec![(rt, m)], expr.span);
             }
@@ -13603,7 +13577,7 @@ impl Checker {
         recv_ty: &Type,
         arg: &Expr,
         result: Type,
-        records: (Option<Vec<(Type, MethodId)>>, bool, bool),
+        records: (Option<Vec<(Type, MethodId)>>, bool),
     ) -> Type {
         // (Only where an extension in scope defines an `==` of its own.)
         let any = self.world.active_extension_ids().iter().any(|e| {
@@ -13686,13 +13660,8 @@ impl Checker {
         // (The node's records as earlier checks left them: this check's
         // `!=` is replaced, theirs kept, as a block checked once per type
         // needs.)
-        let (table, conflict, dynamic) = records;
+        let (table, conflict) = records;
         self.restore_union_record(expr.id, (table, conflict));
-        if dynamic {
-            self.out.dynamic_calls.insert(expr.id);
-        } else {
-            self.out.dynamic_calls.remove(&expr.id);
-        }
         self.out.calls.remove(&expr.id);
         // (As an operator's call: on a class object with undecided
         // arguments, the `==`'s instantiation is checked, #1535.)
@@ -13718,11 +13687,6 @@ impl Checker {
             }
             return result;
         }
-        // (Never called by name: that would be `!=`, then negated.)
-        debug_assert!(
-            !self.out.dynamic_calls.contains(&expr.id)
-                || self.out.union_calls.contains_key(&expr.id)
-        );
         let eq_ty = self.resolve(&eq_ty);
         let bool_ = self.world.bool_();
         if !self.world.is_subtype(&eq_ty, &bool_) {
@@ -13784,7 +13748,6 @@ impl Checker {
         self.op_values = saved;
         self.out.union_calls.remove(&id);
         self.out.union_conflicts.remove(&id);
-        self.out.dynamic_calls.remove(&id);
         self.out.node_types.remove(&id);
         self.out.type_args.remove(&id);
         self.out.call_type_args.remove(&id);
@@ -14407,15 +14370,16 @@ impl Checker {
                             .zip(targets.iter().flatten().copied())
                             .collect();
                         self.note_union_table(expr.id, table, expr.span);
-                        match self.common_ancestor_method(&members, name, &targets) {
-                            Some(method) => {
-                                self.out
-                                    .calls
-                                    .insert(expr.id, CallTarget::Method { method });
-                            }
-                            None => {
-                                self.out.dynamic_calls.insert(expr.id);
-                            }
+                        // (The table dispatches: by the receiver's class
+                        // to each member's method, a class no check saw an
+                        // error, never a call by name, #1333. The recorded
+                        // target is a common ancestor's method where there
+                        // is one, else the last member's.)
+                        if let Some(method) = self.common_ancestor_method(&members, name, &targets)
+                        {
+                            self.out
+                                .calls
+                                .insert(expr.id, CallTarget::Method { method });
                         }
                     }
                 }
@@ -15531,14 +15495,24 @@ impl Checker {
 
     /// Record what a check of a block found for `a && b` (`method`, or
     /// the built-in operator): the built-in for one check and a method for
-    /// another is an error; two types' own methods are called by name
-    /// (an extension's is not found so: an error).
+    /// another is an error; two types' own methods are a table by the
+    /// left side's class, as any call's (#1333: never by name), or an
+    /// error where a class test cannot tell the left side (or an extension
+    /// is one of them).
     fn note_logical(&mut self, expr: &Expr, name: &str, lhs: &Type, method: Option<MethodId>) {
         let before = self.logical_seen.get(&expr.id).cloned();
         self.table_journal
             .push(TableUndo::Logical(expr.id, before.clone()));
         let mut seen = before.unwrap_or_default();
         let previous = seen.method;
+        if let (Some(m), false) = (method, self.env.blocks.is_empty()) {
+            let lt = self.resolve(lhs);
+            if self.test_class(&lt).is_some() {
+                self.note_union_table(expr.id, vec![(lt, m)], expr.span);
+            } else {
+                seen.untested = true;
+            }
+        }
         match method {
             Some(m) => seen.method = Some(m),
             None => seen.builtin = true,
@@ -15559,10 +15533,15 @@ impl Checker {
                         self.method_label(p),
                         self.method_label(m)
                     ))
+                } else if seen.untested {
+                    Some(format!(
+                        "cannot tell at run time which `{name}` to call: {} or {} (give the value one type first)",
+                        self.method_label(p),
+                        self.method_label(m)
+                    ))
                 } else {
-                    // The classes' own: found by name.
-                    self.out.dynamic_calls.insert(expr.id);
-                    seen.settled = true;
+                    // The classes' own: a table by the left side's class
+                    // (`note_union_table` above).
                     None
                 }
             } else {
