@@ -381,10 +381,6 @@ fn frame_word_is_set_before_it_is_read() {
     // `ptrs` is a compiled function's sixth stack slot (after the
     // registers, the scratch list, the activation buffer, the result
     // slot and the body pointer: gen.rs); its frame word is at 24.
-    if ir.contains("i8*") {
-        eprintln!("skipped: clang 14's typed-pointer IR");
-        return;
-    }
     let mut reads = 0;
     let mut unset = Vec::new();
     for func in ir.split("\ndefine ").skip(1) {
@@ -552,6 +548,40 @@ fn build_jobs_must_be_a_positive_number() {
         assert!(!built.status.success(), "{args:?} {envs:?} built");
         assert!(err.contains(what), "{args:?} {envs:?}: {err}");
     }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// #1580: `quarz build` needs clang 15 or later (opaque pointers, the only
+/// IR it writes): an older one is refused before anything is compiled,
+/// with the version it found, and no build directory or executable left.
+#[test]
+fn a_clang_older_than_15_is_refused() {
+    let path = fixture("control_flow.qz");
+    let dir = std::env::temp_dir().join(format!("quarz-clang14-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let fake = dir.join("clang-14");
+    fs::write(
+        &fake,
+        "#!/bin/sh\necho 'Ubuntu clang version 14.0.0-1ubuntu1.1'\necho 'Target: x86_64-pc-linux-gnu'\n",
+    )
+    .unwrap();
+    Command::new("chmod").arg("+x").arg(&fake).status().unwrap();
+    let exe = dir.join("out");
+    let built = quarz_build(&path, &exe, &[], &[("QUARZ_CLANG", fake.to_str().unwrap())]);
+    let err = String::from_utf8_lossy(&built.stderr);
+    assert!(!built.status.success(), "built with clang 14");
+    assert!(
+        err.contains("`quarz build` needs clang 15 or later")
+            && err.contains("is clang 14 (Ubuntu clang version 14.0.0-1ubuntu1.1)"),
+        "{err}"
+    );
+    let mut build_dir = exe.as_os_str().to_owned();
+    build_dir.push(".quarz-build");
+    assert!(
+        !Path::new(&build_dir).exists(),
+        "the build directory is left"
+    );
+    assert!(!exe.exists(), "an executable is left");
     let _ = fs::remove_dir_all(&dir);
 }
 
