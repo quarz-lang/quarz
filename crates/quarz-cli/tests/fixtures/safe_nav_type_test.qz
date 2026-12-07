@@ -1,0 +1,36 @@
+# #1544: `&.` on a type test (`as`, `as?`, `is_a?` with a written type)
+# skips the test on a nil receiver: its result may be nil, and `is_a?`'s
+# false branch holds the nil receiver. Each form on a nil and a non-nil
+# receiver, as a value and as a condition.
+class K
+  @v: Int = 1
+  def initialize; end
+  def v -> Int = @v
+end
+def mk(f: Bool) -> K? = f ? K.new : nil
+def forms(k: K?) -> String
+  a = k&.as(K)
+  b = k&.as?(K)
+  c = k&.is_a?(K)
+  "#{a&.v.inspect} #{b&.v.inspect} #{c.inspect}"
+end
+def cond(k: K?) -> String
+  if k&.is_a?(K)
+    "K #{k.v}"
+  else
+    "not #{k.inspect}"
+  end
+end
+def cond_unless(k: K?) -> String
+  unless k&.is_a?(Object)
+    "skipped #{k.inspect}"
+  else
+    "ran"
+  end
+end
+[false, true].each do |f|
+  puts forms(mk(f))
+  puts cond(mk(f))
+  puts cond_unless(mk(f))
+  puts(mk(f)&.is_a?(K) ? "t" : "f")
+end
