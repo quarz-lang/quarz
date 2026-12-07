@@ -313,6 +313,32 @@ fn nil_safety_and_narrowing() {
 /// a` do, and an assignment in `a` narrows the variable assigned.
 /// Without an exit nothing changes.
 #[test]
+fn a_safe_navigation_comparison_narrows_only_where_it_ran() {
+    // #1545: `c&.==(x)` and `c&.!=(x)` narrow `c` by the comparison only
+    // where the call ran; a nil `c` skips it, the condition is false, and
+    // the false branch holds the nil `c`.
+    let c = "enum Color = Red | Green\ndef pc(i: Int) -> Color? = i == 0 ? nil : Color::Red\nc = pc(0)\n";
+    err(
+        &format!("{c}if c&.!=(Color::Red)\n  puts 1\nelse\n  d: Color = c\n  p d\nend\n"),
+        "cannot assign Color::Red? to `d` of type Color",
+    );
+    err(
+        &format!("{c}unless c&.==(Color::Red)\n  d: Color = c\n  p d\nend\n"),
+        "cannot assign Color::Green? to `d` of type Color",
+    );
+    err(
+        &format!("{c}p(c&.==(Color::Red) ? 1 : (d: Color = c))\n"),
+        "cannot assign Color::Green? to `d` of type Color",
+    );
+    // Where the call ran, its facts hold of `c` not nil.
+    ok(&format!("{c}if c&.==(Color::Red)\n  d: Color::Red = c\n  p d\nend\nif c&.!=(Color::Red)\n  e: Color::Green = c\n  p e\nend\n"));
+    // Against `nil`: the false branch of `c&.!=(nil)` is the nil `c`.
+    ok(&format!(
+        "{c}if c&.!=(nil)\n  d: Color = c\n  p d\nelse\n  n: Nil = c\n  p n\nend\n"
+    ));
+}
+
+#[test]
 fn a_safe_navigation_type_test_may_skip_on_a_nil_receiver() {
     // #1544: `k&.as(K)`, `k&.as?(K)` and `k&.is_a?(K)` skip the test on a
     // nil `k`, as every `&.` form (`note_safe_nav`): the result may be

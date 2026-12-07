@@ -11316,26 +11316,28 @@ impl Checker {
                         let (yes, no) = self.split_by_type(&recv_ty, &target);
                         (t, vec![(key.clone(), yes)], vec![(key, no)])
                     }
-                    ("==", [Arg::Positional(arg)]) | ("!=", [Arg::Positional(arg)]) => {
-                        let is_nil = matches!(arg.kind, ExprKind::Nil);
-                        if !is_nil {
-                            return self.equality_facts(t, call, arg, key, &recv_ty);
-                        }
-                        // A class's own `==` may say it equals nil.
-                        if !self
-                            .expand_members(&recv_ty)
-                            .iter()
-                            .all(|m| self.equality_trusted(m))
-                        {
-                            return (t, Vec::new(), Vec::new());
-                        }
-                        let nil = self.world.nil();
-                        let without = recv_ty.without_nil(self.world.builtin.nil);
-                        if call.name == "==" {
-                            (t, vec![(key.clone(), nil)], vec![(key, without)])
+                    ("==", [Arg::Positional(arg)]) | ("!=", [Arg::Positional(arg)])
+                        if call.safe_nav =>
+                    {
+                        // `c&.!=(x)`: the comparison's facts hold of `c` not
+                        // nil where the call ran; a nil `c` skips it and the
+                        // condition is false, so the false branch holds it
+                        // too (#1545).
+                        let nil = self.world.builtin.nil;
+                        let without = recv_ty.without_nil(nil);
+                        let (t, yes, no) = self.comparison_facts(t, call, arg, key, &without);
+                        let no = if without != recv_ty {
+                            let n = self.world.nil();
+                            no.into_iter()
+                                .map(|(k, ty)| (k, self.join(&ty, &n)))
+                                .collect()
                         } else {
-                            (t, vec![(key.clone(), without)], vec![(key, nil)])
-                        }
+                            no
+                        };
+                        (t, yes, no)
+                    }
+                    ("==", [Arg::Positional(arg)]) | ("!=", [Arg::Positional(arg)]) => {
+                        self.comparison_facts(t, call, arg, key, &recv_ty)
                     }
                     _ => (t, Vec::new(), Vec::new()),
                 }
@@ -11344,6 +11346,38 @@ impl Checker {
                 let t = self.check_expr(cond, None);
                 (t, Vec::new(), Vec::new())
             }
+        }
+    }
+
+    /// The facts of `a == b` and `a != b` as a condition, `a` of type
+    /// `recv_ty`: against a `nil`, a `true`/`false` literal or a data-less
+    /// variant (`equality_facts`).
+    fn comparison_facts(
+        &mut self,
+        t: Type,
+        call: &Call,
+        arg: &Expr,
+        key: VarKey,
+        recv_ty: &Type,
+    ) -> (Type, Facts, Facts) {
+        let is_nil = matches!(arg.kind, ExprKind::Nil);
+        if !is_nil {
+            return self.equality_facts(t, call, arg, key, recv_ty);
+        }
+        // A class's own `==` may say it equals nil.
+        if !self
+            .expand_members(recv_ty)
+            .iter()
+            .all(|m| self.equality_trusted(m))
+        {
+            return (t, Vec::new(), Vec::new());
+        }
+        let nil = self.world.nil();
+        let without = recv_ty.without_nil(self.world.builtin.nil);
+        if call.name == "==" {
+            (t, vec![(key.clone(), nil)], vec![(key, without)])
+        } else {
+            (t, vec![(key.clone(), without)], vec![(key, nil)])
         }
     }
 
