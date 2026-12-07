@@ -1199,6 +1199,25 @@ fn a_read_of_a_capture_task_blocking_moved_stops() {
 /// pointed at the requirement itself (`common::lower_with_no_witness`).
 const ABSTRACT_REACHED: &str = "module Named\n  abstract def label -> String\nend\nmodule Gives\n  def label -> String = \"Gives\"\nend\nclass K\n  def initialize; end\nend\nmodule S2\n  extension K\n    include Gives\n    include Named\n  end\n  def self.n(k: K) -> Named = k\nend\ndef via(n: Named) -> String = n.label\nputs via(S2.n(K.new))\n";
 
+/// #1333: a `Dead` call (one the checker's records show is never reached)
+/// that is reached is an internal error, a compiler bug, whose backtrace
+/// names the file and line. No accepted program reaches one: the call is
+/// made `Dead` on the lowered program (`common::lower_with_dead_call`).
+const DEAD_REACHED: &str = "puts \"before\"\nputs \"said\".upcase\n";
+
+#[test]
+fn a_dead_call_reached_is_an_internal_error() {
+    let (code, err) = in_child_with("a_dead_call_reached_is_an_internal_error", "0", || {
+        common::lower_with_dead_call(DEAD_REACHED, "<main>", "upcase")
+    });
+    assert_eq!(code, Some(1), "{err}");
+    assert!(
+        err.contains("internal error: a call the checker found unreachable (`upcase`) was reached; this is a bug in the compiler: please report it with the program")
+            && err.contains("test:2:in <main>"),
+        "{err}"
+    );
+}
+
 #[test]
 fn an_abstract_method_reached_is_a_violation() {
     let (code, err) = in_child_with("an_abstract_method_reached_is_a_violation", "moves", || {
