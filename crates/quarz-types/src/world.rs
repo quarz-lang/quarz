@@ -4564,14 +4564,50 @@ impl World {
     /// unless one of its bounds holds neither (`T <: Int`). A bound that
     /// names type parameters is not decided here (`Comparable[T]` may be
     /// what `Bool` includes), so it does not rule them out.
+    ///
+    /// A negative judgment: a bound rules `nil` out only when no extension
+    /// anywhere makes `Nil` one (`may_be_of`, #1455's decision (n)).
     pub fn param_may_be_falsy(&self, id: TypeParamId) -> bool {
-        let (nil, bool_) = (self.nil(), self.bool_());
+        let (nil, bool_) = (self.builtin.nil, self.builtin.bool_);
         !self.param_bounds(id).iter().any(|b| {
             !b.mentions_any_param()
                 && !b.has_vars()
-                && !self.is_subtype(&nil, b)
-                && !self.is_subtype(&bool_, b)
+                && !self.may_be_of(nil, b)
+                && !self.may_be_of(bool_, b)
         })
+    }
+
+    /// Whether a value of `class` may be a `module` at run time under some
+    /// extension: `module` is among `runtime_ancestors(class)`, what
+    /// `RtClass::ancestors` ships (every extension's include, scoped and
+    /// conditional, wherever written). For the negative judgments only (a
+    /// test, a branch or a warning that relies on a value never being a
+    /// `module`: `&.`'s skip, a branch's truthiness, a bound's falsiness);
+    /// an accepting judgment (subtyping, assignability, a `case`'s cover,
+    /// a witness) reads the lexical conformance (`is_subtype`) and never
+    /// calls this (#1455's decision (n), 2026-12-07). An approximation
+    /// toward "may": a conditional extension counts for its class whatever
+    /// the type arguments, and a generic module whatever its arguments.
+    pub fn may_conform_anywhere(&self, class: ClassId, module: ClassId) -> bool {
+        class == module
+            || self
+                .runtime_ancestors(class)
+                .iter()
+                .any(|(c, _)| *c == module)
+    }
+
+    /// Whether a value of `class` may be of type `t` at run time, for a
+    /// negative judgment: by the subtype check, or, for a module (or a
+    /// union holding one), `may_conform_anywhere`.
+    pub fn may_be_of(&self, class: ClassId, t: &Type) -> bool {
+        self.is_subtype(&Type::class(class), t)
+            || match t {
+                Type::Class(m, _) if self.class(*m).kind == ClassKind::Module => {
+                    self.may_conform_anywhere(class, *m)
+                }
+                Type::Union(ms) => ms.iter().any(|x| self.may_be_of(class, x)),
+                _ => false,
+            }
     }
 
     /// The second disjunct of the one pairing rule (`replaces_seen`): the

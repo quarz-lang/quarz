@@ -5886,7 +5886,10 @@ impl Checker {
     /// Whether `nil` and a `Bool` may be values of `m`, a type other than
     /// `Nil`, `Bool` and a parameter (as the Lean model decides it): by
     /// the subtype check, so `Object` and a module they include
-    /// (`Shareable`) hold them, and a class does not.
+    /// (`Shareable`) hold them, and a class does not. A negative judgment
+    /// (a skipped `&.`, a dead branch): a module holds them when an
+    /// extension anywhere makes `Nil` or `Bool` one (`World::may_be_of`,
+    /// #1455's decision (n)).
     fn may_hold_falsy(&self, m: &Type) -> (bool, bool) {
         if self.world.is_nil_type(m)
             || matches!(m, Type::Class(id, _) if *id == self.world.builtin.bool_)
@@ -5895,8 +5898,8 @@ impl Checker {
             return (false, false);
         }
         (
-            self.world.is_subtype(&self.world.nil(), m),
-            self.world.is_subtype(&self.world.bool_(), m),
+            self.world.may_be_of(self.world.builtin.nil, m),
+            self.world.may_be_of(self.world.builtin.bool_, m),
         )
     }
 

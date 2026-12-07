@@ -513,6 +513,66 @@ fn a_required_files_constant_keeps_its_refusal_cold_and_warm() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A negative judgment sees another file's extension (#1455's decision
+/// (n)), with the cache on in both orders: `a.qz` alone has no extension
+/// making `Nil` an `Mo`, so its `else` is dead and unchecked; `b.qz`
+/// requires it and has one (scoped, in another module), so in that program
+/// the `else` is checked (`x` is `Nil` there) and refused. A file's key
+/// holds every loaded file's interface, its extensions included
+/// (`cache::interface`), so a result for `a.qz` alone is not reused for
+/// the program with `b.qz`, nor the other way round.
+#[test]
+fn a_negative_judgment_sees_another_files_extension_cold_and_warm() {
+    let dir = std::env::temp_dir().join(format!("quarz-any-ext-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("a.qz"),
+        "module Mo\n  def n -> Int = 1\nend\ndef f(x: Mo) -> Int = x ? 1 : x.size\nputs 0\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("b.qz"),
+        "require_relative \"a\"\nmodule Other\n  extension Nil\n    include Mo\n  end\nend\nputs 1\n",
+    )
+    .unwrap();
+    let check = |file: &str, cache: &std::path::Path| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+            .args(["check", file])
+            .current_dir(&dir)
+            .env_remove("QUARZ_NO_CACHE")
+            .env("QUARZ_CACHE_DIR", cache)
+            .output()
+            .unwrap();
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    let refused = "a.qz:4:31: error: undefined method `size` for Nil";
+    for (order, files) in [("a first", ["a.qz", "b.qz"]), ("b first", ["b.qz", "a.qz"])] {
+        let cache = dir.join(format!("cache-{}", order.replace(' ', "-")));
+        // Cold, then warm, in this order.
+        for round in ["cold", "warm"] {
+            for file in files {
+                let (ok, err) = check(file, &cache);
+                if file == "a.qz" {
+                    assert!(
+                        ok && !err.contains("`size`"),
+                        "{order}, {round}, {file}: {err}"
+                    );
+                } else {
+                    assert!(
+                        !ok && err.contains(refused),
+                        "{order}, {round}, {file}: {err}"
+                    );
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The `case … when` without `else` the checker took as covering its
 /// subject are recorded (`Output::covering_cases`, the checker's record of
 /// its own verdict, which `check --tree` prints): one that covers is in,
