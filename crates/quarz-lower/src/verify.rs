@@ -189,6 +189,7 @@ fn receiverless_reads_self(kind: &CallKind, world: &RtWorld) -> bool {
         // A call by name, `super`, `new` in a class method: on `self`.
         CallKind::Send(_)
         | CallKind::Refused(_)
+        | CallKind::Dead(_)
         | CallKind::Super(_)
         | CallKind::ConstructRecv { .. } => true,
         // These always have a receiver; were one missing, `self`.

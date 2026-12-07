@@ -262,6 +262,7 @@ op_entry!(
             L::CALL_METHOD => CallOp::Method(a),
             L::CALL_SEND => CallOp::Send(unsafe { text(name, name_len) }),
             L::CALL_REFUSED => CallOp::Refused(unsafe { text(name, name_len) }),
+            L::CALL_DEAD => CallOp::Dead(unsafe { text(name, name_len) }),
             L::CALL_CONSTRUCT => CallOp::Construct { class: a, init: opt(b) },
             L::CALL_CONSTRUCT_RECV => CallOp::ConstructRecv { class: a, init: opt(b) },
             L::CALL_PROC => CallOp::ProcCall,

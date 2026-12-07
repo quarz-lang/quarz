@@ -19,6 +19,7 @@ pub enum CallOp<'a> {
     Method(MethodId),
     Send(&'a str),
     Refused(&'a str),
+    Dead(&'a str),
     Construct {
         class: ClassId,
         init: Option<MethodId>,
@@ -42,6 +43,7 @@ impl<'a> CallOp<'a> {
             CallKind::Method(m) => CallOp::Method(*m),
             CallKind::Send(name) => CallOp::Send(name),
             CallKind::Refused(name) => CallOp::Refused(name),
+            CallKind::Dead(name) => CallOp::Dead(name),
             CallKind::Construct { class, init } => CallOp::Construct {
                 class: *class,
                 init: *init,
@@ -357,6 +359,15 @@ impl Interp {
                         "internal error: a call the checker refused (`{name}`) was made; please report"
                     ))
                 });
+            }
+            // A call the checker's records show is never reached (#1333):
+            // reaching it is a compiler bug. The error's backtrace names the
+            // file and line.
+            CallOp::Dead(name) => {
+                let _ = (recv, pos, kw, block);
+                return Err(self.err_runtime(&format!(
+                    "internal error: a call the checker found unreachable (`{name}`) was reached; this is a bug in the compiler: please report it with the program"
+                )));
             }
             CallOp::Construct { class, init } => {
                 let r = self.construct(class, init, pos, kw, block.clone());

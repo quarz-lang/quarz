@@ -418,6 +418,11 @@ pub enum CallKind {
     /// a refused program reaches one, which stops there; anywhere else it
     /// is an internal error (#1333).
     Refused(String),
+    /// A call on a path the checker's records show is never reached (its
+    /// receiver typed `Nothing`, `&.` on `Nil`, or inside such a call),
+    /// named for the message: never made. Reaching one is an internal
+    /// error, a compiler bug (#1333, #1391).
+    Dead(String),
     /// `Class.new(...)`.
     Construct {
         class: ClassId,
