@@ -11200,6 +11200,115 @@ fn an_override_is_at_least_as_visible_as_what_it_replaces() {
 }
 
 #[test]
+fn a_negative_judgment_sees_every_extension() {
+    // #1455's decision (n): a judgment that relies on a value never being a
+    // module's (`&.`'s skip, a branch the condition's truthiness makes dead,
+    // a bound's falsiness) asks whether an extension anywhere makes `Nil`
+    // or `Bool` one (`World::class_is_a_at_run_time`); acceptance stays
+    // lexical. The matrix: judgment x where the extension is (none, the
+    // same scope, another module's scoped one) x the class it includes the
+    // module into (`Nil`, `Bool`). Expected from the rule: with no
+    // extension, `&.` is refused and the dead branch, where `x` is
+    // `Nothing`, is not checked; with one anywhere, the branch is checked
+    // (`x` is `Nil` or `Bool` there, which has no `size`), and `&.` may
+    // skip when `Nil` is the class. (A user class or a generic one is never
+    // falsy: those cells are empty. A generic class's method and a `T <:
+    // Mo` bound are the generic places, below. Another file and a cog are
+    // quarz-cli's: `a_negative_judgment_sees_another_files_extension`.)
+    let module = "module Mo\n  def n -> Int = 1\nend\n";
+    let places = |class: &str| {
+        [
+            ("none", String::new()),
+            (
+                "same scope",
+                format!("extension {class}\n  include Mo\nend\n"),
+            ),
+            (
+                "another module",
+                format!("module Other\n  extension {class}\n    include Mo\n  end\nend\n"),
+            ),
+        ]
+    };
+    let branches = [
+        ("if", "def f(x: Mo) -> Int\n  if x\n    1\n  else\n    x.size\n  end\nend\n", "x"),
+        ("ternary", "def f(x: Mo) -> Int = x ? 1 : x.size\n", "x"),
+        ("until", "def f(x: Mo) -> Int\n  until x\n    return x.size\n  end\n  0\nend\n", "x"),
+        ("while", "def f(x: Mo) -> Int\n  while !x\n    return x.size\n  end\n  0\nend\n", "x"),
+        ("bound", "def f[T <: Mo](x: T) -> Int = x ? 1 : x.size\n", "T"),
+        (
+            "generic class",
+            "class Box[T]\n  def initialize(@v: T); end\n  def g(x: Mo) -> Int = x ? 1 : x.size\nend\n",
+            "x",
+        ),
+    ];
+    for class in ["Nil", "Bool"] {
+        for (place, ext) in places(class) {
+            for (judgment, body, shown) in branches {
+                let src = format!("{module}{ext}{body}puts 0");
+                let errors = diagnostics(&src);
+                let checked = errors.iter().any(|e| e.contains("undefined method `size`"));
+                if place == "none" {
+                    assert!(
+                        !checked,
+                        "{class}/{place}/{judgment}: the dead branch is checked: {errors:?}"
+                    );
+                } else {
+                    // (The lexical view names the value: `Nil` or `Bool`
+                    // where the extension is active, the module itself
+                    // elsewhere, #1586's review; `T` for a bound.)
+                    let seen = if shown == "T" {
+                        "T".to_string()
+                    } else if place == "same scope" {
+                        class.to_string()
+                    } else {
+                        "Mo".to_string()
+                    };
+                    assert!(
+                        errors
+                            .iter()
+                            .any(|e| e.contains(&format!("undefined method `size` for {seen}"))),
+                        "{class}/{place}/{judgment}: the branch is not checked: {errors:?}"
+                    );
+                }
+            }
+            let src = format!("{module}{ext}def g(x: Mo) -> Int? = x&.n\nputs 0");
+            let errors = diagnostics(&src);
+            let refused = errors
+                .iter()
+                .any(|e| e.contains("`&.` on a receiver that cannot be nil"));
+            assert_eq!(
+                refused,
+                place == "none" || class == "Bool",
+                "{class}/{place}/&.: {errors:?}"
+            );
+        }
+    }
+    // The falsy branch keeps the value as the lexical view names it, an
+    // `Mo` (#1586's review): right programs that use it as one there, or
+    // after the merge, are accepted as on main, with the extension
+    // elsewhere.
+    let elsewhere =
+        "module Other\n  extension Nil\n    include Mo\n  end\nend\ndef use(o: Mo) -> Int = o.n\n";
+    for body in [
+        "def f(o: Mo) -> Int\n  puts \"falsy\" unless o\n  use(o)\nend\n",
+        "def f(o: Mo) -> Int\n  if o\n    puts \"t\"\n  end\n  o.n\nend\n",
+        "def f(o: Mo) -> Mo\n  return o unless o\n  o\nend\n",
+        "def f(o: Mo) -> Mo = o ? o : o\n",
+        "def f(o: Mo) -> Mo | Int = o || use(o)\n",
+        "def f(o: Mo) -> Int\n  unless o\n    y: Mo = o\n    return use(y)\n  end\n  0\nend\n",
+        "def f(o: Mo) -> Mo | Int = o && 5\n",
+    ] {
+        ok(&format!("{module}{elsewhere}{body}puts 0"));
+    }
+    // An accepting judgment stays lexical: a `case` over a `Mo | Int`
+    // without a `Nil` arm is not covered because an extension elsewhere
+    // makes `Nil` an `Mo` (a `Nil` is not a value of `Mo` here).
+    ok(&format!(
+        "{module}module Other\n  extension Nil\n    include Mo\n  end\nend\ndef h(x: Mo | Int) -> Int\n  case x\n  in Int then 1\n  in Mo then 2\n  end\nend\nputs 0"
+    ));
+}
+
+#[test]
 fn an_extension_implementing_an_abstract_method_keeps_its_types_anywhere() {
     // What `ext_impl` runs for an abstract method is checked for a prelude
     // class's extension and for one in a module, active through `using`.

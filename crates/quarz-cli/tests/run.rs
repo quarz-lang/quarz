@@ -635,24 +635,19 @@ puts "jobs=#{Tool.parse(ARGV).jobs}"
     );
 }
 
-/// #1333: a call the checker's records show is never reached is lowered
-/// as a `Dead` call, never a call by name: reaching one is an internal
-/// error, a compiler bug, whose backtrace names the file and the line,
-/// interpreted and compiled alike. The one known way to reach one is
-/// #1455's hole (a module type's "falsy" branch taken as dead and left
-/// unchecked, run when `nil` conforms to the module through a scoped
-/// extension): when #1455's decision lands, this program is checked
-/// rightly and the test needs another way in, or none.
+/// #1455's decision (n): a module type's falsy branch, which `nil` reaches
+/// when a scoped extension elsewhere makes `Nil` the module, is checked
+/// (the value stays an `Mo` there) and its calls are resolved, so the
+/// program runs right, interpreted and compiled alike. (Before #1455 the
+/// branch was taken as dead and left unchecked, and #1333 lowered its call
+/// as a `Dead` call that raised an internal error when reached: this was
+/// that error's test, with #1455's shape.)
 #[test]
-fn a_call_found_unreachable_that_is_reached_is_an_internal_error() {
+fn a_module_types_falsy_branch_runs_under_a_scoped_extension() {
     let src = "module Sc\n  module Mo\n    def tag(s: String) -> String = \"tag\" + s\n  end\n  extension Nil\n    include Mo\n  end\nend\ndef f(o: Sc::Mo) -> String\n  if o\n    o.tag(\"a\")\n  else\n    o.tag(\"b\")\n  end\nend\nx: Object = nil\nif x.is_a?(Sc::Mo)\n  puts f(x)\nend\n";
-    for (status, _, err) in run_both("dead_reached", src) {
-        assert_eq!(status, Some(1), "{err}");
-        assert!(
-            err.contains("internal error: a call the checker found unreachable (`tag`) was reached; this is a bug in the compiler: please report it with the program")
-                && err.contains("dead_reached.qz:13:in main#f"),
-            "{err}"
-        );
+    for (status, out, err) in run_both("falsy_module_branch", src) {
+        assert_eq!(status, Some(0), "{err}");
+        assert_eq!(out, "tagb\n", "{err}");
     }
 }
 

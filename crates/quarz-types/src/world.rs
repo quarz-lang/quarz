@@ -4564,14 +4564,37 @@ impl World {
     /// unless one of its bounds holds neither (`T <: Int`). A bound that
     /// names type parameters is not decided here (`Comparable[T]` may be
     /// what `Bool` includes), so it does not rule them out.
+    ///
+    /// A negative judgment: a bound rules `nil` out only when no extension
+    /// anywhere makes `Nil` one (`may_be_of`, #1455's decision (n)).
     pub fn param_may_be_falsy(&self, id: TypeParamId) -> bool {
-        let (nil, bool_) = (self.nil(), self.bool_());
+        let (nil, bool_) = (self.builtin.nil, self.builtin.bool_);
         !self.param_bounds(id).iter().any(|b| {
             !b.mentions_any_param()
                 && !b.has_vars()
-                && !self.is_subtype(&nil, b)
-                && !self.is_subtype(&bool_, b)
+                && !self.may_be_of(nil, b)
+                && !self.may_be_of(bool_, b)
         })
+    }
+
+    /// Whether a value of `class` may be of type `t` at run time, for a
+    /// negative judgment (`&.`'s skip, a branch's truthiness, a bound's
+    /// falsiness; an accepting judgment reads `is_subtype` alone): by the
+    /// subtype check, or, for a module (or a union holding one), whether
+    /// the run time's view makes the class one, `class_is_a_at_run_time`
+    /// (every extension's include, what `RtClass::ancestors` ships; toward
+    /// "may": a conditional extension for its class whatever the type
+    /// arguments, a generic module whatever its arguments; #1455's
+    /// decision (n)).
+    pub fn may_be_of(&self, class: ClassId, t: &Type) -> bool {
+        self.is_subtype(&Type::class(class), t)
+            || match t {
+                Type::Class(m, _) if self.class(*m).kind == ClassKind::Module => {
+                    self.class_is_a_at_run_time(class, *m)
+                }
+                Type::Union(ms) => ms.iter().any(|x| self.may_be_of(class, x)),
+                _ => false,
+            }
     }
 
     /// The second disjunct of the one pairing rule (`replaces_seen`): the

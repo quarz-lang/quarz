@@ -750,6 +750,36 @@ fn a_cog_class_keeping_its_block_implements_no_anonymous_method_elsewhere() {
     );
 }
 
+/// #1455's decision (n): an extension in a dependency cog (its root
+/// module's body, so scoped to the cog) makes `Nil` the cog's `Mo`: in the application, a branch
+/// that would be dead if `nil` were never an `Mo` is checked (`x` stays
+/// a `Dep::Mo` there), and a `&.` on an `Mo` may skip. Acceptance stays
+/// lexical (`nil` is not an `Mo` argument in the application).
+#[test]
+fn a_negative_judgment_sees_a_dependency_cogs_extension() {
+    let w = World::new();
+    w.write(
+        "dep/Cog.toml",
+        "[cog]\nname = \"dep\"\nversion = \"0.1.0\"\n",
+    );
+    w.write(
+        "dep/src/dep.qz",
+        "module Mo\n  def n -> Int = 1\nend\nextension Nil\n  include Mo\nend\n",
+    );
+    w.commit("dep", Some("v0.1.0"));
+    w.app(
+        &format!("Dep = {{ git = \"{}\", tag = \"v0.1.0\" }}\n", w.url("dep")),
+        "def f(x: Dep::Mo) -> Int = x ? 1 : x.size\ndef g(x: Dep::Mo) -> Int? = x&.n\nputs 0\n",
+    );
+    let err = w.fails("app", &["check"]);
+    assert!(
+        err.contains("main.qz:1:36: error: undefined method `size` for Dep::Mo"),
+        "the branch: {err}"
+    );
+    assert!(!err.contains("cannot be nil"), "the `&.`: {err}");
+    assert_eq!(err.matches(": error:").count(), 1, "{err}");
+}
+
 /// #513: a superclass declared in a file after its subclass's, in one
 /// cog (files are declared in name order): its parameter-declared field is
 /// still an inherited field of the subclass (the parameter fields are
