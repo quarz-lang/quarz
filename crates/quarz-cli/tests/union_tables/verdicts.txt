@@ -166,13 +166,13 @@ refute1345b_y2.qz	refused	main: fails
 refute1345b_y3.qz	refused	main: fails
 refute1345b_y4.qz	refused	main: fails
 refute1345b_y5.qz	refused	main: fails
-refute1345c_a1.qz	accepted	main: runs, the procedure member getting `Object#call` (0 for 2): the per-type-block form of #1437, quarz#1482
+refute1345c_a1.qz	refused	main: runs, the procedure member getting `Object#call` (0 for 2): the per-type-block form of #1437, quarz#1482; refused by #1482 (a procedure check beside a method check of one node)
 refute1345c_a1b.qz	refused	main: refused
-refute1345c_a1c.qz	accepted	main: runs, the procedure member getting `Proc#call` (0 for 2): the per-type-block form of #1437, quarz#1482
+refute1345c_a1c.qz	refused	main: runs, the procedure member getting `Proc#call` (0 for 2): the per-type-block form of #1437, quarz#1482; refused by #1482 (a procedure check beside a method check of one node)
 refute1345c_a1d.qz	refused	main: refused
 refute1345c_a1e.qz	refused	main: refused
 refute1345c_a1f.qz	refused	main: refused
-refute1345c_a1g.qz	accepted	main: runs (only its `Object` member is called); the per-type-block form of #1437, quarz#1482
+refute1345c_a1g.qz	refused	main: runs (only its `Object` member is called); the per-type-block form of #1437, quarz#1482; refused by #1482 (a procedure check beside a method check of one node)
 refute1345c_a2.qz	accepted	main: runs
 refute1345c_a3.qz	refused	main: refused
 refute1345c_a3b.qz	refused	main: refused

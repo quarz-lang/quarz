@@ -4589,6 +4589,74 @@ fn no_variable_is_declared_in_an_argument_of_a_union_receivers_call() {
     ok(&format!("{h}t = 0\np pick(true).m((t = 4))\np t\n"));
 }
 
+/// #1482: a call in a block checked once per type that calls a procedure
+/// for one type and a method (or a call by name) for another: the
+/// procedure check is a member of the node's per-check record
+/// (`table_members`), and a node whose members mix the two is refused,
+/// whichever check comes first (`call`, `[]`, `===`, a `when` value).
+#[test]
+fn a_procedure_call_beside_a_method_call_in_a_per_type_block_is_refused() {
+    // r1.qz
+    err(
+        "class Q\n  def initialize; end\n  def call -> Int = 5\nend\ndef pk(c: Bool) -> Array[() -> Int] | Array[Q] = c ? [-> { 1 }] : [Q.new]\npk(true).each { |v| puts v.call }\n",
+        "cannot tell at run time whether `",
+    );
+    // r2.qz
+    err(
+        "class Q\n  def initialize; end\n  def call -> Int = 5\nend\ndef pk(c: Bool) -> Array[Q] | Array[() -> Int] = c ? [Q.new] : [-> { 1 }]\npk(true).each { |v| puts v.call }\npk(false).each { |v| puts v.call }\n",
+        "cannot tell at run time whether `",
+    );
+    // f1_block_proc_then_union.qz
+    err(
+        "class Q\n  def initialize; end\n  def call -> Int = 5\nend\nclass Q2\n  def initialize; end\n  def call -> Int = 7\nend\ndef pk(c: Bool) -> Array[() -> Int] | Array[Q | Q2] = c ? [-> { 1 }] : [Q.new, Q2.new]\npk(true).each { |v| puts v.call }\n",
+        "cannot tell at run time whether `",
+    );
+    // f1b_block_proc_then_union_shared_method.qz
+    err(
+        "class B0\n  def initialize; end\n  def call -> Int = 3\nend\nclass B1 < B0\nend\nclass B2 < B0\nend\ndef pk(c: Bool) -> Array[() -> Int] | Array[B1 | B2] = c ? [-> { 1 }] : [B1.new, B2.new]\npk(true).each { |v| puts v.call }\n",
+        "cannot tell at run time whether `",
+    );
+    // f1c_block_case_eq_then_union.qz
+    err(
+        "def tp(c: Bool) -> Array[(Int) -> Bool] | Array[Int | String] = c ? [-> (x: Int) { x < 100 }] : [1, \"s\"]\ntp(true).each { |v| p v === 1 }\n",
+        "cannot tell at run time whether `",
+    );
+    // f1d_block_index_then_nilable.qz
+    err(
+        "def tp(c: Bool) -> Array[(Int) -> Bool] | Array[Int?] = c ? [-> (x: Int) { x < 100 }] : [1, nil]\ntp(true).each { |v| p v === 1 }\n",
+        "cannot tell at run time whether `",
+    );
+    // f2_when_in_block_class_then_proc.qz
+    err(
+        "class Q\n  def initialize; end\n  override def ===(x: Object) -> Bool = false\nend\ndef bp(c: Bool) -> Array[Q] | Array[(Int) -> Bool] = c ? [-> (x: Int) { x < 100 }] : [Q.new]\nbp(false).each { |v|\n  r = case 1\n  when v then \"y\"\n  else \"n\"\n  end\n  puts r\n}\n",
+        "cannot tell at run time whether `",
+    );
+    // f2b_when_in_block_proc_then_class.qz
+    err(
+        "class Q\n  def initialize; end\n  override def ===(x: Object) -> Bool = false\nend\ndef pb(c: Bool) -> Array[(Int) -> Bool] | Array[Q] = c ? [-> (x: Int) { x < 100 }] : [Q.new]\npb(true).each { |v|\n  r = case 1\n  when v then \"y\"\n  else \"n\"\n  end\n  puts r\n}\n",
+        "cannot tell at run time whether `",
+    );
+    // f3_block_by_name_then_proc.qz
+    err(
+        "def tp(c: Int) -> Array[[String, Int]] | Array[[String, Range[Int]]] | Array[[(Int) -> Int, Int]]\n  if c == 0\n    a: Array[[String, Int]] = [[\"abc\", 1]]\n    a\n  elsif c == 1\n    b: Array[[String, Range[Int]]] = [[\"abc\", 0..1]]\n    b\n  else\n    d: Array[[(Int) -> Int, Int]] = [[-> (x: Int) { x + 100 }, 1]]\n    d\n  end\nend\ntp(0).each { |k, v| p k[v] }\n",
+        "cannot tell at run time whether `",
+    );
+    // e07.qz
+    err(
+        "class Q\n  def initialize; end\n  def call -> Int = 5\n  def [](i: Int) -> Int = 5\n  override def ===(x: Object) -> Bool = false\nend\nclass Q2\n  def initialize; end\n  def call -> Int = 7\n  def [](i: Int) -> Int = 7\nend\ndef pb(c: Bool) -> Array[(Int) -> Bool] | Array[Q] = c ? [-> (x: Int) { x < 100 }] : [Q.new]\ndef bp(c: Bool) -> Array[Q] | Array[(Int) -> Bool] = c ? [-> (x: Int) { x < 100 }] : [Q.new]\ndef tp(c: Bool) -> Array[(Int) -> Int] | Array[Array[Int] | String] = c ? [-> (x: Int) { x + 100 }] : [[1], \"s\"]\n[true, false].each { |c| tp(c).each { |v| p v[0] } }\n",
+        "cannot tell at run time whether `",
+    );
+    // e08.qz
+    err(
+        "class Q\n  def initialize; end\n  def call -> Int = 5\n  def [](i: Int) -> Int = 5\n  override def ===(x: Object) -> Bool = false\nend\nclass Q2\n  def initialize; end\n  def call -> Int = 7\n  def [](i: Int) -> Int = 7\nend\ndef pb(c: Bool) -> Array[(Int) -> Bool] | Array[Q] = c ? [-> (x: Int) { x < 100 }] : [Q.new]\ndef bp(c: Bool) -> Array[Q] | Array[(Int) -> Bool] = c ? [-> (x: Int) { x < 100 }] : [Q.new]\ndef tp(c: Bool) -> Array[(Int) -> Int] | Array[Q | Q2] = c ? [-> (x: Int) { x + 100 }] : [Q.new, Q2.new]\n[true, false].each { |c| tp(c).each { |v| p v[0] } }\n",
+        "cannot tell at run time whether `",
+    );
+    // One kind for every type: accepted.
+    ok("class Q\n  def initialize; end\n  def call -> Int = 5\nend\ndef pk(c: Bool) -> Array[Q] | Array[Q] = [Q.new]\npk(true).each { |v| puts v.call }\n");
+    ok("def pk(c: Bool) -> Array[() -> Int] | Array[() -> Int] = [-> { 1 }]\npk(true).each { |v| puts v.call }\n");
+    ok("def pk(c: Bool) -> Array[(Int) -> Bool] | Array[(Int) -> Bool] = [->(x: Int) { x > 0 }]\npk(true).each { |v| p(v === 1) }\n");
+}
+
 #[test]
 fn arguments_are_checked_in_their_written_order() {
     let g = "def g(b: Array[String], s: Object) -> String = b[0]\ndef h(a: Object, b: Array[String], c: Object) -> String = b[0]\ndef kw(*, a: Array[Int], b: Array[String]) -> Int = a[0]\n";
