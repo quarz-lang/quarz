@@ -873,16 +873,36 @@ impl<'a> FnBuilder<'a> {
         call: &ast::Call,
         why: crate::by_name::ByName,
     ) -> crate::by_name::ByName {
-        // (`x&.m` on a receiver typed `Nil`: never made either.)
-        let recv = (call.recv.as_ref()).and_then(|r| self.out.node_types.get(&r.id));
-        let dead = self.lw.dead_depth > 0
-            || recv.is_some_and(|t| t.is_nothing())
-            || (call.safe_nav && recv.is_some_and(|t| *t == self.world.nil()));
-        if dead {
+        if self.lw.dead_depth > 0 || self.recv_dead(call.recv.as_ref(), call.safe_nav) {
             crate::by_name::ByName::DeadContext
         } else {
             why
         }
+    }
+
+    /// Whether a call, or an assignment's target, on receiver `recv` is
+    /// never made: the receiver typed `Nothing` (a block's parameter of a
+    /// dead call, `x` narrowed to `Nil` inside `if x`), or `&.` on one
+    /// typed `Nil`. Not a call typed `Nothing` itself, which does not
+    /// return but is made (`die(m)`); a node with no type recorded is not
+    /// taken as dead. The one predicate (#1333).
+    fn recv_dead(&self, recv: Option<&Expr>, safe_nav: bool) -> bool {
+        let t = recv.and_then(|r| self.out.node_types.get(&r.id));
+        t.is_some_and(|t| t.is_nothing()) || (safe_nav && t.is_some_and(|t| *t == self.world.nil()))
+    }
+
+    /// Lowers what `f` lowers as a dead call's (`recv_dead`): inside
+    /// `dead_depth`, so that its calls are `Dead` (`dead_send`), with its
+    /// receiver lowered outside it (`dead_recvs`), as it is made.
+    fn in_dead<T>(&mut self, recv: Option<&Expr>, f: impl FnOnce(&mut Self) -> T) -> T {
+        self.lw.dead_depth += 1;
+        self.lw.dead_recvs.extend(recv.map(|r| r.id));
+        let r = f(self);
+        if recv.is_some() {
+            self.lw.dead_recvs.pop();
+        }
+        self.lw.dead_depth -= 1;
+        r
     }
 
     /// Counts `inst` if it is a call by name, a `.:name` or an `&:name`
@@ -3232,24 +3252,12 @@ impl<'a> FnBuilder<'a> {
             });
             return dst;
         }
-        // (A call whose receiver is on a dead path, typed `Nothing`, or
-        // `&.` on `Nil`, is never made: it and what it holds are a dead
-        // context, `dead_send`. Not a call typed `Nothing` itself, which
-        // does not return but is made (`die(m)`); a node with no type
-        // recorded is not taken as dead either. What follows an argument
-        // typed `Nothing` is not lowered: `emit` stops at a dead block.)
-        let recv = (call.recv.as_ref()).and_then(|r| self.out.node_types.get(&r.id));
-        let dead = recv.is_some_and(|t| t.is_nothing())
-            || (call.safe_nav && recv.is_some_and(|t| *t == self.world.nil()));
-        if dead {
-            self.lw.dead_depth += 1;
-            self.lw.dead_recvs.extend(call.recv.as_ref().map(|r| r.id));
-            let r = self.call_inner(e, call);
-            if call.recv.is_some() {
-                self.lw.dead_recvs.pop();
-            }
-            self.lw.dead_depth -= 1;
-            return r;
+        // (A call on a dead receiver, `recv_dead`, is never made: it and
+        // what it holds are a dead context, `dead_send`. What follows an
+        // argument typed `Nothing` is not lowered: `emit` stops at a dead
+        // block.)
+        if self.recv_dead(call.recv.as_ref(), call.safe_nav) {
+            return self.in_dead(call.recv.as_ref(), |s| s.call_inner(e, call));
         }
         self.call_inner(e, call)
     }
@@ -5229,6 +5237,23 @@ impl<'a> FnBuilder<'a> {
     // ----- assignment ------------------------------------------------------------------------
 
     fn assign(&mut self, e: &'a Expr, target: &'a LValue, value: &'a Expr) -> Reg {
+        // A target whose receiver is on a dead path (`recv_dead`): the
+        // writer is never made, as for a call (#1333's last unresolved
+        // sites).
+        let recv = match target {
+            LValue::Attr { recv, safe_nav, .. } => Some((recv, *safe_nav)),
+            LValue::Index { recv, .. } => Some((recv, false)),
+            _ => None,
+        };
+        if let Some((r, safe_nav)) = recv {
+            if self.recv_dead(Some(r), safe_nav) {
+                return self.in_dead(Some(r), |s| s.assign_inner(e, target, value));
+            }
+        }
+        self.assign_inner(e, target, value)
+    }
+
+    fn assign_inner(&mut self, e: &'a Expr, target: &'a LValue, value: &'a Expr) -> Reg {
         match target {
             LValue::Local { span, .. } => {
                 let r = self.var_ref(*span);
@@ -5631,18 +5656,10 @@ impl<'a> FnBuilder<'a> {
             LValue::Index { recv, .. } => Some((recv, false)),
             _ => None,
         };
-        let dead = recv.is_some_and(|(r, safe_nav)| {
-            let t = self.out.node_types.get(&r.id);
-            t.is_some_and(|t| t.is_nothing())
-                || (safe_nav && t.is_some_and(|t| *t == self.world.nil()))
-        });
-        if dead {
-            self.lw.dead_depth += 1;
-            self.lw.dead_recvs.extend(recv.map(|(r, _)| r.id));
-            let r = self.op_assign_inner(e, target, op, value, ids);
-            self.lw.dead_recvs.pop();
-            self.lw.dead_depth -= 1;
-            return r;
+        if let Some((r, safe_nav)) = recv {
+            if self.recv_dead(Some(r), safe_nav) {
+                return self.in_dead(Some(r), |s| s.op_assign_inner(e, target, op, value, ids));
+            }
         }
         self.op_assign_inner(e, target, op, value, ids)
     }
