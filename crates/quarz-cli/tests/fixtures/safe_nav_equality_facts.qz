@@ -1,0 +1,60 @@
+# #1545: `c&.==(x)` and `c&.!=(x)` as conditions narrow `c` by the
+# comparison only where the call ran; a nil `c` skips it, the condition
+# is false, and the false branch holds the nil `c`. Each in `if`,
+# `unless`, `&&`, `||` and a ternary, with `else`, on a nil, an equal
+# and an unequal receiver.
+enum Color = Red | Green
+def pc(i: Int) -> Color? = i == 0 ? nil : (i == 1 ? Color::Red : Color::Green)
+def name(c: Color?) -> String
+  case c
+  in Color::Red then "red"
+  in Color::Green then "green"
+  in nil then "nil"
+  end
+end
+def ne_if(c: Color?) -> String
+  if c&.!=(Color::Red)
+    g: Color = c
+    "ne #{name(g)}"
+  else
+    "else #{name(c)}"
+  end
+end
+def eq_unless(c: Color?) -> String
+  unless c&.==(Color::Red)
+    "unless #{name(c)}"
+  else
+    r: Color::Red = c
+    "red #{name(r)}"
+  end
+end
+def eq_and(c: Color?) -> String
+  if c&.==(Color::Green) && true
+    g: Color::Green = c
+    "and #{name(g)}"
+  else
+    "else #{name(c)}"
+  end
+end
+def ne_or(c: Color?) -> String
+  if c&.!=(Color::Green) || false
+    "or #{name(c)}"
+  else
+    "else #{name(c)}"
+  end
+end
+def eq_ternary(c: Color?) -> String
+  c&.==(Color::Red) ? "t #{name(c)}" : "f #{name(c)}"
+end
+def ne_nil(c: Color?) -> String
+  if c&.!=(nil)
+    k: Color = c
+    "set #{name(k)}"
+  else
+    "unset #{name(c)}"
+  end
+end
+[0, 1, 2].each do |i|
+  c = pc(i)
+  puts [ne_if(c), eq_unless(c), eq_and(c), ne_or(c), eq_ternary(c), ne_nil(c)].join(", ")
+end
