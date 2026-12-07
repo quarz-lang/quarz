@@ -226,7 +226,7 @@ module Socket
         out << v % 256
       end
       out << v4 if v4
-      out.to_bytes
+      out.drain
     end
 
     # Whether this is an IPv4 address (4 bytes).

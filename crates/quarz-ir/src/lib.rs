@@ -41,6 +41,10 @@ pub struct Module {
     pub functions: Vec<Function>,
     /// Compilation units in execution order (dependencies first).
     pub units: Vec<Unit>,
+    /// The lowering's warnings, by file and span (start, end): a builder's
+    /// conversion that is its last use (#1576). Not part of the image.
+    #[serde(skip)]
+    pub warnings: Vec<(u32, u32, u32)>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

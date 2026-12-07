@@ -261,6 +261,7 @@ pub(crate) fn unit_output(world: &World, out: &Output, base: u32, file: u32) -> 
         not_dispatch: map!(not_dispatch),
         not_builtin: set!(not_builtin),
         covering_cases: set!(covering_cases),
+        drain_sites: map!(drain_sites),
         lexical_slots: out
             .lexical_slots
             .iter()
@@ -398,6 +399,7 @@ pub(crate) fn merge_output(out: &mut Output, o: Output) {
     out.not_dispatch.extend(o.not_dispatch);
     out.not_builtin.extend(o.not_builtin);
     out.covering_cases.extend(o.covering_cases);
+    out.drain_sites.extend(o.drain_sites);
     out.lexical_slots.extend(o.lexical_slots);
     out.released_stmts.extend(o.released_stmts);
 }

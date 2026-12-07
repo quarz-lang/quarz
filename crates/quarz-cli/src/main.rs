@@ -519,7 +519,31 @@ fn check_file(target: &Target, mode: CheckOutput) -> ExitCode {
         }
     }
     match load_and_check(target, true) {
-        Some((checked, sources, _, _)) => {
+        Some((checked, sources, lowerer, _)) => {
+            // (#1576's warning comes from the lowering: a program with a
+            // conversion the checker found on a builder that never leaves
+            // its local is lowered, as `run` would, to print it here too.)
+            // (Only for a site in the program's own files: std and the
+            // cogs are kept free of it, and lowering for theirs would make
+            // nearly every check lower the whole program.)
+            // (#1576's warning: the functions holding a site in the
+            // program's own files are lowered to decide it, nothing else;
+            // std and the cogs are kept free of it.)
+            let own = |file: u32| {
+                matches!(
+                    checked.world.file_groups.get(&file),
+                    Some(quarz_types::UnitGroup::App)
+                )
+            };
+            if checked.output.drain_sites.values().any(|s| own(s.file)) {
+                let warnings =
+                    quarz_lower::drain_warnings_checked(lowerer, &checked, &sources, &own);
+                let module = quarz_ir::Module {
+                    warnings,
+                    ..Default::default()
+                };
+                quarz_cli::print_lowering_warnings(&module, &sources);
+            }
             match mode {
                 CheckOutput::Tree => println!("{}", quarz_cli::tree::tree(&checked)),
                 CheckOutput::Expand => print!("{}", expand::expand(&checked.world, &sources)),
