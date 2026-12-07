@@ -1,0 +1,62 @@
+# #1333: a call on a union receiver whose members answer with different
+# methods is dispatched by its table, never by name: an overload of the
+# name at the same arity (`Q#foo(Int)`) is not reached for `foo("a")`.
+class P
+  def foo(s: String) -> String = "P" + s
+end
+class Q
+  def foo(n: Int) -> String = "Q-int" + (n + 1).to_s
+  def foo(s: String) -> String = "Q-str" + s
+end
+class R < Q
+end
+class S
+  def foo(s: String) -> String = "S" + s
+end
+module Ext
+  extension S
+    def foo(n: Int) -> String = "S-ext" + n.to_s
+  end
+end
+using Ext
+type PQ = P | Q
+def onu(x: PQ, &b: PQ.() -> String) -> String = x.instance_exec(&b)
+def pq(i: Int) -> P | Q = i == 0 ? P.new : i == 1 ? Q.new : R.new
+def pqs(i: Int) -> P | Q | S = i == 0 ? P.new : i == 1 ? Q.new : S.new
+# implicit receiver in a receiver block
+puts onu(pq(1)) { foo("a") }
+puts onu(pq(0)) { foo("b") }
+# explicit receiver, a subclass value of a member
+[0, 1, 2].each { |i| puts pq(i).foo("c") }
+# three members, an extension overload in one
+[0, 1, 2].each { |i| puts pqs(i).foo("d") }
+# a class's own `&&`, per check of a block: the right operand only when
+# the left side's method evaluates it
+class Yes
+  def &&(&b: () -> Bool) -> String = b.() ? "yes-t" : "yes-f"
+end
+class No
+  def &&(&b: () -> Bool) -> String = "no"
+end
+def yn(i: Int) -> Array[Yes] | Array[No] = i > 0 ? [Yes.new] : [No.new]
+n = 0
+[0, 1].each do |i|
+  yn(i).each do |v|
+    puts(v && (n += 1; true))
+  end
+end
+puts n
+# two classes' own `&&` of different result types
+class Yes2
+  def &&(&b: () -> Bool) -> String = b.() ? "yes-t" : "yes-f"
+end
+class Num
+  def &&(&b: () -> Bool) -> Int = 7
+end
+def yn2(i: Int) -> Array[Yes2] | Array[Num] = i > 0 ? [Yes2.new] : [Num.new]
+[0, 1].each do |i|
+  yn2(i).each do |v|
+    r = v && true
+    p r
+  end
+end
