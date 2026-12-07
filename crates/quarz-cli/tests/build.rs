@@ -551,6 +551,36 @@ fn build_jobs_must_be_a_positive_number() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// #1333: a `Dead` call reached in a compiled program is the same internal
+/// error as interpreted, with the file and line (`CALL_DEAD`, gen.rs's
+/// emission and the run time's `CallOp::Dead`). The call is made `Dead`
+/// on the lowered program (`common::lower_with_dead_call`): no accepted
+/// program reaches one.
+#[test]
+fn a_dead_call_reached_in_a_compiled_program_is_an_internal_error() {
+    let dir = std::env::temp_dir().join(format!("quarz-dead-call-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let src = "puts \"before\"\nputs \"said\".upcase\n";
+    let exe = dir.join("main");
+    quarz_aot::build(&common::lower_with_dead_call(src, "<main>", "upcase"), &exe).expect("build");
+    let out = Command::new(&exe)
+        .env("QUARZ_VERIFY", "0")
+        .output()
+        .expect("run");
+    let (stdout, err) = (
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert_eq!(stdout, "before\n");
+    assert!(
+        err.contains("internal error: a call the checker found unreachable (`upcase`) was reached; this is a bug in the compiler: please report it with the program")
+            && err.contains("test:2:in <main>"),
+        "{err}"
+    );
+    fs::remove_dir_all(&dir).ok();
+}
+
 /// #1580: `quarz build` needs clang 15 or later (opaque pointers, the only
 /// IR it writes): an older one is refused before anything is compiled,
 /// with the version it found, and no build directory or executable left.

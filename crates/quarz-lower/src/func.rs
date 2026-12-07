@@ -2095,6 +2095,32 @@ impl<'a> FnBuilder<'a> {
                     }
                     _ => None,
                 };
+                // (No method and no conflict: a `.:name` the checker found
+                // no method for, in a program it refused, run at compile
+                // time only. A refused call, never one by name, #1333.)
+                if method.is_none() && !self.out.union_conflicts.contains(&e.id) {
+                    let n = match &e.kind {
+                        MethodRef { name, .. } => name.clone(),
+                        _ => unreachable!(),
+                    };
+                    self.emit(Inst::Call {
+                        dst,
+                        kind: CallKind::Refused(n),
+                        recv: None,
+                        args: Vec::new(),
+                        splat: false,
+                        kw: Vec::new(),
+                        kw_splat: None,
+                        block: None,
+                        own_block: false,
+                        moved: 0,
+                        kw_moved: 0,
+                        recv_classes: None,
+                        recv_class_objects: None,
+                        on_self: false,
+                    });
+                    return dst;
+                }
                 self.emit(Inst::MethodRef {
                     dst,
                     recv: r,

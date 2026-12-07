@@ -48,6 +48,35 @@ pub fn lower_with_no_witness(src: &str, class: &str, module: &str, name: &str) -
     quarz_cli::lower(&checked, &files)
 }
 
+/// `lower`, with every call of method `method` in function `func` made a
+/// `CallKind::Dead` (#1333): a call the checker's records show is never
+/// reached. No accepted program reaches one, so the trap is tested on a
+/// program lowered and then changed so. The module is the inliner's
+/// output: `func` and `method` are ones it keeps (`<main>`, a native).
+#[allow(dead_code)]
+pub fn lower_with_dead_call(src: &str, func: &str, method: &str) -> quarz_ir::Module {
+    let mut module = lower(src);
+    let world = module.world.clone();
+    let f = module
+        .functions
+        .iter_mut()
+        .find(|f| f.name == func)
+        .expect("the function");
+    let mut made = 0;
+    for inst in f.blocks.iter_mut().flat_map(|b| b.insts.iter_mut()) {
+        if let quarz_ir::Inst::Call { kind, .. } = inst {
+            if let quarz_ir::CallKind::Method(m) | quarz_ir::CallKind::Function(m) = kind {
+                if world.methods[*m as usize].name == method {
+                    *kind = quarz_ir::CallKind::Dead(method.to_string());
+                    made += 1;
+                }
+            }
+        }
+    }
+    assert!(made > 0, "a call of `{method}` in {func}");
+    module
+}
+
 /// Type-check a program, with the sources to lower it from. Panics on
 /// compile errors.
 fn check(src: &str) -> (quarz_types::Checked, Vec<SourceFile>) {

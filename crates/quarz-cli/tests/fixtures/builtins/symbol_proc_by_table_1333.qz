@@ -1,0 +1,70 @@
+# #1333: `&:name` passed to a call on a union receiver (and in a block
+# checked once per type) calls each member's method by the argument's
+# class, never by name: subclasses, nil members, one element union,
+# hash keys, an extension under `using`, `&:-@`, overloads with defaults,
+# in an argument, a block and a default value.
+class Ma
+  def initialize; end
+  def hi -> String = "ma"
+  override def to_s -> String = "Ma"
+  def take(xs: Array[String]) -> String = "Ma.take " + xs.join(",")
+end
+class Mc < Ma
+  override def hi -> String = "mc"
+end
+class Mb
+  def initialize; end
+  def hi(n: Int = 3) -> String = "mb" + n.to_s
+  def hi(s: String = "z") -> String = "mbs" + s
+  def take(xs: Array[String]) -> String = "Mb.take " + xs.join(",")
+end
+class Md
+  def initialize; end
+end
+module Ext
+  extension Md
+    def hi -> String = "md-ext"
+  end
+end
+using Ext
+def pu(i: Int) -> Array[Ma] | Array[Mb] = i == 0 ? [Ma.new, Mc.new] : [Mb.new]
+def pk(i: Int) -> Ma | Mb = i == 0 ? Ma.new : Mb.new
+def pd(i: Int) -> Array[Ma] | Array[Md] = i == 0 ? [Ma.new] : [Md.new]
+def pn(i: Int) -> Array[Ma?] | Array[Mb?] = i == 0 ? [Ma.new, nil] : [nil, Mb.new]
+def one(i: Int) -> Array[Ma | Mb] = i == 0 ? [Ma.new, Mb.new] : [Mb.new]
+def ph(i: Int) -> Hash[Ma, Int] | Hash[Mb, Int] = i == 0 ? {Ma.new => 1} : {Mb.new => 2}
+def nums(i: Int) -> Array[Int] | Array[Float] = i == 0 ? [1, 2] : [0.5, 1.5]
+def dflt(xs: Array[String] = [1, 2].map(&:to_s)) -> String = xs.join("+")
+[0, 1].each do |i|
+  # on the union receiver's call itself; a subclass element
+  p pu(i).map(&:hi)
+  # nil members
+  p pn(i).map(&:to_s)
+  # one check over an element union
+  p one(i).map(&:to_s)
+  # a hash's keys
+  p ph(i).keys.map(&:hi)
+  # an extension method under `using`
+  p pd(i).map(&:hi)
+  # an operator symbol
+  p nums(i).map(&:-@)
+  # in an argument of a union call, and in a block inside it
+  puts pk(i).take([1, 2].map(&:to_s))
+  puts pk(i).take([3].map { |y| [y].map(&:to_s).first || "" })
+end
+# in a default value
+puts dflt
+# The same outside any block: each member of the union receiver's call is
+# checked on its own (the path #1333's last step tables).
+p pu(0).map(&:hi), pu(1).map(&:hi)
+p pn(0).map(&:to_s), pn(1).map(&:to_s)
+p ph(0).keys.map(&:hi), ph(1).keys.map(&:hi)
+p pd(0).map(&:hi), pd(1).map(&:hi)
+p nums(0).map(&:-@), nums(1).map(&:-@)
+puts pk(0).take([1, 2].map(&:to_s)), pk(1).take([1, 2].map(&:to_s))
+# Faulted on main ("a Mb given to `&:to_s`, a class no check saw"): one
+# member's elements a union, the other's one class.
+def pm(i: Int) -> Array[Ma?] | Array[Mb] = i == 0 ? [Ma.new, nil] : [Mb.new]
+def nf(i: Int) -> Array[Int | Float] | Array[String] = i == 0 ? [1, 2.5] : ["x"]
+p pm(0).map(&:to_s), pm(1).map(&:to_s)
+p nf(0).map(&:to_s), nf(1).map(&:to_s)

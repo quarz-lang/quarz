@@ -8789,10 +8789,11 @@ fn calls_a_class_test_cannot_choose_are_errors() {
         "class Ma\n  def &&(&blk: () -> Bool) -> String = \"Ma&&\"\nend\nclass Mb\nend\ndef u(i: Int) -> Array[Ma] | Array[Mb] = [Ma.new]\nu(0).each { |x| p(x && true) }",
         "cannot tell at run time whether `&&` is a method of",
     );
-    // `&:name` resolved to two extensions' methods.
-    err(
+    // `&:name` resolved to two extensions' methods: a table by the
+    // argument's class (#1333), as a call's, never by name, which would
+    // not find them.
+    ok(
         "class Ma\nend\nclass Mb\nend\nextension Ma\n  def hi -> String = \"ma\"\nend\nextension Mb\n  def hi -> String = \"mb\"\nend\ndef u(i: Int) -> Array[Ma] | Array[Mb] = [Ma.new]\np u(0).map(&:hi)",
-        "cannot tell at run time which `hi` `&:hi` calls",
     );
     // A module and a class that includes it.
     ok("module M\nend\nclass A\n  include M\nend\nextension A\n  def ext -> String = \"A\"\nend\nextension M\n  def ext -> String = \"M\"\nend\ndef pk(i: Int) -> A | M = A.new\nputs pk(1).ext");
@@ -12567,28 +12568,31 @@ fn a_symbol_procedure_on_class_objects_follows_the_blocks_rule() {
     let classes = "class Left\n  def self.k -> String = \"l\"\nend\nclass Other\n  def self.k -> String = \"o\"\nend\n";
     err(
         &format!("{classes}def f(c: Type[Left] | Type[Other]) -> String = c.then(&:k)"),
-        "cannot tell at run time which `k` `&:k` calls: Left.k or Other.k",
+        "cannot tell at run time which `k` to call for Type[Left] and Type[Other]: Left.k or Other.k",
     );
     err(
         &format!("{classes}def f(c: Type[Left] | Type[Other]) -> String = c.then {{ |x| x.k }}"),
         "cannot tell at run time which `k` to call",
     );
-    // A class object and an instance, in either order.
+    // A class object and an instance, in either order: a class test tells
+    // them apart, so each is called by the table, as the block is (#1333).
     for u in ["Type[A] | A", "A | Type[A]"] {
-        err(
-            &format!("class A\n  def k -> String = \"i\"\n  def self.k -> String = \"c\"\nend\ndef f(c: {u}) -> String = c.then(&:k)"),
-            "cannot tell at run time which `k` `&:k` calls",
-        );
+        ok(&format!("class A\n  def k -> String = \"i\"\n  def self.k -> String = \"c\"\nend\ndef f(c: {u}) -> String = c.then(&:k)"));
+        ok(&format!("class A\n  def k -> String = \"i\"\n  def self.k -> String = \"c\"\nend\ndef f(c: {u}) -> String = c.then {{ |x| x.k }}"));
     }
-    // A class object after two instances whose methods already differ.
-    err(
-        "class A\n  def k -> String = \"a\"\nend\nclass B\n  def k -> String = \"b\"\nend\nclass C\n  def self.k -> String = \"c\"\nend\ndef f(c: A | B | Type[C]) -> String = c.then(&:k)",
-        "cannot tell at run time which `k` `&:k` calls: B#k or C.k",
-    );
+    // A class object after two instances whose methods already differ:
+    // a table, as the block's (#1333).
+    let abc = "class A\n  def k -> String = \"a\"\nend\nclass B\n  def k -> String = \"b\"\nend\nclass C\n  def self.k -> String = \"c\"\nend\n";
+    ok(&format!(
+        "{abc}def f(c: A | B | Type[C]) -> String = c.then(&:k)"
+    ));
+    ok(&format!(
+        "{abc}def f(c: A | B | Type[C]) -> String = c.then {{ |x| x.k }}"
+    ));
     // An `extend`ed module's method on a class object: the same.
     err(
         "module M\n  def self.k -> String = \"m\"\nend\nclass A\n  include M\nend\nclass B\n  def self.k -> String = \"b\"\nend\ndef f(c: Type[A] | Type[B]) -> String = c.then(&:k)",
-        "cannot tell at run time which `k` `&:k` calls: M.k or B.k",
+        "cannot tell at run time which `k` to call for Type[A] and Type[B]: M.k or B.k",
     );
     // One they all override: called as it.
     ok("class Base\n  def self.k -> String = \"b\"\nend\nclass Sub < Base\n  override def self.k -> String = \"s\"\nend\ndef f[T <: Sub](t: Type[T], base: Bool) -> String\n  c: Type[T] | Type[Base] = base ? Base : t\n  c.then(&:k)\nend");
