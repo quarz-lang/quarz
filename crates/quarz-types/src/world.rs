@@ -4448,6 +4448,10 @@ impl World {
             (Type::Union(ms), _) => ms.iter().all(|m| self.is_subtype(m, sup)),
             (_, Type::Union(ms)) => ms.iter().any(|m| self.is_subtype(sub, m)),
             (Type::Class(a, aargs), Type::Class(b, bargs)) => {
+                if let Some(vargs) = self.variant_as_enum(*a, aargs, *b, bargs) {
+                    return self.args_compatible(*b, &vargs, bargs)
+                        && self.keeps_shareable(*a, &vargs, *b);
+                }
                 for (anc, anc_args) in self.ancestors(*a, aargs) {
                     if anc == *b {
                         return self.args_compatible(*b, &anc_args, bargs)
@@ -6677,6 +6681,69 @@ impl World {
             }
         }
         Vec::new()
+    }
+
+    /// Whether variant `v`'s fields mention its enum's `i`-th type
+    /// parameter (the variant shares its enum's parameters): one they do
+    /// not holds no value of it.
+    pub fn variant_holds_param(&self, v: ClassId, i: usize) -> bool {
+        let Some(p) = self.class(v).type_params.get(i) else {
+            return false;
+        };
+        let id = p.id;
+        self.all_fields(v)
+            .iter()
+            .any(|(f, _)| f.ty.mentions_param(id))
+    }
+
+    /// Variant `v` at `vargs` seen as its enum `e` at `eargs` (#1459,
+    /// decided 2026-12-05, (a)): its arguments with each one for a
+    /// parameter its fields do not mention replaced by the enum side's,
+    /// since the variant holds no value of it; `is_subtype` and the
+    /// checker's `coerce` then compare them as for any class. A bare `v`
+    /// (no arguments) is so only when its fields mention none. Only for
+    /// `e` itself: a type reached through the enum (a module it includes)
+    /// is the ancestors' walk, as before. Only for an enum none of whose
+    /// type parameters has a bound (decided 2026-12-05, (A)): a bound on a
+    /// free parameter, or one relating it to a held one (`B <: A`), would
+    /// otherwise make instances no bound check saw (#1500's reviews); a
+    /// bounded enum is as on main. `None` when not that case.
+    pub fn variant_as_enum(
+        &self,
+        v: ClassId,
+        vargs: &[Type],
+        e: ClassId,
+        eargs: &[Type],
+    ) -> Option<Vec<Type>> {
+        if self.class(v).variant_of != Some(e) || eargs.len() != self.class(e).type_params.len() {
+            return None;
+        }
+        if self
+            .class(e)
+            .type_params
+            .iter()
+            .any(|p| !p.bounds.is_empty())
+        {
+            return None;
+        }
+        if vargs.is_empty() {
+            let all = (0..eargs.len()).all(|i| !self.variant_holds_param(v, i));
+            return all.then(|| eargs.to_vec());
+        }
+        if vargs.len() != eargs.len() {
+            return None;
+        }
+        Some(
+            (0..eargs.len())
+                .map(|i| {
+                    if self.variant_holds_param(v, i) {
+                        vargs[i].clone()
+                    } else {
+                        eargs[i].clone()
+                    }
+                })
+                .collect(),
+        )
     }
 
     fn args_compatible(&self, class: ClassId, sub_args: &[Type], sup_args: &[Type]) -> bool {

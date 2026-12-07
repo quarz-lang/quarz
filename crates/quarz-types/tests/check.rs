@@ -10595,6 +10595,90 @@ fn what_leaves_a_class_methods_call_meets_the_class_bounds() {
 }
 
 #[test]
+fn a_variant_is_its_enum_at_any_argument_its_fields_do_not_mention() {
+    // #1459 (decided 2026-12-05, (a)): a variant against its enum compares
+    // only the arguments of the parameters its fields mention
+    // (`World::variant_as_enum`); the accepted cells run in the fixture
+    // `variant_free_params_matrix.qz`. Here, what stays refused.
+    let iv = "enum Iv[T]\n  variant Some(v: T)\n  variant None\nend\n";
+    ok(&format!(
+        "{iv}a: Iv[Int] = Iv::None\nn = Iv::None\ns: Iv[String] = n"
+    ));
+    // A variant holding the parameter, at another argument.
+    err(
+        &format!("{iv}s = Iv::Some.new(1)\nx: Iv[String] = s"),
+        "cannot assign Iv::Some[Int] to `x` of type Iv[String]",
+    );
+    // The enum where the variant is expected (the reverse direction).
+    err(
+        &format!("{iv}def r(o: Iv::None[Int]) -> Int = 1\ndef s(o: Iv[Int]) -> Int = r(o)"),
+        "expects Iv::None[Int] but found Iv[Int]",
+    );
+    // Only the enum itself: a type reached through it is as before.
+    err(
+        "module Has[T]\n  def holds(x: T) -> Bool = true\nend\nenum Op[T]\n  include Has[T]\n  variant Some(v: T)\n  variant None\nend\ndef q(h: Has[Int]) -> Bool = h.holds(1)\np q(Op::None)",
+        "expects Has[Int] but found Op::None",
+    );
+    // A variable declared as the enum keeps its arguments when narrowed to
+    // the free variant: `T` is `Int` for its methods.
+    let opt = "enum Opt[T]\n  variant Some(v: T)\n  variant None\n  def or(d: T) -> T\n    case self\n    in Some(v:) then v\n    else d\n    end\n  end\nend\n";
+    ok(&format!("{opt}o: Opt[Int] = Opt::None\np o.or(3)\nq: Opt[Int]? = Opt::None\np q.or(4)\nclass Hold\n  var @o: Opt[Int] = Opt::None\n  def go -> Int = @o.or(5)\nend"));
+    // Shareable, the sound direction: a free variant held as an enum of a
+    // non-shareable argument is not shareable; the bare value is.
+    let mt = "class Mut\n  var @a: Int = 0\nend\n";
+    err(
+        &format!("{iv}{mt}def g(o: Iv[Mut]) -> Int = Task.spawn {{ o; 1 }}.await\np g(Iv::None)"),
+        "`o` has the non-shareable type Iv[Mut]",
+    );
+    ok(&format!(
+        "{iv}n = Iv::None\nt = Task.spawn {{ n; 1 }}\np t.await"
+    ));
+    // Only an enum none of whose parameters has a bound (decided
+    // 2026-12-05, (A)): a bounded one is as on main, so a bare variant is
+    // no value of `Bx[NC]` through a written `Bx[U]`, and no mix of a held
+    // and a free argument escapes a bound relating them (#1500's reviews).
+    let bx = "enum Bx[T <: Comparable[T]]\n  variant Full(v: T)\n  variant Empty\n  def lt(a: T, b: T) -> Bool = a < b\nend\nclass NC\nend\n";
+    for src in [
+        "def f[U](b: Bx[U], u: U) -> Bool = b.lt(u, u)\np f(Bx::Empty, NC.new)",
+        "def f[U](u: U, b: Bx[U]) -> Bool = b.lt(u, u)\np f(NC.new, Bx::Empty)",
+        "def f[U](u: U, b: Bx[U]) -> Bool = b.lt(u, u)\np f(1, Bx::Empty)",
+        "x: Bx[Int] = Bx::Empty",
+        "class H[U]\n  @b: Bx[U]\n  def initialize(@b: Bx[U]); end\nend\np H[NC].new(Bx::Empty)",
+    ] {
+        let errors = diagnostics(&format!("{bx}{src}"));
+        assert!(!errors.is_empty(), "{src}");
+    }
+    let sx = "enum Sx[T <: Shareable]\n  variant Has(v: T)\n  variant Nope\n  def run(x: T) -> Int = Task.spawn { x; 1 }.await\nend\n";
+    err(
+        &format!("{sx}{mt}def f[U](s: Sx[U], u: U) -> Int = s.run(u)\np f(Sx::Nope, Mut.new)"),
+        "expects T but found Mut",
+    );
+    // A bound relating a held parameter to a free one (`B <: A`).
+    err(
+        "enum E2[A, B <: A]\n  variant P(a: A)\n  variant R(b: B)\n  def up(d: A) -> A\n    case self\n    in R(b:) then b\n    else d\n    end\n  end\nend\ndef g[U](e: E2[U, Int], u: U) -> U = e.up(u)\nx = E2::R[Object, Int].new(1)\np g(x, \"s\").size",
+        "undefined method `size` for Object",
+    );
+    err(
+        "enum E[out A, B <: A]\n  variant X(a: A)\n  variant Q\n  def up(b: B) -> A = b\nend\nx: E::X[Int, Int] = E::X.new(1)\no: E[Object, String] = x",
+        "cannot assign E::X[Int, Int] to `o` of type E[Object, String]",
+    );
+    // A decided free argument still decides the enum side's variable.
+    ok("def errs[T, E](r: Result[T, E]) -> Array[E] = []\nr: Result[Int, String] = Result::Ok.new(1)\np errs(r).map { |s| s.size }");
+    // A union with two members of the enum: the narrowing takes none.
+    let opt2 = "enum Op2[T]\n  variant Some(v: T)\n  variant None\n  def or(d: T) -> T\n    case self\n    in Some(v:) then v\n    else d\n    end\n  end\nend\n";
+    ok(&format!("{opt2}o: Op2[Int] | Op2[String] = Op2::None\np o"));
+    // A variant of two parameters: only the one it mentions is compared.
+    let res = "enum Res[T, E]\n  variant Ok(v: T)\n  variant Err(e: E)\nend\n";
+    ok(&format!(
+        "{res}e = Res::Err.new(\"x\")\nr: Res[Int, String] = e\nq: Res[Bool, String] = e"
+    ));
+    err(
+        &format!("{res}e = Res::Err.new(\"x\")\nr: Res[Int, Int] = e"),
+        "cannot assign",
+    );
+}
+
+#[test]
 fn a_range_compares_its_bounds() {
     // #559: `Range[T <: Comparable[T]]`, checked where a range is made
     // (`a..b`) and where a range pattern compares (`in a..b`), as a written
