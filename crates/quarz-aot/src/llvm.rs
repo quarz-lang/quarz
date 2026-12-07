@@ -1360,6 +1360,29 @@ struct RtIdx {
     main: u32,
 }
 
+/// `qz_main`'s parameters, as quarz-vm's `ffi::qz_main` takes them (blob,
+/// len, methods, len, table, n, natives, natives_len, cogs, n_cogs, argc,
+/// argv, layout, vec_layout, flags): its declaration and the call `main`
+/// makes are both built from this list, which a call of another length
+/// does not compile against (#1572).
+const QZ_MAIN_PARAMS: [Ty; 15] = [
+    Ty::Ptr,
+    Ty::I64,
+    Ty::Ptr,
+    Ty::I64,
+    Ty::Ptr,
+    Ty::I64,
+    Ty::Ptr,
+    Ty::Ptr,
+    Ty::Ptr,
+    Ty::I64,
+    Ty::I32,
+    Ty::Ptr,
+    Ty::I64,
+    Ty::I64,
+    Ty::I64,
+];
+
 /// The module as LLVM IR text.
 fn emit(module: &Module, groups: &FileGroups, opaque: bool) -> Result<Emitted, String> {
     let (p, i32_, i64_) = (Ty::Ptr, Ty::I32, Ty::I64);
@@ -1457,11 +1480,7 @@ fn emit(module: &Module, groups: &FileGroups, opaque: bool) -> Result<Emitted, S
             ivar_set: declare("qz_ivar_set", &[p, p, i32_, i32_, p], &[i32_]),
             construct: declare("qz_construct", &[p, p, i32_, i32_, p, i32_, i32_], &[i32_]),
         },
-        main: declare(
-            "qz_main",
-            &[p, i64_, p, i64_, p, i64_, p, p, i32_, p, i64_, i64_, i64_],
-            &[i32_],
-        ),
+        main: declare("qz_main", &QZ_MAIN_PARAMS, &[i32_]),
     };
     let body_params = [p, p, p];
     let funcs: Vec<u32> = (0..module.functions.len())
@@ -2271,7 +2290,8 @@ fn tables(
         entries.join(", ")
     );
     // main(argc, argv) -> qz_main(blob, len, methods, len, table, n,
-    // natives, natives_len, argc, argv, layout, vec_layout, flags)
+    // natives, natives_len, cogs, n_cogs, argc, argv, layout, vec_layout,
+    // flags): `QZ_MAIN_PARAMS`.
     let methods_ptr = if opaque {
         "ptr @qz_methods_blob".to_string()
     } else {
@@ -2309,12 +2329,34 @@ fn tables(
             "i8* bitcast ([3 x i64]* @qz_natives_len to i8*)".to_string(),
         )
     };
+    let args: [String; QZ_MAIN_PARAMS.len()] = [
+        blob_ptr,
+        format!("i64 {}", bytes.len()),
+        methods_ptr,
+        format!("i64 {}", method_bytes.len()),
+        table_ptr,
+        format!("i64 {n}"),
+        natives_ptr,
+        natives_len_ptr,
+        cogs_ptr,
+        format!("i64 {n_cogs}"),
+        "i32 %argc".to_string(),
+        format!("{ptr} %argv"),
+        format!("i64 {}", L::SIGNATURE as i64),
+        format!("i64 {}", L::vec_layout_packed() as i64),
+        "i64 1".to_string(),
+    ];
+    // (Each argument of its parameter's type, as the declaration says.)
+    for (a, t) in args.iter().zip(QZ_MAIN_PARAMS) {
+        let ty = ty_str(t, opaque);
+        assert!(
+            a.starts_with(&format!("{ty} ")),
+            "qz_main's argument `{a}` is not a {ty}"
+        );
+    }
     let _ = writeln!(
         out,
-        "define i32 @main(i32 %argc, {ptr} %argv) {{\n  %code = call i32 @qz_main({blob_ptr}, i64 {}, {methods_ptr}, i64 {}, {table_ptr}, i64 {n}, {natives_ptr}, {natives_len_ptr}, {cogs_ptr}, i64 {n_cogs}, i32 %argc, {ptr} %argv, i64 {}, i64 {}, i64 1)\n  ret i32 %code\n}}",
-        bytes.len(),
-        method_bytes.len(),
-        L::SIGNATURE as i64,
-        L::vec_layout_packed() as i64
+        "define i32 @main(i32 %argc, {ptr} %argv) {{\n  %code = call i32 @qz_main({})\n  ret i32 %code\n}}",
+        args.join(", ")
     );
 }
