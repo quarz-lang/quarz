@@ -13,7 +13,7 @@ use crate::interp::{
     SharedState, KW_SPLAT,
 };
 use crate::sched;
-use crate::value::MethodCache;
+
 use crate::value::*;
 
 /// The interpreter, installed by what interprets
@@ -396,38 +396,19 @@ impl Interp {
         recv: &Value,
         args: &[Value],
         name: &str,
-        cache: Option<&MethodCache>,
         method: Option<MethodId>,
     ) -> EvalResult {
-        let cid = self.class_of(recv);
         let argc = args.len();
         // The method the checker resolved for the block's parameter type
-        // is dispatched as a call would be (an extension method visible
-        // there, or a module's method a value conforms to through an
-        // extension, is not found by name).
-        let mid = match (method, cache.and_then(Cell::get)) {
-            (Some(m), _) => self.resolve_dynamic(recv, m)?,
-            (None, Some((c, n, mid))) if c == cid && n == argc => {
-                if quarz_ir::by_name::reporting() {
-                    self.count_by_name(recv, name, "call_named");
-                }
-                mid
-            }
-            // (Counted where it is found; one that is not goes to `send`,
-            // which counts it: one line per call.)
-            _ => match self.find_method(cid, name, argc, false, false) {
-                Some(mid) => {
-                    if quarz_ir::by_name::reporting() {
-                        self.count_by_name(recv, name, "call_named");
-                    }
-                    if let Some(cache) = cache {
-                        cache.set(Some((cid, argc, mid)));
-                    }
-                    mid
-                }
-                None => return self.send(recv, name, args.iter().cloned().collect(), None),
-            },
+        // (or the table's for the argument's class), dispatched as a call
+        // would be: never looked up by name (#1333). The lowering makes no
+        // `&:name` without one (`emit`): one is a compiler bug.
+        let Some(m) = method else {
+            return Err(self.err_runtime(&format!(
+                "internal error: an `&:{name}` with no method recorded was called; this is a bug in the compiler: please report it with the program"
+            )));
         };
+        let mid = self.resolve_dynamic(recv, m)?;
         if self.generated_any.get() {
             self.refuse_generated_over(recv, mid)?;
         }
@@ -448,16 +429,6 @@ impl Interp {
             None,
         )
     }
-}
-
-/// The method cache of an `&:name` procedure, unless the procedure is
-/// shared: tasks on other threads may call it at once, and the cache is
-/// a plain cell (the method is then looked up each time).
-fn own_cache<'a>(
-    closure: &crate::rc::Rc<Closure>,
-    cache: &'a MethodCache,
-) -> Option<&'a MethodCache> {
-    (!crate::rc::Rc::is_shared(closure)).then_some(cache)
 }
 
 /// A block's single tuple argument spread over its parameters (a block
@@ -566,8 +537,7 @@ impl BlockCaller {
                 destructure,
             } => (closure, *fid, act, *compiled, *nparams, *destructure),
             CallerKind::Named { closure } => {
-                let ClosureBody::MethodName(name, cache, method, discard, among) = &closure.body
-                else {
+                let ClosureBody::MethodName(name, method, discard, among) = &closure.body else {
                     unreachable!()
                 };
                 let Some((recv, rest)) = args.split_first() else {
@@ -575,7 +545,7 @@ impl BlockCaller {
                 };
                 let method =
                     interp.among_method(recv, name, *method, among.as_deref().map(|v| &v[..]))?;
-                let v = interp.call_named(recv, rest, name, own_cache(closure, cache), method)?;
+                let v = interp.call_named(recv, rest, name, method)?;
                 return Ok(if *discard { Value::Nil } else { v });
             }
         };
@@ -1677,14 +1647,14 @@ impl Interp {
             return Err(self.err_type("not a procedure"));
         };
         match &closure.body {
-            ClosureBody::MethodName(name, cache, method, discard, among) => {
+            ClosureBody::MethodName(name, method, discard, among) => {
                 if args.is_empty() {
                     return Err(self.err_arg("block needs an argument"));
                 }
                 let recv = args.remove(0);
                 let method =
                     self.among_method(&recv, name, *method, among.as_deref().map(|v| &v[..]))?;
-                let v = self.call_named(&recv, &args, name, own_cache(closure, cache), method)?;
+                let v = self.call_named(&recv, &args, name, method)?;
                 Ok(if *discard { Value::Nil } else { v })
             }
             ClosureBody::BoundMethod {
@@ -1698,9 +1668,11 @@ impl Interp {
                 kw.unwrap_or_default(),
                 None,
             ),
-            ClosureBody::BoundMethod { recv, name, .. } => {
-                self.send_kw(recv, name, args, kw.unwrap_or_default(), None)
-            }
+            // (A `.:name` with no method is never made, #1333: the
+            // lowering makes it a call with none, `emit`.)
+            ClosureBody::BoundMethod { name, .. } => Err(self.err_runtime(&format!(
+                "internal error: a `.:{name}` with no method recorded was called; this is a bug in the compiler: please report it with the program"
+            ))),
             ClosureBody::Native(f) => f(self, args),
             ClosureBody::Func(fid) => {
                 if sched::stack_exhausted() {

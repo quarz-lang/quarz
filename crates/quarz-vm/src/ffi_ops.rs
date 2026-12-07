@@ -245,7 +245,8 @@ op_entry!(
     /// A call compiled code does not make itself. `desc`: destination,
     /// kind and its two operands, receiver, splat, keyword splat, block,
     /// moved bits, argument count, keyword count, then the arguments and
-    /// the keywords (name constant, register); `name` is a `Send`'s.
+    /// the keywords (name constant, register); `name` is a `Missing`'s,
+    /// `Refused`'s or `Dead`'s, for its message.
     qz_op_call(desc: *const u32, name: *const u8, name_len: u32) |rt, act, f, pool, regs| {
         let head = unsafe { words(desc, 11) };
         let (nargs, nkw) = (head[9], head[10]);
@@ -260,7 +261,7 @@ op_entry!(
         use crate::layout as L;
         let kind = match head[1] {
             L::CALL_METHOD => CallOp::Method(a),
-            L::CALL_SEND => CallOp::Send(unsafe { text(name, name_len) }),
+            L::CALL_MISSING => CallOp::Missing(unsafe { text(name, name_len) }),
             L::CALL_REFUSED => CallOp::Refused(unsafe { text(name, name_len) }),
             L::CALL_DEAD => CallOp::Dead(unsafe { text(name, name_len) }),
             L::CALL_CONSTRUCT => CallOp::Construct { class: a, init: opt(b) },

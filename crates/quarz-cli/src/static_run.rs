@@ -1926,23 +1926,17 @@ impl Runner {
             (info.file, info.span.start, m)
         });
         let f = &self.lowerer.done[from as usize];
-        let line = send_line(f, name);
-        // (The program's own call, where it is; else one the runtime makes
-        // by name for what that function does: `to_s` for an
-        // interpolation, a native's calls, `shake::RUNTIME_NAMES`.)
-        let lead = match (self.files.get(f.file as usize), line) {
-            (Some(file), Some(l)) => {
-                format!("its call of `{name}` by name ({}:{l}) may reach", file.name)
-            }
-            _ => match b.native.map(|n| world.method(n).native_key(world)) {
-                Some(key) => format!(
-                    "the native `{key}`, which is taken to call `{name}` by name on the values it is given, may reach"
-                ),
-                None => format!(
-                    "a call of `{name}` the runtime makes by name (for `{}`) may reach",
-                    f.name
-                ),
-            },
+        // (One the runtime makes by name for what that function does: a
+        // native's calls, `shake::RUNTIME_NAMES`; the program makes none,
+        // #1333.)
+        let lead = match b.native.map(|n| world.method(n).native_key(world)) {
+            Some(key) => format!(
+                "the native `{key}`, which is taken to call `{name}` by name on the values it is given, may reach"
+            ),
+            None => format!(
+                "a call of `{name}` the runtime makes by name (for `{}`) may reach",
+                f.name
+            ),
         };
         // (Reached from the method of that name the call took: that one,
         // then what has errors.)
@@ -2127,7 +2121,7 @@ impl Runner {
                         if let (None, Some(o)) = (&tag, &origin) {
                             return Some(Ok(BadReach {
                                 method: m,
-                                by_name: Some(self.by_name_of(&seen, o.from, &o.name, o.native)),
+                                by_name: Some(Self::by_name_of(o.from, &o.name, o.native)),
                                 reached_bad: vec![m],
                                 pulled: Some(o.pulled),
                                 through: None,
@@ -2137,8 +2131,7 @@ impl Runner {
                         // the first in source order, when there is one: the
                         // one to name, rather than a runtime path the walk
                         // happened to take first.)
-                        let by_name =
-                            tag.map(|(_, n, native)| self.by_name_of(&seen, fid, &n, native));
+                        let by_name = tag.map(|(_, n, native)| Self::by_name_of(fid, &n, native));
                         // (The methods with errors this call of the name
                         // reached, for the message's first and count.)
                         let reached_bad: Vec<MethodId> = match &by_name {
@@ -2191,30 +2184,12 @@ impl Runner {
     }
 
     /// The call by name to name for a method that `name` brought into the
-    /// reach, walking from `fid` (`seen` the functions walked so far): the
-    /// program's own call of the name, the first in source order among
-    /// them, when there is one, rather than a runtime path the walk
-    /// happened to take first; else the native (`native`) or the runtime's
-    /// call in `fid` (#1037).
-    fn by_name_of(
-        &self,
-        seen: &rustc_hash::FxHashSet<(FuncId, SelfBound)>,
-        fid: FuncId,
-        name: &str,
-        native: Option<MethodId>,
-    ) -> ByName {
-        let own = seen
-            .iter()
-            .map(|(g, _)| *g)
-            .chain(std::iter::once(fid))
-            .filter_map(|g| {
-                let f = self.lowerer.done.get(g as usize)?;
-                send_line(f, name).map(|l| ((f.file, l), g))
-            })
-            .min();
+    /// reach, walking from `fid`: the native (`native`) or the runtime's
+    /// call in `fid` (#1037; the program makes none, #1333).
+    fn by_name_of(fid: FuncId, name: &str, native: Option<MethodId>) -> ByName {
         ByName {
-            from: own.map_or(fid, |(_, g)| g),
-            native: native.filter(|_| own.is_none()),
+            from: fid,
+            native,
             name: name.to_string(),
         }
     }
@@ -2342,21 +2317,6 @@ impl Runner {
 /// `self` (docs/14 §7).
 type SelfBound = Option<std::rc::Rc<[ClassId]>>;
 
-/// The first line of `f` that calls `name` by name (`CallKind::Send`).
-fn send_line(f: &quarz_ir::Function, name: &str) -> Option<u32> {
-    f.blocks
-        .iter()
-        .flat_map(|b| b.insts.iter().zip(&b.lines))
-        .filter_map(|(i, l)| match i {
-            quarz_ir::Inst::Call {
-                kind: quarz_ir::CallKind::Send(n),
-                ..
-            } if n == name => Some(*l),
-            _ => None,
-        })
-        .min()
-}
-
 /// The method with errors a statement may reach (`Runner::bad_reach`),
 /// and the name and function of the call by name that brought it into
 /// the reach, when one did (#1037).
@@ -2388,10 +2348,10 @@ struct Origin {
     pulled: MethodId,
 }
 
-/// A call by name that brought methods into a statement's reach: the
-/// program's own in `from` (`CallKind::Send`), or one the runtime makes
-/// for what `from` does, by a native (`native`, whose `native_calls` name
-/// it) or by an instruction.
+/// A call by name that brought methods into a statement's reach: one the
+/// runtime makes for what `from` does, by a native (`native`, whose
+/// `native_calls` name it) or by an instruction (the program makes none,
+/// #1333).
 struct ByName {
     name: String,
     from: FuncId,

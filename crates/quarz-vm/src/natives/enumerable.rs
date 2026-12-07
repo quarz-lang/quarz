@@ -227,7 +227,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         let mut items = std::mem::take(&mut *b.borrow_mut());
         let result = match &a.block {
             // (`T <: Comparable[T]`, `extension Array::Builder`: through
-            // the conformance's witness, `Interp::find_method`, #560.)
+            // the conformance's witness, `compare_with`, #560.)
             None => i.sort_compared(&mut items),
             Some(cmp) => {
                 let rb = i.repeated_block(cmp);
