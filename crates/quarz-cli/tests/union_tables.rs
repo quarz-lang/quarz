@@ -86,17 +86,11 @@ fn every_union_table_probe_has_its_verdict() {
 /// parameter, three members two of which share a method). Each program runs
 /// its members' values and the confusing one (a `Q[String]` held as a
 /// `P[String]`): refused, or run to its end with no internal error and no
-/// violated fact (`QUARZ_VERIFY=1`). Except the implicit-`self` programs
-/// whose method is an extension's, made by name and not found (#1422, the
-/// same on main): listed, and each must still fail so, until #1422.
+/// violated fact (`QUARZ_VERIFY=1`). (The implicit-`self` programs whose
+/// method is an extension's, made by name and not found on main, #1422,
+/// run since #1333's tables dispatch them.)
 #[test]
 fn every_product_program_is_refused_or_runs() {
-    let known_1422 = [
-        "ext__self__param.qz",
-        "ext__self__subsup.qz",
-        "ext__self__three.qz",
-        "override__self__three.qz",
-    ];
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/union_tables/product");
     let mut files: Vec<String> = std::fs::read_dir(&dir)
         .unwrap()
@@ -133,12 +127,6 @@ fn every_product_program_is_refused_or_runs() {
                             .output()
                             .unwrap();
                         let err = String::from_utf8_lossy(&run.stderr);
-                        if known_1422.contains(&file.as_str()) {
-                            if run.status.success() || !err.contains("undefined method `tj`") {
-                                wrong.push(format!("{file}: #1422's failure changed\n{err}"));
-                            }
-                            continue;
-                        }
                         if !run.status.success()
                             || err.contains("internal error")
                             || err.contains("QIR fact")

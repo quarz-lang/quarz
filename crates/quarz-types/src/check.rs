@@ -15506,8 +15506,10 @@ impl Checker {
         let mut seen = before.unwrap_or_default();
         let previous = seen.method;
         if let (Some(m), false) = (method, self.env.blocks.is_empty()) {
+            // (As a call's per-type entry: a type parameter's judged too,
+            // by `note_union_table`'s rules.)
             let lt = self.resolve(lhs);
-            if self.test_class(&lt).is_some() {
+            if self.union_testable(&lt) {
                 self.note_union_table(expr.id, vec![(lt, m)], expr.span);
             } else {
                 seen.untested = true;
@@ -15527,13 +15529,7 @@ impl Checker {
                 let ext = |k: MethodId| self.world.method(k).extension.is_some();
                 if p == m {
                     None
-                } else if ext(p) || ext(m) {
-                    Some(format!(
-                        "cannot tell at run time which `{name}` to call: {} or {} (give the value one type first)",
-                        self.method_label(p),
-                        self.method_label(m)
-                    ))
-                } else if seen.untested {
+                } else if ext(p) || ext(m) || seen.untested {
                     Some(format!(
                         "cannot tell at run time which `{name}` to call: {} or {} (give the value one type first)",
                         self.method_label(p),
