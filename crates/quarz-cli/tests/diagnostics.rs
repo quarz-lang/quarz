@@ -517,7 +517,7 @@ fn a_required_files_constant_keeps_its_refusal_cold_and_warm() {
 /// (n)), with the cache on in both orders: `a.qz` alone has no extension
 /// making `Nil` an `Mo`, so its `else` is dead and unchecked; `b.qz`
 /// requires it and has one (scoped, in another module), so in that program
-/// the `else` is checked (`x` is `Nil` there) and refused. A file's key
+/// the `else` is checked (`x` stays an `Mo` there, as the lexical view names it) and refused. A file's key
 /// holds every loaded file's interface, its extensions included
 /// (`cache::interface`), so a result for `a.qz` alone is not reused for
 /// the program with `b.qz`, nor the other way round.
@@ -549,7 +549,7 @@ fn a_negative_judgment_sees_another_files_extension_cold_and_warm() {
             String::from_utf8_lossy(&out.stderr).into_owned(),
         )
     };
-    let refused = "a.qz:4:31: error: undefined method `size` for Nil";
+    let refused = "a.qz:4:31: error: undefined method `size` for Mo";
     for (order, files) in [("a first", ["a.qz", "b.qz"]), ("b first", ["b.qz", "a.qz"])] {
         let cache = dir.join(format!("cache-{}", order.replace(' ', "-")));
         // Cold, then warm, in this order.

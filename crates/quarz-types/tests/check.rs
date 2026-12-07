@@ -11204,7 +11204,7 @@ fn a_negative_judgment_sees_every_extension() {
     // #1455's decision (n): a judgment that relies on a value never being a
     // module's (`&.`'s skip, a branch the condition's truthiness makes dead,
     // a bound's falsiness) asks whether an extension anywhere makes `Nil`
-    // or `Bool` one (`World::may_conform_anywhere`); acceptance stays
+    // or `Bool` one (`World::class_is_a_at_run_time`); acceptance stays
     // lexical. The matrix: judgment x where the extension is (none, the
     // same scope, another module's scoped one) x the class it includes the
     // module into (`Nil`, `Bool`). Expected from the rule: with no
@@ -11253,10 +11253,15 @@ fn a_negative_judgment_sees_every_extension() {
                         "{class}/{place}/{judgment}: the dead branch is checked: {errors:?}"
                     );
                 } else {
+                    // (The lexical view names the value: `Nil` or `Bool`
+                    // where the extension is active, the module itself
+                    // elsewhere, #1586's review; `T` for a bound.)
                     let seen = if shown == "T" {
                         "T".to_string()
-                    } else {
+                    } else if place == "same scope" {
                         class.to_string()
+                    } else {
+                        "Mo".to_string()
                     };
                     assert!(
                         errors
@@ -11277,6 +11282,23 @@ fn a_negative_judgment_sees_every_extension() {
                 "{class}/{place}/&.: {errors:?}"
             );
         }
+    }
+    // The falsy branch keeps the value as the lexical view names it, an
+    // `Mo` (#1586's review): right programs that use it as one there, or
+    // after the merge, are accepted as on main, with the extension
+    // elsewhere.
+    let elsewhere =
+        "module Other\n  extension Nil\n    include Mo\n  end\nend\ndef use(o: Mo) -> Int = o.n\n";
+    for body in [
+        "def f(o: Mo) -> Int\n  puts \"falsy\" unless o\n  use(o)\nend\n",
+        "def f(o: Mo) -> Int\n  if o\n    puts \"t\"\n  end\n  o.n\nend\n",
+        "def f(o: Mo) -> Mo\n  return o unless o\n  o\nend\n",
+        "def f(o: Mo) -> Mo = o ? o : o\n",
+        "def f(o: Mo) -> Mo | Int = o || use(o)\n",
+        "def f(o: Mo) -> Int\n  unless o\n    y: Mo = o\n    return use(y)\n  end\n  0\nend\n",
+        "def f(o: Mo) -> Mo | Int = o && 5\n",
+    ] {
+        ok(&format!("{module}{elsewhere}{body}puts 0"));
     }
     // An accepting judgment stays lexical: a `case` over a `Mo | Int`
     // without a `Nil` arm is not covered because an extension elsewhere

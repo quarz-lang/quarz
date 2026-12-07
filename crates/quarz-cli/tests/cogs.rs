@@ -752,8 +752,8 @@ fn a_cog_class_keeping_its_block_implements_no_anonymous_method_elsewhere() {
 
 /// #1455's decision (n): an extension in a dependency cog (its root
 /// module's body, so scoped to the cog) makes `Nil` the cog's `Mo`: in the application, a branch
-/// that would be dead if `nil` were never an `Mo` is checked (`x` is
-/// `Nil` there), and a `&.` on an `Mo` may skip. Acceptance stays
+/// that would be dead if `nil` were never an `Mo` is checked (`x` stays
+/// a `Dep::Mo` there), and a `&.` on an `Mo` may skip. Acceptance stays
 /// lexical (`nil` is not an `Mo` argument in the application).
 #[test]
 fn a_negative_judgment_sees_a_dependency_cogs_extension() {
@@ -773,7 +773,7 @@ fn a_negative_judgment_sees_a_dependency_cogs_extension() {
     );
     let err = w.fails("app", &["check"]);
     assert!(
-        err.contains("main.qz:1:36: error: undefined method `size` for Nil"),
+        err.contains("main.qz:1:36: error: undefined method `size` for Dep::Mo"),
         "the branch: {err}"
     );
     assert!(!err.contains("cannot be nil"), "the `&.`: {err}");

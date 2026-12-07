@@ -4577,33 +4577,20 @@ impl World {
         })
     }
 
-    /// Whether a value of `class` may be a `module` at run time under some
-    /// extension: `module` is among `runtime_ancestors(class)`, what
-    /// `RtClass::ancestors` ships (every extension's include, scoped and
-    /// conditional, wherever written). For the negative judgments only (a
-    /// test, a branch or a warning that relies on a value never being a
-    /// `module`: `&.`'s skip, a branch's truthiness, a bound's falsiness);
-    /// an accepting judgment (subtyping, assignability, a `case`'s cover,
-    /// a witness) reads the lexical conformance (`is_subtype`) and never
-    /// calls this (#1455's decision (n), 2026-12-07). An approximation
-    /// toward "may": a conditional extension counts for its class whatever
-    /// the type arguments, and a generic module whatever its arguments.
-    pub fn may_conform_anywhere(&self, class: ClassId, module: ClassId) -> bool {
-        class == module
-            || self
-                .runtime_ancestors(class)
-                .iter()
-                .any(|(c, _)| *c == module)
-    }
-
     /// Whether a value of `class` may be of type `t` at run time, for a
-    /// negative judgment: by the subtype check, or, for a module (or a
-    /// union holding one), `may_conform_anywhere`.
+    /// negative judgment (`&.`'s skip, a branch's truthiness, a bound's
+    /// falsiness; an accepting judgment reads `is_subtype` alone): by the
+    /// subtype check, or, for a module (or a union holding one), whether
+    /// the run time's view makes the class one, `class_is_a_at_run_time`
+    /// (every extension's include, what `RtClass::ancestors` ships; toward
+    /// "may": a conditional extension for its class whatever the type
+    /// arguments, a generic module whatever its arguments; #1455's
+    /// decision (n)).
     pub fn may_be_of(&self, class: ClassId, t: &Type) -> bool {
         self.is_subtype(&Type::class(class), t)
             || match t {
                 Type::Class(m, _) if self.class(*m).kind == ClassKind::Module => {
-                    self.may_conform_anywhere(class, *m)
+                    self.class_is_a_at_run_time(class, *m)
                 }
                 Type::Union(ms) => ms.iter().any(|x| self.may_be_of(class, x)),
                 _ => false,

@@ -5801,6 +5801,10 @@ impl Checker {
     fn safe_nav_may_skip(&self, t: &Type) -> bool {
         (self.falsy_part(t).members().iter())
             .any(|m| self.world.is_nil_type(m) || matches!(m, Type::Var(_) | Type::Param(_)))
+            // (A module `nil` may be a value of only through an extension
+            // active elsewhere keeps its own name in `falsy_part`: asked
+            // here directly, #1455.)
+            || (self.resolve(t).members().iter()).any(|m| self.may_hold_falsy(m).0)
     }
 
     /// An `&.`'s receiver type as this check found it (#1553, decided
@@ -5870,13 +5874,23 @@ impl Checker {
                 }
             } else {
                 // A type `nil` or a `Bool` may be a value of (`Object`, a
-                // module they include): those.
+                // module they include): those, where the lexical view
+                // holds them so. One that holds them only through an
+                // extension active elsewhere (`may_hold_falsy`, #1455's
+                // decision (n)) keeps the member itself, as a `T` does:
+                // the branch is checked, and the value stays what the
+                // lexical view can name (a `Nil` is not an `Mo` here).
                 let (nil, bool_) = self.may_hold_falsy(&m);
-                if nil {
+                let lexical_nil = nil && self.world.is_subtype(&self.world.nil(), &m);
+                let lexical_bool = bool_ && self.world.is_subtype(&self.world.bool_(), &m);
+                if lexical_nil {
                     out.push(self.world.nil());
                 }
-                if bool_ {
+                if lexical_bool {
                     out.push(self.world.bool_());
+                }
+                if (nil && !lexical_nil) || (bool_ && !lexical_bool) {
+                    out.push(m);
                 }
             }
         }
