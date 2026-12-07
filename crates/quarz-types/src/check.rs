@@ -914,6 +914,16 @@ pub type SelfNew = (ClassId, Option<MethodId>, MethodId, Span, u32);
 /// while the others are tried (`resolve_pretyped`).
 type KeptFirst = (Type, Vec<Option<Type>>, usize, (usize, usize));
 
+/// What one check of a call in a block checked once per type found for
+/// its receiver's type (`Checker::table_members`): a method, or the call
+/// of a procedure (`f.call(x)`, `f.(x)`, `f[x]`, `f === x`), which no
+/// method serves (#1482).
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+enum TableMember {
+    Method(MethodId),
+    Proc,
+}
+
 /// An entry of `Checker::table_journal`: a node's table and conflict
 /// flag before a change.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -975,7 +985,7 @@ enum TableUndo {
     NeNegated(NodeId, Option<bool>),
     /// A class-tested table's members over the checks before a check
     /// added to them (`Checker::table_members`, #1344).
-    TableMembers((NodeId, String), Option<Vec<(Type, MethodId)>>),
+    TableMembers((NodeId, String), Option<Vec<(Type, TableMember)>>),
     /// An interpolation's members over the checks (`interp_members`).
     InterpMembers(NodeId, Option<Vec<(Type, MethodId)>>),
     /// `!`'s table on a node (`Output::not_dispatch`) and its members
@@ -1467,7 +1477,7 @@ pub struct Checker {
     /// A class-tested table's members as given, over the checks (the table
     /// keeps a type-parameter member as its method's owner), #1344's rule;
     /// journaled (`TableUndo::TableMembers`).
-    table_members: HashMap<(NodeId, String), Vec<(Type, MethodId)>>,
+    table_members: HashMap<(NodeId, String), Vec<(Type, TableMember)>>,
     /// The ranges of `diagnostics` method bodies produced, and those
     /// rescued from a check thrown away (`truncate_diagnostics`).
     body_diagnostics: Vec<(usize, usize)>,
@@ -5921,6 +5931,75 @@ impl Checker {
         }
     }
 
+    /// A check of a block (once per type) that calls a procedure at node
+    /// `id` (`call`, `[]`, `===` of a `Proc`): a member of the node's
+    /// per-check record (`table_members`), so that a check of it that finds
+    /// a method instead, or one that went by name, refuses the call
+    /// (`refuse_proc_mix`): the run time would call one or the other for
+    /// every value (#1482).
+    fn note_proc_member(&mut self, id: NodeId, name: &str, ty: &Type, span: Span) {
+        if self.env.blocks.is_empty() {
+            return;
+        }
+        let key = (id, name.to_string());
+        let before = self.table_members.get(&key).cloned();
+        let tm = (ty.clone(), TableMember::Proc);
+        if before.as_ref().is_none_or(|b| !b.contains(&tm)) {
+            self.table_journal
+                .push(TableUndo::TableMembers(key.clone(), before));
+            self.table_members.entry(key).or_default().push(tm);
+        }
+        self.refuse_proc_mix(id, name, None, span);
+    }
+
+    /// A check of a block that resolves node `id` to method `m` with no
+    /// table of its own (a `when` value's `===`): a member of the node's
+    /// per-check record, refused beside a procedure check of it (#1482).
+    fn note_method_member(&mut self, id: NodeId, name: &str, ty: &Type, m: MethodId, span: Span) {
+        let key = (id, name.to_string());
+        let before = self.table_members.get(&key).cloned();
+        let tm = (ty.clone(), TableMember::Method(m));
+        if before.as_ref().is_none_or(|b| !b.contains(&tm)) {
+            self.table_journal
+                .push(TableUndo::TableMembers(key.clone(), before));
+            self.table_members.entry(key).or_default().push(tm);
+        }
+        self.refuse_proc_mix(id, name, Some(m), span);
+    }
+
+    /// #1482: node `id`'s checks found a procedure call and a method (or a
+    /// call by name, `union_conflicts`) for the same call: refused, once
+    /// the check is kept (`ambiguous`).
+    fn refuse_proc_mix(&mut self, id: NodeId, name: &str, method: Option<MethodId>, span: Span) {
+        let Some(members) = self.table_members.get(&(id, name.to_string())) else {
+            return;
+        };
+        if !members.iter().any(|(_, m)| *m == TableMember::Proc) {
+            return;
+        }
+        let method = method.or_else(|| {
+            members.iter().find_map(|(_, m)| match m {
+                TableMember::Method(m) => Some(*m),
+                TableMember::Proc => None,
+            })
+        });
+        let other = match method {
+            Some(m) => self.method_label(m),
+            None if self.out.union_conflicts.contains(&id) => {
+                format!("a method `{name}` found by name")
+            }
+            None => return,
+        };
+        let d = Diagnostic::error(
+            format!(
+                "cannot tell at run time whether `{name}` calls the procedure or {other} (give the value one type first)"
+            ),
+            span,
+        );
+        self.ambiguous
+            .push((self.env.file, AmbiguousKey::Node(id), d));
+    }
+
     /// Add `found` to node `id`'s `Output::union_methods`.
     fn note_union_methods(&mut self, id: NodeId, found: Vec<MethodId>) {
         let before = self.out.union_methods.get(&id).cloned();
@@ -5938,6 +6017,11 @@ impl Checker {
 
     fn note_union_table_in(&mut self, id: NodeId, table: Vec<(Type, MethodId)>, span: Span) {
         if self.out.union_conflicts.contains(&id) {
+            // (Gone by name: a procedure check of the node is refused.)
+            if let Some((_, m)) = table.first() {
+                let name = self.world.method(*m).name.clone();
+                self.refuse_proc_mix(id, &name, Some(*m), span);
+            }
             return;
         }
         // (Every member of every check, journaled: #1344's rule reads
@@ -5953,18 +6037,22 @@ impl Checker {
                 .unwrap_or_default(),
         );
         let before = self.table_members.get(&key).cloned();
-        if table
-            .iter()
-            .any(|tm| before.as_ref().is_none_or(|b| !b.contains(tm)))
-        {
+        if table.iter().any(|(t, m)| {
+            let tm = (t.clone(), TableMember::Method(*m));
+            before.as_ref().is_none_or(|b| !b.contains(&tm))
+        }) {
             self.table_journal
                 .push(TableUndo::TableMembers(key.clone(), before));
             let all = self.table_members.entry(key.clone()).or_default();
-            for tm in &table {
-                if !all.contains(tm) {
-                    all.push(tm.clone());
+            for (t, m) in &table {
+                let tm = (t.clone(), TableMember::Method(*m));
+                if !all.contains(&tm) {
+                    all.push(tm);
                 }
             }
+        }
+        if let Some((_, m)) = table.first() {
+            self.refuse_proc_mix(id, &key.1, Some(*m), span);
         }
         self.journal_union(id);
         let mut merged = self.out.union_calls.remove(&id).unwrap_or_default();
@@ -6080,7 +6168,11 @@ impl Checker {
         let members: Vec<(Type, Option<MethodId>)> = (self.table_members.get(&key))
             .into_iter()
             .flatten()
-            .map(|(t, m)| (t.clone(), Some(*m)))
+            .filter_map(|(t, m)| match m {
+                TableMember::Method(m) => Some((t.clone(), Some(*m))),
+                // (Refused beside a method: `refuse_proc_mix`.)
+                TableMember::Proc => None,
+            })
             .collect();
         self.check_table_tests(id, &members, &by_class, span);
         let merged = by_class.into_iter().map(|(_, t, m)| (t, m)).collect();
@@ -11528,8 +11620,21 @@ impl Checker {
             .push(TableUndo::ProcPattern(pattern.id, was));
         if called {
             self.out.proc_patterns.insert(pattern.id);
+            // (A member of the pattern's per-check record: a check of it
+            // that finds a class's `===` instead is refused, #1482.)
+            let pt = self.resolve(ty);
+            self.note_proc_member(pattern.id, "===", &pt, pattern.span);
         } else {
             self.out.proc_patterns.remove(&pattern.id);
+            // (And one that is not a procedure: the `===` its type
+            // answers with, beside a procedure check of the pattern.)
+            let rt = self.resolve(ty);
+            if !self.env.blocks.is_empty() && !matches!(rt, Type::Proc(..)) {
+                let m = self.world.lookup_methods(&rt, "===").into_iter().next();
+                if let Some((m, _)) = m {
+                    self.note_method_member(pattern.id, "===", &rt, m, pattern.span);
+                }
+            }
         }
         if let Type::Union(ms) = self.resolve(ty) {
             if let Some(p) = ms
@@ -14265,6 +14370,7 @@ impl Checker {
                     let p = Type::Proc(None, params, Box::new(ret), false, kws);
                     if self.proc_case_eq_fits(&p, &xt, "===", expr.span) {
                         self.out.calls.insert(expr.id, CallTarget::ProcCall);
+                        self.note_proc_member(expr.id, "===", &p, expr.span);
                     }
                 } else {
                     self.error("`===` takes one argument", expr.span);
@@ -14274,6 +14380,7 @@ impl Checker {
             }
             // `f.call(x)`, `f.(x)` and `f[x]` all call the procedure.
             Type::Proc(None, params, ret, _, kws) if name == "call" || name == "[]" => {
+                let pt = recv_ty.clone();
                 let (params, kws) = (params.clone(), kws.clone());
                 let ret = self.world.unvoid(ret);
                 self.check_proc_args(&call.args, &params, &kws, expr.span, false);
@@ -14281,6 +14388,7 @@ impl Checker {
                     self.error("a procedure call does not take a block", expr.span);
                 }
                 self.out.calls.insert(expr.id, CallTarget::ProcCall);
+                self.note_proc_member(expr.id, name, &pt, expr.span);
                 ret
             }
             Type::Tuple(ts) if name == "[]" && call.args.len() == 1 && call.block.is_none() => {
