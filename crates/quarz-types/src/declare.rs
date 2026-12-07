@@ -1966,6 +1966,11 @@ impl<'ast> Declarer<'ast> {
                         if !self.world.class_ext_impls.contains(&w) {
                             self.world.class_ext_impls.push(w);
                         }
+                        // (At least as visible as the requirement it
+                        // implements, #1575; at the extension.)
+                        if info.is_abstract && self.narrower_than(i, m) {
+                            self.narrower_error(i, m, true, span);
+                        }
                         // The extension's own methods that take an
                         // abstract requirement's calls by arity only, with
                         // nothing else to implement it, are other overloads:
@@ -6040,13 +6045,8 @@ impl<'ast> Declarer<'ast> {
                         // module is checked against the requirement's
                         // visibility, decided 2026-12-05 (i) for #1515.)
                         if let Some(j) = witness {
-                            let rank = |v: Visibility| match v {
-                                Visibility::Public => 2,
-                                Visibility::Protected => 1,
-                                Visibility::Private => 0,
-                            };
                             if self.world.class(*anc).kind == ClassKind::Module
-                                && rank(self.world.method(j).visibility) < rank(m.visibility)
+                                && self.narrower_than(j, *mid)
                             {
                                 narrower.push((j, *mid));
                             }
@@ -6159,25 +6159,7 @@ impl<'ast> Declarer<'ast> {
             narrower.sort();
             narrower.dedup();
             for (j, req) in narrower {
-                let (jm, rm) = (self.world.method(j), self.world.method(req));
-                let vis = |v: Visibility| match v {
-                    Visibility::Public => "public",
-                    Visibility::Protected => "protected",
-                    Visibility::Private => "private",
-                };
-                let text = format!(
-                    "`{}#{}` is {} but implements `{}#{}`, which is {}: an implementation is at least as visible as the requirement it implements, since a call through `{}` reaches it from outside (make it {} in `{}`)",
-                    self.world.class(jm.owner).name,
-                    jm.name,
-                    vis(jm.visibility),
-                    self.world.class(rm.owner).name,
-                    rm.name,
-                    vis(rm.visibility),
-                    self.world.class(rm.owner).name,
-                    vis(rm.visibility),
-                    self.world.class(jm.owner).name
-                );
-                self.error(text, class.span);
+                self.narrower_error(j, req, false, class.span);
             }
             by_extension.sort();
             by_extension.dedup();
@@ -6267,6 +6249,7 @@ impl<'ast> Declarer<'ast> {
             let mut missing: Vec<(String, ClassId)> = Vec::new();
             let mut by_extension: Vec<(String, ClassId, String)> = Vec::new();
             let mut class_impls: Vec<(MethodId, MethodId, ClassId, Vec<Type>)> = Vec::new();
+            let mut class_narrower: Vec<(MethodId, MethodId)> = Vec::new();
             for (mid, margs) in modules {
                 let ids: Vec<MethodId> = self
                     .world
@@ -6306,12 +6289,24 @@ impl<'ast> Declarer<'ast> {
                         by_extension.push((m.name.clone(), mid, self.world.extension_label(e)));
                         continue;
                     }
+                    // (An implementation is at least as visible as the
+                    // requirement it implements, as on the instance side:
+                    // a call on the class object binds to the module's
+                    // requirement, #1575.)
+                    if runs != abs && m.is_abstract && self.narrower_than(runs, abs) {
+                        class_narrower.push((runs, abs));
+                    }
                     if runs != abs {
                         class_impls.push((runs, abs, mid, margs.clone()));
                     } else if m.is_abstract && !class.is_abstract {
                         missing.push((m.name.clone(), mid));
                     }
                 }
+            }
+            class_narrower.sort();
+            class_narrower.dedup();
+            for (j, req) in class_narrower {
+                self.narrower_error(j, req, true, class.span);
             }
             missing.sort();
             missing.dedup();
@@ -6435,6 +6430,43 @@ impl<'ast> Declarer<'ast> {
     /// class's own side, where an extension's method never is one. With a
     /// witness `before`, only one whose target comes strictly before the
     /// witness's owner in `ancestors` (`check_conformance_of`'s order rule).
+    /// Whether `imp`, implementing the requirement `req`, is less visible
+    /// than it (#1515's decision (i), on both sides).
+    fn narrower_than(&self, imp: MethodId, req: MethodId) -> bool {
+        let rank = |v: Visibility| match v {
+            Visibility::Public => 2,
+            Visibility::Protected => 1,
+            Visibility::Private => 0,
+        };
+        rank(self.world.method(imp).visibility) < rank(self.world.method(req).visibility)
+    }
+
+    /// The error for an implementation `imp` less visible than the
+    /// requirement `req` it implements, at the class (`class_side`: a class
+    /// method, written `C.m`).
+    fn narrower_error(&mut self, imp: MethodId, req: MethodId, class_side: bool, span: Span) {
+        let (jm, rm) = (self.world.method(imp), self.world.method(req));
+        let vis = |v: Visibility| match v {
+            Visibility::Public => "public",
+            Visibility::Protected => "protected",
+            Visibility::Private => "private",
+        };
+        let sep = if class_side { "." } else { "#" };
+        let (jo, ro) = (
+            self.world.class(jm.owner).name.clone(),
+            self.world.class(rm.owner).name.clone(),
+        );
+        let text = format!(
+            "`{jo}{sep}{}` is {} but implements `{ro}{sep}{}`, which is {}: an implementation is at least as visible as the requirement it implements, since a call through `{ro}` reaches it from outside (make it {} in `{jo}`)",
+            jm.name,
+            vis(jm.visibility),
+            rm.name,
+            vis(rm.visibility),
+            vis(rm.visibility),
+        );
+        self.error(text, span);
+    }
+
     fn taken_extension(
         &self,
         ancestors: &[ClassId],

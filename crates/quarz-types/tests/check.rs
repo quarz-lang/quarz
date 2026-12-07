@@ -11004,6 +11004,32 @@ fn an_implementation_is_at_least_as_visible_as_its_requirement() {
 }
 
 #[test]
+fn a_class_method_implementation_is_at_least_as_visible_as_its_requirement() {
+    // #1575, #1515's rule on the class side: a call on the class object
+    // binds to the module's public `self.who`, so a private or protected
+    // class method implementing it is an error: the class's own, a
+    // superclass's, through an extension's `include` (at the extension),
+    // the extension's own. As visible, or a private requirement, is
+    // accepted.
+    let n = "module N\n  abstract def self.who -> Int\nend\n";
+    err(
+        &format!("{n}class C\n  include N\n  private def self.who -> Int = 4\nend\nputs C.who"),
+        "`C.who` is private but implements `N.who`, which is public",
+    );
+    err(
+        &format!("{n}class C\n  include N\n  protected def self.who -> Int = 4\nend\nputs C.who"),
+        "`C.who` is protected but implements `N.who`, which is public",
+    );
+    err(&format!("{n}class P\n  private def self.who -> Int = 4\nend\nclass C < P\n  include N\nend\nputs C.who"), "`P.who` is private but implements `N.who`, which is public");
+    err(&format!("{n}class C\n  private def self.who -> Int = 4\nend\nextension C\n  include N\nend\nputs C.who"), "`C.who` is private but implements `N.who`, which is public");
+    err(&format!("{n}class C\nend\nextension C\n  include N\n  private def self.who -> Int = 4\nend\nputs C.who"), "`C.who` is private but implements `N.who`, which is public");
+    ok(&format!(
+        "{n}class C\n  include N\n  def self.who -> Int = 4\nend\nputs C.who"
+    ));
+    ok("module N\n  private abstract def self.who -> Int\nend\nclass C\n  include N\n  private def self.who -> Int = 4\nend\nputs 1");
+}
+
+#[test]
 fn an_extension_implementing_an_abstract_method_keeps_its_types_anywhere() {
     // What `ext_impl` runs for an abstract method is checked for a prelude
     // class's extension and for one in a module, active through `using`.
