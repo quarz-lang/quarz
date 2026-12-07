@@ -1412,7 +1412,7 @@ impl<'ast> Declarer<'ast> {
         self.mark_includer_methods(&modules);
         self.check_extensions_kept_blocks();
         self.check_kept_block_pairs();
-        self.check_visibility_pairs();
+        self.check_visibility_pairs(None);
         self.check_extensions_overrides();
         self.check_extensions_duplicates();
         self.check_extensions_deinitialize();
@@ -5012,9 +5012,27 @@ impl<'ast> Declarer<'ast> {
     /// through `new` (a constructor's visibility is `new`'s); an
     /// extension's own method over the class's, bound statically where the
     /// extension is active (docs/01 §7), not a pair.
-    fn check_visibility_pairs(&mut self) {
+    ///
+    /// It runs once after the declarations (`only` None) and again after a
+    /// `static` statement generated methods (`recheck_classes`, `only` the
+    /// classes it reached): then over the pairs a generated method is in,
+    /// reported at the statement (`Generated::by`). A pair is reported
+    /// once (`World::visibility_said`).
+    fn check_visibility_pairs(&mut self, only: Option<&[ClassId]>) {
         let w = &self.world;
         let sites = dispatch_pair_sites(w, |p| {
+            if w.visibility_said.contains(&(p.by, p.replaced)) {
+                return false;
+            }
+            if let Some(todo) = only {
+                let generated =
+                    w.method(p.by).generated.is_some() || w.method(p.replaced).generated.is_some();
+                let touched = todo.contains(&w.method(p.by).owner)
+                    || p.class.is_some_and(|c| todo.contains(&c));
+                if !(generated && touched) {
+                    return false;
+                }
+            }
             let bm = w.method(p.by);
             // (An extension's own method over a method of the class's own
             // side is bound statically, not a pair; over one of a module
@@ -5040,21 +5058,29 @@ impl<'ast> Declarer<'ast> {
                 .unwrap_or(usize::MAX);
             (*i, near)
         });
+        let mut reported: Vec<(MethodId, MethodId)> = Vec::new();
         for (i, d, sites) in sites {
             let im = w.method(i);
             let text = narrower_text(w, i, d);
+            reported.push((i, d));
             let sites: Vec<PairSite> = sites
                 .into_iter()
                 .filter(|s| !matches!(s, PairSite::Method) || said.insert(i))
                 .collect();
             for site in sites {
-                let (file, span) = match site {
-                    PairSite::Method => (im.file, im.span),
-                    PairSite::Extension(e) => {
+                // (A generated overrider at its `static` statement; one the
+                // class wrote at its `def`, also when an extension's
+                // include makes the pair.)
+                let written = im.extension.is_none() && im.generated.is_none();
+                let (file, span) = match (&im.generated, site) {
+                    (Some(g), _) => g.by,
+                    (None, PairSite::Method) => (im.file, im.span),
+                    (None, PairSite::Extension(_)) if written => (im.file, im.span),
+                    (None, PairSite::Extension(e)) => {
                         let x = &w.extensions[e as usize];
                         (x.file, x.span)
                     }
-                    PairSite::Class(c) => (w.class(c).file, w.class(c).span),
+                    (None, PairSite::Class(c)) => (w.class(c).file, w.class(c).span),
                 };
                 if !errors
                     .iter()
@@ -5064,6 +5090,7 @@ impl<'ast> Declarer<'ast> {
                 }
             }
         }
+        self.world.visibility_said.extend(reported);
         for (file, span, msg) in errors {
             let saved = std::mem::replace(&mut self.file, file);
             self.error(msg, span);
@@ -5828,6 +5855,7 @@ impl<'ast> Declarer<'ast> {
             }
         }
         todo.sort_unstable();
+        let rechecked = todo.clone();
         for id in todo {
             let class = self.world.class(id);
             self.file = class.file;
@@ -5865,7 +5893,9 @@ impl<'ast> Declarer<'ast> {
         self.check_json_hooks(Some(classes));
         // (No `check_kept_block_pairs` here: a `static` statement makes no
         // class and no include, and a method it generates takes no block,
-        // docs/14 §5, so it makes no pair a method keeping its block is in.)
+        // docs/14 §5, so it makes no pair a method keeping its block is in.
+        // The visibility rule does: a generated method has one, #1578.)
+        self.check_visibility_pairs(Some(&rechecked));
     }
 
     fn check_conformance(&mut self, p: &PendingClass<'ast>) {

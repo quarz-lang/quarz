@@ -1036,6 +1036,11 @@ pub struct World {
     /// witness; an extension takes no other part in dynamic dispatch
     /// (docs/01 §7).
     pub class_ext_impls: Vec<ClassWitness>,
+    /// The pairs (overrider, replaced) the visibility rule reported
+    /// (`Declarer::check_visibility_pairs`), so that a walk after a
+    /// `static` statement does not report one again. Within one check.
+    #[serde(skip)]
+    pub visibility_said: Vec<(MethodId, MethodId)>,
     /// What `static` statements changed in the world, in order (#717):
     /// pushed by the `StaticHost` hooks and the checker's conformance
     /// recheck, the only ways a compile-time run changes the world, and

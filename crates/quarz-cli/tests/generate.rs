@@ -466,6 +466,186 @@ fn an_enums_variants_at_compile_time() {
     }
 }
 
+/// #1578's rule on generated methods: a `static` statement's
+/// `def_method`/`def_class_method` with `visibility:` is at least as visible
+/// as what it replaces or implements, reported at the statement (the walk
+/// runs again after the statements, `Declarer::recheck_classes`). The axis
+/// own/inherited x instance/class x requirement/body; a written method over
+/// a generated one (at its `def`); widening accepted. `def_initialize(visibility:
+/// :private)` over a public `initialize` is exempt, a constructor (reached
+/// only through `new`).
+#[test]
+fn a_generated_override_is_at_least_as_visible_as_what_it_replaces() {
+    let d = dir();
+    write(
+        &d.0,
+        "gen.qz",
+        r##"class Gen
+  static def self.gpriv -> Void
+    def_method(:x, visibility: :private) { 4 }
+  end
+  static def self.gprot -> Void
+    def_method(:x, visibility: :protected) { 4 }
+  end
+  static def self.gpub -> Void
+    def_method(:x) { 4 }
+  end
+  static def self.gpriv_ov -> Void
+    def_method(:x, visibility: :private, override: true) { 4 }
+  end
+  static def self.cpriv -> Void
+    def_class_method(:x, visibility: :private) { 4 }
+  end
+  static def self.cpriv_ov -> Void
+    def_class_method(:x, visibility: :private, override: true) { 4 }
+  end
+  static def self.ipriv -> Void
+    def_initialize(visibility: :private) { }
+  end
+end
+"##,
+    );
+    let cells: &[(&str, &str, Option<&str>)] = &[
+        (
+            "i_own_req",
+            r##"require_relative "gen"
+module M
+  abstract def x -> Int
+end
+class C < Gen
+  include M
+  gpriv
+end
+puts 0
+"##,
+            Some("`C#x` is private but implements `M#x`, which is public"),
+        ),
+        (
+            "i_inh_req",
+            r##"require_relative "gen"
+module M
+  abstract def x -> Int
+end
+class P < Gen
+  gprot
+end
+class C < P
+  include M
+end
+puts 0
+"##,
+            Some("`P#x` is protected but implements `M#x`, which is public"),
+        ),
+        (
+            "i_own_body",
+            r##"require_relative "gen"
+class B < Gen
+  def x -> Int = 1
+end
+class C < B
+  gpriv_ov
+end
+puts 0
+"##,
+            Some("`C#x` is private but replaces `B#x`, which is public"),
+        ),
+        (
+            "i_over_gen",
+            r##"require_relative "gen"
+class P < Gen
+  gpub
+end
+class C < P
+  private override def x -> Int = 4
+end
+puts 0
+"##,
+            Some("`C#x` is private but replaces `P#x`, which is public"),
+        ),
+        (
+            "c_own_req",
+            r##"require_relative "gen"
+module N
+  abstract def self.x -> Int
+end
+class C < Gen
+  include N
+  cpriv
+end
+puts 0
+"##,
+            Some("`C.x` is private but implements `N.x`, which is public"),
+        ),
+        (
+            "c_inh_req",
+            r##"require_relative "gen"
+module N
+  abstract def self.x -> Int
+end
+class P < Gen
+  cpriv
+end
+class C < P
+  include N
+end
+puts 0
+"##,
+            Some("`P.x` is private but implements `N.x`, which is public"),
+        ),
+        (
+            "c_own_body",
+            r##"require_relative "gen"
+class B < Gen
+  def self.x -> Int = 1
+end
+class C < B
+  cpriv_ov
+end
+puts 0
+"##,
+            Some("`C.x` is private but replaces `B.x`, which is public"),
+        ),
+        (
+            "ok_pub",
+            r##"require_relative "gen"
+module M
+  abstract def x -> Int
+end
+class C < Gen
+  include M
+  gpub
+end
+puts C.new.x
+"##,
+            None,
+        ),
+        (
+            "ok_init",
+            r##"require_relative "gen"
+class C < Gen
+  def initialize; end
+end
+class D < C
+  ipriv
+end
+puts D.new.class.name
+"##,
+            None,
+        ),
+    ];
+    for (name, src, expected) in cells {
+        let file = format!("{name}.qz");
+        write(&d.0, &file, src);
+        let (ok, out, err) = quarz(&d.0, &["run", &file], &[]);
+        match expected {
+            Some(e) => {
+                assert!(!ok && err.contains(e), "{name}: expected `{e}`, got: {err}");
+            }
+            None => assert!(ok, "{name}: {out}{err}"),
+        }
+    }
+}
+
 #[test]
 fn what_cannot_be_generated() {
     let d = dir();
