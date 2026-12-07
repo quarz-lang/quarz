@@ -5966,6 +5966,9 @@ impl<'ast> Declarer<'ast> {
             // (An abstract class's requirement implemented only above its
             // declaration: the requirement, its class, the hidden method.)
             let mut hidden: Vec<(String, ClassId, MethodId)> = Vec::new();
+            // (A module's requirement implemented by a less visible method:
+            // the implementation, the requirement, #1515.)
+            let mut narrower: Vec<(MethodId, MethodId)> = Vec::new();
             // (The class's dispatch by name, the order `own_witness` walks.)
             let lookup: Vec<ClassId> = self
                 .world
@@ -6032,6 +6035,22 @@ impl<'ast> Declarer<'ast> {
                             }
                             _ => None,
                         };
+                        // (An implementation is at least as visible as the
+                        // requirement it implements: a call through the
+                        // module is checked against the requirement's
+                        // visibility, decided 2026-12-05 (i) for #1515.)
+                        if let Some(j) = witness {
+                            let rank = |v: Visibility| match v {
+                                Visibility::Public => 2,
+                                Visibility::Protected => 1,
+                                Visibility::Private => 0,
+                            };
+                            if self.world.class(*anc).kind == ClassKind::Module
+                                && rank(self.world.method(j).visibility) < rank(m.visibility)
+                            {
+                                narrower.push((j, *mid));
+                            }
+                        }
                         if let Some(e) = rule_a {
                             by_extension.push((
                                 m.name.clone(),
@@ -6136,6 +6155,29 @@ impl<'ast> Declarer<'ast> {
                     ),
                     class.span,
                 );
+            }
+            narrower.sort();
+            narrower.dedup();
+            for (j, req) in narrower {
+                let (jm, rm) = (self.world.method(j), self.world.method(req));
+                let vis = |v: Visibility| match v {
+                    Visibility::Public => "public",
+                    Visibility::Protected => "protected",
+                    Visibility::Private => "private",
+                };
+                let text = format!(
+                    "`{}#{}` is {} but implements `{}#{}`, which is {}: an implementation is at least as visible as the requirement it implements, since a call through `{}` reaches it from outside (make it {} in `{}`)",
+                    self.world.class(jm.owner).name,
+                    jm.name,
+                    vis(jm.visibility),
+                    self.world.class(rm.owner).name,
+                    rm.name,
+                    vis(rm.visibility),
+                    self.world.class(rm.owner).name,
+                    vis(rm.visibility),
+                    self.world.class(jm.owner).name
+                );
+                self.error(text, class.span);
             }
             by_extension.sort();
             by_extension.dedup();
