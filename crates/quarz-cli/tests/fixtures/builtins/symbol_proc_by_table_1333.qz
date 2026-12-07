@@ -62,3 +62,9 @@ p ph(0).keys.map(&:hi), ph(1).keys.map(&:hi)
 p pd(0).map(&:hi), pd(1).map(&:hi)
 p nums(0).map(&:-@), nums(1).map(&:-@)
 puts pk(0).take([1, 2].map(&:to_s)), pk(1).take([1, 2].map(&:to_s))
+# Faulted on main ("a Mb given to `&:to_s`, a class no check saw"): one
+# member's elements a union, the other's one class.
+def pm(i: Int) -> Array[Ma?] | Array[Mb] = i == 0 ? [Ma.new, nil] : [Mb.new]
+def nf(i: Int) -> Array[Int | Float] | Array[String] = i == 0 ? [1, 2.5] : ["x"]
+p pm(0).map(&:to_s), pm(1).map(&:to_s)
+p nf(0).map(&:to_s), nf(1).map(&:to_s)

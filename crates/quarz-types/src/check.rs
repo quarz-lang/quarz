@@ -1003,6 +1003,8 @@ enum TableUndo {
     LogicalCall(NodeId, Option<Box<Expr>>),
     /// A symbol marked in `Output::varied_symbols`.
     VariedSymbol(NodeId),
+    /// A symbol marked in `Checker::symbol_untestable`.
+    UntestableSymbol(NodeId),
     /// A `&:name` symbol's record before a check recorded another.
     BlockPass(NodeId, Option<BlockPass>),
     /// A `recv.:name`'s method before a check recorded another (a
@@ -1482,6 +1484,11 @@ pub struct Checker {
     /// receiver: found differently by another check, they cannot be called
     /// by name (whichever check came first).
     symbol_on_class_object: rustc_hash::FxHashSet<NodeId>,
+    /// `&:name` nodes some check of which, one that records the node's
+    /// table (#1333), had a receiver a class test cannot see (`Void`, an
+    /// inference variable): with a table from another check, refused,
+    /// whichever check came first.
+    symbol_untestable: rustc_hash::FxHashSet<NodeId>,
     pub world: World,
     pub diagnostics: Vec<(u32, Diagnostic)>,
     /// Calls a run-time class test cannot choose a method for
@@ -1753,6 +1760,7 @@ impl Checker {
             recording_span: Span::empty(0),
             untestable_memo: Default::default(),
             symbol_on_class_object: Default::default(),
+            symbol_untestable: Default::default(),
             world,
             diagnostics: Vec::new(),
             local_usings: Vec::new(),
@@ -3839,6 +3847,9 @@ impl Checker {
                 }
                 TableUndo::VariedSymbol(id) => {
                     self.out.varied_symbols.remove(&id);
+                }
+                TableUndo::UntestableSymbol(id) => {
+                    self.symbol_untestable.remove(&id);
                 }
                 TableUndo::BlockPass(id, b) => {
                     match b {
@@ -19858,15 +19869,28 @@ impl Checker {
                             // for all its members: each of them an entry,
                             // so that no check leaves its classes out of the
                             // table; one a class test cannot tell refuses.)
+                            // (`Nothing` has no values: no entry. `Void`
+                            // or an inference variable, which no class test
+                            // sees, refuses the node once another check
+                            // gives it a table, whichever came first.)
                             let parts: Vec<Type> = match self.resolve(&recv) {
                                 Type::Union(ms) => ms.iter().map(|m| self.resolve(m)).collect(),
                                 t => vec![t],
                             };
-                            if parts.iter().all(|t| self.union_testable(t)) {
+                            let parts: Vec<Type> =
+                                parts.into_iter().filter(|t| *t != Type::Nothing).collect();
+                            if !parts.iter().all(|t| self.union_testable(t))
+                                && self.symbol_untestable.insert(e.id)
+                            {
+                                self.table_journal.push(TableUndo::UntestableSymbol(e.id));
+                            }
+                            if !parts.is_empty() && !self.symbol_untestable.contains(&e.id) {
                                 let table = parts.into_iter().map(|t| (t, mid)).collect();
                                 self.note_union_table(e.id, table, e.span);
-                            } else if self.out.varied_symbols.contains(&e.id)
-                                || self.out.union_calls.contains_key(&e.id)
+                            } else if self.symbol_untestable.contains(&e.id)
+                                && (self.out.varied_symbols.contains(&e.id)
+                                    || self.out.union_calls.contains_key(&e.id)
+                                    || parts.iter().any(|t| self.union_testable(t)))
                             {
                                 let d = Diagnostic::error(
                                     format!(
