@@ -1784,7 +1784,15 @@ impl<'a> FnBuilder<'a> {
         if quarz_ir::by_name::reporting() || quarz_ir::by_name::strict() {
             self.col = self.col_of(e.span);
         }
+        // (The receiver of a dead call is evaluated: outside its depth.)
+        let recv_of_dead = self.lw.dead_recvs.last() == Some(&e.id);
+        if recv_of_dead {
+            self.lw.dead_depth -= 1;
+        }
         let mut r = self.expr_inner(e);
+        if recv_of_dead {
+            self.lw.dead_depth += 1;
+        }
         if self.out.usable_after.contains(&e.id) {
             self.mark_usable();
         }
@@ -3186,7 +3194,11 @@ impl<'a> FnBuilder<'a> {
             || (call.safe_nav && recv.is_some_and(|t| *t == self.world.nil()));
         if dead {
             self.lw.dead_depth += 1;
+            self.lw.dead_recvs.extend(call.recv.as_ref().map(|r| r.id));
             let r = self.call_inner(e, call);
+            if call.recv.is_some() {
+                self.lw.dead_recvs.pop();
+            }
             self.lw.dead_depth -= 1;
             return r;
         }
@@ -5549,7 +5561,9 @@ impl<'a> FnBuilder<'a> {
         });
         if dead {
             self.lw.dead_depth += 1;
+            self.lw.dead_recvs.extend(recv.map(|(r, _)| r.id));
             let r = self.op_assign_inner(e, target, op, value, ids);
+            self.lw.dead_recvs.pop();
             self.lw.dead_depth -= 1;
             return r;
         }
