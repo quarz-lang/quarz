@@ -11003,6 +11003,20 @@ fn a_range_bound_is_typed_without_nil() {
         "module M[T]\n  include Comparable[M[T]]\n  def span -> String = (self..self).inspect\nend\nextension Nil\n  include M[Nil]\n  def <=>(o: M[Nil]) -> Int = 0\nend\n",
         refused,
     );
+    // A type parameter whose bounds admit `nil` only through an extension
+    // (decided 2026-12-08): accepted, read by the bounds' declarations; the
+    // run-time guard holds it (`fixtures/range_param_nil_through_extension`).
+    // A bound that admits `nil` by its declarations is still refused.
+    let nil_comparable =
+        "extension Nil\n  include Comparable[Nil]\n  def <=>(o: Nil) -> Int = 0\nend\n";
+    ok(&format!("{nil_comparable}def r[T <: Comparable[T]](a: T, b: T) -> Range[T] = a..b\np r(1, 3)\np r(nil, nil)\n"));
+    ok(&format!("{nil_comparable}def r[T <: Comparable[T]](a: T, b: T) -> String\n  if a && b\n    (a..b).inspect\n  else\n    \"none\"\n  end\nend\n"));
+    err(
+        &format!(
+            "{nil_comparable}def r[T <: Comparable[T]?](a: T, b: T) -> String = (a..b).inspect\n"
+        ),
+        refused,
+    );
     // A type parameter bounded by another one follows it (`U <: T`): no
     // `nil` through `T <: Comparable[T]`, `nil` through `T <: Int?` and an
     // unbounded `T`, along a chain.

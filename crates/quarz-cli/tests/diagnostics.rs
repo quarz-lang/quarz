@@ -1000,6 +1000,25 @@ fn a_range_pattern_needs_a_bound() {
         "{out}"
     );
     assert_eq!(out.matches("error:").count(), 2, "{out}");
+    // A negated constant, on either side (decided 2026-12-08); a negated
+    // local or a call on a constant is not one: one error each.
+    let out = common::diagnostics("module M\n  MAX = 9\nend\nLIMIT = 5\ndef w(s: Int) -> Int\n  case s\n  in -LIMIT..LIMIT then 1\n  in ..-M::MAX then 2\n  in -M::MAX... then 3\n  else 0\n  end\nend\n").join("\n");
+    assert!(!out.contains("error:"), "{out}");
+    for (pattern, at) in [
+        ("in -hi..", "-hi"),
+        ("in ..-hi", "-hi"),
+        ("in ..LIMIT.succ", "LIMIT.succ"),
+        ("in -LIMIT.succ..", "-LIMIT.succ"),
+    ] {
+        let src = format!("LIMIT = 5\ndef w(s: Int, hi: Int) -> Int\n  case s\n  {pattern} then 1\n  else 0\n  end\nend\n");
+        let out = common::diagnostics(&src).join("\n");
+        assert_eq!(
+            out.matches("error: a range pattern's bound is a literal (a number, a string, a symbol) or a constant").count(),
+            1,
+            "{pattern} ({at}): {out}"
+        );
+        assert_eq!(out.matches("error:").count(), 1, "{pattern}: {out}");
+    }
     // A constant path, as before `..` (`::MAX` and `M::MAX`, #1427).
     let out = common::diagnostics("module M\n  MAX = 9\nend\nMAX = 9\ndef w(s: Int) -> Int\n  case s\n  in ..::MAX then 1\n  in ..M::MAX then 2\n  else 0\n  end\nend\n").join("\n");
     assert!(!out.contains("error:"), "{out}");

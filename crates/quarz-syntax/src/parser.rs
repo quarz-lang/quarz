@@ -3810,17 +3810,25 @@ impl<'src> Parser<'src> {
 
     /// A range pattern's bound is exactly a literal (a number, a string
     /// without interpolation, a symbol) or a constant, written as a path
-    /// too (decided 2026-12-04, #1418): parsed as an expression, then
-    /// checked, so that another form (`5.succ`, `:b.to_s`, `"a#{x}"`,
-    /// `true`, `self`) is one error and parsing goes on.
+    /// too (decided 2026-12-04, #1418), or a negated constant
+    /// (`-LIMIT`, `-M::MAX`, decided 2026-12-08): parsed as an expression,
+    /// then checked, so that another form (`5.succ`, `:b.to_s`, `"a#{x}"`,
+    /// `true`, `self`, `-hi`, `-MAX.succ`) is one error and parsing goes on.
     fn check_range_pattern_bound(&mut self, e: &Expr) {
-        let ok = match &e.kind {
-            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Symbol(_) | ExprKind::Const(_) => {
-                true
-            }
-            ExprKind::Str(parts) => parts.iter().all(|p| matches!(p, StrPart::Lit(_))),
-            _ => false,
-        };
+        let negated_const = matches!(&e.kind, ExprKind::Call(c)
+            if c.name == "-@"
+                && c.args.is_empty()
+                && c.block.is_none()
+                && matches!(&c.recv, Some(r) if matches!(r.kind, ExprKind::Const(_))));
+        let ok = negated_const
+            || match &e.kind {
+                ExprKind::Int(_)
+                | ExprKind::Float(_)
+                | ExprKind::Symbol(_)
+                | ExprKind::Const(_) => true,
+                ExprKind::Str(parts) => parts.iter().all(|p| matches!(p, StrPart::Lit(_))),
+                _ => false,
+            };
         if !ok {
             let _ = self.error_at(
                 "a range pattern's bound is a literal (a number, a string, a symbol) or a constant (`in ..5`, `in ..MAX`)",
