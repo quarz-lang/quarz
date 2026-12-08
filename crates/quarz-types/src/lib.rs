@@ -806,9 +806,20 @@ fn flush_override_word_errors(world: &mut World, diagnostics: &mut Vec<FileDiagn
         let message = format!("`{call}(:{})`: {why}", mi.name);
         diagnostics.push((file, Diagnostic::error(message, span)));
     }
+    // #1533's (b) errors that waited for the statements: reported where
+    // the include pairs still hold the pair (a statement may have given
+    // the class its own method meanwhile).
+    for (id, by, o, file, error) in std::mem::take(&mut world.module_over_errors) {
+        let holds = |pairs: Vec<crate::world::IncludeOverride>| {
+            pairs.iter().any(|io| io.by == by && io.overridden == o)
+        };
+        if holds(world.include_overrides_of(id)) || holds(world.class_include_overrides_of(id)) {
+            diagnostics.push((file, error));
+        }
+    }
     let kept = std::mem::take(&mut world.override_word_errors);
     for (m, (file, error)) in kept {
-        if world.dispatched_overrides(m).is_empty() {
+        if world.word_overrides(m).is_empty() {
             // (Its message again, as the statements left the world: one
             // may have generated an overload of the name meanwhile.)
             diagnostics.push((file, world.replaces_nothing_error(m, error.span)));

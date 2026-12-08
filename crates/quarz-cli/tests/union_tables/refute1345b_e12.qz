@@ -5,7 +5,6 @@ end
 class P[T]
   @v: T
   def initialize(@v: T); end
-  def tj -> String = "P"
 end
 class Q[T] < P[T]
   include M[T]

@@ -15,7 +15,6 @@ class Node
     @n = n
   end
   def n -> Int = @n
-  def size -> Int = 0
 end
 module Sized
   def size -> Int = 1

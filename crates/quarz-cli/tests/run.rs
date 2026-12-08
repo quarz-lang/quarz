@@ -1073,11 +1073,8 @@ fn an_extensions_include_dispatches_alike_with_a_warm_cache() {
     std::fs::create_dir_all(&dir).unwrap();
     let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
     let programs: Vec<(String, std::path::PathBuf)> = vec![
-        // A non-generic class, an extension's module over its superclass.
-        (
-            "over_superclass".into(),
-            "module EM\n  def m(x: Int) -> String = \"sub\"\nend\nclass EB\n  def initialize; end\n  def m(x: Int) -> String = \"base\"\nend\nclass EC < EB\n  def initialize; end\nend\nextension EC\n  include EM\nend\ndef e(x: EB) -> String = x.m(1)\nputs e(EC.new)\n".into(),
-        ),
+        // (#1533: a module's method over a superclass's with a body is
+        // refused at the include; the cell moved to quarz-types' check.rs.)
         // An abstract method only an extension's module implements.
         (
             "abstract".into(),

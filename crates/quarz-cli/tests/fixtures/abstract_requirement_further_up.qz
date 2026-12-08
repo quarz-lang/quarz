@@ -27,7 +27,7 @@ class C1 < A
 end
 
 module N2
-  def to_s -> String = "n2"
+  override def to_s -> String = "n2"
   def m -> Int = 12
 end
 
@@ -37,7 +37,7 @@ class C2 < A
 end
 
 module N3
-  def to_s -> String = "n3"
+  override def to_s -> String = "n3"
   def m -> Int = 13
 end
 

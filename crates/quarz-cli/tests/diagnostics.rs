@@ -2378,10 +2378,12 @@ S17.run
 #[test]
 fn a_module_default_witness_checks_new_for_the_class() {
     // #669's decision (y): `M.make`, with a body, is its own witness for
-    // `A` (reached before the superclass's `Base.make`), so its `new` runs
-    // for `A` through `Type[M]`, whose `initialize` does not take its
-    // arguments: refused (the program `extension_class_side_no_dispatch`
-    // ran before the decision; the fixture keeps its abstract variant).
+    // `A` (implementing the superclass's abstract `Base.make`; over one
+    // with a body, the extension's include is refused, #1533), so its
+    // `new` runs for `A` through `Type[M]`, whose `initialize` does not
+    // take its arguments: refused (the program
+    // `extension_class_side_no_dispatch` ran before the decision; the
+    // fixture keeps its abstract variant).
     let out = common::diagnostics(
         r#"# An extension's include makes no override of a superclass's class method
 # at run time (#504): `Base.make`, the witness, runs for `A` through
@@ -2392,10 +2394,10 @@ end
 module M
   def self.make -> Self = new
 end
-class Base
+abstract class Base
   @i: Int
   def initialize(@i: Int); end
-  def self.make -> Self = new(1)
+  abstract def self.make -> Self
   def i -> Int = @i
 end
 class A < Base
@@ -5063,17 +5065,37 @@ fn a_class_method_of_another_parameter_type_is_no_implementation() {
 }
 
 #[test]
+fn a_std_classs_own_include_is_not_checked_against_an_extension_of_object() {
+    // #1533 (ア), decided 2026-12-08: std's and dependency cogs' classes
+    // are out of (b)'s scope; their own includes are not checked again
+    // against the program's extensions. `Int`'s `Comparable#between?`
+    // stands over `Mq#between?`, which `extension Object` brings, as on
+    // main (round two's q02).
+    common::expect("module Mq\n  def between?(min: Int, max: Int) -> Bool = false\nend\nextension Object\n  include Mq\nend\ndef o(v: Object) -> Bool = v.between?(1, 9)\nputs o(5)\nputs o(\"s\")\nputs 5.between?(1, 9)\n", "true\nfalse\ntrue\n");
+}
+
+#[test]
 fn the_class_sides_include_pairs_reach_a_superclasss_modules() {
     // #733's piece 4 (approved 2026-11-16): the class side's include pairs
     // take the instance side's candidate set, a superclass's modules
-    // included. A subclass's own include takes the place of a superclass's
-    // include's class method through `Type[M]` (#733's reproducer: main
-    // printed `X M M`), as on the instance side.
-    common::expect("module M\n  def self.d -> String = \"M\"\nend\nmodule X\n  def self.d -> String = \"X\"\nend\nclass Num\n  include M\nend\nclass Sub2 < Num\n  include X\nend\ndef f(t: Type[M]) -> String = t.d\nputs Sub2.d + \" \" + f(Sub2) + \" \" + f(Num)\n", "X X M\n");
+    // included. A subclass's own include would put its module's class
+    // method over a superclass's include's (#733's reproducer: main
+    // printed `X M M`, then `X X M`): that pair is #1533 (b)'s, refused at
+    // the include, as on the instance side.
+    let out = common::diagnostics("module M\n  def self.d -> String = \"M\"\nend\nmodule X\n  def self.d -> String = \"X\"\nend\nclass Num\n  include M\nend\nclass Sub2 < Num\n  include X\nend\ndef f(t: Type[M]) -> String = t.d\nputs Sub2.d + \" \" + f(Sub2) + \" \" + f(Num)\n").join("\n");
+    assert!(
+        out.contains("11:11: error: `include X` makes `X.d` replace `M.d`, which has a body"),
+        "{out}"
+    );
+    assert_eq!(out.matches("error:").count(), 1, "{out}");
+    // With the class's own method the include is legal, and the pair
+    // still forms through `Type[M]`.
+    common::expect("module M\n  def self.d -> String = \"M\"\nend\nmodule X\n  def self.d -> String = \"X\"\nend\nclass Num\n  include M\nend\nclass Sub2 < Num\n  include X\n  override def self.d -> String = super\nend\ndef f(t: Type[M]) -> String = t.d\nputs Sub2.d + \" \" + f(Sub2) + \" \" + f(Num)\n", "X X M\n");
     // So a pair forms over a superclass's module's class method, checked
     // as an override: of another result, refused (fuzz 1473's minimal
     // form; main ran it and printed `N 1 N`), at the extension's module,
-    // as its instance mirror is.
+    // as its instance mirror is; and, as a top-level extension's include
+    // over a superclass's module's method with a body, (b)'s (#1533).
     let out = common::diagnostics("module O\n  def self.label -> Int = 1\nend\nmodule N\n  def self.label -> String = \"N\"\nend\nclass B\n  include O\nend\nclass S < B\nend\nextension S\n  include N\nend\ndef vn(t: Type[N]) -> String = t.label\ndef vo(t: Type[O]) -> String = t.label.to_s\nputs vn(S) + \" \" + vo(S) + \" \" + S.label.to_s\n").join("\n");
     assert!(
         out.contains(
@@ -5081,7 +5103,11 @@ fn the_class_sides_include_pairs_reach_a_superclasss_modules() {
         ),
         "{out}"
     );
-    assert_eq!(out.matches("error:").count(), 1, "{out}");
+    assert!(
+        out.contains("13:11: error: `include N` makes `N.label` replace `O.label`"),
+        "{out}"
+    );
+    assert_eq!(out.matches("error:").count(), 2, "{out}");
     // And a superclass's module's class method now replaces an abstract
     // one that a subclass's extension's module brings: of another result,
     // refused (fuzz 1138's minimal form; main printed `ext 1 ext`).
@@ -5606,8 +5632,10 @@ class Box[T <: String] < EA
   include G[T]
 end
 "##,
-        r##"class EA
-  def m(x: Int) -> String = "base"
+        // (Over an abstract method: over one with a body, the include is
+        // refused, #1533.)
+        r##"abstract class EA
+  abstract def m(x: Int) -> String
 end
 module G[U]
   def m(x: Object) -> String = "module"
@@ -5966,7 +5994,7 @@ fn two_active_extensions_includes_are_ambiguous() {
         format!("{base}{exts}def f[T <: C](x: T) -> Object\n  using S1\n  using S2\n  x.it\nend\n"),
         format!("{base}{exts}def f -> Object\n  using S1\n  using S2\n  m = C.new.:it\n  m.call\nend\n"),
         format!("{base}{exts}def f -> Object\n  using S1\n  using S2\n  [C.new].map(&:it)\nend\n"),
-        format!("{base}{exts}def f -> Object\n  using S1\n  using S2\n  \"#{{C.new}}\"\nend\n").replace("def it ->", "def to_s ->").replace(".map(&:it)", ""),
+        format!("{base}{exts}def f -> Object\n  using S1\n  using S2\n  \"#{{C.new}}\"\nend\n").replace("def it ->", "override def to_s ->").replace(".map(&:it)", ""),
         format!("{base}{exts}module S3\n  using S1\n  using S2\n  extension C\n    def it -> Object = super\n  end\nend\n"),
     ];
     for src in &cases {
@@ -6944,15 +6972,17 @@ fn an_extension_does_not_redefine_a_module_method_that_overrides() {
     // extension's class method of the name of the module's instance
     // method, and its instance method of the name of the module's class
     // method. `K.new.label` dispatches through the top-level extension's
-    // `N` before `B`; `K.label` is the extension's own, bound statically
-    // where it is active; through the reverse, `K.label` finds `N`'s
-    // before `B`'s, and `K.new.label` the extension's own.
+    // `N`, over the `R` it includes; `K.label` is the extension's own,
+    // bound statically where it is active; through the reverse, `K.label`
+    // finds `N`'s, over its `R`'s, and `K.new.label` the extension's own.
+    // (`B` has no `label`: a module's method over a superclass's with a
+    // body is refused at the include, #1533.)
     common::expect(
-        "module R\n  def label -> String = \"R\"\nend\nclass B\n  def label -> String = \"B\"\nend\nmodule N\n  include R\n  override def label -> String = \"N\"\nend\nclass K < B\nend\nextension K\n  include N\n  def self.label -> String = \"ext\"\nend\nputs K.new.label\nputs K.label\n",
+        "module R\n  def label -> String = \"R\"\nend\nclass B\nend\nmodule N\n  include R\n  override def label -> String = \"N\"\nend\nclass K < B\nend\nextension K\n  include N\n  def self.label -> String = \"ext\"\nend\nputs K.new.label\nputs K.label\n",
         "N\next\n",
     );
     common::expect(
-        "class B\n  def initialize; end\n  def self.label -> String = \"B\"\nend\nmodule N\n  def self.label -> String = \"N\"\nend\nclass K < B\n  def initialize; end\nend\nextension K\n  include N\n  def label -> String = \"ext\"\nend\nputs K.label\nputs K.new.label\n",
+        "class B\n  def initialize; end\nend\nmodule R\n  def self.label -> String = \"R\"\nend\nmodule N\n  include R\n  override def self.label -> String = \"N\"\nend\nclass K < B\n  def initialize; end\nend\nextension K\n  include N\n  def label -> String = \"ext\"\nend\nputs K.label\nputs K.new.label\n",
         "N\next\n",
     );
 }

@@ -2,11 +2,12 @@
 # builder (`World::include_overrides_on`), so each cell answers as its
 # instance-side mirror (written next to it) does. Expected output derived
 # from the rules: a module's method a class (or module) includes later
-# takes the place of an earlier-included module's, and of a superclass's,
-# unless something before it in the order (the class's own method, or an
-# own module whose method overrides it) already does.
+# takes the place of an earlier-included module's, unless something
+# before it in the order (the class's own method, or an own module whose
+# method overrides it) already does.
 # Cells skipped: generic targets and extensions' modules (the class side
-# takes no extension's module before #681).
+# takes no extension's module before #681); a module's method over a
+# superclass's with a body (refused at the include, #1533).
 
 # A1, target a module: `N` includes `R` and then `O`; `O.label` takes
 # `R.label`'s place on `N`'s class side, through `Type[R]` too.
@@ -75,12 +76,14 @@ end
 def ib1(t: IR3) -> String = t.label
 puts "B1 mirror " + ib1(INum3.new)
 
-# B2, an own module's method implements it, before the superclass's.
+# B2, an own module's method implements it. (#1533: a module's method
+# over a superclass's with a body is refused at the include; the cell
+# moved to quarz-types' check.rs.)
 module O4
   include R3
   def self.label -> String = "O4"
 end
-class K4 < Base3
+class K4
   include O4
 end
 puts "B2 " + b1(K4) + " " + K4.label
@@ -88,7 +91,7 @@ module IO4
   include IR3
   def label -> String = "O4"
 end
-class IK4 < IBase3
+class IK4
   include IO4
   def initialize; end
 end

@@ -1,7 +1,10 @@
 # A scoped extension of the superclass including a module does not move a
 # subclass's own (or its extension's) include of that module: the order is
 # dispatch's, the other extensions' modules after it (docs/01 §6-§7): B
-# runs everywhere, as without the scoped extension.
+# runs everywhere, as without the scoped extension. The superclass's
+# methods are abstract where a module's would replace them: a module's
+# method over a superclass's with a body is refused at the include
+# (#1533).
 module A
   def it -> String = "A"
   def self.tag -> String = "A"
@@ -10,8 +13,8 @@ module B
   def it -> String = "B"
   def self.tag -> String = "B"
 end
-class P
-  def it -> String = "P"
+abstract class P
+  abstract def it -> String
 end
 class G < P
 end
@@ -39,26 +42,30 @@ puts G.new.it, ga(G.new), gb(G.new), gp(G.new), G.tag, ta(G), tb(G)
 
 # The superclass conforming through a top-level extension: the module is
 # there already, so the own include does nothing (docs/01 §6, as Ruby):
-# A, and P's own method over its extension's module.
+# A, and a sibling's own method over the superclass's extension's module.
 module A2
   def it -> String = "A"
 end
 module B2
   def it -> String = "B"
 end
-class P2
+abstract class P2
   def initialize; end
-  def it -> String = "P"
+  abstract def it -> String
 end
 extension P2
   include B2
+end
+class Q2 < P2
+  def initialize; end
+  override def it -> String = "P"
 end
 class C2 < P2
   include A2
   include B2
 end
 def gb2(x: B2) -> String = x.it
-puts C2.new.it, gb2(C2.new), P2.new.it
+puts C2.new.it, gb2(C2.new), Q2.new.it
 
 # Through a conditional extension whose bound the subclass meets: the
 # same (the module is there at the superclass).
@@ -70,7 +77,6 @@ module B3
 end
 class P3[T]
   def initialize; end
-  def it -> String = "P"
 end
 extension P3[T <: Int]
   include B3

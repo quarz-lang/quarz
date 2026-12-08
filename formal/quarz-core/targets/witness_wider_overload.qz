@@ -1,4 +1,6 @@
-# expect: out of range: a witness of who the model's lookup does not find
+# expect: refused
+# (#1533: a module's method over a superclass's with a body is refused at
+# the `include`; this target, `out of range: a witness of who the model's lookup does not find` before, now expects the refusal.)
 # The module's own method of a wider parameter type is what runs for its
 # abstract one (4, not the superclass's 5): another overload's name in
 # the model, which a call of the abstract method does not find.

@@ -41,21 +41,7 @@ def compare(a: A) -> Int = a <=> A.new(1)
 puts C.new(5) > A.new(1)
 puts compare(C.new(0))
 
-# A module's method a class includes over its superclass's of the same
-# signature, seen from the class: it overrides it, through the superclass
-# too.
-class B < A
-  def >(other: A) -> Bool = false
-end
-
-class D < B
-  include Comparable[A]
-end
-
-def above(b: B) -> Bool = b > A.new(1)
-
-puts above(B.new(5))
-puts above(D.new(5))
+# (#1533: a module's method over a superclass's with a body is refused at the include; the cell moved to quarz-types' check.rs.)
 
 # An implementation above where the abstract method is declared: in the
 # superclass of the class including the module (a module's requirement,

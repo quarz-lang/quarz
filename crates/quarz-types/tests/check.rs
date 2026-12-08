@@ -8722,9 +8722,11 @@ fn calls_a_class_test_cannot_choose_are_errors() {
     // (`B.k(x: Int = 0)` replaces `M.k` by the one pairing rule, an added
     // optional parameter: a common one, #536.)
     ok("module M\n  def self.k -> Int = 1\nend\nclass A\n  include M\nend\nclass B < A\n  override def self.k(x: Int = 0) -> Int = 2\nend\nclass C < A\nend\ndef f(t: Type[B] | Type[C]) -> Int = t.k\np f(C)");
-    // `M#k` overrides `S.k` on `A`, not on `Z`, which `S.k` does not reach.
+    // `M#k` implements `S.k` on `A`, not on `Z`, which `S.k` does not
+    // reach. (`S.k` is abstract: a module's method over a superclass's
+    // with a body is refused at the include, #1533.)
     err(
-        "module M\n  def self.k -> String = \"M\"\nend\nclass S\n  def self.k -> String = \"S\"\nend\nclass A < S\n  include M\nend\nclass T < S\n  override def self.k -> String = \"T\"\nend\nclass Z\n  include M\nend\ndef f(t: Type[T] | Type[Z]) -> String = t.k\np f(Z)",
+        "module M\n  def self.k -> String = \"M\"\nend\nabstract class S\n  abstract def self.k -> String\nend\nclass A < S\n  include M\nend\nclass T < S\n  override def self.k -> String = \"T\"\nend\nclass Z\n  include M\nend\ndef f(t: Type[T] | Type[Z]) -> String = t.k\np f(Z)",
         "cannot tell at run time which `k` to call for Type[T] and Type[Z]: T.k or M.k",
     );
     // `&:k` on class objects whose class methods override no common one,
@@ -8995,8 +8997,8 @@ fn eq_comes_with_hash() {
     // The other one inherited from a superclass, or from a module included
     // directly or by an unconditional extension, goes with it.
     no_warnings("class S\n  override def ==(o: Object) -> Bool = true\n  override def hash -> Int = 0\nend\nclass P < S\n  override def ==(o: Object) -> Bool = false\nend");
-    no_warnings("module E\n  def ==(o: Object) -> Bool = true\nend\nclass P\n  include E\n  override def hash -> Int = 0\nend");
-    no_warnings("module H\n  def hash -> Int = 0\nend\nclass P\n  override def ==(o: Object) -> Bool = true\nend\nextension P\n  include H\nend");
+    no_warnings("module E\n  override def ==(o: Object) -> Bool = true\nend\nclass P\n  include E\n  override def hash -> Int = 0\nend");
+    no_warnings("module H\n  override def hash -> Int = 0\nend\nclass P\n  override def ==(o: Object) -> Bool = true\nend\nextension P\n  include H\nend");
     // Not an extension's own `hash`, nor a scoped extension's: neither
     // takes part in dispatch, so keys hash by the built-in one.
     warns(
@@ -11572,6 +11574,168 @@ fn a_variable_narrowed_to_a_variant_keeps_the_held_arguments_it_has() {
 }
 
 #[test]
+fn a_modules_method_over_a_superclass_is_told_at_the_include() {
+    // #1533 (b), the round-one reader's findings. A top-level extension's
+    // pair is reported at its `include` line, not at `extension`.
+    err_at(
+        "module M\n  def x -> String = \"m\"\nend\nclass P[T]\n  def x -> String = \"p\"\nend\nclass K[T] < P[T]\n  def initialize; end\nend\nextension K[T]\n  include M\nend\nputs K[Int].new.x\n",
+        "`include M` makes `M#x` replace `P#x`",
+        11,
+    );
+    // An abstract requirement named like one of `Object`'s methods
+    // replaces nothing (`Object`'s meets it): no word, accepted as on main.
+    ok("module M\n  abstract def to_s -> String\n  def show -> String = \"<\" + to_s + \">\"\nend\nclass C\n  include M\n  def initialize; end\nend\nputs C.new.show.size > 3\n");
+    ok("module M\n  abstract def hash -> Int\n  abstract def ==(other: Object) -> Bool\nend\nclass C\n  include M\n  def initialize; end\nend\nputs (C.new == C.new).to_s\n");
+    // So `abstract override def` in a module claims a replacement there is
+    // not (in a class it re-abstracts the superclass's method, #687): the
+    // word is the mistake.
+    err(
+        "module M\n  abstract override def to_s -> String\nend\nclass C\n  include M\n  def initialize; end\nend\nputs 1\n",
+        "`abstract override def to_s`: an abstract requirement replaces nothing: write `abstract def to_s`",
+    );
+    // A module's method over another module's whose body runs for the
+    // superclass's instances is (b)'s too (decided 2026-12-08): the module
+    // included by the superclass, by a class above it, or by a top-level
+    // extension of the superclass.
+    let mods =
+        "module Mq\n  def x -> String = \"mq\"\nend\nmodule M\n  def x -> String = \"m\"\nend\n";
+    for (src, line) in [
+        ("class P\n  include Mq\nend\nclass K < P\n  include M\n  def initialize; end\nend\nputs K.new.x\n", 11),
+        ("class G\n  include Mq\nend\nclass P < G\nend\nclass K < P\n  include M\n  def initialize; end\nend\nputs K.new.x\n", 13),
+        ("class P\nend\nextension P\n  include Mq\nend\nclass K < P\n  include M\n  def initialize; end\nend\nputs K.new.x\n", 13),
+    ] {
+        err_at(&format!("{mods}{src}"), "`include M` makes `M#x` replace `Mq#x`, which has a body", line);
+    }
+    // The class's own method, written, makes the include legal: it says
+    // what runs (round two's hand-written counterpart of g6).
+    ok("module M\n  def x -> String = \"m\"\nend\nclass P\n  def x -> String = \"p\"\n  def initialize; end\nend\nclass K < P\n  include M\n  override def x -> String = \"k\"\nend\ndef f(p: P) -> String = p.x\nputs f(K.new)\n");
+    // Not a module a conditional extension of the superclass includes
+    // (it overrides nothing, #504 (e)), nor one the class itself includes
+    // before it: there the class chose the order.
+    ok(&format!("{mods}class P[T]\n  def initialize; end\nend\nextension P[T <: Int]\n  include Mq\nend\nclass K < P[Int]\n  include M\n  include Mq\nend\nputs K.new.x\n"));
+    ok(&format!(
+        "{mods}class K\n  include Mq\n  include M\n  def initialize; end\nend\nputs K.new.x\n"
+    ));
+}
+
+#[test]
+fn a_modules_method_over_objects_is_a_fact_per_class() {
+    // #1533 (b-3), decided (A): the word on a module's method answers for
+    // the `Object` methods it replaces in every includer
+    // (`World::object_overrides`), which are no entry of the override
+    // table; so an extension of `Object` including a module and defining
+    // a method of the module's name meets no module method over an
+    // ancestor's.
+    ok("module Mo\n  def zz -> Object = 1\nend\nextension Object\n  include Mo\n  def zz -> Int = 5\nend\nputs 1.zz + 1\n");
+    err(
+        "module Mn\n  def to_s -> String = \"n\"\nend\nputs 1\n",
+        "`Mn#to_s` replaces `Object#to_s`, which has a body: write `override def`",
+    );
+    ok("module Mn\n  override def to_s -> String = \"n\"\nend\nputs 1\n");
+    // A method of the name it would overload says so, as in a class.
+    err(
+        "module Mx\n  override def to_s(x: Int) -> String = \"x\"\nend\nputs 1\n",
+        "replaces no inherited method: it would overload `Object#to_s() -> String`",
+    );
+}
+
+#[test]
+fn a_modules_method_replaces_no_superclass_method_with_a_body() {
+    // #1533's decision: (b) a module's method that would replace a method
+    // with a body of the class's superclass chain is an error at the
+    // `include` that brings the module; (b-3) a module's method replaces
+    // `Object`'s saying `override`, and including it is no error. The
+    // matrix: side (instance, class) x what is replaced (`Object`'s or
+    // `Type`'s, a superclass's with a body, an abstract one) x where the
+    // `include` is (the class, a top-level extension, a scoped extension,
+    // through another module). Expected from the rule: an error for a
+    // superclass's body from the class's own include, through a module, or
+    // from a top-level extension; none for a scoped extension (its module
+    // replaces nothing of the class's), an abstract method (a requirement
+    // met further up), or `Object`'s with `override`.
+    let says = "a module's method does not replace a superclass's";
+    for side in ["", "self."] {
+        let sep = if side.is_empty() { "#" } else { "." };
+        let p = format!("class P\n  def {side}x -> Int = 1\nend\n");
+        let pa = format!("abstract class P\n  abstract def {side}x -> Int\nend\n");
+        let m = format!("module M\n  def {side}x -> Int = 2\nend\n");
+        let places = [
+            ("class", "class C < P\n  include M\nend\n".to_string(), true),
+            (
+                "through",
+                "module A\n  include M\nend\nclass C < P\n  include A\nend\n".to_string(),
+                true,
+            ),
+            (
+                "top-level extension",
+                "class C < P\nend\nextension C\n  include M\nend\n".to_string(),
+                true,
+            ),
+            (
+                "scoped extension",
+                "class C < P\nend\nmodule Sc\n  extension C\n    include M\n  end\nend\n"
+                    .to_string(),
+                false,
+            ),
+        ];
+        for (place, body, refused) in &places {
+            let src = format!("{p}{m}{body}puts 0");
+            if *refused {
+                err(
+                    &src,
+                    &format!("replace `P{sep}x`, which has a body: {says}"),
+                );
+            } else {
+                ok(&src);
+            }
+            // An abstract method: a requirement, met by the module. (Not
+            // through a scoped extension: an extension's method never
+            // implements a requirement of the class's own side, rule A,
+            // an error of its own.)
+            if *place != "scoped extension" {
+                ok(&format!("{pa}{m}{body}puts 0"));
+            }
+        }
+    }
+    // `Object`'s (and on the class side `Type`'s): the module says
+    // `override`, required there (the override relation's one rule), and
+    // the include is no error; without the word, an error at the module's
+    // `def`.
+    ok("module M\n  override def to_s -> String = \"m\"\nend\nclass C\n  include M\nend\nputs 0");
+    err(
+        "module M\n  def to_s -> String = \"m\"\nend\nclass C\n  include M\nend\nputs 0",
+        "`M#to_s` replaces `Object#to_s`, which has a body: write `override def`",
+    );
+    ok("module N\n  override def self.name -> String = \"n\"\nend\nclass C\n  include N\nend\nputs 0");
+    err(
+        "module N\n  def self.name -> String = \"n\"\nend\nclass C\n  include N\nend\nputs 0",
+        "`N.name` replaces `Type#name`, which has a body: write `override def`",
+    );
+    // One error for a module's `private override def to_s` (#1584's rule,
+    // reached through the override table), at its `def`.
+    let d = diagnostics("module Show\n  private override def to_s -> String = \"s\"\nend\nclass C\n  include Show\nend\nputs 0");
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert!(
+        d[0].contains("`Show#to_s` is private but replaces `Object#to_s`"),
+        "{d:?}"
+    );
+    // A class between that re-abstracts the method (`abstract override
+    // def`, #687) hides the body: the module meets that requirement, no
+    // error (abstract_requirement_further_up.qz's cells).
+    ok("class Base\n  def m -> Int = 1\nend\nabstract class A < Base\n  abstract override def m -> Int\nend\nmodule N\n  def m -> Int = 2\nend\nclass C < A\n  include N\nend\nputs C.new.m");
+    // A standard library module: `Comparable#>` over a class's own `>`
+    // (dispatch_by_signature.qz's removed cell).
+    err("class A\n  def initialize(@v: Int); end\n  def v -> Int = @v\n  def <=>(other: A) -> Int = @v <=> other.v\nend\nclass B < A\n  def >(other: A) -> Bool = false\nend\nclass D < B\n  include Comparable[A]\nend\nputs 0", "`include Comparable` makes `Comparable#>` replace `B#>`");
+    // A class that inherits the include is not told again.
+    let d = diagnostics("class P\n  def x -> Int = 1\nend\nmodule M\n  def x -> Int = 2\nend\nclass C < P\n  include M\nend\nclass D < C\nend\nputs 0");
+    assert_eq!(d.len(), 1, "{d:?}");
+    // An enum including a module: its own method over the module's is an
+    // ordinary override (the word), no (b) error (a variant cannot carry
+    // methods of its own, so the enum is where they are written).
+    ok("module M\n  def label -> String = \"m\"\nend\nenum E\n  include M\n  variant A\n  override def label -> String = \"e\"\nend\nputs 0");
+}
+
+#[test]
 fn an_extension_implementing_an_abstract_method_keeps_its_types_anywhere() {
     // What `ext_impl` runs for an abstract method is checked for a prelude
     // class's extension and for one in a module, active through `using`.
@@ -12175,8 +12339,16 @@ fn an_extended_module_overrides_the_superclass_class_method() {
         "module M[X]\n  def self.none(n: Int) -> X? = nil\nend\nclass Shape\n  def self.none(n: Int) -> Int? = nil\nend\nclass A < Shape\n  include M[String]\nend",
         "`none` returns String? but `Shape.none`, which it overrides in `A`, which includes `M`, returns Int?",
     );
-    ok("module M\n  def self.label -> String = \"m\"\nend\nclass Shape\n  def self.label -> String = \"shape\"\nend\nclass A < Shape\n  include M\nend\nk: Type[Shape] = A\ns: String = k.label");
-    ok("module M[X]\n  def self.make(x: X) -> X = x\nend\nclass Shape\n  def self.make(x: Int) -> Int = 0\nend\nclass A < Shape\n  include M[Int]\nend");
+    // A compatible one is refused too, as it would replace a body
+    // (#1533).
+    err(
+        "module M\n  def self.label -> String = \"m\"\nend\nclass Shape\n  def self.label -> String = \"shape\"\nend\nclass A < Shape\n  include M\nend\nk: Type[Shape] = A\ns: String = k.label",
+        "`include M` makes `M.label` replace `Shape.label`, which has a body: a module's method does not replace a superclass's; define `label` in `A` (it may call `super`), or rename it (#1533)",
+    );
+    err(
+        "module M[X]\n  def self.make(x: X) -> X = x\nend\nclass Shape\n  def self.make(x: Int) -> Int = 0\nend\nclass A < Shape\n  include M[Int]\nend",
+        "`include M` makes `M.make` replace `Shape.make`, which has a body",
+    );
     // One that takes other arguments is an overload.
     ok("module M\n  def self.size(s: String) -> String = s\nend\nclass Shape\n  def self.size(n: Int) -> Int = n\nend\nclass A < Shape\n  include M\nend");
     // An own class method of the name that is an overload does not.
@@ -14679,7 +14851,7 @@ fn a_std_classs_own_method_is_checked_against_an_extensions_module() {
         want,
     );
     // A compatible one, or a name no std class has, is fine.
-    ok("module OM\n  def hash -> Int = 7\n  def om_name -> String = \"om\"\nend\nextension Object\n  include OM\nend");
+    ok("module OM\n  override def hash -> Int = 7\n  def om_name -> String = \"om\"\nend\nextension Object\n  include OM\nend");
 }
 
 #[test]

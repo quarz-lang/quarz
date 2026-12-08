@@ -8,10 +8,13 @@
 # every conformance. Skipped: another cog (tests/cogs.rs), the class
 # side (step 2b). Dropped cells (rule B): an extension of an included
 # module that includes a module (`extension N7`, `extension N17`): an
-# extension of a module cannot include.
-class B1
+# extension of a module cannot include. The superclass's method is
+# abstract where the module's would replace it (1-4, 11-14): a module's
+# method over a superclass's with a body is refused at the include
+# (#1533; those cells are in quarz-types' check.rs).
+abstract class B1
   def initialize; end
-  def m -> String = "base"
+  abstract def m -> String
 end
 module M1
   def m -> String = "mod"
@@ -22,9 +25,9 @@ class C1 < B1
 end
 def f1(x: B1) -> String = x.m
 puts "own include: #{f1(C1.new)} #{C1.new.is_a?(M1)}"
-class B2
+abstract class B2
   def initialize; end
-  def m -> String = "base"
+  abstract def m -> String
 end
 module M2
   def m -> String = "mod"
@@ -38,9 +41,9 @@ class C2 < P2
 end
 def f2(x: B2) -> String = x.m
 puts "superclass's include: #{f2(C2.new)} #{C2.new.is_a?(M2)}"
-class B3
+abstract class B3
   def initialize; end
-  def m -> String = "base"
+  abstract def m -> String
 end
 module M3
   def m -> String = "mod"
@@ -53,9 +56,9 @@ extension C3
 end
 def f3(x: B3) -> String = x.m
 puts "top-level extension of the class: #{f3(C3.new)} #{C3.new.is_a?(M3)}"
-class B4
+abstract class B4
   def initialize; end
-  def m -> String = "base"
+  abstract def m -> String
 end
 module M4
   def m -> String = "mod"
@@ -152,9 +155,9 @@ extension C10
 end
 def f10(x: B10) -> String = x.m
 puts "abstract superclass method, top-level extension's module: #{f10(C10.new)} #{C10.new.is_a?(M10)}"
-class B11
+abstract class B11
   def initialize; end
-  def m -> String = "base"
+  abstract def m -> String
 end
 module M11
   def m -> String = "mod"
@@ -168,9 +171,9 @@ class S11 < C11
 end
 def f11(x: B11) -> String = x.m
 puts "own include (subclass): #{f11(S11.new)} #{S11.new.is_a?(M11)}"
-class B12
+abstract class B12
   def initialize; end
-  def m -> String = "base"
+  abstract def m -> String
 end
 module M12
   def m -> String = "mod"
@@ -187,9 +190,9 @@ class S12 < C12
 end
 def f12(x: B12) -> String = x.m
 puts "superclass's include (subclass): #{f12(S12.new)} #{S12.new.is_a?(M12)}"
-class B13
+abstract class B13
   def initialize; end
-  def m -> String = "base"
+  abstract def m -> String
 end
 module M13
   def m -> String = "mod"
@@ -205,9 +208,9 @@ class S13 < C13
 end
 def f13(x: B13) -> String = x.m
 puts "top-level extension of the class (subclass): #{f13(S13.new)} #{S13.new.is_a?(M13)}"
-class B14
+abstract class B14
   def initialize; end
-  def m -> String = "base"
+  abstract def m -> String
 end
 module M14
   def m -> String = "mod"

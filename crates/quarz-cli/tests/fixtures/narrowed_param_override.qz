@@ -5,7 +5,6 @@ class Kind
   def k -> Object = 1
   def k(x: Int) -> Object = x
   def only -> String = "kind"
-  def size -> Object = "kind"
 end
 class Sub < Kind
   override def k -> Int = 2
@@ -46,42 +45,7 @@ p f(NSub.new)
 p f(Kind.new)
 p g(SubSub.new)
 p g(Sub.new)
-# A module test on a class-bounded `T`: a value's class includes the module
-# below the bound, so the module's override comes first.
-module Sized
-  def size -> Int = 3
-end
-class SizedKind < Kind
-  include Sized
-end
-def sized[T <: Kind](v: T) -> Int
-  if v in Sized
-    v.size + 1
-  else
-    0
-  end
-end
-p sized(SizedKind.new)
-p sized(Kind.new)
-# A class test on a module-bounded `T`: a value's class is below the class
-# and includes the module, whose methods override the class's.
-module M
-  def m -> Int = 7
-end
-class Foo
-  def m -> Object = "foo"
-end
-class Bar < Foo
-  include M
-end
-def mod_bound[T <: M](v: T) -> Int
-  if v in Foo
-    v.m + 1
-  else
-    0
-  end
-end
-p mod_bound(Bar.new)
+# (#1533: a module's method over a superclass's with a body is refused at the include; the cells moved to quarz-types' check.rs.)
 # A module test whose module includes another the bound class includes and
 # overrides: the class's override comes before the shared module's method.
 module Base0
@@ -151,6 +115,10 @@ module Later
 end
 class IncluderSub < Includer
   include Later
+  # (Its own method, which calls `Later`'s: a module's method over the
+  # superclass's module's, which has a body, is refused at the include,
+  # #1533 (b).)
+  override def im -> Int = super
 end
 def through[T <: Includer](v: T) -> Int
   if v in Later

@@ -1907,7 +1907,7 @@ fn a_statement_reaches_what_dispatch_may_find() {
     // hidden by the abstract declaration, #687's option 1).
     for (lib, app, want) in [
         ("module Shape\n  abstract def area -> Int\n  def describe -> String = \"area #{area}\"\nend\nclass Base\n  def area -> Int = 7\nend\nclass Sq < Base\n  include Shape\nend\nclass Model\n  static def self.show(s: Shape) -> Void\n    puts s.describe\n  end\nend\n", "require_relative \"lib\"\nclass Post < Model\n  show Sq.new\nend\n", "area 7\n"),
-        ("module Loud\n  def label -> String = \"loud\"\nend\nclass A\n  def label -> String = \"a\"\nend\nclass B < A\n  include Loud\nend\nclass Model\n  static def self.show(k: A) -> Void\n    puts k.label\n  end\nend\n", "require_relative \"lib\"\nclass Post < Model\n  show B.new\nend\n", "loud\n"),
+        ("module Loud\n  def label -> String = \"loud\"\nend\nabstract class A\n  abstract def label -> String\nend\nclass B < A\n  include Loud\nend\nclass Model\n  static def self.show(k: A) -> Void\n    puts k.label\n  end\nend\n", "require_relative \"lib\"\nclass Post < Model\n  show B.new\nend\n", "loud\n"),
         ("module Named\n  def self.label -> String = \"base\"\nend\nclass A\n  include Named\nend\nclass B < A\n  override def self.label -> String = \"B\"\nend\nclass Model\n  static def self.show(k: Type[A]) -> Void\n    puts k.label\n  end\nend\n", "require_relative \"lib\"\nclass Post < Model\n  show B\nend\n", "B\n"),
         ("class A\n  override def self.name -> String = \"customA\"\nend\nclass Model\n  static def self.show(k: Type[Object]) -> Void\n    puts k.name\n  end\nend\n", "require_relative \"lib\"\nclass Post < Model\n  show A\nend\n", "customA\n"),
         ("class Model\n  static def self.show -> Void\n    puts type.name\n  end\nend\n", "require_relative \"lib\"\nclass Post < Model\n  def self.type -> Type[Post]\n    puts \"own type\"\n    Post\n  end\n  show\nend\n", "Post\n"),
@@ -2279,7 +2279,7 @@ fn a_statement_reaches_dispatch_one_step() {
     // and a `super` its method alone: an unrelated `Spec#label` with
     // errors does not block the statement.
     for (lib, app, want) in [
-        ("module Loud\n  def label -> String = \"loud\"\nend\nclass A\n  def label -> String = \"a\"\nend\nclass B < A\n  include Loud\nend\nclass Model\n  static def self.show(k: A) -> Void\n    s = k.label\n    def_method(:shown_as) { s }\n  end\nend\n", "require_relative \"lib\"\nclass Note < Model\n  show B.new\nend\nclass Spec\n  def label -> String = Note.new.shown_as\nend\np Spec.new.label\n", "\"loud\"\n"),
+        ("module Loud\n  def label -> String = \"loud\"\nend\nabstract class A\n  abstract def label -> String\nend\nclass B < A\n  include Loud\nend\nclass Model\n  static def self.show(k: A) -> Void\n    s = k.label\n    def_method(:shown_as) { s }\n  end\nend\n", "require_relative \"lib\"\nclass Note < Model\n  show B.new\nend\nclass Spec\n  def label -> String = Note.new.shown_as\nend\np Spec.new.label\n", "\"loud\"\n"),
         ("class Base\n  def label -> String = \"base\"\nend\nclass B < Base\n  override def label -> String = \"b+\" + super\nend\nclass Model\n  static def self.show(k: B) -> Void\n    s = k.label\n    def_method(:shown_as) { s }\n  end\nend\n", "require_relative \"lib\"\nclass Note < Model\n  show B.new\nend\nclass Spec < Base\n  override def label -> String = Note.new.shown_as\nend\np Spec.new.label\n", "\"b+base\"\n"),
     ] {
         let d = dir();
@@ -3303,6 +3303,131 @@ fn a_generated_method_that_replaces_a_body_passes_override_true() {
     assert_eq!(err.matches(": error: ").count(), 1, "{err}");
 }
 
+/// A method generated into a module replaces `Object`'s method of its
+/// name in every class that includes the module (#1533 (b-3), decided
+/// (A): `World::object_overrides`, which the word reads): `def_method(:==)`
+/// into a module passes `override: true`, as a written `def` says
+/// `override`; without it the statement is told so, once.
+#[test]
+fn a_method_generated_into_a_module_over_objects_passes_override_true() {
+    for (word, refused) in [("", true), (", override: true", false)] {
+        let d = dir();
+        write(
+            &d.0,
+            "lib.qz",
+            &format!(
+                "module Keyed
+  static def self.gen -> Void
+    def_method(:==, :other{word}) {{ |other: Object| true }}
+  end
+end
+class Pt
+  include Keyed
+  def initialize; end
+end
+class Trigger
+  static def self.go -> Void
+    Keyed.gen
+  end
+end
+"
+            ),
+        );
+        let app = write(
+            &d.0,
+            "app.qz",
+            "require_relative \"lib\"\nclass X < Trigger\n  go\nend\np Pt.new == 1\n",
+        );
+        let (ok, out, err) = quarz(&d.0, &["run", app.to_str().unwrap()], &[]);
+        if refused {
+            assert!(!ok);
+            assert!(
+                err.contains("error: `def_method(:==)`: `Keyed#==` replaces `Object#==`, which has a body: pass `override: true`"),
+                "{err}"
+            );
+            assert_eq!(err.matches(": error: ").count(), 1, "{err}");
+        } else {
+            assert!(ok, "{err}");
+            assert_eq!(out, "true\n");
+        }
+    }
+}
+
+/// #1533 (b) for a pair a `static` statement makes: a superclass's
+/// method generated by `def_method`, and a module's: the error is at the
+/// `include` that brings the module, as for written methods (the rule is
+/// the include's: what it makes run in place of a superclass's body),
+/// found after the statements from the sites the declaration recorded
+/// (`World::include_sites`).
+#[test]
+fn a_generated_pair_of_a_module_over_a_superclass_is_told_at_the_include() {
+    let d = dir();
+    write(
+        &d.0,
+        "lib.qz",
+        "class Gen\n  static def self.mk -> Void\n    def_method(:x) { \"p\" }\n  end\nend\n",
+    );
+    let app = write(
+        &d.0,
+        "app.qz",
+        "require_relative \"lib\"\nmodule M\n  def x -> String = \"m\"\nend\nclass P < Gen\n  mk\n  def initialize; end\nend\nclass K < P\n  include M\nend\ndef f(p: P) -> String = p.x\nputs f(K.new)\n",
+    );
+    let (ok, _, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &[]);
+    assert!(!ok);
+    assert!(
+        err.contains(
+            "app.qz:10:11: error: `include M` makes `M#x` replace `P#x`, which has a body"
+        ),
+        "{err}"
+    );
+    let d = dir();
+    write(
+        &d.0,
+        "lib.qz",
+        "module M\n  static def self.gen -> Void\n    def_method(:x) { \"m\" }\n  end\nend\nclass Trigger\n  static def self.go -> Void\n    M.gen\n  end\nend\n",
+    );
+    let app = write(
+        &d.0,
+        "app.qz",
+        "require_relative \"lib\"\nclass P\n  def x -> String = \"p\"\nend\nclass K < P\n  include M\n  def initialize; end\nend\nclass X < Trigger\n  go\nend\ndef f(p: P) -> String = p.x\nputs f(K.new)\n",
+    );
+    let (ok, _, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &[]);
+    assert!(!ok);
+    assert!(
+        err.contains("app.qz:6:11: error: `include M` makes `M#x` replace `P#x`, which has a body"),
+        "{err}"
+    );
+    assert_eq!(err.matches(": error: ").count(), 1, "{err}");
+    // The class's own method, generated by a statement of its body after
+    // the include, makes the include legal (it says what runs): the error
+    // waits for the statements and the pair is gone (round two's g6). So
+    // when the superclass's method is generated too (g5).
+    let lib = "class Gen\n  static def self.mk -> Void\n    def_method(:x) { \"p\" }\n  end\n  static def self.mk2 -> Void\n    def_method(:x, override: true) { \"k\" }\n  end\nend\n";
+    for (p, calls, out) in [
+        (
+            "class P < Gen\n  def x -> String = \"p\"\n  def initialize; end\nend\n",
+            "puts f(K.new)\n",
+            "k\n",
+        ),
+        (
+            "class P < Gen\n  mk\n  def initialize; end\nend\n",
+            "puts f(K.new)\nputs f(P.new)\n",
+            "k\np\n",
+        ),
+    ] {
+        let d = dir();
+        write(&d.0, "lib.qz", lib);
+        let app = write(
+            &d.0,
+            "app.qz",
+            &format!("require_relative \"lib\"\nmodule M\n  def x -> String = \"m\"\nend\n{p}class K < P\n  include M\n  mk2\nend\ndef f(p: P) -> String = p.x\n{calls}"),
+        );
+        let (ok, stdout, err) = quarz(&d.0, &["run", app.to_str().unwrap()], &[]);
+        assert!(ok, "{err}");
+        assert_eq!(stdout, out, "{err}");
+    }
+}
+
 /// A written method without `override` that replaces a method a
 /// statement generates is refused whichever way the method came (#552):
 /// a module's macro through `include`, a generated class method, an
@@ -3960,10 +4085,12 @@ puts show(A.new), show(B.new), show(C.new), show(D.new)
 #[test]
 fn a_method_generated_into_a_module_with_includers() {
     // Rows 4–6: `M#k` generated into a module two classes include and an
-    // extension makes a third conform to; `P`'s include now puts `M#k`
-    // over its superclass's `k` (an include pair that was not there). A
-    // module body takes no statement: `X`'s reaches `M` through the
-    // `static def` `M` has from `GenK`.
+    // extension makes a third conform to. (`P`'s superclass has no `k`
+    // any more: a generated `M#k` over one with a body is refused at the
+    // include, #1533 (b), and an abstract one would be required of `P`
+    // before the statement runs, docs/14 §5.) A module body takes no
+    // statement: `X`'s reaches `M` through the `static def` `M` has from
+    // `GenK`.
     let d = dir();
     write(&d.0, "lib.qz", KEPT_LIB);
     let app = write(
@@ -3971,7 +4098,6 @@ fn a_method_generated_into_a_module_with_includers() {
         "app.qz",
         r#"require_relative "lib"
 class S
-  def k -> Int = 1
 end
 class P < S
   include M
@@ -4002,14 +4128,16 @@ fn key_methods_generated_into_a_module_an_unheld_type_includes() {
     // keys, at compile time in a later run (`static(Probe.size)`, on the
     // interpreter made from the kept rows) and at run time. `Pt` is a
     // class, which no field holds in place, so the generation is allowed.
+    // (A module's `==` and `hash` replace `Object`'s in every includer: the
+    // generation says `override: true`, #1533.)
     let d = dir();
     write(
         &d.0,
         "lib.qz",
         r#"module GenEq
   static def self.gen_eq -> Void
-    def_method(:==, :other) { |other: Object| true }
-    def_method(:hash) { 0 }
+    def_method(:==, :other, override: true) { |other: Object| true }
+    def_method(:hash, override: true) { 0 }
   end
 end
 module Keyed

@@ -1,16 +1,22 @@
 # superclass_scoped_extension_order with the scoped extension active at
 # file level (`using`): the class's own include of B still comes before
 # the superclass, so B runs everywhere, the checker choosing what runs,
-# with a cold cache and a warm one alike (#570 review); P's own method
-# over the module the extension brings it.
+# with a cold cache and a warm one alike (#570 review); Q's own method
+# over the module the extension brings its superclass. The superclass's
+# methods are abstract where a module's would replace them: a module's
+# method over a superclass's with a body is refused at the include
+# (#1533).
 module A
   def it -> String = "A"
 end
 module B
   def it -> String = "B"
 end
-class P
-  def it -> String = "P"
+abstract class P
+  abstract def it -> String
+end
+class Q < P
+  override def it -> String = "P"
 end
 class C < P
   include A
@@ -25,7 +31,7 @@ using Sc
 def ga(x: A) -> String = x.it
 def gb(x: B) -> String = x.it
 def gp(x: P) -> String = x.it
-puts C.new.it, ga(C.new), gb(C.new), gp(C.new), P.new.it, gb(P.new)
+puts C.new.it, ga(C.new), gb(C.new), gp(C.new), Q.new.it, gb(Q.new)
 
 # The checker resolves `C2.new.it` to B's, which runs: a String.
 module A2
@@ -34,9 +40,9 @@ end
 module B2
   def it -> String = "B2"
 end
-class P2
+abstract class P2
   def initialize; end
-  def it -> String = "P2"
+  abstract def it -> String
 end
 class C2 < P2
   include A2

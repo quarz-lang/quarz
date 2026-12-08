@@ -3759,6 +3759,12 @@ impl<'ast> Declarer<'ast> {
                     ancestors
                         .iter()
                         .any(|&c| self.world.class(c).methods.contains_key(name))
+                        // (A module's instance method stands before
+                        // `Object`'s in every includer: `object_overrides`,
+                        // #1533.)
+                        || (class_kind == ClassKind::Module
+                            && (self.world.class(self.world.builtin.object).methods)
+                                .contains_key(name))
                 };
                 if !named {
                     continue;
@@ -3770,7 +3776,10 @@ impl<'ast> Declarer<'ast> {
             let entries = if main {
                 Vec::new()
             } else {
-                let entries = self.world.overrides(m);
+                // (With the `Object` methods a module's method replaces in
+                // every includer, which the word answers for too, #1533.)
+                let mut entries = self.world.overrides(m);
+                entries.extend(self.world.object_overrides(m));
                 self.own_overrides.insert(m, entries.clone());
                 entries
             };
@@ -4596,9 +4605,145 @@ impl<'ast> Declarer<'ast> {
         }
     }
 
+    /// #1533's decision (b): a module's method does not replace a method
+    /// with a body that runs for the superclass's instances (one of the
+    /// superclass's ancestors: a class of its chain, a module one of them
+    /// includes, a top-level unconditional extension's module of one;
+    /// `Object`'s excepted, which a module's method replaces saying
+    /// `override`, (b-3)); the
+    /// pair, from the include pairs (`World::include_overrides_of` and
+    /// `class_include_overrides_of`), is an error at the `include` that
+    /// brings the module: the class's own (naming the module, or a module
+    /// that includes it) or a top-level unconditional extension's of the
+    /// class (whose modules override the class's ancestors; a scoped or
+    /// conditional one's make no pair). A class that inherits the include
+    /// is not told again. Only the program's own classes are checked
+    /// (#1533's decision (ア), 2026-12-08): a class of the standard
+    /// library (the prelude or a `require`d module) or of a dependency cog
+    /// is not checked again against the program's extensions, by its
+    /// file's group (`World::file_groups`), wherever the check runs (with
+    /// the prelude's precompiled state or without).
+    fn check_module_over_superclass(
+        &mut self,
+        id: ClassId,
+        by: MethodId,
+        o: MethodId,
+        module: ClassId,
+    ) {
+        let file = self.world.class(id).file;
+        if file == 0
+            || self.world.std_files.contains(&file)
+            || !matches!(
+                self.world.file_groups.get(&file),
+                None | Some(UnitGroup::App)
+            )
+        {
+            return;
+        }
+        let om = self.world.method(o);
+        let owner = om.owner;
+        // (The replaced method's owner among the superclass's: a class of
+        // its chain, or one of the modules whose methods override in it,
+        // `World::overriding_modules`: its chain's includes and top-level
+        // unconditional extensions' modules, not a scoped or conditional
+        // extension's, which override nothing, #504 (e). A module the
+        // class itself includes is not the superclass's.)
+        let of_superclass = match &self.world.class(id).superclass {
+            Some(Type::Class(s, _)) if self.world.class(owner).kind == ClassKind::Module => {
+                self.world.overriding_modules(*s).contains(&owner)
+            }
+            Some(Type::Class(s, _)) => self.world.ancestor_ids(*s).contains(&owner),
+            _ => false,
+        };
+        if om.is_abstract
+            || owner == self.world.builtin.object
+            || !of_superclass
+            || self.world.module_over_said.contains(&(id, by, o))
+        {
+            return;
+        }
+        // (A class between that re-abstracts the method, `abstract override
+        // def`, hides the body, #687 option 1: the module meets that
+        // requirement and replaces no body, read from the override
+        // relation.)
+        let between: Vec<ClassId> = (self.world.ancestor_ids(id).into_iter())
+            .take_while(|c| *c != owner)
+            .filter(|c| self.world.class(*c).kind != ClassKind::Module)
+            .collect();
+        let reabstracted = between.iter().any(|c| {
+            let cl = self.world.class(*c);
+            let side = if self.world.method(o).singleton {
+                &cl.singleton_methods
+            } else {
+                &cl.methods
+            };
+            side.get(&self.world.method(o).name).is_some_and(|ids| {
+                ids.iter().any(|&a| {
+                    self.world.method(a).is_abstract && self.world.overrides(a).contains(&o)
+                })
+            })
+        });
+        if reabstracted {
+            return;
+        }
+        // The `include` that brings the module, as written
+        // (`World::include_sites`, kept for a check after a `static`
+        // statement): the class's own, else a top-level unconditional
+        // extension's of the class (the only others that make a pair,
+        // `overriding_modules`). A pair with neither is an internal error.
+        let brings = |w: &World, m: ClassId| m == module || w.ancestor_ids(m).contains(&module);
+        let exts = self.world.top_level_conformance_extensions();
+        let site = |w: &World, at: IncludeSite| match at {
+            IncludeSite::Class(c) => c == id,
+            IncludeSite::Extension(e) => w.extensions[e as usize].target == id && exts.contains(&e),
+        };
+        let own = (self.world.include_sites.iter())
+            .filter(|(at, m, ..)| site(&self.world, *at) && brings(&self.world, *m))
+            .min_by_key(|(at, ..)| !matches!(at, IncludeSite::Class(_)))
+            .map(|(_, m, span, file)| (*m, *span, *file));
+        let Some((written, span, file)) = own else {
+            panic!(
+                "internal error: `{}` gets a pair of `{}` from `{}` through no `include` written for it (#1533)",
+                self.world.class(id).name,
+                self.world.method(by).name,
+                self.world.class(module).name
+            );
+        };
+        self.world.module_over_said.insert((id, by, o));
+        let (bm, om) = (self.world.method(by), self.world.method(o));
+        let sep = if bm.singleton { "." } else { "#" };
+        let wname = self.world.class(written).name.clone();
+        let through = if written == module {
+            String::new()
+        } else {
+            format!(" (through `{wname}`)")
+        };
+        let text = format!(
+            "`include {wname}` makes `{}{sep}{}`{through} replace `{}{sep}{}`, which has a body: a module's method does not replace a superclass's; define `{}` in `{}` (it may call `super`), or rename it (#1533)",
+            self.world.class(bm.owner).name,
+            bm.name,
+            self.world.class(om.owner).name,
+            om.name,
+            bm.name,
+            self.world.class(id).name,
+        );
+        // (Until the statements ran, the error waits: one may generate the
+        // class's own method, which takes the pair away; the flush asks
+        // the include pairs again, `World::module_over_errors`.)
+        if self.world.defer_override_words {
+            let error = quarz_syntax::Diagnostic::error(text, span);
+            self.world.module_over_errors.push((id, by, o, file, error));
+            return;
+        }
+        let saved = std::mem::replace(&mut self.file, file);
+        self.error(text, span);
+        self.file = saved;
+    }
+
     /// One include pair of class `id`, in its frame.
     fn check_include_pair(&mut self, id: ClassId, io: IncludeOverride) {
         let (o, by) = (io.overridden, io.by);
+        self.check_module_over_superclass(id, by, o, io.module);
         if self.refused_pairs.contains(&(by, o)) || !self.frame_checked.insert((id, by, o)) {
             return;
         }
@@ -4696,6 +4841,7 @@ impl<'ast> Declarer<'ast> {
         let own = Type::Class(id, own_args);
         for eo in self.world.class_include_overrides_of(id) {
             let (o, by) = (eo.overridden, eo.by);
+            self.check_module_over_superclass(id, by, o, eo.module);
             if self.override_pairs.contains(&(by, o)) {
                 continue;
             }
@@ -5920,6 +6066,7 @@ impl<'ast> Declarer<'ast> {
                     t.span,
                     self.file,
                 ));
+                (self.world.include_sites).push((IncludeSite::Class(p.id), mid, t.span, self.file));
                 let module = self.world.class(mid);
                 if module.kind != ClassKind::Module {
                     continue;
@@ -7336,6 +7483,14 @@ impl<'ast> Declarer<'ast> {
                         }
                         self.ext_includes
                             .push((e.id, ty.clone(), t.span, self.file));
+                        if let Type::Class(m, _) = &ty {
+                            (self.world.include_sites).push((
+                                IncludeSite::Extension(e.id),
+                                *m,
+                                t.span,
+                                self.file,
+                            ));
+                        }
                         self.world.extensions[e.id as usize].includes.push(ty);
                     }
                 }

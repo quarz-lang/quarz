@@ -838,7 +838,7 @@ end
         (
             "req_then_m",
             r##"module Req
-  abstract def ==(other: Object) -> Bool
+  abstract override def ==(other: Object) -> Bool
 end
 module M
   include GenEq
@@ -868,7 +868,7 @@ puts E.new(D.new(1), 3).d.x
         (
             "m_then_req",
             r##"module Req
-  abstract def ==(other: Object) -> Bool
+  abstract override def ==(other: Object) -> Bool
 end
 module M
   include GenEq
@@ -898,7 +898,7 @@ puts E.new(D.new(1), 3).d.x
         (
             "ext_m",
             r##"module Req
-  abstract def ==(other: Object) -> Bool
+  abstract override def ==(other: Object) -> Bool
 end
 module M
   include GenEq

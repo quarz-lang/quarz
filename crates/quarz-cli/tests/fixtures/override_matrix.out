@@ -19,10 +19,8 @@ synthesized reader: sub
 abstract base: sub
 class args substituted: sub
 class args narrower: base
-module over superclass: sub
 later module over earlier: sub
 abstract module method, superclass implements: sub
-extension's module over superclass: sub
 scoped extension's module over superclass: base
 conditional extension's module over superclass: base
 class method same signature: sub

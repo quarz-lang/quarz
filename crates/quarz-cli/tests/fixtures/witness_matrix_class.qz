@@ -8,8 +8,8 @@
 # extension active (its own class methods, its own includes, the
 # extension's includes with what they bring, then a superclass's), the
 # included module's own default where the walk reaches it (#669's
-# decision (y): so the module's default comes before a superclass's
-# method, the `ext/sup` cells); it runs for the target and its subclasses
+# decision (y): so the module's default would come before a
+# superclass's method); it runs for the target and its subclasses
 # alike, unless a subclass conforms on its own (its own extension's
 # witness); an own include goes by ordinary dispatch.
 # Skipped as identical by the rules or not expressible:
@@ -22,6 +22,7 @@
 # - args param x non-generic targets: no class parameter to pass
 # - generic target x args concrete x witness sup: `B[U].d(x: U)` is no witness of `M[Int].d(x: Int)` (another signature), refused as an override in its own diagnostics, not a run cell
 # - abstract target x path own/super_own: same as class
+# - witness sup (a superclass's class method under the module's default, the ext/ext_sub/sub_own_ext x sup cells): a module's method over a superclass's with a body is refused at the include (#1533; the cells moved to quarz-types' check.rs)
 # - module target x args param: `Mid` has no parameter of its own
 module M0
   def self.d -> String = "M"
@@ -167,38 +168,8 @@ end
 def f11(t: Type[M11[Int]]) -> String = t.d(1)
 def g11[T <: M11[Int]](t: Type[T]) -> String = t.d(1)
 puts "class/ext/own/concrete: #{f11(X11)} #{g11(X11)} #{X11.d(1)}"
-module M12
-  def self.d -> String = "M"
-end
-class B12
-  def initialize; end
-  def self.d -> String = "sup"
-end
-class X12 < B12
-  def initialize; end
-end
-extension X12
-  include M12
-end
-def f12(t: Type[M12]) -> String = t.d
-def g12[T <: M12](t: Type[T]) -> String = t.d
-puts "class/ext/sup/none: #{f12(X12)} #{g12(X12)} #{X12.d}"
-module M13[T]
-  def self.d(x: T) -> String = "M"
-end
-class B13
-  def initialize; end
-  def self.d(x: Int) -> String = "sup"
-end
-class X13 < B13
-  def initialize; end
-end
-extension X13
-  include M13[Int]
-end
-def f13(t: Type[M13[Int]]) -> String = t.d(1)
-def g13[T <: M13[Int]](t: Type[T]) -> String = t.d(1)
-puts "class/ext/sup/concrete: #{f13(X13)} #{g13(X13)} #{X13.d(1)}"
+# (#1533: a module's method over a superclass's with a body is refused at the include; the cell moved to quarz-types' check.rs.)
+# (#1533: a module's method over a superclass's with a body is refused at the include; the cell moved to quarz-types' check.rs.)
 module M14
   def self.d -> String = "M"
 end
@@ -315,42 +286,8 @@ end
 def f21(t: Type[M21[Int]]) -> String = t.d(1)
 def g21[T <: M21[Int]](t: Type[T]) -> String = t.d(1)
 puts "class/ext_sub/own/concrete: #{f21(S21)} #{g21(S21)} #{S21.d(1)}"
-module M22
-  def self.d -> String = "M"
-end
-class B22
-  def initialize; end
-  def self.d -> String = "sup"
-end
-class X22 < B22
-  def initialize; end
-end
-extension X22
-  include M22
-end
-class S22 < X22
-end
-def f22(t: Type[M22]) -> String = t.d
-def g22[T <: M22](t: Type[T]) -> String = t.d
-puts "class/ext_sub/sup/none: #{f22(S22)} #{g22(S22)} #{S22.d}"
-module M23[T]
-  def self.d(x: T) -> String = "M"
-end
-class B23
-  def initialize; end
-  def self.d(x: Int) -> String = "sup"
-end
-class X23 < B23
-  def initialize; end
-end
-extension X23
-  include M23[Int]
-end
-class S23 < X23
-end
-def f23(t: Type[M23[Int]]) -> String = t.d(1)
-def g23[T <: M23[Int]](t: Type[T]) -> String = t.d(1)
-puts "class/ext_sub/sup/concrete: #{f23(S23)} #{g23(S23)} #{S23.d(1)}"
+# (#1533: a module's method over a superclass's with a body is refused at the include; the cell moved to quarz-types' check.rs.)
+# (#1533: a module's method over a superclass's with a body is refused at the include; the cell moved to quarz-types' check.rs.)
 module M24
   def self.d -> String = "M"
 end
@@ -491,50 +428,8 @@ end
 def f31(t: Type[M31[Int]]) -> String = t.d(1)
 def g31[T <: M31[Int]](t: Type[T]) -> String = t.d(1)
 puts "class/sub_own_ext/own/concrete: #{f31(S31)} #{g31(S31)} #{S31.d(1)}"
-module M32
-  def self.d -> String = "M"
-end
-class B32
-  def initialize; end
-  def self.d -> String = "sup"
-end
-class X32 < B32
-  def initialize; end
-end
-extension X32
-  include M32
-end
-class S32 < X32
-end
-extension S32
-  include M32
-  def self.d -> String = "subext"
-end
-def f32(t: Type[M32]) -> String = t.d
-def g32[T <: M32](t: Type[T]) -> String = t.d
-puts "class/sub_own_ext/sup/none: #{f32(S32)} #{g32(S32)} #{S32.d}"
-module M33[T]
-  def self.d(x: T) -> String = "M"
-end
-class B33
-  def initialize; end
-  def self.d(x: Int) -> String = "sup"
-end
-class X33 < B33
-  def initialize; end
-end
-extension X33
-  include M33[Int]
-end
-class S33 < X33
-end
-extension S33
-  include M33[Int]
-  def self.d(x: Int) -> String = "subext"
-end
-def f33(t: Type[M33[Int]]) -> String = t.d(1)
-def g33[T <: M33[Int]](t: Type[T]) -> String = t.d(1)
-puts "class/sub_own_ext/sup/concrete: #{f33(S33)} #{g33(S33)} #{S33.d(1)}"
+# (#1533: a module's method over a superclass's with a body is refused at the include; the cell moved to quarz-types' check.rs.)
+# (#1533: a module's method over a superclass's with a body is refused at the include; the cell moved to quarz-types' check.rs.)
 module M34
   def self.d -> String = "M"
 end

@@ -60,14 +60,16 @@ end
 
 p size_of(Bolt) + size_of(Nut)
 
-# A module included below the class whose class method it overrides
-# (docs/01 §6): its method is the common one.
+# A module included below the abstract class whose class method it
+# implements: its method is the common one. (#1533: a module's method
+# over a superclass's with a body is refused at the include; the cell
+# moved to quarz-types' check.rs.)
 module Loud
   def self.sound -> String = "LOUD"
 end
 
-class Animal
-  def self.sound -> String = "..."
+abstract class Animal
+  abstract def self.sound -> String
 end
 
 class Pet < Animal
@@ -124,9 +126,10 @@ p greet_either(Adult)
 
 # A class method below the class that includes the module, with an
 # optional parameter of its own, overrides the module's method as it
-# would a superclass's (and is checked as an override of both): it runs.
-class Vehicle
-  def self.wheels -> Int = 0
+# would a superclass's (and is checked as an override of both, the
+# superclass's abstract one here, #1533): it runs.
+abstract class Vehicle
+  abstract def self.wheels -> Int
 end
 
 module FourWheeled

@@ -2,10 +2,10 @@ module Mx[X]
   abstract def x -> X
   def m -> X = self.x
 end
-class P[T]
+abstract class P[T]
   @v: T
   def initialize(@v: T); end
-  def m -> Int = 1
+  abstract def m -> Int
 end
 class Q[T] < P[T]
   include Mx[T]

@@ -4,8 +4,10 @@
 # candidate replaces the base, `base` where it is an overload. The
 # expected output comes from the rule, not from a run. An extension's
 # include (docs/01 §7): the class's own methods and includes override
-# its module; the module overrides the class's or its ancestors'
-# methods only from an unconditional extension at the top level.
+# its module; a module's method over a superclass's with a body is
+# refused at the include (#1533), from an unconditional extension at the
+# top level too; a scoped or conditional extension's module makes no
+# pair.
 class B0
   def initialize; end
   def m(x: Int) -> String = "base"
@@ -218,18 +220,7 @@ class GS20 < GB20[Int]
 end
 def g20(g: GB20[Int]) -> String = g.put(1)
 puts "class args narrower: #{g20(GS20.new)}"
-class MB21
-  def initialize; end
-  def m -> String = "base"
-end
-module MM21
-  def m -> String = "sub"
-end
-class MS21 < MB21
-  include MM21
-end
-def z21(z: MB21) -> String = z.m
-puts "module over superclass: #{z21(MS21.new)}"
+# (#1533: a module's method over a superclass's with a body is refused at the include; the cell moved to quarz-types' check.rs.)
 module M1x22
   def m -> String = "base"
 end
@@ -255,21 +246,7 @@ class AS23 < AB23
   include AK23
 end
 puts "abstract module method, superclass implements: #{AS23.new.show}"
-class EB24
-  def initialize; end
-  def m(x: Int) -> String = "base"
-end
-module EM24
-  def m(x: Int) -> String = "sub"
-end
-class EC24 < EB24
-  def initialize; end
-end
-extension EC24
-  include EM24
-end
-def e24(e: EB24) -> String = e.m(1)
-puts "extension's module over superclass: #{e24(EC24.new)}"
+# (#1533: a module's method over a superclass's with a body is refused at the include; the cell moved to quarz-types' check.rs.)
 class XB25
   def initialize; end
   def m(x: Int) -> String = "base"

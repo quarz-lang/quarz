@@ -1591,28 +1591,55 @@ fn a_generated_initialize_chooses_under_its_blocks_view() {
     }
 }
 
-/// An extension's include at the top level of a library cog overrides the
-/// class's ancestors' methods as one at the application's top level does;
-/// one in a module body does not (docs/01 §7, #536).
+/// #1533's decision (ア): a dependency cog's class is not checked again
+/// against the application's extensions. `Lib::Num`'s own include of
+/// `Cmp` stands over `Mq#between?`, which `extension Object` brings, as on
+/// main; the cog's include is not refused in the cog's file.
+#[test]
+fn a_cogs_own_include_is_not_checked_against_an_extension_of_object() {
+    let w = World::new();
+    w.write("lib/Cog.toml", "[cog]\nname = \"lib\"\n");
+    w.write(
+        "lib/src/lib.qz",
+        "module Cmp\n  def between?(min: Int, max: Int) -> Bool = true\nend\n\
+         class Num\n  include Cmp\n  def initialize; end\nend\n",
+    );
+    w.commit("lib", Some("v0.1.0"));
+    let dep = format!("Lib = {{ git = \"{}\", tag = \"v0.1.0\" }}\n", w.url("lib"));
+    w.app(
+        &dep,
+        "module Mq\n  def between?(min: Int, max: Int) -> Bool = false\nend\n\
+         extension Object\n  include Mq\nend\n\
+         def o(v: Object) -> Bool = v.between?(1, 9)\nputs o(Lib::Num.new)\nputs o(\"s\")\n",
+    );
+    assert_eq!(w.ok("app", &["run"]), "true\nfalse\n");
+}
+
+/// An extension's include at the top level of a library cog takes part in
+/// the class's dispatch (here implementing an abstract superclass's
+/// method) as one at the application's top level does; one in a module
+/// body does not (docs/01 §7, #536). (Over a superclass's method with a
+/// body, a top-level extension's include is refused, #1533.)
 #[test]
 fn a_librarys_top_level_extension_include_overrides() {
     let w = World::new();
     w.write("lib/Cog.toml", "[cog]\nname = \"lib\"\n");
     w.write(
         "lib/src/a.qz",
-        "class EB\n  def initialize; end\n  def m(x: Int) -> String = \"base\"\nend\n\
+        "abstract class EB\n  def initialize; end\n  abstract def m(x: Int) -> String\nend\n\
+         class XB\n  def initialize; end\n  def m(x: Int) -> String = \"base\"\nend\n\
          module EM\n  def m(x: Int) -> String = \"sub\"\nend\n\
          class EC < EB\n  def initialize; end\nend\n\
          extension EC\n  include EM\nend\n\
-         class XC < EB\n  def initialize; end\nend\n\
+         class XC < XB\n  def initialize; end\nend\n\
          module Scope\n  extension XC\n    include EM\n  end\nend\n\
-         module Calc\n  def self.via(b: EB) -> String = b.m(1)\nend\n",
+         module Calc\n  def self.via(b: EB) -> String = b.m(1)\n  def self.via_x(b: XB) -> String = b.m(1)\nend\n",
     );
     w.commit("lib", Some("v0.1.0"));
     let dep = format!("Lib = {{ git = \"{}\", tag = \"v0.1.0\" }}\n", w.url("lib"));
     w.app(
         &dep,
-        "puts Lib::Calc.via(Lib::EC.new), Lib::Calc.via(Lib::XC.new)\n",
+        "puts Lib::Calc.via(Lib::EC.new), Lib::Calc.via_x(Lib::XC.new)\n",
     );
     assert_eq!(w.ok("app", &["run"]), "sub\nbase\n");
     // Not on a class from outside the cog (std's here): a cog cannot
@@ -1637,10 +1664,10 @@ fn a_librarys_top_level_extension_include_overrides() {
         &dep,
         "module EM2\n  def m(x: Int) -> String = \"app sub\"\nend\n\
          class AC < Lib::EB\n  def initialize; end\nend\n\
-         class BC < Lib::EB\n  def initialize; end\nend\n\
+         class BC < Lib::XB\n  def initialize; end\nend\n\
          extension AC\n  include EM2\nend\n\
          module App\n  extension BC\n    include EM2\n  end\nend\n\
-         puts Lib::Calc.via(AC.new), Lib::Calc.via(BC.new)\n",
+         puts Lib::Calc.via(AC.new), Lib::Calc.via_x(BC.new)\n",
     );
     assert_eq!(w.ok("app", &["run"]), "app sub\nbase\n");
     // A std class's own method overrides a library extension's module
@@ -3736,31 +3763,31 @@ fn witness_matrix_across_cogs() {
     // classes conform to `M`, one per witness source; the application's
     // subclasses of them reach the same witnesses through the library's
     // `Type[M]` (the extensions are not active in the application), run
-    // and built. (`XSup < B` with `extension XSup; include M`: `M.d`'s
-    // default comes before `B.d` in the class-side order with the
-    // extension active, #669's decision (y): `M`, as the fixtures' `sup`
-    // cells.)
+    // and built. (The `sup` source, `XSup < B` with `B.d` and `extension
+    // XSup; include M`, was removed: a module's method over a superclass's
+    // with a body is refused at the include, #1533; the cell moved to
+    // quarz-types' check.rs.)
     let w = World::new();
     w.write("lib/Cog.toml", "[cog]\nname = \"lib\"\n");
     w.write(
         "lib/src/m.qz",
-        "module M\n  def self.d -> String = \"M\"\nend\nmodule N\n  include M\n  override def self.d -> String = \"N\"\nend\nclass B\n  def initialize; end\n  def self.d -> String = \"sup\"\nend\n",
+        "module M\n  def self.d -> String = \"M\"\nend\nmodule N\n  include M\n  override def self.d -> String = \"N\"\nend\n",
     );
     w.write(
         "lib/src/x.qz",
-        "class XExt\n  def initialize; end\nend\nextension XExt\n  include M\n  def self.d -> String = \"ext\"\nend\nclass XOwn\n  def initialize; end\n  def self.d -> String = \"own\"\nend\nextension XOwn\n  include M\nend\nclass XSup < B\nend\nextension XSup\n  include M\nend\nclass XN\n  def initialize; end\nend\nextension XN\n  include N\nend\nclass XDef\n  def initialize; end\nend\nextension XDef\n  include M\nend\n",
+        "class XExt\n  def initialize; end\nend\nextension XExt\n  include M\n  def self.d -> String = \"ext\"\nend\nclass XOwn\n  def initialize; end\n  def self.d -> String = \"own\"\nend\nextension XOwn\n  include M\nend\nclass XN\n  def initialize; end\nend\nextension XN\n  include N\nend\nclass XDef\n  def initialize; end\nend\nextension XDef\n  include M\nend\n",
     );
     w.write(
         "lib/src/reg.qz",
-        "module Reg\n  def self.ext(t: Type[XExt]) -> String\n    u: Type[M] = t\n    u.d\n  end\n  def self.own(t: Type[XOwn]) -> String\n    u: Type[M] = t\n    u.d\n  end\n  def self.sup(t: Type[XSup]) -> String\n    u: Type[M] = t\n    u.d\n  end\n  def self.n(t: Type[XN]) -> String\n    u: Type[M] = t\n    u.d\n  end\n  def self.default(t: Type[XDef]) -> String\n    u: Type[M] = t\n    u.d\n  end\nend\n",
+        "module Reg\n  def self.ext(t: Type[XExt]) -> String\n    u: Type[M] = t\n    u.d\n  end\n  def self.own(t: Type[XOwn]) -> String\n    u: Type[M] = t\n    u.d\n  end\n  def self.n(t: Type[XN]) -> String\n    u: Type[M] = t\n    u.d\n  end\n  def self.default(t: Type[XDef]) -> String\n    u: Type[M] = t\n    u.d\n  end\nend\n",
     );
     w.commit("lib", Some("v0.1.0"));
     let dep = format!("L = {{ git = \"{}\", tag = \"v0.1.0\" }}\n", w.url("lib"));
     w.app(
         &dep,
-        "class SExt < L::XExt\nend\nclass SOwn < L::XOwn\nend\nclass SSup < L::XSup\nend\nclass SN < L::XN\nend\nclass SDef < L::XDef\nend\nputs L::Reg.ext(L::XExt), L::Reg.ext(SExt)\nputs L::Reg.own(L::XOwn), L::Reg.own(SOwn)\nputs L::Reg.sup(L::XSup), L::Reg.sup(SSup)\nputs L::Reg.n(L::XN), L::Reg.n(SN)\nputs L::Reg.default(L::XDef), L::Reg.default(SDef)\n",
+        "class SExt < L::XExt\nend\nclass SOwn < L::XOwn\nend\nclass SN < L::XN\nend\nclass SDef < L::XDef\nend\nputs L::Reg.ext(L::XExt), L::Reg.ext(SExt)\nputs L::Reg.own(L::XOwn), L::Reg.own(SOwn)\nputs L::Reg.n(L::XN), L::Reg.n(SN)\nputs L::Reg.default(L::XDef), L::Reg.default(SDef)\n",
     );
-    let expected = "ext\next\nown\nown\nM\nM\nN\nN\nM\nM\n";
+    let expected = "ext\next\nown\nown\nN\nN\nM\nM\n";
     assert_eq!(w.ok("app", &["run"]), expected);
     w.ok("app", &["build", "-o", "app.bin"]);
     let run = std::process::Command::new(w.path("app/app.bin"))

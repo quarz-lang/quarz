@@ -4,8 +4,8 @@
 # own `to_s`, `hash` and `==` (`RtClass::lookup`), even where the module
 # has methods of the name with other results.
 module EM
-  def to_s -> Int = 42
-  def hash -> String = "h"
+  override def to_s -> Int = 42
+  override def hash -> String = "h"
 end
 class Box
   @v: Int
@@ -23,7 +23,7 @@ h = {b => 1}
 puts h.size
 
 module P
-  def to_s -> String = "P to_s"
+  override def to_s -> String = "P to_s"
 end
 class A
   override def to_s -> String = "A to_s"

@@ -1593,7 +1593,7 @@ fn a_later_extension_that_would_change_a_layout_is_refused() {
         "data E = (d: D, n: Int)",
         "def mk(a: Int) -> E = E.new(D.new(a), 3)",
         "old = mk(1)",
-        "module Loose; def ==(other: Object) -> Bool = true; def hash -> Int = 0; end",
+        "module Loose; override def ==(other: Object) -> Bool = true; override def hash -> Int = 0; end",
         "extension D; include Loose; end",
         &require,
         &require,
@@ -1627,7 +1627,7 @@ fn a_later_extension_names_the_field_whose_type_it_changes() {
     let refusal = |field: &str, holder: &str| {
         format!("error: `include Loose` in `extension D` would make `D` compared and hashed by `Loose#==`, but `D` is already stored in place in the field `@{field}` of `{holder}`: declare the extension in the program's files, so that it is seen before `{holder}` is laid out")
     };
-    let loose = "module Loose; def ==(other: Object) -> Bool = true; def hash -> Int = 0; end";
+    let loose = "module Loose; override def ==(other: Object) -> Bool = true; override def hash -> Int = 0; end";
     let extend = "extension D; include Loose; end";
     let (out, _) = values(&[
         "class H; @e: E; def initialize(@e: E); end; end; data E = (d: D, n: Int); data D = (x: Int)",
@@ -1667,7 +1667,7 @@ fn a_file_required_at_the_prompt_is_declared_after_its_requires() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("lib.qz"),
-        "module Loose\n  def ==(other: Object) -> Bool = true\n  def hash -> Int = 0\nend\ndata D = (x: Int)\ndata E = (d: D, n: Int)\nTOP = E.new(D.new(1), 3)\n",
+        "module Loose\n  override def ==(other: Object) -> Bool = true\n  override def hash -> Int = 0\nend\ndata D = (x: Int)\ndata E = (d: D, n: Int)\nTOP = E.new(D.new(1), 3)\n",
     )
     .unwrap();
     let app = dir.join("app.qz");

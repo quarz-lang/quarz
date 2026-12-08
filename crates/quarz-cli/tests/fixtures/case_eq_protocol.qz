@@ -21,7 +21,7 @@ class Big < Even
   override def ===(other: Object) -> Bool = other.is_a?(Int) && other > 100
 end
 module Vowels
-  def ===(other: Object) -> Bool = other.is_a?(String) && "aeiou".include?(other)
+  override def ===(other: Object) -> Bool = other.is_a?(String) && "aeiou".include?(other)
 end
 class Letters
   include Vowels

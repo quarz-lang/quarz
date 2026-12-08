@@ -44,7 +44,7 @@ puts [Box2.new(1), Box2.new(3), Box2.new(2)].sort.join(",")
 
 # A conditional extension: `Enumerable`'s `each` and a module's `to_s`.
 module EMG
-  def to_s -> String = "EMG to_s"
+  override def to_s -> String = "EMG to_s"
 end
 class G[T]
   @v: T
@@ -67,7 +67,7 @@ puts g.sort { |a, b| a - b }.to_s
 # A scoped extension's module's `to_s` in an interpolation where it is
 # active, beside an extension's own.
 module EMS
-  def to_s -> String = "EMS to_s"
+  override def to_s -> String = "EMS to_s"
 end
 class Box3
 end

@@ -2,8 +2,6 @@ abstract/ext/ext/none: ext ext ext
 abstract/ext/ext/concrete: ext ext ext
 abstract/ext/own/none: own own own
 abstract/ext/own/concrete: own own own
-abstract/ext/sup/none: M M M
-abstract/ext/sup/concrete: M M M
 abstract/ext/nmod/none: N N N
 abstract/ext/nmod/concrete: N N N
 abstract/ext/default/none: M M M
@@ -12,8 +10,6 @@ abstract/ext_sub/ext/none: ext ext ext
 abstract/ext_sub/ext/concrete: ext ext ext
 abstract/ext_sub/own/none: own own own
 abstract/ext_sub/own/concrete: own own own
-abstract/ext_sub/sup/none: M M M
-abstract/ext_sub/sup/concrete: M M M
 abstract/ext_sub/nmod/none: N N N
 abstract/ext_sub/nmod/concrete: N N N
 abstract/ext_sub/default/none: M M M
@@ -22,8 +18,6 @@ abstract/sub_own_ext/ext/none: subext subext subext
 abstract/sub_own_ext/ext/concrete: subext subext subext
 abstract/sub_own_ext/own/none: subext subext subext
 abstract/sub_own_ext/own/concrete: subext subext subext
-abstract/sub_own_ext/sup/none: subext subext subext
-abstract/sub_own_ext/sup/concrete: subext subext subext
 abstract/sub_own_ext/nmod/none: subext subext subext
 abstract/sub_own_ext/nmod/concrete: subext subext subext
 abstract/sub_own_ext/default/none: subext subext subext
