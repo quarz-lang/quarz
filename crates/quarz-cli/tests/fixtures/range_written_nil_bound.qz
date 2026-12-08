@@ -1,18 +1,19 @@
 # A written range bound that is `nil` when the range is made raises
 # `TypeError` (decided 2026-12-04, #1418), interpreted and compiled,
 # whatever the checker accepted: the route here passes the static rule
-# (its approximation, #1442), and the run time refuses the range instead
-# of making one open at an end it wrote.
-#
-# A low bound decided by the high bound's check (#1442).
-def v1 -> String
-  xs = []
-  (xs.first?..xs.push(3)[0]).inspect
+# (its approximation for a type parameter, `World::param_may_hold`: a
+# bound `Nil` meets only through an extension is read as holding no
+# `nil`), and the run time refuses the range instead of making one open
+# at an end it wrote. (A low bound decided by the high bound's check is
+# refused statically, #1442.)
+extension Nil
+  include Comparable[Nil]
+  def <=>(other: Nil) -> Int = 0
 end
-def v1_exclusive -> String
-  xs = []
-  (xs.first?...xs.push(3)[0]).inspect
-end
+def mk[T <: Comparable[T]](a: T, b: T) -> Range[T] = a..b
+def mk_exclusive[T <: Comparable[T]](a: T, b: T) -> Range[T] = a...b
+def v1 -> String = mk(nil, nil).inspect
+def v1_exclusive -> String = mk_exclusive(nil, nil).inspect
 def report(name: String, &b: () -> String)
   begin
     puts "#{name}: made #{b.call}"
