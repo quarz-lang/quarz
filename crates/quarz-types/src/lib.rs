@@ -567,6 +567,17 @@ impl Session {
         self.checker.repl_locals()
     }
 
+    /// The number of the REPL's variable slots (`Checker::repl_slots`).
+    pub fn repl_slots(&self) -> usize {
+        self.checker.repl_slots()
+    }
+
+    /// The last input raised: it declares nothing
+    /// (`Checker::repl_input_raised`, #1599).
+    pub fn input_raised(&mut self, slots_before: usize) {
+        self.checker.repl_input_raised(slots_before);
+    }
+
     /// The REPL's local variables with their types.
     pub fn local_types(&self) -> Vec<(String, Type)> {
         self.checker.repl_local_types()

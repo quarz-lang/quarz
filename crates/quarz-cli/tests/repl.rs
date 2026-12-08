@@ -60,6 +60,67 @@ fn a_constant_first_reached_from_a_block_keeps_its_refusal() {
     );
 }
 
+/// #1599, decided (a): an input that raises declares nothing. Its new
+/// variables are gone for later inputs ("undefined"), whatever it
+/// assigned before the raise; one it only reassigned keeps its earlier
+/// value and its declared type, without the narrowing the input's
+/// statements gave it. Its `def`s and classes stay, as in a file, where
+/// they exist before any statement runs. A later variable never reads a
+/// dropped one's slot.
+#[test]
+fn an_input_that_raises_declares_nothing() {
+    let undefined = |l: &String, name: &str| {
+        l.starts_with("error:")
+            && l.contains(&format!("undefined local variable or method `{name}`"))
+    };
+    let (out, _) = values(&[
+        "def g(n: Int) -> Int",
+        "  raise \"e\" if n > 0",
+        "  n",
+        "end",
+        // The issue's: a new variable.
+        "y = g(1)",
+        "y + 1",
+        "y = 5",
+        // A reassignment that raises.
+        "z = 1",
+        "z = g(1)",
+        "z",
+        // A narrowing the raised input gave.
+        "x: String? = nil",
+        "g(1); x = \"a\"",
+        "x.size",
+        // A multiple assignment whose second value raises.
+        "a, b = 1, g(1)",
+        "a",
+        "b",
+        // Two variables, the first assigned before the raise.
+        "p1 = 7; q1 = g(1)",
+        "p1",
+        "q1",
+        // A method defined in the input that raised.
+        "def h -> Int = 9; w = g(1)",
+        "h",
+        "w",
+        // A dropped variable's slot.
+        "s = \"stale\"; g(1)",
+        "if false then u = 1 end; u",
+    ]);
+    let at = |i: usize| &out[4 + i];
+    assert!(undefined(at(1), "y"), "{out:?}");
+    assert_eq!(at(2), "=> 5", "{out:?}");
+    assert_eq!(at(5), "=> 1", "{out:?}");
+    assert!(at(8).starts_with("error:"), "{out:?}");
+    assert!(undefined(at(10), "a") && undefined(at(11), "b"), "{out:?}");
+    assert!(
+        undefined(at(13), "p1") && undefined(at(14), "q1"),
+        "{out:?}"
+    );
+    assert_eq!(at(16), "=> 9", "{out:?}");
+    assert!(undefined(at(17), "w"), "{out:?}");
+    assert_eq!(at(19), "=> nil", "{out:?}");
+}
+
 /// #1435: an input whose `static(...)` reaches a constant refused through
 /// `ambiguous` (an error reported once checking is done): the expression
 /// is not run, and the refusal is the input's one error.

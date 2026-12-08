@@ -255,6 +255,8 @@ impl Repl {
         // The input's class bodies' `static` statements run in the
         // session (docs/14 §2); a call of a compile-time-only `static def`
         // in it (or in what it required) is an error, as in a program.
+        // (Its variables are dropped if it raises, #1599.)
+        let slots_before = self.session.repl_slots();
         let fed = self.guarded(|session, runner| {
             let body = session.feed(&parsed.program, base, Some(&mut *runner))?;
             let files = runner.files().to_vec();
@@ -295,7 +297,11 @@ impl Repl {
             Ok(Some(value)) => Outcome::Value(Some(
                 interp.inspect(&value).unwrap_or_else(|_| "?".to_string()),
             )),
-            Ok(None) => Outcome::Value(None),
+            // It raised (reported): it declares nothing (docs/05 §7, #1599).
+            Ok(None) => {
+                self.session.input_raised(slots_before);
+                Outcome::Value(None)
+            }
             Err(code) => Outcome::Exit(code),
         };
         self.state = interp.shared_state();
