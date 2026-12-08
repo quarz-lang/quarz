@@ -4617,7 +4617,12 @@ impl<'ast> Declarer<'ast> {
     /// that includes it) or a top-level unconditional extension's of the
     /// class (whose modules override the class's ancestors; a scoped or
     /// conditional one's make no pair). A class that inherits the include
-    /// is not told again.
+    /// is not told again. Only the program's own classes are checked
+    /// (#1533's decision (ア), 2026-12-08): a class of the standard
+    /// library (the prelude or a `require`d module) or of a dependency cog
+    /// is not checked again against the program's extensions, by its
+    /// file's group (`World::file_groups`), wherever the check runs (with
+    /// the prelude's precompiled state or without).
     fn check_module_over_superclass(
         &mut self,
         id: ClassId,
@@ -4625,6 +4630,16 @@ impl<'ast> Declarer<'ast> {
         o: MethodId,
         module: ClassId,
     ) {
+        let file = self.world.class(id).file;
+        if file == 0
+            || self.world.std_files.contains(&file)
+            || !matches!(
+                self.world.file_groups.get(&file),
+                None | Some(UnitGroup::App)
+            )
+        {
+            return;
+        }
         let om = self.world.method(o);
         let owner = om.owner;
         // (The replaced method's owner among the superclass's: a class of

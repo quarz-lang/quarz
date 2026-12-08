@@ -1591,6 +1591,30 @@ fn a_generated_initialize_chooses_under_its_blocks_view() {
     }
 }
 
+/// #1533's decision (ア): a dependency cog's class is not checked again
+/// against the application's extensions. `Lib::Num`'s own include of
+/// `Cmp` stands over `Mq#between?`, which `extension Object` brings, as on
+/// main; the cog's include is not refused in the cog's file.
+#[test]
+fn a_cogs_own_include_is_not_checked_against_an_extension_of_object() {
+    let w = World::new();
+    w.write("lib/Cog.toml", "[cog]\nname = \"lib\"\n");
+    w.write(
+        "lib/src/lib.qz",
+        "module Cmp\n  def between?(min: Int, max: Int) -> Bool = true\nend\n\
+         class Num\n  include Cmp\n  def initialize; end\nend\n",
+    );
+    w.commit("lib", Some("v0.1.0"));
+    let dep = format!("Lib = {{ git = \"{}\", tag = \"v0.1.0\" }}\n", w.url("lib"));
+    w.app(
+        &dep,
+        "module Mq\n  def between?(min: Int, max: Int) -> Bool = false\nend\n\
+         extension Object\n  include Mq\nend\n\
+         def o(v: Object) -> Bool = v.between?(1, 9)\nputs o(Lib::Num.new)\nputs o(\"s\")\n",
+    );
+    assert_eq!(w.ok("app", &["run"]), "true\nfalse\n");
+}
+
 /// An extension's include at the top level of a library cog takes part in
 /// the class's dispatch (here implementing an abstract superclass's
 /// method) as one at the application's top level does; one in a module
