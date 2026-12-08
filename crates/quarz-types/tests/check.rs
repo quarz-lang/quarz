@@ -14527,6 +14527,28 @@ fn an_own_override_hides_the_inherited_method_at_a_call() {
 }
 
 #[test]
+fn a_tie_reads_the_include_pairs_of_the_receivers_chain() {
+    // #1596, the maintainer's decision: the tie rule (#436) reads what
+    // dispatch runs for the receiver, the override table and the include
+    // pairs of its class chain. A module's method implementing an
+    // inherited abstract method with a wider signature takes the call
+    // (the matrix is the fixture overload_tie_include_pairs).
+    ok("module M\n  def m(x: Int, y: String = \"\") -> String = \"M\"\nend\nabstract class A\n  abstract def m(x: Int) -> String\nend\nclass C < A\n  include M\n  def initialize; end\nend\nputs C.new.m(1)\n");
+    // On a union, each member's check reads its own receiver's pairs.
+    ok("module M\n  def m(x: Int, y: String = \"\") -> String = \"M\" + y\nend\n\nabstract class A\n  abstract def m(x: Int) -> String\nend\n\n# Own include.\nclass C < A\n  include M\n  def initialize; end\nend\n\n# A subclass of a class with its own include.\nclass D < C\n  def initialize; end\nend\n\nclass Q\n  def initialize; end\n  def m(x: Int) -> String = \"Q\"\nend\ndef pk(i: Int) -> C | Q\n  i == 0 ? C.new : Q.new\nend\nputs pk(0).m(1)\n");
+    // Two modules' methods neither of which replaces the other stay a
+    // tie: the pairs decide only where dispatch replaces one.
+    err("module M\n  def m(x: Int, y: String = \"\") -> String = \"M\"\nend\nmodule N\n  def m(x: Int) -> String = \"N\"\nend\nclass C\n  include M\n  include N\n  def initialize; end\nend\nputs C.new.m(1)\n", "the call of `m` is ambiguous");
+    // A module's method that replaces nothing (#1554 (a), #1597: it adds
+    // an optional positional over a `**rest`, which a call of the other
+    // passes into the rest) stands beside the superclass's method as an
+    // overload: neither replaces the other for `C`, so a direct call both
+    // take stays a tie. (Through `A` and through `M`, each runs its own:
+    // the fixture added_positional_over_rest, interpreted and compiled.)
+    err("module M\n  def m(x: Int, y: String = \"\", **o: String) -> String = \"M\"\nend\nclass A\n  def initialize; end\n  def m(x: Int, **o: String) -> String = \"A\"\nend\nclass C < A\n  include M\n  def initialize; end\nend\nputs C.new.m(1)\n", "the call of `m` is ambiguous");
+}
+
+#[test]
 fn bang_sugar_only_on_immutable_receivers() {
     // `x.foo!` is `x = x.foo` on an immutable receiver (docs/01,
     // assignment; #472): a built-in immutable type, a `data`, a class with
