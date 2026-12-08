@@ -4058,17 +4058,18 @@ puts show(A.new), show(B.new), show(C.new), show(D.new)
 fn a_method_generated_into_a_module_with_includers() {
     // Rows 4–6: `M#k` generated into a module two classes include and an
     // extension makes a third conform to; `P`'s include now puts `M#k`
-    // over its superclass's `k` (an include pair that was not there). A
-    // module body takes no statement: `X`'s reaches `M` through the
-    // `static def` `M` has from `GenK`.
+    // over its superclass's abstract `k` (an include pair that was not
+    // there; over a `k` with a body it is an error, #1533 (b)). A module
+    // body takes no statement: `X`'s reaches `M` through the `static
+    // def` `M` has from `GenK`.
     let d = dir();
     write(&d.0, "lib.qz", KEPT_LIB);
     let app = write(
         &d.0,
         "app.qz",
         r#"require_relative "lib"
-class S
-  def k -> Int = 1
+abstract class S
+  abstract def k -> Int
 end
 class P < S
   include M
@@ -4085,10 +4086,11 @@ class X < Trigger
   go
 end
 def kk(m: M) -> Int = m.k
-puts kk(P.new), kk(Q.new), kk(R.new), P.new.k
+def ks(s: S) -> Int = s.k
+puts kk(P.new), kk(Q.new), kk(R.new), P.new.k, ks(P.new)
 "#,
     );
-    run_both(&d.0, &app, "7\n7\n7\n7\n");
+    run_both(&d.0, &app, "7\n7\n7\n7\n7\n");
 }
 
 #[test]

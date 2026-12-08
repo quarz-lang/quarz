@@ -392,7 +392,7 @@ fn a_library_example_names_the_module() {
 #[test]
 fn an_examples_extension_that_would_change_a_layout_is_refused() {
     let d = Dir::new();
-    let lib = "module Loose\n  def ==(other: Object) -> Bool = true\n  def hash -> Int = 0\nend\ndata D = (x: Int)\ndata E = (d: D, n: Int)\n# Doubling.\n#\n# ```\n# extension D\n#   include Loose\n# end\n# Lib.twice(2)   # => 4\n# ```\nmodule Lib\n  def self.twice(x: Int) -> Int = x * 2\nend\n";
+    let lib = "module Loose\n  override def ==(other: Object) -> Bool = true\n  override def hash -> Int = 0\nend\ndata D = (x: Int)\ndata E = (d: D, n: Int)\n# Doubling.\n#\n# ```\n# extension D\n#   include Loose\n# end\n# Lib.twice(2)   # => 4\n# ```\nmodule Lib\n  def self.twice(x: Int) -> Int = x * 2\nend\n";
     d.write("lib.qz", lib);
     d.write("lib_test.qz", "require_relative \"lib\"\n\nclass LibTest < Test::Case\n  def test_e\n    assert_equal(true, E.new(D.new(1), 3) == E.new(D.new(2), 3))\n  end\nend\n");
     let out = quarz_in(&d.0, &["test", "lib_test.qz"]);
