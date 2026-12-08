@@ -7950,6 +7950,66 @@ fn breaks_inside_expressions_and_blocks() {
     );
 }
 
+/// #1449: a block given to a call on a union is checked once per member;
+/// a statement is unreachable only when every member's check finds it so.
+#[test]
+fn unreachable_code_in_a_union_receivers_block() {
+    let count = |src: &str| {
+        warnings(src)
+            .iter()
+            .filter(|w| w.contains("unreachable code"))
+            .count()
+    };
+    let members = "class A\n  def each(&b: (Int | Nil) -> Void) -> Void\n    b.call(1)\n    b.call(nil)\n  end\nend\nclass B\n  def each(&b: (String | Nil) -> Void) -> Void\n    b.call(\"s\")\n    b.call(nil)\n  end\nend\n";
+    let body = |arms: &str| {
+        format!("{members}def f(u: A | B) -> Void\n  u.each do |x|\n    i = 0\n    while i < 2\n      i += 1\n      case x\n      {arms}\n      end\n      puts \"str\"\n    end\n  end\nend\nf(A.new)\nf(B.new)\n")
+    };
+    // Unreachable for `A` only: a `String` reaches it for `B`.
+    assert_eq!(
+        count(&body("when Nil then break\n      when Int then next")),
+        0
+    );
+    // Unreachable for both.
+    assert!(
+        count(&body(
+            "when Nil then break\n      when Int, String then next"
+        )) >= 1
+    );
+    // Nested: the inner call's statement is reached for `B`; the outer's
+    // is unreachable for both.
+    let nested = format!("{members}def f(u: A | B, w: A | B) -> Void\n  u.each do |x|\n    w.each do |y|\n      i = 0\n      while i < 1\n        i += 1\n        case y\n        when Nil then break\n        when Int then next\n        end\n        puts \"inner\"\n      end\n    end\n    i = 0\n    while i < 1\n      i += 1\n      case x\n      when Nil, Int, String then break\n      end\n      puts \"never\"\n    end\n  end\nend\nf(A.new, B.new)\n");
+    let w = warnings(&nested);
+    assert!(
+        w.iter().filter(|w| w.contains("unreachable code")).count() >= 1,
+        "{w:?}"
+    );
+    let prelude = parse(PRELUDE_SOURCE);
+    let base = unit_base(0);
+    let parsed = parse_with_bases(&nested, base, base);
+    let (_, diags) = check(&prelude.program, &parsed.program);
+    let lines: Vec<usize> = (diags.iter())
+        .filter(|(f, d)| *f == 1 && d.message == "unreachable code")
+        .map(|(_, d)| {
+            nested[..(d.span.start - base) as usize]
+                .matches('\n')
+                .count()
+                + 1
+        })
+        .collect();
+    assert!(lines.iter().all(|&l| l == 32), "{lines:?}");
+    // A method body first checked inside one member's check keeps its own.
+    assert_eq!(
+        count(&format!("{members}def helper -> Int\n  return 1\n  2\nend\ndef f(u: A | B) -> Void\n  u.each do |x|\n    p helper\n  end\nend\nf(A.new)\n")),
+        1
+    );
+    // A member's overload trial given up: its warning goes with it (`A`'s
+    // chosen `run` reaches the statement, `B`'s does not).
+    assert_eq!(
+        count("class A\n  def run(&b: (Nil) -> Int) -> Int = b.call(nil)\n  def run(&b: (String | Nil) -> Void) -> Void\n    b.call(\"s\")\n  end\nend\nclass B\n  def run(&b: (Int | Nil) -> Void) -> Void\n    b.call(1)\n  end\nend\ndef f(u: A | B) -> Void\n  u.run do |x|\n    i = 0\n    while i < 1\n      i += 1\n      case x\n      when Nil then break\n      when Int then next\n      end\n      puts \"reached\"\n    end\n  end\nend\nf(A.new)\n"),
+        0
+    );
+}
+
 /// #1090: a class-value argument (`t: Type[U]`) fixes `U` as written,
 /// whatever its place among the arguments: a later `U` argument of a
 /// subclass (an enum's variant, `B < A`) does not narrow it first. The

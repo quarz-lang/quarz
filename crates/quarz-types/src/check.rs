@@ -1898,6 +1898,56 @@ impl Checker {
             .push((self.env.file, Diagnostic::warning(message, span)));
     }
 
+    /// The places of the "unreachable code" warnings given since
+    /// `diagnostics[mark]` in this file, inside `within`.
+    fn unreachable_since(&self, mark: usize, within: Span) -> Vec<Span> {
+        let file = self.env.file;
+        (self.diagnostics[mark..].iter())
+            .filter(|(f, d)| *f == file && Self::is_unreachable_in(d, within))
+            .map(|(_, d)| d.span)
+            .collect()
+    }
+
+    fn is_unreachable_in(d: &Diagnostic, within: Span) -> bool {
+        !d.is_error()
+            && d.message == "unreachable code"
+            && within.start <= d.span.start
+            && d.span.end <= within.end
+    }
+
+    /// A call on a union checks its block once per member (#1449): a
+    /// statement is unreachable only if it is in every member's check.
+    /// The "unreachable code" warnings given since `diagnostics[mark]`
+    /// inside `within` that not every member's check (`per_member`) gave
+    /// are dropped. (A lazily checked body is elsewhere, and keeps its
+    /// own; the ranges of those bodies' diagnostics, `body_diagnostics`,
+    /// follow the removal. Every other mark into the list is an enclosing
+    /// check's, at or before `mark`.)
+    fn keep_unreachable_of_every(&mut self, mark: usize, within: Span, per_member: &[Vec<Span>]) {
+        if per_member.len() < 2 {
+            return;
+        }
+        let file = self.env.file;
+        let every = |span: &Span| per_member.iter().all(|w| w.contains(span));
+        let mut i = mark;
+        while i < self.diagnostics.len() {
+            let (f, d) = &self.diagnostics[i];
+            if *f == file && Self::is_unreachable_in(d, within) && !every(&d.span) {
+                self.diagnostics.remove(i);
+                for (start, end) in &mut self.body_diagnostics {
+                    if *start > i {
+                        *start -= 1;
+                    }
+                    if *end > i {
+                        *end -= 1;
+                    }
+                }
+            } else {
+                i += 1;
+            }
+        }
+    }
+
     /// `warning`, unless the same one is already there: for a check made
     /// on an expression the checker may type twice (an argument checked
     /// again for an overload, #1087's never-equal warnings).
@@ -14818,10 +14868,15 @@ impl Checker {
                 }
                 let mut ends: Option<Snapshot> = None;
                 let mut assigned: Option<HashSet<String>> = None;
+                // (The "unreachable code" warnings each member's check
+                // gave in the call, its block's: kept where every member's
+                // did, #1449.)
+                let mut unreachable: Vec<Vec<Span>> = Vec::new();
                 for (i, m) in members.iter().enumerate() {
                     if i > 0 {
                         self.restore_member(&member_state);
                     }
+                    let warned = self.diagnostics.len();
                     if let (Some(k), Some(saved)) = (&bang, &bang_saved) {
                         self.narrow_subject(k, saved.clone());
                     }
@@ -14833,6 +14888,7 @@ impl Checker {
                     let failed = self.error_mark();
                     let t = self.check_call_on(expr, call, m, implicit_self, expected);
                     let failed = self.errors_since(&failed);
+                    unreachable.push(self.unreachable_since(warned, expr.span));
                     if let Some(prev) = ends.take() {
                         self.merge_with(&prev, false, false);
                     }
@@ -14884,8 +14940,10 @@ impl Checker {
                     self.out.symbol_variants.clear();
                     let mut ends: Option<Snapshot> = None;
                     let mut assigned2: Option<HashSet<String>> = None;
+                    unreachable.clear();
                     for m in &members {
                         self.restore_member(&member_state);
+                        let warned = self.diagnostics.len();
                         if let (Some(k), Some(saved)) = (&bang, &bang_saved) {
                             self.narrow_subject(k, saved.clone());
                         }
@@ -14897,6 +14955,7 @@ impl Checker {
                         let failed = self.error_mark();
                         let t = self.check_call_on(expr, call, m, implicit_self, expected);
                         let failed = self.errors_since(&failed);
+                        unreachable.push(self.unreachable_since(warned, expr.span));
                         if let Some(prev) = ends.take() {
                             self.merge_with(&prev, false, false);
                         }
@@ -14925,6 +14984,7 @@ impl Checker {
                 if let Some(a) = assigned {
                     self.env.assigned_fields = a;
                 }
+                self.keep_unreachable_of_every(ndiag, expr.span, &unreachable);
                 self.out.symbol_variants = saved_symbols;
                 self.out.symbol_variants.extend(lazy_symbols);
                 if let Some((text, at)) = self.symbol_disagreement(&members, &member_symbols) {
