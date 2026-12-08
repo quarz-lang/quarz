@@ -1,0 +1,48 @@
+# #1536: code that may run later (a lambda, a block, a loop's next pass)
+# reads a local that may be unassigned where it is made (declared on one
+# branch) as nilable, as a statement there would: it tests it first. A
+# local definitely assigned there is read at its type, whatever the code
+# after assigns. Each on both branches.
+def lam(c: Bool) -> Int
+  c ? (z := 5) : 0
+  f = -> { z.nil? ? 0 : z + 1 }
+  r = f.call
+  z = 7
+  r + f.call
+end
+def loop(c: Bool) -> Int
+  c ? (z := 5) : 0
+  i = 0
+  r = 0
+  while i < 2
+    r += z.nil? ? 100 : z
+    z = 1
+    i += 1
+  end
+  r
+end
+def blk(c: Bool) -> Int
+  c ? (z := 5) : 0
+  r = 0
+  [1, 2].each do |x|
+    r += z.nil? ? 10 * x : z + x
+    z = 2
+  end
+  r
+end
+def assigned(c: Bool) -> Int
+  c ? (w := 1) : (w = 2)
+  g = -> { w + 1 }
+  r = g.call
+  w = 3
+  i = 0
+  while i < 2
+    r += w
+    w = 4
+    i += 1
+  end
+  r + g.call
+end
+[false, true].each do |c|
+  puts [lam(c), loop(c), blk(c), assigned(c)].join(" ")
+end

@@ -8698,8 +8698,36 @@ impl Checker {
             }
         }
         for name in assigned.names {
-            self.set_narrowed(&VarKey::Local(name), None);
+            self.widen_local(&name);
         }
+    }
+
+    /// Un-narrow local `name` to its declared type, as code that may
+    /// assign it later (a loop's next pass, a closure that may run later)
+    /// sees it, keeping what it is not yet: one that may be unassigned
+    /// here (declared on one branch, `maybe_unset`) stays nilable, as a
+    /// statement here reads it (#1536). Not for an assignment, which
+    /// assigns it (`set_narrowed`).
+    fn widen_local(&mut self, name: &str) {
+        let Some((depth, slot)) = self.lookup_var(name) else {
+            return;
+        };
+        let n = self.env.frames.len();
+        let nil = self.world.nil();
+        let v = &self.env.frames[n - 1 - depth].vars[slot];
+        let declared = self.infer.resolve(&v.declared);
+        // (A local may hold nil beyond its declared type only where it may
+        // be unassigned: an assignment fits the declared type.)
+        let unset = v.narrowed.as_ref().is_some_and(|t| {
+            let t = self.infer.resolve(t);
+            !self.world.is_subtype(&nil, &declared) && self.world.is_subtype(&nil, &t)
+        });
+        let t = if unset {
+            Self::maybe_unset(&self.world, &self.infer, v, &nil)
+        } else {
+            None
+        };
+        self.env.frames[n - 1 - depth].vars.set_narrowed(slot, t);
     }
 
     /// The fields the code scanned into `assigned` may assign (in
@@ -8804,7 +8832,7 @@ impl Checker {
             .filter(|n| !self.env.never_narrow.contains(n))
             .collect();
         for name in names {
-            self.set_narrowed(&VarKey::Local(name.clone()), None);
+            self.widen_local(&name);
             Rc::make_mut(&mut self.env.never_narrow).insert(name);
         }
     }
@@ -8987,7 +9015,7 @@ impl Checker {
             .filter(|n| self.env.reassigned.as_ref().is_none_or(|r| r.contains(n)))
             .collect();
         for name in names {
-            self.set_narrowed(&VarKey::Local(name), None);
+            self.widen_local(&name);
         }
         (snap, saved_never)
     }
