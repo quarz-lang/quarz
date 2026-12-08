@@ -5519,6 +5519,18 @@ fn a_union_calls_members_convert_a_symbol_argument_alike() {
     // converts for good: its conversion is its own, not the call's
     // (`lazy_symbols`, as `lazy_floats`, #1433).
     ok("enum E = Json | Xml\nclass A\n  def initialize; end\n  def m(s: String) -> String = \"A \" + s\nend\nclass B\n  def initialize; end\n  def m(s: Object) -> String = \"B \" + s.to_s\nend\ndef pk(i: Int) -> A | B\n  i == 0 ? A.new : B.new\nend\ndef pick(e: E) -> String = e.inspect\nR0 = pk(0).m(FMT)\nR1 = pk(1).m(FMT)\nFMT = pick(:json)\nputs R0\nputs R1\n");
+    // A union of procedures whose parameter types differ is called member
+    // by member, as methods are: refused alike.
+    err_at("enum AE = Json | Xml\nenum BE = Json | Yaml\ndef pk(i: Int) -> ((AE) -> String) | ((Symbol) -> String)\n  a: (AE) -> String = ->(x: AE) { \"A \" + x.inspect }\n  b: (Symbol) -> String = ->(x: Symbol) { \"B \" + x.inspect }\n  i == 0 ? a : b\nend\nputs pk(0).call(:json)\n", "this symbol is `AE::Json` where `(AE) -> String | (Symbol) -> String` is (AE) -> String and a `Symbol` where it is (Symbol) -> String", 8);
+    // A member whose check fails (another argument's type) may stop before
+    // the literal: only the members checked without an error are compared,
+    // and the call's one error is the real one (#1598's review: g1, v2,
+    // and f1, where the integer literal's re-check fails `Float`).
+    for (src, errors) in [("enum AE = Json | Xml\nenum BE = Json | Yaml\nclass A\n  def initialize; end\n  def f(x: Int, e: AE) -> String = \"A \" + e.inspect\nend\nclass B\n  def initialize; end\n  def f(x: String, e: AE) -> String = \"B \" + e.inspect\nend\ndef pk(i: Int) -> A | B = i == 0 ? A.new : B.new\nputs pk(1).f(1, :json)\n", 1), ("enum AE = Json | Xml\nclass A\n  def initialize; end\n  def f(x: String, e: AE) -> String = \"A \" + e.inspect\nend\nclass B\n  def initialize; end\n  def f(x: Int, e: AE) -> String = \"B \" + e.inspect\nend\ndef pk(i: Int) -> A | B = i == 0 ? A.new : B.new\nputs pk(1).f(1, :json)\n", 1), ("enum AE = Json | Xml\nenum BE = Json | Yaml\nclass A\n  def initialize; end\n  def f(x: Int | Float, e: AE) -> String = \"A \" + x.inspect + \" \" + e.inspect\nend\nclass B\n  def initialize; end\n  def f(x: Float, e: AE) -> String = \"B \" + x.inspect + \" \" + e.inspect\nend\ndef pk(i: Int) -> A | B = i == 0 ? A.new : B.new\nputs pk(0).f(1, :json)\nputs pk(1).f(1, :json)\n", 2)] {
+        let errs = diagnostics(src);
+        assert_eq!(errs.len(), errors, "{errs:?}");
+        assert!(errs.iter().all(|e| e.contains("expects") && !e.contains("this symbol")), "{errs:?}");
+    }
 }
 
 /// #1087: a `when` value (or an `in` value or range pattern) whose test is

@@ -6759,11 +6759,14 @@ impl Checker {
     /// What a union call's member check converted (`Output::symbol_variants`
     /// since the map was emptied for it), taken out: the lazily checked
     /// bodies' conversions (`lazy_symbols`) go to `lazy`, kept whatever
-    /// the members say, the rest is the member's own (#1539).
+    /// the members say, the rest is the member's own (#1539). None for a
+    /// member whose check reported an error (`failed`): it may have
+    /// stopped before the literal, and its error is the call's.
     fn take_member_symbols(
         &mut self,
         lazy: &mut FxHashMap<NodeId, ClassId>,
-    ) -> FxHashMap<NodeId, ClassId> {
+        failed: bool,
+    ) -> Option<FxHashMap<NodeId, ClassId>> {
         let mut own = std::mem::take(&mut self.out.symbol_variants);
         own.retain(|id, v| {
             if self.lazy_symbols.contains(id) {
@@ -6773,7 +6776,7 @@ impl Checker {
                 true
             }
         });
-        own
+        (!failed).then_some(own)
     }
 
     /// #1539, the maintainer's (b): a union call whose members' checks
@@ -6782,15 +6785,20 @@ impl Checker {
     /// method, as the lowering converts the argument once: the refusal's
     /// text, naming two members of this call's receiver, and the first
     /// such literal's place (the literal may be in a block the members'
-    /// checks went through, a call of its own).
+    /// checks went through, a call of its own). Only the members whose
+    /// checks reported no error are compared (`None` in `per_member`).
     fn symbol_disagreement(
         &self,
         members: &[Type],
-        per_member: &[FxHashMap<NodeId, ClassId>],
+        per_member: &[Option<FxHashMap<NodeId, ClassId>>],
     ) -> Option<(String, Option<Span>)> {
-        let first = per_member.first()?;
-        let k = per_member.iter().position(|m| m != first)?;
-        let other = &per_member[k];
+        let clean: Vec<(usize, &FxHashMap<NodeId, ClassId>)> = per_member
+            .iter()
+            .enumerate()
+            .filter_map(|(i, m)| m.as_ref().map(|m| (i, m)))
+            .collect();
+        let (i0, first) = *clean.first()?;
+        let (k, other) = *clean.iter().find(|(_, m)| *m != first)?;
         // (The literal: one converted by either, the earliest node.)
         let id = first
             .keys()
@@ -6807,7 +6815,7 @@ impl Checker {
             "this symbol is {} where `{}` is {} and {} where it is {}: the call is compiled once for every member of the union, so the argument has one value; give it one type first (`{}`, or a `Symbol` local)",
             as_(first),
             self.member_name(&Type::union_of(members.to_vec())),
-            self.member_name(&members[0]),
+            self.member_name(&members[i0]),
             as_(other),
             self.member_name(&members[k]),
             self.world.class(*variant).name
@@ -14633,7 +14641,7 @@ impl Checker {
                 // own and kept out (`lazy_symbols`).
                 let saved_symbols = std::mem::take(&mut self.out.symbol_variants);
                 let mut lazy_symbols: FxHashMap<NodeId, ClassId> = FxHashMap::default();
-                let mut member_symbols: Vec<FxHashMap<NodeId, ClassId>> = Vec::new();
+                let mut member_symbols: Vec<Option<FxHashMap<NodeId, ClassId>>> = Vec::new();
                 let ndiag = self.diagnostics.len();
                 let ndiag_tables = self.table_mark();
                 let mut per_member = Vec::new();
@@ -14685,7 +14693,9 @@ impl Checker {
                         self.out.outer_self_calls.remove(&expr.id);
                         self.out.outer_self_depths.remove(&expr.id);
                     }
+                    let failed = self.error_mark();
                     let t = self.check_call_on(expr, call, m, implicit_self, expected);
+                    let failed = self.errors_since(&failed);
                     if let Some(prev) = ends.take() {
                         self.merge_with(&prev, false, false);
                     }
@@ -14709,7 +14719,7 @@ impl Checker {
                     let mut floats = std::mem::take(&mut self.out.float_literals);
                     floats.retain(|id| !self.lazy_floats.contains(id));
                     per_member.push(floats);
-                    member_symbols.push(self.take_member_symbols(&mut lazy_symbols));
+                    member_symbols.push(self.take_member_symbols(&mut lazy_symbols, failed));
                 }
                 let agreed = per_member.windows(2).all(|w| w[0] == w[1]);
                 self.out.float_literals = saved_floats;
@@ -14747,7 +14757,9 @@ impl Checker {
                             self.out.outer_self_calls.remove(&expr.id);
                             self.out.outer_self_depths.remove(&expr.id);
                         }
+                        let failed = self.error_mark();
                         let t = self.check_call_on(expr, call, m, implicit_self, expected);
+                        let failed = self.errors_since(&failed);
                         if let Some(prev) = ends.take() {
                             self.merge_with(&prev, false, false);
                         }
@@ -14766,7 +14778,7 @@ impl Checker {
                             _ => None,
                         });
                         result = self.join(&result, &t);
-                        member_symbols.push(self.take_member_symbols(&mut lazy_symbols));
+                        member_symbols.push(self.take_member_symbols(&mut lazy_symbols, failed));
                     }
                     for id in added {
                         self.int_literals.remove(&id);
@@ -14781,7 +14793,7 @@ impl Checker {
                 if let Some((text, at)) = self.symbol_disagreement(&members, &member_symbols) {
                     self.refuse_table(expr.id, text, at.unwrap_or(expr.span));
                 }
-                if let Some(last) = member_symbols.pop() {
+                if let Some(last) = member_symbols.into_iter().flatten().last() {
                     self.out.symbol_variants.extend(last);
                 }
                 self.env.union_args = union_args;
