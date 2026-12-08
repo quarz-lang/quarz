@@ -11605,8 +11605,10 @@ fn a_modules_method_over_a_superclass_is_told_at_the_include() {
     ] {
         err_at(&format!("{mods}{src}"), "`include M` makes `M#x` replace `Mq#x`, which has a body", line);
     }
-    // Not a module the class itself includes before it: there the class
-    // chose the order.
+    // Not a module a conditional extension of the superclass includes
+    // (it overrides nothing, #504 (e)), nor one the class itself includes
+    // before it: there the class chose the order.
+    ok(&format!("{mods}class P[T]\n  def initialize; end\nend\nextension P[T <: Int]\n  include Mq\nend\nclass K < P[Int]\n  include M\n  include Mq\nend\nputs K.new.x\n"));
     ok(&format!(
         "{mods}class K\n  include Mq\n  include M\n  def initialize; end\nend\nputs K.new.x\n"
     ));

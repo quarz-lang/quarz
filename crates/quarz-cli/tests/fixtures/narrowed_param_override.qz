@@ -115,6 +115,10 @@ module Later
 end
 class IncluderSub < Includer
   include Later
+  # (Its own method, which calls `Later`'s: a module's method over the
+  # superclass's module's, which has a body, is refused at the include,
+  # #1533 (b).)
+  override def im -> Int = super
 end
 def through[T <: Includer](v: T) -> Int
   if v in Later

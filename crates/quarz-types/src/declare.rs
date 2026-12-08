@@ -4627,10 +4627,16 @@ impl<'ast> Declarer<'ast> {
     ) {
         let om = self.world.method(o);
         let owner = om.owner;
-        // (The replaced method's owner among the superclass's run-time
-        // ancestors, the same `ancestor_ids` the include pairs come from:
-        // a module the class itself includes is not the superclass's.)
+        // (The replaced method's owner among the superclass's: a class of
+        // its chain, or one of the modules whose methods override in it,
+        // `World::overriding_modules`: its chain's includes and top-level
+        // unconditional extensions' modules, not a scoped or conditional
+        // extension's, which override nothing, #504 (e). A module the
+        // class itself includes is not the superclass's.)
         let of_superclass = match &self.world.class(id).superclass {
+            Some(Type::Class(s, _)) if self.world.class(owner).kind == ClassKind::Module => {
+                self.world.overriding_modules(*s).contains(&owner)
+            }
             Some(Type::Class(s, _)) => self.world.ancestor_ids(*s).contains(&owner),
             _ => false,
         };

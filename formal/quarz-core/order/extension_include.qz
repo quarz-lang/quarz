@@ -8,9 +8,11 @@
 # evaluated by the run time and by the model's evaluator on the
 # translated program (conformance.sh): through the class, through the
 # superclass's type and through each module's.
-# Groups 4 and 7 are gone: a module's method over the superclass's with a
-# body, from the class's own include or a top-level extension's, is refused
-# at the include (#1533); the checker's cells hold that.
+# Groups 4 to 9 are gone: a module's method (from the class's own include
+# or a top-level extension's) over a method with a body that runs for the
+# superclass's instances (the superclass's own, or a module the superclass
+# or a top-level extension of it includes) is refused at the include
+# (#1533); the checker's cells hold that.
 # Group 12: two extensions of one class, each including a module with the
 # method: the one declared first is in front (quarz#1454, undecided; the
 # model takes the order from the tree's `ancestors`).
@@ -57,74 +59,6 @@ extension C3
 end
 def via_m3(v: M3) -> Int = v.who
 def via_x3(v: X3) -> Int = v.who
-module M5
-  def who -> Int = 2
-end
-module PM5
-  def who -> Int = 5
-end
-class P5
-  include PM5
-end
-class C5 < P5
-  include M5
-end
-def via_p5(v: P5) -> Int = v.who
-def via_m5(v: M5) -> Int = v.who
-def via_pm5(v: PM5) -> Int = v.who
-module M6
-  def who -> Int = 2
-end
-module PX6
-  def who -> Int = 6
-end
-class P6
-end
-class C6 < P6
-  include M6
-end
-extension P6
-  include PX6
-end
-def via_p6(v: P6) -> Int = v.who
-def via_m6(v: M6) -> Int = v.who
-def via_px6(v: PX6) -> Int = v.who
-module X8
-  def who -> Int = 3
-end
-module PM8
-  def who -> Int = 5
-end
-class P8
-  include PM8
-end
-class C8 < P8
-end
-extension C8
-  include X8
-end
-def via_p8(v: P8) -> Int = v.who
-def via_x8(v: X8) -> Int = v.who
-def via_pm8(v: PM8) -> Int = v.who
-module X9
-  def who -> Int = 3
-end
-module PX9
-  def who -> Int = 6
-end
-class P9
-end
-class C9 < P9
-end
-extension C9
-  include X9
-end
-extension P9
-  include PX9
-end
-def via_p9(v: P9) -> Int = v.who
-def via_x9(v: X9) -> Int = v.who
-def via_px9(v: PX9) -> Int = v.who
 module PX10
   def who -> Int = 6
 end
@@ -206,22 +140,6 @@ def via_px14(v: PX14) -> Int = v.who
 # run: C3.new.who
 # run: via_m3(C3.new)
 # run: via_x3(C3.new)
-# run: C5.new.who
-# run: via_p5(C5.new)
-# run: via_m5(C5.new)
-# run: via_pm5(C5.new)
-# run: C6.new.who
-# run: via_p6(C6.new)
-# run: via_m6(C6.new)
-# run: via_px6(C6.new)
-# run: C8.new.who
-# run: via_p8(C8.new)
-# run: via_x8(C8.new)
-# run: via_pm8(C8.new)
-# run: C9.new.who
-# run: via_p9(C9.new)
-# run: via_x9(C9.new)
-# run: via_px9(C9.new)
 # run: C10.new.who
 # run: via_p10(C10.new)
 # run: via_px10(C10.new)
