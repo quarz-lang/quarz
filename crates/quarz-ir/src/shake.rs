@@ -4,9 +4,8 @@
 //!
 //! Reachability is by name for methods: a call resolved to a method may
 //! dispatch to any method of that name in a subclass or an extension,
-//! and methods are also found by name at run time (`Send`, `&:name`,
-//! `recv.:name`, a symbol, an operator, and the few names the runtime
-//! itself calls, such as `to_s` and `each`). Quarz has no way to call a
+//! and the few names the runtime itself calls, such as `to_s` and
+//! `each`, by their ids, count as reached. Quarz has no way to call a
 //! method whose name is computed at run time, so a name that appears
 //! nowhere reachable can never be looked up.
 //!
@@ -27,8 +26,8 @@ use crate::*;
 
 /// Names the runtime calls by itself (interpolation, `p`, hashing,
 /// sorting, iteration, ranges, JSON, exceptions, construction, the
-/// enumerators natives build). A new by-name call in the runtime
-/// (`Interp::send`, `call_named`, a call by an id of `STD_METHOD_IDS`)
+/// enumerators natives build). A new call of the runtime's own (a call
+/// by an id of `STD_METHOD_IDS`, a requirement's `send_requirement`)
 /// must add its name here (and, for a native's, to `NATIVE_NAMES`).
 pub const RUNTIME_NAMES: &[&str] = &[
     "to_s",
@@ -689,8 +688,8 @@ fn refs_in<'a>(f: &'a Function, exact: bool, visit: &mut dyn FnMut(Ref<'a>)) {
     for c in &f.consts {
         match c {
             // A symbol is a method's name only where a call says so: the
-            // instructions that call by name (`CallKind::Send`, `&:name`
-            // and `.:name` without a method) carry their names
+            // instructions that call by name (`&:name` and `.:name`
+            // without a method) carry their names
             // themselves, and no native calls a method a `Symbol` value
             // names (`Meta::Method#bind` in a generated body is replaced
             // by the call of its method; the runtime's own calls by name,
@@ -778,10 +777,10 @@ fn refs_in<'a>(f: &'a Function, exact: bool, visit: &mut dyn FnMut(Ref<'a>)) {
                     CallKind::Method(m) | CallKind::Super(m) | CallKind::Function(m) => {
                         visit(Ref::Method(*m))
                     }
-                    CallKind::Send(name) => visit(Ref::Name(name)),
-                    // (A call the checker refused reaches nothing: it is
-                    // never made, #1333.)
-                    CallKind::Refused(_) | CallKind::Dead(_) => {}
+                    // (A call the checker refused, one never reached, or
+                    // one with no method, reaches nothing: it is never
+                    // made, #1333.)
+                    CallKind::Refused(_) | CallKind::Dead(_) | CallKind::Missing(_) => {}
                     // By name: the receiver's class may be a subclass,
                     // with an `initialize` of its own.
                     CallKind::Construct { init, class }

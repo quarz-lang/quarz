@@ -807,14 +807,53 @@ impl<'a> FnBuilder<'a> {
         if self.dead {
             return;
         }
-        // A call by name on a dead path, by the checker's records
-        // (`dead_send`): never made, a `Dead` call (#1333, #1391).
+        // An `&:name` or a `.:name` with no method and no table: a call
+        // with no method, as one is (nothing calls by name, #1333).
+        let unmade = match &inst {
+            Inst::SymbolProc {
+                dst,
+                name,
+                method: None,
+                among,
+                ..
+            } if among.is_empty() => Some((*dst, *name, crate::by_name::ByName::SymbolProc)),
+            Inst::MethodRef {
+                dst,
+                name,
+                method: None,
+                ..
+            } => Some((*dst, *name, crate::by_name::ByName::MethodRef)),
+            _ => None,
+        };
+        if let Some((dst, name, why)) = unmade {
+            let name = self.const_str(name);
+            self.note_by_name(u32::MAX, &name, why);
+            inst = Inst::Call {
+                dst,
+                kind: CallKind::Missing(name),
+                recv: None,
+                args: Vec::new(),
+                splat: false,
+                kw: Vec::new(),
+                kw_splat: None,
+                block: None,
+                own_block: false,
+                moved: 0,
+                kw_moved: 0,
+                recv_classes: None,
+                recv_class_objects: None,
+                on_self: false,
+            };
+        }
+        // A call with no method recorded (`Missing`, which no table of
+        // `emit_call` replaced): on a dead path, by the checker's records
+        // (`dead_send`), never made, a `Dead` call (#1333, #1391).
         if let Inst::Call {
-            kind: kind @ CallKind::Send(_),
+            kind: kind @ CallKind::Missing(_),
             ..
         } = &mut inst
         {
-            if let CallKind::Send(name) = kind {
+            if let CallKind::Missing(name) = kind {
                 if self.dead_send(name) {
                     *kind = CallKind::Dead(std::mem::take(name));
                     self.by_name = None;
@@ -824,14 +863,30 @@ impl<'a> FnBuilder<'a> {
         if quarz_ir::by_name::reporting() || quarz_ir::by_name::strict() {
             self.count_by_name(&inst);
         }
+        // Otherwise, lowered for a `static` statement, it may be of a
+        // program the checker refuses (still checking it): `Refused`, a
+        // compile-time run stopping there. A program run or built was
+        // accepted: it stays `Missing`, an internal error if reached (a
+        // missing entry, never a fallback).
+        if self.lw.static_mode {
+            if let Inst::Call {
+                kind: kind @ CallKind::Missing(_),
+                ..
+            } = &mut inst
+            {
+                if let CallKind::Missing(name) = kind {
+                    *kind = CallKind::Refused(std::mem::take(name));
+                }
+            }
+        }
         let b = &mut self.func.blocks[self.cur as usize];
         b.insts.push(inst);
         b.lines.push(self.line);
     }
 
-    /// Says why the next call by name of `name` is made: the site that
-    /// chose `CallKind::Send` for node `id` (#1333's count, and whether it
-    /// is dead, `dead_send`).
+    /// Says why the next call of `name` with no method is made: the site
+    /// that chose `CallKind::Missing` for node `id` (#1333's count, and
+    /// whether it is dead, `dead_send`).
     fn note_by_name(&mut self, id: u32, name: &str, why: crate::by_name::ByName) {
         self.by_name = Some((id, name.to_string(), why));
     }
@@ -873,23 +928,43 @@ impl<'a> FnBuilder<'a> {
         call: &ast::Call,
         why: crate::by_name::ByName,
     ) -> crate::by_name::ByName {
-        // (`x&.m` on a receiver typed `Nil`: never made either.)
-        let recv = (call.recv.as_ref()).and_then(|r| self.out.node_types.get(&r.id));
-        let dead = self.lw.dead_depth > 0
-            || recv.is_some_and(|t| t.is_nothing())
-            || (call.safe_nav && recv.is_some_and(|t| *t == self.world.nil()));
-        if dead {
+        if self.lw.dead_depth > 0 || self.recv_dead(call.recv.as_ref(), call.safe_nav) {
             crate::by_name::ByName::DeadContext
         } else {
             why
         }
     }
 
-    /// Counts `inst` if it is a call by name, a `.:name` or an `&:name`
-    /// with no method (`quarz_ir::by_name`): reported as a site, or kept
-    /// for `strict`. A call's pending reason is taken by the next call
-    /// emitted, whichever it is (a site whose `Send` a table replaced
-    /// leaves none behind).
+    /// Whether a call, or an assignment's target, on receiver `recv` is
+    /// never made: the receiver typed `Nothing` (a block's parameter of a
+    /// dead call, `x` narrowed to `Nil` inside `if x`), or `&.` on one
+    /// typed `Nil`. Not a call typed `Nothing` itself, which does not
+    /// return but is made (`die(m)`); a node with no type recorded is not
+    /// taken as dead. The one predicate (#1333).
+    fn recv_dead(&self, recv: Option<&Expr>, safe_nav: bool) -> bool {
+        let t = recv.and_then(|r| self.out.node_types.get(&r.id));
+        t.is_some_and(|t| t.is_nothing()) || (safe_nav && t.is_some_and(|t| *t == self.world.nil()))
+    }
+
+    /// Lowers what `f` lowers as a dead call's (`recv_dead`): inside
+    /// `dead_depth`, so that its calls are `Dead` (`dead_send`), with its
+    /// receiver lowered outside it (`dead_recvs`), as it is made.
+    fn in_dead<T>(&mut self, recv: Option<&Expr>, f: impl FnOnce(&mut Self) -> T) -> T {
+        self.lw.dead_depth += 1;
+        self.lw.dead_recvs.extend(recv.map(|r| r.id));
+        let r = f(self);
+        if recv.is_some() {
+            self.lw.dead_recvs.pop();
+        }
+        self.lw.dead_depth -= 1;
+        r
+    }
+
+    /// Counts `inst` if it is a call with no method (`Missing`, or made
+    /// `Dead`; an `&:name` or a `.:name` with no method is one, `emit`)
+    /// (`quarz_ir::by_name`): reported as a site, or kept for `strict`. A
+    /// call's pending reason is taken by the next call emitted, whichever
+    /// it is (a site whose `Missing` a table replaced leaves none behind).
     fn count_by_name(&mut self, inst: &Inst) {
         use crate::by_name::ByName;
         let pending = match inst {
@@ -904,7 +979,7 @@ impl<'a> FnBuilder<'a> {
                 ..
             } => (name.clone(), ByName::DeadContext),
             Inst::Call {
-                kind: CallKind::Send(name),
+                kind: CallKind::Missing(name),
                 ..
             } => {
                 let why = match pending {
@@ -912,25 +987,6 @@ impl<'a> FnBuilder<'a> {
                     _ => ByName::Other,
                 };
                 (name.clone(), why)
-            }
-            Inst::MethodRef {
-                name, method: None, ..
-            } if self.lw.dead_depth > 0 => (self.const_str(*name), ByName::DeadContext),
-            Inst::MethodRef {
-                name, method: None, ..
-            } => (self.const_str(*name), ByName::MethodRef),
-            Inst::SymbolProc {
-                name,
-                method: None,
-                among,
-                ..
-            } if among.is_empty() => {
-                let why = if self.lw.dead_depth > 0 {
-                    ByName::DeadContext
-                } else {
-                    ByName::SymbolProc
-                };
-                (self.const_str(*name), why)
             }
             _ => return,
         };
@@ -3232,24 +3288,12 @@ impl<'a> FnBuilder<'a> {
             });
             return dst;
         }
-        // (A call whose receiver is on a dead path, typed `Nothing`, or
-        // `&.` on `Nil`, is never made: it and what it holds are a dead
-        // context, `dead_send`. Not a call typed `Nothing` itself, which
-        // does not return but is made (`die(m)`); a node with no type
-        // recorded is not taken as dead either. What follows an argument
-        // typed `Nothing` is not lowered: `emit` stops at a dead block.)
-        let recv = (call.recv.as_ref()).and_then(|r| self.out.node_types.get(&r.id));
-        let dead = recv.is_some_and(|t| t.is_nothing())
-            || (call.safe_nav && recv.is_some_and(|t| *t == self.world.nil()));
-        if dead {
-            self.lw.dead_depth += 1;
-            self.lw.dead_recvs.extend(call.recv.as_ref().map(|r| r.id));
-            let r = self.call_inner(e, call);
-            if call.recv.is_some() {
-                self.lw.dead_recvs.pop();
-            }
-            self.lw.dead_depth -= 1;
-            return r;
+        // (A call on a dead receiver, `recv_dead`, is never made: it and
+        // what it holds are a dead context, `dead_send`. What follows an
+        // argument typed `Nothing` is not lowered: `emit` stops at a dead
+        // block.)
+        if self.recv_dead(call.recv.as_ref(), call.safe_nav) {
+            return self.in_dead(call.recv.as_ref(), |s| s.call_inner(e, call));
         }
         self.call_inner(e, call)
     }
@@ -3734,7 +3778,7 @@ impl<'a> FnBuilder<'a> {
         }
         let name = match &inst {
             Inst::Call {
-                kind: CallKind::Send(n),
+                kind: CallKind::Missing(n),
                 recv: Some(_),
                 ..
             } => n.clone(),
@@ -5019,7 +5063,7 @@ impl<'a> FnBuilder<'a> {
             None => {
                 let why = self.call_by_name_why(call, crate::by_name::ByName::Unresolved);
                 self.note_by_name(e.id, &call.name, why);
-                CallKind::Send(call.name.clone())
+                CallKind::Missing(call.name.clone())
             }
         };
         let recv_classes = match (&kind, &call.recv) {
@@ -5229,6 +5273,23 @@ impl<'a> FnBuilder<'a> {
     // ----- assignment ------------------------------------------------------------------------
 
     fn assign(&mut self, e: &'a Expr, target: &'a LValue, value: &'a Expr) -> Reg {
+        // A target whose receiver is on a dead path (`recv_dead`): the
+        // writer is never made, as for a call (#1333's last unresolved
+        // sites).
+        let recv = match target {
+            LValue::Attr { recv, safe_nav, .. } => Some((recv, *safe_nav)),
+            LValue::Index { recv, .. } => Some((recv, false)),
+            _ => None,
+        };
+        if let Some((r, safe_nav)) = recv {
+            if self.recv_dead(Some(r), safe_nav) {
+                return self.in_dead(Some(r), |s| s.assign_inner(e, target, value));
+            }
+        }
+        self.assign_inner(e, target, value)
+    }
+
+    fn assign_inner(&mut self, e: &'a Expr, target: &'a LValue, value: &'a Expr) -> Reg {
         match target {
             LValue::Local { span, .. } => {
                 let r = self.var_ref(*span);
@@ -5440,7 +5501,7 @@ impl<'a> FnBuilder<'a> {
             Some(CallTarget::Method { method }) => CallKind::Method(*method),
             _ => {
                 self.note_by_name(id, name, crate::by_name::ByName::Unresolved);
-                CallKind::Send(name.to_string())
+                CallKind::Missing(name.to_string())
             }
         }
     }
@@ -5513,12 +5574,13 @@ impl<'a> FnBuilder<'a> {
         dst
     }
 
-    /// A call by name with positional arguments only.
-    fn send(&mut self, recv: Reg, name: &str, args: Vec<Reg>) -> Reg {
+    /// A call with no method recorded, with positional arguments only
+    /// (`CallKind::Missing`, `emit`).
+    fn missing(&mut self, recv: Reg, name: &str, args: Vec<Reg>) -> Reg {
         let dst = self.reg();
         self.emit(Inst::Call {
             dst,
-            kind: CallKind::Send(name.to_string()),
+            kind: CallKind::Missing(name.to_string()),
             recv: Some(recv),
             args,
             splat: false,
@@ -5631,18 +5693,10 @@ impl<'a> FnBuilder<'a> {
             LValue::Index { recv, .. } => Some((recv, false)),
             _ => None,
         };
-        let dead = recv.is_some_and(|(r, safe_nav)| {
-            let t = self.out.node_types.get(&r.id);
-            t.is_some_and(|t| t.is_nothing())
-                || (safe_nav && t.is_some_and(|t| *t == self.world.nil()))
-        });
-        if dead {
-            self.lw.dead_depth += 1;
-            self.lw.dead_recvs.extend(recv.map(|(r, _)| r.id));
-            let r = self.op_assign_inner(e, target, op, value, ids);
-            self.lw.dead_recvs.pop();
-            self.lw.dead_depth -= 1;
-            return r;
+        if let Some((r, safe_nav)) = recv {
+            if self.recv_dead(Some(r), safe_nav) {
+                return self.in_dead(Some(r), |s| s.op_assign_inner(e, target, op, value, ids));
+            }
         }
         self.op_assign_inner(e, target, op, value, ids)
     }
@@ -5954,11 +6008,14 @@ impl<'a> FnBuilder<'a> {
                 let class = self.class_id.unwrap_or(u32::MAX);
                 self.field_set(obj, class, index, v);
             }
+            // (An attribute or index target the checker refuses in a
+            // multiple assignment, "unsupported target": lowered only for a
+            // `static` statement of the refused program, `Refused`.)
             LValue::Attr { recv, name, .. } => {
                 let r = self.expr(recv);
                 let writer = format!("{name}=");
                 self.note_by_name(u32::MAX, &writer, crate::by_name::ByName::MultiAssignWriter);
-                self.send(r, &writer, vec![v]);
+                self.missing(r, &writer, vec![v]);
             }
             LValue::Index { recv, args } => {
                 let r = self.expr(recv);

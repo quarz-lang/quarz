@@ -1201,18 +1201,41 @@ const ABSTRACT_REACHED: &str = "module Named\n  abstract def label -> String\nen
 
 /// #1333: a `Dead` call (one the checker's records show is never reached)
 /// that is reached is an internal error, a compiler bug, whose backtrace
-/// names the file and line. No accepted program reaches one: the call is
-/// made `Dead` on the lowered program (`common::lower_with_dead_call`).
+/// names the file and line; so is a `Missing` call (no method recorded,
+/// never looked up by name). No accepted program reaches either: the call
+/// is made so on the lowered program (`common::lower_with_unmade_call`).
 const DEAD_REACHED: &str = "puts \"before\"\nputs \"said\".upcase\n";
 
 #[test]
 fn a_dead_call_reached_is_an_internal_error() {
     let (code, err) = in_child_with("a_dead_call_reached_is_an_internal_error", "0", || {
-        common::lower_with_dead_call(DEAD_REACHED, "<main>", "upcase")
+        common::lower_with_unmade_call(DEAD_REACHED, "<main>", "upcase", quarz_ir::CallKind::Dead)
     });
     assert_eq!(code, Some(1), "{err}");
     assert!(
         err.contains("internal error: a call the checker found unreachable (`upcase`) was reached; this is a bug in the compiler: please report it with the program")
+            && err.contains("test:2:in <main>"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_call_with_no_method_reached_is_an_internal_error() {
+    let (code, err) = in_child_with(
+        "a_call_with_no_method_reached_is_an_internal_error",
+        "0",
+        || {
+            common::lower_with_unmade_call(
+                DEAD_REACHED,
+                "<main>",
+                "upcase",
+                quarz_ir::CallKind::Missing,
+            )
+        },
+    );
+    assert_eq!(code, Some(1), "{err}");
+    assert!(
+        err.contains("internal error: a call with no method recorded (`upcase`) was reached; this is a bug in the compiler: please report it with the program")
             && err.contains("test:2:in <main>"),
         "{err}"
     );

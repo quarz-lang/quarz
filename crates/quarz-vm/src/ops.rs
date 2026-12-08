@@ -4,7 +4,7 @@
 //! executable carries no instructions), so both run the same code.
 
 use crate::rc::Rc;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 
 use quarz_ir::*;
 use smallvec::{smallvec, SmallVec};
@@ -17,7 +17,7 @@ use crate::vm::Activation;
 #[derive(Clone, Copy, Debug)]
 pub enum CallOp<'a> {
     Method(MethodId),
-    Send(&'a str),
+    Missing(&'a str),
     Refused(&'a str),
     Dead(&'a str),
     Construct {
@@ -41,7 +41,7 @@ impl<'a> CallOp<'a> {
     pub fn of(kind: &'a CallKind) -> CallOp<'a> {
         match kind {
             CallKind::Method(m) => CallOp::Method(*m),
-            CallKind::Send(name) => CallOp::Send(name),
+            CallKind::Missing(name) => CallOp::Missing(name),
             CallKind::Refused(name) => CallOp::Refused(name),
             CallKind::Dead(name) => CallOp::Dead(name),
             CallKind::Construct { class, init } => CallOp::Construct {
@@ -341,9 +341,14 @@ impl Interp {
                 let r = self.invoke(mid, recv, pos, kw, block.clone());
                 self.catch_own_break(c.own_block, &block, r)
             }
-            CallOp::Send(name) => {
-                let r = self.send_kw(&recv, name, pos, kw, block.clone());
-                self.catch_own_break(c.own_block, &block, r)
+            // A call of an accepted program with no method recorded
+            // (#1333): a missing entry, a compiler bug, never looked up by
+            // name. The error's backtrace names the file and line.
+            CallOp::Missing(name) => {
+                let _ = (recv, pos, kw, block);
+                return Err(self.err_runtime(&format!(
+                    "internal error: a call with no method recorded (`{name}`) was reached; this is a bug in the compiler: please report it with the program"
+                )));
             }
             // A call the checker refused: never made (#1333). A compile-time
             // run of the refused program records it and stops, with an end
@@ -721,7 +726,6 @@ impl Interp {
         regs[dst as usize] = Value::Proc(Rc::new(Closure {
             body: ClosureBody::MethodName(
                 Rc::from(self.str_const(f, name)),
-                Cell::new(None),
                 method,
                 discard,
                 among,

@@ -1597,7 +1597,7 @@ fn array_select(interp: &Interp, recv: &Value, args: Args) -> EvalResult {
 /// private, for `sort_by`).
 pub(super) fn enum_sort_pairs(interp: &Interp, _: &Value, args: Args) -> EvalResult {
     let mut items: Vec<Value> = arr(interp, args.arg(0))?.iter().cloned().collect();
-    // (`K <: Comparable[K]`: a witness, `Interp::find_method`, #579.)
+    // (`K <: Comparable[K]`: a witness, `compare_with`, #579.)
     interp.sort_compared_by(&mut items, |pair| match pair {
         Value::Array(p) => p.get(0).unwrap_or(Value::Nil),
         _ => Value::Nil,

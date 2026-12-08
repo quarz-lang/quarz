@@ -818,7 +818,7 @@ fn inline_into(
                                 Inst::Call {
                                     kind:
                                         CallKind::Method(_)
-                                        | CallKind::Send(_)
+                                        | CallKind::Missing(_)
                                         | CallKind::Refused(_)
                                         | CallKind::Dead(_)
                                         | CallKind::Function(_),

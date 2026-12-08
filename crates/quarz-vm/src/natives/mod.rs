@@ -1225,8 +1225,6 @@ mod compile_time_tests {
     /// So are `Object`'s hooks (`own_override`) and `JSON.generate`'s
     /// `to_json` (`JSON::Serializable`'s). `Interp::invoke` takes a
     /// `MethodId`, so it carries no name of its own.
-    /// `call_named` is given the name a method object holds (`vm.rs`, a
-    /// closure's `BoundMethod`), never a native's literal.
     #[test]
     fn a_rare_name_is_sent_only_from_its_places() {
         // (None left: `Process::Output#success?` reads its `status` field,
@@ -1343,12 +1341,7 @@ mod compile_time_tests {
     /// The methods of `Interp` that dispatch, or look up to dispatch, by
     /// a name given as `&str` (`a_rare_name_is_sent_only_from_its_places`).
     const BY_NAME: &[&str] = &[
-        "send",
-        "send_kw",
-        "send_with",
         "send_requirement",
-        "call_named",
-        "find_method",
         // (A class's generated `==` or `hash`, for the keys.)
         "generated_key_method",
     ];
@@ -1356,6 +1349,9 @@ mod compile_time_tests {
     /// Those of `interp.rs` and `vm.rs` given a `name: &str` that is not a
     /// method's to dispatch.
     const NOT_BY_NAME: &[&str] = &[
+        // (An `&:name` procedure's, for the message: it calls the method
+        // the checker recorded, never one by the name, #1333.)
+        "call_named",
         // (A keyword argument's.)
         "kw",
         // (A symbol's.)
