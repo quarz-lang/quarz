@@ -6672,12 +6672,10 @@ fn a_test_narrows_a_tuple_or_a_procedure_as_the_run_time_sees_it() {
         "undefined method `only` for (Int) -> Int",
     );
     ok(&format!("{decls}def g(v: ((Int) -> Int) | Us) -> Int\n  if v.is_a?(Cl)\n    v.cl\n  else\n    0\n  end\nend\n"));
-    // (As before: a `Proc` test does not see a procedure's parameter
-    // types, so the `else` branch keeps it.)
-    err(
-        &format!("{decls}def g(v: ((Int) -> Int) | Us) -> Int\n  case v\n  in Proc then 1\n  else v.only\n  end\nend\n"),
-        "undefined method `only` for (Int) -> Int",
-    );
+    // (Every procedure is a `Proc` at run time, so `in Proc` takes it and
+    // the `else` branch holds only `Us`: what a class test covers is
+    // read as its narrowing is, #1370.)
+    ok(&format!("{decls}def g(v: ((Int) -> Int) | Us) -> Int\n  case v\n  in Proc then 1\n  else v.only\n  end\nend\n"));
 }
 
 /// #1368's review: the run-time reading applies where the target is a

@@ -759,9 +759,13 @@ impl Checker {
                         && (*cid == self.world.builtin.class_
                             || *cid == self.world.builtin.object);
                 }
-                let Type::Class(mid, _) = member else {
+                // (What the run-time class test sees of it, as its
+                // narrowing reads it, `split_by_type`: a tuple as an
+                // `Array`, a procedure as a `Proc`, #1370.)
+                let Type::Class(mid, _) = self.world.runtime_reading(member) else {
                     return false;
                 };
+                let mid = &mid;
                 if !self.world.class_is_a(*mid, *cid) {
                     return false;
                 }

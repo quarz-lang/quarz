@@ -4735,6 +4735,72 @@ end
     assert!(!out.contains("never"), "{out}");
 }
 
+/// #1370: exhaustiveness and an `else` branch read a class pattern's
+/// member as the run time's test sees it (`World::runtime_reading`, as the
+/// narrowing does): `in Array` covers a tuple member and `in Proc` a
+/// procedure member, so the `else` branch holds only the other member.
+/// And `when C[Int]` on a `C[String]` value is taken (the run time's
+/// `===` tests the class only), the branch keeping the value's
+/// `C[String]`: pinned (2026-12-02's note on #1370).
+#[test]
+fn a_class_pattern_covers_a_tuple_or_a_procedure_as_the_run_time_tests_it() {
+    common::expect(
+        r#"def tp2(x: [Int, String] | ((Int) -> Int)) -> Int
+  case x
+  in Array then x[0] + x[1].size
+  else x.call(1)
+  end
+end
+def tp6(x: [Int, String] | ((Int) -> Int)) -> Int
+  case x
+  in Proc then x.call(1)
+  else x[0]
+  end
+end
+def tp3(x: Array[Int] | ((Int) -> Int)) -> Int
+  case x
+  in Array then x[0]
+  else x.call(1)
+  end
+end
+def ex(x: [Int, String] | ((Int) -> Int)) -> Int
+  case x
+  in Array then x[0]
+  in Proc then x.call(2)
+  end
+end
+p tp2([1, "abc"]), tp2(->(x: Int) { x + 9 }), tp6([5, "a"]), tp6(->(x: Int) { x + 1 }), tp3([7]), ex([3, "a"]), ex(->(x: Int) { x * 10 })
+class C[T]
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+def k(x: C[String] | Int) -> String
+  case x
+  when C[Int] then "taken " + x.v.size.to_s
+  else "not"
+  end
+end
+p k(C.new("s"))
+"#,
+        "4\n10\n5\n2\n7\n3\n20\n\"taken 1\"\n",
+    );
+    // A pattern that does not cover a tuple member still does not.
+    let out = common::diagnostics(
+        "def h(x: [Int, String] | Int) -> Int\n  case x\n  in Hash then 1\n  in Int then 2\n  end\nend\n",
+    )
+    .join("\n");
+    assert!(
+        out.contains("`case` does not cover: [Int, String]"),
+        "{out}"
+    );
+    // In the `when C[Int]` branch the value is still a `C[String]`.
+    let out = common::diagnostics(
+        "class C[T]\n  def initialize(@v: T); end\n  def v -> T = @v\nend\ndef k(x: C[String] | Int) -> Int\n  case x\n  when C[Int] then x.v + 1\n  else 0\n  end\nend\n",
+    )
+    .join("\n");
+    assert!(out.contains("expects String but found Int"), "{out}");
+}
+
 #[test]
 fn a_rescue_class_is_a_run_time_test() {
     // #533: a `rescue` class goes through the testability check as
