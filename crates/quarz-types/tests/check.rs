@@ -11574,6 +11574,32 @@ fn a_variable_narrowed_to_a_variant_keeps_the_held_arguments_it_has() {
 }
 
 #[test]
+fn a_modules_method_over_a_superclass_is_told_at_the_include() {
+    // #1533 (b), the round-one reader's findings. A top-level extension's
+    // pair is reported at its `include` line, not at `extension`.
+    err_at(
+        "module M\n  def x -> String = \"m\"\nend\nclass P[T]\n  def x -> String = \"p\"\nend\nclass K[T] < P[T]\n  def initialize; end\nend\nextension K[T]\n  include M\nend\nputs K[Int].new.x\n",
+        "`include M` makes `M#x` replace `P#x`",
+        11,
+    );
+    // An abstract requirement named like one of `Object`'s methods
+    // replaces nothing (`Object`'s meets it): no word, accepted as on main.
+    ok("module M\n  abstract def to_s -> String\n  def show -> String = \"<\" + to_s + \">\"\nend\nclass C\n  include M\n  def initialize; end\nend\nputs C.new.show.size > 3\n");
+    ok("module M\n  abstract def hash -> Int\n  abstract def ==(other: Object) -> Bool\nend\nclass C\n  include M\n  def initialize; end\nend\nputs (C.new == C.new).to_s\n");
+    // So `abstract override def` in a module claims a replacement there is
+    // not (in a class it re-abstracts the superclass's method, #687).
+    err(
+        "module M\n  abstract override def to_s -> String\nend\nclass C\n  include M\n  def initialize; end\nend\nputs 1\n",
+        "`override def to_s`, but `M` inherits no method `to_s` to replace",
+    );
+    // Held: a module's method over another module's that a superclass
+    // includes is not (b)'s (a superclass's own body is); accepted as on
+    // main, `K.new.x` is `m`. The maintainer is deciding whether it
+    // should be (the round-one reader's c1).
+    ok("module Mq\n  def x -> String = \"mq\"\nend\nmodule M\n  def x -> String = \"m\"\nend\nclass P\n  include Mq\nend\nclass K < P\n  include M\n  def initialize; end\nend\nputs K.new.x\n");
+}
+
+#[test]
 fn a_modules_method_over_objects_is_a_fact_per_class() {
     // #1533 (b-3), decided (A): the word on a module's method answers for
     // the `Object` methods it replaces in every includer

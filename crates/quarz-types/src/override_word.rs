@@ -49,6 +49,7 @@ impl World {
         // methods of the name are inherited for the word.)
         let object = self.builtin.object;
         if !info.singleton
+            && !info.is_abstract
             && self.class(info.owner).kind == crate::world::ClassKind::Module
             && !inherited
                 .iter()

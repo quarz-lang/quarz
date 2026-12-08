@@ -784,6 +784,14 @@ pub enum View {
 /// (its whole input), and the result.
 type TypeClassesMemo = (Vec<Option<ClassId>>, Vec<ClassId>);
 
+/// Who writes an `include` (`World::include_sites`): a class or module
+/// itself, or an extension.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IncludeSite {
+    Class(ClassId),
+    Extension(ExtensionId),
+}
+
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct World {
     /// A type not yet known passes the Shareable checks: set only while
@@ -1041,6 +1049,19 @@ pub struct World {
     /// `static` statement does not report one again. Within one check.
     #[serde(skip)]
     pub visibility_said: Vec<(MethodId, MethodId)>,
+    /// Where each `include` is written (#1533 (b)): a class's own
+    /// (class, module, span, file), and an extension's (extension,
+    /// module, span, file), recorded at declaration, so that a check
+    /// after a `static` statement (a fresh `Declarer`,
+    /// `recheck_classes`) reports a pair a generated method makes at the
+    /// `include` too. Within one check.
+    #[serde(skip)]
+    pub include_sites: Vec<(IncludeSite, ClassId, Span, u32)>,
+    /// #1533's (b) pairs reported (class, replacing, replaced), so that a
+    /// walk after a `static` statement does not report one again. Within
+    /// one check.
+    #[serde(skip)]
+    pub module_over_said: HashSet<(ClassId, MethodId, MethodId)>,
     /// What `static` statements changed in the world, in order (#717):
     /// pushed by the `StaticHost` hooks and the checker's conformance
     /// recheck, the only ways a compile-time run changes the world, and
@@ -5538,7 +5559,9 @@ impl World {
     /// return check, as before this function. Empty for any other method.
     pub fn object_overrides(&self, m: MethodId) -> Vec<MethodId> {
         let mi = self.method(m);
-        if mi.singleton || self.class(mi.owner).kind != ClassKind::Module {
+        // (An abstract requirement replaces nothing: `Object`'s method
+        // meets it, as the include pairs skip it.)
+        if mi.singleton || mi.is_abstract || self.class(mi.owner).kind != ClassKind::Module {
             return Vec::new();
         }
         let object = [(self.builtin.object, Vec::new())];

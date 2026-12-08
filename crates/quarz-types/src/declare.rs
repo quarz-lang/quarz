@@ -166,9 +166,6 @@ pub struct Declarer<'ast> {
     /// Each class's own includes, where (module, type, span, file), for
     /// the errors reported at one (`check_partial_includes`, #602).
     class_includes: HashMap<ClassId, Vec<(ClassId, Type, Span, u32)>>,
-    /// #1533's pairs told (`check_module_over_superclass`): class,
-    /// replacing method, replaced method.
-    module_over_said: HashSet<(ClassId, MethodId, MethodId)>,
     /// A library cog's top-level includes (root, module, span, file),
     /// checked once members are known (`check_cog_root_includes`).
     root_includes: Vec<(ClassId, ClassId, Span, u32)>,
@@ -289,7 +286,6 @@ impl<'ast> Declarer<'ast> {
             class_usings: HashMap::default(),
             ext_includes: Vec::new(),
             class_includes: HashMap::default(),
-            module_over_said: HashSet::default(),
             root_includes: Vec::new(),
             in_app: false,
             deferred: Vec::new(),
@@ -4633,7 +4629,7 @@ impl<'ast> Declarer<'ast> {
             || self.world.class(owner).kind == ClassKind::Module
             || owner == id
             || !self.world.ancestor_ids(id).contains(&owner)
-            || !self.module_over_said.insert((id, by, o))
+            || self.world.module_over_said.contains(&(id, by, o))
         {
             return;
         }
@@ -4661,33 +4657,30 @@ impl<'ast> Declarer<'ast> {
         if reabstracted {
             return;
         }
+        // The `include` that brings the module, as written
+        // (`World::include_sites`, kept for a check after a `static`
+        // statement): the class's own, else a top-level unconditional
+        // extension's of the class (the only others that make a pair,
+        // `overriding_modules`). A pair with neither is an internal error.
         let brings = |w: &World, m: ClassId| m == module || w.ancestor_ids(m).contains(&module);
-        let own = (self.class_includes.get(&id).cloned().unwrap_or_default())
-            .into_iter()
-            .find(|(m, _, _, _)| brings(&self.world, *m));
-        let (written, span, file) = match own {
-            Some((m, _, span, file)) => (m, span, file),
-            None => {
-                let ext = (self.world.top_level_conformance_extensions().into_iter())
-                    .map(|e| &self.world.extensions[e as usize])
-                    .find(|x| {
-                        x.target == id
-                            && x.includes
-                                .iter()
-                                .any(|t| matches!(t, Type::Class(m, _) if brings(&self.world, *m)))
-                    });
-                let Some(x) = ext else {
-                    return;
-                };
-                let written = (x.includes.iter())
-                    .find_map(|t| match t {
-                        Type::Class(m, _) if brings(&self.world, *m) => Some(*m),
-                        _ => None,
-                    })
-                    .unwrap_or(module);
-                (written, x.span, x.file)
-            }
+        let exts = self.world.top_level_conformance_extensions();
+        let site = |w: &World, at: IncludeSite| match at {
+            IncludeSite::Class(c) => c == id,
+            IncludeSite::Extension(e) => w.extensions[e as usize].target == id && exts.contains(&e),
         };
+        let own = (self.world.include_sites.iter())
+            .filter(|(at, m, ..)| site(&self.world, *at) && brings(&self.world, *m))
+            .min_by_key(|(at, ..)| !matches!(at, IncludeSite::Class(_)))
+            .map(|(_, m, span, file)| (*m, *span, *file));
+        let Some((written, span, file)) = own else {
+            panic!(
+                "internal error: `{}` gets a pair of `{}` from `{}` through no `include` written for it (#1533)",
+                self.world.class(id).name,
+                self.world.method(by).name,
+                self.world.class(module).name
+            );
+        };
+        self.world.module_over_said.insert((id, by, o));
         let (bm, om) = (self.world.method(by), self.world.method(o));
         let sep = if bm.singleton { "." } else { "#" };
         let wname = self.world.class(written).name.clone();
@@ -6036,6 +6029,7 @@ impl<'ast> Declarer<'ast> {
                     t.span,
                     self.file,
                 ));
+                (self.world.include_sites).push((IncludeSite::Class(p.id), mid, t.span, self.file));
                 let module = self.world.class(mid);
                 if module.kind != ClassKind::Module {
                     continue;
@@ -7452,6 +7446,14 @@ impl<'ast> Declarer<'ast> {
                         }
                         self.ext_includes
                             .push((e.id, ty.clone(), t.span, self.file));
+                        if let Type::Class(m, _) = &ty {
+                            (self.world.include_sites).push((
+                                IncludeSite::Extension(e.id),
+                                *m,
+                                t.span,
+                                self.file,
+                            ));
+                        }
                         self.world.extensions[e.id as usize].includes.push(ty);
                     }
                 }
