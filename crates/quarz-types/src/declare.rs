@@ -5032,10 +5032,29 @@ impl<'ast> Declarer<'ast> {
                 param,
                 mine,
                 theirs,
+                own: None,
             } => format!(
                 "`{lead}` takes {} for `{param}` but `{owner}{sep}{mname}`, which it overrides{context}, is given {}: an override takes what the method it overrides does",
                 self.world.type_name(&mine),
                 self.world.type_name(&theirs)
+            ),
+            // (Each side in its own terms, #1443.)
+            OverrideFault::Param {
+                param,
+                mine,
+                own: Some(own),
+                ..
+            } => format!(
+                "`{lead}` takes {} for `{param}`{}, but `{owner}{sep}{mname}`, which it overrides{context}, takes {} there{}: {}",
+                self.world.type_name(&mine),
+                World::place_note(&own.mine_at),
+                self.world.type_name(&own.theirs),
+                World::place_note(&own.theirs_at),
+                if own.mine_at.is_empty() || own.theirs_at.is_empty() {
+                    "an override takes what the method it overrides does"
+                } else {
+                    "an override's type parameters stand for the overridden method's in order"
+                },
             ),
             OverrideFault::Block { mine, theirs } => {
                 let hint = self.write_self_hint(&theirs, &mine);

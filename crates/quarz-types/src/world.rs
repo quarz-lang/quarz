@@ -5026,10 +5026,31 @@ impl World {
         for (p, q) in &pairs {
             let (theirs, mine) = (p.ty.subst(subst), see(&q.ty));
             if !self.is_subtype(&theirs, &mine) {
+                // (Each side in its own terms where its method's own type
+                // parameters are mentioned: `subst` gives the overridden
+                // ones the overriding one's names, #1443.)
+                let at = |m: &MethodInfo, t: &Type| -> Vec<(String, usize)> {
+                    (m.type_params.iter().enumerate())
+                        .filter(|(_, tp)| t.mentions_param(tp.id))
+                        .map(|(i, tp)| (tp.name.clone(), i))
+                        .collect()
+                };
+                let mut class_only = subst.clone();
+                for tp in &om.type_params {
+                    class_only.remove(&tp.id);
+                }
+                let theirs_own = p.ty.subst(&class_only);
+                let (mine_at, theirs_at) = (at(m, &q.ty), at(om, &theirs_own));
+                let own = (!mine_at.is_empty() || !theirs_at.is_empty()).then(|| ParamOwn {
+                    theirs: theirs_own,
+                    mine_at,
+                    theirs_at,
+                });
                 return Some(OverrideFault::Param {
                     param: q.name.clone(),
                     mine,
                     theirs,
+                    own,
                 });
             }
         }
@@ -9016,6 +9037,15 @@ impl World {
     /// The condition an override pair failed, in a few words: the note of
     /// a union table's refusal (#1507), where the pair is no declared
     /// override (`Declarer::check_override_pair` words the declared one).
+    /// " (`T` is its second type parameter)", or nothing.
+    pub fn place_note(at: &[(String, usize)]) -> String {
+        if at.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", type_param_place(at))
+        }
+    }
+
     pub fn override_fault_text(&self, fault: &OverrideFault) -> String {
         match fault {
             OverrideFault::Renamed { from, to } => {
@@ -9036,10 +9066,23 @@ impl World {
                 param,
                 mine,
                 theirs,
+                own: None,
             } => format!(
                 "it takes {} for `{param}`, where {} is given",
                 self.type_name(mine),
                 self.type_name(theirs)
+            ),
+            OverrideFault::Param {
+                param,
+                mine,
+                own: Some(own),
+                ..
+            } => format!(
+                "it takes {} for `{param}`{}, where the other takes {}{}",
+                self.type_name(mine),
+                Self::place_note(&own.mine_at),
+                self.type_name(&own.theirs),
+                Self::place_note(&own.theirs_at),
             ),
             OverrideFault::Block { mine, theirs } => format!(
                 "it takes a block of type {}, where one of type {} is given",
@@ -9056,6 +9099,41 @@ impl World {
             ),
         }
     }
+}
+
+/// An override's parameter fault where a method's own type parameters
+/// are mentioned (#1443): the overridden parameter's type in its own
+/// declaration's terms (`theirs`; the class's arguments substituted, its
+/// method's own type parameters not), and the own type parameters each
+/// side's type mentions with their positions (from 0), the overriding
+/// side's (`mine_at`) and the overridden side's (`theirs_at`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParamOwn {
+    pub theirs: Type,
+    pub mine_at: Vec<(String, usize)>,
+    pub theirs_at: Vec<(String, usize)>,
+}
+
+/// The places of type parameters among their method's, in words.
+pub fn type_param_place(at: &[(String, usize)]) -> String {
+    const ORD: [&str; 10] = [
+        "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
+        "tenth",
+    ];
+    let ord = |i: usize| {
+        ORD.get(i)
+            .map_or(format!("number {}", i + 1), |s| s.to_string())
+    };
+    (at.iter().enumerate())
+        .map(|(k, (n, i))| {
+            if k == 0 {
+                format!("`{n}` is its {} type parameter", ord(*i))
+            } else {
+                format!("`{n}` its {}", ord(*i))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// The first condition of a valid override pair a method fails
@@ -9079,6 +9157,9 @@ pub enum OverrideFault {
         param: String,
         mine: Type,
         theirs: Type,
+        /// Where either side mentions its method's own type parameters:
+        /// each side in its own declaration's terms (#1443).
+        own: Option<ParamOwn>,
     },
     /// A block that does not take the other's callers' block.
     Block { mine: Type, theirs: Type },
