@@ -971,8 +971,18 @@ fn a_range_pattern_needs_a_bound() {
         assert_eq!(out.matches("error:").count(), 1, "{src:?}: {out}");
     }
     // Something else after `..` on the line (a local, a symbol, `self`,
-    // `true`, `+5`): one error, that a bound is a literal or a constant.
-    for bound in ["hi", "self", "true", "+5"] {
+    // `true`, `+5`, a bracketed expression): one error, that a bound is a
+    // literal or a constant (not also the closing bracket's).
+    for bound in [
+        "hi",
+        "self",
+        "true",
+        "+5",
+        "(5)",
+        "[1]",
+        "(hi + 1)",
+        "[[1], (2)]",
+    ] {
         let src = format!("class C\n  def initialize; end\n  def w(s: Int, hi: Int?) -> Int\n    case s\n    in ..{bound} then 1\n    else 0\n    end\n  end\nend\n");
         let out = common::diagnostics(&src).join("\n");
         assert!(

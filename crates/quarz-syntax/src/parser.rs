@@ -3860,20 +3860,29 @@ impl<'src> Parser<'src> {
         {
             // Something else on the line after `..`: one error at it, and
             // the rest of the pattern skipped to the clause's `then`, guard
-            // or line end, so that nothing follows on from it.
+            // or line end, so that nothing follows on from it. A bracket
+            // opened in the skipped part is skipped with its closing one
+            // (`in ..(5)`, `in ..[1]`: one error, not also the `)`'s).
             let at = self.peek().span;
-            while !matches!(
-                self.kind(),
-                T::Newline
-                    | T::Eof
-                    | T::FatArrow
-                    | T::Pipe
-                    | T::Comma
-                    | T::RParen
-                    | T::RBracket
-                    | T::RBrace
-                    | T::Keyword(K::Then | K::If | K::Unless)
-            ) {
+            let mut depth = 0usize;
+            while !matches!(self.kind(), T::Newline | T::Eof)
+                && (depth > 0
+                    || !matches!(
+                        self.kind(),
+                        T::FatArrow
+                            | T::Pipe
+                            | T::Comma
+                            | T::RParen
+                            | T::RBracket
+                            | T::RBrace
+                            | T::Keyword(K::Then | K::If | K::Unless)
+                    ))
+            {
+                match self.kind() {
+                    T::LParen | T::LBracket | T::LBrace => depth += 1,
+                    T::RParen | T::RBracket | T::RBrace => depth -= 1,
+                    _ => {}
+                }
                 self.bump();
             }
             let _ = self.error_at(
