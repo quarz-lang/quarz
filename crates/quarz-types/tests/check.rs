@@ -5592,6 +5592,33 @@ fn a_test_never_true_is_refused() {
     ] {
         ok(&format!("{pre}{}", when(subject, pattern)));
     }
+    // A union pattern is judged member by member (#1414): a range member
+    // covers, a regexp member matches, any other equals; never taken only
+    // if no member may take it. (Through `in`, a value pattern is a
+    // literal and a pin compares by `==`: no union reaches this.)
+    let value = |subject: &str, ty: &str| {
+        format!(
+            "module Mo\nend\ndef f(x: {subject}, r: {ty}) -> Int\n  case x\n  when r then 1\n  else 0\n  end\nend\n"
+        )
+    };
+    for (subject, ty) in [
+        ("Int", "Range[Int]?"),
+        ("Int", "Range[Int] | String"),
+        ("String", "Regexp?"),
+        ("Int", "(Range[Int] | Regexp)?"),
+        ("Int", "Range[Int] | Mo"),
+    ] {
+        ok(&value(subject, ty));
+    }
+    for (subject, ty, expected) in [
+        ("String", "Range[Int]?", "this `when` tests `Range[Int]?` against the subject, a `String`: no member of it ever equals, covers or matches one, so it is never taken"),
+        ("String", "Range[Int] | Symbol", "this `when` tests `Range[Int] | Symbol` against the subject, a `String`: no member of it ever equals, covers or matches one"),
+        ("Int", "Regexp | Symbol", "this `when` tests `Regexp | Symbol` against the subject, an `Int`: no member of it ever equals, covers or matches one"),
+        ("String", "Range[Int]", "this `when` tests whether a `Range[Int]` covers the subject, a `String`: its bounds never equal or compare with one, so it is never taken"),
+        ("String", "Int | Symbol", "this `when` compares `Int | Symbol` with the subject, a `String`: they are never equal, so it is never taken"),
+    ] {
+        err(&value(subject, ty), expected);
+    }
     ok("def f[T](x: T) -> Int\n  case x\n  when \"a\" then 1\n  else 0\n  end\nend\n");
     // What the arms before left: after `when String`, an `Int | String`
     // subject is an `Int`.

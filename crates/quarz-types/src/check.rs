@@ -12160,12 +12160,29 @@ impl Checker {
             format!("{} {name}", if vowel { "an" } else { "a" })
         };
         let sname = format!("`{}`", self.name(&subject));
+        // Whether a value of member `m` may take the arm: a range covers by
+        // its bounds, a regexp matches a `String` or `Bytes`, any other
+        // value equals by `==` (#1414: a union's members each so).
+        let text = Type::union_of(vec![
+            Type::class(self.world.builtin.string),
+            Type::class(self.world.builtin.bytes),
+        ]);
+        let may_take = |me: &Self, m: &Type| match m {
+            Type::Class(c, args) if *c == range => args
+                .first()
+                .is_none_or(|elem| me.world.may_equal(elem, &subject)),
+            Type::Class(c, _) if *c == regexp => me.world.may_equal(&text, &subject),
+            m => me.world.may_equal(m, &subject),
+        };
+        let members = pt.members();
+        if members.iter().any(|m| may_take(self, m)) {
+            return;
+        }
+        let tests = members
+            .iter()
+            .any(|m| matches!(m, Type::Class(c, _) if *c == range || *c == regexp));
         let message = match &pt {
-            Type::Class(c, args) if *c == range => {
-                let Some(elem) = args.first() else { return };
-                if self.world.may_equal(elem, &subject) {
-                    return;
-                }
+            Type::Class(c, _) if *c == range => {
                 format!(
                     "this `{kw}` tests whether a `{}` covers the subject, {}: its bounds never equal or compare with one, so it is never taken",
                     self.name(&pt),
@@ -12173,22 +12190,19 @@ impl Checker {
                 )
             }
             Type::Class(c, _) if *c == regexp => {
-                let text = Type::union_of(vec![
-                    Type::class(self.world.builtin.string),
-                    Type::class(self.world.builtin.bytes),
-                ]);
-                if self.world.may_equal(&text, &subject) {
-                    return;
-                }
                 format!(
                     "this `{kw}` matches a `Regexp` against the subject, {}: a `Regexp` matches only a `String` or `Bytes`, so it is never taken",
                     a(&sname)
                 )
             }
+            // (A union with a range or a regexp: what each member does,
+            // none of which may take it.)
+            _ if tests => format!(
+                "this `{kw}` tests `{}` against the subject, {}: no member of it ever equals, covers or matches one, so it is never taken",
+                self.name(&pt),
+                a(&sname)
+            ),
             _ => {
-                if self.world.may_equal(&pt, &subject) {
-                    return;
-                }
                 let mut m = format!(
                     "this `{kw}` compares `{}` with the subject, {}: they are never equal, so it is never taken",
                     self.name(&pt),
