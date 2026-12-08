@@ -355,7 +355,8 @@ hand, as the translator read it, is safe.
   expected).
 - `disagrees` is a bug of the Rust checker, a program the translator
   should have put out of range, or a limit of the model. No program on
-  main disagrees (`known/` has none); one kind is known and in no
+  main disagrees outside `known/` (which has quarz#1616's, a limit of
+  the model); one kind is known and in no
   corpus, fixture or example ("Known disagreements that are the
   model's limits": a class test of a type parameter's value).
 
@@ -542,7 +543,10 @@ in.
   design) and every fixture and example (mostly out of range for now).
   `known/` holds the programs the model is known to disagree on, each
   naming its issue: the run lists them without failing, and says when one
-  stops disagreeing (none now: quarz#1437's, `v.call`
+  stops disagreeing (one now, quarz#1616's `init_nothing_paths.qz`, a
+  limit of the model: it ends an `initialize` path only at `raise`,
+  where the checker ends one at any expression of type `Nothing`; the
+  earlier ones: quarz#1437's, `v.call`
   on a union of a procedure and a class with a `call` method, is
   refused since its fix, `targets/proc_or_call_1437.qz`;
   quarz#1344's two, a call on a union

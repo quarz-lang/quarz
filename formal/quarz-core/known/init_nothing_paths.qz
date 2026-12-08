@@ -1,0 +1,48 @@
+# quarz#1616: the model ends an `initialize` path only at `raise`; the
+# checker (#1560, #1609) ends one at any expression of type `Nothing`: a
+# call of a `-> Nothing` procedure, a `loop` with no `break`, a `while
+# true` with no `break` (each branch assigns `@a` or never returns).
+# When the model ends paths there, this program agrees: move it back to
+# crates/quarz-cli/tests/fixtures/builtins/ with its `.out` (1, 2, 3)
+# and drop the build test `init_nothing_paths_run` that runs it now.
+class ByProc
+  @a: Int
+  def initialize(f: Bool, l: () -> Nothing)
+    if f
+      @a = 1
+    else
+      l.call
+    end
+  end
+  def a -> Int = @a
+end
+
+class ByLoop
+  @a: Int
+  def initialize(f: Bool)
+    if f
+      @a = 2
+    else
+      loop { puts "x" }
+    end
+  end
+  def a -> Int = @a
+end
+
+class ByWhile
+  @a: Int
+  def initialize(f: Bool)
+    if f
+      @a = 3
+    else
+      while true
+        puts "x"
+      end
+    end
+  end
+  def a -> Int = @a
+end
+
+p ByProc.new(true, -> { raise "x" }).a
+p ByLoop.new(true).a
+p ByWhile.new(true).a
