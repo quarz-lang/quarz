@@ -420,6 +420,35 @@ fn and_or_with_an_exit_narrow_after_them() {
 }
 
 #[test]
+fn code_that_may_run_later_reads_a_maybe_unassigned_local_as_nilable() {
+    // #1536: a local declared on one branch may be unassigned where a
+    // lambda, a block or a loop's body is made; code there that may run
+    // later reads it as nilable, as a statement there would, whatever is
+    // assigned after (`widen_local`).
+    let c = "def t(c: Bool) -> Int\n  c ? (z := 5) : 0\n";
+    let nil_plus = "undefined method `+` for Nil";
+    // The issue's lambda, and one called after the assignment (refused as
+    // a statement where it is made would be).
+    err(
+        &format!("{c}  f = -> {{ z + 1 }}\n  r = f.call\n  z = 7\n  r\nend\nputs t(false)\n"),
+        nil_plus,
+    );
+    err(
+        &format!("{c}  f = -> {{ z + 1 }}\n  z = 7\n  f.call\nend\nputs t(false)\n"),
+        nil_plus,
+    );
+    // A loop's next pass, and a block's.
+    err(&format!("{c}  i = 0\n  r = 0\n  while i < 2\n    r = z + 1\n    z = 7\n    i += 1\n  end\n  r\nend\nputs t(false)\n"), nil_plus);
+    err(&format!("{c}  r = 0\n  [1, 2].each do |x|\n    r = z + x\n    z = 7\n  end\n  r\nend\nputs t(false)\n"), nil_plus);
+    // Tested first, it is read at its type; one assigned on both branches
+    // is assigned.
+    ok(&format!(
+        "{c}  f = -> {{ z.nil? ? 0 : z + 1 }}\n  z = 7\n  f.call\nend\nputs t(false)\n"
+    ));
+    ok("def t(c: Bool) -> Int\n  c ? (w := 1) : (w = 2)\n  g = -> { w + 1 }\n  w = 3\n  g.call\nend\nputs t(false)\n");
+}
+
+#[test]
 fn definite_initialization() {
     // Every path assigns a required field.
     ok("class C\n  var @x: Float\n  def initialize(n: Int)\n    if n > 0\n      @x = 1.0\n    else\n      @x = 2.0\n    end\n  end\nend\nC.new(1)");
