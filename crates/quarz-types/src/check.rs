@@ -4072,6 +4072,40 @@ impl Checker {
         }
     }
 
+    /// The number of the REPL's top-level variable slots (before an input,
+    /// for `repl_input_raised`).
+    pub fn repl_slots(&self) -> usize {
+        self.repl_env
+            .as_ref()
+            .map_or(0, |env| env.frames[0].vars.len())
+    }
+
+    /// A REPL input raised (#1599, decided (a)): it declares nothing. The
+    /// variables it declared (slots from `before` on) are hidden: their
+    /// names no longer find them, and their slots stay reserved, so that
+    /// no later variable reads what they held. The ones it only assigned
+    /// keep their declared types, without the narrowing its statements
+    /// gave them (which statements ran is not known).
+    pub fn repl_input_raised(&mut self, before: usize) {
+        let Some(env) = self.repl_env.as_mut() else {
+            return;
+        };
+        let vars = &mut env.frames[0].vars;
+        for slot in before..vars.len() {
+            if !vars.list[slot].name.contains(' ') {
+                let hidden = format!(
+                    "{} (declared by an input that raised)",
+                    vars.list[slot].name
+                );
+                vars.rename(slot, hidden);
+            }
+            vars.set_narrowed(slot, None);
+        }
+        for slot in 0..before.min(vars.len()) {
+            vars.set_narrowed(slot, None);
+        }
+    }
+
     pub fn repl_locals(&self) -> Vec<String> {
         match &self.repl_env {
             Some(env) => env.frames[0].vars.iter().map(|v| v.name.clone()).collect(),
