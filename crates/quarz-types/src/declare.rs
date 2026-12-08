@@ -86,6 +86,9 @@ pub struct Declarer<'ast> {
     file: u32,
     pending: Vec<PendingClass<'ast>>,
     pending_ext: Vec<PendingExtension<'ast>>,
+    /// The type aliases declared whose parameters' bounds are not resolved
+    /// yet (#1530): resolved beside the classes' (`resolve_alias_bounds`).
+    pending_alias: Vec<(u32, u32, Vec<TypeParam>)>,
     /// The `@` parameters `declare_param_fields` saw, by span (spans of
     /// different files never collide: each unit's are offset,
     /// `load::unit_base`): each
@@ -267,6 +270,7 @@ impl<'ast> Declarer<'ast> {
             file: 0,
             pending: Vec::new(),
             pending_ext: Vec::new(),
+            pending_alias: Vec::new(),
             override_pairs: HashSet::default(),
             own_overrides: HashMap::default(),
             frame_checked: HashSet::default(),
@@ -765,6 +769,13 @@ impl<'ast> Declarer<'ast> {
                     file: self.file,
                 });
                 self.register_member(namespace, name, Member::Alias(id), expr.span);
+                if type_params
+                    .iter()
+                    .any(|p| !p.bounds.is_empty() || p.lower.is_some())
+                {
+                    self.pending_alias
+                        .push((id, self.file, type_params.clone()));
+                }
             }
             ExprKind::Using(path) => match namespace {
                 Some(ns) => self
@@ -1325,6 +1336,7 @@ impl<'ast> Declarer<'ast> {
             self.world.extensions[e.id as usize].type_params = infos;
         }
 
+        self.resolve_alias_bounds();
         // Bounds, superclasses, includes, fields and methods.
         for p in &pending {
             self.file = self.pending_file(p);
@@ -7030,6 +7042,43 @@ impl<'ast> Declarer<'ast> {
         }
     }
 
+    /// The bounds of the type aliases' parameters (#1530), in the alias's
+    /// own scope, as a class's are (`resolve_class_header`): met by each
+    /// use's arguments, which the checker checks (`check_alias_uses`).
+    fn resolve_alias_bounds(&mut self) {
+        for (id, file, tps) in std::mem::take(&mut self.pending_alias) {
+            self.file = file;
+            let al = self.world.aliases[id as usize].clone();
+            let scope = TypeScope {
+                namespace: al.owner,
+                params: al
+                    .type_params
+                    .iter()
+                    .map(|p| (p.name.clone(), p.id))
+                    .collect(),
+                self_type: None,
+            };
+            for (i, tp) in tps.iter().enumerate() {
+                let bounds: Vec<Type> = tp
+                    .bounds
+                    .iter()
+                    .filter_map(|b| self.resolve_type(b, &scope))
+                    .collect();
+                if let Some(l) = &tp.lower {
+                    self.error(
+                        "only a method's type parameters take a lower bound `>:`",
+                        l.span,
+                    );
+                }
+                self.world.aliases[id as usize].type_params[i].bounds = bounds;
+            }
+            let mut params = self.world.aliases[id as usize].type_params.clone();
+            let spans: Vec<Span> = tps.iter().map(|tp| tp.span).collect();
+            self.refuse_bound_cycles(&mut params, &spans);
+            self.world.aliases[id as usize].type_params = params;
+        }
+    }
+
     fn resolve_class_header(&mut self, p: &PendingClass<'ast>) {
         let id = p.id;
         let scope = self.class_scope(id);
@@ -8760,7 +8809,33 @@ impl<'ast> Declarer<'ast> {
                                 .collect(),
                             self_type: scope.self_type.clone(),
                         };
+                        let inner_uses = self.world.alias_uses.len();
                         let body = self.resolve_type(&alias.expr, &inner_scope)?;
+                        // (The generic aliases its right side names: at
+                        // this use's arguments, and reported here.)
+                        let sub: HashMap<TypeParamId, Type> = alias
+                            .type_params
+                            .iter()
+                            .map(|p| p.id)
+                            .zip(resolved_args.iter().cloned())
+                            .collect();
+                        for u in &mut self.world.alias_uses[inner_uses..] {
+                            u.args = u.args.iter().map(|a| a.subst(&sub)).collect();
+                            u.file = self.file;
+                            u.span = expr.span;
+                            u.self_type = scope.self_type.clone();
+                            u.namespace = scope.namespace;
+                        }
+                        if !alias.type_params.is_empty() {
+                            self.world.alias_uses.push(crate::world::AliasUse {
+                                alias: aid,
+                                args: resolved_args.clone(),
+                                file: self.file,
+                                span: expr.span,
+                                self_type: scope.self_type.clone(),
+                                namespace: scope.namespace,
+                            });
+                        }
                         let map: HashMap<TypeParamId, Type> = alias
                             .type_params
                             .iter()

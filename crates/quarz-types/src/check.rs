@@ -2170,10 +2170,12 @@ impl Checker {
             }
             self.check_head_bounds(heads, span);
         }
+        // The arguments of each use of a generic type alias (#1530).
+        self.check_alias_uses(&skip);
         // A type alias's right side, where it is declared (#1498), when it
         // names none of the alias's own parameters: one that does is
         // checked at each use, where the alias is expanded at its
-        // arguments (an alias parameter's bounds are not resolved, #1530).
+        // arguments.
         self.world.self_bound = None;
         for i in 0..self.world.aliases.len() {
             let al = self.world.aliases[i].clone();
@@ -2192,10 +2194,14 @@ impl Checker {
                     .collect(),
                 self_type: None,
             };
+            let uses = self.world.alias_uses.len();
             let mut d = crate::declare::Declarer::new();
             std::mem::swap(&mut d.world, &mut self.world);
             let t = d.resolve_type(&al.expr, &scope);
             std::mem::swap(&mut d.world, &mut self.world);
+            // (The aliases it names at its own parameters are met at each
+            // use of this one, `Declarer::resolve_type`.)
+            self.world.alias_uses.truncate(uses);
             if let Some(t) = t {
                 self.env.file = al.file;
                 *self.world.active_extensions.get_mut() =
@@ -11393,6 +11399,7 @@ impl Checker {
         result: bool,
     ) -> Option<Type> {
         // Reuse the declarer's resolution logic through a temporary.
+        let uses = self.world.alias_uses.len();
         let mut d = crate::declare::Declarer::new();
         std::mem::swap(&mut d.world, &mut self.world);
         let t = if result {
@@ -11407,7 +11414,52 @@ impl Checker {
         if let Some(t) = &t {
             self.check_bounds_deep(t, te.span);
         }
+        // (The generic aliases it names: met here, in this scope, and not
+        // kept for the declarations' pass.)
+        let mine = self.world.alias_uses.split_off(uses);
+        for u in &mine {
+            self.check_alias_use(u);
+        }
         t
+    }
+
+    /// The uses of generic type aliases the declarations make (#1530),
+    /// but those of the files `skip` says: met in the scope each is
+    /// written in (`check_alias_use`).
+    fn check_alias_uses(&mut self, skip: &dyn Fn(&Self, u32) -> bool) {
+        let uses: Vec<AliasUse> = (self.world.alias_uses.iter())
+            .filter(|u| !skip(self, u.file))
+            .cloned()
+            .collect();
+        for u in &uses {
+            self.env.file = u.file;
+            let active = self
+                .world
+                .extensions_active_at(u.namespace, u.file, u.span.start);
+            *self.world.active_extensions.get_mut() = active;
+            self.world.self_bound = u.self_type.clone().or_else(|| {
+                u.namespace
+                    .filter(|c| self.world.class(*c).kind != ClassKind::Main)
+                    .map(|c| self.own_instance(c))
+            });
+            self.check_alias_use(u);
+        }
+    }
+
+    /// A use of a generic type alias: its arguments meet the bounds of the
+    /// alias's parameters (`type S[U <: Int] = Array[U]` refuses
+    /// `S[String]`, #1530), as a class's arguments meet its own
+    /// (`meet_param_bounds`).
+    fn check_alias_use(&mut self, u: &AliasUse) {
+        let al = &self.world.aliases[u.alias as usize];
+        let params = al.type_params.clone();
+        let owner = al.name.clone();
+        let subst: HashMap<TypeParamId, Type> = params
+            .iter()
+            .map(|p| p.id)
+            .zip(u.args.iter().cloned())
+            .collect();
+        self.meet_param_bounds(&params, &u.args, &subst, &owner, u.span);
     }
 
     // ----- conditions and narrowing ----------------------------------------------
@@ -17243,14 +17295,30 @@ impl Checker {
             };
             self.error(message, span);
         }
+        // A bound may name the parameters (`T <: Addable[T]`).
+        let subst = self.world.class_subst(cid, &args);
+        let owner = self.world.class(cid).name.clone();
+        self.meet_param_bounds(&params, &args, &subst, &owner, span);
+    }
+
+    /// Each decided argument in `args` meets its parameter's bounds in
+    /// `params` (substituted by `subst`), else the error naming `owner`
+    /// (a class's, `class_bounds_hinted`; a type alias's,
+    /// `check_alias_uses`, #1530).
+    fn meet_param_bounds(
+        &mut self,
+        params: &[TypeParamInfo],
+        args: &[Type],
+        subst: &HashMap<TypeParamId, Type>,
+        owner: &str,
+        span: Span,
+    ) {
         for (p, a) in params.iter().zip(args.iter()) {
             if a.has_vars() {
                 continue;
             }
-            // A bound may name the parameters (`T <: Addable[T]`).
-            let subst = self.world.class_subst(cid, &args);
             for b in &p.bounds {
-                let b = &b.subst(&subst);
+                let b = &b.subst(subst);
                 // (A bound naming an undecided argument cannot be decided
                 // here: that argument is the error, as undecided, where it
                 // is refused (`Two[Int, ?].q1`, #1535 (c)).)
@@ -17288,7 +17356,7 @@ impl Checker {
                             "type argument {} for `{}` of `{}` must be {}{advice}",
                             self.world.type_name(a),
                             p.name,
-                            self.world.class(cid).name,
+                            owner,
                             self.world.type_name(b)
                         ),
                         span,
