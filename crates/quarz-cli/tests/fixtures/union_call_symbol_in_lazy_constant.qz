@@ -1,0 +1,22 @@
+# #1539: a union call's members must convert a symbol argument alike
+# (the lowering converts it once); a constant's initializer first checked
+# inside one member's check converts for good, its own: the call is
+# accepted, and each member's method gets the constant's value.
+enum E = Json | Xml
+class A
+  def initialize; end
+  def m(s: String) -> String = "A " + s
+end
+class B
+  def initialize; end
+  def m(s: Object) -> String = "B " + s.to_s
+end
+def pk(i: Int) -> A | B
+  i == 0 ? A.new : B.new
+end
+def pick(e: E) -> String = e.inspect
+R0 = pk(0).m(FMT)
+R1 = pk(1).m(FMT)
+FMT = pick(:json)
+puts R0
+puts R1

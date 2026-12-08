@@ -5496,6 +5496,31 @@ fn a_symbol_argument_is_an_enums_variant() {
     ok("enum Proto\n  variant HTTP2\n  variant Plain\nend\ndef f(p: Proto) -> Proto = p\nf(:h_t_t_p2)");
 }
 
+#[test]
+fn a_union_calls_members_convert_a_symbol_argument_alike() {
+    // #1539, the maintainer's (b): the lowering converts a symbol argument
+    // once, before a union call's class test, so the members' checks must
+    // convert it alike. The issue's reproducer, the conversion found in a
+    // block's call checked once per member of the outer union.
+    err_at(
+        "enum E = Json | Xml\nclass A\n  def initialize; end\n  def m(x: E, y: Int) -> String\n    case x\n    in E::Json then \"json\"\n    in E::Xml then \"xml\"\n    end\n  end\nend\nclass B < A\n  def initialize; end\nend\nextension B\n  def m(x: Object, y: Object) -> String = \"B\" + x.inspect\nend\ndef pk(i: Int) -> Array[[A, Int]] | Array[[B, String]]\n  a: Array[[A, Int]] = [[A.new, 1]]\n  b: Array[[B, String]] = [[B.new, \"s\"]]\n  i == 0 ? a : b\nend\npk(1).each { |t| puts t[0].m(:json, t[1]) }\n",
+        "this symbol is `E::Json` where `Array[[A, Int]] | Array[[B, String]]` is Array[[A, Int]] and a `Symbol` where it is Array[[B, String]]",
+        22,
+    );
+    // A keyword argument.
+    err_at("enum E = Json | Xml\nclass A\n  def initialize; end\n  def m(x: Int, as: E) -> String = as.inspect\nend\nclass B\n  def initialize; end\n  def m(x: Int, as: Object) -> String = as.inspect\nend\ndef pk(i: Int) -> A | B\n  i == 0 ? A.new : B.new\nend\nputs pk(1).m(1, as: :json)\n", "this symbol is `E::Json` where `A | B` is A and a `Symbol` where it is B", 13);
+    // One generic method, converting at one type argument and not the
+    // other (main gave `G[Symbol]#m` an `E::Json`).
+    err_at("enum E = Json | Xml\nclass G[T]\n  def initialize; end\n  def m(x: T) -> String = x.inspect\nend\ndef pk(i: Int) -> G[E] | G[Symbol]\n  i == 0 ? G[E].new : G[Symbol].new\nend\nputs pk(1).m(:json)\n", "this symbol is `E::Json` where `G[E] | G[Symbol]` is G[E] and a `Symbol` where it is G[Symbol]", 9);
+    // Members that convert alike: both to the variant, neither.
+    ok("enum E = Json | Xml\nclass A\n  def initialize; end\n  def m(x: E, y: Int) -> String\n    case x\n    in E::Json then \"json\"\n    in E::Xml then \"xml\"\n    end\n  end\nend\nclass B < A\n  def initialize; end\nend\nextension B\n  def m(x: E, y: Object) -> String = \"B\" + x.inspect\nend\ndef pk(i: Int) -> Array[[A, Int]] | Array[[B, String]]\n  a: Array[[A, Int]] = [[A.new, 1]]\n  b: Array[[B, String]] = [[B.new, \"s\"]]\n  i == 0 ? a : b\nend\npk(1).each { |t| puts t[0].m(:json, t[1]) }\npk(0).each { |t| puts t[0].m(:json, t[1]) }\n");
+    ok("class A\n  def initialize; end\n  def m(x: Object, y: Int) -> String = \"A\" + x.inspect\nend\nclass B < A\n  def initialize; end\nend\nextension B\n  def m(x: Object, y: Object) -> String = \"B\" + x.inspect\nend\ndef pk(i: Int) -> Array[[A, Int]] | Array[[B, String]]\n  a: Array[[A, Int]] = [[A.new, 1]]\n  b: Array[[B, String]] = [[B.new, \"s\"]]\n  i == 0 ? a : b\nend\npk(1).each { |t| puts t[0].m(:json, t[1]) }\n");
+    // A constant's initializer checked first inside one member's check
+    // converts for good: its conversion is its own, not the call's
+    // (`lazy_symbols`, as `lazy_floats`, #1433).
+    ok("enum E = Json | Xml\nclass A\n  def initialize; end\n  def m(s: String) -> String = \"A \" + s\nend\nclass B\n  def initialize; end\n  def m(s: Object) -> String = \"B \" + s.to_s\nend\ndef pk(i: Int) -> A | B\n  i == 0 ? A.new : B.new\nend\ndef pick(e: E) -> String = e.inspect\nR0 = pk(0).m(FMT)\nR1 = pk(1).m(FMT)\nFMT = pick(:json)\nputs R0\nputs R1\n");
+}
+
 /// #1087: a `when` value (or an `in` value or range pattern) whose test is
 /// never true is an error, decided by `World::may_equal`, which follows
 /// the built-in `==` (`Value::eq`): numbers are one class, a tuple is an
