@@ -1,0 +1,45 @@
+# #1560: a path ending in an expression of type `Nothing` ends there for
+# definite assignment, as the checker's reachability decides: a call of
+# a `-> Nothing` procedure, a `loop` with no `break`, a `while true`
+# with no `break` (each branch assigns `@a` or never returns).
+class ByProc
+  @a: Int
+  def initialize(f: Bool, l: () -> Nothing)
+    if f
+      @a = 1
+    else
+      l.call
+    end
+  end
+  def a -> Int = @a
+end
+
+class ByLoop
+  @a: Int
+  def initialize(f: Bool)
+    if f
+      @a = 2
+    else
+      loop { puts "x" }
+    end
+  end
+  def a -> Int = @a
+end
+
+class ByWhile
+  @a: Int
+  def initialize(f: Bool)
+    if f
+      @a = 3
+    else
+      while true
+        puts "x"
+      end
+    end
+  end
+  def a -> Int = @a
+end
+
+p ByProc.new(true, -> { raise "x" }).a
+p ByLoop.new(true).a
+p ByWhile.new(true).a

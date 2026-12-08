@@ -702,6 +702,22 @@ fn definite_initialization_compound_assignments_and_union_calls() {
         ),
         "field `@c` is read before it is assigned",
         11,
+    ); // Round two: a path ending in an expression of type `Nothing` (here a
+       // `loop` whose only way out is a `return`) ends there, as the
+       // checker's reachability decides; the `return` is still checked.
+       // (Pending the maintainer's decision on #1609: kept, option (A).)
+    let f3 = "class C\n  @a: Int\n  def initialize(f: Bool)\n    if f\n      @a = 1\n    else\n      loop do\n        [1].each { |x| break }\n        return if f == false\n      end\n    end\n  end\n  def a -> Int = @a\nend\np C.new(false).a + 1";
+    err_at(
+        f3,
+        "field `@a` is not assigned when `initialize` returns",
+        9,
+    );
+    let errs = diagnostics(f3);
+    assert!(
+        !errs
+            .iter()
+            .any(|e| e.contains("not assigned on every path")),
+        "{errs:?}"
     );
 }
 
