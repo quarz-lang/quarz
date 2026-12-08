@@ -12858,7 +12858,9 @@ fn a_bare_super_forwards_the_parameters_themselves() {
 /// interpreted and compiled.)
 #[test]
 fn generic_and_plain_methods_pair_as_plain_ones() {
-    fn program(g: &str, n: &str, generic: bool, kind: &str, bad: bool) -> String {
+    // (One cell: the generic method in place `g`, the plain one in `n`,
+    // every name suffixed by `k`.)
+    fn cell(g: &str, n: &str, k: usize, generic: bool, kind: &str, bad: bool) -> String {
         let sp = if kind == "static" { "self." } else { "" };
         let t = if kind == "generic" { "[T]" } else { "" };
         let meth = |place: &str| -> String {
@@ -12878,11 +12880,11 @@ fn generic_and_plain_methods_pair_as_plain_ones() {
         };
         let mut s = String::new();
         for m in ["MC", "EC", "MP", "EP"] {
-            s += &format!("module {m}{t}\n{}end\n", meth(m));
+            s += &format!("module {m}{k}{t}\n{}end\n", meth(m));
         }
         let abs = if kind == "abstract" { "abstract " } else { "" };
         s += &format!(
-            "{abs}class P{t}\n  def initialize; end\n  include MP{t}\n{}end\nextension P{t}\n  include EP{t}\nend\n",
+            "{abs}class P{k}{t}\n  def initialize; end\n  include MP{k}{t}\n{}end\nextension P{k}{t}\n  include EP{k}{t}\nend\n",
             meth("P")
         );
         let mut cm = meth("C");
@@ -12891,31 +12893,39 @@ fn generic_and_plain_methods_pair_as_plain_ones() {
             cm = format!("  override {}", &cm[2..]);
         }
         s += &format!(
-            "class C{t} < P{t}\n  def initialize; end\n  include MC{t}\n{cm}end\nextension C{t}\n  include EC{t}\nend\n"
+            "class C{k}{t} < P{k}{t}\n  def initialize; end\n  include MC{k}{t}\n{cm}end\nextension C{k}{t}\n  include EC{k}{t}\nend\n"
         );
         s
     }
     let places = ["C", "MC", "EC", "P", "MP", "EP"];
-    let mut cells = 0;
+    let pairs: Vec<(&str, &str)> = places
+        .iter()
+        .flat_map(|g| {
+            places
+                .iter()
+                .filter(move |n| *n != g)
+                .map(move |n| (*g, *n))
+        })
+        .collect();
+    assert_eq!(pairs.len(), 30);
+    // (The 30 pairs of one target and result in one program, its cells
+    // apart by their names: the two programs' errors, in order, are the
+    // same.)
     for kind in ["class", "generic", "abstract", "static"] {
         for bad in [false, true] {
-            for g in places {
-                for n in places {
-                    if g == n {
-                        continue;
-                    }
-                    let plain = diagnostics(&program(g, n, false, kind, bad));
-                    let generic = diagnostics(&program(g, n, true, kind, bad));
-                    assert_eq!(
-                        generic, plain,
-                        "{kind}, bad: {bad}, generic in {g}, plain in {n}"
-                    );
-                    cells += 1;
-                }
-            }
+            let program = |generic: bool| -> String {
+                (pairs.iter().enumerate())
+                    .map(|(k, (g, n))| cell(g, n, k, generic, kind, bad))
+                    .collect()
+            };
+            let plain = diagnostics(&program(false));
+            assert!(
+                !plain.is_empty(),
+                "{kind}, bad: {bad}: some pairs are refused"
+            );
+            assert_eq!(diagnostics(&program(true)), plain, "{kind}, bad: {bad}");
         }
     }
-    assert_eq!(cells, 240);
 }
 
 #[test]

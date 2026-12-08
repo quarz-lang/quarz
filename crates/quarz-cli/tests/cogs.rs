@@ -1688,6 +1688,45 @@ fn a_librarys_top_level_extension_include_overrides() {
 }
 
 #[test]
+fn a_module_method_implements_a_librarys_generic_requirement() {
+    // #1445: an application's class below a library's abstract class
+    // includes a module whose method, without type parameters, implements
+    // the library's requirement with one of its own: paired as the
+    // override relation pairs them, so the library's call through its own
+    // type runs it; one with another result is refused at the module's
+    // method. (On main the first was accepted and its call through the
+    // library's type an internal error: an abstract method no check saw
+    // implemented.)
+    let w = World::new();
+    w.write("lib/Cog.toml", "[cog]\nname = \"lib\"\n");
+    w.write(
+        "lib/src/a.qz",
+        "abstract class P\n  def initialize; end\n  abstract def who[U](n: Int) -> String\nend\n\
+         module Calc\n  def self.via(p: P) -> String = p.who[Bool](1)\nend\n",
+    );
+    w.commit("lib", Some("v0.1.0"));
+    let dep = format!("Lib = {{ git = \"{}\", tag = \"v0.1.0\" }}\n", w.url("lib"));
+    w.app(
+        &dep,
+        "module MC\n  def who(n: Int) -> String = \"app\"\nend\n\
+         class C < Lib::P\n  def initialize; end\n  include MC\nend\n\
+         puts Lib::Calc.via(C.new), C.new.who(1)\n",
+    );
+    assert_eq!(w.ok("app", &["run"]), "app\napp\n");
+    w.app(
+        &dep,
+        "module MC\n  def who(n: Int) -> Int = 0\nend\n\
+         class C < Lib::P\n  def initialize; end\n  include MC\nend\n\
+         puts Lib::Calc.via(C.new)\n",
+    );
+    let err = w.fails("app", &["check"]);
+    assert!(
+        err.contains("`who` returns Int but `Lib::P#who`, which it overrides"),
+        "{err}"
+    );
+}
+
+#[test]
 fn an_include_pair_an_applications_extension_makes_is_reported_there() {
     // #683: an application's extension of a library's class includes two
     // of the library's modules, one's method overriding the other's with
