@@ -702,10 +702,22 @@ fn definite_initialization_compound_assignments_and_union_calls() {
         ),
         "field `@c` is read before it is assigned",
         11,
-    ); // Round two: a path ending in an expression of type `Nothing` (here a
-       // `loop` whose only way out is a `return`) ends there, as the
-       // checker's reachability decides; the `return` is still checked.
-       // (Pending the maintainer's decision on #1609: kept, option (A).)
+    );
+    // A path ending in an expression of type `Nothing` ends there, as the
+    // checker's reachability decides (#1609, the maintainer's (A1)): a
+    // call of a `() -> Nothing` procedure, a `loop` or `while true` with
+    // no `break`. (The program run interpreted and compiled is the build
+    // test `init_nothing_paths_run`; the formal model does not end paths
+    // there yet, #1616.)
+    for body in [
+        "def initialize(f: Bool, l: () -> Nothing)\n    if f\n      @a = 1\n    else\n      l.call\n    end\n  end",
+        "def initialize(f: Bool)\n    if f\n      @a = 2\n    else\n      loop { puts \"x\" }\n    end\n  end",
+        "def initialize(f: Bool)\n    if f\n      @a = 3\n    else\n      while true\n        puts \"x\"\n      end\n    end\n  end",
+    ] {
+        ok(&format!("class C\n  @a: Int\n  {body}\n  def a -> Int = @a\nend"));
+    }
+    // Here a `loop` whose only way out is a `return`: the `return` is
+    // still checked.
     let f3 = "class C\n  @a: Int\n  def initialize(f: Bool)\n    if f\n      @a = 1\n    else\n      loop do\n        [1].each { |x| break }\n        return if f == false\n      end\n    end\n  end\n  def a -> Int = @a\nend\np C.new(false).a + 1";
     err_at(
         f3,

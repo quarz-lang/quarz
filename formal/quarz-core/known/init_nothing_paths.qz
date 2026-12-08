@@ -1,7 +1,10 @@
-# #1560: a path ending in an expression of type `Nothing` ends there for
-# definite assignment, as the checker's reachability decides: a call of
-# a `-> Nothing` procedure, a `loop` with no `break`, a `while true`
-# with no `break` (each branch assigns `@a` or never returns).
+# quarz#1616: the model ends an `initialize` path only at `raise`; the
+# checker (#1560, #1609) ends one at any expression of type `Nothing`: a
+# call of a `-> Nothing` procedure, a `loop` with no `break`, a `while
+# true` with no `break` (each branch assigns `@a` or never returns).
+# When the model ends paths there, this program agrees: move it back to
+# crates/quarz-cli/tests/fixtures/builtins/ with its `.out` (1, 2, 3)
+# and drop the build test `init_nothing_paths_run` that runs it now.
 class ByProc
   @a: Int
   def initialize(f: Bool, l: () -> Nothing)

@@ -346,6 +346,27 @@ puts Sub.new(-1, 2)
 /// fourth of the 32-byte `[args, self, nargs, frame]` slot) stores it
 /// first: a block whose only use of its activation is an in-place update
 /// of a captured variable read it uninitialized (#474).
+/// Paths ending in an expression of type `Nothing` end there for
+/// definite assignment (#1609): the program runs interpreted and
+/// compiled. It lives in the formal model's `known/` until the model
+/// ends paths there too (quarz#1616), so a fixture's run is made here.
+#[test]
+fn init_nothing_paths_run() {
+    const PROGRAM: &str = include_str!("../../../formal/quarz-core/known/init_nothing_paths.qz");
+    let dir = std::env::temp_dir().join(format!("quarz-init-nothing-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("init_nothing_paths.qz");
+    fs::write(&path, PROGRAM).unwrap();
+    let (code, out) = common::run_path(&path, &[]);
+    assert_eq!((code, out.as_str()), (0, "1\n2\n3\n"), "on the VM");
+    assert_eq!(
+        run_native(&path, &[]),
+        (0, "1\n2\n3\n".to_string()),
+        "compiled"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn frame_word_is_set_before_it_is_read() {
     let path = fixture("owned_call_frame.qz");
