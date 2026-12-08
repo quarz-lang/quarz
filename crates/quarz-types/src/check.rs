@@ -6082,11 +6082,11 @@ impl Checker {
     /// without `nil`, so that no range is open at both ends: an open end is
     /// written by leaving the bound out. This is the early error; what
     /// holds it at run time is `MakeRange`'s guard (`Interp::op_make_range`
-    /// raises `TypeError` for a written bound that is `nil`). An
-    /// approximation: it accepts more than the exact rule, caught by that
-    /// guard, for a low bound whose type the high bound's check decides
-    /// (#1442). (A generic module type `Nil` includes through an
-    /// extension is refused, by `may_be_of`'s run-time view, #1441.) A
+    /// raises `TypeError` for a written bound that is `nil`). A literal's
+    /// bounds are asked after both are checked, so that a low bound's type
+    /// the high bound's check decides is decided (#1442). (A generic
+    /// module type `Nil` includes through an extension is refused, by
+    /// `may_be_of`'s run-time view, #1441.) A
     /// bound whose type is not decided
     /// yet (`may_be_nil` is `None`) is left to `check_range_bound`, which
     /// refuses a range whose bounds' type is not known where it is made.
@@ -9915,8 +9915,19 @@ impl Checker {
                 };
                 let mut refused = false;
                 let mut sides: Vec<Type> = Vec::new();
-                for side in [lo, hi].into_iter().flatten() {
-                    let st = self.check_expr(side, elem_expected.as_ref());
+                // Both bounds are checked first, in order; then each is
+                // asked whether it may be `nil`: a low bound's type the
+                // high bound's check decides (`xs.first?..xs.push(3)[0]`)
+                // is decided by then (#1442).
+                let checked: Vec<(&Expr, Type)> = [lo, hi]
+                    .into_iter()
+                    .flatten()
+                    .map(|side| {
+                        let st = self.check_expr(side, elem_expected.as_ref());
+                        (&**side, st)
+                    })
+                    .collect();
+                for (side, st) in checked {
                     // (A bound is typed without `nil`, #1418: a refused
                     // bound's `nil` is no part of the range's type.)
                     let (st2, no) =

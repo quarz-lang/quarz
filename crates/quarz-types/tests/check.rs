@@ -11128,6 +11128,23 @@ fn a_range_bound_is_typed_without_nil() {
         errs.iter().all(|e| e.contains("bound may be `nil`")),
         "{errs:?}"
     );
+    // A low bound whose type the high bound's check decides (#1442): both
+    // are checked before either is asked; the mirror, as before; bounds
+    // undecided at the range stay "not yet known".
+    err(
+        "xs = []\nr = xs.first?..(xs.push(3)[0])\np r\n",
+        "it is Int?",
+    );
+    err(
+        "xs = []\nr = (xs.push(3)[0])..xs.first?\np r\n",
+        "it is Int?",
+    );
+    err("xs = []\nr = xs[0]..(xs.push(nil); 3)\np r\n", "it is Nil");
+    err(
+        "x = []\nr = x[0]..x[1]\nx.push(1)\np r\n",
+        "the type of the range's bounds is not yet known here",
+    );
+    ok("a = 1\nb = 2\np a..b\n");
 }
 
 #[test]
