@@ -10495,6 +10495,47 @@ fn a_written_type_meets_the_bounds_through_its_parameters() {
         "type L[U >: Int] = Array[U]",
         "only a method's type parameters take a lower bound `>:`",
     );
+    // An alias that refers to itself (#1373, decided (a)): an error at its
+    // declaration, once, directly, through another alias (each alias of the
+    // cycle), through a generic alias's argument or its own parameter's
+    // bound; no further error where it is used. An alias naming another
+    // alias without a cycle is accepted.
+    let cyc = "a type alias cannot refer to itself";
+    for (src, want) in [
+        (
+            "type J = Int | Array[J]\nx: J = 1\np x\n",
+            vec!["`J` is expanded inside its own definition;"],
+        ),
+        (
+            "type A = Array[B]\ntype B = A | Int\n",
+            vec![
+                "`A` is expanded inside its own definition (through `B`)",
+                "`B` is expanded inside its own definition (through `A`)",
+            ],
+        ),
+        (
+            "type G[T] = Array[T]\ntype R = G[R]\n",
+            vec!["`R` is expanded inside its own definition;"],
+        ),
+        (
+            "type S[U <: S[Int]] = Array[U]\n",
+            vec!["`S` is expanded inside its own definition;"],
+        ),
+        (
+            "type J = Array[J]\ndef f(x: J) -> Int = 1\nclass K\n  @a: J? = nil\nend\n",
+            vec!["`J` is expanded inside its own definition;"],
+        ),
+    ] {
+        let errors = diagnostics(src);
+        assert_eq!(errors.len(), want.len(), "{src}: {errors:?}");
+        for w in want {
+            assert!(
+                errors.iter().any(|e| e.contains(cyc) && e.contains(w)),
+                "{src}: {errors:?}"
+            );
+        }
+    }
+    ok("type A = Int\ntype B = Array[A] | A\ntype C[T] = Array[T]\ntype D = C[A]\nx: D = [1]\ny: B = 2\np x, y\n");
     // A written construction reports once; an implicit `new` in an
     // extension's class method is checked at the extension's arguments.
     let errors = diagnostics(&format!(

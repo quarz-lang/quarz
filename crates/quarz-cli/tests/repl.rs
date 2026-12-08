@@ -60,6 +60,21 @@ fn a_constant_first_reached_from_a_block_keeps_its_refusal() {
     );
 }
 
+/// #1373, decided (a): an input declaring a type alias that refers to
+/// itself is refused at the alias (the check overflowed the stack), and
+/// the session goes on.
+#[test]
+fn a_self_referential_alias_input_is_refused() {
+    let (out, _) = values(&["type J = Array[J]", "x: Int = 1", "x + 1"]);
+    assert!(
+        out.iter().any(|l| l.contains(
+            "a type alias cannot refer to itself: `J` is expanded inside its own definition"
+        )),
+        "{out:?}"
+    );
+    assert_eq!(out.last().unwrap(), "=> 2", "{out:?}");
+}
+
 /// #1428, decided (a): a later input whose extension lets `nil` meet a
 /// range bound an earlier input was accepted with (`may_be_nil`) is
 /// refused at that extension, naming the first such bound; the earlier
