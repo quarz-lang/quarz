@@ -550,6 +550,17 @@ impl Kept {
                 _ => {}
             }
         }
+        // (Their `compares_with` entries: a generated `include` may make a
+        // class `Comparable`, #1413.)
+        for &c in dirty {
+            let s = &mut self.rt.compares_with;
+            let from = s.partition_point(|e| e.0 < c);
+            let to = from + s[from..].iter().take_while(|e| e.0 == c).count();
+            s.splice(
+                from..to,
+                world.compares_with_of(c).into_iter().map(|k| (c, k)),
+            );
+        }
         for &c in dirty {
             self.rt.classes[c as usize] = rtworld::class_row(world, out, c);
             self.pairs[c as usize] = world

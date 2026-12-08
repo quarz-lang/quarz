@@ -251,6 +251,47 @@ fn a_gated_send_outside_the_key_set_is_an_internal_error() {
     quarz_vm::interp::check_gated_key(world, &method, world.builtin.nil, req, "<=>");
 }
 
+/// #1413: `RtWorld::compares_with`, what a range test compares a value
+/// with before a `<=>` of the program: each `Comparable[T]` class with
+/// `T`'s class (a type parameter's class bound; an extension's include
+/// too, a conditional one's with its bound assumed): a module `T` itself,
+/// a union's members each, and none for a module or `Nil`.
+#[test]
+fn compares_with_by_kind_of_t() {
+    let module = common::lower(
+        "class Ver\n  include Comparable[Ver]\n  def initialize; end\n  def <=>(other: Ver) -> Int = 0\nend\n\
+         class Mine\n  include Comparable[Int]\n  def initialize; end\n  override def <=>(other: Int) -> Int = -1\nend\n\
+         class Sub < Ver\nend\n\
+         class Wrap[T <: Ver]\n  include Comparable[T]\n  def initialize; end\n  def <=>(other: T) -> Int = 0\nend\n\
+         module Mo\nend\n\
+         class ByMod\n  include Comparable[Mo]\n  def initialize; end\n  def <=>(other: Mo) -> Int = 0\nend\n\
+         class Late\n  def initialize; end\nend\n\
+         extension Late\n  include Comparable[Late]\n  def <=>(other: Late) -> Int = 0\nend\n\
+         class Cond[T]\n  def initialize; end\nend\n\
+         extension Cond[T <: Int]\n  include Comparable[Cond[T]]\n  def <=>(other: Cond[T]) -> Int = 0\nend\n\
+         class UA\n  include Comparable[UA | UB]\n  def initialize; end\n  def <=>(other: UA | UB) -> Int = 0\nend\n\
+         class UB\n  include Comparable[UA | UB]\n  def initialize; end\n  def <=>(other: UA | UB) -> Int = 0\nend\n\
+         puts 1\n",
+    );
+    let world = &module.world;
+    let id = |n: &str| world.top[n];
+    let rows = |c: quarz_ir::ClassId| world.compares_with(c).collect::<Vec<_>>();
+    // (A conditional extension's include, its bound assumed, #1601.)
+    assert_eq!(rows(id("Cond")), vec![id("Cond")]);
+    assert_eq!(rows(id("Ver")), vec![id("Ver")]);
+    assert_eq!(rows(id("Sub")), vec![id("Ver")]);
+    assert_eq!(rows(id("Mine")), vec![world.builtin.int]);
+    assert_eq!(rows(id("Wrap")), vec![id("Ver")]);
+    assert_eq!(rows(id("ByMod")), vec![id("Mo")]);
+    assert_eq!(rows(id("Late")), vec![id("Late")]);
+    let mut both = vec![id("UA"), id("UB")];
+    both.sort_unstable();
+    assert_eq!(rows(id("UA")), both);
+    assert_eq!(rows(id("Mo")), Vec::<quarz_ir::ClassId>::new());
+    assert_eq!(rows(world.builtin.int), vec![world.builtin.int]);
+    assert_eq!(rows(world.builtin.nil), Vec::<quarz_ir::ClassId>::new());
+}
+
 /// #557's shape (the witness is another module's the extension includes)
 /// has a row since R0 records it, and is accepted; an abstract class's row
 /// with no implementation is not an error (no instances; its subclass's

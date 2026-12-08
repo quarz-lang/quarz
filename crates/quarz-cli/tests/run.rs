@@ -1146,3 +1146,48 @@ fn an_extensions_include_dispatches_alike_with_a_warm_cache() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// #1413's open approximation, pinned until #1601: a range test tests the
+/// value's class against `RtWorld::compares_with`, which cannot see a
+/// generic class's type arguments. Another instantiation of the bound's
+/// class passes, and the bound's `<=>` gets it: here `Box[Ver]#<=>` hands
+/// a `Wd` to `Ver#<=>`, a violated fact. When #1601 is fixed this cell
+/// flips (refused, or "not covered").
+#[test]
+fn a_range_test_passes_another_instantiation_of_a_generic_class_1601() {
+    let src = "class Box[T <: Comparable[T]]\n  include Comparable[Box[T]]\n  @v: T\n  def initialize(v: T)\n    @v = v\n  end\n  def v -> T = @v\n  def <=>(other: Box[T]) -> Int = @v <=> other.v\nend\n\
+class Ver\n  include Comparable[Ver]\n  @n: Int\n  def initialize(n: Int)\n    @n = n\n  end\n  def n -> Int = @n\n  def <=>(other: Ver) -> Int = @n <=> other.n\nend\n\
+class Wd\n  include Comparable[Wd]\n  @s: String\n  def initialize(s: String)\n    @s = s\n  end\n  def s -> String = @s\n  def <=>(other: Wd) -> Int = @s <=> other.s\nend\n\
+r = Box[Ver].new(Ver.new(1))..Box[Ver].new(Ver.new(5))\n\
+p r === Box[Ver].new(Ver.new(3))\n\
+o: Object = Box[Wd].new(Wd.new(\"x\"))\n\
+p r === o\n";
+    let (_, out, err) = run_with_env("generic_range_1601", src, &[]);
+    assert_eq!(out, "true\n");
+    assert!(err.contains("FieldGet of Ver on a Wd"), "{err}");
+    // The same through a conditional extension's `Comparable` (its entry
+    // assumes the bound): a `G[String]` reaches `G[Int]`'s `<=>`.
+    let src = "class G[T]\n  @v: T\n  def initialize(@v: T)\n  end\n  def v -> T = @v\nend\n\
+extension G[T <: Int]\n  include Comparable[G[T]]\n  def <=>(other: G[T]) -> Int = (@v + 0) <=> (other.v + 0)\nend\n\
+r = G.new(1)..G.new(3)\np r.include?(G.new(2))\no: Object = G.new(\"x\")\np r === o\n";
+    let (_, out, err) = run_with_env("conditional_range_1601", src, &[]);
+    assert_eq!(out, "true\n");
+    assert!(err.contains("BinOp Int#+ on another value"), "{err}");
+}
+
+/// #1413's route C6: `Test::Assertions#assert_includes` with a range
+/// (std's `Test` needs its `static` statements, which the top-level
+/// fixtures' harness does not run): a value the bounds cannot compare
+/// with is not included.
+#[test]
+fn assert_includes_on_a_range_compares_through_the_bounds() {
+    let src = "class Ver\n  include Comparable[Ver]\n  @n: Int\n  def initialize(n: Int)\n    @n = n\n  end\n  def n -> Int = @n\n  def <=>(other: Ver) -> Int = @n <=> other.n\nend\n\
+class Check\n  include Test::Assertions\n  def initialize; end\n  def add_assertion; end\nend\n\
+r = Ver.new(1)..Ver.new(5)\n\
+Check.new.assert_includes(r, Ver.new(3))\n\
+puts \"in\"\n\
+o: Object = r\n\
+puts(o === \"x\")\n";
+    let (code, out, err) = run_with_env("assert_includes_1413", src, &[]);
+    assert_eq!((code, out.as_str()), (0, "in\nfalse\n"), "{err}");
+}

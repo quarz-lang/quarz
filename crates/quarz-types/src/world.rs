@@ -7907,6 +7907,91 @@ impl World {
         Some(wit)
     }
 
+    /// What a run-time range test compares a value with before it sends a
+    /// `<=>` of the program's (`RtWorld::compares_with`, #1413): each
+    /// class (not a module) that is `Comparable[T]` at run time
+    /// (`resolution` in `View::Override`: every extension's include, a
+    /// conditional extension's with its bound assumed, as the run time
+    /// cannot see the type arguments it is conditional on), with the
+    /// classes a value of its `T` is of: `T`'s class or module (tested by
+    /// run-time membership), each member of a union, a type parameter's
+    /// first bound. A class may have several rows; a value of any of them
+    /// is compared. A `T` that is none of these (a parameter with no
+    /// bound, a tuple) gives no row, and the run time's reader stops there
+    /// with an internal error. Sorted.
+    ///
+    /// An approximation for a generic class (#1601): the entry is a class,
+    /// and the run time cannot test a program class's type arguments (an
+    /// object carries its class only; `RtType::Elems` is for the built-in
+    /// collections). So it accepts more than the exact rule: a value of
+    /// another instantiation of the bound's class (`Box[Wd]` against a
+    /// `Box[Ver]` range, or a `G[String]` against a `G[Int]` range whose
+    /// `Comparable` a conditional extension gives) passes the test, and
+    /// the bound's `<=>` gets it.
+    pub fn compares_with(&self) -> Vec<(ClassId, ClassId)> {
+        (self.classes.iter())
+            .flat_map(|c| {
+                self.compares_with_of(c.id)
+                    .into_iter()
+                    .map(move |k| (c.id, k))
+            })
+            .collect()
+    }
+
+    /// Class `c`'s entry of `compares_with` (for the classes a `static`
+    /// statement's generation rebuilt, `Kept::sync`).
+    /// Sorted; empty for a class that is not `Comparable`.
+    pub fn compares_with_of(&self, c: ClassId) -> Vec<ClassId> {
+        let info = self.class(c);
+        if matches!(info.kind, ClassKind::Module | ClassKind::Main) {
+            return Vec::new();
+        }
+        let cmp = self.builtin.comparable;
+        let Some((_, args)) = self
+            .resolution(c, &self.own_args(c), View::Override)
+            .into_iter()
+            .find(|(m, _)| *m == cmp)
+        else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        if let Some(t) = args.first() {
+            self.compared_classes(info, t, &mut out);
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// The classes and modules a value of `t` is of, for `compares_with_of`
+    /// (`t` in class `info`'s parameters): a class or module itself, each
+    /// member of a union, a type parameter's first bound.
+    ///
+    /// An approximation for a parameter with several bounds (`T <: A & B`,
+    /// #1601): only its first bound is a row, so the test accepts more
+    /// than the exact rule. A value that is an `A` but not a `B` passes,
+    /// and the bound's `<=>` gets it. The rows are alternatives, and the
+    /// run time tests no intersection, as it sees no type arguments.
+    fn compared_classes(&self, info: &ClassInfo, t: &Type, out: &mut Vec<ClassId>) {
+        match t {
+            Type::Class(k, _) => out.push(*k),
+            Type::Union(ms) => {
+                for m in ms {
+                    self.compared_classes(info, m, out);
+                }
+            }
+            Type::Param(p) => {
+                let bound = (info.type_params.iter())
+                    .find(|q| q.id == *p)
+                    .and_then(|q| q.bounds.first());
+                if let Some(b) = bound {
+                    self.compared_classes(info, b, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// The classes whose objects `JSON.generate` writes by their
     /// `to_json` (#1333, decided 2026-12-01): those a run-time test "is a
     /// `JSON::Serializable`" answers yes for exactly, every value of the

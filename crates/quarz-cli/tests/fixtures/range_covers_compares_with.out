@@ -1,0 +1,22 @@
+C1 true false true
+C2 true false
+C3 true false
+C4 true false
+C5 false true false
+C7 taken not not not
+C8 num 4 num 4.5 other other other
+C8 nil not taken not
+C8 Date early other other
+beginless false false false true
+beginless Ver true false
+endless Ver false true false
+Date true false false false
+Array true false false true
+Array Ver true false false
+numbers true true false false
+conditional true false false false
+Integer true true true true false
+Integer in small small big
+module true false true false in in out
+module Array true false
+union true true false false false
