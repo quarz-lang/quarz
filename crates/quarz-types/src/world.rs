@@ -3571,14 +3571,19 @@ impl World {
                     let base = self.class_subst(*s, sargs);
                     for &o in os {
                         let om = self.method(o);
-                        if excluded(o, *s) || om.type_params.len() != m.type_params.len() {
+                        if excluded(o, *s) {
                             continue;
                         }
                         // (Their type parameters as the overriding one's,
-                        // in order.)
+                        // in order, where they are as many; with another
+                        // number of them, compared as they are, as the
+                        // class's own methods' pairs are
+                        // (`override_substs`, #1445).)
                         let mut ssubst = base.clone();
-                        for (p, q) in om.type_params.iter().zip(&m.type_params) {
-                            ssubst.insert(p.id, Type::Param(q.id));
+                        if om.type_params.len() == m.type_params.len() {
+                            for (p, q) in om.type_params.iter().zip(&m.type_params) {
+                                ssubst.insert(p.id, Type::Param(q.id));
+                            }
                         }
                         // (Not when something before the module in the
                         // order, the class's own method first, replaces
@@ -3646,15 +3651,15 @@ impl World {
                         };
                         for &o in os {
                             let om = self.method(o);
-                            if om.owner != *s
-                                || om.is_abstract
-                                || om.type_params.len() != a.type_params.len()
-                            {
+                            if om.owner != *s || om.is_abstract {
                                 continue;
                             }
+                            // (In order where as many, as above, #1445.)
                             let mut ssubst = self.class_subst(*s, sargs);
-                            for (p, q) in om.type_params.iter().zip(&a.type_params) {
-                                ssubst.insert(p.id, Type::Param(q.id));
+                            if om.type_params.len() == a.type_params.len() {
+                                for (p, q) in om.type_params.iter().zip(&a.type_params) {
+                                    ssubst.insert(p.id, Type::Param(q.id));
+                                }
                             }
                             if self.replaces_seen(o, &ssubst, am, &asubst) {
                                 out.push(IncludeOverride {

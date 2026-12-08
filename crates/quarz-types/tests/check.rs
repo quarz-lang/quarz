@@ -12844,6 +12844,80 @@ fn a_bare_super_forwards_the_parameters_themselves() {
     ok(&format!("{a}class B < A\n  override def f(x: Int?) -> Int\n    if x\n      super(...)\n    else\n      0\n    end\n  end\nend"));
 }
 
+/// #1445: a method with type parameters of its own and a same-named one
+/// without, from two places of a class's ancestry, are paired as the
+/// override relation pairs them when neither has any: the include pairs
+/// (`World::include_overrides_on`) as the class's own methods' pairs.
+/// Each ordered pair of places (the class `C`, a module it includes, a
+/// module an extension of it includes, its superclass `P`, a module `P`
+/// includes, a module an extension of `P` includes), for a class, a
+/// generic class, an abstract superclass and the class side, with the
+/// generic method's result the plain one's or another type, gets the
+/// errors the same pair written without the type parameter gets. (The
+/// pairs that check run in the fixture `builtins/generic_plain_pairs`,
+/// interpreted and compiled.)
+#[test]
+fn generic_and_plain_methods_pair_as_plain_ones() {
+    fn program(g: &str, n: &str, generic: bool, kind: &str, bad: bool) -> String {
+        let sp = if kind == "static" { "self." } else { "" };
+        let t = if kind == "generic" { "[T]" } else { "" };
+        let meth = |place: &str| -> String {
+            if place == g {
+                let tp = if generic { "[U]" } else { "" };
+                let ret = if bad {
+                    "Int = 0".to_string()
+                } else {
+                    format!("String = \"{place}\"")
+                };
+                format!("  def {sp}who{tp}(n: Int) -> {ret}\n")
+            } else if place == n {
+                format!("  def {sp}who(n: Int) -> String = \"{place}\"\n")
+            } else {
+                String::new()
+            }
+        };
+        let mut s = String::new();
+        for m in ["MC", "EC", "MP", "EP"] {
+            s += &format!("module {m}{t}\n{}end\n", meth(m));
+        }
+        let abs = if kind == "abstract" { "abstract " } else { "" };
+        s += &format!(
+            "{abs}class P{t}\n  def initialize; end\n  include MP{t}\n{}end\nextension P{t}\n  include EP{t}\nend\n",
+            meth("P")
+        );
+        let mut cm = meth("C");
+        let inherited = |p: &str| matches!(p, "P" | "MP" | "EP");
+        if !cm.is_empty() && (inherited(n) || inherited(g)) {
+            cm = format!("  override {}", &cm[2..]);
+        }
+        s += &format!(
+            "class C{t} < P{t}\n  def initialize; end\n  include MC{t}\n{cm}end\nextension C{t}\n  include EC{t}\nend\n"
+        );
+        s
+    }
+    let places = ["C", "MC", "EC", "P", "MP", "EP"];
+    let mut cells = 0;
+    for kind in ["class", "generic", "abstract", "static"] {
+        for bad in [false, true] {
+            for g in places {
+                for n in places {
+                    if g == n {
+                        continue;
+                    }
+                    let plain = diagnostics(&program(g, n, false, kind, bad));
+                    let generic = diagnostics(&program(g, n, true, kind, bad));
+                    assert_eq!(
+                        generic, plain,
+                        "{kind}, bad: {bad}, generic in {g}, plain in {n}"
+                    );
+                    cells += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(cells, 240);
+}
+
 #[test]
 fn an_override_keeps_its_type_parameters_bounds_as_wide() {
     // A call through the overridden method may pass any type its bounds
