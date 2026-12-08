@@ -5686,7 +5686,7 @@ fn a_test_never_true_is_refused() {
         ok(&value(subject, ty));
     }
     for (subject, ty, expected) in [
-        ("String", "Range[Int]?", "this `when` tests `Range[Int]?` against the subject, a `String`: no member of it ever equals, covers or matches one, so it is never taken"),
+        ("String", "Range[Int]?", "this `when` tests `Range[Int]?` against the subject, a `String`: no member of it ever equals, covers or matches one or is its class, so it is never taken"),
         ("String", "Range[Int] | Symbol", "this `when` tests `Range[Int] | Symbol` against the subject, a `String`: no member of it ever equals, covers or matches one"),
         ("Int", "Regexp | Symbol", "this `when` tests `Regexp | Symbol` against the subject, an `Int`: no member of it ever equals, covers or matches one"),
         ("String", "Range[Int]", "this `when` tests whether a `Range[Int]` covers the subject, a `String`: its bounds never equal or compare with one, so it is never taken"),
@@ -5694,6 +5694,58 @@ fn a_test_never_true_is_refused() {
     ] {
         err(&value(subject, ty), expected);
     }
+    // A union of class values (and `nil`) tests by class, member by
+    // member (#1469): the arm holds what some member takes, what is left
+    // loses nothing (a class value may be a subclass's), and it is never
+    // taken only if no member's class may hold the subject. A mixed union
+    // stays a value test, its class members answering by class; a generic
+    // member tests by class alone, as `Type[Box[Int]]` does.
+    let animals = "class Animal\n  def initialize; end\nend\nclass Dog < Animal\n  def bark -> String = \"woof\"\nend\nclass Box[T]\n  def initialize(@v: T); end\n  def v -> T = @v\nend\n";
+    let case_k = |subject: &str, k: &str, arm: &str, then: &str| {
+        format!(
+            "{animals}def f(x: {subject}, k: {k}) -> Object\n  case x\n  when k then {arm}\n{then}  else 2\n  end\nend\n"
+        )
+    };
+    for (subject, k, arm, then) in [
+        ("Animal | Int", "Type[Dog] | Type[Int]", "1", ""),
+        ("Animal", "Type[Animal]?", "1", ""),
+        (
+            "Animal | Int | String",
+            "Type[Dog] | Type[Int]",
+            "x.to_s",
+            "",
+        ),
+        (
+            "Animal | Int",
+            "Type[Dog] | Type[Int]",
+            "1",
+            "  when Animal then 3\n",
+        ),
+        ("Int", "Type[Dog] | Int", "1", ""),
+        ("Object", "Type[Box[Int]] | Type[Int]", "1", ""),
+        ("Object", "Type[Box[Int]] | Int", "1", ""),
+    ] {
+        ok(&case_k(subject, k, arm, then));
+    }
+    // The arm is `Dog | Int`: `Dog`'s own method is refused on it.
+    err(
+        &case_k(
+            "Animal | Int | String",
+            "Type[Dog] | Type[Int]",
+            "x.bark",
+            "",
+        ),
+        "undefined method `bark` for Int",
+    );
+    // No narrowing to a generic member's arguments.
+    err(
+        &case_k("Object", "Type[Box[Int]] | Type[Int]", "x.v + 1", ""),
+        "undefined method `v` for Object",
+    );
+    err(
+        &case_k("String", "Type[Dog] | Type[Int]", "1", ""),
+        "this `when` tests `Type[Dog] | Type[Int]` against the subject, a `String`: no member of it ever equals, covers or matches one or is its class, so it is never taken",
+    );
     ok("def f[T](x: T) -> Int\n  case x\n  when \"a\" then 1\n  else 0\n  end\nend\n");
     // What the arms before left: after `when String`, an `Int | String`
     // subject is an `Int`.

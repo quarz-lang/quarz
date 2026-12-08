@@ -12316,26 +12316,46 @@ impl Checker {
         };
         let sname = format!("`{}`", self.name(&subject));
         // Whether a value of member `m` may take the arm: a range covers by
-        // its bounds, a regexp matches a `String` or `Bytes`, any other
-        // value equals by `==` (#1414: a union's members each so).
+        // its bounds, a regexp matches a `String` or `Bytes`, a class value
+        // tests by class (some of the subject may be an instance, as its
+        // narrowing says, `split_by_type`, #1469; one only known as a
+        // `TypeOf` may be any class), any other value equals by `==`
+        // (#1414: a union's members each so).
         let text = Type::union_of(vec![
             Type::class(self.world.builtin.string),
             Type::class(self.world.builtin.bytes),
         ]);
-        let may_take = |me: &Self, m: &Type| match m {
+        let members = pt.members();
+        let mut instance_of: Vec<bool> = Vec::new();
+        for m in &members {
+            instance_of.push(match m {
+                Type::ClassObject(c, _) => !self
+                    .split_by_type(&subject, &Type::class(*c))
+                    .0
+                    .is_nothing(),
+                _ => false,
+            });
+        }
+        let may_take = |me: &Self, i: usize, m: &Type| match m {
             Type::Class(c, args) if *c == range => args
                 .first()
                 .is_none_or(|elem| me.world.may_equal(elem, &subject)),
             Type::Class(c, _) if *c == regexp => me.world.may_equal(&text, &subject),
+            Type::ClassObject(..) => instance_of[i],
+            Type::TypeOf(_) => true,
             m => me.world.may_equal(m, &subject),
         };
-        let members = pt.members();
-        if members.iter().any(|m| may_take(self, m)) {
+        if members
+            .iter()
+            .enumerate()
+            .any(|(i, m)| may_take(self, i, m))
+        {
             return;
         }
-        let tests = members
-            .iter()
-            .any(|m| matches!(m, Type::Class(c, _) if *c == range || *c == regexp));
+        let tests = members.iter().any(|m| {
+            matches!(m, Type::Class(c, _) if *c == range || *c == regexp)
+                || matches!(m, Type::ClassObject(..))
+        });
         let message = match &pt {
             Type::Class(c, _) if *c == range => {
                 format!(
@@ -12350,10 +12370,10 @@ impl Checker {
                     a(&sname)
                 )
             }
-            // (A union with a range or a regexp: what each member does,
-            // none of which may take it.)
+            // (A union with a range, a regexp or a class value: what each
+            // member does, none of which may take it.)
             _ if tests => format!(
-                "this `{kw}` tests `{}` against the subject, {}: no member of it ever equals, covers or matches one, so it is never taken",
+                "this `{kw}` tests `{}` against the subject, {}: no member of it ever equals, covers or matches one or is its class, so it is never taken",
                 self.name(&pt),
                 a(&sname)
             ),
@@ -12570,6 +12590,17 @@ impl Checker {
         true
     }
 
+    /// Whether `t` is a union of class values (`Type[Dog] | Type[Int]`),
+    /// with `nil` at most beside them (`Type[Animal]?`): a `when` item
+    /// that tests by class, member by member (#1469).
+    fn class_values_union(&self, t: &Type) -> bool {
+        let Type::Union(ms) = t else { return false };
+        ms.iter().any(|m| matches!(m, Type::ClassObject(..)))
+            && ms
+                .iter()
+                .all(|m| matches!(m, Type::ClassObject(..)) || self.world.is_nil_type(m))
+    }
+
     fn check_case_when(
         &mut self,
         id: NodeId,
@@ -12656,6 +12687,27 @@ impl Checker {
                         let (_, rest) = self.split_by_type(rem, &target);
                         remaining = Some(rest);
                     }
+                } else if let (Some(st), true) = (&subject_ty, self.class_values_union(&ct)) {
+                    // A union of class values (and `nil`): a class test per
+                    // member (#1469). The arm holds what some member takes
+                    // (`split_by_type` by each class, `nil` by `==`); what
+                    // is left loses nothing, a class value being possibly a
+                    // subclass's (#1446).
+                    let st = self.resolve(st);
+                    let left = remaining.clone().unwrap_or(st.clone());
+                    let mut taken = Vec::new();
+                    for m in ct.members() {
+                        let target = match m {
+                            Type::ClassObject(cid, _) => Type::class(cid),
+                            m => m,
+                        };
+                        if !self.world.is_nil_type(&target) {
+                            self.check_testable(&st, &target, "when", ce.span);
+                        }
+                        taken.push(self.split_by_type(&st, &target).0);
+                    }
+                    yes = Some(Type::union_of(taken));
+                    self.never_taken("when", ce, &ct, &left, ce.span);
                 } else if let Some(st) = &subject_ty {
                     // (A type parameter's class value: a test, #598.)
                     let st2 = self.resolve(st);
