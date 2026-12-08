@@ -4712,6 +4712,14 @@ impl<'ast> Declarer<'ast> {
             bm.name,
             self.world.class(id).name,
         );
+        // (Until the statements ran, the error waits: one may generate the
+        // class's own method, which takes the pair away; the flush asks
+        // the include pairs again, `World::module_over_errors`.)
+        if self.world.defer_override_words {
+            let error = quarz_syntax::Diagnostic::error(text, span);
+            self.world.module_over_errors.push((id, by, o, file, error));
+            return;
+        }
         let saved = std::mem::replace(&mut self.file, file);
         self.error(text, span);
         self.file = saved;

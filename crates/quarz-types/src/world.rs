@@ -1062,6 +1062,14 @@ pub struct World {
     /// one check.
     #[serde(skip)]
     pub module_over_said: HashSet<(ClassId, MethodId, MethodId)>,
+    /// #1533's (b) errors found while `defer_override_words` is on (class,
+    /// replacing, replaced, file, error): a `static` statement may yet
+    /// give the class its own method, which takes the pair away (the
+    /// class says what runs, as the rule asks). The flush reports those
+    /// whose pair the include pairs still hold once the statements ran
+    /// (`flush_override_word_errors`). Within one check.
+    #[serde(skip)]
+    pub module_over_errors: Vec<(ClassId, MethodId, MethodId, u32, quarz_syntax::Diagnostic)>,
     /// What `static` statements changed in the world, in order (#717):
     /// pushed by the `StaticHost` hooks and the checker's conformance
     /// recheck, the only ways a compile-time run changes the world, and

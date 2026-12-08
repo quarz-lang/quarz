@@ -11587,10 +11587,11 @@ fn a_modules_method_over_a_superclass_is_told_at_the_include() {
     ok("module M\n  abstract def to_s -> String\n  def show -> String = \"<\" + to_s + \">\"\nend\nclass C\n  include M\n  def initialize; end\nend\nputs C.new.show.size > 3\n");
     ok("module M\n  abstract def hash -> Int\n  abstract def ==(other: Object) -> Bool\nend\nclass C\n  include M\n  def initialize; end\nend\nputs (C.new == C.new).to_s\n");
     // So `abstract override def` in a module claims a replacement there is
-    // not (in a class it re-abstracts the superclass's method, #687).
+    // not (in a class it re-abstracts the superclass's method, #687): the
+    // word is the mistake.
     err(
         "module M\n  abstract override def to_s -> String\nend\nclass C\n  include M\n  def initialize; end\nend\nputs 1\n",
-        "`override def to_s`, but `M` inherits no method `to_s` to replace",
+        "`abstract override def to_s`: an abstract requirement replaces nothing: write `abstract def to_s`",
     );
     // A module's method over another module's whose body runs for the
     // superclass's instances is (b)'s too (decided 2026-12-08): the module
@@ -11605,6 +11606,9 @@ fn a_modules_method_over_a_superclass_is_told_at_the_include() {
     ] {
         err_at(&format!("{mods}{src}"), "`include M` makes `M#x` replace `Mq#x`, which has a body", line);
     }
+    // The class's own method, written, makes the include legal: it says
+    // what runs (round two's hand-written counterpart of g6).
+    ok("module M\n  def x -> String = \"m\"\nend\nclass P\n  def x -> String = \"p\"\n  def initialize; end\nend\nclass K < P\n  include M\n  override def x -> String = \"k\"\nend\ndef f(p: P) -> String = p.x\nputs f(K.new)\n");
     // Not a module a conditional extension of the superclass includes
     // (it overrides nothing, #504 (e)), nor one the class itself includes
     // before it: there the class chose the order.

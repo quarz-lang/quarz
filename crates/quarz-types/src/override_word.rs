@@ -256,6 +256,20 @@ impl World {
     pub fn replaces_nothing_message(&self, m: MethodId) -> String {
         let mi = self.method(m);
         let inherited = self.inherited_of_name(m);
+        // (A module's abstract requirement replaces nothing, not even one
+        // of `Object`'s methods, which meets it: the word is the mistake.)
+        if inherited.is_empty()
+            && mi.is_abstract
+            && self.class(mi.owner).kind == crate::world::ClassKind::Module
+        {
+            // (Shown as written: `abstract override def ...`.)
+            let shown = self.shown_override_def(m);
+            return format!(
+                "`abstract {}: an abstract requirement replaces nothing: write `abstract def {}`",
+                &shown[1..],
+                mi.name
+            );
+        }
         if inherited.is_empty() {
             return format!(
                 "{}, but `{}` inherits no method `{}` to replace",

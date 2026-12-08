@@ -5065,6 +5065,16 @@ fn a_class_method_of_another_parameter_type_is_no_implementation() {
 }
 
 #[test]
+fn a_std_classs_own_include_is_not_checked_against_an_extension_of_object() {
+    // #1533 (ア), decided 2026-12-08: std's and dependency cogs' classes
+    // are out of (b)'s scope; their own includes are not checked again
+    // against the program's extensions. `Int`'s `Comparable#between?`
+    // stands over `Mq#between?`, which `extension Object` brings, as on
+    // main (round two's q02).
+    common::expect("module Mq\n  def between?(min: Int, max: Int) -> Bool = false\nend\nextension Object\n  include Mq\nend\ndef o(v: Object) -> Bool = v.between?(1, 9)\nputs o(5)\nputs o(\"s\")\nputs 5.between?(1, 9)\n", "true\nfalse\ntrue\n");
+}
+
+#[test]
 fn the_class_sides_include_pairs_reach_a_superclasss_modules() {
     // #733's piece 4 (approved 2026-11-16): the class side's include pairs
     // take the instance side's candidate set, a superclass's modules
