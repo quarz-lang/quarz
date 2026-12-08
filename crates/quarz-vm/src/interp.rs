@@ -4381,24 +4381,87 @@ impl Interp {
         })
     }
 
+    /// Whether range `r` covers `v`: `Range#===`, `include?`, `cover?`
+    /// and an `in` range pattern (#1413). `v` is compared through the
+    /// range's own bounds (`covered_order`), never by its own `<=>`; a
+    /// value the bounds cannot compare with is not covered.
     pub fn range_covers(&self, r: &RangeVal, v: &Value) -> Result<bool, Flow> {
         use std::cmp::Ordering;
+        // (An error of a `<=>` is "not covered", as before #1413.)
         if !r.lo.is_nil() {
-            match self.compare_with(&r.lo, v) {
-                Ok(Ordering::Greater) => return Ok(false),
-                Ok(_) => {}
-                Err(_) => return Ok(false),
+            match self.covered_order(&r.lo, v).unwrap_or(None) {
+                None | Some(Ordering::Greater) => return Ok(false),
+                Some(_) => {}
             }
         }
         if !r.hi.is_nil() {
-            match self.compare_with(v, &r.hi) {
-                Ok(Ordering::Greater) => return Ok(false),
-                Ok(Ordering::Equal) if r.exclusive => return Ok(false),
-                Ok(_) => {}
-                Err(_) => return Ok(false),
+            match self.covered_order(&r.hi, v).unwrap_or(None) {
+                None | Some(Ordering::Less) => return Ok(false),
+                Some(Ordering::Equal) if r.exclusive => return Ok(false),
+                Some(_) => {}
             }
         }
         Ok(true)
+    }
+
+    /// `bound <=> v` for a range test (`range_covers`), or `None` when the
+    /// bound's order does not take `v`: a built-in order of the two
+    /// (`native_order`), arrays pairwise by these rules, the bound's `<=>`
+    /// when it is a native's (which takes any value: an error is "not
+    /// covered"), otherwise the bound's `<=>` when `v` is of the class its
+    /// `Comparable` compares with (`RtWorld::compares_with`, which the
+    /// lowering ships for every `Comparable` class; a class without an
+    /// entry is an internal error). The bound is always the receiver, on
+    /// the upper end too, where main sent `v <=> hi` (the agreed plan:
+    /// never the tested value's `<=>`).
+    fn covered_order(&self, bound: &Value, v: &Value) -> Result<Option<std::cmp::Ordering>, Flow> {
+        use std::cmp::Ordering;
+        if crate::sched::stack_exhausted() {
+            return Err(self.too_deep("compare"));
+        }
+        if let Some(o) = self.native_order(bound, v) {
+            return Ok(Some(o));
+        }
+        if let Value::Array(x) = bound {
+            let Value::Array(y) = v else { return Ok(None) };
+            for (p, q) in x.iter().zip(y.iter()) {
+                match self.covered_order(&p, &q)? {
+                    Some(Ordering::Equal) => {}
+                    o => return Ok(o),
+                }
+            }
+            return Ok(Some(x.len().cmp(&y.len())));
+        }
+        // (A native `<=>` takes any value, by value across the number
+        // classes, #888: it runs as before #1413. The class test is for a
+        // `<=>` written in Quarz, the program's or std's.)
+        let world = &self.program.world;
+        let cid = self.class_of(bound);
+        let Some(req) = self.req_cmp else {
+            panic!("internal error: a range bound's `<=>` with no requirement shipped");
+        };
+        let method = |id: MethodId| self.program.method(id);
+        check_gated_key(world, &method, cid, req, "<=>");
+        if self
+            .program
+            .method(self.resolve_dynamic(bound, req)?)
+            .native_key
+            .is_some()
+        {
+            return self.compare_with(bound, v).map(Some);
+        }
+        let mut ks = world.compares_with(cid).peekable();
+        if ks.peek().is_none() {
+            panic!(
+                "internal error: a range bound of `{}`, which has no `compares_with` entry",
+                world.class(cid).name
+            );
+        }
+        let vc = self.class_of(v);
+        if !ks.any(|k| world.class_is_a(vc, k)) {
+            return Ok(None);
+        }
+        self.compare_with(bound, v).map(Some)
     }
 
     // ----- conversions ---------------------------------------------------------------------------
@@ -4836,9 +4899,10 @@ impl Interp {
 
     /// `compare`: an object's order is its `Comparable#<=>`, by the
     /// requirement's id (`send_requirement`, #1333). Every caller's element
-    /// type is bounded by `Comparable` (the sorting natives, `range_covers`
-    /// for `Range[T <: Comparable[T]]`, #559): no `<=>` is looked up by
-    /// name.
+    /// type is bounded by `Comparable` (the sorting natives, and
+    /// `range_covers` through `covered_order`, which tests the value against
+    /// `RtWorld::compares_with` first, #559, #1413): no `<=>` is looked up
+    /// by name.
     pub(crate) fn compare_with(&self, a: &Value, b: &Value) -> Result<std::cmp::Ordering, Flow> {
         use std::cmp::Ordering;
         if crate::sched::stack_exhausted() {

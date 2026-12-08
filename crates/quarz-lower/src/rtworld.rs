@@ -682,6 +682,7 @@ fn declared_rest(
             s.sort_unstable();
             s
         },
+        compares_with: world.compares_with(),
         top,
         builtin,
         file_names: Vec::new(),

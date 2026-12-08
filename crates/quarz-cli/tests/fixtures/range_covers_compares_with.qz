@@ -1,0 +1,184 @@
+# A range test (`===`, `include?`, `cover?`, `member?`, `when`, an `in`
+# range pattern) compares the value through the range's own bounds, and
+# before a `<=>` of the program tests that the value is of the class the
+# bound's `Comparable` compares with (`RtWorld::compares_with`, #1413): a
+# value the bounds cannot compare with is not covered. Expected lines
+# follow from that rule.
+#
+# A native `<=>` (the built-in values') takes any value and runs as before
+# (numbers of different classes compare by value, #888); the class test is
+# only before a `<=>` written in Quarz.
+#
+# Axes: the route (C1 `include?`, C2 `===`, C3/C4 `Enumerable#include?`/
+# `member?` on a range, C5 `Object#===`, C7 `when`, C8 `in`; C6
+# `assert_includes` is in tests/run.rs, as std's `Test` needs its `static`
+# statements, which this harness does not run); the bound (a user class, a
+# generic class `Comparable` by a conditional extension, a class
+# `Comparable` with a module it includes (`Comparable[Ranked]`: any value of
+# the module is taken), a class `Comparable` with a union (any member's
+# value is taken), a built-in number
+# with `Int`, `Integer` and `Float` values, std's Quarz-written `Date`,
+# arrays of either); the value (of the bound's class,
+# of another class, `nil`, a class `Comparable` with the bound's class but
+# not the bound's); the range (closed, beginless, endless). Skipped: a
+# generic class's other instantiation (the class test does not see type
+# arguments: #1601, pinned in tests/run.rs), `Decimal` (its `require` is
+# std's tests' to cover; it is a `Date`-like Quarz `<=>`).
+class Ver
+  include Comparable[Ver]
+  @n: Int
+  def initialize(n: Int)
+    @n = n
+  end
+  def n -> Int = @n
+  def <=>(other: Ver) -> Int = @n <=> other.n
+end
+
+# Comparable with `Int`, but not an `Int`: no `Int` bound takes it.
+class Mine
+  include Comparable[Int]
+  def initialize; end
+  override def <=>(other: Int) -> Int = -1
+end
+
+# `Comparable` only by a conditional extension: its entry counts the
+# extension's include with the bound assumed.
+class G[T]
+  @v: T
+  def initialize(@v: T)
+  end
+  def v -> T = @v
+end
+
+extension G[T <: Int]
+  include Comparable[G[T]]
+  def <=>(other: G[T]) -> Int = @v <=> other.v
+end
+
+module Ranked
+  include Comparable[Ranked]
+  abstract def rank -> Int
+  def <=>(other: Ranked) -> Int = rank <=> other.rank
+end
+
+class Card
+  include Ranked
+  @r: Int
+  def initialize(@r: Int); end
+  def rank -> Int = @r
+end
+
+class Chip
+  include Ranked
+  def initialize; end
+  def rank -> Int = 2
+end
+
+def mk(n: Int) -> Ranked = Card.new(n)
+
+def ranked(s: Object) -> String
+  case s
+  when mk(1)..mk(5) then "in"
+  else "out"
+  end
+end
+
+class UA
+  include Comparable[UA | UB]
+  @n: Int
+  def initialize(@n: Int); end
+  def n -> Int = @n
+  def <=>(other: UA | UB) -> Int = @n <=> other.n
+end
+
+class UB
+  include Comparable[UA | UB]
+  @n: Int
+  def initialize(@n: Int); end
+  def n -> Int = @n
+  def <=>(other: UA | UB) -> Int = @n <=> other.n
+end
+
+def mixed(x: Int | Integer) -> String
+  case x
+  in 1..10 then "small"
+  else "big"
+  end
+end
+
+def c7(s: Object) -> String
+  case s
+  when Ver.new(1)..Ver.new(5) then "taken"
+  else "not"
+  end
+end
+
+def c8(s: Object) -> String
+  case s
+  in ..5 then "num #{(s + 1).inspect}"
+  else "other"
+  end
+end
+
+def c8n(x: Int?) -> String
+  case x
+  in ..5 then "taken"
+  else "not"
+  end
+end
+
+NEW_YEAR = Date.new(2026, 1, 1)
+
+def c8d(s: Object) -> String
+  case s
+  in ..NEW_YEAR then "early"
+  else "other"
+  end
+end
+
+r = Ver.new(1)..Ver.new(5)
+e: Enumerable[Ver] = r
+pat: Object = r
+x: Object = "x"
+none: Object = nil
+v3: Object = Ver.new(3)
+puts "C1 #{r.include?(Ver.new(2))} #{r.include?(Ver.new(6))} #{r.cover?(Ver.new(5))}"
+puts "C2 #{r === Ver.new(1)} #{(Ver.new(1)...Ver.new(5)) === Ver.new(5)}"
+puts "C3 #{e.include?(Ver.new(2))} #{e.include?(Ver.new(0))}"
+puts "C4 #{e.member?(Ver.new(4))} #{e.member?(Ver.new(7))}"
+puts "C5 #{pat === x} #{pat === v3} #{pat === none}"
+puts "C7 #{c7(Ver.new(3))} #{c7("x")} #{c7(Ver.new(9))} #{c7(nil)}"
+puts "C8 #{c8(3)} #{c8(3.5)} #{c8(Mine.new)} #{c8(7)} #{c8("x")}"
+puts "C8 nil #{c8n(nil)} #{c8n(4)} #{c8n(7)}"
+puts "C8 Date #{c8d(Date.new(2025, 6, 1))} #{c8d(5)} #{c8d(x)}"
+b5 = ..5
+puts "beginless #{b5 === none} #{b5 === v3} #{b5 === x} #{b5.include?(2)}"
+puts "beginless Ver #{(..Ver.new(5)).include?(Ver.new(1))} #{(..Ver.new(5)) === x}"
+puts "endless Ver #{(Ver.new(5)..).include?(Ver.new(1))} #{(Ver.new(5)..) === Ver.new(8)} #{(Ver.new(5)..) === none}"
+dr = Date.new(2026, 1, 1)..Date.new(2026, 12, 31)
+dp: Object = dr
+puts "Date #{dr.include?(Date.new(2026, 6, 1))} #{dp === x} #{dp === v3} #{dp === Date.new(2027, 1, 1)}"
+ar = [1, "a"]..[2, "b"]
+ap: Object = ar
+puts "Array #{ar === [1, "c"]} #{ap === [1, 2]} #{ap === x} #{ap === [2]}"
+vr = [Ver.new(1)]..[Ver.new(5)]
+vp: Object = vr
+puts "Array Ver #{vr === [Ver.new(3)]} #{vp === ["x"]} #{vp === [Ver.new(9)]}"
+puts "numbers #{(1..5).include?(3.5)} #{(1.0..2.0) === 1} #{("a".."c") === :b} #{(1..5) === Mine.new}"
+gr = G.new(1)..G.new(3)
+gp: Object = gr
+puts "conditional #{gr.include?(G.new(2))} #{gr === G.new(5)} #{gp === x} #{gp === v3}"
+big: Object = 5.to_integer
+ir = 1.to_integer..10.to_integer
+puts "Integer #{(1..10) === big} #{(1.5..10.5) === big} #{ir === 5} #{ir === 5.5} #{ir === x}"
+puts "Integer in #{mixed(5.to_integer)} #{mixed(3)} #{mixed(50.to_integer)}"
+mr = mk(1)..mk(5)
+mrp: Object = mr
+puts "module #{mr.include?(mk(3))} #{mr === mk(9)} #{mr === Chip.new} #{mrp === x} #{ranked(mk(2))} #{ranked(Chip.new)} #{ranked(v3)}"
+mar = [mk(1)]..[mk(5)]
+puts "module Array #{mar === [mk(3)]} #{mar === [mk(7)]}"
+ua: UA | UB = UA.new(1)
+ub: UA | UB = UB.new(5)
+ur: Range[UA | UB] = ua..ub
+urp: Object = ur
+puts "union #{ur === UB.new(3)} #{ur === UA.new(3)} #{ur === UB.new(9)} #{urp === x} #{urp === v3}"

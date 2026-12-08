@@ -1318,6 +1318,7 @@ impl Lowerer {
             w.witness_rows = kept.rt.witness_rows.clone();
             w.class_override_rows = kept.rt.class_override_rows.clone();
             w.json_serializable = kept.rt.json_serializable.clone();
+            w.compares_with = kept.rt.compares_with.clone();
             rtworld::fill_classes(w, world, self, Some(&dirty));
             rtworld::fill_rest(w, world, self, file_names.clone());
         }
@@ -2263,7 +2264,7 @@ fn first_difference(fresh: &RtWorld, kept: &RtWorld) -> Option<String> {
             ));
         }
     }
-    let tables: [(&str, bool); 14] = [
+    let tables: [(&str, bool); 15] = [
         ("consts", fresh.consts == kept.consts),
         ("extensions", fresh.extensions == kept.extensions),
         (
@@ -2296,6 +2297,7 @@ fn first_difference(fresh: &RtWorld, kept: &RtWorld) -> Option<String> {
             "json_serializable",
             fresh.json_serializable == kept.json_serializable,
         ),
+        ("compares_with", fresh.compares_with == kept.compares_with),
         ("top", fresh.top == kept.top),
         ("builtin", fresh.builtin == kept.builtin),
         (

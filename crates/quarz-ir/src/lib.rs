@@ -2461,6 +2461,16 @@ pub struct RtWorld {
     /// test answers exactly.
     #[serde(default)]
     pub json_serializable: Vec<ClassId>,
+    /// (class, a class or module its `Comparable[T]`'s `T` is; a row per
+    /// one, a union's members each):
+    /// `quarz_types::World::compares_with`, sorted (#1413). A range test
+    /// reads it before it sends a `<=>` of the program to a value: a value
+    /// that is not of the entry's class is not covered. A class whose
+    /// `<=>` would be sent without an entry is an internal error. The
+    /// class only: another instantiation of a generic class passes
+    /// (#1601, `World::compares_with_of`).
+    #[serde(default)]
+    pub compares_with: Vec<(ClassId, ClassId)>,
     /// Top-level classes and modules by name.
     #[serde(serialize_with = "sorted")]
     pub top: HashMap<String, ClassId>,
@@ -2895,6 +2905,15 @@ impl RtWorld {
             }
         }
         None
+    }
+
+    /// The classes and modules class `cid`'s `Comparable` compares with
+    /// (its rows of `compares_with`; none for a class without).
+    pub fn compares_with(&self, cid: ClassId) -> impl Iterator<Item = ClassId> + '_ {
+        let from = self.compares_with.partition_point(|e| e.0 < cid);
+        (self.compares_with[from..].iter())
+            .take_while(move |e| e.0 == cid)
+            .map(|e| e.1)
     }
 
     /// Whether (class `cid`, method `mid`) is a key of `override_rows`
