@@ -1382,6 +1382,8 @@ pub struct ReplSnapshot {
     refused_ctors: Vec<(ClassId, Option<MethodId>, String)>,
     runtime_tests: Vec<RuntimeTest>,
     repl_test_marks: (usize, usize, usize),
+    range_bounds: Vec<RangeBoundAnswer>,
+    repl_bound_mark: usize,
 }
 
 /// Where a declaration that makes a run-time test unanswerable is reported
@@ -1405,6 +1407,15 @@ struct RuntimeTest {
     rt: Type,
     target: Type,
     op: String,
+    place: String,
+}
+
+/// A range's bound the checker accepted as holding no `nil` (#1428), for
+/// the REPL to ask again when a later input declares an extension: its
+/// type and where it is.
+#[derive(Clone, Debug)]
+struct RangeBoundAnswer {
+    ty: Type,
     place: String,
 }
 
@@ -1635,6 +1646,11 @@ pub struct Checker {
     runtime_tests: Vec<RuntimeTest>,
     /// The REPL's tests, classes and extensions before the current input.
     repl_test_marks: (usize, usize, usize),
+    /// The range bounds accepted so far as holding no `nil`, for the REPL:
+    /// a later input that lets `nil` meet one is refused there (#1428).
+    range_bounds: Vec<RangeBoundAnswer>,
+    /// How many of `range_bounds` the inputs before the current one made.
+    repl_bound_mark: usize,
     /// `check_constructor` for `Self.new` (`check_self_new`): an abstract
     /// class may be built, the receiver's class being concrete.
     constructing_self: bool,
@@ -1816,6 +1832,8 @@ impl Checker {
             refused_ctors: Vec::new(),
             runtime_tests: Vec::new(),
             repl_test_marks: (0, 0, 0),
+            range_bounds: Vec::new(),
+            repl_bound_mark: 0,
             constructing_self: false,
             abstract_receivers: Vec::new(),
             abstract_type_args: Vec::new(),
@@ -3641,7 +3659,7 @@ impl Checker {
         self.check_inherited_constructors_from(marks, &again);
         self.check_abstract_receivers();
         self.check_abstract_type_args();
-        self.recheck_runtime_tests();
+        self.recheck_earlier_answers();
         self.repl_ctor_marks = (
             self.self_news.len(),
             self.world.classes.len(),
@@ -3670,6 +3688,8 @@ impl Checker {
             refused_ctors: self.refused_ctors.clone(),
             runtime_tests: self.runtime_tests.clone(),
             repl_test_marks: self.repl_test_marks,
+            range_bounds: self.range_bounds.clone(),
+            repl_bound_mark: self.repl_bound_mark,
         }
     }
 
@@ -3692,6 +3712,8 @@ impl Checker {
         self.refused_ctors = s.refused_ctors;
         self.runtime_tests = s.runtime_tests;
         self.repl_test_marks = s.repl_test_marks;
+        self.range_bounds = s.range_bounds;
+        self.repl_bound_mark = s.repl_bound_mark;
         self.quoted_seen.clear();
         self.quoted_conflicts.clear();
         self.safe_nav_never.clear();
@@ -6085,7 +6107,11 @@ impl Checker {
                 }
                 (self.resolve(t).without_nil(self.world.builtin.nil), true)
             }
-            Some(false) | None => (t.clone(), false),
+            Some(false) => {
+                self.record_range_bound(&seen);
+                (t.clone(), false)
+            }
+            None => (t.clone(), false),
         }
     }
 
@@ -16297,10 +16323,48 @@ impl Checker {
         });
     }
 
-    /// In the REPL, after an input: the earlier inputs' accepted tests that
-    /// its classes or extensions make unanswerable are refused at those
-    /// declarations (#515, (A)).
-    fn recheck_runtime_tests(&mut self) {
+    /// In the REPL, a range's bound accepted as holding no `nil` (every
+    /// such answer: whether a later declaration can change it is
+    /// `may_be_nil`'s to say, asked again, #1428).
+    fn record_range_bound(&mut self, seen: &Type) {
+        if self.repl_env.is_none() && self.repl_unit.is_none() {
+            return;
+        }
+        let ty = self.resolve(seen);
+        let place = self.test_place();
+        self.range_bounds.push(RangeBoundAnswer { ty, place });
+    }
+
+    /// In the REPL, after an input: the earlier inputs' answers its
+    /// declarations change are refused there. A run-time test they make
+    /// unanswerable at those declarations (#515, (A)); a range's bound
+    /// they let `nil` meet (`may_be_nil`, #1428), at this input's
+    /// extension, naming the first such bound.
+    fn recheck_earlier_answers(&mut self) {
+        let exts = self.repl_test_marks.2;
+        let bounds: Vec<RangeBoundAnswer> =
+            self.range_bounds[..self.repl_bound_mark.min(self.range_bounds.len())].to_vec();
+        for b in &bounds {
+            if self.may_be_nil(&b.ty) == Some(true) {
+                let nil = self.world.builtin.nil;
+                let culprit = (self.world.extensions.iter().skip(exts))
+                    .find(|e| e.target == nil)
+                    .map(|e| (e.file, e.span));
+                let tname = self.name(&b.ty);
+                let text = format!(
+                    "this extension lets `nil` be a `{tname}`, which an earlier input's range bound ({}) relied on not holding: a range's bound is typed without `nil`",
+                    b.place
+                );
+                match culprit {
+                    Some((file, span)) => {
+                        self.diagnostics.push((file, Diagnostic::error(text, span)))
+                    }
+                    None => self.error(text, Span::empty(0)),
+                }
+                break;
+            }
+        }
+        self.repl_bound_mark = self.range_bounds.len();
         let (tests, classes, exts) = self.repl_test_marks;
         let earlier: Vec<RuntimeTest> =
             self.runtime_tests[..tests.min(self.runtime_tests.len())].to_vec();

@@ -60,6 +60,118 @@ fn a_constant_first_reached_from_a_block_keeps_its_refusal() {
     );
 }
 
+/// #1428, decided (a): a later input whose extension lets `nil` meet a
+/// range bound an earlier input was accepted with (`may_be_nil`) is
+/// refused at that extension, naming the first such bound; the earlier
+/// inputs still run. A bound typed by a type parameter is read by the
+/// declared view (#1418's approximation, as in a file): accepted, with
+/// `MakeRange`'s guard at run time.
+#[test]
+fn an_extension_letting_nil_meet_an_earlier_range_bound_is_refused() {
+    let module = [
+        "module M",
+        "  include Comparable[M]",
+        "  include Shareable",
+        "  def <=>(other: M) -> Int = 0",
+        "end",
+        "data K = ()",
+        "extension K",
+        "  include M",
+        "end",
+        "def mk -> M = K.new",
+    ];
+    let nil_m = ["extension Nil", "  include M", "end"];
+    let refused = |out: &[String]| {
+        out.iter()
+            .any(|l| l.starts_with("error:") && l.contains("this extension lets `nil` be a `M`"))
+    };
+    let session = |earlier: &[&str], after: &[&str]| {
+        let mut lines: Vec<&str> = module.to_vec();
+        lines.extend_from_slice(earlier);
+        lines.extend_from_slice(&nil_m);
+        lines.extend_from_slice(after);
+        values(&lines).0
+    };
+    // A function's range (2), a class's method (4), a block's body (7).
+    for earlier in [
+        &["def g(a: M, b: M) -> Range[M] = a..b"][..],
+        &[
+            "class Bx",
+            "  def initialize(@a: M, @b: M); end",
+            "  def r -> Range[M] = @a..@b",
+            "end",
+        ][..],
+        &["def k(a: M, b: M) -> Array[Range[M]] = [1].map { |_| a..b }"][..],
+    ] {
+        let out = session(earlier, &[]);
+        assert!(refused(&out), "{earlier:?}: {out:?}");
+    }
+    // A range pattern's bound (3).
+    let out = session(
+        &[
+            "LIM = mk",
+            "def h(x: Object) -> String",
+            "  case x",
+            "  in ..LIM then \"a\"",
+            "  else \"b\"",
+            "  end",
+            "end",
+        ],
+        &[],
+    );
+    assert!(refused(&out), "{out:?}");
+    // Two earlier inputs (8): the first is named; both still run.
+    let out = session(
+        &[
+            "def f1(a: M, b: M) -> Range[M] = a..b",
+            "def f2(a: M, b: M) -> Range[M] = a..b",
+        ],
+        &["f1(mk, mk).class", "f2(mk, mk).class"],
+    );
+    let at = out
+        .iter()
+        .position(|l| refused(std::slice::from_ref(l)))
+        .expect("refused");
+    assert!(out[at].contains("(the function `f1`)"), "{out:?}");
+    assert_eq!(&out[out.len() - 2..], ["=> Range", "=> Range"], "{out:?}");
+    // An extension that does not let `nil` meet the bound (5).
+    let mut lines: Vec<&str> = module.to_vec();
+    lines.extend([
+        "module Other",
+        "end",
+        "def g(a: M, b: M) -> Range[M] = a..b",
+        "extension Nil",
+        "  include Other",
+        "end",
+        "g(mk, mk).class",
+    ]);
+    let (out, _) = values(&lines);
+    assert!(!out.iter().any(|l| l.starts_with("error:")), "{out:?}");
+    assert_eq!(out.last().unwrap(), "=> Range", "{out:?}");
+    // The extension first (6): the range itself is refused, as in a file.
+    let mut lines: Vec<&str> = module.to_vec();
+    lines.extend(nil_m);
+    lines.push("def g(a: M, b: M) -> Range[M] = a..b");
+    let (out, _) = values(&lines);
+    assert!(
+        out.last()
+            .unwrap()
+            .contains("a range's bound may be `nil` here"),
+        "{out:?}"
+    );
+    // A type parameter's bound (1): accepted, as in a file (#1418).
+    let (out, _) = values(&[
+        "def f[T <: Comparable[T]](a: T, b: T) -> Range[T] = a..b",
+        "extension Nil",
+        "  include Comparable[Nil]",
+        "  def <=>(other: Nil) -> Int = 0",
+        "end",
+        "f(1, 2)",
+    ]);
+    assert_eq!(out.last().unwrap(), "=> 1..2", "{out:?}");
+    assert!(!out.iter().any(|l| l.starts_with("error:")), "{out:?}");
+}
+
 /// #1599, decided (a): an input that raises declares nothing. Its new
 /// variables are gone for later inputs ("undefined"), whatever it
 /// assigned before the raise; one it only reassigned keeps its earlier
