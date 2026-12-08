@@ -5841,9 +5841,13 @@ impl Checker {
             return None;
         }
         // (A type `nil` or a `Bool` may be a value of: `Object`, or a
-        // module they include, `Shareable`.)
+        // module they include, `Shareable`. `Nil` and `Bool` themselves are
+        // counted above, `has_nil` and `has_bool`.)
         if t.members().iter().any(|m| {
-            matches!(m, Type::Param(_) | Type::Var(_)) || self.may_hold_falsy(m) != (false, false)
+            let own = self.world.is_nil_type(m)
+                || matches!(m, Type::Class(id, _) if *id == self.world.builtin.bool_);
+            matches!(m, Type::Param(_) | Type::Var(_))
+                || (!own && self.may_hold_falsy(m) != (false, false))
         }) {
             return None;
         }
@@ -6000,7 +6004,14 @@ impl Checker {
 
     /// #1418: a range's bound (a literal's, or a range pattern's) is typed
     /// without `nil`, so that no range is open at both ends: an open end is
-    /// written by leaving the bound out. A bound whose type is not decided
+    /// written by leaving the bound out. This is the early error; what
+    /// holds it at run time is `MakeRange`'s guard (`Interp::op_make_range`
+    /// raises `TypeError` for a written bound that is `nil`). An
+    /// approximation: it accepts more than the exact rule, caught by that
+    /// guard, for a low bound whose type the high bound's check decides
+    /// (#1442). (A generic module type `Nil` includes through an
+    /// extension is refused, by `may_be_of`'s run-time view, #1441.) A
+    /// bound whose type is not decided
     /// yet (`may_be_nil` is `None`) is left to `check_range_bound`, which
     /// refuses a range whose bounds' type is not known where it is made.
     /// Returns the bound's type to use for the range's: without `nil` when
@@ -6042,7 +6053,10 @@ impl Checker {
                 "it is {0}, which has no bound: a range's must be `Comparable`, as `{0} <: Comparable[{0}]`",
                 self.name(&t)
             ),
-            Type::Param(_) => format!("it is {}, whose bounds admit `nil`", self.name(&t)),
+            Type::Param(_) => format!(
+                "it is {0}, whose bounds admit `nil`: bound it to exclude `nil`, as `{0} <: Comparable[{0}]`",
+                self.name(&t)
+            ),
             _ => format!("it is {}", self.name(&t)),
         };
         let text = if pattern {
@@ -9753,6 +9767,7 @@ impl Checker {
                     _ => None,
                 };
                 let mut refused = false;
+                let mut sides: Vec<Type> = Vec::new();
                 for side in [lo, hi].into_iter().flatten() {
                     let st = self.check_expr(side, elem_expected.as_ref());
                     // (A bound is typed without `nil`, #1418: a refused
@@ -9760,6 +9775,7 @@ impl Checker {
                     let (st2, no) =
                         self.check_range_bound_nil(side, false, side.span, &st, !refused);
                     refused |= no;
+                    sides.push(self.resolve(&st2));
                     t = self.join(&t, &st2);
                 }
                 if t.is_nothing() {
@@ -9773,7 +9789,14 @@ impl Checker {
                     };
                 }
                 let range = Type::Class(self.world.builtin.range, vec![t.clone()]);
-                if !refused {
+                // (A refused bound's other errors are its own; but bounds of
+                // two different types, `n..s` with `n: Int?, s: String`,
+                // are an error of their own, which the nil one must not
+                // hide.)
+                let mixed = sides.len() == 2
+                    && sides[0] != sides[1]
+                    && !sides.iter().any(|t| t.is_nothing() || t.has_vars());
+                if !refused || mixed {
                     self.check_range_bound(&t, expr.span);
                 }
                 range

@@ -6110,8 +6110,9 @@ end
 # `(1..).first(n)` work.
 #
 # An open end is written by leaving the bound out (`1..`, `..5`): a
-# bound whose type may be `nil` is a compile-time error, so no range is
-# open at both ends, and [#begin] and [#end] are `nil` only for the end
+# bound whose type may be `nil` is a compile-time error, and a written
+# bound that is `nil` when the range is made raises [TypeError], so no
+# range is open at both ends, and [#begin] and [#end] are `nil` only for the end
 # left out.
 #
 # A range whose start comes after its end is empty: `3..1`, and a

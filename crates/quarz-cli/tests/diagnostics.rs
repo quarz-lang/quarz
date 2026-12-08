@@ -981,6 +981,15 @@ fn a_range_pattern_needs_a_bound() {
         );
         assert_eq!(out.matches("error:").count(), 1, "{bound}: {out}");
     }
+    // A string with interpolation, on either side: no literal, one error
+    // each (a pattern inside it could bind, as `"#{(e in Int => z)}"`).
+    let out = common::diagnostics("def w(s: String, n: Int) -> Int\n  case s\n  in \"a\"..\"a#{n}\" then 1\n  in \"b#{n}\".. then 2\n  else 0\n  end\nend\n").join("\n");
+    assert_eq!(
+        out.matches("error: a range pattern's bound is a literal (a number, a string, a symbol) or a constant").count(),
+        2,
+        "{out}"
+    );
+    assert_eq!(out.matches("error:").count(), 2, "{out}");
     // A constant path, as before `..` (`::MAX` and `M::MAX`, #1427).
     let out = common::diagnostics("module M\n  MAX = 9\nend\nMAX = 9\ndef w(s: Int) -> Int\n  case s\n  in ..::MAX then 1\n  in ..M::MAX then 2\n  else 0\n  end\nend\n").join("\n");
     assert!(!out.contains("error:"), "{out}");

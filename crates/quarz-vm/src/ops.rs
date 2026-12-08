@@ -798,10 +798,26 @@ impl Interp {
         lo: Option<Reg>,
         hi: Option<Reg>,
         exclusive: bool,
-    ) {
-        let lo = lo.map(|r| regs[r as usize].clone()).unwrap_or(Value::Nil);
-        let hi = hi.map(|r| regs[r as usize].clone()).unwrap_or(Value::Nil);
+    ) -> Result<(), Flow> {
+        // A written bound is never `nil` (decided 2026-12-04, #1418): an
+        // open end is a bound left out, so no range is open at an end it
+        // wrote, nor at both. The checker refuses a bound whose type may be
+        // `nil`; this holds whatever it misses, interpreted and compiled
+        // (compiled code calls this), and is never skipped.
+        let bound = |r: Option<Reg>| -> Result<Value, Flow> {
+            match r {
+                Some(r) => match &regs[r as usize] {
+                    Value::Nil => Err(self
+                        .err_type("a range's bound is nil: leave the bound out for an open end")),
+                    v => Ok(v.clone()),
+                },
+                None => Ok(Value::Nil),
+            }
+        };
+        let lo = bound(lo)?;
+        let hi = bound(hi)?;
         regs[dst as usize] = Value::Range(Rc::new(RangeVal { lo, hi, exclusive }));
+        Ok(())
     }
 
     pub fn op_make_regexp(

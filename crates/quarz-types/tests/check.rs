@@ -9753,8 +9753,9 @@ fn alternatives_bind_no_names_and_objects_have_no_rest() {
         "data P = (a: Int, b: Int)\ndef g5(p: P) -> Int\n  case p\n  in {a: 1, **r} then r.size\n  else -1\n  end\nend",
         "on a `data` value: an object has no rest of keys",
     );
-    // Nor is a range's bound.
-    ok("def k(v: String, w: Array[Int]) -> Bool\n  v in \"a\" | \"a\"..\"#{w.map { |e| (e in Int => z) ? z : 0 }.sum}\"\nend");
+    // (Nor was a range's bound, `"a".."#{... (e in Int => z) ...}"`: a
+    // bound is now a literal or a constant, #1418, so an interpolated one
+    // is a parse error: quarz-cli's `a_range_pattern_needs_a_bound`.)
     // An expression in a pin is no part of the alternative.
     ok("def f(v: Int, w: Array[Int]) -> Bool\n  v in 0 | ^(case w\n             in [y] then y\n             else 1\n             end)\nend");
 }
@@ -10978,6 +10979,30 @@ fn a_range_bound_is_typed_without_nil() {
             "{src:?}: {errs:?}"
         );
     }
+    // #1441: a generic module type `Nil` includes through an extension
+    // may be `nil` (a negative judgment, `World::may_be_of`, #1455's
+    // decision (n)): a method's parameter, a class's parameter and the
+    // module's `self` are refused. (A range pattern's bound of that type
+    // cannot be written: it is a constant, and `M[Nil]` is not
+    // shareable.)
+    let m_nil = "module M[T]\n  include Comparable[M[T]]\nend\nextension Nil\n  include M[Nil]\n  def <=>(o: M[Nil]) -> Int = 0\nend\ndef mnil -> M[Nil] = nil\n";
+    for (rest, text) in [
+        (
+            "def g1[T](a: M[T], b: M[T]) -> String = (a..b).inspect\n",
+            refused,
+        ),
+        (
+            "class Bx[T]\n  def mk(a: M[T], b: M[T]) -> Range[M[T]] = a..b\nend\n",
+            refused,
+        ),
+    ] {
+        err(&format!("{m_nil}{rest}"), text);
+    }
+    // (The module's `self`, in the module itself.)
+    err(
+        "module M[T]\n  include Comparable[M[T]]\n  def span -> String = (self..self).inspect\nend\nextension Nil\n  include M[Nil]\n  def <=>(o: M[Nil]) -> Int = 0\nend\n",
+        refused,
+    );
     // A type parameter bounded by another one follows it (`U <: T`): no
     // `nil` through `T <: Comparable[T]`, `nil` through `T <: Int?` and an
     // unbounded `T`, along a chain.
@@ -10994,11 +11019,11 @@ fn a_range_bound_is_typed_without_nil() {
     );
     err(
         "def h[T <: Int?, U <: T](a: U, b: U) -> String = (a..b).to_s\n",
-        "(it is U, whose bounds admit `nil`)",
+        "(it is U, whose bounds admit `nil`: ",
     );
     err(
         "def h[T, U <: T](a: U, b: U) -> String = (a..b).to_s\n",
-        "(it is U, whose bounds admit `nil`)",
+        "(it is U, whose bounds admit `nil`: ",
     );
     // v19: a refused all-`nil` range leaves its element to a later use, so
     // a later assignment adds no error of its own.
@@ -11007,12 +11032,6 @@ fn a_range_bound_is_typed_without_nil() {
     assert!(
         errs.iter().all(|e| e.contains("bound may be `nil`")),
         "{errs:?}"
-    );
-    // #1411: `in nil..5` is the pattern `nil` followed by a body `..5`
-    // (the parser's split, its own issue): pinned as it is today.
-    err(
-        "def w(s: Int) -> Int\n  case s\n  in nil..5\n    1\n  else\n    0\n  end\nend\n",
-        "compares `Nil` with the subject",
     );
 }
 

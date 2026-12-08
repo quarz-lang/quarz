@@ -1,0 +1,30 @@
+# A written range bound that is `nil` when the range is made raises
+# `TypeError` (decided 2026-12-04, #1418), interpreted and compiled,
+# whatever the checker accepted: the route here passes the static rule
+# (its approximation, #1442), and the run time refuses the range instead
+# of making one open at an end it wrote.
+#
+# A low bound decided by the high bound's check (#1442).
+def v1 -> String
+  xs = []
+  (xs.first?..xs.push(3)[0]).inspect
+end
+def v1_exclusive -> String
+  xs = []
+  (xs.first?...xs.push(3)[0]).inspect
+end
+def report(name: String, &b: () -> String)
+  begin
+    puts "#{name}: made #{b.call}"
+  rescue TypeError => e
+    puts "#{name}: #{e.message}"
+  end
+end
+report("v1") { v1 }
+report("v1 exclusive") { v1_exclusive }
+# A bound that is not `nil` makes its range as before.
+class Span[T <: Comparable[T]]
+  def initialize; end
+  def mk(a: T, b: T) -> Range[T] = a..b
+end
+report("ok") { (1..3).inspect + " " + (..3).inspect + " " + (1...).inspect + " " + Span[Int].new.mk(1, 2).inspect }
