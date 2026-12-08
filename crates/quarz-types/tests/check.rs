@@ -4294,7 +4294,7 @@ fn no_field_is_assigned_once_the_object_may_have_left_initialize() {
 
 #[test]
 fn initialize_reads_what_the_checker_recorded_of_its_object() {
-    // #1518's rebuild: `InitCheck` reads three records the checker
+    // #1518's rebuild: `initialize`'s check reads three records the checker
     // decides (`Output::blocks_run_later`, `lexical_self_uses`,
     // `closures_using_self`), not a second computation of its own.
     let left = "field `@x` is assigned after the object may have left `initialize`";

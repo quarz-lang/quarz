@@ -1390,6 +1390,7 @@ pub struct ReplSnapshot {
     repl_env: Option<Env>,
     static_done: Vec<bool>,
     defaults_checked: HashSet<ClassId>,
+    default_uses: HashMap<ClassId, Vec<(String, Span)>>,
     init_checked: HashSet<ClassId>,
     file_mains: Vec<Option<ClassId>>,
     self_news: Vec<SelfNew>,
@@ -1592,6 +1593,10 @@ pub struct Checker {
     union_block_calls: usize,
     /// Classes whose field defaults have been checked.
     defaults_checked: HashSet<ClassId>,
+    /// The errors of a class's field defaults that use the object or
+    /// read a field not set yet (#1560), reported with its required
+    /// fields (`check_default_uses`).
+    default_uses: HashMap<ClassId, Vec<(String, Span)>>,
     /// Classes checked for required fields without an `initialize`.
     init_checked: HashSet<ClassId>,
     /// Integer literals kept `Int` even where a `Float` is expected: the
@@ -1820,6 +1825,7 @@ impl Checker {
             self_uses: Vec::new(),
             union_block_calls: 0,
             defaults_checked: HashSet::default(),
+            default_uses: HashMap::default(),
             init_checked: HashSet::default(),
             int_literals: Default::default(),
             coerce_depth: 0,
@@ -3231,7 +3237,7 @@ impl Checker {
         }
     }
 
-    /// The blocks given to `super` that use the object (`InitCheck`): an
+    /// The blocks given to `super` that use the object: an
     /// error at each, with a note at its first use.
     fn report_super_uses(&mut self, uses: Vec<(Span, Span)>) {
         let file = self.env.file;
@@ -3248,7 +3254,7 @@ impl Checker {
     }
 
     /// The errors of fields assigned after the object may have left
-    /// `what` (`InitCheck::left`), each with a note at the place it may
+    /// `what` (the leave rule, #1550), each with a note at the place it may
     /// have left and the ways out.
     fn report_left(&mut self, owner: ClassId, left: Vec<crate::init::LeftError>, what: &str) {
         use crate::init::Leave;
@@ -3332,40 +3338,17 @@ impl Checker {
         call_id: NodeId,
         block: &Block,
         bound: ClassId,
-        init_new: Option<InitScope>,
+        scope: InitScope,
     ) {
         let (required, _) = self.required_fields(bound);
-        let own = std::collections::BTreeSet::new();
-        // (Definite assignment; the leave rule is checked in the flow
-        // state, #1550.)
-        let (errors, usable_after, usable_on_entry) = {
-            let calls = |id: NodeId| self.out.calls.get(&id).cloned();
-            let world = &self.world;
-            let uses_self = |mid: MethodId| !world.takes_no_self(mid);
-            let diverges = |mid: MethodId| world.method(mid).ret.is_nothing();
-            let mut c = crate::init::InitCheck::new(&required, &own, &calls, &uses_self, &diverges);
-            c.lifted_block(&block.body, block.span);
-            (c.errors, c.usable_after, c.usable_on_entry)
-        };
-        if let Some(new) = &init_new {
-            let label = format!(
-                "the block given to `def_initialize` ({})",
-                self.world.class(bound).name
-            );
-            self.init_oracle(
-                &label,
-                block.span,
-                &errors,
-                &usable_after,
-                usable_on_entry,
-                new,
-            );
+        let mut seen = HashSet::default();
+        for (msg, span, _) in scope.errors {
+            if seen.insert((msg.clone(), span)) {
+                self.error(msg, span);
+            }
         }
-        for (msg, span, _) in errors {
-            self.error(msg, span);
-        }
-        self.out.usable_after.extend(usable_after);
-        if usable_on_entry {
+        self.out.usable_after.extend(scope.usable_after);
+        if scope.usable_on_entry {
             self.out.usable_on_entry.insert(SelfOwner::Block(call_id));
         }
         for (f, _) in self.world.all_fields(bound) {
@@ -3459,53 +3442,11 @@ impl Checker {
     /// inherited ones first): one may not use the object, or read a
     /// field that is not set yet.
     fn check_default_uses(&mut self, cid: ClassId) {
-        let fields: Vec<FieldInfo> = self
-            .world
-            .all_fields(cid)
-            .into_iter()
-            .map(|(f, _)| f)
-            .collect();
-        if self
-            .world
-            .class(cid)
-            .fields
-            .iter()
-            .all(|f| f.default.is_none())
-        {
-            return;
-        }
-        let all: std::collections::BTreeSet<String> =
-            fields.iter().map(|f| f.name.clone()).collect();
-        let own: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-        let mut errors = Vec::new();
-        {
-            let calls = |id: NodeId| self.out.calls.get(&id).cloned();
-            let world = &self.world;
-            let uses_self = |mid: MethodId| !world.takes_no_self(mid);
-            let diverges = |mid: MethodId| world.method(mid).ret.is_nothing();
-            let mut set: Vec<String> = Vec::new();
-            for f in &fields {
-                if let Some(d) = &f.default {
-                    if self
-                        .world
-                        .class(cid)
-                        .fields
-                        .iter()
-                        .any(|g| g.name == f.name)
-                    {
-                        let mut c =
-                            crate::init::InitCheck::new(&all, &own, &calls, &uses_self, &diverges);
-                        c.default(d, &set);
-                        errors.extend(c.errors);
-                    }
-                    set.push(f.name.clone());
-                }
-            }
-        }
-        // In the class's own file, not the unit being checked (a required
+        // (Checked with the defaults, in the flow state, #1560.) In the
+        // class's own file, not the unit being checked (a required
         // standard library's, #405).
         let file = self.world.class(cid).file;
-        for (msg, span, _) in errors {
+        for (msg, span) in self.default_uses.remove(&cid).unwrap_or_default() {
             self.error_in(file, msg, span);
         }
     }
@@ -3579,22 +3520,12 @@ impl Checker {
                 self.env.init = Some(scope);
                 self.env.init_st = Some(before.iter().cloned().collect());
                 let t = self.check_expr(d, Some(&f.ty));
-                let new = self.env.init.take().unwrap();
-                if std::env::var_os("QUARZ_INIT_ORACLE").is_some() {
-                    let own = std::collections::BTreeSet::new();
-                    let old = {
-                        let calls = |id: NodeId| self.out.calls.get(&id).cloned();
-                        let world = &self.world;
-                        let uses_self = |mid: MethodId| !world.takes_no_self(mid);
-                        let diverges = |mid: MethodId| world.method(mid).ret.is_nothing();
-                        let mut c = crate::init::InitCheck::new(
-                            &every, &own, &calls, &uses_self, &diverges,
-                        );
-                        c.default(d, &before);
-                        c.errors
-                    };
-                    let label = format!("{}@{} default", class.name, f.name);
-                    self.init_oracle(&label, d.span, &old, &[], false, &new);
+                let scope = self.env.init.take().unwrap();
+                let uses = self.default_uses.entry(cid).or_default();
+                for (msg, span, _) in scope.errors {
+                    if !uses.iter().any(|(m, s)| *m == msg && *s == span) {
+                        uses.push((msg, span));
+                    }
                 }
                 if !self.coerce(&t, &f.ty) {
                     self.error(
@@ -3739,6 +3670,7 @@ impl Checker {
             repl_env: self.repl_env.clone(),
             static_done: self.static_done.clone(),
             defaults_checked: self.defaults_checked.clone(),
+            default_uses: self.default_uses.clone(),
             init_checked: self.init_checked.clone(),
             file_mains: self.world.file_mains.clone(),
             self_news: self.self_news.clone(),
@@ -3762,6 +3694,7 @@ impl Checker {
         self.static_done = s.static_done;
         self.defaults_checked = s.defaults_checked;
         self.init_checked = s.init_checked;
+        self.default_uses = s.default_uses;
         self.world.file_mains = s.file_mains;
         self.self_news = s.self_news;
         self.generated_news = s.generated_news;
@@ -5390,71 +5323,24 @@ impl Checker {
             }
             scope
         });
-        // `deinitialize`: its `super` once per path, as `initialize`'s
-        // (docs/01 §3), and nothing else to check there.
-        if info.name == "deinitialize" && !info.singleton {
-            let none = std::collections::BTreeSet::new();
-            let errors = {
-                let calls = |id: NodeId| self.out.calls.get(&id).cloned();
-                let uses_self = |_: MethodId| false;
-                let diverges = |mid: MethodId| self.world.method(mid).ret.is_nothing();
-                let mut c =
-                    crate::init::InitCheck::new(&none, &none, &calls, &uses_self, &diverges);
-                c.what = "deinitialize";
-                c.method(&[], &body, info.span);
-                c.errors
-            };
-            if let Some(new) = &init_new {
-                let label = format!("{}#deinitialize", self.world.class(owner).name);
-                self.init_oracle(&label, info.span, &errors, &[], false, new);
-            }
-            for (msg, span, _) in errors {
-                self.error(msg, span);
-            }
-        }
-        if self.env.in_initialize {
-            let (required, own) = self.required_fields(owner);
-            let params: Vec<(Option<&Expr>, Option<String>)> = info
-                .params
-                .iter()
-                .map(|p| (p.default.as_deref(), p.assigns_ivar.then(|| p.name.clone())))
-                .collect();
-            let errors = {
-                let calls = |id: NodeId| self.out.calls.get(&id).cloned();
-                let world = &self.world;
-                // Every method on `self` but a built-in `Kernel` function
-                // or a top-level `def` (which take no `self`; a method an
-                // `extension Kernel` adds does) may read the object's
-                // fields.
-                let uses_self = |mid: MethodId| !world.takes_no_self(mid);
-                let diverges = |mid: MethodId| world.method(mid).ret.is_nothing();
-                // (Definite assignment; the leave rule is checked in the
-                // flow state, #1550.)
-                let mut c =
-                    crate::init::InitCheck::new(&required, &own, &calls, &uses_self, &diverges);
-                c.method(&params, &body, info.span);
-                (c.errors, c.usable_after, c.usable_on_entry)
-            };
-            let (errors, usable_after, usable_on_entry) = errors;
-            if let Some(new) = &init_new {
-                let label = format!("{}#initialize", self.world.class(owner).name);
-                self.init_oracle(
-                    &label,
-                    info.span,
-                    &errors,
-                    &usable_after,
-                    usable_on_entry,
-                    new,
-                );
-            }
-            for (msg, span, field) in errors {
+        // (`deinitialize`: its `super` once per path, as `initialize`'s,
+        // docs/01 §3, and nothing else to check there.)
+        if let Some(scope) = init_new {
+            let mut seen = HashSet::default();
+            for (msg, span, field) in scope.errors {
+                if !seen.insert((msg.clone(), span)) {
+                    continue;
+                }
                 let msg = self.unassigned_field_note(owner, &info.params, msg, field);
                 self.error(msg, span);
             }
-            self.out.usable_after.extend(usable_after);
-            if usable_on_entry {
+            self.out.usable_after.extend(scope.usable_after);
+            if scope.what == "initialize" && scope.usable_on_entry {
                 self.out.usable_on_entry.insert(SelfOwner::Method(mid));
             }
+        }
+        if self.env.in_initialize {
+            let (required, _) = self.required_fields(owner);
             let fields = self.world.all_fields(owner);
             for (f, _) in fields {
                 if !f.has_default()
@@ -10681,7 +10567,11 @@ impl Checker {
                 let vt = self.check_expr(value, None);
                 let vt = self.resolve(&vt);
                 let before = self.snapshot();
+                // (Definite assignment: as a `case`/`in` arm's test, #1560.)
+                let init_at = self.env.init.is_some().then(|| before.3.clone());
+                let init_supers = self.init_arm_start(&init_at);
                 let mut facts = self.check_pattern_facts(pattern, &vt, value);
+                self.init_pattern_end(&init_at, init_supers);
                 if *raises {
                     self.apply_facts(&facts);
                     self.world.nil()
@@ -11736,7 +11626,11 @@ impl Checker {
                 let vt = self.check_expr(value, None);
                 let vt = self.resolve(&vt);
                 let before = self.snapshot();
+                // (Definite assignment: as a `case`/`in` arm's test, #1560.)
+                let init_at = self.env.init.is_some().then(|| before.3.clone());
+                let init_supers = self.init_arm_start(&init_at);
                 let mut facts = self.check_pattern_facts(pattern, &vt, value);
+                self.init_pattern_end(&init_at, init_supers);
                 self.bound_if_matched(&before, &mut facts);
                 let bt = self.world.bool_();
                 self.record(cond.id, &bt);
@@ -21571,10 +21465,10 @@ impl Checker {
             );
             new
         });
-        if let Some(bound) = init_bound {
+        if let (Some(bound), Some(scope)) = (init_bound, init_new) {
             // (At its end, before the closure's state is put back, #1550.)
             self.record_init_block_left(block.span);
-            self.check_init_block(call_id, block, bound, init_new);
+            self.check_init_block(call_id, block, bound, scope);
         }
         if let Some(saved) = saved_assigned {
             self.env.assigned_fields = saved;
@@ -21943,6 +21837,23 @@ impl Checker {
         }
     }
 
+    /// A pattern's test starts from `at` (definite assignment, #1560):
+    /// the `super` calls seen before it.
+    fn init_arm_start(&mut self, at: &Option<InitSt>) -> u32 {
+        if let Some(at) = at {
+            self.env.init_st = at.clone();
+        }
+        self.env.init.as_ref().map_or(0, |s| s.supers)
+    }
+
+    /// After a pattern's test from `at`: what its expressions assign does
+    /// not count, but a `super` in one has been called (#1560).
+    fn init_pattern_end(&mut self, at: &Option<InitSt>, supers: u32) {
+        if let (Some(at), Some(s)) = (at, self.env.init.as_ref()) {
+            self.env.init_st = s.since(at.clone(), supers);
+        }
+    }
+
     /// Control does not get past here (#1560).
     fn init_end(&mut self) {
         if self.env.init.is_some() {
@@ -22061,64 +21972,6 @@ impl Checker {
             if !before && scope.complete(&self.env.init_st) {
                 scope.usable_after.push(expr.id);
             }
-        }
-    }
-
-    /// #1560's step 1: with `QUARZ_INIT_ORACLE` set, the walk's results
-    /// (`InitCheck`) against the flow's (`new`), each difference on
-    /// stderr: the errors by message, place and count, `usable_after`
-    /// and `usable_on_entry`. (Deleted with the walk.)
-    fn init_oracle(
-        &self,
-        label: &str,
-        at: Span,
-        old: &[(String, Span, Option<String>)],
-        old_after: &[NodeId],
-        old_entry: bool,
-        new: &InitScope,
-    ) {
-        if std::env::var_os("QUARZ_INIT_ORACLE").is_none() {
-            return;
-        }
-        let count = |es: &[(String, Span, Option<String>)]| {
-            let mut m: std::collections::BTreeMap<(u32, u32, String), usize> = Default::default();
-            for (msg, span, _) in es {
-                *m.entry((span.start, span.end, msg.clone())).or_default() += 1;
-            }
-            m
-        };
-        let (a, b) = (count(old), count(&new.errors));
-        let place = format!("{label} (file {}, at {})", self.env.file, at.start);
-        for k in a
-            .keys()
-            .chain(b.keys())
-            .collect::<std::collections::BTreeSet<_>>()
-        {
-            let (x, y) = (
-                a.get(k).copied().unwrap_or(0),
-                b.get(k).copied().unwrap_or(0),
-            );
-            if x != y {
-                eprintln!(
-                    "init-oracle: {place}: error at {}..{} {:?}: walk {x}, flow {y}",
-                    k.0, k.1, k.2
-                );
-            }
-        }
-        let oa: std::collections::BTreeSet<NodeId> = old_after.iter().copied().collect();
-        let na: std::collections::BTreeSet<NodeId> = new.usable_after.iter().copied().collect();
-        if new.what == "initialize" && oa != na {
-            eprintln!(
-                "init-oracle: {place}: usable_after walk-only {:?}, flow-only {:?}",
-                oa.difference(&na).collect::<Vec<_>>(),
-                na.difference(&oa).collect::<Vec<_>>()
-            );
-        }
-        if new.what == "initialize" && old_entry != new.usable_on_entry {
-            eprintln!(
-                "init-oracle: {place}: usable_on_entry walk {old_entry}, flow {}",
-                new.usable_on_entry
-            );
         }
     }
 
@@ -25077,9 +24930,14 @@ impl Checker {
         // The log's ranges of the arms' patterns and guards tried so far: a
         // later arm, and the `else`, come after them (#1566).
         let mut tried: Vec<(usize, usize)> = Vec::new();
+        // (Definite assignment, #1560: what reaches an arm's test; a
+        // pattern or guard tested before may have called `super` and not
+        // matched.)
+        let mut init_cur = self.env.init.is_some().then(|| before.3.clone());
         for arm in arms {
             self.restore(&before);
             self.keep_tried(&tried);
+            let init_supers = self.init_arm_start(&init_cur);
             let arm_start = self.env.leave_log.len();
             self.widen_rebound(&rebound);
             self.widen_ivars(&ivars_assigned);
@@ -25100,6 +24958,7 @@ impl Checker {
             let own_from = self.env.frames.last().unwrap().vars.len();
             let saved_arm_local = std::mem::replace(&mut self.env.arm_local, true);
             let narrowed = self.check_pattern(&arm.pattern, on);
+            self.init_pattern_end(&init_cur, init_supers);
             self.env.arm_local = saved_arm_local;
             let own_to = self.env.frames.last().unwrap().vars.len();
             // (A pinned expression in the pattern may assign it too.)
@@ -25141,6 +25000,9 @@ impl Checker {
                 rebound.push((fi, slot, now));
             }
             tried.push((arm_start, self.env.leave_log.len()));
+            if let Some(cur) = init_cur.as_mut() {
+                *cur = crate::init::join(cur.take(), self.env.init_st.clone());
+            }
             let bt = self.check_body(&arm.body, expected);
             self.leave_decl_scope(saved_scope);
             snaps.push((self.snapshot(), bt.is_nothing()));
@@ -25156,6 +25018,9 @@ impl Checker {
         self.env.pattern_base = saved_base;
         self.restore(&before);
         self.keep_tried(&tried);
+        if let Some(cur) = init_cur {
+            self.env.init_st = cur;
+        }
         self.widen_rebound(&rebound);
         self.widen_ivars(&ivars_assigned);
         let et = match els {
