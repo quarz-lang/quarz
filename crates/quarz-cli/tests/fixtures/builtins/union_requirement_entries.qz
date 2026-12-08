@@ -1,0 +1,95 @@
+# #1421 (decided (B) and (ii), 2026-12-09): a call on a union of a module
+# with an abstract requirement and a class the module is no ancestor of
+# makes an entry for the class; a value of the module that is also of the
+# class runs, from that entry, its own class's dispatch by name, which is
+# its class's witness for the requirement, checked where the class is
+# declared. So each line prints what the value's class answers `x` with,
+# whichever static type it is called through.
+#
+# Cells: the entry class plain (`B1`), generic and tied (`B2[T]`, `x ->
+# T`), abstract (`B3`); the module plain (`M1`) or generic (`M2[X]`);
+# the value's class including the module itself (`D`), through an
+# extension (`E`), as a subclass of one that does (`S`), overriding `x`
+# itself (`O`); and a value of the module alone (`N`) and of the class
+# alone. Skipped: a class whose witness does not take the requirement's
+# calls (refused at its declaration: quarz-types
+# `a_union_entry_takes_a_module_requirements_member`); a class in another
+# cog (cogs.rs `a_union_entry_runs_another_cogs_witness`).
+module M1
+  abstract def x -> Int
+end
+module M2[X]
+  abstract def x -> X
+end
+
+class B1
+  def initialize; end
+  def x -> Int = 1
+end
+class D1 < B1
+  include M1
+end
+class E1 < B1
+end
+extension E1
+  include M1
+end
+class S1 < D1
+end
+class O1 < B1
+  include M1
+  override def x -> Int = 11
+end
+class N1
+  include M1
+  def initialize; end
+  def x -> Int = 100
+end
+def f1(v: M1 | B1) -> Int = v.x
+def up1(b: B1) -> B1 = b
+puts f1(up1(D1.new)), f1(up1(E1.new)), f1(up1(S1.new)), f1(up1(O1.new)), f1(N1.new), f1(B1.new)
+
+class B2[T]
+  @v: T
+  def initialize(@v: T); end
+  def x -> T = @v
+end
+class D2[T] < B2[T]
+  include M2[T]
+end
+class E2[T] < B2[T]
+end
+extension E2[T]
+  include M2[T]
+end
+class S2[T] < D2[T]
+end
+class N2
+  include M2[String]
+  def initialize; end
+  def x -> String = "n2"
+end
+def f2(v: M2[String] | B2[Int]) -> String | Int = v.x
+def up2s(b: B2[String]) -> B2[String] = b
+def asm(m: M2[String]) -> M2[String] = m
+puts f2(asm(D2.new("d2"))), f2(asm(E2.new("e2"))), f2(asm(S2.new("s2"))), f2(N2.new), f2(B2.new(2))
+def g2(v: M2[Int] | B2[Int]) -> Int = v.x
+puts g2(D2.new(20)), g2(E2.new(21))
+
+abstract class B3
+  def initialize; end
+  abstract def y -> Int
+  def x -> Int = 3
+end
+class D3 < B3
+  include M1
+  def y -> Int = 0
+end
+class O3 < B3
+  include M1
+  def y -> Int = 0
+  override def x -> Int = 33
+end
+def f3(v: M1 | B3) -> Int = v.x
+def up3(b: B3) -> B3 = b
+puts f3(up3(D3.new)), f3(up3(O3.new)), f3(N1.new)

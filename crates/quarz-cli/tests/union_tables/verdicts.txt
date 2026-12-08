@@ -241,7 +241,7 @@ refute1345d_i1.qz	refused	main: fails
 refute1345d_i2.qz	refused	main: fails
 refute1345d_m1.qz	refused	main: refused
 refute1345d_m1b.qz	refused	main: refused
-refute1345d_m1c.qz	refused	main: runs; refused though no input breaks it: accepted cost, #1421
+refute1345d_m1c.qz	accepted	main: runs; the module's requirement takes the class's witness, #1421
 refute1345d_m1d.qz	refused	main: refused
 refute1345d_n1.qz	accepted	main: runs
 refute1345d_o1.qz	accepted	main: runs

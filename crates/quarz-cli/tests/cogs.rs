@@ -1688,6 +1688,42 @@ fn a_librarys_top_level_extension_include_overrides() {
 }
 
 #[test]
+fn a_union_entry_runs_another_cogs_witness() {
+    // #1421: a library's call on a union of its module, whose `x` is a
+    // requirement, and its generic class, which the module is no
+    // ancestor of; an application's class is both. The value runs, from
+    // the class's entry, the application class's witness, which its
+    // declaration checked; one whose witness does not take the
+    // requirement's calls is refused there, in the application.
+    let w = World::new();
+    w.write("lib/Cog.toml", "[cog]\nname = \"lib\"\n");
+    w.write(
+        "lib/src/a.qz",
+        "module M[X]\n  abstract def x -> X\nend\n\
+         class Base[T]\n  @v: T\n  def initialize(@v: T); end\n  def x -> T = @v\nend\n\
+         module Calc\n  def self.f(v: M[String] | Base[Int]) -> String | Int = v.x\n  def self.as_m(m: M[String]) -> M[String] = m\nend\n",
+    );
+    w.commit("lib", Some("v0.1.0"));
+    let dep = format!("Lib = {{ git = \"{}\", tag = \"v0.1.0\" }}\n", w.url("lib"));
+    w.app(
+        &dep,
+        "class D[T] < Lib::Base[T]\n  include Lib::M[T]\nend\n\
+         class O < Lib::Base[String]\n  include Lib::M[String]\n  override def x -> String = \"o\"\nend\n\
+         puts Lib::Calc.f(Lib::Calc.as_m(D.new(\"d\"))), Lib::Calc.f(Lib::Calc.as_m(O.new(\"x\"))), Lib::Calc.f(Lib::Base.new(1))\n",
+    );
+    assert_eq!(w.ok("app", &["run"]), "d\no\n1\n");
+    w.app(
+        &dep,
+        "class E < Lib::Base[Int]\n  include Lib::M[String]\nend\nputs Lib::Calc.f(Lib::Base.new(1))\n",
+    );
+    let err = w.fails("app", &["check"]);
+    assert!(
+        err.contains("`x` returns Int but `Lib::M#x`, which it overrides"),
+        "{err}"
+    );
+}
+
+#[test]
 fn an_include_pair_an_applications_extension_makes_is_reported_there() {
     // #683: an application's extension of a library's class includes two
     // of the library's modules, one's method overriding the other's with

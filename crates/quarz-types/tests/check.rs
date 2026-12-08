@@ -14501,10 +14501,8 @@ fn a_union_call_is_refused_where_its_class_tests_cannot_tell() {
     ok("class Animal\n  def initialize; end\n  def speak -> String = \"a\"\nend\nclass Dog < Animal\n  override def speak -> String = \"d\"\nend\nclass Other\n  def initialize; end\nend\nextension Other\n  def speak -> String = \"o\"\nend\ndef f(v: Animal | Other) -> String = v.speak\n");
     // A subclass fixing its arguments: the test of `IQ` tells it.
     ok("class P[T]\n  @v: T\n  def initialize(@v: T); end\n  def v -> T = @v\n  def tj -> String = \"P\"\nend\nclass Q[T] < P[T]\nend\nmodule Tg\n  abstract def val -> Int\n  def tj -> String = \"Tg #{val + 1}\"\nend\nextension Q[T <: Int]\n  include Tg\n  def val -> Int = @v + 1\nend\nclass IQ < Q[Int]\n  def initialize; super(1); end\nend\nextension IQ\n  def tj -> String = \"IQ\"\nend\ndef f(v: IQ | P[String]) -> String = v.tj\n");
-    // An over-refusal, stated (#1407's review `m1c`): an `M[String]` that is
-    // a `D[String]` dispatches the abstract `M#x` to the inherited `Base#x`,
-    // which the override relation does not pair (`Base` includes no `M`).
-    err("module M[X]\n  abstract def x -> X\n  def get -> X = self.x\nend\nclass Base[T]\n  @v: T\n  def initialize(@v: T); end\n  def x -> T = @v\nend\nclass D[T] < Base[T]\n  include M[T]\nend\ndef up(d: D[Int]) -> Base[Int] = d\ndef f(v: M[String] | Base[Int]) -> String | Int = v.x\n\n", "which `x` to call");
+    // (#1407's review `m1c`, an over-refusal until #1421: accepted, in
+    // `a_union_entry_takes_a_module_requirements_member`.)
 }
 
 #[test]
@@ -14605,6 +14603,63 @@ fn not_on_a_union_has_one_table_and_the_rule() {
     // as the override check does for the same methods written in the
     // class (#1538's review), so the call is refused: conservative.
     err("class P[T]\n  var @v: T\n  def initialize(@v: T); end\n  def v -> T = @v\n  def v=(x: T) -> T\n    @v = x\n  end\nend\nclass Q[T] < P[T]\nend\ndef up(q: Q[String]) -> P[String] = q\nextension P[T]\n  def set(x: Object) -> String = \"P\"\nend\nextension Q[T]\n  def set[U](x: U) -> String\n    \"Q\"\n  end\nend\ndef f(v: Q[Int] | P[String]) -> String = v.set(1)\n\n", "it takes U for `x`, U being its first type parameter, where the other takes Object");
+}
+
+/// #1421 (decided (B) and (ii), 2026-12-09): a union member whose method
+/// is a module's abstract requirement takes, on its values of an entry's
+/// class the module is no ancestor of, what that entry runs: each such
+/// value's class runs its own witness, checked where the class is
+/// declared. Both of the entry's clauses (the per-entry override test
+/// and the tied class test) let it through; a class whose witness does
+/// not take the requirement's calls is refused at its declaration,
+/// whatever includes the module there; a module method with a body
+/// keeps both clauses. (The runs: the fixture
+/// `builtins/union_requirement_entries`.)
+#[test]
+fn a_union_entry_takes_a_module_requirements_member() {
+    let base = "class Base[T]\n  @v: T\n  def initialize(@v: T); end\n  def x -> T = @v\nend\n";
+    // The issue's program: tied (`Base#x -> T`), the module generic.
+    ok(&format!(
+        "module M[X]\n  abstract def x -> X\n  def get -> X = self.x\nend\n{base}class D[T] < Base[T]\n  include M[T]\nend\ndef up(d: D[Int]) -> Base[Int] = d\ndef f(v: M[String] | Base[Int]) -> String | Int = v.x\nputs f(up(D.new(1)))\n"
+    ));
+    // Not tied: the entry's result is no type parameter.
+    ok("module M[X]\n  abstract def x -> X\nend\nclass B\n  def initialize; end\n  def x -> Int = 1\nend\nclass D < B\n  include M[Int]\nend\ndef f(v: M[Int] | B) -> Int = v.x\n");
+    // A class that is both, with a witness that does not take the
+    // requirement's calls: refused where it is declared, by its own
+    // include, an extension's, or a subclass's.
+    let m = "module M[X]\n  abstract def x -> X\nend\n";
+    let call = "def f(v: M[String] | Base[Int]) -> String | Int = v.x\n";
+    for (k, what) in [
+        (
+            "class E < Base[Int]\n  include M[String]\nend\n",
+            "own include",
+        ),
+        (
+            "class E < Base[Int]\nend\nextension E\n  include M[String]\nend\n",
+            "extension",
+        ),
+        (
+            "class F < Base[Int]\nend\nclass E < F\n  include M[String]\nend\n",
+            "subclass",
+        ),
+    ] {
+        let errs = diagnostics(&format!("{m}{base}{k}{call}"));
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("`x` returns Int but `M#x`, which it overrides")),
+            "{what}: {errs:?}"
+        );
+        // (At the declaration, not at the call.)
+        assert!(
+            !errs.iter().any(|e| e.contains("cannot tell at run time")),
+            "{what}: {errs:?}"
+        );
+    }
+    // A module method with a body has no witness: both clauses stay.
+    err(
+        &format!("module M[X]\n  def x -> X = raise \"m\"\nend\n{base}{call}"),
+        "cannot tell at run time which `x` to call",
+    );
 }
 
 /// #1450 (#1333's conflict (b)): a call whose checks find, for one
