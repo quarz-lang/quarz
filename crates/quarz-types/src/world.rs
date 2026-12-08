@@ -7966,6 +7966,12 @@ impl World {
     /// The classes and modules a value of `t` is of, for `compares_with_of`
     /// (`t` in class `info`'s parameters): a class or module itself, each
     /// member of a union, a type parameter's first bound.
+    ///
+    /// An approximation for a parameter with several bounds (`T <: A & B`,
+    /// #1601): only its first bound is a row, so the test accepts more
+    /// than the exact rule. A value that is an `A` but not a `B` passes,
+    /// and the bound's `<=>` gets it. The rows are alternatives, and the
+    /// run time tests no intersection, as it sees no type arguments.
     fn compared_classes(&self, info: &ClassInfo, t: &Type, out: &mut Vec<ClassId>) {
         match t {
             Type::Class(k, _) => out.push(*k),
