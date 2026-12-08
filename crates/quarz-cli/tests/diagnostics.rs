@@ -952,6 +952,86 @@ fn a_conversion_functions_name_and_a_space_before_the_parenthesis() {
     }
 }
 
+/// A range pattern with neither bound would match every value (#1418, no
+/// range is open at both ends): a parse error, in each place a pattern
+/// goes. A local after `..` is no bound (it starts the body: #1411).
+#[test]
+fn a_range_pattern_needs_a_bound() {
+    let msg = "error: a range pattern needs a bound";
+    for src in [
+        "def w(s: Int) -> Int\n  case s\n  in .. then 1\n  else 0\n  end\nend\n",
+        "def w(s: Int) -> Int\n  case s\n  in ... then 1\n  else 0\n  end\nend\n",
+        "def w(s: Int) -> Bool = s in ..\n",
+        "def w(s: Int) -> Int\n  case s\n  in .. => y then y\n  else 0\n  end\nend\n",
+        "def w(s: Int | String) -> Int\n  case s\n  in .. | \"q\" then 1\n  else 0\n  end\nend\n",
+        "def w(s: Int, x: Int) -> Int\n  case s\n  in .. if x > 0 then 1\n  else 0\n  end\nend\n",
+    ] {
+        let out = common::diagnostics(src).join("\n");
+        assert!(out.contains(msg), "{src:?}: {out}");
+        assert_eq!(out.matches("error:").count(), 1, "{src:?}: {out}");
+    }
+    // Something else after `..` on the line (a local, a symbol, `self`,
+    // `true`, `+5`, a bracketed expression): one error, that a bound is a
+    // literal or a constant (not also the closing bracket's).
+    for bound in [
+        "hi",
+        "self",
+        "true",
+        "+5",
+        "(5)",
+        "[1]",
+        "(hi + 1)",
+        "[[1], (2)]",
+    ] {
+        let src = format!("class C\n  def initialize; end\n  def w(s: Int, hi: Int?) -> Int\n    case s\n    in ..{bound} then 1\n    else 0\n    end\n  end\nend\n");
+        let out = common::diagnostics(&src).join("\n");
+        assert!(
+            out.contains("error: a range pattern's bound is a literal (a number, a string, a symbol) or a constant"),
+            "{bound}: {out}"
+        );
+        assert_eq!(out.matches("error:").count(), 1, "{bound}: {out}");
+    }
+    // A string with interpolation, on either side: no literal, one error
+    // each (a pattern inside it could bind, as `"#{(e in Int => z)}"`).
+    let out = common::diagnostics("def w(s: String, n: Int) -> Int\n  case s\n  in \"a\"..\"a#{n}\" then 1\n  in \"b#{n}\".. then 2\n  else 0\n  end\nend\n").join("\n");
+    assert_eq!(
+        out.matches("error: a range pattern's bound is a literal (a number, a string, a symbol) or a constant").count(),
+        2,
+        "{out}"
+    );
+    assert_eq!(out.matches("error:").count(), 2, "{out}");
+    // A negated constant, on either side (decided 2026-12-08); a negated
+    // local or a call on a constant is not one: one error each.
+    let out = common::diagnostics("module M\n  MAX = 9\nend\nLIMIT = 5\ndef w(s: Int) -> Int\n  case s\n  in -LIMIT..LIMIT then 1\n  in ..-M::MAX then 2\n  in -M::MAX... then 3\n  else 0\n  end\nend\n").join("\n");
+    assert!(!out.contains("error:"), "{out}");
+    for (pattern, at) in [
+        ("in -hi..", "-hi"),
+        ("in ..-hi", "-hi"),
+        ("in ..LIMIT.succ", "LIMIT.succ"),
+        ("in -LIMIT.succ..", "-LIMIT.succ"),
+    ] {
+        let src = format!("LIMIT = 5\ndef w(s: Int, hi: Int) -> Int\n  case s\n  {pattern} then 1\n  else 0\n  end\nend\n");
+        let out = common::diagnostics(&src).join("\n");
+        assert_eq!(
+            out.matches("error: a range pattern's bound is a literal (a number, a string, a symbol) or a constant").count(),
+            1,
+            "{pattern} ({at}): {out}"
+        );
+        assert_eq!(out.matches("error:").count(), 1, "{pattern}: {out}");
+    }
+    // A constant path, as before `..` (`::MAX` and `M::MAX`, #1427).
+    let out = common::diagnostics("module M\n  MAX = 9\nend\nMAX = 9\ndef w(s: Int) -> Int\n  case s\n  in ..::MAX then 1\n  in ..M::MAX then 2\n  else 0\n  end\nend\n").join("\n");
+    assert!(!out.contains("error:"), "{out}");
+    // One bound is enough.
+    for src in [
+        "def w(s: Int) -> Int\n  case s\n  in ..5 then 1\n  in 9.. then 2\n  else 0\n  end\nend\n",
+        "MAX = 5\ndef w(s: Int) -> Bool = s in ..MAX\n",
+    ] {
+        let out = common::diagnostics(src).join("\n");
+        assert!(!out.contains("error:"), "{src:?}: {out}");
+    }
+}
+
 /// What a procedure type's keywords and a block's or a lambda's keyword
 /// parameters cannot be (docs/02 §1): a default in a written type, a
 /// `*rest` in a type, `**` in a block, a duplicate, a missing `->`.

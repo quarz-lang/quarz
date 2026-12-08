@@ -1,0 +1,37 @@
+# A range of a type parameter whose bounds admit `nil` only through an
+# extension (`T <: Comparable[T]`, and `Nil` made `Comparable` here) is
+# accepted (decided 2026-12-08, #1418): the checker reads the bounds by
+# their declarations, an approximation that accepts more, and the
+# run-time guard refuses a range whose written bound is `nil`, interpreted
+# and compiled.
+extension Nil
+  include Comparable[Nil]
+  def <=>(o: Nil) -> Int = 0
+end
+def r[T <: Comparable[T]](a: T, b: T) -> Range[T] = a..b
+p r(1, 3)
+begin
+  p r(nil, nil)
+rescue TypeError => e
+  p e.message
+end
+# Handled first, by a test the run time makes.
+def s[T <: Comparable[T]](a: T, b: T) -> String
+  if a && b
+    (a..b).inspect
+  else
+    "none"
+  end
+end
+def u[T <: Comparable[T]](a: T, b: T) -> String
+  case a
+  in nil then "nil"
+  else
+    if b.nil?
+      "nil"
+    else
+      (a..b).inspect
+    end
+  end
+end
+p s(1, 3), s(nil, nil), u("a", "b"), u(nil, nil)

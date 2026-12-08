@@ -1514,7 +1514,7 @@ impl Interp {
                 lo,
                 hi,
                 exclusive,
-            } => self.op_make_range(regs, *dst, *lo, *hi, *exclusive),
+            } => self.op_make_range(regs, *dst, *lo, *hi, *exclusive)?,
             Inst::MakeRegexp { dst, source, flags } => {
                 self.op_make_regexp(regs, *dst, *source, flags)?
             }

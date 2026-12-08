@@ -345,7 +345,9 @@ fn an_in_patterns_line_ends_at_then_or_the_line_end() {
         ("in nil..5", ".."),
         ("in nil...nil", "..."),
         ("in 1..nil", "nil"),
-        ("in true..false", "false"),
+        // (A keyword after `..`; `true..` itself is no range pattern's
+        // bound, #1418, an error of its own before this one.)
+        ("in 1..false", "false"),
         ("in lo..hi", ".."),
         ("in 1..hi", "hi"),
         ("in Integer 5", "5"),

@@ -3655,6 +3655,21 @@ impl World {
             })
     }
 
+    /// `class_is_a` in the declared view (`View::Declared`): what `sub`'s
+    /// own declarations make it, without any extension. #1418's decision 2
+    /// of 2026-12-08 (a range bound typed by a type parameter whose bounds
+    /// admit `nil` only through an extension is accepted) asks for this,
+    /// which neither other view answers: `View::Static` counts an active
+    /// top-level extension, `View::Runtime` every one. Its one reader is
+    /// the range-bound walk (`param_may_hold`).
+    pub fn class_is_a_declared(&self, sub_id: ClassId, sup_id: ClassId) -> bool {
+        sub_id == sup_id
+            || sup_id == self.builtin.object
+            || self.with_resolution(sub_id, &[], View::Declared, |r| {
+                r.ids().any(|id| id == sup_id)
+            })
+    }
+
     /// `ancestor_ids` in the run-time view (`class_is_a_at_run_time`).
     pub fn ancestor_ids_at_run_time(&self, id: ClassId) -> Vec<ClassId> {
         self.resolution(id, &[], View::Runtime)
@@ -4568,13 +4583,118 @@ impl World {
     /// A negative judgment: a bound rules `nil` out only when no extension
     /// anywhere makes `Nil` one (`may_be_of`, #1455's decision (n)).
     pub fn param_may_be_falsy(&self, id: TypeParamId) -> bool {
-        let (nil, bool_) = (self.builtin.nil, self.builtin.bool_);
-        !self.param_bounds(id).iter().any(|b| {
-            !b.mentions_any_param()
-                && !b.has_vars()
-                && !self.may_be_of(nil, b)
-                && !self.may_be_of(bool_, b)
-        })
+        !self
+            .param_bound_holds(id, View::Runtime)
+            .into_iter()
+            .any(|(nil, bool_)| !nil && !bool_)
+    }
+
+    /// Whether a value of type parameter `id` may be `nil`, and whether it
+    /// may be a `Bool`: unless one of its bounds holds no such value
+    /// (`T <: Int` neither, `T <: Int?` no `Bool`). The halves of
+    /// `param_may_be_falsy`, over the same bounds (#1393, #1418), read by
+    /// the static view: what a range's bound reads (`may_be_nil`).
+    ///
+    /// An approximation that accepts more than the exact rule (decided
+    /// 2026-12-08, #1418): a bound `Nil` meets only through an extension
+    /// (`T <: Comparable[T]` beside `extension Nil; include
+    /// Comparable[Nil]`) is read as holding no `nil`, so a range of `T`s is
+    /// accepted there; a `nil` such a `T` is at run time is refused by
+    /// `MakeRange`'s guard (`Interp::op_make_range` raises `TypeError`).
+    /// Refusing it statically would leave no way to write a range of `T`s
+    /// in such a program: the ways to handle `nil` first do not narrow a
+    /// type parameter.
+    pub fn param_may_hold(&self, id: TypeParamId) -> (bool, bool) {
+        let holds = self.param_bound_holds(id, View::Declared);
+        (
+            holds.iter().all(|(nil, _)| *nil),
+            holds.iter().all(|(_, bool_)| *bool_),
+        )
+    }
+
+    /// For each bound of type parameter `id` (one naming no inference
+    /// variable), whether it may hold `nil` and whether it may hold a `Bool`.
+    /// A bound naming type parameters is read by class for `nil` and holds
+    /// a `Bool` as far as it knows. The one walk `param_may_be_falsy` and
+    /// `param_may_hold` read; `param_may_be_falsy` answers as before (a
+    /// bound naming parameters never rules both out). `view` says whether
+    /// an extension anywhere counts (`View::Runtime`, `may_be_of`) or only
+    /// what `Nil`'s and `Bool`'s own declarations give them
+    /// (`View::Declared`, `class_is_a_declared`).
+    fn param_bound_holds(&self, id: TypeParamId, view: View) -> Vec<(bool, bool)> {
+        self.param_bound_holds_in(id, view, &mut vec![id])
+    }
+
+    /// `param_bound_holds`, following a bound that is another type
+    /// parameter (`U <: T`: `U` holds what `T` may), with the parameters
+    /// on the way in `seen` (a cycle adds nothing).
+    fn param_bound_holds_in(
+        &self,
+        id: TypeParamId,
+        view: View,
+        seen: &mut Vec<TypeParamId>,
+    ) -> Vec<(bool, bool)> {
+        let bounds: Vec<Type> = self
+            .param_bounds(id)
+            .into_iter()
+            .filter(|b| !b.has_vars())
+            .collect();
+        bounds
+            .iter()
+            .map(|b| self.bound_holds(b, view, seen))
+            .collect()
+    }
+
+    /// Whether `nil`, and a `Bool`, may be a value of bound `b`.
+    fn bound_holds(&self, b: &Type, view: View, seen: &mut Vec<TypeParamId>) -> (bool, bool) {
+        match b {
+            // Another parameter: what it may hold, by its own bounds.
+            Type::Param(q) => {
+                if seen.contains(q) {
+                    return (true, true);
+                }
+                seen.push(*q);
+                let holds = self.param_bound_holds_in(*q, view, seen);
+                seen.pop();
+                (holds.iter().all(|(n, _)| *n), holds.iter().all(|(_, b)| *b))
+            }
+            // A union: what one of its members may.
+            Type::Union(ms) => ms.iter().fold((false, false), |(n, bo), m| {
+                let (mn, mb) = self.bound_holds(m, view, seen);
+                (n || mn, bo || mb)
+            }),
+            // (Not decided by the subtype check when it names parameters:
+            // `Comparable[T]` may be what `Bool` includes. By class, `nil`
+            // is a value of the bound only when `Nil` is one of its class:
+            // `Comparable[T]` holds no `nil`.)
+            Type::Class(c, _) if b.mentions_any_param() => (
+                match view {
+                    View::Runtime => {
+                        self.class_is_a(self.builtin.nil, *c)
+                            || self.class_is_a_at_run_time(self.builtin.nil, *c)
+                    }
+                    _ => self.class_is_a_declared(self.builtin.nil, *c),
+                },
+                true,
+            ),
+            b if b.mentions_any_param() => (true, true),
+            // (A negative judgment: a module holds them when an extension
+            // anywhere makes `Nil` or `Bool` one, #1455's decision (n).)
+            b if view == View::Runtime => (
+                self.may_be_of(self.builtin.nil, b),
+                self.may_be_of(self.builtin.bool_, b),
+            ),
+            // (The declarations alone: a class bound by what `Nil` and
+            // `Bool` declare themselves to be, whatever its arguments.)
+            Type::Class(c, _) => (
+                self.class_is_a_declared(self.builtin.nil, *c),
+                self.class_is_a_declared(self.builtin.bool_, *c),
+            ),
+            b => (
+                self.is_subtype(&self.nil(), b),
+                self.is_subtype(&self.bool_(), b),
+            ),
+        }
     }
 
     /// Whether a value of `class` may be of type `t` at run time, for a

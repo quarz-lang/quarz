@@ -1,0 +1,24 @@
+# A negated constant is a range pattern's bound (decided 2026-12-08,
+# #1418), on either side, a path too: each arm on values on both sides of
+# each bound, interpreted and compiled.
+LIMIT = 5
+module Lim
+  MAX = 3
+end
+def within(s: Int) -> String
+  case s
+  in -LIMIT..LIMIT then "within"
+  else "outside"
+  end
+end
+def below(s: Int) -> String
+  case s
+  in ..-Lim::MAX then "at most -3"
+  in -Lim::MAX...0 then "from -3, below 0"
+  else "from 0"
+  end
+end
+p [-6, -5, 5, 6].map { |v| within(v) }
+p [-4, -3, -1, 0].map { |v| below(v) }
+p(-5 in -LIMIT..)
+p(-6 in -LIMIT..)

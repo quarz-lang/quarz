@@ -485,8 +485,7 @@ op_entry!(
 
 op_entry!(
     qz_op_make_range(dst: u32, lo: u32, hi: u32, exclusive: u32) |rt, act, f, pool, regs| {
-        rt.op_make_range(regs, dst, opt(lo), opt(hi), exclusive != 0);
-        Ok(())
+        rt.op_make_range(regs, dst, opt(lo), opt(hi), exclusive != 0)
     }
 );
 
