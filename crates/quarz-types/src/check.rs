@@ -1510,6 +1510,14 @@ pub struct Checker {
     /// The same, in the order noted: a union call re-adds those noted
     /// during it (a length mark), not the whole set.
     lazy_floats_order: Vec<NodeId>,
+    /// The symbol literals a lazily checked body (`keep_lazy_body`)
+    /// converted to variants: its own for good, as `lazy_floats` are, so
+    /// a union call's per-member comparison of conversions leaves them
+    /// out (#1539).
+    lazy_symbols: rustc_hash::FxHashSet<NodeId>,
+    /// Where each symbol literal converted to a variant is, for
+    /// `symbol_disagreement`'s error (#1539).
+    symbol_spans: FxHashMap<NodeId, Span>,
     /// An interpolation's members over the checks of its block, each with
     /// the `to_s` it runs (#1344's rule, `check_table_tests`; journaled,
     /// `TableUndo::InterpMembers`).
@@ -1769,6 +1777,8 @@ impl Checker {
             kept_ambiguous: Vec::new(),
             lazy_floats: Default::default(),
             lazy_floats_order: Vec::new(),
+            lazy_symbols: Default::default(),
+            symbol_spans: Default::default(),
             interp_members: HashMap::default(),
             not_members: HashMap::default(),
             table_members: HashMap::default(),
@@ -5358,6 +5368,10 @@ impl Checker {
                     self.lazy_floats_order.push(*id);
                 }
             }
+            // (And its symbols made variants, #1539.)
+            if let TableUndo::SymbolVariant(id, _) = undo {
+                self.lazy_symbols.insert(*id);
+            }
         }
         self.table_journal.truncate(mark.0);
         let found = self.ambiguous.split_off(mark.1);
@@ -6774,6 +6788,73 @@ impl Checker {
         } else {
             self.name(&t)
         }
+    }
+
+    /// What a union call's member check converted (`Output::symbol_variants`
+    /// since the map was emptied for it), taken out: the lazily checked
+    /// bodies' conversions (`lazy_symbols`) go to `lazy`, kept whatever
+    /// the members say, the rest is the member's own (#1539). None for a
+    /// member whose check reported an error (`failed`): it may have
+    /// stopped before the literal, and its error is the call's.
+    fn take_member_symbols(
+        &mut self,
+        lazy: &mut FxHashMap<NodeId, ClassId>,
+        failed: bool,
+    ) -> Option<FxHashMap<NodeId, ClassId>> {
+        let mut own = std::mem::take(&mut self.out.symbol_variants);
+        own.retain(|id, v| {
+            if self.lazy_symbols.contains(id) {
+                lazy.insert(*id, *v);
+                false
+            } else {
+                true
+            }
+        });
+        (!failed).then_some(own)
+    }
+
+    /// #1539, the maintainer's (b): a union call whose members' checks
+    /// converted a symbol literal differently (to different variants, or
+    /// for one member and not another) passes one value to every member's
+    /// method, as the lowering converts the argument once: the refusal's
+    /// text, naming two members of this call's receiver, and the first
+    /// such literal's place (the literal may be in a block the members'
+    /// checks went through, a call of its own). Only the members whose
+    /// checks reported no error are compared (`None` in `per_member`).
+    fn symbol_disagreement(
+        &self,
+        members: &[Type],
+        per_member: &[Option<FxHashMap<NodeId, ClassId>>],
+    ) -> Option<(String, Option<Span>)> {
+        let clean: Vec<(usize, &FxHashMap<NodeId, ClassId>)> = per_member
+            .iter()
+            .enumerate()
+            .filter_map(|(i, m)| m.as_ref().map(|m| (i, m)))
+            .collect();
+        let (i0, first) = *clean.first()?;
+        let (k, other) = *clean.iter().find(|(_, m)| *m != first)?;
+        // (The literal: one converted by either, the earliest node.)
+        let id = first
+            .keys()
+            .chain(other.keys())
+            .filter(|id| first.get(id) != other.get(id))
+            .min()?;
+        let as_ = |m: &FxHashMap<NodeId, ClassId>| match m.get(id) {
+            Some(v) => format!("`{}`", self.world.class(*v).name),
+            None => "a `Symbol`".to_string(),
+        };
+        // (One of them converts it: that variant names the literal.)
+        let variant = first.get(id).or(other.get(id))?;
+        let text = format!(
+            "this symbol is {} where `{}` is {} and {} where it is {}: the call is compiled once for every member of the union, so the argument has one value; give it one type first (`{}`, or a `Symbol` local)",
+            as_(first),
+            self.member_name(&Type::union_of(members.to_vec())),
+            self.member_name(&members[i0]),
+            as_(other),
+            self.member_name(&members[k]),
+            self.world.class(*variant).name
+        );
+        Some((text, self.symbol_spans.get(id).copied()))
     }
 
     /// #1344's refusal of a class-tested table: reported once the call's
@@ -14585,6 +14666,16 @@ impl Checker {
                 // (The lazily checked bodies' literals noted from here on:
                 // re-added after the restore, #1433.)
                 let lazy_mark = self.lazy_floats_order.len();
+                // So with the symbol literals converted to variants
+                // (`Output::symbol_variants`): the lowering converts an
+                // argument once, before the table's class test, so the
+                // members' checks must convert it alike, or the call is
+                // refused (#1539, the maintainer's (b)). Each member's
+                // check starts from none; a lazily checked body's are its
+                // own and kept out (`lazy_symbols`).
+                let saved_symbols = std::mem::take(&mut self.out.symbol_variants);
+                let mut lazy_symbols: FxHashMap<NodeId, ClassId> = FxHashMap::default();
+                let mut member_symbols: Vec<Option<FxHashMap<NodeId, ClassId>>> = Vec::new();
                 let ndiag = self.diagnostics.len();
                 let ndiag_tables = self.table_mark();
                 let mut per_member = Vec::new();
@@ -14636,7 +14727,9 @@ impl Checker {
                         self.out.outer_self_calls.remove(&expr.id);
                         self.out.outer_self_depths.remove(&expr.id);
                     }
+                    let failed = self.error_mark();
                     let t = self.check_call_on(expr, call, m, implicit_self, expected);
+                    let failed = self.errors_since(&failed);
                     if let Some(prev) = ends.take() {
                         self.merge_with(&prev, false, false);
                     }
@@ -14660,6 +14753,7 @@ impl Checker {
                     let mut floats = std::mem::take(&mut self.out.float_literals);
                     floats.retain(|id| !self.lazy_floats.contains(id));
                     per_member.push(floats);
+                    member_symbols.push(self.take_member_symbols(&mut lazy_symbols, failed));
                 }
                 let agreed = per_member.windows(2).all(|w| w[0] == w[1]);
                 self.out.float_literals = saved_floats;
@@ -14683,6 +14777,8 @@ impl Checker {
                     targets.clear();
                     uses.clear();
                     falls.clear();
+                    member_symbols.clear();
+                    self.out.symbol_variants.clear();
                     let mut ends: Option<Snapshot> = None;
                     let mut assigned2: Option<HashSet<String>> = None;
                     for m in &members {
@@ -14695,7 +14791,9 @@ impl Checker {
                             self.out.outer_self_calls.remove(&expr.id);
                             self.out.outer_self_depths.remove(&expr.id);
                         }
+                        let failed = self.error_mark();
                         let t = self.check_call_on(expr, call, m, implicit_self, expected);
+                        let failed = self.errors_since(&failed);
                         if let Some(prev) = ends.take() {
                             self.merge_with(&prev, false, false);
                         }
@@ -14714,6 +14812,7 @@ impl Checker {
                             _ => None,
                         });
                         result = self.join(&result, &t);
+                        member_symbols.push(self.take_member_symbols(&mut lazy_symbols, failed));
                     }
                     for id in added {
                         self.int_literals.remove(&id);
@@ -14722,6 +14821,14 @@ impl Checker {
                 }
                 if let Some(a) = assigned {
                     self.env.assigned_fields = a;
+                }
+                self.out.symbol_variants = saved_symbols;
+                self.out.symbol_variants.extend(lazy_symbols);
+                if let Some((text, at)) = self.symbol_disagreement(&members, &member_symbols) {
+                    self.refuse_table(expr.id, text, at.unwrap_or(expr.span));
+                }
+                if let Some(last) = member_symbols.into_iter().flatten().last() {
+                    self.out.symbol_variants.extend(last);
                 }
                 self.env.union_args = union_args;
                 self.env.union_member_call = union_member_call;
@@ -22315,6 +22422,7 @@ impl Checker {
                     ));
                 }
                 let before = self.out.symbol_variants.insert(e.id, *v);
+                self.symbol_spans.insert(e.id, e.span);
                 self.table_journal
                     .push(TableUndo::SymbolVariant(e.id, before));
                 let t = t.clone();
