@@ -10241,6 +10241,48 @@ fn a_written_type_meets_the_bounds_through_its_parameters() {
         &format!("{span}type A[U] = Span[U]\nx: A[NC]? = nil"),
         "type argument NC for `T` of `Span` must be Comparable[NC]",
     );
+    // An alias's own parameters' bounds, met at each use (#1530): a
+    // local's annotation, a signature, a field, a body's local, through
+    // another alias (reported at its use), a method's parameter by its
+    // bound; once each.
+    let s = "type S[U <: Int] = Array[U]\n";
+    for (src, want) in [
+        (
+            "x: S[String] = [\"a\"]",
+            "type argument String for `U` of `S` must be Int",
+        ),
+        (
+            "def f(z: S[Symbol]) -> Int = 1",
+            "type argument Symbol for `U` of `S` must be Int",
+        ),
+        (
+            "class K\n  @f: S[Float] = [1.0]\nend",
+            "type argument Float for `U` of `S` must be Int",
+        ),
+        (
+            "def m\n  t: S[Symbol] = [:a]\nend",
+            "type argument Symbol for `U` of `S` must be Int",
+        ),
+        (
+            "type S2[V] = S[V]\nw: S2[String] = [\"b\"]",
+            "type argument String for `U` of `S` must be Int",
+        ),
+        (
+            "def g[T](z: S[T]) -> Int = 1",
+            "type argument T for `U` of `S` must be Int (bound it: `[T <: Int]`)",
+        ),
+    ] {
+        let errors = diagnostics(&format!("{s}{src}"));
+        assert_eq!(errors.len(), 1, "{src}: {errors:?}");
+        assert!(errors[0].contains(want), "{src}: {errors:?}");
+    }
+    ok(&format!(
+        "{s}y: S[Int] = [1]\ndef h[T <: Int](z: S[T]) -> Int = 1\ntype S3[V <: Int] = S[V]\nv: S3[Int] = [2]\np y, v"
+    ));
+    err(
+        "type L[U >: Int] = Array[U]",
+        "only a method's type parameters take a lower bound `>:`",
+    );
     // A written construction reports once; an implicit `new` in an
     // extension's class method is checked at the extension's arguments.
     let errors = diagnostics(&format!(

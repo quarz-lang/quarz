@@ -419,6 +419,19 @@ pub struct TypeAliasInfo {
     pub file: u32,
 }
 
+/// A use of a generic type alias, as `World::alias_uses` records it: the
+/// alias, its arguments, where it is written, and the `Self` and the
+/// namespace of the scope it is written in.
+#[derive(Clone, Debug)]
+pub struct AliasUse {
+    pub alias: u32,
+    pub args: Vec<Type>,
+    pub file: u32,
+    pub span: Span,
+    pub self_type: Option<Type>,
+    pub namespace: Option<ClassId>,
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ExtensionInfo {
     pub id: ExtensionId,
@@ -876,6 +889,12 @@ pub struct World {
     pub methods: Vec<MethodInfo>,
     pub consts: Vec<ConstInfo>,
     pub aliases: Vec<TypeAliasInfo>,
+    /// Each use of a generic type alias the declarer expanded (#1530): its
+    /// arguments, met against the alias's parameters' bounds by the
+    /// checker (`Checker::check_alias_uses`), the expansion having left
+    /// no trace of the alias in the type.
+    #[serde(skip)]
+    pub alias_uses: Vec<AliasUse>,
     pub extensions: Vec<ExtensionInfo>,
     pub top: HashMap<String, Member>,
     pub builtin: Builtin,
