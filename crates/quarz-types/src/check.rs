@@ -13164,7 +13164,7 @@ impl Checker {
         let mut chosen: Option<MethodId> = None;
         if fits.len() > 1 {
             let ext_src = self.extension_sources(&lhs);
-            let (winner, rivals) = self.pick_overload(&fits, &cands, None, &ext_src);
+            let (winner, rivals) = self.pick_overload(&fits, &cands, None, &ext_src, &lhs);
             if rivals.is_empty() {
                 chosen = Some(winner);
             }
@@ -18135,7 +18135,8 @@ impl Checker {
         }
         if !fits.is_empty() {
             fits.reverse();
-            let (mut winner, mut rivals) = self.pick_overload(&fits, &cands, block_arity, &ext_src);
+            let (mut winner, mut rivals) =
+                self.pick_overload(&fits, &cands, block_arity, &ext_src, recv_ty);
             // An argument whose type is still to be inferred fits every
             // overload, binding it: the first that fits takes it, as the
             // checks of the arguments cannot tell them apart.
@@ -18187,7 +18188,7 @@ impl Checker {
                 .filter(|t| {
                     !tied
                         .iter()
-                        .any(|u| u != t && self.overridden_by(*u).contains(t))
+                        .any(|u| u != t && self.overridden_for(*u, recv_ty).contains(t))
                 })
                 .collect();
             let ext_pair = open.iter().enumerate().find_map(|(i, x)| {
@@ -18289,13 +18290,13 @@ impl Checker {
             failure_of.resize(failures.len(), prev);
         }
         // A candidate another candidate overrides, by the override table
-        // (`overridden_by`), whatever their result types: listed once, as
+        // (`overridden_for`), whatever their result types: listed once, as
         // the overriding one (#624).
         if failure_of.len() == failures.len() {
             let hidden = |m: MethodId| {
                 cands
                     .iter()
-                    .any(|(o, _)| *o != m && self.overridden_by(*o).contains(&m))
+                    .any(|(o, _)| *o != m && self.overridden_for(*o, recv_ty).contains(&m))
             };
             let keep: Vec<bool> = failure_of.iter().map(|m| !hidden(*m)).collect();
             if keep.iter().any(|k| *k) {
@@ -18703,6 +18704,7 @@ impl Checker {
         cands: &[(MethodId, HashMap<TypeParamId, Type>)],
         block_arity: Option<usize>,
         ext_src: &[(ClassId, ExtensionId)],
+        recv: &Type,
     ) -> (MethodId, Vec<MethodId>) {
         let best_level = fits.iter().any(|f| !f.2);
         let level: Vec<&(usize, MethodId, bool)> =
@@ -18720,7 +18722,7 @@ impl Checker {
         // that one, as dispatch would run it (docs/01 §9, #436).
         if top.len() > 1 {
             if let Some(&x) = top.iter().find(|&&x| {
-                let o = self.overridden_by(x);
+                let o = self.overridden_for(x, recv);
                 top.iter().all(|y| *y == x || o.contains(y))
             }) {
                 return (x, Vec::new());
@@ -18952,7 +18954,7 @@ impl Checker {
             .filter(|t| {
                 !bodies
                     .iter()
-                    .any(|u| u != t && self.overridden_by(*u).contains(t))
+                    .any(|u| u != t && self.overridden_for(*u, recv).contains(t))
             })
             .collect();
         match open[..] {
@@ -18985,16 +18987,61 @@ impl Checker {
         }
     }
 
-    /// The methods `m` overrides: its entry in the override table
-    /// (`World::overrides`, what dispatch reads, #536): none for a
-    /// top-level function, nor for an extension's method, which the
-    /// runtime does not put in place of the class's.
-    fn overridden_by(&self, m: MethodId) -> Vec<MethodId> {
+    /// The methods `m` overrides for a call on `recv`, as dispatch runs
+    /// it (#1596, the maintainer's decision): its entry in the override
+    /// table (`World::overrides`, #536; none for a top-level function,
+    /// nor for an extension's method, which the runtime does not put in
+    /// place of the class's), and the include pairs (#732) of the
+    /// receiver's class chain where `m` is the replacing method, a pair
+    /// made at a class applying to it and its subclasses: the class
+    /// side's (`class_include_overrides_of`) for a class-object receiver,
+    /// a type parameter's bounds' classes for one; a union, a module type
+    /// or no class reads the table alone.
+    fn overridden_for(&self, m: MethodId, recv: &Type) -> Vec<MethodId> {
         let mm = self.world.method(m);
-        if mm.extension.is_some() || self.world.class(mm.owner).kind == ClassKind::Main {
-            return Vec::new();
+        let mut out =
+            if mm.extension.is_some() || self.world.class(mm.owner).kind == ClassKind::Main {
+                Vec::new()
+            } else {
+                self.world.overrides(m)
+            };
+        let mut chains: Vec<(ClassId, bool)> = Vec::new();
+        self.dispatch_chains(recv, false, &mut chains);
+        for (id, class_side) in chains {
+            for c in self.world.superclass_chain(id) {
+                let pairs = if class_side {
+                    self.world.class_include_overrides_of(c)
+                } else {
+                    self.world.include_overrides_of(c)
+                };
+                for p in pairs {
+                    if p.by == m && !out.contains(&p.overridden) {
+                        out.push(p.overridden);
+                    }
+                }
+            }
         }
-        self.world.overrides(m)
+        out
+    }
+
+    /// The classes whose chains dispatch walks for a call on `recv`, each
+    /// with whether it is the class side (`overridden_for`).
+    fn dispatch_chains(&self, recv: &Type, class_side: bool, out: &mut Vec<(ClassId, bool)>) {
+        match recv {
+            Type::Class(id, _) if self.world.class(*id).kind != ClassKind::Module => {
+                out.push((*id, class_side))
+            }
+            Type::ClassObject(id, _) if self.world.class(*id).kind != ClassKind::Module => {
+                out.push((*id, true))
+            }
+            Type::TypeOf(t) => self.dispatch_chains(t, true, out),
+            Type::Param(p) => {
+                for b in self.world.param_bounds(*p) {
+                    self.dispatch_chains(&b, class_side, out);
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Whether `a` is at least as specific as `b`: every call `a` takes,

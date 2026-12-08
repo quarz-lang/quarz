@@ -1,0 +1,82 @@
+# #1596: the tie rule of overload resolution (docs/01 §9, #436) reads the
+# pairs dispatch runs: the override table and the include pairs of the
+# receiver's class chain (`overridden_for`). A module's method implementing
+# an inherited abstract method with a wider signature (an added optional
+# parameter) is the one a call takes, as dispatch runs it.
+#
+# Axes: path (own include, a superclass's include, a top-level extension's
+# include, a subclass of each); side (instance, class); receiver (the
+# class, a type parameter bounded by it, the abstract class); backend (VM
+# and compiled, as every fixture). Skipped: a generic class and a module
+# as the target (a module type reads the table alone, and stays ambiguous:
+# the checker's cells), another cog (pairs are the class's, wherever made).
+
+module M
+  def m(x: Int, y: String = "") -> String = "M" + y
+end
+
+abstract class A
+  abstract def m(x: Int) -> String
+end
+
+# Own include.
+class C < A
+  include M
+  def initialize; end
+end
+
+# A subclass of a class with its own include.
+class D < C
+  def initialize; end
+end
+
+# A superclass's include.
+abstract class B < A
+  include M
+end
+class E < B
+  def initialize; end
+end
+
+# A top-level extension's include.
+class F < A
+  def initialize; end
+end
+extension F
+  include M
+end
+
+# A subclass of the extended class.
+class G < F
+  def initialize; end
+end
+
+# The class side: a module's class method implementing an inherited
+# abstract class method.
+module K
+  def self.k(x: Int, y: String = "") -> String = "K" + y
+end
+abstract class H
+  abstract def self.k(x: Int) -> String
+end
+class I < H
+  include K
+end
+class J < I
+end
+
+def bound[T <: C](v: T) -> String = v.m(1)
+def via_a(v: A) -> String = v.m(1)
+
+puts C.new.m(1)
+puts D.new.m(1)
+puts E.new.m(1)
+puts F.new.m(1)
+puts G.new.m(1)
+puts C.new.m(1, "!")
+puts I.k(1)
+puts J.k(1)
+puts bound(C.new)
+puts bound(D.new)
+puts via_a(C.new)
+puts via_a(F.new)
