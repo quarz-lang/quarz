@@ -424,6 +424,18 @@ impl World {
         {
             return format!("its parameter `{}` has no default", q.name);
         }
+        // (A parameter added by position may also be passed by keyword:
+        // beside the inherited one's `**rest`, a call of the inherited one
+        // passes that keyword into the rest, #1554.)
+        if let (Some(q), Some(rest)) = (
+            qs[ps.len()..].iter().find(|q| q.kind != ParamKind::Rest),
+            o.params.iter().find(|p| p.kind == ParamKind::KeywordRest),
+        ) {
+            return format!(
+                "it adds the parameter `{}`, which a call of the inherited one passes as `{}:` into `**{}`",
+                q.name, q.name, rest.name
+            );
+        }
         for p in o.params.iter().filter(|p| p.kind == ParamKind::KeywordOnly) {
             match m
                 .params

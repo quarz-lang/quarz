@@ -3231,7 +3231,9 @@ impl World {
     /// their type arguments (for lookups by name).
     /// Whether `m` (its types through `msubst`) takes every call `o` (its
     /// types through `osubst`) takes: as many positional parameters or
-    /// more (the others optional), each at least as wide, the block of a
+    /// more (the others optional, and none but a `*rest` when `o` has a
+    /// `**rest`, which would take a keyword a call of `o` passes into it,
+    /// #1554), each at least as wide, the block of a
     /// type at least as wide, and every keyword call
     /// (`MethodInfo::keywords_accept`), each keyword at least as wide.
     pub fn takes_calls_of(
@@ -3262,9 +3264,15 @@ impl World {
                 .iter()
                 .zip(&qs)
                 .all(|(p, q)| p.kind == q.kind && wider(&p.ty, &q.ty))
-            && qs[ps.len()..]
-                .iter()
-                .all(|q| q.default.is_some() || q.kind == ParamKind::Rest)
+            // (A positional parameter it adds has a default, and is not
+            // beside the other's `**rest`: a caller may pass it by keyword,
+            // which a call of `o` passes into that rest, #1554. A `*rest`
+            // added is never passed by keyword.)
+            && qs[ps.len()..].iter().all(|q| {
+                q.kind == ParamKind::Rest
+                    || (q.default.is_some()
+                        && !o.params.iter().any(|p| p.kind == ParamKind::KeywordRest))
+            })
             && m.keywords_accept(o)
             && o.params
                 .iter()

@@ -1,0 +1,47 @@
+# #1554 (decided 2026-12-08, (a)): a method adding an optional positional
+# parameter takes no call of a method with a `**rest`: a caller of that
+# one passes `y:` into its rest. The refused declarations are the
+# checker's tests (`an_override_adds_no_optional_positional_beside_a_keyword_rest`);
+# here, what runs, interpreted and compiled.
+#
+# A module method adding `y` over its class's superclass method with a
+# `**rest` does not replace it for that class: a call through the
+# superclass runs the superclass's method, with `y:` in the rest (it ran
+# the module's, with `y:` bound to `y`); a call through the module runs
+# the module's. `M#m` replaces nothing, so #1533's (b) (a module's method
+# that replaces a superclass's body is refused at the `include`) does not
+# apply: `M#m` is an overload on `C`, as a same-named module method of
+# other parameter types is. Before this rule, `M#m` replaced `A#m`, and
+# main after #1594 refused this `include`.
+module M
+  def m(x: Int, y: String = "", **o: String) -> String = "M y=#{y} o=#{o.size}"
+end
+class A
+  def initialize; end
+  def m(x: Int, **o: String) -> String = "A o=#{o.size}"
+end
+class C < A
+  include M
+  def initialize; end
+end
+def via_a(v: A) -> String = v.m(1, y: "s")
+def via_m(v: M) -> String = v.m(1, y: "s")
+puts via_a(C.new)
+puts via_m(C.new)
+# Still overrides: a `*rest` added beside the `**rest`; an optional
+# positional or keyword-only parameter added where there is no `**rest`.
+class P
+  def initialize; end
+  def r(x: Int, **o: Int) -> String = "P#r o=#{o.size}"
+  def s(x: Int) -> String = "P#s #{x}"
+  def t(x: Int) -> String = "P#t #{x}"
+end
+class Q < P
+  def initialize; end
+  override def r(x: Int, *ys: Int, **o: Int) -> String = "Q#r ys=#{ys.size} o=#{o.size}"
+  override def s(x: Int, y: Int = 5) -> String = "Q#s #{x} #{y}"
+  override def t(x: Int, *, k: Int = 7) -> String = "Q#t #{x} #{k}"
+end
+def calls(p: P) -> String = [p.r(1, y: 2), p.s(1), p.t(1)].join(", ")
+puts calls(P.new)
+puts calls(Q.new)

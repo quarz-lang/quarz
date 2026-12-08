@@ -12155,6 +12155,87 @@ fn a_splat_may_fill_a_position_named_by_keyword() {
     ok("def k(*rest: Int, by: Int = 1) -> Int = rest.size * by\nys = [1, 2]\nputs k(*ys, by: 3)");
 }
 
+/// #1554 (decided 2026-12-08, (a)): a positional parameter may be passed
+/// by keyword, so a method adding an optional one takes no call of a
+/// method with a `**rest` (whose caller's `y:` goes into the rest), as one
+/// adding an optional keyword-only parameter does not: no override, no
+/// implementation (`World::takes_calls_of`). A `*rest` added is never
+/// passed by keyword. The matrix: target (class, generic class, a module
+/// a class includes, the class side) × added (an optional positional, a
+/// `*rest`, an optional keyword-only parameter) × replaced (with a
+/// `**rest`, without). Expected from the rule, not from a run: refused
+/// exactly when the replaced method has a `**rest` and the added one is
+/// not a `*rest`. (The union-table path reads the same relation through
+/// `World::replaces`; fixture `added_positional_over_rest` runs the
+/// module path's dispatch.)
+#[test]
+fn an_override_adds_no_optional_positional_beside_a_keyword_rest() {
+    let refused = "replaces no inherited method";
+    let reason =
+        "it adds the parameter `y`, which a call of the inherited one passes as `y:` into `**o`";
+    for (added, rest_ok) in [
+        ("y: Int = 0, ", false),
+        ("*ys: Int, ", true),
+        ("*, y: Int = 0, ", false),
+    ] {
+        for with_rest in [true, false] {
+            let (base, over) = if with_rest {
+                (
+                    "x: Int, **o: Int".to_string(),
+                    format!("x: Int, {added}**o: Int"),
+                )
+            } else {
+                (
+                    "x: Int".to_string(),
+                    format!("x: Int, {}", added.trim_end_matches(", ")),
+                )
+            };
+            for (shape, src) in [
+                (
+                    "class",
+                    format!("class A\n  def initialize; end\n  def m({base}) -> Int = 0\nend\nclass B < A\n  def initialize; end\n  override def m({over}) -> Int = 1\nend\n"),
+                ),
+                (
+                    "generic class",
+                    format!("class A[T]\n  def initialize; end\n  def m({base}) -> Int = 0\nend\nclass B[T] < A[T]\n  def initialize; end\n  override def m({over}) -> Int = 1\nend\n"),
+                ),
+                (
+                    "module",
+                    format!("module M\n  def m({base}) -> Int = 0\nend\nclass C\n  include M\n  def initialize; end\n  override def m({over}) -> Int = 1\nend\n"),
+                ),
+                (
+                    "class side",
+                    format!("class A\n  def self.m({base}) -> Int = 0\nend\nclass B < A\n  override def self.m({over}) -> Int = 1\nend\n"),
+                ),
+            ] {
+                let errs = diagnostics(&src);
+                let refuse = with_rest && !rest_ok;
+                if refuse {
+                    assert!(
+                        errs.iter().any(|e| e.contains(refused)),
+                        "{shape}, added {added:?}, with **rest: {src}\n{errs:?}"
+                    );
+                    if added.starts_with("y:") {
+                        assert!(errs.iter().any(|e| e.contains(reason)), "{shape}: {errs:?}");
+                    }
+                } else {
+                    assert!(errs.is_empty(), "{shape}, added {added:?}, with **rest {with_rest}: {src}\n{errs:?}");
+                }
+            }
+        }
+    }
+    // An implementation, which #1533's (b) (a module's method over a
+    // superclass's, refused at the include) does not cover: a module's
+    // method adding `y` implements no abstract method with a `**rest`
+    // (main ran `M#m` with an `Int` in its `String` parameter).
+    err(
+        "module M\n  def m(x: Int, y: String = \"\", **o: Int) -> String = \"M\"\nend\nabstract class A\n  abstract def m(x: Int, **o: Int) -> String\nend\nclass C < A\n  include M\n  def initialize; end\nend\ndef via_a(v: A) -> String = v.m(1, y: 2)\nputs via_a(C.new)\n",
+        "`C` must implement `m` (abstract in `A`)",
+    );
+    // Without the `**rest`, it implements it.
+    ok("module M\n  def m(x: Int, y: String = \"\") -> String = \"M\"\nend\nabstract class A\n  abstract def m(x: Int) -> String\nend\nclass C < A\n  include M\n  def initialize; end\nend\ndef via_a(v: A) -> String = v.m(1)\nputs via_a(C.new)\n");
+}
+
 #[test]
 fn a_double_splat_supplies_only_kwrest() {
     // tmp/repro/dsplat-fills-named.qz (docs/01 §9): `b` stays an `Int`, its
