@@ -11592,11 +11592,24 @@ fn a_modules_method_over_a_superclass_is_told_at_the_include() {
         "module M\n  abstract override def to_s -> String\nend\nclass C\n  include M\n  def initialize; end\nend\nputs 1\n",
         "`override def to_s`, but `M` inherits no method `to_s` to replace",
     );
-    // Held: a module's method over another module's that a superclass
-    // includes is not (b)'s (a superclass's own body is); accepted as on
-    // main, `K.new.x` is `m`. The maintainer is deciding whether it
-    // should be (the round-one reader's c1).
-    ok("module Mq\n  def x -> String = \"mq\"\nend\nmodule M\n  def x -> String = \"m\"\nend\nclass P\n  include Mq\nend\nclass K < P\n  include M\n  def initialize; end\nend\nputs K.new.x\n");
+    // A module's method over another module's whose body runs for the
+    // superclass's instances is (b)'s too (decided 2026-12-08): the module
+    // included by the superclass, by a class above it, or by a top-level
+    // extension of the superclass.
+    let mods =
+        "module Mq\n  def x -> String = \"mq\"\nend\nmodule M\n  def x -> String = \"m\"\nend\n";
+    for (src, line) in [
+        ("class P\n  include Mq\nend\nclass K < P\n  include M\n  def initialize; end\nend\nputs K.new.x\n", 11),
+        ("class G\n  include Mq\nend\nclass P < G\nend\nclass K < P\n  include M\n  def initialize; end\nend\nputs K.new.x\n", 13),
+        ("class P\nend\nextension P\n  include Mq\nend\nclass K < P\n  include M\n  def initialize; end\nend\nputs K.new.x\n", 13),
+    ] {
+        err_at(&format!("{mods}{src}"), "`include M` makes `M#x` replace `Mq#x`, which has a body", line);
+    }
+    // Not a module the class itself includes before it: there the class
+    // chose the order.
+    ok(&format!(
+        "{mods}class K\n  include Mq\n  include M\n  def initialize; end\nend\nputs K.new.x\n"
+    ));
 }
 
 #[test]

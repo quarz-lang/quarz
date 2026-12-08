@@ -4606,8 +4606,11 @@ impl<'ast> Declarer<'ast> {
     }
 
     /// #1533's decision (b): a module's method does not replace a method
-    /// with a body of the class's superclass chain (`Object`'s excepted,
-    /// which a module's method replaces saying `override`, (b-3)); the
+    /// with a body that runs for the superclass's instances (one of the
+    /// superclass's ancestors: a class of its chain, a module one of them
+    /// includes, a top-level unconditional extension's module of one;
+    /// `Object`'s excepted, which a module's method replaces saying
+    /// `override`, (b-3)); the
     /// pair, from the include pairs (`World::include_overrides_of` and
     /// `class_include_overrides_of`), is an error at the `include` that
     /// brings the module: the class's own (naming the module, or a module
@@ -4624,11 +4627,16 @@ impl<'ast> Declarer<'ast> {
     ) {
         let om = self.world.method(o);
         let owner = om.owner;
+        // (The replaced method's owner among the superclass's run-time
+        // ancestors, the same `ancestor_ids` the include pairs come from:
+        // a module the class itself includes is not the superclass's.)
+        let of_superclass = match &self.world.class(id).superclass {
+            Some(Type::Class(s, _)) => self.world.ancestor_ids(*s).contains(&owner),
+            _ => false,
+        };
         if om.is_abstract
             || owner == self.world.builtin.object
-            || self.world.class(owner).kind == ClassKind::Module
-            || owner == id
-            || !self.world.ancestor_ids(id).contains(&owner)
+            || !of_superclass
             || self.world.module_over_said.contains(&(id, by, o))
         {
             return;
