@@ -233,7 +233,10 @@ end
 class B < A
   include G
 end
-class D < A
+abstract class A2
+  abstract def who -> String
+end
+class D < A2
   include Q
 end
 class E < B
@@ -494,9 +497,10 @@ puts C.new.who(1) + D.new.who(1) + E.new.who(1) + F.new.who(1) + D2.new.who(1)
 
 /// The overrides the run time dispatches by: a subclass's method over
 /// its superclass's of the same parameters, and of wider ones (two
-/// signatures); a module's method over a superclass's in the class that
-/// includes the module, with that class; not an overload the subclass
-/// leaves alone.
+/// signatures); a module's method over a superclass's (abstract: over one
+/// with a body, the include is refused, #1533) in the class that includes
+/// the module, with that class; not an overload the subclass leaves
+/// alone.
 #[test]
 fn the_overrides_are_in_the_tree() {
     let (ok, out, v) = tree(
@@ -513,8 +517,8 @@ end
 module M
   def h(x: Int | String) -> Int = 6
 end
-class P
-  def h(x: Int) -> Int = 7
+abstract class P
+  abstract def h(x: Int) -> Int
 end
 class C < P
   include M

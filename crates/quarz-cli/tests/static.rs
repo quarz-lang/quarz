@@ -1907,7 +1907,7 @@ fn a_statement_reaches_what_dispatch_may_find() {
     // hidden by the abstract declaration, #687's option 1).
     for (lib, app, want) in [
         ("module Shape\n  abstract def area -> Int\n  def describe -> String = \"area #{area}\"\nend\nclass Base\n  def area -> Int = 7\nend\nclass Sq < Base\n  include Shape\nend\nclass Model\n  static def self.show(s: Shape) -> Void\n    puts s.describe\n  end\nend\n", "require_relative \"lib\"\nclass Post < Model\n  show Sq.new\nend\n", "area 7\n"),
-        ("module Loud\n  def label -> String = \"loud\"\nend\nclass A\n  def label -> String = \"a\"\nend\nclass B < A\n  include Loud\nend\nclass Model\n  static def self.show(k: A) -> Void\n    puts k.label\n  end\nend\n", "require_relative \"lib\"\nclass Post < Model\n  show B.new\nend\n", "loud\n"),
+        ("module Loud\n  def label -> String = \"loud\"\nend\nabstract class A\n  abstract def label -> String\nend\nclass B < A\n  include Loud\nend\nclass Model\n  static def self.show(k: A) -> Void\n    puts k.label\n  end\nend\n", "require_relative \"lib\"\nclass Post < Model\n  show B.new\nend\n", "loud\n"),
         ("module Named\n  def self.label -> String = \"base\"\nend\nclass A\n  include Named\nend\nclass B < A\n  override def self.label -> String = \"B\"\nend\nclass Model\n  static def self.show(k: Type[A]) -> Void\n    puts k.label\n  end\nend\n", "require_relative \"lib\"\nclass Post < Model\n  show B\nend\n", "B\n"),
         ("class A\n  override def self.name -> String = \"customA\"\nend\nclass Model\n  static def self.show(k: Type[Object]) -> Void\n    puts k.name\n  end\nend\n", "require_relative \"lib\"\nclass Post < Model\n  show A\nend\n", "customA\n"),
         ("class Model\n  static def self.show -> Void\n    puts type.name\n  end\nend\n", "require_relative \"lib\"\nclass Post < Model\n  def self.type -> Type[Post]\n    puts \"own type\"\n    Post\n  end\n  show\nend\n", "Post\n"),
@@ -2279,7 +2279,7 @@ fn a_statement_reaches_dispatch_one_step() {
     // and a `super` its method alone: an unrelated `Spec#label` with
     // errors does not block the statement.
     for (lib, app, want) in [
-        ("module Loud\n  def label -> String = \"loud\"\nend\nclass A\n  def label -> String = \"a\"\nend\nclass B < A\n  include Loud\nend\nclass Model\n  static def self.show(k: A) -> Void\n    s = k.label\n    def_method(:shown_as) { s }\n  end\nend\n", "require_relative \"lib\"\nclass Note < Model\n  show B.new\nend\nclass Spec\n  def label -> String = Note.new.shown_as\nend\np Spec.new.label\n", "\"loud\"\n"),
+        ("module Loud\n  def label -> String = \"loud\"\nend\nabstract class A\n  abstract def label -> String\nend\nclass B < A\n  include Loud\nend\nclass Model\n  static def self.show(k: A) -> Void\n    s = k.label\n    def_method(:shown_as) { s }\n  end\nend\n", "require_relative \"lib\"\nclass Note < Model\n  show B.new\nend\nclass Spec\n  def label -> String = Note.new.shown_as\nend\np Spec.new.label\n", "\"loud\"\n"),
         ("class Base\n  def label -> String = \"base\"\nend\nclass B < Base\n  override def label -> String = \"b+\" + super\nend\nclass Model\n  static def self.show(k: B) -> Void\n    s = k.label\n    def_method(:shown_as) { s }\n  end\nend\n", "require_relative \"lib\"\nclass Note < Model\n  show B.new\nend\nclass Spec < Base\n  override def label -> String = Note.new.shown_as\nend\np Spec.new.label\n", "\"b+base\"\n"),
     ] {
         let d = dir();
@@ -3303,6 +3303,56 @@ fn a_generated_method_that_replaces_a_body_passes_override_true() {
     assert_eq!(err.matches(": error: ").count(), 1, "{err}");
 }
 
+/// A method generated into a module replaces `Object`'s method of its
+/// name in every class that includes the module (#1533 (b-3), decided
+/// (A): `World::object_overrides`, which the word reads): `def_method(:==)`
+/// into a module passes `override: true`, as a written `def` says
+/// `override`; without it the statement is told so, once.
+#[test]
+fn a_method_generated_into_a_module_over_objects_passes_override_true() {
+    for (word, refused) in [("", true), (", override: true", false)] {
+        let d = dir();
+        write(
+            &d.0,
+            "lib.qz",
+            &format!(
+                "module Keyed
+  static def self.gen -> Void
+    def_method(:==, :other{word}) {{ |other: Object| true }}
+  end
+end
+class Pt
+  include Keyed
+  def initialize; end
+end
+class Trigger
+  static def self.go -> Void
+    Keyed.gen
+  end
+end
+"
+            ),
+        );
+        let app = write(
+            &d.0,
+            "app.qz",
+            "require_relative \"lib\"\nclass X < Trigger\n  go\nend\np Pt.new == 1\n",
+        );
+        let (ok, out, err) = quarz(&d.0, &["run", app.to_str().unwrap()], &[]);
+        if refused {
+            assert!(!ok);
+            assert!(
+                err.contains("error: `def_method(:==)`: `Keyed#==` replaces `Object#==`, which has a body: pass `override: true`"),
+                "{err}"
+            );
+            assert_eq!(err.matches(": error: ").count(), 1, "{err}");
+        } else {
+            assert!(ok, "{err}");
+            assert_eq!(out, "true\n");
+        }
+    }
+}
+
 /// A written method without `override` that replaces a method a
 /// statement generates is refused whichever way the method came (#552):
 /// a module's macro through `include`, a generated class method, an
@@ -4002,14 +4052,16 @@ fn key_methods_generated_into_a_module_an_unheld_type_includes() {
     // keys, at compile time in a later run (`static(Probe.size)`, on the
     // interpreter made from the kept rows) and at run time. `Pt` is a
     // class, which no field holds in place, so the generation is allowed.
+    // (A module's `==` and `hash` replace `Object`'s in every includer: the
+    // generation says `override: true`, #1533.)
     let d = dir();
     write(
         &d.0,
         "lib.qz",
         r#"module GenEq
   static def self.gen_eq -> Void
-    def_method(:==, :other) { |other: Object| true }
-    def_method(:hash) { 0 }
+    def_method(:==, :other, override: true) { |other: Object| true }
+    def_method(:hash, override: true) { 0 }
   end
 end
 module Keyed

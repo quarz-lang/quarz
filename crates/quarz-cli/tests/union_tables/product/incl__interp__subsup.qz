@@ -8,7 +8,7 @@ end
 def up(q: Q[String]) -> P[String] = q
 module Tg
   abstract def val -> Int
-  def to_s -> String = "Tg #{val + 1}"
+  override def to_s -> String = "Tg #{val + 1}"
 end
 extension P[T]
   def to_s -> String = "P"

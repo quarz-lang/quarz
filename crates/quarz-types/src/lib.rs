@@ -808,7 +808,7 @@ fn flush_override_word_errors(world: &mut World, diagnostics: &mut Vec<FileDiagn
     }
     let kept = std::mem::take(&mut world.override_word_errors);
     for (m, (file, error)) in kept {
-        if world.dispatched_overrides(m).is_empty() {
+        if world.word_overrides(m).is_empty() {
             // (Its message again, as the statements left the world: one
             // may have generated an overload of the name meanwhile.)
             diagnostics.push((file, world.replaces_nothing_error(m, error.span)));

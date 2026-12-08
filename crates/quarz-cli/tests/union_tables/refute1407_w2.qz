@@ -8,7 +8,7 @@ end
 def up(q: Q[String]) -> P[String] = q
 module Sh
   abstract def val -> Int
-  def to_s -> String = "Sh #{val + 1}"
+  override def to_s -> String = "Sh #{val + 1}"
 end
 extension Q[T <: Int]
   include Sh

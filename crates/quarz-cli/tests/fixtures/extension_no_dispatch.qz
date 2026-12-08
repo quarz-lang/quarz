@@ -13,7 +13,7 @@ class B < A
 end
 module Named
   override def self.name -> String = "hijacked"
-  def to_s -> String = "hijacked to_s"
+  override def to_s -> String = "hijacked to_s"
 end
 module X
   extension B

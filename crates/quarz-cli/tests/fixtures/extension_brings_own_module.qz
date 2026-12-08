@@ -2,8 +2,7 @@
 # superclass's own include: a top-level unconditional extension's modules
 # are on the class side's dispatch, after the class's own includes and
 # before its superclass, as on the instance side (#681). So `Type[M]`,
-# `T <: M` and `Type[N]` all run `N.d`, over `Base`'s `M.d` and
-# `Base2.d`.
+# `T <: M` and `Type[N]` all run `N.d`, over `Base`'s `M.d`.
 module M
   def self.d -> String = "M"
 end
@@ -15,23 +14,14 @@ end
 class Base
   include M
 end
-class Base2
-  include M
-  override def self.d -> String = "Base2"
-end
 class Num < Base
-end
-class Num2 < Base2
 end
 extension Num
   include N
 end
-extension Num2
-  include N
-end
+# (#1533: a module's method over a superclass's with a body is refused at the include; the cell moved to quarz-types' check.rs.)
 def m(t: Type[M]) -> String = t.d
 def n(t: Type[N]) -> String = "#{t.d} / #{t.only}"
 def gm[T <: M](t: Type[T]) -> String = t.d
 def gn[T <: N](t: Type[T]) -> String = t.d
 puts m(Num), gm(Num), n(Num), gn(Num)
-puts m(Num2), gm(Num2), n(Num2), gn(Num2)

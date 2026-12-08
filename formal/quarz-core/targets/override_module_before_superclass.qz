@@ -1,4 +1,6 @@
-# expect: out of range: overloads of who: an override of other parameters
+# expect: refused
+# (#1533: a module's method over a superclass's with a body is refused at
+# the `include`; this target, `out of range: overloads of who: an override of other parameters` before, now expects the refusal.)
 # quarz#1523: a module's method in front of a superclass's of the name,
 # with parameters that take the superclass's: in `C` the run time runs
 # `M#who` for a call the checker types by `P#who`. The model calls the

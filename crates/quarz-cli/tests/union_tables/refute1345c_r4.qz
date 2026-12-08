@@ -7,7 +7,7 @@ module M[T]
   abstract def mv -> T
   def dm -> String = "Mdm"
   def dn -> String = "Mdn"
-  def to_s -> String = "Ms"
+  override def to_s -> String = "Ms"
 end
 module Mx
   def m -> String = "Mx"

@@ -1,10 +1,14 @@
 module Mx
   def m -> String = "Mx"
 end
-class P[T]
+abstract class P[T]
   @v: T
   def initialize(@v: T); end
-  def m -> String = "P"
+  abstract def m -> String
+end
+class P2[T] < P[T]
+  def initialize(@v: T); end
+  override def m -> String = "P"
 end
 class Q[T] < P[T]
   include Mx
@@ -15,5 +19,5 @@ def up(q: Q[String]) -> P[String] = q
 def f(v: Q[Int] | P[String]) -> String = v.m
 def g(v: R[Int] | P[String]) -> String = v.m
 def h(v: Q[Int] | Mx) -> String = v.m
-puts f(up(Q.new("s"))), f(Q.new(1)), f(P.new("p")), g(up(Q.new("s"))), h(Q.new(1))
+puts f(up(Q.new("s"))), f(Q.new(1)), f(P2.new("p")), g(up(Q.new("s"))), h(Q.new(1))
 puts Q.new(1).m

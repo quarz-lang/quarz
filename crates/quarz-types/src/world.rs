@@ -5519,6 +5519,48 @@ impl World {
         self.dispatched_of(self.overrides(m))
     }
 
+    /// The methods of `Object` a module's instance method `m` would
+    /// replace in an ordinary includer (#1533 (b-3), decided (A) by the
+    /// maintainer, 2026-12-08): the module-level question the word
+    /// `override` on the module's `def` answers, beside `overrides(m)`
+    /// (a module has no superclass, so its own `overrides` never reaches
+    /// `Object`). Not an entry of the override table, and read by no
+    /// dispatch: which method runs is a fact per class, the include pairs
+    /// (`include_overrides_of`, whose candidates end with `Object`), which
+    /// leave out a scoped or conditional extension's modules
+    /// (`overriding_modules`), so such a module's method replaces
+    /// `Object`'s nowhere at run time. Both decide each pair by the same
+    /// test, `replaces_seen`, the module's method seen here with its own
+    /// parameters and there with the includer's arguments; they can differ
+    /// only for a generic module whose method replaces `Object`'s at its
+    /// parameters but not at some arguments (`to_s -> T` included as
+    /// `M[Int]`), and that includer is refused by the include pairs'
+    /// return check, as before this function. Empty for any other method.
+    pub fn object_overrides(&self, m: MethodId) -> Vec<MethodId> {
+        let mi = self.method(m);
+        if mi.singleton || self.class(mi.owner).kind != ClassKind::Module {
+            return Vec::new();
+        }
+        let object = [(self.builtin.object, Vec::new())];
+        let mut out = self.overridden_methods_in_with(mi, &object, &HashMap::default(), None);
+        out.retain(|&o| self.method(o).extension.is_none());
+        out
+    }
+
+    /// The methods the word `override` on `m` answers for
+    /// (`check_override_words`, `def_method(..., override: true)`):
+    /// `dispatched_overrides(m)` and, for a module's instance method,
+    /// `object_overrides(m)`.
+    pub fn word_overrides(&self, m: MethodId) -> Vec<MethodId> {
+        let mut out = self.dispatched_overrides(m);
+        for o in self.object_overrides(m) {
+            if !out.contains(&o) {
+                out.push(o);
+            }
+        }
+        out
+    }
+
     /// `dispatched_overrides`'s filter, over `overrides(m)` a caller has
     /// asked already (`Declarer::check_override_words` asks it once per
     /// method and shares the answer with `check_override_returns`): the
@@ -5549,7 +5591,7 @@ impl World {
     /// An accessor `attr_*`, `data` or `def_field` makes is not exempt:
     /// one that replaces a body is refused (#552).
     pub fn replaced_bodies(&self, m: MethodId) -> Vec<MethodId> {
-        self.replaced_bodies_of(m, self.dispatched_overrides(m))
+        self.replaced_bodies_of(m, self.word_overrides(m))
     }
 
     /// `replaced_bodies`'s filter, over `dispatched_overrides(m)` a caller
@@ -5639,7 +5681,7 @@ impl World {
     /// application with includes: those
     /// whose modules override the class's or its ancestors' methods
     /// (docs/01 §7).
-    fn top_level_conformance_extensions(&self) -> Vec<ExtensionId> {
+    pub(crate) fn top_level_conformance_extensions(&self) -> Vec<ExtensionId> {
         self.extensions
             .iter()
             .filter(|e| {

@@ -44,6 +44,28 @@ impl World {
                 inherited.push((o, subst));
             }
         }
+        // (A module's instance method stands before `Object`'s in every
+        // class that includes it, `object_overrides`, #1533: `Object`'s
+        // methods of the name are inherited for the word.)
+        let object = self.builtin.object;
+        if !info.singleton
+            && self.class(info.owner).kind == crate::world::ClassKind::Module
+            && !inherited
+                .iter()
+                .any(|(o, _)| self.method(*o).owner == object)
+        {
+            for &o in self
+                .class(object)
+                .methods
+                .get(&info.name)
+                .into_iter()
+                .flatten()
+            {
+                if self.method(o).extension.is_none() {
+                    inherited.push((o, FxHashMap::default()));
+                }
+            }
+        }
         inherited
     }
 
@@ -136,7 +158,9 @@ impl World {
         let ancs = world.own_ancestors(m.owner);
         // (The override table, `World::overrides`, #536, its entries that
         // dispatch: not an extension's own method, `dispatched_overrides`.)
-        let mut overridden = world.dispatched_overrides(mid);
+        // (With the `Object` methods a module's method replaces in every
+        // includer, `word_overrides`, #1533.)
+        let mut overridden = world.word_overrides(mid);
         // The inherited methods of the name, with their ancestors' arguments.
         let inherited = world.inherited_of_name(mid);
         // (Of those, the inherited methods of the name above; and for a class

@@ -2,7 +2,7 @@
 # extension includes; a compatible module method (or one of a name no std
 # class has) is called through the module type on a std value.
 module OM
-  def hash -> Int = 7
+  override def hash -> Int = 7
   def om_name -> String = "om"
 end
 extension Object

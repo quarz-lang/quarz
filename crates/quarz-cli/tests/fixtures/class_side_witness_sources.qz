@@ -6,17 +6,15 @@
 # includes (the last written first, each with what it brings), then the
 # superclass's alike; the requirement's own module, reached in that
 # order, gives its default (a body) or is passed over (abstract). So the
-# target's own include comes before the extension's later include (9) and
-# before a superclass's method (15, #669's reproducer, for the class and
-# a subclass: what `C15.label` runs), and an earlier include of the
-# extension comes before the superclass's method (8). Each line is the
+# target's own include comes before the extension's later include (9).
+# (Cells 8 and 15, a module's method before a superclass's with a body,
+# were removed: refused at the include since #1533.) Each line is the
 # witness the rule gives, called through a `Type[R]` value; a scoped
 # extension's (12, 13) runs where it is active and elsewhere alike (the
 # class side's witness is fixed, #504).
-# Accepted before D: 1, 2, 3, 5 (a module a later include brings), 8, 9,
-# 14, 15; refused before ("must implement `self.label`"): 4, 6, 7, 10, 11,
-# 12, 13. Answers #669 changed: 8 (was "8 sup"), 9 (was "9 later"), 15
-# (was "15 sup").
+# Accepted before D: 1, 2, 3, 5 (a module a later include brings), 9,
+# 14; refused before ("must implement `self.label`"): 4, 6, 7, 10, 11,
+# 12, 13. Answers #669 changed: 9 (was "9 later").
 # The order has this extension alone active (`World::class_side_with`):
 # a sibling extension of the same target, conditional or not, supplies
 # no witness (16, 18: each module's own; a direct call that finds both is
@@ -29,9 +27,9 @@
 # includes `O19` and overrides its `label`: the class's own include comes
 # before the extension's module (#681), so `Type[N19]`, `Type[O19]` and
 # `C19.label` all run `O19.label` (19), as the instance side does.
-# Axes: target (class 1-9, 12, 13, 15, 16; generic class with two siblings 18; abstract class 10; generic class
+# Axes: target (class 1-7, 9, 12, 13, 16; generic class with two siblings 18; abstract class 10; generic class
 # 11); source (own 1, superclass 2, later include 3, earlier include 4,
-# brought 5, own include 6, superclass's include 7, precedence 8, 9, 15);
+# brought 5, own include 6, superclass's include 7, precedence 9);
 # scope (top-level 1-11, 15, scoped 12-13); backend (VM, and compiled by
 # the build tests). Skipped: a module target (rule B refuses an extension
 # of a module that includes).
@@ -134,23 +132,7 @@ extension C7
   include R7
 end
 def via7(t: Type[R7]) -> String = t.label
-module R8
-  abstract def self.label -> String
-end
-module E8
-  def self.label -> String = "8 earlier"
-end
-class P8
-  def self.label -> String = "8 sup"
-end
-class C8 < P8
-  def initialize; end
-end
-extension C8
-  include E8
-  include R8
-end
-def via8(t: Type[R8]) -> String = t.label
+# Cell 8 removed. (#1533: a module's method over a superclass's with a body is refused at the include; the cell moved to quarz-types' check.rs.)
 module R9
   abstract def self.label -> String
 end
@@ -246,25 +228,7 @@ extension C14
   include R14
 end
 def via14(t: Type[R14]) -> String = t.label
-module R15
-  abstract def self.label -> String
-end
-class P15
-  def self.label -> String = "15 sup"
-end
-module O15
-  def self.label -> String = "15 own include"
-end
-class C15 < P15
-  include O15
-  def initialize; end
-end
-class D15 < C15
-end
-extension C15
-  include R15
-end
-def via15(t: Type[R15]) -> String = t.label
+# Cell 15 removed. (#1533: a module's method over a superclass's with a body is refused at the include; the cell moved to quarz-types' check.rs.)
 module M16
   def self.label -> String = "16 first sibling"
 end
@@ -332,14 +296,12 @@ puts via4(C4)
 puts via5(C5)
 puts via6(C6)
 puts via7(C7)
-puts via8(C8)
 puts via9(C9)
 puts via10(C10)
 puts via11(C11)
 puts S12.here, via12(S12.t)
 puts S13.here, via13(S13.t)
 puts via14(C14)
-puts via15(C15), via15(D15), C15.label
 S16.run
 S18.run
 puts vian19(C19), viao19(C19), C19.label

@@ -43,14 +43,16 @@ end
 def no_using -> String = C.tag
 
 # The class's own class method, or its own include's, in front of the
-# extension's module: that one, statically as at run time.
+# extension's module: that one, statically as at run time. (`F` has no
+# superclass `tag`: a module's method over a superclass's with a body is
+# refused at the include, #1533.)
 module OwnInc
   def self.tag -> String = "OwnInc"
 end
 class E < P
   override def self.tag -> String = "E"
 end
-class F < P
+class F
   include OwnInc
 end
 module Se

@@ -34,8 +34,10 @@ end
 class B < A
   include G
 end
+# (A module's method over a superclass's with a body is refused at the
+# `include`, #1533: `D` defines its own.)
 class D < A
-  include Q
+  override def who -> String = "Q"
 end
 class Person
   include Named

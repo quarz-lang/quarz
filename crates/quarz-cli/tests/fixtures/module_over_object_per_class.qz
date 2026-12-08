@@ -1,0 +1,46 @@
+# #1533 (b-3), decided (A): a module's method replacing `Object`'s is a
+# fact per class (the include pairs), not an entry of the override table:
+# the module's `override def to_s` runs for a class that includes the
+# module, and where a call is typed as the conditional extension's class
+# at its bound (`Q[Int]`) or under the scoped extension's `using`; a call
+# through `Object` on a `Q` (any argument) or on the scoped one's class
+# runs `Object#to_s`, as before the word (docs/01 §7: such a module
+# replaces none of the class's methods).
+module Sh
+  override def to_s -> String = "sh"
+end
+class Q[T]
+  def initialize; end
+end
+extension Q[T <: Int]
+  include Sh
+end
+class R
+  include Sh
+  def initialize; end
+end
+class S
+  def initialize; end
+end
+module Scope
+  extension S
+    include Sh
+  end
+end
+def show(o: Object) -> String
+  s = o.to_s
+  s == "sh" ? "sh" : "object"
+end
+# Through `Object` (dynamic dispatch, the include pairs per class):
+puts show(Q[String].new)
+puts show(Q[Int].new)
+puts show(R.new)
+puts show(S.new)
+# Typed as the class (the static choice, where the extension applies):
+qi = Q[Int].new
+puts qi.to_s
+module UseScope
+  using Scope
+  def self.go -> String = S.new.to_s
+end
+puts UseScope.go

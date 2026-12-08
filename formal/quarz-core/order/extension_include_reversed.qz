@@ -2,6 +2,7 @@
 # order (an extension before its class, a class before its superclass,
 # the modules last): the same methods run, but in group 12, where the
 # other extension is now the first declared (quarz#1454).
+# Groups 4 and 7 are gone, as there (#1533).
 extension C1
   include X1
 end
@@ -43,17 +44,6 @@ module M3
 end
 def via_m3(v: M3) -> Int = v.who
 def via_x3(v: X3) -> Int = v.who
-class C4 < P4
-  include M4
-end
-class P4
-  def who -> Int = 4
-end
-module M4
-  def who -> Int = 2
-end
-def via_p4(v: P4) -> Int = v.who
-def via_m4(v: M4) -> Int = v.who
 class C5 < P5
   include M5
 end
@@ -86,19 +76,6 @@ end
 def via_p6(v: P6) -> Int = v.who
 def via_m6(v: M6) -> Int = v.who
 def via_px6(v: PX6) -> Int = v.who
-extension C7
-  include X7
-end
-class C7 < P7
-end
-class P7
-  def who -> Int = 4
-end
-module X7
-  def who -> Int = 3
-end
-def via_p7(v: P7) -> Int = v.who
-def via_x7(v: X7) -> Int = v.who
 extension C8
   include X8
 end
@@ -216,9 +193,6 @@ def via_px14(v: PX14) -> Int = v.who
 # run: C3.new.who
 # run: via_m3(C3.new)
 # run: via_x3(C3.new)
-# run: C4.new.who
-# run: via_p4(C4.new)
-# run: via_m4(C4.new)
 # run: C5.new.who
 # run: via_p5(C5.new)
 # run: via_m5(C5.new)
@@ -227,9 +201,6 @@ def via_px14(v: PX14) -> Int = v.who
 # run: via_p6(C6.new)
 # run: via_m6(C6.new)
 # run: via_px6(C6.new)
-# run: C7.new.who
-# run: via_p7(C7.new)
-# run: via_x7(C7.new)
 # run: C8.new.who
 # run: via_p8(C8.new)
 # run: via_x8(C8.new)

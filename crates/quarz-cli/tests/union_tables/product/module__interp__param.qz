@@ -8,7 +8,7 @@ end
 def up(q: Q[String]) -> P[String] = q
 module Mo[T]
   abstract def v -> T
-  def to_s -> String = "P"
+  override def to_s -> String = "P"
 end
 extension P[T]
   include Mo[T]

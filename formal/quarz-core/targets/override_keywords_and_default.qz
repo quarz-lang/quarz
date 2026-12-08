@@ -1,4 +1,6 @@
-# expect: out of range: overloads of who: an override of other parameters
+# expect: refused
+# (#1533: a module's method over a superclass's with a body is refused at
+# the `include`; this target, `out of range: overloads of who: an override of other parameters` before, now expects the refusal.)
 # A module's method in front of a superclass's, its keyword-only
 # parameters in another order with one more that has a default: an
 # override for the run time (keywords go by name), two overloads in the
