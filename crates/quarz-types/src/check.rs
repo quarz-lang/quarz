@@ -8117,14 +8117,13 @@ impl Checker {
             self.env.task_procs.clone(),
         );
         // (A member's check is kept, not given up: its leaves stay logged,
-        // and its definite-assignment records stay, #1560.)
+        // and its definite-assignment records stay whole, #1560: the
+        // trial's rewind would cut them to their lengths at its start.)
         let log = std::mem::take(&mut self.env.leave_log);
-        let init = self.env.init.as_ref().map(InitScope::mark);
+        let init = self.env.init.clone();
         self.restore_trial(state);
         self.env.leave_log = log;
-        if let (Some(scope), Some(mark)) = (self.env.init.as_mut(), init) {
-            scope.rewind(&mark);
-        }
+        self.env.init = init;
         let e = &mut self.env;
         e.reassigned = reassigned;
         e.late_assigned = late;
@@ -13084,6 +13083,8 @@ impl Checker {
                     span: expr.span,
                     kind: ExprKind::IVar(name.clone()),
                 };
+                // (A read of the field, for definite assignment too, #1560.)
+                self.init_read(name, expr.span);
                 let t = self.check_ivar_read(&read, name);
                 if let Some(cid) = self.env.class_id {
                     if let Some((f, _)) = self.find_field_here(cid, name) {
@@ -13185,6 +13186,11 @@ impl Checker {
                 self.note_logical(expr, name, &current, None);
             }
         }
+        // (`x ||= v` and `x &&= v` may assign nothing: what they assign
+        // does not count for definite assignment, #1560.)
+        let init_kept = (matches!(op, OpAssign::OrOr | OpAssign::AndAnd)
+            && self.env.init.is_some())
+        .then(|| self.env.init_st.clone());
         let result = match op {
             OpAssign::OrOr | OpAssign::AndAnd
                 if self.has_logical_method(&current, op.as_str().trim_end_matches('=')) =>
@@ -13314,6 +13320,9 @@ impl Checker {
                 }
             }
             LValue::Const(_) => {}
+        }
+        if let Some(kept) = init_kept {
+            self.env.init_st = crate::init::join(self.env.init_st.take(), kept);
         }
         self.safe_nav_end(skip_before);
         if safe_nil {
@@ -21448,7 +21457,7 @@ impl Checker {
             let st: InitSt = Some([crate::init::NO_SUPER.to_string()].into());
             scope.usable_on_entry = scope.complete(&st);
             (
-                std::mem::replace(&mut self.env.init, Some(scope)),
+                self.env.init.replace(scope),
                 std::mem::replace(&mut self.env.init_st, st),
             )
         });

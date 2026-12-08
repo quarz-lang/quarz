@@ -658,6 +658,53 @@ fn definite_initialization() {
     );
 }
 
+/// #1560's round-one cells: what the flow state must see as the walk
+/// did. A compound assignment reads its field (and `||=`/`&&=` may assign
+/// nothing); a union receiver's call keeps every member's checks of its
+/// arguments.
+#[test]
+fn definite_initialization_compound_assignments_and_union_calls() {
+    let read = "field `@a` is read before it is assigned";
+    err_at(
+        "class C\n  var @a: Int\n  def initialize(n: Int)\n    @a += n\n  end\nend\np C.new(1)",
+        read,
+        4,
+    );
+    let o2 = "class C\n  var @a: Int\n  var @b: Int\n  def initialize(n: Int)\n    @b = 1\n    @a ||= n\n  end\nend\np C.new(1)";
+    err_at(o2, read, 6);
+    err_at(
+        o2,
+        "field `@a` is not assigned on every path through `initialize`",
+        4,
+    );
+    err_at(
+        "class P\n  @p: Int\n  def initialize(@p: Int); end\nend\nclass C < P\n  var @a: Int\n  def initialize(n: Int)\n    @a += 1\n    super(n)\n  end\nend\np C.new(1)",
+        read,
+        8,
+    );
+    let b33 = "class C\n  var @a: String\n  def initialize(xs: Array[Int])\n    @a &&= sz\n    @a = \"s\"\n  end\n  def sz -> Int = @a.size\nend\np C.new([]).sz";
+    err_at(b33, read, 4);
+    err_at(b33, "the object is used before field `@a` is assigned", 4);
+    let members = "class A\n  def initialize; end\n  def m(v: Int) -> Int = v + 1\nend\nclass B\n  def initialize; end\n  def m(v: Int) -> Int = v + 2\nend\ndef pick(f: Bool) -> A | B = f ? A.new : B.new\n";
+    err_at(
+        &format!("{members}class C\n  @a: Int\n  def initialize(f: Bool)\n    x = pick(f)\n    r = x.m(@a)\n    puts r\n    @a = 1\n  end\nend\nC.new(true)"),
+        read,
+        14,
+    );
+    err_at(
+        "class A\n  def initialize; end\n  def m(v: C) -> Int = v.size\nend\nclass B\n  def initialize; end\n  def m(v: C) -> Int = v.size + 1\nend\ndef pick(f: Bool) -> A | B = f ? A.new : B.new\nclass C\n  var @a: String\n  def initialize(f: Bool)\n    x = pick(f)\n    puts x.m(self)\n    @a = \"s\"\n  end\n  def size -> Int = @a.size\nend\nC.new(true)",
+        "the object is used before field `@a` is assigned",
+        14,
+    );
+    err_at(
+        &format!(
+            "{members}class C\n  var @b: Int = pick(true).m(@c)\n  var @c: Int = 5\nend\np C.new"
+        ),
+        "field `@c` is read before it is assigned",
+        11,
+    );
+}
+
 #[test]
 fn the_leave_state_is_part_of_the_checks_flow_state() {
     // #1550: whether the object may have left `initialize` is part of the
