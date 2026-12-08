@@ -86,9 +86,17 @@ pub struct Declarer<'ast> {
     file: u32,
     pending: Vec<PendingClass<'ast>>,
     pending_ext: Vec<PendingExtension<'ast>>,
-    /// The type aliases declared whose parameters' bounds are not resolved
-    /// yet (#1530): resolved beside the classes' (`resolve_alias_bounds`).
-    pending_alias: Vec<(u32, u32, Vec<TypeParam>)>,
+    /// The type aliases declared and not resolved yet: their parameters'
+    /// bounds (#1530) and their right sides, for a cycle (#1373), beside the
+    /// classes' (`resolve_alias_bounds`); with each declaration's span.
+    pending_alias: Vec<(u32, u32, Vec<TypeParam>, Span)>,
+    /// The aliases being expanded, outermost first (#1373): one entered
+    /// again is a cycle, which `resolve_type` stops at.
+    expanding: Vec<u32>,
+    /// The aliases found entered again while expanded, each with the
+    /// aliases between its two entries (#1373), for `resolve_alias_bounds`
+    /// to report at their declarations.
+    alias_cycles: Vec<(u32, Vec<u32>)>,
     /// The `@` parameters `declare_param_fields` saw, by span (spans of
     /// different files never collide: each unit's are offset,
     /// `load::unit_base`): each
@@ -271,6 +279,8 @@ impl<'ast> Declarer<'ast> {
             pending: Vec::new(),
             pending_ext: Vec::new(),
             pending_alias: Vec::new(),
+            expanding: Vec::new(),
+            alias_cycles: Vec::new(),
             override_pairs: HashSet::default(),
             own_overrides: HashMap::default(),
             frame_checked: HashSet::default(),
@@ -769,13 +779,8 @@ impl<'ast> Declarer<'ast> {
                     file: self.file,
                 });
                 self.register_member(namespace, name, Member::Alias(id), expr.span);
-                if type_params
-                    .iter()
-                    .any(|p| !p.bounds.is_empty() || p.lower.is_some())
-                {
-                    self.pending_alias
-                        .push((id, self.file, type_params.clone()));
-                }
+                self.pending_alias
+                    .push((id, self.file, type_params.clone(), expr.span));
             }
             ExprKind::Using(path) => match namespace {
                 Some(ns) => self
@@ -7046,7 +7051,9 @@ impl<'ast> Declarer<'ast> {
     /// own scope, as a class's are (`resolve_class_header`): met by each
     /// use's arguments, which the checker checks (`check_alias_uses`).
     fn resolve_alias_bounds(&mut self) {
-        for (id, file, tps) in std::mem::take(&mut self.pending_alias) {
+        let pending = std::mem::take(&mut self.pending_alias);
+        for (id, file, tps, _) in &pending {
+            let (id, file) = (*id, *file);
             self.file = file;
             let al = self.world.aliases[id as usize].clone();
             let scope = TypeScope {
@@ -7058,6 +7065,8 @@ impl<'ast> Declarer<'ast> {
                     .collect(),
                 self_type: None,
             };
+            // (Its own name in a bound is the alias entered again, #1373.)
+            self.expanding.push(id);
             for (i, tp) in tps.iter().enumerate() {
                 let bounds: Vec<Type> = tp
                     .bounds
@@ -7072,10 +7081,61 @@ impl<'ast> Declarer<'ast> {
                 }
                 self.world.aliases[id as usize].type_params[i].bounds = bounds;
             }
+            self.expanding.pop();
             let mut params = self.world.aliases[id as usize].type_params.clone();
             let spans: Vec<Span> = tps.iter().map(|tp| tp.span).collect();
             self.refuse_bound_cycles(&mut params, &spans);
             self.world.aliases[id as usize].type_params = params;
+        }
+        // Each alias's right side, expanded once (quietly: its uses report
+        // what else is wrong), for an alias entered again in its own
+        // expansion (#1373, decided (a)): an error at its declaration.
+        for (id, _, _, _) in &pending {
+            let al = self.world.aliases[*id as usize].clone();
+            let scope = TypeScope {
+                namespace: al.owner,
+                params: al
+                    .type_params
+                    .iter()
+                    .map(|p| (p.name.clone(), p.id))
+                    .collect(),
+                self_type: None,
+            };
+            let before = self.diagnostics.len();
+            let uses = self.world.alias_uses.len();
+            self.expanding.push(*id);
+            self.resolve_type(&al.expr, &scope);
+            self.expanding.pop();
+            self.diagnostics.truncate(before);
+            // (Nor the generic aliases it names at its own parameters:
+            // each use of this one meets them, #1530.)
+            self.world.alias_uses.truncate(uses);
+        }
+        let mut reported: Vec<u32> = Vec::new();
+        for (id, through) in std::mem::take(&mut self.alias_cycles) {
+            let Some((_, file, _, span)) = pending.iter().find(|p| p.0 == id) else {
+                continue;
+            };
+            if reported.contains(&id) {
+                continue;
+            }
+            reported.push(id);
+            let name = self.world.aliases[id as usize].name.clone();
+            let via = if through.is_empty() {
+                String::new()
+            } else {
+                let names: Vec<String> = (through.iter())
+                    .map(|a| format!("`{}`", self.world.aliases[*a as usize].name))
+                    .collect();
+                format!(" (through {})", names.join(", "))
+            };
+            self.file = *file;
+            self.error(
+                format!(
+                    "a type alias cannot refer to itself: `{name}` is expanded inside its own definition{via}; use a class, or `JSON::Value` for JSON-like data"
+                ),
+                *span,
+            );
         }
     }
 
@@ -8788,6 +8848,13 @@ impl<'ast> Declarer<'ast> {
                         Some(Type::Class(id, resolved_args))
                     }
                     Member::Alias(aid) => {
+                        // (Entered again while it is expanded: a cycle, an
+                        // error at its declaration, #1373; no type here.)
+                        if let Some(at) = self.expanding.iter().position(|a| *a == aid) {
+                            let through = self.expanding[at + 1..].to_vec();
+                            self.alias_cycles.push((aid, through));
+                            return None;
+                        }
                         let alias = self.world.aliases[aid as usize].clone();
                         if alias.type_params.len() != resolved_args.len() {
                             self.error(
@@ -8810,7 +8877,10 @@ impl<'ast> Declarer<'ast> {
                             self_type: scope.self_type.clone(),
                         };
                         let inner_uses = self.world.alias_uses.len();
-                        let body = self.resolve_type(&alias.expr, &inner_scope)?;
+                        self.expanding.push(aid);
+                        let body = self.resolve_type(&alias.expr, &inner_scope);
+                        self.expanding.pop();
+                        let body = body?;
                         // (The generic aliases its right side names: at
                         // this use's arguments, and reported here.)
                         let sub: HashMap<TypeParamId, Type> = alias

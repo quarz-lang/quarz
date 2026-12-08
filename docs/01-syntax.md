@@ -286,6 +286,7 @@ MAX_RETRY = 3
 DEFAULT_HEADERS = { "Content-Type" => "application/json" }
 ```
 
+- An alias cannot refer to itself, directly or through other aliases (their arguments and their parameters' bounds included): `type J = Int | Array[J]` is an error at its declaration (#1373). A recursive type is a class or a `data` type (`JSON::Value` for JSON-like data).
 - Constants are bound once, and their values must be Shareable (constants are visible from all tasks).
 - Constant initializers are evaluated once, in dependency order, when the module is loaded. (Currently each is evaluated at the constant's first use: a task that uses a constant whose initializer another task is running waits for it, a constant used by its own initializer raises `RuntimeError`, and one whose initializer raised is evaluated again at its next use.)
 - A constant whose initializer is a constant path naming a class or module is also an alias of it: after `P = Geometry::Point`, `P` serves in constant paths (`G::Point` after `G = Geometry`), types (`p: P`), patterns (`in P`) and `is_a?`, as well as a value (`P.new`). The class keeps its name (`P.name` is `"Geometry::Point"`).

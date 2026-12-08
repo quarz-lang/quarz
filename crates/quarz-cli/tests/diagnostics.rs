@@ -188,6 +188,38 @@ fn a_type_parameter_error_in_a_required_file() {
     );
 }
 
+/// A type alias that refers to itself through an alias of a required file
+/// is an error at each alias of the cycle, in its own file (#1373), and
+/// the check ends (it overflowed the stack).
+#[test]
+fn a_self_referential_alias_across_files() {
+    let dir = std::env::temp_dir().join(format!("quarz-alias-cycle-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("lib.qz"), "type B = A | Int\n").unwrap();
+    std::fs::write(
+        dir.join("app.qz"),
+        "require_relative \"lib\"\ntype A = Array[B]\np 1\n",
+    )
+    .unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+        .args(["check", "app.qz"])
+        .current_dir(&dir)
+        .env("QUARZ_NO_CACHE", "1")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(
+        err.contains("lib.qz:1:1: error: a type alias cannot refer to itself: `B` is expanded inside its own definition (through `A`)"),
+        "{err}"
+    );
+    assert!(
+        err.contains("app.qz:2:1: error: a type alias cannot refer to itself: `A` is expanded inside its own definition (through `B`)"),
+        "{err}"
+    );
+}
+
 /// An error about two declarations names the other one's place in a note
 /// (#1354), in its own file: the other extension (one conformance per
 /// class, a conditional re-include), the first definition (a class, a
