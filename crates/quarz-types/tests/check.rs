@@ -10784,6 +10784,9 @@ fn a_written_type_meets_the_bounds_through_its_parameters() {
         "extension Random\n  def twin -> Self = Self.new(1)\nend",
         "`Random` is not built with `new`",
     );
+    // A pin of it narrows the subject to it (`case_eq_narrowing`, #1612:
+    // its `==` is decided now).
+    ok("def f(x: Random | String, r: Random) -> Int\n  case x\n  in ^r then x.rand(3)\n  else 0\n  end\nend");
     // Never equal to another class no subclass can be (`may_equal`).
     warns(
         "def g(r: Random) -> Bool = r == \"s\"\n",
