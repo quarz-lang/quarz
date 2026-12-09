@@ -43,14 +43,12 @@ fn serve() -> u16 {
         .map(|c| c.unwrap())
         .collect();
     let key = PrivateKeyDer::from_pem_file(dir.join("server.key")).unwrap();
-    let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .unwrap()
-    .with_no_client_auth()
-    .with_single_cert(certs, key)
-    .unwrap();
+    let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(ring()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(certs, key)
+        .unwrap();
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
     let config = Arc::new(config);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -213,6 +211,14 @@ fn public_host() {
 
 type Client = rustls::StreamOwned<rustls::ClientConnection, TcpStream>;
 
+/// The tests' provider, `std/tls.qz`'s (ring): rustls 0.23.48
+/// deprecates it ("no support for post-quantum algorithms") with no
+/// other way to it, kept until #1671 chooses (ring or aws-lc-rs).
+#[allow(deprecated)]
+fn ring() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 /// A rustls client to `port`, trusting `ca` (a file of the certificates'
 /// directory), as `name` (an address sends no SNI), offering `alpn`; the
 /// handshake is done when it returns.
@@ -221,13 +227,11 @@ fn client(port: u16, ca: &str, name: &str, alpn: &[&str]) -> Result<Client, rust
     for c in CertificateDer::pem_file_iter(certs_dir().join(ca)).unwrap() {
         roots.add(c.unwrap()).unwrap();
     }
-    let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .unwrap()
-    .with_root_certificates(roots)
-    .with_no_client_auth();
+    let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(ring()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
     config.alpn_protocols = alpn.iter().map(|p| p.as_bytes().to_vec()).collect();
     let name = rustls::pki_types::ServerName::try_from(name.to_string()).unwrap();
     let conn = rustls::ClientConnection::new(Arc::new(config), name).unwrap();
