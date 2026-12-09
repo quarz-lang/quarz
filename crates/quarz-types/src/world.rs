@@ -3794,13 +3794,23 @@ impl World {
             _ => false,
         } && a.block_optional == b.block_optional
             && a.params.len() == b.params.len()
-            && a.params.iter().zip(&b.params).all(|(p, q)| {
-                // A call binds keyword-only parameters by name, so
-                // their names tell overloads apart.
-                p.kind == q.kind
-                    && same(&p.ty, &q.ty)
-                    && (p.kind != ParamKind::KeywordOnly || p.name == q.name)
-            })
+            && {
+                // A call binds keyword-only parameters by name, so their
+                // names tell overloads apart and their order does not
+                // (#1632): those compared as a set by name, the others in
+                // order.
+                let kw = |p: &&ParamInfo| p.kind == ParamKind::KeywordOnly;
+                let (ka, kb) = (a.params.iter().filter(kw), b.params.iter().filter(kw));
+                a.params
+                    .iter()
+                    .filter(|p| !kw(p))
+                    .zip(b.params.iter().filter(|q| !kw(q)))
+                    .all(|(p, q)| p.kind == q.kind && same(&p.ty, &q.ty))
+                    && ka.clone().count() == kb.clone().count()
+                    && ka
+                        .into_iter()
+                        .all(|p| kb.clone().any(|q| q.name == p.name && same(&p.ty, &q.ty)))
+            }
     }
 
     /// Whether a call of `mid` with an implicit receiver passes no `self`

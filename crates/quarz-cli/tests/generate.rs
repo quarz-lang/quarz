@@ -4360,6 +4360,11 @@ p m.class, m.point, m.n
             format!("class C < Base\n  def initialize(point: Point)\n    super(point)\n  end\n  ctor {INIT_KEYS}\nend\n"),
             "bad.qz:6:3: error: `def_initialize`: `C` already has an `initialize` with the same parameters",
         ),
+        // Its keywords in another order: the same parameters (#1632).
+        (
+            format!("class C < Base\n  def initialize(*, n: Int = 0, name: String)\n    super(Point.new(0, 0))\n    @name = name\n    @n = n\n  end\n  ctor {INIT_KEYS}\nend\n"),
+            "bad.qz:8:3: error: `def_initialize`: `C` already has an `initialize` with the same parameters",
+        ),
         // The class `super` would reach from `C` is not the one the block
         // was checked for.
         (
