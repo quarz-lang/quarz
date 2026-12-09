@@ -11519,56 +11519,53 @@ impl Checker {
         path: &ConstPath,
         span: Span,
     ) -> Option<Member> {
-        let mut member = if path.cog {
-            match self.world.resolve_cog_path_start(namespace, path) {
-                Ok(m) => Some(m),
-                Err(message) => {
-                    self.error(message, span);
-                    return None;
-                }
+        match self.lookup_path(namespace, path) {
+            Ok(member) => Some(member),
+            Err(message) => {
+                self.error(message, span);
+                None
             }
+        }
+    }
+
+    /// What `path` names from `namespace`, or the error `resolve_path`
+    /// reports: the one resolution of a constant path, with no side
+    /// effect (#1487's `bounded_construction` asks it quietly).
+    fn lookup_path(&self, namespace: Option<ClassId>, path: &ConstPath) -> Result<Member, String> {
+        let member = if path.cog {
+            Some(self.world.resolve_cog_path_start(namespace, path)?)
         } else if path.absolute {
             self.world.resolve_absolute(namespace, &path.names[0])
         } else {
             match self.world.resolve_member(namespace, &path.names[0]) {
-                Lookup::Ambiguous(a) => {
-                    let message = self.world.ambiguity_message(&a);
-                    self.error(message, span);
-                    return None;
-                }
+                Lookup::Ambiguous(a) => return Err(self.world.ambiguity_message(&a)),
                 found => found.found(),
             }
         };
-        if member.is_none() {
-            self.error(format!("unknown constant `{}`", path.names[0]), span);
-            return None;
-        }
+        let Some(mut member) = member else {
+            return Err(format!("unknown constant `{}`", path.names[0]));
+        };
         for name in path.names.get(1..).unwrap_or_default() {
-            let Some(Member::Class(cid)) = member.map(|m| self.world.through_alias(m)) else {
-                self.error(format!("`{path}` is not a namespace"), span);
-                return None;
+            let Member::Class(cid) = self.world.through_alias(member) else {
+                return Err(format!("`{path}` is not a namespace"));
             };
-            member = self.world.member_in(Some(cid), name);
-            if member.is_none() {
+            let mut found = self.world.member_in(Some(cid), name);
+            if found.is_none() {
                 for (anc, _) in self.world.ancestors(cid, &[]) {
                     if let Some(m) = self.world.class(anc).members.get(name) {
-                        member = Some(*m);
+                        found = Some(*m);
                         break;
                     }
                 }
             }
-            if member.is_none() {
-                self.error(
-                    format!(
-                        "unknown constant `{name}` in `{}`",
-                        self.world.class(cid).name
-                    ),
-                    span,
-                );
-                return None;
-            }
+            member = found.ok_or_else(|| {
+                format!(
+                    "unknown constant `{name}` in `{}`",
+                    self.world.class(cid).name
+                )
+            })?;
         }
-        member
+        Ok(member)
     }
 
     pub fn resolve_type_expr(&mut self, te: &TypeExpr, scope: &TypeScope) -> Option<Type> {
@@ -18124,7 +18121,10 @@ impl Checker {
                 Arg::Keyword { value, .. } => value,
                 Arg::BlockPass(_) | Arg::Forward { .. } => continue,
             };
-            if !Self::needs_expectation(e) {
+            // (A bounded generic class's construction too, #1487: each
+            // trial checks it with the parameter's type, which decides
+            // the type arguments its bounds are checked at.)
+            if !Self::needs_expectation(e) && !self.bounded_construction(e) {
                 let t = self.check_expr(e, None);
                 pre.insert(e.id, t);
             } else {
@@ -18192,6 +18192,25 @@ impl Checker {
                 let code = Self::closure_code(b);
                 self.widen_assigned(&code);
                 self.prescan_repeated(code.iter(), true);
+            }
+            // A bounded generic class's construction (#1487): its own
+            // arguments are typed here, once, and kept, so each trial
+            // checks only the `new` call, at the parameter's type, and a
+            // nesting of such calls costs one check per level, not one
+            // per trial of every enclosing call. (An argument of it that
+            // is itself a bounded construction is typed here with no
+            // expected type, as on main: refused where only the trial's
+            // type would decide it, never accepted more; #1627.)
+            ExprKind::Call(c) if self.bounded_construction(e) => {
+                for a in &c.args {
+                    match a {
+                        Arg::Positional(x) | Arg::Splat(x) | Arg::DoubleSplat(x) => {
+                            self.pretype_element(x, kept)
+                        }
+                        Arg::Keyword { value, .. } => self.pretype_element(value, kept),
+                        Arg::BlockPass(_) | Arg::Forward { .. } => {}
+                    }
+                }
             }
             // (An integer literal, `nil`: no flow state.)
             _ => {}
@@ -19847,6 +19866,40 @@ impl Checker {
                 .collect(),
             _ => Vec::new(),
         }
+    }
+
+    /// Whether `e` is `C.new(...)` written without type arguments, `C` a
+    /// generic class with a bounded type parameter (#1487, decided (a)):
+    /// an argument checked in each overload trial with the parameter's
+    /// type, not pre-typed bare, where its undecided arguments would
+    /// fail the bound. Only the call is checked per trial: its own
+    /// arguments are typed once (`pretype_shape`). An unbounded class's
+    /// construction is pre-typed as before. `C` is looked up quietly
+    /// (`lookup_path`). An approximation in one direction: a bounded
+    /// construction that is a direct argument of another one is typed
+    /// without the outer trial's type, so it is refused where that type
+    /// alone would decide its arguments, never accepted more (#1627).
+    fn bounded_construction(&self, e: &Expr) -> bool {
+        let ExprKind::Call(call) = &e.kind else {
+            return false;
+        };
+        let Some(Expr {
+            kind: ExprKind::Const(path),
+            ..
+        }) = &call.recv
+        else {
+            return false;
+        };
+        if call.name != "new" {
+            return false;
+        }
+        let Ok(member) = self.lookup_path(self.env.scope.namespace, path) else {
+            return false;
+        };
+        let Member::Class(cid) = self.world.through_alias(member) else {
+            return false;
+        };
+        (self.world.class(cid).type_params.iter()).any(|tp| !tp.bounds.is_empty())
     }
 
     fn needs_expectation(e: &Expr) -> bool {

@@ -10656,7 +10656,7 @@ fn a_variant_is_made_under_its_enums_bounds() {
     // 1. A variant that does not hold a `Shareable`-bounded parameter
     //    writes its argument where nothing states it; the expected type
     //    states it (#1471), its enum's arguments taken for the variant,
-    //    and checked there; an argument position does not yet (#1487).
+    //    and checked there; an argument's parameter too (#1487).
     let lbl = "enum Sl[U <: Shareable]\n  variant Has(v: U)\n  variant Lbl(s: String)\nend\n";
     let unknown =
         "the type argument for `U` of `Sl::Lbl` is not yet known here, but it must be Shareable";
@@ -10672,10 +10672,9 @@ fn a_variant_is_made_under_its_enums_bounds() {
             && errors[1].contains("type argument Mut for `U` of `Sl::Lbl` must be Shareable"),
         "{errors:?}"
     );
-    err(
-        &format!("{lbl}def g(s: Sl[Int]) -> Int = 1\np g(Sl::Lbl.new(\"s\"))"),
-        unknown,
-    );
+    ok(&format!(
+        "{lbl}def g(s: Sl[Int]) -> Int = 1\np g(Sl::Lbl.new(\"s\"))"
+    ));
     // 2. A deconstructing pattern on a subject that does not give the
     //    arguments, `Object` not meeting the bound: one error naming it
     //    and the way out, no follow-on for the field's name.
@@ -10754,17 +10753,60 @@ fn a_construction_takes_the_expected_types_arguments_for_its_bounds() {
     let span = "class Span[T <: Comparable[T]]\n  def initialize; end\nend\n";
     let errors = diagnostics(&format!("{span}x: Span[Nil] = Span.new"));
     assert_eq!(errors.len(), 2, "{errors:?}");
-    // An argument is typed before its parameter's type is known, with
-    // one candidate or among overloads: as before (quarz#1487).
+    // An argument: a bounded class's construction is checked in each
+    // trial with the parameter's type (#1487, decided (a)), with one
+    // candidate or among overloads; the overload whose type admits it is
+    // chosen; its own arguments are typed once, before the trials (a
+    // flow effect in them is seen once, after the call too).
     let cl = "class Cl[U <: Shareable]\n  @s: String\n  def initialize(@s: String); end\nend\n";
-    err(
-        &format!("{cl}def g(c: Cl[Int]) -> Int = 1\np g(Cl.new(\"s\"))"),
-        unknown,
+    ok(&format!(
+        "{cl}def g(c: Cl[Int]) -> Int = 1\np g(Cl.new(\"s\"))"
+    ));
+    ok(&format!(
+        "{cl}def g(c: Cl[Int]) -> Int = 1\ndef g(x: Int) -> Int = 2\np g(Cl.new(\"s\"))"
+    ));
+    ok(&format!("{cl}class Obj\n  var @n: Int = 0\nend\ndef g(c: Cl[Int]) -> Int = 1\ndef g(c: Obj) -> Int = 2\np g(Cl.new(\"s\"))"));
+    ok(&format!("{cl}def g(c: Cl[Int]) -> Int = 1\ndef g(x: Int) -> Int = 2\np g(Cl.new(s = \"x\"))\nputs s"));
+    // Its block, checked in each trial, is reported once, in the
+    // overloads' list.
+    let errors = diagnostics("class Cb[U <: Shareable]\n  @n: Int\n  def initialize(&b: () -> Int)\n    @n = b.call\n  end\nend\ndef g(c: Cb[Int]) -> Int = 1\ndef g(x: Int) -> Int = 2\np g(Cb.new { \"bad\" })");
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].contains("block returns String but Int was expected"),
+        "{errors:?}"
     );
-    err(
-        &format!("{cl}def g(c: Cl[Int]) -> Int = 1\ndef g(x: Int) -> Int = 2\np g(Cl.new(\"s\"))"),
-        unknown,
+    // One bounded construction directly inside another is typed with no
+    // expected type, as before: refused where only the outer trial's
+    // type would decide it (#1627), the outer one decided.
+    let w = "class W[V <: Shareable]\n  @c: Cl[Int]\n  def initialize(@c: Cl[Int]); end\nend\ndef g(w: W[Int]) -> Int = 1\n";
+    let errors = diagnostics(&format!("{cl}{w}p g(W.new(Cl.new(\"s\")))"));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].contains("the type argument for `U` of `Cl` is not yet known here"),
+        "{errors:?}"
     );
+    ok(&format!("{cl}{w}p g(W.new(Cl[Int].new(\"s\")))"));
+    // Nested in arguments, each level is checked once (a trial checks
+    // only its `new` call): seven levels among three overloads.
+    let mut e = "\"s\"".to_string();
+    for _ in 0..7 {
+        e = format!("g(Cl.new({e}.to_s))");
+    }
+    ok(&format!("{cl}def g(c: Cl[Int]) -> Int = 1\ndef g(x: String) -> Int = 2\ndef g(x: Float) -> Int = 3\np {e}"));
+    // An unbounded class's construction in an argument: as before, alone
+    // and among overloads (the built-in classes' `new`, and `Set`'s own
+    // `self.new` written in Quarz).
+    for (arg, param) in [
+        ("Hash.new", "Hash[String, Int]"),
+        ("Array.new(3) { |i| i }", "Array[Int]"),
+        ("Set.new", "Set[Int]"),
+        ("Set.new([1, 2])", "Set[Int]"),
+    ] {
+        ok(&format!("def g(x: {param}) -> Int = x.size\np g({arg})"));
+        ok(&format!(
+            "def g(x: {param}) -> Int = x.size\ndef g(x: Float) -> Int = 2\np g({arg})"
+        ));
+    }
     // What a change to arguments must not do (#1488's review): an
     // unbounded construction typed after a later argument's assignment,
     // and `U >: T` methods widening from a construction.
