@@ -4688,8 +4688,15 @@ fn overload_resolution() {
     ok("z: Float = 1.5 / 2\nputs z");
     // Overloads that fit a call equally make it ambiguous.
     err(
-        "def g(*, a: Int, b: Int = 0) -> Int = 1\ndef g(*, b: Int, a: Int = 0) -> Int = 2\ng(a: 1, b: 2)",
+        "def g(*, a: Int, b: Int = 0) -> Int = 1\ndef g(*, a: Int, c: Int = 0) -> Int = 2\ng(a: 1)",
         "the call of `g` is ambiguous",
+    );
+    // (Keyword-only parameters of the same names and types, in another
+    // order, are one signature whichever are optional: a second
+    // definition, #1632, as in the same order.)
+    err(
+        "def g(*, a: Int, b: Int = 0) -> Int = 1\ndef g(*, b: Int, a: Int = 0) -> Int = 2\ng(a: 1, b: 2)",
+        "`g` is already defined with the same parameters",
     );
     err(
         "def k(a: Int = 0) -> Int = 1\ndef k(a: Int = 0, b: Int = 0) -> Int = 2\nk",
