@@ -755,6 +755,12 @@ pub struct PartialReplace {
     /// bounds).
     pub replaces_for: Option<Vec<Type>>,
     pub not_for: Option<Vec<Type>>,
+    /// Not partial: the two have the same parameters once their own type
+    /// parameters are renamed in order, but another number of them, and
+    /// do not pair (#1445, decided 2026-12-09, option (3)): only a
+    /// type-argument list would tell them apart, so a call through one
+    /// static type would run the one and through another the other.
+    pub other_count: bool,
 }
 
 /// A method of a module a class includes over one of its superclass's
@@ -3596,7 +3602,7 @@ impl World {
                                 {
                                     let ext = sources.get(xpos).copied().flatten();
                                     if let Some(p) =
-                                        self.partial_replace(id, mm, msubst, o, &ssubst, *x, ext)
+                                        self.unpaired_fault(id, mm, msubst, o, &ssubst, *x, ext)
                                     {
                                         sink.push(p);
                                     }
@@ -5136,9 +5142,6 @@ impl World {
     /// arguments: each an error at the include that brings it. Asked
     /// under the class's declaration view, as the table is.
     pub fn partial_replacements(&self, id: ClassId) -> Vec<PartialReplace> {
-        if self.class(id).type_params.is_empty() {
-            return Vec::new();
-        }
         self.with_active(self.declaration_view(id), || {
             let mut out = Vec::new();
             self.include_overrides_on(id, Side::Instance, Some(&mut out));
@@ -5183,6 +5186,76 @@ impl World {
         })
     }
 
+    /// A pair `replaces_seen` refused (`m` over `o`, `m` seen through
+    /// `msubst`, `o` through `osubst`, as the caller asked `replaces_seen`,
+    /// in class `class`, brought by
+    /// `module`'s include) that is an error: one with the same parameters
+    /// once the own type parameters are renamed in order but another
+    /// number of them (`PartialReplace::other_count`, #1445), or, in a
+    /// generic class, one that would hold for some of its type arguments
+    /// (`partial_replace`, #602).
+    #[allow(clippy::too_many_arguments)]
+    fn unpaired_fault(
+        &self,
+        class: ClassId,
+        m: MethodId,
+        msubst: &HashMap<TypeParamId, Type>,
+        o: MethodId,
+        osubst: &HashMap<TypeParamId, Type>,
+        module: ClassId,
+        extension: Option<ExtensionId>,
+    ) -> Option<PartialReplace> {
+        let (mi, oi) = (self.method(m), self.method(o));
+        if mi.type_params.len() != oi.type_params.len()
+            && self.same_params_renamed(mi, msubst, oi, osubst)
+        {
+            return Some(PartialReplace {
+                class,
+                by: m,
+                replaced: o,
+                module,
+                extension,
+                replaces_for: None,
+                not_for: None,
+                other_count: true,
+            });
+        }
+        if self.class(class).type_params.is_empty() {
+            return None;
+        }
+        self.partial_replace(class, m, msubst, o, osubst, module, extension)
+    }
+
+    /// Whether `m` and `o` (seen through `msubst` and `osubst`) have the
+    /// same parameters, kinds and types, and block once `o`'s own type
+    /// parameters are renamed to `m`'s in order, as far as both have them
+    /// (#1445's refusal; `same_signature` asks as many of them).
+    fn same_params_renamed(
+        &self,
+        m: &MethodInfo,
+        msubst: &HashMap<TypeParamId, Type>,
+        o: &MethodInfo,
+        osubst: &HashMap<TypeParamId, Type>,
+    ) -> bool {
+        let mut osubst = osubst.clone();
+        for (p, q) in o.type_params.iter().zip(&m.type_params) {
+            osubst.insert(p.id, Type::Param(q.id));
+        }
+        let same = |a: &Type, b: &Type| self.same_type(&a.subst(msubst), &b.subst(&osubst));
+        m.params.len() == o.params.len()
+            && m.params.iter().zip(&o.params).all(|(a, b)| {
+                a.kind == b.kind
+                    && (matches!(a.kind, ParamKind::Positional | ParamKind::Rest)
+                        || a.name == b.name)
+                    && same(&a.ty, &b.ty)
+            })
+            && match (&m.block, &o.block) {
+                (Some((_, a)), Some((_, b))) => same(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+
     /// A pair `replaces_seen` refused (`m` over `o`, seen through `msubst`
     /// and `osubst`, in class `class`, brought by `module`'s include) as a
     /// `PartialReplace` when it would hold for some arguments of the
@@ -5222,6 +5295,7 @@ impl World {
             extension,
             replaces_for,
             not_for,
+            other_count: false,
         })
     }
 
@@ -6513,7 +6587,7 @@ impl World {
                 } else if let Some((sink, sources)) = partial.as_mut() {
                     let ext = sources.get(at).copied().flatten();
                     if let Some(p) =
-                        self.partial_replace(m.owner, m.id, &mine, pid, &subst, anc, ext)
+                        self.unpaired_fault(m.owner, m.id, &mine, pid, &subst, anc, ext)
                     {
                         sink.push(p);
                     }

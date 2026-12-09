@@ -3635,6 +3635,57 @@ impl<'ast> Declarer<'ast> {
                 }
                 (Some(_), None) => format!("`{include}` makes `{by}` replace `{replaced}`"),
             };
+            // (#1445, decided 2026-12-09, option (3): the same parameters
+            // once renamed in order, another number of own type
+            // parameters, and no pair.)
+            if p.other_count {
+                // (Each by its owner and name, with its count.)
+                let short = |m: MethodId| {
+                    let mi = w.method(m);
+                    let sep = if mi.singleton { "." } else { "#" };
+                    let n = mi.type_params.len();
+                    format!(
+                        "`{}{sep}{}` has {n} type parameter{}",
+                        w.class(mi.owner).name,
+                        mi.name,
+                        if n == 1 { "" } else { "s" }
+                    )
+                };
+                // (What the include brings is the module's method; the other
+                // is the class's own or a superclass's.)
+                let (brought, other) = if w.method(p.by).owner == id {
+                    (p.replaced, p.by)
+                } else {
+                    (p.by, p.replaced)
+                };
+                let (bs, os) = (shown(w, brought), shown(w, other));
+                let lead = match (&site, &header) {
+                    (None, _) => format!(
+                        "`{by}` has the parameters of `{replaced}`, which `{class}` inherits,"
+                    ),
+                    (Some(_), Some(h)) if elsewhere => format!(
+                        "`{by}` has the parameters of `{replaced}`, which `{class}` inherits through `{h}`'s `{include}`,"
+                    ),
+                    (Some(_), Some(h)) => format!(
+                        "`{h}`'s `{include}` brings `{bs}` beside `{os}`, with the same parameters,"
+                    ),
+                    (Some(_), None) => {
+                        format!("`{include}` brings `{bs}` beside `{os}`, with the same parameters,")
+                    }
+                };
+                let (first, second) = match &site {
+                    Some(_) if !elsewhere => (brought, other),
+                    _ => (p.by, p.replaced),
+                };
+                let message = format!(
+                    "{lead} but {} and {}: only a type-argument list tells them apart, so a call on one object could run either, depending on the type it is called through. Give them as many type parameters, or one of them another name",
+                    short(first),
+                    short(second),
+                );
+                self.diagnostics
+                    .push((file, Diagnostic::error(message, span)));
+                continue;
+            }
             let params: Vec<String> = w
                 .class(id)
                 .type_params

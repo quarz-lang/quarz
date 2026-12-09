@@ -24,12 +24,22 @@
 # implementing an abstract class's set, a module's abstract set
 # implemented by the superclass, in both orders).
 #
+# A generic method beside a narrower plain one (`who[U](x: U)` beside
+# `who(x: Int)`, #1445's option (3)) pairs with nothing: two methods,
+# the plain one answering the list-less call through every static type
+# (`f1` in the class over a superclass's, `f2` over a module's the class
+# includes, `f3` over one an extension's include brings). A list
+# selecting the generic one is #1626's question.
+#
 # Skipped here: the pairs refused (a module's method replacing a
 # superclass's with a body, #1533; a missing `override`; another result
 # type), which quarz-types' `generic_and_plain_methods_pair_as_plain_ones`
 # checks are refused as their plain pairs are; a module as the target
 # (a module has no instances to call through); a subclass in another cog
-# (cogs.rs).
+# (cogs.rs); the same parameters with another number of own type
+# parameters that do not pair (`f[U](x: Array[U])` beside
+# `f[U, V](x: Array[U])`), refused at the declaration (quarz-types'
+# `the_same_parameters_with_another_number_of_type_parameters_are_refused`).
 
 # class: generic in C, plain in EC
 module MC_cl0
@@ -2880,3 +2890,44 @@ class C_b4 < P_b4
 end
 def v_b4(p: Who_b4) -> String = p.who(1) + " " + p.who([1, 2])
 puts v_b4(C_b4.new)
+
+# f1: a plain method of the superclass, a generic one of the class
+class A_f1
+  def initialize; end
+  def f(x: Int) -> String = "A#{x}"
+end
+class B_f1 < A_f1
+  def initialize; end
+  def f[U](x: U) -> String = "B#{x}"
+end
+def v_f1(a: A_f1) -> String = a.f(1)
+def w_f1(b: B_f1) -> String = b.f(1) + " " + b.f("s")
+puts v_f1(B_f1.new) + " " + w_f1(B_f1.new)
+
+# f2: a plain method of a module the class includes
+module M_f2
+  def f(x: Int) -> String = "M#{x}"
+end
+class C_f2
+  def initialize; end
+  include M_f2
+  def f[U](x: U) -> String = "C#{x}"
+end
+def v_f2(m: M_f2) -> String = m.f(1)
+def w_f2(c: C_f2) -> String = c.f(1) + " " + c.f("s")
+puts v_f2(C_f2.new) + " " + w_f2(C_f2.new)
+
+# f3: a plain method of a module an extension of the class includes
+module M_f3
+  def f(x: Int) -> String = "M#{x}"
+end
+class C_f3
+  def initialize; end
+  def f[U](x: U) -> String = "C#{x}"
+end
+extension C_f3
+  include M_f3
+end
+def v_f3(m: M_f3) -> String = m.f(1)
+def w_f3(c: C_f3) -> String = c.f(1) + " " + c.f("s")
+puts v_f3(C_f3.new) + " " + w_f3(C_f3.new)

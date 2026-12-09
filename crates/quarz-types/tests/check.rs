@@ -12908,24 +12908,17 @@ fn generic_and_plain_methods_pair_as_plain_ones() {
         })
         .collect();
     assert_eq!(pairs.len(), 30);
-    // (The 30 pairs of one target and result in one program, its cells
-    // apart by their names: the two programs' errors, in order, are the
-    // same.)
-    for kind in ["class", "generic", "abstract", "static"] {
-        for bad in [false, true] {
-            let program = |generic: bool| -> String {
-                (pairs.iter().enumerate())
-                    .map(|(k, (g, n))| cell(g, n, k, generic, kind, bad))
-                    .collect()
-            };
-            let plain = diagnostics(&program(false));
-            assert!(
-                !plain.is_empty(),
-                "{kind}, bad: {bad}: some pairs are refused"
-            );
-            assert_eq!(diagnostics(&program(true)), plain, "{kind}, bad: {bad}");
-        }
-    }
+    // (A checker run of a program grows faster than its size, #1628, and
+    // one of 30 cells costs seconds: each target and result, and each
+    // overload target, takes the pairs whose index is its own modulo 4,
+    // so every pair is in two of the eight single-method groups, and the
+    // groups go in two programs. All 300 cells are the pull request's
+    // oracle, #1623. The cells are apart by their names: the generic
+    // program's errors, in order, are the plain one's.)
+    let singles: Vec<(&str, bool)> = ["class", "generic", "abstract", "static"]
+        .into_iter()
+        .flat_map(|kind| [(kind, false), (kind, true)])
+        .collect();
     // Overload sets (#1624): both places hold `who(n: Int)` and an array
     // overload, `who[U](x: Array[U])` or, in the plain program,
     // `who(x: Array[Int])`. The plain overload pairs with the plain one
@@ -12971,18 +12964,96 @@ fn generic_and_plain_methods_pair_as_plain_ones() {
         );
         s
     }
-    for kind in ["class", "abstract"] {
-        let program = |generic: bool| -> String {
-            (pairs.iter().enumerate())
-                .map(|(k, (g, n))| overloads(g, n, k, generic, kind))
-                .collect()
-        };
-        assert_eq!(
-            diagnostics(&program(true)),
-            diagnostics(&program(false)),
-            "overloads, {kind}"
-        );
+    let ours = |j: usize| (pairs.iter().enumerate()).filter(move |(i, _)| (i + j) % 4 == 0);
+    let program = |generic: bool, half: usize| -> String {
+        let mut s = String::new();
+        for (j, (kind, bad)) in singles.iter().enumerate() {
+            if j % 2 == half {
+                for (i, (g, n)) in ours(j) {
+                    s += &cell(g, n, 30 * j + i, generic, kind, *bad);
+                }
+            }
+        }
+        let kind = ["class", "abstract"][half];
+        for (i, (g, n)) in ours(8 + half) {
+            s += &overloads(g, n, 30 * (8 + half) + i, generic, kind);
+        }
+        s
+    };
+    for half in [0, 1] {
+        let plain = diagnostics(&program(false, half));
+        // (Some cells are refused: the bad ones, and the pairs a missing
+        // `override` or #1533 refuses.)
+        assert!(plain.len() > 8, "{plain:#?}");
+        assert_eq!(diagnostics(&program(true, half)), plain, "half {half}");
     }
+}
+
+/// #1445, decided 2026-12-09, option (3): a method with the parameters of
+/// a same-named one of the class's ancestry once their own type
+/// parameters are renamed in order, but another number of them, and no
+/// pair (`f[U](x: Array[U])` beside `f[U, V](x: Array[U])`), is refused
+/// where the pair is made: the class's own method, or the include that
+/// brings the module's. Only a type-argument list would tell them apart.
+/// Every ordered pair of the six places; one error each. A pair that
+/// does pair (`f(x: Int)` beside `f[U](x: Int)`, the cells of
+/// `generic_and_plain_methods_pair_as_plain_ones`) is an override, and a
+/// generic method beside a narrower plain one (`f[U](x: U)` beside
+/// `f(x: Int)`) stays two methods (#1626).
+#[test]
+fn the_same_parameters_with_another_number_of_type_parameters_are_refused() {
+    fn cell(g: &str, n: &str, k: usize) -> String {
+        let meth = |place: &str| -> String {
+            if place == g {
+                format!("  def f[U](x: Array[U]) -> String = \"{place}\"\n")
+            } else if place == n {
+                format!("  def f[U, V](x: Array[U]) -> String = \"{place}\"\n")
+            } else {
+                String::new()
+            }
+        };
+        let mut s = String::new();
+        for m in ["MC", "EC", "MP", "EP"] {
+            s += &format!("module {m}{k}\n{}end\n", meth(m));
+        }
+        s += &format!(
+            "class P{k}\n  def initialize; end\n  include MP{k}\n{}end\nextension P{k}\n  include EP{k}\nend\n",
+            meth("P")
+        );
+        s += &format!(
+            "class C{k} < P{k}\n  def initialize; end\n  include MC{k}\n{}end\nextension C{k}\n  include EC{k}\nend\n",
+            meth("C")
+        );
+        s
+    }
+    let places = ["C", "MC", "EC", "P", "MP", "EP"];
+    let mut program = String::new();
+    let mut cells = 0;
+    for g in places {
+        for n in places {
+            if g != n {
+                program += &cell(g, n, cells);
+                cells += 1;
+            }
+        }
+    }
+    let errs = diagnostics(&program);
+    assert_eq!(errs.len(), 30, "{errs:#?}");
+    assert!(
+        errs.iter()
+            .all(|e| e.contains("has 1 type parameter and")
+                || e.contains("has 2 type parameters and")),
+        "{errs:#?}"
+    );
+    assert!(
+        errs.iter().any(|e| e.starts_with("`C2#f(x: Array[U]) -> String` has the parameters of `P2#f(x: Array[U]) -> String`, which `C2` inherits, but `C2#f` has 1 type parameter and `P2#f` has 2 type parameters: only a type-argument list tells them apart, so a call on one object could run either, depending on the type it is called through")),
+        "{errs:#?}"
+    );
+    // Accepted: a generic method beside a narrower plain one, in the
+    // class, through a module the class includes, through an extension's.
+    ok("class A\n  def f(x: Int) -> String = \"A#{x}\"\nend\nclass B < A\n  def f[U](x: U) -> String = \"B#{x}\"\nend\n");
+    ok("module M\n  def f(x: Int) -> String = \"M#{x}\"\nend\nclass C\n  include M\n  def f[U](x: U) -> String = \"C#{x}\"\nend\n");
+    ok("module M\n  def f(x: Int) -> String = \"M#{x}\"\nend\nclass C\n  def f[U](x: U) -> String = \"C#{x}\"\nend\nextension C\n  include M\nend\n");
 }
 
 #[test]
