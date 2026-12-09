@@ -6554,12 +6554,23 @@ impl Checker {
     /// The type a type parameter `p` is read at where its class is asked
     /// for (a union call's table, an interpolation's `to_s`): its single
     /// bound, when a run-time test can tell that bound's class. `None`
-    /// otherwise: no bound, several, or one that is itself a
-    /// parameter (approximations, #1645, #1657).
+    /// otherwise: no bound, or several, here or down a chain of single
+    /// parameter bounds (approximations, #1645, #1657).
     fn param_bound(&self, p: TypeParamId) -> Option<Type> {
-        match self.world.param_bounds(p).as_slice() {
-            [b] if self.test_class(b).is_some() => Some(b.clone()),
-            _ => None,
+        // (A single bound that is itself a parameter is followed to its
+        // own, `B <: A`, `A <: Q[Int]` read at `Q[Int]`, #1657; the
+        // visited set stops a cycle the declaration check refuses.)
+        let mut seen = vec![p];
+        let mut at = p;
+        loop {
+            match self.world.param_bounds(at).as_slice() {
+                [Type::Param(q)] if !seen.contains(q) => {
+                    seen.push(*q);
+                    at = *q;
+                }
+                [b] if self.test_class(b).is_some() => return Some(b.clone()),
+                _ => return None,
+            }
         }
     }
 
@@ -6755,18 +6766,20 @@ impl Checker {
                         if self.param_entry_class(*p, *mm) != *c {
                             continue;
                         }
-                        let at = self
-                            .world
-                            .param_bounds(*p)
-                            .into_iter()
-                            .find_map(|b| match b {
-                                Type::Class(bc, bargs) => {
-                                    (self.world.ancestors(bc, &bargs).into_iter())
-                                        .find(|(a, _)| a == c)
-                                        .map(|(a, args)| Type::Class(a, args))
-                                }
-                                _ => None,
-                            });
+                        // (At the bound `param_entry_class` keyed it by,
+                        // through a parameter bound too, #1657.)
+                        let bounds = match self.param_bound(*p) {
+                            Some(b) => vec![b],
+                            None => self.world.param_bounds(*p),
+                        };
+                        let at = bounds.into_iter().find_map(|b| match b {
+                            Type::Class(bc, bargs) => {
+                                (self.world.ancestors(bc, &bargs).into_iter())
+                                    .find(|(a, _)| a == c)
+                                    .map(|(a, args)| Type::Class(a, args))
+                            }
+                            _ => None,
+                        });
                         match at {
                             Some(inst) => keyed.push((mt.clone(), inst)),
                             None => {
@@ -11032,8 +11045,7 @@ impl Checker {
                     // class its table entry is keyed by, so that the `to_s`
                     // found is the one `v.to_s` finds, #1642.
                     // Approximation, running another `to_s` than a call
-                    // would: one with several bounds, or bounded by another
-                    // parameter, stays an `Object`'s,
+                    // would: one with several bounds stays an `Object`'s,
                     // its value's own `to_s` running where `v.to_s` finds
                     // an extension's of a bound's class, #1657.)
                     let read = match &written {
