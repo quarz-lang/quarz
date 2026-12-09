@@ -4996,7 +4996,7 @@ impl World {
             return Some(ConstructorFault::Calls);
         }
         if let Some(f) = self.override_fault_in(&mine, &theirs, &none, &none) {
-            return Some(ConstructorFault::Override(f));
+            return Some(ConstructorFault::Override(Box::new(f)));
         }
         if self.keeps_yielded_block(&mine, &theirs) {
             return Some(ConstructorFault::KeepsBlock);
@@ -9406,7 +9406,7 @@ pub enum ConstructorFault {
     /// A call of the other is not one of it (`World::takes_calls_of`).
     Calls,
     /// An override's condition (`World::override_fault_in`).
-    Override(OverrideFault),
+    Override(Box<OverrideFault>),
     /// It keeps a block the other only yields to
     /// (`World::keeps_yielded_block`, #1328).
     KeepsBlock,
