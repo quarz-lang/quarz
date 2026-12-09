@@ -4488,10 +4488,15 @@ impl Interp {
         match v {
             Value::Str(s) => Ok(Cow::Borrowed(s)),
             Value::Short(s) => Ok(Cow::Borrowed(s.as_str())),
-            Value::Object(_) => {
+            // (A class object too: a class-side `override def self.to_s`
+            // replaces `Object#to_s` on it, as `Foo.to_s` finds, #1659.)
+            Value::Object(_) | Value::Class(_) => {
                 if let Some(mid) = self.own_override(v, "Object#to_s")? {
                     let r = self.invoke(mid, v.clone(), smallvec![], vec![], None)?;
                     return Ok(Cow::Owned(self.to_s(&r)?.into_owned()));
+                }
+                if let Value::Class(_) = v {
+                    return Ok(Cow::Owned(self.format_value(v, false)?));
                 }
                 Ok(Cow::Owned(self.object_to_s(v)?))
             }
