@@ -106,7 +106,7 @@ refute1345b_e12.qz	refused	main: refused
 refute1345b_e13.qz	refused	main: refused
 refute1345b_e14.qz	refused	main: runs; refused though no input breaks it: accepted cost, #1396
 refute1345b_e2.qz	refused	main: fails
-refute1345b_e2b.qz	accepted	main: runs
+refute1345b_e2b.qz	refused	main: runs (Ps); #1657 reads A <: B <: Q[Int] at Q[Int]: refused as `Q[Int] | P[String]` is (its value is a Q[String], which the Q entry would reach)
 refute1345b_e3.qz	refused	main: fails
 refute1345b_e3b.qz	refused	main: runs; refused though no input breaks it: accepted cost, #1396 (since #1658, which reads A at its bound R[Int]: refused as `R[Int] | P[String]` is)
 refute1345b_e4.qz	accepted	main: runs
@@ -429,5 +429,5 @@ refute1538_i05.qz	refused	main: fails (TypeError: receiver must be a String, got
 refute1538_i06.qz	refused	main: fails (TypeError: receiver must be a String, got Int)
 refute1658_u4.qz	refused	main: runs (#<Q> for each value: the #1642 bug); #1658 round one: the param member's entry went unjudged, a Q[String] reached Qint
 refute1658_u3b.qz	refused	main: runs (#<P>); #1658 round one: the param member's entry went unjudged, a P[String] ran Pint
-refute1657_k2.qz	refused	main: runs (#<Q> for each value: #1642 for B <: A); #1657 reads B at Q[Int], judged as `Q[Int] | P[String]` is
+refute1657_k2.qz	refused	main: runs (#<Q>, #<P>, #<Q>: #1642 for B <: A); #1657 reads B at Q[Int], judged as `Q[Int] | P[String]` is
 refute1657_k5.qz	refused	main: fails (B may be of any class within its bounds); #1657: refused as `Q[Int] | P[String]` is

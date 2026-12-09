@@ -4,7 +4,8 @@
 # `to_s`, one overriding `Object#to_s`, a union with `String`, an
 # unbounded control (its value's own), a conditional extension; and
 # (#1657) a parameter bounded by one bounded by a class or a module, or
-# by an unbounded one (its value's own).
+# by an unbounded one (its value's own), or a method's parameter bounded
+# by its class's.
 class P[T]
   @v: T
   def initialize(@v: T); end
@@ -61,3 +62,10 @@ end
 def gm[A <: Mx, B <: A](v: B) -> String = "#{v}|#{v.to_s}"
 def gn[A, B <: A](v: B) -> String = "#{v}|#{v.to_s}"
 puts gm[Kx, Kx](Kx.new), gn[Kx, Kx](Kx.new)
+class Kc[A <: Q[Int]]
+  def initialize; end
+  def m[B <: A](v: B) -> String = "#{v}|#{v.to_s}"
+end
+class Kc2 < Kc[Q[Int]]
+end
+puts Kc[Q[Int]].new.m(Q.new(1)), Kc2.new.m(Q.new(2))
