@@ -5751,6 +5751,14 @@ fn a_union_calls_members_convert_an_integer_literal_alike() {
     // An `Integer` parameter against an `Object` one: the literal is
     // converted for one member only, refused as a `Float` one is (#1433).
     err("class A\n  def initialize; end\n  def m(x: Integer) -> String = \"A #{x.class}\"\n  def f(x: Float) -> String = \"A #{x.class}\"\nend\nclass B\n  def initialize; end\n  def m(x: Object) -> String = \"B #{x.class}\"\n  def f(x: Object) -> String = \"B #{x.class}\"\nend\ndef w(v: A | B) -> String = v.m(1)\nputs w(A.new)\nputs w(B.new)\n", "argument `x` of m(x: Integer) -> String expects Integer but found Int");
+    // A member refused before its arguments checks no literal: the one
+    // error, the passes ending (the review's q2, a debug panic).
+    let errors = diagnostics("class A\n  def initialize; end\n  def m -> String = \"A\"\nend\nclass B\n  def initialize; end\n  def m(x: Integer) -> String = \"B #{x}\"\nend\ndef w(v: A | B) -> String = v.m(100000000000000000000000)\nputs w(B.new)\n");
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].contains("m() -> String takes 0 positional argument(s)"),
+        "{errors:?}"
+    );
     // A lazily checked body's literals, converted inside one member's
     // check, are its own (`lazy_literals`).
     ok("class H\n  def self.k -> Integer = 5\n  def self.f -> Float = 2\nend\nclass A\n  def initialize; end\n  def m(x: Int) -> String = \"A #{x + 1} #{H.k} #{H.f}\"\nend\nclass B\n  def initialize; end\n  def m(x: Int) -> String = \"B #{x}\"\nend\ndef c(v: A | B) -> String = v.m(1)\nputs c(A.new)\nputs c(B.new)\n");

@@ -15154,13 +15154,18 @@ impl Checker {
                 // convert another literal, which the next pass compares.
                 // It ends: each further pass keeps at least one more
                 // literal of the call `Int`, a literal kept `Int` converts
-                // in no member (one too large for an `Int` is an `Integer`
-                // in every member), and the call has finitely many.
+                // in no member that checks it (one too large for an `Int`
+                // is an `Integer` in every such member), and the call has
+                // finitely many. A member refused before its arguments
+                // (`m(1)` on a member whose `m` takes none) checks no
+                // literal: a disagreement with nothing more to keep `Int`
+                // then ends the passes, the call being refused already.
                 let mut pinned: Vec<NodeId> = Vec::new();
                 let mut seen: rustc_hash::FxHashSet<NodeId> = Default::default();
                 let mut pass = 0usize;
                 loop {
                     let mut ends: Option<Snapshot> = None;
+                    let mut refused = false;
                     for (i, m) in members.iter().enumerate() {
                         if i > 0 || pass > 0 {
                             self.restore_member(&member_state);
@@ -15177,6 +15182,7 @@ impl Checker {
                         let failed = self.error_mark();
                         let t = self.check_call_on(expr, call, m, implicit_self, expected);
                         let failed = self.errors_since(&failed);
+                        refused |= failed;
                         unreachable.push(self.unreachable_since(warned, expr.span));
                         if let Some(prev) = ends.take() {
                             self.merge_with(&prev, false, false);
@@ -15232,6 +15238,23 @@ impl Checker {
                             .into_iter()
                             .filter(|id| self.int_literals.insert(*id)),
                     );
+                    // (Nothing more to keep `Int`: a member refused before
+                    // its arguments, this pass's errors kept. Otherwise
+                    // never, by the argument above: refused rather than
+                    // lowered with one member's conversion.)
+                    if pinned.len() == before {
+                        if !refused {
+                            debug_assert!(
+                                false,
+                                "union call: a disagreement with nothing to keep `Int`"
+                            );
+                            self.error(
+                                "the members of this union convert an integer literal differently: give it one type first".to_string(),
+                                expr.span,
+                            );
+                        }
+                        break;
+                    }
                     pass += 1;
                     debug_assert!(pass <= seen.len() + 1, "union call passes: {pass}");
                     self.truncate_diagnostics(ndiag);
@@ -15245,20 +15268,6 @@ impl Checker {
                     assigned = None;
                     unreachable.clear();
                     per_member.clear();
-                    // (No literal left to keep `Int`: never, by the
-                    // argument above; refused rather than lowered with a
-                    // member's conversion.)
-                    if pinned.len() == before {
-                        debug_assert!(
-                            false,
-                            "union call: a disagreement with nothing to keep `Int`"
-                        );
-                        self.error(
-                            "the members of this union convert an integer literal differently: give it one type first".to_string(),
-                            expr.span,
-                        );
-                        break;
-                    }
                 }
                 self.out.float_literals = saved_floats;
                 self.out.integer_literals = saved_integers;
