@@ -13604,7 +13604,6 @@ impl Checker {
             }
             _ => {
                 let name = op.as_str().trim_end_matches('=').to_string();
-                let vt = self.check_expr(value, None);
                 // The operator, a call of its own on its node (#1517).
                 let operator = Expr {
                     id: op_id,
@@ -13612,8 +13611,10 @@ impl Checker {
                     kind: ExprKind::Nil,
                 };
                 // Checked as the call `x.op(v)` the written-out `x = x op v`
-                // makes, with the operands as typed (#1650): the one call
-                // path, a union receiver's members and table included.
+                // makes, the receiver as read (#1650) and the value as the
+                // call's own argument, typed once by the call against the
+                // parameter (#1656): the one call path, a union receiver's
+                // members and table included.
                 let call = Call {
                     recv: Some(Expr {
                         id: OP_VALUE_ID,
@@ -13621,11 +13622,7 @@ impl Checker {
                         kind: ExprKind::Nil,
                     }),
                     name,
-                    args: vec![Arg::Positional(Expr {
-                        id: OP_VALUE_ID - 1,
-                        span: value.span,
-                        kind: ExprKind::Nil,
-                    })],
+                    args: vec![Arg::Positional(value.clone())],
                     block: None,
                     safe_nav: false,
                     function: false,
@@ -13634,7 +13631,7 @@ impl Checker {
                 };
                 // (`y += 1` on `?v | Int` is a use as an `Int`.)
                 let recv_ty = self.settle_vars(&current);
-                let saved = std::mem::replace(&mut self.op_values, vec![recv_ty.clone(), vt]);
+                let saved = std::mem::replace(&mut self.op_values, vec![recv_ty.clone()]);
                 let t = self.check_operator_call_on(&operator, &call, &recv_ty);
                 self.op_values = saved;
                 // In a block checked once per type, by the type each check

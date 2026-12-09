@@ -1,0 +1,7 @@
+color Color::Red color Color::Red
+integer 5 integer 5 float 1.0 float 1.0
+proc 3 proc 3
+3.0 2.5 3.5 2.5m
+3.0  3.5 2.5m
+21 2
+23 2.5

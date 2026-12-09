@@ -706,6 +706,44 @@ fn a_compound_assignment_calls_its_operator_as_the_written_out_form() {
 }
 
 #[test]
+fn a_compound_assignments_value_is_typed_against_the_operators_parameter() {
+    // #1656: the value of `x op= v` is the operator call's own argument,
+    // typed once by the call against its parameter as in `x = x op v`: a
+    // symbol for an enum, an integer literal for `Float` and `Integer`, an
+    // untyped lambda; for a local, an ivar, an index, an attribute and a
+    // `&.` target, a side effect in the value, a block checked per type.
+    ok("enum Color\n  variant Red\n  variant Green\nend\nclass W\n  def initialize; end\n  def +(c: Color) -> String = \"color #{c}\"\n  def -(i: Integer) -> String = \"integer #{i}\"\n  def *(f: (Int) -> Int) -> String = \"proc #{f.call(2)}\"\n  def /(f: Float) -> String = \"float #{f}\"\nend\nclass Meter\n  @d: Float\n  def initialize(@d: Float); end\n  def +(e: Float) -> Meter = Meter.new(@d + e)\n  override def to_s -> String = \"#{@d}m\"\nend\nclass Box\n  var @m: Meter = Meter.new(0.5)\n  def initialize; end\n  def go -> String\n    @m += 2\n    @m.to_s\n  end\nend\nclass G\n  var @xs: Float = 0.0\n  def initialize; end\n  def [](i: Int) -> Float = @xs + i\n  def []=(i: Int, v: Float) -> Void\n    @xs = v\n  end\nend\nclass K\n  var @v: Float = 1.5\n  def initialize; end\n  def v -> Float = @v\n  def v=(x: Float) -> Void\n    @v = x\n  end\nend\ndef sym(w: W) -> String\n  x: W | String = w\n  x += :red\n  y: W | String = w\n  y = y + :red\n  \"#{x} #{y}\"\nend\ndef ints(w: W) -> String\n  x: W | String = w\n  x -= 5\n  y: W | String = w\n  y = y - 5\n  z: W | String = w\n  z /= 1\n  u: W | String = w\n  u = u / 1\n  \"#{x} #{y} #{z} #{u}\"\nend\ndef lam(w: W) -> String\n  x: W | String = w\n  x *= ->(a) { a + 1 }\n  y: W | String = w\n  y = y * ->(a) { a + 1 }\n  \"#{x} #{y}\"\nend\ndef targets(k: K?) -> String\n  g = G.new\n  g[1] += 2\n  k&.v += 1\n  k2 = K.new\n  k2.v += 2\n  \"#{g[0]} #{k&.v} #{k2.v} #{Box.new.go}\"\nend\ndef side(n: Int) -> String\n  x = n\n  x += (y = 2; y * 10)\n  \"#{x} #{y}\"\nend\ndef per_type -> String\n  r = \"\"\n  [1, 2].each { |i| s = i; s += 1; r = r + s.to_s }\n  [1.5].each { |f| s = f; s += 1; r = r + \" \" + s.to_s }\n  r\nend\n");
+    // Members whose parameters differ (`Float`, `Int`) with a literal:
+    // refused alike in both forms.
+    let errors = diagnostics("class A\n  def initialize; end\n  def +(o: Float) -> String = \"A #{o}\"\nend\nclass B\n  def initialize; end\n  def +(o: Int) -> String = \"B #{o}\"\nend\ndef mixed(o: A | B) -> String\n  x: A | B | String = o\n  x += 1\n  y: A | B | String = o\n  y = y + 1\n  \"#{x} #{y}\"\nend\n");
+    assert_eq!(
+        errors
+            .iter()
+            .filter(
+                |e| e.contains("argument `o` of +(o: Float) -> String expects Float but found Int")
+            )
+            .count(),
+        2,
+        "{errors:?}"
+    );
+    // The value is typed once: its errors, as the written-out form's, once.
+    let errors = diagnostics("def a(n: Int) -> Int\n  x = n\n  x += undefined_thing\n  y = n\n  y = y + undefined_thing\n  x + y\nend\ndef b(n: Int) -> Int\n  x = n\n  x += [1].map { |e| e.nope }\n  y = n\n  y = y + [1].map { |e| e.nope }\n  x + y\nend\n");
+    for (text, n) in [
+        ("undefined local variable or method `undefined_thing`", 2),
+        (
+            "cannot call `nope` on a value whose type is not yet known",
+            2,
+        ),
+    ] {
+        assert_eq!(
+            errors.iter().filter(|e| e.contains(text)).count(),
+            n,
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
 fn definite_initialization_compound_assignments_and_union_calls() {
     let read = "field `@a` is read before it is assigned";
     err_at(

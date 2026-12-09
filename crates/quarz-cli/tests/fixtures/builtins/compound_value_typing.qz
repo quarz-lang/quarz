@@ -1,0 +1,97 @@
+# #1656: the value of `x op= v` is typed against the operator's
+# parameter, as in the written-out `x = x op v`: each line of the first
+# three prints the compound form's result, then the written-out one's;
+# then an index, a `&.`, an attribute and an ivar target, a side effect in
+# the value, and a block checked once per type.
+enum Color
+  variant Red
+  variant Green
+end
+class W
+  def initialize; end
+  def +(c: Color) -> String = "color #{c}"
+  def -(i: Integer) -> String = "integer #{i}"
+  def *(f: (Int) -> Int) -> String = "proc #{f.call(2)}"
+  def /(f: Float) -> String = "float #{f}"
+end
+class Meter
+  @d: Float
+  def initialize(@d: Float); end
+  def +(e: Float) -> Meter = Meter.new(@d + e)
+  override def to_s -> String = "#{@d}m"
+end
+class Box
+  var @m: Meter = Meter.new(0.5)
+  def initialize; end
+  def go -> String
+    @m += 2
+    @m.to_s
+  end
+end
+class G
+  var @xs: Float = 0.0
+  def initialize; end
+  def [](i: Int) -> Float = @xs + i
+  def []=(i: Int, v: Float) -> Void
+    @xs = v
+  end
+end
+class K
+  var @v: Float = 1.5
+  def initialize; end
+  def v -> Float = @v
+  def v=(x: Float) -> Void
+    @v = x
+  end
+end
+def sym(w: W) -> String
+  x: W | String = w
+  x += :red
+  y: W | String = w
+  y = y + :red
+  "#{x} #{y}"
+end
+def ints(w: W) -> String
+  x: W | String = w
+  x -= 5
+  y: W | String = w
+  y = y - 5
+  z: W | String = w
+  z /= 1
+  u: W | String = w
+  u = u / 1
+  "#{x} #{y} #{z} #{u}"
+end
+def lam(w: W) -> String
+  x: W | String = w
+  x *= ->(a) { a + 1 }
+  y: W | String = w
+  y = y * ->(a) { a + 1 }
+  "#{x} #{y}"
+end
+def targets(k: K?) -> String
+  g = G.new
+  g[1] += 2
+  k&.v += 1
+  k2 = K.new
+  k2.v += 2
+  "#{g[0]} #{k&.v} #{k2.v} #{Box.new.go}"
+end
+def side(n: Int) -> String
+  x = n
+  x += (y = 2; y * 10)
+  "#{x} #{y}"
+end
+def per_type -> String
+  r = ""
+  [1, 2].each { |i| s = i; s += 1; r = r + s.to_s }
+  [1.5].each { |f| s = f; s += 1; r = r + " " + s.to_s }
+  r
+end
+puts sym(W.new)
+puts ints(W.new)
+puts lam(W.new)
+puts targets(K.new)
+puts targets(nil)
+puts side(1)
+puts per_type
