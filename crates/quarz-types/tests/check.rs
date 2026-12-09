@@ -14525,6 +14525,27 @@ fn a_union_call_is_refused_where_its_class_tests_cannot_tell() {
     // a `D[String]` dispatches the abstract `M#x` to the inherited `Base#x`,
     // which the override relation does not pair (`Base` includes no `M`).
     err("module M[X]\n  abstract def x -> X\n  def get -> X = self.x\nend\nclass Base[T]\n  @v: T\n  def initialize(@v: T); end\n  def x -> T = @v\nend\nclass D[T] < Base[T]\n  include M[T]\nend\ndef up(d: D[Int]) -> Base[Int] = d\ndef f(v: M[String] | Base[Int]) -> String | Int = v.x\n\n", "which `x` to call");
+    // #1421 (decided 2026-12-09, (Q)): a member that resolved a module's
+    // requirement, against an entry whose class the module is not above,
+    // stays in both clauses. The programs of #1630's reviews, which a
+    // narrowing of them accepted and ran wrong:
+    // #1630's first review (h1): `Base#x(a: T)` with `K < Base[String]`
+    // overloading `x(Int)`; the entry would run `K#x(String)` on an Int.
+    err(
+        "module M\n  abstract def x(a: Int) -> Int\nend\nclass Base[T]\n  def initialize; end\n  def x(a: T) -> Int = 7\nend\nclass K < Base[String]\n  include M\n  override def x(a: String) -> Int = a.size\n  def x(a: Int) -> Int = a\nend\ndef f(v: M | Base[Int]) -> Int = v.x(1)\ndef up(b: M) -> M = b\n",
+        "cannot tell at run time which `x` to call: a value of type M may be a Base, and the run time would call `Base#x(T)`, which does not take the calls of `M#x(Int)`, the method its type calls (give the value one type first)",
+    );
+    // quarz-lean's c1: `Base#x(a: Object) -> T` beside `K`'s witness `x(Int)`.
+    err(
+        "module M\n  abstract def x(a: Int) -> Int\nend\nclass Base[T]\n  def initialize(@v: T); end\n  def x(a: Object) -> T = @v\nend\nclass K < Base[String]\n  include M\n  def initialize\n    super(\"s\")\n  end\n  def x(a: Int) -> Int = a\nend\ndef f(v: M | Base[Int]) -> Int = v.x(1)\ndef up(b: M) -> M = b\ndef g(m: M) -> Int = m.x(1)\n",
+        "cannot tell at run time which `x` to call: a value of type M may be a Base, and the run time would call `Base#x(Object)`, which does not take the calls of `M#x(Int)`, the method its type calls: it returns T, where Int is expected",
+    );
+    // #1630's second review (t3): `Base#x(a: Object) -> Self` through a
+    // type-parameter member; the entry would return the K as a `Sub`.
+    err(
+        "module M\n  abstract def x(a: Int) -> Int\nend\nclass Base\n  def initialize; end\n  def x(a: Object) -> Self = self\nend\nclass Sub < Base\n  @s: String\n  def initialize(@s: String); end\n  def only -> Int = @s.size\nend\nclass K < Base\n  include M\n  def x(a: Int) -> Int = 1\nend\ndef h[B <: Base](v: M | B) -> Int | B = v.x(1)\ndef call(v: M | Sub) -> Int | Sub = h(v)\ndef up(m: M) -> M | Sub = m\n",
+        "cannot tell at run time which `x` to call: a value of type M may be a Base, and the run time would call `Base#x(Object)`, which does not take the calls of `M#x(Int)`, the method its type calls: it returns Base, where Int is expected",
+    );
 }
 
 #[test]
