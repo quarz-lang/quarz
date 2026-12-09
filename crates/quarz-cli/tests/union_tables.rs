@@ -25,10 +25,7 @@ fn same_output(got: &str, want: &str) -> bool {
 
 /// The programs that run and print a wrong value on main, with the issue
 /// that fixes them: no `.out` pins what they print until it does (#1479).
-const WRONG_OUTPUT: &[(&str, u32)] = &[
-    ("refute1345b_s1.qz", 1642),
-    ("product/ext__interp__param.qz", 1642),
-];
+const WRONG_OUTPUT: &[(&str, u32)] = &[];
 
 #[test]
 fn every_union_table_probe_has_its_verdict() {

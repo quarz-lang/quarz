@@ -1,0 +1,45 @@
+# #1642: an interpolation of a type-parameter value calls the `to_s` its
+# bound gives, as `v.to_s` does (an extension's, chosen statically), and
+# as a value of the bound's type: a subclass with its own class-side
+# `to_s`, one overriding `Object#to_s`, a union with `String`, an
+# unbounded control (its value's own), a conditional extension.
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T]
+  def to_s -> String = "Ps"
+end
+class Q[T] < P[T]
+end
+class S < Q[Int]
+  def initialize; super(1); end
+  override def self.to_s -> String = "Sclass"
+end
+class O < Q[Int]
+  def initialize; super(1); end
+  override def to_s -> String = "Oover"
+end
+def a[A <: Q[Int]](v: A) -> String = "#{v}|#{v.to_s}"
+def c(v: Q[Int]) -> String = "#{v}|#{v.to_s}"
+def u[A <: Q[Int]](v: A | String) -> String = "#{v}"
+def n[A](v: A) -> String = "#{v}"
+puts a[Q[Int]](Q.new(1)), c(Q.new(1))
+puts a[S](S.new), c(S.new)
+puts a[O](O.new), c(O.new)
+puts u[Q[Int]](Q.new(1)), u[Q[Int]]("str")
+puts n[Q[Int]](Q.new(1))
+class D[T]
+  @v: T
+  def initialize(@v: T); end
+  override def to_s -> String = "D"
+end
+extension D[T <: Int]
+  def to_s -> String = "Dint #{@v + 1}"
+end
+class E < D[Int]
+  def initialize; super(1); end
+end
+def g[A <: E](v: A) -> String = "#{v}|#{v.to_s}"
+def g3(v: E) -> String = "#{v}|#{v.to_s}"
+puts g[E](E.new), g3(E.new)
