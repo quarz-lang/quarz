@@ -988,7 +988,11 @@ enum TableUndo {
     Refused(NodeId),
     /// A node's `Output::union_methods` before a change.
     UnionMethods(NodeId, Option<Vec<MethodId>>),
-    Interp(NodeId, Option<Vec<(ClassId, Option<MethodId>)>>),
+    Interp(
+        NodeId,
+        Option<Vec<(ClassId, Option<MethodId>)>>,
+        Option<Vec<ClassId>>,
+    ),
     /// A node marked in `Output::varied_types`.
     Varied(NodeId),
     /// A call's entry in `Output::block_kept_within_call` before a check
@@ -1559,6 +1563,13 @@ pub struct Checker {
     /// the `to_s` it runs (#1344's rule, `check_table_tests`; journaled,
     /// `TableUndo::InterpMembers`).
     interp_members: HashMap<NodeId, Vec<(Type, MethodId)>>,
+    /// The classes of an interpolation's `Output::interp_to_s` entries
+    /// that a member that may be of any class (`param_may_be_any`) is
+    /// keyed to: those clash with every module entry (#1645 (A)). Only
+    /// this mark counts, not the entry's class: a concrete member keyed
+    /// at `Object` is an `Object` a class test tells apart (journaled
+    /// with the record, `TableUndo::Interp`).
+    interp_any: HashMap<NodeId, Vec<ClassId>>,
     /// `!`'s members on a node over its checks, each with its own `!` or
     /// `None` for the built-in negation (#1344's rule, `note_not_table`;
     /// journaled, `TableUndo::NotTable`).
@@ -1835,6 +1846,7 @@ impl Checker {
             lazy_symbols: Default::default(),
             symbol_spans: Default::default(),
             interp_members: HashMap::default(),
+            interp_any: HashMap::default(),
             not_members: HashMap::default(),
             table_members: HashMap::default(),
             body_diagnostics: Vec::new(),
@@ -3986,11 +3998,15 @@ impl Checker {
                         None => self.out.union_methods.remove(&id),
                     };
                 }
-                TableUndo::Interp(id, t) => {
+                TableUndo::Interp(id, t, any) => {
                     self.out.interp_conflicts.remove(&id);
                     match t {
                         Some(t) => self.out.interp_to_s.insert(id, t),
                         None => self.out.interp_to_s.remove(&id),
+                    };
+                    match any {
+                        Some(a) => self.interp_any.insert(id, a),
+                        None => self.interp_any.remove(&id),
                     };
                 }
             }
@@ -7311,27 +7327,36 @@ impl Checker {
     /// value of class `cid`, an extension's `to_s` or (`None`) the value's
     /// own; a check that found another for the same class (each check of
     /// a block) gives it up.
-    fn note_interp_to_s(&mut self, id: NodeId, cid: ClassId, m: Option<MethodId>, span: Span) {
+    fn note_interp_to_s(
+        &mut self,
+        id: NodeId,
+        cid: ClassId,
+        m: Option<MethodId>,
+        any: bool,
+        span: Span,
+    ) {
         if self.out.interp_conflicts.contains(&id) {
             return;
         }
         let before = self.out.interp_to_s.get(&id).cloned();
-        self.table_journal.push(TableUndo::Interp(id, before));
+        let any_before = self.interp_any.get(&id).cloned();
+        self.table_journal
+            .push(TableUndo::Interp(id, before, any_before.clone()));
         let mut table = self.out.interp_to_s.remove(&id).unwrap_or_default();
+        let any_entries = any_before.unwrap_or_default();
         // As for a call (`note_union_table`): one class, or a module and an
-        // unrelated member, answered differently; or a module and a member
-        // keyed at `Object`, whose value may be of any class (a parameter
-        // `param_may_be_any` that `param_bound` read at its `Object`
-        // bound), whether it includes the module or not (#1645 (A)).
-        let object = self.world.builtin.object;
+        // unrelated member, answered differently; or a module and an entry
+        // a member that may be of any class is keyed to (`any`,
+        // `interp_any`), whether its value includes the module or not
+        // (#1645 (A)).
         let is_mod = |k: ClassId| self.world.class(k).kind == ClassKind::Module;
         let clash = table.iter().find(|(d, n)| {
             *n != m
                 && (*d == cid
                     || ((is_mod(*d) || is_mod(cid))
                         && ((!self.world.class_is_a(*d, cid) && !self.world.class_is_a(cid, *d))
-                            || (*d == object && is_mod(cid))
-                            || (cid == object && is_mod(*d)))))
+                            || (any_entries.contains(d) && is_mod(cid))
+                            || (any && is_mod(*d)))))
         });
         if let Some((d, _)) = clash {
             let (a, b) = (
@@ -7352,6 +7377,11 @@ impl Checker {
         }
         if !table.iter().any(|(d, _)| *d == cid) {
             table.push((cid, m));
+        }
+        if any && !any_entries.contains(&cid) {
+            let mut a = any_entries;
+            a.push(cid);
+            self.interp_any.insert(id, a);
         }
         self.subclasses_first(&mut table, |e| e.0);
         self.out.interp_to_s.insert(id, table);
@@ -11129,7 +11159,8 @@ impl Checker {
                         mi.extension.is_some()
                             || !self.world.lookup_ancestors(cid).contains(&mi.owner)
                     });
-                    self.note_interp_to_s(e.id, cid, found, e.span);
+                    let any = matches!(&written, Type::Param(p) if self.param_may_be_any(*p));
+                    self.note_interp_to_s(e.id, cid, found, any, e.span);
                     if let Some(k) = found.or(to_s).or(object_to_s) {
                         members.push((written.clone(), k));
                     }

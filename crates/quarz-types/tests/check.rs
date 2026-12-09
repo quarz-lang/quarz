@@ -9445,6 +9445,17 @@ fn calls_a_class_test_cannot_choose_are_errors() {
         &format!("{dm}extension M[X <: String]\n  def to_s -> String = \"Ms\"\nend\ndef f[A <: Object](v: A | M[String]) -> String = \"#{{v}}\"\n"),
         "cannot tell at run time which `to_s` the interpolation calls for Object and M",
     );
+    // Only a member that may be of any class is marked so: a concrete
+    // `Object` beside a module is one class test's `Object` (here the
+    // union is `Object`), accepted as before; the parameter form clashes.
+    let mo = "module M\nend\nextension M\n  def to_s -> String = \"Mext\"\nend\n";
+    ok(&format!(
+        "{mo}def l(v: M | Object) -> String = \"#{{v}}\"\nputs l(1)\n"
+    ));
+    err(
+        &format!("{mo}def l[A <: Object](v: M | A) -> String = \"#{{v}}\"\n"),
+        "cannot tell at run time which `to_s` the interpolation calls for M and Object",
+    );
     // A class and its subclass, or unrelated classes: tested in order.
     ok("class Foo\nend\nclass Sub < Foo\nend\nextension Foo\n  def ext -> String = \"F\"\nend\nextension Sub\n  def ext -> String = \"S\"\nend\ndef pk(i: Int) -> Array[Foo] | Array[Sub] = [Sub.new]\nclass Box[T]\n  @v: T\n  def initialize(@v: T); end\n  def each(&blk: (T) -> Void) -> Void\n    blk.call(@v)\n    nil\n  end\nend\ndef pb(i: Int) -> Array[Foo] | Box[Sub] = Box.new(Sub.new)\npb(1).each { |x| puts x.ext }");
     // Called by name, natives' overloads and the value's own methods are
