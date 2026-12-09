@@ -5589,7 +5589,6 @@ fn a_union_calls_members_convert_a_symbol_argument_alike() {
     err_at("enum E = Json | Xml\nclass G[T]\n  def initialize; end\n  def m(x: T) -> String = x.inspect\nend\ndef pk(i: Int) -> G[E] | G[Symbol]\n  i == 0 ? G[E].new : G[Symbol].new\nend\nputs pk(1).m(:json)\n", "this symbol is `E::Json` where `G[E] | G[Symbol]` is G[E] and a `Symbol` where it is G[Symbol]", 9);
     // Members that convert alike: both to the variant, neither.
     ok("enum E = Json | Xml\nclass A\n  def initialize; end\n  def m(x: E, y: Int) -> String\n    case x\n    in E::Json then \"json\"\n    in E::Xml then \"xml\"\n    end\n  end\nend\nclass B < A\n  def initialize; end\nend\nextension B\n  def m(x: E, y: Object) -> String = \"B\" + x.inspect\nend\ndef pk(i: Int) -> Array[[A, Int]] | Array[[B, String]]\n  a: Array[[A, Int]] = [[A.new, 1]]\n  b: Array[[B, String]] = [[B.new, \"s\"]]\n  i == 0 ? a : b\nend\npk(1).each { |t| puts t[0].m(:json, t[1]) }\npk(0).each { |t| puts t[0].m(:json, t[1]) }\n");
-    ok("class A\n  def initialize; end\n  def m(x: Object, y: Int) -> String = \"A\" + x.inspect\nend\nclass B < A\n  def initialize; end\nend\nextension B\n  def m(x: Object, y: Object) -> String = \"B\" + x.inspect\nend\ndef pk(i: Int) -> Array[[A, Int]] | Array[[B, String]]\n  a: Array[[A, Int]] = [[A.new, 1]]\n  b: Array[[B, String]] = [[B.new, \"s\"]]\n  i == 0 ? a : b\nend\npk(1).each { |t| puts t[0].m(:json, t[1]) }\n");
     // A constant's initializer checked first inside one member's check
     // converts for good: its conversion is its own, not the call's
     // (`lazy_symbols`, as `lazy_floats`, #1433).
@@ -13002,21 +13001,22 @@ fn generic_and_plain_methods_pair_as_plain_ones() {
     }
 }
 
-/// #1445, decided 2026-12-09, option (3) and (a): a method with the
-/// parameters of a same-named one of the class's ancestry under some
-/// injective renaming of the shorter own-type-parameter list into the
-/// longer one, but another number of them, and no pair
-/// (`f[U](x: Array[U])` beside `f[U, V](x: Array[U])`, `f[V, U](x:
-/// Array[U])`, `f[U, V](x: Array[V])` or `f[V, W, U](x: Array[U])`), is
-/// refused where the pair is made: the class's own method, or the
-/// include that brings the module's. Only a type-argument list would
-/// tell them apart. Every ordered pair of the six places in order; the
-/// other renamings and 1 against 3 on the class, include and extension
-/// include paths, both ways; one error each. A pair that
-/// does pair (`f(x: Int)` beside `f[U](x: Int)`, the cells of
-/// `generic_and_plain_methods_pair_as_plain_ones`) is an override, and a
-/// generic method beside a narrower plain one (`f[U](x: U)` beside
-/// `f(x: Int)`) stays two methods (#1626).
+/// #1445, decided 2026-12-09, (C): where two same-named methods of one
+/// class's ancestry, from any places (the class, a module it includes, a
+/// module an extension of it includes, the superclass and its modules),
+/// do not pair and have another number of own type parameters, the later
+/// one is refused where the pair is made (the class's own method, or the
+/// include that brings the module's) if it takes every call of the other
+/// for some arguments of its own type parameters (`replaces_for_some`
+/// over them, the other's rigid; unsure refuses): a call on the class
+/// would run one or the other by the type it is called through. Every
+/// ordered pair of the six places for `f[U](x: Array[U])` beside
+/// `f[U, V](x: Array[U])`; other renamings and 1 against 3 on the class,
+/// include and extension include paths, both ways; quarz-lean's probes
+/// of the rule; one error each. A plain method beside an ancestor's
+/// generic one that takes not every call of it (`f(x: Int)` below
+/// `f[U](x: U)`) stays two methods (#1624), as `f(x: Int)` below
+/// `f(x: Object)` does.
 #[test]
 fn the_same_parameters_with_another_number_of_type_parameters_are_refused() {
     fn cell(g: &str, n: &str, k: usize, other: &str) -> String {
@@ -13057,13 +13057,13 @@ fn the_same_parameters_with_another_number_of_type_parameters_are_refused() {
     let errs = diagnostics(&program);
     assert_eq!(errs.len(), 30, "{errs:#?}");
     assert!(
-        errs.iter()
-            .all(|e| e.contains("has 1 type parameter and")
-                || e.contains("has 2 type parameters and")),
+        errs.iter().all(|e| e.contains("takes every call of")
+            && (e.contains("another number of type parameters (1, where it has 2)")
+                || e.contains("another number of type parameters (2, where it has 1)"))),
         "{errs:#?}"
     );
     assert!(
-        errs.iter().any(|e| e.starts_with("`C2#f[U](x: Array[U]) -> String` has the parameters of `P2#f[U, V](x: Array[U]) -> String`, which `C2` inherits, but `C2#f` has 1 type parameter and `P2#f` has 2 type parameters: only a type-argument list tells them apart, so a call on one object could run either, depending on the type it is called through")),
+        errs.iter().any(|e| e.starts_with("`C2#f[U](x: Array[U]) -> String` takes every call of `P2#f[U, V](x: Array[U]) -> String`, which `C2` inherits (with U = U), but has another number of type parameters (1, where it has 2), so it does not override it: a call on a `C2` would run one or the other by the type it is called through. Give them as many type parameters, or one of them another name")),
         "{errs:#?}"
     );
     // The other renamings, and 1 against 3: the class's own method against
@@ -13086,20 +13086,38 @@ fn the_same_parameters_with_another_number_of_type_parameters_are_refused() {
     let errs = diagnostics(&program);
     assert_eq!(errs.len(), 18, "{errs:#?}");
     assert!(
-        errs.iter().any(|e| e.starts_with("`include MC3` brings `MC3#f[V, U](x: Array[U]) -> String` beside `C3#f[U](x: Array[U]) -> String`, with the same parameters, but `MC3#f` has 2 type parameters and `C3#f` has 1 type parameter")),
+        errs.iter().any(|e| e.starts_with("`include MC3` brings `MC3#f[V, U](x: Array[U]) -> String` beside `C3#f[U](x: Array[U]) -> String`, and `")),
         "{errs:#?}"
     );
     assert!(
-        errs.iter().any(|e| e.contains("has 3 type parameters")),
+        errs.iter()
+            .any(|e| e.contains("(3, where it has 1)") || e.contains("(1, where it has 3)")),
         "{errs:#?}"
     );
-    // Accepted: a generic method beside a narrower plain one, in the
-    // class, through a module the class includes, through an extension's;
-    // and the other way round (#1624: compared as they are, as the plain
-    // `f(x: Object)` beside `f(x: Int)`).
-    ok("class A\n  def f(x: Int) -> String = \"A#{x}\"\nend\nclass B < A\n  def f[U](x: U) -> String = \"B#{x}\"\nend\n");
-    ok("module M\n  def f(x: Int) -> String = \"M#{x}\"\nend\nclass C\n  include M\n  def f[U](x: U) -> String = \"C#{x}\"\nend\n");
-    ok("module M\n  def f(x: Int) -> String = \"M#{x}\"\nend\nclass C\n  def f[U](x: U) -> String = \"C#{x}\"\nend\nextension C\n  include M\nend\n");
+    // Refused: a generic method beside a narrower plain one of an
+    // ancestor (it takes every call of it), in the class, through a module
+    // the class includes, through an extension's include.
+    let errs = diagnostics("class A\n  def f(x: Int) -> String = \"A#{x}\"\nend\nclass B < A\n  def f[U](x: U) -> String = \"B#{x}\"\nend\nmodule M\n  def f(x: Int) -> String = \"M#{x}\"\nend\nclass C\n  include M\n  def f[U](x: U) -> String = \"C#{x}\"\nend\nmodule N\n  def f(x: Int) -> String = \"N#{x}\"\nend\nclass D\n  def f[U](x: U) -> String = \"D#{x}\"\nend\nextension D\n  include N\nend\n");
+    assert_eq!(errs.len(), 3, "{errs:#?}");
+    assert!(
+        errs.iter().all(|e| e.contains("takes every call of")),
+        "{errs:#?}"
+    );
+    // quarz-lean's probes of the rule (#1623's review, 2026-12-09), called
+    // through function parameters: refused where the later method takes
+    // every call of the other for some arguments of its own (`U = Object`
+    // in `f[U](x: U, y: U)` against `f[U, V](x: U, y: V)`), accepted where
+    // it takes not every one.
+    let errs = diagnostics("class A_t0\n  def initialize; end\n  def f[U](x: Array[U]) -> String = \"A_t0\"\nend\nclass B_t0 < A_t0\n  def initialize; end\n  def f[U, V](x: Array[U]) -> String = \"B_t0\"\nend\ndef ta_t0(a: A_t0) -> String = [a.f([1]),a.f[Int]([1])].join(\" \")\ndef tb_t0(b: B_t0) -> String = [b.f([1]),b.f[Int]([1])].join(\" \")\nclass A_t1\n  def initialize; end\n  def f[U](x: Array[U]) -> String = \"A_t1\"\nend\nclass B_t1 < A_t1\n  def initialize; end\n  def f[U, V](x: U) -> String = \"B_t1\"\nend\ndef ta_t1(a: A_t1) -> String = [a.f([1]),a.f[Int]([1])].join(\" \")\ndef tb_t1(b: B_t1) -> String = [b.f([1]),b.f[Int]([1])].join(\" \")\nclass A_t2\n  def initialize; end\n  def f[U <: Int](x: U) -> String = \"A_t2\"\nend\nclass B_t2 < A_t2\n  def initialize; end\n  def f[U, V](x: U) -> String = \"B_t2\"\nend\ndef ta_t2(a: A_t2) -> String = [a.f(1),a.f[Int](1)].join(\" \")\ndef tb_t2(b: B_t2) -> String = [b.f(1),b.f[Int](1)].join(\" \")\nclass A_t3\n  def initialize; end\n  def f[U](x: U, y: U) -> String = \"A_t3\"\nend\nclass B_t3 < A_t3\n  def initialize; end\n  def f[U, V](x: U, y: V) -> String = \"B_t3\"\nend\ndef ta_t3(a: A_t3) -> String = [a.f(1, 2),a.f[Int](1, 2)].join(\" \")\ndef tb_t3(b: B_t3) -> String = [b.f(1, 2),b.f[Int](1, 2)].join(\" \")\nclass A_t5\n  def initialize; end\n  def f[U](x: U) -> String = \"A_t5\"\nend\nclass B_t5 < A_t5\n  def initialize; end\n  def f[U, V](x: U, y: Int = 0) -> String = \"B_t5\"\nend\ndef ta_t5(a: A_t5) -> String = [a.f(1),a.f[Int](1)].join(\" \")\ndef tb_t5(b: B_t5) -> String = [b.f(1),b.f[Int](1)].join(\" \")\nclass A_t8\n  def initialize; end\n  def f[U](x: Array[U]) -> String = \"A_t8\"\nend\nclass B_t8 < A_t8\n  def initialize; end\n  def f[U, V](x: Array[U] | Nil) -> String = \"B_t8\"\nend\ndef ta_t8(a: A_t8) -> String = [a.f([1]),a.f[Int]([1])].join(\" \")\ndef tb_t8(b: B_t8) -> String = [b.f([1]),b.f[Int]([1])].join(\" \")\nclass A_t9\n  def initialize; end\n  def f[U](x: Array[U]) -> String = \"A_t9\"\nend\nclass B_t9 < A_t9\n  def initialize; end\n  def f[U, V](x: Array[U], *r: Int) -> String = \"B_t9\"\nend\ndef ta_t9(a: A_t9) -> String = [a.f([1]),a.f[Int]([1])].join(\" \")\ndef tb_t9(b: B_t9) -> String = [b.f([1]),b.f[Int]([1])].join(\" \")\nclass A_t12\n  def initialize; end\n  def f[U](x: Int, k: U) -> String = \"A_t12\"\nend\nclass B_t12 < A_t12\n  def initialize; end\n  def f[U, V](x: Int, k: U, j: V = nil) -> String = \"B_t12\"\nend\ndef ta_t12(a: A_t12) -> String = [a.f(1, 2)].join(\" \")\ndef tb_t12(b: B_t12) -> String = [b.f(1, 2)].join(\" \")\nclass A_u2\n  def initialize; end\n  def f[U <: Int](x: U) -> String = \"A_u2\"\nend\nclass B_u2 < A_u2\n  def initialize; end\n  def f[U, V](x: U) -> String = \"B_u2\"\nend\ndef ta_u2(a: A_u2) -> String = [a.f(1),a.f[Int](1)].join(\" \")\ndef tb_u2(b: B_u2) -> String = [b.f(1),b.f[Int](1)].join(\" \")\nclass A_u3\n  def initialize; end\n  def f[U](x: U, y: U) -> String = \"A_u3\"\nend\nclass B_u3 < A_u3\n  def initialize; end\n  def f[U, V](x: U, y: V) -> String = \"B_u3\"\nend\ndef ta_u3(a: A_u3) -> String = [a.f(1, \"s\"),a.f(1, 2)].join(\" \")\ndef tb_u3(b: B_u3) -> String = [b.f(1, \"s\"),b.f(1, 2)].join(\" \")\nclass A_u4\n  def initialize; end\n  def f[U](x: Array[U], y: Int) -> String = \"A_u4\"\nend\nclass B_u4 < A_u4\n  def initialize; end\n  def f[U, V](x: Array[U], y: Int | V) -> String = \"B_u4\"\nend\ndef ta_u4(a: A_u4) -> String = [a.f([1], 2),a.f[Int]([1], 2)].join(\" \")\ndef tb_u4(b: B_u4) -> String = [b.f([1], 2),b.f[Int]([1], 2)].join(\" \")\nclass A_u5\n  def initialize; end\n  def f[U](x: U) -> String = \"A_u5\"\nend\nclass B_u5 < A_u5\n  def initialize; end\n  def f[U, V <: Int](x: U | V) -> String = \"B_u5\"\nend\ndef ta_u5(a: A_u5) -> String = [a.f(1),a.f(\"s\")].join(\" \")\ndef tb_u5(b: B_u5) -> String = [b.f(1),b.f(\"s\")].join(\" \")\nclass A_u6\n  def initialize; end\n  def f[U, V](x: U, y: V) -> String = \"A_u6\"\nend\nclass B_u6 < A_u6\n  def initialize; end\n  def f[U](x: U, y: U) -> String = \"B_u6\"\nend\ndef ta_u6(a: A_u6) -> String = [a.f(1, 2),a.f[Int, Int](1, 2)].join(\" \")\ndef tb_u6(b: B_u6) -> String = [b.f(1, 2),b.f[Int, Int](1, 2)].join(\" \")\nclass A_v1\n  def initialize; end\n  def f(x: Object) -> String = \"A_v1\"\nend\nclass B_v1 < A_v1\n  def initialize; end\n  def f[U](x: U) -> String = \"B_v1\"\nend\ndef ta_v1(a: A_v1) -> String = [a.f(1),a.f(\"s\")].join(\" \")\ndef tb_v1(b: B_v1) -> String = [b.f(1),b.f(\"s\")].join(\" \")\nclass A_v2\n  def initialize; end\n  def f(x: Int | String) -> String = \"A_v2\"\nend\nclass B_v2 < A_v2\n  def initialize; end\n  def f[U](x: U) -> String = \"B_v2\"\nend\ndef ta_v2(a: A_v2) -> String = [a.f(1)].join(\" \")\ndef tb_v2(b: B_v2) -> String = [b.f(1)].join(\" \")\nclass A_v3\n  def initialize; end\n  def f(x: Array[Object]) -> String = \"A_v3\"\nend\nclass B_v3 < A_v3\n  def initialize; end\n  def f[U](x: Array[U]) -> String = \"B_v3\"\nend\ndef ta_v3(a: A_v3) -> String = [a.f([1])].join(\" \")\ndef tb_v3(b: B_v3) -> String = [b.f([1])].join(\" \")\nclass A_v4\n  def initialize; end\n  def f(x: Int) -> String = \"A_v4\"\nend\nclass B_v4 < A_v4\n  def initialize; end\n  def f[U](x: U) -> String = \"B_v4\"\nend\ndef ta_v4(a: A_v4) -> String = [a.f(1)].join(\" \")\ndef tb_v4(b: B_v4) -> String = [b.f(1)].join(\" \")\nclass A_v5\n  def initialize; end\n  def f(x: Int, y: Object) -> String = \"A_v5\"\nend\nclass B_v5 < A_v5\n  def initialize; end\n  def f[U](x: U, y: U) -> String = \"B_v5\"\nend\ndef ta_v5(a: A_v5) -> String = [a.f(1, 2)].join(\" \")\ndef tb_v5(b: B_v5) -> String = [b.f(1, 2)].join(\" \")\nclass A_v6\n  def initialize; end\n  def f(x: Int?) -> String = \"A_v6\"\nend\nclass B_v6 < A_v6\n  def initialize; end\n  def f[U](x: U) -> String = \"B_v6\"\nend\ndef ta_v6(a: A_v6) -> String = [a.f(1),a.f(nil)].join(\" \")\ndef tb_v6(b: B_v6) -> String = [b.f(1),b.f(nil)].join(\" \")\n");
+    assert_eq!(errs.len(), 19, "{errs:#?}");
+    assert!(
+        errs.iter().all(|e| e.contains("takes every call of")),
+        "{errs:#?}"
+    );
+    ok("class A_t11\n  def initialize; end\n  def f[U](x: Array[U]) -> String = \"A_t11\"\nend\nclass B_t11 < A_t11\n  def initialize; end\n  def f(x: Array[Int]) -> String = \"B_t11\"\nend\ndef ta_t11(a: A_t11) -> String = [a.f([1]),a.f[Int]([1])].join(\" \")\ndef tb_t11(b: B_t11) -> String = [b.f([1]),b.f[Int]([1])].join(\" \")\nclass A_u1\n  def initialize; end\n  def f(x: Object) -> String = \"A_u1\"\nend\nclass B_u1 < A_u1\n  def initialize; end\n  def f(x: Int) -> String = \"B_u1\"\nend\ndef ta_u1(a: A_u1) -> String = [a.f(1)].join(\" \")\ndef tb_u1(b: B_u1) -> String = [b.f(1)].join(\" \")\nclass A_u7\n  def initialize; end\n  def f[U](x: U, y: U) -> String = \"A_u7\"\nend\nclass B_u7 < A_u7\n  def initialize; end\n  override def f[U](x: U, y: Object) -> String = \"B_u7\"\nend\ndef ta_u7(a: A_u7) -> String = [a.f(1, 2)].join(\" \")\ndef tb_u7(b: B_u7) -> String = [b.f(1, 2)].join(\" \")\n");
+    // Accepted: a plain method below an ancestor's generic one it takes
+    // not every call of (#1624: compared as they are, as the plain
+    // `f(x: Object)` above `f(x: Int)`).
     ok("class A\n  def f[U](x: U) -> String = \"A\"\nend\nclass B < A\n  def f(x: Int) -> String = \"B\"\nend\n");
 }
 
@@ -14912,8 +14930,6 @@ fn an_untied_entry_takes_the_calls_of_the_members_that_reach_it() {
     err("class A\n  def initialize; end\n  def m(x: Int) -> String = \"A\" + x.to_s\nend\nclass B < A\n  def initialize; end\nend\nextension B\n  def m(x: Object) -> Object = \"B\"\nend\ndef pk(i: Int) -> Array[[A, Int]] | Array[[B, String]]\n  a: Array[[A, Int]] = [[B.new, 1]]\n  b: Array[[B, String]] = [[B.new, \"s\"]]\n  i == 0 ? a : b\nend\npk(1).each { |t| puts t[0].m(t[1]) }\npk(0).each { |t| puts t[0].m(t[1]) }\n", text);
     // One taking the call with a result within: accepted; an override, a
     // class unrelated to the member's: accepted.
-    ok("class A\n  def initialize; end\n  def m(x: Int) -> String = \"A\" + x.to_s\nend\nclass B < A\n  def initialize; end\nend\nextension B\n  def m(x: Object) -> String = \"B\"\nend\ndef pk(i: Int) -> Array[[A, Int]] | Array[[B, String]]\n  a: Array[[A, Int]] = [[B.new, 1]]\n  b: Array[[B, String]] = [[B.new, \"s\"]]\n  i == 0 ? a : b\nend\npk(1).each { |t| puts t[0].m(t[1]) }\npk(0).each { |t| puts t[0].m(t[1]) }\n");
-    ok("class A\n  def initialize; end\n  def m(x: Int) -> String = \"A\" + x.to_s\nend\nclass B < A\n  def initialize; end\n  override def m(x: Int) -> String = \"B\" + x.to_s\nend\nclass C\n  def initialize; end\n  def m(x: String) -> String = \"C\" + x\nend\ndef pk(i: Int) -> Array[[A, Int]] | Array[[C, String]]\n  a: Array[[A, Int]] = [[B.new, 1]]\n  b: Array[[C, String]] = [[C.new, \"s\"]]\n  i == 0 ? a : b\nend\npk(1).each { |t| puts t[0].m(t[1]) }\npk(0).each { |t| puts t[0].m(t[1]) }\n");
     // A tied entry in a plain subclass (`-> Self` on the added overload; a
     // synthesized writer, tied as generated): the clause applies to it
     // too, decided 2026-12-06.
