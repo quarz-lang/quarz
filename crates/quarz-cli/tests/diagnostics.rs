@@ -5008,6 +5008,29 @@ fn a_std_class_with_a_native_new_is_not_inherited_from() {
         assert!(err.contains(&want), "{err}");
         assert_eq!(err.matches("error:").count(), 1, "{err}");
     }
+    // Such a class has no subclass (`World::has_no_subclass`, #1631):
+    // `Self` in it is the class itself, so a bound it meets is met; and
+    // it is never equal to another class no subclass can be.
+    let (ok, err) = check(
+        "self.qz",
+        "require \"socket\"\nmodule Ord\n  extension TCPServer\n    include Comparable[TCPServer]\n    def <=>(o: TCPServer) -> Int = 0\n    def r -> Range[Self]? = nil\n  end\nend\np 1\n",
+    );
+    assert!(ok && !err.contains("warning"), "{err}");
+    let (ok, err) = check(
+        "eq.qz",
+        "require \"socket\"\ndef f(r: Random, s: TCPServer) -> Bool = r == s\ndef h(s: TCPServer, xs: Array[Random]) -> Bool = xs.include?(s)\np 1\n",
+    );
+    assert!(ok, "{err}");
+    assert!(
+        err.contains(
+            "eq.qz:2:42: warning: `==` compares `Random` with `TCPServer`: they are never equal"
+        ),
+        "{err}"
+    );
+    assert!(
+        err.contains("eq.qz:3:50: warning: `include?` compares `TCPServer` with the elements, of type `Random`: they are never equal, so it finds none"),
+        "{err}"
+    );
     let (ok, err) = check("io.qz", "require \"socket\"\nclass MyIO < IO\nend\np 1\n");
     let _ = std::fs::remove_dir_all(&dir);
     assert!(ok, "{err}");

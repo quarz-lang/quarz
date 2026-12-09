@@ -8414,12 +8414,17 @@ impl World {
     }
 
     /// Whether no class can inherit from `id` (a `data` type, an enum
-    /// variant, a built-in value class): there `Self` is the class itself
-    /// (docs/01 §3). (Not an enum: its variants are its subclasses.)
+    /// variant, a built-in value class, a class that declares a native
+    /// `self.new` of its own, which `Declarer::refuse_native_new_superclasses`
+    /// refuses to inherit from, #1620, #1631): there `Self` is the class
+    /// itself (docs/01 §3). (Not an enum: its variants are its
+    /// subclasses.) Read once the class members are declared: before,
+    /// `declares_native_new` does not see the `self.new`.
     pub fn has_no_subclass(&self, id: ClassId) -> bool {
         matches!(self.class(id).kind, ClassKind::Data | ClassKind::Variant)
             || self.is_value_class(id)
             || id == self.builtin.integer
+            || self.declares_native_new(id)
     }
 
     /// Whether class `id` is never made by a plain construct (#535): a

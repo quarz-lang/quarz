@@ -10772,6 +10772,26 @@ fn a_written_type_meets_the_bounds_through_its_parameters() {
         ok(&format!("{model}{body}"));
     }
     ok("data D(n: Int)\n  include Comparable[D]\n  def <=>(o: D) -> Int = n <=> o.n\n  def r -> Range[Self]? = nil\nend");
+    // A class with a native `self.new` of its own has no subclass either
+    // (#1620, #1631): `Self` in it is the class itself.
+    ok("module Ord\n  extension Random\n    include Comparable[Random]\n    def <=>(o: Random) -> Int = 0\n    def r -> Range[Self]? = nil\n  end\nend");
+    err(
+        "class Sh[T <: Shareable]\nend\nextension Random\n  def s -> Sh[Self]? = nil\nend",
+        "type argument Random for `T` of `Sh` must be Shareable",
+    );
+    // (`Self.new` on it is refused as before: it is not built with `new`.)
+    err(
+        "extension Random\n  def twin -> Self = Self.new(1)\nend",
+        "`Random` is not built with `new`",
+    );
+    // A pin of it narrows the subject to it (`case_eq_narrowing`, #1612:
+    // its `==` is decided now).
+    ok("def f(x: Random | String, r: Random) -> Int\n  case x\n  in ^r then x.rand(3)\n  else 0\n  end\nend");
+    // Never equal to another class no subclass can be (`may_equal`).
+    warns(
+        "def g(r: Random) -> Bool = r == \"s\"\n",
+        "`==` compares `Random` with `String`: they are never equal",
+    );
     // An enum's `Self` may be a variant, which `Comparable[E]` does not
     // make comparable to itself (`Comparable` is invariant, #1367).
     err(
