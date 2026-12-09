@@ -1269,6 +1269,9 @@ struct LoopExits {
     /// The narrowings at each `next`: a `begin ... end while`'s
     /// condition runs after them (#1606).
     nexts: Vec<Snapshot>,
+    /// A `next` runs an `ensure` on its way to the condition, which the
+    /// narrowings at it do not show.
+    next_through_ensure: bool,
     /// The `begin` blocks with an `ensure` around the point being checked.
     ensures: u32,
 }
@@ -8969,16 +8972,24 @@ impl Checker {
         again: bool,
         init_loop: Option<u32>,
     ) -> Type {
+        let entry = self.snapshot();
         self.env.loop_depth += 1;
         let saved_exits = std::mem::take(&mut self.env.loop_exits);
         let bt = self.check_body(body, None);
         let exits = std::mem::replace(&mut self.env.loop_exits, saved_exits);
         self.env.loop_depth -= 1;
-        // (The condition runs after the body's end and after each `next`.)
-        let mut dead = matches!(self.resolve(&bt), Type::Nothing);
-        for n in &exits.nexts {
-            self.merge_with(n, false, dead);
-            dead = false;
+        // (The condition runs after the body's end and after each `next`.
+        // A `next` through an `ensure` reaches it with what the `ensure`
+        // assigned, which its narrowings do not show: from the entry, all
+        // the body may assign widened, as before #1606.)
+        if exits.next_through_ensure {
+            self.restore(&entry);
+        } else {
+            let mut dead = matches!(self.resolve(&bt), Type::Nothing);
+            for n in &exits.nexts {
+                self.merge_with(n, false, dead);
+                dead = false;
+            }
         }
         if let Some(s) = self.env.init.as_ref() {
             let exits = s.exits.last().cloned().flatten();
@@ -9002,6 +9013,16 @@ impl Checker {
                 for b in rest {
                     self.merge_with(b, false, false);
                 }
+            }
+        } else if exits.through_ensure {
+            // (A `break` through an `ensure`: its narrowings miss what the
+            // `ensure` assigned; out as the condition left it, joined with
+            // the widened entry, and the condition's facts only where no
+            // `break` leaves.)
+            if exits.breaks.is_empty() {
+                self.apply_facts(&exit_facts);
+            } else {
+                self.merge_with(&entry, false, false);
             }
         } else {
             // Out with the condition false, or at a `break`.
@@ -10881,6 +10902,7 @@ impl Checker {
                     self.env.loop_exits.skipped = true;
                     let snap = self.snapshot();
                     self.env.loop_exits.nexts.push(snap);
+                    self.env.loop_exits.next_through_ensure |= self.env.loop_exits.ensures > 0;
                 }
                 if in_block && self.env.loop_depth == 0 {
                     // (A normal return of the generated `initialize`'s body:

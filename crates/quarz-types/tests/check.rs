@@ -8219,6 +8219,12 @@ fn a_do_while_condition_is_checked_after_its_body() {
     // undoes does not reach it.
     err("def f(n: Int) -> Int\n  x: Int? = 1\n  begin\n    n -= 1\n    x = nil if n == 0\n  end while x + 1 > 0 && n > 0\n  n\nend\n", "undefined method `+` for Nil");
     err("class C\n  var @x: Int?\n  def initialize; @x = 1; end\n  def reset -> Void\n    @x = nil\n  end\n  def go -> Int\n    n = 0\n    x = @x\n    if x\n      begin\n        n += 1\n        reset\n      end while x + 1 > 0 && n < 3\n    end\n    n\n  end\n  def go2 -> Int\n    n = 0\n    if @x\n      begin\n        n += 1\n        reset\n      end while @x + 1 > 0 && n < 3\n    end\n    n\n  end\nend\n", "undefined method `+` for Nil");
+    // A `break` or `next` through an `ensure` (#1606's review): its
+    // narrowings miss what the `ensure` assigns, so the condition and the
+    // code after the loop see the widened entry, as on main.
+    err("def f(n: Int, k: Bool) -> Int\n  x: Int? = 1\n  begin\n    begin\n      x = 1\n      break if k\n    ensure\n      x = nil\n    end\n    x = 1\n  end while n > 5\n  x + 1\nend\n", "undefined method `+` for Nil");
+    err("def f(n: Int) -> Int\n  x: Int? = 1\n  begin\n    n -= 1\n    begin\n      x = 1\n      next\n    ensure\n      x = nil\n    end\n  end while x + 1 > 5\n  n\nend\n", "undefined method `+` for Nil");
+    err("def f(n: Int, k: Bool) -> Int\n  x: Int? = 1\n  begin\n    n -= 1\n    begin\n      x = 1\n      next if k\n    ensure\n      x = nil\n    end\n    x = 1\n  end while x + 1 > 5\n  n\nend\n", "undefined method `+` for Nil");
 }
 
 #[test]
