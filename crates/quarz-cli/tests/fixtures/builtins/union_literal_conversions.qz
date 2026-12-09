@@ -1,0 +1,56 @@
+# #1667: a union call's members convert an integer literal alike, the
+# lowering converting it once. A literal they agree on stays converted
+# when another one is kept `Int` (o1: `2` an `Integer`, o2: a `Float`, in
+# both members); both members `Integer`; a literal too large for an `Int`.
+class A1
+  def initialize; end
+  def m(x: Float, y: Integer) -> String = "A float #{x} #{y.class}"
+  def m(x: Object, y: Integer) -> String = "A object #{x.class} #{y.class}"
+end
+class B1
+  def initialize; end
+  def m(x: Int, y: Integer) -> String = "B #{x * 4611686018427387904} #{y.class}"
+end
+def w1(v: A1 | B1) -> String = v.m(1, 2)
+puts w1(A1.new)
+puts w1(B1.new)
+class A2
+  def initialize; end
+  def m(x: Float, y: Float) -> String = "A float #{x} #{y.class}"
+  def m(x: Object, y: Float) -> String = "A object #{x.class} #{y.class}"
+end
+class B2
+  def initialize; end
+  def m(x: Int, y: Float) -> String = "B #{x * 4611686018427387904} #{y.class}"
+end
+def w2(v: A2 | B2) -> String = v.m(1, 2)
+puts w2(A2.new)
+puts w2(B2.new)
+class A3
+  def initialize; end
+  def m(x: Integer) -> String = "A #{x.class} #{x * 4611686018427387904}"
+  def f(x: Float) -> String = "A #{x}"
+  def big(x: Integer) -> String = "A #{x}"
+end
+class C
+  def initialize; end
+  def m(x: Integer) -> String = "C #{x.class} #{x + 1}"
+  def f(x: Float) -> String = "C #{x}"
+  def big(x: Integer) -> String = "C #{x}"
+end
+class D
+  def initialize; end
+  def m(x: Int) -> String = "D #{x}"
+  def f(x: Int) -> String = "D #{x}"
+  def big(x: Integer) -> String = "D #{x}"
+end
+class Bx[T]
+  @v: T
+  def initialize(@v: T); end
+  def add(x: T) -> String = "#{@v} #{x}"
+end
+def both(v: A3 | C) -> String = "#{v.m(1)} #{v.m(-2)} #{v.f(3)}"
+def big(v: A3 | D) -> String = v.big(100000000000000000000000)
+puts both(A3.new)
+puts both(C.new)
+puts big(D.new)

@@ -5714,6 +5714,57 @@ fn a_symbol_argument_is_an_enums_variant() {
 }
 
 #[test]
+fn a_union_calls_members_convert_an_integer_literal_alike() {
+    // #1667: the lowering converts an integer literal once, so the members'
+    // checks must convert it alike, to `Integer` as to `Float` (#1433): a
+    // literal one member makes an `Integer` and another keeps `Int` is
+    // kept `Int`, and the members are checked again under that (main gave
+    // `B#m(x: Int)` an `Integer`). A negative literal, and one in an array,
+    // a range or a hash.
+    let errors = diagnostics("class A\n  def initialize; end\n  def m(x: Integer) -> String = \"A #{x.class}\"\n  def a(x: Array[Integer]) -> String = \"A #{x[0].class}\"\n  def r(x: Range[Integer]) -> String = \"A #{x.first.class}\"\n  def h(x: Hash[String, Integer]) -> String = \"A #{x[\"k\"].class}\"\nend\nclass B\n  def initialize; end\n  def m(x: Int) -> String = \"B #{x.class} #{x * 4611686018427387904}\"\n  def a(x: Array[Int]) -> String = \"B #{x[0].class} #{x[0] * 4611686018427387904}\"\n  def r(x: Range[Int]) -> String = \"B #{x.first.class} #{x.first * 4611686018427387904}\"\n  def h(x: Hash[String, Int]) -> String = \"B #{x[\"k\"].class} #{x[\"k\"] * 4611686018427387904}\"\nend\ndef w1(v: A | B) -> String = v.m(-1)\ndef w2(v: A | B) -> String = v.a([1])\ndef w3(v: A | B) -> String = v.r(1..2)\ndef w4(v: A | B) -> String = v.h({\"k\" => 1})\n");
+    for text in [
+        "argument `x` of m(x: Integer) -> String expects Integer but found Int",
+        "array elements have type Int but Integer was expected",
+        "argument `x` of r(x: Range[Integer]) -> String expects Range[Integer] but found Range[Int]",
+        "hash has type Hash[String, Int] but Hash[String, Integer] was expected",
+    ] {
+        assert_eq!(errors.iter().filter(|e| e.contains(text)).count(), 1, "{errors:?}");
+    }
+    // A generic class's instantiations.
+    err("class Bx[T]\n  @v: T\n  def initialize(@v: T); end\n  def add(x: T) -> String = \"#{@v} #{x}\"\nend\ndef gen(v: Bx[Integer] | Bx[Int]) -> String = v.add(5)\n", "argument `x` of add(x: T) -> String expects Integer but found Int");
+    // Members that convert alike (both `Integer`, both `Float`), a literal
+    // too large for an `Int` (an `Integer` in every member).
+    ok("class A\n  def initialize; end\n  def m(x: Integer) -> String = \"A #{x.class} #{x * 4611686018427387904}\"\n  def f(x: Float) -> String = \"A #{x}\"\n  def big(x: Integer) -> String = \"A #{x}\"\nend\nclass C\n  def initialize; end\n  def m(x: Integer) -> String = \"C #{x.class} #{x + 1}\"\n  def f(x: Float) -> String = \"C #{x}\"\n  def big(x: Integer) -> String = \"C #{x}\"\nend\nclass D\n  def initialize; end\n  def m(x: Int) -> String = \"D #{x}\"\n  def f(x: Int) -> String = \"D #{x}\"\n  def big(x: Integer) -> String = \"D #{x}\"\nend\nclass Bx[T]\n  @v: T\n  def initialize(@v: T); end\n  def add(x: T) -> String = \"#{@v} #{x}\"\nend\ndef both(v: A | C) -> String = \"#{v.m(1)} #{v.m(-2)} #{v.f(3)}\"\ndef big(v: A | D) -> String = v.big(100000000000000000000000)\nputs both(A.new)\nputs both(C.new)\nputs big(D.new)\n");
+    // A literal the members agree on stays converted when another
+    // disagrees: only the literals whose conversion differs are kept
+    // `Int` (the review's o1 and o2; main refused o2, #1433's rule).
+    ok("class A\n  def initialize; end\n  def m(x: Float, y: Integer) -> String = \"A float #{x} #{y.class}\"\n  def m(x: Object, y: Integer) -> String = \"A object #{x.class} #{y.class}\"\nend\nclass B\n  def initialize; end\n  def m(x: Int, y: Integer) -> String = \"B #{x * 4611686018427387904} #{y.class}\"\nend\ndef w(v: A | B) -> String = v.m(1, 2)\nputs w(A.new)\nputs w(B.new)\n");
+    ok("class A\n  def initialize; end\n  def m(x: Float, y: Float) -> String = \"A float #{x} #{y.class}\"\n  def m(x: Object, y: Float) -> String = \"A object #{x.class} #{y.class}\"\nend\nclass B\n  def initialize; end\n  def m(x: Int, y: Float) -> String = \"B #{x * 4611686018427387904} #{y.class}\"\nend\ndef w(v: A | B) -> String = v.m(1, 2)\nputs w(A.new)\nputs w(B.new)\n");
+    // The members are checked again until they agree: a member whose
+    // overload changes under a literal kept `Int` and converts another
+    // literal is compared again (main gave `B#m(y: Int)` a `Float`, and
+    // an `Integer`, here): refused, as no overload of `A` takes the two
+    // literals as `Int`s.
+    for src in ["class A\n  def initialize; end\n  def m(x: Float, y: Object) -> String = \"A1 #{x} #{y}\"\n  def m(x: Object, y: Float) -> String = \"A2 #{x} #{y}\"\nend\nclass B\n  def initialize; end\n  def m(x: Int, y: Int) -> String = \"B #{x} #{y * 4611686018427387904}\"\nend\ndef w(v: A | B) -> String = v.m(1, 2)\nputs w(A.new)\nputs w(B.new)\n", "class A\n  def initialize; end\n  def m(x: Float, y: Object) -> String = \"A1 #{x} #{y}\"\n  def m(x: Object, y: Integer) -> String = \"A2 #{x} #{y.class}\"\nend\nclass B\n  def initialize; end\n  def m(x: Int, y: Int) -> String = \"B #{x} #{y * 4611686018427387904}\"\nend\ndef w(v: A | B) -> String = v.m(1, 2)\nputs w(A.new)\nputs w(B.new)\n"] {
+        err(src, "no overload of `m` on A matches (Int, Int)");
+    }
+    // An `Integer` parameter against an `Object` one: the literal is
+    // converted for one member only, refused as a `Float` one is (#1433).
+    err("class A\n  def initialize; end\n  def m(x: Integer) -> String = \"A #{x.class}\"\n  def f(x: Float) -> String = \"A #{x.class}\"\nend\nclass B\n  def initialize; end\n  def m(x: Object) -> String = \"B #{x.class}\"\n  def f(x: Object) -> String = \"B #{x.class}\"\nend\ndef w(v: A | B) -> String = v.m(1)\nputs w(A.new)\nputs w(B.new)\n", "argument `x` of m(x: Integer) -> String expects Integer but found Int");
+    // A member refused before its arguments checks no literal: the one
+    // error, the passes ending (the review's q2, a debug panic).
+    let errors = diagnostics("class A\n  def initialize; end\n  def m -> String = \"A\"\nend\nclass B\n  def initialize; end\n  def m(x: Integer) -> String = \"B #{x}\"\nend\ndef w(v: A | B) -> String = v.m(100000000000000000000000)\nputs w(B.new)\n");
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].contains("m() -> String takes 0 positional argument(s)"),
+        "{errors:?}"
+    );
+    // A lazily checked body's literals, converted inside one member's
+    // check, are its own (`lazy_literals`).
+    ok("class H\n  def self.k -> Integer = 5\n  def self.f -> Float = 2\nend\nclass A\n  def initialize; end\n  def m(x: Int) -> String = \"A #{x + 1} #{H.k} #{H.f}\"\nend\nclass B\n  def initialize; end\n  def m(x: Int) -> String = \"B #{x}\"\nend\ndef c(v: A | B) -> String = v.m(1)\nputs c(A.new)\nputs c(B.new)\n");
+}
+
+#[test]
 fn a_union_calls_members_convert_a_symbol_argument_alike() {
     // #1539, the maintainer's (b): the lowering converts a symbol argument
     // once, before a union call's class test, so the members' checks must
@@ -5733,7 +5784,7 @@ fn a_union_calls_members_convert_a_symbol_argument_alike() {
     ok("enum E = Json | Xml\nclass A\n  def initialize; end\n  def m(x: E, y: Int) -> String\n    case x\n    in E::Json then \"json\"\n    in E::Xml then \"xml\"\n    end\n  end\nend\nclass B < A\n  def initialize; end\nend\nextension B\n  def m(x: E, y: Object) -> String = \"B\" + x.inspect\nend\ndef pk(i: Int) -> Array[[A, Int]] | Array[[B, String]]\n  a: Array[[A, Int]] = [[A.new, 1]]\n  b: Array[[B, String]] = [[B.new, \"s\"]]\n  i == 0 ? a : b\nend\npk(1).each { |t| puts t[0].m(:json, t[1]) }\npk(0).each { |t| puts t[0].m(:json, t[1]) }\n");
     // A constant's initializer checked first inside one member's check
     // converts for good: its conversion is its own, not the call's
-    // (`lazy_symbols`, as `lazy_floats`, #1433).
+    // (`lazy_symbols`, as `lazy_literals`, #1433).
     ok("enum E = Json | Xml\nclass A\n  def initialize; end\n  def m(s: String) -> String = \"A \" + s\nend\nclass B\n  def initialize; end\n  def m(s: Object) -> String = \"B \" + s.to_s\nend\ndef pk(i: Int) -> A | B\n  i == 0 ? A.new : B.new\nend\ndef pick(e: E) -> String = e.inspect\nR0 = pk(0).m(FMT)\nR1 = pk(1).m(FMT)\nFMT = pick(:json)\nputs R0\nputs R1\n");
     // A union of procedures whose parameter types differ is called member
     // by member, as methods are: refused alike.

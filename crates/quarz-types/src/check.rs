@@ -1540,14 +1540,15 @@ pub struct Checker {
     /// check is thrown away.
     kept_ambiguous: Vec<(u32, AmbiguousKey, Diagnostic)>,
     /// The integer literals a lazily checked body (`keep_lazy_body`) made
-    /// `Float`s: its own for good, whatever check first reached it
-    /// (#1433).
-    lazy_floats: rustc_hash::FxHashSet<NodeId>,
-    /// The same, in the order noted: a union call re-adds those noted
-    /// during it (a length mark), not the whole set.
-    lazy_floats_order: Vec<NodeId>,
+    /// `Float`s or `Integer`s: its own for good, whatever check first
+    /// reached it (#1433, #1667).
+    lazy_literals: rustc_hash::FxHashSet<NodeId>,
+    /// The same, in the order noted, each with whether it is a `Float`: a
+    /// union call re-adds those noted during it (a length mark), not the
+    /// whole set.
+    lazy_literals_order: Vec<(NodeId, bool)>,
     /// The symbol literals a lazily checked body (`keep_lazy_body`)
-    /// converted to variants: its own for good, as `lazy_floats` are, so
+    /// converted to variants: its own for good, as `lazy_literals` are, so
     /// a union call's per-member comparison of conversions leaves them
     /// out (#1539).
     lazy_symbols: rustc_hash::FxHashSet<NodeId>,
@@ -1622,8 +1623,9 @@ pub struct Checker {
     default_uses: HashMap<ClassId, Vec<(String, Span)>>,
     /// Classes checked for required fields without an `initialize`.
     init_checked: HashSet<ClassId>,
-    /// Integer literals kept `Int` even where a `Float` is expected: the
-    /// members of a union receiver disagreed on them (see `check_call_on`).
+    /// Integer literals kept `Int` even where a `Float` or an `Integer` is
+    /// expected: the members of a union receiver disagreed on them (see
+    /// `check_call_on`, #1433, #1667).
     int_literals: rustc_hash::FxHashSet<NodeId>,
     /// `new` on the receiver in class methods: (the class, its
     /// `initialize`, the class method, where).
@@ -1828,8 +1830,8 @@ impl Checker {
             ambiguous: Vec::new(),
             table_journal: Vec::new(),
             kept_ambiguous: Vec::new(),
-            lazy_floats: Default::default(),
-            lazy_floats_order: Vec::new(),
+            lazy_literals: Default::default(),
+            lazy_literals_order: Vec::new(),
             lazy_symbols: Default::default(),
             symbol_spans: Default::default(),
             interp_members: HashMap::default(),
@@ -5425,13 +5427,14 @@ impl Checker {
     /// are a range `truncate_diagnostics` rescues. The one place this is
     /// done: `ensure_method_checked` and `const_type` call it.
     fn keep_lazy_body(&mut self, mark: (usize, usize, usize)) {
-        // (Its integer literals made `Float`s: a per-member re-check of a
-        // union call takes and restores `float_literals` outside the
-        // journal, and must leave these alone, #1433.)
+        // (Its integer literals made `Float`s or `Integer`s: a per-member
+        // re-check of a union call takes and restores `float_literals` and
+        // `integer_literals` outside the journal, and must leave these
+        // alone, #1433, #1667.)
         for undo in &self.table_journal[mark.0..] {
-            if let TableUndo::Literal(id, true, _) = undo {
-                if self.lazy_floats.insert(*id) {
-                    self.lazy_floats_order.push(*id);
+            if let TableUndo::Literal(id, float, _) = undo {
+                if self.lazy_literals.insert(*id) {
+                    self.lazy_literals_order.push((*id, *float));
                 }
             }
             // (And its symbols made variants, #1539.)
@@ -10057,7 +10060,7 @@ impl Checker {
                         }
                         return self.world.float();
                     }
-                    if e == self.world.integer() {
+                    if e == self.world.integer() && !self.int_literals.contains(&expr.id) {
                         if self.out.integer_literals.insert(expr.id) {
                             let converted = lit.value.is_some();
                             self.table_journal
@@ -15090,13 +15093,15 @@ impl Checker {
                 let bang_saved = bang.as_ref().map(|k| self.narrowing_of(k));
                 // The arguments are checked once per member, but a literal
                 // has one representation: an integer literal the members
-                // disagree on (`Float` for one, `Int` for another, as in
-                // `x + 1` with `x: Int | Float`) is kept `Int`, and the
-                // members are checked again under that.
+                // convert differently (`Float` for one, `Int` for another,
+                // as in `x + 1` with `x: Int | Float`; `Integer` for one,
+                // `Int` for another, #1667) is kept `Int`, and the members
+                // are checked again under that.
                 let saved_floats = std::mem::take(&mut self.out.float_literals);
+                let saved_integers = std::mem::take(&mut self.out.integer_literals);
                 // (The lazily checked bodies' literals noted from here on:
                 // re-added after the restore, #1433.)
-                let lazy_mark = self.lazy_floats_order.len();
+                let lazy_mark = self.lazy_literals_order.len();
                 // So with the symbol literals converted to variants
                 // (`Output::symbol_variants`): the lowering converts an
                 // argument once, before the table's class test, so the
@@ -15144,83 +15149,39 @@ impl Checker {
                         Some((self.env.frames.len() - 1, Type::union_of(members.clone())));
                     self.env.union_member_call = Some(expr.id);
                 }
-                let mut ends: Option<Snapshot> = None;
                 let mut assigned: Option<HashSet<String>> = None;
                 // (The "unreachable code" warnings each member's check
                 // gave in the call, its block's: kept where every member's
                 // did, #1449.)
                 let mut unreachable: Vec<Vec<Span>> = Vec::new();
-                for (i, m) in members.iter().enumerate() {
-                    if i > 0 {
-                        self.restore_member(&member_state);
-                    }
-                    let warned = self.diagnostics.len();
-                    if let (Some(k), Some(saved)) = (&bang, &bang_saved) {
-                        self.narrow_subject(k, saved.clone());
-                    }
-                    let start = self.self_uses.len();
-                    if on_union_self {
-                        self.out.outer_self_calls.remove(&expr.id);
-                        self.out.outer_self_depths.remove(&expr.id);
-                    }
-                    let failed = self.error_mark();
-                    let t = self.check_call_on(expr, call, m, implicit_self, expected);
-                    let failed = self.errors_since(&failed);
-                    unreachable.push(self.unreachable_since(warned, expr.span));
-                    if let Some(prev) = ends.take() {
-                        self.merge_with(&prev, false, false);
-                    }
-                    ends = Some(self.snapshot());
-                    let here = self.env.assigned_fields.clone();
-                    assigned = Some(match assigned.take() {
-                        Some(a) => a.intersection(&here).cloned().collect(),
-                        None => here,
-                    });
-                    if on_union_self {
-                        falls.push(self.fell_through(expr));
-                    }
-                    uses.push((start, self.self_uses.len()));
-                    targets.push(match self.out.calls.get(&expr.id) {
-                        Some(CallTarget::Method { method }) => Some(*method),
-                        _ => None,
-                    });
-                    result = self.join(&result, &t);
-                    // (Not a lazily checked body's, first checked during
-                    // this member: kept whatever the members say, #1433.)
-                    let mut floats = std::mem::take(&mut self.out.float_literals);
-                    floats.retain(|id| !self.lazy_floats.contains(id));
-                    per_member.push(floats);
-                    member_symbols.push(self.take_member_symbols(&mut lazy_symbols, failed));
-                }
-                let agreed = per_member.windows(2).all(|w| w[0] == w[1]);
-                self.out.float_literals = saved_floats;
-                self.out
-                    .float_literals
-                    .extend(self.lazy_floats_order[lazy_mark..].iter().copied());
-                if agreed {
-                    if let Some(floats) = per_member.pop() {
-                        self.out.float_literals.extend(floats);
-                    }
-                } else {
-                    let all: rustc_hash::FxHashSet<NodeId> =
-                        per_member.iter().flatten().copied().collect();
-                    let added: Vec<NodeId> = all
-                        .into_iter()
-                        .filter(|id| self.int_literals.insert(*id))
-                        .collect();
-                    self.truncate_diagnostics(ndiag);
-                    self.discard_tables(ndiag_tables);
-                    result = Type::Nothing;
-                    targets.clear();
-                    uses.clear();
-                    falls.clear();
-                    member_symbols.clear();
-                    self.out.symbol_variants.clear();
+                // The members are checked in passes until they convert the
+                // integer literals alike (#1433, #1667): a pass that ends
+                // with every member's entry (the literals it made `Float`s
+                // and those it made `Integer`s) equal is kept, and that
+                // final comparison is what makes the call sound, the
+                // lowering converting each literal once. Otherwise the
+                // literals whose conversion differs between members are
+                // kept `Int` (`int_literals`) and every member is checked
+                // again: a member's overload may change under that and
+                // convert another literal, which the next pass compares.
+                // It ends: each further pass keeps at least one more
+                // literal of the call `Int`, a literal kept `Int` converts
+                // in no member that checks it (one too large for an `Int`
+                // is an `Integer` in every such member), and the call has
+                // finitely many. A member refused before its arguments
+                // (`m(1)` on a member whose `m` takes none) checks no
+                // literal: a disagreement with nothing more to keep `Int`
+                // then ends the passes, the call being refused already.
+                let mut pinned: Vec<NodeId> = Vec::new();
+                let mut seen: rustc_hash::FxHashSet<NodeId> = Default::default();
+                let mut pass = 0usize;
+                loop {
                     let mut ends: Option<Snapshot> = None;
-                    let mut assigned2: Option<HashSet<String>> = None;
-                    unreachable.clear();
-                    for m in &members {
-                        self.restore_member(&member_state);
+                    let mut refused = false;
+                    for (i, m) in members.iter().enumerate() {
+                        if i > 0 || pass > 0 {
+                            self.restore_member(&member_state);
+                        }
                         let warned = self.diagnostics.len();
                         if let (Some(k), Some(saved)) = (&bang, &bang_saved) {
                             self.narrow_subject(k, saved.clone());
@@ -15233,13 +15194,14 @@ impl Checker {
                         let failed = self.error_mark();
                         let t = self.check_call_on(expr, call, m, implicit_self, expected);
                         let failed = self.errors_since(&failed);
+                        refused |= failed;
                         unreachable.push(self.unreachable_since(warned, expr.span));
                         if let Some(prev) = ends.take() {
                             self.merge_with(&prev, false, false);
                         }
                         ends = Some(self.snapshot());
                         let here = self.env.assigned_fields.clone();
-                        assigned2 = Some(match assigned2.take() {
+                        assigned = Some(match assigned.take() {
                             Some(a) => a.intersection(&here).cloned().collect(),
                             None => here,
                         });
@@ -15252,12 +15214,88 @@ impl Checker {
                             _ => None,
                         });
                         result = self.join(&result, &t);
+                        // (Not a lazily checked body's, first checked during
+                        // this member: kept whatever the members say, #1433.)
+                        let mut floats = std::mem::take(&mut self.out.float_literals);
+                        floats.retain(|id| !self.lazy_literals.contains(id));
+                        let mut integers = std::mem::take(&mut self.out.integer_literals);
+                        integers.retain(|id| !self.lazy_literals.contains(id));
+                        per_member.push((floats, integers));
                         member_symbols.push(self.take_member_symbols(&mut lazy_symbols, failed));
                     }
-                    for id in added {
-                        self.int_literals.remove(&id);
+                    if per_member.windows(2).all(|w| w[0] == w[1]) {
+                        break;
                     }
-                    assigned = assigned2;
+                    // (The literals some member converts and another does
+                    // not, or not alike.)
+                    let differ: Vec<NodeId> = (per_member.iter())
+                        .flat_map(|(f, i)| f.iter().chain(i))
+                        .copied()
+                        .collect::<rustc_hash::FxHashSet<NodeId>>()
+                        .into_iter()
+                        .filter(|id| {
+                            let kind =
+                                |(f, i): &(
+                                    rustc_hash::FxHashSet<NodeId>,
+                                    rustc_hash::FxHashSet<NodeId>,
+                                )| (f.contains(id), i.contains(id));
+                            let first = kind(&per_member[0]);
+                            per_member.iter().any(|e| kind(e) != first)
+                        })
+                        .collect();
+                    seen.extend(differ.iter().copied());
+                    let before = pinned.len();
+                    pinned.extend(
+                        differ
+                            .into_iter()
+                            .filter(|id| self.int_literals.insert(*id)),
+                    );
+                    // (Nothing more to keep `Int`: a member refused before
+                    // its arguments, this pass's errors kept. Otherwise
+                    // never, by the argument above: refused rather than
+                    // lowered with one member's conversion.)
+                    if pinned.len() == before {
+                        if !refused {
+                            debug_assert!(
+                                false,
+                                "union call: a disagreement with nothing to keep `Int`"
+                            );
+                            self.error(
+                                "the members of this union convert an integer literal differently: give it one type first".to_string(),
+                                expr.span,
+                            );
+                        }
+                        break;
+                    }
+                    pass += 1;
+                    debug_assert!(pass <= seen.len() + 1, "union call passes: {pass}");
+                    self.truncate_diagnostics(ndiag);
+                    self.discard_tables(ndiag_tables);
+                    result = Type::Nothing;
+                    targets.clear();
+                    uses.clear();
+                    falls.clear();
+                    member_symbols.clear();
+                    self.out.symbol_variants.clear();
+                    assigned = None;
+                    unreachable.clear();
+                    per_member.clear();
+                }
+                self.out.float_literals = saved_floats;
+                self.out.integer_literals = saved_integers;
+                for &(id, float) in &self.lazy_literals_order[lazy_mark..] {
+                    if float {
+                        self.out.float_literals.insert(id);
+                    } else {
+                        self.out.integer_literals.insert(id);
+                    }
+                }
+                if let Some((floats, integers)) = per_member.pop() {
+                    self.out.float_literals.extend(floats);
+                    self.out.integer_literals.extend(integers);
+                }
+                for id in pinned {
+                    self.int_literals.remove(&id);
                 }
                 if let Some(a) = assigned {
                     self.env.assigned_fields = a;
