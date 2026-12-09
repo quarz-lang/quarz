@@ -1,0 +1,86 @@
+# #1650: `x op= v` calls `op` as the written-out `x = x op v` does (one
+# call path): each line prints the compound form's result, then the
+# written-out one's, on a union of one class's instantiations, of two
+# classes, an overload, `Int | Float`; then an ivar and an index target,
+# the narrowing after, and `||=`/`&&=`.
+class D[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+  def +(o: Int) -> Self = self
+end
+class P
+  def initialize; end
+  def +(o: Int) -> String = "P"
+end
+class Q
+  def initialize; end
+  def +(o: Int) -> String = "Q"
+end
+class O
+  def initialize; end
+  def +(o: Int) -> String = "int"
+  def +(o: Object) -> String = "obj"
+end
+class Grid
+  var @a: Int = 1
+  def initialize; end
+  def [](i: Int) -> Int = @a + i
+  def []=(i: Int, v: Int) -> Void
+    @a = v
+  end
+end
+class Box
+  var @n: Int | Float = 0
+  var @items: Grid = Grid.new
+  def initialize; end
+  def bump -> Int | Float
+    @n += 1.5
+    @items[0] += 10
+    @n
+  end
+  def first -> Int = @items[0]
+end
+def union_inst(v: D[Int] | D[String]) -> String
+  x = v
+  x += 1
+  y = v
+  y = y + 1
+  "#{x.v} #{y.v}"
+end
+def two_classes(v: P | Q) -> String
+  x: P | Q | String = v
+  x += 1
+  y: P | Q | String = v
+  y = y + 1
+  "#{x} #{y}"
+end
+def overloaded(o: O) -> String
+  x: O | String = o
+  x += 1
+  y: O | String = o
+  y = y + 1
+  "#{x} #{y}"
+end
+def narrow(n: Int) -> Int
+  x: Int | String = n
+  x += 1
+  x + 0
+end
+def logical(s: String?) -> String
+  x = s
+  x ||= "d"
+  y: String? = "a"
+  y &&= y + "b"
+  x + (y || "")
+end
+puts union_inst(D.new(1))
+puts union_inst(D.new("s"))
+puts two_classes(P.new)
+puts two_classes(Q.new)
+puts overloaded(O.new)
+b = Box.new
+puts b.bump
+puts b.first
+puts narrow(1)
+puts logical(nil)

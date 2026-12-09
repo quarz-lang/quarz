@@ -13570,7 +13570,32 @@ impl Checker {
                     span: expr.span,
                     kind: ExprKind::Nil,
                 };
-                let t = self.check_operator_call(&operator, &current, &name, &vt, value);
+                // Checked as the call `x.op(v)` the written-out `x = x op v`
+                // makes, with the operands as typed (#1650): the one call
+                // path, a union receiver's members and table included.
+                let call = Call {
+                    recv: Some(Expr {
+                        id: OP_VALUE_ID,
+                        span: expr.span,
+                        kind: ExprKind::Nil,
+                    }),
+                    name,
+                    args: vec![Arg::Positional(Expr {
+                        id: OP_VALUE_ID - 1,
+                        span: value.span,
+                        kind: ExprKind::Nil,
+                    })],
+                    block: None,
+                    safe_nav: false,
+                    function: false,
+                    has_parens: true,
+                    type_args: vec![],
+                };
+                // (`y += 1` on `?v | Int` is a use as an `Int`.)
+                let recv_ty = self.settle_vars(&current);
+                let saved = std::mem::replace(&mut self.op_values, vec![recv_ty.clone(), vt]);
+                let t = self.check_operator_call_on(&operator, &call, &recv_ty);
+                self.op_values = saved;
                 // In a block checked once per type, by the type each check
                 // saw (the reader's result for an attribute or an index:
                 // `k.v += 1` with `k: A | B` of `Int` and `Float` readers),
@@ -13744,148 +13769,6 @@ impl Checker {
         self.op_values = saved;
         // In a block checked once per type, as a call's (`check_call`).
         self.note_block_call(expr.id, rt, expr.span);
-    }
-
-    /// Type of `lhs <op> rhs` given the operand types (for compound
-    /// assignment).
-    fn check_operator_call(
-        &mut self,
-        expr: &Expr,
-        lhs: &Type,
-        name: &str,
-        rhs: &Type,
-        rhs_expr: &Expr,
-    ) -> Type {
-        // `y += 1` on `?v | Int` is a use as an `Int`.
-        let lhs = self.settle_vars(lhs);
-        let cands = self.world.lookup_methods(&lhs, name);
-        // The overload `x op v` would call (#586): among those whose one
-        // parameter takes the right-hand side, the one `pick_overload`
-        // chooses (the most specific, then the override rule), tried
-        // first below; equally fitting ones are ambiguous, as for a call.
-        let mut fits: Vec<(usize, MethodId, bool)> = Vec::new();
-        for (index, (mid, subst)) in cands.iter().enumerate() {
-            let m = self.world.method(*mid);
-            let positional: Vec<&ParamInfo> = m
-                .params
-                .iter()
-                .filter(|p| p.kind == ParamKind::Positional)
-                .collect();
-            if positional.len() != 1 || m.block.is_some() {
-                continue;
-            }
-            let mut subst = subst.clone();
-            subst.insert(SELF_PARAM, lhs.clone());
-            let pt = positional[0].ty.subst(&subst);
-            let saved = self.infer.save();
-            if self.coerce(rhs, &pt) {
-                fits.push((index, *mid, false));
-            }
-            self.infer.restore(saved);
-        }
-        let mut cands = cands;
-        // (Chosen as a call chooses: then not to be chosen again by name.)
-        let mut chosen: Option<MethodId> = None;
-        if fits.len() > 1 {
-            let ext_src = self.extension_sources(&lhs);
-            let (winner, rivals) = self.pick_overload(&fits, &cands, None, &ext_src, &lhs);
-            if rivals.is_empty() {
-                chosen = Some(winner);
-            }
-            if !rivals.is_empty() {
-                // (Two active extensions' modules: the call's message,
-                // #577; others that fit equally: ambiguous as a call.)
-                let tied: Vec<(MethodId, HashMap<TypeParamId, Type>)> =
-                    fits.iter().map(|(ix, _, _)| cands[*ix].clone()).collect();
-                if let Err((a, b, ea, eb)) = self.by_name_choice(&lhs, winner, &tied) {
-                    self.extension_ambiguity(name, a, b, ea, eb, expr.span);
-                    return Type::Nothing;
-                }
-                let names: Vec<String> = std::iter::once(winner)
-                    .chain(rivals)
-                    .map(|k| self.world.method_signature(&self.world.method(k).clone()))
-                    .collect();
-                self.error(
-                    format!(
-                        "the call of `{name}` in `{name}=` is ambiguous: these overloads fit it equally (pass a right-hand side of the type of one):\n    {}",
-                        names.join("\n    ")
-                    ),
-                    expr.span,
-                );
-                return Type::Nothing;
-            }
-            if let Some(at) = cands.iter().position(|(k, _)| *k == winner) {
-                let w = cands.remove(at);
-                cands.insert(0, w);
-            }
-        }
-        for (mid, subst) in cands {
-            let m = self.world.method(mid).clone();
-            let positional: Vec<&ParamInfo> = m
-                .params
-                .iter()
-                .filter(|p| p.kind == ParamKind::Positional)
-                .collect();
-            if positional.len() != 1 || m.block.is_some() {
-                continue;
-            }
-            let mut subst = subst;
-            subst.insert(SELF_PARAM, lhs.clone());
-            let pt = positional[0].ty.subst(&subst);
-            let saved = self.infer.save();
-            if self.coerce(rhs, &pt) {
-                // (Two active extensions' modules both giving one whose
-                // parameter takes the right-hand side, #577.)
-                let rhs_now = self.infer.resolve(rhs);
-                let all: Vec<_> = self
-                    .world
-                    .lookup_methods(&lhs, name)
-                    .into_iter()
-                    .filter(|(k, _)| chosen.is_none_or(|c| c == *k))
-                    .filter(|(k, ks)| {
-                        let km = self.world.method(*k);
-                        let ps: Vec<&ParamInfo> = km
-                            .params
-                            .iter()
-                            .filter(|p| p.kind == ParamKind::Positional)
-                            .collect();
-                        let mut ks = ks.clone();
-                        ks.insert(SELF_PARAM, lhs.clone());
-                        ps.len() == 1
-                            && km.block.is_none()
-                            && self.world.is_subtype(&rhs_now, &ps[0].ty.subst(&ks))
-                    })
-                    .collect();
-                let (mid, mut subst) = match self.by_name_choice(&lhs, mid, &all) {
-                    Ok(k) if k == mid => (mid, subst),
-                    Ok(k) => all
-                        .iter()
-                        .find(|(x, _)| *x == k)
-                        .cloned()
-                        .unwrap_or((mid, subst)),
-                    Err((a, b, ea, eb)) => {
-                        self.extension_ambiguity(name, a, b, ea, eb, expr.span);
-                        return Type::Nothing;
-                    }
-                };
-                subst.insert(SELF_PARAM, lhs.clone());
-                self.out
-                    .calls
-                    .insert(expr.id, CallTarget::Method { method: mid });
-                self.note_static_call(expr, mid);
-                return self.world.unvoid(&self.method_ret(mid).subst(&subst));
-            }
-            self.infer.restore(saved);
-        }
-        self.error(
-            format!(
-                "no method `{name}` on {} accepting {}",
-                self.name(&lhs),
-                self.name(rhs)
-            ),
-            rhs_expr.span,
-        );
-        Type::Nothing
     }
 
     fn check_multi_assign(&mut self, expr: &Expr, targets: &[MultiTarget], value: &Expr) -> Type {
