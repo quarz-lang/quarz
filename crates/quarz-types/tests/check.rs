@@ -14605,16 +14605,17 @@ fn not_on_a_union_has_one_table_and_the_rule() {
     err("class P[T]\n  var @v: T\n  def initialize(@v: T); end\n  def v -> T = @v\n  def v=(x: T) -> T\n    @v = x\n  end\nend\nclass Q[T] < P[T]\nend\ndef up(q: Q[String]) -> P[String] = q\nextension P[T]\n  def set(x: Object) -> String = \"P\"\nend\nextension Q[T]\n  def set[U](x: U) -> String\n    \"Q\"\n  end\nend\ndef f(v: Q[Int] | P[String]) -> String = v.set(1)\n\n", "it takes U for `x`, U being its first type parameter, where the other takes Object");
 }
 
-/// #1421 (decided (B) and (ii), 2026-12-09): a union member whose method
-/// is a module's abstract requirement takes, on its values of an entry's
-/// class the module is no ancestor of, what that entry runs: each such
-/// value's class runs its own witness, checked where the class is
-/// declared. Both of the entry's clauses (the per-entry override test
-/// and the tied class test) let it through; a class whose witness does
-/// not take the requirement's calls is refused at its declaration,
-/// whatever includes the module there; a module method with a body
-/// keeps both clauses. (The runs: the fixture
-/// `builtins/union_requirement_entries`.)
+/// #1421 (decided 2026-12-09, (B), and (1′) for the tied test): a union
+/// member whose method is a module's abstract requirement, against an
+/// entry whose class the module is no ancestor of, is not in the
+/// per-entry override test; the tied class test leaves it out only where
+/// the entry's parameters and block are untied and the two take each
+/// other's calls (`requirement_exempt`): then the entry's slot, in the
+/// value's class's override chain, takes the member's calls at every
+/// instantiation. A class whose witness does not take the requirement's
+/// calls is refused at its declaration, whatever includes the module
+/// there; a module method with a body keeps both clauses. (The runs:
+/// the fixture `builtins/union_requirement_entries`.)
 #[test]
 fn a_union_entry_takes_a_module_requirements_member() {
     let base = "class Base[T]\n  @v: T\n  def initialize(@v: T); end\n  def x -> T = @v\nend\n";
@@ -14655,6 +14656,25 @@ fn a_union_entry_takes_a_module_requirements_member() {
             "{what}: {errs:?}"
         );
     }
+    // #1421 (1′): the tied test leaves a requirement out only where the
+    // entry's parameters and block are untied and both take each other's
+    // calls (`requirement_exempt`).
+    // (h1: `Base#x(a: T)` tied, K overloading the name (#1630's review).)
+    err("module M\n  abstract def x(a: Int) -> Int\nend\nclass Base[T]\n  def initialize; end\n  def x(a: T) -> Int = 7\nend\nclass K < Base[String]\n  include M\n  override def x(a: String) -> Int = a.size\n  def x(a: Int) -> Int = a\nend\ndef f(v: M | Base[Int]) -> Int = v.x(1)\ndef up(b: M) -> M = b\n", "cannot tell at run time which `x` to call");
+    // (c1: `Base#x(a: Object)` takes more calls than the requirement.)
+    err("module M\n  abstract def x(a: Int) -> Int\nend\nclass Base[T]\n  def initialize(@v: T); end\n  def x(a: Object) -> T = @v\nend\nclass K < Base[String]\n  include M\n  def initialize\n    super(\"s\")\n  end\n  def x(a: Int) -> Int = a\nend\ndef f(v: M | Base[Int]) -> Int = v.x(1)\ndef up(b: M) -> M = b\ndef g(m: M) -> Int = m.x(1)\n", "cannot tell at run time which `x` to call");
+    // (the overload added by an extension.)
+    err("module M[X]\n  abstract def x(a: Int) -> X\nend\nclass Base[T]\n  def initialize(@v: T); end\n  def x(a: T) -> T = @v\nend\nclass K < Base[String]\n  def initialize\n    super(\"s\")\n  end\n  override def x(a: String) -> String = a\nend\nextension K\n  include M[Int]\n  def x(a: Int) -> Int = a\nend\ndef f(v: M[Int] | Base[Int]) -> Int = v.x(1)\ndef up(b: M[Int]) -> M[Int] = b\n", "cannot tell at run time which `x` to call");
+    // (K at other arguments than the member's.)
+    ok("module M[X]\n  abstract def x -> X\nend\nclass Base[T]\n  def initialize(@v: T); end\n  def x -> T = @v\nend\nclass K < Base[String]\n  include M[String]\n  def initialize\n    super(\"s\")\n  end\nend\ndef f(v: M[String] | Base[Int]) -> String | Int = v.x\ndef up(b: M[String]) -> M[String] = b\n");
+    // (a witness an extension's include supplies.)
+    ok("module M[X]\n  abstract def x(a: Int) -> X\nend\nclass Base[T]\n  def initialize(@v: T); end\n  def x(a: Int) -> T = @v\nend\nclass K < Base[String]\n  def initialize\n    super(\"s\")\n  end\nend\nextension K\n  include M[String]\nend\ndef f(v: M[String] | Base[Int]) -> String | Int = v.x(1)\ndef up(b: M[String]) -> M[String] = b\n");
+    // (an untied block.)
+    ok("module M[X]\n  abstract def x(&b: (Int) -> Int) -> X\nend\nclass Base[T]\n  def initialize(@v: T); end\n  def x(&b: (Int) -> Int) -> T = @v\nend\nclass K < Base[String]\n  include M[String]\n  def initialize\n    super(\"s\")\n  end\nend\ndef f(v: M[String] | Base[Int]) -> String | Int = v.x { |i| i }\ndef up(b: M[String]) -> M[String] = b\n");
+    // (a default.)
+    ok("module M[X]\n  abstract def x(a: Int) -> X\nend\nclass Base[T]\n  def initialize(@v: T); end\n  def x(a: Int = 0) -> T = @v\nend\nclass K < Base[String]\n  include M[String]\n  def initialize\n    super(\"s\")\n  end\nend\ndef f(v: M[String] | Base[Int]) -> String | Int = v.x(1)\ndef up(b: M[String]) -> M[String] = b\n");
+    // (a rest.)
+    ok("module M[X]\n  abstract def x(*a: Int) -> X\nend\nclass Base[T]\n  def initialize(@v: T); end\n  def x(*a: Int) -> T = @v\nend\nclass K < Base[String]\n  include M[String]\n  def initialize\n    super(\"s\")\n  end\nend\ndef f(v: M[String] | Base[Int]) -> String | Int = v.x(1, 2)\ndef up(b: M[String]) -> M[String] = b\n");
     // A module method with a body has no witness: both clauses stay.
     err(
         &format!("module M[X]\n  def x -> X = raise \"m\"\nend\n{base}{call}"),

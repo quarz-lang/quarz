@@ -6526,6 +6526,13 @@ impl Checker {
     /// classify (a synthesized or generated one). The body is checked
     /// generically, so what it does inside needs nothing.
     fn tied_to_instantiation(&self, m: MethodId) -> bool {
+        self.tied_in(m, true)
+    }
+
+    /// `tied_to_instantiation`'s classifier, the result counted or not
+    /// (#1421 (1′): an entry's parameters and block alone, for
+    /// `requirement_exempt`).
+    fn tied_in(&self, m: MethodId, result: bool) -> bool {
         let info = self.world.method(m);
         if info.synth != Synth::None || info.generated.is_some() {
             return true;
@@ -6575,7 +6582,7 @@ impl Checker {
         let mentions = |t: &Type| params.iter().any(|p| t.mentions_param(*p));
         info.params.iter().any(|p| mentions(&p.ty))
             || info.block.as_ref().is_some_and(|(_, t)| mentions(t))
-            || mentions(&info.ret)
+            || (result && mentions(&info.ret))
     }
 
     /// #1344's rule (decided 2026-12-04, R-type′). A call on a union receiver
@@ -6600,25 +6607,73 @@ impl Checker {
     /// reported once the call's check is kept (`ambiguous`, keyed by the
     /// node), not inside an overload search.
     /// Whether `m` is a module's abstract requirement and class `c` is not
-    /// below the module (#1421, decided 2026-12-09, (B) and (ii)): a member
-    /// of the union that resolved such a method takes, on its values of
-    /// class `c`, whatever an entry for `c` runs, in both of
-    /// `check_table_tests`' clauses. A value of a class `K` at or below
-    /// `c` that is also of the module runs, from the entry, `K`'s dispatch
-    /// by name: `K`'s conformance witness for the requirement
-    /// (`World::witness_record`, rule 3), which `K`'s declaration, in
-    /// whichever cog, checked takes the requirement's calls at `K`'s own
-    /// type arguments. So the entry's method is right for every such
-    /// value, with no class enumerated, and the arguments the entry was
-    /// checked for (the tied test's concern) never type the member's
-    /// result. A module method with a body has no witness: it keeps both
-    /// clauses.
+    /// below the module (#1421, decided 2026-12-09, (B)): a member of the
+    /// union that resolved such a method is not in the entry's per-entry
+    /// clause (the override test). `em`, the entry's method, has no
+    /// override relation with `m` (the module is no ancestor of `c`), and
+    /// a value of a class `K` at or below `c` that is also of the module
+    /// was checked, at `K`'s declaration in whichever cog, to conform: its
+    /// witness takes the requirement's calls at `K`'s own arguments. The
+    /// tied class test still applies unless `requirement_exempt` says
+    /// otherwise. A module method with a body has no witness: it keeps
+    /// both clauses.
     fn requirement_outside(&self, m: MethodId, c: ClassId) -> bool {
         let mi = self.world.method(m);
         mi.is_abstract
             && self.world.class(mi.owner).kind == ClassKind::Module
             && !(self.world.ancestors(c, &self.world.own_args(c)).iter())
                 .any(|(a, _)| *a == mi.owner)
+    }
+
+    /// Whether the tied class test may leave out member `written`, whose
+    /// method `mj` is a module's requirement outside `c`
+    /// (`requirement_outside`), against the entry's method `em` (#1421,
+    /// decided 2026-12-09, (1′), replacing (ii)): (a) `em`'s parameters
+    /// and block are untied (`tied_in` without the result), and (b) `em`
+    /// and `mj` take each other's calls (`World::takes_calls_of` both
+    /// ways), `em` as `c` sees it and `mj` as the member's type does.
+    ///
+    /// The argument: on a value of class `K` (`c` or below) that is also of
+    /// the member's type, the entry runs `em`'s slot, which is `em` or an
+    /// override of it in `K`'s chain. An override takes every call of the
+    /// method it overrides (the override relation's rule, at `K`'s own
+    /// arguments), and by (a) those calls are the same at every
+    /// instantiation of `c`: so what runs takes `em`'s calls, and by (b)
+    /// the member's. Its result is the override chain's, within `em`'s at
+    /// `K`'s arguments; what the member's type promised is the module's
+    /// requirement's result, which `K`'s witness, checked at its
+    /// declaration, keeps. Where (a) fails, `K`'s override is checked at
+    /// arguments other than the entry's (#1630's review: `Base#x(a: T)`
+    /// with `K < Base[String]` running `x(String)` on an Int); where (b)
+    /// fails, `em`'s slot may be another overload than the witness (`K`
+    /// overloading the name). Either way the tied test decides.
+    fn requirement_exempt(&self, c: ClassId, em: MethodId, written: &Type, mj: MethodId) -> bool {
+        if self.tied_in(em, false) {
+            return false;
+        }
+        let own = self.world.own_args(c);
+        let seen_from = |m: MethodId, from: ClassId, args: &[Type]| {
+            let o = self.world.method(m).owner;
+            let mut sub = (self.world.ancestors(from, args).into_iter())
+                .find(|(a, _)| *a == o)
+                .map(|(o, args)| self.world.class_subst(o, &args))
+                .unwrap_or_default();
+            if let Some(eid) = self.world.method(m).extension {
+                let ext = &self.world.extensions[eid as usize];
+                sub.extend(self.world.extension_subst(ext, args));
+            }
+            sub
+        };
+        let mut esub = seen_from(em, c, &own);
+        esub.insert(SELF_PARAM, Type::Class(c, own.clone()));
+        let mut jsub = match written {
+            Type::Class(wc, wargs) => seen_from(mj, *wc, wargs),
+            _ => HashMap::default(),
+        };
+        jsub.insert(SELF_PARAM, written.clone());
+        let (e, j) = (self.world.method(em), self.world.method(mj));
+        self.world.takes_calls_of(e, &esub, j, &jsub)
+            && self.world.takes_calls_of(j, &jsub, e, &esub)
     }
 
     fn check_table_tests(
@@ -6659,6 +6714,7 @@ impl Checker {
             let bare = Type::Class(*c, Vec::new());
             let mut next = Vec::new();
             let mut others: Vec<(Type, Type, Option<MethodId>)> = Vec::new();
+            let mut tied_only: Vec<(Type, Type, Option<MethodId>)> = Vec::new();
             for (written, tj, mj) in &remaining {
                 let (yes, no) = self.split_by_type(tj, &bare);
                 // (Overloads of one native are that native, #1415.)
@@ -6669,17 +6725,25 @@ impl Checker {
                             .one_native(&me.world.method(a).name, &[a, *em])
                             .is_some()
                 };
-                if !yes.is_nothing()
-                    && !mj.is_some_and(|mj| one(self, mj) || self.requirement_outside(mj, *c))
-                {
-                    others.push((written.clone(), tj.clone(), *mj));
+                if !yes.is_nothing() && !mj.is_some_and(|mj| one(self, mj)) {
+                    // (A module's requirement outside `c`: not in the
+                    // per-entry clause, and in the tied test unless
+                    // exempt, `requirement_exempt`, #1421.)
+                    match *mj {
+                        Some(mj) if self.requirement_outside(mj, *c) => {
+                            if !self.requirement_exempt(*c, *em, written, mj) {
+                                tied_only.push((written.clone(), tj.clone(), Some(mj)));
+                            }
+                        }
+                        _ => others.push((written.clone(), tj.clone(), *mj)),
+                    }
                 }
                 if !no.is_nothing() {
                     next.push((written.clone(), no, *mj));
                 }
             }
             remaining = next;
-            if others.is_empty() {
+            if others.is_empty() && tied_only.is_empty() {
                 continue;
             }
             // (#1507, R-type′'s clause, decided 2026-12-06 for every entry:
@@ -6690,9 +6754,10 @@ impl Checker {
             // (`World::replaces`) and a valid override of it
             // (`World::override_fault`). Else refused. A tied entry must
             // also pass the class test below. A member whose method is a
-            // module's requirement and `c` no class of the module is in
-            // neither clause (`requirement_outside`, #1421): the value's
-            // own class's witness runs, checked at its declaration.)
+            // module's requirement and `c` no class of the module is not in
+            // this clause (`requirement_outside`, #1421 (B)): `em` has no
+            // override relation with it, and the value's class conforms;
+            // it is in the class test unless `requirement_exempt`.)
             let tied = self.tied_to_instantiation(*em);
             {
                 // (Each side as `c` sees its owner, `Self` as each was
@@ -6775,10 +6840,10 @@ impl Checker {
                     return;
                 }
             }
-            // (`others` holds no member `requirement_outside` takes: its
-            // values run their class's witness, whose declaration checked it
-            // at that class's own arguments, so the arguments `em` was
-            // checked for do not type its result, #1421.)
+            // (The members the class test must tell apart: the clause's,
+            // and the module requirements `requirement_exempt` does not
+            // leave out, #1421 (1′).)
+            others.extend(tied_only);
             let left = Type::union_of(others.iter().map(|(_, t, _)| t.clone()).collect());
             // The entry's method runs on a value of class `c` for each
             // member keyed to the entry, each judged at its own

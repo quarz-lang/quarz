@@ -1,17 +1,24 @@
-# #1421 (decided (B) and (ii), 2026-12-09): a call on a union of a module
-# with an abstract requirement and a class the module is no ancestor of
-# makes an entry for the class; a value of the module that is also of the
-# class runs, from that entry, its own class's dispatch by name, which is
-# its class's witness for the requirement, checked where the class is
-# declared. So each line prints what the value's class answers `x` with,
-# whichever static type it is called through.
+# #1421 (decided 2026-12-09, (B), and (1′) for the tied test): a call on
+# a union of a module with an abstract requirement and a class the module
+# is no ancestor of makes an entry for the class; a value of the module
+# that is also of the class runs, from that entry, the entry method's
+# slot in its own class's override chain. Where the entry's parameters
+# and block are untied and take the requirement's calls and are taken by
+# it, that slot takes the member's calls at every instantiation, and the
+# value's class's witness for the requirement was checked where the
+# class is declared. So each line prints what the value's class answers
+# `x` with, whichever static type it is called through.
 #
 # Cells: the entry class plain (`B1`), generic and tied (`B2[T]`, `x ->
 # T`), abstract (`B3`); the module plain (`M1`) or generic (`M2[X]`);
 # the value's class including the module itself (`D`), through an
 # extension (`E`), as a subclass of one that does (`S`), overriding `x`
 # itself (`O`); and a value of the module alone (`N`) and of the class
-# alone. Skipped: a class whose witness does not take the requirement's
+# alone. Then (1′, decided 2026-12-09) an entry whose parameters and
+# block are untied and take the requirement's calls and are taken by it:
+# `K` at other arguments than the member's (`c3`), the witness an
+# extension's include supplies (`ext`), an untied block (`blk`), a
+# default (`dflt`) and a rest (`rest`). Skipped: a class whose witness does not take the requirement's
 # calls (refused at its declaration: quarz-types
 # `a_union_entry_takes_a_module_requirements_member`); a class in another
 # cog (cogs.rs `a_union_entry_runs_another_cogs_witness`).
@@ -93,3 +100,97 @@ end
 def f3(v: M1 | B3) -> Int = v.x
 def up3(b: B3) -> B3 = b
 puts f3(up3(D3.new)), f3(up3(O3.new)), f3(N1.new)
+
+# c3: K at Base[String], the member M[String]
+module M_c3[X]
+  abstract def x -> X
+end
+class Base_c3[T]
+  def initialize(@v: T); end
+  def x -> T = @v
+end
+class K_c3 < Base_c3[String]
+  include M_c3[String]
+  def initialize
+    super("s")
+  end
+end
+def f_c3(v: M_c3[String] | Base_c3[Int]) -> String | Int = v.x
+def up_c3(b: M_c3[String]) -> M_c3[String] = b
+puts f_c3(up_c3(K_c3.new))
+puts f_c3(Base_c3[Int].new(3))
+
+# ext: the witness an extension of K includes
+module M_ext[X]
+  abstract def x(a: Int) -> X
+end
+class Base_ext[T]
+  def initialize(@v: T); end
+  def x(a: Int) -> T = @v
+end
+class K_ext < Base_ext[String]
+  def initialize
+    super("s")
+  end
+end
+extension K_ext
+  include M_ext[String]
+end
+def f_ext(v: M_ext[String] | Base_ext[Int]) -> String | Int = v.x(1)
+def up_ext(b: M_ext[String]) -> M_ext[String] = b
+puts f_ext(up_ext(K_ext.new))
+puts f_ext(Base_ext[Int].new(3))
+
+# blk: an untied block
+module M_blk[X]
+  abstract def x(&b: (Int) -> Int) -> X
+end
+class Base_blk[T]
+  def initialize(@v: T); end
+  def x(&b: (Int) -> Int) -> T = @v
+end
+class K_blk < Base_blk[String]
+  include M_blk[String]
+  def initialize
+    super("s")
+  end
+end
+def f_blk(v: M_blk[String] | Base_blk[Int]) -> String | Int = v.x { |i| i }
+def up_blk(b: M_blk[String]) -> M_blk[String] = b
+puts f_blk(up_blk(K_blk.new))
+
+# dflt: a default the requirement lacks
+module M_dflt[X]
+  abstract def x(a: Int) -> X
+end
+class Base_dflt[T]
+  def initialize(@v: T); end
+  def x(a: Int = 0) -> T = @v
+end
+class K_dflt < Base_dflt[String]
+  include M_dflt[String]
+  def initialize
+    super("s")
+  end
+end
+def f_dflt(v: M_dflt[String] | Base_dflt[Int]) -> String | Int = v.x(1)
+def up_dflt(b: M_dflt[String]) -> M_dflt[String] = b
+puts f_dflt(up_dflt(K_dflt.new))
+
+# rest: a rest
+module M_rest[X]
+  abstract def x(*a: Int) -> X
+end
+class Base_rest[T]
+  def initialize(@v: T); end
+  def x(*a: Int) -> T = @v
+end
+class K_rest < Base_rest[String]
+  include M_rest[String]
+  def initialize
+    super("s")
+  end
+end
+def f_rest(v: M_rest[String] | Base_rest[Int]) -> String | Int = v.x(1, 2)
+def up_rest(b: M_rest[String]) -> M_rest[String] = b
+puts f_rest(up_rest(K_rest.new))
