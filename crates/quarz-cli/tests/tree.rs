@@ -716,6 +716,61 @@ fn a_calls_type_arguments_are_its_own_frames() {
     assert_eq!(found, want);
 }
 
+/// The method recorded for the first call named `name`: its owner's name
+/// and its parameter count.
+fn call_target(v: &Value, name: &str) -> (String, usize) {
+    let mut all = Vec::new();
+    nodes(&v["definitions"], &mut all);
+    nodes(&v["units"], &mut all);
+    let id = all
+        .iter()
+        .find(|(_, n)| n["kind"]["Call"]["name"] == name)
+        .map(|(id, _)| id.to_string())
+        .unwrap();
+    let method = v["calls"][id.as_str()]["method"].as_u64().unwrap();
+    let m = v["methods"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"].as_u64() == Some(method))
+        .unwrap();
+    let owner = v["classes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == m["owner"])
+        .unwrap();
+    assert_eq!(m["name"], name, "{m}");
+    (
+        owner["name"].as_str().unwrap().to_string(),
+        m["params"].as_array().unwrap().len(),
+    )
+}
+
+#[test]
+fn a_call_records_the_root_of_its_dispatch() {
+    // #1485, decided (2): the recorded target is the overload chosen, the
+    // root of the call's dispatch, not always the method that runs:
+    // `Object#to_s` (more specific) for a receiver typed `A`, whose
+    // `to_s(*xs)` overrides it and runs, and for one typed by a module
+    // declaring such an override. (What runs:
+    // fixtures/static_target_is_the_dispatch_root.qz.)
+    for (name, src) in [
+        (
+            "root_class",
+            "class A\n  override def to_s(*xs: Int) -> String = \"a\"\nend\ndef t(o: A) -> String = o.to_s\nputs t(A.new)\n",
+        ),
+        (
+            "root_module",
+            "module M\n  override def to_s(*xs: Int) -> String = \"m\"\nend\nclass D\n  include M\nend\ndef t(o: M) -> String = o.to_s\nputs t(D.new)\n",
+        ),
+    ] {
+        let (ok, out, v) = tree(name, src);
+        assert!(ok, "{name}: {out}");
+        assert_eq!(call_target(&v, "to_s"), ("Object".to_string(), 0), "{name}");
+    }
+}
+
 #[test]
 fn a_union_call_records_the_overload_its_members_override() {
     // `Cat | Dog` both override `Animal#speak`, beside an overload

@@ -1,0 +1,25 @@
+# #1485, decided (2): a call's static target is the root of its dispatch
+# (the overload chosen, `--tree`'s `calls`), and the call runs the
+# nearest override of it for the receiver's class. `A#to_s(*xs)`
+# overrides `Object#to_s`; `B#to_s` overrides `Object#to_s` and only
+# overloads `A#to_s`. A call typed `A` targets `Object#to_s` and runs
+# `A#to_s` on an `A`, `B#to_s` on a `B`. A module's override likewise,
+# on a receiver typed by the module. The VM and the compiled program
+# print the same.
+class A
+  override def to_s(*xs: Int) -> String = "a#{xs.size}"
+end
+class B < A
+  override def to_s -> String = "b"
+end
+module M
+  override def to_s(*xs: Int) -> String = "m#{xs.size}"
+end
+class D
+  include M
+end
+def t(o: A) -> String = o.to_s
+def m(o: M) -> String = o.to_s
+puts t(A.new), t(B.new)
+puts A.new.to_s(1, 2), B.new.to_s
+puts m(D.new)
