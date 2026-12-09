@@ -1,0 +1,10 @@
+outcome
+outcome Outcome::Bad(error: "e")
+module default
+c2
+c2
+module default,c2
+d1
+gx
+d1ex
+d1 gx #<D1>

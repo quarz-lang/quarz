@@ -1,0 +1,17 @@
+[1,"a",null] [1,"a",null] JSON::Value::Array(items: [JSON::Value::Number(value: 1), JSON::Value::String(value: "a"), JSON::Value::Null])
+1|1|1
+a|a|"a"
+||nil
+[1]|[1]|[1]
+a|a|:a
+true
+1a
+1"a"
+aa
+"a"
+leaf
+base
+leafbase-ex
+gs
+gp
+3

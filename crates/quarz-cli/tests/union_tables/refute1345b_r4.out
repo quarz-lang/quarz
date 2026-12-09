@@ -1,0 +1,11 @@
+oososOutcome::Good(value: 1)
+gios
+[1,{"a":null}]
+[1,{"a":null}]
+JSON::Value::Array(items: [JSON::Value::Number(value: 1), JSON::Value::Object(members: {"a" => JSON::Value::Null})])
+1
+[1,{"a":null}]
+[1,{"a":null}]
+
+
+nil
