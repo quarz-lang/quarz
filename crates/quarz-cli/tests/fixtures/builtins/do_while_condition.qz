@@ -1,0 +1,80 @@
+# #1606: a `begin ... end while` condition runs after its body: a local
+# the body narrows or declares is so in the condition, a `next` reaches
+# it, a `break` leaves without it, `until` leaves when it holds.
+def f_i(n: Int) -> Int
+  x: Int? = nil
+  begin
+    x = n
+    n -= 1
+  end while x + 1 > 2
+  n
+end
+puts f_i(3)
+def g_i(n: Int) -> Int
+  begin
+    y = n
+    n -= 1
+  end while y > 2
+  n
+end
+puts g_i(3)
+def f_b(n: Int) -> Int
+  x: Int? = nil
+  begin
+    n -= 1
+    break if n == 1
+    x = n
+  end while x.nil?
+  x.nil? ? -1 : 1
+end
+puts f_b(3)
+def g_b(n: Int) -> Int
+  x: Int? = nil
+  begin
+    n -= 1
+    x = n
+  end until x < 1
+  x + 0
+end
+puts g_b(3)
+def h_b(n: Int) -> Int
+  begin
+    n -= 1
+    z = n
+    break if n < 1
+  end while true
+  z
+end
+puts h_b(3)
+def f_c(n: Int) -> Int
+  begin
+    n -= 1
+  end while (m = n) > 1
+  m
+end
+puts f_c(3)
+def g_c(n: Int) -> Int
+  i = 0
+  begin
+    j = 0
+    begin
+      j += 1
+      w = j
+    end while w < 2
+    i += w
+    n -= 1
+  end while n > 0 && w > 0
+  i
+end
+puts g_c(2)
+class C
+  @a: Int
+  def initialize(n: Int)
+    begin
+      @a = n
+      n -= 1
+    end while @a > 2
+  end
+  def a -> Int = @a
+end
+puts C.new(3).a
