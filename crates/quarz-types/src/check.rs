@@ -3088,6 +3088,24 @@ impl Checker {
                         }
                         _ => String::new(),
                     };
+                    // (What to keep: an optional parameter added before an
+                    // inherited `*rest` takes an argument the `*rest` took,
+                    // so "adding only optional ones" would mislead, #1600.)
+                    let keep = match init.map(|i| self.world.method(i)) {
+                        Some(p)
+                            if [p, &s].iter().all(|m| {
+                                m.params.iter().any(|q| q.kind == ParamKind::Rest)
+                            }) && {
+                                let before = |m: &MethodInfo| {
+                                    m.params.iter().filter(|q| q.kind == ParamKind::Positional).count()
+                                };
+                                before(&s) > before(p)
+                            } =>
+                        {
+                            format!("keep the parameters of `{iname}#initialize`, their names and whether they are optional, and add none before its `*rest`, which would take an argument the `*rest` takes")
+                        }
+                        _ => format!("keep the parameters of `{iname}#initialize`, their names and whether they are optional (adding only optional ones)"),
+                    };
                     // (Generated, docs/14 §5: reported at the statement.)
                     let what = {
                         let oname = &self.world.class(s.owner).name;
@@ -3109,13 +3127,13 @@ impl Checker {
                             if from_extension && !via_extension && !pinned {
                                 // (Bound statically: a class method of the
                                 // class's own does not replace it, #526.)
-                                format!("{what}{kept} does not take the arguments of {new_in} in the extension's `{cname}{sep}{mname}`, which runs for `{sname}` wherever it is called (an extension's method is bound statically, so a class method of `{sname}`'s own does not replace it): keep the parameters of `{iname}#initialize`, their names and whether they are optional (adding only optional ones), or build `{sname}` outside the extension")
+                                format!("{what}{kept} does not take the arguments of {new_in} in the extension's `{cname}{sep}{mname}`, which runs for `{sname}` wherever it is called (an extension's method is bound statically, so a class method of `{sname}`'s own does not replace it): {keep}, or build `{sname}` outside the extension")
                             } else if via_extension || pinned {
                                 // (Witnesses are fixed: a subclass's own class
                                 // method does not replace one, #504.)
-                                format!("{what}{kept} does not take the arguments of {new_in} in `{cname}{sep}{mname}`, which runs for `{sname}` through its conformance by an extension: keep the parameters of `{iname}#initialize`, their names and whether they are optional (adding only optional ones), or make `{sname}` conform on its own (its own `include` of the module)")
+                                format!("{what}{kept} does not take the arguments of {new_in} in `{cname}{sep}{mname}`, which runs for `{sname}` through its conformance by an extension: {keep}, or make `{sname}` conform on its own (its own `include` of the module)")
                             } else {
-                                format!("{what}{kept} does not take the arguments of {new_in} in `{cname}{sep}{mname}`, which `{sname}` inherits: keep the parameters of `{iname}#initialize`, their names and whether they are optional (adding only optional ones), or override `{}{mname}` in `{sname}`", if singleton { "self." } else { "" })
+                                format!("{what}{kept} does not take the arguments of {new_in} in `{cname}{sep}{mname}`, which `{sname}` inherits: {keep}, or override `{}{mname}` in `{sname}`", if singleton { "self." } else { "" })
                             },
                             s.span,
                         ),

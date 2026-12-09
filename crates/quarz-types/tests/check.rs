@@ -13755,6 +13755,27 @@ fn an_inherited_new_is_judged_by_the_override_path() {
         "class A\n  def initialize(&: () -> Int); end\n  def self.make -> Self = new { 1 }\nend\nclass B < A\n  def initialize; end\nend",
         msg,
     );
+    // Refused as consequences of the override path, (a1'), which main
+    // took (the maintainer's (A), 2026-12-09): an optional positional
+    // before an inherited `*rest`, said so; an `initialize`'s type
+    // parameter bound narrowed; and an optional block `new` gives none of
+    // dropped against one that declares it.
+    err(
+        "class A\n  def initialize(a: Int, *xs: Int); end\n  def self.make -> Self = new(1, 2, 3)\nend\nclass B < A\n  def initialize(a: Int, b: Int = 0, *xs: Int); end\nend",
+        "and add none before its `*rest`, which would take an argument the `*rest` takes",
+    );
+    err(
+        "class A\n  def initialize(*xs: Int); end\n  def self.make -> Self = new(1, 2)\nend\nclass B < A\n  def initialize(a: Int = 0, *xs: Int); end\nend",
+        "and add none before its `*rest`",
+    );
+    err(
+        "class A\n  def initialize[U](x: Int); end\n  def self.make -> Self = new(1)\nend\nclass B < A\n  def initialize[U <: Int](x: Int); end\nend",
+        msg,
+    );
+    err(
+        "class A\n  def initialize(x: Int, &: (() -> Int)?); end\n  def self.make -> Self = new(1)\nend\nclass B < A\n  def initialize(x: Int); end\nend",
+        msg,
+    );
 }
 
 /// #1328: a `new` on `Self` (in a class method a subclass inherits, or
