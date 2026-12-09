@@ -19742,6 +19742,12 @@ impl Checker {
                 Arg::Positional(e) => parts.push(
                     pre.get(&e.id)
                         .or_else(|| self.out.node_types.get(&e.id))
+                        // (An operand already typed: a compound
+                        // assignment's value, a `!=`'s, #1650.)
+                        .or_else(|| {
+                            (OP_VALUE_ID.checked_sub(e.id))
+                                .and_then(|i| self.op_values.get(i as usize))
+                        })
                         .map(|t| self.name(t))
                         .unwrap_or_else(|| match e.kind {
                             // Typed only against a parameter, which no

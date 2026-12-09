@@ -690,6 +690,11 @@ fn a_compound_assignment_calls_its_operator_as_the_written_out_form() {
         "def a(n: String) -> String\n  x = n\n  x -= 1\n  x\nend\n",
         "undefined method `-` for String",
     );
+    // No overload takes the value: described by its type, as the call's.
+    err(
+        "def a(x: Int | Float) -> Int\n  y = 10\n  y += x\n  0\nend\n",
+        "no overload of `+` on Int matches (Int | Float)",
+    );
     // A writer per member refuses the joined result alike in both forms.
     let kl = "class K\n  var @v: Int = 1\n  def initialize; end\n  def v -> Int = @v\n  def v=(x: Int) -> Void\n    @v = x\n  end\nend\nclass L\n  var @v: Float = 1.5\n  def initialize; end\n  def v -> Float = @v\n  def v=(x: Float) -> Void\n    @v = x\n  end\nend\n";
     for form in ["k.v += 1", "k.v = k.v + 1"] {
