@@ -2,7 +2,7 @@
 //! on quarz#1345, of #1344's evidence and of #1407's review
 //! (`refute1407_*`), with the verdict the rule gives each
 //! (`union_tables/verdicts.txt`: file, `refused` or `accepted`, and a note:
-//! what main did with the probe as written, and for the five sound
+//! what main did with the probe as written, and for the six sound
 //! programs the rule refuses, the accepted cost and its issue). A probe
 //! that fails on main is refused. An accepted one runs: exit 0 with no
 //! uncaught error under `QUARZ_VERIFY=1`, except `refute1407_t1.qz`, whose
@@ -25,10 +25,7 @@ fn same_output(got: &str, want: &str) -> bool {
 
 /// The programs that run and print a wrong value on main, with the issue
 /// that fixes them: no `.out` pins what they print until it does (#1479).
-const WRONG_OUTPUT: &[(&str, u32)] = &[
-    ("refute1345b_s1.qz", 1642),
-    ("product/ext__interp__param.qz", 1642),
-];
+const WRONG_OUTPUT: &[(&str, u32)] = &[];
 
 #[test]
 fn every_union_table_probe_has_its_verdict() {

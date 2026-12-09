@@ -6547,12 +6547,20 @@ impl Checker {
     /// clashes with a module member, as every module is an `Object`, though
     /// an instance at an unrelated class would (#1645).
     fn param_entry_class(&self, p: TypeParamId, m: MethodId) -> ClassId {
-        let bounds = self.world.param_bounds(p);
-        let bound = match bounds.as_slice() {
-            [b] => self.test_class(b),
+        (self.param_bound(p).and_then(|b| self.test_class(&b)))
+            .unwrap_or(self.world.method(m).owner)
+    }
+
+    /// The type a type parameter `p` is read at where its class is asked
+    /// for (a union call's table, an interpolation's `to_s`): its single
+    /// bound, when a run-time test can tell that bound's class. `None`
+    /// otherwise: no bound, several, or one that is itself a
+    /// parameter (approximations, #1645, #1657).
+    fn param_bound(&self, p: TypeParamId) -> Option<Type> {
+        match self.world.param_bounds(p).as_slice() {
+            [b] if self.test_class(b).is_some() => Some(b.clone()),
             _ => None,
-        };
-        bound.unwrap_or(self.world.method(m).owner)
+        }
     }
 
     /// #1344's rule (decided 2026-12-04, R-type′). A call on a union receiver
@@ -11020,11 +11028,23 @@ impl Checker {
                 let mut members: Vec<(Type, MethodId)> = Vec::new();
                 // Each class the value may be of (`Foo?`, a union).
                 for written in t.members() {
+                    // (A type parameter at its bound, `param_bound`, the
+                    // class its table entry is keyed by, so that the `to_s`
+                    // found is the one `v.to_s` finds, #1642.
+                    // Approximation, running another `to_s` than a call
+                    // would: one with several bounds, or bounded by another
+                    // parameter, stays an `Object`'s,
+                    // its value's own `to_s` running where `v.to_s` finds
+                    // an extension's of a bound's class, #1657.)
+                    let read = match &written {
+                        Type::Param(p) => self.param_bound(*p).unwrap_or_else(|| written.clone()),
+                        _ => written.clone(),
+                    };
                     // (A tuple or a procedure as the class a run-time test
                     // sees, `World::runtime_reading`: recorded as any class
                     // member, so the lowered table and the rule's are one,
                     // #1407's review.)
-                    let m = self.world.runtime_reading(&written);
+                    let m = self.world.runtime_reading(&read);
                     let Type::Class(cid, _) = m else {
                         if let Some(o) = object_to_s {
                             members.push((written.clone(), o));
@@ -11095,9 +11115,15 @@ impl Checker {
                     .filter_map(|(c, k)| {
                         // (A `None` entry runs the value's own `to_s`: the
                         // member's, as `members` has it.)
+                        // (A type-parameter member by the class its entry is
+                        // keyed by, as `check_table_tests` keys it, #1658's
+                        // review: else its entry would go unjudged.)
                         let mt = members
                             .iter()
-                            .find(|(mt, _)| self.test_class(mt) == Some(*c))
+                            .find(|(mt, m)| match mt {
+                                Type::Param(p) => self.param_entry_class(*p, *m) == *c,
+                                _ => self.test_class(mt) == Some(*c),
+                            })
                             .map(|(mt, _)| mt.clone())?;
                         let k = match k {
                             Some(k) => *k,

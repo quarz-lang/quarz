@@ -1,0 +1,12 @@
+module M[T]
+end
+class P[T]
+  include M[T]
+  @v: T
+  def initialize(@v: T); end
+end
+extension P[T <: Int]
+  def to_s -> String = "Pint"
+end
+def f[A <: P[Int]](v: A | M[String]) -> String = "#{v}"
+puts f[P[Int]](P.new(1)), f[P[Int]](P.new("s"))
