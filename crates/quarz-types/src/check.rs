@@ -1564,6 +1564,12 @@ pub struct Checker {
     /// rescued from a check thrown away (`truncate_diagnostics`).
     body_diagnostics: Vec<(usize, usize)>,
     rescued: Vec<(u32, Diagnostic)>,
+    /// The indices in `diagnostics` of the errors a block given to
+    /// `def_initialize` reported for the generated `initialize`'s
+    /// definite assignment (`check_init_block`): the same for every
+    /// overload (one block, one class), so an overload search does not
+    /// rule a candidate out by them (#1519). Cut with `diagnostics`.
+    init_block_errors: Vec<usize>,
     pub out: Output,
     infer: InferTable,
     env: Env,
@@ -1825,6 +1831,7 @@ impl Checker {
             table_members: HashMap::default(),
             body_diagnostics: Vec::new(),
             rescued: Vec::new(),
+            init_block_errors: Vec::new(),
             out: Output::default(),
             infer: InferTable::default(),
             env,
@@ -3999,6 +4006,7 @@ impl Checker {
             }
         }
         self.diagnostics.truncate(n);
+        self.init_block_errors.retain(|i| *i < n);
     }
 
     fn flush_ambiguous(&mut self) {
@@ -18554,11 +18562,14 @@ impl Checker {
                     // (its result has the wrong type, say) rules this one
                     // out rather than being reported as the final word:
                     // `sum { |x| x * 0.5 }` must reach the Float overload.
+                    // (Not the generated `initialize`'s definite
+                    // assignment, the same for every overload, #1519:
+                    // reported by the chosen one's check.)
                     if !single {
-                        let block_error = self.diagnostics[saved_diags..]
-                            .iter()
-                            .find(|(_, d)| d.is_error())
-                            .map(|(_, d)| d.message.clone());
+                        let block_error = (self.diagnostics.iter().enumerate())
+                            .skip(saved_diags)
+                            .find(|(i, (_, d))| d.is_error() && !self.init_block_errors.contains(i))
+                            .map(|(_, (_, d))| d.message.clone());
                         if let Some(message) = block_error {
                             self.infer.restore(saved_infer);
                             self.truncate_diagnostics(saved_diags);
@@ -21817,7 +21828,9 @@ impl Checker {
         if let (Some(bound), Some(scope)) = (init_bound, init_new) {
             // (At its end, before the closure's state is put back, #1550.)
             self.record_init_block_left(block.span);
+            let from = self.diagnostics.len();
             self.check_init_block(call_id, block, bound, scope);
+            self.init_block_errors.extend(from..self.diagnostics.len());
         }
         if let Some(saved) = saved_assigned {
             self.env.assigned_fields = saved;
