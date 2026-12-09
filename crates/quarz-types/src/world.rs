@@ -1939,14 +1939,14 @@ impl World {
     /// `Value::eq`). Symmetric. Types are taken as resolved (an inference
     /// variable left is unknown: true).
     ///
-    /// True wherever it cannot tell: a top, a type parameter, an
-    /// inference variable, `Nothing` (error recovery), a module (some
-    /// class may include it), a procedure, a class some subclass may be
-    /// (`!has_no_subclass`: a subclass may define `==`, whichever side it
-    /// is on, #1410, decided (a); so an unrelated class, or a `data` type,
-    /// on the other side may still be found equal), a class whose `==` is
-    /// its own (written in Quarz or an extension's, on either side: it
-    /// decides).
+    /// True wherever it cannot tell (`eq_undecided`, on either side): a
+    /// top, a type parameter, an inference variable, `Nothing` (error
+    /// recovery), a module (some class may include it), a procedure, a
+    /// class some subclass may be (`!has_no_subclass`: a subclass may
+    /// define `==`, whichever side it is on, #1410, decided (a); so an
+    /// unrelated class, or a `data` type, on the other side may still be
+    /// found equal), a class whose `==` is its own (written in Quarz or an
+    /// extension's, on either side: it decides).
     /// Otherwise:
     /// - numbers (`Int`, `Float`, `Integer`) are one class (#888);
     /// - a union, if some member of each may;
@@ -1992,19 +1992,7 @@ impl World {
         //   `class_value`;
         // - `Tuple`: an array;
         // - `Class`: an instance.
-        let unknown = |t: &Type| {
-            matches!(
-                t,
-                Type::Nothing | Type::Param(_) | Type::Var(_) | Type::Proc(..)
-            ) || matches!(t, Type::Class(c, _) if *c == self.builtin.object
-                || self.class(*c).kind == ClassKind::Module
-                || (self.class(*c).kind == ClassKind::Class
-                    && !self.has_no_subclass(*c)
-                    // (A class value's own rule, below.)
-                    && self.class_value(t).is_none())
-                || self.own_eq(t))
-        };
-        if unknown(&a) || unknown(&b) {
+        if self.eq_undecided(&a) || self.eq_undecided(&b) {
             return true;
         }
         let deeper = |x: &Type, y: &Type| self.may_equal_at(x, y, depth + 1);
@@ -2093,7 +2081,7 @@ impl World {
     /// `TypeOf` (`Type[T]` of a parameter or a variable), and an instance
     /// type of `Type` or a subclass (`Meta::ClassDef[K]`, a `static`
     /// statement's `self`), whose first argument names the class.
-    fn class_value(&self, t: &Type) -> Option<Option<ClassId>> {
+    pub fn class_value(&self, t: &Type) -> Option<Option<ClassId>> {
         match t {
             Type::ClassObject(c, _) => Some(Some(*c)),
             Type::TypeOf(_) => Some(None),
@@ -2105,6 +2093,27 @@ impl World {
             }
             _ => None,
         }
+    }
+
+    /// Whether what `==` finds equal to a value of `t` (a type that is not
+    /// a union) is unknown to the built-in rule: a top, a type parameter,
+    /// an inference variable, `Nothing`, a procedure, a module, a class
+    /// some subclass may be (#1410: a subclass may define `==`), a class
+    /// whose `==` is its own. `may_equal` answers "may" for it, and a
+    /// `===` test that is `==` narrows nothing by it
+    /// (`Checker::case_eq_narrowing`, #1612). (A class value's own rule is
+    /// `may_equal`'s, not this one: `class_value`.)
+    pub fn eq_undecided(&self, t: &Type) -> bool {
+        matches!(
+            t,
+            Type::Nothing | Type::Param(_) | Type::Var(_) | Type::Proc(..)
+        ) || matches!(t, Type::Class(c, _) if *c == self.builtin.object
+            || self.class(*c).kind == ClassKind::Module
+            || (self.class(*c).kind == ClassKind::Class
+                && !self.has_no_subclass(*c)
+                // (A class value's own rule, `may_equal`'s.)
+                && self.class_value(t).is_none())
+            || self.own_eq(t))
     }
 
     /// Whether `t`'s `==` is its class's own: one written in Quarz or an

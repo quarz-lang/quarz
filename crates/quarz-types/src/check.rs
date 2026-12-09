@@ -12279,6 +12279,109 @@ impl Checker {
         self.join(&tt, &et)
     }
 
+    /// One item of a `===` test against a subject: a `when` item, a value
+    /// pattern or a pin of `case/in` (`kw` saying which, #1612). `ce` is
+    /// the item, `ct` its resolved type, `subject` the subject's type the
+    /// narrowing splits, `left` what the arms and items before it left of
+    /// it. Checks what the test may do (a class test's testability, a
+    /// procedure's call, a test never true) and gives the subject's
+    /// narrowing where it matched:
+    /// - a class value (`Type[Dog]`): the subject split by its class;
+    /// - a union of class values (and `nil`): by each member (#1469);
+    /// - otherwise `case_eq_narrowing`.
+    ///
+    /// What is left where the item did not match is the caller's (`when`
+    /// removes a class written by its name, #1446).
+    pub(crate) fn case_eq_item(
+        &mut self,
+        kw: &str,
+        ce: &Expr,
+        ct: &Type,
+        subject: &Type,
+        left: &Type,
+    ) -> Type {
+        let st = self.resolve(subject);
+        if let Type::ClassObject(cid, _) = ct {
+            // (Not a procedure: its record says so, should an earlier
+            // check have seen one, `proc_pattern`.)
+            self.proc_pattern(ce, ct, &st, kw);
+            let target = Type::class(*cid);
+            self.check_testable(&st, &target, kw, ce.span);
+            return self.split_by_type(&st, &target).0;
+        }
+        if self.class_values_union(ct) {
+            // A class test per member: the arm holds what some member
+            // takes (`split_by_type` by each class, `nil` by `==`).
+            let mut taken = Vec::new();
+            for m in ct.members() {
+                let target = match m {
+                    Type::ClassObject(cid, _) => Type::class(cid),
+                    m => m,
+                };
+                if !self.world.is_nil_type(&target) {
+                    self.check_testable(&st, &target, kw, ce.span);
+                }
+                taken.push(self.split_by_type(&st, &target).0);
+            }
+            self.never_taken(kw, ce, ct, left, ce.span);
+            return Type::union_of(taken);
+        }
+        // (A type parameter's class value: a test, #598.)
+        self.check_testable_param(&st, ct, kw, ce.span);
+        // (What the arms before have not taken: a procedure after `when
+        // String` gets the rest.)
+        self.proc_pattern(ce, ct, left, kw);
+        self.never_taken(kw, ce, ct, left, ce.span);
+        self.case_eq_narrowing(&st, ct)
+    }
+
+    /// What a `===` test by a pattern of type `pt` (no class value) leaves
+    /// of `subject` where it is true: each member of `pt` takes
+    /// - by `==` (`Object#===`), where what `==` finds equal is decided
+    ///   (`!World::eq_undecided`, not a tuple): the values of its class,
+    ///   whatever their type arguments (`open_class`), a number every
+    ///   number's (`numeric_widen`);
+    /// - a `Regexp`, by matching: a `String` or `Bytes`;
+    /// - any other (a procedure, a `Range` pin, a class with its own `===`
+    ///   or `==`, one some subclass may be, `Object`): the whole subject,
+    ///   so the test narrows nothing.
+    ///
+    /// The one narrowing of a `when` value, a value pattern and a pin
+    /// (#1612, decided (1)). A subject not decided yet is not narrowed
+    /// (`1 === 1.0`).
+    fn case_eq_narrowing(&mut self, subject: &Type, pt: &Type) -> Type {
+        if Self::undecided(subject) || self.may_be_proc(pt) || self.defines_case_eq(pt) {
+            return subject.clone();
+        }
+        let b = &self.world.builtin;
+        let (object, regexp) = (b.object, b.regexp);
+        let text = Type::union_of(vec![Type::class(b.string), Type::class(b.bytes)]);
+        let mut taken = Vec::new();
+        for m in pt.members() {
+            // (Whose `===` it is: `Object`'s is `==`.)
+            let by_eq = (self.world.lookup_methods(&m, "===").first())
+                .is_some_and(|(id, _)| self.world.method(*id).owner == object);
+            let target = match &m {
+                Type::Class(c, _) if *c == regexp => text.clone(),
+                // (By its class alone: the built-in `==` compares elements,
+                // fields and entries by value, `[1] == [1.0]`, so the
+                // pattern's type arguments say nothing of the subject's,
+                // #1612's review.)
+                Type::Class(c, _)
+                    if by_eq
+                        && !self.world.eq_undecided(&m)
+                        && self.world.class_value(&m).is_none() =>
+                {
+                    let open = self.open_class(*c);
+                    self.numeric_widen(&open)
+                }
+                _ => return subject.clone(),
+            };
+            taken.push(self.split_by_type(subject, &target).0);
+        }
+        Type::union_of(taken)
+    }
+
     /// A `when` value (or an `in` value or range pattern, `kw` saying
     /// which) whose test is never true (#1087): a pattern compared by the
     /// built-in `==` (no `===` or `==` of its own) whose type may not equal
@@ -12669,15 +12772,10 @@ impl Checker {
                 }
                 // The narrowing "this item matched" gives the subject, and
                 // what "it did not" leaves of it.
-                let mut yes = subject_ty.as_ref().map(|st| self.resolve(st));
-                if let (Some(st), Type::ClassObject(cid, _)) = (&subject_ty, &ct) {
-                    // (Not a procedure: its record says so, should an
-                    // earlier check have seen one, `proc_pattern`.)
-                    self.proc_pattern(ce, &ct, st, "when");
-                    let target = Type::class(*cid);
-                    let st = st.clone();
-                    self.check_testable(&st, &target, "when", ce.span);
-                    yes = Some(self.split_by_type(&st, &target).0);
+                let mut yes = None;
+                if let Some(st) = &subject_ty {
+                    let left = remaining.clone().unwrap_or_else(|| self.resolve(st));
+                    yes = Some(self.case_eq_item("when", ce, &ct, st, &left));
                     // What the later items and arms see loses the class
                     // only when the class is written by its name (`when
                     // Dog`, #1446): a class VALUE typed `Type[Animal]` may
@@ -12688,40 +12786,10 @@ impl Checker {
                         self.out.const_targets.get(&ce.id),
                         Some(ConstTarget::Class(_))
                     );
-                    if let (Some(rem), true) = (&remaining, named) {
-                        let (_, rest) = self.split_by_type(rem, &target);
+                    if let (Some(rem), Type::ClassObject(cid, _), true) = (&remaining, &ct, named) {
+                        let (_, rest) = self.split_by_type(rem, &Type::class(*cid));
                         remaining = Some(rest);
                     }
-                } else if let (Some(st), true) = (&subject_ty, self.class_values_union(&ct)) {
-                    // A union of class values (and `nil`): a class test per
-                    // member (#1469). The arm holds what some member takes
-                    // (`split_by_type` by each class, `nil` by `==`); what
-                    // is left loses nothing, a class value being possibly a
-                    // subclass's (#1446).
-                    let st = self.resolve(st);
-                    let left = remaining.clone().unwrap_or(st.clone());
-                    let mut taken = Vec::new();
-                    for m in ct.members() {
-                        let target = match m {
-                            Type::ClassObject(cid, _) => Type::class(cid),
-                            m => m,
-                        };
-                        if !self.world.is_nil_type(&target) {
-                            self.check_testable(&st, &target, "when", ce.span);
-                        }
-                        taken.push(self.split_by_type(&st, &target).0);
-                    }
-                    yes = Some(Type::union_of(taken));
-                    self.never_taken("when", ce, &ct, &left, ce.span);
-                } else if let Some(st) = &subject_ty {
-                    // (A type parameter's class value: a test, #598.)
-                    let st2 = self.resolve(st);
-                    self.check_testable_param(&st2, &ct, "when", ce.span);
-                    // (What the arms before have not taken: a procedure
-                    // after `when String` gets the rest.)
-                    let left = remaining.clone().unwrap_or(st2);
-                    self.proc_pattern(ce, &ct, &left, "when");
-                    self.never_taken("when", ce, &ct, &left, ce.span);
                 }
                 if !reached {
                     continue;
