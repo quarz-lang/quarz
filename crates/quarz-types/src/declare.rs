@@ -3641,7 +3641,7 @@ impl<'ast> Declarer<'ast> {
             // (#1445, decided 2026-12-09, (C): another number of own type
             // parameters, no pair, and `by` takes every call of `replaced`
             // for some arguments of its own.)
-            if let Some(sigma) = &p.other_count {
+            if let Some((sigma, sure)) = &p.other_count {
                 // (With its own type parameters: they are what differs.)
                 let shown = |w: &World, m: MethodId| {
                     let mi = w.method(m);
@@ -3667,23 +3667,23 @@ impl<'ast> Declarer<'ast> {
                 } else {
                     let names: Vec<String> = sigma
                         .iter()
-                        .map(|(tp, t)| {
-                            let name = (bi.type_params.iter())
-                                .find(|x| x.id == *tp)
-                                .map(|x| x.name.clone())
-                                .unwrap_or_default();
-                            format!("{name} = {}", w.type_name(t))
-                        })
+                        .map(|(name, t)| format!("{name} = {}", w.type_name(t)))
                         .collect();
                     format!(" (with {})", names.join(", "))
+                };
+                // (Unsure: the solver did not establish it, and refuses.)
+                let (takes, cannot) = if *sure {
+                    ("takes", "")
+                } else {
+                    ("may take", " (this check cannot tell otherwise)")
                 };
                 let (by, replaced) = (shown(w, p.by), shown(w, p.replaced));
                 let lead = match (&site, &header) {
                     (None, _) => format!(
-                        "`{by}` takes every call of `{replaced}`, which `{class}` inherits{with},"
+                        "`{by}` {takes} every call of `{replaced}`, which `{class}` inherits{with}{cannot},"
                     ),
                     (Some(_), Some(h)) if elsewhere => format!(
-                        "`{by}` takes every call of `{replaced}`, which `{class}` inherits through `{h}`'s `{include}`{with},"
+                        "`{by}` {takes} every call of `{replaced}`, which `{class}` inherits through `{h}`'s `{include}`{with}{cannot},"
                     ),
                     (Some(_), header) => {
                         let (brought, other) = if w.method(p.by).owner == id {
@@ -3696,7 +3696,7 @@ impl<'ast> Declarer<'ast> {
                             None => format!("`{include}`"),
                         };
                         format!(
-                            "{what} brings `{}` beside `{}`, and `{}` takes every call of `{}`{with},",
+                            "{what} brings `{}` beside `{}`, and `{}` {takes} every call of `{}`{with}{cannot},",
                             shown(w, brought),
                             shown(w, other),
                             short(w, p.by),

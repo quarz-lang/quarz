@@ -759,10 +759,11 @@ pub struct PartialReplace {
     /// number of own type parameters and do not pair, but `by` takes every
     /// call of `replaced` for some arguments of its own type parameters
     /// (`replaces_for_some` over them): a call on the class would run one
-    /// or the other by the type it is called through. `Some(σ)`: for
-    /// those arguments, as found (empty where the solver was unsure, which
-    /// refuses all the same).
-    pub other_count: Option<Vec<(TypeParamId, Type)>>,
+    /// or the other by the type it is called through. `Some((σ, sure))`:
+    /// for those arguments, the class's and the method's own parameters
+    /// by name, as found; `sure` false where the solver was unsure, which
+    /// refuses all the same.
+    pub other_count: Option<(Vec<(String, Type)>, bool)>,
 }
 
 /// A method of a module a class includes over one of its superclass's
@@ -5213,6 +5214,7 @@ impl World {
             if let Some(found) =
                 self.replaces_for_some(class, m, msubst, o, osubst, extension, true)
             {
+                let sure = found.is_some();
                 let sigma = found.unwrap_or_default();
                 // (Through the class's arguments too: #602's error, which
                 // names them, where it finds the pair.)
@@ -5225,8 +5227,10 @@ impl World {
                         return Some(p);
                     }
                 }
-                let own: Vec<(TypeParamId, Type)> = (mi.type_params.iter())
-                    .filter_map(|tp| sigma.get(&tp.id).map(|t| (tp.id, t.clone())))
+                // (The class's parameters σ binds, then the method's own.)
+                let with: Vec<(String, Type)> = (self.class(class).type_params.iter())
+                    .chain(&mi.type_params)
+                    .filter_map(|tp| sigma.get(&tp.id).map(|t| (tp.name.clone(), t.clone())))
                     .collect();
                 return Some(PartialReplace {
                     class,
@@ -5236,7 +5240,7 @@ impl World {
                     extension,
                     replaces_for: None,
                     not_for: None,
-                    other_count: Some(own),
+                    other_count: Some((with, sure)),
                 });
             }
         }
@@ -5313,7 +5317,10 @@ impl World {
     /// - a parameter on the replacing side, `t <: T` (a lower bound): every
     ///   working `T` is above `t`, and `T := t` is the least, so if `t`
     ///   fails the bounds every working `T` does (a bound is an upper one):
-    ///   exact, `None` when only such bindings fail the bounds;
+    ///   exact, `None` when only such bindings fail the bounds; except
+    ///   where a bound mentions a parameter (F-bounded, `U <: Box[U]`): a
+    ///   larger argument may meet it where the least does not, so the pair
+    ///   is `Some(None)` (unsure, refusing);
     /// - a parameter on the replaced side, `T <: u` (an upper bound): a
     ///   smaller `T` may meet a bound `u` does not; the bounds themselves
     ///   (the class's and the extension's) are tried in its place, and
@@ -5429,8 +5436,18 @@ impl World {
                     .collect();
                 if movable.is_empty() {
                     // (Lower bounds alone: their least solution fails, so
-                    // every solution does.)
-                    return None;
+                    // every solution does, unless a bound mentions a
+                    // parameter, F-bounded (`U <: Box[U]`): a larger
+                    // argument may meet it where the least does not, so
+                    // unsure, which refuses (#1623's review).)
+                    let ext_params = extension
+                        .map(|e| &self.extensions[e as usize].type_params[..])
+                        .unwrap_or(&[]);
+                    let f_bounded = (self.class(class).type_params.iter())
+                        .chain(own_params)
+                        .chain(ext_params)
+                        .any(|tp| tp.bounds.iter().any(|b| b.mentions_any_param()));
+                    return f_bounded.then_some(None);
                 }
                 let mut candidates = self.bound_candidates(class, extension);
                 candidates.extend(
