@@ -396,9 +396,6 @@ fn obj_hash(_: &Interp, recv: &Value, _: Args) -> EvalResult {
 fn obj_to_s(interp: &Interp, recv: &Value, _: Args) -> EvalResult {
     match recv {
         Value::Object(_) => Ok(Value::string(interp.object_to_s(recv)?)),
-        // (Formatted, not through `Interp::to_s`, which would find a
-        // class-side override again: a `super` from it lands here.)
-        Value::Class(_) => Ok(Value::string(interp.format_value(recv, false)?)),
         _ => Ok(Value::str(&interp.to_s(recv)?)),
     }
 }

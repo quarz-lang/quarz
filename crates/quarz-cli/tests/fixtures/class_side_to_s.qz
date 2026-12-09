@@ -1,8 +1,11 @@
 # #1659: a class object's text runs its class-side `override def
 # self.to_s`, as `Foo.to_s` does: in an interpolation, `puts` and a
 # builder's `<<` of one, through `Type[Foo]` too, inherited (`Bar`),
-# with `super` (`Sup`), and on a module. `p` and a collection's text
-# show the class's name, as they show an object's `inspect`.
+# with `super` to the superclass's (`Sup`), on a module and a class
+# including it, on a generic class, an enum and its variants' classes,
+# and reached only by an interpolation (`Rec`, `Sup`: compiled programs
+# keep them). `p` and a collection's text show the class's name, as an
+# object's own `inspect` would (#1661: a class's `self.inspect`).
 module Mn
   override def self.to_s -> String = "MnC"
 end
@@ -33,3 +36,20 @@ class Rec
 end
 puts "#{Rec}"
 puts "#{Mn}|#{Mn.to_s}"
+module Mi
+  override def self.to_s -> String = "MiC"
+end
+class Ci
+  include Mi
+end
+class Di < Ci
+end
+class Gn[T]
+  override def self.to_s -> String = "Gn!"
+end
+enum En
+  variant A
+  variant B(x: Int)
+  override def self.to_s -> String = "En!"
+end
+puts "#{Ci}|#{Di}|#{Gn[Int]}|#{En}|#{En::B}|#{En::A.class}|#{En::A}"

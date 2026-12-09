@@ -1807,6 +1807,19 @@ fn a_pending_class_is_reached_through_calls_and_later_by_name() {
         err.contains("`to_s` of `Post` has no body at compile time"),
         "{err}"
     );
+    // The class object's text too: its class-side `to_s` is Post's own
+    // (#1659), which has no body while Post's statements run.
+    let app3 = write(
+        &d.0,
+        "app3.qz",
+        "require_relative \"lib\"\nclass Post < Model\n  override def self.to_s -> String = \"written\"\n  show Post\nend\n",
+    );
+    let (ok, _, err) = quarz(&d.0, &["check", app3.to_str().unwrap()], &[]);
+    assert!(!ok);
+    assert!(
+        err.contains("`to_s` of `Post` has no body at compile time"),
+        "{err}"
+    );
 }
 
 /// A method the statement running has generated has no body until the
