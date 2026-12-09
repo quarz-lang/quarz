@@ -5209,9 +5209,11 @@ impl<'ast> Declarer<'ast> {
     fn check_kept_block_pairs(&mut self) {
         let w = &self.world;
         // (An instance `initialize` is never dispatched in the place of
-        // another; what `new` on `Self` reaches is `World::constructor_fault`'s
-        // rule, the same `keeps_yielded_block`, #1328, #1600.) No skip: the standard library always has methods that may
-        // keep their block, which a program's class may pair with its own
+        // another; what `new` on `Self` reaches is
+        // `World::constructor_fault`'s rule, the same `keeps_yielded_block`,
+        // #1328, #1600.) No skip: the standard library always has methods
+        // that may keep their block, which a program's class may pair with
+        // its own
         // `&:` declaration (a `Logger` subclass including a module whose
         // `with_fields` only yields), so no cheaper exact test exists; #1329
         // makes the standard library's part of the tables once.
