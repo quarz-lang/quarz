@@ -5041,7 +5041,7 @@ impl World {
                 }
                 let theirs_own = p.ty.subst(&class_only);
                 let (mine_at, theirs_at) = (at(m, &q.ty), at(om, &theirs_own));
-                let own = (!mine_at.is_empty() || !theirs_at.is_empty()).then(|| ParamOwn {
+                let own = (!mine_at.is_empty() || !theirs_at.is_empty()).then_some(ParamOwn {
                     theirs: theirs_own,
                     mine_at,
                     theirs_at,
@@ -9077,13 +9077,30 @@ impl World {
                 mine,
                 own: Some(own),
                 ..
-            } => format!(
-                "it takes {} for `{param}`{}, where the other takes {}{}",
-                self.type_name(mine),
-                Self::place_note(&own.mine_at),
-                self.type_name(&own.theirs),
-                Self::place_note(&own.theirs_at),
-            ),
+            } => {
+                // (Commas, not parentheses: the note's own parenthesis
+                // follows.)
+                let side = |ty: &Type, at: &[(String, usize)]| -> String {
+                    let name = self.type_name(ty);
+                    match at {
+                        [] => name,
+                        [(p, i)] if *p == name => {
+                            format!("{name}, its {} type parameter", ordinal(*i))
+                        }
+                        at => format!("{name}, {}", type_params_being(at)),
+                    }
+                };
+                let mine_note = if own.mine_at.is_empty() {
+                    String::new()
+                } else {
+                    format!(", {}", type_params_being(&own.mine_at))
+                };
+                format!(
+                    "it takes {} for `{param}`{mine_note}, where the other takes {}",
+                    self.type_name(mine),
+                    side(&own.theirs, &own.theirs_at),
+                )
+            }
             OverrideFault::Block { mine, theirs } => format!(
                 "it takes a block of type {}, where one of type {} is given",
                 self.type_name(mine),
@@ -9114,22 +9131,40 @@ pub struct ParamOwn {
     pub theirs_at: Vec<(String, usize)>,
 }
 
-/// The places of type parameters among their method's, in words.
-pub fn type_param_place(at: &[(String, usize)]) -> String {
+/// `i`'s place, from 0, in words: "first", "second", ...
+pub fn ordinal(i: usize) -> String {
     const ORD: [&str; 10] = [
         "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
         "tenth",
     ];
-    let ord = |i: usize| {
-        ORD.get(i)
-            .map_or(format!("number {}", i + 1), |s| s.to_string())
-    };
+    ORD.get(i)
+        .map_or(format!("number {}", i + 1), |s| s.to_string())
+}
+
+/// The places of type parameters among their method's, in words:
+/// "`T` is its second type parameter, `U` its first".
+pub fn type_param_place(at: &[(String, usize)]) -> String {
     (at.iter().enumerate())
         .map(|(k, (n, i))| {
             if k == 0 {
-                format!("`{n}` is its {} type parameter", ord(*i))
+                format!("`{n}` is its {} type parameter", ordinal(*i))
             } else {
-                format!("`{n}` its {}", ord(*i))
+                format!("`{n}` its {}", ordinal(*i))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The same as a participle clause, for a text that goes on after it:
+/// "U being its first type parameter, V its second".
+pub fn type_params_being(at: &[(String, usize)]) -> String {
+    (at.iter().enumerate())
+        .map(|(k, (n, i))| {
+            if k == 0 {
+                format!("{n} being its {} type parameter", ordinal(*i))
+            } else {
+                format!("{n} its {}", ordinal(*i))
             }
         })
         .collect::<Vec<_>>()
