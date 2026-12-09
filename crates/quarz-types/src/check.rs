@@ -12401,8 +12401,16 @@ impl Checker {
     /// pattern's class, at run time (`Interp::case_eq`, docs/01 §11): an
     /// extension's `===`, chosen statically where it is active, is never
     /// run there, so a pattern whose type has one active is an error
-    /// rather than a `===` silently not called (#1075).
+    /// rather than a `===` silently not called (#1075). A union pattern is
+    /// judged member by member: each member with one active is an error
+    /// (a union has no `===` of its own to look up, #1633).
     pub(crate) fn no_extension_case_eq(&mut self, pattern: &Type, kw: &str, span: Span) {
+        if let Type::Union(ms) = pattern {
+            for m in ms.clone() {
+                self.no_extension_case_eq(&m, kw, span);
+            }
+            return;
+        }
         let Some((mid, _)) = self.world.lookup_methods(pattern, "===").into_iter().next() else {
             return;
         };

@@ -6113,6 +6113,37 @@ fn case_eq_rules() {
             .all(|d| !d.contains("error")),
         "{quiet}"
     );
+    // A union pattern, member by member (#1633): one member's extension
+    // `===` active is refused; a union with none is not.
+    let ab = "class A\n  def initialize; end\nend\nclass B\n  def initialize; end\nend\nmodule M\n  extension A\n    def ===(o: Object) -> Bool = true\n  end\nend\n";
+    let union = |using: &str| {
+        format!(
+            "{ab}{using}def f(v: A | B) -> Int\n  case 1\n  when v then 1\n  else 2\n  end\nend\n"
+        )
+    };
+    let out = common::diagnostics(&union("using M\n"));
+    assert!(
+        out.iter().any(|d| {
+            d.contains(
+            "error: `when` calls `===` on the pattern's class, not an extension's: `A`'s `===` from"
+        )
+        }),
+        "{out:#?}"
+    );
+    let out = common::diagnostics(&union(""));
+    assert!(out.iter().all(|d| !d.contains("error")), "{out:#?}");
+    // #1407's probe `w1`: each member's extension `===` (`P`'s, and `Q`'s
+    // at `T <: Int`) is refused by #1075's rule, not only by `never_taken`.
+    let w1 = include_str!("union_tables/refute1407_w1.qz");
+    let out = common::diagnostics(w1);
+    for class in ["Q[Int]", "P[String]"] {
+        assert!(
+            out.iter().any(|d| d.contains(&format!(
+                "error: `when` calls `===` on the pattern's class, not an extension's: `{class}`'s `===` from"
+            ))),
+            "{class}: {out:#?}"
+        );
+    }
 }
 
 /// #577: two active scoped extensions whose includes give the class a

@@ -1941,8 +1941,12 @@ impl World {
     ///
     /// True wherever it cannot tell: a top, a type parameter, an
     /// inference variable, `Nothing` (error recovery), a module (some
-    /// class may include it), a procedure, a class whose `==` is its own
-    /// (written in Quarz or an extension's, on either side: it decides).
+    /// class may include it), a procedure, a class some subclass may be
+    /// (`!has_no_subclass`: a subclass may define `==`, whichever side it
+    /// is on, #1410, decided (a); so an unrelated class, or a `data` type,
+    /// on the other side may still be found equal), a class whose `==` is
+    /// its own (written in Quarz or an extension's, on either side: it
+    /// decides).
     /// Otherwise:
     /// - numbers (`Int`, `Float`, `Integer`) are one class (#888);
     /// - a union, if some member of each may;
@@ -1994,6 +1998,10 @@ impl World {
                 Type::Nothing | Type::Param(_) | Type::Var(_) | Type::Proc(..)
             ) || matches!(t, Type::Class(c, _) if *c == self.builtin.object
                 || self.class(*c).kind == ClassKind::Module
+                || (self.class(*c).kind == ClassKind::Class
+                    && !self.has_no_subclass(*c)
+                    // (A class value's own rule, below.)
+                    && self.class_value(t).is_none())
                 || self.own_eq(t))
         };
         if unknown(&a) || unknown(&b) {
