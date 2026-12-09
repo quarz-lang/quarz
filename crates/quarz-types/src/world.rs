@@ -5227,9 +5227,12 @@ impl World {
     }
 
     /// Whether `m` and `o` (seen through `msubst` and `osubst`) have the
-    /// same parameters, kinds and types, and block once `o`'s own type
-    /// parameters are renamed to `m`'s in order, as far as both have them
-    /// (#1445's refusal; `same_signature` asks as many of them).
+    /// same parameters, kinds and types, and block under some injective
+    /// renaming of the shorter of their own type-parameter lists into the
+    /// longer one (#1445's refusal, decided 2026-12-09, (a):
+    /// `f[U](x: Array[U])` beside `f[V, U](x: Array[U])` too). The lists
+    /// are a method's own type parameters, a handful: every injection is
+    /// tried. (`same_signature` asks as many of them, in order.)
     fn same_params_renamed(
         &self,
         m: &MethodInfo,
@@ -5237,23 +5240,64 @@ impl World {
         o: &MethodInfo,
         osubst: &HashMap<TypeParamId, Type>,
     ) -> bool {
-        let mut osubst = osubst.clone();
-        for (p, q) in o.type_params.iter().zip(&m.type_params) {
-            osubst.insert(p.id, Type::Param(q.id));
+        if m.params.len() != o.params.len() || m.block.is_some() != o.block.is_some() {
+            return false;
         }
-        let same = |a: &Type, b: &Type| self.same_type(&a.subst(msubst), &b.subst(&osubst));
-        m.params.len() == o.params.len()
-            && m.params.iter().zip(&o.params).all(|(a, b)| {
-                a.kind == b.kind
-                    && (matches!(a.kind, ParamKind::Positional | ParamKind::Rest)
-                        || a.name == b.name)
-                    && same(&a.ty, &b.ty)
-            })
-            && match (&m.block, &o.block) {
-                (Some((_, a)), Some((_, b))) => same(a, b),
-                (None, None) => true,
-                _ => false,
+        let shape = m.params.iter().zip(&o.params).all(|(a, b)| {
+            a.kind == b.kind
+                && (matches!(a.kind, ParamKind::Positional | ParamKind::Rest) || a.name == b.name)
+        });
+        if !shape {
+            return false;
+        }
+        // (The shorter list's parameters, renamed to the longer one's at
+        // `pick`'s places, in the shorter side's substitution.)
+        let o_shorter = o.type_params.len() <= m.type_params.len();
+        let (short, long) = if o_shorter {
+            (&o.type_params, &m.type_params)
+        } else {
+            (&m.type_params, &o.type_params)
+        };
+        let same_under = |pick: &[usize]| {
+            let (mut ms, mut os) = (msubst.clone(), osubst.clone());
+            let renamed = if o_shorter { &mut os } else { &mut ms };
+            for (p, &at) in short.iter().zip(pick) {
+                renamed.insert(p.id, Type::Param(long[at].id));
             }
+            let same = |a: &Type, b: &Type| self.same_type(&a.subst(&ms), &b.subst(&os));
+            m.params
+                .iter()
+                .zip(&o.params)
+                .all(|(a, b)| same(&a.ty, &b.ty))
+                && match (&m.block, &o.block) {
+                    (Some((_, a)), Some((_, b))) => same(a, b),
+                    _ => true,
+                }
+        };
+        // (Every injection of `short`'s places into `long`'s, depth first.)
+        fn injections(
+            k: usize,
+            n: usize,
+            pick: &mut Vec<usize>,
+            f: &mut dyn FnMut(&[usize]) -> bool,
+        ) -> bool {
+            if pick.len() == k {
+                return f(pick);
+            }
+            for at in 0..n {
+                if !pick.contains(&at) {
+                    pick.push(at);
+                    if injections(k, n, pick, f) {
+                        return true;
+                    }
+                    pick.pop();
+                }
+            }
+            false
+        }
+        injections(short.len(), long.len(), &mut Vec::new(), &mut |pick| {
+            same_under(pick)
+        })
     }
 
     /// A pair `replaces_seen` refused (`m` over `o`, seen through `msubst`

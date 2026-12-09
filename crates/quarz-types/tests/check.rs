@@ -10352,9 +10352,15 @@ p sc(1)",
     ok(&format!(
         "{w}  override def clamp[U <: W & Comparable[U]](range: Range[U]) -> Self | U = self\nend"
     ));
+    // (A plain `clamp(range: Range[W])` takes not every `Range[U]`: an
+    // overload beside the generic one, #1624; calls typed `Comparable`
+    // run the native one. With `override`, it replaces nothing.)
+    ok(&format!(
+        "{w}  def clamp(range: Range[W]) -> W = W.new\nend"
+    ));
     err(
-        &format!("{w}  def clamp(range: Range[W]) -> W = W.new\nend"),
-        "`W#clamp` replaces `Comparable#clamp`, which has a body: write `override def`",
+        &format!("{w}  override def clamp(range: Range[W]) -> W = W.new\nend"),
+        "`override def clamp(range: Range[W])` replaces no inherited method: it would overload",
     );
 }
 
@@ -11483,8 +11489,15 @@ fn an_override_with_wider_parameters_keeps_the_result_and_block_types() {
     // reach.)
     ok("class A[T]\n  def f(x: T) -> T = x\nend\nclass B < A[Int]\n  def f(x: String) -> String = x\nend");
     err(
-        "class A\n  def f[U](x: U) -> U = x\nend\nclass B < A\n  override def f(x: Int) -> String = \"s\"\nend",
+        "class A\n  def f[U](x: U) -> U = x\nend\nclass B < A\n  override def f[V](x: Int) -> String = \"s\"\nend",
         "`f` takes Int for `x`, but `A#f`, which it overrides, takes U there (`U` is its first type parameter): an override takes what the method it overrides does",
+    );
+    // (With another number of own type parameters, a parameter mentioning
+    // them pairs by type equality alone, #1624: an overload, refused as
+    // an `override` that replaces nothing.)
+    err(
+        "class A\n  def f[U](x: U) -> U = x\nend\nclass B < A\n  override def f(x: Int) -> String = \"s\"\nend",
+        "`override def f(x: Int)` replaces no inherited method: it would overload `A#f(x: U) -> U` (its parameter `x` takes Int, not every U)",
     );
     // #1443: where both sides' own type parameters are mentioned, each
     // side is named in its own declaration's terms, with its place: the
@@ -12989,25 +13002,29 @@ fn generic_and_plain_methods_pair_as_plain_ones() {
     }
 }
 
-/// #1445, decided 2026-12-09, option (3): a method with the parameters of
-/// a same-named one of the class's ancestry once their own type
-/// parameters are renamed in order, but another number of them, and no
-/// pair (`f[U](x: Array[U])` beside `f[U, V](x: Array[U])`), is refused
-/// where the pair is made: the class's own method, or the include that
-/// brings the module's. Only a type-argument list would tell them apart.
-/// Every ordered pair of the six places; one error each. A pair that
+/// #1445, decided 2026-12-09, option (3) and (a): a method with the
+/// parameters of a same-named one of the class's ancestry under some
+/// injective renaming of the shorter own-type-parameter list into the
+/// longer one, but another number of them, and no pair
+/// (`f[U](x: Array[U])` beside `f[U, V](x: Array[U])`, `f[V, U](x:
+/// Array[U])`, `f[U, V](x: Array[V])` or `f[V, W, U](x: Array[U])`), is
+/// refused where the pair is made: the class's own method, or the
+/// include that brings the module's. Only a type-argument list would
+/// tell them apart. Every ordered pair of the six places in order; the
+/// other renamings and 1 against 3 on the class, include and extension
+/// include paths, both ways; one error each. A pair that
 /// does pair (`f(x: Int)` beside `f[U](x: Int)`, the cells of
 /// `generic_and_plain_methods_pair_as_plain_ones`) is an override, and a
 /// generic method beside a narrower plain one (`f[U](x: U)` beside
 /// `f(x: Int)`) stays two methods (#1626).
 #[test]
 fn the_same_parameters_with_another_number_of_type_parameters_are_refused() {
-    fn cell(g: &str, n: &str, k: usize) -> String {
+    fn cell(g: &str, n: &str, k: usize, other: &str) -> String {
         let meth = |place: &str| -> String {
             if place == g {
                 format!("  def f[U](x: Array[U]) -> String = \"{place}\"\n")
             } else if place == n {
-                format!("  def f[U, V](x: Array[U]) -> String = \"{place}\"\n")
+                format!("  def f{other} -> String = \"{place}\"\n")
             } else {
                 String::new()
             }
@@ -13032,7 +13049,7 @@ fn the_same_parameters_with_another_number_of_type_parameters_are_refused() {
     for g in places {
         for n in places {
             if g != n {
-                program += &cell(g, n, cells);
+                program += &cell(g, n, cells, "[U, V](x: Array[U])");
                 cells += 1;
             }
         }
@@ -13046,14 +13063,44 @@ fn the_same_parameters_with_another_number_of_type_parameters_are_refused() {
         "{errs:#?}"
     );
     assert!(
-        errs.iter().any(|e| e.starts_with("`C2#f(x: Array[U]) -> String` has the parameters of `P2#f(x: Array[U]) -> String`, which `C2` inherits, but `C2#f` has 1 type parameter and `P2#f` has 2 type parameters: only a type-argument list tells them apart, so a call on one object could run either, depending on the type it is called through")),
+        errs.iter().any(|e| e.starts_with("`C2#f[U](x: Array[U]) -> String` has the parameters of `P2#f[U, V](x: Array[U]) -> String`, which `C2` inherits, but `C2#f` has 1 type parameter and `P2#f` has 2 type parameters: only a type-argument list tells them apart, so a call on one object could run either, depending on the type it is called through")),
+        "{errs:#?}"
+    );
+    // The other renamings, and 1 against 3: the class's own method against
+    // its superclass's, a module the class includes against the class's,
+    // one an extension's include brings against the class's; both ways.
+    let mut program = String::new();
+    let mut cells = 0;
+    for other in [
+        "[V, U](x: Array[U])",
+        "[U, V](x: Array[V])",
+        "[V, W, U](x: Array[U])",
+    ] {
+        for (a, b) in [("C", "P"), ("MC", "C"), ("EC", "C")] {
+            for (g, n) in [(a, b), (b, a)] {
+                program += &cell(g, n, cells, other);
+                cells += 1;
+            }
+        }
+    }
+    let errs = diagnostics(&program);
+    assert_eq!(errs.len(), 18, "{errs:#?}");
+    assert!(
+        errs.iter().any(|e| e.starts_with("`include MC3` brings `MC3#f[V, U](x: Array[U]) -> String` beside `C3#f[U](x: Array[U]) -> String`, with the same parameters, but `MC3#f` has 2 type parameters and `C3#f` has 1 type parameter")),
+        "{errs:#?}"
+    );
+    assert!(
+        errs.iter().any(|e| e.contains("has 3 type parameters")),
         "{errs:#?}"
     );
     // Accepted: a generic method beside a narrower plain one, in the
-    // class, through a module the class includes, through an extension's.
+    // class, through a module the class includes, through an extension's;
+    // and the other way round (#1624: compared as they are, as the plain
+    // `f(x: Object)` beside `f(x: Int)`).
     ok("class A\n  def f(x: Int) -> String = \"A#{x}\"\nend\nclass B < A\n  def f[U](x: U) -> String = \"B#{x}\"\nend\n");
     ok("module M\n  def f(x: Int) -> String = \"M#{x}\"\nend\nclass C\n  include M\n  def f[U](x: U) -> String = \"C#{x}\"\nend\n");
     ok("module M\n  def f(x: Int) -> String = \"M#{x}\"\nend\nclass C\n  def f[U](x: U) -> String = \"C#{x}\"\nend\nextension C\n  include M\nend\n");
+    ok("class A\n  def f[U](x: U) -> String = \"A\"\nend\nclass B < A\n  def f(x: Int) -> String = \"B\"\nend\n");
 }
 
 #[test]
@@ -14816,7 +14863,7 @@ fn not_on_a_union_has_one_table_and_the_rule() {
     // `P#set(Object)`: the override pair's decision reads `U` as itself,
     // as the override check does for the same methods written in the
     // class (#1538's review), so the call is refused: conservative.
-    err("class P[T]\n  var @v: T\n  def initialize(@v: T); end\n  def v -> T = @v\n  def v=(x: T) -> T\n    @v = x\n  end\nend\nclass Q[T] < P[T]\nend\ndef up(q: Q[String]) -> P[String] = q\nextension P[T]\n  def set(x: Object) -> String = \"P\"\nend\nextension Q[T]\n  def set[U](x: U) -> String\n    \"Q\"\n  end\nend\ndef f(v: Q[Int] | P[String]) -> String = v.set(1)\n\n", "it takes U for `x`, U being its first type parameter, where the other takes Object");
+    err("class P[T]\n  var @v: T\n  def initialize(@v: T); end\n  def v -> T = @v\n  def v=(x: T) -> T\n    @v = x\n  end\nend\nclass Q[T] < P[T]\nend\ndef up(q: Q[String]) -> P[String] = q\nextension P[T]\n  def set(x: Object) -> String = \"P\"\nend\nextension Q[T]\n  def set[U](x: U) -> String\n    \"Q\"\n  end\nend\ndef f(v: Q[Int] | P[String]) -> String = v.set(1)\n\n", "cannot tell at run time which `set` to call: a value of type P[String] may be a Q, and the run time would call `extension Q[T]#set(U)`, which does not take the calls of `extension P[T]#set(Object)`");
 }
 
 /// #1450 (#1333's conflict (b)): a call whose checks find, for one

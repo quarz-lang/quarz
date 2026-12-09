@@ -3658,6 +3658,21 @@ impl<'ast> Declarer<'ast> {
                 } else {
                     (p.by, p.replaced)
                 };
+                // (With its own type parameters: they are what differs.)
+                let shown = |w: &World, m: MethodId| {
+                    let mi = w.method(m);
+                    let sep = if mi.singleton { "." } else { "#" };
+                    let sig = w.method_signature(mi);
+                    let tps: Vec<&str> = mi.type_params.iter().map(|tp| tp.name.as_str()).collect();
+                    let sig = match sig.strip_prefix(mi.name.as_str()) {
+                        Some(rest) if !tps.is_empty() => {
+                            format!("{}[{}]{rest}", mi.name, tps.join(", "))
+                        }
+                        _ => sig,
+                    };
+                    format!("{}{sep}{sig}", w.class(mi.owner).name)
+                };
+                let (by, replaced) = (shown(w, p.by), shown(w, p.replaced));
                 let (bs, os) = (shown(w, brought), shown(w, other));
                 let lead = match (&site, &header) {
                     (None, _) => format!(

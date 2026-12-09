@@ -29,7 +29,10 @@
 # the plain one answering the list-less call through every static type
 # (`f1` in the class over a superclass's, `f2` over a module's the class
 # includes, `f3` over one an extension's include brings). A list
-# selecting the generic one is #1626's question.
+# selecting the generic one is #1626's question. The other way round
+# (`f4`: the generic one in the superclass) is two methods too, each
+# static type running its most specific one, as the plain `f(x: Object)`
+# beside `f(x: Int)` does.
 #
 # Skipped here: the pairs refused (a module's method replacing a
 # superclass's with a body, #1533; a missing `override`; another result
@@ -2931,3 +2934,16 @@ end
 def v_f3(m: M_f3) -> String = m.f(1)
 def w_f3(c: C_f3) -> String = c.f(1) + " " + c.f("s")
 puts v_f3(C_f3.new) + " " + w_f3(C_f3.new)
+
+# f4: a generic method of the superclass, a plain one of the class
+class A_f4
+  def initialize; end
+  def f[U](x: U) -> String = "A"
+end
+class B_f4 < A_f4
+  def initialize; end
+  def f(x: Int) -> String = "B"
+end
+def v_f4(a: A_f4) -> String = a.f(1)
+def w_f4(b: B_f4) -> String = b.f(1)
+puts v_f4(B_f4.new) + " " + w_f4(B_f4.new)
