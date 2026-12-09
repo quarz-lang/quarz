@@ -6554,7 +6554,8 @@ impl Checker {
     /// The type a type parameter `p` is read at where its class is asked
     /// for (a union call's table, an interpolation's `to_s`): its single
     /// bound, when a run-time test can tell that bound's class. `None`
-    /// otherwise: no bound, or several (approximations, #1645, #1657).
+    /// otherwise: no bound, several, or one that is itself a
+    /// parameter (approximations, #1645, #1657).
     fn param_bound(&self, p: TypeParamId) -> Option<Type> {
         match self.world.param_bounds(p).as_slice() {
             [b] if self.test_class(b).is_some() => Some(b.clone()),
@@ -11031,7 +11032,8 @@ impl Checker {
                     // class its table entry is keyed by, so that the `to_s`
                     // found is the one `v.to_s` finds, #1642.
                     // Approximation, running another `to_s` than a call
-                    // would: one with several bounds stays an `Object`'s,
+                    // would: one with several bounds, or bounded by another
+                    // parameter, stays an `Object`'s,
                     // its value's own `to_s` running where `v.to_s` finds
                     // an extension's of a bound's class, #1657.)
                     let read = match &written {
