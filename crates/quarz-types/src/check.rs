@@ -2454,7 +2454,8 @@ impl Checker {
     /// A class method that calls `new` on its receiver builds an instance
     /// of each subclass it is called on: a subclass that inherits the
     /// method must accept the same arguments in its `initialize` (keep
-    /// it, or add only optional parameters), or override the method.
+    /// it, or add only optional parameters: `World::constructor_fault`),
+    /// or override the method.
     ///
     /// Whether `own`, the `initialize` `sub` builds itself with, takes
     /// what `new` passes for `init`, both seen from `sub` (the
@@ -2514,85 +2515,10 @@ impl Checker {
             }
             m
         };
-        self.initialize_fits(init.map(seen).as_ref(), &seen(own))
-    }
-
-    /// Whether `initialize` `s` takes what `new` passes for `init` (`None`:
-    /// nothing): `init`'s positional parameters, by name too (a call may
-    /// pass them by keyword), as types that hold them and optional where
-    /// they were; its keywords by name; its `*rest`, `**opts` and block
-    /// (`MethodInfo::block`); and only optional parameters besides.
-    fn initialize_fits(&self, init: Option<&MethodInfo>, s: &MethodInfo) -> bool {
-        // A block: a required one only where `new` must give one; one
-        // `new` may give (`init` takes one), a subclass's of a type that
-        // holds it, optional where `init`'s is (a subclass taking none
-        // ignores it). With no `init`, `new` gives none (#1065: checked
-        // before the parameters' early answer below, which left it out).
-        let (given, given_optional) = match init {
-            Some(p) => (&p.block, p.block_optional),
-            None => (&None, false),
-        };
-        match (given, &s.block) {
-            (None, Some(_)) if !s.block_optional => return false,
-            // `init` only yields to the block it takes (`&:`), so a caller
-            // passes one it trusts not to be kept: an `initialize` that may
-            // keep it does not take it (#1328).
-            (Some(_), Some(_))
-                if init.is_some_and(|p| !p.may_keep_block()) && s.may_keep_block() =>
-            {
-                return false
-            }
-            (Some((_, a)), Some((_, b)))
-                if !(a == b || self.world.is_subtype(a, b))
-                    || (given_optional && !s.block_optional) =>
-            {
-                return false
-            }
-            _ => {}
-        }
-        let Some(p) = init else {
-            // (What a call with no arguments must fill: the positional and
-            // keyword-only parameters without a default; a `*rest` or a
-            // `**opts` takes none, #1067.)
-            return s
-                .params
-                .iter()
-                .filter(|b| matches!(b.kind, ParamKind::Positional | ParamKind::KeywordOnly))
-                .all(|b| b.default.is_some());
-        };
-        let holds = |a: &ParamInfo, b: &ParamInfo| {
-            a.name == b.name
-                && (a.ty == b.ty || self.world.is_subtype(&a.ty, &b.ty))
-                && (a.default.is_none() || b.default.is_some())
-        };
-        let of = |m: &MethodInfo, k: ParamKind| -> Vec<ParamInfo> {
-            m.params.iter().filter(|x| x.kind == k).cloned().collect()
-        };
-        let (pp, sp) = (of(p, ParamKind::Positional), of(s, ParamKind::Positional));
-        if pp.len() > sp.len()
-            || !pp.iter().zip(&sp).all(|(a, b)| holds(a, b))
-            || !sp[pp.len()..].iter().all(|b| b.default.is_some())
-        {
-            return false;
-        }
-        let (pk, sk) = (of(p, ParamKind::KeywordOnly), of(s, ParamKind::KeywordOnly));
-        if !pk.iter().all(|a| sk.iter().any(|b| holds(a, b)))
-            || !sk
-                .iter()
-                .all(|b| b.default.is_some() || pk.iter().any(|a| a.name == b.name))
-        {
-            return false;
-        }
-        // (What `*rest` or `**opts` passes, the subclass's takes.)
-        [ParamKind::Rest, ParamKind::KeywordRest]
-            .into_iter()
-            .all(|k| {
-                of(p, k).first().is_none_or(|a| {
-                    of(s, k)
-                        .first()
-                        .is_some_and(|b| a.ty == b.ty || self.world.is_subtype(&a.ty, &b.ty))
-                })
-            })
+        let init = init.map(seen);
+        self.world
+            .constructor_fault(&seen(own), init.as_ref())
+            .is_none()
     }
 
     fn check_inherited_constructors(&mut self) {
@@ -3157,12 +3083,28 @@ impl Checker {
                     // (Refused for keeping a block `init` only yields to,
                     // #1328: said so.)
                     let kept = match (init.map(|i| self.world.method(i)), &s.block) {
-                        (Some(p), Some((name, _)))
-                            if p.block.is_some() && !p.may_keep_block() && s.may_keep_block() =>
-                        {
+                        (Some(p), Some((name, _))) if self.world.keeps_yielded_block(&s, p) => {
                             format!(" (it keeps its block, `&{name}`, which `{iname}#initialize` only yields to, `&:`, and `new` passes it as such: take it `&:`)")
                         }
                         _ => String::new(),
+                    };
+                    // (What to keep: an optional parameter added before an
+                    // inherited `*rest` takes an argument the `*rest` took,
+                    // so "adding only optional ones" would mislead, #1600.)
+                    let keep = match init.map(|i| self.world.method(i)) {
+                        Some(p)
+                            if [p, &s].iter().all(|m| {
+                                m.params.iter().any(|q| q.kind == ParamKind::Rest)
+                            }) && {
+                                let before = |m: &MethodInfo| {
+                                    m.params.iter().filter(|q| q.kind == ParamKind::Positional).count()
+                                };
+                                before(&s) > before(p)
+                            } =>
+                        {
+                            format!("keep the parameters of `{iname}#initialize`, their names and whether they are optional, and add none before its `*rest`, which would take an argument the `*rest` takes")
+                        }
+                        _ => format!("keep the parameters of `{iname}#initialize`, their names and whether they are optional (adding only optional ones)"),
                     };
                     // (Generated, docs/14 §5: reported at the statement.)
                     let what = {
@@ -3185,13 +3127,13 @@ impl Checker {
                             if from_extension && !via_extension && !pinned {
                                 // (Bound statically: a class method of the
                                 // class's own does not replace it, #526.)
-                                format!("{what}{kept} does not take the arguments of {new_in} in the extension's `{cname}{sep}{mname}`, which runs for `{sname}` wherever it is called (an extension's method is bound statically, so a class method of `{sname}`'s own does not replace it): keep the parameters of `{iname}#initialize`, their names and whether they are optional (adding only optional ones), or build `{sname}` outside the extension")
+                                format!("{what}{kept} does not take the arguments of {new_in} in the extension's `{cname}{sep}{mname}`, which runs for `{sname}` wherever it is called (an extension's method is bound statically, so a class method of `{sname}`'s own does not replace it): {keep}, or build `{sname}` outside the extension")
                             } else if via_extension || pinned {
                                 // (Witnesses are fixed: a subclass's own class
                                 // method does not replace one, #504.)
-                                format!("{what}{kept} does not take the arguments of {new_in} in `{cname}{sep}{mname}`, which runs for `{sname}` through its conformance by an extension: keep the parameters of `{iname}#initialize`, their names and whether they are optional (adding only optional ones), or make `{sname}` conform on its own (its own `include` of the module)")
+                                format!("{what}{kept} does not take the arguments of {new_in} in `{cname}{sep}{mname}`, which runs for `{sname}` through its conformance by an extension: {keep}, or make `{sname}` conform on its own (its own `include` of the module)")
                             } else {
-                                format!("{what}{kept} does not take the arguments of {new_in} in `{cname}{sep}{mname}`, which `{sname}` inherits: keep the parameters of `{iname}#initialize`, their names and whether they are optional (adding only optional ones), or override `{}{mname}` in `{sname}`", if singleton { "self." } else { "" })
+                                format!("{what}{kept} does not take the arguments of {new_in} in `{cname}{sep}{mname}`, which `{sname}` inherits: {keep}, or override `{}{mname}` in `{sname}`", if singleton { "self." } else { "" })
                             },
                             s.span,
                         ),

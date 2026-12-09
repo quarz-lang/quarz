@@ -5209,9 +5209,11 @@ impl<'ast> Declarer<'ast> {
     fn check_kept_block_pairs(&mut self) {
         let w = &self.world;
         // (An instance `initialize` is never dispatched in the place of
-        // another; what `new` on `Self` reaches is `initialize_fits`' rule,
-        // #1328.) No skip: the standard library always has methods that may
-        // keep their block, which a program's class may pair with its own
+        // another; what `new` on `Self` reaches is
+        // `World::constructor_fault`'s rule, the same `keeps_yielded_block`,
+        // #1328, #1600.) No skip: the standard library always has methods
+        // that may keep their block, which a program's class may pair with
+        // its own
         // `&:` declaration (a `Logger` subclass including a module whose
         // `with_fields` only yields), so no cheaper exact test exists; #1329
         // makes the standard library's part of the tables once.
@@ -5220,8 +5222,7 @@ impl<'ast> Declarer<'ast> {
             .map(|m| m.id)
             .collect();
         let sites = dispatch_pair_sites(w, |p| {
-            let d = w.method(p.replaced);
-            keeping.contains(&p.by) && d.block.is_some() && !d.may_keep_block()
+            keeping.contains(&p.by) && w.keeps_yielded_block(w.method(p.by), w.method(p.replaced))
         });
         let mut errors: Vec<(u32, Span, String)> = Vec::new();
         let mut at_class: HashSet<ClassId> = HashSet::default();

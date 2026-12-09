@@ -13707,6 +13707,77 @@ fn an_inherited_new_is_checked_against_each_initialize_in_full() {
     );
 }
 
+/// #1600 (decided (a1')): an inherited `new` is judged by the override
+/// path, `World::constructor_fault`. A keyword `new` passes into the
+/// class's `**rest` lands in a subclass's added parameter of that name
+/// (#1554's hole, for constructors), positional or keyword-only.
+#[test]
+fn an_inherited_new_is_judged_by_the_override_path() {
+    let msg = "`B#initialize` does not take the arguments of `new` in `A.make`";
+    let a = "class A\n  var @s: String = \"\"\n  def initialize(x: Int, **o: String)\n    @s = \"A\"\n  end\n  def self.make -> Self = new(1, y: \"s\")\nend\n";
+    for added in ["y: Int = 0, ", "*, y: Int = 0, "] {
+        err(
+            &format!("{a}class B < A\n  def initialize(x: Int, {added}**o: String)\n    super(x, **o)\n  end\nend"),
+            msg,
+        );
+    }
+    // A positional parameter renamed (a call may pass it by keyword), and
+    // a default dropped, as an override may not.
+    let p = "class A\n  def initialize(x: Int = 0); end\n  def self.make -> Self = new(1)\nend\n";
+    err(
+        &format!("{p}class B < A\n  def initialize(z: Int = 0); end\nend"),
+        msg,
+    );
+    err(
+        &format!("{p}class B < A\n  def initialize(x: Int); end\nend"),
+        msg,
+    );
+    // A parameter narrower than the one it takes the place of.
+    let w =
+        "class A\n  def initialize(x: Int | String); end\n  def self.make -> Self = new(1)\nend\n";
+    err(
+        &format!("{w}class B < A\n  def initialize(x: Int); end\nend"),
+        msg,
+    );
+    // The two leniencies of constructors: an optional block where `new`
+    // gives none, and an added `**opts` where nothing is inherited.
+    ok("class A\n  def initialize(x: Int); end\n  def self.make -> Self = new(1)\nend\nclass B < A\n  def initialize(x: Int, &b: (() -> Int)?); end\nend");
+    ok("abstract class A\n  def self.make -> Self = new\nend\nclass B < A\n  def initialize(**o: Int); end\nend");
+    // Beside an inherited `initialize`, as an override: an added `**opts`
+    // (`MethodInfo::keywords_accept`: a `**rest` on one side only), and a
+    // block dropped where `new` gives one (`takes_calls_of`) are refused,
+    // which `initialize_fits` took (no program had either, #1600's count).
+    err(
+        &format!("{p}class B < A\n  def initialize(x: Int = 0, **o: Int); end\nend"),
+        msg,
+    );
+    err(
+        "class A\n  def initialize(&: () -> Int); end\n  def self.make -> Self = new { 1 }\nend\nclass B < A\n  def initialize; end\nend",
+        msg,
+    );
+    // Refused as consequences of the override path, (a1'), which main
+    // took (the maintainer's (A), 2026-12-09): an optional positional
+    // before an inherited `*rest`, said so; an `initialize`'s type
+    // parameter bound narrowed; and an optional block `new` gives none of
+    // dropped against one that declares it.
+    err(
+        "class A\n  def initialize(a: Int, *xs: Int); end\n  def self.make -> Self = new(1, 2, 3)\nend\nclass B < A\n  def initialize(a: Int, b: Int = 0, *xs: Int); end\nend",
+        "and add none before its `*rest`, which would take an argument the `*rest` takes",
+    );
+    err(
+        "class A\n  def initialize(*xs: Int); end\n  def self.make -> Self = new(1, 2)\nend\nclass B < A\n  def initialize(a: Int = 0, *xs: Int); end\nend",
+        "and add none before its `*rest`",
+    );
+    err(
+        "class A\n  def initialize[U](x: Int); end\n  def self.make -> Self = new(1)\nend\nclass B < A\n  def initialize[U <: Int](x: Int); end\nend",
+        msg,
+    );
+    err(
+        "class A\n  def initialize(x: Int, &: (() -> Int)?); end\n  def self.make -> Self = new(1)\nend\nclass B < A\n  def initialize(x: Int); end\nend",
+        msg,
+    );
+}
+
 /// #1328: a `new` on `Self` (in a class method a subclass inherits, or
 /// `Self.new` in an instance method) passing a block the written class's
 /// `initialize` takes as `&:` reaches a subclass's `initialize`: one that
