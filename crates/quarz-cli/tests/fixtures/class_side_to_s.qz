@@ -1,0 +1,55 @@
+# #1659: a class object's text runs its class-side `override def
+# self.to_s`, as `Foo.to_s` does: in an interpolation, `puts` and a
+# builder's `<<` of one, through `Type[Foo]` too, inherited (`Bar`),
+# with `super` to the superclass's (`Sup`), on a module and a class
+# including it, on a generic class, an enum and its variants' classes,
+# and reached only by an interpolation (`Rec`, `Sup`: compiled programs
+# keep them). `p` and a collection's text show the class's name, as an
+# object's own `inspect` would (#1661: a class's `self.inspect`).
+module Mn
+  override def self.to_s -> String = "MnC"
+end
+class Foo
+  override def self.to_s -> String = "FooC"
+end
+class Bar < Foo
+end
+class Baz
+end
+module Mo
+end
+puts "#{Foo}|#{Foo.to_s}|#{Bar}|#{Bar.to_s}|#{Baz}|#{Mo}|#{Integer}"
+x: Type[Foo] = Bar
+puts "#{x}"
+puts Foo
+p Foo
+puts [Foo].to_s
+b = String::Builder.new
+b << "#{Foo}"
+puts b.drain
+class Sup < Foo
+  override def self.to_s -> String = "S+" + super
+end
+puts "#{Sup}"
+class Rec
+  override def self.to_s -> String = "R:#{self.name}"
+end
+puts "#{Rec}"
+puts "#{Mn}|#{Mn.to_s}"
+module Mi
+  override def self.to_s -> String = "MiC"
+end
+class Ci
+  include Mi
+end
+class Di < Ci
+end
+class Gn[T]
+  override def self.to_s -> String = "Gn!"
+end
+enum En
+  variant A
+  variant B(x: Int)
+  override def self.to_s -> String = "En!"
+end
+puts "#{Ci}|#{Di}|#{Gn[Int]}|#{En}|#{En::B}|#{En::A.class}|#{En::A}"
