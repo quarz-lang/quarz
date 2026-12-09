@@ -10656,7 +10656,7 @@ fn a_variant_is_made_under_its_enums_bounds() {
     // 1. A variant that does not hold a `Shareable`-bounded parameter
     //    writes its argument where nothing states it; the expected type
     //    states it (#1471), its enum's arguments taken for the variant,
-    //    and checked there; an argument position does not yet (#1487).
+    //    and checked there; an argument's parameter too (#1487).
     let lbl = "enum Sl[U <: Shareable]\n  variant Has(v: U)\n  variant Lbl(s: String)\nend\n";
     let unknown =
         "the type argument for `U` of `Sl::Lbl` is not yet known here, but it must be Shareable";
@@ -10672,10 +10672,9 @@ fn a_variant_is_made_under_its_enums_bounds() {
             && errors[1].contains("type argument Mut for `U` of `Sl::Lbl` must be Shareable"),
         "{errors:?}"
     );
-    err(
-        &format!("{lbl}def g(s: Sl[Int]) -> Int = 1\np g(Sl::Lbl.new(\"s\"))"),
-        unknown,
-    );
+    ok(&format!(
+        "{lbl}def g(s: Sl[Int]) -> Int = 1\np g(Sl::Lbl.new(\"s\"))"
+    ));
     // 2. A deconstructing pattern on a subject that does not give the
     //    arguments, `Object` not meeting the bound: one error naming it
     //    and the way out, no follow-on for the field's name.
