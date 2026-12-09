@@ -6388,13 +6388,17 @@ impl Checker {
             return;
         }
         let mut by_class: Vec<(ClassId, Type, MethodId)> = Vec::new();
+        // (The entries a member that may be of any class is keyed to.)
+        let mut any_entries: Vec<ClassId> = Vec::new();
         for (t, m) in &merged {
+            let any_here = matches!(t, Type::Param(p) if self.param_may_be_any(*p));
             // A member a class test cannot tell (a type parameter) is
             // tested by its bound's class, which every value of it is of,
             // so that the clash below sees what a value may be (#1643: by
             // the method's owner, `Object` for an `extension Object`
             // method, a module member never clashed with it):
-            // `param_entry_class`, with its approximation (#1645).
+            // `param_entry_class`; one that may be of any class clashes
+            // with every module member besides, #1645 (A).
             let tested;
             let (c, t) = match self.test_class(t) {
                 Some(c) => (c, t),
@@ -6439,14 +6443,18 @@ impl Checker {
                 }
             };
             let ext = |k: MethodId| self.world.method(k).extension.is_some();
+            let is_mod = |k: ClassId| self.world.class(k).kind == ClassKind::Module;
+            if any_here && !any_entries.contains(&c) {
+                any_entries.push(c);
+            }
             let clash = by_class.iter().find(|(d, _, n)| {
                 n != m
                     && (*d == c
-                        || ((self.world.class(*d).kind == ClassKind::Module
-                            || self.world.class(c).kind == ClassKind::Module)
+                        || ((is_mod(*d) || is_mod(c))
                             && (ext(*n) || ext(*m))
-                            && !self.world.class_is_a(*d, c)
-                            && !self.world.class_is_a(c, *d)))
+                            && ((!self.world.class_is_a(*d, c) && !self.world.class_is_a(c, *d))
+                                || (any_here && is_mod(*d))
+                                || (any_entries.contains(d) && is_mod(c)))))
             });
             if let Some((d, u, n)) = clash {
                 // (Overloads of one native for one class: one entry,
@@ -6545,10 +6553,10 @@ impl Checker {
     /// The class a run-time test of a union call's type-parameter member `p`,
     /// whose check resolved `m`, uses (the table's entry it is keyed by):
     /// its single bound's class, which every value of `p` is of; else the
-    /// owner of `m`. Approximation, accepting more: a parameter that may be
-    /// any class (no bound, or a bound whose class is `Object`) never
-    /// clashes with a module member, as every module is an `Object`, though
-    /// an instance at an unrelated class would (#1645).
+    /// owner of `m`. A parameter that may be of any class keyed so
+    /// (`param_may_be_any`) clashes with every module member besides
+    /// (#1645 (A)): a value of it may be an instance of a class that
+    /// includes the module, or of one that does not.
     fn param_entry_class(&self, p: TypeParamId, m: MethodId) -> ClassId {
         (self.param_bound(p).and_then(|b| self.test_class(&b)))
             .unwrap_or(self.world.method(m).owner)
@@ -6558,23 +6566,40 @@ impl Checker {
     /// for (a union call's table, an interpolation's `to_s`): its single
     /// bound, when a run-time test can tell that bound's class. `None`
     /// otherwise: no bound, or several, here or down a chain of single
-    /// parameter bounds (approximations, #1645, #1657).
+    /// parameter bounds (`param_chain_end`; several: an approximation,
+    /// #1657).
     fn param_bound(&self, p: TypeParamId) -> Option<Type> {
-        // (A single bound that is itself a parameter is followed to its
-        // own, `B <: A`, `A <: Q[Int]` read at `Q[Int]`, #1657; the
-        // visited set stops a cycle the declaration check refuses.)
+        match self.world.param_bounds(self.param_chain_end(p)).as_slice() {
+            [b] if self.test_class(b).is_some() => Some(b.clone()),
+            _ => None,
+        }
+    }
+
+    /// Whether a value of type parameter `p` may be of any class: its
+    /// bound, down a chain of single parameter bounds (`param_chain_end`),
+    /// is none, or one whose class is `Object` (#1645).
+    fn param_may_be_any(&self, p: TypeParamId) -> bool {
+        match self.world.param_bounds(self.param_chain_end(p)).as_slice() {
+            [] => true,
+            [b] => self.test_class(b) == Some(self.world.builtin.object),
+            _ => false,
+        }
+    }
+
+    /// The parameter a chain of single parameter bounds from `p` ends at
+    /// (`B <: A` from `B`: `A`, #1657); the visited set stops a cycle the
+    /// declaration check refuses.
+    fn param_chain_end(&self, p: TypeParamId) -> TypeParamId {
         let mut seen = vec![p];
         let mut at = p;
-        loop {
-            match self.world.param_bounds(at).as_slice() {
-                [Type::Param(q)] if !seen.contains(q) => {
-                    seen.push(*q);
-                    at = *q;
-                }
-                [b] if self.test_class(b).is_some() => return Some(b.clone()),
-                _ => return None,
+        while let [Type::Param(q)] = self.world.param_bounds(at).as_slice() {
+            if seen.contains(q) {
+                break;
             }
+            seen.push(*q);
+            at = *q;
         }
+        at
     }
 
     /// #1344's rule (decided 2026-12-04, R-type′). A call on a union receiver
@@ -7294,14 +7319,19 @@ impl Checker {
         self.table_journal.push(TableUndo::Interp(id, before));
         let mut table = self.out.interp_to_s.remove(&id).unwrap_or_default();
         // As for a call (`note_union_table`): one class, or a module and an
-        // unrelated member, answered differently.
+        // unrelated member, answered differently; or a module and a member
+        // keyed at `Object`, whose value may be of any class (a parameter
+        // `param_may_be_any` that `param_bound` read at its `Object`
+        // bound), whether it includes the module or not (#1645 (A)).
+        let object = self.world.builtin.object;
+        let is_mod = |k: ClassId| self.world.class(k).kind == ClassKind::Module;
         let clash = table.iter().find(|(d, n)| {
             *n != m
                 && (*d == cid
-                    || ((self.world.class(*d).kind == ClassKind::Module
-                        || self.world.class(cid).kind == ClassKind::Module)
-                        && !self.world.class_is_a(*d, cid)
-                        && !self.world.class_is_a(cid, *d)))
+                    || ((is_mod(*d) || is_mod(cid))
+                        && ((!self.world.class_is_a(*d, cid) && !self.world.class_is_a(cid, *d))
+                            || (*d == object && is_mod(cid))
+                            || (cid == object && is_mod(*d)))))
         });
         if let Some((d, _)) = clash {
             let (a, b) = (

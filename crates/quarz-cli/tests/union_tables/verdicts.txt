@@ -431,3 +431,6 @@ refute1658_u4.qz	refused	main: runs (#<Q> for each value: the #1642 bug); #1658 
 refute1658_u3b.qz	refused	main: runs (#<P>); #1658 round one: the param member's entry went unjudged, a P[String] ran Pint
 refute1657_k2.qz	refused	main: runs (#<Q>, #<P>, #<Q>: #1642 for B <: A); #1657 reads B at Q[Int], judged as `Q[Int] | P[String]` is
 refute1657_k5.qz	refused	main: fails (B may be of any class within its bounds); #1657: refused as `Q[Int] | P[String]` is
+refute1645_a1.qz	refused	main: runs (Obj for an M[String], whose type calls Mstr 3); #1645 (A): an unbounded parameter clashes with every module member
+refute1645_a2.qz	refused	main: runs (Obj, as a1); #1645 (A): bounded by Object, the same
+refute1645_a7.qz	refused	main: runs (#<D> for an M[String], whose type calls Mstr 3); #1645 (A): the interpolation of one bounded by Object, the same

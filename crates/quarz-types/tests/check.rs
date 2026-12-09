@@ -9399,6 +9399,16 @@ fn calls_a_class_test_cannot_choose_are_errors() {
             ": a value of type A may be of any class within its bounds",
         ),
         ("[A <: N](v: A | M[String])", " for N and M[String]"),
+        // (#1645 (A): one that may be of any class, unbounded or bounded
+        // by `Object`, here or down a chain, clashes with every module
+        // member; both ran `Object#tj` for an `M[String]` before.)
+        ("[A](v: A | M[String])", " for Object and M[String]"),
+        (
+            "[A <: Object](v: A | M[String])",
+            " for Object and M[String]",
+        ),
+        ("[A, B <: A](v: B | M[String])", " for Object and M[String]"),
+        ("[A](v: M[String] | A)", " for M[String] and Object"),
     ] {
         err(
             &format!("{dm}def f{sig} -> String = v.tj\n"),
@@ -9428,6 +9438,12 @@ fn calls_a_class_test_cannot_choose_are_errors() {
     err(
         "extension Array[T <: Int]\n  def to_s -> String = \"ints\"\nend\ndef pk(i: Int) -> Array[Int] | Array[String] = i > 0 ? [1] : [\"a\"]\nputs \"#{pk(1)}\"",
         "cannot tell at run time which `to_s` the interpolation calls for Array",
+    );
+    // An interpolation of one bounded by `Object` beside a module whose
+    // extension gives a `to_s`: the same clash (#1645 (A)).
+    err(
+        &format!("{dm}extension M[X <: String]\n  def to_s -> String = \"Ms\"\nend\ndef f[A <: Object](v: A | M[String]) -> String = \"#{{v}}\"\n"),
+        "cannot tell at run time which `to_s` the interpolation calls for Object and M",
     );
     // A class and its subclass, or unrelated classes: tested in order.
     ok("class Foo\nend\nclass Sub < Foo\nend\nextension Foo\n  def ext -> String = \"F\"\nend\nextension Sub\n  def ext -> String = \"S\"\nend\ndef pk(i: Int) -> Array[Foo] | Array[Sub] = [Sub.new]\nclass Box[T]\n  @v: T\n  def initialize(@v: T); end\n  def each(&blk: (T) -> Void) -> Void\n    blk.call(@v)\n    nil\n  end\nend\ndef pb(i: Int) -> Array[Foo] | Box[Sub] = Box.new(Sub.new)\npb(1).each { |x| puts x.ext }");
