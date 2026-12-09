@@ -5088,11 +5088,12 @@ fn classes_and_fields() {
         }
     }
     // A method of `self` beside an extension function of its signature,
-    // keywords in either order: the method is called.
+    // keywords in either order: accepted (the method is the one found).
     for order in ["b: String, a: Int", "a: Int, b: String"] {
         ok(&format!("extension Kernel\n  def self.kf(*, a: Int, b: String) -> String = \"ext\"\nend\nclass C\n  def initialize; end\n  def kf(*, {order}) -> String = \"own\"\n  def run -> String = kf(a: 1, b: \"s\")\nend\nputs C.new.run"));
     }
-    // An override reordering them pairs, as it did (`keywords_accept`).
+    // An override reordering them is accepted as one, as it was
+    // (`keywords_accept`).
     ok("class A\n  def initialize; end\n  def f(*, a: Int, b: String) -> String = \"A\"\nend\nclass B < A\n  override def f(*, b: String, a: Int) -> String = \"B\"\nend\ndef g(x: A) -> String = x.f(a: 1, b: \"s\")\nputs g(B.new)");
     // A class method and an instance method of the same signature are no
     // duplicates, in an extension as in a class (#590); two of one side

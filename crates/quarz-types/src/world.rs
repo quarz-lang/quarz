@@ -3797,8 +3797,9 @@ impl World {
             && {
                 // A call binds keyword-only parameters by name, so their
                 // names tell overloads apart and their order does not
-                // (#1632): those compared as a set by name, the others in
-                // order.
+                // (#1632): those compared as a set by name (one way, with
+                // the counts: a method's keyword names are distinct), the
+                // others in order.
                 let kw = |p: &&ParamInfo| p.kind == ParamKind::KeywordOnly;
                 let (ka, kb) = (a.params.iter().filter(kw), b.params.iter().filter(kw));
                 a.params
