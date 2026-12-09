@@ -5773,6 +5773,45 @@ fn a_test_never_true_is_refused() {
         "`!=` compares `Int` with `String`: they are never equal, so it is always true",
     );
     warns("def w(xs: Array[Int]) -> Bool = xs.include?(\"a\")\nw([1])", "`include?` compares `String` with the elements, of type `Int`: they are never equal, so it finds none");
+    // A class some subclass may be may be equal to anything (#1410,
+    // decided (a)): a subclass may define `==`, on either side. No
+    // warning for `==`, `include?` or a tuple of them, and a `when` of one
+    // is taken; two classes that can have no subclass (a `data` type, an
+    // enum or its variant, a built-in value) are still never equal.
+    let open = "class Base\n  def initialize; end\nend\nclass Sub < Base\n  override def ==(o: Object) -> Bool = true\n  override def hash -> Int = 1\nend\nclass Other\n  def initialize; end\nend\n";
+    for body in [
+        "def eq(a: Base, b: Other) -> Bool = a == b",
+        "def inc(a: Array[Base], b: Other) -> Bool = a.include?(b)",
+        "def tu(a: Base, b: Other) -> Bool = [a, 1] == [b, 1]",
+        "def w(a: Base, b: Other) -> Int\n  case b\n  when a then 1\n  else 0\n  end\nend",
+        "data P = (x: Int)\ndef dp(p: P, b: Other) -> Bool = p == b",
+        "enum E = A | B\ndef de(e: E, b: Other) -> Bool = e == b",
+    ] {
+        let src = format!("{open}{body}\n");
+        ok(&src);
+        let ds = warnings(&src);
+        assert!(
+            !ds.iter().any(|d| d.contains("never equal")),
+            "{body}: {ds:?}"
+        );
+    }
+    let closed = "data P = (x: Int)\ndata Q = (x: Int)\nenum E = A | B\nenum F = X | Y\n";
+    warns(
+        &format!("{closed}def f(p: P, q: Q) -> Bool = p == q\n"),
+        "`==` compares `P` with `Q`: they are never equal",
+    );
+    warns(
+        &format!("{closed}def f(e: E, g: F) -> Bool = e == g\n"),
+        "`==` compares `E` with `F`: they are never equal",
+    );
+    warns(
+        &format!("{closed}def f(a: E::A, g: F) -> Bool = a == g\n"),
+        "they are never equal",
+    );
+    err(
+        &format!("{closed}def k(p: P, q: Q) -> Int\n  case q\n  when p then 1\n  else 0\n  end\nend\n"),
+        "this `when` compares `P` with the subject, a `Q`: they are never equal, so it is never taken",
+    );
     // An array literal of an enum's values, typed by its variants, keeps
     // the fix (#915).
     for list in ["[Color::Red]", "[Color::Red, Color::Green]"] {
