@@ -6381,14 +6381,29 @@ impl Checker {
         let mut by_class: Vec<(ClassId, Type, MethodId)> = Vec::new();
         for (t, m) in &merged {
             // A member a class test cannot tell (a type parameter) is
-            // tested by the class whose method it found (its bound's).
+            // tested by its bound's class, which every value of it is of,
+            // so that the clash below sees what a value may be (#1643: by
+            // the method's owner, `Object` for an `extension Object`
+            // method, a module member never clashed with it).
+            // Approximation, accepting more: a parameter that may be any
+            // class (no bound, tested by the method's owner as before, or a
+            // bound whose class is `Object`) never clashes with a module
+            // member, as every module is an `Object`, though an instance at
+            // an unrelated class would (split dispatch, #1645); several
+            // bounds are tested by the owner too.
             let tested;
             let (c, t) = match self.test_class(t) {
                 Some(c) => (c, t),
                 None if matches!(t, Type::Param(_)) && !self.world.method(*m).singleton => {
-                    let owner = self.world.method(*m).owner;
-                    tested = Type::Class(owner, Vec::new());
-                    (owner, &tested)
+                    let Type::Param(p) = t else { unreachable!() };
+                    let bounds = self.world.param_bounds(*p);
+                    let bound = match bounds.as_slice() {
+                        [b] => self.test_class(b),
+                        _ => None,
+                    };
+                    let c = bound.unwrap_or(self.world.method(*m).owner);
+                    tested = Type::Class(c, Vec::new());
+                    (c, &tested)
                 }
                 // (A member no class test tells: an undecided type, a type
                 // parameter's class-side call, `Nothing`. When every check

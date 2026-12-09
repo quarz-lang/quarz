@@ -9200,6 +9200,31 @@ fn calls_a_class_test_cannot_choose_are_errors() {
         "module M\nend\nclass A\nend\nextension A\n  def ext -> String = \"A\"\nend\nextension M\n  def ext -> String = \"M\"\nend\ndef pk(i: Int) -> A | M = A.new\nputs pk(1).ext",
         "cannot tell at run time which `ext` to call for A and M",
     );
+    // A type parameter member is tested by its bound's class, so a module
+    // beside it clashes as beside the bound (#1643: tested by the owner of
+    // the method found, `Object` for an `extension Object` method, the
+    // pair passed, and a `D[String] < Base` held as `M[String]` ran
+    // `Object#tj` through `A`).
+    let dm = "module M[X]\n  abstract def x -> X\nend\nclass Base\n  def initialize; end\nend\nclass D[T] < Base\n  include M[T]\n  @v: T\n  def initialize(@v: T); end\n  override def x -> T = @v\nend\nmodule N\nend\nextension Object\n  def tj -> String = \"Obj\"\nend\nextension M[X <: String]\n  def tj -> String = \"Mstr #{self.x.size}\"\nend\n";
+    for (sig, between) in [
+        ("[A <: Base](v: A | M[String])", " for Base and M[String]"),
+        ("[A <: Base](v: M[String] | A)", " for M[String] and Base"),
+        // (Related classes: by #1344's test of what `A` may be.)
+        (
+            "[A <: D[Int]](v: A | M[String])",
+            ": a value of type A may be of any class within its bounds",
+        ),
+        ("[A <: N](v: A | M[String])", " for N and M[String]"),
+    ] {
+        err(
+            &format!("{dm}def f{sig} -> String = v.tj\n"),
+            &format!("cannot tell at run time which `tj` to call{between}"),
+        );
+    }
+    // Controls: a bound unrelated to no module (a plain class beside
+    // `Base`), and one under the module, are told apart by a class test.
+    ok(&format!("{dm}class Other\n  def initialize; end\nend\nextension Other\n  def tj -> String = \"O\"\nend\ndef f[A <: Base](v: A | Other) -> String = v.tj\nputs f[Base](Base.new), f[Base](Other.new)\n"));
+    ok(&format!("{dm}def f[A <: D[String]](v: A | M[String]) -> String = v.tj\nputs f[D[String]](D.new(\"ab\"))\n"));
     err(
         "extension Array[T <: Int]\n  def to_s -> String = \"ints\"\nend\ndef pk(i: Int) -> Array[Int] | Array[String] = i > 0 ? [1] : [\"a\"]\nputs \"#{pk(1)}\"",
         "cannot tell at run time which `to_s` the interpolation calls for Array",

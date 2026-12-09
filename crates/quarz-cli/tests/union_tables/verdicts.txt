@@ -380,7 +380,7 @@ refute1407_g9.qz	accepted	main: runs
 refute1407_n1.qz	refused	main: fails
 refute1407_n2.qz	refused	main: fails
 refute1407_n3.qz	refused	main: fails
-refute1407_o1x.qz	accepted	main: runs
+refute1407_o1x.qz	refused	main: runs, a `D[String]` held as `M[String]` running `Object#tj` through `A <: Base` (Obj for Mstr 3); refused by #1643 (a type parameter tested by its bound's class)
 refute1407_r1.qz	accepted	main: runs
 refute1407_r2.qz	accepted	main: runs
 refute1407_r3.qz	accepted	main: runs
