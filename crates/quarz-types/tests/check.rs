@@ -663,6 +663,49 @@ fn definite_initialization() {
 /// nothing); a union receiver's call keeps every member's checks of its
 /// arguments.
 #[test]
+fn a_compound_assignment_calls_its_operator_as_the_written_out_form() {
+    // #1650: `x op= v` calls `op` as `x = x op v` does, through the one
+    // call path: a union receiver's members (one class's instantiations,
+    // two classes, `Int | Float`), a `Self` result, an overload, an ivar
+    // and an index target; the result is then assigned back as written
+    // out, against the target's declared type, and narrows it the same;
+    // `||=` and `&&=` are their own.
+    ok("class D[T]\n  @v: T\n  def initialize(@v: T); end\n  def v -> T = @v\n  def +(o: Int) -> Self = self\nend\nclass P\n  def initialize; end\n  def +(o: Int) -> String = \"P\"\nend\nclass Q\n  def initialize; end\n  def +(o: Int) -> String = \"Q\"\nend\nclass O\n  def initialize; end\n  def +(o: Int) -> String = \"int\"\n  def +(o: Object) -> String = \"obj\"\nend\nclass Grid\n  var @a: Int = 1\n  def initialize; end\n  def [](i: Int) -> Int = @a + i\n  def []=(i: Int, v: Int) -> Void\n    @a = v\n  end\nend\nclass Box\n  var @n: Int | Float = 0\n  var @items: Grid = Grid.new\n  def initialize; end\n  def bump -> Int | Float\n    @n += 1.5\n    @items[0] += 10\n    @n\n  end\n  def first -> Int = @items[0]\nend\ndef union_inst(v: D[Int] | D[String]) -> String\n  x = v\n  x += 1\n  y = v\n  y = y + 1\n  \"#{x.v} #{y.v}\"\nend\ndef two_classes(v: P | Q) -> String\n  x: P | Q | String = v\n  x += 1\n  y: P | Q | String = v\n  y = y + 1\n  \"#{x} #{y}\"\nend\ndef overloaded(o: O) -> String\n  x: O | String = o\n  x += 1\n  y: O | String = o\n  y = y + 1\n  \"#{x} #{y}\"\nend\ndef narrow(n: Int) -> Int\n  x: Int | String = n\n  x += 1\n  x + 0\nend\ndef logical(s: String?) -> String\n  x = s\n  x ||= \"d\"\n  y: String? = \"a\"\n  y &&= y + \"b\"\n  x + (y || \"\")\nend\n");
+    // The result checked against the declared type, for a local, an ivar
+    // and an index target.
+    err(
+        "def a(n: Int) -> Int\n  x: Int = n\n  x += 1.5\n  0\nend\n",
+        "cannot assign Float to `x` of type Int",
+    );
+    err(
+        "class C\n  var @n: Int = 0\n  def initialize; end\n  def b -> Void\n    @n += 1.5\n  end\nend\n",
+        "cannot assign Float to `@n` of type Int",
+    );
+    err(
+        "class G\n  def initialize; end\n  def [](i: Int) -> Int = i\n  def []=(i: Int, v: Int) -> Void\n  end\nend\ndef a(g: G) -> Void\n  g[0] += 1.5\nend\n",
+        "expects Int but found Float",
+    );
+    // No operator: the call's text, as for `x = x - 1`.
+    err(
+        "def a(n: String) -> String\n  x = n\n  x -= 1\n  x\nend\n",
+        "undefined method `-` for String",
+    );
+    // No overload takes the value: described by its type, as the call's.
+    err(
+        "def a(x: Int | Float) -> Int\n  y = 10\n  y += x\n  0\nend\n",
+        "no overload of `+` on Int matches (Int | Float)",
+    );
+    // A writer per member refuses the joined result alike in both forms.
+    let kl = "class K\n  var @v: Int = 1\n  def initialize; end\n  def v -> Int = @v\n  def v=(x: Int) -> Void\n    @v = x\n  end\nend\nclass L\n  var @v: Float = 1.5\n  def initialize; end\n  def v -> Float = @v\n  def v=(x: Float) -> Void\n    @v = x\n  end\nend\n";
+    for form in ["k.v += 1", "k.v = k.v + 1"] {
+        err(
+            &format!("{kl}def a(k: K | L) -> Void\n  {form}\nend\n"),
+            "argument `x` of v=(x: Int) -> Void expects Int but found Int | Float",
+        );
+    }
+}
+
+#[test]
 fn definite_initialization_compound_assignments_and_union_calls() {
     let read = "field `@a` is read before it is assigned";
     err_at(
