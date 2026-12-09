@@ -9314,6 +9314,33 @@ fn calls_a_class_test_cannot_choose_are_errors() {
     ok(
         "class A\nend\nclass B\nend\nextension A\n  def w -> Int = 1\n  def w=(x: Int) -> Int = x\nend\nextension B\n  def w -> Int = 2\n  def w=(x: Int) -> Int = x\nend\ndef pk(i: Int) -> Array[A] | Array[B] = i > 0 ? [A.new] : [B.new]\npk(1).each { |o| o.w += 1 }",
     );
+    // #1453's forms (from #1407's probes): the readers are a generic
+    // class's and its subclass's own extension methods, untied, the writer
+    // the superclass's; per element type of a union of arrays, through an
+    // attribute and an index, in a block, a `for` and a block of a union
+    // receiver's methods, each right for every value of its class.
+    // Accepted as the call written out is.
+    let pq = "class P[T]\n  var @v: T\n  def initialize(@v: T); end\nend\nclass Q[T] < P[T]\nend\nextension P[T]\n  def at -> Int = 0\n  def at=(d: Int) -> Int = d\n  def [](i: Int) -> Int = 0\n  def []=(i: Int, d: Int) -> Int = d\nend\nextension Q[T]\n  def at -> Int = 1\n  def [](i: Int) -> Int = 1\nend\nclass A1\n  @q: Q[Int]\n  def initialize(@q: Q[Int]); end\n  def go(&: (Q[Int]) -> String) -> String = yield @q\nend\nclass B1\n  @p: P[String]\n  def initialize(@p: P[String]); end\n  def go(&: (P[String]) -> String) -> String = yield @p\nend\n";
+    for body in [
+        "def f(vs: Array[Q[Int]] | Array[P[String]]) -> String = vs.map { |x| (x.at += 1).to_s }[0]",
+        "def f(vs: Array[Q[Int]] | Array[P[String]]) -> String = vs.map { |x| (x[0] += 1).to_s }[0]",
+        "def f(vs: Array[Q[Int]] | Array[P[String]]) -> String\n  r = \"\"\n  for x in vs\n    r = (x.at += 1).to_s\n  end\n  r\nend",
+        "def f(w: A1 | B1) -> String = w.go { |x| (x.at += 1).to_s }",
+        "def f(w: A1 | B1) -> String = w.go { |x| (x[0] += 1).to_s }",
+    ] {
+        ok(&format!("{pq}{body}\n"));
+    }
+    // And a refused `!=` in such a block is reported once (#1453).
+    let ne = "class P[T]\n  var @v: T\n  def initialize(@v: T); end\nend\nclass Q[T] < P[T]\nend\nextension P[T]\n  def ==(d: Object) -> Bool = false\nend\nextension Q[T <: Int]\n  def ==(d: Object) -> Bool = @v + 1 > 0\nend\n";
+    for body in [
+        "def f(v: Q[Int] | P[String]) -> String = [v].map { |x| (x != 1).to_s }[0]",
+        "def f(vs: Array[Q[Int]] | Array[P[String]]) -> String = vs.map { |x| (x != 1).to_s }[0]",
+        "def f(vs: Array[Q[Int]] | Array[P[String]]) -> String = vs.map { |x| [1].map { |k| (x != 1).to_s }[0] }[0]",
+    ] {
+        let errors = diagnostics(&format!("{ne}{body}\n"));
+        assert_eq!(errors.len(), 1, "{body}: {errors:?}");
+        assert!(errors[0].contains("cannot tell at run time which `==` to call"), "{errors:?}");
+    }
     // A method body first checked within a check thrown away keeps what
     // it found (its errors too).
     err(
