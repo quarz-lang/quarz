@@ -418,6 +418,10 @@ fn server_config(interp: &Interp, v: &Value) -> Result<Arc<ServerConfig>, Flow> 
     cached(interp, &CACHE, key, move |k| build_server_config(k, &pem))
 }
 
+// rustls 0.23.48 deprecates its ring provider ("no support for
+// post-quantum algorithms") with no other way to it; ring stays our
+// provider until #1671 chooses (ring or aws-lc-rs).
+#[allow(deprecated)]
 fn provider() -> Arc<CryptoProvider> {
     static PROVIDER: OnceLock<Arc<CryptoProvider>> = OnceLock::new();
     PROVIDER
