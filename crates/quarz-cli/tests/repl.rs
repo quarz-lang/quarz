@@ -60,6 +60,19 @@ fn a_constant_first_reached_from_a_block_keeps_its_refusal() {
     );
 }
 
+/// #1417, decided (1): an input declaring a subclass of `Random` is
+/// refused once, at the superclass, and the session goes on.
+#[test]
+fn a_subclass_of_random_input_is_refused() {
+    let (out, _) = values(&["class MyR < Random", "end", "x: Int = 1", "x + 1"]);
+    let refused: Vec<&String> = out
+        .iter()
+        .filter(|l| l.contains("cannot inherit from the built-in class `Random`"))
+        .collect();
+    assert_eq!(refused.len(), 1, "{out:?}");
+    assert_eq!(out.last().unwrap(), "=> 2", "{out:?}");
+}
+
 /// #1373, decided (a): an input declaring a type alias that refers to
 /// itself is refused at the alias (the check overflowed the stack), and
 /// the session goes on.

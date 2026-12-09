@@ -7164,8 +7164,11 @@ impl<'ast> Declarer<'ast> {
     /// `TCPServer`, ... (#1620). A subclass's `new` is that native, which
     /// makes the superclass's object, so no instance of the subclass could
     /// exist. Only the standard library declares natives. This runs once
-    /// every class of the unit has its methods: a superclass's `self.new`
-    /// may be declared after its subclass's header.
+    /// every class of the unit has its methods, not in the superclass arm
+    /// of `resolve_class_header`: a header may be resolved before its
+    /// superclass's singleton methods exist (the prelude's, when it is
+    /// declared with the program, as in quarz-types' tests). Every unit's
+    /// classes pass here: a program's, a cog's, a REPL input's.
     fn refuse_native_new_superclasses(&mut self, pending: &[PendingClass<'ast>]) {
         for p in pending {
             let PendingDef::Class(d) = p.def else {

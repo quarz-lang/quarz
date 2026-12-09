@@ -882,6 +882,32 @@ fn an_inherited_new_from_a_cog_gives_no_required_block() {
     );
 }
 
+/// A library cog's class cannot inherit from `Random` either (#1417): the
+/// refusal runs for every unit, a dependency cog's included.
+#[test]
+fn a_cogs_subclass_of_random_is_refused() {
+    let w = World::new();
+    w.write(
+        "base/Cog.toml",
+        "[cog]\nname = \"base\"\nversion = \"0.1.0\"\n",
+    );
+    w.write("base/src/base.qz", "class MyR < Random\nend\n");
+    w.commit("base", Some("v0.1.0"));
+    w.app(
+        &format!(
+            "Base = {{ git = \"{}\", tag = \"v0.1.0\" }}\n",
+            w.url("base")
+        ),
+        "puts 1\n",
+    );
+    let err = w.fails("app", &["check"]);
+    assert!(
+        err.contains("base.qz:1:13: error: cannot inherit from the built-in class `Random`"),
+        "{err}"
+    );
+    assert_eq!(err.matches("error:").count(), 1, "{err}");
+}
+
 /// #1129: a symbol literal written only in a library cog (in a method
 /// nothing calls, and in a `static def` the application's class body runs)
 /// is a symbol of the program for `JSON.decode`; a string written nowhere
