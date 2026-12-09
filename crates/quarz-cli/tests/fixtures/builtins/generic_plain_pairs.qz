@@ -16,6 +16,14 @@
 # is the same pair written without the type parameter (the rule the
 # non-generic case has), which runs one method on every line.
 #
+# Overload sets (#1624): both places hold `who(n: Int)` and
+# `who[U](x: Array[U])`, judged as the same sets with `who(x: Array[Int])`:
+# the plain overload pairs only with the plain one (another number of own
+# type parameters ties nothing), for a class and an abstract superclass;
+# then the review's programs (`b1`..`b4`: a module or the class
+# implementing an abstract class's set, a module's abstract set
+# implemented by the superclass, in both orders).
+#
 # Skipped here: the pairs refused (a module's method replacing a
 # superclass's with a body, #1533; a missing `override`; another result
 # type), which quarz-types' `generic_and_plain_methods_pair_as_plain_ones`
@@ -1768,3 +1776,1107 @@ extension C_st55
   include EC_st55
 end
 puts C_st55.who(1)
+
+# overloads, class: in C and EC
+module MC_o0
+end
+module EC_o0
+  def who(n: Int) -> String = "ECi"
+  def who[U](x: Array[U]) -> String = "ECa"
+end
+module MP_o0
+end
+module EP_o0
+end
+class P_o0
+  def initialize; end
+  include MP_o0
+end
+extension P_o0
+  include EP_o0
+end
+class C_o0 < P_o0
+  def initialize; end
+  include MC_o0
+  def who(n: Int) -> String = "Ci"
+  def who[U](x: Array[U]) -> String = "Ca"
+end
+extension C_o0
+  include EC_o0
+end
+c_o0 = C_o0.new
+puts c_o0.who(1) + " " + c_o0.who([1])
+def via_C_o0(x: C_o0) -> String = x.who(1) + " " + x.who([1])
+puts via_C_o0(c_o0)
+def via_EC_o0(x: EC_o0) -> String = x.who(1) + " " + x.who([1])
+puts via_EC_o0(c_o0)
+
+# overloads, class: in C and P
+module MC_o1
+end
+module EC_o1
+end
+module MP_o1
+end
+module EP_o1
+end
+class P_o1
+  def initialize; end
+  include MP_o1
+  def who(n: Int) -> String = "Pi"
+  def who[U](x: Array[U]) -> String = "Pa"
+end
+extension P_o1
+  include EP_o1
+end
+class C_o1 < P_o1
+  def initialize; end
+  include MC_o1
+  override def who(n: Int) -> String = "Ci"
+  override def who[U](x: Array[U]) -> String = "Ca"
+end
+extension C_o1
+  include EC_o1
+end
+c_o1 = C_o1.new
+puts c_o1.who(1) + " " + c_o1.who([1])
+def via_C_o1(x: C_o1) -> String = x.who(1) + " " + x.who([1])
+puts via_C_o1(c_o1)
+def via_P_o1(x: P_o1) -> String = x.who(1) + " " + x.who([1])
+puts via_P_o1(c_o1)
+
+# overloads, class: in C and MP
+module MC_o2
+end
+module EC_o2
+end
+module MP_o2
+  def who(n: Int) -> String = "MPi"
+  def who[U](x: Array[U]) -> String = "MPa"
+end
+module EP_o2
+end
+class P_o2
+  def initialize; end
+  include MP_o2
+end
+extension P_o2
+  include EP_o2
+end
+class C_o2 < P_o2
+  def initialize; end
+  include MC_o2
+  override def who(n: Int) -> String = "Ci"
+  override def who[U](x: Array[U]) -> String = "Ca"
+end
+extension C_o2
+  include EC_o2
+end
+c_o2 = C_o2.new
+puts c_o2.who(1) + " " + c_o2.who([1])
+def via_C_o2(x: C_o2) -> String = x.who(1) + " " + x.who([1])
+puts via_C_o2(c_o2)
+def via_MP_o2(x: MP_o2) -> String = x.who(1) + " " + x.who([1])
+puts via_MP_o2(c_o2)
+
+# overloads, class: in C and EP
+module MC_o3
+end
+module EC_o3
+end
+module MP_o3
+end
+module EP_o3
+  def who(n: Int) -> String = "EPi"
+  def who[U](x: Array[U]) -> String = "EPa"
+end
+class P_o3
+  def initialize; end
+  include MP_o3
+end
+extension P_o3
+  include EP_o3
+end
+class C_o3 < P_o3
+  def initialize; end
+  include MC_o3
+  override def who(n: Int) -> String = "Ci"
+  override def who[U](x: Array[U]) -> String = "Ca"
+end
+extension C_o3
+  include EC_o3
+end
+c_o3 = C_o3.new
+puts c_o3.who(1) + " " + c_o3.who([1])
+def via_C_o3(x: C_o3) -> String = x.who(1) + " " + x.who([1])
+puts via_C_o3(c_o3)
+def via_EP_o3(x: EP_o3) -> String = x.who(1) + " " + x.who([1])
+puts via_EP_o3(c_o3)
+
+# overloads, class: in MC and EC
+module MC_o4
+  def who(n: Int) -> String = "MCi"
+  def who[U](x: Array[U]) -> String = "MCa"
+end
+module EC_o4
+  def who(n: Int) -> String = "ECi"
+  def who[U](x: Array[U]) -> String = "ECa"
+end
+module MP_o4
+end
+module EP_o4
+end
+class P_o4
+  def initialize; end
+  include MP_o4
+end
+extension P_o4
+  include EP_o4
+end
+class C_o4 < P_o4
+  def initialize; end
+  include MC_o4
+end
+extension C_o4
+  include EC_o4
+end
+c_o4 = C_o4.new
+puts c_o4.who(1) + " " + c_o4.who([1])
+def via_MC_o4(x: MC_o4) -> String = x.who(1) + " " + x.who([1])
+puts via_MC_o4(c_o4)
+def via_EC_o4(x: EC_o4) -> String = x.who(1) + " " + x.who([1])
+puts via_EC_o4(c_o4)
+
+# overloads, class: in EC and C
+module MC_o5
+end
+module EC_o5
+  def who(n: Int) -> String = "ECi"
+  def who[U](x: Array[U]) -> String = "ECa"
+end
+module MP_o5
+end
+module EP_o5
+end
+class P_o5
+  def initialize; end
+  include MP_o5
+end
+extension P_o5
+  include EP_o5
+end
+class C_o5 < P_o5
+  def initialize; end
+  include MC_o5
+  def who(n: Int) -> String = "Ci"
+  def who[U](x: Array[U]) -> String = "Ca"
+end
+extension C_o5
+  include EC_o5
+end
+c_o5 = C_o5.new
+puts c_o5.who(1) + " " + c_o5.who([1])
+def via_EC_o5(x: EC_o5) -> String = x.who(1) + " " + x.who([1])
+puts via_EC_o5(c_o5)
+def via_C_o5(x: C_o5) -> String = x.who(1) + " " + x.who([1])
+puts via_C_o5(c_o5)
+
+# overloads, class: in EC and MC
+module MC_o6
+  def who(n: Int) -> String = "MCi"
+  def who[U](x: Array[U]) -> String = "MCa"
+end
+module EC_o6
+  def who(n: Int) -> String = "ECi"
+  def who[U](x: Array[U]) -> String = "ECa"
+end
+module MP_o6
+end
+module EP_o6
+end
+class P_o6
+  def initialize; end
+  include MP_o6
+end
+extension P_o6
+  include EP_o6
+end
+class C_o6 < P_o6
+  def initialize; end
+  include MC_o6
+end
+extension C_o6
+  include EC_o6
+end
+c_o6 = C_o6.new
+puts c_o6.who(1) + " " + c_o6.who([1])
+def via_EC_o6(x: EC_o6) -> String = x.who(1) + " " + x.who([1])
+puts via_EC_o6(c_o6)
+def via_MC_o6(x: MC_o6) -> String = x.who(1) + " " + x.who([1])
+puts via_MC_o6(c_o6)
+
+# overloads, class: in P and C
+module MC_o7
+end
+module EC_o7
+end
+module MP_o7
+end
+module EP_o7
+end
+class P_o7
+  def initialize; end
+  include MP_o7
+  def who(n: Int) -> String = "Pi"
+  def who[U](x: Array[U]) -> String = "Pa"
+end
+extension P_o7
+  include EP_o7
+end
+class C_o7 < P_o7
+  def initialize; end
+  include MC_o7
+  override def who(n: Int) -> String = "Ci"
+  override def who[U](x: Array[U]) -> String = "Ca"
+end
+extension C_o7
+  include EC_o7
+end
+c_o7 = C_o7.new
+puts c_o7.who(1) + " " + c_o7.who([1])
+def via_P_o7(x: P_o7) -> String = x.who(1) + " " + x.who([1])
+puts via_P_o7(c_o7)
+def via_C_o7(x: C_o7) -> String = x.who(1) + " " + x.who([1])
+puts via_C_o7(c_o7)
+
+# overloads, class: in P and EP
+module MC_o8
+end
+module EC_o8
+end
+module MP_o8
+end
+module EP_o8
+  def who(n: Int) -> String = "EPi"
+  def who[U](x: Array[U]) -> String = "EPa"
+end
+class P_o8
+  def initialize; end
+  include MP_o8
+  def who(n: Int) -> String = "Pi"
+  def who[U](x: Array[U]) -> String = "Pa"
+end
+extension P_o8
+  include EP_o8
+end
+class C_o8 < P_o8
+  def initialize; end
+  include MC_o8
+end
+extension C_o8
+  include EC_o8
+end
+c_o8 = C_o8.new
+puts c_o8.who(1) + " " + c_o8.who([1])
+def via_P_o8(x: P_o8) -> String = x.who(1) + " " + x.who([1])
+puts via_P_o8(c_o8)
+def via_EP_o8(x: EP_o8) -> String = x.who(1) + " " + x.who([1])
+puts via_EP_o8(c_o8)
+
+# overloads, class: in MP and C
+module MC_o9
+end
+module EC_o9
+end
+module MP_o9
+  def who(n: Int) -> String = "MPi"
+  def who[U](x: Array[U]) -> String = "MPa"
+end
+module EP_o9
+end
+class P_o9
+  def initialize; end
+  include MP_o9
+end
+extension P_o9
+  include EP_o9
+end
+class C_o9 < P_o9
+  def initialize; end
+  include MC_o9
+  override def who(n: Int) -> String = "Ci"
+  override def who[U](x: Array[U]) -> String = "Ca"
+end
+extension C_o9
+  include EC_o9
+end
+c_o9 = C_o9.new
+puts c_o9.who(1) + " " + c_o9.who([1])
+def via_MP_o9(x: MP_o9) -> String = x.who(1) + " " + x.who([1])
+puts via_MP_o9(c_o9)
+def via_C_o9(x: C_o9) -> String = x.who(1) + " " + x.who([1])
+puts via_C_o9(c_o9)
+
+# overloads, class: in MP and EP
+module MC_o10
+end
+module EC_o10
+end
+module MP_o10
+  def who(n: Int) -> String = "MPi"
+  def who[U](x: Array[U]) -> String = "MPa"
+end
+module EP_o10
+  def who(n: Int) -> String = "EPi"
+  def who[U](x: Array[U]) -> String = "EPa"
+end
+class P_o10
+  def initialize; end
+  include MP_o10
+end
+extension P_o10
+  include EP_o10
+end
+class C_o10 < P_o10
+  def initialize; end
+  include MC_o10
+end
+extension C_o10
+  include EC_o10
+end
+c_o10 = C_o10.new
+puts c_o10.who(1) + " " + c_o10.who([1])
+def via_MP_o10(x: MP_o10) -> String = x.who(1) + " " + x.who([1])
+puts via_MP_o10(c_o10)
+def via_EP_o10(x: EP_o10) -> String = x.who(1) + " " + x.who([1])
+puts via_EP_o10(c_o10)
+
+# overloads, class: in EP and C
+module MC_o11
+end
+module EC_o11
+end
+module MP_o11
+end
+module EP_o11
+  def who(n: Int) -> String = "EPi"
+  def who[U](x: Array[U]) -> String = "EPa"
+end
+class P_o11
+  def initialize; end
+  include MP_o11
+end
+extension P_o11
+  include EP_o11
+end
+class C_o11 < P_o11
+  def initialize; end
+  include MC_o11
+  override def who(n: Int) -> String = "Ci"
+  override def who[U](x: Array[U]) -> String = "Ca"
+end
+extension C_o11
+  include EC_o11
+end
+c_o11 = C_o11.new
+puts c_o11.who(1) + " " + c_o11.who([1])
+def via_EP_o11(x: EP_o11) -> String = x.who(1) + " " + x.who([1])
+puts via_EP_o11(c_o11)
+def via_C_o11(x: C_o11) -> String = x.who(1) + " " + x.who([1])
+puts via_C_o11(c_o11)
+
+# overloads, class: in EP and P
+module MC_o12
+end
+module EC_o12
+end
+module MP_o12
+end
+module EP_o12
+  def who(n: Int) -> String = "EPi"
+  def who[U](x: Array[U]) -> String = "EPa"
+end
+class P_o12
+  def initialize; end
+  include MP_o12
+  def who(n: Int) -> String = "Pi"
+  def who[U](x: Array[U]) -> String = "Pa"
+end
+extension P_o12
+  include EP_o12
+end
+class C_o12 < P_o12
+  def initialize; end
+  include MC_o12
+end
+extension C_o12
+  include EC_o12
+end
+c_o12 = C_o12.new
+puts c_o12.who(1) + " " + c_o12.who([1])
+def via_EP_o12(x: EP_o12) -> String = x.who(1) + " " + x.who([1])
+puts via_EP_o12(c_o12)
+def via_P_o12(x: P_o12) -> String = x.who(1) + " " + x.who([1])
+puts via_P_o12(c_o12)
+
+# overloads, class: in EP and MP
+module MC_o13
+end
+module EC_o13
+end
+module MP_o13
+  def who(n: Int) -> String = "MPi"
+  def who[U](x: Array[U]) -> String = "MPa"
+end
+module EP_o13
+  def who(n: Int) -> String = "EPi"
+  def who[U](x: Array[U]) -> String = "EPa"
+end
+class P_o13
+  def initialize; end
+  include MP_o13
+end
+extension P_o13
+  include EP_o13
+end
+class C_o13 < P_o13
+  def initialize; end
+  include MC_o13
+end
+extension C_o13
+  include EC_o13
+end
+c_o13 = C_o13.new
+puts c_o13.who(1) + " " + c_o13.who([1])
+def via_EP_o13(x: EP_o13) -> String = x.who(1) + " " + x.who([1])
+puts via_EP_o13(c_o13)
+def via_MP_o13(x: MP_o13) -> String = x.who(1) + " " + x.who([1])
+puts via_MP_o13(c_o13)
+
+# overloads, abstract: in C and EC
+module MC_o14
+end
+module EC_o14
+  def who(n: Int) -> String = "ECi"
+  def who[U](x: Array[U]) -> String = "ECa"
+end
+module MP_o14
+end
+module EP_o14
+end
+abstract class P_o14
+  def initialize; end
+  include MP_o14
+end
+extension P_o14
+  include EP_o14
+end
+class C_o14 < P_o14
+  def initialize; end
+  include MC_o14
+  def who(n: Int) -> String = "Ci"
+  def who[U](x: Array[U]) -> String = "Ca"
+end
+extension C_o14
+  include EC_o14
+end
+c_o14 = C_o14.new
+puts c_o14.who(1) + " " + c_o14.who([1])
+def via_C_o14(x: C_o14) -> String = x.who(1) + " " + x.who([1])
+puts via_C_o14(c_o14)
+def via_EC_o14(x: EC_o14) -> String = x.who(1) + " " + x.who([1])
+puts via_EC_o14(c_o14)
+
+# overloads, abstract: in C and P
+module MC_o15
+end
+module EC_o15
+end
+module MP_o15
+end
+module EP_o15
+end
+abstract class P_o15
+  def initialize; end
+  include MP_o15
+  abstract def who(n: Int) -> String
+  abstract def who[U](x: Array[U]) -> String
+end
+extension P_o15
+  include EP_o15
+end
+class C_o15 < P_o15
+  def initialize; end
+  include MC_o15
+  override def who(n: Int) -> String = "Ci"
+  override def who[U](x: Array[U]) -> String = "Ca"
+end
+extension C_o15
+  include EC_o15
+end
+c_o15 = C_o15.new
+puts c_o15.who(1) + " " + c_o15.who([1])
+def via_C_o15(x: C_o15) -> String = x.who(1) + " " + x.who([1])
+puts via_C_o15(c_o15)
+def via_P_o15(x: P_o15) -> String = x.who(1) + " " + x.who([1])
+puts via_P_o15(c_o15)
+
+# overloads, abstract: in C and MP
+module MC_o16
+end
+module EC_o16
+end
+module MP_o16
+  def who(n: Int) -> String = "MPi"
+  def who[U](x: Array[U]) -> String = "MPa"
+end
+module EP_o16
+end
+abstract class P_o16
+  def initialize; end
+  include MP_o16
+end
+extension P_o16
+  include EP_o16
+end
+class C_o16 < P_o16
+  def initialize; end
+  include MC_o16
+  override def who(n: Int) -> String = "Ci"
+  override def who[U](x: Array[U]) -> String = "Ca"
+end
+extension C_o16
+  include EC_o16
+end
+c_o16 = C_o16.new
+puts c_o16.who(1) + " " + c_o16.who([1])
+def via_C_o16(x: C_o16) -> String = x.who(1) + " " + x.who([1])
+puts via_C_o16(c_o16)
+def via_MP_o16(x: MP_o16) -> String = x.who(1) + " " + x.who([1])
+puts via_MP_o16(c_o16)
+
+# overloads, abstract: in C and EP
+module MC_o17
+end
+module EC_o17
+end
+module MP_o17
+end
+module EP_o17
+  def who(n: Int) -> String = "EPi"
+  def who[U](x: Array[U]) -> String = "EPa"
+end
+abstract class P_o17
+  def initialize; end
+  include MP_o17
+end
+extension P_o17
+  include EP_o17
+end
+class C_o17 < P_o17
+  def initialize; end
+  include MC_o17
+  override def who(n: Int) -> String = "Ci"
+  override def who[U](x: Array[U]) -> String = "Ca"
+end
+extension C_o17
+  include EC_o17
+end
+c_o17 = C_o17.new
+puts c_o17.who(1) + " " + c_o17.who([1])
+def via_C_o17(x: C_o17) -> String = x.who(1) + " " + x.who([1])
+puts via_C_o17(c_o17)
+def via_EP_o17(x: EP_o17) -> String = x.who(1) + " " + x.who([1])
+puts via_EP_o17(c_o17)
+
+# overloads, abstract: in MC and EC
+module MC_o18
+  def who(n: Int) -> String = "MCi"
+  def who[U](x: Array[U]) -> String = "MCa"
+end
+module EC_o18
+  def who(n: Int) -> String = "ECi"
+  def who[U](x: Array[U]) -> String = "ECa"
+end
+module MP_o18
+end
+module EP_o18
+end
+abstract class P_o18
+  def initialize; end
+  include MP_o18
+end
+extension P_o18
+  include EP_o18
+end
+class C_o18 < P_o18
+  def initialize; end
+  include MC_o18
+end
+extension C_o18
+  include EC_o18
+end
+c_o18 = C_o18.new
+puts c_o18.who(1) + " " + c_o18.who([1])
+def via_MC_o18(x: MC_o18) -> String = x.who(1) + " " + x.who([1])
+puts via_MC_o18(c_o18)
+def via_EC_o18(x: EC_o18) -> String = x.who(1) + " " + x.who([1])
+puts via_EC_o18(c_o18)
+
+# overloads, abstract: in MC and P
+module MC_o19
+  def who(n: Int) -> String = "MCi"
+  def who[U](x: Array[U]) -> String = "MCa"
+end
+module EC_o19
+end
+module MP_o19
+end
+module EP_o19
+end
+abstract class P_o19
+  def initialize; end
+  include MP_o19
+  abstract def who(n: Int) -> String
+  abstract def who[U](x: Array[U]) -> String
+end
+extension P_o19
+  include EP_o19
+end
+class C_o19 < P_o19
+  def initialize; end
+  include MC_o19
+end
+extension C_o19
+  include EC_o19
+end
+c_o19 = C_o19.new
+puts c_o19.who(1) + " " + c_o19.who([1])
+def via_MC_o19(x: MC_o19) -> String = x.who(1) + " " + x.who([1])
+puts via_MC_o19(c_o19)
+def via_P_o19(x: P_o19) -> String = x.who(1) + " " + x.who([1])
+puts via_P_o19(c_o19)
+
+# overloads, abstract: in EC and C
+module MC_o20
+end
+module EC_o20
+  def who(n: Int) -> String = "ECi"
+  def who[U](x: Array[U]) -> String = "ECa"
+end
+module MP_o20
+end
+module EP_o20
+end
+abstract class P_o20
+  def initialize; end
+  include MP_o20
+end
+extension P_o20
+  include EP_o20
+end
+class C_o20 < P_o20
+  def initialize; end
+  include MC_o20
+  def who(n: Int) -> String = "Ci"
+  def who[U](x: Array[U]) -> String = "Ca"
+end
+extension C_o20
+  include EC_o20
+end
+c_o20 = C_o20.new
+puts c_o20.who(1) + " " + c_o20.who([1])
+def via_EC_o20(x: EC_o20) -> String = x.who(1) + " " + x.who([1])
+puts via_EC_o20(c_o20)
+def via_C_o20(x: C_o20) -> String = x.who(1) + " " + x.who([1])
+puts via_C_o20(c_o20)
+
+# overloads, abstract: in EC and MC
+module MC_o21
+  def who(n: Int) -> String = "MCi"
+  def who[U](x: Array[U]) -> String = "MCa"
+end
+module EC_o21
+  def who(n: Int) -> String = "ECi"
+  def who[U](x: Array[U]) -> String = "ECa"
+end
+module MP_o21
+end
+module EP_o21
+end
+abstract class P_o21
+  def initialize; end
+  include MP_o21
+end
+extension P_o21
+  include EP_o21
+end
+class C_o21 < P_o21
+  def initialize; end
+  include MC_o21
+end
+extension C_o21
+  include EC_o21
+end
+c_o21 = C_o21.new
+puts c_o21.who(1) + " " + c_o21.who([1])
+def via_EC_o21(x: EC_o21) -> String = x.who(1) + " " + x.who([1])
+puts via_EC_o21(c_o21)
+def via_MC_o21(x: MC_o21) -> String = x.who(1) + " " + x.who([1])
+puts via_MC_o21(c_o21)
+
+# overloads, abstract: in EC and P
+module MC_o22
+end
+module EC_o22
+  def who(n: Int) -> String = "ECi"
+  def who[U](x: Array[U]) -> String = "ECa"
+end
+module MP_o22
+end
+module EP_o22
+end
+abstract class P_o22
+  def initialize; end
+  include MP_o22
+  abstract def who(n: Int) -> String
+  abstract def who[U](x: Array[U]) -> String
+end
+extension P_o22
+  include EP_o22
+end
+class C_o22 < P_o22
+  def initialize; end
+  include MC_o22
+end
+extension C_o22
+  include EC_o22
+end
+c_o22 = C_o22.new
+puts c_o22.who(1) + " " + c_o22.who([1])
+def via_EC_o22(x: EC_o22) -> String = x.who(1) + " " + x.who([1])
+puts via_EC_o22(c_o22)
+def via_P_o22(x: P_o22) -> String = x.who(1) + " " + x.who([1])
+puts via_P_o22(c_o22)
+
+# overloads, abstract: in P and C
+module MC_o23
+end
+module EC_o23
+end
+module MP_o23
+end
+module EP_o23
+end
+abstract class P_o23
+  def initialize; end
+  include MP_o23
+  abstract def who(n: Int) -> String
+  abstract def who[U](x: Array[U]) -> String
+end
+extension P_o23
+  include EP_o23
+end
+class C_o23 < P_o23
+  def initialize; end
+  include MC_o23
+  override def who(n: Int) -> String = "Ci"
+  override def who[U](x: Array[U]) -> String = "Ca"
+end
+extension C_o23
+  include EC_o23
+end
+c_o23 = C_o23.new
+puts c_o23.who(1) + " " + c_o23.who([1])
+def via_P_o23(x: P_o23) -> String = x.who(1) + " " + x.who([1])
+puts via_P_o23(c_o23)
+def via_C_o23(x: C_o23) -> String = x.who(1) + " " + x.who([1])
+puts via_C_o23(c_o23)
+
+# overloads, abstract: in P and MC
+module MC_o24
+  def who(n: Int) -> String = "MCi"
+  def who[U](x: Array[U]) -> String = "MCa"
+end
+module EC_o24
+end
+module MP_o24
+end
+module EP_o24
+end
+abstract class P_o24
+  def initialize; end
+  include MP_o24
+  abstract def who(n: Int) -> String
+  abstract def who[U](x: Array[U]) -> String
+end
+extension P_o24
+  include EP_o24
+end
+class C_o24 < P_o24
+  def initialize; end
+  include MC_o24
+end
+extension C_o24
+  include EC_o24
+end
+c_o24 = C_o24.new
+puts c_o24.who(1) + " " + c_o24.who([1])
+def via_P_o24(x: P_o24) -> String = x.who(1) + " " + x.who([1])
+puts via_P_o24(c_o24)
+def via_MC_o24(x: MC_o24) -> String = x.who(1) + " " + x.who([1])
+puts via_MC_o24(c_o24)
+
+# overloads, abstract: in P and EC
+module MC_o25
+end
+module EC_o25
+  def who(n: Int) -> String = "ECi"
+  def who[U](x: Array[U]) -> String = "ECa"
+end
+module MP_o25
+end
+module EP_o25
+end
+abstract class P_o25
+  def initialize; end
+  include MP_o25
+  abstract def who(n: Int) -> String
+  abstract def who[U](x: Array[U]) -> String
+end
+extension P_o25
+  include EP_o25
+end
+class C_o25 < P_o25
+  def initialize; end
+  include MC_o25
+end
+extension C_o25
+  include EC_o25
+end
+c_o25 = C_o25.new
+puts c_o25.who(1) + " " + c_o25.who([1])
+def via_P_o25(x: P_o25) -> String = x.who(1) + " " + x.who([1])
+puts via_P_o25(c_o25)
+def via_EC_o25(x: EC_o25) -> String = x.who(1) + " " + x.who([1])
+puts via_EC_o25(c_o25)
+
+# overloads, abstract: in MP and C
+module MC_o26
+end
+module EC_o26
+end
+module MP_o26
+  def who(n: Int) -> String = "MPi"
+  def who[U](x: Array[U]) -> String = "MPa"
+end
+module EP_o26
+end
+abstract class P_o26
+  def initialize; end
+  include MP_o26
+end
+extension P_o26
+  include EP_o26
+end
+class C_o26 < P_o26
+  def initialize; end
+  include MC_o26
+  override def who(n: Int) -> String = "Ci"
+  override def who[U](x: Array[U]) -> String = "Ca"
+end
+extension C_o26
+  include EC_o26
+end
+c_o26 = C_o26.new
+puts c_o26.who(1) + " " + c_o26.who([1])
+def via_MP_o26(x: MP_o26) -> String = x.who(1) + " " + x.who([1])
+puts via_MP_o26(c_o26)
+def via_C_o26(x: C_o26) -> String = x.who(1) + " " + x.who([1])
+puts via_C_o26(c_o26)
+
+# overloads, abstract: in MP and EP
+module MC_o27
+end
+module EC_o27
+end
+module MP_o27
+  def who(n: Int) -> String = "MPi"
+  def who[U](x: Array[U]) -> String = "MPa"
+end
+module EP_o27
+  def who(n: Int) -> String = "EPi"
+  def who[U](x: Array[U]) -> String = "EPa"
+end
+abstract class P_o27
+  def initialize; end
+  include MP_o27
+end
+extension P_o27
+  include EP_o27
+end
+class C_o27 < P_o27
+  def initialize; end
+  include MC_o27
+end
+extension C_o27
+  include EC_o27
+end
+c_o27 = C_o27.new
+puts c_o27.who(1) + " " + c_o27.who([1])
+def via_MP_o27(x: MP_o27) -> String = x.who(1) + " " + x.who([1])
+puts via_MP_o27(c_o27)
+def via_EP_o27(x: EP_o27) -> String = x.who(1) + " " + x.who([1])
+puts via_EP_o27(c_o27)
+
+# overloads, abstract: in EP and C
+module MC_o28
+end
+module EC_o28
+end
+module MP_o28
+end
+module EP_o28
+  def who(n: Int) -> String = "EPi"
+  def who[U](x: Array[U]) -> String = "EPa"
+end
+abstract class P_o28
+  def initialize; end
+  include MP_o28
+end
+extension P_o28
+  include EP_o28
+end
+class C_o28 < P_o28
+  def initialize; end
+  include MC_o28
+  override def who(n: Int) -> String = "Ci"
+  override def who[U](x: Array[U]) -> String = "Ca"
+end
+extension C_o28
+  include EC_o28
+end
+c_o28 = C_o28.new
+puts c_o28.who(1) + " " + c_o28.who([1])
+def via_EP_o28(x: EP_o28) -> String = x.who(1) + " " + x.who([1])
+puts via_EP_o28(c_o28)
+def via_C_o28(x: C_o28) -> String = x.who(1) + " " + x.who([1])
+puts via_C_o28(c_o28)
+
+# overloads, abstract: in EP and MP
+module MC_o29
+end
+module EC_o29
+end
+module MP_o29
+  def who(n: Int) -> String = "MPi"
+  def who[U](x: Array[U]) -> String = "MPa"
+end
+module EP_o29
+  def who(n: Int) -> String = "EPi"
+  def who[U](x: Array[U]) -> String = "EPa"
+end
+abstract class P_o29
+  def initialize; end
+  include MP_o29
+end
+extension P_o29
+  include EP_o29
+end
+class C_o29 < P_o29
+  def initialize; end
+  include MC_o29
+end
+extension C_o29
+  include EC_o29
+end
+c_o29 = C_o29.new
+puts c_o29.who(1) + " " + c_o29.who([1])
+def via_EP_o29(x: EP_o29) -> String = x.who(1) + " " + x.who([1])
+puts via_EP_o29(c_o29)
+def via_MP_o29(x: MP_o29) -> String = x.who(1) + " " + x.who([1])
+puts via_MP_o29(c_o29)
+
+# review program b1
+abstract class P_b1
+  def initialize; end
+  abstract def who(x: Int) -> String
+  abstract def who[U](x: Array[U]) -> String
+end
+module M_b1
+  def who(x: Int) -> String = "int"
+  def who[U](x: Array[U]) -> String = "arr"
+end
+class C_b1 < P_b1
+  def initialize; end
+  include M_b1
+end
+def v_b1(p: P_b1) -> String = p.who(1) + " " + p.who([1, 2])
+puts v_b1(C_b1.new)
+c = C_b1.new
+puts c.who(1), c.who([1])
+
+# review program b2
+abstract class P_b2
+  def initialize; end
+  abstract def who(x: Int) -> String
+  abstract def who[U](x: Array[U]) -> String
+end
+class C_b2 < P_b2
+  def initialize; end
+  override def who(x: Int) -> String = "int"
+  override def who[U](x: Array[U]) -> String = "arr"
+end
+def v_b2(p: P_b2) -> String = p.who(1) + " " + p.who([1, 2])
+puts v_b2(C_b2.new)
+
+# review program b3
+module Who_b3
+  abstract def who(x: Int) -> String
+  abstract def who[U](x: Array[U]) -> String
+end
+class P_b3
+  def initialize; end
+  def who[U](x: Array[U]) -> String = "arr"
+  def who(x: Int) -> String = "int"
+end
+class C_b3 < P_b3
+  def initialize; end
+  include Who_b3
+end
+def v_b3(p: Who_b3) -> String = p.who(1) + " " + p.who([1, 2])
+puts v_b3(C_b3.new)
+
+# review program b3p
+module Who_b3p
+  abstract def who(x: Int) -> String
+  abstract def who(x: Array[Int]) -> String
+end
+class P_b3p
+  def initialize; end
+  def who(x: Array[Int]) -> String = "arr"
+  def who(x: Int) -> String = "int"
+end
+class C_b3p < P_b3p
+  def initialize; end
+  include Who_b3p
+end
+def v_b3p(p: Who_b3p) -> String = p.who(1) + " " + p.who([1, 2])
+puts v_b3p(C_b3p.new)
+
+# review program b4
+module Who_b4
+  abstract def who(x: Int) -> String
+  abstract def who[U](x: Array[U]) -> String
+end
+class P_b4
+  def initialize; end
+  def who(x: Int) -> String = "int"
+  def who[U](x: Array[U]) -> String = "arr"
+end
+class C_b4 < P_b4
+  def initialize; end
+  include Who_b4
+end
+def v_b4(p: Who_b4) -> String = p.who(1) + " " + p.who([1, 2])
+puts v_b4(C_b4.new)

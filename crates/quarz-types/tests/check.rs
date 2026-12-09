@@ -12926,6 +12926,63 @@ fn generic_and_plain_methods_pair_as_plain_ones() {
             assert_eq!(diagnostics(&program(true)), plain, "{kind}, bad: {bad}");
         }
     }
+    // Overload sets (#1624): both places hold `who(n: Int)` and an array
+    // overload, `who[U](x: Array[U])` or, in the plain program,
+    // `who(x: Array[Int])`. The plain overload pairs with the plain one
+    // only: with another number of own type parameters, a type mentioning
+    // them matches by type equality alone.
+    fn overloads(g: &str, n: &str, k: usize, generic: bool, kind: &str) -> String {
+        let abs_p = kind == "abstract";
+        let arr = if generic {
+            "[U](x: Array[U])"
+        } else {
+            "(x: Array[Int])"
+        };
+        let meths = |place: &str| -> String {
+            if place != g && place != n {
+                String::new()
+            } else if abs_p && place == "P" {
+                format!("  abstract def who(n: Int) -> String\n  abstract def who{arr} -> String\n")
+            } else {
+                format!(
+                    "  def who(n: Int) -> String = \"{place}i\"\n  def who{arr} -> String = \"{place}a\"\n"
+                )
+            }
+        };
+        let mut s = String::new();
+        for m in ["MC", "EC", "MP", "EP"] {
+            s += &format!("module {m}{k}\n{}end\n", meths(m));
+        }
+        let abs = if abs_p { "abstract " } else { "" };
+        s += &format!(
+            "{abs}class P{k}\n  def initialize; end\n  include MP{k}\n{}end\nextension P{k}\n  include EP{k}\nend\n",
+            meths("P")
+        );
+        let inherited = |p: &str| matches!(p, "P" | "MP" | "EP");
+        let mut cm = meths("C");
+        if !cm.is_empty() && (inherited(n) || inherited(g)) {
+            cm = cm
+                .lines()
+                .map(|l| format!("  override {}\n", &l[2..]))
+                .collect();
+        }
+        s += &format!(
+            "class C{k} < P{k}\n  def initialize; end\n  include MC{k}\n{cm}end\nextension C{k}\n  include EC{k}\nend\n"
+        );
+        s
+    }
+    for kind in ["class", "abstract"] {
+        let program = |generic: bool| -> String {
+            (pairs.iter().enumerate())
+                .map(|(k, (g, n))| overloads(g, n, k, generic, kind))
+                .collect()
+        };
+        assert_eq!(
+            diagnostics(&program(true)),
+            diagnostics(&program(false)),
+            "overloads, {kind}"
+        );
+    }
 }
 
 #[test]

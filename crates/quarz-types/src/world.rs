@@ -4827,29 +4827,33 @@ impl World {
     /// rule's second disjunct: one that mentions its method's own type
     /// parameters, `Self` or an inference variable matches anything; any
     /// other is compared by `same_type`, the checker's type equality
-    /// (#536 step 5).
+    /// (#536 step 5). Where the two methods have another number of own
+    /// type parameters, nothing ties one's to the other's, so a type
+    /// mentioning them matches only by `same_type` (`Array[U]` is not
+    /// `Int`; #1624, decided 2026-12-09).
     fn same_or_open(&self, om: &MethodInfo, t: &Type, m: &MethodInfo, u: &Type) -> bool {
-        fn open(m: &MethodInfo, t: &Type) -> bool {
+        let own = om.type_params.len() == m.type_params.len();
+        fn open_in(m: &MethodInfo, t: &Type, own: bool) -> bool {
+            let open = |t: &Type| open_in(m, t, own);
             match t {
                 Type::Param(p) => {
-                    *p == crate::declare::SELF_PARAM || m.type_params.iter().any(|tp| tp.id == *p)
+                    *p == crate::declare::SELF_PARAM
+                        || (own && m.type_params.iter().any(|tp| tp.id == *p))
                 }
                 Type::Var(_) => true,
-                Type::Class(_, args) | Type::ClassObject(_, args) => {
-                    args.iter().any(|a| open(m, a))
-                }
-                Type::Union(ts) | Type::Tuple(ts) => ts.iter().any(|a| open(m, a)),
-                Type::TypeOf(t) => open(m, t),
+                Type::Class(_, args) | Type::ClassObject(_, args) => args.iter().any(|a| open(a)),
+                Type::Union(ts) | Type::Tuple(ts) => ts.iter().any(|a| open(a)),
+                Type::TypeOf(t) => open(t),
                 Type::Proc(r, ps, ret, _, kws) => {
-                    r.as_deref().is_some_and(|r| open(m, r))
-                        || ps.iter().any(|a| open(m, a))
-                        || open(m, ret)
-                        || kws.iter().any(|k| open(m, &k.ty))
+                    r.as_deref().is_some_and(|r| open(r))
+                        || ps.iter().any(|a| open(a))
+                        || open(ret)
+                        || kws.iter().any(|k| open(&k.ty))
                 }
                 Type::Nothing | Type::Void => false,
             }
         }
-        open(om, t) || open(m, u) || self.same_type(t, u)
+        open_in(om, t, own) || open_in(m, u, own) || self.same_type(t, u)
     }
 
     /// The substitutions an override pair (`m` of `o`) is compared under
