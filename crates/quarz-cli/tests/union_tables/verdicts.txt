@@ -244,12 +244,12 @@ refute1345d_m1b.qz	refused	main: refused
 refute1345d_m1c.qz	refused	main: runs; refused though no input breaks it: accepted cost, #1421
 refute1345d_m1d.qz	refused	main: refused
 refute1345d_n1.qz	accepted	main: runs
-refute1345d_o1.qz	accepted	main: runs
+refute1345d_o1.qz	refused	main: runs (no value of both classes); refused by #1643 as `Base | M[String]` is (a type parameter tested by its bound's class)
 refute1345d_o10.qz	refused	main: fails
 refute1345d_o1b.qz	refused	main: fails
 refute1345d_o2.qz	refused	main: fails
 refute1345d_o3.qz	refused	main: refused
-refute1345d_o4.qz	accepted	main: runs
+refute1345d_o4.qz	refused	main: runs (no value of both classes); refused by #1643 as `Base | M[String]` is: `Object#inspect`/`#hash` beside the module's extension methods
 refute1345d_o5.qz	refused	main: fails
 refute1345d_o6.qz	refused	main: fails
 refute1345d_o7.qz	refused	main: fails
@@ -380,7 +380,7 @@ refute1407_g9.qz	accepted	main: runs
 refute1407_n1.qz	refused	main: fails
 refute1407_n2.qz	refused	main: fails
 refute1407_n3.qz	refused	main: fails
-refute1407_o1x.qz	accepted	main: runs
+refute1407_o1x.qz	refused	main: runs, a `D[String]` held as `M[String]` running `Object#tj` through `A <: Base` (Obj for Mstr 3); refused by #1643 (a type parameter tested by its bound's class)
 refute1407_r1.qz	accepted	main: runs
 refute1407_r2.qz	accepted	main: runs
 refute1407_r3.qz	accepted	main: runs

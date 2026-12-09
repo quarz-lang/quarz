@@ -28,7 +28,6 @@ fn same_output(got: &str, want: &str) -> bool {
 const WRONG_OUTPUT: &[(&str, u32)] = &[
     ("refute1345b_s1.qz", 1642),
     ("product/ext__interp__param.qz", 1642),
-    ("refute1407_o1x.qz", 1643),
 ];
 
 #[test]
@@ -62,7 +61,9 @@ fn every_union_table_probe_has_its_verdict() {
                         let err = String::from_utf8_lossy(&out.stderr);
                         let refused = !out.status.success() && err.contains("error:");
                         let ok = match verdict.as_str() {
-                            "refused" => refused,
+                            // (A refused probe prints nothing to pin: an
+                            // `.out` beside it is stale.)
+                            "refused" => refused && !dir.join(file.replace(".qz", ".out")).exists(),
                             "accepted" if out.status.success() => {
                                 let run = Command::new(env!("CARGO_BIN_EXE_quarz"))
                                     .args(["run", file])
