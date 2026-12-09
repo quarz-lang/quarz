@@ -851,6 +851,49 @@ fn the_leave_state_is_part_of_the_checks_flow_state() {
 }
 
 #[test]
+fn a_generated_initializes_assignment_errors_do_not_rule_its_overload_out() {
+    // #1519: the definite assignment of a block given to `def_initialize`
+    // is the same for each of its overloads (one block, one class), so
+    // its errors do not make the overload search pass the candidate by:
+    // each program is refused with exactly them, and no "no overload"
+    // (the issue's, a field never assigned, one assigned on one path, in a
+    // generic class in a module, and through each of the four forms: no
+    // parameters, one, a pair, keywords).
+    let cells: &[(&str, &[&str])] = &[
+        // r1
+        ("class Base\n  @n: Int\n  def initialize(@n: Int); end\n  def helper -> Int = 1\n  static def self.gen_init -> Void\n    def_initialize(:n) do |n: Int|\n      helper\n      @n = n\n    end\n  end\nend\n", &["the object is used before field `@n` is assigned", "field `@n` is assigned after the object may have left the generated `initialize`"]),
+        // r2
+        ("class Base\n  @n: Int\n  @m: Int\n  def initialize(@n: Int, @m: Int); end\n  static def self.gen_init -> Void\n    def_initialize(:n) do |n: Int|\n      @n = n\n    end\n  end\nend\n", &["field `@m` is not assigned on every path through the generated `initialize`"]),
+        // r3
+        ("class Base\n  @n: Int\n  def initialize(@n: Int); end\n  static def self.gen_init -> Void\n    def_initialize(:n) do |n: Int|\n      if n > 0\n        @n = n\n      end\n    end\n  end\nend\n", &["field `@n` is not assigned on every path through the generated `initialize`"]),
+        // n1
+        ("module Outer\n  class Base[T]\n    @n: Int\n    @m: Int\n    def initialize(@n: Int, @m: Int); end\n    static def self.gen_init -> Void\n      def_initialize(:n) do |n: Int|\n        @n = n\n      end\n    end\n  end\nend\n", &["field `@m` is not assigned on every path through the generated `initialize`"]),
+        // f0
+        ("class F0\n  @n: Int\n  @m: Int\n  def initialize(@n: Int, @m: Int); end\n  static def self.gen_init -> Void\n    def_initialize do\n      @n = 1\n    end\n  end\nend\n", &["field `@m` is not assigned on every path through the generated `initialize`"]),
+        // f2
+        ("class F2\n  @n: Int\n  @m: Int\n  @k: Int\n  def initialize(@n: Int, @m: Int, @k: Int); end\n  static def self.gen_init -> Void\n    def_initialize([:n, :m]) do |n: Int, m: Int|\n      @n = n\n      @m = m\n    end\n  end\nend\n", &["field `@k` is not assigned on every path through the generated `initialize`"]),
+        // fk
+        ("class Fk\n  @n: Int\n  @m: Int\n  def initialize(@n: Int, @m: Int); end\n  static def self.gen_init -> Void\n    def_initialize(keywords: [Meta::Keyword.new(:n, Int, true)]) do |h: Hash[Symbol, Object]|\n      @n = 1\n    end\n  end\nend\n", &["field `@m` is not assigned on every path through the generated `initialize`"]),
+    ];
+    for (src, want) in cells {
+        let errors = diagnostics(src);
+        assert_eq!(errors.len(), want.len(), "{src}\n{errors:#?}");
+        for (e, w) in errors.iter().zip(want.iter()) {
+            assert!(e.starts_with(w), "{src}\n{errors:#?}");
+        }
+    }
+    // A block no overload takes (two parameters for one name) is still
+    // refused as no overload's, beside its own errors.
+    let errors = diagnostics("class Ar\n  @n: Int\n  @m: Int\n  def initialize(@n: Int, @m: Int); end\n  static def self.gen_init -> Void\n    def_initialize(:n) do |n: Int, x: Int|\n      @n = n\n    end\n  end\nend\n");
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.starts_with("no overload of `def_initialize`")),
+        "{errors:#?}"
+    );
+}
+
+#[test]
 fn the_leave_state_keeps_what_a_rewind_ran() {
     // #1566's first review: programs main refuses (#1518's walk, its
     // `left_since`) that the leave state lost where the checker rewinds
