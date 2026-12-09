@@ -4850,12 +4850,12 @@ impl World {
                         || (own && m.type_params.iter().any(|tp| tp.id == *p))
                 }
                 Type::Var(_) => true,
-                Type::Class(_, args) | Type::ClassObject(_, args) => args.iter().any(|a| open(a)),
-                Type::Union(ts) | Type::Tuple(ts) => ts.iter().any(|a| open(a)),
+                Type::Class(_, args) | Type::ClassObject(_, args) => args.iter().any(&open),
+                Type::Union(ts) | Type::Tuple(ts) => ts.iter().any(&open),
                 Type::TypeOf(t) => open(t),
                 Type::Proc(r, ps, ret, _, kws) => {
-                    r.as_deref().is_some_and(|r| open(r))
-                        || ps.iter().any(|a| open(a))
+                    r.as_deref().is_some_and(&open)
+                        || ps.iter().any(&open)
                         || open(ret)
                         || kws.iter().any(|k| open(&k.ty))
                 }
@@ -5317,13 +5317,13 @@ impl World {
     /// - a parameter on the replacing side, `t <: T` (a lower bound): every
     ///   working `T` is above `t`, and `T := t` is the least, so if `t`
     ///   fails the bounds every working `T` does (a bound is an upper one):
-    ///   exact, `None` when only such bindings fail the bounds, each
-    ///   failing one's declared bounds closed and its `t` free of the
-    ///   solvable parameters (then no choice works: a working `T` is above
-    ///   `t`, and a closed upper bound above it would put `t` below it);
-    ///   else (a bound mentioning a parameter, F-bounded `U <: Box[U]` or
-    ///   `U <: T`, or a `t` mentioning a solvable one) another choice may
-    ///   meet the bounds, so the pair is `Some(None)` (unsure, refusing);
+    ///   exact, `None` when only such bindings fail the bounds and one of
+    ///   them fails a declared bound that mentions no parameter (then no
+    ///   choice works: a working `T` is above `t` and below that bound,
+    ///   which would put `t` below it); else (every failing bound
+    ///   mentions a parameter, F-bounded `U <: Box[U]` or `U <: T`, or
+    ///   only the extension's fail) another choice may meet the bounds,
+    ///   so the pair is `Some(None)` (unsure, refusing);
     /// - a parameter on the replaced side, `T <: u` (an upper bound): a
     ///   smaller `T` may meet a bound `u` does not; the bounds themselves
     ///   (the class's and the extension's) are tried in its place, and
@@ -5342,6 +5342,7 @@ impl World {
     /// `unsure` as above. So `None` comes only from a position no argument
     /// changes, from no position depending on the parameters, or from a
     /// least solution (lower bounds alone) that fails the bounds.
+    #[allow(clippy::too_many_arguments)]
     fn replaces_for_some(
         &self,
         class: ClassId,
@@ -5439,38 +5440,31 @@ impl World {
                     .collect();
                 if movable.is_empty() {
                     // (Lower bounds alone. A parameter `p` bound from
-                    // below, `t <: p`, whose declared bounds mention no
-                    // parameter and whose `t` mentions none of the
-                    // solvable ones, failing them, fails for every
-                    // choice: a working `p` is above `t`, and a bound is
-                    // closed and upper, so `t` below the bound would
-                    // follow. Where every failing one is such, `None`,
-                    // exact. A bound mentioning a parameter (F-bounded,
-                    // `U <: Box[U]`, or `U <: T`) or a `t` mentioning a
-                    // solvable one may be met by another choice: unsure,
-                    // refusing (#1623's review). A failure no parameter's
-                    // own bounds explain (the extension's) is unsure too.)
-                    let tps: Vec<&TypeParamInfo> = (self.class(class).type_params.iter())
+                    // below, `t <: p`, with a declared bound `B` that
+                    // mentions no parameter and that `t` is not below,
+                    // fails for every choice: a working `p` is above `t`
+                    // and below `B`, which would put `t` below `B`. One
+                    // such parameter rules the pair out: `None`, exact.
+                    // Else (every failing bound mentions a parameter,
+                    // F-bounded `U <: Box[U]` or `U <: T`, or only the
+                    // extension's bounds fail) another choice may meet
+                    // them: unsure, refusing (#1623's review). `t` never
+                    // mentions a solvable parameter here (`bind` stores
+                    // none such; a pair like `P[T]#f(x: T)` below
+                    // `C[T]#f[U <: String](x: U)` is unsure through the
+                    // fallback below); the test on it is defensive.)
+                    let ruled_out = (self.class(class).type_params.iter())
                         .chain(own_params)
-                        .collect();
-                    let failing: Vec<&TypeParamInfo> = tps
-                        .iter()
-                        .copied()
-                        .filter(|tp| {
+                        .any(|tp| {
                             sigma.get(&tp.id).is_some_and(|t| {
-                                tp.bounds.iter().any(|b| {
-                                    let b = b.subst(&sigma);
-                                    !b.mentions_any_param() && !self.is_subtype(t, &b)
-                                })
+                                !params.iter().any(|p| t.mentions_param(*p))
+                                    && tp
+                                        .bounds
+                                        .iter()
+                                        .any(|b| !b.mentions_any_param() && !self.is_subtype(t, b))
                             })
-                        })
-                        .collect();
-                    let exact = !failing.is_empty()
-                        && failing.iter().all(|tp| {
-                            tp.bounds.iter().all(|b| !b.mentions_any_param())
-                                && !params.iter().any(|p| sigma[&tp.id].mentions_param(*p))
                         });
-                    return (!exact).then_some(None);
+                    return (!ruled_out).then_some(None);
                 }
                 let mut candidates = self.bound_candidates(class, extension);
                 candidates.extend(

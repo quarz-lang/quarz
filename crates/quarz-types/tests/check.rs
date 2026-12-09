@@ -12976,7 +12976,8 @@ fn generic_and_plain_methods_pair_as_plain_ones() {
         );
         s
     }
-    let ours = |j: usize| (pairs.iter().enumerate()).filter(move |(i, _)| (i + j) % 4 == 0);
+    let ours =
+        |j: usize| (pairs.iter().enumerate()).filter(move |(i, _)| (i + j).is_multiple_of(4));
     let program = |generic: bool, half: usize| -> String {
         let mut s = String::new();
         for (j, (kind, bad)) in singles.iter().enumerate() {
@@ -13123,18 +13124,17 @@ fn the_same_parameters_with_another_number_of_type_parameters_are_refused() {
 
 /// #602's solver (`World::replaces_for_some`), for a class's and a
 /// method's own type parameters alike: a parameter bound only from below
-/// whose binding fails its bounds rules every choice out only where its
-/// declared bounds are closed and its lower bound mentions no solvable
-/// parameter; else (F-bounded `U <: Box[U]`, `U <: T`, `U <: V`, or a
-/// lower bound that is a solvable parameter) another choice may meet
-/// them, and the pair is refused as unsure (#1623's review). Closed
-/// bounds of the failing parameter keep the exact answer whatever the
-/// other parameters' bounds are (`T <: Comparable[T]` beside them).
+/// whose binding fails a declared bound that mentions no parameter rules
+/// every choice out (`U <: String & Comparable[U]` against `Int`), whatever
+/// the other bounds are (`T <: Comparable[T]` beside it); where every
+/// failing bound mentions a parameter (F-bounded `U <: Box[U]`, `U <: T`,
+/// `U <: V`), or the lower bound is a solvable parameter, another choice
+/// may meet them, and the pair is refused as unsure (#1623's review).
 #[test]
 fn a_lower_binding_rules_out_every_choice_only_under_closed_bounds() {
     let errs = diagnostics("module Box_f01[T]\nend\nclass K_f01\n  include Box_f01[K_f01]\n  def initialize; end\nend\nclass SubK_f01 < K_f01\n  def initialize; end\nend\nclass P_f01\n  def initialize; end\n  def f(x: SubK_f01) -> String = \"P_f01\"\nend\nclass Q_f01 < P_f01\n  def initialize; end\n  def f[U <: Box_f01[U]](x: U) -> String = \"Q_f01\"\nend\nclass K_f02\n  def initialize; end\nend\nclass SubK_f02 < K_f02\n  def initialize; end\nend\nclass P_f02\n  def initialize; end\n  def f(x: SubK_f02, y: Int) -> String = \"P_f02\"\nend\nclass C_f02[T] < P_f02\n  def initialize; end\n  def f[U <: T](x: U, y: T) -> String = \"C_f02\"\nend\nclass K_f03\n  def initialize; end\nend\nclass SubK_f03 < K_f03\n  def initialize; end\nend\nclass P_f03\n  def initialize; end\n  def f(x: SubK_f03, y: Int) -> String = \"P_f03\"\nend\nclass Q_f03 < P_f03\n  def initialize; end\n  def f[V, U <: V](x: U, y: V) -> String = \"Q_f03\"\nend\nmodule Box_f09[T]\nend\nclass K_f09\n  include Box_f09[K_f09]\n  def initialize; end\nend\nclass SubK_f09 < K_f09\n  def initialize; end\nend\nclass P_f09\n  def self.f(x: SubK_f09) -> String = \"P_f09\"\nend\nclass Q_f09 < P_f09\n  def self.f[U <: Box_f09[U]](x: U) -> String = \"Q_f09\"\nend\n\nmodule Box_f10[T]\nend\nclass K_f10\n  include Box_f10[K_f10]\n  def initialize; end\nend\nclass SubK_f10 < K_f10\n  def initialize; end\nend\nmodule M_f10[X]\n  def g(x: X) -> String = \"M_f10\"\nend\nclass P_f10\n  def initialize; end\n  def g(x: SubK_f10) -> String = \"P_f10\"\nend\nclass C_f10[T <: Box_f10[T]] < P_f10\n  def initialize; end\n  include M_f10[T]\nend\nclass P_g01[T]\n  def initialize; end\n  def f(x: T) -> String = \"P_g01\"\nend\nclass C_g01[T] < P_g01[T]\n  def initialize; end\n  def f[U <: String](x: U) -> String = \"C_g01\"\nend\n");
     assert_eq!(errs.len(), 6, "{errs:#?}");
-    ok("class P_f04\n  def initialize; end\n  def f(x: Int) -> String = \"P_f04\"\nend\nclass Q_f04 < P_f04\n  def initialize; end\n  def f[U <: String, V <: Comparable[V]](x: U) -> String = \"Q_f04\"\nend\nclass P_f05\n  def initialize; end\n  def f(x: Int) -> String = \"P_f05\"\nend\nclass C_f05[T <: Comparable[T]] < P_f05\n  def initialize; end\n  def f[U <: String](x: U) -> String = \"C_f05\"\nend\nmodule M_f06[X]\n  def g(x: X) -> String = \"M_f06\"\nend\nclass P_f06\n  def initialize; end\n  def g(x: Int) -> String = \"P_f06\"\nend\nclass C_f06[T <: Comparable[T], X <: String] < P_f06\n  def initialize; end\n  include M_f06[X]\nend\nmodule M_f07[X]\n  def g(x: X) -> String = \"M_f07\"\nend\nclass P_f07\n  def initialize; end\n  def g(x: Int) -> String = \"P_f07\"\nend\nclass C_f07[T, X <: String] < P_f07\n  def initialize; end\n  include M_f07[X]\nend\n");
+    ok("class P_g07\n  def initialize; end\n  def f(x: Int) -> String = \"P_g07\"\nend\nclass Q_g07 < P_g07\n  def initialize; end\n  def f[U <: String & Comparable[U]](x: U) -> String = \"Q_g07\"\nend\nclass P_f04\n  def initialize; end\n  def f(x: Int) -> String = \"P_f04\"\nend\nclass Q_f04 < P_f04\n  def initialize; end\n  def f[U <: String, V <: Comparable[V]](x: U) -> String = \"Q_f04\"\nend\nclass P_f05\n  def initialize; end\n  def f(x: Int) -> String = \"P_f05\"\nend\nclass C_f05[T <: Comparable[T]] < P_f05\n  def initialize; end\n  def f[U <: String](x: U) -> String = \"C_f05\"\nend\nmodule M_f06[X]\n  def g(x: X) -> String = \"M_f06\"\nend\nclass P_f06\n  def initialize; end\n  def g(x: Int) -> String = \"P_f06\"\nend\nclass C_f06[T <: Comparable[T], X <: String] < P_f06\n  def initialize; end\n  include M_f06[X]\nend\nmodule M_f07[X]\n  def g(x: X) -> String = \"M_f07\"\nend\nclass P_f07\n  def initialize; end\n  def g(x: Int) -> String = \"P_f07\"\nend\nclass C_f07[T, X <: String] < P_f07\n  def initialize; end\n  include M_f07[X]\nend\n");
 }
 
 #[test]
