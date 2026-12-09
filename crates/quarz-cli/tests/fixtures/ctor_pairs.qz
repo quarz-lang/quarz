@@ -1,0 +1,136 @@
+# An inherited `new` and the subclass's `initialize` (#1600): judged by the
+# override path (`World::constructor_fault`: `takes_calls_of`, then
+# `override_fault_in`, then `keeps_yielded_block`), with two leniencies of
+# constructors (an optional block where `new` gives none; an added `**opts`
+# where nothing is inherited). The accepted cells run here, on the VM and
+# compiled; the refused ones are `crates/quarz-types/tests/check.rs`'s
+# `an_inherited_new_is_judged_by_the_override_path`.
+# Axes: what the class method's `initialize` takes (none, positional,
+# keyword-only, `**rest`, a yielded block), what the subclass adds (an
+# optional positional, an optional keyword, `**opts`, an optional block), and
+# the target (a class, a generic class's subclass, a module's `make` through
+# an extension's include). Skipped: a module `make` with a block (a module
+# has no `initialize`, so `new` gives none, as the class cells with none).
+
+# Positional, the subclass adds an optional positional.
+class P1
+  var @s: String = ""
+  def initialize(x: Int)
+    @s = "P1 #{x}"
+  end
+  def s -> String = @s
+  def self.make -> Self = new(1)
+end
+class P2 < P1
+  def initialize(x: Int, y: Int = 5)
+    super(x)
+    @s = "P2 #{x} #{y}"
+  end
+end
+puts P1.make.s, P2.make.s
+
+# Keyword-only, the subclass adds an optional keyword.
+class K1
+  var @s: String = ""
+  def initialize(*, k: Int)
+    @s = "K1 #{k}"
+  end
+  def s -> String = @s
+  def self.make -> Self = new(k: 2)
+end
+class K2 < K1
+  def initialize(*, k: Int, j: Int = 7)
+    super(k: k)
+    @s = "K2 #{k} #{j}"
+  end
+end
+puts K1.make.s, K2.make.s
+
+# `**rest`, kept, and an added optional keyword-only parameter is refused
+# (#1600); kept as it is, accepted.
+class R1
+  var @s: String = ""
+  def initialize(x: Int, **o: String)
+    @s = "R1 #{x} #{o}"
+  end
+  def s -> String = @s
+  def self.make -> Self = new(1, y: "s")
+end
+class R2 < R1
+  def initialize(x: Int, **o: String)
+    super(x, **o)
+    @s = "R2 #{x} #{o}"
+  end
+end
+puts R1.make.s, R2.make.s
+
+# No `initialize` inherited: the subclass adds `**opts` (#1067) and an
+# optional block (no `new` gives one).
+class N1
+  var @s: String = "N1"
+  def s -> String = @s
+  def self.make -> Self = new
+end
+class N2 < N1
+  def initialize(**o: Int)
+    @s = "N2 #{o}"
+  end
+end
+class N3 < N1
+  def initialize(&b: (() -> Int)?)
+    @s = "N3 #{b.nil?}"
+  end
+end
+puts N1.make.s, N2.make.s, N3.make.s
+
+# A yielded block, yielded by the subclass too.
+class B1
+  var @s: String = ""
+  def initialize(&: () -> Int)
+    @s = "B1 #{yield}"
+  end
+  def s -> String = @s
+  def self.make -> Self = new { 3 }
+end
+class B2 < B1
+  def initialize(&: () -> Int)
+    super() { 4 }
+    @s = "B2 #{yield}"
+  end
+end
+puts B1.make.s, B2.make.s
+
+# A generic class's subclass: `T` seen as `Int`.
+class Box[T]
+  var @s: String = ""
+  def initialize(v: T)
+    @s = "Box #{v}"
+  end
+  def s -> String = @s
+  def self.wrap(v: T) -> Self = new(v)
+end
+class IntBox < Box[Int]
+  def initialize(v: Int, w: Int = 1)
+    super(v)
+    @s = "IntBox #{v + w}"
+  end
+end
+puts IntBox.wrap(8).s
+
+# A module's `make` through an extension's include: the class's own
+# `initialize` with an optional parameter takes `new`'s none.
+module Made
+  def self.make -> Self = new
+end
+class M1
+  var @s: String = ""
+  def initialize(x: Int = 9)
+    @s = "M1 #{x}"
+  end
+  def s -> String = @s
+end
+extension M1
+  include Made
+end
+def build[T <: Made](t: Type[T]) -> T = t.make
+puts build(M1).as(M1).s

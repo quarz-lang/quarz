@@ -4937,6 +4937,73 @@ impl World {
         }
     }
 
+    /// Whether `by` may keep a block that `replaced`, which it runs in the
+    /// place of, only yields to (`&:`): a caller of `replaced` passes a
+    /// block it trusts not to be kept (#1322, #1328). The one decision of
+    /// the rule, for a pair of the dispatch (`Declarer::
+    /// check_kept_block_pairs`) and a constructor pair
+    /// (`constructor_fault`) alike.
+    pub fn keeps_yielded_block(&self, by: &MethodInfo, replaced: &MethodInfo) -> bool {
+        by.may_keep_block() && replaced.block.is_some() && !replaced.may_keep_block()
+    }
+
+    /// Whether `own`, the `initialize` a subclass builds itself with,
+    /// takes what `new` passes for `init`, the one a class method's `new`
+    /// was checked against (`None`: no `initialize`, taken as one with no
+    /// parameters and no block), both seen from the subclass; and if not,
+    /// why (#1600, decided (a1') and (i)). The override path's
+    /// composition, nothing computed here: `takes_calls_of` (every call of
+    /// `init` is one of `own`), then `override_fault_in` (the names a call
+    /// may pass by keyword kept, the defaults kept, each parameter at
+    /// least as wide), then `keeps_yielded_block`.
+    ///
+    /// Two leniencies of constructors, as views of `own` before the
+    /// composition. A constructor is never an overload candidate beside
+    /// the inherited one (`new` reaches the subclass's `initialize` alone),
+    /// so the pairing's strictness, which keeps a call's meaning the same
+    /// whichever of two methods runs, does not apply to them:
+    /// - an optional block in `own` where `init` takes none: `new` passes
+    ///   none, and `own` runs without it;
+    /// - an added `**opts` where there is no `init` (#1067): `new` passes
+    ///   no keyword.
+    pub fn constructor_fault(
+        &self,
+        own: &MethodInfo,
+        init: Option<&MethodInfo>,
+    ) -> Option<ConstructorFault> {
+        let mut theirs = match init {
+            Some(p) => p.clone(),
+            None => {
+                let mut m = own.clone();
+                m.params.clear();
+                m.block = None;
+                m.block_optional = false;
+                m
+            }
+        };
+        // (Both return what an `initialize` returns: `Void`.)
+        theirs.ret = own.ret.clone();
+        let mut mine = own.clone();
+        if theirs.block.is_none() && mine.block_optional {
+            mine.block = None;
+            mine.block_optional = false;
+        }
+        if init.is_none() {
+            mine.params.retain(|q| q.kind != ParamKind::KeywordRest);
+        }
+        let none = HashMap::default();
+        if !self.takes_calls_of(&mine, &none, &theirs, &none) {
+            return Some(ConstructorFault::Calls);
+        }
+        if let Some(f) = self.override_fault_in(&mine, &theirs, &none, &none) {
+            return Some(ConstructorFault::Override(f));
+        }
+        if self.keeps_yielded_block(&mine, &theirs) {
+            return Some(ConstructorFault::KeepsBlock);
+        }
+        None
+    }
+
     /// Whether `m` is a valid override of `o`, their types seen through
     /// `subst` (`o`'s) and `mine_subst` (`m`'s), and if not, the first
     /// condition it fails (docs/01 §3): it keeps the names callers may
@@ -4965,7 +5032,7 @@ impl World {
         fault
     }
 
-    fn override_fault_in(
+    pub(crate) fn override_fault_in(
         &self,
         m: &MethodInfo,
         om: &MethodInfo,
@@ -9330,6 +9397,19 @@ pub fn type_params_being(at: &[(String, usize)]) -> String {
         })
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// Why an `initialize` does not take what an inherited `new` passes
+/// (`World::constructor_fault`).
+#[derive(Clone, Debug)]
+pub enum ConstructorFault {
+    /// A call of the other is not one of it (`World::takes_calls_of`).
+    Calls,
+    /// An override's condition (`World::override_fault_in`).
+    Override(OverrideFault),
+    /// It keeps a block the other only yields to
+    /// (`World::keeps_yielded_block`, #1328).
+    KeepsBlock,
 }
 
 /// The first condition of a valid override pair a method fails
