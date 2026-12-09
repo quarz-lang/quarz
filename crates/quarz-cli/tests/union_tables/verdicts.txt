@@ -429,3 +429,5 @@ refute1538_i05.qz	refused	main: fails (TypeError: receiver must be a String, got
 refute1538_i06.qz	refused	main: fails (TypeError: receiver must be a String, got Int)
 refute1658_u4.qz	refused	main: runs (#<Q> for each value: the #1642 bug); #1658 round one: the param member's entry went unjudged, a Q[String] reached Qint
 refute1658_u3b.qz	refused	main: runs (#<P>); #1658 round one: the param member's entry went unjudged, a P[String] ran Pint
+refute1657_k2.qz	refused	main: runs (#<Q> for each value: #1642 for B <: A); #1657 reads B at Q[Int], judged as `Q[Int] | P[String]` is
+refute1657_k5.qz	refused	main: fails (B may be of any class within its bounds); #1657: refused as `Q[Int] | P[String]` is

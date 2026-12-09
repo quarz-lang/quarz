@@ -1,0 +1,11 @@
+class P[T]
+  @v: T
+  def initialize(@v: T); end
+end
+class Q[T] < P[T]
+end
+extension Q[T <: Int]
+  def to_s -> String = "Qint #{@v + 1}"
+end
+def f[A <: Q[Int], B <: A](v: B | P[String]) -> String = "#{v}"
+puts f[Q[Int], Q[Int]](Q.new(1)), f[Q[Int], Q[Int]](P.new("p")), f[Q[Int], Q[Int]](Q.new("s"))

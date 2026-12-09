@@ -2,7 +2,9 @@
 # bound gives, as `v.to_s` does (an extension's, chosen statically), and
 # as a value of the bound's type: a subclass with its own class-side
 # `to_s`, one overriding `Object#to_s`, a union with `String`, an
-# unbounded control (its value's own), a conditional extension.
+# unbounded control (its value's own), a conditional extension; and
+# (#1657) a parameter bounded by one bounded by a class or a module, or
+# by an unbounded one (its value's own).
 class P[T]
   @v: T
   def initialize(@v: T); end
@@ -43,3 +45,19 @@ end
 def g[A <: E](v: A) -> String = "#{v}|#{v.to_s}"
 def g3(v: E) -> String = "#{v}|#{v.to_s}"
 puts g[E](E.new), g3(E.new)
+def b2[A <: Q[Int], B <: A](v: B) -> String = "#{v}|#{v.to_s}"
+def b3[A <: Q[Int], B <: A, C <: B](v: C | String) -> String = "#{v}"
+puts b2[O, O](O.new), b3[Q[Int], Q[Int], Q[Int]](Q.new(1)), b3[Q[Int], Q[Int], Q[Int]]("str")
+module Mx
+end
+extension Mx
+  def to_s -> String = "Mxext"
+end
+class Kx
+  include Mx
+  def initialize; end
+  override def to_s -> String = "Kxown"
+end
+def gm[A <: Mx, B <: A](v: B) -> String = "#{v}|#{v.to_s}"
+def gn[A, B <: A](v: B) -> String = "#{v}|#{v.to_s}"
+puts gm[Kx, Kx](Kx.new), gn[Kx, Kx](Kx.new)
