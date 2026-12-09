@@ -5735,6 +5735,22 @@ fn a_union_calls_members_convert_an_integer_literal_alike() {
     // Members that convert alike (both `Integer`, both `Float`), a literal
     // too large for an `Int` (an `Integer` in every member).
     ok("class A\n  def initialize; end\n  def m(x: Integer) -> String = \"A #{x.class} #{x * 4611686018427387904}\"\n  def f(x: Float) -> String = \"A #{x}\"\n  def big(x: Integer) -> String = \"A #{x}\"\nend\nclass C\n  def initialize; end\n  def m(x: Integer) -> String = \"C #{x.class} #{x + 1}\"\n  def f(x: Float) -> String = \"C #{x}\"\n  def big(x: Integer) -> String = \"C #{x}\"\nend\nclass D\n  def initialize; end\n  def m(x: Int) -> String = \"D #{x}\"\n  def f(x: Int) -> String = \"D #{x}\"\n  def big(x: Integer) -> String = \"D #{x}\"\nend\nclass Bx[T]\n  @v: T\n  def initialize(@v: T); end\n  def add(x: T) -> String = \"#{@v} #{x}\"\nend\ndef both(v: A | C) -> String = \"#{v.m(1)} #{v.m(-2)} #{v.f(3)}\"\ndef big(v: A | D) -> String = v.big(100000000000000000000000)\nputs both(A.new)\nputs both(C.new)\nputs big(D.new)\n");
+    // A literal the members agree on stays converted when another
+    // disagrees: only the literals whose conversion differs are kept
+    // `Int` (the review's o1 and o2; main refused o2, #1433's rule).
+    ok("class A\n  def initialize; end\n  def m(x: Float, y: Integer) -> String = \"A float #{x} #{y.class}\"\n  def m(x: Object, y: Integer) -> String = \"A object #{x.class} #{y.class}\"\nend\nclass B\n  def initialize; end\n  def m(x: Int, y: Integer) -> String = \"B #{x * 4611686018427387904} #{y.class}\"\nend\ndef w(v: A | B) -> String = v.m(1, 2)\nputs w(A.new)\nputs w(B.new)\n");
+    ok("class A\n  def initialize; end\n  def m(x: Float, y: Float) -> String = \"A float #{x} #{y.class}\"\n  def m(x: Object, y: Float) -> String = \"A object #{x.class} #{y.class}\"\nend\nclass B\n  def initialize; end\n  def m(x: Int, y: Float) -> String = \"B #{x * 4611686018427387904} #{y.class}\"\nend\ndef w(v: A | B) -> String = v.m(1, 2)\nputs w(A.new)\nputs w(B.new)\n");
+    // The members are checked again until they agree: a member whose
+    // overload changes under a literal kept `Int` and converts another
+    // literal is compared again (main gave `B#m(y: Int)` a `Float`, and
+    // an `Integer`, here): refused, as no overload of `A` takes the two
+    // literals as `Int`s.
+    for src in ["class A\n  def initialize; end\n  def m(x: Float, y: Object) -> String = \"A1 #{x} #{y}\"\n  def m(x: Object, y: Float) -> String = \"A2 #{x} #{y}\"\nend\nclass B\n  def initialize; end\n  def m(x: Int, y: Int) -> String = \"B #{x} #{y * 4611686018427387904}\"\nend\ndef w(v: A | B) -> String = v.m(1, 2)\nputs w(A.new)\nputs w(B.new)\n", "class A\n  def initialize; end\n  def m(x: Float, y: Object) -> String = \"A1 #{x} #{y}\"\n  def m(x: Object, y: Integer) -> String = \"A2 #{x} #{y.class}\"\nend\nclass B\n  def initialize; end\n  def m(x: Int, y: Int) -> String = \"B #{x} #{y * 4611686018427387904}\"\nend\ndef w(v: A | B) -> String = v.m(1, 2)\nputs w(A.new)\nputs w(B.new)\n"] {
+        err(src, "no overload of `m` on A matches (Int, Int)");
+    }
+    // An `Integer` parameter against an `Object` one: the literal is
+    // converted for one member only, refused as a `Float` one is (#1433).
+    err("class A\n  def initialize; end\n  def m(x: Integer) -> String = \"A #{x.class}\"\n  def f(x: Float) -> String = \"A #{x.class}\"\nend\nclass B\n  def initialize; end\n  def m(x: Object) -> String = \"B #{x.class}\"\n  def f(x: Object) -> String = \"B #{x.class}\"\nend\ndef w(v: A | B) -> String = v.m(1)\nputs w(A.new)\nputs w(B.new)\n", "argument `x` of m(x: Integer) -> String expects Integer but found Int");
     // A lazily checked body's literals, converted inside one member's
     // check, are its own (`lazy_literals`).
     ok("class H\n  def self.k -> Integer = 5\n  def self.f -> Float = 2\nend\nclass A\n  def initialize; end\n  def m(x: Int) -> String = \"A #{x + 1} #{H.k} #{H.f}\"\nend\nclass B\n  def initialize; end\n  def m(x: Int) -> String = \"B #{x}\"\nend\ndef c(v: A | B) -> String = v.m(1)\nputs c(A.new)\nputs c(B.new)\n");

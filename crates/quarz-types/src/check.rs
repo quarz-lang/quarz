@@ -15137,93 +15137,34 @@ impl Checker {
                         Some((self.env.frames.len() - 1, Type::union_of(members.clone())));
                     self.env.union_member_call = Some(expr.id);
                 }
-                let mut ends: Option<Snapshot> = None;
                 let mut assigned: Option<HashSet<String>> = None;
                 // (The "unreachable code" warnings each member's check
                 // gave in the call, its block's: kept where every member's
                 // did, #1449.)
                 let mut unreachable: Vec<Vec<Span>> = Vec::new();
-                for (i, m) in members.iter().enumerate() {
-                    if i > 0 {
-                        self.restore_member(&member_state);
-                    }
-                    let warned = self.diagnostics.len();
-                    if let (Some(k), Some(saved)) = (&bang, &bang_saved) {
-                        self.narrow_subject(k, saved.clone());
-                    }
-                    let start = self.self_uses.len();
-                    if on_union_self {
-                        self.out.outer_self_calls.remove(&expr.id);
-                        self.out.outer_self_depths.remove(&expr.id);
-                    }
-                    let failed = self.error_mark();
-                    let t = self.check_call_on(expr, call, m, implicit_self, expected);
-                    let failed = self.errors_since(&failed);
-                    unreachable.push(self.unreachable_since(warned, expr.span));
-                    if let Some(prev) = ends.take() {
-                        self.merge_with(&prev, false, false);
-                    }
-                    ends = Some(self.snapshot());
-                    let here = self.env.assigned_fields.clone();
-                    assigned = Some(match assigned.take() {
-                        Some(a) => a.intersection(&here).cloned().collect(),
-                        None => here,
-                    });
-                    if on_union_self {
-                        falls.push(self.fell_through(expr));
-                    }
-                    uses.push((start, self.self_uses.len()));
-                    targets.push(match self.out.calls.get(&expr.id) {
-                        Some(CallTarget::Method { method }) => Some(*method),
-                        _ => None,
-                    });
-                    result = self.join(&result, &t);
-                    // (Not a lazily checked body's, first checked during
-                    // this member: kept whatever the members say, #1433.)
-                    let mut floats = std::mem::take(&mut self.out.float_literals);
-                    floats.retain(|id| !self.lazy_literals.contains(id));
-                    let mut integers = std::mem::take(&mut self.out.integer_literals);
-                    integers.retain(|id| !self.lazy_literals.contains(id));
-                    per_member.push((floats, integers));
-                    member_symbols.push(self.take_member_symbols(&mut lazy_symbols, failed));
-                }
-                let agreed = per_member.windows(2).all(|w| w[0] == w[1]);
-                self.out.float_literals = saved_floats;
-                self.out.integer_literals = saved_integers;
-                for &(id, float) in &self.lazy_literals_order[lazy_mark..] {
-                    if float {
-                        self.out.float_literals.insert(id);
-                    } else {
-                        self.out.integer_literals.insert(id);
-                    }
-                }
-                if agreed {
-                    if let Some((floats, integers)) = per_member.pop() {
-                        self.out.float_literals.extend(floats);
-                        self.out.integer_literals.extend(integers);
-                    }
-                } else {
-                    let all: rustc_hash::FxHashSet<NodeId> = (per_member.iter())
-                        .flat_map(|(f, i)| f.iter().chain(i))
-                        .copied()
-                        .collect();
-                    let added: Vec<NodeId> = all
-                        .into_iter()
-                        .filter(|id| self.int_literals.insert(*id))
-                        .collect();
-                    self.truncate_diagnostics(ndiag);
-                    self.discard_tables(ndiag_tables);
-                    result = Type::Nothing;
-                    targets.clear();
-                    uses.clear();
-                    falls.clear();
-                    member_symbols.clear();
-                    self.out.symbol_variants.clear();
+                // The members are checked in passes until they convert the
+                // integer literals alike (#1433, #1667): a pass that ends
+                // with every member's entry (the literals it made `Float`s
+                // and those it made `Integer`s) equal is kept, and that
+                // final comparison is what makes the call sound, the
+                // lowering converting each literal once. Otherwise the
+                // literals whose conversion differs between members are
+                // kept `Int` (`int_literals`) and every member is checked
+                // again: a member's overload may change under that and
+                // convert another literal, which the next pass compares.
+                // It ends: each further pass keeps at least one more
+                // literal of the call `Int`, a literal kept `Int` converts
+                // in no member (one too large for an `Int` is an `Integer`
+                // in every member), and the call has finitely many.
+                let mut pinned: Vec<NodeId> = Vec::new();
+                let mut seen: rustc_hash::FxHashSet<NodeId> = Default::default();
+                let mut pass = 0usize;
+                loop {
                     let mut ends: Option<Snapshot> = None;
-                    let mut assigned2: Option<HashSet<String>> = None;
-                    unreachable.clear();
-                    for m in &members {
-                        self.restore_member(&member_state);
+                    for (i, m) in members.iter().enumerate() {
+                        if i > 0 || pass > 0 {
+                            self.restore_member(&member_state);
+                        }
                         let warned = self.diagnostics.len();
                         if let (Some(k), Some(saved)) = (&bang, &bang_saved) {
                             self.narrow_subject(k, saved.clone());
@@ -15242,7 +15183,7 @@ impl Checker {
                         }
                         ends = Some(self.snapshot());
                         let here = self.env.assigned_fields.clone();
-                        assigned2 = Some(match assigned2.take() {
+                        assigned = Some(match assigned.take() {
                             Some(a) => a.intersection(&here).cloned().collect(),
                             None => here,
                         });
@@ -15255,12 +15196,85 @@ impl Checker {
                             _ => None,
                         });
                         result = self.join(&result, &t);
+                        // (Not a lazily checked body's, first checked during
+                        // this member: kept whatever the members say, #1433.)
+                        let mut floats = std::mem::take(&mut self.out.float_literals);
+                        floats.retain(|id| !self.lazy_literals.contains(id));
+                        let mut integers = std::mem::take(&mut self.out.integer_literals);
+                        integers.retain(|id| !self.lazy_literals.contains(id));
+                        per_member.push((floats, integers));
                         member_symbols.push(self.take_member_symbols(&mut lazy_symbols, failed));
                     }
-                    for id in added {
-                        self.int_literals.remove(&id);
+                    if per_member.windows(2).all(|w| w[0] == w[1]) {
+                        break;
                     }
-                    assigned = assigned2;
+                    // (The literals some member converts and another does
+                    // not, or not alike.)
+                    let differ: Vec<NodeId> = (per_member.iter())
+                        .flat_map(|(f, i)| f.iter().chain(i))
+                        .copied()
+                        .collect::<rustc_hash::FxHashSet<NodeId>>()
+                        .into_iter()
+                        .filter(|id| {
+                            let kind =
+                                |(f, i): &(
+                                    rustc_hash::FxHashSet<NodeId>,
+                                    rustc_hash::FxHashSet<NodeId>,
+                                )| (f.contains(id), i.contains(id));
+                            let first = kind(&per_member[0]);
+                            per_member.iter().any(|e| kind(e) != first)
+                        })
+                        .collect();
+                    seen.extend(differ.iter().copied());
+                    let before = pinned.len();
+                    pinned.extend(
+                        differ
+                            .into_iter()
+                            .filter(|id| self.int_literals.insert(*id)),
+                    );
+                    pass += 1;
+                    debug_assert!(pass <= seen.len() + 1, "union call passes: {pass}");
+                    self.truncate_diagnostics(ndiag);
+                    self.discard_tables(ndiag_tables);
+                    result = Type::Nothing;
+                    targets.clear();
+                    uses.clear();
+                    falls.clear();
+                    member_symbols.clear();
+                    self.out.symbol_variants.clear();
+                    assigned = None;
+                    unreachable.clear();
+                    per_member.clear();
+                    // (No literal left to keep `Int`: never, by the
+                    // argument above; refused rather than lowered with a
+                    // member's conversion.)
+                    if pinned.len() == before {
+                        debug_assert!(
+                            false,
+                            "union call: a disagreement with nothing to keep `Int`"
+                        );
+                        self.error(
+                            "the members of this union convert an integer literal differently: give it one type first".to_string(),
+                            expr.span,
+                        );
+                        break;
+                    }
+                }
+                self.out.float_literals = saved_floats;
+                self.out.integer_literals = saved_integers;
+                for &(id, float) in &self.lazy_literals_order[lazy_mark..] {
+                    if float {
+                        self.out.float_literals.insert(id);
+                    } else {
+                        self.out.integer_literals.insert(id);
+                    }
+                }
+                if let Some((floats, integers)) = per_member.pop() {
+                    self.out.float_literals.extend(floats);
+                    self.out.integer_literals.extend(integers);
+                }
+                for id in pinned {
+                    self.int_literals.remove(&id);
                 }
                 if let Some(a) = assigned {
                     self.env.assigned_fields = a;
