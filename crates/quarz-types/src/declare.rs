@@ -3636,6 +3636,84 @@ impl<'ast> Declarer<'ast> {
                 }
                 (Some(_), None) => format!("`{include}` makes `{by}` replace `{replaced}`"),
             };
+            // (#1445, decided 2026-12-09, option (3): the same parameters
+            // once renamed in order, another number of own type
+            // parameters, and no pair.)
+            // (#1445, decided 2026-12-09, (C): another number of own type
+            // parameters, no pair, and `by` takes every call of `replaced`
+            // for some arguments of its own.)
+            if let Some((sigma, sure)) = &p.other_count {
+                // (With its own type parameters: they are what differs.)
+                let shown = |w: &World, m: MethodId| {
+                    let mi = w.method(m);
+                    let sep = if mi.singleton { "." } else { "#" };
+                    let sig = w.method_signature(mi);
+                    let tps: Vec<&str> = mi.type_params.iter().map(|tp| tp.name.as_str()).collect();
+                    let sig = match sig.strip_prefix(mi.name.as_str()) {
+                        Some(rest) if !tps.is_empty() => {
+                            format!("{}[{}]{rest}", mi.name, tps.join(", "))
+                        }
+                        _ => sig,
+                    };
+                    format!("{}{sep}{sig}", w.class(mi.owner).name)
+                };
+                let short = |w: &World, m: MethodId| {
+                    let mi = w.method(m);
+                    let sep = if mi.singleton { "." } else { "#" };
+                    format!("{}{sep}{}", w.class(mi.owner).name, mi.name)
+                };
+                let (bi, ri) = (w.method(p.by), w.method(p.replaced));
+                let with = if sigma.is_empty() {
+                    String::new()
+                } else {
+                    let names: Vec<String> = sigma
+                        .iter()
+                        .map(|(name, t)| format!("{name} = {}", w.type_name(t)))
+                        .collect();
+                    format!(" (with {})", names.join(", "))
+                };
+                // (Unsure: the solver did not establish it, and refuses.)
+                let (takes, cannot) = if *sure {
+                    ("takes", "")
+                } else {
+                    ("may take", " (this check cannot tell otherwise)")
+                };
+                let (by, replaced) = (shown(w, p.by), shown(w, p.replaced));
+                let lead = match (&site, &header) {
+                    (None, _) => format!(
+                        "`{by}` {takes} every call of `{replaced}`, which `{class}` inherits{with}{cannot},"
+                    ),
+                    (Some(_), Some(h)) if elsewhere => format!(
+                        "`{by}` {takes} every call of `{replaced}`, which `{class}` inherits through `{h}`'s `{include}`{with}{cannot},"
+                    ),
+                    (Some(_), header) => {
+                        let (brought, other) = if w.method(p.by).owner == id {
+                            (p.replaced, p.by)
+                        } else {
+                            (p.by, p.replaced)
+                        };
+                        let what = match header {
+                            Some(h) => format!("`{h}`'s `{include}`"),
+                            None => format!("`{include}`"),
+                        };
+                        format!(
+                            "{what} brings `{}` beside `{}`, and `{}` {takes} every call of `{}`{with}{cannot},",
+                            shown(w, brought),
+                            shown(w, other),
+                            short(w, p.by),
+                            short(w, p.replaced),
+                        )
+                    }
+                };
+                let message = format!(
+                    "{lead} but has another number of type parameters ({}, where it has {}), so it does not override it: a call on a `{class}` would run one or the other by the type it is called through. Give them as many type parameters, or one of them another name",
+                    bi.type_params.len(),
+                    ri.type_params.len(),
+                );
+                self.diagnostics
+                    .push((file, Diagnostic::error(message, span)));
+                continue;
+            }
             let params: Vec<String> = w
                 .class(id)
                 .type_params

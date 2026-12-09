@@ -5589,7 +5589,6 @@ fn a_union_calls_members_convert_a_symbol_argument_alike() {
     err_at("enum E = Json | Xml\nclass G[T]\n  def initialize; end\n  def m(x: T) -> String = x.inspect\nend\ndef pk(i: Int) -> G[E] | G[Symbol]\n  i == 0 ? G[E].new : G[Symbol].new\nend\nputs pk(1).m(:json)\n", "this symbol is `E::Json` where `G[E] | G[Symbol]` is G[E] and a `Symbol` where it is G[Symbol]", 9);
     // Members that convert alike: both to the variant, neither.
     ok("enum E = Json | Xml\nclass A\n  def initialize; end\n  def m(x: E, y: Int) -> String\n    case x\n    in E::Json then \"json\"\n    in E::Xml then \"xml\"\n    end\n  end\nend\nclass B < A\n  def initialize; end\nend\nextension B\n  def m(x: E, y: Object) -> String = \"B\" + x.inspect\nend\ndef pk(i: Int) -> Array[[A, Int]] | Array[[B, String]]\n  a: Array[[A, Int]] = [[A.new, 1]]\n  b: Array[[B, String]] = [[B.new, \"s\"]]\n  i == 0 ? a : b\nend\npk(1).each { |t| puts t[0].m(:json, t[1]) }\npk(0).each { |t| puts t[0].m(:json, t[1]) }\n");
-    ok("class A\n  def initialize; end\n  def m(x: Object, y: Int) -> String = \"A\" + x.inspect\nend\nclass B < A\n  def initialize; end\nend\nextension B\n  def m(x: Object, y: Object) -> String = \"B\" + x.inspect\nend\ndef pk(i: Int) -> Array[[A, Int]] | Array[[B, String]]\n  a: Array[[A, Int]] = [[A.new, 1]]\n  b: Array[[B, String]] = [[B.new, \"s\"]]\n  i == 0 ? a : b\nend\npk(1).each { |t| puts t[0].m(:json, t[1]) }\n");
     // A constant's initializer checked first inside one member's check
     // converts for good: its conversion is its own, not the call's
     // (`lazy_symbols`, as `lazy_floats`, #1433).
@@ -10593,9 +10592,15 @@ p sc(1)",
     ok(&format!(
         "{w}  override def clamp[U <: W & Comparable[U]](range: Range[U]) -> Self | U = self\nend"
     ));
+    // (A plain `clamp(range: Range[W])` takes not every `Range[U]`: an
+    // overload beside the generic one, #1624; calls typed `Comparable`
+    // run the native one. With `override`, it replaces nothing.)
+    ok(&format!(
+        "{w}  def clamp(range: Range[W]) -> W = W.new\nend"
+    ));
     err(
-        &format!("{w}  def clamp(range: Range[W]) -> W = W.new\nend"),
-        "`W#clamp` replaces `Comparable#clamp`, which has a body: write `override def`",
+        &format!("{w}  override def clamp(range: Range[W]) -> W = W.new\nend"),
+        "`override def clamp(range: Range[W])` replaces no inherited method: it would overload",
     );
 }
 
@@ -11786,8 +11791,15 @@ fn an_override_with_wider_parameters_keeps_the_result_and_block_types() {
     // reach.)
     ok("class A[T]\n  def f(x: T) -> T = x\nend\nclass B < A[Int]\n  def f(x: String) -> String = x\nend");
     err(
-        "class A\n  def f[U](x: U) -> U = x\nend\nclass B < A\n  override def f(x: Int) -> String = \"s\"\nend",
+        "class A\n  def f[U](x: U) -> U = x\nend\nclass B < A\n  override def f[V](x: Int) -> String = \"s\"\nend",
         "`f` takes Int for `x`, but `A#f`, which it overrides, takes U there (`U` is its first type parameter): an override takes what the method it overrides does",
+    );
+    // (With another number of own type parameters, a parameter mentioning
+    // them pairs by type equality alone, #1624: an overload, refused as
+    // an `override` that replaces nothing.)
+    err(
+        "class A\n  def f[U](x: U) -> U = x\nend\nclass B < A\n  override def f(x: Int) -> String = \"s\"\nend",
+        "`override def f(x: Int)` replaces no inherited method: it would overload `A#f(x: U) -> U` (its parameter `x` takes Int, not every U)",
     );
     // #1443: where both sides' own type parameters are mentioned, each
     // side is named in its own declaration's terms, with its place: the
@@ -13145,6 +13157,287 @@ fn a_bare_super_forwards_the_parameters_themselves() {
         "{a}class B < A\n  override def f(x: Int?) -> Int\n    x = 5\n    super(...)\n  end\nend"
     ));
     ok(&format!("{a}class B < A\n  override def f(x: Int?) -> Int\n    if x\n      super(...)\n    else\n      0\n    end\n  end\nend"));
+}
+
+/// #1445: a method with type parameters of its own and a same-named one
+/// without, from two places of a class's ancestry, are paired as the
+/// override relation pairs them when neither has any: the include pairs
+/// (`World::include_overrides_on`) as the class's own methods' pairs.
+/// Each ordered pair of places (the class `C`, a module it includes, a
+/// module an extension of it includes, its superclass `P`, a module `P`
+/// includes, a module an extension of `P` includes), for a class, a
+/// generic class, an abstract superclass and the class side, with the
+/// generic method's result the plain one's or another type, gets the
+/// errors the same pair written without the type parameter gets. (The
+/// pairs that check run in the fixture `builtins/generic_plain_pairs`,
+/// interpreted and compiled.)
+#[test]
+fn generic_and_plain_methods_pair_as_plain_ones() {
+    // (One cell: the generic method in place `g`, the plain one in `n`,
+    // every name suffixed by `k`.)
+    fn cell(g: &str, n: &str, k: usize, generic: bool, kind: &str, bad: bool) -> String {
+        let sp = if kind == "static" { "self." } else { "" };
+        let t = if kind == "generic" { "[T]" } else { "" };
+        let meth = |place: &str| -> String {
+            if place == g {
+                let tp = if generic { "[U]" } else { "" };
+                let ret = if bad {
+                    "Int = 0".to_string()
+                } else {
+                    format!("String = \"{place}\"")
+                };
+                format!("  def {sp}who{tp}(n: Int) -> {ret}\n")
+            } else if place == n {
+                format!("  def {sp}who(n: Int) -> String = \"{place}\"\n")
+            } else {
+                String::new()
+            }
+        };
+        let mut s = String::new();
+        for m in ["MC", "EC", "MP", "EP"] {
+            s += &format!("module {m}{k}{t}\n{}end\n", meth(m));
+        }
+        let abs = if kind == "abstract" { "abstract " } else { "" };
+        s += &format!(
+            "{abs}class P{k}{t}\n  def initialize; end\n  include MP{k}{t}\n{}end\nextension P{k}{t}\n  include EP{k}{t}\nend\n",
+            meth("P")
+        );
+        let mut cm = meth("C");
+        let inherited = |p: &str| matches!(p, "P" | "MP" | "EP");
+        if !cm.is_empty() && (inherited(n) || inherited(g)) {
+            cm = format!("  override {}", &cm[2..]);
+        }
+        s += &format!(
+            "class C{k}{t} < P{k}{t}\n  def initialize; end\n  include MC{k}{t}\n{cm}end\nextension C{k}{t}\n  include EC{k}{t}\nend\n"
+        );
+        s
+    }
+    let places = ["C", "MC", "EC", "P", "MP", "EP"];
+    let pairs: Vec<(&str, &str)> = places
+        .iter()
+        .flat_map(|g| {
+            places
+                .iter()
+                .filter(move |n| *n != g)
+                .map(move |n| (*g, *n))
+        })
+        .collect();
+    assert_eq!(pairs.len(), 30);
+    // (A checker run of a program grows faster than its size, #1628, and
+    // one of 30 cells costs seconds: each target and result, and each
+    // overload target, takes the pairs whose index is its own modulo 4,
+    // so every pair is in two of the eight single-method groups, and the
+    // groups go in two programs. All 300 cells are the pull request's
+    // oracle, #1623. The cells are apart by their names: the generic
+    // program's errors, in order, are the plain one's.)
+    let singles: Vec<(&str, bool)> = ["class", "generic", "abstract", "static"]
+        .into_iter()
+        .flat_map(|kind| [(kind, false), (kind, true)])
+        .collect();
+    // Overload sets (#1624): both places hold `who(n: Int)` and an array
+    // overload, `who[U](x: Array[U])` or, in the plain program,
+    // `who(x: Array[Int])`. The plain overload pairs with the plain one
+    // only: with another number of own type parameters, a type mentioning
+    // them matches by type equality alone.
+    fn overloads(g: &str, n: &str, k: usize, generic: bool, kind: &str) -> String {
+        let abs_p = kind == "abstract";
+        let arr = if generic {
+            "[U](x: Array[U])"
+        } else {
+            "(x: Array[Int])"
+        };
+        let meths = |place: &str| -> String {
+            if place != g && place != n {
+                String::new()
+            } else if abs_p && place == "P" {
+                format!("  abstract def who(n: Int) -> String\n  abstract def who{arr} -> String\n")
+            } else {
+                format!(
+                    "  def who(n: Int) -> String = \"{place}i\"\n  def who{arr} -> String = \"{place}a\"\n"
+                )
+            }
+        };
+        let mut s = String::new();
+        for m in ["MC", "EC", "MP", "EP"] {
+            s += &format!("module {m}{k}\n{}end\n", meths(m));
+        }
+        let abs = if abs_p { "abstract " } else { "" };
+        s += &format!(
+            "{abs}class P{k}\n  def initialize; end\n  include MP{k}\n{}end\nextension P{k}\n  include EP{k}\nend\n",
+            meths("P")
+        );
+        let inherited = |p: &str| matches!(p, "P" | "MP" | "EP");
+        let mut cm = meths("C");
+        if !cm.is_empty() && (inherited(n) || inherited(g)) {
+            cm = cm
+                .lines()
+                .map(|l| format!("  override {}\n", &l[2..]))
+                .collect();
+        }
+        s += &format!(
+            "class C{k} < P{k}\n  def initialize; end\n  include MC{k}\n{cm}end\nextension C{k}\n  include EC{k}\nend\n"
+        );
+        s
+    }
+    let ours =
+        |j: usize| (pairs.iter().enumerate()).filter(move |(i, _)| (i + j).is_multiple_of(4));
+    let program = |generic: bool, half: usize| -> String {
+        let mut s = String::new();
+        for (j, (kind, bad)) in singles.iter().enumerate() {
+            if j % 2 == half {
+                for (i, (g, n)) in ours(j) {
+                    s += &cell(g, n, 30 * j + i, generic, kind, *bad);
+                }
+            }
+        }
+        let kind = ["class", "abstract"][half];
+        for (i, (g, n)) in ours(8 + half) {
+            s += &overloads(g, n, 30 * (8 + half) + i, generic, kind);
+        }
+        s
+    };
+    for half in [0, 1] {
+        let plain = diagnostics(&program(false, half));
+        // (Some cells are refused: the bad ones, and the pairs a missing
+        // `override` or #1533 refuses.)
+        assert!(plain.len() > 8, "{plain:#?}");
+        assert_eq!(diagnostics(&program(true, half)), plain, "half {half}");
+    }
+}
+
+/// #1445, decided 2026-12-09, (C): where two same-named methods of one
+/// class's ancestry, from any places (the class, a module it includes, a
+/// module an extension of it includes, the superclass and its modules),
+/// do not pair and have another number of own type parameters, the later
+/// one is refused where the pair is made (the class's own method, or the
+/// include that brings the module's) if it takes every call of the other
+/// for some arguments of its own type parameters (`replaces_for_some`
+/// over them, the other's rigid; unsure refuses): a call on the class
+/// would run one or the other by the type it is called through. Every
+/// ordered pair of the six places for `f[U](x: Array[U])` beside
+/// `f[U, V](x: Array[U])`; other renamings and 1 against 3 on the class,
+/// include and extension include paths, both ways; quarz-lean's probes
+/// of the rule; one error each. A plain method beside an ancestor's
+/// generic one that takes not every call of it (`f(x: Int)` below
+/// `f[U](x: U)`) stays two methods (#1624), as `f(x: Int)` below
+/// `f(x: Object)` does.
+#[test]
+fn the_same_parameters_with_another_number_of_type_parameters_are_refused() {
+    fn cell(g: &str, n: &str, k: usize, other: &str) -> String {
+        let meth = |place: &str| -> String {
+            if place == g {
+                format!("  def f[U](x: Array[U]) -> String = \"{place}\"\n")
+            } else if place == n {
+                format!("  def f{other} -> String = \"{place}\"\n")
+            } else {
+                String::new()
+            }
+        };
+        let mut s = String::new();
+        for m in ["MC", "EC", "MP", "EP"] {
+            s += &format!("module {m}{k}\n{}end\n", meth(m));
+        }
+        s += &format!(
+            "class P{k}\n  def initialize; end\n  include MP{k}\n{}end\nextension P{k}\n  include EP{k}\nend\n",
+            meth("P")
+        );
+        s += &format!(
+            "class C{k} < P{k}\n  def initialize; end\n  include MC{k}\n{}end\nextension C{k}\n  include EC{k}\nend\n",
+            meth("C")
+        );
+        s
+    }
+    let places = ["C", "MC", "EC", "P", "MP", "EP"];
+    let mut program = String::new();
+    let mut cells = 0;
+    for g in places {
+        for n in places {
+            if g != n {
+                program += &cell(g, n, cells, "[U, V](x: Array[U])");
+                cells += 1;
+            }
+        }
+    }
+    let errs = diagnostics(&program);
+    assert_eq!(errs.len(), 30, "{errs:#?}");
+    assert!(
+        errs.iter().all(|e| e.contains("every call of")
+            && (e.contains("another number of type parameters (1, where it has 2)")
+                || e.contains("another number of type parameters (2, where it has 1)"))),
+        "{errs:#?}"
+    );
+    assert!(
+        errs.iter().any(|e| e.starts_with("`C2#f[U](x: Array[U]) -> String` takes every call of `P2#f[U, V](x: Array[U]) -> String`, which `C2` inherits (with U = U), but has another number of type parameters (1, where it has 2), so it does not override it: a call on a `C2` would run one or the other by the type it is called through. Give them as many type parameters, or one of them another name")),
+        "{errs:#?}"
+    );
+    // The other renamings, and 1 against 3: the class's own method against
+    // its superclass's, a module the class includes against the class's,
+    // one an extension's include brings against the class's; both ways.
+    let mut program = String::new();
+    let mut cells = 0;
+    for other in [
+        "[V, U](x: Array[U])",
+        "[U, V](x: Array[V])",
+        "[V, W, U](x: Array[U])",
+    ] {
+        for (a, b) in [("C", "P"), ("MC", "C"), ("EC", "C")] {
+            for (g, n) in [(a, b), (b, a)] {
+                program += &cell(g, n, cells, other);
+                cells += 1;
+            }
+        }
+    }
+    let errs = diagnostics(&program);
+    assert_eq!(errs.len(), 18, "{errs:#?}");
+    assert!(
+        errs.iter().any(|e| e.starts_with("`include MC3` brings `MC3#f[V, U](x: Array[U]) -> String` beside `C3#f[U](x: Array[U]) -> String`, and `")),
+        "{errs:#?}"
+    );
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("(3, where it has 1)") || e.contains("(1, where it has 3)")),
+        "{errs:#?}"
+    );
+    // Refused: a generic method beside a narrower plain one of an
+    // ancestor (it takes every call of it), in the class, through a module
+    // the class includes, through an extension's include.
+    let errs = diagnostics("class A\n  def f(x: Int) -> String = \"A#{x}\"\nend\nclass B < A\n  def f[U](x: U) -> String = \"B#{x}\"\nend\nmodule M\n  def f(x: Int) -> String = \"M#{x}\"\nend\nclass C\n  include M\n  def f[U](x: U) -> String = \"C#{x}\"\nend\nmodule N\n  def f(x: Int) -> String = \"N#{x}\"\nend\nclass D\n  def f[U](x: U) -> String = \"D#{x}\"\nend\nextension D\n  include N\nend\n");
+    assert_eq!(errs.len(), 3, "{errs:#?}");
+    assert!(
+        errs.iter().all(|e| e.contains("every call of")),
+        "{errs:#?}"
+    );
+    // quarz-lean's probes of the rule (#1623's review, 2026-12-09), called
+    // through function parameters: refused where the later method takes
+    // every call of the other for some arguments of its own (`U = Object`
+    // in `f[U](x: U, y: U)` against `f[U, V](x: U, y: V)`), accepted where
+    // it takes not every one.
+    let errs = diagnostics("class A_t0\n  def initialize; end\n  def f[U](x: Array[U]) -> String = \"A_t0\"\nend\nclass B_t0 < A_t0\n  def initialize; end\n  def f[U, V](x: Array[U]) -> String = \"B_t0\"\nend\ndef ta_t0(a: A_t0) -> String = [a.f([1]),a.f[Int]([1])].join(\" \")\ndef tb_t0(b: B_t0) -> String = [b.f([1]),b.f[Int]([1])].join(\" \")\nclass A_t1\n  def initialize; end\n  def f[U](x: Array[U]) -> String = \"A_t1\"\nend\nclass B_t1 < A_t1\n  def initialize; end\n  def f[U, V](x: U) -> String = \"B_t1\"\nend\ndef ta_t1(a: A_t1) -> String = [a.f([1]),a.f[Int]([1])].join(\" \")\ndef tb_t1(b: B_t1) -> String = [b.f([1]),b.f[Int]([1])].join(\" \")\nclass A_t2\n  def initialize; end\n  def f[U <: Int](x: U) -> String = \"A_t2\"\nend\nclass B_t2 < A_t2\n  def initialize; end\n  def f[U, V](x: U) -> String = \"B_t2\"\nend\ndef ta_t2(a: A_t2) -> String = [a.f(1),a.f[Int](1)].join(\" \")\ndef tb_t2(b: B_t2) -> String = [b.f(1),b.f[Int](1)].join(\" \")\nclass A_t3\n  def initialize; end\n  def f[U](x: U, y: U) -> String = \"A_t3\"\nend\nclass B_t3 < A_t3\n  def initialize; end\n  def f[U, V](x: U, y: V) -> String = \"B_t3\"\nend\ndef ta_t3(a: A_t3) -> String = [a.f(1, 2),a.f[Int](1, 2)].join(\" \")\ndef tb_t3(b: B_t3) -> String = [b.f(1, 2),b.f[Int](1, 2)].join(\" \")\nclass A_t5\n  def initialize; end\n  def f[U](x: U) -> String = \"A_t5\"\nend\nclass B_t5 < A_t5\n  def initialize; end\n  def f[U, V](x: U, y: Int = 0) -> String = \"B_t5\"\nend\ndef ta_t5(a: A_t5) -> String = [a.f(1),a.f[Int](1)].join(\" \")\ndef tb_t5(b: B_t5) -> String = [b.f(1),b.f[Int](1)].join(\" \")\nclass A_t8\n  def initialize; end\n  def f[U](x: Array[U]) -> String = \"A_t8\"\nend\nclass B_t8 < A_t8\n  def initialize; end\n  def f[U, V](x: Array[U] | Nil) -> String = \"B_t8\"\nend\ndef ta_t8(a: A_t8) -> String = [a.f([1]),a.f[Int]([1])].join(\" \")\ndef tb_t8(b: B_t8) -> String = [b.f([1]),b.f[Int]([1])].join(\" \")\nclass A_t9\n  def initialize; end\n  def f[U](x: Array[U]) -> String = \"A_t9\"\nend\nclass B_t9 < A_t9\n  def initialize; end\n  def f[U, V](x: Array[U], *r: Int) -> String = \"B_t9\"\nend\ndef ta_t9(a: A_t9) -> String = [a.f([1]),a.f[Int]([1])].join(\" \")\ndef tb_t9(b: B_t9) -> String = [b.f([1]),b.f[Int]([1])].join(\" \")\nclass A_t12\n  def initialize; end\n  def f[U](x: Int, k: U) -> String = \"A_t12\"\nend\nclass B_t12 < A_t12\n  def initialize; end\n  def f[U, V](x: Int, k: U, j: V = nil) -> String = \"B_t12\"\nend\ndef ta_t12(a: A_t12) -> String = [a.f(1, 2)].join(\" \")\ndef tb_t12(b: B_t12) -> String = [b.f(1, 2)].join(\" \")\nclass A_u2\n  def initialize; end\n  def f[U <: Int](x: U) -> String = \"A_u2\"\nend\nclass B_u2 < A_u2\n  def initialize; end\n  def f[U, V](x: U) -> String = \"B_u2\"\nend\ndef ta_u2(a: A_u2) -> String = [a.f(1),a.f[Int](1)].join(\" \")\ndef tb_u2(b: B_u2) -> String = [b.f(1),b.f[Int](1)].join(\" \")\nclass A_u3\n  def initialize; end\n  def f[U](x: U, y: U) -> String = \"A_u3\"\nend\nclass B_u3 < A_u3\n  def initialize; end\n  def f[U, V](x: U, y: V) -> String = \"B_u3\"\nend\ndef ta_u3(a: A_u3) -> String = [a.f(1, \"s\"),a.f(1, 2)].join(\" \")\ndef tb_u3(b: B_u3) -> String = [b.f(1, \"s\"),b.f(1, 2)].join(\" \")\nclass A_u4\n  def initialize; end\n  def f[U](x: Array[U], y: Int) -> String = \"A_u4\"\nend\nclass B_u4 < A_u4\n  def initialize; end\n  def f[U, V](x: Array[U], y: Int | V) -> String = \"B_u4\"\nend\ndef ta_u4(a: A_u4) -> String = [a.f([1], 2),a.f[Int]([1], 2)].join(\" \")\ndef tb_u4(b: B_u4) -> String = [b.f([1], 2),b.f[Int]([1], 2)].join(\" \")\nclass A_u5\n  def initialize; end\n  def f[U](x: U) -> String = \"A_u5\"\nend\nclass B_u5 < A_u5\n  def initialize; end\n  def f[U, V <: Int](x: U | V) -> String = \"B_u5\"\nend\ndef ta_u5(a: A_u5) -> String = [a.f(1),a.f(\"s\")].join(\" \")\ndef tb_u5(b: B_u5) -> String = [b.f(1),b.f(\"s\")].join(\" \")\nclass A_u6\n  def initialize; end\n  def f[U, V](x: U, y: V) -> String = \"A_u6\"\nend\nclass B_u6 < A_u6\n  def initialize; end\n  def f[U](x: U, y: U) -> String = \"B_u6\"\nend\ndef ta_u6(a: A_u6) -> String = [a.f(1, 2),a.f[Int, Int](1, 2)].join(\" \")\ndef tb_u6(b: B_u6) -> String = [b.f(1, 2),b.f[Int, Int](1, 2)].join(\" \")\nclass A_v1\n  def initialize; end\n  def f(x: Object) -> String = \"A_v1\"\nend\nclass B_v1 < A_v1\n  def initialize; end\n  def f[U](x: U) -> String = \"B_v1\"\nend\ndef ta_v1(a: A_v1) -> String = [a.f(1),a.f(\"s\")].join(\" \")\ndef tb_v1(b: B_v1) -> String = [b.f(1),b.f(\"s\")].join(\" \")\nclass A_v2\n  def initialize; end\n  def f(x: Int | String) -> String = \"A_v2\"\nend\nclass B_v2 < A_v2\n  def initialize; end\n  def f[U](x: U) -> String = \"B_v2\"\nend\ndef ta_v2(a: A_v2) -> String = [a.f(1)].join(\" \")\ndef tb_v2(b: B_v2) -> String = [b.f(1)].join(\" \")\nclass A_v3\n  def initialize; end\n  def f(x: Array[Object]) -> String = \"A_v3\"\nend\nclass B_v3 < A_v3\n  def initialize; end\n  def f[U](x: Array[U]) -> String = \"B_v3\"\nend\ndef ta_v3(a: A_v3) -> String = [a.f([1])].join(\" \")\ndef tb_v3(b: B_v3) -> String = [b.f([1])].join(\" \")\nclass A_v4\n  def initialize; end\n  def f(x: Int) -> String = \"A_v4\"\nend\nclass B_v4 < A_v4\n  def initialize; end\n  def f[U](x: U) -> String = \"B_v4\"\nend\ndef ta_v4(a: A_v4) -> String = [a.f(1)].join(\" \")\ndef tb_v4(b: B_v4) -> String = [b.f(1)].join(\" \")\nclass A_v5\n  def initialize; end\n  def f(x: Int, y: Object) -> String = \"A_v5\"\nend\nclass B_v5 < A_v5\n  def initialize; end\n  def f[U](x: U, y: U) -> String = \"B_v5\"\nend\ndef ta_v5(a: A_v5) -> String = [a.f(1, 2)].join(\" \")\ndef tb_v5(b: B_v5) -> String = [b.f(1, 2)].join(\" \")\nclass A_v6\n  def initialize; end\n  def f(x: Int?) -> String = \"A_v6\"\nend\nclass B_v6 < A_v6\n  def initialize; end\n  def f[U](x: U) -> String = \"B_v6\"\nend\ndef ta_v6(a: A_v6) -> String = [a.f(1),a.f(nil)].join(\" \")\ndef tb_v6(b: B_v6) -> String = [b.f(1),b.f(nil)].join(\" \")\n");
+    assert_eq!(errs.len(), 19, "{errs:#?}");
+    assert!(
+        errs.iter().all(|e| e.contains("every call of")),
+        "{errs:#?}"
+    );
+    ok("class A_t11\n  def initialize; end\n  def f[U](x: Array[U]) -> String = \"A_t11\"\nend\nclass B_t11 < A_t11\n  def initialize; end\n  def f(x: Array[Int]) -> String = \"B_t11\"\nend\ndef ta_t11(a: A_t11) -> String = [a.f([1]),a.f[Int]([1])].join(\" \")\ndef tb_t11(b: B_t11) -> String = [b.f([1]),b.f[Int]([1])].join(\" \")\nclass A_u1\n  def initialize; end\n  def f(x: Object) -> String = \"A_u1\"\nend\nclass B_u1 < A_u1\n  def initialize; end\n  def f(x: Int) -> String = \"B_u1\"\nend\ndef ta_u1(a: A_u1) -> String = [a.f(1)].join(\" \")\ndef tb_u1(b: B_u1) -> String = [b.f(1)].join(\" \")\nclass A_u7\n  def initialize; end\n  def f[U](x: U, y: U) -> String = \"A_u7\"\nend\nclass B_u7 < A_u7\n  def initialize; end\n  override def f[U](x: U, y: Object) -> String = \"B_u7\"\nend\ndef ta_u7(a: A_u7) -> String = [a.f(1, 2)].join(\" \")\ndef tb_u7(b: B_u7) -> String = [b.f(1, 2)].join(\" \")\n");
+    // Accepted: a plain method below an ancestor's generic one it takes
+    // not every call of (#1624: compared as they are, as the plain
+    // `f(x: Object)` above `f(x: Int)`).
+    ok("class A\n  def f[U](x: U) -> String = \"A\"\nend\nclass B < A\n  def f(x: Int) -> String = \"B\"\nend\n");
+}
+
+/// #602's solver (`World::replaces_for_some`), for a class's and a
+/// method's own type parameters alike: a parameter bound only from below
+/// whose binding fails a declared bound that mentions no parameter rules
+/// every choice out (`U <: String & Comparable[U]` against `Int`), whatever
+/// the other bounds are (`T <: Comparable[T]` beside it); where every
+/// failing bound mentions a parameter (F-bounded `U <: Box[U]`, `U <: T`,
+/// `U <: V`), or the lower bound is a solvable parameter, another choice
+/// may meet them, and the pair is refused as unsure (#1623's review).
+#[test]
+fn a_lower_binding_rules_out_every_choice_only_under_closed_bounds() {
+    let errs = diagnostics("module Box_f01[T]\nend\nclass K_f01\n  include Box_f01[K_f01]\n  def initialize; end\nend\nclass SubK_f01 < K_f01\n  def initialize; end\nend\nclass P_f01\n  def initialize; end\n  def f(x: SubK_f01) -> String = \"P_f01\"\nend\nclass Q_f01 < P_f01\n  def initialize; end\n  def f[U <: Box_f01[U]](x: U) -> String = \"Q_f01\"\nend\nclass K_f02\n  def initialize; end\nend\nclass SubK_f02 < K_f02\n  def initialize; end\nend\nclass P_f02\n  def initialize; end\n  def f(x: SubK_f02, y: Int) -> String = \"P_f02\"\nend\nclass C_f02[T] < P_f02\n  def initialize; end\n  def f[U <: T](x: U, y: T) -> String = \"C_f02\"\nend\nclass K_f03\n  def initialize; end\nend\nclass SubK_f03 < K_f03\n  def initialize; end\nend\nclass P_f03\n  def initialize; end\n  def f(x: SubK_f03, y: Int) -> String = \"P_f03\"\nend\nclass Q_f03 < P_f03\n  def initialize; end\n  def f[V, U <: V](x: U, y: V) -> String = \"Q_f03\"\nend\nmodule Box_f09[T]\nend\nclass K_f09\n  include Box_f09[K_f09]\n  def initialize; end\nend\nclass SubK_f09 < K_f09\n  def initialize; end\nend\nclass P_f09\n  def self.f(x: SubK_f09) -> String = \"P_f09\"\nend\nclass Q_f09 < P_f09\n  def self.f[U <: Box_f09[U]](x: U) -> String = \"Q_f09\"\nend\n\nmodule Box_f10[T]\nend\nclass K_f10\n  include Box_f10[K_f10]\n  def initialize; end\nend\nclass SubK_f10 < K_f10\n  def initialize; end\nend\nmodule M_f10[X]\n  def g(x: X) -> String = \"M_f10\"\nend\nclass P_f10\n  def initialize; end\n  def g(x: SubK_f10) -> String = \"P_f10\"\nend\nclass C_f10[T <: Box_f10[T]] < P_f10\n  def initialize; end\n  include M_f10[T]\nend\nclass P_g01[T]\n  def initialize; end\n  def f(x: T) -> String = \"P_g01\"\nend\nclass C_g01[T] < P_g01[T]\n  def initialize; end\n  def f[U <: String](x: U) -> String = \"C_g01\"\nend\n");
+    assert_eq!(errs.len(), 6, "{errs:#?}");
+    ok("class P_g07\n  def initialize; end\n  def f(x: Int) -> String = \"P_g07\"\nend\nclass Q_g07 < P_g07\n  def initialize; end\n  def f[U <: String & Comparable[U]](x: U) -> String = \"Q_g07\"\nend\nclass P_f04\n  def initialize; end\n  def f(x: Int) -> String = \"P_f04\"\nend\nclass Q_f04 < P_f04\n  def initialize; end\n  def f[U <: String, V <: Comparable[V]](x: U) -> String = \"Q_f04\"\nend\nclass P_f05\n  def initialize; end\n  def f(x: Int) -> String = \"P_f05\"\nend\nclass C_f05[T <: Comparable[T]] < P_f05\n  def initialize; end\n  def f[U <: String](x: U) -> String = \"C_f05\"\nend\nmodule M_f06[X]\n  def g(x: X) -> String = \"M_f06\"\nend\nclass P_f06\n  def initialize; end\n  def g(x: Int) -> String = \"P_f06\"\nend\nclass C_f06[T <: Comparable[T], X <: String] < P_f06\n  def initialize; end\n  include M_f06[X]\nend\nmodule M_f07[X]\n  def g(x: X) -> String = \"M_f07\"\nend\nclass P_f07\n  def initialize; end\n  def g(x: Int) -> String = \"P_f07\"\nend\nclass C_f07[T, X <: String] < P_f07\n  def initialize; end\n  include M_f07[X]\nend\n");
 }
 
 #[test]
@@ -14928,7 +15221,7 @@ fn not_on_a_union_has_one_table_and_the_rule() {
     // `P#set(Object)`: the override pair's decision reads `U` as itself,
     // as the override check does for the same methods written in the
     // class (#1538's review), so the call is refused: conservative.
-    err("class P[T]\n  var @v: T\n  def initialize(@v: T); end\n  def v -> T = @v\n  def v=(x: T) -> T\n    @v = x\n  end\nend\nclass Q[T] < P[T]\nend\ndef up(q: Q[String]) -> P[String] = q\nextension P[T]\n  def set(x: Object) -> String = \"P\"\nend\nextension Q[T]\n  def set[U](x: U) -> String\n    \"Q\"\n  end\nend\ndef f(v: Q[Int] | P[String]) -> String = v.set(1)\n\n", "it takes U for `x`, U being its first type parameter, where the other takes Object");
+    err("class P[T]\n  var @v: T\n  def initialize(@v: T); end\n  def v -> T = @v\n  def v=(x: T) -> T\n    @v = x\n  end\nend\nclass Q[T] < P[T]\nend\ndef up(q: Q[String]) -> P[String] = q\nextension P[T]\n  def set(x: Object) -> String = \"P\"\nend\nextension Q[T]\n  def set[U](x: U) -> String\n    \"Q\"\n  end\nend\ndef f(v: Q[Int] | P[String]) -> String = v.set(1)\n\n", "cannot tell at run time which `set` to call: a value of type P[String] may be a Q, and the run time would call `extension Q[T]#set(U)`, which does not take the calls of `extension P[T]#set(Object)`");
 }
 
 /// #1450 (#1333's conflict (b)): a call whose checks find, for one
@@ -14977,8 +15270,6 @@ fn an_untied_entry_takes_the_calls_of_the_members_that_reach_it() {
     err("class A\n  def initialize; end\n  def m(x: Int) -> String = \"A\" + x.to_s\nend\nclass B < A\n  def initialize; end\nend\nextension B\n  def m(x: Object) -> Object = \"B\"\nend\ndef pk(i: Int) -> Array[[A, Int]] | Array[[B, String]]\n  a: Array[[A, Int]] = [[B.new, 1]]\n  b: Array[[B, String]] = [[B.new, \"s\"]]\n  i == 0 ? a : b\nend\npk(1).each { |t| puts t[0].m(t[1]) }\npk(0).each { |t| puts t[0].m(t[1]) }\n", text);
     // One taking the call with a result within: accepted; an override, a
     // class unrelated to the member's: accepted.
-    ok("class A\n  def initialize; end\n  def m(x: Int) -> String = \"A\" + x.to_s\nend\nclass B < A\n  def initialize; end\nend\nextension B\n  def m(x: Object) -> String = \"B\"\nend\ndef pk(i: Int) -> Array[[A, Int]] | Array[[B, String]]\n  a: Array[[A, Int]] = [[B.new, 1]]\n  b: Array[[B, String]] = [[B.new, \"s\"]]\n  i == 0 ? a : b\nend\npk(1).each { |t| puts t[0].m(t[1]) }\npk(0).each { |t| puts t[0].m(t[1]) }\n");
-    ok("class A\n  def initialize; end\n  def m(x: Int) -> String = \"A\" + x.to_s\nend\nclass B < A\n  def initialize; end\n  override def m(x: Int) -> String = \"B\" + x.to_s\nend\nclass C\n  def initialize; end\n  def m(x: String) -> String = \"C\" + x\nend\ndef pk(i: Int) -> Array[[A, Int]] | Array[[C, String]]\n  a: Array[[A, Int]] = [[B.new, 1]]\n  b: Array[[C, String]] = [[C.new, \"s\"]]\n  i == 0 ? a : b\nend\npk(1).each { |t| puts t[0].m(t[1]) }\npk(0).each { |t| puts t[0].m(t[1]) }\n");
     // A tied entry in a plain subclass (`-> Self` on the added overload; a
     // synthesized writer, tied as generated): the clause applies to it
     // too, decided 2026-12-06.

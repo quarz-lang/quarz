@@ -755,6 +755,15 @@ pub struct PartialReplace {
     /// bounds).
     pub replaces_for: Option<Vec<Type>>,
     pub not_for: Option<Vec<Type>>,
+    /// Not partial (#1445, decided 2026-12-09, (C)): the two have another
+    /// number of own type parameters and do not pair, but `by` takes every
+    /// call of `replaced` for some arguments of its own type parameters
+    /// (`replaces_for_some` over them): a call on the class would run one
+    /// or the other by the type it is called through. `Some((σ, sure))`:
+    /// for those arguments, the class's and the method's own parameters
+    /// by name, as found; `sure` false where the solver was unsure, which
+    /// refuses all the same.
+    pub other_count: Option<(Vec<(String, Type)>, bool)>,
 }
 
 /// A method of a module a class includes over one of its superclass's
@@ -3588,14 +3597,19 @@ impl World {
                     let base = self.class_subst(*s, sargs);
                     for &o in os {
                         let om = self.method(o);
-                        if excluded(o, *s) || om.type_params.len() != m.type_params.len() {
+                        if excluded(o, *s) {
                             continue;
                         }
                         // (Their type parameters as the overriding one's,
-                        // in order.)
+                        // in order, where they are as many; with another
+                        // number of them, compared as they are, as the
+                        // class's own methods' pairs are
+                        // (`override_substs`, #1445).)
                         let mut ssubst = base.clone();
-                        for (p, q) in om.type_params.iter().zip(&m.type_params) {
-                            ssubst.insert(p.id, Type::Param(q.id));
+                        if om.type_params.len() == m.type_params.len() {
+                            for (p, q) in om.type_params.iter().zip(&m.type_params) {
+                                ssubst.insert(p.id, Type::Param(q.id));
+                            }
                         }
                         // (Not when something before the module in the
                         // order, the class's own method first, replaces
@@ -3608,7 +3622,7 @@ impl World {
                                 {
                                     let ext = sources.get(xpos).copied().flatten();
                                     if let Some(p) =
-                                        self.partial_replace(id, mm, msubst, o, &ssubst, *x, ext)
+                                        self.unpaired_fault(id, mm, msubst, o, &ssubst, *x, ext)
                                     {
                                         sink.push(p);
                                     }
@@ -3663,15 +3677,15 @@ impl World {
                         };
                         for &o in os {
                             let om = self.method(o);
-                            if om.owner != *s
-                                || om.is_abstract
-                                || om.type_params.len() != a.type_params.len()
-                            {
+                            if om.owner != *s || om.is_abstract {
                                 continue;
                             }
+                            // (In order where as many, as above, #1445.)
                             let mut ssubst = self.class_subst(*s, sargs);
-                            for (p, q) in om.type_params.iter().zip(&a.type_params) {
-                                ssubst.insert(p.id, Type::Param(q.id));
+                            if om.type_params.len() == a.type_params.len() {
+                                for (p, q) in om.type_params.iter().zip(&a.type_params) {
+                                    ssubst.insert(p.id, Type::Param(q.id));
+                                }
                             }
                             if self.replaces_seen(o, &ssubst, am, &asubst) {
                                 out.push(IncludeOverride {
@@ -4839,29 +4853,33 @@ impl World {
     /// rule's second disjunct: one that mentions its method's own type
     /// parameters, `Self` or an inference variable matches anything; any
     /// other is compared by `same_type`, the checker's type equality
-    /// (#536 step 5).
+    /// (#536 step 5). Where the two methods have another number of own
+    /// type parameters, nothing ties one's to the other's, so a type
+    /// mentioning them matches only by `same_type` (`Array[U]` is not
+    /// `Int`; #1624, decided 2026-12-09).
     fn same_or_open(&self, om: &MethodInfo, t: &Type, m: &MethodInfo, u: &Type) -> bool {
-        fn open(m: &MethodInfo, t: &Type) -> bool {
+        let own = om.type_params.len() == m.type_params.len();
+        fn open_in(m: &MethodInfo, t: &Type, own: bool) -> bool {
+            let open = |t: &Type| open_in(m, t, own);
             match t {
                 Type::Param(p) => {
-                    *p == crate::declare::SELF_PARAM || m.type_params.iter().any(|tp| tp.id == *p)
+                    *p == crate::declare::SELF_PARAM
+                        || (own && m.type_params.iter().any(|tp| tp.id == *p))
                 }
                 Type::Var(_) => true,
-                Type::Class(_, args) | Type::ClassObject(_, args) => {
-                    args.iter().any(|a| open(m, a))
-                }
-                Type::Union(ts) | Type::Tuple(ts) => ts.iter().any(|a| open(m, a)),
-                Type::TypeOf(t) => open(m, t),
+                Type::Class(_, args) | Type::ClassObject(_, args) => args.iter().any(&open),
+                Type::Union(ts) | Type::Tuple(ts) => ts.iter().any(&open),
+                Type::TypeOf(t) => open(t),
                 Type::Proc(r, ps, ret, _, kws) => {
-                    r.as_deref().is_some_and(|r| open(m, r))
-                        || ps.iter().any(|a| open(m, a))
-                        || open(m, ret)
-                        || kws.iter().any(|k| open(m, &k.ty))
+                    r.as_deref().is_some_and(&open)
+                        || ps.iter().any(&open)
+                        || open(ret)
+                        || kws.iter().any(|k| open(&k.ty))
                 }
                 Type::Nothing | Type::Void => false,
             }
         }
-        open(om, t) || open(m, u) || self.same_type(t, u)
+        open_in(om, t, own) || open_in(m, u, own) || self.same_type(t, u)
     }
 
     /// The substitutions an override pair (`m` of `o`) is compared under
@@ -5144,9 +5162,6 @@ impl World {
     /// arguments: each an error at the include that brings it. Asked
     /// under the class's declaration view, as the table is.
     pub fn partial_replacements(&self, id: ClassId) -> Vec<PartialReplace> {
-        if self.class(id).type_params.is_empty() {
-            return Vec::new();
-        }
         self.with_active(self.declaration_view(id), || {
             let mut out = Vec::new();
             self.include_overrides_on(id, Side::Instance, Some(&mut out));
@@ -5191,6 +5206,67 @@ impl World {
         })
     }
 
+    /// A pair `replaces_seen` refused (`m` over `o`, `m` seen through
+    /// `msubst`, `o` through `osubst`, as the caller asked `replaces_seen`,
+    /// in class `class`, brought by `module`'s include) that is an error:
+    /// with another number of own type parameters, one `m` would replace
+    /// for some arguments of its own type parameters (`o`'s rigid) and,
+    /// in a generic class, of the class's (`replaces_for_some` over both,
+    /// #1445, decided 2026-12-09, (C); unsure refuses); else, in a generic
+    /// class, one that would hold for some of its type arguments
+    /// (`partial_replace`, #602).
+    #[allow(clippy::too_many_arguments)]
+    fn unpaired_fault(
+        &self,
+        class: ClassId,
+        m: MethodId,
+        msubst: &HashMap<TypeParamId, Type>,
+        o: MethodId,
+        osubst: &HashMap<TypeParamId, Type>,
+        module: ClassId,
+        extension: Option<ExtensionId>,
+    ) -> Option<PartialReplace> {
+        let (mi, oi) = (self.method(m), self.method(o));
+        if mi.type_params.len() != oi.type_params.len() {
+            if let Some(found) =
+                self.replaces_for_some(class, m, msubst, o, osubst, extension, true)
+            {
+                let sure = found.is_some();
+                let sigma = found.unwrap_or_default();
+                // (Through the class's arguments too: #602's error, which
+                // names them, where it finds the pair.)
+                let class_bound =
+                    (self.class(class).type_params.iter()).any(|tp| sigma.contains_key(&tp.id));
+                if class_bound {
+                    if let Some(p) =
+                        self.partial_replace(class, m, msubst, o, osubst, module, extension)
+                    {
+                        return Some(p);
+                    }
+                }
+                // (The class's parameters σ binds, then the method's own.)
+                let with: Vec<(String, Type)> = (self.class(class).type_params.iter())
+                    .chain(&mi.type_params)
+                    .filter_map(|tp| sigma.get(&tp.id).map(|t| (tp.name.clone(), t.clone())))
+                    .collect();
+                return Some(PartialReplace {
+                    class,
+                    by: m,
+                    replaced: o,
+                    module,
+                    extension,
+                    replaces_for: None,
+                    not_for: None,
+                    other_count: Some((with, sure)),
+                });
+            }
+        }
+        if self.class(class).type_params.is_empty() {
+            return None;
+        }
+        self.partial_replace(class, m, msubst, o, osubst, module, extension)
+    }
+
     /// A pair `replaces_seen` refused (`m` over `o`, seen through `msubst`
     /// and `osubst`, in class `class`, brought by `module`'s include) as a
     /// `PartialReplace` when it would hold for some arguments of the
@@ -5206,7 +5282,7 @@ impl World {
         module: ClassId,
         extension: Option<ExtensionId>,
     ) -> Option<PartialReplace> {
-        let found = self.replaces_for_some(class, m, msubst, o, osubst, extension)?;
+        let found = self.replaces_for_some(class, m, msubst, o, osubst, extension, false)?;
         let own = self.own_args(class);
         let (replaces_for, not_for) = match found {
             Some(sigma) => {
@@ -5230,6 +5306,7 @@ impl World {
             extension,
             replaces_for,
             not_for,
+            other_count: None,
         })
     }
 
@@ -5242,7 +5319,10 @@ impl World {
     /// refused all the same (an approximation that may refuse a pair no
     /// admitted argument makes hold, never accept one some does: #556's
     /// exact "may hold" would decide it). `None`: no admitted argument
-    /// makes it hold.
+    /// makes it hold. With `own` (#1445, decided 2026-12-09, (C)), `m`'s
+    /// own type parameters are solved for beside the class's, within their
+    /// own bounds, and `o`'s are rigid: whether `m` takes every call of `o`
+    /// for some arguments of its own.
     ///
     /// Why every pair some admitted σ makes hold ends in `Some(_)`. Each
     /// position `takes_calls_of` compares asks `t <: u`, `t` the replaced
@@ -5254,7 +5334,13 @@ impl World {
     /// - a parameter on the replacing side, `t <: T` (a lower bound): every
     ///   working `T` is above `t`, and `T := t` is the least, so if `t`
     ///   fails the bounds every working `T` does (a bound is an upper one):
-    ///   exact, `None` when only such bindings fail the bounds;
+    ///   exact, `None` when only such bindings fail the bounds and one of
+    ///   them fails a declared bound that mentions no parameter (then no
+    ///   choice works: a working `T` is above `t` and below that bound,
+    ///   which would put `t` below it); else (every failing bound
+    ///   mentions a parameter, F-bounded `U <: Box[U]` or `U <: T`, or
+    ///   only the extension's fail) another choice may meet the bounds,
+    ///   so the pair is `Some(None)` (unsure, refusing);
     /// - a parameter on the replaced side, `T <: u` (an upper bound): a
     ///   smaller `T` may meet a bound `u` does not; the bounds themselves
     ///   (the class's and the extension's) are tried in its place, and
@@ -5273,6 +5359,7 @@ impl World {
     /// `unsure` as above. So `None` comes only from a position no argument
     /// changes, from no position depending on the parameters, or from a
     /// least solution (lower bounds alone) that fails the bounds.
+    #[allow(clippy::too_many_arguments)]
     fn replaces_for_some(
         &self,
         class: ClassId,
@@ -5281,17 +5368,29 @@ impl World {
         o: MethodId,
         osubst: &HashMap<TypeParamId, Type>,
         extension: Option<ExtensionId>,
+        own: bool,
     ) -> Option<Option<HashMap<TypeParamId, Type>>> {
-        let params: Vec<TypeParamId> = self
-            .class(class)
-            .type_params
-            .iter()
+        let (mi, oi) = (self.method(m), self.method(o));
+        // (With `own`, `m`'s own type parameters are solved for too, with
+        // their own bounds; `o`'s stay rigid, #1445 (C).)
+        let own_params = if own { &mi.type_params[..] } else { &[] };
+        let params: Vec<TypeParamId> = (self.class(class).type_params.iter())
+            .chain(own_params)
             .map(|tp| tp.id)
             .collect();
         if params.is_empty() {
             return None;
         }
-        let (mi, oi) = (self.method(m), self.method(o));
+        let meet = |sigma: &HashMap<TypeParamId, Type>| {
+            self.class_args_meet_bounds(class, sigma, extension)
+                && own_params.iter().all(|tp| match sigma.get(&tp.id) {
+                    Some(t) => tp.bounds.iter().all(|b| {
+                        let b = b.subst(sigma);
+                        b.mentions_any_param() || self.is_subtype(t, &b)
+                    }),
+                    None => true,
+                })
+        };
         let (ps, qs) = (oi.positional_params(), mi.positional_params());
         // (What no argument changes: the counts and kinds, a block on one
         // side.)
@@ -5345,7 +5444,7 @@ impl World {
         if !sigma.is_empty() {
             let (ms, os) = (compose(msubst, &sigma), compose(osubst, &sigma));
             if self.replaces_seen(m, &ms, o, &os) {
-                if self.class_args_meet_bounds(class, &sigma, extension) {
+                if meet(&sigma) {
                     return Some(Some(sigma));
                 }
                 // σ holds but fails the bounds: a parameter bound from
@@ -5357,19 +5456,45 @@ impl World {
                     .filter(|p| found.lower_only.get(p) != Some(&true))
                     .collect();
                 if movable.is_empty() {
-                    // (Lower bounds alone: their least solution fails, so
-                    // every solution does.)
-                    return None;
+                    // (Lower bounds alone. A parameter `p` bound from
+                    // below, `t <: p`, with a declared bound `B` that
+                    // mentions no parameter and that `t` is not below,
+                    // fails for every choice: a working `p` is above `t`
+                    // and below `B`, which would put `t` below `B`. One
+                    // such parameter rules the pair out: `None`, exact.
+                    // Else (every failing bound mentions a parameter,
+                    // F-bounded `U <: Box[U]` or `U <: T`, or only the
+                    // extension's bounds fail) another choice may meet
+                    // them: unsure, refusing (#1623's review). `t` never
+                    // mentions a solvable parameter here (`bind` stores
+                    // none such; a pair like `P[T]#f(x: T)` below
+                    // `C[T]#f[U <: String](x: U)` is unsure through the
+                    // fallback below); the test on it is defensive.)
+                    let ruled_out = (self.class(class).type_params.iter())
+                        .chain(own_params)
+                        .any(|tp| {
+                            sigma.get(&tp.id).is_some_and(|t| {
+                                !params.iter().any(|p| t.mentions_param(*p))
+                                    && tp
+                                        .bounds
+                                        .iter()
+                                        .any(|b| !b.mentions_any_param() && !self.is_subtype(t, b))
+                            })
+                        });
+                    return (!ruled_out).then_some(None);
                 }
-                for t in self.bound_candidates(class, extension) {
+                let mut candidates = self.bound_candidates(class, extension);
+                candidates.extend(
+                    (own_params.iter().flat_map(|tp| tp.bounds.iter().cloned()))
+                        .filter(|t| !t.mentions_any_param() && !t.is_nothing()),
+                );
+                for t in candidates {
                     let mut alt = sigma.clone();
                     for p in &movable {
                         alt.insert(*p, t.clone());
                     }
                     let (ms, os) = (compose(msubst, &alt), compose(osubst, &alt));
-                    if self.class_args_meet_bounds(class, &alt, extension)
-                        && self.replaces_seen(m, &ms, o, &os)
-                    {
+                    if meet(&alt) && self.replaces_seen(m, &ms, o, &os) {
                         return Some(Some(alt));
                     }
                 }
@@ -6521,7 +6646,7 @@ impl World {
                 } else if let Some((sink, sources)) = partial.as_mut() {
                     let ext = sources.get(at).copied().flatten();
                     if let Some(p) =
-                        self.partial_replace(m.owner, m.id, &mine, pid, &subst, anc, ext)
+                        self.unpaired_fault(m.owner, m.id, &mine, pid, &subst, anc, ext)
                     {
                         sink.push(p);
                     }
