@@ -1368,6 +1368,7 @@ impl<'ast> Declarer<'ast> {
             self.file = self.pending_file(p);
             self.resolve_class_members(p);
         }
+        self.refuse_native_new_superclasses(&pending);
         for e in &pending_ext {
             self.file = e.file;
             self.resolve_extension_members(e);
@@ -7158,6 +7159,37 @@ impl<'ast> Declarer<'ast> {
         }
     }
 
+    /// A class cannot inherit from one with a native `self.new` of its own:
+    /// the prelude's `Random` (#1417), std's `Crypto::AES::GCM`,
+    /// `TCPServer`, ... (#1620). A subclass's `new` is that native, which
+    /// makes the superclass's object, so no instance of the subclass could
+    /// exist. Only the standard library declares natives. This runs once
+    /// every class of the unit has its methods, not in the superclass arm
+    /// of `resolve_class_header`: a header may be resolved before its
+    /// superclass's singleton methods exist (the prelude's, when it is
+    /// declared with the program, as in quarz-types' tests). Every unit's
+    /// classes pass here: a program's, a cog's, a REPL input's.
+    fn refuse_native_new_superclasses(&mut self, pending: &[PendingClass<'ast>]) {
+        for p in pending {
+            let PendingDef::Class(d) = p.def else {
+                continue;
+            };
+            let Some(sup) = &d.superclass else { continue };
+            let Some(Type::Class(sid, _)) = self.world.class(p.id).superclass.clone() else {
+                continue;
+            };
+            if !self.world.declares_native_new(sid) {
+                continue;
+            }
+            let name = self.world.class(sid).name.clone();
+            self.file = self.pending_file(p);
+            self.error(
+                format!("cannot inherit from the built-in class `{name}`"),
+                sup.span,
+            );
+        }
+    }
+
     fn resolve_class_header(&mut self, p: &PendingClass<'ast>) {
         let id = p.id;
         let scope = self.class_scope(id);
@@ -7229,6 +7261,8 @@ impl<'ast> Declarer<'ast> {
                                 {
                                     // Its values are built in: a subclass would
                                     // make objects the runtime cannot use as them.
+                                    // (And a class with a native `self.new`:
+                                    // `refuse_native_new_superclasses`.)
                                     let name = self.world.class(*sid).name.clone();
                                     self.error(
                                         format!("cannot inherit from the built-in class `{name}`"),

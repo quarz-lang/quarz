@@ -1,4 +1,5 @@
-class R2 < Random
+class R2
+  def rand(max: Int) -> Int = max
   def rand(max: String) -> String = "str:" + max
 end
 r = R2.new

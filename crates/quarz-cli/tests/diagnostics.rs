@@ -4937,22 +4937,23 @@ p x.rand(10) < 10
             "{out}"
         );
     }
-    // (A subclass too: a user's `MyR < Random` and `MyIO < IO`, written
-    // `new` included; std's `TCPSocket < IO` likewise, with `require`.)
+    // (A subclass too: a user's `MyIO < IO`, through a module and written
+    // `new`; std's `TCPSocket < IO` likewise, with `require`. A subclass
+    // of `Random` is refused at its declaration, #1417.)
     for (src, want) in [
         (
             r#"module M
   def self.make -> Self = new
 end
-class MyR < Random
+class MyIO < IO
   include M
 end
 def mk(t: Type[M]) -> M = t.make
-x = mk(MyR).as(MyR)
+x = mk(MyIO).as(MyIO)
 puts "made"
-p x.rand(10)
+x.puts "hi"
 "#,
-            "4:1: error: `new` in `M.make` reaches `MyR`, whose values the runtime makes",
+            "4:1: error: `new` in `M.make` reaches `MyIO`, whose values the runtime makes",
         ),
         (
             r#"class MyIO < IO
@@ -4967,6 +4968,49 @@ x.puts "hi"
         let out = common::diagnostics(src).join("\n");
         assert!(out.contains(want), "{out}");
     }
+}
+
+/// A std class with a native `self.new` of its own cannot be inherited
+/// from (#1620, decided (1)): its `new` made the superclass's object. A
+/// subclass of `IO`, which has none, is declared as before.
+#[test]
+fn a_std_class_with_a_native_new_is_not_inherited_from() {
+    let dir = std::env::temp_dir().join(format!("quarz-native-new-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let check = |name: &str, src: &str| {
+        std::fs::write(dir.join(name), src).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+            .args(["check", name])
+            .current_dir(&dir)
+            .env("QUARZ_NO_CACHE", "1")
+            .output()
+            .unwrap();
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    for (name, src, class) in [
+        (
+            "gcm.qz",
+            "require \"crypto\"\nclass G2 < Crypto::AES::GCM\n  def extra -> Int = 7\nend\np 1\n",
+            "Crypto::AES::GCM",
+        ),
+        (
+            "server.qz",
+            "require \"socket\"\nclass S2 < TCPServer\nend\np 1\n",
+            "TCPServer",
+        ),
+    ] {
+        let (ok, err) = check(name, src);
+        assert!(!ok, "{err}");
+        let want = format!("{name}:2:12: error: cannot inherit from the built-in class `{class}`");
+        assert!(err.contains(&want), "{err}");
+        assert_eq!(err.matches("error:").count(), 1, "{err}");
+    }
+    let (ok, err) = check("io.qz", "require \"socket\"\nclass MyIO < IO\nend\np 1\n");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(ok, "{err}");
 }
 
 /// The refusal of a module's `new` reaching a class the runtime makes is
