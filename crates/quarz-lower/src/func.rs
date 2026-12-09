@@ -5170,8 +5170,8 @@ impl<'a> FnBuilder<'a> {
         }
     }
 
-    /// `pattern === value` for the pattern of node `id` (a `when` value or
-    /// a value pattern of `case/in`, docs/01 §11): the call of a pattern
+    /// `pattern === value` for the pattern of node `id` (a `when` value, or
+    /// a value pattern or a pin of `case/in`, docs/01 §11): the call of a pattern
     /// the checker typed as a procedure (`Output::proc_patterns`, #1085),
     /// else `Inst::CaseEq` (`Interp::case_eq`).
     fn case_eq(&mut self, id: u32, pattern: Reg, value: Reg) -> Reg {
@@ -6181,13 +6181,8 @@ impl<'a> FnBuilder<'a> {
                 }
                 self.switch(ok);
             }
-            PatternKind::Pin(e) => {
-                let p = self.expr(e);
-                let t = self.reg();
-                self.emit(Inst::Equal { dst: t, a: p, b: v });
-                self.check(t, fail);
-            }
-            PatternKind::Value(e) => {
+            // A pin tests `===` as a value pattern does (#1612).
+            PatternKind::Pin(e) | PatternKind::Value(e) => {
                 let p = self.expr(e);
                 let t = self.case_eq(e.id, p, v);
                 self.check(t, fail);

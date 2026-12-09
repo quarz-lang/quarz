@@ -34,36 +34,20 @@ impl Checker {
                 self.enter_alternative(false);
                 result
             }
-            PatternKind::Pin(expr) => {
+            // A value pattern and a pin test `===` as a `when` item does
+            // (#1612): one judgment and narrowing, `case_eq_item`.
+            PatternKind::Pin(expr) | PatternKind::Value(expr) => {
                 // (An expression in a pin is no part of the alternative: its
                 // own patterns bind.)
-                let saved = self.leave_alternatives();
-                self.check_expr_pub(expr, None);
-                self.restore_alternatives(saved);
-                value_ty
-            }
-            PatternKind::Value(expr) => {
                 let saved = self.leave_alternatives();
                 let t = self.check_expr_pub(expr, None);
                 self.restore_alternatives(saved);
                 let t = self.resolve_ty(&t);
-                // A procedure is called (#1085); a class with its own
-                // `===` decides (#1075): neither narrows the subject.
                 self.no_extension_case_eq(&t, "in", expr.span);
-                self.proc_pattern(expr, &t, &value_ty, "in");
-                if self.may_be_proc(&t) || self.defines_case_eq(&t) {
+                if t.is_nothing() {
                     return value_ty;
                 }
-                // `1 === 1.0`: a value of a type not decided yet is not
-                // narrowed to the literal's class.
-                if Self::undecided(&value_ty) {
-                    return value_ty;
-                }
-                // A test never true is an error (#1087).
-                self.never_taken("in", expr, &t, &value_ty, pattern.span);
-                let t = self.numeric_widen(&t);
-                let (yes, _) = self.split_by_type(&value_ty, &t);
-                yes
+                self.case_eq_item("in", expr, &t, &value_ty, &value_ty)
             }
             PatternKind::Range { lo, hi, .. } => {
                 // (The bounds are no part of an alternative: an
@@ -450,7 +434,7 @@ impl Checker {
     /// What a value or range pattern of type `t` matches: a number
     /// pattern matches equal numbers of the other number classes too
     /// (`1 === 1.0`, `(1..5) === 2.5`).
-    fn numeric_widen(&self, t: &Type) -> Type {
+    pub(crate) fn numeric_widen(&self, t: &Type) -> Type {
         let b = &self.world.builtin;
         let numbers = [b.int, b.integer, b.float];
         let all_numeric = !t.is_nothing()
@@ -465,13 +449,13 @@ impl Checker {
     }
 
     /// Whether a member of `t` is an inference variable not decided yet.
-    fn undecided(t: &Type) -> bool {
+    pub(crate) fn undecided(t: &Type) -> bool {
         t.members().iter().any(|m| matches!(m, Type::Var(_)))
     }
 
     /// `cid` as a test's target: a generic class without its arguments,
     /// which `split_by_type` takes from what it narrows.
-    fn open_class(&self, cid: ClassId) -> Type {
+    pub(crate) fn open_class(&self, cid: ClassId) -> Type {
         if self.world.class(cid).type_params.is_empty() {
             Type::class(cid)
         } else {

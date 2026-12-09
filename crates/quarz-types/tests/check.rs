@@ -5887,6 +5887,161 @@ fn a_test_never_true_is_refused() {
     }
 }
 
+/// A value pattern of `case/in` narrows and is judged as before the
+/// `===` test moved into one function with `when` and pins (#1612): a
+/// literal narrows the subject to its class (a number to every number
+/// class), a range to its bounds' class, and one never equal to the
+/// subject is refused with the same text.
+#[test]
+fn a_value_pattern_narrows_as_before() {
+    let arm = |sig: &str, pat: &str, body: &str, other: &str| {
+        format!("def f(x: {sig}\n  case x\n  in {pat} then {body}\n  else {other}\n  end\nend\n")
+    };
+    ok(&arm("Int | String) -> Int", "1", "x + 1", "0"));
+    ok(&arm("Float | String) -> Float", "1", "x + 0.5", "0.0"));
+    ok(&arm("Int | String) -> Int", "1..3", "x + 1", "0"));
+    ok(&arm("Int | String) -> Int", "\"a\"", "x.size", "0"));
+    err(
+        &arm("Int | String) -> Int", "1", "x.size", "0"),
+        "undefined method `size` for Int",
+    );
+    let errors = diagnostics(&arm("Int) -> Int", "\"a\"", "1", "0"));
+    assert_eq!(
+        errors,
+        ["this `in` compares `String` with the subject, an `Int`: they are never equal, so it is never taken"],
+    );
+    let errors = diagnostics(&arm("Int) -> Int", ":s", "1", "0"));
+    assert_eq!(
+        errors,
+        ["this `in` compares `Symbol` with the subject, an `Int`: they are never equal, so it is never taken"],
+    );
+}
+
+/// A pin `^x` tests `x === v`, as a value pattern and a `when` item do
+/// (#1612, decided (a)), and the three narrow by one rule
+/// (`case_eq_item`, decided (1)): by `==` only where what `==` finds
+/// equal is decided (a closed class with the built-in `==`); a class
+/// value by its class; a regexp to a `String` or `Bytes`; anything else
+/// not at all.
+#[test]
+fn a_pin_tests_case_eq_and_narrows_as_when_does() {
+    let pin = |sig: &str, pre: &str, pat: &str, body: &str, other: &str| {
+        format!("def f(x: {sig}\n  {pre}\n  case x\n  in {pat} then {body}\n  else {other}\n  end\nend\n")
+    };
+    let when = |sig: &str, pre: &str, pat: &str, body: &str, other: &str| {
+        format!(
+            "def f(x: {sig}\n  {pre}\n  case x\n  when {} then {body}\n  else {other}\n  end\nend\n",
+            pat.trim_start_matches('^')
+        )
+    };
+    // A literal's class narrows, for a pin and a `when` item alike.
+    for arm in [pin, when] {
+        ok(&arm("Int | String) -> Int", "y = 1", "^y", "x + 1", "0"));
+        err(
+            &arm("Int | String) -> Int", "y = 1", "^y", "x.size", "0"),
+            "undefined method `size` for Int",
+        );
+        ok(&arm(
+            "Float | String) -> Float",
+            "y = 1",
+            "^y",
+            "x + 0.5",
+            "0.0",
+        ));
+        ok(&arm("Int | String) -> Int", "y = /a/", "^y", "x.size", "0"));
+        err(
+            &arm("Int | String) -> Int", "y = 1..3", "^y", "x + 1", "0"),
+            "expects String but found Int",
+        );
+    }
+    ok(&when("Int | String) -> Int", "", "1", "x + 1", "0"));
+    // A class some subclass may be narrows nothing (#1410: a subclass's
+    // `==` may take an `Other`).
+    let open = "class Base\n  def initialize; end\nend\nclass Other\n  def initialize; end\n  def o -> Int = 1\nend\n";
+    for arm in [pin, when] {
+        let src = format!(
+            "{open}{}",
+            arm("Base | Other, b: Base) -> Int", "", "^b", "x.o", "0")
+        );
+        err(&src, "undefined method `o` for Base");
+    }
+    ok(&format!(
+        "{open}{}",
+        when("Base | Other, b: Base) -> Int", "", "b", "1", "0")
+    ));
+    // A class value tests the class and narrows by it.
+    let pets = "class Pet\nend\nclass Dog < Pet\n  def bark -> Int = 1\nend\n";
+    ok(&format!(
+        "{pets}{}",
+        pin("Pet, k: Type[Dog]) -> Int", "", "^k", "x.bark", "0")
+    ));
+    // A procedure is called with the subject.
+    ok(&pin(
+        "Int) -> Int",
+        "t = ->(v: Int) { v > 0 }",
+        "^t",
+        "1",
+        "0",
+    ));
+    err(
+        &pin(
+            "Int) -> Int",
+            "t = ->(v: Int, w: Int) { v > w }",
+            "^t",
+            "1",
+            "0",
+        ),
+        "`in` calls the procedure with the subject alone",
+    );
+    // A generic class narrows by its class alone: the built-in `==`
+    // compares elements, entries and fields by value (`[1] == [1.0]`), so
+    // the arm keeps the subject's arguments, not the pattern's (#1612's
+    // review: `x << 2` ran on a `Float`).
+    let boxd = "data Box[T] = (v: T)\n";
+    for (sig, pre, use_) in [
+        (
+            "Array[Float] | String) -> Int",
+            "a: Array[Int] = [1]",
+            "x[0] << 2",
+        ),
+        (
+            "Hash[String, Float] | String) -> Int",
+            "a: Hash[String, Int] = {\"k\" => 1}",
+            "x[\"k\"].not_nil! << 2",
+        ),
+        (
+            "Box[Float] | String) -> Int",
+            "a = Box.new(v: 1)",
+            "x.v << 2",
+        ),
+        (
+            "[Int, Int] | String) -> Int",
+            "a: Array[Float] = [1.0, 2.0]",
+            "x[0].nan? ? 1 : 0",
+        ),
+    ] {
+        for arm in [pin, when] {
+            let src = format!("{boxd}{}", arm(sig, pre, "^a", use_, "0"));
+            let errors = diagnostics(&src);
+            assert_eq!(errors.len(), 1, "{src}: {errors:?}");
+            assert!(errors[0].contains("undefined method"), "{src}: {errors:?}");
+        }
+    }
+    ok(&pin(
+        "Array[Float] | String) -> Float",
+        "a: Array[Int] = [1]",
+        "^a",
+        "x[0] + 0.5",
+        "0.0",
+    ));
+    // A pin never true is refused, as a value pattern is.
+    let errors = diagnostics(&pin("Int) -> Int", "y = \"a\"", "^y", "1", "0"));
+    assert_eq!(
+        errors,
+        ["this `in` compares `String` with the subject, an `Int`: they are never equal, so it is never taken"],
+    );
+}
+
 /// #915: a symbol literal searched for in a collection of an enum by the
 /// built-in searches that take an `Object` and compare by `==` is never
 /// found: the warning `==` gets, naming the variant. A `Hash`'s

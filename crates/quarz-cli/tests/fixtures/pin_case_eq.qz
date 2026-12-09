@@ -1,0 +1,53 @@
+# A pin `^x` tests `x === v`, as `when x` and a value pattern do (#1612).
+def by_range(v: Int) -> Symbol
+  r = 1..2
+  case v
+  in ^r then :covered
+  else :not
+  end
+end
+p by_range(1), by_range(3)
+
+def by_regexp(s: String) -> Symbol
+  re = /a+/
+  case s
+  in ^re then :matched
+  else :not
+  end
+end
+p by_regexp("baa"), by_regexp("b")
+
+class Pet
+end
+class Dog < Pet
+  def initialize; end
+end
+class Cat < Pet
+  def initialize; end
+end
+def by_class(x: Pet, k: Type[Pet]) -> Symbol
+  case x
+  in ^k then :is
+  else :is_not
+  end
+end
+p by_class(Dog.new, Dog), by_class(Cat.new, Dog)
+
+def by_proc(v: Int) -> Symbol
+  pos = ->(n: Int) { n > 0 }
+  case v
+  in ^pos then :positive
+  else :other
+  end
+end
+p by_proc(2), by_proc(-2)
+
+def by_value(v: Int) -> Symbol
+  y = 1
+  case v
+  in ^y then :one
+  else :other
+  end
+end
+p by_value(1), by_value(2)
+p(1.0 in ^(1))
