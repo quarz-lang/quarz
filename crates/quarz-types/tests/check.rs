@@ -8194,6 +8194,34 @@ fn variables_assigned_on_some_paths_may_be_nil() {
 }
 
 #[test]
+fn a_do_while_condition_is_checked_after_its_body() {
+    // #1606: `begin ... end while c` runs its condition after the body,
+    // from the body's end and its `next`s, and leaves with the condition
+    // false (true for `until`) or at a `break`: a local the body narrows
+    // or declares is so in the condition (the issue's `f` and `g`), as in
+    // a nested do-while or a condition that assigns.
+    ok("def f(n: Int) -> Int\n  x: Int? = nil\n  begin\n    x = n\n    n -= 1\n  end while x + 1 > 2\n  n\nend\ndef g(n: Int) -> Int\n  begin\n    y = n\n    n -= 1\n  end while y > 2\n  n\nend\n");
+    ok("def f(n: Int) -> Int\n  begin\n    n -= 1\n  end while (m = n) > 1\n  m\nend\ndef g(n: Int) -> Int\n  i = 0\n  begin\n    j = 0\n    begin\n      j += 1\n      w = j\n    end while w < 2\n    i += w\n    n -= 1\n  end while n > 0 && w > 0\n  i\nend\n");
+    // `break` leaves without the condition's facts; `until` with its
+    // true facts; `while true` by its breaks only.
+    ok("def f(n: Int) -> Int\n  x: Int? = nil\n  begin\n    n -= 1\n    break if n == 1\n    x = n\n  end while x.nil?\n  x.nil? ? -1 : 1\nend\ndef g(n: Int) -> Int\n  x: Int? = nil\n  begin\n    n -= 1\n    x = n\n  end until x < 1\n  x + 0\nend\ndef h(n: Int) -> Int\n  begin\n    n -= 1\n    z = n\n    break if n < 1\n  end while true\n  z\nend\n");
+    // A `next` before the local's assignment reaches the condition.
+    err("def f(n: Int, k: Bool) -> Int\n  begin\n    n -= 1\n    next if k\n    y = n\n  end while y > 2\n  n\nend\n", "undefined method `>` for Nil");
+    // A field the body assigns, read in the condition of `initialize`
+    // (#1560's case); a `next` before it leaves it unassigned.
+    ok("class C\n  @a: Int\n  def initialize(n: Int)\n    begin\n      @a = n\n      n -= 1\n    end while @a > 2\n  end\n  def a -> Int = @a\nend\n");
+    err(
+        "class D\n  @a: Int\n  def initialize(n: Int, k: Bool)\n    begin\n      next if k\n      @a = n\n    end while false\n  end\nend\n",
+        "field `@a` is not assigned on every path through `initialize`",
+    );
+    // Controls, refused on main too: what the body may assign is widened
+    // before the condition, so a narrowing from before the loop the body
+    // undoes does not reach it.
+    err("def f(n: Int) -> Int\n  x: Int? = 1\n  begin\n    n -= 1\n    x = nil if n == 0\n  end while x + 1 > 0 && n > 0\n  n\nend\n", "undefined method `+` for Nil");
+    err("class C\n  var @x: Int?\n  def initialize; @x = 1; end\n  def reset -> Void\n    @x = nil\n  end\n  def go -> Int\n    n = 0\n    x = @x\n    if x\n      begin\n        n += 1\n        reset\n      end while x + 1 > 0 && n < 3\n    end\n    n\n  end\n  def go2 -> Int\n    n = 0\n    if @x\n      begin\n        n += 1\n        reset\n      end while @x + 1 > 0 && n < 3\n    end\n    n\n  end\nend\n", "undefined method `+` for Nil");
+}
+
+#[test]
 fn loop_value_from_breaks() {
     // A loop's value is `nil` when its condition ends it, else a break's.
     err(

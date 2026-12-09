@@ -1266,6 +1266,9 @@ struct LoopExits {
     /// at it do not show.
     through_ensure: bool,
     skipped: bool,
+    /// The narrowings at each `next`: a `begin ... end while`'s
+    /// condition runs after them (#1606).
+    nexts: Vec<Snapshot>,
     /// The `begin` blocks with an `ensure` around the point being checked.
     ensures: u32,
 }
@@ -8949,6 +8952,87 @@ impl Checker {
         }
     }
 
+    /// `begin ... end while cond` (`until`, `negate`), in its run-time
+    /// order (#1606): the body, then the condition from the body's end
+    /// joined with its `next`s, then out with the condition false (true
+    /// for `until`) joined with the `break`s. What the body and the
+    /// condition may assign is widened at the start (the caller), for the
+    /// later rounds. Definite assignment as conservative as the walk: the
+    /// condition from the body's end joined with the loop's exits (the
+    /// `break`s' with the `next`s'), out joined with them again (#1560).
+    fn check_do_while(
+        &mut self,
+        cond: &Expr,
+        body: &[Expr],
+        negate: bool,
+        loop_start: usize,
+        again: bool,
+        init_loop: Option<u32>,
+    ) -> Type {
+        self.env.loop_depth += 1;
+        let saved_exits = std::mem::take(&mut self.env.loop_exits);
+        let bt = self.check_body(body, None);
+        let exits = std::mem::replace(&mut self.env.loop_exits, saved_exits);
+        self.env.loop_depth -= 1;
+        // (The condition runs after the body's end and after each `next`.)
+        let mut dead = matches!(self.resolve(&bt), Type::Nothing);
+        for n in &exits.nexts {
+            self.merge_with(n, false, dead);
+            dead = false;
+        }
+        if let Some(s) = self.env.init.as_ref() {
+            let exits = s.exits.last().cloned().flatten();
+            self.env.init_st = crate::init::join(self.env.init_st.take(), exits);
+        }
+        let (_, facts_true, facts_false) = self.check_cond(cond);
+        if again {
+            // (Any round's leave, its condition's and a `next` path's too.)
+            let end = self.snapshot();
+            let left = Self::join_left(end.2.clone(), self.left_since(loop_start));
+            let list = self.env.pending.pop().unwrap();
+            self.flush_pending(list, left);
+        }
+        let exit_facts = if negate { facts_true } else { facts_false };
+        let infinite = matches!(cond.kind, ExprKind::True) && !negate
+            || matches!(cond.kind, ExprKind::False) && negate;
+        if infinite && !exits.through_ensure {
+            // Only a `break` leaves: as at the breaks.
+            if let Some((first, rest)) = exits.breaks.split_first() {
+                self.restore(first);
+                for b in rest {
+                    self.merge_with(b, false, false);
+                }
+            }
+        } else {
+            // Out with the condition false, or at a `break`.
+            self.apply_facts(&exit_facts);
+            for b in &exits.breaks {
+                self.merge_with(b, false, false);
+            }
+        }
+        self.keep_left_since(loop_start);
+        if let (Some(supers), Some(s)) = (init_loop, self.env.init.as_mut()) {
+            s.loops -= 1;
+            let exits = s.exits.pop().flatten();
+            let mut out = crate::init::join(self.env.init_st.take(), exits);
+            if s.supers != supers {
+                out = crate::init::called(out);
+            }
+            self.env.init_st = out;
+        }
+        // The loop's value is `nil` when its condition ends it, else a
+        // `break`'s value.
+        let mut t = if infinite {
+            Type::Nothing
+        } else {
+            self.world.nil()
+        };
+        for b in &exits.break_types {
+            t = self.join(&t, b);
+        }
+        t
+    }
+
     /// Reset the narrowing of outer variables assigned inside `body`.
     fn widen_assigned(&mut self, body: &[Expr]) {
         self.widen_assigned_except(body, None);
@@ -10493,7 +10577,9 @@ impl Checker {
                     s.exits.push(None);
                     s.supers
                 });
-                let init_entry = self.env.init_st.clone();
+                if *do_while {
+                    return self.check_do_while(cond, body, *negate, loop_start, again, init_loop);
+                }
                 let (ct, facts_true, facts_false) = self.check_cond(cond);
                 let (body_facts, exit_facts) = if *negate {
                     (facts_false, facts_true)
@@ -10501,9 +10587,7 @@ impl Checker {
                     (facts_true, facts_false)
                 };
                 let snap = self.snapshot();
-                if !*do_while {
-                    self.apply_facts(&body_facts);
-                }
+                self.apply_facts(&body_facts);
                 self.env.loop_depth += 1;
                 let saved_exits = std::mem::take(&mut self.env.loop_exits);
                 self.check_body(body, None);
@@ -10534,13 +10618,8 @@ impl Checker {
                     self.keep_left_since(loop_start);
                     self.widen_assigned(body);
                     // Variables the body declares are unassigned when it
-                    // does not run, or leaves before assigning them; a
-                    // `begin ... end while` body runs once.
-                    if !*do_while || broke || exits.skipped {
-                        self.unset_since(&snap);
-                    } else {
-                        self.keep_since(&snap, &end_of_body);
-                    }
+                    // does not run, or leaves before assigning them.
+                    self.unset_since(&snap);
                 }
                 // The loop ends with its condition false, unless a `break`
                 // leaves it (`while w.nil?` with a `break`: `w` may still
@@ -10550,23 +10629,12 @@ impl Checker {
                 }
                 let _ = ct;
                 // (Definite assignment, as the walk: the state after the
-                // condition, the body running zero or more rounds; a
-                // do-while's: its body's end and exits, then the
-                // condition's assignments (checked first here), joined with
-                // the exits. A `super` in it may have run, #1560.)
+                // condition, the body running zero or more rounds. A
+                // `super` in it may have run, #1560.)
                 if let (Some(supers), Some(s)) = (init_loop, self.env.init.as_mut()) {
                     s.loops -= 1;
-                    let exits = s.exits.pop().flatten();
-                    let mut out = if *do_while {
-                        let mut tested = crate::init::join(end_of_body.3.clone(), exits.clone());
-                        if let (Some(t), Some(c), Some(e)) = (tested.as_mut(), &snap.3, &init_entry)
-                        {
-                            t.extend(c.difference(e).cloned());
-                        }
-                        crate::init::join(tested, exits)
-                    } else {
-                        snap.3.clone()
-                    };
+                    s.exits.pop();
+                    let mut out = snap.3.clone();
                     if s.supers != supers {
                         out = crate::init::called(out);
                     }
@@ -10811,6 +10879,8 @@ impl Checker {
                 }
                 if self.env.loop_depth > 0 {
                     self.env.loop_exits.skipped = true;
+                    let snap = self.snapshot();
+                    self.env.loop_exits.nexts.push(snap);
                 }
                 if in_block && self.env.loop_depth == 0 {
                     // (A normal return of the generated `initialize`'s body:
