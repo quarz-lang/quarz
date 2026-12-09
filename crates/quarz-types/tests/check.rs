@@ -6181,6 +6181,26 @@ fn shareable_is_promised_and_inherited() {
         "class MyRange < Range[Int]\n  var @n: Int = 0\nend",
         "cannot inherit from the built-in class `Range`",
     );
+    // Nor has a class with a native `self.new` of its own (#1417, #1620,
+    // decided (1)): its `new` makes its own object, never a subclass's.
+    // Once, at the superclass; a class refused before stays refused once.
+    for src in [
+        "class MyR < Random\nend",
+        "class RB < Random\n  override def rand(max: Float) -> Float = 1000.0\nend\nr = RB.new\np r.rand(1.5)",
+    ] {
+        let errors = diagnostics(src);
+        assert_eq!(errors.len(), 1, "{src}: {errors:?}");
+        assert!(errors[0].contains("cannot inherit from the built-in class `Random`"), "{errors:?}");
+    }
+    // (std's such classes, which a `require` brings: diagnostics.rs.)
+    // (A subclass of `IO`, which has no `self.new`, is declared as before.)
+    ok("class MyIO < IO\nend");
+    let errors = diagnostics("class MyRe < Regexp\nend");
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].contains("cannot inherit from the built-in class `Regexp`"),
+        "{errors:?}"
+    );
     // Each kind that cannot be inherited from says so by name.
     err(
         "module N\n  data P = (x: Int)\nend\nclass C < N::P\nend",

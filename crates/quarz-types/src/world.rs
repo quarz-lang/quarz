@@ -8441,13 +8441,27 @@ impl World {
                 .contains(&class.name.as_str()));
         // (And a class whose `self.new` is native: its values are the
         // runtime's, `Array`, `Random`, ...)
-        let native_new = class.singleton_methods.get("new").is_some_and(|ids| {
-            ids.iter().any(|&m| {
-                let mi = self.method(m);
-                mi.owner == id && mi.is_native
+        self.is_value_class(id)
+            || self.class_is_a(id, b.class_)
+            || runtime_made
+            || self.declares_native_new(id)
+    }
+
+    /// Whether class `id` itself declares a native `self.new` (`Array`,
+    /// `Random`, ...): its values are the runtime's. One part of
+    /// `built_by_runtime_itself`, factored out (not a variant of it) for
+    /// the refusal to inherit from such a class (#1417, #1620), whose `new`
+    /// would make the superclass's object.
+    pub fn declares_native_new(&self, id: ClassId) -> bool {
+        self.class(id)
+            .singleton_methods
+            .get("new")
+            .is_some_and(|ids| {
+                ids.iter().any(|&m| {
+                    let mi = self.method(m);
+                    mi.owner == id && mi.is_native
+                })
             })
-        });
-        self.is_value_class(id) || self.class_is_a(id, b.class_) || runtime_made || native_new
     }
 
     /// Whether the runtime's `==` and `hash` on a value of type `t` run
