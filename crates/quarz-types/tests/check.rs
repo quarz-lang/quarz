@@ -726,6 +726,14 @@ fn a_compound_assignments_value_is_typed_against_the_operators_parameter() {
         2,
         "{errors:?}"
     );
+    // Members that convert the literal differently (`Integer`, `Int`):
+    // refused alike in both forms (#1667's rule, #1668).
+    for form in ["q += 1", "q = q + 1"] {
+        err(
+            &"class A\n  def initialize; end\n  def +(x: Integer) -> String = \"A #{x.class}\"\nend\nclass B\n  def initialize; end\n  def +(x: Int) -> String\n    \"B #{x * 4611686018427387904}\"\n  end\nend\ndef c(v: A | B) -> String\n  q: A | B | String = v\n  q += 1\n  q.to_s\nend\nputs c(B.new)\n".replace("q += 1", form),
+            "argument `x` of +(x: Integer) -> String expects Integer but found Int",
+        );
+    }
     // The value is typed once: its errors, as the written-out form's, once.
     let errors = diagnostics("def a(n: Int) -> Int\n  x = n\n  x += undefined_thing\n  y = n\n  y = y + undefined_thing\n  x + y\nend\ndef b(n: Int) -> Int\n  x = n\n  x += [1].map { |e| e.nope }\n  y = n\n  y = y + [1].map { |e| e.nope }\n  x + y\nend\n");
     for (text, n) in [
