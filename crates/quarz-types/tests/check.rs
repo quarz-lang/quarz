@@ -4688,8 +4688,15 @@ fn overload_resolution() {
     ok("z: Float = 1.5 / 2\nputs z");
     // Overloads that fit a call equally make it ambiguous.
     err(
-        "def g(*, a: Int, b: Int = 0) -> Int = 1\ndef g(*, b: Int, a: Int = 0) -> Int = 2\ng(a: 1, b: 2)",
+        "def g(*, a: Int, b: Int = 0) -> Int = 1\ndef g(*, a: Int, c: Int = 0) -> Int = 2\ng(a: 1)",
         "the call of `g` is ambiguous",
+    );
+    // (Keyword-only parameters of the same names and types, in another
+    // order, are one signature whichever are optional: a second
+    // definition, #1632, as in the same order.)
+    err(
+        "def g(*, a: Int, b: Int = 0) -> Int = 1\ndef g(*, b: Int, a: Int = 0) -> Int = 2\ng(a: 1, b: 2)",
+        "`g` is already defined with the same parameters",
     );
     err(
         "def k(a: Int = 0) -> Int = 1\ndef k(a: Int = 0, b: Int = 0) -> Int = 2\nk",
@@ -5046,6 +5053,55 @@ fn classes_and_fields() {
         "class C\nend\nextension C\n  def g -> Int = 2\n  def g -> Int = 3\nend",
         "`g` is already defined with the same parameters",
     );
+    // `kw_order_signature` (#1632): keyword-only parameters bind by name,
+    // so two definitions differing only in their order are one signature
+    // (`World::same_signature`), wherever a method is defined; a name or a
+    // type differing is another. Axes: where (a class's method, a class
+    // method, a module's method, an extension's, a top-level function)
+    // and the keywords (reordered, reordered beside a positional and a
+    // `**rest`, with an own type parameter; renamed, retyped). (The hiding
+    // of a function by one of its signature, the readers in call
+    // resolution, is pinned below; a generated `initialize` in
+    // `generate.rs`.)
+    let wheres: [(&str, &str, &str); 5] = [
+        ("class C\n  def initialize; end\n", "  def ", "end\n"),
+        ("class C\n", "  def self.", "end\n"),
+        ("module M\n", "  def ", "end\n"),
+        ("class C\nend\nextension C\n", "  def ", "end\n"),
+        ("", "def ", ""),
+    ];
+    for (open, def, close) in wheres {
+        let two = |a: &str, b: &str| {
+            format!("{open}{def}f{a} -> String = \"1\"\n{def}f{b} -> String = \"2\"\n{close}")
+        };
+        for (a, b) in [
+            ("(*, a: Int, b: String)", "(*, b: String, a: Int)"),
+            (
+                "(x: Int, *, a: Int, b: String, **o: Int)",
+                "(x: Int, *, b: String, a: Int, **o: Int)",
+            ),
+            ("[U](*, a: U, b: Int)", "[V](*, b: Int, a: V)"),
+        ] {
+            err(
+                &two(a, b),
+                "`f` is already defined with the same parameters",
+            );
+        }
+        for (a, b) in [
+            ("(*, a: Int, b: String)", "(*, b: Int, a: String)"),
+            ("(*, a: Int, b: String)", "(*, a: Int, c: String)"),
+        ] {
+            ok(&two(a, b));
+        }
+    }
+    // A method of `self` beside an extension function of its signature,
+    // keywords in either order: accepted (the method is the one found).
+    for order in ["b: String, a: Int", "a: Int, b: String"] {
+        ok(&format!("extension Kernel\n  def self.kf(*, a: Int, b: String) -> String = \"ext\"\nend\nclass C\n  def initialize; end\n  def kf(*, {order}) -> String = \"own\"\n  def run -> String = kf(a: 1, b: \"s\")\nend\nputs C.new.run"));
+    }
+    // An override reordering them is accepted as one, as it was
+    // (`keywords_accept`).
+    ok("class A\n  def initialize; end\n  def f(*, a: Int, b: String) -> String = \"A\"\nend\nclass B < A\n  override def f(*, b: String, a: Int) -> String = \"B\"\nend\ndef g(x: A) -> String = x.f(a: 1, b: \"s\")\nputs g(B.new)");
     // A class method and an instance method of the same signature are no
     // duplicates, in an extension as in a class (#590); two of one side
     // are.
