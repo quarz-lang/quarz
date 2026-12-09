@@ -6384,24 +6384,14 @@ impl Checker {
             // tested by its bound's class, which every value of it is of,
             // so that the clash below sees what a value may be (#1643: by
             // the method's owner, `Object` for an `extension Object`
-            // method, a module member never clashed with it).
-            // Approximation, accepting more: a parameter that may be any
-            // class (no bound, tested by the method's owner as before, or a
-            // bound whose class is `Object`) never clashes with a module
-            // member, as every module is an `Object`, though an instance at
-            // an unrelated class would (split dispatch, #1645); several
-            // bounds are tested by the owner too.
+            // method, a module member never clashed with it):
+            // `param_entry_class`, with its approximation (#1645).
             let tested;
             let (c, t) = match self.test_class(t) {
                 Some(c) => (c, t),
                 None if matches!(t, Type::Param(_)) && !self.world.method(*m).singleton => {
                     let Type::Param(p) = t else { unreachable!() };
-                    let bounds = self.world.param_bounds(*p);
-                    let bound = match bounds.as_slice() {
-                        [b] => self.test_class(b),
-                        _ => None,
-                    };
-                    let c = bound.unwrap_or(self.world.method(*m).owner);
+                    let c = self.param_entry_class(*p, *m);
                     tested = Type::Class(c, Vec::new());
                     (c, &tested)
                 }
@@ -6541,6 +6531,22 @@ impl Checker {
         info.params.iter().any(|p| mentions(&p.ty))
             || info.block.as_ref().is_some_and(|(_, t)| mentions(t))
             || mentions(&info.ret)
+    }
+
+    /// The class a run-time test of a union call's type-parameter member `p`,
+    /// whose check resolved `m`, uses (the table's entry it is keyed by):
+    /// its single bound's class, which every value of `p` is of; else the
+    /// owner of `m`. Approximation, accepting more: a parameter that may be
+    /// any class (no bound, or a bound whose class is `Object`) never
+    /// clashes with a module member, as every module is an `Object`, though
+    /// an instance at an unrelated class would (#1645).
+    fn param_entry_class(&self, p: TypeParamId, m: MethodId) -> ClassId {
+        let bounds = self.world.param_bounds(p);
+        let bound = match bounds.as_slice() {
+            [b] => self.test_class(b),
+            _ => None,
+        };
+        bound.unwrap_or(self.world.method(m).owner)
     }
 
     /// #1344's rule (decided 2026-12-04, R-type′). A call on a union receiver
@@ -6718,7 +6724,7 @@ impl Checker {
             // member keyed to the entry, each judged at its own
             // instantiation of `c` (#1407: per member): a class member at
             // its own type, a type-parameter member at its bound's (the
-            // entry the table keyed it by is its method's owner).
+            // entry the table keyed it by, `param_entry_class`).
             let mut keyed: Vec<(Type, Type)> = Vec::new();
             for (mt, mm) in members {
                 let Some(mm) = mm else { continue };
@@ -6732,7 +6738,7 @@ impl Checker {
                 }
                 match mt {
                     Type::Param(p) => {
-                        if self.world.method(*mm).owner != *c {
+                        if self.param_entry_class(*p, *mm) != *c {
                             continue;
                         }
                         let at = self

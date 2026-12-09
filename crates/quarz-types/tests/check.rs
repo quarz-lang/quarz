@@ -9221,6 +9221,22 @@ fn calls_a_class_test_cannot_choose_are_errors() {
             &format!("cannot tell at run time which `tj` to call{between}"),
         );
     }
+    // A bound below the owner of a tied method: the entry is the bound's
+    // class, and #1344's test of the members that may be of it at other
+    // type arguments reads the bound's instantiation there too (#1647's
+    // review: it looked for the owner's entry and skipped the test).
+    err(
+        "class P[T]\n  @v: T\n  def initialize(@v: T); end\nend\nextension P[T]\n  def tj -> String = \"P\"\nend\nclass Q[T] < P[T]\nend\nextension Q[T <: Int]\n  def tj -> String = \"Q #{@v + 1}\"\nend\nclass R[T] < Q[T]\nend\ndef upr(q: R[String]) -> P[String] = q\ndef f[A <: R[Int]](v: A | P[String]) -> String = v.tj\nputs f[R[Int]](R.new(1))\nputs f[R[Int]](upr(R.new(\"s\")))\n",
+        "may be a R at other type arguments",
+    );
+    err(
+        "module M[X]\n  abstract def x -> X\nend\nclass P[T]\n  @v: T\n  def initialize(@v: T); end\nend\nextension Object\n  def tj -> String = \"O\"\nend\nextension M[X <: Int]\n  def tj -> String = \"M #{self.x + 1}\"\nend\nclass R[T] < P[T]\n  include M[T]\n  override def x -> T = @v\nend\ndef upr(q: R[String]) -> P[String] = q\ndef f[A <: R[Int]](v: A | P[String]) -> String = v.tj\nputs f[R[Int]](R.new(1))\nputs f[R[Int]](upr(R.new(\"s\")))\n",
+        "cannot tell at run time which `tj` to call",
+    );
+    // A bound below the owner whose method is right for every value of
+    // it: told apart from the other member by its class (refused when
+    // tested by the owner, `D`).
+    ok("class D[T]\n  @v: T\n  def initialize(@v: T); end\n  def tj -> String = \"D\"\nend\nextension D[T <: Int]\n  def tj -> String = \"Dint #{@v + 1}\"\nend\nclass E < D[Int]\n  def initialize; super(1); end\nend\ndef f[A <: E](v: A | D[String]) -> String = v.tj\nputs f[E](E.new)\nputs f[E](D.new(\"s\"))\n");
     // Controls: a bound unrelated to no module (a plain class beside
     // `Base`), and one under the module, are told apart by a class test.
     ok(&format!("{dm}class Other\n  def initialize; end\nend\nextension Other\n  def tj -> String = \"O\"\nend\ndef f[A <: Base](v: A | Other) -> String = v.tj\nputs f[Base](Base.new), f[Base](Other.new)\n"));
