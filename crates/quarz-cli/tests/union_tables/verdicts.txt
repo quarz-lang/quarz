@@ -108,7 +108,7 @@ refute1345b_e14.qz	refused	main: runs; refused though no input breaks it: accept
 refute1345b_e2.qz	refused	main: fails
 refute1345b_e2b.qz	accepted	main: runs
 refute1345b_e3.qz	refused	main: fails
-refute1345b_e3b.qz	accepted	main: runs
+refute1345b_e3b.qz	refused	main: runs; refused though no input breaks it: accepted cost, #1396 (since #1658, which reads A at its bound R[Int]: refused as `R[Int] | P[String]` is)
 refute1345b_e4.qz	accepted	main: runs
 refute1345b_e5.qz	accepted	main: runs
 refute1345b_e6.qz	refused	main: fails
@@ -427,3 +427,5 @@ refute1538_i01.qz	refused	main: fails (TypeError: other must be a String, got In
 refute1538_i04.qz	refused	main: fails (TypeError: other must be a String, got Int)
 refute1538_i05.qz	refused	main: fails (TypeError: receiver must be a String, got Int)
 refute1538_i06.qz	refused	main: fails (TypeError: receiver must be a String, got Int)
+refute1658_u4.qz	refused	main: runs (#<Q> for each value: the #1642 bug); #1658 round one: the param member's entry went unjudged, a Q[String] reached Qint
+refute1658_u3b.qz	refused	main: runs (#<P>); #1658 round one: the param member's entry went unjudged, a P[String] ran Pint

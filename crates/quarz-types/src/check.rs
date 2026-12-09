@@ -11113,9 +11113,15 @@ impl Checker {
                     .filter_map(|(c, k)| {
                         // (A `None` entry runs the value's own `to_s`: the
                         // member's, as `members` has it.)
+                        // (A type-parameter member by the class its entry is
+                        // keyed by, as `check_table_tests` keys it, #1658's
+                        // review: else its entry would go unjudged.)
                         let mt = members
                             .iter()
-                            .find(|(mt, _)| self.test_class(mt) == Some(*c))
+                            .find(|(mt, m)| match mt {
+                                Type::Param(p) => self.param_entry_class(*p, *m) == *c,
+                                _ => self.test_class(mt) == Some(*c),
+                            })
                             .map(|(mt, _)| mt.clone())?;
                         let k = match k {
                             Some(k) => *k,
