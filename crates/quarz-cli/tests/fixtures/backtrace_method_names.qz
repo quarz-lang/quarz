@@ -1,0 +1,34 @@
+# #1664: a backtrace names a class method `Foo.boom` and an instance
+# method `Foo#boom`, as diagnostics write them, the two of one name in
+# one backtrace included (the instance `boom`, small, may be inlined
+# into `Foo.tiny`, and keeps its frame); a module's class method, a
+# generic class's, and top-level code (`<main>`).
+# Each line prints the frames' names, innermost first.
+def names(e: Exception) -> String = e.backtrace.map { |l| l.partition(":in ")[2] }.join(" < ")
+
+class Foo
+  def self.boom -> Int = raise ArgumentError.new("x")
+  def boom -> Int = Foo.boom
+  def self.tiny -> Int = Foo.new.boom
+end
+module Md
+  def self.boom -> Int = raise ArgumentError.new("m")
+end
+class Gen[T]
+  def self.boom -> Int = Md.boom
+end
+begin
+  Foo.boom
+rescue ArgumentError => e
+  puts names(e)
+end
+begin
+  Foo.tiny
+rescue ArgumentError => e
+  puts names(e)
+end
+begin
+  Gen[Int].boom
+rescue ArgumentError => e
+  puts names(e)
+end

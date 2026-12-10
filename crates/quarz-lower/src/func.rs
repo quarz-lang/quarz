@@ -438,7 +438,10 @@ impl<'a> FnBuilder<'a> {
             .collect();
         let nparams = m.params.len() as u32 + u32::from(m.block.is_some());
         let captured = captured_slots(body, &defaults, out, world, nparams);
-        let name = format!("{}#{}", world.class(m.owner).name, m.name);
+        // Display only (#1664): `Foo.boom` for a class method, `Foo#boom`
+        // for an instance method, as diagnostics write them.
+        let sep = if m.singleton { "." } else { "#" };
+        let name = format!("{}{sep}{}", world.class(m.owner).name, m.name);
         let mut b = FnBuilder::new(
             lw,
             world,

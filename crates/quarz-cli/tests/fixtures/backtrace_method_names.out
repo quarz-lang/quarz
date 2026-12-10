@@ -1,0 +1,3 @@
+Foo.boom < <main>
+Foo.boom < Foo#boom < Foo.tiny < <main>
+Md.boom < Gen.boom < <main>
