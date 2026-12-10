@@ -1,0 +1,29 @@
+# #1698, decided (a): an abstract class whose class-side `inspect` and
+# `to_s` are abstract has no body for them on the class itself. `p`,
+# `puts`, an interpolation and a collection's text show its name, while
+# the calls `t.inspect` and `t.to_s` raise `TypeError` (#510). Its
+# concrete subclass runs its own everywhere. VM and compiled.
+abstract class AC
+  abstract override def self.inspect -> String
+  abstract override def self.to_s -> String
+end
+class CC < AC
+  override def self.inspect -> String = "CCI"
+  override def self.to_s -> String = "CCS"
+end
+t: Type[Object] = AC
+p t, [t]
+puts t, "#{t}", [t].inspect, {t => 1}.inspect
+begin
+  puts t.inspect
+rescue TypeError => e
+  puts e.class
+end
+begin
+  puts t.to_s
+rescue TypeError => e
+  puts e.class
+end
+c: Type[Object] = CC
+p c
+puts c, "#{c}", c.inspect, c.to_s

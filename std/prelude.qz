@@ -8224,7 +8224,9 @@ module Kernel
   # p(1 + 2)   # => 3
   # ```
   native def p[T](value: T) -> T
-  # Writes each value's `inspect` on a line of its own; returns `nil`.
+  # Writes each value's `inspect` on a line of its own; returns `nil`. An
+  # abstract class whose `self.inspect` is abstract is written by its name
+  # (docs/01 §9).
   native def p(*values: Object) -> Void
   # The same as `p` with one value.
   native def pp[T](value: T) -> T
