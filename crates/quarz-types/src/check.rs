@@ -7328,18 +7328,19 @@ impl Checker {
             .collect()
     }
 
-    /// The `to_s` an interpolation of a value of type `m` (of class `cid`;
-    /// with `class_side`, a class object's, or a type parameter's looked up
-    /// on `Object`: only an extension's is called directly) finds, as
-    /// `v.to_s` would: the
-    /// first candidate taking no argument nor block, and of it, `found`,
-    /// what is called directly where the run time's lookup by name would
-    /// not find it: an extension's own `to_s`, or (not on the class side)
-    /// a module's that only an active scoped or conditional extension
-    /// includes, outside `RtClass::lookup` (docs/01 §7). `Object`'s own,
+    /// The `to_s` an interpolation of a value of type `m`, of class `cid`,
+    /// finds, as `v.to_s` would: the first candidate taking no argument
+    /// nor block, and of it, `found`, what is called directly where the run
+    /// time's lookup by name would not find it: an extension's own `to_s`,
+    /// or (not on the class side) a module's that only an active scoped or
+    /// conditional extension includes, outside `RtClass::lookup` (docs/01
+    /// §7). `Object`'s own,
     /// found for a module, is not: the run time's lookup finds it, or an
     /// override, for every value (#1675). `None` when two active
     /// extensions' modules give it (#577), reported.
+    ///
+    /// With `class_side` (a class object's, or a type parameter's looked
+    /// up on `Object`), only an extension's is called directly.
     fn interp_to_s_on(
         &mut self,
         m: &Type,
@@ -11166,12 +11167,10 @@ impl Checker {
             if let StrPart::Interp(e) = p {
                 let t = self.check_expr(e, None);
                 let t = self.resolve(&t);
-                // (#1344's rule: every member with the `to_s` it runs, the
-                // classes' own where none is found, non-class ones too.)
-                // (What a member runs where nothing else is found, for
-                // #1344's test: `Object`'s first `to_s` an interpolation
-                // can call, `interp_to_s_candidates`; the record's entries
-                // come from `interp_to_s_on` alone.)
+                // (#1344's rule: every member with the `to_s` it runs,
+                // non-class ones too; where none is found, `Object`'s first
+                // an interpolation can call. Only #1344's test reads it:
+                // the record's entries come from `interp_to_s_on` alone.)
                 let object = self.world.object();
                 let object_to_s = self
                     .interp_to_s_candidates(&object)
@@ -11237,7 +11236,7 @@ impl Checker {
                         else {
                             continue;
                         };
-                        let Some(runs) = to_s.or(object_to_s) else {
+                        let Some(runs) = to_s else {
                             continue;
                         };
                         (self.param_entry_class(*p, runs), found, Some(runs))
