@@ -1030,6 +1030,7 @@ dependencies = [
  "aes-gcm",
  "argon2",
  "base64",
+ "cc",
  "chrono",
  "corosensei",
  "getrandom 0.4.3",
@@ -1066,6 +1067,13 @@ dependencies = [
  "time",
  "unicode-segmentation",
  "zeroize",
+]
+
+[[package]]
+name = "quarz-wasm-harness"
+version = "0.0.1"
+dependencies = [
+ "quarz-vm",
 ]
 
 [[package]]

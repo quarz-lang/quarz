@@ -200,6 +200,7 @@ pub fn private_dir(parent: &Path, what: &str) -> std::io::Result<PathBuf> {
 /// Create `dir` itself (not its parents), failing if it exists; mode 0700
 /// on Unix.
 fn new_private(dir: &Path) -> std::io::Result<()> {
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut b = std::fs::DirBuilder::new();
     #[cfg(unix)]
     {

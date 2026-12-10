@@ -289,8 +289,18 @@ pub const OBJECT_CLASS_OFF: usize = 12;
 pub const ARRAY_KIND_OFF: usize = 0;
 pub const ARRAY_VEC_OFF: usize = 8;
 
+/// The layouts compiled code reads are asserted on 64-bit targets only
+/// until they are the same on 32-bit ones (#1680): nothing compiled runs
+/// on a 32-bit target before.
+#[cfg(not(target_pointer_width = "64"))]
+pub fn check(_sig: u64, _vec: u64) {
+    eprintln!("quarz: compiled programs do not run on this target yet (#1680)");
+    std::process::exit(70);
+}
+
 /// Refuse to run code built against another layout, and check the bit
 /// patterns the compiled code writes for "nothing".
+#[cfg(target_pointer_width = "64")]
 pub fn check(sig: u64, vec: u64) {
     if sig != SIGNATURE || vec != vec_layout_packed() {
         eprintln!("quarz: this program was built against a different runtime; rebuild it");

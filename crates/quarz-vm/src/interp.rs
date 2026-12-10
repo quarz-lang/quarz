@@ -1114,6 +1114,16 @@ pub struct Interp {
     pub root_task: Cell<Option<TaskId>>,
 }
 
+/// How `Interp::run_steps` stopped.
+pub(crate) enum Step {
+    /// The root task ended, or the program: the exit code.
+    Done(i32),
+    /// On wasm targets: nothing runnable before the next timer (after
+    /// this long), or, when `None`, before a host operation completes.
+    #[cfg(target_family = "wasm")]
+    Wait(Option<std::time::Duration>),
+}
+
 impl Interp {
     pub fn new(module: quarz_ir::Module, argv: Vec<String>) -> std::rc::Rc<Interp> {
         Interp::with_output(
@@ -1773,36 +1783,62 @@ impl Interp {
     /// The run loop; `report` prints an exception the root task died with
     /// (a helper thread hands it back instead).
     pub(crate) fn run_loop_with(&self, root: &Rc<TaskHandle>, report: bool) -> i32 {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let Step::Done(code) = self.run_steps(root, report);
+            code
+        }
+        #[cfg(target_family = "wasm")]
+        loop {
+            match self.run_steps(root, report) {
+                Step::Done(code) => return code,
+                // Nothing runnable before the next timer: here, with no
+                // host to return to, wait for it.
+                #[cfg(target_family = "wasm")]
+                Step::Wait(Some(after)) => std::thread::sleep(after),
+                // Only host operations pending, and no host here to
+                // complete them: no task can run again.
+                #[cfg(target_family = "wasm")]
+                Step::Wait(None) => return self.deadlock(),
+            }
+        }
+    }
+
+    /// Run tasks until the root ends (`Step::Done`, with the exit code)
+    /// or, on wasm targets, until nothing is runnable before a timer or a
+    /// host operation (`Step::Wait`): the host calls this again then,
+    /// rather than the loop blocking (#1679).
+    pub(crate) fn run_steps(&self, root: &Rc<TaskHandle>, report: bool) -> Step {
         loop {
             let next = self.sched.borrow_mut().next_step();
             match next {
                 sched::Next::Run(task, co) => {
                     if let Some(code) = self.resume_task(task, co) {
-                        return code;
+                        return Step::Done(code);
                     }
                     if root.is_done() {
                         break;
                     }
                 }
                 sched::Next::Spawn(requests) => self.adopt_tasks(requests),
-                sched::Next::Exit(code) => return code,
-                sched::Next::Stop => return 0,
+                sched::Next::Exit(code) => return Step::Done(code),
+                sched::Next::Stop => return Step::Done(0),
                 sched::Next::Idle => {
                     if root.is_done() {
                         break;
                     }
-                    // Deadlock: no runnable tasks, no timers.
-                    self.flush();
-                    let waiting = self.sched.borrow().waiting_tasks();
-                    eprintln!(
-                        "DeadlockError: all tasks are blocked ({})",
-                        waiting.join(", ")
-                    );
-                    return 1;
+                    return Step::Done(self.deadlock());
+                }
+                #[cfg(target_family = "wasm")]
+                sched::Next::Wait(after) => {
+                    if root.is_done() {
+                        break;
+                    }
+                    return Step::Wait(after);
                 }
             }
         }
-        match root.result() {
+        Step::Done(match root.result() {
             Some(TaskResult::Error(exc)) => {
                 if report {
                     self.flush();
@@ -1811,7 +1847,19 @@ impl Interp {
                 1
             }
             _ => 0,
-        }
+        })
+    }
+
+    /// No runnable task, no timer and nothing on its way, the root not
+    /// done: report the tasks that wait; the exit code.
+    fn deadlock(&self) -> i32 {
+        self.flush();
+        let waiting = self.sched.borrow().waiting_tasks();
+        eprintln!(
+            "DeadlockError: all tasks are blocked ({})",
+            waiting.join(", ")
+        );
+        1
     }
 
     /// Cancel the tasks still running (a `Task.blocking` block's, once it
@@ -1841,6 +1889,12 @@ impl Interp {
                 sched::Next::Spawn(requests) => self.adopt_tasks(requests),
                 sched::Next::Exit(code) => return Some(code),
                 sched::Next::Stop | sched::Next::Idle => return None,
+                // Waiting for a timer: wait here (no host takes over in the
+                // middle of these). Waiting for the host: leave them.
+                #[cfg(target_family = "wasm")]
+                sched::Next::Wait(Some(after)) => std::thread::sleep(after),
+                #[cfg(target_family = "wasm")]
+                sched::Next::Wait(None) => return None,
             }
         }
     }
@@ -2092,6 +2146,9 @@ impl Interp {
                 }
                 sched::Next::Spawn(requests) => self.adopt_tasks(requests),
                 sched::Next::Stop | sched::Next::Exit(_) | sched::Next::Idle => return,
+                // (No worker thread exists on wasm targets.)
+                #[cfg(target_family = "wasm")]
+                sched::Next::Wait(_) => return,
             }
         }
     }
@@ -2336,6 +2393,12 @@ impl Interp {
         kind: sched::JobKind,
         job: impl FnOnce() -> T + Send + 'static,
     ) -> Result<T, Flow> {
+        // On wasm targets, with one thread and no helper, the job runs
+        // here: it blocks the run loop, as WASI's calls are synchronous
+        // (#1679).
+        if cfg!(target_family = "wasm") {
+            return Ok(job());
+        }
         use std::sync::mpsc::TryRecvError;
         let id = self.current_task().id;
         let (rx, dropped) = self.sched.borrow_mut().offload(id, kind, job);
@@ -4419,6 +4482,10 @@ impl Interp {
         if crate::sched::stack_exhausted() {
             return Err(self.too_deep("compare"));
         }
+        #[cfg(target_family = "wasm")]
+        let Some(_depth) = crate::coro::Depth::enter() else {
+            return Err(self.too_deep("compare"));
+        };
         if let Some(o) = self.native_order(bound, v) {
             return Ok(Some(o));
         }
@@ -4540,6 +4607,10 @@ impl Interp {
         if crate::sched::stack_exhausted() {
             return Err(self.too_deep("inspect"));
         }
+        #[cfg(target_family = "wasm")]
+        let Some(_depth) = crate::coro::Depth::enter() else {
+            return Err(self.too_deep("inspect"));
+        };
         Ok(match v {
             Value::Nil => {
                 if inspect {
@@ -4913,6 +4984,10 @@ impl Interp {
         if crate::sched::stack_exhausted() {
             return Err(self.too_deep("compare"));
         }
+        #[cfg(target_family = "wasm")]
+        let Some(_depth) = crate::coro::Depth::enter() else {
+            return Err(self.too_deep("compare"));
+        };
         // (An object's order is its `<=>`'s: the built-ins' first.)
         if !matches!(a, Value::Object(_)) {
             if let Some(o) = self.native_order(a, b) {

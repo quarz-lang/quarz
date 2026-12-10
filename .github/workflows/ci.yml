@@ -221,6 +221,78 @@ jobs:
         env:
           RUSTUP_TOOLCHAIN: "1.96"
 
+  # The wasm32-wasip1 target (#1676, experimental): lints, the task
+  # switching and run-loop harness, and `quarz` itself built for wasm
+  # running tests/threads' fixtures and the harness's programs
+  # (tools/wasm-smoke.sh). The tools are the versions the target was
+  # made with (wasi-sdk for coro's assembly, Binaryen for Asyncify,
+  # wasmtime), cached by version.
+  wasm:
+    name: WebAssembly (wasm32-wasip1)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # The archives' sha256, as their releases give them.
+      WASI_SDK: "34"
+      WASI_SDK_SHA256: "b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4"
+      BINARYEN: "version_134.a"
+      BINARYEN_SHA256: "1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd"
+      WASMTIME: "v48.0.11"
+      WASMTIME_SHA256: "662d75719d9619feb70f4b365592c195dc9f62adf9707d4c7f10b0feac938192"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip1
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: wasm32-wasip1
+      - uses: actions/cache@v6
+        id: wasm-tools
+        with:
+          path: ~/.wasm-tools
+          key: wasm-tools-${{ env.WASI_SDK }}-${{ env.BINARYEN }}-${{ env.WASMTIME }}
+      - name: Download the wasm tools
+        if: steps.wasm-tools.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          t=~/.wasm-tools && rm -rf "$t" && mkdir -p "$t"/wasi-sdk "$t"/binaryen "$t"/wasmtime
+          dl=$(mktemp -d)
+          # get URL SHA256 DIR: download to a file, check its digest, then
+          # extract it.
+          get() {
+            local f="$dl/$(basename "$1")"
+            curl -sSfL --retry 5 --retry-all-errors --retry-delay 10 -o "$f" "$1"
+            echo "$2  $f" | sha256sum -c -
+            tar -xf "$f" --strip-components=1 -C "$3"
+          }
+          get "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-$WASI_SDK/wasi-sdk-$WASI_SDK.0-x86_64-linux.tar.gz" \
+            "$WASI_SDK_SHA256" "$t"/wasi-sdk
+          get "https://github.com/WebAssembly/binaryen/releases/download/$BINARYEN/binaryen-$BINARYEN-x86_64-linux.tar.gz" \
+            "$BINARYEN_SHA256" "$t"/binaryen
+          get "https://github.com/bytecodealliance/wasmtime/releases/download/$WASMTIME/wasmtime-$WASMTIME-x86_64-linux.tar.xz" \
+            "$WASMTIME_SHA256" "$t"/wasmtime
+          rm -rf "$dl"
+      - name: Put the wasm tools on the path
+        run: |
+          echo "WASI_SDK_PATH=$HOME/.wasm-tools/wasi-sdk" >> "$GITHUB_ENV"
+          echo "$HOME/.wasm-tools/binaryen/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.wasm-tools/wasmtime" >> "$GITHUB_PATH"
+      - name: Clippy
+        # (quarz-cli's integration tests are native only: its library and
+        # binary are linted for wasm.)
+        run: |
+          cargo clippy -p quarz-vm -p quarz-wasm-harness --all-targets --no-default-features --features quarz-vm/crypto --target wasm32-wasip1 -- -D warnings
+          cargo clippy -p quarz-cli --lib --bins --no-default-features --features crypto --target wasm32-wasip1 -- -D warnings
+      - name: Harness
+        run: cargo run --release -p quarz-wasm-harness --target wasm32-wasip1
+      - name: Build quarz
+        run: cargo build --release -p quarz-cli --no-default-features --features crypto --target wasm32-wasip1
+      - name: Programs
+        run: tools/wasm-smoke.sh target/wasm32-wasip1/release/quarz.wasm
+
   # The Lean model of the checker's core (formal/README.md): the proofs
   # (and no `sorry` under them), the random test, and the differential
   # test against the Rust checker.

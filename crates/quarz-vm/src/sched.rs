@@ -13,7 +13,7 @@
 use crate::rc::Rc;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, VecDeque};
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_family = "wasm")))]
 use std::os::fd::BorrowedFd;
 use std::os::fd::RawFd;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU8, AtomicUsize, Ordering};
@@ -22,13 +22,13 @@ use std::time::{Duration, Instant};
 
 use crate::coro::{self, Coro, Resumed, Suspender};
 pub use crate::coro::{stack_exhausted, stack_limit_cell, stack_range, suspend_raw};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_family = "wasm"))]
 use crate::epoll::Event as IoEvent;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_family = "wasm"))]
 pub(crate) use crate::epoll::Poller;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_family = "wasm")))]
 pub(crate) use polling::Poller;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_family = "wasm")))]
 use polling::{Event, Events};
 
 use crate::rc::SendRc;
@@ -800,9 +800,9 @@ struct IoWaiters {
 /// task through the poller's notification.
 pub struct Reactor {
     pub poller: Arc<Poller>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_family = "wasm"))]
     events: Vec<IoEvent>,
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_family = "wasm")))]
     events: Events,
     waiters: HashMap<RawFd, IoWaiters>,
     /// The descriptors registered with this poller, with the serial of
@@ -811,35 +811,63 @@ pub struct Reactor {
     registered: HashMap<RawFd, u64>,
     completions: Arc<Mutex<Vec<TaskId>>>,
     pending_jobs: usize,
+    /// On wasm targets, the host operations in progress, by number, with
+    /// the task waiting for each (#1679).
+    #[cfg(target_family = "wasm")]
+    host_ops: HashMap<u32, TaskId>,
+    /// Their results, from completion until the task takes its own.
+    #[cfg(target_family = "wasm")]
+    host_results: HashMap<u32, HostResult>,
+    #[cfg(target_family = "wasm")]
+    next_host_op: u32,
+}
+
+/// What a host operation gave (wasm targets): a status and bytes, read by
+/// the native that started it.
+#[cfg(target_family = "wasm")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostResult {
+    pub status: i32,
+    pub data: Vec<u8>,
 }
 
 impl Reactor {
     fn new(poller: Arc<Poller>) -> Reactor {
         Reactor {
             poller,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_family = "wasm"))]
             events: Vec::new(),
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(not(any(target_os = "linux", target_family = "wasm")))]
             events: Events::new(),
             waiters: HashMap::new(),
             registered: HashMap::new(),
             completions: Arc::new(Mutex::new(Vec::new())),
             pending_jobs: 0,
+            #[cfg(target_family = "wasm")]
+            host_ops: HashMap::new(),
+            #[cfg(target_family = "wasm")]
+            host_results: HashMap::new(),
+            #[cfg(target_family = "wasm")]
+            next_host_op: 0,
         }
     }
 
     fn idle(&self) -> bool {
+        #[cfg(target_family = "wasm")]
+        if !self.host_ops.is_empty() {
+            return false;
+        }
         self.waiters.is_empty() && self.pending_jobs == 0
     }
 
     /// The interest to arm for a descriptor, from who is waiting on it
     /// (on Linux it is registered for both directions, edge-triggered,
     /// once: nothing to arm).
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_family = "wasm"))]
     fn arm(&self, _fd: RawFd) {}
 
     /// The interest to arm for a descriptor, from who is waiting on it.
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_family = "wasm")))]
     fn arm(&self, fd: RawFd) {
         let Some(w) = self.waiters.get(&fd) else {
             return;
@@ -903,6 +931,8 @@ pub struct Workers {
     slots: Vec<WorkerSlot>,
     next: AtomicUsize,
     /// Which workers have nothing at all to do (for deadlock detection).
+    // (One worker on wasm targets: nothing is idle-tracked there.)
+    #[cfg_attr(target_family = "wasm", allow(dead_code))]
     idle: Mutex<Vec<bool>>,
     stopping: AtomicBool,
     exit_code: Mutex<Option<i32>>,
@@ -931,7 +961,12 @@ impl Workers {
     /// `QUARZ_THREADS`, or, when it is unset (or not a positive number),
     /// the number of CPUs the process may use (its affinity mask and, on
     /// Linux, its cgroup's CPU quota), as Go's `GOMAXPROCS` defaults to.
+    ///
+    /// On wasm targets, one: the module has one thread (#1679).
     pub fn count_from_env() -> usize {
+        if cfg!(target_family = "wasm") {
+            return 1;
+        }
         std::env::var("QUARZ_THREADS")
             .ok()
             .and_then(|s| s.trim().parse::<usize>().ok())
@@ -1035,6 +1070,7 @@ impl Workers {
 
     /// Record whether worker `w` has nothing at all to do; returns whether
     /// no worker has (and nothing is on its way to one): a deadlock.
+    #[cfg_attr(target_family = "wasm", allow(dead_code))]
     fn set_idle(&self, w: u32, idle: bool) -> bool {
         let mut all = lock(&self.idle);
         all[w as usize] = idle;
@@ -1074,6 +1110,7 @@ impl Workers {
 
     /// Add worker `w`'s blocked tasks to the report, if the main worker
     /// wants one and it has not yet.
+    #[cfg_attr(target_family = "wasm", allow(dead_code))]
     fn add_report(&self, w: u32, tasks: impl FnOnce() -> Vec<(u32, TaskId, String)>) {
         if !self.report_wanted.load(Ordering::Acquire) {
             return;
@@ -1116,6 +1153,12 @@ pub enum Next {
     Stop,
     /// A task called `exit` (the main worker).
     Exit(i32),
+    /// On wasm targets, where the run loop never blocks: nothing is
+    /// runnable now, and something may make a task runnable later, the
+    /// earliest timer after this long (measured when this is returned) or
+    /// a host operation (`Scheduler::complete_host_op`) when `None`.
+    #[cfg(target_family = "wasm")]
+    Wait(Option<Duration>),
 }
 
 /// A worker's scheduler goes (its interpreter dropped: a REPL reset, a
@@ -1213,10 +1256,10 @@ impl Scheduler {
         if self.reactor.registered.get(&fd) == Some(&serial) {
             return;
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_family = "wasm"))]
         let _ = self.reactor.poller.add(fd);
         // SAFETY: the caller keeps the descriptor open until `deregister`.
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_family = "wasm")))]
         let _ = unsafe { self.reactor.poller.add(fd, Event::none(fd as usize)) };
         self.reactor.registered.insert(fd, serial);
     }
@@ -1225,11 +1268,11 @@ impl Scheduler {
     /// removes it from the other workers' pollers).
     pub fn deregister(&mut self, fd: RawFd) {
         if self.reactor.registered.remove(&fd).is_some() {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_family = "wasm"))]
             let _ = self.reactor.poller.delete(fd);
             // SAFETY: the descriptor is still open (deregistration
             // precedes the close).
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(not(any(target_os = "linux", target_family = "wasm")))]
             let _ = self
                 .reactor
                 .poller
@@ -1269,7 +1312,7 @@ impl Scheduler {
         if w.readers.is_empty() && w.writers.is_empty() {
             self.reactor.waiters.remove(&fd);
             // SAFETY: the descriptor is open while it is registered.
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(not(any(target_os = "linux", target_family = "wasm")))]
             let _ = self.reactor.poller.modify(
                 unsafe { BorrowedFd::borrow_raw(fd) },
                 Event::none(fd as usize),
@@ -1329,7 +1372,7 @@ impl Scheduler {
     fn poll_io(&mut self, timeout: Option<Duration>) -> bool {
         let mut woke = false;
         let mut events = std::mem::take(&mut self.reactor.events);
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_family = "wasm"))]
         let happened: Vec<(RawFd, bool, bool, bool)> = {
             events.clear();
             let _ = self.reactor.poller.wait(&mut events, timeout);
@@ -1338,7 +1381,7 @@ impl Scheduler {
                 .map(|e| (e.fd, e.readable, e.writable, e.failed))
                 .collect()
         };
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_family = "wasm")))]
         let happened: Vec<(RawFd, bool, bool, bool)> = {
             events.clear();
             let _ = self.reactor.poller.wait(&mut events, timeout);
@@ -1470,14 +1513,13 @@ impl Scheduler {
         let coroutine = Coro::new(stack_size, move |yielder: &Suspender, ()| {
             let y = yielder as *const Suspender as *mut Suspender;
             handle_for_body.yielder.store(y, Ordering::Relaxed);
-            // Leave a margin below which calls raise SystemStackError.
+            // Leave a margin below which calls raise SystemStackError
+            // (the marker is near the top; frames above it are the
+            // coroutine's own entry frames).
             let marker = 0u8;
             let base = &marker as *const u8 as usize;
-            let limit = base.saturating_sub(stack_size.saturating_sub(512 * 1024));
+            let (limit, range) = coro::bounds(base, stack_size);
             handle_for_body.stack_limit.store(limit, Ordering::Relaxed);
-            // (The marker is near the top; frames above it are the
-            // coroutine's own entry frames.)
-            let range = (base.saturating_sub(stack_size), base + 4096);
             handle_for_body.stack_low.store(range.0, Ordering::Relaxed);
             handle_for_body.stack_high.store(range.1, Ordering::Relaxed);
             coro::enter(yielder, limit, range);
@@ -1515,6 +1557,40 @@ impl Scheduler {
         let id = self.current.expect("no current task");
         self.task(id).set_state(TaskState::Ready);
         self.ready.push_back(id);
+    }
+
+    /// A host operation started for task `id` (wasm targets): its number,
+    /// for the host to complete it with. The task waits until then (the
+    /// caller parks it, as for a descriptor). Nothing calls it yet: the
+    /// natives that will (phase 2) must also remove the entry when the
+    /// task is cancelled or dropped, or it keeps the reactor from being
+    /// idle and its result is never taken.
+    #[cfg(target_family = "wasm")]
+    pub fn start_host_op(&mut self, id: TaskId) -> u32 {
+        let r = &mut self.reactor;
+        let op = r.next_host_op;
+        r.next_host_op = r.next_host_op.wrapping_add(1);
+        r.host_ops.insert(op, id);
+        op
+    }
+
+    /// The host completed operation `op`: keep its result and wake its
+    /// task. False for a number not in progress (completed already, or
+    /// never started).
+    #[cfg(target_family = "wasm")]
+    pub fn complete_host_op(&mut self, op: u32, result: HostResult) -> bool {
+        let Some(id) = self.reactor.host_ops.remove(&op) else {
+            return false;
+        };
+        self.reactor.host_results.insert(op, result);
+        self.wake(id);
+        true
+    }
+
+    /// The result of a completed host operation, once.
+    #[cfg(target_family = "wasm")]
+    pub fn take_host_result(&mut self, op: u32) -> Option<HostResult> {
+        self.reactor.host_results.remove(&op)
     }
 
     pub fn add_timer(&mut self, after: Duration, id: TaskId) -> u64 {
@@ -1610,45 +1686,63 @@ impl Scheduler {
                     return Next::Run(task, co);
                 }
             }
-            if !multi {
-                if self.reactor.idle() {
-                    if !self.fire_due_timers(true) {
-                        return Next::Idle;
-                    }
+            // On wasm the loop never blocks: it returns to the host when
+            // nothing is runnable (#1679, #1676 plan §2a).
+            #[cfg(target_family = "wasm")]
+            {
+                if self.fire_due_timers(false) {
                     continue;
                 }
-                // Nothing runnable: wait for IO, or for the next timer.
+                let after = self
+                    .next_timer()
+                    .map(|when| when.saturating_duration_since(Instant::now()));
+                if after.is_none() && self.reactor.idle() {
+                    return Next::Idle;
+                }
+                return Next::Wait(after);
+            }
+            #[cfg(not(target_family = "wasm"))]
+            {
+                if !multi {
+                    if self.reactor.idle() {
+                        if !self.fire_due_timers(true) {
+                            return Next::Idle;
+                        }
+                        continue;
+                    }
+                    // Nothing runnable: wait for IO, or for the next timer.
+                    let timeout = self
+                        .next_timer()
+                        .map(|when| when.saturating_duration_since(Instant::now()));
+                    self.poll_io(timeout);
+                    self.fire_due_timers(false);
+                    continue;
+                }
+                // Nothing runnable, with other workers: wait for IO, the next
+                // timer, or a message (the poller's notification). A worker
+                // with no timer and no IO is idle; when every worker is, with
+                // nothing on its way, no task can run again.
                 let timeout = self
                     .next_timer()
                     .map(|when| when.saturating_duration_since(Instant::now()));
-                self.poll_io(timeout);
-                self.fire_due_timers(false);
-                continue;
-            }
-            // Nothing runnable, with other workers: wait for IO, the next
-            // timer, or a message (the poller's notification). A worker
-            // with no timer and no IO is idle; when every worker is, with
-            // nothing on its way, no task can run again.
-            let timeout = self
-                .next_timer()
-                .map(|when| when.saturating_duration_since(Instant::now()));
-            let idle = timeout.is_none() && self.reactor.idle();
-            if idle && self.workers.set_idle(self.worker, true) {
-                if self.worker == 0 {
-                    self.workers.set_idle(0, false);
-                    return Next::Idle;
+                let idle = timeout.is_none() && self.reactor.idle();
+                if idle && self.workers.set_idle(self.worker, true) {
+                    if self.worker == 0 {
+                        self.workers.set_idle(0, false);
+                        return Next::Idle;
+                    }
+                    self.workers.notify(0);
                 }
-                self.workers.notify(0);
+                self.poll_io(timeout);
+                if self.worker != 0 {
+                    self.workers
+                        .add_report(self.worker, || self.blocked_tasks());
+                }
+                if idle {
+                    self.workers.set_idle(self.worker, false);
+                }
+                self.fire_due_timers(false);
             }
-            self.poll_io(timeout);
-            if self.worker != 0 {
-                self.workers
-                    .add_report(self.worker, || self.blocked_tasks());
-            }
-            if idle {
-                self.workers.set_idle(self.worker, false);
-            }
-            self.fire_due_timers(false);
         }
     }
 

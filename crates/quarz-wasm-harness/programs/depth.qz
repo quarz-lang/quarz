@@ -1,0 +1,54 @@
+# Deep recursions on wasm raise SystemStackError rather than trap the
+# engine (`coro::Depth`, #1679): methods, blocks through a native,
+# string interpolation, a walk over a nested value, and a task.
+
+def down(n: Int) -> Int
+  n == 0 ? 0 : 1 + down(n - 1)
+end
+
+def via(n: Int) -> Int
+  return 0 if n == 0
+  [n].map { |x| via(x - 1) + 1 }[0]
+end
+
+class Node
+  def initialize(@n: Int)
+  end
+
+  def depth(k: Int) -> String
+    k == 0 ? "#{@n}" : "#{Node.new(@n + 1).depth(k - 1)}"
+  end
+end
+
+class L
+  def initialize(@next: L?)
+  end
+end
+
+def try(name: String, &f: () -> Int) -> Void
+  begin
+    puts "#{name}: #{f.call}"
+  rescue SystemStackError => e
+    puts "#{name}: too deep"
+  end
+end
+
+try("shallow method") { down(100) }
+try("method") { down(1000000) }
+try("block") { via(1000000) }
+try("interpolation") { Node.new(0).depth(1000000).size }
+chain: L? = nil
+k = 0
+while k < 20000
+  chain = L.new(chain)
+  k += 1
+end
+try("inspect") { chain.inspect.size }
+t = Task.spawn do
+  begin
+    down(1000000)
+  rescue SystemStackError => e
+    -1
+  end
+end
+puts "task: #{t.await}"

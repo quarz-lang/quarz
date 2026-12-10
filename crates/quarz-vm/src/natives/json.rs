@@ -311,6 +311,10 @@ impl Decoder<'_> {
         if crate::sched::stack_exhausted() {
             return Err(DecodeFail::Raised(self.interp.too_deep("decode")));
         }
+        #[cfg(target_family = "wasm")]
+        let Some(_depth) = crate::coro::Depth::enter() else {
+            return Err(DecodeFail::Raised(self.interp.too_deep("decode")));
+        };
         let node = self.nodes[n].clone();
         // The variant and its field.
         let (class, inner) = match v {
@@ -579,6 +583,10 @@ impl Decoder<'_> {
         if crate::sched::stack_exhausted() {
             return Err(DecodeFail::Raised(self.interp.too_deep("decode")));
         }
+        #[cfg(target_family = "wasm")]
+        let Some(_depth) = crate::coro::Depth::enter() else {
+            return Err(DecodeFail::Raised(self.interp.too_deep("decode")));
+        };
         let c = self.classes;
         let Value::Object(o) = v else {
             return Ok(v.clone());

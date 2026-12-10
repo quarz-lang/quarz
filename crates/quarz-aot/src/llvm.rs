@@ -1292,6 +1292,13 @@ pub struct Compiled {
 /// The user and system time of this process's waited-for children, in
 /// milliseconds (`getrusage(RUSAGE_CHILDREN)`): the clang processes' summed
 /// time for `QUARZ_BUILD_TIMINGS`.
+#[cfg(not(unix))]
+fn children_cpu_ms() -> f64 {
+    0.0
+}
+
+/// (As above, on hosts with `getrusage`.)
+#[cfg(unix)]
 fn children_cpu_ms() -> f64 {
     // SAFETY: `rusage` is plain integers, for which all zeroes is a value;
     // `getrusage` writes the struct it is given and nothing else.

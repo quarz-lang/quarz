@@ -3,19 +3,25 @@
 //! - create a task's coroutine from a body and a stack size;
 //! - resume it, which yields or returns;
 //! - suspend the running one;
-//! - drop a suspended one, which unwinds its stack, or forget it;
+//! - drop a suspended one, or forget it;
 //! - the running task's stack bounds.
 //!
-//! The native implementation is corosensei. A second back end (wasm's
-//! Asyncify) implements the same interface.
+//! Two back ends implement it (#1679):
+//! - native: corosensei. Dropping a suspended coroutine unwinds its
+//!   stack.
+//! - `target_family = "wasm"`: Asyncify (`wasm` below). A task runs on a
+//!   shadow-stack area of its own in linear memory; a switch unwinds the
+//!   task's wasm frames into a buffer and rewinds them on the next resume.
+//!   Dropping a suspended coroutine frees its area and buffer without
+//!   running the destructors of the values on its stack (wasm has no
+//!   unwinding).
 
 use std::cell::Cell;
 
-use corosensei::{Coroutine, CoroutineResult, Yielder};
-
-/// What a running coroutine suspends through: given to its body, kept by
-/// the task (`TaskHandle`) for each later resume.
-pub type Suspender = Yielder<(), ()>;
+#[cfg(not(target_family = "wasm"))]
+pub use native::{bounds, Coro, Suspender};
+#[cfg(target_family = "wasm")]
+pub use wasm::{bounds, Coro, Suspender};
 
 /// How a resume ended: the coroutine suspended, or its body returned.
 pub enum Resumed<R> {
@@ -23,26 +29,326 @@ pub enum Resumed<R> {
     Return(R),
 }
 
-/// A task's coroutine, on a stack of its own.
-pub struct Coro<R>(Coroutine<(), (), R>);
+#[cfg(not(target_family = "wasm"))]
+mod native {
+    use super::Resumed;
+    use corosensei::{Coroutine, CoroutineResult, Yielder};
 
-impl<R: 'static> Coro<R> {
-    /// A coroutine running `body` on a new stack of `stack_size` bytes,
-    /// from its first resume. `body` is the coroutine's own entry
-    /// function (no wrapper between it and the switch): the stack bounds
-    /// it measures from a local of its frame are those of the stack's
-    /// top.
-    pub fn new(stack_size: usize, body: impl FnOnce(&Suspender, ()) -> R + 'static) -> Self {
-        let stack = corosensei::stack::DefaultStack::new(stack_size).expect("coroutine stack");
-        Coro(Coroutine::with_stack(stack, body))
+    /// What a running coroutine suspends through: given to its body, kept
+    /// by the task (`TaskHandle`) for each later resume.
+    pub type Suspender = Yielder<(), ()>;
+
+    /// A task's coroutine, on a stack of its own.
+    pub struct Coro<R>(Coroutine<(), (), R>);
+
+    impl<R: 'static> Coro<R> {
+        /// A coroutine running `body` on a new stack of `stack_size`
+        /// bytes, from its first resume. `body` is the coroutine's own
+        /// entry function (no wrapper between it and the switch): the
+        /// stack bounds it measures from a local of its frame are those of
+        /// the stack's top.
+        pub fn new(stack_size: usize, body: impl FnOnce(&Suspender, ()) -> R + 'static) -> Self {
+            let stack = corosensei::stack::DefaultStack::new(stack_size).expect("coroutine stack");
+            Coro(Coroutine::with_stack(stack, body))
+        }
+
+        /// Leave a suspended coroutine as it is: its stack is not unwound
+        /// and the destructors on it do not run (a task parked in a cog's
+        /// native, see `Scheduler`'s `Drop`). Dropping it instead unwinds
+        /// its stack (corosensei's `force_unwind`).
+        pub fn forget(self) {
+            std::mem::forget(self);
+        }
+
+        #[inline]
+        pub(super) fn switch(&mut self) -> Resumed<R> {
+            match self.0.resume(()) {
+                CoroutineResult::Yield(()) => Resumed::Yield,
+                CoroutineResult::Return(r) => Resumed::Return(r),
+            }
+        }
     }
 
-    /// Leave a suspended coroutine as it is: its stack is not unwound
-    /// and the destructors on it do not run (a task parked in a cog's
-    /// native, see `Scheduler`'s `Drop`). Dropping it instead unwinds its
-    /// stack (corosensei's `force_unwind`).
-    pub fn forget(self) {
-        std::mem::forget(self);
+    /// Suspend the coroutine `s` belongs to, from inside it.
+    ///
+    /// # Safety
+    /// `s` is the running coroutine's suspender.
+    pub(super) unsafe fn suspend(s: *const Suspender) {
+        unsafe { (*s).suspend(()) };
+    }
+
+    /// The stack limit and range of a task whose body's first frame has a
+    /// local at `base`, on a stack of `stack_size` bytes: a margin of
+    /// 512 KiB below which calls raise SystemStackError; the range's top
+    /// leaves room for the coroutine's own entry frames above `base`.
+    pub fn bounds(base: usize, stack_size: usize) -> (usize, (usize, usize)) {
+        let limit = base.saturating_sub(stack_size.saturating_sub(512 * 1024));
+        (limit, (base.saturating_sub(stack_size), base + 4096))
+    }
+}
+
+#[cfg(target_family = "wasm")]
+mod wasm {
+    //! Asyncify (Binaryen's `--asyncify` pass, run on the linked module):
+    //! - a suspension calls `asyncify.start_unwind`: every instrumented
+    //!   frame up to `quarz_coro_switch` saves its locals into the task's
+    //!   buffer and returns;
+    //! - `quarz_coro_switch` is not instrumented (`asyncify-removelist`):
+    //!   it stops the unwind and returns to the resume;
+    //! - `quarz_coro_suspend`, which starts the unwind, is named in
+    //!   `asyncify-addlist`, so that it and every caller up to the task's
+    //!   entry are instrumented (the pass does not count a call of
+    //!   `start_unwind` as an unwind);
+    //! - the next resume calls `asyncify.start_rewind` with the buffer as
+    //!   the unwind left it, and calls the task's entry again: each frame
+    //!   restores its locals and goes back into the call it was in, down to
+    //!   the suspension, which stops the rewind and returns.
+    //!
+    //! The shadow stack (`__stack_pointer`, in linear memory) is not a
+    //! local: each task has an area of its own, and a resume sets the
+    //! pointer to the task's (`wasm_sp.s`: Rust's `asm!` is unstable on
+    //! wasm32, `asm_experimental_arch`).
+    use super::Resumed;
+
+    #[link(wasm_import_module = "asyncify")]
+    unsafe extern "C" {
+        #[link_name = "start_unwind"]
+        fn asyncify_start_unwind(data: *mut Data);
+        #[link_name = "stop_unwind"]
+        fn asyncify_stop_unwind();
+        #[link_name = "start_rewind"]
+        fn asyncify_start_rewind(data: *mut Data);
+        #[link_name = "stop_rewind"]
+        fn asyncify_stop_rewind();
+    }
+    unsafe extern "C" {
+        fn quarz_sp_get() -> usize;
+        fn quarz_sp_set(sp: usize);
+    }
+
+    const NORMAL: u8 = 0;
+    const UNWINDING: u8 = 1;
+    const REWINDING: u8 = 2;
+
+    // Plain `static mut`s, read and written by value: between the start
+    // of an unwind and its stop, and of a rewind and its stop, the code
+    // that runs must call no function the pass instruments, and in a debug
+    // build that is any function that can panic (`AtomicU8::load` checks
+    // its ordering) or calls through a pointer (`LocalKey::with`). A read
+    // or write of these is one load or store.
+    //
+    // Sound without synchronization: this module is compiled for wasm
+    // targets only, which Quarz builds without the threads proposal (no
+    // shared memory, and `std::thread::spawn` fails there), so the one
+    // thread that runs the module is the only one that can reach them.
+    /// Asyncify's state as this module set it (the pass resolves only the
+    /// four start/stop imports, not `get_state`).
+    static mut STATE: u8 = NORMAL;
+    /// The shadow stack pointer at the last suspension.
+    static mut SUSPENDED_SP: usize = 0;
+
+    /// Asyncify's data: the next free byte and the end of the buffer.
+    #[repr(C)]
+    struct Data {
+        current: usize,
+        end: usize,
+    }
+
+    /// What a running task suspends through: its Asyncify data.
+    pub struct Suspender {
+        data: *mut Data,
+    }
+
+    type Body<R> = Box<dyn FnOnce(&Suspender, ()) -> R>;
+
+    struct Inner<R> {
+        data: Box<Data>,
+        buf: Vec<u8>,
+        area: Vec<u8>,
+        /// The shadow stack pointer where the task suspended.
+        sp: usize,
+        started: bool,
+        /// Its body returned: it is never resumed again.
+        done: bool,
+        /// Its call depth where it suspended (`super::Depth`).
+        depth: u32,
+        body: Option<Body<R>>,
+        result: Option<R>,
+        suspender: Suspender,
+    }
+
+    /// A task's coroutine, on a shadow-stack area of its own.
+    pub struct Coro<R>(Box<Inner<R>>);
+
+    /// The shadow-stack area for a requested native stack size: the
+    /// native sizes (16 MiB per task, 256 MiB for a program's main task)
+    /// scaled down, within [64 KiB, 8 MiB]. To settle by measurement
+    /// (#1676 plan §4.4).
+    pub fn area_size(stack_size: usize) -> usize {
+        (stack_size / 64).clamp(64 * 1024, 8 * 1024 * 1024)
+    }
+
+    impl<R: 'static> Coro<R> {
+        /// A coroutine running `body` on a new shadow-stack area for a
+        /// requested stack of `stack_size` bytes (`area_size`), from its
+        /// first resume.
+        pub fn new(stack_size: usize, body: impl FnOnce(&Suspender, ()) -> R + 'static) -> Self {
+            let area = area_size(stack_size);
+            let mut data = Box::new(Data { current: 0, end: 0 });
+            let data_ptr: *mut Data = &mut *data;
+            let mut area = vec![0u8; area];
+            area[..CANARY.len()].copy_from_slice(&CANARY);
+            Coro(Box::new(Inner {
+                data,
+                // The saved locals of the task's wasm frames: as large as
+                // its area (to settle by measurement).
+                buf: vec![0; area.len()],
+                area,
+                sp: 0,
+                started: false,
+                done: false,
+                depth: 0,
+                body: Some(Box::new(body)),
+                result: None,
+                suspender: Suspender { data: data_ptr },
+            }))
+        }
+
+        /// Its call depth where it suspended, and the place to keep it.
+        pub(super) fn depth_mut(&mut self) -> &mut u32 {
+            &mut self.0.depth
+        }
+
+        /// Leave a suspended coroutine as it is: as dropping it on this
+        /// target, but its area and buffer are not freed either.
+        pub fn forget(self) {
+            std::mem::forget(self);
+        }
+
+        pub(super) fn switch(&mut self) -> Resumed<R> {
+            let inner: *mut Inner<R> = &mut *self.0;
+            // SAFETY: `inner` is this coroutine's, alive for the call; the
+            // body runs on the task's area and comes back here at its end
+            // or at its suspension (the unwind stops in
+            // `quarz_coro_switch`).
+            unsafe {
+                let outer_sp = quarz_sp_get();
+                let i = &mut *inner;
+                assert!(!i.done, "a finished coroutine resumed");
+                if !i.started {
+                    i.started = true;
+                    i.data.current = i.buf.as_mut_ptr() as usize;
+                    i.data.end = i.data.current + i.buf.len();
+                    quarz_sp_set((i.area.as_mut_ptr() as usize + i.area.len()) & !15);
+                } else {
+                    // The buffer as the unwind left it.
+                    quarz_sp_set(i.sp);
+                    STATE = REWINDING;
+                    asyncify_start_rewind(&mut *i.data);
+                }
+                let unwound = quarz_coro_switch(inner as *mut u8, entry::<R>);
+                let i = &mut *inner;
+                check_canary(&i.area);
+                let r = if unwound {
+                    i.sp = SUSPENDED_SP;
+                    Resumed::Yield
+                } else {
+                    i.done = true;
+                    Resumed::Return(i.result.take().expect("a task's body returned no result"))
+                };
+                quarz_sp_set(outer_sp);
+                r
+            }
+        }
+    }
+
+    /// The bytes at the bottom of each task's area. Its frames stay a
+    /// quarter of the area above them (`bounds`, which `stack_exhausted`
+    /// compares), but a native that recurses without that check could
+    /// pass them: linear memory has no guard page, and what lies below
+    /// the area is the heap. Overwritten bytes end the process at the
+    /// next switch, rather than leaving the heap silently corrupted. (A
+    /// detection after the fact, of a write that reached the canary, not
+    /// of one that skipped over it.)
+    const CANARY: [u8; 64] = [0xA5; 64];
+
+    fn check_canary(area: &[u8]) {
+        if area[..CANARY.len()] != CANARY {
+            eprintln!("quarz: a task overflowed its stack area (wasm); aborting");
+            std::process::abort();
+        }
+    }
+
+    /// The task's entry, on its area: the same path on each rewind.
+    extern "C" fn entry<R>(inner: *mut u8) {
+        let inner = inner as *mut Inner<R>;
+        // SAFETY: `inner` is the coroutine `switch` resumes. On a rewind
+        // the pass skips the code before the call it goes back into, so the
+        // body is taken once.
+        unsafe {
+            let body = (*inner).body.take().expect("a task's body runs once");
+            let r = body(&(*inner).suspender, ());
+            (*inner).result = Some(r);
+        }
+    }
+
+    /// Call a task's entry and stop the unwind of its suspension, if it
+    /// suspended. Not instrumented (`asyncify-removelist`), so the unwind
+    /// ends here rather than going through it.
+    #[unsafe(no_mangle)]
+    #[inline(never)]
+    extern "C" fn quarz_coro_switch(inner: *mut u8, entry: extern "C" fn(*mut u8)) -> bool {
+        entry(inner);
+        // SAFETY: the module's only thread reads the state this module set
+        // (see `STATE`).
+        unsafe {
+            if STATE == UNWINDING {
+                // An unwind is in progress and has reached here.
+                asyncify_stop_unwind();
+                STATE = NORMAL;
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    /// Suspend the task `s` belongs to, from inside it.
+    ///
+    /// # Safety
+    /// `s` is the running task's suspender.
+    pub(super) unsafe fn suspend(s: *const Suspender) {
+        unsafe { quarz_coro_suspend((*s).data) };
+    }
+
+    /// Start the unwind of the running task into `data`; on the rewind,
+    /// arriving back here, stop it and return. Named in `asyncify-addlist`:
+    /// the pass does not see the start of an unwind as one, so it would
+    /// not instrument this function and its callers otherwise (#1679).
+    #[unsafe(no_mangle)]
+    #[inline(never)]
+    extern "C" fn quarz_coro_suspend(data: *mut Data) {
+        // SAFETY: `data` is the running task's buffer; the state says
+        // whether this call is the suspension or its rewind.
+        unsafe {
+            if STATE == REWINDING {
+                asyncify_stop_rewind();
+                STATE = NORMAL;
+                return;
+            }
+            SUSPENDED_SP = quarz_sp_get();
+            STATE = UNWINDING;
+            asyncify_start_unwind(data);
+        }
+    }
+
+    /// The stack limit and range of a task whose body's first frame has a
+    /// local at `base`, in an area for `stack_size` (`area_size`): a
+    /// quarter of the area is the margin below the limit.
+    pub fn bounds(base: usize, stack_size: usize) -> (usize, (usize, usize)) {
+        let area = area_size(stack_size);
+        let limit = base.saturating_sub(area - area / 4);
+        (limit, (base.saturating_sub(area), base + 4096))
     }
 }
 
@@ -53,7 +359,80 @@ thread_local! {
     /// backtrace keeps the frames found there (the unwinder continues
     /// into the stack a coroutine was resumed from).
     static STACK_RANGE: Cell<(usize, usize)> = const { Cell::new((0, usize::MAX)) };
+    /// On wasm targets, the running task's count of interpreted calls in
+    /// progress (`Depth`).
+    #[cfg(target_family = "wasm")]
+    static DEPTH: Cell<u32> = const { Cell::new(0) };
 }
+
+/// On wasm targets, one level in progress of a recursion that
+/// `stack_exhausted` guards (an interpreted call, a walk into a nested
+/// value), counted while it lives (`Depth::enter`).
+///
+/// The engine runs every wasm frame on a stack of its own, which the
+/// module cannot see and the host sizes (V8's about 1 MiB, wasmtime's
+/// 512 KiB by default); running out of it is a trap, which no `rescue`
+/// sees. The task's shadow stack, which `stack_exhausted` compares, is
+/// another one, in linear memory. So each place that checks
+/// `stack_exhausted` also counts, and raises `SystemStackError` past
+/// `max_depth()` levels (#1679).
+///
+/// An approximation, with a margin: a level's engine frames vary with
+/// what it runs (the interpreter's own frame, about 1 KiB under V8, is
+/// most of a call's; a native between a block and its caller adds frames
+/// that count nothing). The error is the trap, for a program whose levels
+/// take more than about twice that.
+#[cfg(target_family = "wasm")]
+pub struct Depth(());
+
+#[cfg(target_family = "wasm")]
+impl Depth {
+    /// Count one more call, or `None` when the task has `max_depth()` in
+    /// progress already.
+    #[inline]
+    pub fn enter() -> Option<Depth> {
+        DEPTH.with(|d| {
+            let n = d.get();
+            if n >= max_depth() {
+                return None;
+            }
+            d.set(n + 1);
+            Some(Depth(()))
+        })
+    }
+}
+
+#[cfg(target_family = "wasm")]
+impl Drop for Depth {
+    #[inline]
+    fn drop(&mut self) {
+        DEPTH.with(|d| d.set(d.get() - 1));
+    }
+}
+
+/// The most interpreted calls a task has in progress on wasm targets:
+/// `QUARZ_MAX_DEPTH`, or `DEFAULT_MAX_DEPTH`.
+#[cfg(target_family = "wasm")]
+fn max_depth() -> u32 {
+    use std::sync::OnceLock;
+    static MAX: OnceLock<u32> = OnceLock::new();
+    *MAX.get_or_init(|| {
+        std::env::var("QUARZ_MAX_DEPTH")
+            .ok()
+            .and_then(|s| s.trim().parse().ok())
+            .filter(|n| *n >= 1)
+            .unwrap_or(DEFAULT_MAX_DEPTH)
+    })
+}
+
+/// Measured (#1679) with recursions of methods, of blocks through a
+/// native, and of string interpolation: V8 (node 26, a stack of about
+/// 984 KiB) traps past about 940 levels, the same for each, and local
+/// workerd's stack takes 4% fewer frames than node's. 512 keeps about
+/// 55% of that; wasmtime traps past about 280 levels with its default
+/// 512 KiB stack, which `tools/wasm-run.sh` raises to 4 MiB.
+#[cfg(target_family = "wasm")]
+const DEFAULT_MAX_DEPTH: u32 = 512;
 
 /// A coroutine's body entering its task: its suspender and stack bounds
 /// become this thread's (`suspend_raw`, `stack_exhausted`,
@@ -67,7 +446,7 @@ pub fn enter(suspender: &Suspender, limit: usize, range: (usize, usize)) {
 /// Resume `co`, its task's suspender (null before its first run) and
 /// stack bounds this thread's while it runs, and this thread's own back
 /// after (those of the run loop resuming it).
-pub fn resume<R>(
+pub fn resume<R: 'static>(
     co: &mut Coro<R>,
     suspender: *const Suspender,
     limit: usize,
@@ -79,14 +458,17 @@ pub fn resume<R>(
     YIELDER.with(|c| c.set((!suspender.is_null()).then_some(suspender)));
     STACK_LIMIT.with(|l| l.set(limit));
     STACK_RANGE.with(|r| r.set(range));
-    let r = co.0.resume(());
+    #[cfg(target_family = "wasm")]
+    let outer_depth = DEPTH.with(|d| d.replace(*co.depth_mut()));
+    let r = co.switch();
+    #[cfg(target_family = "wasm")]
+    {
+        *co.depth_mut() = DEPTH.with(|d| d.replace(outer_depth));
+    }
     YIELDER.with(|y| y.set(outer));
     STACK_LIMIT.with(|l| l.set(outer_limit));
     STACK_RANGE.with(|r| r.set(outer_range));
-    match r {
-        CoroutineResult::Yield(()) => Resumed::Yield,
-        CoroutineResult::Return(r) => Resumed::Return(r),
-    }
+    r
 }
 
 /// Suspend the running coroutine. Only valid inside a task, with no
@@ -97,7 +479,14 @@ pub fn suspend_raw() {
         .expect("suspend outside of a task");
     // SAFETY: the yielder lives as long as the coroutine runs, and this is
     // only called from inside it.
-    unsafe { (*yielder).suspend(()) };
+    #[cfg(not(target_family = "wasm"))]
+    unsafe {
+        native::suspend(yielder)
+    };
+    #[cfg(target_family = "wasm")]
+    unsafe {
+        wasm::suspend(yielder)
+    };
 }
 
 /// This thread's stack-limit cell (compiled code reads it through

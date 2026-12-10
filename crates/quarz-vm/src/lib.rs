@@ -9,12 +9,19 @@ pub mod cycles;
 pub mod deinit;
 #[cfg(target_os = "linux")]
 mod epoll;
+#[cfg(target_family = "wasm")]
+#[path = "host_poll.rs"]
+mod epoll;
 pub mod ffi;
 pub mod ffi_ops;
 pub mod interp;
 pub mod keys;
 pub mod layout;
 pub mod methods;
+#[cfg(not(target_family = "wasm"))]
+pub mod native_bt;
+#[cfg(target_family = "wasm")]
+#[path = "native_bt_wasm.rs"]
 pub mod native_bt;
 pub mod native_ext;
 pub mod natives;

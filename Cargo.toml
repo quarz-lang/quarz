@@ -11,6 +11,7 @@ members = [
     "crates/quarz-cli",
     "crates/quarz-ext",
     "crates/quarz-ext-macros",
+    "crates/quarz-wasm-harness",
 ]
 
 [workspace.package]

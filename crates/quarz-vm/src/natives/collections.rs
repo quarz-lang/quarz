@@ -1299,6 +1299,10 @@ pub(super) fn flatten_into(
     if crate::sched::stack_exhausted() {
         return Err(interp.too_deep("flatten"));
     }
+    #[cfg(target_family = "wasm")]
+    let Some(_depth) = crate::coro::Depth::enter() else {
+        return Err(interp.too_deep("flatten"));
+    };
     for x in items {
         match x {
             Value::Array(a) if depth != 0 => flatten_into(interp, &a.values(), out, depth - 1)?,

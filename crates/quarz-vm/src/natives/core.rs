@@ -1185,6 +1185,10 @@ pub fn puts_to(interp: &Interp, args: &[Value], out: &mut String) -> Result<(), 
     if crate::sched::stack_exhausted() {
         return Err(interp.too_deep("print"));
     }
+    #[cfg(target_family = "wasm")]
+    let Some(_depth) = crate::coro::Depth::enter() else {
+        return Err(interp.too_deep("print"));
+    };
     if args.is_empty() {
         out.push('\n');
         return Ok(());
