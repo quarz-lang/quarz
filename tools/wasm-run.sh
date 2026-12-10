@@ -18,4 +18,7 @@ wasm-opt -g -O1 --enable-bulk-memory --enable-nontrapping-float-to-int \
   --pass-arg=asyncify-addlist@quarz_coro_suspend \
   --pass-arg=asyncify-removelist@quarz_coro_switch \
   "$module" -o "$out"
-exec wasmtime run "$out" "$@"
+# (A 4 MiB stack for the engine's frames: the interpreter's depth limit
+# is set for V8's, about 1 MiB, and wasmtime's frames are larger;
+# coro::Depth.)
+exec wasmtime run -W max-wasm-stack=4194304 "$out" "$@"

@@ -10,7 +10,9 @@
 //! runs Quarz code.
 
 use std::collections::{HashMap, HashSet};
-use std::ffi::{c_void, CString};
+use std::ffi::c_void;
+#[cfg(not(target_family = "wasm"))]
+use std::ffi::CString;
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -37,14 +39,17 @@ struct Module {
 /// The modules loaded so far; a library is never unloaded.
 static MODULES: Mutex<Vec<Module>> = Mutex::new(Vec::new());
 
+#[cfg(not(target_family = "wasm"))]
 extern "C" {
     fn dlopen(file: *const std::ffi::c_char, mode: i32) -> *mut c_void;
     fn dlsym(handle: *mut c_void, symbol: *const std::ffi::c_char) -> *mut c_void;
     fn dlerror() -> *const std::ffi::c_char;
 }
 
+#[cfg(not(target_family = "wasm"))]
 const RTLD_NOW: i32 = 2;
 
+#[cfg(not(target_family = "wasm"))]
 fn dl_error() -> String {
     // SAFETY: `dlerror` gives a NUL-terminated message, or null.
     let e = unsafe { dlerror() };
@@ -60,6 +65,17 @@ fn dl_error() -> String {
 /// library binds its own symbols) and keep its module (`register`): what
 /// the interpreter does. Once per process: a second load of the cog does
 /// nothing.
+///
+/// On wasm targets there is no loader (#1679): an error.
+#[cfg(target_family = "wasm")]
+pub fn load(cog: &str, path: &Path) -> Result<(), String> {
+    Err(format!(
+        "cannot load the native library of cog `{cog}` ({}): not on this target (wasm)",
+        path.display()
+    ))
+}
+
+#[cfg(not(target_family = "wasm"))]
 pub fn load(cog: &str, path: &Path) -> Result<(), String> {
     if MODULES
         .lock()

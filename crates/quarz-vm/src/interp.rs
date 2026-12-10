@@ -2393,6 +2393,12 @@ impl Interp {
         kind: sched::JobKind,
         job: impl FnOnce() -> T + Send + 'static,
     ) -> Result<T, Flow> {
+        // On wasm targets, with one thread and no helper, the job runs
+        // here: it blocks the run loop, as WASI's calls are synchronous
+        // (#1679).
+        if cfg!(target_family = "wasm") {
+            return Ok(job());
+        }
         use std::sync::mpsc::TryRecvError;
         let id = self.current_task().id;
         let (rx, dropped) = self.sched.borrow_mut().offload(id, kind, job);
@@ -4476,6 +4482,10 @@ impl Interp {
         if crate::sched::stack_exhausted() {
             return Err(self.too_deep("compare"));
         }
+        #[cfg(target_family = "wasm")]
+        let Some(_depth) = crate::coro::Depth::enter() else {
+            return Err(self.too_deep("compare"));
+        };
         if let Some(o) = self.native_order(bound, v) {
             return Ok(Some(o));
         }
@@ -4597,6 +4607,10 @@ impl Interp {
         if crate::sched::stack_exhausted() {
             return Err(self.too_deep("inspect"));
         }
+        #[cfg(target_family = "wasm")]
+        let Some(_depth) = crate::coro::Depth::enter() else {
+            return Err(self.too_deep("inspect"));
+        };
         Ok(match v {
             Value::Nil => {
                 if inspect {
@@ -4970,6 +4984,10 @@ impl Interp {
         if crate::sched::stack_exhausted() {
             return Err(self.too_deep("compare"));
         }
+        #[cfg(target_family = "wasm")]
+        let Some(_depth) = crate::coro::Depth::enter() else {
+            return Err(self.too_deep("compare"));
+        };
         // (An object's order is its `<=>`'s: the built-ins' first.)
         if !matches!(a, Value::Object(_)) {
             if let Some(o) = self.native_order(a, b) {

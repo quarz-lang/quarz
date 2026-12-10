@@ -189,6 +189,14 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         task_timeout(i, r, a)
     ));
     native!(m, "Task.blocking", |i, _, a| {
+        // (No other thread on wasm targets: refused, as the target's other
+        // missing features are; the maintainer's decision on #1679.)
+        if cfg!(target_family = "wasm") {
+            return Err(i.raise(
+                i.program.exc.not_implemented,
+                "Task.blocking is not supported on this target (wasm)",
+            ));
+        }
         use crate::transfer::{self, WorkerExit};
         let b = block(i, &a)?;
         // (A clone: the caller keeps the block, and what it captures stays

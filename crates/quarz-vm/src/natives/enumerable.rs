@@ -749,6 +749,10 @@ fn combinations(
     if crate::sched::stack_exhausted() {
         return Err(interp.too_deep("enumerate"));
     }
+    #[cfg(target_family = "wasm")]
+    let Some(_depth) = crate::coro::Depth::enter() else {
+        return Err(interp.too_deep("enumerate"));
+    };
     if current.len() == n {
         out.push(Value::array(current.clone()));
         return Ok(());
@@ -773,6 +777,10 @@ fn permutations(
     if crate::sched::stack_exhausted() {
         return Err(interp.too_deep("enumerate"));
     }
+    #[cfg(target_family = "wasm")]
+    let Some(_depth) = crate::coro::Depth::enter() else {
+        return Err(interp.too_deep("enumerate"));
+    };
     if current.len() == n {
         out.push(Value::array(current.clone()));
         return Ok(());

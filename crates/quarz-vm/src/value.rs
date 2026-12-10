@@ -4303,6 +4303,20 @@ impl PartialEq for Value {
             crate::keys::too_deep("compare");
             return false;
         }
+        // (On wasm, the engine's stack too: `coro::Depth`.)
+        #[cfg(target_family = "wasm")]
+        let _depth = if matches!(
+            self,
+            Value::Array(_) | Value::Hash(_) | Value::Set(_) | Value::Object(_)
+        ) {
+            let Some(d) = crate::coro::Depth::enter() else {
+                crate::keys::too_deep("compare");
+                return false;
+            };
+            Some(d)
+        } else {
+            None
+        };
         match (self, other) {
             (Value::Int(a), Value::Int(b)) => a == b,
             // (Exactly, #888: not as the integer rounded to a float.)
@@ -4394,6 +4408,20 @@ impl Hash for Value {
             crate::keys::too_deep("hash");
             return;
         }
+        // (On wasm, the engine's stack too: `coro::Depth`.)
+        #[cfg(target_family = "wasm")]
+        let _depth = if matches!(
+            self,
+            Value::Array(_) | Value::Hash(_) | Value::Set(_) | Value::Object(_)
+        ) {
+            let Some(d) = crate::coro::Depth::enter() else {
+                crate::keys::too_deep("hash");
+                return;
+            };
+            Some(d)
+        } else {
+            None
+        };
         match self {
             Value::Nil => 0u8.hash(state),
             Value::Bool(b) => b.hash(state),

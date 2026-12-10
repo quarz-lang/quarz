@@ -552,6 +552,11 @@ impl BlockCaller {
         if sched::stack_exhausted() {
             return Err(interp.raise(interp.program.exc.system_stack, "stack level too deep"));
         }
+        // (On wasm, the engine's stack too: `coro::Depth`.)
+        #[cfg(target_family = "wasm")]
+        let Some(_depth) = crate::coro::Depth::enter() else {
+            return Err(interp.raise(interp.program.exc.system_stack, "stack level too deep"));
+        };
         // (A destructuring block given one array: called with its elements,
         // apart, so that the common path keeps no list of its own.)
         if let Some(fixed) = destructure {
@@ -1678,6 +1683,11 @@ impl Interp {
                 if sched::stack_exhausted() {
                     return Err(self.raise(self.program.exc.system_stack, "stack level too deep"));
                 }
+                // (On wasm, the engine's stack too: `coro::Depth`.)
+                #[cfg(target_family = "wasm")]
+                let Some(_depth) = crate::coro::Depth::enter() else {
+                    return Err(self.raise(self.program.exc.system_stack, "stack level too deep"));
+                };
                 // SAFETY: `funcs` is extend-only (`entry`).
                 let f = unsafe { entry(&*self.funcs, *fid as usize) };
                 let frame = if f.frame_size > 0 {
@@ -1859,6 +1869,11 @@ impl Interp {
         if sched::stack_exhausted() {
             return Err(self.raise(self.program.exc.system_stack, "stack level too deep"));
         }
+        // (On wasm, the engine's stack too: `coro::Depth`.)
+        #[cfg(target_family = "wasm")]
+        let Some(_depth) = crate::coro::Depth::enter() else {
+            return Err(self.raise(self.program.exc.system_stack, "stack level too deep"));
+        };
         let (frame_size, file) = {
             let funcs = self.funcs.borrow();
             let f = &funcs[fid as usize];

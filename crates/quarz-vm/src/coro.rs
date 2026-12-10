@@ -168,6 +168,8 @@ mod wasm {
         /// The shadow stack pointer where the task suspended.
         sp: usize,
         started: bool,
+        /// Its call depth where it suspended (`super::Depth`).
+        depth: u32,
         body: Option<Body<R>>,
         result: Option<R>,
         suspender: Suspender,
@@ -200,10 +202,16 @@ mod wasm {
                 area: vec![0; area],
                 sp: 0,
                 started: false,
+                depth: 0,
                 body: Some(Box::new(body)),
                 result: None,
                 suspender: Suspender { data: data_ptr },
             }))
+        }
+
+        /// Its call depth where it suspended, and the place to keep it.
+        pub(super) fn depth_mut(&mut self) -> &mut u32 {
+            &mut self.0.depth
         }
 
         /// Leave a suspended coroutine as it is: as dropping it on this
@@ -326,7 +334,80 @@ thread_local! {
     /// backtrace keeps the frames found there (the unwinder continues
     /// into the stack a coroutine was resumed from).
     static STACK_RANGE: Cell<(usize, usize)> = const { Cell::new((0, usize::MAX)) };
+    /// On wasm targets, the running task's count of interpreted calls in
+    /// progress (`Depth`).
+    #[cfg(target_family = "wasm")]
+    static DEPTH: Cell<u32> = const { Cell::new(0) };
 }
+
+/// On wasm targets, one level in progress of a recursion that
+/// `stack_exhausted` guards (an interpreted call, a walk into a nested
+/// value), counted while it lives (`Depth::enter`).
+///
+/// The engine runs every wasm frame on a stack of its own, which the
+/// module cannot see and the host sizes (V8's about 1 MiB, wasmtime's
+/// 512 KiB by default); running out of it is a trap, which no `rescue`
+/// sees. The task's shadow stack, which `stack_exhausted` compares, is
+/// another one, in linear memory. So each place that checks
+/// `stack_exhausted` also counts, and raises `SystemStackError` past
+/// `max_depth()` levels (#1679).
+///
+/// An approximation, with a margin: a level's engine frames vary with
+/// what it runs (the interpreter's own frame, about 1 KiB under V8, is
+/// most of a call's; a native between a block and its caller adds frames
+/// that count nothing). The error is the trap, for a program whose levels
+/// take more than about twice that.
+#[cfg(target_family = "wasm")]
+pub struct Depth(());
+
+#[cfg(target_family = "wasm")]
+impl Depth {
+    /// Count one more call, or `None` when the task has `max_depth()` in
+    /// progress already.
+    #[inline]
+    pub fn enter() -> Option<Depth> {
+        DEPTH.with(|d| {
+            let n = d.get();
+            if n >= max_depth() {
+                return None;
+            }
+            d.set(n + 1);
+            Some(Depth(()))
+        })
+    }
+}
+
+#[cfg(target_family = "wasm")]
+impl Drop for Depth {
+    #[inline]
+    fn drop(&mut self) {
+        DEPTH.with(|d| d.set(d.get() - 1));
+    }
+}
+
+/// The most interpreted calls a task has in progress on wasm targets:
+/// `QUARZ_MAX_DEPTH`, or `DEFAULT_MAX_DEPTH`.
+#[cfg(target_family = "wasm")]
+fn max_depth() -> u32 {
+    use std::sync::OnceLock;
+    static MAX: OnceLock<u32> = OnceLock::new();
+    *MAX.get_or_init(|| {
+        std::env::var("QUARZ_MAX_DEPTH")
+            .ok()
+            .and_then(|s| s.trim().parse().ok())
+            .filter(|n| *n >= 1)
+            .unwrap_or(DEFAULT_MAX_DEPTH)
+    })
+}
+
+/// Measured (#1679) with recursions of methods, of blocks through a
+/// native, and of string interpolation: V8 (node 26, a stack of about
+/// 984 KiB) traps past about 940 levels, the same for each, and local
+/// workerd's stack takes 4% fewer frames than node's. 512 keeps about
+/// 55% of that; wasmtime traps past about 280 levels with its default
+/// 512 KiB stack, which `tools/wasm-run.sh` raises to 4 MiB.
+#[cfg(target_family = "wasm")]
+const DEFAULT_MAX_DEPTH: u32 = 512;
 
 /// A coroutine's body entering its task: its suspender and stack bounds
 /// become this thread's (`suspend_raw`, `stack_exhausted`,
@@ -352,7 +433,13 @@ pub fn resume<R: 'static>(
     YIELDER.with(|c| c.set((!suspender.is_null()).then_some(suspender)));
     STACK_LIMIT.with(|l| l.set(limit));
     STACK_RANGE.with(|r| r.set(range));
+    #[cfg(target_family = "wasm")]
+    let outer_depth = DEPTH.with(|d| d.replace(*co.depth_mut()));
     let r = co.switch();
+    #[cfg(target_family = "wasm")]
+    {
+        *co.depth_mut() = DEPTH.with(|d| d.replace(outer_depth));
+    }
     YIELDER.with(|y| y.set(outer));
     STACK_LIMIT.with(|l| l.set(outer_limit));
     STACK_RANGE.with(|r| r.set(outer_range));

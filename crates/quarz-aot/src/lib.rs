@@ -103,8 +103,7 @@ fn link(
     for a in archives {
         let link = named_dir.join(format!("lib{}.a", a.cog));
         let _ = std::fs::remove_file(&link);
-        std::os::unix::fs::symlink(&a.path, &link)
-            .map_err(|e| format!("{}: {e}", link.display()))?;
+        symlink(&a.path, &link).map_err(|e| format!("{}: {e}", link.display()))?;
         named.push(link);
     }
     let mut cc = Command::new("cc");
@@ -156,6 +155,21 @@ fn link(
     )?;
     report("strip", start, &[]);
     Ok(())
+}
+
+#[cfg(unix)]
+fn symlink(original: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(original, link)
+}
+
+/// (`quarz` itself built for wasm, #1679, runs programs and builds none:
+/// there is no C compiler to link with there.)
+#[cfg(not(unix))]
+fn symlink(_original: &Path, _link: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "cannot link a cog's archive on this host",
+    ))
 }
 
 /// Give the executable `output` what backtraces need in a section of its

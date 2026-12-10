@@ -802,11 +802,15 @@ impl Rc<[u8]> {
             if mem.is_null() {
                 handle_alloc_error(layout);
             }
-            // (`Layout::array` refused a length past `isize::MAX` above,
-            // so the bit is free.)
-            mem.cast::<usize>()
-                .write(bytes.len() | if ascii { ASCII_BIT } else { 0 });
             let counts = mem.add(<[u8] as Target>::PREFIX);
+            // (`Layout::array` refused a length past `isize::MAX` above,
+            // so the bit is free.) The word just before the counts, where
+            // `inner` reads it: the prefix's start on a 64-bit target, its
+            // second half on a 32-bit one (#1679).
+            counts
+                .cast::<usize>()
+                .sub(1)
+                .write(bytes.len() | if ascii { ASCII_BIT } else { 0 });
             let inner = <[u8] as Target>::inner(counts);
             (&raw mut (*inner).local).write(Cell::new(1));
             (&raw mut (*inner).shared).write(Cell::new(1));
@@ -890,6 +894,24 @@ impl<T: ?Sized + Target> SendRc<T> {
 mod tests {
     use super::*;
     use crate::value::{ArrayData, Value};
+
+    /// A string's length word is the allocation's first word on a 64-bit
+    /// target: where `from_bytes` wrote it before it wrote the word just
+    /// before the counts (#1679), which is the same place there.
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn a_strings_length_word_starts_the_allocation() {
+        for (text, ascii) in [("hello", true), ("h\u{e9}llo", false), ("", true)] {
+            let r: Rc<str> = Rc::from(text);
+            let counts = r.ptr.as_ptr();
+            // SAFETY: the allocation starts `PREFIX` bytes before the
+            // counts (`from_bytes`), and is alive while `r` is.
+            let first = unsafe { counts.sub(<str as Target>::PREFIX).cast::<usize>().read() };
+            assert_eq!(<str as Target>::PREFIX, 8);
+            assert_eq!(first & !ASCII_BIT, text.len());
+            assert_eq!(first & ASCII_BIT != 0, ascii);
+        }
+    }
 
     /// A value moved to another thread, as the M:N scheduler is to move
     /// shared values.
