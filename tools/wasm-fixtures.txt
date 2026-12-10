@@ -3,6 +3,13 @@
 # per area, within the wasm job's time. Paths from
 # crates/quarz-cli/tests/, each followed by the exit code expected when
 # it is not 0.
+#
+# Left out for the job's time (#1709), each area covered by a listed
+# one: builtins/for_loops (control_flow, rescue_flows),
+# builtins/overrides (dispatch), builtins/array_updates (typed_arrays,
+# object_arrays), builtins/short_strings (strings),
+# builtins/receiver_blocks (threads/kept_blocks), builtins/integers
+# (hash_keys).
 fixtures/control_flow.qz 3
 fixtures/rescue_flows.qz
 fixtures/builtins/dispatch.qz
