@@ -1779,7 +1779,7 @@ fn a_pending_class_is_reached_through_calls_and_later_by_name() {
     write(
         &d.0,
         "lib.qz",
-        "class Model\n  @id: Int\n  def initialize(@id: Int); end\n  def id -> Int = @id\n  def self.build(id: Int) -> Model = new(id)\n  static def self.showi(x: Int) -> Void = puts x\n  static def self.show(x: Object) -> Void = puts x\n  static def self.stringer(text: String) -> Void\n    def_method(:to_s, override: true) { text }\n  end\nend\n",
+        "class Model\n  @id: Int\n  def initialize(@id: Int); end\n  def id -> Int = @id\n  def self.build(id: Int) -> Model = new(id)\n  static def self.showi(x: Int) -> Void = puts x\n  static def self.show(x: Object) -> Void = puts x\n  static def self.showp(x: Object) -> Void = p x\n  static def self.stringer(text: String) -> Void\n    def_method(:to_s, override: true) { text }\n  end\nend\n",
     );
     // `Post.build(1)`: `new` in an inherited class method reaches
     // `Post#initialize` by construction while Post's statements run;
@@ -1818,6 +1818,20 @@ fn a_pending_class_is_reached_through_calls_and_later_by_name() {
     assert!(!ok);
     assert!(
         err.contains("`to_s` of `Post` has no body at compile time"),
+        "{err}"
+    );
+    // And its `inspect`: `p` runs its class-side `override def
+    // self.inspect` (#1661), which has no body while Post's statements
+    // run.
+    let app4 = write(
+        &d.0,
+        "app4.qz",
+        "require_relative \"lib\"\nclass Post < Model\n  override def self.inspect -> String = \"written\"\n  showp Post\nend\n",
+    );
+    let (ok, _, err) = quarz(&d.0, &["check", app4.to_str().unwrap()], &[]);
+    assert!(!ok);
+    assert!(
+        err.contains("`inspect` of `Post` has no body at compile time"),
         "{err}"
     );
 }
