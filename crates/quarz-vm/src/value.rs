@@ -4395,6 +4395,37 @@ pub fn is_structural(obj: &Object) -> bool {
     STRUCTURAL_CLASSES.with(|s| s.borrow().get(obj.class as usize).copied().unwrap_or(false))
 }
 
+/// A length, hashed as a 64-bit word on every target: what a `usize`
+/// hashes as on a 64-bit one. A value hashes alike on the host and on
+/// wasm32 then, so that what a `static` computed on the host equals the
+/// program's own on the target (#1702; `wasm_hash_width.qz` pins it).
+pub(crate) fn hash_len<H: Hasher>(len: usize, state: &mut H) {
+    (len as u64).hash(state);
+}
+
+/// A big integer hashed as num-bigint hashes it on a 64-bit target (its
+/// sign's discriminant as an `isize`, then its 64-bit digits as a slice)
+/// on every target, from its public API: num-bigint's own hash uses 32-bit
+/// digits and a 32-bit `isize` on wasm32 (#1702). The discriminants are
+/// `Sign`'s declaration order; the fixture's numbers, taken before this
+/// function, check that the bytes are num-bigint's on a 64-bit host.
+fn hash_bigint<H: Hasher>(b: &BigInt, state: &mut H) {
+    use num_bigint::Sign;
+    let sign: i64 = match b.sign() {
+        Sign::Minus => 0,
+        Sign::NoSign => 1,
+        Sign::Plus => 2,
+    };
+    sign.hash(state);
+    if b.sign() != Sign::NoSign {
+        let digits = b.magnitude().to_u64_digits();
+        hash_len(digits.len(), state);
+        for d in digits {
+            state.write(&d.to_ne_bytes());
+        }
+    }
+}
+
 impl Hash for Value {
     fn hash<H: Hasher>(&self, state: &mut H) {
         // As `eq`: a walk stopped before the stack runs out (#437).
@@ -4434,7 +4465,7 @@ impl Hash for Value {
                 2u8.hash(state);
                 match i64::try_from(&**b) {
                     Ok(i) => i.hash(state),
-                    Err(_) => b.hash(state),
+                    Err(_) => hash_bigint(b, state),
                 }
             }
             // (An integral float as the integer it is, of any magnitude, as
@@ -4448,7 +4479,7 @@ impl Hash for Value {
                     } else {
                         use num_traits::FromPrimitive;
                         match BigInt::from_f64(*f) {
-                            Some(b) => b.hash(state),
+                            Some(b) => hash_bigint(&b, state),
                             None => f.to_bits().hash(state),
                         }
                     }
@@ -4470,18 +4501,18 @@ impl Hash for Value {
             }
             Value::Array(a) => {
                 6u8.hash(state);
-                a.len().hash(state);
+                hash_len(a.len(), state);
                 for x in a.iter() {
                     x.hash(state);
                 }
             }
             Value::Hash(h) => {
                 7u8.hash(state);
-                h.len().hash(state);
+                hash_len(h.len(), state);
             }
             Value::Set(s) => {
                 8u8.hash(state);
-                s.len().hash(state);
+                hash_len(s.len(), state);
             }
             Value::Range(r) => {
                 9u8.hash(state);
@@ -4525,7 +4556,8 @@ impl Hash for Value {
             }
             Value::Bytes(b) => {
                 27u8.hash(state);
-                b.hash(state);
+                hash_len(b.len(), state);
+                state.write(b);
             }
             Value::Time(t) => {
                 29u8.hash(state);
