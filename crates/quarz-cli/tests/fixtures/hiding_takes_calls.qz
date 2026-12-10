@@ -4,16 +4,27 @@
 # `World::hides`); otherwise both are candidates and the call goes to
 # the one that fits it. Cells: a positional default, a keyword default,
 # keywords in another order, a renamed positional, a generic function
-# with its type parameter renamed, the same signature (hidden), and an
-# `extension Kernel` function beside a method of `self`.
+# with its type parameter renamed, the same signature (hidden), an
+# `extension Kernel` function beside a method of `self`; a method of
+# another result type, which hides a function and an `extension Kernel`
+# function all the same (a signature is the parameters, decided (A));
+# a method keeping a block a function only yields to (both candidates,
+# the method first); a program's function beside a standard library's
+# `extension Kernel` function, as `::name`; and a method requiring the
+# argument `Kernel`'s `exit` defaults, last, which a bare `exit` passes
+# by for the built-in.
 def pd(x: Int, y: Int = 0) -> String = "fn"
 def kd(*, a: Int = 0, b: String) -> String = "fn"
 def ko(*, b: String, a: Int = 0) -> String = "fn"
 def rn(x: Int) -> String = "fn"
 def gn[T](x: T) -> String = "fn"
 def same(x: Int) -> String = "fn"
+def rt(x: Int) -> String = "fn"
+def yb(&: () -> String) -> String = yield
+def Decimal(text: String) -> String = "mine"
 extension Kernel
   def self.ek(*, a: Int = 0) -> String = "ext"
+  def self.rt(x: Int) -> String = "ext"
 end
 class C
   def initialize; end
@@ -24,12 +35,21 @@ class C
   def gn[U](x: U) -> String = "own"
   def same(x: Int) -> String = "own"
   def ek(*, a: Int) -> String = "own"
+  def rt(x: Int) -> Object = "own"
+  def yb(&blk: () -> String) -> String = blk.call
+  def exit(status: Int) -> String = "own"
   def run -> Void
     puts pd(1), pd(1, 2)
     puts kd(b: "s"), ko(b: "s")
     puts rn(1), rn(x: 1)
     puts gn(1), same(1)
     puts ek, ek(a: 1)
+    puts rt(1), yb { "b" }, ::Decimal("1.5"), exit(3)
+  end
+  def stop
+    exit
   end
 end
 C.new.run
+C.new.stop
+puts "not reached"

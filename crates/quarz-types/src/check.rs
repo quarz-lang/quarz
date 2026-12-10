@@ -15770,12 +15770,14 @@ impl Checker {
                 };
                 // Top-level functions of the cog, then `Kernel`'s built-in
                 // functions, after the methods of `self` (docs/01 §1): one
-                // set of overloads, the first of each signature kept.
+                // set of overloads, the first of each signature kept where
+                // it takes every call the later one takes (`World::hides`,
+                // #1653).
                 if call.recv.is_none() {
                     let found = self.function_candidates(name);
                     // (Then those the active `extension Kernel`s give,
-                    // #885: hidden only by a method of `self` of their
-                    // signature, so that two extensions' of one signature
+                    // #885: hidden only by a method of `self` that
+                    // `World::hides` them, so that two extensions' of one signature
                     // reach `resolve_overloads`, which refuses them.)
                     let given = self.extension_functions(name);
                     let own = cands.len();
@@ -15789,7 +15791,7 @@ impl Checker {
                     }
                     // (A standard library module's function is of the
                     // built-ins' kind: hidden by a method of `self` or a
-                    // function of its signature, an overload beside the
+                    // function that `World::hides` it, an overload beside the
                     // others, never ambiguous with them, #936.)
                     let functions_end = cands.len();
                     for g in given.iter().filter(|g| self.world.std_kernel_function(g.0)) {
@@ -16029,8 +16031,8 @@ impl Checker {
                 cands.extend(ids.iter().map(|id| (*id, HashMap::default())));
             }
         }
-        // Then `Kernel`'s built-ins, but those a `def` of their signature
-        // hides (in the prelude, which has no `main`, only they).
+        // Then `Kernel`'s built-ins, but those a `def` hides
+        // (`World::hides`; in the prelude, which has no `main`, only they).
         let ndefs = cands.len();
         let kernel = self.world.builtin.kernel;
         if let Some(ids) = self.world.class(kernel).methods.get(name) {
