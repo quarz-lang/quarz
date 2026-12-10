@@ -135,7 +135,12 @@ mod wasm {
     // that runs must call no function the pass instruments, and in a debug
     // build that is any function that can panic (`AtomicU8::load` checks
     // its ordering) or calls through a pointer (`LocalKey::with`). A read
-    // or write of these is one load or store. The module has one thread.
+    // or write of these is one load or store.
+    //
+    // Sound without synchronization: this module is compiled for wasm
+    // targets only, which Quarz builds without the threads proposal (no
+    // shared memory, and `std::thread::spawn` fails there), so the one
+    // thread that runs the module is the only one that can reach them.
     /// Asyncify's state as this module set it (the pass resolves only the
     /// four start/stop imports, not `get_state`).
     static mut STATE: u8 = NORMAL;
@@ -261,7 +266,8 @@ mod wasm {
     #[inline(never)]
     extern "C" fn quarz_coro_switch(inner: *mut u8, entry: extern "C" fn(*mut u8)) -> bool {
         entry(inner);
-        // SAFETY: one thread; the state was set by this module.
+        // SAFETY: the module's only thread reads the state this module set
+        // (see `STATE`).
         unsafe {
             if STATE == UNWINDING {
                 // An unwind is in progress and has reached here.

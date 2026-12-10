@@ -1,10 +1,12 @@
-//! Checks of quarz-vm's task switching (`coro.rs`), the same on both back
-//! ends: natively (corosensei) with `cargo run -p quarz-wasm-harness`,
+//! Checks of quarz-vm's task switching (`coro.rs`) and run loop
+//! (`sched_checks`), the same on both back ends where they apply: natively (corosensei) with `cargo run -p quarz-wasm-harness`,
 //! and on wasm32-wasip1 (Asyncify) under wasmtime through
 //! `tools/wasm-run.sh`, the target's cargo runner (#1679).
 //!
 //! Each check prints `ok <name>` or panics; the process exits non-zero on
 //! the first failure.
+
+mod sched_checks;
 
 use quarz_vm::coro::{self, Coro, Resumed, Suspender};
 use std::cell::{Cell, RefCell};
@@ -223,13 +225,28 @@ fn stack_limit_is_reached() {
 }
 
 fn main() {
-    let checks: [(&str, fn()); 5] = [
+    // (Extended on wasm.)
+    #[cfg_attr(not(target_family = "wasm"), allow(unused_mut))]
+    let mut checks: Vec<(&str, fn())> = vec![
         ("switches_keep_frames", switches_keep_frames),
         ("nested_resumes", nested_resumes),
         ("many_tasks", many_tasks),
         ("drop_and_forget_suspended", drop_and_forget_suspended),
         ("stack_limit_is_reached", stack_limit_is_reached),
+        ("timers_wake_in_order", sched_checks::timers_wake_in_order),
+        ("a_lone_waiter_is_idle", sched_checks::a_lone_waiter_is_idle),
     ];
+    #[cfg(target_family = "wasm")]
+    checks.extend([
+        (
+            "host_operations_complete",
+            sched_checks::host_operations_complete as fn(),
+        ),
+        (
+            "a_timer_and_a_host_operation",
+            sched_checks::a_timer_and_a_host_operation,
+        ),
+    ]);
     for (name, check) in checks {
         check();
         println!("ok {name}");

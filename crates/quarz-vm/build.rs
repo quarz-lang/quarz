@@ -18,5 +18,7 @@ fn main() {
             .compiler(bin.join("clang"))
             .archiver(bin.join("llvm-ar"));
     }
+    // (cc passes its C flags to the assembler too.)
+    build.flag("-Wno-unused-command-line-argument");
     build.file("src/wasm_sp.s").compile("quarz_wasm_sp");
 }
