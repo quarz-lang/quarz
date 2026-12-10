@@ -1783,6 +1783,12 @@ impl Interp {
     /// The run loop; `report` prints an exception the root task died with
     /// (a helper thread hands it back instead).
     pub(crate) fn run_loop_with(&self, root: &Rc<TaskHandle>, report: bool) -> i32 {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let Step::Done(code) = self.run_steps(root, report);
+            code
+        }
+        #[cfg(target_family = "wasm")]
         loop {
             match self.run_steps(root, report) {
                 Step::Done(code) => return code,

@@ -78,7 +78,8 @@ const OPS: [fn(u64, u64) -> u64; 2] = [|a, b| a.wrapping_add(b), |a, b| a * b % 
 fn task_body(t: u64, suspend: bool, log: Rc<RefCell<Vec<String>>>) -> u64 {
     let mut acc = t + 1;
     for step in 0..4 {
-        let kept = vec![step; 3]; // a heap value live across the suspension
+        // A heap value live across the suspension.
+        let kept: Vec<u64> = std::iter::repeat_n(step, 3).collect();
         acc = acc.wrapping_add(deep(t, 6 + t, suspend, &OPS));
         log.borrow_mut()
             .push(format!("{t}:{step}:{acc}:{}", kept.len()));
@@ -214,7 +215,9 @@ fn stack_limit_is_reached() {
         if coro::stack_exhausted() {
             return n;
         }
-        down(n + 1) + pad[0] * 0
+        let r = down(n + 1);
+        std::hint::black_box(&pad);
+        r
     }
     let mut task = spawn(SMALL, || {
         assert!(!coro::stack_exhausted());

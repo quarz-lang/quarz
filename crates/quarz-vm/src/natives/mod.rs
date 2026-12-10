@@ -1157,8 +1157,20 @@ mod compile_time_tests {
     fn every_enumerator_maker_is_in_the_table() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/natives");
         let mut used: Vec<String> = Vec::new();
-        for e in std::fs::read_dir(&dir).unwrap() {
-            let path = e.unwrap().path();
+        // The files of `natives/` and of its directories (`wasm/`).
+        let mut files = Vec::new();
+        let mut dirs = vec![dir];
+        while let Some(d) = dirs.pop() {
+            for e in std::fs::read_dir(&d).unwrap() {
+                let path = e.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else {
+                    files.push(path);
+                }
+            }
+        }
+        for path in files {
             let text = std::fs::read_to_string(&path).unwrap();
             // (`enumerator(i, r, "Key", ...)`, the key the first string.)
             for (at, _) in text.match_indices("enumerator(") {
