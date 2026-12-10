@@ -1389,6 +1389,57 @@ pub unsafe extern "C" fn qz_main(
     vec_layout: u64,
     flags: u64,
 ) -> i32 {
+    let interp = match setup(
+        blob,
+        len,
+        methods,
+        methods_len,
+        table,
+        n,
+        natives,
+        natives_len,
+        cogs,
+        n_cogs,
+        argc,
+        argv,
+        layout_sig,
+        vec_layout,
+        flags,
+    ) {
+        Ok(i) => i,
+        Err(code) => return code,
+    };
+    let code = interp.run();
+    // The process is about to exit: freeing the program's tables (hash
+    // maps of every class and method) would only cost time.
+    std::mem::forget(interp);
+    code
+}
+
+/// `qz_main`'s start-up: the interpreter over the program, or the exit
+/// code it failed with (reported). With a null `argv`, the program's
+/// arguments are the process's (`qz_start`).
+///
+/// # Safety
+/// As for `qz_main`.
+#[allow(clippy::too_many_arguments)]
+unsafe fn setup(
+    blob: *const u8,
+    len: u64,
+    methods: *const u8,
+    methods_len: u64,
+    table: *const Option<CompiledFn>,
+    n: u64,
+    natives: *const usize,
+    natives_len: *const u64,
+    cogs: *const CogInit,
+    n_cogs: u64,
+    argc: i32,
+    argv: *const *const c_char,
+    layout_sig: u64,
+    vec_layout: u64,
+    flags: u64,
+) -> Result<std::rc::Rc<Interp>, i32> {
     crate::natives::signal::ignore_sigpipe();
     let bytes = std::slice::from_raw_parts(blob, len as usize);
     // What start-up builds lives as long as the program (see `alloc`).
@@ -1398,11 +1449,14 @@ pub unsafe extern "C" fn qz_main(
         Ok(m) => m,
         Err(e) => {
             eprintln!("quarz: corrupt program: {e}");
-            return 70;
+            return Err(70);
         }
     };
     let table = std::slice::from_raw_parts(table, n as usize);
     let mut args: Vec<String> = Vec::new();
+    if argv.is_null() {
+        args.extend(std::env::args().skip(1));
+    }
     for i in 1..argc.max(0) as usize {
         let p = *argv.add(i);
         if !p.is_null() {
@@ -1433,12 +1487,12 @@ pub unsafe extern "C" fn qz_main(
         let where_ = format!("the native code of cog `{name}`");
         if let Err(e) = crate::native_ext::register(&name, c.init, &where_) {
             eprintln!("quarz: {e}");
-            return 1;
+            return Err(1);
         }
     }
     if let Err(e) = crate::native_ext::check(&world) {
         eprintln!("quarz: {e}");
-        return 1;
+        return Err(1);
     }
     // The program's methods, decoded when first needed.
     // The program's tables of natives, one after another (their lengths
@@ -1457,7 +1511,7 @@ pub unsafe extern "C" fn qz_main(
         Ok(l) => std::sync::Arc::new(l),
         Err(e) => {
             eprintln!("quarz: corrupt program: {e}");
-            return 70;
+            return Err(70);
         }
     };
     let interp: std::rc::Rc<Interp> = Interp::with_state_lazy(
@@ -1482,9 +1536,126 @@ pub unsafe extern "C" fn qz_main(
     }
     #[cfg(feature = "mimalloc")]
     crate::alloc::startup_end();
-    let code = interp.run();
-    // The process is about to exit: freeing the program's tables (hash
-    // maps of every class and method) would only cost time.
-    std::mem::forget(interp);
-    code
+    Ok(interp)
+}
+
+#[cfg(target_family = "wasm")]
+thread_local! {
+    /// The program a host drives (wasm targets, #1680): its interpreter,
+    /// from `qz_start` on (`quarz_complete` reaches it while it runs).
+    static DRIVEN_INTERP: std::cell::RefCell<Option<std::rc::Rc<Interp>>> =
+        const { std::cell::RefCell::new(None) };
+    /// Where it is, taken while `quarz_run` runs it (and left so by a
+    /// trap): none then.
+    static DRIVEN: std::cell::RefCell<Option<crate::interp::Driven>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Start a compiled program for a host that drives it (wasm targets,
+/// #1680: the module the JS glue runs), with `qz_main`'s parameters but
+/// `argc` and `argv` (the arguments are WASI's), and run it until it
+/// ends or waits: `quarz_run`'s result.
+///
+/// # Safety
+/// As for `qz_main`.
+#[cfg(target_family = "wasm")]
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn qz_start(
+    blob: *const u8,
+    len: u64,
+    methods: *const u8,
+    methods_len: u64,
+    table: *const Option<CompiledFn>,
+    n: u64,
+    natives: *const usize,
+    natives_len: *const u64,
+    cogs: *const CogInit,
+    n_cogs: u64,
+    layout_sig: u64,
+    vec_layout: u64,
+    flags: u64,
+) -> i64 {
+    if DRIVEN_INTERP.with(|d| d.borrow().is_some()) {
+        eprintln!("quarz: the program was started already");
+        return 70;
+    }
+    let interp = match setup(
+        blob,
+        len,
+        methods,
+        methods_len,
+        table,
+        n,
+        natives,
+        natives_len,
+        cogs,
+        n_cogs,
+        0,
+        std::ptr::null(),
+        layout_sig,
+        vec_layout,
+        flags,
+    ) {
+        Ok(i) => i,
+        Err(code) => return i64::from(code & 0xff),
+    };
+    let driven = interp.start_driven();
+    DRIVEN.with(|d| *d.borrow_mut() = Some(driven));
+    DRIVEN_INTERP.with(|d| *d.borrow_mut() = Some(interp));
+    quarz_run()
+}
+
+/// Run the program `qz_start` started until it ends or waits again
+/// (wasm targets, #1680): the exit code (0 to 255) when it ended, `-1`
+/// when it waits for a host operation (`quarz_complete`), or
+/// `-2 - n` when it waits for a timer, due in `n` microseconds. Once it
+/// ended, the exit code again.
+#[cfg(target_family = "wasm")]
+#[no_mangle]
+pub extern "C" fn quarz_run() -> i64 {
+    let Some(interp) = DRIVEN_INTERP.with(|d| d.borrow().clone()) else {
+        eprintln!("quarz: quarz_run before qz_start");
+        return 70;
+    };
+    let Some(mut driven) = DRIVEN.with(|d| d.borrow_mut().take()) else {
+        eprintln!("quarz: quarz_run while the program runs, or after it trapped");
+        return 70;
+    };
+    let step = interp.drive(&mut driven);
+    DRIVEN.with(|d| *d.borrow_mut() = Some(driven));
+    match step {
+        crate::interp::Step::Done(code) => i64::from(code & 0xff),
+        crate::interp::Step::Wait(None) => -1,
+        crate::interp::Step::Wait(Some(after)) => {
+            -2 - i64::try_from(after.as_micros()).unwrap_or(i64::MAX - 2)
+        }
+    }
+}
+
+/// The host completed its operation `op` with `status` and the `len`
+/// bytes at `data` (wasm targets): kept for the task waiting on it, which
+/// runs at the next `quarz_run`. False (0) for an operation not in
+/// progress. Nothing starts one before phase 3 (#1676).
+///
+/// # Safety
+/// `data` points to `len` readable bytes (or `len` is 0).
+#[cfg(target_family = "wasm")]
+#[no_mangle]
+pub unsafe extern "C" fn quarz_complete(op: u32, status: i32, data: *const u8, len: u32) -> i32 {
+    let data = if len == 0 {
+        Vec::new()
+    } else {
+        std::slice::from_raw_parts(data, len as usize).to_vec()
+    };
+    let interp = DRIVEN_INTERP.with(|d| d.borrow().clone());
+    match interp {
+        Some(interp) => i32::from(
+            interp
+                .sched
+                .borrow_mut()
+                .complete_host_op(op, crate::sched::HostResult { status, data }),
+        ),
+        None => 0,
+    }
 }

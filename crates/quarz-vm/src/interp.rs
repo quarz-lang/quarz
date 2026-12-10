@@ -1116,6 +1116,15 @@ pub struct Interp {
     pub root_task: Cell<Option<TaskId>>,
 }
 
+/// Where a program a host drives is (`Interp::drive`, wasm targets): its
+/// top level, an `at_exit` block (with the exit code so far), or its end.
+#[cfg(target_family = "wasm")]
+pub(crate) enum Driven {
+    Main(Rc<TaskHandle>),
+    AtExit(Rc<TaskHandle>, i32),
+    Done(i32),
+}
+
 /// How `Interp::run_steps` stopped.
 pub(crate) enum Step {
     /// The root task ended, or the program: the exit code.
@@ -1572,6 +1581,18 @@ impl Interp {
 
     /// Run the main program as the root task. Returns the exit code.
     pub fn run(self: &std::rc::Rc<Interp>) -> i32 {
+        let root = self.spawn_main();
+        let code = self.pending_exit(&root, self.run_loop(&root));
+        // The other workers stop with the main program.
+        self.global.workers.stop();
+        let code = self.run_at_exit(code);
+        self.flush();
+        self.count_copies();
+        code
+    }
+
+    /// The program's top level as the root task, spawned.
+    fn spawn_main(self: &std::rc::Rc<Interp>) -> Rc<TaskHandle> {
         let me = self.clone();
         let body: Box<dyn FnOnce() -> TaskExit> = Box::new(move || {
             let mut result = Ok(Value::Nil);
@@ -1590,11 +1611,54 @@ impl Interp {
             .spawn(body, None, "main".to_string(), 256 * 1024 * 1024);
         self.root_task.set(Some(root.id));
         self.set_root(&root);
-        let code = self.pending_exit(&root, self.run_loop(&root));
-        // The other workers stop with the main program.
-        self.global.workers.stop();
-        let code = self.run_at_exit(code);
-        self.flush();
+        root
+    }
+
+    /// Start the program for a host that drives it (wasm targets, #1680):
+    /// `drive` runs it.
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn start_driven(self: &std::rc::Rc<Interp>) -> Driven {
+        Driven::Main(self.spawn_main())
+    }
+
+    /// Run the program `start_driven` started until it ends, with its
+    /// `at_exit` blocks, or waits (`Step::Wait`): the host calls this
+    /// again then, at the time it says or once an operation it runs
+    /// completes. The stages are `run`'s, each run by `run_steps` rather
+    /// than a loop that blocks.
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn drive(self: &std::rc::Rc<Interp>, d: &mut Driven) -> Step {
+        loop {
+            let code = match d {
+                Driven::Main(root) => match self.run_steps(root, true) {
+                    Step::Done(c) => {
+                        let c = self.pending_exit(root, c);
+                        self.global.workers.stop();
+                        self.at_exit_code(c)
+                    }
+                    wait => return wait,
+                },
+                Driven::AtExit(root, code) => match self.run_steps(root, true) {
+                    Step::Done(c) => match self.pending_exit(root, c) {
+                        0 => *code,
+                        c => c,
+                    },
+                    wait => return wait,
+                },
+                Driven::Done(code) => return Step::Done(*code),
+            };
+            *d = match self.spawn_at_exit() {
+                Some(root) => Driven::AtExit(root, code),
+                None => {
+                    self.flush();
+                    self.count_copies();
+                    Driven::Done(code)
+                }
+            };
+        }
+    }
+
+    fn count_copies(&self) {
         if std::env::var_os("QUARZ_COUNT_COPIES").is_some() {
             eprintln!(
                 "quarz: {} copies of shared collections",
@@ -1605,7 +1669,6 @@ impl Interp {
                 crate::transfer::moved()
             );
         }
-        code
     }
 
     /// End a session that ran pieces of a program (the REPL) with `code`:
@@ -1621,33 +1684,42 @@ impl Interp {
     /// when the main program ends, also by `exit` or an exception. An
     /// exception in one is reported; a block that exits or fails sets the
     /// exit code.
-    fn run_at_exit(self: &std::rc::Rc<Interp>, mut code: i32) -> i32 {
-        if let Some(status) = self.take_exit_request() {
-            if code == 0 {
-                code = status as i32;
-            }
-        }
-        loop {
-            let Some(block) = lock(&self.global.at_exit).pop() else {
-                return code;
-            };
-            let block = block.into_inner();
-            let me = self.clone();
-            let body: Box<dyn FnOnce() -> TaskExit> = Box::new(move || {
-                let r = me.call_block(&block, smallvec![]);
-                task_exit(&me, r)
-            });
-            let root =
-                self.sched
-                    .borrow_mut()
-                    .spawn(body, None, "at_exit".to_string(), 16 * 1024 * 1024);
-            self.root_task.set(Some(root.id));
-            self.set_root(&root);
+    fn run_at_exit(self: &std::rc::Rc<Interp>, code: i32) -> i32 {
+        let mut code = self.at_exit_code(code);
+        while let Some(root) = self.spawn_at_exit() {
             let c = self.pending_exit(&root, self.run_loop(&root));
             if c != 0 {
                 code = c;
             }
         }
+        code
+    }
+
+    /// The exit code the main program ended with, `code`, or an exit
+    /// requested and not taken.
+    fn at_exit_code(&self, code: i32) -> i32 {
+        match self.take_exit_request() {
+            Some(status) if code == 0 => status as i32,
+            _ => code,
+        }
+    }
+
+    /// The next `at_exit` block (the last registered first) as the root
+    /// task, spawned; none when no block is left.
+    fn spawn_at_exit(self: &std::rc::Rc<Interp>) -> Option<Rc<TaskHandle>> {
+        let block = lock(&self.global.at_exit).pop()?.into_inner();
+        let me = self.clone();
+        let body: Box<dyn FnOnce() -> TaskExit> = Box::new(move || {
+            let r = me.call_block(&block, smallvec![]);
+            task_exit(&me, r)
+        });
+        let root =
+            self.sched
+                .borrow_mut()
+                .spawn(body, None, "at_exit".to_string(), 16 * 1024 * 1024);
+        self.root_task.set(Some(root.id));
+        self.set_root(&root);
+        Some(root)
     }
 
     /// The shared state, for creating another interpreter over it.

@@ -1407,6 +1407,10 @@ const QZ_MAIN_PARAMS: [Ty; 15] = [
     Ty::I64,
 ];
 
+/// Where `argc` is in `QZ_MAIN_PARAMS` (`argv` follows): what `qz_start`
+/// does without.
+const QZ_MAIN_ARGC: usize = 10;
+
 /// The module as LLVM IR text.
 fn emit(module: &Module, groups: &FileGroups, platform: Platform) -> Result<Emitted, String> {
     let (p, i32_, i64_) = (Ty::Ptr, Ty::I32, Ty::I64);
@@ -2320,8 +2324,35 @@ fn tables(out: &mut String, module: &Module, body_names: &[String], platform: Pl
             "i64 {}",
             L::vec_layout_packed_at(platform_ptr_bytes(platform) as usize) as i64
         ),
-        "i64 1".to_string(),
+        // Bit 0: compiled frames are found by the native unwinder, where
+        // typed entries push no activation (`lazy_act`); not on wasm.
+        format!("i64 {}", u8::from(!platform.is_wasm())),
     ];
+    if platform.is_reactor() {
+        // A reactor (`--js`): `quarz_start()`, which the glue calls, starts
+        // the program by `qz_start`, `qz_main`'s parameters but `argc` and
+        // `argv` (the arguments are WASI's), and returns `quarz_run`'s
+        // result.
+        let start: Vec<&String> = args
+            .iter()
+            .enumerate()
+            .filter(|&(k, _)| k != QZ_MAIN_ARGC && k != QZ_MAIN_ARGC + 1)
+            .map(|(_, a)| a)
+            .collect();
+        let types: Vec<&str> = QZ_MAIN_PARAMS
+            .iter()
+            .enumerate()
+            .filter(|&(k, _)| k != QZ_MAIN_ARGC && k != QZ_MAIN_ARGC + 1)
+            .map(|(_, t)| ty_str(*t))
+            .collect();
+        let _ = writeln!(
+            out,
+            "declare i64 @qz_start({})\ndefine i64 @quarz_start() {{\n  %r = call i64 @qz_start({})\n  ret i64 %r\n}}",
+            types.join(", "),
+            start.iter().map(|a| a.as_str()).collect::<Vec<_>>().join(", ")
+        );
+        return;
+    }
     // (WASI's libc calls `main(argc, argv)` by this name, as clang names
     // a C `main` with parameters there.)
     let main = if platform.is_wasm() {
