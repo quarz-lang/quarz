@@ -6,6 +6,7 @@ use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
+use crate::ptr64::Ptr64;
 use crate::rc::Rc;
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::{smallvec, SmallVec};
@@ -726,42 +727,42 @@ pub struct RtClasses {
 /// (by the offsets in `layout`): the call stack and the stack limit.
 #[repr(C)]
 pub struct Hot {
-    pub stack_ptr: Cell<*mut *const crate::vm::Activation>,
-    pub stack_len: Cell<usize>,
-    pub stack_cap: Cell<usize>,
+    pub stack_ptr: Ptr64<Cell<*mut Ptr64<*const crate::vm::Activation>>>,
+    pub stack_len: Cell<u64>,
+    pub stack_cap: Cell<u64>,
     /// Points at this thread's `coro::STACK_LIMIT` (which the scheduler
     /// switches with the running task).
-    pub limit_ptr: *const Cell<usize>,
+    pub limit_ptr: Ptr64<*const Cell<usize>>,
     /// How the last typed entry (`qz_fn_N_t`) that did not simply return
     /// its value left: it returns only the value, and a status here,
     /// which the caller reads and sets back to 0.
     pub typed_status: Cell<u32>,
     /// The program's `const_ready`, which compiled code reads a constant
     /// through (#1214).
-    pub const_ready: *const std::sync::atomic::AtomicPtr<Value>,
+    pub const_ready: Ptr64<*const Ptr64<std::sync::atomic::AtomicPtr<Value>>>,
     /// `deinit::QUEUED`, which compiled code's way out of a function
     /// reads before calling `qz_finalize` (#1301).
-    pub deinit_queued: *const std::sync::atomic::AtomicU32,
+    pub deinit_queued: Ptr64<*const std::sync::atomic::AtomicU32>,
 }
 
 impl Hot {
     fn new() -> Hot {
         Hot {
             // Dangling, never null: slices of length 0 are made from it.
-            stack_ptr: Cell::new(std::ptr::NonNull::dangling().as_ptr()),
+            stack_ptr: Ptr64(Cell::new(std::ptr::NonNull::dangling().as_ptr())),
             stack_len: Cell::new(0),
             stack_cap: Cell::new(0),
-            limit_ptr: sched::stack_limit_cell(),
+            limit_ptr: Ptr64(sched::stack_limit_cell()),
             typed_status: Cell::new(0),
-            const_ready: std::ptr::null(),
-            deinit_queued: &crate::deinit::QUEUED.0,
+            const_ready: Ptr64(std::ptr::null()),
+            deinit_queued: Ptr64(&crate::deinit::QUEUED.0),
         }
     }
 }
 
 impl Drop for Hot {
     fn drop(&mut self) {
-        let cap = self.stack_cap.get();
+        let cap = self.stack_cap.get() as usize;
         if cap > 0 {
             // SAFETY: the buffer came from a `Vec` of this capacity.
             drop(unsafe { Vec::from_raw_parts(self.stack_ptr.get(), 0, cap) });
@@ -1011,7 +1012,7 @@ pub struct Program {
     /// calls `qz_op_const_get` while it is null (#1214). A slot only ever
     /// goes from null to set, to a value its cell (which this program
     /// keeps) holds for good.
-    pub(crate) const_ready: Box<[std::sync::atomic::AtomicPtr<Value>]>,
+    pub(crate) const_ready: Box<[Ptr64<std::sync::atomic::AtomicPtr<Value>>]>,
     /// The values of the enum variants without fields, by class id.
     pub(crate) singletons: Vec<Option<SharedValue>>,
 }
@@ -1021,8 +1022,14 @@ const _: () = {
     shareable::<Program>();
 };
 
+/// `repr(C)`, with what compiled code reads first (`hot`, then
+/// `current_task_id`): their offsets are then the same on every target
+/// (#1680).
+#[repr(C)]
 pub struct Interp {
     pub hot: Hot,
+    /// The task being run by the scheduler.
+    pub current_task_id: Cell<TaskId>,
     pub program: std::sync::Arc<Program>,
     /// The frame of the REPL's top level, kept across inputs.
     pub repl_frame: Option<Rc<Frame>>,
@@ -1064,11 +1071,6 @@ pub struct Interp {
     /// dispatch.
     case_eq_methods: RefCell<FxHashMap<ClassId, CaseEq>>,
     next_tag: Rc<Cell<u64>>,
-    /// The activations in progress, innermost last (all tasks share the
-    /// vector; entries are tagged with their task). Raw pointers: an
-    /// activation lives on the Rust stack for the duration of its call.
-    /// The task being run by the scheduler.
-    pub current_task_id: Cell<TaskId>,
     /// The current task's `Task::Local` bindings (#1213, `task_local`):
     /// moved in from its handle when it resumes, back when it yields or
     /// ends (`resume_task`).
@@ -1381,7 +1383,7 @@ impl Interp {
             exc,
             rt,
             const_ready: (0..consts.len())
-                .map(|_| std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()))
+                .map(|_| Ptr64(std::sync::atomic::AtomicPtr::new(std::ptr::null_mut())))
                 .collect(),
             consts,
             singletons,
@@ -1400,7 +1402,7 @@ impl Interp {
             .and_then(|i| program.world.std_method_ids.get(i).copied().flatten())
             .filter(|&m| !program.method(m).name.is_empty());
         let mut hot = Hot::new();
-        hot.const_ready = program.const_ready.as_ptr();
+        hot.const_ready = Ptr64(program.const_ready.as_ptr());
         let interp = std::rc::Rc::new(Interp {
             hot,
             program,
@@ -2601,7 +2603,7 @@ impl Interp {
             .iter()
             .filter_map(|p| {
                 // SAFETY: entries are removed before their activation ends.
-                let act = unsafe { &**p };
+                let act = unsafe { &***p };
                 (act.task == task && !act.native.get())
                     .then(|| (act.sp.get(), act.fid, act.line.get()))
             })

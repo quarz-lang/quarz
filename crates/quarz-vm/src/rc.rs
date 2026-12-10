@@ -8,9 +8,9 @@
 //! updated atomically (as in Lean 4; docs/04-concurrency.md §7). The
 //! values confined to a task, nearly all of them, keep plain counts.
 //!
-//! The allocation is laid out as `std::rc::Rc`'s was, which compiled
-//! code reads and updates inline (checked below at compile time): two
-//! words, then the value.
+//! The allocation is laid out as `std::rc::Rc`'s was on a 64-bit target,
+//! which compiled code reads and updates inline (checked below at compile
+//! time): two 64-bit words, then the value, on every target (#1680).
 //! - A local allocation (reachable from one thread only) keeps its count
 //!   in the first word, updated with plain loads and stores, and in the
 //!   second (where std kept its weak count; there are no weak references)
@@ -20,9 +20,12 @@
 //! - A shared one has 0 in the first word, which no count ever is, and
 //!   its count in the second, updated atomically.
 //!
-//! A reference is one word, the address of the counts, whatever the
+//! A reference is one pointer, the address of the counts, whatever the
 //! value: an unsized value finds its length in the allocation (see
-//! `Target`), so that a `Value` holding one is two words.
+//! `Target`), so that a `Value` holding one is two 64-bit words. On a
+//! 32-bit target the pointer is padded to 8 bytes and aligned to 8, so
+//! that it sits where compiled code finds it on every target (#1680);
+//! compiled code reads it at the pointer's width, never the padding.
 //!
 //! So compiled code reads only the first word: it bumps a count that is
 //! not 0 and lowers one above 1 inline, and calls the runtime for the
@@ -52,10 +55,10 @@ use std::marker::PhantomData;
 use std::mem::MaybeUninit;
 use std::ops::Deref;
 use std::ptr::NonNull;
-use std::sync::atomic::{fence, AtomicUsize, Ordering as AtomicOrdering};
+use std::sync::atomic::{fence, AtomicU64, Ordering as AtomicOrdering};
 
 /// The first word of a shared allocation.
-pub const SHARED: usize = 0;
+pub const SHARED: u64 = 0;
 
 /// A shared count at or above this is an immortal allocation's: one that
 /// lives as long as the program (a constant's value, the top level's
@@ -74,19 +77,16 @@ pub const SHARED: usize = 0;
 /// So `make_immortal` must keep storing a value far above the bound. (A
 /// clone or retain still calls the runtime, #1242.)
 ///
-/// Relative to the word's width (1 << 29 on a 32-bit target, #1679).
-pub const IMMORTAL: usize = 1 << (usize::BITS - 3);
-// The bound compiled code tests on 64-bit targets.
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(IMMORTAL == 1 << 61);
+/// The counts are 64-bit on every target (#1680).
+pub const IMMORTAL: u64 = 1 << 61;
 
 /// The allocation: the two words, then the value.
 #[repr(C)]
 pub struct Inner<T: ?Sized> {
     /// A local allocation's count, or `SHARED` (see the module comment).
-    pub(crate) local: Cell<usize>,
+    pub(crate) local: Cell<u64>,
     /// A shared allocation's count (atomic), or 1.
-    pub(crate) shared: Cell<usize>,
+    pub(crate) shared: Cell<u64>,
     pub(crate) value: T,
 }
 
@@ -98,11 +98,12 @@ impl<T: ?Sized> Inner<T> {
 
     /// A shared allocation's count, updated atomically.
     #[inline(always)]
-    fn shared_count(&self) -> &AtomicUsize {
-        // SAFETY: `AtomicUsize` has the layout of `usize`; while the
+    fn shared_count(&self) -> &AtomicU64 {
+        // SAFETY: `AtomicU64` has the layout of `u64` (and its alignment
+        // on the targets the runtime builds for, asserted below); while the
         // allocation is shared, this word is only accessed atomically
         // (see the module comment).
-        unsafe { AtomicUsize::from_ptr(self.shared.as_ptr()) }
+        unsafe { AtomicU64::from_ptr(self.shared.as_ptr()) }
     }
 
     /// Whether this is the only reference; a shared allocation found so
@@ -124,11 +125,9 @@ impl<T: ?Sized> Inner<T> {
 }
 
 // What compiled code assumes (`quarz-aot`'s `gen.rs`): the first word at
-// 0, the second at 8, the value at 16.
-// Asserted on 64-bit targets only until the layouts are the same on
-// 32-bit ones (#1680); no compiled code runs on a 32-bit target before.
-#[cfg(target_pointer_width = "64")]
+// 0, the second at 8, the value at 16, on every target (#1680).
 const _: () = {
+    assert!(std::mem::align_of::<Inner<()>>() >= std::mem::align_of::<AtomicU64>());
     type ObjectHeader = crate::value::ObjectOf<std::cell::UnsafeCell<[u64; 0]>>;
     assert!(std::mem::offset_of!(Inner<ObjectHeader>, local) == 0);
     assert!(std::mem::offset_of!(Inner<ObjectHeader>, shared) == 8);
@@ -165,7 +164,7 @@ unsafe impl<T> Target for T {
 /// every byte is ASCII, which makes the length its count of characters
 /// (`Rc::<str>::is_ascii`, #837). The rest of the word is the length: an
 /// allocation is at most `isize::MAX` bytes (`Layout`), below the bit.
-const ASCII_BIT: usize = 1 << (usize::BITS - 1);
+const ASCII_BIT: u64 = 1 << 63;
 
 // SAFETY: made by `Rc::from_bytes`, the length in the word before.
 unsafe impl Target for [u8] {
@@ -175,7 +174,7 @@ unsafe impl Target for [u8] {
     unsafe fn inner(p: *mut u8) -> *mut Inner<[u8]> {
         // SAFETY: as the caller promises. (The length without the ASCII
         // bit, the one reader of the word.)
-        let len = unsafe { *p.cast::<usize>().sub(1) } & !ASCII_BIT;
+        let len = (unsafe { *p.cast::<u64>().sub(1) } & !ASCII_BIT) as usize;
         std::ptr::slice_from_raw_parts_mut(p, len) as *mut Inner<[u8]>
     }
 }
@@ -192,6 +191,7 @@ unsafe impl Target for str {
 }
 
 /// A counted reference to a heap value (see the module comment).
+#[cfg_attr(target_pointer_width = "32", repr(align(8)))]
 pub struct Rc<T: ?Sized + Target> {
     /// The allocation's counts.
     ptr: NonNull<u8>,
@@ -397,11 +397,14 @@ impl<T: ?Sized + Target> Rc<T> {
 
     pub fn strong_count(this: &Rc<T>) -> usize {
         let inner = this.inner();
-        if inner.is_shared() {
+        let n = if inner.is_shared() {
             inner.shared_count().load(AtomicOrdering::Relaxed)
         } else {
             inner.local.get()
-        }
+        };
+        // (Saturating: an immortal count, `IMMORTAL * 2` moved by a racing
+        // update, does not fit a 32-bit `usize`, and must not read as 1.)
+        usize::try_from(n).unwrap_or(usize::MAX)
     }
 
     /// Whether other threads may hold the allocation.
@@ -511,7 +514,7 @@ impl<T: ?Sized + Target> Rc<T> {
 /// # Safety
 /// `addr` is the address of a live allocation's counts.
 #[inline(always)]
-pub(crate) unsafe fn counts_at<'a>(addr: usize) -> (&'a Cell<usize>, &'a Cell<usize>) {
+pub(crate) unsafe fn counts_at<'a>(addr: usize) -> (&'a Cell<u64>, &'a Cell<u64>) {
     // SAFETY: as the caller promises; the counts are the first two
     // words of every allocation (`Inner` is `repr(C)`).
     unsafe {
@@ -765,7 +768,7 @@ impl Rc<str> {
     pub fn is_ascii(this: &Rc<str>) -> bool {
         // SAFETY: a string's allocation has its length word before the
         // counts (`from_bytes`).
-        let word = unsafe { *this.ptr.as_ptr().cast::<usize>().sub(1) };
+        let word = unsafe { *this.ptr.as_ptr().cast::<u64>().sub(1) };
         let ascii = word & ASCII_BIT != 0;
         debug_assert_eq!(
             ascii,
@@ -804,13 +807,12 @@ impl Rc<[u8]> {
             }
             let counts = mem.add(<[u8] as Target>::PREFIX);
             // (`Layout::array` refused a length past `isize::MAX` above,
-            // so the bit is free.) The word just before the counts, where
-            // `inner` reads it: the prefix's start on a 64-bit target, its
-            // second half on a 32-bit one (#1679).
+            // so the bit is free.) The 64-bit word just before the counts,
+            // where `inner` reads it: the prefix, on every target (#1680).
             counts
-                .cast::<usize>()
+                .cast::<u64>()
                 .sub(1)
-                .write(bytes.len() | if ascii { ASCII_BIT } else { 0 });
+                .write(bytes.len() as u64 | if ascii { ASCII_BIT } else { 0 });
             let inner = <[u8] as Target>::inner(counts);
             (&raw mut (*inner).local).write(Cell::new(1));
             (&raw mut (*inner).shared).write(Cell::new(1));
@@ -895,10 +897,8 @@ mod tests {
     use super::*;
     use crate::value::{ArrayData, Value};
 
-    /// A string's length word is the allocation's first word on a 64-bit
-    /// target: where `from_bytes` wrote it before it wrote the word just
-    /// before the counts (#1679), which is the same place there.
-    #[cfg(target_pointer_width = "64")]
+    /// A string's length word is the allocation's first word: the 64-bit
+    /// word just before the counts, on every target (#1679, #1680).
     #[test]
     fn a_strings_length_word_starts_the_allocation() {
         for (text, ascii) in [("hello", true), ("h\u{e9}llo", false), ("", true)] {
@@ -906,9 +906,9 @@ mod tests {
             let counts = r.ptr.as_ptr();
             // SAFETY: the allocation starts `PREFIX` bytes before the
             // counts (`from_bytes`), and is alive while `r` is.
-            let first = unsafe { counts.sub(<str as Target>::PREFIX).cast::<usize>().read() };
+            let first = unsafe { counts.sub(<str as Target>::PREFIX).cast::<u64>().read() };
             assert_eq!(<str as Target>::PREFIX, 8);
-            assert_eq!(first & !ASCII_BIT, text.len());
+            assert_eq!(first & !ASCII_BIT, text.len() as u64);
             assert_eq!(first & ASCII_BIT != 0, ascii);
         }
     }
