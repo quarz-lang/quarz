@@ -1,0 +1,12 @@
+[package]
+name = "quarz-wasm-harness"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Checks of quarz-vm's task switching, run natively and on wasm32-wasip1 under wasmtime (#1679)"
+publish = false
+
+[dependencies]
+quarz-vm = { path = "../quarz-vm", default-features = false, features = ["crypto"] }

@@ -26,3 +26,8 @@ QUARZ_AOT_OPT = "0"
 # their programs in parallel, and the executable is the same for every
 # number of jobs. A QUARZ_BUILD_JOBS already in the environment wins.
 QUARZ_BUILD_JOBS = "1"
+
+# wasm32-wasip1 (#1679): binaries run through the Asyncify pass, then
+# under wasmtime (tools/wasm-run.sh).
+[target.wasm32-wasip1]
+runner = "tools/wasm-run.sh"

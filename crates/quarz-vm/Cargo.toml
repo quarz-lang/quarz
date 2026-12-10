@@ -13,8 +13,6 @@ crate-type = ["rlib", "staticlib"]
 [dependencies]
 quarz-ir = { workspace = true }
 quarz-ext = { workspace = true }
-gimli = { version = "0.34", default-features = false, features = ["read"] }
-object = { version = "0.41", default-features = false, features = ["read_core", "elf", "std"] }
 indexmap = "2"
 num-bigint = "0.5"
 num-integer = "0.1"
@@ -85,6 +83,10 @@ crypto = ["dep:rsa", "dep:rand", "dep:pem-rfc7468", "dep:aes-gcm", "dep:getrando
 # (no dependency; `build.rs` compiles `src/wasm_sp.c` there).
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 corosensei = "0.3"
+# The compiled frames of a backtrace (`native_bt.rs`): no unwinder and no
+# executable to read on wasm.
+gimli = { version = "0.34", default-features = false, features = ["read"] }
+object = { version = "0.41", default-features = false, features = ["read_core", "elf", "std"] }
 
 # (Already in the build graph through other crates' build scripts.)
 [build-dependencies]

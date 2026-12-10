@@ -18,6 +18,10 @@ pub mod interp;
 pub mod keys;
 pub mod layout;
 pub mod methods;
+#[cfg(not(target_family = "wasm"))]
+pub mod native_bt;
+#[cfg(target_family = "wasm")]
+#[path = "native_bt_wasm.rs"]
 pub mod native_bt;
 pub mod native_ext;
 pub mod natives;

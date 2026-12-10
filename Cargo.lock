@@ -1070,6 +1070,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "quarz-wasm-harness"
+version = "0.0.1"
+dependencies = [
+ "quarz-vm",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"

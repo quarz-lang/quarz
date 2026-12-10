@@ -95,6 +95,10 @@ mod wasm {
     //!   buffer and returns;
     //! - `quarz_coro_switch` is not instrumented (`asyncify-removelist`):
     //!   it stops the unwind and returns to the resume;
+    //! - `quarz_coro_suspend`, which starts the unwind, is named in
+    //!   `asyncify-addlist`, so that it and every caller up to the task's
+    //!   entry are instrumented (the pass does not count a call of
+    //!   `start_unwind` as an unwind);
     //! - the next resume calls `asyncify.start_rewind` with the buffer as
     //!   the unwind left it, and calls the task's entry again: each frame
     //!   restores its locals and goes back into the call it was in, down to
@@ -102,10 +106,9 @@ mod wasm {
     //!
     //! The shadow stack (`__stack_pointer`, in linear memory) is not a
     //! local: each task has an area of its own, and a resume sets the
-    //! pointer to the task's (`wasm_sp.c`: Rust's `asm!` is unstable on
+    //! pointer to the task's (`wasm_sp.s`: Rust's `asm!` is unstable on
     //! wasm32, `asm_experimental_arch`).
     use super::Resumed;
-    use std::cell::Cell;
 
     #[link(wasm_import_module = "asyncify")]
     unsafe extern "C" {
@@ -123,20 +126,21 @@ mod wasm {
         fn quarz_sp_set(sp: usize);
     }
 
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum State {
-        Normal,
-        Unwinding,
-        Rewinding,
-    }
+    const NORMAL: u8 = 0;
+    const UNWINDING: u8 = 1;
+    const REWINDING: u8 = 2;
 
-    thread_local! {
-        /// Asyncify's state as this module set it (the pass resolves only
-        /// the four start/stop imports, not `get_state`).
-        static STATE: Cell<State> = const { Cell::new(State::Normal) };
-        /// The shadow stack pointer at the last suspension.
-        static SUSPENDED_SP: Cell<usize> = const { Cell::new(0) };
-    }
+    // Plain `static mut`s, read and written by value: between the start
+    // of an unwind and its stop, and of a rewind and its stop, the code
+    // that runs must call no function the pass instruments, and in a debug
+    // build that is any function that can panic (`AtomicU8::load` checks
+    // its ordering) or calls through a pointer (`LocalKey::with`). A read
+    // or write of these is one load or store. The module has one thread.
+    /// Asyncify's state as this module set it (the pass resolves only the
+    /// four start/stop imports, not `get_state`).
+    static mut STATE: u8 = NORMAL;
+    /// The shadow stack pointer at the last suspension.
+    static mut SUSPENDED_SP: usize = 0;
 
     /// Asyncify's data: the next free byte and the end of the buffer.
     #[repr(C)]
@@ -220,13 +224,13 @@ mod wasm {
                 } else {
                     // The buffer as the unwind left it.
                     quarz_sp_set(i.sp);
-                    STATE.with(|s| s.set(State::Rewinding));
+                    STATE = REWINDING;
                     asyncify_start_rewind(&mut *i.data);
                 }
                 let unwound = quarz_coro_switch(inner as *mut u8, entry::<R>);
                 let i = &mut *inner;
                 let r = if unwound {
-                    i.sp = SUSPENDED_SP.with(|c| c.get());
+                    i.sp = SUSPENDED_SP;
                     Resumed::Yield
                 } else {
                     Resumed::Return(i.result.take().expect("a task's body returned no result"))
@@ -257,31 +261,45 @@ mod wasm {
     #[inline(never)]
     extern "C" fn quarz_coro_switch(inner: *mut u8, entry: extern "C" fn(*mut u8)) -> bool {
         entry(inner);
-        if STATE.with(|s| s.get()) == State::Unwinding {
-            // SAFETY: an unwind is in progress and has reached here.
-            unsafe { asyncify_stop_unwind() };
-            STATE.with(|s| s.set(State::Normal));
-            true
-        } else {
-            false
+        // SAFETY: one thread; the state was set by this module.
+        unsafe {
+            if STATE == UNWINDING {
+                // An unwind is in progress and has reached here.
+                asyncify_stop_unwind();
+                STATE = NORMAL;
+                true
+            } else {
+                false
+            }
         }
     }
 
-    /// Suspend the task `s` belongs to, from inside it: start the unwind;
-    /// on the rewind, arriving back here, stop it and return.
+    /// Suspend the task `s` belongs to, from inside it.
     ///
     /// # Safety
     /// `s` is the running task's suspender.
     pub(super) unsafe fn suspend(s: *const Suspender) {
+        unsafe { quarz_coro_suspend((*s).data) };
+    }
+
+    /// Start the unwind of the running task into `data`; on the rewind,
+    /// arriving back here, stop it and return. Named in `asyncify-addlist`:
+    /// the pass does not see the start of an unwind as one, so it would
+    /// not instrument this function and its callers otherwise (#1679).
+    #[unsafe(no_mangle)]
+    #[inline(never)]
+    extern "C" fn quarz_coro_suspend(data: *mut Data) {
+        // SAFETY: `data` is the running task's buffer; the state says
+        // whether this call is the suspension or its rewind.
         unsafe {
-            if STATE.with(|st| st.get()) == State::Rewinding {
+            if STATE == REWINDING {
                 asyncify_stop_rewind();
-                STATE.with(|st| st.set(State::Normal));
+                STATE = NORMAL;
                 return;
             }
-            SUSPENDED_SP.with(|c| c.set(quarz_sp_get()));
-            STATE.with(|st| st.set(State::Unwinding));
-            asyncify_start_unwind((*s).data);
+            SUSPENDED_SP = quarz_sp_get();
+            STATE = UNWINDING;
+            asyncify_start_unwind(data);
         }
     }
 
