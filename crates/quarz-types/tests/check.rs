@@ -9592,6 +9592,40 @@ fn calls_a_class_test_cannot_choose_are_errors() {
     ok(&format!(
         "{fb}def u(i: Int) -> Type[Foo] | Int = i == 0 ? Foo : 1\nputs \"#{{u(0)}}\"\n"
     ));
+    // A class object's entry, at `Class`, beside one at an ancestor of
+    // `Class` (`Object`, `Shareable`, a parameter keyed there): the
+    // `Class` test would take the other member's class objects too, `Bar`
+    // through `A`, and run `Foo`'s extension on them (#1662, decided
+    // (a)). Refused, in either order and through a block checked per
+    // type, though the call `v.to_s` there is accepted.
+    for (sig, what) in [
+        ("[A](v: A | Type[Foo])", "Object and Type[Foo]"),
+        ("[A](v: Type[Foo] | A)", "Type[Foo] and Object"),
+        (
+            "[A <: Shareable](v: A | Type[Foo])",
+            "Shareable and Type[Foo]",
+        ),
+    ] {
+        err(
+            &format!("{fb}def k{sig} -> String = \"#{{v}}\"\n"),
+            &format!("cannot tell at run time which `to_s` the interpolation calls for {what} ("),
+        );
+    }
+    let bx = "class Box[T]\n  var @v: T\n  def initialize(@v: T); end\n  def each(&blk: (T) -> Void) -> Void\n    blk.call(@v)\n    nil\n  end\nend\n";
+    for (u, what) in [
+        ("Box[Object] | Box[Type[Foo]]", "Object and Type[Foo]"),
+        ("Box[Type[Foo]] | Box[Object]", "Type[Foo] and Object"),
+    ] {
+        err(
+            &format!("{fb}{bx}def pk(i: Int) -> {u} = Box[Object].new(Bar)\npk(0).each {{ |x| puts \"#{{x}}\" }}\n"),
+            &format!("cannot tell at run time which `to_s` the interpolation calls for {what} ("),
+        );
+    }
+    // Without an extension's `to_s` on either side, both run the value's
+    // own: accepted.
+    ok("class Foo\nend\ndef k[A](v: A | Type[Foo]) -> String = \"#{v}\"\nputs k(1), k(Foo)\n");
+    // A module's object, `ClassIsA(Class)` taking it as a class's.
+    ok("module M\nend\nextension M\n  def self.to_s -> String = \"M-ext\"\nend\ndef m(t: Type[M]) -> String = \"#{t}\"\nputs \"#{M}\", m(M)\n");
     // A class and its subclass, or unrelated classes: tested in order.
     ok("class Foo\nend\nclass Sub < Foo\nend\nextension Foo\n  def ext -> String = \"F\"\nend\nextension Sub\n  def ext -> String = \"S\"\nend\ndef pk(i: Int) -> Array[Foo] | Array[Sub] = [Sub.new]\nclass Box[T]\n  @v: T\n  def initialize(@v: T); end\n  def each(&blk: (T) -> Void) -> Void\n    blk.call(@v)\n    nil\n  end\nend\ndef pb(i: Int) -> Array[Foo] | Box[Sub] = Box.new(Sub.new)\npb(1).each { |x| puts x.ext }");
     // Called by name, natives' overloads and the value's own methods are

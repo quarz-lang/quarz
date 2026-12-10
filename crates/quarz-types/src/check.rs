@@ -6568,6 +6568,24 @@ impl Checker {
         (d == object && is_mod(c)) || (c == object && is_mod(d))
     }
 
+    /// Whether two entries of an interpolation's record, of classes `d` and
+    /// `c`, are one at `Class` and the other at a strict ancestor of it
+    /// (`Object`, `Shareable`, a module `Type` includes, a type parameter
+    /// keyed there): they clash when their `to_s` differ and one is an
+    /// extension's (#1662, decided (a)). A class object's entry is keyed at
+    /// `Class`, the class its test sees (`test_class`), which is coarser
+    /// than its member's type: the `ClassIsA(Class)` test, tested first
+    /// (`subclasses_first`), takes every class object, those the ancestor
+    /// member's type holds too (`A | Type[Foo]` given `Bar`), and would run
+    /// `Foo`'s extension on them. The cost, accepted: a call `v.to_s` there
+    /// is accepted, its table telling class objects apart
+    /// (`recv_class_objects`), where the interpolation is refused.
+    fn class_beside_ancestor(&self, d: ClassId, c: ClassId) -> bool {
+        let class = self.world.builtin.class_;
+        let below = |k: ClassId| k != class && self.world.class_is_a(class, k);
+        (d == class && below(c)) || (c == class && below(d))
+    }
+
     /// The type a type parameter `p` is read at where its class is asked
     /// for (a union call's table, an interpolation's `to_s`): its single
     /// bound, when a run-time test can tell that bound's class. `None`
@@ -7322,7 +7340,9 @@ impl Checker {
         // unrelated member, answered differently; or a module and an
         // `Object` entry (`object_beside_module`) when one of the two is an
         // extension's `to_s`, as the call's clause has it (#1645, decided
-        // (1)): otherwise both run the value's own `to_s`.
+        // (1)): otherwise both run the value's own `to_s`; or, alike, a
+        // class object's entry at `Class` and one at an ancestor of it
+        // (`class_beside_ancestor`, #1662).
         let ext =
             |k: &Option<MethodId>| k.is_some_and(|k| self.world.method(k).extension.is_some());
         let clash = table.iter().find(|(d, n)| {
@@ -7331,13 +7351,10 @@ impl Checker {
                     || ((self.world.class(*d).kind == ClassKind::Module
                         || self.world.class(cid).kind == ClassKind::Module)
                         && ((!self.world.class_is_a(*d, cid) && !self.world.class_is_a(cid, *d))
-                            || (self.object_beside_module(*d, cid) && (ext(n) || ext(&m))))))
+                            || (self.object_beside_module(*d, cid) && (ext(n) || ext(&m)))))
+                    || (self.class_beside_ancestor(*d, cid) && (ext(n) || ext(&m))))
         });
         if let Some((d, _)) = clash {
-            let (a, b) = (
-                self.world.class(*d).name.clone(),
-                self.world.class(cid).name.clone(),
-            );
             self.out.interp_conflicts.insert(id);
             // (Class objects, all keyed at `Class`: named as written, as
             // the call's message names them.)
@@ -7351,13 +7368,16 @@ impl Checker {
                     }
                     v
                 });
-            let what = if *d == cid && cid == self.world.builtin.class_ && class_objects.len() > 1 {
-                class_objects.join(" and ")
-            } else if a == b {
-                a
-            } else {
-                format!("{a} and {b}")
+            let class = self.world.builtin.class_;
+            let named = |k: ClassId| {
+                if k == class && !class_objects.is_empty() {
+                    class_objects.join(" and ")
+                } else {
+                    self.world.class(k).name.clone()
+                }
             };
+            let (a, b) = (named(*d), named(cid));
+            let what = if a == b { a } else { format!("{a} and {b}") };
             let d = Diagnostic::error(
                 format!(
                     "cannot tell at run time which `to_s` the interpolation calls for {what} (give the value one type first)"
@@ -11120,6 +11140,27 @@ impl Checker {
                         _ if class_side => self.world.builtin.class_,
                         _ => {
                             if let Some(o) = object_to_s {
+                                // (A type parameter no class test reads,
+                                // keyed as a call's table keys it,
+                                // `param_entry_class`, with the `to_s` it
+                                // runs, an extension's or (`None`) its
+                                // value's own, as a class member's: so that
+                                // `class_beside_ancestor` sees it beside a
+                                // class object's entry, #1662. Last and
+                                // `None`, it adds no test.)
+                                if let Type::Param(p) = &written {
+                                    let at = self.param_entry_class(*p, o);
+                                    let found =
+                                        self.world.method(o).extension.is_some().then_some(o);
+                                    let known: Vec<Type> = (self.interp_members.get(&e.id))
+                                        .into_iter()
+                                        .flatten()
+                                        .chain(&members)
+                                        .map(|(t, _)| t.clone())
+                                        .chain(std::iter::once(written.clone()))
+                                        .collect();
+                                    self.note_interp_to_s(e.id, at, found, &known, e.span);
+                                }
                                 members.push((written.clone(), o));
                             }
                             continue;

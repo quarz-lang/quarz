@@ -7,7 +7,10 @@
 # Cells: a class, a generic class, an abstract class, a module; through the class
 # itself, a subclass, a subclass with its own, `Type[Foo]` narrowed and
 # not, `Type[T]` with `T <: Foo`, `Type[Foo] | Int`; a scoped extension
-# active. Each line prints the interpolation, then the call. Skipped:
+# active; last, a type parameter's value under an active `extension
+# Object`'s `to_s`, which the record now carries for the parameter as
+# the call finds it. Each line prints the interpolation, then the call.
+# Skipped:
 # another cog (the same lookup), and
 # `Type[Foo] | Type[Bar]` with differing `to_s` (refused, as the call
 # is, in the checker's tests).
@@ -61,3 +64,11 @@ def md(t: Type[Md]) -> String = "#{t} #{t.to_s}"
 puts "#{Md} #{Md.to_s}", md(Md), md(Cm)
 using Sc
 puts "#{Sub} #{Sub.to_s}"
+module Sx
+  extension Object
+    def to_s -> String = "ExtObj"
+  end
+end
+using Sx
+def gk[A](v: A) -> String = "#{v} #{v.to_s}"
+puts gk(1), gk("s")
