@@ -9574,6 +9574,77 @@ fn calls_a_class_test_cannot_choose_are_errors() {
         "module N\n  override def to_s -> String = \"N-own\"\nend\nclass C\n  include N\n  def initialize; end\nend\nmodule Sc\n  extension Object\n    def to_s -> String = \"ExtObj\"\n  end\nend\nusing Sc\ndef g[A <: Object](v: A | N) -> String = \"<#{v}>\"\n",
         "cannot tell at run time which `to_s` the interpolation calls for Object and N",
     );
+    // Class objects, whose tests all see `Class`: one with an extension's
+    // `def self.to_s` beside one without, or two extensions', clash, as
+    // the call `v.to_s` is refused (#1662); one alone is recorded.
+    let fb =
+        "class Foo\nend\nclass Bar\nend\nextension Foo\n  def self.to_s -> String = \"E\"\nend\n";
+    err(
+        &format!(
+            "{fb}def u(i: Int) -> Type[Foo] | Type[Bar] = i == 0 ? Foo : Bar\nputs \"#{{u(0)}}\"\n"
+        ),
+        "cannot tell at run time which `to_s` the interpolation calls for Type[Foo] and Type[Bar] (give",
+    );
+    err(
+        &format!("{fb}extension Bar\n  def self.to_s -> String = \"B\"\nend\ndef u(i: Int) -> Type[Foo] | Type[Bar] = i == 0 ? Foo : Bar\nputs \"#{{u(0)}}\"\n"),
+        "cannot tell at run time which `to_s` the interpolation calls for Type[Foo] and Type[Bar] (give",
+    );
+    ok(&format!(
+        "{fb}def u(i: Int) -> Type[Foo] | Int = i == 0 ? Foo : 1\nputs \"#{{u(0)}}\"\n"
+    ));
+    // A class object's entry, at `Class`, beside one at an ancestor of
+    // `Class` (`Object`, `Shareable`, a parameter keyed there): the
+    // `Class` test would take the other member's class objects too, `Bar`
+    // through `A`, and run `Foo`'s extension on them (#1662, decided
+    // (a)). Refused, in either order and through a block checked per
+    // type, though the call `v.to_s` there is accepted.
+    for (sig, what) in [
+        ("[A](v: A | Type[Foo])", "Object and Type[Foo]"),
+        ("[A](v: Type[Foo] | A)", "Type[Foo] and Object"),
+        (
+            "[A <: Shareable](v: A | Type[Foo])",
+            "Shareable and Type[Foo]",
+        ),
+    ] {
+        err(
+            &format!("{fb}def k{sig} -> String = \"#{{v}}\"\n"),
+            &format!("cannot tell at run time which `to_s` the interpolation calls for {what} ("),
+        );
+    }
+    let bx = "class Box[T]\n  var @v: T\n  def initialize(@v: T); end\n  def each(&blk: (T) -> Void) -> Void\n    blk.call(@v)\n    nil\n  end\nend\n";
+    for (u, what) in [
+        ("Box[Object] | Box[Type[Foo]]", "Object and Type[Foo]"),
+        ("Box[Type[Foo]] | Box[Object]", "Type[Foo] and Object"),
+    ] {
+        err(
+            &format!("{fb}{bx}def pk(i: Int) -> {u} = Box[Object].new(Bar)\npk(0).each {{ |x| puts \"#{{x}}\" }}\n"),
+            &format!("cannot tell at run time which `to_s` the interpolation calls for {what} ("),
+        );
+    }
+    // Without an extension's `to_s` on either side, both run the value's
+    // own: accepted.
+    ok("class Foo\nend\ndef k[A](v: A | Type[Foo]) -> String = \"#{v}\"\nputs k(1), k(Foo)\n");
+    // An active `extension Object` `to_s` beside a class object of its
+    // own `self.to_s`: the parameter's entry, at `Object`, holds the
+    // extension, the class object's at `Class` its own; refused, (a).
+    err(
+        "class Own\n  override def self.to_s -> String = \"Own-own\"\nend\nmodule Sx\n  extension Object\n    def to_s -> String = \"ExtObj\"\n  end\nend\nusing Sx\ndef k[A](v: A | Type[Own]) -> String = \"#{v}\"\n",
+        "cannot tell at run time which `to_s` the interpolation calls for Object and Type[Own] (",
+    );
+    // An unbounded parameter beside a module with an extension's `to_s`:
+    // the parameter's entry, keyed at `Object`, clashes with the module's
+    // (#1645 (i)), as the call `v.to_s` there is refused; with no
+    // extension, accepted.
+    let n = "module N\nend\nclass C\n  include N\n  def initialize; end\nend\n";
+    err(
+        &format!("{n}extension N\n  def to_s -> String = \"N-ext\"\nend\ndef g[A](v: A | N) -> String = \"#{{v}}\"\n"),
+        "cannot tell at run time which `to_s` the interpolation calls for Object and N (",
+    );
+    ok(&format!(
+        "{n}def g[A](v: A | N) -> String = \"#{{v}}\"\nputs g(1), g(C.new)\n"
+    ));
+    // A module's object, `ClassIsA(Class)` taking it as a class's.
+    ok("module M\nend\nextension M\n  def self.to_s -> String = \"M-ext\"\nend\ndef m(t: Type[M]) -> String = \"#{t}\"\nputs \"#{M}\", m(M)\n");
     // A class and its subclass, or unrelated classes: tested in order.
     ok("class Foo\nend\nclass Sub < Foo\nend\nextension Foo\n  def ext -> String = \"F\"\nend\nextension Sub\n  def ext -> String = \"S\"\nend\ndef pk(i: Int) -> Array[Foo] | Array[Sub] = [Sub.new]\nclass Box[T]\n  @v: T\n  def initialize(@v: T); end\n  def each(&blk: (T) -> Void) -> Void\n    blk.call(@v)\n    nil\n  end\nend\ndef pb(i: Int) -> Array[Foo] | Box[Sub] = Box.new(Sub.new)\npb(1).each { |x| puts x.ext }");
     // Called by name, natives' overloads and the value's own methods are
