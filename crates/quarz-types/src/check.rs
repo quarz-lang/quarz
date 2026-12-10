@@ -6555,8 +6555,9 @@ impl Checker {
     }
 
     /// Whether two entries of a run-time table, of classes `d` and `c`, one
-    /// `Object` and the other a module, clash (when their methods differ,
-    /// and for a call when one is an extension's): a test of `Object`
+    /// `Object` and the other a module, clash (when their methods differ
+    /// and one is an extension's, for a call and an interpolation's `to_s`
+    /// alike): a test of `Object`
     /// matches every value, an instance of a class including the module
     /// or not, so whichever entry comes first takes values its member's
     /// type does not call it for. Every entry at `Object` counts, a type
@@ -7308,15 +7309,19 @@ impl Checker {
         self.table_journal.push(TableUndo::Interp(id, before));
         let mut table = self.out.interp_to_s.remove(&id).unwrap_or_default();
         // As for a call (`note_union_table`): one class, or a module and an
-        // unrelated member or an `Object` entry (`object_beside_module`),
-        // answered differently.
+        // unrelated member, answered differently; or a module and an
+        // `Object` entry (`object_beside_module`) when one of the two is an
+        // extension's `to_s`, as the call's clause has it (#1645, decided
+        // (1)): otherwise both run the value's own `to_s`.
+        let ext =
+            |k: &Option<MethodId>| k.is_some_and(|k| self.world.method(k).extension.is_some());
         let clash = table.iter().find(|(d, n)| {
             *n != m
                 && (*d == cid
                     || ((self.world.class(*d).kind == ClassKind::Module
                         || self.world.class(cid).kind == ClassKind::Module)
                         && ((!self.world.class_is_a(*d, cid) && !self.world.class_is_a(cid, *d))
-                            || self.object_beside_module(*d, cid))))
+                            || (self.object_beside_module(*d, cid) && (ext(n) || ext(&m))))))
         });
         if let Some((d, _)) = clash {
             let (a, b) = (
