@@ -405,3 +405,195 @@ pub fn check(sig: u64, vec: u64) {
         assert_eq!(id, 0x0102_0304, "Value layout changed: a Class's id");
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::mem::{align_of, offset_of, size_of};
+
+    /// What compiled code reads, by name: every constant above and the
+    /// layout of the structs it reads by offset.
+    fn dump() -> String {
+        use crate::interp::Hot;
+        use crate::value::{FieldLayout, FrameOf, ObjectOf, Value};
+        type FrameHeader = FrameOf<std::cell::UnsafeCell<[std::mem::ManuallyDrop<Value>; 0]>>;
+        use crate::vm::Activation;
+        type Header = ObjectOf<std::cell::UnsafeCell<[u64; 0]>>;
+        let xs: &[(&str, u64)] = &[
+            ("SIGNATURE", SIGNATURE),
+            ("vec_layout_packed", vec_layout_packed()),
+            ("ACT_SIZE", ACT_SIZE as u64),
+            ("ACT_FID", ACT_FID as u64),
+            ("ACT_TASK", ACT_TASK as u64),
+            ("ACT_LINE", ACT_LINE as u64),
+            ("ACT_FILE", ACT_FILE as u64),
+            ("ACT_SELF", ACT_SELF as u64),
+            ("ACT_FRAME", ACT_FRAME as u64),
+            ("ACT_BLOCK", ACT_BLOCK as u64),
+            ("ACT_METHOD_TAG", ACT_METHOD_TAG as u64),
+            ("ACT_CLOSURE_TAG", ACT_CLOSURE_TAG as u64),
+            ("ACT_PROVIDED", ACT_PROVIDED as u64),
+            ("ACT_ARGS_PTR", ACT_ARGS_PTR as u64),
+            ("ACT_NARGS", ACT_NARGS as u64),
+            ("ACT_YIELD_CALLER", ACT_YIELD_CALLER as u64),
+            ("ACT_SP", ACT_SP as u64),
+            ("ACT_NATIVE", ACT_NATIVE as u64),
+            ("ACT_ARGS_OWNED", ACT_ARGS_OWNED as u64),
+            ("ACT_BUF_SIZE", ACT_BUF_SIZE as u64),
+            ("HOT_STACK_PTR", HOT_STACK_PTR as u64),
+            ("HOT_STACK_LEN", HOT_STACK_LEN as u64),
+            ("HOT_STACK_CAP", HOT_STACK_CAP as u64),
+            ("HOT_LIMIT_PTR", HOT_LIMIT_PTR as u64),
+            ("HOT_TYPED_STATUS", HOT_TYPED_STATUS as u64),
+            ("HOT_CONST_READY", HOT_CONST_READY as u64),
+            ("HOT_DEINIT_QUEUED", HOT_DEINIT_QUEUED as u64),
+            ("CURRENT_TASK", CURRENT_TASK as u64),
+            ("RC_SHARED_COUNT_OFF", RC_SHARED_COUNT_OFF as u64),
+            ("RC_IMMORTAL", RC_IMMORTAL),
+            ("OBJECT_FIELDS_OFF", OBJECT_FIELDS_OFF as u64),
+            ("OBJECT_FIELDS_PTR_OFF", OBJECT_FIELDS_PTR_OFF as u64),
+            ("OBJECT_CLASS_OFF", OBJECT_CLASS_OFF as u64),
+            ("FIELD_LAYOUT_OFFSETS", FIELD_LAYOUT_OFFSETS as u64),
+            ("VALUE_SIZE", VALUE_SIZE as u64),
+            ("BOOL_OFF", BOOL_OFF as u64),
+            ("CLASS_OFF", CLASS_OFF as u64),
+            ("SHORT_LEN_OFF", SHORT_LEN_OFF as u64),
+            ("SHORT_BYTES_OFF", SHORT_BYTES_OFF as u64),
+            ("SHORT_MAX", SHORT_MAX as u64),
+            ("BYTES_LEN_BEFORE", BYTES_LEN_BEFORE as u64),
+            ("BYTES_DATA_OFF", BYTES_DATA_OFF as u64),
+            ("ARRAY_KIND_OFF", ARRAY_KIND_OFF as u64),
+            ("ARRAY_VEC_OFF", ARRAY_VEC_OFF as u64),
+            ("size Value", size_of::<Value>() as u64),
+            ("align Value", align_of::<Value>() as u64),
+            ("size Activation", size_of::<Activation>() as u64),
+            ("align Activation", align_of::<Activation>() as u64),
+            ("size Hot", size_of::<Hot>() as u64),
+            (
+                "size Rc",
+                size_of::<crate::rc::Rc<crate::value::Object>>() as u64,
+            ),
+            (
+                "size Option<Rc>",
+                size_of::<Option<crate::rc::Rc<crate::value::Frame>>>() as u64,
+            ),
+            ("size Inner<()>", size_of::<crate::rc::Inner<()>>() as u64),
+            (
+                "Inner.local",
+                offset_of!(crate::rc::Inner<()>, local) as u64,
+            ),
+            (
+                "Inner.value",
+                offset_of!(crate::rc::Inner<Header>, value) as u64,
+            ),
+            ("size ObjectHeader", size_of::<Header>() as u64),
+            ("ObjectOf.layout", offset_of!(Header, layout) as u64),
+            ("ObjectOf.class", offset_of!(Header, class) as u64),
+            ("size FieldLayout", size_of::<FieldLayout>() as u64),
+            ("FieldLayout.kinds", offset_of!(FieldLayout, kinds) as u64),
+            ("FieldLayout.words", offset_of!(FieldLayout, words) as u64),
+            ("size FrameHeader", size_of::<FrameHeader>() as u64),
+            (
+                "FrameHeader.slots_ptr",
+                offset_of!(FrameHeader, slots_ptr) as u64,
+            ),
+            ("FrameHeader.nslots", offset_of!(FrameHeader, nslots) as u64),
+            (
+                "FrameHeader.parent_ptr",
+                offset_of!(FrameHeader, parent_ptr) as u64,
+            ),
+            ("FrameHeader.parent", offset_of!(FrameHeader, parent) as u64),
+            (
+                "size ArrayData",
+                size_of::<crate::value::ArrayData>() as u64,
+            ),
+            ("size CogInit", size_of::<crate::ffi::CogInit>() as u64),
+            ("size Closure", size_of::<crate::value::Closure>() as u64),
+        ];
+        xs.iter().map(|(k, v)| format!("{k} {v}\n")).collect()
+    }
+
+    /// The native layout, pinned: a change to any of these is a change
+    /// of what compiled code reads, made on purpose and shown here (the
+    /// layout of 32-bit targets is asserted against the same numbers,
+    /// below `SIGNATURE`'s inputs, #1680).
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn the_native_layout_is_pinned() {
+        let expected = "\
+SIGNATURE 10635799813542592414\n\
+vec_layout_packed 4104\n\
+ACT_SIZE 120\n\
+ACT_FID 0\n\
+ACT_TASK 4\n\
+ACT_LINE 8\n\
+ACT_FILE 12\n\
+ACT_SELF 24\n\
+ACT_FRAME 16\n\
+ACT_BLOCK 40\n\
+ACT_METHOD_TAG 56\n\
+ACT_CLOSURE_TAG 64\n\
+ACT_PROVIDED 72\n\
+ACT_ARGS_PTR 80\n\
+ACT_NARGS 88\n\
+ACT_YIELD_CALLER 112\n\
+ACT_SP 96\n\
+ACT_NATIVE 104\n\
+ACT_ARGS_OWNED 105\n\
+ACT_BUF_SIZE 320\n\
+HOT_STACK_PTR 80\n\
+HOT_STACK_LEN 88\n\
+HOT_STACK_CAP 96\n\
+HOT_LIMIT_PTR 104\n\
+HOT_TYPED_STATUS 112\n\
+HOT_CONST_READY 120\n\
+HOT_DEINIT_QUEUED 128\n\
+CURRENT_TASK 672\n\
+RC_SHARED_COUNT_OFF 8\n\
+RC_IMMORTAL 2305843009213693952\n\
+OBJECT_FIELDS_OFF 32\n\
+OBJECT_FIELDS_PTR_OFF 16\n\
+OBJECT_CLASS_OFF 12\n\
+FIELD_LAYOUT_OFFSETS 0\n\
+VALUE_SIZE 16\n\
+BOOL_OFF 1\n\
+CLASS_OFF 4\n\
+SHORT_LEN_OFF 1\n\
+SHORT_BYTES_OFF 2\n\
+SHORT_MAX 14\n\
+BYTES_LEN_BEFORE 8\n\
+BYTES_DATA_OFF 16\n\
+ARRAY_KIND_OFF 0\n\
+ARRAY_VEC_OFF 8\n\
+size Value 16\n\
+align Value 8\n\
+size Activation 120\n\
+align Activation 8\n\
+size Hot 56\n\
+size Rc 8\n\
+size Option<Rc> 8\n\
+size Inner<()> 16\n\
+Inner.local 0\n\
+Inner.value 16\n\
+size ObjectHeader 16\n\
+ObjectOf.layout 0\n\
+ObjectOf.class 12\n\
+size FieldLayout 56\n\
+FieldLayout.kinds 8\n\
+FieldLayout.words 40\n\
+size FrameHeader 40\n\
+FrameHeader.slots_ptr 0\n\
+FrameHeader.nslots 8\n\
+FrameHeader.parent_ptr 16\n\
+FrameHeader.parent 24\n\
+size ArrayData 32\n\
+size CogInit 24\n\
+size Closure 120\n\
+";
+        let got = dump();
+        for (e, g) in expected.lines().zip(got.lines()) {
+            assert_eq!(e, g);
+        }
+        assert_eq!(expected.lines().count(), got.lines().count());
+    }
+}
