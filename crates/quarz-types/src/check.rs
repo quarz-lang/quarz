@@ -6557,10 +6557,9 @@ impl Checker {
     /// Whether two entries of a run-time table, of classes `d` and `c`, one
     /// `Object` and the other a module, clash (when their methods differ
     /// and one is an extension's, for a call and an interpolation's `to_s`
-    /// alike): a test of `Object`
-    /// matches every value, an instance of a class including the module
-    /// or not, so whichever entry comes first takes values its member's
-    /// type does not call it for. Every entry at `Object` counts, a type
+    /// alike): a test of `Object` matches every value, an instance of a
+    /// class including the module or not, so whichever entry comes first
+    /// takes values its member's type does not call it for. Every entry at `Object` counts, a type
     /// parameter's (`param_entry_class`) or a concrete `Object` member's
     /// (#1645, decided (i)).
     fn object_beside_module(&self, d: ClassId, c: ClassId) -> bool {
@@ -7298,8 +7297,9 @@ impl Checker {
     }
 
     /// Record what an interpolation calls (`Output::interp_to_s`): for a
-    /// value of class `cid`, an extension's `to_s` or (`None`) the value's
-    /// own; a check that found another for the same class (each check of
+    /// value of class `cid`, an extension's `to_s`, or a method the value's
+    /// own overrides (`Object#to_s`, found for a module), or (`None`) the
+    /// value's own; a check that found another for the same class (each check of
     /// a block) gives it up.
     fn note_interp_to_s(&mut self, id: NodeId, cid: ClassId, m: Option<MethodId>, span: Span) {
         if self.out.interp_conflicts.contains(&id) {
