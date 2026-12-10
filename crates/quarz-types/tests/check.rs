@@ -9624,6 +9624,25 @@ fn calls_a_class_test_cannot_choose_are_errors() {
     // Without an extension's `to_s` on either side, both run the value's
     // own: accepted.
     ok("class Foo\nend\ndef k[A](v: A | Type[Foo]) -> String = \"#{v}\"\nputs k(1), k(Foo)\n");
+    // An active `extension Object` `to_s` beside a class object of its
+    // own `self.to_s`: the parameter's entry, at `Object`, holds the
+    // extension, the class object's at `Class` its own; refused, (a).
+    err(
+        "class Own\n  override def self.to_s -> String = \"Own-own\"\nend\nmodule Sx\n  extension Object\n    def to_s -> String = \"ExtObj\"\n  end\nend\nusing Sx\ndef k[A](v: A | Type[Own]) -> String = \"#{v}\"\n",
+        "cannot tell at run time which `to_s` the interpolation calls for Object and Type[Own] (",
+    );
+    // An unbounded parameter beside a module with an extension's `to_s`:
+    // the parameter's entry, keyed at `Object`, clashes with the module's
+    // (#1645 (i)), as the call `v.to_s` there is refused; with no
+    // extension, accepted.
+    let n = "module N\nend\nclass C\n  include N\n  def initialize; end\nend\n";
+    err(
+        &format!("{n}extension N\n  def to_s -> String = \"N-ext\"\nend\ndef g[A](v: A | N) -> String = \"#{{v}}\"\n"),
+        "cannot tell at run time which `to_s` the interpolation calls for Object and N (",
+    );
+    ok(&format!(
+        "{n}def g[A](v: A | N) -> String = \"#{{v}}\"\nputs g(1), g(C.new)\n"
+    ));
     // A module's object, `ClassIsA(Class)` taking it as a class's.
     ok("module M\nend\nextension M\n  def self.to_s -> String = \"M-ext\"\nend\ndef m(t: Type[M]) -> String = \"#{t}\"\nputs \"#{M}\", m(M)\n");
     // A class and its subclass, or unrelated classes: tested in order.

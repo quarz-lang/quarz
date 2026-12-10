@@ -7314,6 +7314,53 @@ impl Checker {
         entries.sort_by_key(|e| std::cmp::Reverse(self.world.ancestors(class(e), &[]).len()));
     }
 
+    /// The `to_s` an interpolation of a value of type `m` (of class `cid`;
+    /// with `class_side`, a class object's) finds, as `v.to_s` would: the
+    /// first candidate taking no argument nor block, and of it, `found`,
+    /// what is called directly where the run time's lookup by name would
+    /// not find it: an extension's own `to_s`, or (not on the class side)
+    /// a module's that only an active scoped or conditional extension
+    /// includes, outside `RtClass::lookup` (docs/01 §7). `Object`'s own,
+    /// found for a module, is not: the run time's lookup finds it, or an
+    /// override, for every value (#1675). `None` when two active
+    /// extensions' modules give it (#577), reported.
+    fn interp_to_s_on(
+        &mut self,
+        m: &Type,
+        cid: ClassId,
+        class_side: bool,
+        span: Span,
+    ) -> Option<(Option<MethodId>, Option<MethodId>)> {
+        let cands: Vec<_> = self
+            .world
+            .lookup_methods(m, "to_s")
+            .into_iter()
+            .filter(|(id, subst)| {
+                let mi = self.world.method(*id);
+                mi.params.is_empty() && mi.block.is_none() && self.extension_bounds_hold(*id, subst)
+            })
+            .collect();
+        let to_s = match cands
+            .first()
+            .map(|(t, _)| self.by_name_choice(m, *t, &cands))
+        {
+            Some(Err((a, b, ea, eb))) => {
+                self.extension_ambiguity("to_s", a, b, ea, eb, span);
+                return None;
+            }
+            Some(Ok(t)) => Some(t),
+            None => None,
+        };
+        let found = to_s.filter(|k| {
+            let mi = self.world.method(*k);
+            mi.extension.is_some()
+                || (!class_side
+                    && mi.owner != self.world.builtin.object
+                    && !self.world.lookup_ancestors(cid).contains(&mi.owner))
+        });
+        Some((to_s, found))
+    }
+
     /// Record what an interpolation calls (`Output::interp_to_s`): for a
     /// value of class `cid`, an extension's `to_s`, or one the run time's
     /// lookup would not find (a module's that only an extension's `include`
@@ -11128,95 +11175,56 @@ impl Checker {
                     // member, so the lowered table and the rule's are one,
                     // #1407's review.)
                     let m = self.world.runtime_reading(&read);
-                    // (A class object, `Type[Foo]` or `Type[T]`: its
-                    // class-side `to_s`, which an active extension's
-                    // `def self.to_s` may give, recorded at `Class`, the
-                    // class every class object's test sees, `test_class`
-                    // (#1662): two the record cannot tell apart clash
-                    // there, as the call's table refuses them.)
-                    let class_side = matches!(m, Type::ClassObject(..) | Type::TypeOf(_));
-                    let cid = match &m {
-                        Type::Class(cid, _) => *cid,
-                        _ if class_side => self.world.builtin.class_,
-                        _ => {
-                            if let Some(o) = object_to_s {
-                                // (A type parameter no class test reads,
-                                // keyed as a call's table keys it,
-                                // `param_entry_class`, with the `to_s` it
-                                // runs, an extension's or (`None`) its
-                                // value's own, as a class member's: so that
-                                // `class_beside_ancestor` sees it beside a
-                                // class object's entry, #1662. Last and
-                                // `None`, it adds no test.)
-                                if let Type::Param(p) = &written {
-                                    let at = self.param_entry_class(*p, o);
-                                    let found =
-                                        self.world.method(o).extension.is_some().then_some(o);
-                                    let known: Vec<Type> = (self.interp_members.get(&e.id))
-                                        .into_iter()
-                                        .flatten()
-                                        .chain(&members)
-                                        .map(|(t, _)| t.clone())
-                                        .chain(std::iter::once(written.clone()))
-                                        .collect();
-                                    self.note_interp_to_s(e.id, at, found, &known, e.span);
-                                }
-                                members.push((written.clone(), o));
-                            }
+                    // Each member gives one entry of the record, at the
+                    // class its test sees, with the `to_s` the interpolation
+                    // calls directly (`None`: the value's own), and the
+                    // `to_s` it runs, for #1344's test (`members`).
+                    let (cid, found, runs) = if let Type::Class(cid, _) = &m {
+                        let Some((to_s, found)) = self.interp_to_s_on(&m, *cid, false, e.span)
+                        else {
                             continue;
-                        }
-                    };
-                    // (Those an interpolation can call: no argument nor block.)
-                    let cands: Vec<_> = self
-                        .world
-                        .lookup_methods(&m, "to_s")
-                        .into_iter()
-                        .filter(|(id, subst)| {
-                            let m = self.world.method(*id);
-                            m.params.is_empty()
-                                && m.block.is_none()
-                                && self.extension_bounds_hold(*id, subst)
-                        })
-                        .collect();
-                    let to_s = cands.first().map(|(m, _)| *m);
-                    // (Two active extensions' modules both giving it, #577.)
-                    let to_s = match to_s.map(|t| self.by_name_choice(&m, t, &cands)) {
-                        Some(Err((a, b, ea, eb))) => {
-                            self.extension_ambiguity("to_s", a, b, ea, eb, e.span);
+                        };
+                        (*cid, found, found.or(to_s).or(object_to_s))
+                    } else if matches!(written, Type::ClassObject(..) | Type::TypeOf(_)) {
+                        // (A class object written so, `Type[Foo]` or
+                        // `Type[T]`: its class-side `to_s`, which an active
+                        // extension's `def self.to_s` may give, at `Class`,
+                        // the class every class object's test sees,
+                        // `test_class` (#1662). Not a type parameter read
+                        // through a `Type[...]` bound, whose call `v.to_s`
+                        // finds no such extension (#1662, decided (1)):
+                        // keyed below, as a call's table keys it.)
+                        let class = self.world.builtin.class_;
+                        let Some((to_s, found)) = self.interp_to_s_on(&m, class, true, e.span)
+                        else {
                             continue;
+                        };
+                        (class, found, found.or(to_s).or(object_to_s))
+                    } else if let (Type::Param(p), Some(o)) = (&written, object_to_s) {
+                        // (A type parameter no class test reads at a class:
+                        // keyed as a call's table keys it,
+                        // `param_entry_class`, with the `to_s` the call
+                        // finds, an extension's or (`None`) its value's
+                        // own, so that `class_beside_ancestor` and
+                        // `object_beside_module` see it, #1662. Last and
+                        // `None`, it adds no test.)
+                        let found = self.world.method(o).extension.is_some().then_some(o);
+                        (self.param_entry_class(*p, o), found, Some(o))
+                    } else {
+                        if let Some(o) = object_to_s {
+                            members.push((written.clone(), o));
                         }
-                        Some(Ok(t)) => Some(t),
-                        None => None,
+                        continue;
                     };
-                    // (Called directly when the run time's lookup by name
-                    // would not find it: an extension's own `to_s`, or a
-                    // module's that only an active scoped or conditional
-                    // extension includes, outside `RtClass::lookup`;
-                    // docs/01 §7: the `to_s` found for the type here.
-                    // Otherwise `None`: the value's own, by `Interpolate`.
-                    // `Object`'s own, found for a module, is that too: the
-                    // run time's lookup finds it, or an override, for every
-                    // value. Only `Object`'s own: one an `extension Object`
-                    // brings is called directly, #1675. On the class side,
-                    // any but an extension's, which the class object's own
-                    // dispatch finds.)
-                    let object = self.world.builtin.object;
-                    let found = to_s.filter(|m| {
-                        let mi = self.world.method(*m);
-                        mi.extension.is_some()
-                            || (!class_side
-                                && mi.owner != object
-                                && !self.world.lookup_ancestors(cid).contains(&mi.owner))
-                    });
-                    let written_so_far: Vec<Type> = (self.interp_members.get(&e.id))
+                    let known: Vec<Type> = (self.interp_members.get(&e.id))
                         .into_iter()
                         .flatten()
                         .chain(&members)
                         .map(|(t, _)| t.clone())
                         .chain(std::iter::once(written.clone()))
                         .collect();
-                    self.note_interp_to_s(e.id, cid, found, &written_so_far, e.span);
-                    if let Some(k) = found.or(to_s).or(object_to_s) {
+                    self.note_interp_to_s(e.id, cid, found, &known, e.span);
+                    if let Some(k) = runs {
                         members.push((written.clone(), k));
                     }
                 }

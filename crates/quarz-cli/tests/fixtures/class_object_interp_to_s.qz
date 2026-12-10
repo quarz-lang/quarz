@@ -4,16 +4,21 @@
 # extension's is chosen for the type, so a value of `Type[Foo]` that is
 # a subclass with its own `override def self.to_s` runs the extension's,
 # as the call does; one whose type is that subclass's runs its own.
-# Cells: a class, a generic class, an abstract class, a module; through the class
-# itself, a subclass, a subclass with its own, `Type[Foo]` narrowed and
-# not, `Type[T]` with `T <: Foo`, `Type[Foo] | Int`; a scoped extension
-# active; last, a type parameter's value under an active `extension
-# Object`'s `to_s`, which the record now carries for the parameter as
-# the call finds it. Each line prints the interpolation, then the call.
-# Skipped:
-# another cog (the same lookup), and
-# `Type[Foo] | Type[Bar]` with differing `to_s` (refused, as the call
-# is, in the checker's tests).
+# Each line prints the interpolation, then the call. Cells:
+# - targets: a class, a generic class, an abstract class, a module;
+# - through the class itself, a subclass, a subclass with its own,
+#   `Type[Foo]` narrowed and not, `Type[T]` with `T <: Foo`, and
+#   `Type[Foo] | Int`;
+# - a type parameter bounded by `Type[Foo]`, alone and with `Int`: its
+#   call finds no extension through the bound, nor does the
+#   interpolation (#1662, decided (1));
+# - a scoped extension, active;
+# - last, a type parameter's value under an active `extension Object`'s
+#   `to_s`, which the record carries for the parameter as the call
+#   finds it.
+# Skipped: another cog (the same lookup), and `Type[Foo] | Type[Bar]`
+# with differing `to_s` (refused, as the call is, in the checker's
+# tests).
 class Foo
 end
 class Sub < Foo
@@ -62,6 +67,9 @@ def u(i: Int) -> Type[Foo] | Int = i == 0 ? Foo : 1
 puts "#{u(0)} #{u(1)}", "#{u(0).to_s} #{u(1).to_s}"
 def md(t: Type[Md]) -> String = "#{t} #{t.to_s}"
 puts "#{Md} #{Md.to_s}", md(Md), md(Cm)
+def j[A <: Type[Foo]](v: A) -> String = "#{v} #{v.to_s}"
+def j2[A <: Type[Foo]](v: A | Int) -> String = "#{v} #{v.to_s}"
+puts j(Foo), j(Own), j2(Foo), j2(Own), j2(1)
 using Sc
 puts "#{Sub} #{Sub.to_s}"
 module Sx
