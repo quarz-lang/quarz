@@ -14101,7 +14101,7 @@ impl Checker {
             let gm = self.world.method(g.0);
             if !cands[..functions]
                 .iter()
-                .any(|(id, _)| self.world.same_signature(self.world.method(*id), gm))
+                .any(|(id, _)| self.world.hides(self.world.method(*id), gm))
             {
                 cands.push(g);
             }
@@ -15782,7 +15782,7 @@ impl Checker {
                     for f in found {
                         let fm = self.world.method(f.0);
                         if !cands.iter().any(|(id, _)| {
-                            *id == f.0 || self.world.same_signature(self.world.method(*id), fm)
+                            *id == f.0 || self.world.hides(self.world.method(*id), fm)
                         }) {
                             cands.push(f);
                         }
@@ -15796,7 +15796,7 @@ impl Checker {
                         let gm = self.world.method(g.0);
                         if !cands[..functions_end]
                             .iter()
-                            .any(|(id, _)| self.world.same_signature(self.world.method(*id), gm))
+                            .any(|(id, _)| self.world.hides(self.world.method(*id), gm))
                         {
                             cands.push(g.clone());
                         }
@@ -15809,7 +15809,7 @@ impl Checker {
                         let gm = self.world.method(g.0);
                         if !cands[..own]
                             .iter()
-                            .any(|(id, _)| self.world.same_signature(self.world.method(*id), gm))
+                            .any(|(id, _)| self.world.hides(self.world.method(*id), gm))
                         {
                             cands.push(g);
                         }
@@ -16039,7 +16039,7 @@ impl Checker {
                 if m.is_native
                     && !cands[..ndefs]
                         .iter()
-                        .any(|(d, _)| self.world.same_signature(self.world.method(*d), m))
+                        .any(|(d, _)| self.world.hides(self.world.method(*d), m))
                 {
                     cands.push((*id, HashMap::default()));
                 }

@@ -1,0 +1,35 @@
+# #1653: a method of `self`, or a function found before another, hides
+# that one only when it takes every call it takes (the same signature,
+# its defaults, keyword optionality and positional names kept,
+# `World::hides`); otherwise both are candidates and the call goes to
+# the one that fits it. Cells: a positional default, a keyword default,
+# keywords in another order, a renamed positional, a generic function
+# with its type parameter renamed, the same signature (hidden), and an
+# `extension Kernel` function beside a method of `self`.
+def pd(x: Int, y: Int = 0) -> String = "fn"
+def kd(*, a: Int = 0, b: String) -> String = "fn"
+def ko(*, b: String, a: Int = 0) -> String = "fn"
+def rn(x: Int) -> String = "fn"
+def gn[T](x: T) -> String = "fn"
+def same(x: Int) -> String = "fn"
+extension Kernel
+  def self.ek(*, a: Int = 0) -> String = "ext"
+end
+class C
+  def initialize; end
+  def pd(x: Int, y: Int) -> String = "own"
+  def kd(*, a: Int, b: String) -> String = "own"
+  def ko(*, a: Int, b: String) -> String = "own"
+  def rn(y: Int) -> String = "own"
+  def gn[U](x: U) -> String = "own"
+  def same(x: Int) -> String = "own"
+  def ek(*, a: Int) -> String = "own"
+  def run -> Void
+    puts pd(1), pd(1, 2)
+    puts kd(b: "s"), ko(b: "s")
+    puts rn(1), rn(x: 1)
+    puts gn(1), same(1)
+    puts ek, ek(a: 1)
+  end
+end
+C.new.run
