@@ -1616,6 +1616,7 @@ fn emit(module: &Module, groups: &FileGroups) -> Result<Emitted, String> {
                     fast_entries: fast_entries.clone(),
                     body_sig: 0,
                     lazy_act: true,
+                    word: Ty::I64,
                     entry_of,
                 },
                 i as FuncId,

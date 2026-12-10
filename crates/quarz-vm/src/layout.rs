@@ -330,6 +330,28 @@ pub fn vec_layout() -> VecLayout {
 /// The target's word, in bytes: the stride of a `Vec`'s three words.
 const WORD: usize = size_of::<usize>();
 
+/// `vec_layout` for a target whose word is `word` bytes: the host's
+/// order of the three words, at that stride (#1680, decided h2). The
+/// generator, which runs on the host, lays out a 32-bit target's arrays
+/// with it; the program carries it (`vec_layout_packed_at`), and the
+/// target's runtime compares it with its own probe at start-up (`check`),
+/// failing closed where the orders differ.
+pub fn vec_layout_at(word: usize) -> VecLayout {
+    let l = vec_layout();
+    VecLayout {
+        ptr: l.ptr / WORD * word,
+        len: l.len / WORD * word,
+        cap: l.cap / WORD * word,
+    }
+}
+
+/// `vec_layout_at` as one word, as `vec_layout_packed` gives the
+/// host's.
+pub fn vec_layout_packed_at(word: usize) -> u64 {
+    let l = vec_layout_at(word);
+    (l.ptr as u64) | ((l.len as u64) << 8) | ((l.cap as u64) << 16)
+}
+
 /// `vec_layout` as one word (for the start-up check).
 pub fn vec_layout_packed() -> u64 {
     let l = vec_layout();
