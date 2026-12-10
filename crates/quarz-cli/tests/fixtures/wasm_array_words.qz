@@ -1,0 +1,23 @@
+# Compiled code reading an array's length and capacity, which std's `Vec`
+# keeps in words of the target's size (#1680, decided h2: 4 bytes on wasm32),
+# and storing its length after an inline push. Built for wasm32-wasip1 too
+# (tools/wasm-build-smoke.sh).
+xs: Array[Int] = []
+i = 0
+while i < 100
+  xs = xs.push(i * i)
+  i += 1
+end
+p xs.size
+sum = 0
+i = 0
+while i < xs.size
+  sum += xs[i]
+  i += 1
+end
+p sum
+fs = [1.5, 2.5, 3.0]
+p fs[1] + fs[2]
+words = ["wasm", "is", "32-bit"]
+p words[words.size - 1]
+p xs[99]

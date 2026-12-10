@@ -62,27 +62,31 @@ pub fn find_runtime_lib() -> Result<PathBuf, String> {
 }
 
 /// The runtime library for `platform`. For wasm32-wasip1 (#1680):
-/// `$QUARZ_WASM_RT_LIB`, or Cargo's build of it for that target beside
-/// the host's (`target/wasm32-wasip1/{release,debug}/libquarz_vm.a`, the
-/// release one first: its module is the smaller and the faster to give
-/// Asyncify).
+/// `$QUARZ_WASM_RT_LIB` (an error when it names no file), or Cargo's
+/// build of it for that target beside the host's
+/// (`target/wasm32-wasip1/{release,debug}/libquarz_vm.a`, the newer of
+/// the two: the other may be stale).
 pub fn find_runtime_lib_for(platform: Platform) -> Result<PathBuf, String> {
     if platform.is_wasm() {
-        if let Ok(p) = std::env::var("QUARZ_WASM_RT_LIB") {
+        if let Some(p) = std::env::var_os("QUARZ_WASM_RT_LIB") {
             let p = PathBuf::from(p);
             if p.exists() {
                 return Ok(p);
             }
+            return Err(format!("QUARZ_WASM_RT_LIB names no file: {}", p.display()));
         }
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let mut dir = exe.parent();
         for _ in 0..6 {
             if let Some(d) = dir {
-                for profile in ["release", "debug"] {
-                    let candidate = d.join("wasm32-wasip1").join(profile).join("libquarz_vm.a");
-                    if candidate.exists() {
-                        return Ok(candidate);
-                    }
+                // (The newer of the two builds: the other may be stale.)
+                let newest = ["release", "debug"]
+                    .iter()
+                    .map(|profile| d.join("wasm32-wasip1").join(profile).join("libquarz_vm.a"))
+                    .filter_map(|c| Some((std::fs::metadata(&c).ok()?.modified().ok()?, c)))
+                    .max_by_key(|(t, _)| *t);
+                if let Some((_, lib)) = newest {
+                    return Ok(lib);
                 }
                 dir = d.parent();
             }
@@ -230,9 +234,9 @@ fn link(
 ///   warning, where a task can suspend (the module imports
 ///   `asyncify.start_unwind`): it would be built without what the runtime
 ///   needs.
-///   The optimizations run after Asyncify, in the same run, and the names
-///   and debug information are stripped last (`QUARZ_NO_STRIP` keeps
-///   them).
+///   The optimizations run after Asyncify, in the same run, and the
+///   debug information is stripped last (`QUARZ_NO_STRIP` keeps it, with
+///   the names: wasm-opt's `-g`).
 fn link_wasm(compiled: &llvm::Compiled, dir: &Path, output: &Path) -> Result<(), String> {
     if !compiled.map.is_empty() {
         return Err(
@@ -280,6 +284,9 @@ fn link_wasm(compiled: &llvm::Compiled, dir: &Path, output: &Path) -> Result<(),
     }
     if std::env::var_os("QUARZ_NO_STRIP").is_none() {
         cmd.arg("--strip-debug").arg("--strip-producers");
+    } else {
+        // (wasm-opt writes the names only with `-g`.)
+        cmd.arg("-g");
     }
     let out = cmd
         .output()

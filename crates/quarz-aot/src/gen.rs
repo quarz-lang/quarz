@@ -2144,9 +2144,15 @@ impl<B: Builder> Gen<'_, B> {
         let on = self.b.create_block();
         self.b.brif(same, on, &[], other, &[]);
         self.b.switch_to_block(other);
-        // (The cell holds the class id plus one: null is none yet.)
+        // (The cell holds the class id plus one: null is none yet. It is
+        // the runtime's `AtomicUsize`: read at the target's word, #1680.)
         let cell = self.b.data_cell();
-        let seen = self.b.load_relaxed(Ty::I64, cell, 0);
+        let seen = self.b.load_relaxed(self.word, cell, 0);
+        let seen = if self.word == Ty::I64 {
+            seen
+        } else {
+            self.b.uextend(Ty::I64, seen)
+        };
         let want = self.b.iadd_imm(cid, 1);
         let hit = self.b.icmp(IntCC::Equal, seen, want);
         self.b.brif(hit, on, &[], ask, &[]);
