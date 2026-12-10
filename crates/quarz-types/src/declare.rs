@@ -4030,9 +4030,10 @@ impl<'ast> Declarer<'ast> {
         self.check_override_words(id);
         let class = self.world.class(id);
         // A file's top-level `def`s are functions: they override nothing
-        // (docs/01 §1). One an `Object` method of its signature (or an
-        // active `extension Object`'s) hides from an implicit call is
-        // reached as `::name` only: said so.
+        // (docs/01 §1). One an `Object` method (or an active `extension
+        // Object`'s) hides from an implicit call (`World::hides`: of its
+        // signature, taking every call it takes, #1653) is reached as
+        // `::name` only: said so.
         if class.kind == ClassKind::Main {
             let object = Type::class(self.world.builtin.object);
             let mut warnings = Vec::new();
@@ -4042,7 +4043,7 @@ impl<'ast> Declarer<'ast> {
                     let m = self.world.method(*id);
                     if let Some((o, _)) = inherited
                         .iter()
-                        .find(|(o, _)| self.world.same_signature(self.world.method(*o), m))
+                        .find(|(o, _)| self.world.hides(self.world.method(*o), m))
                     {
                         let owner = self.world.class(self.world.method(*o).owner).name.clone();
                         warnings.push((

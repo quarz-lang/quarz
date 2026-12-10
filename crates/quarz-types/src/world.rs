@@ -3772,18 +3772,57 @@ impl World {
             .collect()
     }
 
+    /// `b`'s own type parameters renamed onto `a`'s, in order (the
+    /// methods have as many): the map `same_signature` compares `b`'s
+    /// types through, and `hides` judges `b`'s calls through.
+    pub fn method_type_param_rename(
+        &self,
+        a: &MethodInfo,
+        b: &MethodInfo,
+    ) -> HashMap<TypeParamId, Type> {
+        b.type_params
+            .iter()
+            .zip(&a.type_params)
+            .map(|(q, p)| (q.id, Type::Param(p.id)))
+            .collect()
+    }
+
+    /// Whether `h`, found first for a call by name (a method of `self`, a
+    /// cog's function), hides `g`, a function of the same name found after
+    /// it (#1653, decided (a) and (A)): of the same signature (`same_signature`),
+    /// and taking every call `g` takes, so that hiding `g` refuses no call
+    /// it would have answered. The override path's composition, nothing
+    /// computed here, as `constructor_fault`'s: `takes_calls_of` (the
+    /// keywords `g` may be called without are optional in `h` too), then
+    /// `override_fault_in` (a positional parameter's name, by which a call
+    /// may pass it, and its default kept; own type parameters' bounds no
+    /// narrower; parameter and block types at least as wide; a block
+    /// optional where `g`'s is), then `keeps_yielded_block`; `g`'s types
+    /// seen through `method_type_param_rename`. Its `Result` fault, the
+    /// last it checks, does not count (#1653, decided (A)): a signature is
+    /// the parameters, whatever the result types (docs/01 §3, "A method is
+    /// defined once"), and a result says nothing of which calls `h` takes.
+    /// A pair of one signature that is no hiding leaves both candidates.
+    pub fn hides(&self, h: &MethodInfo, g: &MethodInfo) -> bool {
+        if !self.same_signature(h, g) {
+            return false;
+        }
+        let rename = self.method_type_param_rename(h, g);
+        let none = HashMap::default();
+        self.takes_calls_of(h, &none, g, &rename)
+            && self
+                .override_fault_in(h, g, &rename, &none)
+                .is_none_or(|f| matches!(f, OverrideFault::Result { .. }))
+            && !self.keeps_yielded_block(h, g)
+    }
+
     /// Whether two methods have the same signature: parameters (kinds
     /// and types) and block, their own type parameters renamed in order.
     pub fn same_signature(&self, a: &MethodInfo, b: &MethodInfo) -> bool {
         if a.type_params.len() != b.type_params.len() {
             return false;
         }
-        let rename: HashMap<TypeParamId, Type> = b
-            .type_params
-            .iter()
-            .zip(&a.type_params)
-            .map(|(q, p)| (q.id, Type::Param(p.id)))
-            .collect();
+        let rename = self.method_type_param_rename(a, b);
         let same = |t: &Type, u: &Type| self.same_type(t, &u.subst(&rename));
         a.type_params.iter().zip(&b.type_params).all(|(p, q)| {
             p.bounds.len() == q.bounds.len()
@@ -4099,7 +4138,7 @@ impl World {
 
     /// Whether method `mid` is a function a standard library module's
     /// top-level `extension Kernel` gives: one of the built-ins' kind,
-    /// hidden by a function of the program of its signature, not
+    /// hidden by a function of the program that `hides` it, not
     /// ambiguous beside one (#936).
     pub fn std_kernel_function(&self, mid: MethodId) -> bool {
         self.kernel_extension_function(mid)
