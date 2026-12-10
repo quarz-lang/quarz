@@ -25,3 +25,5 @@ fixtures/builtins/wakeups.qz
 fixtures/builtins/select_after.qz
 fixtures/deep_values.qz
 fixtures/builtins/hash_keys.qz
+fixtures/builtins/collections.qz
+fixtures/builtins/numbers.qz
