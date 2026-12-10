@@ -7301,8 +7301,17 @@ impl Checker {
     /// lookup would not find (a module's that only an extension's `include`
     /// brings), or (`None`) the value's own, including `Object#to_s` found
     /// for a module (#1675); a check that found another for the same class
-    /// (each check of a block) gives it up.
-    fn note_interp_to_s(&mut self, id: NodeId, cid: ClassId, m: Option<MethodId>, span: Span) {
+    /// (each check of a block) gives it up. `written`: the members known so
+    /// far, this one included, which name the class objects a clash at
+    /// `Class` is between (#1662).
+    fn note_interp_to_s(
+        &mut self,
+        id: NodeId,
+        cid: ClassId,
+        m: Option<MethodId>,
+        written: &[Type],
+        span: Span,
+    ) {
         if self.out.interp_conflicts.contains(&id) {
             return;
         }
@@ -7330,7 +7339,25 @@ impl Checker {
                 self.world.class(cid).name.clone(),
             );
             self.out.interp_conflicts.insert(id);
-            let what = if a == b { a } else { format!("{a} and {b}") };
+            // (Class objects, all keyed at `Class`: named as written, as
+            // the call's message names them.)
+            let class_objects: Vec<String> = written
+                .iter()
+                .filter(|t| matches!(t, Type::ClassObject(..) | Type::TypeOf(_)))
+                .map(|t| self.name(t))
+                .fold(Vec::new(), |mut v, n| {
+                    if !v.contains(&n) {
+                        v.push(n);
+                    }
+                    v
+                });
+            let what = if *d == cid && cid == self.world.builtin.class_ && class_objects.len() > 1 {
+                class_objects.join(" and ")
+            } else if a == b {
+                a
+            } else {
+                format!("{a} and {b}")
+            };
             let d = Diagnostic::error(
                 format!(
                     "cannot tell at run time which `to_s` the interpolation calls for {what} (give the value one type first)"
@@ -11140,7 +11167,14 @@ impl Checker {
                                 && mi.owner != object
                                 && !self.world.lookup_ancestors(cid).contains(&mi.owner))
                     });
-                    self.note_interp_to_s(e.id, cid, found, e.span);
+                    let written_so_far: Vec<Type> = (self.interp_members.get(&e.id))
+                        .into_iter()
+                        .flatten()
+                        .chain(&members)
+                        .map(|(t, _)| t.clone())
+                        .chain(std::iter::once(written.clone()))
+                        .collect();
+                    self.note_interp_to_s(e.id, cid, found, &written_so_far, e.span);
                     if let Some(k) = found.or(to_s).or(object_to_s) {
                         members.push((written.clone(), k));
                     }

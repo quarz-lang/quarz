@@ -9583,11 +9583,11 @@ fn calls_a_class_test_cannot_choose_are_errors() {
         &format!(
             "{fb}def u(i: Int) -> Type[Foo] | Type[Bar] = i == 0 ? Foo : Bar\nputs \"#{{u(0)}}\"\n"
         ),
-        "cannot tell at run time which `to_s` the interpolation calls for Type",
+        "cannot tell at run time which `to_s` the interpolation calls for Type[Foo] and Type[Bar] (give",
     );
     err(
         &format!("{fb}extension Bar\n  def self.to_s -> String = \"B\"\nend\ndef u(i: Int) -> Type[Foo] | Type[Bar] = i == 0 ? Foo : Bar\nputs \"#{{u(0)}}\"\n"),
-        "cannot tell at run time which `to_s` the interpolation calls for Type",
+        "cannot tell at run time which `to_s` the interpolation calls for Type[Foo] and Type[Bar] (give",
     );
     ok(&format!(
         "{fb}def u(i: Int) -> Type[Foo] | Int = i == 0 ? Foo : 1\nputs \"#{{u(0)}}\"\n"
