@@ -7299,9 +7299,9 @@ impl Checker {
     /// Record what an interpolation calls (`Output::interp_to_s`): for a
     /// value of class `cid`, an extension's `to_s`, or one the run time's
     /// lookup would not find (a module's that only an extension's `include`
-    /// brings), or (`None`) the value's own, `Object#to_s` found for a
-    /// module included (#1675); a check that found another for the same
-    /// class (each check of a block) gives it up.
+    /// brings), or (`None`) the value's own, including `Object#to_s` found
+    /// for a module (#1675); a check that found another for the same class
+    /// (each check of a block) gives it up.
     fn note_interp_to_s(&mut self, id: NodeId, cid: ClassId, m: Option<MethodId>, span: Span) {
         if self.out.interp_conflicts.contains(&id) {
             return;

@@ -9555,7 +9555,9 @@ fn calls_a_class_test_cannot_choose_are_errors() {
     // `Object`'s own still stands over `Show`'s (#1533), so as well.
     let dn = "class D\n  def initialize; end\n  override def to_s -> String = \"D-own\"\nend\n";
     for u in ["Int | N", "N | Int", "D | N", "N | D"] {
-        ok(&format!("{pn}{dn}def g(v: {u}) -> String = \"<#{{v}}>\"\nn: N = C.new\nputs g(n)\n"));
+        ok(&format!(
+            "{pn}{dn}def g(v: {u}) -> String = \"<#{{v}}>\"\nn: N = C.new\nputs g(n)\n"
+        ));
     }
     let show = "module Show\n  override def to_s -> String = \"Show!\"\nend\n";
     ok(&format!("{show}extension Object\n  include Show\nend\n{pn}{dn}def g(v: D | N) -> String = \"<#{{v}}>\"\n"));
