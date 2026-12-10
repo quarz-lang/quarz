@@ -12,13 +12,13 @@
 # check it for the fixtures (tests/builtins.rs, tests/threads.rs), and
 # this script for the cog's application, which it also runs with
 # `quarz run` against the same file; tests/wasm's fixtures are wasm
-# only, their `.out` what this target prints. The panic test of
-# tests/wasm/panic_flush.qz needs the runtime built with quarz-vm's
-# `test-hooks` feature, as CI's wasm job builds it. Needs wasi-sdk
+# only, their `.out` what this target prints. Needs wasi-sdk
 # (WASI_SDK_PATH), Binaryen's wasm-opt, wasmtime, git, Node (23.5 or
-# later, for its module hooks) and the runtime built for the target
-# (`cargo build --release -p quarz-vm --target wasm32-wasip1
-# --no-default-features --features crypto`).
+# later, for its module hooks) and the runtime built for the target with
+# the `test-hooks` feature, as CI's wasm job builds it, for the panic test
+# of tests/wasm/panic_flush.qz (`cargo build --release -p quarz-vm
+# --target wasm32-wasip1 --no-default-features --features
+# crypto,test-hooks`).
 #
 #   tools/wasm-build-smoke.sh path/to/host/quarz
 set -u

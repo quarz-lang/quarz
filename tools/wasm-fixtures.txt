@@ -3,8 +3,9 @@
 # per area, within the wasm job's time. Paths from
 # crates/quarz-cli/tests/, each followed by the exit code expected when
 # it is not 0, then by one variable `NAME=VALUE` to give the program when
-# it needs one. Those under wasm/ are wasm only: their `.out` is what
-# this target prints (natively they answer otherwise).
+# it needs one (with the exit code written then, 0 too). Those under
+# wasm/ are wasm only: their `.out` is what this target prints
+# (natively they answer otherwise).
 #
 # Left out for the job's time (#1709), each area covered by a listed
 # one: builtins/for_loops (control_flow, rescue_flows),

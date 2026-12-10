@@ -1467,6 +1467,7 @@ unsafe fn setup(
         Box::new(std::io::BufWriter::new(std::io::stdout())),
         crate::sched::Workers::count_from_env(),
     );
+    state.flush_on_panic();
     let quarz_ir::Image {
         world,
         functions,

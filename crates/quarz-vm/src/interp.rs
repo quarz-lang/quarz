@@ -531,7 +531,8 @@ static PANIC_FLUSH: std::sync::Mutex<std::sync::Weak<Global>> =
 /// program's end or an uncaught exception makes, so what the program
 /// printed before it was lost, and with it where it trapped (#1708). A
 /// panic hook, installed once, flushes `global`'s output (the program
-/// made last), then prints the panic as before. It does not wait for the
+/// registered last, `SharedState::flush_on_panic`), then prints the panic
+/// as before. It does not wait for the
 /// output's lock: a panic while it was held leaves that output as it is.
 #[cfg(target_family = "wasm")]
 fn flush_on_panic(global: &std::sync::Arc<Global>) {
@@ -651,6 +652,16 @@ impl SharedState {
         }
     }
 
+    /// Make this the program whose standard output a panic flushes on wasm
+    /// (#1708); nothing elsewhere. A program's entry points call it (a
+    /// script's interpreter, a compiled program's start, the REPL), not
+    /// every state made: the compiler's compile-time runs make theirs
+    /// later, in the REPL, and must not take the hook from its program.
+    pub fn flush_on_panic(&self) {
+        #[cfg(target_family = "wasm")]
+        flush_on_panic(&self.global);
+    }
+
     /// State for a program run by one worker (the REPL, a helper thread).
     pub fn new(out: Box<dyn std::io::Write + Send>) -> SharedState {
         SharedState::with_threads(out, 1)
@@ -667,8 +678,6 @@ impl SharedState {
     /// State for a program whose tasks run on `threads` workers.
     pub fn with_threads(out: Box<dyn std::io::Write + Send>, threads: usize) -> SharedState {
         let global = std::sync::Arc::new(Global::new(out, threads));
-        #[cfg(target_family = "wasm")]
-        flush_on_panic(&global);
         let sched = Scheduler::new(0, global.workers.clone());
         SharedState::with_scheduler(global, 0, sched)
     }
@@ -1196,6 +1205,7 @@ impl Interp {
         out: Box<dyn std::io::Write + Send>,
     ) -> std::rc::Rc<Interp> {
         let state = SharedState::with_threads(out, sched::Workers::count_from_env());
+        state.flush_on_panic();
         let quarz_ir::Module {
             world,
             functions,
