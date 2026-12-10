@@ -9399,9 +9399,9 @@ fn calls_a_class_test_cannot_choose_are_errors() {
             ": a value of type A may be of any class within its bounds",
         ),
         ("[A <: N](v: A | M[String])", " for N and M[String]"),
-        // (#1645 (A): one that may be of any class, unbounded or bounded
-        // by `Object`, here or down a chain, clashes with every module
-        // member; both ran `Object#tj` for an `M[String]` before.)
+        // (#1645: one keyed at `Object`, unbounded, bounded by `Object`,
+        // down a chain, or by a bound no class test tells, clashes with
+        // every module member; each ran `Object#tj` for an `M[String]`.)
         ("[A](v: A | M[String])", " for Object and M[String]"),
         (
             "[A <: Object](v: A | M[String])",
@@ -9409,6 +9409,22 @@ fn calls_a_class_test_cannot_choose_are_errors() {
         ),
         ("[A, B <: A](v: B | M[String])", " for Object and M[String]"),
         ("[A](v: M[String] | A)", " for M[String] and Object"),
+        (
+            "[A <: Object?](v: A | M[String])",
+            " for Object and M[String]",
+        ),
+        (
+            "[A <: Base?](v: A | M[String])",
+            " for Object and M[String]",
+        ),
+        (
+            "[A <: Base & N](v: A | M[String])",
+            " for Object and M[String]",
+        ),
+        (
+            "[A <: Object & N](v: A | M[String])",
+            " for Object and M[String]",
+        ),
     ] {
         err(
             &format!("{dm}def f{sig} -> String = v.tj\n"),
@@ -9439,21 +9455,37 @@ fn calls_a_class_test_cannot_choose_are_errors() {
         "extension Array[T <: Int]\n  def to_s -> String = \"ints\"\nend\ndef pk(i: Int) -> Array[Int] | Array[String] = i > 0 ? [1] : [\"a\"]\nputs \"#{pk(1)}\"",
         "cannot tell at run time which `to_s` the interpolation calls for Array",
     );
+    // A block checked once per type, the parameter's check first: the
+    // stored table holds its entry at `Object`, which clashes as well.
+    err(
+        &format!("{dm}def g[A](i: Int, a: Array[A], b: Array[M[String]]) -> Void\n  v = i == 0 ? a : b\n  v.each {{ |x| puts x.tj }}\nend\n"),
+        "cannot tell at run time which `tj` to call for Object and M[String]",
+    );
+    // A concrete `Object` member, through a block checked per type (a
+    // union of `Object` and a module would be `Object`): its test matches
+    // every value too, in either order (#1645, decided (i)).
+    let bx = "class Box[T]\n  var @v: T\n  def initialize(@v: T); end\n  def each(&blk: (T) -> Void) -> Void\n    blk.call(@v)\n    nil\n  end\nend\n";
+    for u in [
+        "Box[Object] | Box[M[String]]",
+        "Box[M[String]] | Box[Object]",
+    ] {
+        err(
+            &format!("{dm}{bx}def pk(i: Int) -> {u} = Box[Object].new(1)\npk(1).each {{ |x| puts x.tj }}\n"),
+            "cannot tell at run time which `tj` to call",
+        );
+        err(
+            &format!("{dm}{bx}extension M[X <: String]\n  def to_s -> String = \"Ms\"\nend\ndef pk(i: Int) -> {u} = Box[Object].new(1)\npk(1).each {{ |x| puts \"#{{x}}\" }}\n"),
+            "cannot tell at run time which `to_s`",
+        );
+    }
     // An interpolation of one bounded by `Object` beside a module whose
-    // extension gives a `to_s`: the same clash (#1645 (A)).
+    // extension gives a `to_s`: the same clash (#1645).
     err(
         &format!("{dm}extension M[X <: String]\n  def to_s -> String = \"Ms\"\nend\ndef f[A <: Object](v: A | M[String]) -> String = \"#{{v}}\"\n"),
         "cannot tell at run time which `to_s` the interpolation calls for Object and M",
     );
-    // Only a member that may be of any class is marked so: a concrete
-    // `Object` beside a module is one class test's `Object` (here the
-    // union is `Object`), accepted as before; the parameter form clashes.
-    let mo = "module M\nend\nextension M\n  def to_s -> String = \"Mext\"\nend\n";
-    ok(&format!(
-        "{mo}def l(v: M | Object) -> String = \"#{{v}}\"\nputs l(1)\n"
-    ));
     err(
-        &format!("{mo}def l[A <: Object](v: M | A) -> String = \"#{{v}}\"\n"),
+        &format!("{dm}extension M[X <: String]\n  def to_s -> String = \"Ms\"\nend\ndef f[A <: Object](v: M[String] | A) -> String = \"#{{v}}\"\n"),
         "cannot tell at run time which `to_s` the interpolation calls for M and Object",
     );
     // A class and its subclass, or unrelated classes: tested in order.
