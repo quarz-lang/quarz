@@ -11,7 +11,6 @@
 //! run loop takes a coroutine out of the scheduler before resuming it.
 
 use crate::rc::Rc;
-use std::cell::Cell;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, VecDeque};
 #[cfg(not(target_os = "linux"))]
@@ -21,11 +20,12 @@ use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU8, AtomicUsize,
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use crate::coro::{self, Coro, Resumed, Suspender};
+pub use crate::coro::{stack_exhausted, stack_limit_cell, stack_range, suspend_raw};
 #[cfg(target_os = "linux")]
 use crate::epoll::Event as IoEvent;
 #[cfg(target_os = "linux")]
 pub(crate) use crate::epoll::Poller;
-use corosensei::{Coroutine, CoroutineResult, Yielder};
 #[cfg(not(target_os = "linux"))]
 pub(crate) use polling::Poller;
 #[cfg(not(target_os = "linux"))]
@@ -299,11 +299,11 @@ pub struct TaskHandle {
     container: Mutex<Option<Rc<Container>>>,
     pub scope: Option<Rc<ScopeInner>>,
     pub name: String,
-    /// The coroutine's yielder, set when the task first runs.
-    yielder: AtomicPtr<Yielder<(), ()>>,
+    /// The coroutine's suspender, set when the task first runs.
+    yielder: AtomicPtr<Suspender>,
     /// Lowest stack address the task may use (for `SystemStackError`).
     stack_limit: AtomicUsize,
-    /// Its native stack (see `STACK_RANGE`).
+    /// Its native stack (see `coro::STACK_RANGE`).
     stack_low: AtomicUsize,
     stack_high: AtomicUsize,
 }
@@ -785,7 +785,7 @@ pub struct SelectorState {
     pub stopped: bool,
 }
 
-pub type TaskCoroutine = Coroutine<(), (), TaskExit>;
+pub type TaskCoroutine = Coro<TaskExit>;
 
 /// Tasks waiting for a file descriptor to become readable or writable.
 #[derive(Default)]
@@ -1121,8 +1121,8 @@ pub enum Next {
 /// A worker's scheduler goes (its interpreter dropped: a REPL reset, a
 /// `static` run's interpreter, a test harness's, a program's end where
 /// its interpreter is dropped): its tasks never resumed go with it.
-/// Dropping a suspended coroutine unwinds its stack (corosensei's
-/// `force_unwind`); a task waiting inside a cog's native for a block
+/// Dropping a suspended coroutine unwinds its stack (`coro::Coro`); a
+/// task waiting inside a cog's native for a block
 /// (`TaskHandle::in_native`) would unwind through the cog's `extern "C"`
 /// entry, where Rust aborts. Such a task's coroutine is forgotten: its
 /// stack is not unwound, and the destructors on it do not run, as at a
@@ -1135,7 +1135,7 @@ impl Drop for Scheduler {
                 .get(&id)
                 .is_some_and(|t| t.in_native.load(Ordering::Relaxed) > 0);
             if parked_in_native {
-                std::mem::forget(co);
+                co.forget();
             } else {
                 drop(co);
             }
@@ -1159,45 +1159,6 @@ pub struct Scheduler {
     /// one stays in the heap until it comes up, and is then skipped.
     pending_timers: rustc_hash::FxHashSet<u64>,
     pub reactor: Reactor,
-}
-
-thread_local! {
-    static YIELDER: Cell<Option<*const Yielder<(), ()>>> = const { Cell::new(None) };
-    static STACK_LIMIT: Cell<usize> = const { Cell::new(0) };
-    /// The running task's native stack, `(lowest, highest)` address: a
-    /// backtrace keeps the frames found there (the unwinder continues
-    /// into the stack a coroutine was resumed from).
-    static STACK_RANGE: Cell<(usize, usize)> = const { Cell::new((0, usize::MAX)) };
-}
-
-/// Whether the current stack pointer is below the task's limit.
-#[inline]
-/// This thread's stack-limit cell (compiled code reads it through
-/// `Interp::hot`).
-pub fn stack_limit_cell() -> *const Cell<usize> {
-    STACK_LIMIT.with(|l| l as *const Cell<usize>)
-}
-
-/// The running task's native stack range (see `STACK_RANGE`).
-pub fn stack_range() -> (usize, usize) {
-    STACK_RANGE.with(|r| r.get())
-}
-
-pub fn stack_exhausted() -> bool {
-    let marker = 0u8;
-    let sp = &marker as *const u8 as usize;
-    STACK_LIMIT.with(|l| sp < l.get())
-}
-
-/// Suspend the running coroutine. Only valid inside a task, with no
-/// `RefCell` borrows of the scheduler held.
-pub fn suspend_raw() {
-    let yielder = YIELDER
-        .with(|y| y.get())
-        .expect("suspend outside of a task");
-    // SAFETY: the yielder lives as long as the coroutine runs, and this is
-    // only called from inside it.
-    unsafe { (*yielder).suspend(()) };
 }
 
 impl Scheduler {
@@ -1505,24 +1466,21 @@ impl Scheduler {
         stack_size: usize,
     ) {
         let id = handle.id;
-        let stack = corosensei::stack::DefaultStack::new(stack_size).expect("coroutine stack");
         let handle_for_body = handle.clone();
-        let coroutine = Coroutine::with_stack(stack, move |yielder: &Yielder<(), ()>, ()| {
-            let y = yielder as *const Yielder<(), ()> as *mut Yielder<(), ()>;
+        let coroutine = Coro::new(stack_size, move |yielder: &Suspender, ()| {
+            let y = yielder as *const Suspender as *mut Suspender;
             handle_for_body.yielder.store(y, Ordering::Relaxed);
-            YIELDER.with(|c| c.set(Some(yielder as *const _)));
             // Leave a margin below which calls raise SystemStackError.
             let marker = 0u8;
             let base = &marker as *const u8 as usize;
             let limit = base.saturating_sub(stack_size.saturating_sub(512 * 1024));
             handle_for_body.stack_limit.store(limit, Ordering::Relaxed);
-            STACK_LIMIT.with(|l| l.set(limit));
             // (The marker is near the top; frames above it are the
             // coroutine's own entry frames.)
             let range = (base.saturating_sub(stack_size), base + 4096);
             handle_for_body.stack_low.store(range.0, Ordering::Relaxed);
             handle_for_body.stack_high.store(range.1, Ordering::Relaxed);
-            STACK_RANGE.with(|r| r.set(range));
+            coro::enter(yielder, limit, range);
             body()
         });
         self.tasks.insert(id, handle);
@@ -1699,12 +1657,12 @@ impl Scheduler {
         &mut self,
         task: Rc<TaskHandle>,
         co: TaskCoroutine,
-        result: CoroutineResult<(), TaskExit>,
+        result: Resumed<TaskExit>,
     ) -> Option<i32> {
         self.current = None;
         let id = task.id;
         match result {
-            CoroutineResult::Yield(()) => {
+            Resumed::Yield => {
                 self.coroutines.insert(id, co);
                 if task.state() == TaskState::Running {
                     task.set_state(TaskState::Ready);
@@ -1712,7 +1670,7 @@ impl Scheduler {
                 }
                 None
             }
-            CoroutineResult::Return(exit) => {
+            Resumed::Return(exit) => {
                 drop(co);
                 match exit {
                     TaskExit::Exit(code) => {
@@ -1813,19 +1771,13 @@ impl Scheduler {
 }
 
 /// Resume a task's coroutine outside of the scheduler's borrow.
-pub fn resume(task: &TaskHandle, co: &mut TaskCoroutine) -> CoroutineResult<(), TaskExit> {
-    let outer = YIELDER.with(|y| y.get());
-    let outer_limit = STACK_LIMIT.with(|l| l.get());
-    let outer_range = STACK_RANGE.with(|r| r.get());
-    let y = task.yielder.load(Ordering::Relaxed);
-    YIELDER.with(|c| c.set((!y.is_null()).then_some(y as *const _)));
-    STACK_LIMIT.with(|l| l.set(task.stack_limit.load(Ordering::Relaxed)));
-    STACK_RANGE.with(|r| r.set(task.stack_range()));
-    let r = co.resume(());
-    YIELDER.with(|y| y.set(outer));
-    STACK_LIMIT.with(|l| l.set(outer_limit));
-    STACK_RANGE.with(|r| r.set(outer_range));
-    r
+pub fn resume(task: &TaskHandle, co: &mut TaskCoroutine) -> Resumed<TaskExit> {
+    coro::resume(
+        co,
+        task.yielder.load(Ordering::Relaxed),
+        task.stack_limit.load(Ordering::Relaxed),
+        task.stack_range(),
+    )
 }
 
 // ----- the helper thread pools --------------------------------------------------------
@@ -2087,7 +2039,7 @@ mod teardown_tests {
             256 * 1024,
         );
         let mut co = sched.coroutines.remove(&1).expect("the coroutine");
-        assert!(matches!(resume(&task, &mut co), CoroutineResult::Yield(())));
+        assert!(matches!(resume(&task, &mut co), Resumed::Yield));
         if in_native {
             task.set_in_native(true);
         }

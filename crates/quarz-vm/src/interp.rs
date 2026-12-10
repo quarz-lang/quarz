@@ -729,7 +729,7 @@ pub struct Hot {
     pub stack_ptr: Cell<*mut *const crate::vm::Activation>,
     pub stack_len: Cell<usize>,
     pub stack_cap: Cell<usize>,
-    /// Points at this thread's `sched::STACK_LIMIT` (which the scheduler
+    /// Points at this thread's `coro::STACK_LIMIT` (which the scheduler
     /// switches with the running task).
     pub limit_ptr: *const Cell<usize>,
     /// How the last typed entry (`qz_fn_N_t`) that did not simply return
@@ -2003,7 +2003,7 @@ impl Interp {
             (!r.is_empty()).then(|| std::mem::take(&mut *r))
         };
         if let Some(stack) = stack {
-            if matches!(result, corosensei::CoroutineResult::Yield(())) {
+            if matches!(result, crate::coro::Resumed::Yield) {
                 self.parked_rescuing.borrow_mut().insert(task.id, stack);
             } else {
                 // Ended (by a jump out of a handler): they go.
