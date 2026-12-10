@@ -7314,8 +7314,24 @@ impl Checker {
         entries.sort_by_key(|e| std::cmp::Reverse(self.world.ancestors(class(e), &[]).len()));
     }
 
+    /// The `to_s` methods an interpolation of a value of type `m` can call,
+    /// in resolution order: those taking no argument nor block, of an
+    /// extension whose bounds hold.
+    fn interp_to_s_candidates(&self, m: &Type) -> Vec<(MethodId, HashMap<TypeParamId, Type>)> {
+        self.world
+            .lookup_methods(m, "to_s")
+            .into_iter()
+            .filter(|(id, subst)| {
+                let mi = self.world.method(*id);
+                mi.params.is_empty() && mi.block.is_none() && self.extension_bounds_hold(*id, subst)
+            })
+            .collect()
+    }
+
     /// The `to_s` an interpolation of a value of type `m` (of class `cid`;
-    /// with `class_side`, a class object's) finds, as `v.to_s` would: the
+    /// with `class_side`, a class object's, or a type parameter's looked up
+    /// on `Object`: only an extension's is called directly) finds, as
+    /// `v.to_s` would: the
     /// first candidate taking no argument nor block, and of it, `found`,
     /// what is called directly where the run time's lookup by name would
     /// not find it: an extension's own `to_s`, or (not on the class side)
@@ -7331,15 +7347,7 @@ impl Checker {
         class_side: bool,
         span: Span,
     ) -> Option<(Option<MethodId>, Option<MethodId>)> {
-        let cands: Vec<_> = self
-            .world
-            .lookup_methods(m, "to_s")
-            .into_iter()
-            .filter(|(id, subst)| {
-                let mi = self.world.method(*id);
-                mi.params.is_empty() && mi.block.is_none() && self.extension_bounds_hold(*id, subst)
-            })
-            .collect();
+        let cands = self.interp_to_s_candidates(m);
         let to_s = match cands
             .first()
             .map(|(t, _)| self.by_name_choice(m, *t, &cands))
@@ -7403,11 +7411,18 @@ impl Checker {
         });
         if let Some((d, _)) = clash {
             self.out.interp_conflicts.insert(id);
-            // (Class objects, all keyed at `Class`: named as written, as
-            // the call's message names them.)
+            // (The members keyed at `Class`, class objects and type
+            // parameters of a `Type[...]` bound: named as written, as the
+            // call's message names them.)
             let class_objects: Vec<String> = written
                 .iter()
-                .filter(|t| matches!(t, Type::ClassObject(..) | Type::TypeOf(_)))
+                .filter(|t| match t {
+                    Type::ClassObject(..) | Type::TypeOf(_) => true,
+                    Type::Param(p) => self
+                        .param_bound(*p)
+                        .is_some_and(|b| self.test_class(&b) == Some(self.world.builtin.class_)),
+                    _ => false,
+                })
                 .map(|t| self.name(t))
                 .fold(Vec::new(), |mut v, n| {
                     if !v.contains(&n) {
@@ -11153,7 +11168,13 @@ impl Checker {
                 let t = self.resolve(&t);
                 // (#1344's rule: every member with the `to_s` it runs, the
                 // classes' own where none is found, non-class ones too.)
-                let object_to_s = (self.world.lookup_methods(&self.world.object(), "to_s"))
+                // (What a member runs where nothing else is found, for
+                // #1344's test: `Object`'s first `to_s` an interpolation
+                // can call, `interp_to_s_candidates`; the record's entries
+                // come from `interp_to_s_on` alone.)
+                let object = self.world.object();
+                let object_to_s = self
+                    .interp_to_s_candidates(&object)
                     .first()
                     .map(|(m, _)| *m);
                 let mut members: Vec<(Type, MethodId)> = Vec::new();
@@ -11200,16 +11221,26 @@ impl Checker {
                             continue;
                         };
                         (class, found, found.or(to_s).or(object_to_s))
-                    } else if let (Type::Param(p), Some(o)) = (&written, object_to_s) {
-                        // (A type parameter no class test reads at a class:
-                        // keyed as a call's table keys it,
-                        // `param_entry_class`, with the `to_s` the call
-                        // finds, an extension's or (`None`) its value's
-                        // own, so that `class_beside_ancestor` and
-                        // `object_beside_module` see it, #1662. Last and
-                        // `None`, it adds no test.)
-                        let found = self.world.method(o).extension.is_some().then_some(o);
-                        (self.param_entry_class(*p, o), found, Some(o))
+                    } else if let Type::Param(p) = &written {
+                        // (A type parameter no class test reads at a class,
+                        // unbounded, of several bounds or of a `Type[...]`
+                        // one: its `to_s` looked up as the call `v.to_s`
+                        // looks it up, on `Object` (#1691 for the
+                        // `Type[...]` bound), through `interp_to_s_on`, as
+                        // every member's; keyed as a call's table keys it,
+                        // `param_entry_class`, so that
+                        // `class_beside_ancestor` and `object_beside_module`
+                        // see it, #1662. Last and `None`, it adds no test.)
+                        let object_id = self.world.builtin.object;
+                        let Some((to_s, found)) =
+                            self.interp_to_s_on(&object, object_id, true, e.span)
+                        else {
+                            continue;
+                        };
+                        let Some(runs) = to_s.or(object_to_s) else {
+                            continue;
+                        };
+                        (self.param_entry_class(*p, runs), found, Some(runs))
                     } else {
                         if let Some(o) = object_to_s {
                             members.push((written.clone(), o));

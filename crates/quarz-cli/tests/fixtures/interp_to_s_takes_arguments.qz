@@ -1,0 +1,25 @@
+# #1662's review, round three: an `extension Object` `to_s` that takes
+# an argument, or a block, is not one an interpolation can call. An
+# interpolation of a type parameter's value, unbounded or bounded by
+# `Type[Foo]`, runs the value's own `to_s`, as the call `v.to_s` written
+# beside it does; neither picks the extension's. Each line prints the
+# interpolation, then the call; the last line calls the extensions
+# themselves.
+class Foo
+end
+class Own < Foo
+  override def self.to_s -> String = "Own-own"
+end
+extension Object
+  def to_s(n: Int) -> String = "ExtObjN #{n}"
+end
+module Sb
+  extension Object
+    def to_s(&blk: () -> Int) -> String = "ExtObjB #{blk.call}"
+  end
+end
+using Sb
+def j[A <: Type[Foo]](v: A) -> String = "#{v} #{v.to_s}"
+def gk[A](v: A) -> String = "#{v} #{v.to_s}"
+puts j(Foo), j(Own), gk(1), gk(Own), gk("s")
+puts 1.to_s(2), 1.to_s { 3 }
