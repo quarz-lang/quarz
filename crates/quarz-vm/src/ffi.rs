@@ -1541,9 +1541,13 @@ unsafe fn setup(
 
 #[cfg(target_family = "wasm")]
 thread_local! {
-    /// The program a host drives (wasm targets, #1680): its interpreter
-    /// and where it is, between `qz_start` and its end.
-    static DRIVEN: std::cell::RefCell<Option<(std::rc::Rc<Interp>, crate::interp::Driven)>> =
+    /// The program a host drives (wasm targets, #1680): its interpreter,
+    /// from `qz_start` on (`quarz_complete` reaches it while it runs).
+    static DRIVEN_INTERP: std::cell::RefCell<Option<std::rc::Rc<Interp>>> =
+        const { std::cell::RefCell::new(None) };
+    /// Where it is, taken while `quarz_run` runs it (and left so by a
+    /// trap): none then.
+    static DRIVEN: std::cell::RefCell<Option<crate::interp::Driven>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -1572,7 +1576,7 @@ pub unsafe extern "C" fn qz_start(
     vec_layout: u64,
     flags: u64,
 ) -> i64 {
-    if DRIVEN.with(|d| d.borrow().is_some()) {
+    if DRIVEN_INTERP.with(|d| d.borrow().is_some()) {
         eprintln!("quarz: the program was started already");
         return 70;
     }
@@ -1597,7 +1601,8 @@ pub unsafe extern "C" fn qz_start(
         Err(code) => return i64::from(code & 0xff),
     };
     let driven = interp.start_driven();
-    DRIVEN.with(|d| *d.borrow_mut() = Some((interp, driven)));
+    DRIVEN.with(|d| *d.borrow_mut() = Some(driven));
+    DRIVEN_INTERP.with(|d| *d.borrow_mut() = Some(interp));
     quarz_run()
 }
 
@@ -1609,12 +1614,16 @@ pub unsafe extern "C" fn qz_start(
 #[cfg(target_family = "wasm")]
 #[no_mangle]
 pub extern "C" fn quarz_run() -> i64 {
-    let Some((interp, mut driven)) = DRIVEN.with(|d| d.borrow_mut().take()) else {
+    let Some(interp) = DRIVEN_INTERP.with(|d| d.borrow().clone()) else {
         eprintln!("quarz: quarz_run before qz_start");
         return 70;
     };
+    let Some(mut driven) = DRIVEN.with(|d| d.borrow_mut().take()) else {
+        eprintln!("quarz: quarz_run while the program runs, or after it trapped");
+        return 70;
+    };
     let step = interp.drive(&mut driven);
-    DRIVEN.with(|d| *d.borrow_mut() = Some((interp, driven)));
+    DRIVEN.with(|d| *d.borrow_mut() = Some(driven));
     match step {
         crate::interp::Step::Done(code) => i64::from(code & 0xff),
         crate::interp::Step::Wait(None) => -1,
@@ -1639,13 +1648,14 @@ pub unsafe extern "C" fn quarz_complete(op: u32, status: i32, data: *const u8, l
     } else {
         std::slice::from_raw_parts(data, len as usize).to_vec()
     };
-    DRIVEN.with(|d| match &*d.borrow() {
-        Some((interp, _)) => i32::from(
+    let interp = DRIVEN_INTERP.with(|d| d.borrow().clone());
+    match interp {
+        Some(interp) => i32::from(
             interp
                 .sched
                 .borrow_mut()
                 .complete_host_op(op, crate::sched::HostResult { status, data }),
         ),
         None => 0,
-    })
+    }
 }

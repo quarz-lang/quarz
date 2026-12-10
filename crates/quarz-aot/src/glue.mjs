@@ -50,7 +50,7 @@ class Lines {
 const inWorker = globalThis.navigator?.userAgent === "Cloudflare-Workers";
 const nodeProcess = !inWorker && globalThis.process?.versions?.node ? globalThis.process : undefined;
 // The program's arguments: its name, then Node's after the script.
-const args = ["@WASM@", ...(nodeProcess ? nodeProcess.argv.slice(2) : [])];
+const args = [decodeURIComponent("@WASM@"), ...(nodeProcess ? nodeProcess.argv.slice(2) : [])];
 const encoder = new TextEncoder();
 const stdout = new Lines((line) => console.log(line));
 const stderr = new Lines((line) => console.error(line));
@@ -170,12 +170,16 @@ function drive(call) {
   } catch (e) {
     if (e instanceof Exit) return finish(e.code);
     stdout.flush();
+    stderr.flush();
     console.error(`quarz: the program trapped: ${e}`);
     return finish(134);
   }
   if (r >= 0n) return finish(Number(r));
   if (r === -1n) return;
-  const ms = Number(-(r + 2n)) / 1000;
+  // (A timer's delay is at most 2^31 - 1 ms: Node would fire a longer one
+  // at once, warning each time. Woken early, the program says how long is
+  // left.)
+  const ms = Math.min(Number(-(r + 2n)) / 1000, 2 ** 31 - 1);
   setTimeout(() => drive(() => instance.exports.quarz_run()), ms);
 }
 
@@ -198,11 +202,22 @@ if (!inWorker) start();
 
 export { finished };
 
+let ended;
+finished.then((code) => {
+  ended = code;
+});
+
 export default {
-  // (A Worker: a request answers with how the program ended, once it
-  // has.)
-  async fetch() {
+  // (A Worker. The first request starts the program and answers with how
+  // it ended, once it has; `waitUntil` keeps its timers going if its
+  // client goes. A request while it runs answers at once, with 503: it
+  // may not wait on what another request's context settles. After the
+  // end, every request answers with the exit code.)
+  async fetch(_request, _env, ctx) {
+    if (ended !== undefined) return new Response(`exit ${ended}\n`);
+    if (started) return new Response("the program is running\n", { status: 503 });
     start();
+    ctx?.waitUntil?.(finished);
     const code = await finished;
     return new Response(`exit ${code}\n`);
   },

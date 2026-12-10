@@ -350,27 +350,36 @@ fn link_wasm(
 
 /// The JS glue for the reactor `wasm` (`--js`): `<wasm's stem>.mjs` beside
 /// it, which imports it by its file name (as workerd's `.wasm` modules
-/// are imported; Node runs it with `tools/wasm-node.mjs`'s hook).
+/// are imported; Node runs it with `tools/wasm-node.mjs`'s hook, which
+/// takes `.wasm` names only: so must the module's be).
 fn write_glue(wasm: &Path) -> Result<(), String> {
     let name = wasm
         .file_name()
         .and_then(|n| n.to_str())
-        .ok_or_else(|| format!("{}: not a file name the glue can import", wasm.display()))?;
-    if name.contains(['"', '\\', '\n']) {
-        return Err(format!("{name}: not a file name the glue can import"));
+        .filter(|n| n.ends_with(".wasm") && n.len() > ".wasm".len())
+        .ok_or_else(|| {
+            format!(
+                "{}: with `--js`, the module's name must end in `.wasm` (the glue imports it by its name)",
+                wasm.display()
+            )
+        })?;
+    // The import is a URL: the name percent-encoded (`#`, `?`, spaces and
+    // the rest), and only ASCII that needs no escape in a JS string.
+    let mut url = String::new();
+    for b in name.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            url.push(b as char);
+        } else {
+            url.push_str(&format!("%{b:02X}"));
+        }
     }
-    let glue = GLUE.replace("@WASM@", name);
-    let path = wasm.with_extension("mjs");
-    if path == wasm {
-        return Err(format!(
-            "{}: the module cannot be named .mjs",
-            wasm.display()
-        ));
-    }
-    std::fs::write(&path, glue).map_err(|e| format!("{}: {e}", path.display()))
+    let glue = GLUE.replace("@WASM@", &url);
+    std::fs::write(wasm.with_extension("mjs"), glue)
+        .map_err(|e| format!("{}: {e}", wasm.with_extension("mjs").display()))
 }
 
-/// The glue's text (`glue.mjs`), the module's file name at `@WASM@`.
+/// The glue's text (`glue.mjs`), the module's file name, as a URL, at
+/// `@WASM@`.
 const GLUE: &str = include_str!("glue.mjs");
 
 /// The main task's stack in a wasm module, in bytes: Rust's default for
@@ -527,6 +536,12 @@ pub fn build_with_jobs(
     archives: &[Archive],
     platform: Platform,
 ) -> Result<(), String> {
+    if platform.is_reactor() && output.extension().is_none_or(|e| e != "wasm") {
+        return Err(format!(
+            "{}: with `--js`, the module's name must end in `.wasm` (the glue imports it by its name)",
+            output.display()
+        ));
+    }
     // (A cog's native code would be its archive built for the target, which
     // nothing builds yet, #1680.)
     if platform.is_wasm() {
