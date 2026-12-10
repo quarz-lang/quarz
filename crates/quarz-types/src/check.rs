@@ -514,6 +514,15 @@ const OP_VALUE_ID: NodeId = u32::MAX - 0x10000;
 /// (`Checker::probe_method`), outside every file's range.
 const PROBE_ID: NodeId = u32::MAX - 0x20000;
 
+/// What a call checked only to see what it resolves to found
+/// (`Checker::probe_call`): the method, unless the call is refused, and
+/// the call's errors, with how many of them are extension ambiguities.
+struct Probe {
+    found: Option<MethodId>,
+    errors: Vec<(u32, Diagnostic)>,
+    ambiguities: usize,
+}
+
 /// `Checker::union_symbol`'s answer: the method the procedure calls (the
 /// common one, or the first member's where a table chooses), each member
 /// with its own method and substitution, and the table of the members'
@@ -7157,24 +7166,6 @@ impl Checker {
         }
     }
 
-    /// Whether the bounds of an extension method's type parameters
-    /// (`extension Array[T <: Int]`) hold for the receiver's arguments.
-    fn extension_bounds_hold(&self, id: MethodId, subst: &HashMap<TypeParamId, Type>) -> bool {
-        let Some(ext) = self.world.method(id).extension else {
-            return true;
-        };
-        let ext = &self.world.extensions[ext as usize];
-        ext.type_params.iter().all(|tp| match subst.get(&tp.id) {
-            Some(t) => {
-                let t = self.resolve(t);
-                tp.bounds
-                    .iter()
-                    .all(|b| self.world.is_subtype(&t, &b.subst(subst)))
-            }
-            None => true,
-        })
-    }
-
     /// A `Meta::ClassDef[T]` member of a union receiver and a class-object
     /// member that can hold the same class value (a class related to `T`,
     /// any class for `Type`, a module, a type parameter's; any for a `T`
@@ -7332,30 +7323,17 @@ impl Checker {
         entries.sort_by_key(|e| std::cmp::Reverse(self.world.ancestors(class(e), &[]).len()));
     }
 
-    /// The `to_s` methods an interpolation of a value of type `m` can call,
-    /// in resolution order: those taking no argument nor block, of an
-    /// extension whose bounds hold.
-    fn interp_to_s_candidates(&self, m: &Type) -> Vec<(MethodId, HashMap<TypeParamId, Type>)> {
-        self.world
-            .lookup_methods(m, "to_s")
-            .into_iter()
-            .filter(|(id, subst)| {
-                let mi = self.world.method(*id);
-                mi.params.is_empty() && mi.block.is_none() && self.extension_bounds_hold(*id, subst)
-            })
-            .collect()
-    }
-
     /// The `to_s` an interpolation of a value of type `m`, of class `cid`,
-    /// finds, as `v.to_s` would: the first candidate taking no argument
-    /// nor block, and of it, `found`, what is called directly where the run
+    /// finds: what the call `v.to_s` resolves to (`probe_call`, #1674),
+    /// and of it, `found`, what is called directly where the run
     /// time's lookup by name would not find it: an extension's own `to_s`,
     /// or (not on the class side) a module's that only an active scoped or
     /// conditional extension includes, outside `RtClass::lookup` (docs/01
     /// §7). `Object`'s own,
     /// found for a module, is not: the run time's lookup finds it, or an
-    /// override, for every value (#1675). `None` when two active
-    /// extensions' modules give it (#577), reported.
+    /// override, for every value (#1675). `None` when the call is refused
+    /// (two active extensions give it, #577 and #585, #1688), reported
+    /// with the call's error.
     ///
     /// With `class_side` (a class object's, or a type parameter's looked
     /// up on `Object`), only an extension's is called directly.
@@ -7366,18 +7344,12 @@ impl Checker {
         class_side: bool,
         span: Span,
     ) -> Option<(Option<MethodId>, Option<MethodId>)> {
-        let cands = self.interp_to_s_candidates(m);
-        let to_s = match cands
-            .first()
-            .map(|(t, _)| self.by_name_choice(m, *t, &cands))
-        {
-            Some(Err((a, b, ea, eb))) => {
-                self.extension_ambiguity("to_s", a, b, ea, eb, span);
-                return None;
-            }
-            Some(Ok(t)) => Some(t),
-            None => None,
-        };
+        let probe = self.probe_call(m, "to_s", &[], span);
+        if !probe.errors.is_empty() {
+            self.report_probe(&probe);
+            return None;
+        }
+        let to_s = probe.found;
         let found = to_s.filter(|k| {
             let mi = self.world.method(*k);
             mi.extension.is_some()
@@ -11186,14 +11158,13 @@ impl Checker {
                 let t = self.check_expr(e, None);
                 let t = self.resolve(&t);
                 // (#1344's rule: every member with the `to_s` it runs,
-                // non-class ones too; where none is found, `Object`'s first
-                // an interpolation can call. Only #1344's test reads it:
+                // non-class ones too; where none is found, what `o.to_s`
+                // on an `Object` resolves to (none, unreported, where that
+                // call is refused: the member that reaches it reports it).
+                // Only #1344's test reads it:
                 // the record's entries come from `interp_to_s_on` alone.)
                 let object = self.world.object();
-                let object_to_s = self
-                    .interp_to_s_candidates(&object)
-                    .first()
-                    .map(|(m, _)| *m);
+                let object_to_s = self.probe_call(&object, "to_s", &[], e.span).found;
                 let mut members: Vec<(Type, MethodId)> = Vec::new();
                 // Each class the value may be of (`Foo?`, a union).
                 for written in t.members() {
@@ -14830,21 +14801,48 @@ impl Checker {
 
     /// The method `recv.name(arg)` resolves to on a value of type `recv`
     /// with an argument of type `arg`, as the call would choose it,
-    /// leaving no trace of the trial.
+    /// leaving no trace of the trial (`probe_call`); `None` where the call
+    /// is refused too.
     fn probe_method(&mut self, recv: &Type, name: &str, arg: &Type) -> Option<MethodId> {
+        self.probe_call(recv, name, std::slice::from_ref(arg), Span::new(0, 0))
+            .found
+    }
+
+    /// The method `recv.name(args...)`, written with no block, resolves to
+    /// on a value of type `recv` with arguments of types `args`, as the
+    /// call would choose it: the call itself is checked, by
+    /// `check_call_on`, and its errors (two active extensions both giving
+    /// the method, #577 and #585; none that takes no argument nor block;
+    /// ...) are returned, placed at `span`, for the caller to report
+    /// (`report_probe`). The
+    /// one computation of what such a call resolves to (#1674): an
+    /// interpolation's `to_s` reads it, as `v.to_s` written there would.
+    ///
+    /// A trial that leaves no trace: the tables it journals
+    /// (`discard_tables`: the union-call, `!`, interpolation and logical
+    /// tables and their members, the extension-ambiguity count), the
+    /// diagnostics, the inference variables and the variables touched are
+    /// undone; the entries recorded under its own nodes (`PROBE_ID`, the
+    /// `OP_VALUE_ID` arguments, in `load::SYNTH_UNIT`'s range, which no
+    /// unit's output takes) are removed. A constant or method body it
+    /// checks first stays checked (`const_type`, `ensure_method_checked`),
+    /// as any first reach does, with the errors of that check reported
+    /// and recorded where they are (`consts_with_errors`).
+    fn probe_call(&mut self, recv: &Type, name: &str, args: &[Type], span: Span) -> Probe {
         let id = PROBE_ID;
+        let arg = |i: usize| Expr {
+            id: OP_VALUE_ID - 1 - i as NodeId,
+            span,
+            kind: ExprKind::Nil,
+        };
         let call = Call {
             recv: Some(Expr {
                 id: OP_VALUE_ID,
-                span: Span::new(0, 0),
+                span,
                 kind: ExprKind::Nil,
             }),
             name: name.to_string(),
-            args: vec![Arg::Positional(Expr {
-                id: OP_VALUE_ID - 1,
-                span: Span::new(0, 0),
-                kind: ExprKind::Nil,
-            })],
+            args: (0..args.len()).map(|i| Arg::Positional(arg(i))).collect(),
             block: None,
             safe_nav: false,
             function: false,
@@ -14853,30 +14851,65 @@ impl Checker {
         };
         let probe = Expr {
             id,
-            span: Span::new(0, 0),
+            span,
             kind: ExprKind::Nil,
         };
-        let saved = std::mem::replace(&mut self.op_values, vec![recv.clone(), arg.clone()]);
+        let values = std::iter::once(recv.clone())
+            .chain(args.iter().cloned())
+            .collect();
+        let saved = std::mem::replace(&mut self.op_values, values);
         let mark = self.table_mark();
         let ndiag = self.diagnostics.len();
         let infer = self.infer.save();
         let touched = self.touched.len();
+        let last = self.last_winner;
         self.check_call_on(&probe, &call, recv, false, None);
         let found = match self.out.calls.remove(&id) {
             Some(CallTarget::Method { method }) => Some(method),
             _ => None,
         };
+        let errors: Vec<(u32, Diagnostic)> = self.diagnostics[ndiag..]
+            .iter()
+            .filter(|(_, d)| d.is_error())
+            .cloned()
+            .collect();
+        let ambiguities = self.table_journal[mark.0..]
+            .iter()
+            .filter(|u| matches!(u, TableUndo::ExtensionAmbiguity))
+            .count();
         self.discard_tables(mark);
         self.truncate_diagnostics(ndiag);
         self.infer.restore(infer);
         self.touched.truncate(touched);
         self.op_values = saved;
-        self.out.union_calls.remove(&id);
-        self.out.union_conflicts.remove(&id);
-        self.out.node_types.remove(&id);
-        self.out.type_args.remove(&id);
-        self.out.call_type_args.remove(&id);
-        found
+        self.last_winner = last;
+        for n in std::iter::once(id)
+            .chain(std::iter::once(OP_VALUE_ID))
+            .chain((0..args.len()).map(|i| OP_VALUE_ID - 1 - i as NodeId))
+        {
+            self.out.calls.remove(&n);
+            self.out.union_calls.remove(&n);
+            self.out.union_conflicts.remove(&n);
+            self.out.node_types.remove(&n);
+            self.out.type_args.remove(&n);
+            self.out.call_type_args.remove(&n);
+        }
+        Probe {
+            found: if errors.is_empty() { found } else { None },
+            errors,
+            ambiguities,
+        }
+    }
+
+    /// Report a probe's refusal as its own: its errors, and the extension
+    /// ambiguities among them (#577), which a trial around the caller
+    /// counts and undoes as any.
+    fn report_probe(&mut self, probe: &Probe) {
+        self.diagnostics.extend(probe.errors.iter().cloned());
+        for _ in 0..probe.ambiguities {
+            self.extension_ambiguities += 1;
+            self.table_journal.push(TableUndo::ExtensionAmbiguity);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -16678,15 +16711,11 @@ impl Checker {
                 .cloned()
                 .unwrap_or_default();
             for m in t.members() {
+                // (Else the `!` the call `x.!()` on the member resolves
+                // to, `probe_call`, #1674; its refusal is the call's above.)
                 let own = found
                     .or_else(|| table.iter().find(|(u, _)| *u == m).map(|(_, k)| *k))
-                    .or_else(|| {
-                        self.world
-                            .lookup_methods(&m, "!")
-                            .into_iter()
-                            .next()
-                            .map(|(k, _)| k)
-                    });
+                    .or_else(|| self.probe_call(&m, "!", &[], expr.span).found);
                 match own {
                     Some(k) => targets.push((m, k)),
                     None => without.push(m),
@@ -19767,6 +19796,23 @@ impl Checker {
         )
     }
 
+    /// The refusal of `&:name` where the call `x.name` its block stands
+    /// for is refused (`probe`, with errors): the call's first error, with
+    /// the form's name, reported when `report`, with the extension
+    /// ambiguities the call counts (#577).
+    fn symbol_refusal(&mut self, probe: &Probe, name: &str, report: bool) -> String {
+        let (_, first) = &probe.errors[0];
+        let msg = format!("{} (in `&:{name}`)", first.message);
+        if report {
+            for _ in 0..probe.ambiguities {
+                self.extension_ambiguities += 1;
+                self.table_journal.push(TableUndo::ExtensionAmbiguity);
+            }
+            self.error(msg.clone(), first.span);
+        }
+        msg
+    }
+
     /// Of `cands`, those `&:name` can call (`symbol_callable`), each
     /// tried and undone.
     fn symbol_callable_cands(
@@ -20718,27 +20764,14 @@ impl Checker {
                             return Err(format!("`&:{name}` needs a block with one parameter"));
                         }
                         let recv = self.infer.resolve(&params[0]);
-                        // (A member two active extensions' modules both give
-                        // the method, #577: the ambiguity, by its name.)
+                        // (A member whose `x.name` is refused as ambiguous,
+                        // two active extensions giving the method, #577 and
+                        // #585: the call's error, by its name, #1688.)
                         if matches!(recv, Type::Union(_)) {
                             for m in recv.members() {
-                                let all = self.world.lookup_methods(&m, name);
-                                // (The callable ones, as `union_symbol`.)
-                                let all = self.symbol_callable_cands(&all, name);
-                                let Some((first, _)) = all.first().cloned() else {
-                                    continue;
-                                };
-                                if let Err((a, b, ea, eb)) = self.by_name_choice(&m, first, &all) {
-                                    let msg = format!(
-                                        "{} (in `&:{name}`)",
-                                        self.extension_ambiguity_message(name, a, b, ea, eb)
-                                    );
-                                    if report {
-                                        self.extension_ambiguities += 1;
-                                        self.table_journal.push(TableUndo::ExtensionAmbiguity);
-                                        self.error(msg.clone(), e.span);
-                                    }
-                                    return Err(msg);
+                                let probe = self.probe_call(&m, name, &[], e.span);
+                                if !probe.errors.is_empty() {
+                                    return Err(self.symbol_refusal(&probe, name, report));
                                 }
                             }
                         }
@@ -20803,26 +20836,18 @@ impl Checker {
                             }
                             return Err(msg);
                         };
-                        let callable = self.symbol_callable_cands(&cands, name);
-                        let (mid, msubst) = match self.by_name_choice(&recv, mid, &callable) {
-                            Ok(m) => cands
-                                .iter()
-                                .find(|(k, _)| *k == m)
-                                .cloned()
-                                .unwrap_or((mid, msubst)),
-                            Err((a, b, ea, eb)) => {
-                                let msg = format!(
-                                    "{} (in `&:{name}`)",
-                                    self.extension_ambiguity_message(name, a, b, ea, eb)
-                                );
-                                if report {
-                                    self.extension_ambiguities += 1;
-                                    self.table_journal.push(TableUndo::ExtensionAmbiguity);
-                                    self.error(msg.clone(), e.span);
-                                }
-                                return Err(msg);
-                            }
-                        };
+                        // Of the callable ones, the method `x.name` resolves
+                        // to (`probe_call`, #1674): the call's refusal of
+                        // two active extensions' methods (#577 and #585,
+                        // #1688) is this form's.
+                        let probe = self.probe_call(&recv, name, &[], e.span);
+                        if !probe.errors.is_empty() {
+                            return Err(self.symbol_refusal(&probe, name, report));
+                        }
+                        let (mid, msubst) = probe
+                            .found
+                            .and_then(|m| cands.iter().find(|(k, _)| *k == m).cloned())
+                            .unwrap_or((mid, msubst));
                         // `deinitialize` runs only at the release (docs/03
                         // §4), `initialize` only from `new` and `super`
                         // (docs/01 §3).
@@ -21600,15 +21625,20 @@ impl Checker {
         let mut table = Vec::new();
         let mut substs = Vec::new();
         for m in &members {
-            // (The first callable one, as for one class object; between two
-            // active extensions' modules, the one overriding the other, #577.)
+            // (Of the callable ones, the one `x.name` on the member resolves
+            // to, `probe_call`; none where that call is refused, two active
+            // extensions giving it, #577 and #585, which `&:name` reports.)
             let all = self.world.lookup_methods(m, name);
             let all = self.symbol_callable_cands(&all, name);
             let first = all.first().cloned()?;
-            let found = match self.by_name_choice(m, first.0, &all) {
-                Ok(k) => all.iter().find(|(x, _)| *x == k).cloned().unwrap_or(first),
-                Err(_) => return None,
-            };
+            let probe = self.probe_call(m, name, &[], Span::new(0, 0));
+            if !probe.errors.is_empty() {
+                return None;
+            }
+            let found = probe
+                .found
+                .and_then(|k| all.iter().find(|(x, _)| *x == k).cloned())
+                .unwrap_or(first);
             table.push((m.clone(), found.0));
             substs.push(found);
         }
