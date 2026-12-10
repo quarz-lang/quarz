@@ -22,10 +22,12 @@ commands:
                  statements generated; --tree: print the checked tree as
                  JSON, for formal/'s tests; the format changes without notice)
   ir [TARGET]    print the QIR of TARGET (for debugging the lowering)
-  build [TARGET] [-o OUT] [-j N] [--target wasm32-wasip1]
+  build [TARGET] [-o OUT] [-j N] [--target wasm32-wasip1 [--js]]
                  compile TARGET to a native executable (default: a script
                  without .qz, or the cog's name in its directory), or to a
-                 WebAssembly module for WASI (needs wasi-sdk and Binaryen)
+                 WebAssembly module for WASI (needs wasi-sdk and Binaryen);
+                 --js (experimental): a module for OUT.mjs, the JS glue
+                 written beside it, to run on Node or workerd
   run [TARGET] [ARGS...]   type-check and run TARGET (`--` before ARGS
                  when TARGET is left out)
   test [PATHS...] [OPTIONS]
@@ -149,6 +151,17 @@ fn main() -> ExitCode {
                 }
                 rest.drain(i..i + 2);
             }
+            // `--js`: a reactor and its JS glue (#1680, experimental).
+            if let Some(i) = rest.iter().position(|a| a == "--js") {
+                rest.remove(i);
+                match platform.with_js() {
+                    Ok(p) => platform = p,
+                    Err(e) => {
+                        eprintln!("quarz: {e}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
             let jobs = match quarz_aot::build_jobs(jobs_arg.as_deref()) {
                 Ok(j) => j,
                 Err(e) => {
@@ -158,7 +171,12 @@ fn main() -> ExitCode {
             };
             match Target::parse(&rest) {
                 Ok((target, extra)) if extra.is_empty() => {
-                    let out = out.unwrap_or_else(|| target.default_output());
+                    // (The glue imports the module by its name, which
+                    // workerd wants ending in `.wasm`.)
+                    let out = out.unwrap_or_else(|| match platform.is_reactor() {
+                        true => target.default_output().with_extension("wasm"),
+                        false => target.default_output(),
+                    });
                     build_file(&target, &out, jobs, platform)
                 }
                 Ok(_) => usage(),

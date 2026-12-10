@@ -27,13 +27,15 @@ mod unbox;
 
 /// What `quarz build` makes a program for (#1680): an executable of the
 /// host, or a WebAssembly module for WASI preview 1 (`--target
-/// wasm32-wasip1`), which wasmtime runs and the generated glue is to run
-/// on Cloudflare Workers.
+/// wasm32-wasip1`): a command, which wasmtime runs, or with `--js` a
+/// reactor and the JS glue that drives it (`<out>.mjs`, for Node and
+/// workerd; experimental, its interface not settled until #1681).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Platform {
     #[default]
     Host,
     Wasm32Wasip1,
+    Wasm32Wasip1Js,
 }
 
 impl Platform {
@@ -47,8 +49,21 @@ impl Platform {
         }
     }
 
+    /// The platform with the JS glue (`--js`): only for wasm32-wasip1.
+    pub fn with_js(self) -> Result<Platform, String> {
+        match self {
+            Platform::Host => Err("`--js` needs `--target wasm32-wasip1`".to_string()),
+            _ => Ok(Platform::Wasm32Wasip1Js),
+        }
+    }
+
     pub fn is_wasm(self) -> bool {
-        self == Platform::Wasm32Wasip1
+        self != Platform::Host
+    }
+
+    /// A reactor the glue drives, rather than a command (`--js`).
+    pub fn is_reactor(self) -> bool {
+        self == Platform::Wasm32Wasip1Js
     }
 }
 
@@ -237,7 +252,12 @@ fn link(
 ///   The optimizations run after Asyncify, in the same run, and the
 ///   debug information is stripped last (`QUARZ_NO_STRIP` keeps it, with
 ///   the names: wasm-opt's `-g`).
-fn link_wasm(compiled: &llvm::Compiled, dir: &Path, output: &Path) -> Result<(), String> {
+fn link_wasm(
+    compiled: &llvm::Compiled,
+    dir: &Path,
+    output: &Path,
+    reactor: bool,
+) -> Result<(), String> {
     if !compiled.map.is_empty() {
         return Err(
             "internal error: a wasm build is one partition (wasm-ld equates no names)".to_string(),
@@ -251,7 +271,16 @@ fn link_wasm(compiled: &llvm::Compiled, dir: &Path, output: &Path) -> Result<(),
         .filter(|d| !d.join("wasm-opt").exists())
         .collect();
     let path = std::env::join_paths(path).map_err(|e| e.to_string())?;
-    let status = Command::new(&clang)
+    let mut link = Command::new(&clang);
+    if reactor {
+        // (The glue calls `_initialize`, then these; `quarz_start` is the
+        // generator's, the others the runtime's.)
+        link.arg("-mexec-model=reactor");
+        for export in ["quarz_start", "quarz_run", "quarz_complete"] {
+            link.arg(format!("-Wl,--export={export}"));
+        }
+    }
+    let status = link
         .env("PATH", path)
         .arg(format!("--target={}", llvm::WASM_TRIPLE))
         .arg("-o")
@@ -313,8 +342,36 @@ fn link_wasm(compiled: &llvm::Compiled, dir: &Path, output: &Path) -> Result<(),
         ));
     }
     report("asyncify", start, &[]);
+    if reactor {
+        write_glue(output)?;
+    }
     Ok(())
 }
+
+/// The JS glue for the reactor `wasm` (`--js`): `<wasm's stem>.mjs` beside
+/// it, which imports it by its file name (as workerd's `.wasm` modules
+/// are imported; Node runs it with `tools/wasm-node.mjs`'s hook).
+fn write_glue(wasm: &Path) -> Result<(), String> {
+    let name = wasm
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| format!("{}: not a file name the glue can import", wasm.display()))?;
+    if name.contains(['"', '\\', '\n']) {
+        return Err(format!("{name}: not a file name the glue can import"));
+    }
+    let glue = GLUE.replace("@WASM@", name);
+    let path = wasm.with_extension("mjs");
+    if path == wasm {
+        return Err(format!(
+            "{}: the module cannot be named .mjs",
+            wasm.display()
+        ));
+    }
+    std::fs::write(&path, glue).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The glue's text (`glue.mjs`), the module's file name at `@WASM@`.
+const GLUE: &str = include_str!("glue.mjs");
 
 /// The main task's stack in a wasm module, in bytes: Rust's default for
 /// wasm32-wasip1.
@@ -552,7 +609,7 @@ pub fn build_with_jobs(
     }
     let built = llvm::compile(module, groups, &dir, jobs, cache, platform).and_then(|c| {
         if platform.is_wasm() {
-            link_wasm(&c, &dir, output)
+            link_wasm(&c, &dir, output, platform.is_reactor())
         } else {
             link(&c, &dir, output, archives)
         }
