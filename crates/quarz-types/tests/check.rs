@@ -9549,6 +9549,23 @@ fn calls_a_class_test_cannot_choose_are_errors() {
     ] {
         ok(&format!("{dm}{bx}{eo}def pk(i: Int) -> {u} = i == 0 ? Box[Object].new(E.new) : Box[M[String]].new(E.new)\npk(1).each {{ |x| puts \"#{{x}}\" }}\n"));
     }
+    // A module member's `to_s` found as `Object`'s own is the value's own
+    // too, beside an unrelated class or a number, in either order (#1675);
+    // with `extension Object; include Show` (top-level or scoped),
+    // `Object`'s own still stands over `Show`'s (#1533), so as well.
+    let dn = "class D\n  def initialize; end\n  override def to_s -> String = \"D-own\"\nend\n";
+    for u in ["Int | N", "N | Int", "D | N", "N | D"] {
+        ok(&format!("{pn}{dn}def g(v: {u}) -> String = \"<#{{v}}>\"\nn: N = C.new\nputs g(n)\n"));
+    }
+    let show = "module Show\n  override def to_s -> String = \"Show!\"\nend\n";
+    ok(&format!("{show}extension Object\n  include Show\nend\n{pn}{dn}def g(v: D | N) -> String = \"<#{{v}}>\"\n"));
+    ok(&format!("{show}module Sc\n  extension Object\n    include Show\n  end\nend\nusing Sc\n{pn}{dn}def g(v: D | N) -> String = \"<#{{v}}>\"\n"));
+    // An extension's own `to_s` for the module still clashes with an
+    // unrelated member's own.
+    err(
+        &format!("{pn}{dn}extension N\n  def to_s -> String = \"N-ext\"\nend\ndef g(v: D | N) -> String = \"<#{{v}}>\"\n"),
+        "cannot tell at run time which `to_s` the interpolation calls for D and N",
+    );
     // An extension `to_s` on the `Object` side, beside a module with its
     // own: the extension's entry clashes as on the module side.
     err(

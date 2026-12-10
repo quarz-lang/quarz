@@ -7297,10 +7297,11 @@ impl Checker {
     }
 
     /// Record what an interpolation calls (`Output::interp_to_s`): for a
-    /// value of class `cid`, an extension's `to_s`, or a method the value's
-    /// own overrides (`Object#to_s`, found for a module), or (`None`) the
-    /// value's own; a check that found another for the same class (each check of
-    /// a block) gives it up.
+    /// value of class `cid`, an extension's `to_s`, or one the run time's
+    /// lookup would not find (a module's that only an extension's `include`
+    /// brings), or (`None`) the value's own, `Object#to_s` found for a
+    /// module included (#1675); a check that found another for the same
+    /// class (each check of a block) gives it up.
     fn note_interp_to_s(&mut self, id: NodeId, cid: ClassId, m: Option<MethodId>, span: Span) {
         if self.out.interp_conflicts.contains(&id) {
             return;
@@ -11113,11 +11114,17 @@ impl Checker {
                     // module's that only an active scoped or conditional
                     // extension includes, outside `RtClass::lookup`;
                     // docs/01 §7: the `to_s` found for the type here.
-                    // Otherwise `None`: the value's own, by `Interpolate`.)
+                    // Otherwise `None`: the value's own, by `Interpolate`.
+                    // `Object`'s own, found for a module, is that too: the
+                    // run time's lookup finds it, or an override, for every
+                    // value. Only `Object`'s own: one an `extension Object`
+                    // brings is called directly, #1675.)
+                    let object = self.world.builtin.object;
                     let found = to_s.filter(|m| {
                         let mi = self.world.method(*m);
                         mi.extension.is_some()
-                            || !self.world.lookup_ancestors(cid).contains(&mi.owner)
+                            || (mi.owner != object
+                                && !self.world.lookup_ancestors(cid).contains(&mi.owner))
                     });
                     self.note_interp_to_s(e.id, cid, found, e.span);
                     if let Some(k) = found.or(to_s).or(object_to_s) {
