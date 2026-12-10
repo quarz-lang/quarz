@@ -14,7 +14,19 @@ use super::{float, int};
 /// helper threads use it too, so it is a real lock even with one worker).
 static DEFAULT: std::sync::Mutex<Option<RandomState>> = std::sync::Mutex::new(None);
 
+/// A seed from the platform's random source. wasm has no process id
+/// (std's `process::id` panics there, #1705), and its address space is
+/// the same at every start: std's hash keys come from WASI `random_get`,
+/// drawn once per thread, and each `RandomState` adds one to them, so
+/// each seed is a fresh SipHash of random keys.
+#[cfg(target_family = "wasm")]
+pub fn new_seed() -> i64 {
+    use std::hash::BuildHasher;
+    std::collections::hash_map::RandomState::new().hash_one(0u64) as i64
+}
+
 /// A seed from the clock and the address space.
+#[cfg(not(target_family = "wasm"))]
 pub fn new_seed() -> i64 {
     let t = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

@@ -1,0 +1,10 @@
+# The default generator and an unseeded `Random` draw their seed without
+# a process id, which wasm has none of (#1705): they trapped there. The
+# values differ per run, so only what holds for any seed is printed.
+p rand(10).between?(0, 9)
+p [1, 2, 3, 4, 5].shuffle.sort
+p [7].sample
+p Random.new.rand(3).between?(0, 2)
+p Random.new_seed.is_a?(Int)
+srand
+p rand < 1.0
