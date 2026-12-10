@@ -292,6 +292,13 @@ jobs:
         run: cargo build --release -p quarz-cli --no-default-features --features crypto --target wasm32-wasip1
       - name: Programs
         run: tools/wasm-smoke.sh target/wasm32-wasip1/release/quarz.wasm
+      - name: Compiled programs
+        # (`quarz build --target wasm32-wasip1`, #1680: the host's `quarz`
+        # and the runtime built for the target.)
+        run: |
+          cargo build --release -p quarz-vm --no-default-features --features crypto --target wasm32-wasip1
+          cargo build -p quarz-cli
+          tools/wasm-build-smoke.sh target/debug/quarz
 
   # The Lean model of the checker's core (formal/README.md): the proofs
   # (and no `sorry` under them), the random test, and the differential

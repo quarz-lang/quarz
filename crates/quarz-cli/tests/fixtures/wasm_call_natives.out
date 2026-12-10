@@ -1,0 +1,10 @@
+HELLO, WASM
+["Hello", "wasm"]
+["a", "b", "c"]
+"ff"
+11
+11
+false
+true
+42
+[0, 2, 3, 7, 8]

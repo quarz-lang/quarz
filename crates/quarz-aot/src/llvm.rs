@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::FileGroups;
+use crate::{FileGroups, Platform};
 
 use quarz_ir::*;
 use quarz_vm::layout as L;
@@ -55,6 +55,8 @@ struct BlockData {
 
 /// The builder of one function, emitting text.
 struct Ll<'a> {
+    /// A pointer's bytes on the target (`platform_ptr_bytes`).
+    ptr_bytes: u32,
     decls: &'a [FnDecl],
     sigs: &'a [SigDecl],
     nparams: u32,
@@ -161,11 +163,14 @@ fn ty_str(ty: Ty) -> &'static str {
     }
 }
 
-fn align_of(ty: Ty) -> u32 {
+/// A type's alignment, a pointer's being the target's (`ptr_bytes`: 4
+/// on wasm32, #1680).
+fn align_of(ty: Ty, ptr_bytes: u32) -> u32 {
     match ty {
         Ty::I8 => 1,
         Ty::I32 => 4,
-        Ty::I64 | Ty::F64 | Ty::Ptr => 8,
+        Ty::I64 | Ty::F64 => 8,
+        Ty::Ptr => ptr_bytes,
     }
 }
 
@@ -187,8 +192,10 @@ impl<'a> Ll<'a> {
         params: &[Ty],
         rets: &[Ty],
         meta_base: u32,
+        ptr_bytes: u32,
     ) -> Ll<'a> {
         let mut ll = Ll {
+            ptr_bytes,
             decls,
             sigs,
             nparams: params.len() as u32,
@@ -583,7 +590,7 @@ impl Builder for Ll<'_> {
         let _ = writeln!(
             self.prologue,
             "  %var{id} = alloca {t}, align {}",
-            align_of(ty)
+            align_of(ty, self.ptr_bytes)
         );
         // The type is kept in a value slot (the variable's address).
         self.vals.push(Val {
@@ -598,14 +605,23 @@ impl Builder for Ll<'_> {
         let v = self.coerce(v, ty);
         let (vt, name) = (self.tv(v), self.val(var).text.clone());
         let pt = self.pt();
-        self.emit(&format!("store {vt}, {pt} {name}, align {}", align_of(ty)));
+        self.emit(&format!(
+            "store {vt}, {pt} {name}, align {}",
+            align_of(ty, self.ptr_bytes)
+        ));
     }
 
     fn use_var(&mut self, var: u32) -> u32 {
         let ty = self.val(var).ty;
         let name = self.val(var).text.clone();
         let (t, pt) = (self.t(ty), self.pt());
-        self.def(ty, format!("load {t}, {pt} {name}, align {}", align_of(ty)))
+        self.def(
+            ty,
+            format!(
+                "load {t}, {pt} {name}, align {}",
+                align_of(ty, self.ptr_bytes)
+            ),
+        )
     }
 
     fn stack_slot(&mut self, size: u32, align_log2: u8) -> u32 {
@@ -874,7 +890,13 @@ impl Builder for Ll<'_> {
     fn load(&mut self, ty: Ty, p: u32, off: i32) -> u32 {
         let addr = self.addr(p, off);
         let (t, pt) = (self.t(ty), self.pt());
-        self.def(ty, format!("load {t}, {pt} {addr}, align {}", align_of(ty)))
+        self.def(
+            ty,
+            format!(
+                "load {t}, {pt} {addr}, align {}",
+                align_of(ty, self.ptr_bytes)
+            ),
+        )
     }
 
     fn load_relaxed(&mut self, ty: Ty, p: u32, off: i32) -> u32 {
@@ -884,7 +906,7 @@ impl Builder for Ll<'_> {
             ty,
             format!(
                 "load atomic {t}, {pt} {addr} monotonic, align {}",
-                align_of(ty)
+                align_of(ty, self.ptr_bytes)
             ),
         )
     }
@@ -896,7 +918,7 @@ impl Builder for Ll<'_> {
             ty,
             format!(
                 "load atomic {t}, {pt} {addr} acquire, align {}",
-                align_of(ty)
+                align_of(ty, self.ptr_bytes)
             ),
         )
     }
@@ -915,7 +937,10 @@ impl Builder for Ll<'_> {
         let ty = self.val(v).ty;
         let addr = self.addr(p, off);
         let (vt, pt) = (self.tv(v), self.pt());
-        self.emit(&format!("store {vt}, {pt} {addr}, align {}", align_of(ty)));
+        self.emit(&format!(
+            "store {vt}, {pt} {addr}, align {}",
+            align_of(ty, self.ptr_bytes)
+        ));
     }
 
     fn jump(&mut self, block: u32, args: &[u32]) {
@@ -1048,6 +1073,39 @@ impl Ll<'_> {
 
 // ----- the module -----------------------------------------------------------------------
 
+/// The triple of a wasm32-wasip1 build (#1680), given to clang (the IR
+/// names none: clang's target gives the data layout).
+pub const WASM_TRIPLE: &str = "wasm32-wasip1";
+
+/// A pointer's bytes on `platform`.
+fn platform_ptr_bytes(platform: Platform) -> u32 {
+    if platform.is_wasm() {
+        4
+    } else {
+        8
+    }
+}
+
+/// wasi-sdk's clang, which a wasm32-wasip1 build compiles and links
+/// with (it brings WASI's libc and wasm-ld), with its `--version` text:
+/// `$QUARZ_WASI_SDK/bin/clang`, else `$WASI_SDK_PATH/bin/clang`, else
+/// `/opt/wasi-sdk/bin/clang`.
+pub(crate) fn wasi_clang() -> Result<(String, String), String> {
+    let root = std::env::var("QUARZ_WASI_SDK")
+        .or_else(|_| std::env::var("WASI_SDK_PATH"))
+        .unwrap_or_else(|_| "/opt/wasi-sdk".to_string());
+    let clang = std::path::Path::new(&root).join("bin").join("clang");
+    let clang = clang.to_string_lossy().into_owned();
+    match Command::new(&clang).arg("--version").output() {
+        Ok(out) if out.status.success() => {
+            Ok((clang, String::from_utf8_lossy(&out.stdout).into_owned()))
+        }
+        _ => Err(format!(
+            "cannot run wasi-sdk's clang ({clang}): `quarz build --target wasm32-wasip1` needs wasi-sdk (set QUARZ_WASI_SDK to its directory)"
+        )),
+    }
+}
+
 /// The `clang` to compile with: `$QUARZ_CLANG`, or the first of `clang`
 /// and the versioned names on `PATH`; with its major version.
 /// The clang to compile with and its `--version` text: clang 15 or later,
@@ -1107,7 +1165,7 @@ fn typed_signature(sig: &unbox::TypedSig) -> (Vec<Ty>, Vec<Ty>) {
 /// clang's optimization level: `QUARZ_AOT_OPT` (0 to 3) when set, else 2.
 /// `.cargo/config.toml` sets 0 for the tests, whose time the optimizer
 /// would dominate; CI sets 2.
-fn opt_level() -> Result<&'static str, String> {
+pub(crate) fn opt_level() -> Result<&'static str, String> {
     match std::env::var_os("QUARZ_AOT_OPT") {
         None => Ok("-O2"),
         Some(v) => match v.to_str() {
@@ -1143,19 +1201,28 @@ pub fn compile(
     dir: &Path,
     jobs: usize,
     cache: Option<&Path>,
+    platform: Platform,
 ) -> Result<Compiled, String> {
     let opt = opt_level()?;
     // (`find_clang` runs `clang --version`: a process of its own.)
     let start = std::time::Instant::now();
-    let (clang, version) = find_clang()?;
+    let (clang, version) = if platform.is_wasm() {
+        wasi_clang()?
+    } else {
+        find_clang()?
+    };
     crate::report("clang_version", start, &[]);
     let start = std::time::Instant::now();
     let Emitted {
         parts,
         map,
         typed_names,
-    } = emit(module, groups)?;
-    let flags = [opt, "-c", "-x", "ir", "-Wno-override-module"];
+    } = emit(module, groups, platform)?;
+    let wasm_target = format!("--target={WASM_TRIPLE}");
+    let mut flags = vec![opt, "-c", "-x", "ir", "-Wno-override-module"];
+    if platform.is_wasm() {
+        flags.push(&wasm_target);
+    }
     let identity = crate::objcache::clang_identity(&clang, &version);
     let cache = cache.map(crate::objcache::Cache::new);
     let mut lls: Vec<PathBuf> = Vec::with_capacity(parts.len());
@@ -1214,7 +1281,7 @@ pub fn compile(
                 let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some(&p) = todo.get(at) else { break };
                 let result = Command::new(&clang)
-                    .args(flags)
+                    .args(&flags)
                     .arg("-o")
                     .arg(&objects[p])
                     .arg(&lls[p])
@@ -1341,7 +1408,7 @@ const QZ_MAIN_PARAMS: [Ty; 15] = [
 ];
 
 /// The module as LLVM IR text.
-fn emit(module: &Module, groups: &FileGroups) -> Result<Emitted, String> {
+fn emit(module: &Module, groups: &FileGroups, platform: Platform) -> Result<Emitted, String> {
     let (p, i32_, i64_) = (Ty::Ptr, Ty::I32, Ty::I64);
     let mut decls: Vec<FnDecl> = Vec::new();
     fn push(decls: &mut Vec<FnDecl>, name: &str, params: &[Ty], rets: &[Ty]) -> u32 {
@@ -1563,7 +1630,14 @@ fn emit(module: &Module, groups: &FileGroups) -> Result<Emitted, String> {
                 Some(s) => typed_signature(s),
                 None => (body_params.to_vec(), vec![i32_]),
             };
-            let mut b = Ll::new(&decls, &sigs, &params, &rets, g.nmeta);
+            let mut b = Ll::new(
+                &decls,
+                &sigs,
+                &params,
+                &rets,
+                g.nmeta,
+                platform_ptr_bytes(platform),
+            );
             // (The function's data and descriptors so far, numbered on.)
             b.owner = i as FuncId;
             b.ndata = g.ndata;
@@ -1615,8 +1689,10 @@ fn emit(module: &Module, groups: &FileGroups) -> Result<Emitted, String> {
                     callees_typed,
                     fast_entries: fast_entries.clone(),
                     body_sig: 0,
-                    lazy_act: true,
-                    word: Ty::I64,
+                    // (No native backtraces on wasm: every activation is
+                    // pushed, #1680.)
+                    lazy_act: !platform.is_wasm(),
+                    word: if platform.is_wasm() { Ty::I32 } else { Ty::I64 },
                     entry_of,
                 },
                 i as FuncId,
@@ -1681,7 +1757,12 @@ fn emit(module: &Module, groups: &FileGroups) -> Result<Emitted, String> {
     // cuts must not move when functions elsewhere are renumbered.)
     let sizes: Vec<usize> = gens.iter().map(|g| stable_len(&g.text)).collect();
     let total: usize = sizes.iter().sum();
-    let target = partition_bytes();
+    // (One partition on wasm: wasm-ld equates no names, `link_wasm`.)
+    let target = if platform.is_wasm() {
+        usize::MAX
+    } else {
+        partition_bytes()
+    };
     let mut order: Vec<usize> = (0..gens.len()).collect();
     let mut parts: Vec<Vec<usize>> = Vec::new();
     if total < target {
@@ -1813,7 +1894,7 @@ fn emit(module: &Module, groups: &FileGroups) -> Result<Emitted, String> {
     let mut outs: Vec<String> = locals.iter().map(|l| l.text.clone()).collect();
     if one {
         let mut t = String::new();
-        tables(&mut t, module, &body_names);
+        tables(&mut t, module, &body_names, platform);
         let at = outs[0].find(META_START).expect("the metadata");
         outs[0].insert_str(at, &t);
     } else {
@@ -1846,7 +1927,7 @@ fn emit(module: &Module, groups: &FileGroups) -> Result<Emitted, String> {
                 );
             }
         }
-        tables(&mut out, module, &body_names);
+        tables(&mut out, module, &body_names, platform);
         outs.push(out);
     }
     Ok(Emitted {
@@ -2068,7 +2149,7 @@ fn partition_bytes() -> usize {
 /// The serialized program, the natives' and the compiled bodies' tables and
 /// `main`, appended to `out` (`declared`: the bodies are declared, in a
 /// partition of their own).
-fn tables(out: &mut String, module: &Module, body_names: &[String]) {
+fn tables(out: &mut String, module: &Module, body_names: &[String], platform: Platform) {
     let ptr = ty_str(Ty::Ptr);
     // The serialized program (the functions without their bodies, which
     // the machine code replaces) and the table of compiled bodies.
@@ -2235,12 +2316,22 @@ fn tables(out: &mut String, module: &Module, body_names: &[String]) {
         "i32 %argc".to_string(),
         format!("{ptr} %argv"),
         format!("i64 {}", L::SIGNATURE as i64),
-        format!("i64 {}", L::vec_layout_packed() as i64),
+        format!(
+            "i64 {}",
+            L::vec_layout_packed_at(platform_ptr_bytes(platform) as usize) as i64
+        ),
         "i64 1".to_string(),
     ];
+    // (WASI's libc calls `main(argc, argv)` by this name, as clang names
+    // a C `main` with parameters there.)
+    let main = if platform.is_wasm() {
+        "__main_argc_argv"
+    } else {
+        "main"
+    };
     let _ = writeln!(
         out,
-        "define i32 @main(i32 %argc, {ptr} %argv) {{\n  %code = call i32 @qz_main({})\n  ret i32 %code\n}}",
+        "define i32 @{main}(i32 %argc, {ptr} %argv) {{\n  %code = call i32 @qz_main({})\n  ret i32 %code\n}}",
         args.join(", ")
     );
 }

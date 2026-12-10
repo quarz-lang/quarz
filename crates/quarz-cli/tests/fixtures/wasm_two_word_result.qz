@@ -1,0 +1,12 @@
+# A native's by-reference twin (`qzfc.`), bound statically, returns its status
+# and its result as one two-word struct (#1680 (o)): on wasm32 through a
+# hidden pointer passed first, as Rust returns its `#[repr(C)]` pair. Built for
+# wasm32-wasip1 too (tools/wasm-build-smoke.sh).
+def count(s: String) -> Int = s.size + s.bytesize
+def same(a: String, b: String) -> Bool = a == b
+p count("héllo")
+p same("x", "x")
+p same("x", "y")
+n = 0
+["a", "bb", "ccc"].each { |w| n += count(w) }
+p n

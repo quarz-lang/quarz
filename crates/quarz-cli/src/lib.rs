@@ -170,6 +170,7 @@ fn build_linked(
     output: &std::path::Path,
     jobs: usize,
     natives: &Natives,
+    platform: quarz_aot::Platform,
 ) -> Result<(), String> {
     let (archives, remove) = archives(&module.world, natives)?;
     let built = quarz_aot::build_with_jobs(
@@ -179,6 +180,7 @@ fn build_linked(
         jobs,
         object_cache().as_deref(),
         &archives,
+        platform,
     );
     for dir in remove {
         let _ = std::fs::remove_dir_all(dir);
@@ -199,7 +201,14 @@ pub fn build(
 ) -> Result<(), String> {
     let module = quarz_lower::lower_checked(&checked, files);
     let jobs = quarz_aot::build_jobs(None)?;
-    build_linked(&module, &checked, output, jobs, &Natives::default())
+    build_linked(
+        &module,
+        &checked,
+        output,
+        jobs,
+        &Natives::default(),
+        quarz_aot::Platform::Host,
+    )
 }
 
 /// The objects' cache of `quarz build` (#1182): `objects/` in the
@@ -229,7 +238,8 @@ fn file_groups(checked: &Checked) -> quarz_aot::FileGroups {
         .collect()
 }
 
-/// `build_with` by `jobs` clang processes at once (`quarz build -j`).
+/// `build_with` by `jobs` clang processes at once (`quarz build -j`), for
+/// `platform` (`quarz build --target`).
 pub fn build_with_jobs(
     checked: Checked,
     files: &[SourceFile],
@@ -237,12 +247,13 @@ pub fn build_with_jobs(
     output: &std::path::Path,
     jobs: usize,
     natives: &Natives,
+    platform: quarz_aot::Platform,
 ) -> Result<(), String> {
     let start = std::time::Instant::now();
     let module = quarz_lower::lower_checked_with(lowerer, &checked, files);
     print_lowering_warnings(&module, files);
     quarz_aot::report("lower", start, &[]);
-    build_linked(&module, &checked, output, jobs, natives)
+    build_linked(&module, &checked, output, jobs, natives, platform)
 }
 
 /// `build` continuing `lowerer` (see `run_with`).
@@ -258,7 +269,14 @@ pub fn build_with(
     print_lowering_warnings(&module, files);
     quarz_aot::report("lower", start, &[]);
     let jobs = quarz_aot::build_jobs(None)?;
-    build_linked(&module, &checked, output, jobs, natives)
+    build_linked(
+        &module,
+        &checked,
+        output,
+        jobs,
+        natives,
+        quarz_aot::Platform::Host,
+    )
 }
 
 /// Lower and run a checked program capturing its standard output.

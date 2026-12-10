@@ -22,9 +22,10 @@ commands:
                  statements generated; --tree: print the checked tree as
                  JSON, for formal/'s tests; the format changes without notice)
   ir [TARGET]    print the QIR of TARGET (for debugging the lowering)
-  build [TARGET] [-o OUT] [-j N]
+  build [TARGET] [-o OUT] [-j N] [--target wasm32-wasip1]
                  compile TARGET to a native executable (default: a script
-                 without .qz, or the cog's name in its directory)
+                 without .qz, or the cog's name in its directory), or to a
+                 WebAssembly module for WASI (needs wasi-sdk and Binaryen)
   run [TARGET] [ARGS...]   type-check and run TARGET (`--` before ARGS
                  when TARGET is left out)
   test [PATHS...] [OPTIONS]
@@ -133,6 +134,21 @@ fn main() -> ExitCode {
                     rest.remove(i);
                 }
             }
+            // `--target wasm32-wasip1`: a WebAssembly module (#1680).
+            let mut platform = quarz_aot::Platform::Host;
+            if let Some(i) = rest.iter().position(|a| a == "--target") {
+                let Some(name) = rest.get(i + 1) else {
+                    return usage();
+                };
+                match quarz_aot::Platform::parse(name) {
+                    Ok(p) => platform = p,
+                    Err(e) => {
+                        eprintln!("quarz: {e}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+                rest.drain(i..i + 2);
+            }
             let jobs = match quarz_aot::build_jobs(jobs_arg.as_deref()) {
                 Ok(j) => j,
                 Err(e) => {
@@ -143,7 +159,7 @@ fn main() -> ExitCode {
             match Target::parse(&rest) {
                 Ok((target, extra)) if extra.is_empty() => {
                     let out = out.unwrap_or_else(|| target.default_output());
-                    build_file(&target, &out, jobs)
+                    build_file(&target, &out, jobs, platform)
                 }
                 Ok(_) => usage(),
                 Err(code) => code,
@@ -482,14 +498,19 @@ fn ir_file(target: &Target) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn build_file(target: &Target, out: &std::path::Path, jobs: usize) -> ExitCode {
+fn build_file(
+    target: &Target,
+    out: &std::path::Path,
+    jobs: usize,
+    platform: quarz_aot::Platform,
+) -> ExitCode {
     // (`total`, last: the whole build's wall time, against which the
     // stages' sum shows what no stage holds, #785.)
     let start = std::time::Instant::now();
     let Some((checked, files, lowerer, natives)) = load_and_check_timed(target, false, true) else {
         return ExitCode::FAILURE;
     };
-    let built = quarz_cli::build_with_jobs(checked, &files, lowerer, out, jobs, &natives);
+    let built = quarz_cli::build_with_jobs(checked, &files, lowerer, out, jobs, &natives, platform);
     quarz_aot::report("total", start, &[]);
     match built {
         Ok(()) => ExitCode::SUCCESS,

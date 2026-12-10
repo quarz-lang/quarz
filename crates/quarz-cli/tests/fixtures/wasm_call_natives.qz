@@ -1,0 +1,29 @@
+# Compiled code calling natives through the program's three tables (#1680):
+# plain (`native!`), fast (`fast!`, with machine values) and owned (`owned!`,
+# taking the receiver's ownership). Built for wasm32-wasip1 too
+# (tools/wasm-build-smoke.sh), where a call through a table traps if its
+# signature does not match.
+# Plain:
+s = "Hello, wasm"
+puts s.upcase
+p s.split(", ")
+h = {"a" => 1, "b" => 2}
+h = h.put("c", 3)
+p h.keys
+p 255.to_s(16)
+# Fast:
+p s.size
+p s.bytesize
+p s.empty?
+p s == "Hello, wasm"
+a = Atom.new(41)
+a.set(a.value + 1)
+p a.get
+# Owned:
+xs = [1, 2, 3]
+xs = xs.push(4)
+xs = xs.pop
+xs = xs.shift
+xs = xs.unshift(0)
+xs = xs.concat([7, 8])
+p xs

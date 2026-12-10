@@ -25,12 +25,70 @@ mod unbox;
 
 // ----- building executables ----------------------------------------------------------
 
+/// What `quarz build` makes a program for (#1680): an executable of the
+/// host, or a WebAssembly module for WASI preview 1 (`--target
+/// wasm32-wasip1`), which wasmtime runs and the generated glue is to run
+/// on Cloudflare Workers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Platform {
+    #[default]
+    Host,
+    Wasm32Wasip1,
+}
+
+impl Platform {
+    /// The platform `quarz build --target <name>` names.
+    pub fn parse(name: &str) -> Result<Platform, String> {
+        match name {
+            "wasm32-wasip1" => Ok(Platform::Wasm32Wasip1),
+            _ => Err(format!(
+                "unknown target `{name}`: `quarz build` builds for the host, or for `wasm32-wasip1`"
+            )),
+        }
+    }
+
+    pub fn is_wasm(self) -> bool {
+        self == Platform::Wasm32Wasip1
+    }
+}
+
 /// The runtime static library compiled programs link against: `$QUARZ_RT_LIB`
 /// or `libquarz_vm.a` next to the running executable or in a directory
 /// up to four levels above it: Cargo's profile directory (`target/debug`)
 /// for a test binary, which Cargo puts in `target/debug/deps` up to Rust
 /// 1.99 and in `target/debug/build/<package>/<hash>/out` from 1.100.
 pub fn find_runtime_lib() -> Result<PathBuf, String> {
+    find_runtime_lib_for(Platform::Host)
+}
+
+/// The runtime library for `platform`. For wasm32-wasip1 (#1680):
+/// `$QUARZ_WASM_RT_LIB`, or Cargo's build of it for that target beside
+/// the host's (`target/wasm32-wasip1/{release,debug}/libquarz_vm.a`, the
+/// release one first: its module is the smaller and the faster to give
+/// Asyncify).
+pub fn find_runtime_lib_for(platform: Platform) -> Result<PathBuf, String> {
+    if platform.is_wasm() {
+        if let Ok(p) = std::env::var("QUARZ_WASM_RT_LIB") {
+            let p = PathBuf::from(p);
+            if p.exists() {
+                return Ok(p);
+            }
+        }
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let mut dir = exe.parent();
+        for _ in 0..6 {
+            if let Some(d) = dir {
+                for profile in ["release", "debug"] {
+                    let candidate = d.join("wasm32-wasip1").join(profile).join("libquarz_vm.a");
+                    if candidate.exists() {
+                        return Ok(candidate);
+                    }
+                }
+                dir = d.parent();
+            }
+        }
+        return Err("cannot find the runtime for wasm32-wasip1 (build it with `cargo build --release -p quarz-vm --target wasm32-wasip1 --no-default-features --features crypto`, or set QUARZ_WASM_RT_LIB)".to_string());
+    }
     if let Ok(p) = std::env::var("QUARZ_RT_LIB") {
         let p = PathBuf::from(p);
         if p.exists() {
@@ -157,6 +215,124 @@ fn link(
     Ok(())
 }
 
+/// Link the object (one: wasm-ld equates no names, so a wasm build is
+/// one partition) with the runtime for wasm32-wasip1 into the module
+/// `output` (#1680), then give it Asyncify, which the runtime's tasks
+/// need (`quarz_vm::coro`), by `wasm-opt`.
+///
+/// - The link is wasi-sdk's clang (`llvm::wasi_clang`), with Binaryen off
+///   `PATH`: clang runs `wasm-opt` itself when it finds one, which would
+///   strip the names Asyncify's lists match. `--fatal-warnings`: wasm-ld
+///   only warns of a call whose declaration does not match its
+///   definition, and makes a stub that traps (probed on #1680).
+/// - Asyncify's lists are `tools/wasm-run.sh`'s, and a list naming a
+///   function the module does not have is an error, not wasm-opt's
+///   warning, where a task can suspend (the module imports
+///   `asyncify.start_unwind`): it would be built without what the runtime
+///   needs.
+///   The optimizations run after Asyncify, in the same run, and the names
+///   and debug information are stripped last (`QUARZ_NO_STRIP` keeps
+///   them).
+fn link_wasm(compiled: &llvm::Compiled, dir: &Path, output: &Path) -> Result<(), String> {
+    if !compiled.map.is_empty() {
+        return Err(
+            "internal error: a wasm build is one partition (wasm-ld equates no names)".to_string(),
+        );
+    }
+    let runtime = find_runtime_lib_for(Platform::Wasm32Wasip1)?;
+    let start = std::time::Instant::now();
+    let (clang, _) = llvm::wasi_clang()?;
+    let linked = dir.join("linked.wasm");
+    let path: Vec<PathBuf> = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .filter(|d| !d.join("wasm-opt").exists())
+        .collect();
+    let path = std::env::join_paths(path).map_err(|e| e.to_string())?;
+    let status = Command::new(&clang)
+        .env("PATH", path)
+        .arg(format!("--target={}", llvm::WASM_TRIPLE))
+        .arg("-o")
+        .arg(&linked)
+        .args(&compiled.objects)
+        .arg(&runtime)
+        .arg("-Wl,--gc-sections")
+        .arg("-Wl,--fatal-warnings")
+        // (The main task's stack, as Rust's own wasm32-wasip1 binaries.)
+        .arg(format!("-Wl,-z,stack-size={WASM_STACK}"))
+        .status()
+        .map_err(|e| format!("cannot run {clang}: {e}"))?;
+    if !status.success() {
+        return Err(format!("linking failed ({status})"));
+    }
+    report("link", start, &[]);
+    let start = std::time::Instant::now();
+    let wasm_opt = std::env::var("QUARZ_WASM_OPT").unwrap_or_else(|_| "wasm-opt".to_string());
+    let mut cmd = Command::new(&wasm_opt);
+    cmd.arg(&linked).arg("-o").arg(output).args(WASM_FEATURES);
+    cmd.arg("--asyncify");
+    for a in ASYNCIFY_ARGS {
+        cmd.arg(format!("--pass-arg={a}"));
+    }
+    match llvm::opt_level()? {
+        "-O0" => {}
+        o => {
+            cmd.arg(o);
+        }
+    }
+    if std::env::var_os("QUARZ_NO_STRIP").is_none() {
+        cmd.arg("--strip-debug").arg("--strip-producers");
+    }
+    let out = cmd
+        .output()
+        .map_err(|e| format!("cannot run {wasm_opt} (Binaryen's, for Asyncify): {e}"))?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if !out.status.success() {
+        return Err(format!("{wasm_opt} failed ({}): {stderr}", out.status));
+    }
+    // (A program that never suspends a task loses `quarz_coro_suspend` to
+    // `--gc-sections`, and with it the import that starts an unwind: the
+    // list may then name it in vain. Where that import is kept, a task can
+    // suspend, and every name must match.)
+    let suspends = std::fs::read(&linked)
+        .map_err(|e| format!("{}: {e}", linked.display()))?
+        .windows(b"start_unwind".len())
+        .any(|w| w == b"start_unwind");
+    if let Some(line) = stderr
+        .lines()
+        .find(|l| suspends && l.contains("non-existing function name"))
+    {
+        let _ = std::fs::remove_file(output);
+        return Err(format!(
+            "internal error: Asyncify's lists do not match the module ({line})"
+        ));
+    }
+    report("asyncify", start, &[]);
+    Ok(())
+}
+
+/// The main task's stack in a wasm module, in bytes: Rust's default for
+/// wasm32-wasip1.
+const WASM_STACK: u32 = 1 << 20;
+
+/// The features the runtime's module uses, for `wasm-opt` (as
+/// `tools/wasm-run.sh`).
+const WASM_FEATURES: [&str; 4] = [
+    "--enable-bulk-memory",
+    "--enable-nontrapping-float-to-int",
+    "--enable-sign-ext",
+    "--enable-mutable-globals",
+];
+
+/// Asyncify's arguments: the one place for them (`tools/wasm-run.sh`
+/// passes the same; a test compares them). The imports never unwind;
+/// `quarz_coro_suspend` does (it is what a task suspends through), and
+/// `quarz_coro_switch`, which starts and resumes the unwinding, must
+/// not be instrumented (`quarz_vm::coro`).
+pub const ASYNCIFY_ARGS: [&str; 3] = [
+    "asyncify-ignore-imports",
+    "asyncify-addlist@quarz_coro_suspend",
+    "asyncify-removelist@quarz_coro_switch",
+];
+
 #[cfg(unix)]
 fn symlink(original: &Path, link: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink(original, link)
@@ -260,6 +436,7 @@ pub fn build(module: &Module, output: &Path) -> Result<(), String> {
         build_jobs(None)?,
         None,
         &[],
+        Platform::Host,
     )
 }
 
@@ -284,7 +461,18 @@ pub fn build_with_jobs(
     jobs: usize,
     cache: Option<&Path>,
     archives: &[Archive],
+    platform: Platform,
 ) -> Result<(), String> {
+    // (A cog's native code would be its archive built for the target, which
+    // nothing builds yet, #1680.)
+    if platform.is_wasm() {
+        if let Some(cog) = module.world.native_cogs.first() {
+            return Err(format!(
+                "cog `{}` brings native code, which `quarz build --target wasm32-wasip1` cannot link yet (#1680)",
+                cog.name
+            ));
+        }
+    }
     // A cog's native code is linked from its archive (`archives`: each
     // native cog's, by name, in the movement's order), once `clash` found
     // no symbol two of them, or one and the runtime, define differently.
@@ -355,8 +543,13 @@ pub fn build_with_jobs(
         let shared: usize = tables.iter().map(|t| clash::shared(&runtime, t)).sum();
         report("clash", start, &[("shared", shared.to_string())]);
     }
-    let built = llvm::compile(module, groups, &dir, jobs, cache)
-        .and_then(|c| link(&c, &dir, output, archives));
+    let built = llvm::compile(module, groups, &dir, jobs, cache, platform).and_then(|c| {
+        if platform.is_wasm() {
+            link_wasm(&c, &dir, output)
+        } else {
+            link(&c, &dir, output, archives)
+        }
+    });
     if std::env::var_os("QUARZ_KEEP_IR").is_some() {
         // (Each partition's directory keeps its `.ll`.)
         for sub in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
@@ -375,4 +568,29 @@ pub fn build_with_jobs(
         let _ = std::fs::remove_dir_all(&dir);
     }
     built
+}
+
+#[cfg(test)]
+mod tests {
+    /// `tools/wasm-run.sh` gives the runtime Asyncify with the arguments
+    /// `quarz build --target wasm32-wasip1` gives a program
+    /// (`ASYNCIFY_ARGS`).
+    #[test]
+    fn the_asyncify_arguments_match_the_runner() {
+        let runner = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tools/wasm-run.sh"
+        ))
+        .expect("tools/wasm-run.sh");
+        for a in super::ASYNCIFY_ARGS {
+            assert!(
+                runner.contains(&format!("--pass-arg={a}")),
+                "tools/wasm-run.sh lacks --pass-arg={a}"
+            );
+        }
+        assert_eq!(
+            runner.matches("--pass-arg=").count(),
+            super::ASYNCIFY_ARGS.len()
+        );
+    }
 }
