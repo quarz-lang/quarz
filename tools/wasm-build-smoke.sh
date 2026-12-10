@@ -1,12 +1,19 @@
 #!/bin/bash
 # Compile Quarz programs for wasm32-wasip1 with `quarz build --target
-# wasm32-wasip1` and run them under wasmtime, and with `--js` under Node
-# (tools/wasm-node.mjs) (#1680): the fixtures named
-# `wasm_*.qz`, against their `.out` (which the VM's output and the native
-# build's match too, tests/build.rs), and tests/threads' `channels`, whose
-# tasks suspend in compiled code. Needs wasi-sdk (WASI_SDK_PATH),
-# Binaryen's wasm-opt, wasmtime, Node (23.5 or later, for its module
-# hooks) and the runtime built for the target
+# wasm32-wasip1` and run them, against the output the VM gives (#1680):
+# - the fixtures named `wasm_*.qz` and tests/threads' `channels` (whose
+#   tasks suspend in compiled code), under wasmtime and, built with
+#   `--js`, under Node (tools/wasm-node.mjs);
+# - the fixtures tools/wasm-fixtures.txt lists, under wasmtime;
+# - an application with a cog without natives (tests/wasm_cog), whose
+#   cog it fetches from a git repository it makes, under wasmtime.
+# They are built in parallel, then run one at a time. Each is compared
+# with its `.out`, which the VM's output matches: the test binaries
+# check it for the fixtures (tests/builtins.rs, tests/threads.rs), and
+# this script for the cog's application, which it also runs with
+# `quarz run` against the same file. Needs wasi-sdk
+# (WASI_SDK_PATH), Binaryen's wasm-opt, wasmtime, git, Node (23.5 or
+# later, for its module hooks) and the runtime built for the target
 # (`cargo build --release -p quarz-vm --target wasm32-wasip1
 # --no-default-features --features crypto`).
 #
@@ -14,37 +21,89 @@
 set -u
 quarz=$(realpath "$1")
 root=$(cd "$(dirname "$0")/.." && pwd)
+tests=$root/crates/quarz-cli/tests
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 pass=0
 fail=0
-check() { # name, how it ran, exit code, expected output
-  if [ "$3" = 0 ] && cmp -s "$out/got" "$4"; then
+check() { # name, how it ran, exit code, expected output, expected exit code
+  if [ "$3" = "$5" ] && cmp -s "$out/got" "$4"; then
     pass=$((pass + 1))
   else
     fail=$((fail + 1))
-    echo "FAIL $1 ($2): exit $3"
+    echo "FAIL $1 ($2): exit $3, expected $5"
     diff "$4" "$out/got" | head -10
     head -5 "$out/err"
   fi
 }
-for f in "$root"/crates/quarz-cli/tests/fixtures/wasm_*.qz "$root"/crates/quarz-cli/tests/threads/channels.qz; do
+# The programs, one per line of $out/specs, separated by `|`: name (each
+# its own: its build's files are named after it), how it runs
+# (wasmtime or --js), source (a file, or empty for the application in
+# the directory given next), directory, expected output, expected exit
+# code.
+add() { printf '%s|%s|%s|%s|%s|%s\n' "$@" >> "$out/specs"; }
+: > "$out/specs"
+for f in "$tests"/fixtures/wasm_*.qz "$tests"/threads/channels.qz; do
   b=$(basename "$f" .qz)
-  for js in "" --js; do
-    how=${js:-wasmtime}
-    if ! "$quarz" build --target wasm32-wasip1 $js "$f" -o "$out/$b.wasm" > "$out/build" 2>&1; then
-      fail=$((fail + 1))
-      echo "FAIL $b ($how): the build failed"
-      head -20 "$out/build"
-      continue
-    fi
-    if [ -z "$js" ]; then
-      wasmtime run -W max-wasm-stack=4194304 "$out/$b.wasm" > "$out/got" 2> "$out/err"
-    else
-      node "$root/tools/wasm-node.mjs" "$out/$b.mjs" > "$out/got" 2> "$out/err"
-    fi
-    check "$b" "$how" $? "${f%.qz}.out"
-  done
+  add "$b" wasmtime "$f" "$root" "${f%.qz}.out" 0
+  add "$b-js" --js "$f" "$root" "${f%.qz}.out" 0
 done
+list=$root/tools/wasm-fixtures.txt
+[ -f "$list" ] || { echo "FAIL: no $list"; exit 1; }
+while read -r path code; do
+  case $path in '' | '#'*) continue ;; esac
+  f=$tests/$path
+  add "$(basename "$f" .qz)" wasmtime "$f" "$root" "${f%.qz}.out" "${code:-0}"
+done < "$list"
+# The cog: ../greet as a tagged git repository, the application
+# depending on it by that tag.
+cp -R "$tests/wasm_cog/greet" "$tests/wasm_cog/app" "$out/"
+git -C "$out/greet" init -q
+git -C "$out/greet" add Cog.toml src/greet.qz
+git -C "$out/greet" -c user.name=wasm -c user.email=wasm@example.com commit -qm greet
+git -C "$out/greet" tag v0.2.0
+printf '[cog]\nname = "app"\nversion = "0.1.0"\n\n[dependencies]\nGreet = { git = "file://%s/greet", tag = "v0.2.0" }\n' "$out" > "$out/app/Cog.toml"
+export QUARZ_CACHE=$out/cache
+add wasm_cog wasmtime "" "$out/app" "$tests/wasm_cog/app.out" 0
+dup=$(cut -d'|' -f1 "$out/specs" | sort | uniq -d)
+[ -z "$dup" ] || { echo "FAIL: programs listed twice: $dup"; exit 1; }
+
+# Build them all, as many at a time as there are CPUs (a build is mostly
+# wasm-opt's Asyncify pass, on one thread), each's status in NAME.rc.
+build() { # name, how, source, directory
+  local js=
+  [ "$2" = --js ] && js=--js
+  (cd "$4" && "$quarz" build --target wasm32-wasip1 $js $3 -o "$out/$1.wasm") < /dev/null > "$out/$1.build" 2>&1
+  echo $? > "$out/$1.rc"
+}
+par=$(nproc 2> /dev/null || echo 2)
+started=$SECONDS
+while IFS='|' read -r name how src dir _ _; do
+  while [ "$(jobs -rp | wc -l)" -ge "$par" ]; do wait -n; done
+  build "$name" "$how" "$src" "$dir" &
+done < "$out/specs"
+wait
+echo "wasm-build-smoke: built $(wc -l < "$out/specs") programs, $par at a time, in $((SECONDS - started)) s"
+
+# Run them, one at a time, with no standard input (the specs stay on
+# descriptor 3).
+while IFS='|' read -r name how _ _ expected code <&3; do
+  if [ "$(cat "$out/$name.rc" 2> /dev/null)" != 0 ]; then
+    fail=$((fail + 1))
+    echo "FAIL $name ($how): the build failed"
+    head -20 "$out/$name.build"
+    continue
+  fi
+  if [ "$how" = wasmtime ]; then
+    wasmtime run -W max-wasm-stack=4194304 "$out/$name.wasm" < /dev/null 3<&- > "$out/got" 2> "$out/err"
+  else
+    node "$root/tools/wasm-node.mjs" "$out/$name.mjs" < /dev/null 3<&- > "$out/got" 2> "$out/err"
+  fi
+  check "$name" "$how" $? "$expected" "$code"
+done 3< "$out/specs"
+# The cog's application on the VM too, against the same output.
+cd "$out/app" || exit 1
+"$quarz" run < /dev/null > "$out/got" 2> "$out/err"
+check wasm_cog "quarz run" $? "$tests/wasm_cog/app.out" 0
 echo "wasm-build-smoke: $pass passed, $fail failed"
 [ "$fail" = 0 ] && [ "$pass" -gt 0 ]

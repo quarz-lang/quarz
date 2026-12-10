@@ -1,0 +1,5 @@
+# An application with a cog without natives, compiled for wasm by
+# tools/wasm-build-smoke.sh, which writes this application's Cog.toml
+# (the cog's source is a git repository it makes of ../greet) (#1680).
+puts Greet.greet("wasm")
+puts Greet::Greeter.new("x").line

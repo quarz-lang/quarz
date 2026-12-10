@@ -1,0 +1,29 @@
+# The fixtures tools/wasm-build-smoke.sh compiles for wasm32-wasip1 and
+# runs under wasmtime, against their `.out` (#1680 step 4): one or two
+# per area, within the wasm job's time. Paths from
+# crates/quarz-cli/tests/, each followed by the exit code expected when
+# it is not 0.
+#
+# Left out for the job's time (#1709), each area covered by a listed
+# one: builtins/for_loops (control_flow, rescue_flows),
+# builtins/overrides (dispatch), builtins/array_updates (typed_arrays,
+# object_arrays), builtins/short_strings (strings),
+# builtins/receiver_blocks (threads/kept_blocks), builtins/integers
+# (hash_keys).
+fixtures/control_flow.qz 3
+fixtures/rescue_flows.qz
+fixtures/builtins/dispatch.qz
+fixtures/builtins/typed_arrays.qz
+fixtures/builtins/object_arrays.qz
+fixtures/builtins/strings.qz
+fixtures/builtins/bytes_search.qz
+threads/kept_blocks.qz
+fixtures/builtins/reraise.qz
+fixtures/builtins/typed_backtrace.qz
+fixtures/builtins/deinitialize_unwind.qz
+fixtures/builtins/wakeups.qz
+fixtures/builtins/select_after.qz
+fixtures/deep_values.qz
+fixtures/builtins/hash_keys.qz
+fixtures/builtins/collections.qz
+fixtures/builtins/numbers.qz
