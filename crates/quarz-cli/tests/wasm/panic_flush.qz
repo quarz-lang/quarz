@@ -1,0 +1,7 @@
+# What a program printed before a runtime panic on wasm is written out
+# (#1708): run with QUARZ_TEST_PANIC_AT_END=1 against a runtime with the
+# `test-hooks` feature, the program panics at its end, before its own
+# flush, and traps (wasmtime's exit 134). Wasm only
+# (tools/wasm-fixtures.txt).
+puts "printed before the panic"
+[1, 2, 3].each { |i| puts i }

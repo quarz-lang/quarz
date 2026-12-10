@@ -35,7 +35,16 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
             .collect();
         Ok(Value::Hash(Rc::new(crate::value::HashData::from(map))))
     });
-    native!(m, "Process.pid", |_, _, _| {
+    native!(m, "Process.pid", |_i, _, _| {
+        // (No process id on wasm, where std's `process::id` panics:
+        // refused, as the target's other missing facilities are; the
+        // maintainer's decision on #1705.)
+        #[cfg(target_family = "wasm")]
+        return Err(_i.raise(
+            _i.program.exc.not_implemented,
+            "Process.pid is not supported on this target (wasm)",
+        ));
+        #[cfg(not(target_family = "wasm"))]
         Ok(Value::Int(std::process::id() as i64))
     });
     native!(m, "Process.stdin", |_, _, _| Ok(io(IoKind::Stdin)));
@@ -584,7 +593,16 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
             )
         })
     });
-    native!(m, "Dir.tmpdir", |_, _, _| {
+    native!(m, "Dir.tmpdir", |_i, _, _| {
+        // (No temporary directory on wasm, where std's `temp_dir` panics:
+        // refused, as the target's other missing facilities are; the
+        // maintainer's decision on #1707.)
+        #[cfg(target_family = "wasm")]
+        return Err(_i.raise(
+            _i.program.exc.not_implemented,
+            "Dir.tmpdir is not supported on this target (wasm)",
+        ));
+        #[cfg(not(target_family = "wasm"))]
         Ok(Value::string(
             std::env::temp_dir().to_string_lossy().into_owned(),
         ))
