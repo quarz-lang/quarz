@@ -6334,8 +6334,10 @@ class Exception
   end
 
   # Where the exception was first raised, innermost frame first, as
-  # `"file.qz:12:in method"` lines. Empty for one never raised. Raising it
-  # again keeps the first backtrace, as in Ruby.
+  # `"file.qz:12:in method"` lines: `in Foo#bar` for an instance method,
+  # `in Foo.bar` for a class method, `in <main>` for top-level code.
+  # Empty for one never raised. Raising it again keeps the first
+  # backtrace, as in Ruby.
   native def backtrace -> Array[String]
   # The class name and the message, `"ArgumentError: bad size"`, followed
   # by the backtrace, one `"    from file.qz:12:in method"` line per frame:

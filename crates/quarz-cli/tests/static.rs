@@ -373,7 +373,7 @@ fn what_a_static_statement_may_not_do() {
         err.contains("app.qz:3:3: error: `has_many` raised ArgumentError: Post has no post_id"),
         "{err}"
     );
-    assert!(err.contains("from lib.qz:4:in Model#has_many"), "{err}");
+    assert!(err.contains("from lib.qz:4:in Model.has_many"), "{err}");
     // Reaching the outside world is refused before running.
     assert!(
         err.contains("app.qz:6:3: error: `read_schema` reaches `File.read`, which cannot run at compile time"),
@@ -1169,7 +1169,7 @@ fn a_method_with_errors_does_not_run_through_the_runtime() {
         ),
         (
             "broken",
-            "`broken` did not run: a call of `to_s` the runtime makes by name (for `BadBase#broken`) may reach `Bad#to_s` (lib_bad.qz:2), a method of that name, which has errors: ",
+            "`broken` did not run: a call of `to_s` the runtime makes by name (for `BadBase.broken`) may reach `Bad#to_s` (lib_bad.qz:2), a method of that name, which has errors: ",
         ),
     ] {
         let (lib, base) = if call == "broken" {
@@ -1394,11 +1394,11 @@ fn the_in_place_updates_reach_what_they_compare_by() {
         ),
         (
             "hput",
-            Some("a call of `hash` the runtime makes by name (for `Base#hput`) may reach `H#hash` (lib.qz:10)"),
+            Some("a call of `hash` the runtime makes by name (for `Base.hput`) may reach `H#hash` (lib.qz:10)"),
         ),
         (
             "hdel",
-            Some("a call of `hash` the runtime makes by name (for `Base#hdel`) may reach `H#hash` (lib.qz:10)"),
+            Some("a call of `hash` the runtime makes by name (for `Base.hdel`) may reach `H#hash` (lib.qz:10)"),
         ),
         ("apush", None),
     ] {

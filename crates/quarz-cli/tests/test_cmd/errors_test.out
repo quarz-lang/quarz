@@ -5,7 +5,7 @@ Finished in T seconds.
 
 1) Error: test_never_runs(StartupTest) [test_cmd/errors_test.qz:7]:
 StartupTest.startup: RuntimeError: no database
-    test_cmd/errors_test.qz:4:in StartupTest#startup
+    test_cmd/errors_test.qz:4:in StartupTest.startup
 
 2) Error: test_never_made(MakeTest) [test_cmd/errors_test.qz:15]:
 MakeTest.new: IndexError: index 5 out of bounds (size 1)
@@ -53,6 +53,6 @@ teardown: RuntimeError: teardown broke
     test_cmd/errors_test.qz:84:in TeardownRaiseTest#teardown
 
 13) Error: ShutdownTest.shutdown: RuntimeError: shutdown broke
-    test_cmd/errors_test.qz:54:in ShutdownTest#shutdown
+    test_cmd/errors_test.qz:54:in ShutdownTest.shutdown
 
 12 tests, 7 assertions, 4 failures, 7 errors, 0 pendings, 1 omissions, 0 notifications
