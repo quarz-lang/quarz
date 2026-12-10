@@ -1,0 +1,31 @@
+FooI
+FooI
+FooI
+FooI
+FooI
+FooI
+MnI
+MnI
+MnI
+MnI
+GenI
+GenI
+GenI
+ShapeI
+ShapeI
+Plain
+Plain
+DfltI0
+DfltI0
+[FooI, FooI, Plain]
+{FooI => GenI}
+[ShapeI, MnI]
+ShapeI
+ShapeI
+ShapeI
+#<Holder @k=FooI>
+[FooI]
+Foo2
+Foo2-extI
+[Foo2]
+[Foo2] Foo2

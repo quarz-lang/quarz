@@ -1,0 +1,84 @@
+# #1661: a class object's `inspect` runs its class-side `override def
+# self.inspect`, as `Foo.inspect` does: through `p`, a collection's
+# text (an array, a hash's key and value), an object's field, and
+# `Type[Foo]`; inherited (`Bar`), on a module and a class including it,
+# on a generic class, an enum and a variant's class. A class without one
+# shows its name (`Plain`); one taking a defaulted argument runs with
+# its default (`Dflt`). A `p` of a class is followed by the call
+# `x.inspect`, which must print the same, where that class has not been
+# called already (`Gen[Int]`, `Shape::Dot.class` show `Gen`'s and
+# `Shape`'s).
+#
+# Last, an extension's `def self.inspect`: not run by `p` or a
+# collection's text, active or not, as an extension's instance-side
+# `inspect` is not (docs/01 §7: an extension's methods are chosen
+# statically and take no part in dynamic dispatch); `Foo2.inspect`
+# written where it is active calls it.
+module Mn
+  override def self.inspect -> String = "MnI"
+end
+class Foo
+  override def self.inspect -> String = "FooI"
+end
+class Bar < Foo
+end
+class Inc
+  include Mn
+end
+class Gen[T]
+  override def self.inspect -> String = "GenI"
+end
+enum Shape
+  variant Dot
+  variant Circle(r: Int)
+  override def self.inspect -> String = "ShapeI"
+end
+class Plain
+end
+class Dflt
+  override def self.inspect(x: Int = 0) -> String = "DfltI#{x}"
+end
+class Holder
+  @k: Type[Foo]
+  def initialize(@k: Type[Foo]); end
+end
+p Foo
+puts Foo.inspect
+p Bar
+puts Bar.inspect
+t: Type[Foo] = Bar
+p t
+puts t.inspect
+p Mn
+puts Mn.inspect
+p Inc
+puts Inc.inspect
+p Gen
+puts Gen.inspect
+p Gen[Int]
+p Shape
+puts Shape.inspect
+p Plain
+puts Plain.inspect
+p Dflt
+puts Dflt.inspect
+puts [Foo, Bar, Plain].inspect
+puts({Foo => Gen}.inspect)
+p [Shape, Mn]
+p Shape::Circle
+puts Shape::Circle.inspect
+p Shape::Dot.class
+p Holder.new(Foo)
+puts "#{[Foo]}"
+class Foo2
+end
+module Sx
+  extension Foo2
+    def self.inspect -> String = "Foo2-extI"
+  end
+end
+def outside(t: Type[Foo2]) -> String = "#{[t]} #{t.inspect}"
+using Sx
+p Foo2
+puts Foo2.inspect, [Foo2].inspect
+puts outside(Foo2)

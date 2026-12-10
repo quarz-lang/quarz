@@ -4,8 +4,8 @@
 # with `super` to the superclass's (`Sup`), on a module and a class
 # including it, on a generic class, an enum and its variants' classes,
 # and reached only by an interpolation (`Rec`, `Sup`: compiled programs
-# keep them). `p` and a collection's text show the class's name, as an
-# object's own `inspect` would (#1661: a class's `self.inspect`).
+# keep them). `p` and a collection's text show the class's name: none
+# of these classes has a `self.inspect` (#1661, class_side_inspect).
 module Mn
   override def self.to_s -> String = "MnC"
 end

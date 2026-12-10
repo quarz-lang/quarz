@@ -4594,7 +4594,10 @@ impl Interp {
     }
 
     pub fn inspect(&self, v: &Value) -> Result<String, Flow> {
-        if let Value::Object(_) = v {
+        // (A class object too: a class-side `override def self.inspect`
+        // replaces `Object#inspect` on it, as `Foo.inspect` finds, #1661;
+        // without one, its name.)
+        if let Value::Object(_) | Value::Class(_) = v {
             if let Some(mid) = self.own_override(v, "Object#inspect")? {
                 let r = self.invoke(mid, v.clone(), smallvec![], vec![], None)?;
                 return Ok(self.to_s(&r)?.to_string());
