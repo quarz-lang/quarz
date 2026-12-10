@@ -60,6 +60,34 @@ fn a_constant_first_reached_from_a_block_keeps_its_refusal() {
     );
 }
 
+/// #1710: a constant refused in a failed input does not refuse a later
+/// input's statement. The failed input's constants are rolled back, and
+/// their ids are reused by the next input's, which a statement there
+/// reaches (`T`): it runs. A constant refused in the statement's own
+/// input still refuses it.
+#[test]
+fn a_failed_inputs_constant_does_not_refuse_a_later_statement() {
+    let (out, _) = values(&[
+        "class Gen; def self.v -> Int = 0; static def self.mk -> Void; k = v; def_class_method(:got) { k }; end; end",
+        "BAD = [1].first + 1",
+        "class Use < Gen; T = [7, 8].size; override def self.v -> Int = T; mk; end",
+        "Use.got",
+        "BAD2 = [1].first + 1; class Use2 < Gen; override def self.v -> Int = BAD2; mk; end",
+    ]);
+    assert_eq!(out[0], "");
+    assert!(
+        out[1].contains("undefined method `+` for Nil"),
+        "{}",
+        out[1]
+    );
+    assert_eq!(out[2..4], ["", "=> 2"]);
+    assert!(
+        out[4].contains("undefined method `+` for Nil"),
+        "{}",
+        out[4]
+    );
+}
+
 /// #1417, decided (1): an input declaring a subclass of `Random` is
 /// refused once, at the superclass, and the session goes on.
 #[test]

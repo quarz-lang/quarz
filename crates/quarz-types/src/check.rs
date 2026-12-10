@@ -1409,6 +1409,9 @@ pub struct ReplSnapshot {
     repl_test_marks: (usize, usize, usize),
     range_bounds: Vec<RangeBoundAnswer>,
     repl_bound_mark: usize,
+    /// (Cut back with the constants: a failed input's ids are reused by
+    /// the next input's, #1710.)
+    consts_with_errors: usize,
 }
 
 /// Where a declaration that makes a run-time test unanswerable is reported
@@ -1603,6 +1606,14 @@ pub struct Checker {
     repl_env: Option<Env>,
     /// Methods currently being checked (to detect inference cycles).
     in_progress: Vec<MethodId>,
+    /// The constants whose own check (`const_type`) reported an error, in
+    /// the order checked: a compile-time run that reaches one is refused
+    /// (`StaticHost::consts_with_errors`), whenever it was checked, #1480.
+    /// (A constant whose initializer reads one not checked yet checks it
+    /// inside its own check, and reports its errors there: both are here
+    /// then. A run reaching the outer reaches the inner through its
+    /// initializer anyway.)
+    consts_with_errors: Vec<ConstId>,
     /// While re-checking an implicit-self call on an enclosing `self`: that
     /// call (its arguments are other calls, which fall through as any,
     /// #336).
@@ -1851,6 +1862,7 @@ impl Checker {
             temp_stmts: Vec::new(),
             repl_env: None,
             in_progress: Vec::new(),
+            consts_with_errors: Vec::new(),
             in_outer_self: None,
             outer_recheck: None,
             self_uses: Vec::new(),
@@ -3714,6 +3726,7 @@ impl Checker {
             repl_test_marks: self.repl_test_marks,
             range_bounds: self.range_bounds.clone(),
             repl_bound_mark: self.repl_bound_mark,
+            consts_with_errors: self.consts_with_errors.len(),
         }
     }
 
@@ -3739,6 +3752,7 @@ impl Checker {
         self.repl_test_marks = s.repl_test_marks;
         self.range_bounds = s.range_bounds;
         self.repl_bound_mark = s.repl_bound_mark;
+        self.consts_with_errors.truncate(s.consts_with_errors);
         self.quoted_seen.clear();
         self.quoted_conflicts.clear();
         self.safe_nav_never.clear();
@@ -5467,6 +5481,7 @@ impl Checker {
             return Type::Nothing;
         };
         let body_mark = self.lazy_body_mark();
+        let errors_before = self.error_mark();
         self.world.consts[cid as usize].checking = true;
         let scope = TypeScope {
             namespace: info.owner,
@@ -5523,6 +5538,9 @@ impl Checker {
         self.world.consts[cid as usize].ty = Some(t.clone());
         self.world.consts[cid as usize].checking = false;
         self.keep_lazy_body(body_mark);
+        if self.errors_since(&errors_before) {
+            self.consts_with_errors.push(cid);
+        }
         t
     }
 
@@ -25734,6 +25752,9 @@ impl crate::StaticHost for Checker {
     }
     fn new_errors(&self, mark: &ErrorMark) -> Vec<(u32, Diagnostic)> {
         Checker::new_errors(self, mark)
+    }
+    fn consts_with_errors(&self) -> &[ConstId] {
+        &self.consts_with_errors
     }
     fn pending_statements(&self) -> Vec<usize> {
         (0..self.world.static_stmts.len())

@@ -2870,6 +2870,11 @@ impl Runner {
         }
         let errors_before = host.error_mark();
         let fid = self.lower(host, stmt, callee);
+        // (The constants checked with errors so far, by an earlier group's
+        // check, another statement's or this one's rounds: `bad_reach`
+        // refuses a run reaching one, as one a round checked, #1480.)
+        self.bad_consts
+            .extend(host.consts_with_errors().iter().copied());
         // (How the messages name the call, quoted: an `inherited` hook's
         // statement is written nowhere, so its name the hook and the class
         // it ran for, "`Base.inherited`, run for `Post`, raised ...", #421.)
