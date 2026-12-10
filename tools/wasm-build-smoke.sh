@@ -36,10 +36,10 @@ check() { # name, how it ran, exit code, expected output, expected exit code
     head -5 "$out/err"
   fi
 }
-# The programs, one per line of $out/specs: name, how it runs (wasmtime
+# The programs, one per line of $out/specs, separated by `|`: name, how it runs (wasmtime
 # or --js), source (a file, or empty for the application in the
 # directory given next), directory, expected output, expected exit code.
-add() { printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$@" >> "$out/specs"; }
+add() { printf '%s|%s|%s|%s|%s|%s\n' "$@" >> "$out/specs"; }
 : > "$out/specs"
 for f in "$tests"/fixtures/wasm_*.qz "$tests"/threads/channels.qz; do
   b=$(basename "$f" .qz)
@@ -73,15 +73,17 @@ build() { # name, how, source, directory
   echo $? > "$out/$1.rc"
 }
 par=$(nproc 2> /dev/null || echo 2)
-while IFS=$'\t' read -r name how src dir _ _; do
+started=$SECONDS
+while IFS='|' read -r name how src dir _ _; do
   while [ "$(jobs -rp | wc -l)" -ge "$par" ]; do wait -n; done
   build "$name" "$how" "$src" "$dir" &
 done < "$out/specs"
 wait
+echo "wasm-build-smoke: built $(wc -l < "$out/specs") programs, $par at a time, in $((SECONDS - started)) s"
 
 # Run them, one at a time, with no standard input (the specs stay on
 # descriptor 3).
-while IFS=$'\t' read -r name how _ _ expected code <&3; do
+while IFS='|' read -r name how _ _ expected code <&3; do
   if [ "$(cat "$out/$name.rc" 2> /dev/null)" != 0 ]; then
     fail=$((fail + 1))
     echo "FAIL $name ($how): the build failed"
