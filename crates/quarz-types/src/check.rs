@@ -6394,7 +6394,8 @@ impl Checker {
             // so that the clash below sees what a value may be (#1643: by
             // the method's owner, `Object` for an `extension Object`
             // method, a module member never clashed with it):
-            // `param_entry_class`, with its approximation (#1645).
+            // `param_entry_class`; one keyed at `Object` clashes with
+            // every module member besides, `object_beside_module`, #1645.
             let tested;
             let (c, t) = match self.test_class(t) {
                 Some(c) => (c, t),
@@ -6445,8 +6446,8 @@ impl Checker {
                         || ((self.world.class(*d).kind == ClassKind::Module
                             || self.world.class(c).kind == ClassKind::Module)
                             && (ext(*n) || ext(*m))
-                            && !self.world.class_is_a(*d, c)
-                            && !self.world.class_is_a(c, *d)))
+                            && ((!self.world.class_is_a(*d, c) && !self.world.class_is_a(c, *d))
+                                || self.object_beside_module(*d, c))))
             });
             if let Some((d, u, n)) = clash {
                 // (Overloads of one native for one class: one entry,
@@ -6545,13 +6546,26 @@ impl Checker {
     /// The class a run-time test of a union call's type-parameter member `p`,
     /// whose check resolved `m`, uses (the table's entry it is keyed by):
     /// its single bound's class, which every value of `p` is of; else the
-    /// owner of `m`. Approximation, accepting more: a parameter that may be
-    /// any class (no bound, or a bound whose class is `Object`) never
-    /// clashes with a module member, as every module is an `Object`, though
-    /// an instance at an unrelated class would (#1645).
+    /// owner of `m`. One keyed at `Object` (no bound, an `Object` bound,
+    /// or a bound no class test tells) clashes with every module member,
+    /// as any entry at `Object` does (`object_beside_module`, #1645).
     fn param_entry_class(&self, p: TypeParamId, m: MethodId) -> ClassId {
         (self.param_bound(p).and_then(|b| self.test_class(&b)))
             .unwrap_or(self.world.method(m).owner)
+    }
+
+    /// Whether two entries of a run-time table, of classes `d` and `c`, one
+    /// `Object` and the other a module, clash (when their methods differ
+    /// and one is an extension's, for a call and an interpolation's `to_s`
+    /// alike): a test of `Object` matches every value, an instance of a
+    /// class including the module or not, so whichever entry comes first
+    /// takes values its member's type does not call it for. Every entry at `Object` counts, a type
+    /// parameter's (`param_entry_class`) or a concrete `Object` member's
+    /// (#1645, decided (i)).
+    fn object_beside_module(&self, d: ClassId, c: ClassId) -> bool {
+        let object = self.world.builtin.object;
+        let is_mod = |k: ClassId| self.world.class(k).kind == ClassKind::Module;
+        (d == object && is_mod(c)) || (c == object && is_mod(d))
     }
 
     /// The type a type parameter `p` is read at where its class is asked
@@ -7283,8 +7297,9 @@ impl Checker {
     }
 
     /// Record what an interpolation calls (`Output::interp_to_s`): for a
-    /// value of class `cid`, an extension's `to_s` or (`None`) the value's
-    /// own; a check that found another for the same class (each check of
+    /// value of class `cid`, an extension's `to_s`, or a method the value's
+    /// own overrides (`Object#to_s`, found for a module), or (`None`) the
+    /// value's own; a check that found another for the same class (each check of
     /// a block) gives it up.
     fn note_interp_to_s(&mut self, id: NodeId, cid: ClassId, m: Option<MethodId>, span: Span) {
         if self.out.interp_conflicts.contains(&id) {
@@ -7294,14 +7309,19 @@ impl Checker {
         self.table_journal.push(TableUndo::Interp(id, before));
         let mut table = self.out.interp_to_s.remove(&id).unwrap_or_default();
         // As for a call (`note_union_table`): one class, or a module and an
-        // unrelated member, answered differently.
+        // unrelated member, answered differently; or a module and an
+        // `Object` entry (`object_beside_module`) when one of the two is an
+        // extension's `to_s`, as the call's clause has it (#1645, decided
+        // (1)): otherwise both run the value's own `to_s`.
+        let ext =
+            |k: &Option<MethodId>| k.is_some_and(|k| self.world.method(k).extension.is_some());
         let clash = table.iter().find(|(d, n)| {
             *n != m
                 && (*d == cid
                     || ((self.world.class(*d).kind == ClassKind::Module
                         || self.world.class(cid).kind == ClassKind::Module)
-                        && !self.world.class_is_a(*d, cid)
-                        && !self.world.class_is_a(cid, *d)))
+                        && ((!self.world.class_is_a(*d, cid) && !self.world.class_is_a(cid, *d))
+                            || (self.object_beside_module(*d, cid) && (ext(n) || ext(&m))))))
         });
         if let Some((d, _)) = clash {
             let (a, b) = (
