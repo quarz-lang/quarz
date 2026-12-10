@@ -96,9 +96,12 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         Ok(Value::Int(bs(i, r)?.cmp(&bs(i, a.arg(0))?) as i64))
     });
     native!(m, "Bytes#hash", |i, r, _| {
-        use std::hash::{Hash, Hasher};
+        use std::hash::Hasher;
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        bs(i, r)?.hash(&mut h);
+        // (Its length as a 64-bit word on every target: `value::hash_len`.)
+        let b = bs(i, r)?;
+        crate::value::hash_len(b.len(), &mut h);
+        h.write(&b);
         Ok(Value::Int((h.finish() >> 1) as i64))
     });
     native!(m, "Bytes#reverse", |i, r, _| {
