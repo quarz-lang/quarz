@@ -6,8 +6,9 @@
 #   tools/wasm-run.sh module.wasm [args...]
 #
 # The transformed module is kept beside the input (`.asyncify.wasm`) and
-# reused while it is newer. WASMTIME_FLAGS adds flags to wasmtime's (a
-# `--dir` for the program's files).
+# reused while it is newer than the input and than this script (the
+# pass's arguments). WASMTIME_FLAGS adds flags to wasmtime's (a `--dir`
+# for the program's files), split at spaces.
 set -eu
 module=$1
 shift
@@ -15,7 +16,7 @@ out="${module%.wasm}.asyncify.wasm"
 # quarz_coro_suspend starts an unwind (the add-list makes it and its
 # callers instrumented); quarz_coro_switch stops it, so it is not
 # instrumented; no import suspends (crates/quarz-vm/src/coro.rs).
-if [ ! "$out" -nt "$module" ]; then
+if [ ! "$out" -nt "$module" ] || [ ! "$out" -nt "$0" ]; then
   wasm-opt -g -O1 --enable-bulk-memory --enable-nontrapping-float-to-int \
     --enable-sign-ext --enable-mutable-globals \
     --asyncify \

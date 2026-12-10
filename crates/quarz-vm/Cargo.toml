@@ -80,7 +80,7 @@ tls = ["dep:rustls", "dep:rustls-native-certs", "dep:openssl-probe", "dep:rcgen"
 crypto = ["dep:rsa", "dep:rand", "dep:pem-rfc7468", "dep:aes-gcm", "dep:getrandom", "dep:argon2", "dep:zeroize", "dep:subtle"]
 
 # Task switching (`coro.rs`): corosensei natively; on wasm, Asyncify
-# (no dependency; `build.rs` compiles `src/wasm_sp.c` there).
+# (no dependency; `build.rs` assembles `src/wasm_sp.s` there).
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 corosensei = "0.3"
 # The compiled frames of a backtrace (`native_bt.rs`): no unwinder and no

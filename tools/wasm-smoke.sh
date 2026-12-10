@@ -2,7 +2,8 @@
 # Run Quarz programs with `quarz` built for wasm32-wasip1, under wasmtime
 # (#1679): tests/threads' fixtures, against their `.out`, but for those
 # the target cannot run, and the wasm harness's programs, against their
-# `.wasm.out`.
+# `.wasm.out`. (The paths go to wasmtime through WASMTIME_FLAGS, split at
+# spaces: a checkout path with a space is not supported.)
 #
 #   tools/wasm-smoke.sh path/to/quarz.wasm
 set -u
@@ -34,7 +35,7 @@ for f in "$threads"/*.qz; do
   b=$(basename "$f" .qz)
   case " $skip " in *" $b "*) continue ;; esac
   case $b in
-    exit) check "$b" "$threads" "$b.qz" "" 7 ;;
+    exit) check "$b" "$threads" "$b.qz" /dev/null 7 ;;
     deadlock)
       check "$b" "$threads" "$b.qz" "" 1
       grep -q DeadlockError "$out/err" || { fail=$((fail + 1)); echo "FAIL deadlock: no DeadlockError"; } ;;

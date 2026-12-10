@@ -1561,7 +1561,10 @@ impl Scheduler {
 
     /// A host operation started for task `id` (wasm targets): its number,
     /// for the host to complete it with. The task waits until then (the
-    /// caller parks it, as for a descriptor).
+    /// caller parks it, as for a descriptor). Nothing calls it yet: the
+    /// natives that will (phase 2) must also remove the entry when the
+    /// task is cancelled or dropped, or it keeps the reactor from being
+    /// idle and its result is never taken.
     #[cfg(target_family = "wasm")]
     pub fn start_host_op(&mut self, id: TaskId) -> u32 {
         let r = &mut self.reactor;

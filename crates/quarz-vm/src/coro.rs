@@ -168,6 +168,8 @@ mod wasm {
         /// The shadow stack pointer where the task suspended.
         sp: usize,
         started: bool,
+        /// Its body returned: it is never resumed again.
+        done: bool,
         /// Its call depth where it suspended (`super::Depth`).
         depth: u32,
         body: Option<Body<R>>,
@@ -194,14 +196,17 @@ mod wasm {
             let area = area_size(stack_size);
             let mut data = Box::new(Data { current: 0, end: 0 });
             let data_ptr: *mut Data = &mut *data;
+            let mut area = vec![0u8; area];
+            area[..CANARY.len()].copy_from_slice(&CANARY);
             Coro(Box::new(Inner {
                 data,
                 // The saved locals of the task's wasm frames: as large as
                 // its area (to settle by measurement).
-                buf: vec![0; area],
-                area: vec![0; area],
+                buf: vec![0; area.len()],
+                area,
                 sp: 0,
                 started: false,
+                done: false,
                 depth: 0,
                 body: Some(Box::new(body)),
                 result: None,
@@ -229,6 +234,7 @@ mod wasm {
             unsafe {
                 let outer_sp = quarz_sp_get();
                 let i = &mut *inner;
+                assert!(!i.done, "a finished coroutine resumed");
                 if !i.started {
                     i.started = true;
                     i.data.current = i.buf.as_mut_ptr() as usize;
@@ -242,15 +248,34 @@ mod wasm {
                 }
                 let unwound = quarz_coro_switch(inner as *mut u8, entry::<R>);
                 let i = &mut *inner;
+                check_canary(&i.area);
                 let r = if unwound {
                     i.sp = SUSPENDED_SP;
                     Resumed::Yield
                 } else {
+                    i.done = true;
                     Resumed::Return(i.result.take().expect("a task's body returned no result"))
                 };
                 quarz_sp_set(outer_sp);
                 r
             }
+        }
+    }
+
+    /// The bytes at the bottom of each task's area. Its frames stay a
+    /// quarter of the area above them (`bounds`, which `stack_exhausted`
+    /// compares), but a native that recurses without that check could
+    /// pass them: linear memory has no guard page, and what lies below
+    /// the area is the heap. Overwritten bytes end the process at the
+    /// next switch, rather than leaving the heap silently corrupted. (A
+    /// detection after the fact, of a write that reached the canary, not
+    /// of one that skipped over it.)
+    const CANARY: [u8; 64] = [0xA5; 64];
+
+    fn check_canary(area: &[u8]) {
+        if area[..CANARY.len()] != CANARY {
+            eprintln!("quarz: a task overflowed its stack area (wasm); aborting");
+            std::process::abort();
         }
     }
 
