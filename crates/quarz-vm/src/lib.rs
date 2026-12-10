@@ -9,6 +9,9 @@ pub mod cycles;
 pub mod deinit;
 #[cfg(target_os = "linux")]
 mod epoll;
+#[cfg(target_family = "wasm")]
+#[path = "host_poll.rs"]
+mod epoll;
 pub mod ffi;
 pub mod ffi_ops;
 pub mod interp;

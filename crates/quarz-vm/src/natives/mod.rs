@@ -385,8 +385,16 @@ mod matching;
 mod math;
 pub mod net;
 mod numeric;
+#[cfg(not(target_family = "wasm"))]
+pub mod process;
+#[cfg(target_family = "wasm")]
+#[path = "wasm/process.rs"]
 pub mod process;
 pub mod random;
+#[cfg(not(target_family = "wasm"))]
+pub mod signal;
+#[cfg(target_family = "wasm")]
+#[path = "wasm/signal.rs"]
 pub mod signal;
 mod steps;
 pub(crate) mod string;
@@ -395,6 +403,9 @@ pub mod time;
 #[cfg(feature = "tls")]
 mod tls;
 pub mod tls_io;
+#[cfg(target_family = "wasm")]
+#[path = "wasm/unix.rs"]
+pub mod unix_wasm;
 
 /// Natives with their keys (`Type#name`) and symbols, in the order they
 /// are registered (a later one with the same key wins). Only what

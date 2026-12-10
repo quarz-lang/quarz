@@ -9,11 +9,26 @@
 //! for the same reason. `close` releases the descriptor at once rather
 //! than when the value is dropped.
 
+#[cfg(target_family = "wasm")]
+use super::unix_wasm::{UnixListener, UnixStream};
 use crate::rc::Rc;
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
+#[cfg(not(target_family = "wasm"))]
+use std::net::TcpStream;
+use std::net::{SocketAddr, TcpListener, UdpSocket};
 use std::os::fd::{AsRawFd, RawFd};
+#[cfg(not(target_family = "wasm"))]
 use std::os::unix::net::{UnixListener, UnixStream};
+
+/// On wasm, the address families by the numbers `Socket.getaddrinfo`
+/// reads (as Linux's); nothing is connected or resolved there.
+#[cfg(target_family = "wasm")]
+mod libc {
+    pub use ::libc::c_int;
+    pub const AF_UNSPEC: c_int = 0;
+    pub const AF_INET: c_int = 2;
+    pub const AF_INET6: c_int = 10;
+}
 
 use crate::interp::{Args, EvalResult, Flow, Interp, NativeFn};
 use crate::value::*;
@@ -261,6 +276,15 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
 /// connection, wait for the socket to become writable (only this task
 /// waits; `Task.timeout` and `cancel` interrupt it, closing the socket),
 /// then read the outcome.
+#[cfg(target_family = "wasm")]
+fn tcp_connect(interp: &Interp, _: SocketAddr) -> EvalResult {
+    Err(interp.raise(
+        interp.program.exc.not_implemented,
+        "TCP connections are not supported on this target (wasm)",
+    ))
+}
+
+#[cfg(not(target_family = "wasm"))]
 fn tcp_connect(interp: &Interp, addr: SocketAddr) -> EvalResult {
     use std::os::fd::FromRawFd;
     let label = addr.to_string();
@@ -367,6 +391,7 @@ fn tcp_connect(interp: &Interp, addr: SocketAddr) -> EvalResult {
 }
 
 /// `addr` as a C socket address.
+#[cfg(not(target_family = "wasm"))]
 fn sockaddr_of(addr: SocketAddr) -> (libc::sockaddr_storage, libc::socklen_t) {
     // SAFETY: an all-zero sockaddr_storage is valid, and each arm writes a
     // sockaddr that fits in it.
@@ -435,7 +460,14 @@ fn getaddrinfo(
     })
 }
 
+/// No resolver on wasm: a lookup fails (a `SocketError`).
+#[cfg(target_family = "wasm")]
+fn lookup(_: &str, _: u16, _: libc::c_int) -> Result<Vec<SocketAddr>, String> {
+    Err("name resolution is not supported on this target (wasm)".to_string())
+}
+
 /// `getaddrinfo(3)` for stream sockets.
+#[cfg(not(target_family = "wasm"))]
 fn lookup(host: &str, port: u16, family: libc::c_int) -> Result<Vec<SocketAddr>, String> {
     let c_host = std::ffi::CString::new(host).map_err(|_| "a NUL in the host name".to_string())?;
     // SAFETY: the hints are zeroed but for what is set; the result list is
@@ -668,6 +700,7 @@ fn listener_accept(interp: &Interp, recv: &Value, _: Args) -> EvalResult {
 
 // ----- stream operations (used by the IO natives) ---------------------------------
 
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
 pub(crate) fn socket<'a>(interp: &Interp, v: &'a Value) -> Result<&'a IoCell<SocketState>, Flow> {
     match &io_of(interp, v)?.kind {
         IoKind::Socket(st) => Ok(st),

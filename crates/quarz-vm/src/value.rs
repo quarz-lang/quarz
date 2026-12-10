@@ -5,10 +5,14 @@
 //! referenced and copies otherwise (the "functional but in place"
 //! behaviour described in the design documents).
 
+#[cfg(target_family = "wasm")]
+use crate::natives::unix_wasm::{UnixListener, UnixStream};
 use crate::rc::Rc;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
+#[cfg(not(target_family = "wasm"))]
+use std::os::unix::net::{UnixListener, UnixStream};
 
 use indexmap::IndexMap;
 
@@ -394,6 +398,9 @@ impl FrameTail for std::cell::UnsafeCell<[ManuallyDrop<Value>; 0]> {}
 
 // What compiled code reads (`gen.rs`'s frame access): the slot view at
 // 0, 8 and 16 of the frame.
+// Asserted on 64-bit targets only until the layouts are the same on
+// 32-bit ones (#1680); no compiled code runs on a 32-bit target before.
+#[cfg(target_pointer_width = "64")]
 const _: () = {
     assert!(std::mem::offset_of!(FrameHeader, slots_ptr) == 0);
     assert!(std::mem::offset_of!(FrameHeader, nslots) == 8);
@@ -2742,7 +2749,7 @@ pub enum IoKind {
 #[derive(Debug)]
 pub enum Stream {
     Tcp(std::net::TcpStream),
-    Unix(std::os::unix::net::UnixStream),
+    Unix(UnixStream),
     /// One end of a pipe to a child process (`Process.spawn` with
     /// `:pipe`), non-blocking: an `IO`, read and written as a socket.
     Pipe(std::fs::File),
@@ -2965,7 +2972,7 @@ pub struct SocketState {
 #[derive(Debug)]
 pub enum Listener {
     Tcp(std::net::TcpListener),
-    Unix(std::os::unix::net::UnixListener),
+    Unix(UnixListener),
 }
 
 impl Listener {

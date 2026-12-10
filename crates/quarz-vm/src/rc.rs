@@ -73,7 +73,12 @@ pub const SHARED: usize = 0;
 /// far from the bound; a mortal allocation's count never comes near it.
 /// So `make_immortal` must keep storing a value far above the bound. (A
 /// clone or retain still calls the runtime, #1242.)
-pub const IMMORTAL: usize = 1 << 61;
+///
+/// Relative to the word's width (1 << 29 on a 32-bit target, #1679).
+pub const IMMORTAL: usize = 1 << (usize::BITS - 3);
+// The bound compiled code tests on 64-bit targets.
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(IMMORTAL == 1 << 61);
 
 /// The allocation: the two words, then the value.
 #[repr(C)]
@@ -120,6 +125,9 @@ impl<T: ?Sized> Inner<T> {
 
 // What compiled code assumes (`quarz-aot`'s `gen.rs`): the first word at
 // 0, the second at 8, the value at 16.
+// Asserted on 64-bit targets only until the layouts are the same on
+// 32-bit ones (#1680); no compiled code runs on a 32-bit target before.
+#[cfg(target_pointer_width = "64")]
 const _: () = {
     type ObjectHeader = crate::value::ObjectOf<std::cell::UnsafeCell<[u64; 0]>>;
     assert!(std::mem::offset_of!(Inner<ObjectHeader>, local) == 0);

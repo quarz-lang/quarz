@@ -15,7 +15,6 @@ quarz-ir = { workspace = true }
 quarz-ext = { workspace = true }
 gimli = { version = "0.34", default-features = false, features = ["read"] }
 object = { version = "0.41", default-features = false, features = ["read_core", "elf", "std"] }
-corosensei = "0.3"
 indexmap = "2"
 num-bigint = "0.5"
 num-integer = "0.1"
@@ -82,12 +81,22 @@ tls = ["dep:rustls", "dep:rustls-native-certs", "dep:openssl-probe", "dep:rcgen"
 # (`std/crypto.qz`): without it, they raise.
 crypto = ["dep:rsa", "dep:rand", "dep:pem-rfc7468", "dep:aes-gcm", "dep:getrandom", "dep:argon2", "dep:zeroize", "dep:subtle"]
 
-[target.'cfg(unix)'.dependencies]
+# Task switching (`coro.rs`): corosensei natively; on wasm, Asyncify
+# (no dependency; `build.rs` compiles `src/wasm_sp.c` there).
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+corosensei = "0.3"
+
+# (Already in the build graph through other crates' build scripts.)
+[build-dependencies]
+cc = "1"
+
+# (On WASI too: wasi-libc's constants and the calls it has.)
+[target.'cfg(any(unix, target_os = "wasi"))'.dependencies]
 libc = "0.2"
 
 # The scheduler's poller off Linux (`sched.rs`); Linux has its own
 # (`epoll.rs`).
-[target.'cfg(not(target_os = "linux"))'.dependencies]
+[target.'cfg(not(any(target_os = "linux", target_family = "wasm")))'.dependencies]
 polling = "3"
 
 # Where the `tls` feature says it looked for the system's certificates.

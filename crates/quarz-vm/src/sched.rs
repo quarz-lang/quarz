@@ -13,7 +13,7 @@
 use crate::rc::Rc;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, VecDeque};
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_family = "wasm")))]
 use std::os::fd::BorrowedFd;
 use std::os::fd::RawFd;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU8, AtomicUsize, Ordering};
@@ -22,13 +22,13 @@ use std::time::{Duration, Instant};
 
 use crate::coro::{self, Coro, Resumed, Suspender};
 pub use crate::coro::{stack_exhausted, stack_limit_cell, stack_range, suspend_raw};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_family = "wasm"))]
 use crate::epoll::Event as IoEvent;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_family = "wasm"))]
 pub(crate) use crate::epoll::Poller;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_family = "wasm")))]
 pub(crate) use polling::Poller;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_family = "wasm")))]
 use polling::{Event, Events};
 
 use crate::rc::SendRc;
@@ -800,9 +800,9 @@ struct IoWaiters {
 /// task through the poller's notification.
 pub struct Reactor {
     pub poller: Arc<Poller>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_family = "wasm"))]
     events: Vec<IoEvent>,
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_family = "wasm")))]
     events: Events,
     waiters: HashMap<RawFd, IoWaiters>,
     /// The descriptors registered with this poller, with the serial of
@@ -817,9 +817,9 @@ impl Reactor {
     fn new(poller: Arc<Poller>) -> Reactor {
         Reactor {
             poller,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_family = "wasm"))]
             events: Vec::new(),
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(not(any(target_os = "linux", target_family = "wasm")))]
             events: Events::new(),
             waiters: HashMap::new(),
             registered: HashMap::new(),
@@ -835,11 +835,11 @@ impl Reactor {
     /// The interest to arm for a descriptor, from who is waiting on it
     /// (on Linux it is registered for both directions, edge-triggered,
     /// once: nothing to arm).
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_family = "wasm"))]
     fn arm(&self, _fd: RawFd) {}
 
     /// The interest to arm for a descriptor, from who is waiting on it.
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_family = "wasm")))]
     fn arm(&self, fd: RawFd) {
         let Some(w) = self.waiters.get(&fd) else {
             return;
@@ -1213,10 +1213,10 @@ impl Scheduler {
         if self.reactor.registered.get(&fd) == Some(&serial) {
             return;
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_family = "wasm"))]
         let _ = self.reactor.poller.add(fd);
         // SAFETY: the caller keeps the descriptor open until `deregister`.
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_family = "wasm")))]
         let _ = unsafe { self.reactor.poller.add(fd, Event::none(fd as usize)) };
         self.reactor.registered.insert(fd, serial);
     }
@@ -1225,11 +1225,11 @@ impl Scheduler {
     /// removes it from the other workers' pollers).
     pub fn deregister(&mut self, fd: RawFd) {
         if self.reactor.registered.remove(&fd).is_some() {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_family = "wasm"))]
             let _ = self.reactor.poller.delete(fd);
             // SAFETY: the descriptor is still open (deregistration
             // precedes the close).
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(not(any(target_os = "linux", target_family = "wasm")))]
             let _ = self
                 .reactor
                 .poller
@@ -1269,7 +1269,7 @@ impl Scheduler {
         if w.readers.is_empty() && w.writers.is_empty() {
             self.reactor.waiters.remove(&fd);
             // SAFETY: the descriptor is open while it is registered.
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(not(any(target_os = "linux", target_family = "wasm")))]
             let _ = self.reactor.poller.modify(
                 unsafe { BorrowedFd::borrow_raw(fd) },
                 Event::none(fd as usize),
@@ -1329,7 +1329,7 @@ impl Scheduler {
     fn poll_io(&mut self, timeout: Option<Duration>) -> bool {
         let mut woke = false;
         let mut events = std::mem::take(&mut self.reactor.events);
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_family = "wasm"))]
         let happened: Vec<(RawFd, bool, bool, bool)> = {
             events.clear();
             let _ = self.reactor.poller.wait(&mut events, timeout);
@@ -1338,7 +1338,7 @@ impl Scheduler {
                 .map(|e| (e.fd, e.readable, e.writable, e.failed))
                 .collect()
         };
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_family = "wasm")))]
         let happened: Vec<(RawFd, bool, bool, bool)> = {
             events.clear();
             let _ = self.reactor.poller.wait(&mut events, timeout);
@@ -1470,14 +1470,13 @@ impl Scheduler {
         let coroutine = Coro::new(stack_size, move |yielder: &Suspender, ()| {
             let y = yielder as *const Suspender as *mut Suspender;
             handle_for_body.yielder.store(y, Ordering::Relaxed);
-            // Leave a margin below which calls raise SystemStackError.
+            // Leave a margin below which calls raise SystemStackError
+            // (the marker is near the top; frames above it are the
+            // coroutine's own entry frames).
             let marker = 0u8;
             let base = &marker as *const u8 as usize;
-            let limit = base.saturating_sub(stack_size.saturating_sub(512 * 1024));
+            let (limit, range) = coro::bounds(base, stack_size);
             handle_for_body.stack_limit.store(limit, Ordering::Relaxed);
-            // (The marker is near the top; frames above it are the
-            // coroutine's own entry frames.)
-            let range = (base.saturating_sub(stack_size), base + 4096);
             handle_for_body.stack_low.store(range.0, Ordering::Relaxed);
             handle_for_body.stack_high.store(range.1, Ordering::Relaxed);
             coro::enter(yielder, limit, range);
