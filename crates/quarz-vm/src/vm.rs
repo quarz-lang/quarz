@@ -108,7 +108,7 @@ fn import_bodies(state: &SharedState, bodies: &Bodies) {
 
 /// The context a function body runs in. `repr(C)`: compiled code builds
 /// and reads it by the offsets in `layout`, the same on every target
-/// (pointers in `Ptr64` slots, `sp` a 64-bit word, #1680).
+/// (pointers in `Ptr64` slots, #1680).
 #[repr(C)]
 pub struct Activation {
     pub fid: FuncId,
@@ -138,7 +138,9 @@ pub struct Activation {
     /// stack (a local of the interpreter, or an area of a compiled
     /// caller's frame), so their addresses order them among the frames
     /// the native unwinder reports (see `Interp::capture_backtrace`).
-    pub sp: Cell<u64>,
+    /// (A pointer slot: compiled code stores the activation's address
+    /// there, at the pointer's width.)
+    pub sp: Ptr64<Cell<usize>>,
     /// The frame is also visible to the native unwinder (a typed entry
     /// that materialized its activation): backtraces take it from there.
     pub native: Cell<bool>,
@@ -337,7 +339,7 @@ impl Interp {
             args_ptr: Ptr64(Cell::new(std::ptr::null())),
             nargs: Cell::new(0),
             yield_caller: Default::default(),
-            sp: Cell::new(0),
+            sp: Ptr64(Cell::new(0)),
             native: Cell::new(false),
             args_owned: Cell::new(false),
         };
@@ -822,7 +824,7 @@ impl Interp {
     /// inline when there is room).
     #[inline]
     pub fn push_call(&self, act: &Activation) {
-        act.sp.set(act as *const Activation as usize as u64);
+        act.sp.set(act as *const Activation as usize);
         let act = Ptr64(act as *const Activation);
         let len = self.hot.stack_len.get();
         if len == self.hot.stack_cap.get() {
@@ -1782,7 +1784,7 @@ impl Interp {
                     args_ptr: Ptr64(Cell::new(std::ptr::null())),
                     nargs: Cell::new(0),
                     yield_caller: Default::default(),
-                    sp: Cell::new(0),
+                    sp: Ptr64(Cell::new(0)),
                     native: Cell::new(false),
                     args_owned: Cell::new(false),
                 };
@@ -1836,7 +1838,7 @@ impl Interp {
             args_ptr: Ptr64(Cell::new(std::ptr::null())),
             nargs: Cell::new(0),
             yield_caller: Default::default(),
-            sp: Cell::new(0),
+            sp: Ptr64(Cell::new(0)),
             native: Cell::new(false),
             args_owned: Cell::new(false),
         };
@@ -1905,7 +1907,7 @@ impl Interp {
             args_ptr: Ptr64(Cell::new(std::ptr::null())),
             nargs: Cell::new(0),
             yield_caller: Default::default(),
-            sp: Cell::new(0),
+            sp: Ptr64(Cell::new(0)),
             native: Cell::new(false),
             args_owned: Cell::new(false),
         };
@@ -1975,7 +1977,7 @@ impl Interp {
             args_ptr: Ptr64(Cell::new(std::ptr::null())),
             nargs: Cell::new(0),
             yield_caller: Default::default(),
-            sp: Cell::new(0),
+            sp: Ptr64(Cell::new(0)),
             native: Cell::new(false),
             args_owned: Cell::new(false),
         };

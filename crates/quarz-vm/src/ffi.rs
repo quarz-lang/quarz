@@ -229,7 +229,10 @@ pub unsafe extern "C" fn qz_enter(
     );
     write(addr_of_mut!((*buf).nargs), std::cell::Cell::new(nargs));
     write(addr_of_mut!((*buf).yield_caller), Default::default());
-    write(addr_of_mut!((*buf).sp), std::cell::Cell::new(0));
+    write(
+        addr_of_mut!((*buf).sp),
+        crate::ptr64::Ptr64(std::cell::Cell::new(0)),
+    );
     write(addr_of_mut!((*buf).native), std::cell::Cell::new(false));
     // The compiled caller's argument area, released by it after the call.
     write(addr_of_mut!((*buf).args_owned), std::cell::Cell::new(true));

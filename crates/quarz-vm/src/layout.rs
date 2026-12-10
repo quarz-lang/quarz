@@ -338,7 +338,7 @@ pub fn vec_layout_packed() -> u64 {
 
 /// Where an array's data keeps its kind byte and its vector (byte
 /// offsets from the `ArrayData`, which sits after the allocation's two
-/// counts); `repr(C, u8)` fixes them.
+/// counts); `repr(C, u64)` fixes them.
 /// Where an object keeps its class id (byte offset from the `Object`,
 /// which sits after the allocation's two counts).
 pub const OBJECT_CLASS_OFF: usize = 12;

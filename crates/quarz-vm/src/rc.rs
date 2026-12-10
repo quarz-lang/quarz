@@ -397,11 +397,14 @@ impl<T: ?Sized + Target> Rc<T> {
 
     pub fn strong_count(this: &Rc<T>) -> usize {
         let inner = this.inner();
-        if inner.is_shared() {
-            inner.shared_count().load(AtomicOrdering::Relaxed) as usize
+        let n = if inner.is_shared() {
+            inner.shared_count().load(AtomicOrdering::Relaxed)
         } else {
-            inner.local.get() as usize
-        }
+            inner.local.get()
+        };
+        // (Saturating: an immortal count, `IMMORTAL * 2` moved by a racing
+        // update, does not fit a 32-bit `usize`, and must not read as 1.)
+        usize::try_from(n).unwrap_or(usize::MAX)
     }
 
     /// Whether other threads may hold the allocation.

@@ -2605,7 +2605,7 @@ impl Interp {
                 // SAFETY: entries are removed before their activation ends.
                 let act = unsafe { &***p };
                 (act.task == task && !act.native.get())
-                    .then(|| (act.sp.get() as usize, act.fid, act.line.get()))
+                    .then(|| (act.sp.get(), act.fid, act.line.get()))
             })
             .collect();
         if self.native_bt.get() {
