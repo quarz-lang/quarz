@@ -1,0 +1,31 @@
+# An interpolation of a union of a module and an unrelated member, neither
+# with an extension `to_s`: both entries run the value's own (#1675).
+module N
+end
+
+class C
+  include N
+  def initialize; end
+  override def to_s -> String = "C-own"
+end
+
+class Plain
+  include N
+  def initialize; end
+end
+
+class D
+  def initialize; end
+  override def to_s -> String = "D-own"
+end
+
+def with_int(v: Int | N) -> String = "<#{v}>"
+def with_class(v: N | D) -> String = "<#{v}> <#{v.to_s}>"
+
+n: N = C.new
+puts with_int(n)
+puts with_int(7)
+puts with_class(n)
+puts with_class(D.new)
+p: N = Plain.new
+puts with_class(p).start_with?("<#<Plain")

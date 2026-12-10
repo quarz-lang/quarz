@@ -149,7 +149,7 @@ refute1345b_op7.qz	refused	main: fails
 refute1345b_op8.qz	refused	main: fails
 refute1345b_op9.qz	refused	main: fails
 refute1345b_r1.qz	accepted	main: runs
-refute1345b_r1b.qz	refused	main: refused
+refute1345b_r1b.qz	accepted	main: refused (only `d3`, a module's `Object#to_s` beside `Nil`, #1675; accepted since)
 refute1345b_r1c.qz	accepted	main: runs
 refute1345b_r2.qz	accepted	main: runs
 refute1345b_r3.qz	refused	main: refused
