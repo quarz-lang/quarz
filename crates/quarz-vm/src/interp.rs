@@ -2003,7 +2003,7 @@ impl Interp {
             (!r.is_empty()).then(|| std::mem::take(&mut *r))
         };
         if let Some(stack) = stack {
-            if matches!(result, corosensei::CoroutineResult::Yield(())) {
+            if matches!(result, crate::coro::Resumed::Yield) {
                 self.parked_rescuing.borrow_mut().insert(task.id, stack);
             } else {
                 // Ended (by a jump out of a handler): they go.
