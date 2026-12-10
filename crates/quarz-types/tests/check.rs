@@ -9574,6 +9574,24 @@ fn calls_a_class_test_cannot_choose_are_errors() {
         "module N\n  override def to_s -> String = \"N-own\"\nend\nclass C\n  include N\n  def initialize; end\nend\nmodule Sc\n  extension Object\n    def to_s -> String = \"ExtObj\"\n  end\nend\nusing Sc\ndef g[A <: Object](v: A | N) -> String = \"<#{v}>\"\n",
         "cannot tell at run time which `to_s` the interpolation calls for Object and N",
     );
+    // Class objects, whose tests all see `Class`: one with an extension's
+    // `def self.to_s` beside one without, or two extensions', clash, as
+    // the call `v.to_s` is refused (#1662); one alone is recorded.
+    let fb =
+        "class Foo\nend\nclass Bar\nend\nextension Foo\n  def self.to_s -> String = \"E\"\nend\n";
+    err(
+        &format!(
+            "{fb}def u(i: Int) -> Type[Foo] | Type[Bar] = i == 0 ? Foo : Bar\nputs \"#{{u(0)}}\"\n"
+        ),
+        "cannot tell at run time which `to_s` the interpolation calls for Type",
+    );
+    err(
+        &format!("{fb}extension Bar\n  def self.to_s -> String = \"B\"\nend\ndef u(i: Int) -> Type[Foo] | Type[Bar] = i == 0 ? Foo : Bar\nputs \"#{{u(0)}}\"\n"),
+        "cannot tell at run time which `to_s` the interpolation calls for Type",
+    );
+    ok(&format!(
+        "{fb}def u(i: Int) -> Type[Foo] | Int = i == 0 ? Foo : 1\nputs \"#{{u(0)}}\"\n"
+    ));
     // A class and its subclass, or unrelated classes: tested in order.
     ok("class Foo\nend\nclass Sub < Foo\nend\nextension Foo\n  def ext -> String = \"F\"\nend\nextension Sub\n  def ext -> String = \"S\"\nend\ndef pk(i: Int) -> Array[Foo] | Array[Sub] = [Sub.new]\nclass Box[T]\n  @v: T\n  def initialize(@v: T); end\n  def each(&blk: (T) -> Void) -> Void\n    blk.call(@v)\n    nil\n  end\nend\ndef pb(i: Int) -> Array[Foo] | Box[Sub] = Box.new(Sub.new)\npb(1).each { |x| puts x.ext }");
     // Called by name, natives' overloads and the value's own methods are

@@ -11081,11 +11081,22 @@ impl Checker {
                     // member, so the lowered table and the rule's are one,
                     // #1407's review.)
                     let m = self.world.runtime_reading(&read);
-                    let Type::Class(cid, _) = m else {
-                        if let Some(o) = object_to_s {
-                            members.push((written.clone(), o));
+                    // (A class object, `Type[Foo]` or `Type[T]`: its
+                    // class-side `to_s`, which an active extension's
+                    // `def self.to_s` may give, recorded at `Class`, the
+                    // class every class object's test sees, `test_class`
+                    // (#1662): two the record cannot tell apart clash
+                    // there, as the call's table refuses them.)
+                    let class_side = matches!(m, Type::ClassObject(..) | Type::TypeOf(_));
+                    let cid = match &m {
+                        Type::Class(cid, _) => *cid,
+                        _ if class_side => self.world.builtin.class_,
+                        _ => {
+                            if let Some(o) = object_to_s {
+                                members.push((written.clone(), o));
+                            }
+                            continue;
                         }
-                        continue;
                     };
                     // (Those an interpolation can call: no argument nor block.)
                     let cands: Vec<_> = self
@@ -11118,12 +11129,15 @@ impl Checker {
                     // `Object`'s own, found for a module, is that too: the
                     // run time's lookup finds it, or an override, for every
                     // value. Only `Object`'s own: one an `extension Object`
-                    // brings is called directly, #1675.)
+                    // brings is called directly, #1675. On the class side,
+                    // any but an extension's, which the class object's own
+                    // dispatch finds.)
                     let object = self.world.builtin.object;
                     let found = to_s.filter(|m| {
                         let mi = self.world.method(*m);
                         mi.extension.is_some()
-                            || (mi.owner != object
+                            || (!class_side
+                                && mi.owner != object
                                 && !self.world.lookup_ancestors(cid).contains(&mi.owner))
                     });
                     self.note_interp_to_s(e.id, cid, found, e.span);
