@@ -8,10 +8,10 @@
 # - an application with a cog without natives (tests/wasm_cog), whose
 #   cog it fetches from a git repository it makes, under wasmtime.
 # They are built in parallel, then run one at a time. Each is compared
-# with its `.out`, which the VM's output matches: the
-# test binaries check it for the fixtures (tests/builtins.rs,
-# tests/threads.rs), and this script for the cog's application, which
-# it also runs with `quarz run` against the same file. Needs wasi-sdk
+# with its `.out`, which the VM's output matches: the test binaries
+# check it for the fixtures (tests/builtins.rs, tests/threads.rs), and
+# this script for the cog's application, which it also runs with
+# `quarz run` against the same file. Needs wasi-sdk
 # (WASI_SDK_PATH), Binaryen's wasm-opt, wasmtime, git, Node (23.5 or
 # later, for its module hooks) and the runtime built for the target
 # (`cargo build --release -p quarz-vm --target wasm32-wasip1
@@ -36,9 +36,11 @@ check() { # name, how it ran, exit code, expected output, expected exit code
     head -5 "$out/err"
   fi
 }
-# The programs, one per line of $out/specs, separated by `|`: name, how it runs (wasmtime
-# or --js), source (a file, or empty for the application in the
-# directory given next), directory, expected output, expected exit code.
+# The programs, one per line of $out/specs, separated by `|`: name (each
+# its own: its build's files are named after it), how it runs
+# (wasmtime or --js), source (a file, or empty for the application in
+# the directory given next), directory, expected output, expected exit
+# code.
 add() { printf '%s|%s|%s|%s|%s|%s\n' "$@" >> "$out/specs"; }
 : > "$out/specs"
 for f in "$tests"/fixtures/wasm_*.qz "$tests"/threads/channels.qz; do
@@ -63,6 +65,8 @@ git -C "$out/greet" tag v0.2.0
 printf '[cog]\nname = "app"\nversion = "0.1.0"\n\n[dependencies]\nGreet = { git = "file://%s/greet", tag = "v0.2.0" }\n' "$out" > "$out/app/Cog.toml"
 export QUARZ_CACHE=$out/cache
 add wasm_cog wasmtime "" "$out/app" "$tests/wasm_cog/app.out" 0
+dup=$(cut -d'|' -f1 "$out/specs" | sort | uniq -d)
+[ -z "$dup" ] || { echo "FAIL: programs listed twice: $dup"; exit 1; }
 
 # Build them all, as many at a time as there are CPUs (a build is mostly
 # wasm-opt's Asyncify pass, on one thread), each's status in NAME.rc.
@@ -91,9 +95,9 @@ while IFS='|' read -r name how _ _ expected code <&3; do
     continue
   fi
   if [ "$how" = wasmtime ]; then
-    wasmtime run -W max-wasm-stack=4194304 "$out/$name.wasm" < /dev/null > "$out/got" 2> "$out/err"
+    wasmtime run -W max-wasm-stack=4194304 "$out/$name.wasm" < /dev/null 3<&- > "$out/got" 2> "$out/err"
   else
-    node "$root/tools/wasm-node.mjs" "$out/$name.mjs" < /dev/null > "$out/got" 2> "$out/err"
+    node "$root/tools/wasm-node.mjs" "$out/$name.mjs" < /dev/null 3<&- > "$out/got" 2> "$out/err"
   fi
   check "$name" "$how" $? "$expected" "$code"
 done 3< "$out/specs"
