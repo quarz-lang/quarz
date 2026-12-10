@@ -186,12 +186,25 @@ pub(crate) struct Target<'a, B: Builder> {
     /// A typed entry pushes no activation until something needs one
     /// (the backend walks the native stack for backtraces).
     pub lazy_act: bool,
+    /// The target's word, a `usize`: `I64`, or `I32` on a 32-bit target
+    /// (#1680). Only a `Vec`'s words are read at it (decided h2); the
+    /// runtime's own words are 64-bit on every target.
+    pub word: Ty,
     /// What of the function compiled code hands the runtime by position.
     /// Generate the *entry* of a typed function rather than its body:
     /// only the part that needs no frame (`unbox::pure_region`), every
     /// way out of it calling this body with the same arguments (the
     /// part has no effects, so the body may run it again).
     pub entry_of: Option<B::Func>,
+}
+
+/// The bytes of a target's word (`Target::word`).
+pub(crate) fn word_bytes(word: Ty) -> usize {
+    match word {
+        Ty::I32 => 4,
+        Ty::I64 => 8,
+        _ => unreachable!("a word is an I32 or an I64"),
+    }
 }
 
 /// The blocks a typed entry runs before it needs a frame, when it has
@@ -293,6 +306,7 @@ pub(crate) fn gen_function<B: Builder>(
         fast_entries,
         body_sig,
         lazy_act,
+        word,
         entry_of,
     } = t;
     let drop_value_fn = h.drop_value;
@@ -609,6 +623,7 @@ pub(crate) fn gen_function<B: Builder>(
         borrowed,
         pushed_var,
         lazy_act,
+        word,
         callees_typed,
         fast_entries,
         typed: typed.clone(),
@@ -1252,14 +1267,13 @@ fn emit_typed_activation<B: Builder>(
     b.store(file_v, own_act, L::ACT_FILE as i32);
     let self_dst = b.iadd_imm(own_act, L::ACT_SELF as i64);
     b.store(zero, self_dst, 0);
-    for off in [
-        L::ACT_FRAME,
-        L::ACT_BLOCK,
-        L::ACT_METHOD_TAG,
-        L::ACT_CLOSURE_TAG,
-        L::ACT_YIELD_CALLER,
-    ] {
+    for off in [L::ACT_BLOCK, L::ACT_METHOD_TAG, L::ACT_CLOSURE_TAG] {
         b.store(zero, own_act, off as i32);
+    }
+    // (Pointer slots: written at the pointer's width, #1680 (n) (i).)
+    let null = b.iconst(Ty::Ptr, 0);
+    for off in [L::ACT_FRAME, L::ACT_YIELD_CALLER] {
+        b.store(null, own_act, off as i32);
     }
     // Its own address orders it among native frames; a frame the
     // native unwinder also sees is marked so (see `Target::lazy_act`).
@@ -1539,6 +1553,8 @@ struct Gen<'a, B: Builder> {
     /// Whether a lazily pushed activation has been built.
     pushed_var: B::Var,
     lazy_act: bool,
+    /// The target's word (`Target::word`).
+    word: Ty,
     /// The typed entries this function calls directly.
     callees_typed: HashMap<FuncId, B::Func>,
     fast_entries: HashMap<MethodId, B::Func>,
@@ -1574,6 +1590,34 @@ struct Gen<'a, B: Builder> {
 }
 
 impl<B: Builder> Gen<'_, B> {
+    /// Where a `Vec` keeps its words on the target (decided h2: the
+    /// host's order at the target's stride, `layout::vec_layout_at`).
+    fn vec_layout(&self) -> L::VecLayout {
+        L::vec_layout_at(word_bytes(self.word))
+    }
+
+    /// A `Vec`'s word at `off` from `p`, read at the target's word and
+    /// widened to an `I64`.
+    fn load_word(&mut self, p: B::Value, off: i32) -> B::Value {
+        let w = self.b.load(self.word, p, off);
+        if self.word == Ty::I64 {
+            w
+        } else {
+            self.b.uextend(Ty::I64, w)
+        }
+    }
+
+    /// Store the `I64` `v` as a `Vec`'s word at `off` from `p`, at the
+    /// target's word.
+    fn store_word(&mut self, v: B::Value, p: B::Value, off: i32) {
+        let w = if self.word == Ty::I64 {
+            v
+        } else {
+            self.b.ireduce(self.word, v)
+        };
+        self.b.store(w, p, off);
+    }
+
     /// Before a read of `r`'s home: a register cleared to nil whose home
     /// was never written gets its nil now.
     fn ensure_home(&mut self, r: Reg) {
@@ -1750,7 +1794,7 @@ impl<B: Builder> Gen<'_, B> {
         };
         // Native stack check against the running task's limit.
         let sp = self.b.get_stack_pointer();
-        let limit_cell = self.b.load(Ty::I64, self.rt, L::HOT_LIMIT_PTR as i32);
+        let limit_cell = self.b.load(Ty::Ptr, self.rt, L::HOT_LIMIT_PTR as i32);
         let limit = self.b.load(Ty::Ptr, limit_cell, 0);
         let exhausted = self.b.icmp(IntCC::UnsignedLessThan, sp, limit);
         let overflow = self.b.create_block();
@@ -1785,14 +1829,13 @@ impl<B: Builder> Gen<'_, B> {
             }
         }
         let zero = self.b.iconst(Ty::I64, 0);
-        for off in [
-            L::ACT_FRAME,
-            L::ACT_BLOCK,
-            L::ACT_METHOD_TAG,
-            L::ACT_CLOSURE_TAG,
-            L::ACT_YIELD_CALLER,
-        ] {
+        for off in [L::ACT_BLOCK, L::ACT_METHOD_TAG, L::ACT_CLOSURE_TAG] {
             self.b.store(zero, act, off as i32);
+        }
+        // (Pointer slots: written at the pointer's width, #1680 (n) (i).)
+        let null = self.b.iconst(Ty::Ptr, 0);
+        for off in [L::ACT_FRAME, L::ACT_YIELD_CALLER] {
+            self.b.store(null, act, off as i32);
         }
         self.b.store(act, act, L::ACT_SP as i32);
         let native = self.b.iconst(Ty::I8, 0);
@@ -1818,7 +1861,7 @@ impl<B: Builder> Gen<'_, B> {
         self.b.call(self.h.push_call, &[self.rt, act]);
         self.b.jump(pushed, &[]);
         self.b.switch_to_block(push_fast);
-        let stack = self.b.load(Ty::I64, self.rt, L::HOT_STACK_PTR as i32);
+        let stack = self.b.load(Ty::Ptr, self.rt, L::HOT_STACK_PTR as i32);
         let slot_off = self.b.ishl_imm(len, 3);
         let slot = self.b.iadd(stack, slot_off);
         self.b.store(act, slot, 0);
@@ -1830,7 +1873,7 @@ impl<B: Builder> Gen<'_, B> {
         let status = self.b.call(body, &[self.rt, act, self.out_buf])[0];
         // Leave: inline when the status is OK and the callee cached no
         // block caller, through the runtime otherwise.
-        let cache = self.b.load(Ty::I64, act, L::ACT_YIELD_CALLER as i32);
+        let cache = self.b.load(Ty::Ptr, act, L::ACT_YIELD_CALLER as i32);
         let not_ok = self.b.icmp_imm(IntCC::NotEqual, status, 0);
         let cached = self.b.icmp_imm(IntCC::NotEqual, cache, 0);
         let slow = self.b.bor(not_ok, cached);
@@ -1850,7 +1893,7 @@ impl<B: Builder> Gen<'_, B> {
         self.b.switch_to_block(leave_fast);
         // Pop (the entry is the top one unless tasks interleaved).
         let len = self.b.load(Ty::I64, self.rt, L::HOT_STACK_LEN as i32);
-        let stack = self.b.load(Ty::I64, self.rt, L::HOT_STACK_PTR as i32);
+        let stack = self.b.load(Ty::Ptr, self.rt, L::HOT_STACK_PTR as i32);
         let len0 = self.b.iadd_imm(len, -1);
         let top_off = self.b.ishl_imm(len0, 3);
         let top_slot = self.b.iadd(stack, top_off);
@@ -2027,7 +2070,8 @@ impl<B: Builder> Gen<'_, B> {
         let len1 = self.b.iadd_imm(len, 1);
         let data = self.b.iadd_imm(rc, i64::from(OBJECT_FIELDS_PTR_OFF));
         let vec = self.b.iadd_imm(data, L::ARRAY_VEC_OFF as i64);
-        self.b.store(len1, vec, L::vec_layout().len as i32);
+        let off = self.vec_layout().len as i32;
+        self.store_word(len1, vec, off);
         rc
     }
 
@@ -2071,10 +2115,10 @@ impl<B: Builder> Gen<'_, B> {
         let data = self.b.iadd_imm(rc, i64::from(OBJECT_FIELDS_PTR_OFF));
         let kind = self.b.uload8(data, L::ARRAY_KIND_OFF as i32);
         let vec = self.b.iadd_imm(data, L::ARRAY_VEC_OFF as i64);
-        let l = L::vec_layout();
+        let l = self.vec_layout();
         let ptr = self.b.load(Ty::Ptr, vec, l.ptr as i32);
-        let len = self.b.load(Ty::I64, vec, l.len as i32);
-        let cap = self.b.load(Ty::I64, vec, l.cap as i32);
+        let len = self.load_word(vec, l.len as i32);
+        let cap = self.load_word(vec, l.cap as i32);
         (kind, ptr, len, cap)
     }
 
@@ -2100,9 +2144,15 @@ impl<B: Builder> Gen<'_, B> {
         let on = self.b.create_block();
         self.b.brif(same, on, &[], other, &[]);
         self.b.switch_to_block(other);
-        // (The cell holds the class id plus one: null is none yet.)
+        // (The cell holds the class id plus one: null is none yet. It is
+        // the runtime's `AtomicUsize`: read at the target's word, #1680.)
         let cell = self.b.data_cell();
-        let seen = self.b.load_relaxed(Ty::I64, cell, 0);
+        let seen = self.b.load_relaxed(self.word, cell, 0);
+        let seen = if self.word == Ty::I64 {
+            seen
+        } else {
+            self.b.uextend(Ty::I64, seen)
+        };
         let want = self.b.iadd_imm(cid, 1);
         let hit = self.b.icmp(IntCC::Equal, seen, want);
         self.b.brif(hit, on, &[], ask, &[]);
@@ -5350,7 +5400,8 @@ impl<B: Builder> Gen<'_, B> {
                 let len1 = self.b.iadd_imm(len, 1);
                 let data = self.b.iadd_imm(rc, i64::from(OBJECT_FIELDS_PTR_OFF));
                 let vec = self.b.iadd_imm(data, L::ARRAY_VEC_OFF as i64);
-                self.b.store(len1, vec, L::vec_layout().len as i32);
+                let off = self.vec_layout().len as i32;
+                self.store_word(len1, vec, off);
                 self.b.jump(cont, &[]);
                 self.b.switch_to_block(slow);
                 self.flush(*src);

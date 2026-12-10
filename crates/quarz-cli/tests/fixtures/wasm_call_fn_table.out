@@ -1,0 +1,8 @@
+Square(9)
+Rect(10)
+Square(1)
+[9, 10, 1]
+20
+["Square(1)", "Square(9)", "Rect(10)"]
+[20, 40]
+3

@@ -1,0 +1,27 @@
+# The runtime calling compiled code through `qz_fn_table` (#1680): blocks a
+# native runs, methods found at run time, a method made a block. Built for
+# wasm32-wasip1 too (tools/wasm-build-smoke.sh), where a call through the
+# table traps if its signature does not match.
+abstract class Shape
+  abstract def area -> Int
+  def describe -> String = "#{self.class}(#{area})"
+end
+class Square < Shape
+  def initialize(@side: Int)
+  end
+  override def area -> Int = @side * @side
+end
+class Rect < Shape
+  def initialize(@w: Int, @h: Int)
+  end
+  override def area -> Int = @w * @h
+end
+shapes: Array[Shape] = [Square.new(3), Rect.new(2, 5), Square.new(1)]
+shapes.each { |s| puts s.describe }
+p shapes.map(&:area)
+p shapes.sum { |s| s.area }
+p shapes.sort_by { |s| s.area }.map(&:describe)
+p [1, 2, 3, 4].select { |x| x.even? }.map { |x| x * 10 }
+total = 0
+3.times { |i| total += i }
+p total
