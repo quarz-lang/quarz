@@ -1409,6 +1409,9 @@ pub struct ReplSnapshot {
     repl_test_marks: (usize, usize, usize),
     range_bounds: Vec<RangeBoundAnswer>,
     repl_bound_mark: usize,
+    /// (Cut back with the constants: a failed input's ids are reused by
+    /// the next input's, #1710.)
+    consts_with_errors: usize,
 }
 
 /// Where a declaration that makes a run-time test unanswerable is reported
@@ -1606,9 +1609,10 @@ pub struct Checker {
     /// The constants whose own check (`const_type`) reported an error, in
     /// the order checked: a compile-time run that reaches one is refused
     /// (`StaticHost::consts_with_errors`), whenever it was checked, #1480.
-    /// (One read by another constant's initializer makes that one's check
-    /// report it too, so both are here; a run reaching the outer reaches
-    /// the inner through its initializer anyway.)
+    /// (A constant whose initializer reads one not checked yet checks it
+    /// inside its own check, and reports its errors there: both are here
+    /// then. A run reaching the outer reaches the inner through its
+    /// initializer anyway.)
     consts_with_errors: Vec<ConstId>,
     /// While re-checking an implicit-self call on an enclosing `self`: that
     /// call (its arguments are other calls, which fall through as any,
@@ -3722,6 +3726,7 @@ impl Checker {
             repl_test_marks: self.repl_test_marks,
             range_bounds: self.range_bounds.clone(),
             repl_bound_mark: self.repl_bound_mark,
+            consts_with_errors: self.consts_with_errors.len(),
         }
     }
 
@@ -3747,6 +3752,7 @@ impl Checker {
         self.repl_test_marks = s.repl_test_marks;
         self.range_bounds = s.range_bounds;
         self.repl_bound_mark = s.repl_bound_mark;
+        self.consts_with_errors.truncate(s.consts_with_errors);
         self.quoted_seen.clear();
         self.quoted_conflicts.clear();
         self.safe_nav_never.clear();

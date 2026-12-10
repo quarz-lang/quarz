@@ -1204,8 +1204,11 @@ fn a_method_with_errors_does_not_run_through_the_runtime() {
 /// another constant's initializer or through a call by name (an
 /// interpolation's `to_s`), as one the round checks with errors is. Main
 /// gave "internal error: QIR fact violated" (#1480). One no statement
-/// reaches is reported, and the statement runs. Each case gives the same
-/// output with the cache cold and warm.
+/// reaches is reported, and the statement runs. Each case is checked
+/// twice with one cache directory: a program with errors stores nothing,
+/// so the second run sees what the first did, with the same output. Last,
+/// a constant first checked in the statement's own file, through a field
+/// default (`prepare`), before the statement's round.
 #[test]
 fn a_constant_checked_with_errors_earlier_is_not_evaluated() {
     // (`Shown#to_s` and `Gen.read` read `R`: every case but the last
@@ -1250,8 +1253,29 @@ fn a_constant_checked_with_errors_earlier_is_not_evaluated() {
             assert!(!err.contains("internal error"), "{name} {run}: {err}");
             seen.push(err);
         }
-        assert_eq!(seen[0], seen[1], "{name}: cold and warm differ");
+        assert_eq!(seen[0], seen[1], "{name}: the two runs differ");
     }
+    let d = dir();
+    write(
+        &d.0,
+        "lib.qz",
+        "class Gen\n  static def self.mk -> Void\n    puts Q.new.x\n  end\nend\n",
+    );
+    let app = write(
+        &d.0,
+        "app.qz",
+        "require_relative \"lib\"\ndef nn -> Int? = nil\nclass Q\n  @x: Int = R\n  def x -> Int = @x\nend\nR = nn() + 1\nclass Use < Gen\n  mk\nend\n",
+    );
+    let (ok, _, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &[]);
+    assert!(!ok, "{err}");
+    assert!(
+        err.contains("app.qz:7:5: error: undefined method `+` for Nil"),
+        "{err}"
+    );
+    assert!(
+        err.contains("app.qz:9:3: error: `mk` did not run: it reaches `R`, which has errors"),
+        "{err}"
+    );
 }
 
 /// The refusals of a compile-time run (a native acting on the outside
