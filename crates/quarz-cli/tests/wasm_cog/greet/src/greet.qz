@@ -1,0 +1,8 @@
+class Greeter
+  @name: String
+  def initialize(@name: String)
+  end
+  def line -> String = "hello, #{@name} (#{cog.name} #{cog.version})"
+end
+
+public def greet(name: String) -> String = Greeter.new(name).line
