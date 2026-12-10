@@ -28,13 +28,13 @@ pub struct Coro<R>(Coroutine<(), (), R>);
 
 impl<R: 'static> Coro<R> {
     /// A coroutine running `body` on a new stack of `stack_size` bytes,
-    /// from its first resume.
-    pub fn new(stack_size: usize, body: impl FnOnce(&Suspender) -> R + 'static) -> Self {
+    /// from its first resume. `body` is the coroutine's own entry
+    /// function (no wrapper between it and the switch): the stack bounds
+    /// it measures from a local of its frame are those of the stack's
+    /// top.
+    pub fn new(stack_size: usize, body: impl FnOnce(&Suspender, ()) -> R + 'static) -> Self {
         let stack = corosensei::stack::DefaultStack::new(stack_size).expect("coroutine stack");
-        Coro(Coroutine::with_stack(
-            stack,
-            move |yielder: &Suspender, ()| body(yielder),
-        ))
+        Coro(Coroutine::with_stack(stack, body))
     }
 
     /// Leave a suspended coroutine as it is: its stack is not unwound

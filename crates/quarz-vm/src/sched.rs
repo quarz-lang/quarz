@@ -303,7 +303,7 @@ pub struct TaskHandle {
     yielder: AtomicPtr<Suspender>,
     /// Lowest stack address the task may use (for `SystemStackError`).
     stack_limit: AtomicUsize,
-    /// Its native stack (see `STACK_RANGE`).
+    /// Its native stack (see `coro::STACK_RANGE`).
     stack_low: AtomicUsize,
     stack_high: AtomicUsize,
 }
@@ -1467,7 +1467,7 @@ impl Scheduler {
     ) {
         let id = handle.id;
         let handle_for_body = handle.clone();
-        let coroutine = Coro::new(stack_size, move |yielder: &Suspender| {
+        let coroutine = Coro::new(stack_size, move |yielder: &Suspender, ()| {
             let y = yielder as *const Suspender as *mut Suspender;
             handle_for_body.yielder.store(y, Ordering::Relaxed);
             // Leave a margin below which calls raise SystemStackError.
