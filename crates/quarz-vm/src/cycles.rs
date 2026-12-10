@@ -101,8 +101,8 @@ thread_local! {
 
 /// The second word of a candidate at place `i` of the list.
 #[inline(always)]
-fn mark_of(i: usize) -> usize {
-    (i + 1) << 1
+fn mark_of(i: usize) -> u64 {
+    (i as u64 + 1) << 1
 }
 
 /// List the fresh allocation at `addr` as a candidate, and collect when
@@ -160,15 +160,15 @@ impl Drop for Quiet {
 /// Take the allocation whose second word is `mark` out of the list, if it
 /// is a candidate (an even word).
 #[inline(always)]
-pub(crate) fn forget(mark: usize) {
+pub(crate) fn forget(mark: u64) {
     if mark & 1 == 0 {
         forget_slow(mark);
     }
 }
 
 #[inline(never)]
-fn forget_slow(mark: usize) {
-    let i = (mark >> 1) - 1;
+fn forget_slow(mark: u64) {
+    let i = ((mark >> 1) - 1) as usize;
     let _ = STATE.try_with(|s| {
         let mut list = s.list.borrow_mut();
         let (addr, _) = list.swap_remove(i);
@@ -334,7 +334,7 @@ struct Node {
     kind: Kind,
     /// Its second word, which holds its place in the graph while the
     /// graph is built (see `add`).
-    word: usize,
+    word: u64,
     /// Its count less the references from within the graph.
     refs: isize,
     /// Referred to from outside the graph, or reachable from what is.
@@ -347,7 +347,7 @@ struct Node {
 /// A second word that is a node's place in the graph: odd, as 1 is, but
 /// never 1 (`NODE_TAG` in the low two bits, which 1 and a candidate's
 /// even mark do not have).
-const NODE_TAG: usize = 3;
+const NODE_TAG: u64 = 3;
 
 /// The node of the allocation at `addr`, added when new. While the graph
 /// is built, a node's second word is its place (`NODE_TAG`), the word it
@@ -363,7 +363,7 @@ fn add(addr: usize, kind: Kind, nodes: &mut Vec<Node>) -> u32 {
         return (w >> 2) as u32;
     }
     let k = nodes.len();
-    word.set((k << 2) | NODE_TAG);
+    word.set(((k as u64) << 2) | NODE_TAG);
     nodes.push(Node {
         addr,
         kind,

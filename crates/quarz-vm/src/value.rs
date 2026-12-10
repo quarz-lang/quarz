@@ -7,6 +7,7 @@
 
 #[cfg(target_family = "wasm")]
 use crate::natives::unix_wasm::{UnixListener, UnixStream};
+use crate::ptr64::Ptr64;
 use crate::rc::Rc;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -374,12 +375,12 @@ use std::mem::ManuallyDrop;
 pub struct FrameOf<S: ?Sized + FrameTail> {
     /// Where the slots live and how many there are, for compiled code
     /// (set by `bind` when the slots are created or moved).
-    pub slots_ptr: Cell<*const Value>,
+    pub slots_ptr: Ptr64<Cell<*const Value>>,
     pub nslots: Cell<u32>,
     /// How many slots follow the header (the tail's length).
     tail_len: u32,
     /// The parent frame's header, for compiled code (null at the top).
-    pub parent_ptr: Cell<*const u8>,
+    pub parent_ptr: Ptr64<Cell<*const u8>>,
     pub parent: Option<Rc<Frame>>,
     /// The slots once the frame grew past its tail, which then holds
     /// nothing (they were moved here). Boxed: one word in every frame
@@ -397,10 +398,7 @@ impl FrameTail for std::cell::UnsafeCell<[ManuallyDrop<Value>]> {}
 impl FrameTail for std::cell::UnsafeCell<[ManuallyDrop<Value>; 0]> {}
 
 // What compiled code reads (`gen.rs`'s frame access): the slot view at
-// 0, 8 and 16 of the frame.
-// Asserted on 64-bit targets only until the layouts are the same on
-// 32-bit ones (#1680); no compiled code runs on a 32-bit target before.
-#[cfg(target_pointer_width = "64")]
+// 0, 8 and 16 of the frame, on every target (#1680).
 const _: () = {
     assert!(std::mem::offset_of!(FrameHeader, slots_ptr) == 0);
     assert!(std::mem::offset_of!(FrameHeader, nslots) == 8);
@@ -485,10 +483,10 @@ impl Frame {
             for k in 0..n {
                 tail.add(k).write(slots.next().unwrap_or(Value::Nil));
             }
-            (&raw mut (*f).slots_ptr).write(Cell::new(tail));
+            (&raw mut (*f).slots_ptr).write(Ptr64(Cell::new(tail)));
             (&raw mut (*f).nslots).write(Cell::new(n as u32));
             (&raw mut (*f).tail_len).write(n as u32);
-            (&raw mut (*f).parent_ptr).write(Cell::new(parent_ptr));
+            (&raw mut (*f).parent_ptr).write(Ptr64(Cell::new(parent_ptr)));
             (&raw mut (*f).parent).write(parent);
             (&raw mut (*f).grown).write(std::cell::UnsafeCell::new(None));
             let rc = Rc::from_fresh(p);
@@ -592,11 +590,12 @@ pub type Fields = SmallVec<[Value; 4]>;
 /// or floats when every element is one (`Array[Int]`/`Array[Float]`
 /// usually are), or the references alone when every element is an object
 /// (an instance of a class, data type, variant or exception: a word each
-/// rather than a value's two). The layout is fixed (`repr(C, u8)`: the
-/// kind byte, then the vector at offset 8) so that compiled code reads
-/// elements directly.
+/// rather than a value's two). The layout is fixed (`repr(C, u64)`: the
+/// kind in the first byte, then the vector at offset 8, on every target:
+/// a 64-bit tag, which a 32-bit target's `Vec` does not align past, #1680)
+/// so that compiled code reads elements directly.
 #[derive(Clone, Debug)]
-#[repr(C, u8)]
+#[repr(C, u64)]
 pub enum ArrayData {
     Values(Vec<Value>),
     Ints(Vec<i64>),
@@ -866,7 +865,7 @@ pub const BOOL_MARK: u64 = 2;
 pub struct ObjectOf<F: ?Sized + FieldTail> {
     /// Where its fields are. First in the layout, right after the
     /// allocation's two counts (compiled code reads the offsets there).
-    pub layout: &'static FieldLayout,
+    pub layout: Ptr64<&'static FieldLayout>,
     /// `DEINITIALIZED`, `HAS_EXC` and `USABLE`.
     flags: std::sync::atomic::AtomicU32,
     pub class: ClassId,
@@ -951,7 +950,7 @@ impl FieldTail for std::cell::UnsafeCell<[u64; 0]> {}
 pub struct FieldLayout {
     /// Byte offsets from the start of the fields (first: compiled code
     /// reads them through `layout::FIELD_LAYOUT_OFFSETS`).
-    pub offsets: *const u32,
+    pub offsets: Ptr64<*const u32>,
     pub kinds: &'static [FieldKind],
     /// The byte offset of the pointer to what is kept aside, if any.
     pub aside: Option<u32>,
@@ -976,7 +975,7 @@ pub use quarz_ir::FieldKind;
 type Aside = Vec<(u32, Value)>;
 
 static NO_FIELDS: FieldLayout = FieldLayout {
-    offsets: std::ptr::null(),
+    offsets: Ptr64(std::ptr::null()),
     kinds: &[],
     aside: None,
     exc: None,
@@ -994,7 +993,7 @@ impl FieldLayout {
         let offsets: &'static [u32] = Box::leak(slots.offsets.clone().into_boxed_slice());
         let kinds: &'static [FieldKind] = Box::leak(slots.kinds.clone().into_boxed_slice());
         Box::leak(Box::new(FieldLayout {
-            offsets: offsets.as_ptr(),
+            offsets: Ptr64(offsets.as_ptr()),
             kinds,
             aside: slots.aside,
             exc: exc.then_some(slots.size),
@@ -1244,7 +1243,7 @@ unsafe fn check_taken_on_free(layout: &FieldLayout, base: *mut u8, addr: usize) 
 
 impl<F: ?Sized + FieldTail> Drop for ObjectOf<F> {
     fn drop(&mut self) {
-        let layout = self.layout;
+        let layout = *self.layout;
         // (A field `FieldTake` took is freed still taken: nothing wrote it
         // back, #704. Recorded only while the facts are checked, in a
         // build with `debug_assertions`: one relaxed load otherwise, and
@@ -1492,7 +1491,7 @@ impl Object {
             let p = std::ptr::slice_from_raw_parts_mut(mem as *mut u64, words)
                 as *mut crate::rc::Inner<Object>;
             let o = &raw mut (*p).value;
-            std::ptr::write(&raw mut (*o).layout, layout_of);
+            std::ptr::write(&raw mut (*o).layout, Ptr64(layout_of));
             std::ptr::write(&raw mut (*o).flags, std::sync::atomic::AtomicU32::new(0));
             std::ptr::write(&raw mut (*o).class, class);
             let base = mem.add(header.size());
@@ -1696,7 +1695,7 @@ impl Object {
                 FieldKind::Value => {
                     (*(self.base().add(self.layout.offset(i)) as *const Value)).clone()
                 }
-                _ => read_word(self.layout, self.base(), i, k),
+                _ => read_word(*self.layout, self.base(), i, k),
             })
         }
     }
@@ -1722,17 +1721,17 @@ impl Object {
             match k {
                 FieldKind::Value => Value::clone_into(slot, &*(at as *const Value)),
                 FieldKind::Int => match *(at as *const i64) {
-                    INT_MARK => slot.write(aside_get(self.layout, self.base(), i)),
+                    INT_MARK => slot.write(aside_get(*self.layout, self.base(), i)),
                     x => slot.write(Value::Int(x)),
                 },
                 FieldKind::Float => match *(at as *const u64) {
-                    FLOAT_MARK => slot.write(aside_get(self.layout, self.base(), i)),
+                    FLOAT_MARK => slot.write(aside_get(*self.layout, self.base(), i)),
                     bits => slot.write(Value::Float(f64::from_bits(bits))),
                 },
                 FieldKind::Bool => match *(at as *const u64) {
                     0 => slot.write(Value::Bool(false)),
                     1 => slot.write(Value::Bool(true)),
-                    _ => slot.write(aside_get(self.layout, self.base(), i)),
+                    _ => slot.write(aside_get(*self.layout, self.base(), i)),
                 },
             }
         }
@@ -1774,7 +1773,7 @@ impl Object {
                 let old = std::mem::replace(&mut *at, v);
                 drop(old);
             } else {
-                store_word(self.layout, base, i, k, v);
+                store_word(*self.layout, base, i, k, v);
             }
         }
     }
@@ -1785,7 +1784,7 @@ impl Object {
             return Value::Nil;
         }
         // SAFETY: a short write of field `i`.
-        unsafe { take_field_at(self.layout, self.base(), i) }
+        unsafe { take_field_at(*self.layout, self.base(), i) }
     }
 
     /// Field `i` in place, to change, when it is stored as a value.
@@ -3635,13 +3634,12 @@ impl Value {
 pub fn check_rc_layout() {
     let a: Rc<str> = Rc::from("layout");
     let value = Value::Str(a.clone());
-    // The payload's first word is the pointer `Rc` keeps: the allocation.
-    let strong_of = |v: &Value| -> usize {
-        // SAFETY: `Value` is `repr(u8)`: the tag, then the payload at the
-        // next word.
+    // The payload is the pointer `Rc` keeps, the allocation, at 8 on
+    // every target (read at the pointer's width, #1680).
+    let strong_of = |v: &Value| -> u64 {
+        // SAFETY: `Value` is `repr(u8)`: the tag, then the payload at 8.
         unsafe {
-            let words = v as *const Value as *const usize;
-            let allocation = *words.add(1) as *const usize;
+            let allocation = *(v as *const Value as *const u8).add(8).cast::<*const u64>();
             *allocation
         }
     };

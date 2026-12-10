@@ -2,6 +2,7 @@
 //! instructions. Compiled code (`quarz build`) shares the instruction
 //! semantics through `exec_inst`.
 
+use crate::ptr64::Ptr64;
 use crate::rc::Rc;
 use std::cell::{Cell, RefCell};
 
@@ -106,7 +107,8 @@ fn import_bodies(state: &SharedState, bodies: &Bodies) {
 }
 
 /// The context a function body runs in. `repr(C)`: compiled code builds
-/// and reads it by the offsets in `layout`.
+/// and reads it by the offsets in `layout`, the same on every target
+/// (pointers in `Ptr64` slots, `sp` a 64-bit word, #1680).
 #[repr(C)]
 pub struct Activation {
     pub fid: FuncId,
@@ -130,13 +132,13 @@ pub struct Activation {
     pub provided: u64,
     /// The parameter view: `nargs` values at `args_ptr` (in `args`, or in
     /// a compiled caller's argument area).
-    pub args_ptr: Cell<*const Value>,
+    pub args_ptr: Ptr64<Cell<*const Value>>,
     pub nargs: Cell<u32>,
     /// Where the activation lives: activations are built on the native
     /// stack (a local of the interpreter, or an area of a compiled
     /// caller's frame), so their addresses order them among the frames
     /// the native unwinder reports (see `Interp::capture_backtrace`).
-    pub sp: Cell<usize>,
+    pub sp: Cell<u64>,
     /// The frame is also visible to the native unwinder (a typed entry
     /// that materialized its activation): backtraces take it from there.
     pub native: Cell<bool>,
@@ -159,11 +161,11 @@ pub struct Activation {
 /// the block needs the general path. The block of an activation never
 /// changes, so a cached caller is always its block's.
 #[repr(transparent)]
-pub struct YieldCache(Cell<*mut BlockCaller>);
+pub struct YieldCache(Ptr64<Cell<*mut BlockCaller>>);
 
 impl Default for YieldCache {
     fn default() -> Self {
-        YieldCache(Cell::new(std::ptr::null_mut()))
+        YieldCache(Ptr64(Cell::new(std::ptr::null_mut())))
     }
 }
 
@@ -332,7 +334,7 @@ impl Interp {
             closure_tag: closure.tag,
             file,
             provided: (1u64 << nparams) - 1,
-            args_ptr: Cell::new(std::ptr::null()),
+            args_ptr: Ptr64(Cell::new(std::ptr::null())),
             nargs: Cell::new(0),
             yield_caller: Default::default(),
             sp: Cell::new(0),
@@ -804,15 +806,15 @@ impl Interp {
     /// Remove `act` from the call stack. Tasks interleave on one stack,
     /// so the entry is usually, but not always, the last one.
     pub(crate) fn pop_call_stack(&self, act: &Activation) {
-        let p = act as *const Activation;
-        let len = self.hot.stack_len.get();
+        let p = Ptr64(act as *const Activation);
+        let len = self.hot.stack_len.get() as usize;
         // SAFETY: `len` entries of the buffer are initialized.
         let stack = unsafe { std::slice::from_raw_parts_mut(self.hot.stack_ptr.get(), len) };
         if stack.last() == Some(&p) {
-            self.hot.stack_len.set(len - 1);
+            self.hot.stack_len.set(len as u64 - 1);
         } else if let Some(i) = stack.iter().rposition(|e| *e == p) {
             stack.copy_within(i + 1.., i);
-            self.hot.stack_len.set(len - 1);
+            self.hot.stack_len.set(len as u64 - 1);
         }
     }
 
@@ -820,23 +822,25 @@ impl Interp {
     /// inline when there is room).
     #[inline]
     pub fn push_call(&self, act: &Activation) {
-        act.sp.set(act as *const Activation as usize);
-        let act = act as *const Activation;
+        act.sp.set(act as *const Activation as usize as u64);
+        let act = Ptr64(act as *const Activation);
         let len = self.hot.stack_len.get();
         if len == self.hot.stack_cap.get() {
             self.grow_call_stack();
         }
         // SAFETY: `len < cap` now.
-        unsafe { *self.hot.stack_ptr.get().add(len) = act };
+        unsafe { *self.hot.stack_ptr.get().add(len as usize) = act };
         self.hot.stack_len.set(len + 1);
     }
 
     #[cold]
     fn grow_call_stack(&self) {
-        let len = self.hot.stack_len.get();
-        let cap = self.hot.stack_cap.get();
+        let len = self.hot.stack_len.get() as usize;
+        let cap = self.hot.stack_cap.get() as usize;
         let new_cap = (cap * 2).max(256);
-        let mut buf: Vec<*const Activation> = Vec::with_capacity(new_cap);
+        // (8-byte entries on every target: compiled code indexes the
+        // buffer at that stride, #1680.)
+        let mut buf: Vec<Ptr64<*const Activation>> = Vec::with_capacity(new_cap);
         // SAFETY: the old buffer holds `len` initialized entries.
         unsafe {
             buf.extend_from_slice(std::slice::from_raw_parts(self.hot.stack_ptr.get(), len));
@@ -847,13 +851,15 @@ impl Interp {
         }
         let mut buf = std::mem::ManuallyDrop::new(buf);
         self.hot.stack_ptr.set(buf.as_mut_ptr());
-        self.hot.stack_cap.set(new_cap);
+        self.hot.stack_cap.set(new_cap as u64);
     }
 
     /// The call stack, innermost last.
-    pub fn call_stack(&self) -> &[*const Activation] {
+    pub fn call_stack(&self) -> &[Ptr64<*const Activation>] {
         // SAFETY: `stack_len` entries of the buffer are initialized.
-        unsafe { std::slice::from_raw_parts(self.hot.stack_ptr.get(), self.hot.stack_len.get()) }
+        unsafe {
+            std::slice::from_raw_parts(self.hot.stack_ptr.get(), self.hot.stack_len.get() as usize)
+        }
     }
 
     /// Run the function's blocks from the entry to the end of the
@@ -1773,7 +1779,7 @@ impl Interp {
                     closure_tag: closure.tag,
                     file,
                     provided,
-                    args_ptr: Cell::new(std::ptr::null()),
+                    args_ptr: Ptr64(Cell::new(std::ptr::null())),
                     nargs: Cell::new(0),
                     yield_caller: Default::default(),
                     sp: Cell::new(0),
@@ -1827,7 +1833,7 @@ impl Interp {
             closure_tag: 0,
             file,
             provided: 0,
-            args_ptr: Cell::new(std::ptr::null()),
+            args_ptr: Ptr64(Cell::new(std::ptr::null())),
             nargs: Cell::new(0),
             yield_caller: Default::default(),
             sp: Cell::new(0),
@@ -1896,7 +1902,7 @@ impl Interp {
             closure_tag: 0,
             file,
             provided,
-            args_ptr: Cell::new(std::ptr::null()),
+            args_ptr: Ptr64(Cell::new(std::ptr::null())),
             nargs: Cell::new(0),
             yield_caller: Default::default(),
             sp: Cell::new(0),
@@ -1966,7 +1972,7 @@ impl Interp {
             closure_tag: 0,
             file,
             provided: 0,
-            args_ptr: Cell::new(std::ptr::null()),
+            args_ptr: Ptr64(Cell::new(std::ptr::null())),
             nargs: Cell::new(0),
             yield_caller: Default::default(),
             sp: Cell::new(0),

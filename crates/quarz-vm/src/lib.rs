@@ -26,6 +26,7 @@ pub mod native_bt;
 pub mod native_ext;
 pub mod natives;
 pub mod ops;
+pub mod ptr64;
 pub mod rc;
 pub mod reflect;
 pub mod sched;

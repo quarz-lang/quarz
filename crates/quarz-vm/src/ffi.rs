@@ -223,7 +223,10 @@ pub unsafe extern "C" fn qz_enter(
     write(addr_of_mut!((*buf).closure_tag), 0);
     write(addr_of_mut!((*buf).file), file);
     write(addr_of_mut!((*buf).provided), provided);
-    write(addr_of_mut!((*buf).args_ptr), std::cell::Cell::new(args));
+    write(
+        addr_of_mut!((*buf).args_ptr),
+        crate::ptr64::Ptr64(std::cell::Cell::new(args)),
+    );
     write(addr_of_mut!((*buf).nargs), std::cell::Cell::new(nargs));
     write(addr_of_mut!((*buf).yield_caller), Default::default());
     write(addr_of_mut!((*buf).sp), std::cell::Cell::new(0));
@@ -1344,11 +1347,12 @@ pub unsafe extern "C" fn qz_take_reg(regs: *mut Value, r: u32, out: *mut Value) 
 }
 
 /// A cog's native code linked into a program: its name and its init
-/// (`qz_cog_init_<cog>`), as `@qz_cogs` lists them (#677).
+/// (`qz_cog_init_<cog>`), as `@qz_cogs` lists them (#677). The length is
+/// a 64-bit word on every target, as the generator emits it (#1680).
 #[repr(C)]
 pub struct CogInit {
     name: *const u8,
-    len: usize,
+    len: u64,
     init: quarz_ext::sys::QzInit,
 }
 
@@ -1357,21 +1361,25 @@ pub struct CogInit {
 /// machine-code bodies by function id, `cogs` the inits of the cogs'
 /// native code it was linked with. Returns the exit code.
 ///
+/// The lengths and counts are 64-bit on every target, as the generator
+/// declares them (`QZ_MAIN_PARAMS`); the tables of pointers are the
+/// target's pointers (#1680).
+///
 /// # Safety
 /// The pointers must describe valid data produced by `quarz build`,
 /// which lives as long as the process (`methods` is decoded lazily).
 #[no_mangle]
 pub unsafe extern "C" fn qz_main(
     blob: *const u8,
-    len: usize,
+    len: u64,
     methods: *const u8,
-    methods_len: usize,
+    methods_len: u64,
     table: *const Option<CompiledFn>,
-    n: usize,
+    n: u64,
     natives: *const usize,
-    natives_len: *const usize,
+    natives_len: *const u64,
     cogs: *const CogInit,
-    n_cogs: usize,
+    n_cogs: u64,
     argc: i32,
     argv: *const *const c_char,
     layout_sig: u64,
@@ -1379,7 +1387,7 @@ pub unsafe extern "C" fn qz_main(
     flags: u64,
 ) -> i32 {
     crate::natives::signal::ignore_sigpipe();
-    let bytes = std::slice::from_raw_parts(blob, len);
+    let bytes = std::slice::from_raw_parts(blob, len as usize);
     // What start-up builds lives as long as the program (see `alloc`).
     #[cfg(feature = "mimalloc")]
     crate::alloc::startup_begin();
@@ -1390,7 +1398,7 @@ pub unsafe extern "C" fn qz_main(
             return 70;
         }
     };
-    let table = std::slice::from_raw_parts(table, n);
+    let table = std::slice::from_raw_parts(table, n as usize);
     let mut args: Vec<String> = Vec::new();
     for i in 1..argc.max(0) as usize {
         let p = *argv.add(i);
@@ -1415,10 +1423,10 @@ pub unsafe extern "C" fn qz_main(
     let cogs = if n_cogs == 0 {
         &[][..]
     } else {
-        std::slice::from_raw_parts(cogs, n_cogs)
+        std::slice::from_raw_parts(cogs, n_cogs as usize)
     };
     for c in cogs {
-        let name = String::from_utf8_lossy(std::slice::from_raw_parts(c.name, c.len));
+        let name = String::from_utf8_lossy(std::slice::from_raw_parts(c.name, c.len as usize));
         let where_ = format!("the native code of cog `{name}`");
         if let Err(e) = crate::native_ext::register(&name, c.init, &where_) {
             eprintln!("quarz: {e}");
@@ -1432,12 +1440,15 @@ pub unsafe extern "C" fn qz_main(
     // The program's methods, decoded when first needed.
     // The program's tables of natives, one after another (their lengths
     // at `natives_len`).
-    let lens = std::slice::from_raw_parts(natives_len, 3);
+    let lens: Vec<usize> = std::slice::from_raw_parts(natives_len, 3)
+        .iter()
+        .map(|&l| l as usize)
+        .collect();
     let plain = std::slice::from_raw_parts(natives, lens[0]);
     let fast = std::slice::from_raw_parts(natives.add(lens[0]), lens[1]);
     let owned = std::slice::from_raw_parts(natives.add(lens[0] + lens[1]), lens[2]);
     let lazy = match crate::methods::Lazy::new(
-        std::slice::from_raw_parts(methods, methods_len),
+        std::slice::from_raw_parts(methods, methods_len as usize),
         [plain, fast, owned],
     ) {
         Ok(l) => std::sync::Arc::new(l),
