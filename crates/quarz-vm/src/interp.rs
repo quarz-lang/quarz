@@ -509,6 +509,49 @@ const _: () = {
     shareable::<Global>();
 };
 
+/// A test device of the wasm runtime, with the `test-hooks` feature only
+/// (which CI's wasm runtime build turns on: the wasm smoke links a release
+/// build, and a module that ships has no such device):
+/// `QUARZ_TEST_PANIC_AT_END` set makes a program panic at its end, before
+/// its output is flushed, so that a test sees the panic hook flush it
+/// (`flush_on_panic`). Elsewhere, none.
+fn panic_at_end_for_test() {
+    #[cfg(all(target_family = "wasm", feature = "test-hooks"))]
+    if std::env::var_os("QUARZ_TEST_PANIC_AT_END").is_some() {
+        panic!("QUARZ_TEST_PANIC_AT_END");
+    }
+}
+
+/// The program whose output a panic flushes on wasm (#1708).
+#[cfg(target_family = "wasm")]
+static PANIC_FLUSH: std::sync::Mutex<std::sync::Weak<Global>> =
+    std::sync::Mutex::new(std::sync::Weak::new());
+
+/// On wasm a panic ends the instance (`unreachable`) without the flush a
+/// program's end or an uncaught exception makes, so what the program
+/// printed before it was lost, and with it where it trapped (#1708). A
+/// panic hook, installed once, flushes `global`'s output (the program
+/// made last), then prints the panic as before. It does not wait for the
+/// output's lock: a panic while it was held leaves that output as it is.
+#[cfg(target_family = "wasm")]
+fn flush_on_panic(global: &std::sync::Arc<Global>) {
+    use std::io::Write;
+    static HOOK: std::sync::Once = std::sync::Once::new();
+    *lock(&PANIC_FLUSH) = std::sync::Arc::downgrade(global);
+    HOOK.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let global = PANIC_FLUSH.try_lock().ok().and_then(|g| g.upgrade());
+            if let Some(global) = global {
+                if let Ok(mut out) = global.stdout.try_lock() {
+                    let _ = out.flush();
+                }
+            }
+            previous(info);
+        }));
+    });
+}
+
 impl Global {
     pub fn new(out: Box<dyn std::io::Write + Send>, threads: usize) -> Global {
         Global {
@@ -624,6 +667,8 @@ impl SharedState {
     /// State for a program whose tasks run on `threads` workers.
     pub fn with_threads(out: Box<dyn std::io::Write + Send>, threads: usize) -> SharedState {
         let global = std::sync::Arc::new(Global::new(out, threads));
+        #[cfg(target_family = "wasm")]
+        flush_on_panic(&global);
         let sched = Scheduler::new(0, global.workers.clone());
         SharedState::with_scheduler(global, 0, sched)
     }
@@ -1586,6 +1631,7 @@ impl Interp {
         // The other workers stop with the main program.
         self.global.workers.stop();
         let code = self.run_at_exit(code);
+        panic_at_end_for_test();
         self.flush();
         self.count_copies();
         code

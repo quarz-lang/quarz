@@ -11,7 +11,10 @@
 # with its `.out`, which the VM's output matches: the test binaries
 # check it for the fixtures (tests/builtins.rs, tests/threads.rs), and
 # this script for the cog's application, which it also runs with
-# `quarz run` against the same file. Needs wasi-sdk
+# `quarz run` against the same file; tests/wasm's fixtures are wasm
+# only, their `.out` what this target prints. The panic test of
+# tests/wasm/panic_flush.qz needs the runtime built with quarz-vm's
+# `test-hooks` feature, as CI's wasm job builds it. Needs wasi-sdk
 # (WASI_SDK_PATH), Binaryen's wasm-opt, wasmtime, git, Node (23.5 or
 # later, for its module hooks) and the runtime built for the target
 # (`cargo build --release -p quarz-vm --target wasm32-wasip1
@@ -40,8 +43,8 @@ check() { # name, how it ran, exit code, expected output, expected exit code
 # its own: its build's files are named after it), how it runs
 # (wasmtime or --js), source (a file, or empty for the application in
 # the directory given next), directory, expected output, expected exit
-# code.
-add() { printf '%s|%s|%s|%s|%s|%s\n' "$@" >> "$out/specs"; }
+# code, a variable `NAME=VALUE` for the program or nothing.
+add() { printf '%s|%s|%s|%s|%s|%s|%s\n' "$1" "$2" "$3" "$4" "$5" "$6" "${7:-}" >> "$out/specs"; }
 : > "$out/specs"
 for f in "$tests"/fixtures/wasm_*.qz "$tests"/threads/channels.qz; do
   b=$(basename "$f" .qz)
@@ -50,10 +53,10 @@ for f in "$tests"/fixtures/wasm_*.qz "$tests"/threads/channels.qz; do
 done
 list=$root/tools/wasm-fixtures.txt
 [ -f "$list" ] || { echo "FAIL: no $list"; exit 1; }
-while read -r path code; do
+while read -r path code env; do
   case $path in '' | '#'*) continue ;; esac
   f=$tests/$path
-  add "$(basename "$f" .qz)" wasmtime "$f" "$root" "${f%.qz}.out" "${code:-0}"
+  add "$(basename "$f" .qz)" wasmtime "$f" "$root" "${f%.qz}.out" "${code:-0}" "$env"
 done < "$list"
 # The cog: ../greet as a tagged git repository, the application
 # depending on it by that tag.
@@ -78,7 +81,7 @@ build() { # name, how, source, directory
 }
 par=$(nproc 2> /dev/null || echo 2)
 started=$SECONDS
-while IFS='|' read -r name how src dir _ _; do
+while IFS='|' read -r name how src dir _ _ _; do
   while [ "$(jobs -rp | wc -l)" -ge "$par" ]; do wait -n; done
   build "$name" "$how" "$src" "$dir" &
 done < "$out/specs"
@@ -87,7 +90,7 @@ echo "wasm-build-smoke: built $(wc -l < "$out/specs") programs, $par at a time, 
 
 # Run them, one at a time, with no standard input (the specs stay on
 # descriptor 3).
-while IFS='|' read -r name how _ _ expected code <&3; do
+while IFS='|' read -r name how _ _ expected code env <&3; do
   if [ "$(cat "$out/$name.rc" 2> /dev/null)" != 0 ]; then
     fail=$((fail + 1))
     echo "FAIL $name ($how): the build failed"
@@ -95,7 +98,7 @@ while IFS='|' read -r name how _ _ expected code <&3; do
     continue
   fi
   if [ "$how" = wasmtime ]; then
-    wasmtime run -W max-wasm-stack=4194304 "$out/$name.wasm" < /dev/null 3<&- > "$out/got" 2> "$out/err"
+    wasmtime run -W max-wasm-stack=4194304 ${env:+--env "$env"} "$out/$name.wasm" < /dev/null 3<&- > "$out/got" 2> "$out/err"
   else
     node "$root/tools/wasm-node.mjs" "$out/$name.mjs" < /dev/null 3<&- > "$out/got" 2> "$out/err"
   fi

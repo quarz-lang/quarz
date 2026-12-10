@@ -2,7 +2,9 @@
 # runs under wasmtime, against their `.out` (#1680 step 4): one or two
 # per area, within the wasm job's time. Paths from
 # crates/quarz-cli/tests/, each followed by the exit code expected when
-# it is not 0.
+# it is not 0, then by one variable `NAME=VALUE` to give the program when
+# it needs one. Those under wasm/ are wasm only: their `.out` is what
+# this target prints (natively they answer otherwise).
 #
 # Left out for the job's time (#1709), each area covered by a listed
 # one: builtins/for_loops (control_flow, rescue_flows),
@@ -27,3 +29,5 @@ fixtures/deep_values.qz
 fixtures/builtins/hash_keys.qz
 fixtures/builtins/collections.qz
 fixtures/builtins/numbers.qz
+wasm/unsupported.qz
+wasm/panic_flush.qz 134 QUARZ_TEST_PANIC_AT_END=1

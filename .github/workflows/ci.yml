@@ -284,7 +284,7 @@ jobs:
         # (quarz-cli's integration tests are native only: its library and
         # binary are linted for wasm.)
         run: |
-          cargo clippy -p quarz-vm -p quarz-wasm-harness --all-targets --no-default-features --features quarz-vm/crypto --target wasm32-wasip1 -- -D warnings
+          cargo clippy -p quarz-vm -p quarz-wasm-harness --all-targets --no-default-features --features quarz-vm/crypto,quarz-vm/test-hooks --target wasm32-wasip1 -- -D warnings
           cargo clippy -p quarz-cli --lib --bins --no-default-features --features crypto --target wasm32-wasip1 -- -D warnings
       - name: Harness
         run: cargo run --release -p quarz-wasm-harness --target wasm32-wasip1
@@ -297,9 +297,11 @@ jobs:
           node-version: "24"
       - name: Compiled programs
         # (`quarz build --target wasm32-wasip1`, #1680: the host's `quarz`
-        # and the runtime built for the target; with `--js`, on Node.)
+        # and the runtime built for the target; with `--js`, on Node. The
+        # runtime has `test-hooks` here only, for the smoke's panic test,
+        # #1708: no module that ships has it.)
         run: |
-          cargo build --release -p quarz-vm --no-default-features --features crypto --target wasm32-wasip1
+          cargo build --release -p quarz-vm --no-default-features --features crypto,test-hooks --target wasm32-wasip1
           cargo build -p quarz-cli
           tools/wasm-build-smoke.sh target/debug/quarz
 

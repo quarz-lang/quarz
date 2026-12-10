@@ -78,6 +78,10 @@ tls = ["dep:rustls", "dep:rustls-native-certs", "dep:openssl-probe", "dep:rcgen"
 # RSA, AES-GCM, argon2id, random bytes and comparison in constant time
 # (`std/crypto.qz`): without it, they raise.
 crypto = ["dep:rsa", "dep:rand", "dep:pem-rfc7468", "dep:aes-gcm", "dep:getrandom", "dep:argon2", "dep:zeroize", "dep:subtle"]
+# Test devices that a release build may need for its own tests, off in
+# every build that ships: on wasm, `QUARZ_TEST_PANIC_AT_END` (interp.rs).
+# Only CI's wasm runtime build turns it on, for tools/wasm-build-smoke.sh.
+test-hooks = []
 
 # Task switching (`coro.rs`): corosensei natively; on wasm, Asyncify
 # (no dependency; `build.rs` assembles `src/wasm_sp.s` there).
