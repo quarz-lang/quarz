@@ -1603,6 +1603,13 @@ pub struct Checker {
     repl_env: Option<Env>,
     /// Methods currently being checked (to detect inference cycles).
     in_progress: Vec<MethodId>,
+    /// The constants whose own check (`const_type`) reported an error, in
+    /// the order checked: a compile-time run that reaches one is refused
+    /// (`StaticHost::consts_with_errors`), whenever it was checked, #1480.
+    /// (One read by another constant's initializer makes that one's check
+    /// report it too, so both are here; a run reaching the outer reaches
+    /// the inner through its initializer anyway.)
+    consts_with_errors: Vec<ConstId>,
     /// While re-checking an implicit-self call on an enclosing `self`: that
     /// call (its arguments are other calls, which fall through as any,
     /// #336).
@@ -1851,6 +1858,7 @@ impl Checker {
             temp_stmts: Vec::new(),
             repl_env: None,
             in_progress: Vec::new(),
+            consts_with_errors: Vec::new(),
             in_outer_self: None,
             outer_recheck: None,
             self_uses: Vec::new(),
@@ -5467,6 +5475,7 @@ impl Checker {
             return Type::Nothing;
         };
         let body_mark = self.lazy_body_mark();
+        let errors_before = self.error_mark();
         self.world.consts[cid as usize].checking = true;
         let scope = TypeScope {
             namespace: info.owner,
@@ -5523,6 +5532,9 @@ impl Checker {
         self.world.consts[cid as usize].ty = Some(t.clone());
         self.world.consts[cid as usize].checking = false;
         self.keep_lazy_body(body_mark);
+        if self.errors_since(&errors_before) {
+            self.consts_with_errors.push(cid);
+        }
         t
     }
 
@@ -25734,6 +25746,9 @@ impl crate::StaticHost for Checker {
     }
     fn new_errors(&self, mark: &ErrorMark) -> Vec<(u32, Diagnostic)> {
         Checker::new_errors(self, mark)
+    }
+    fn consts_with_errors(&self) -> &[ConstId] {
+        &self.consts_with_errors
     }
     fn pending_statements(&self) -> Vec<usize> {
         (0..self.world.static_stmts.len())

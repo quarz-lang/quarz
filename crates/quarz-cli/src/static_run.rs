@@ -1857,6 +1857,11 @@ impl Runner {
             let world = round.delta.world;
             Interp::load_functions(&state, round.delta.base, round.delta.functions);
             self.world = Some(world);
+            // (The constants checked with errors before this round, by an
+            // earlier group's check or another statement's: reaching one
+            // refuses the run as one checked now does, #1480.)
+            self.bad_consts
+                .extend(host.consts_with_errors().iter().copied());
             if round.unchecked.is_empty() && round.unchecked_consts.is_empty() {
                 return round.stmt_func;
             }

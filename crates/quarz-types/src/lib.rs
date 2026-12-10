@@ -885,6 +885,10 @@ pub trait StaticHost {
     fn errors_since(&self, mark: &ErrorMark) -> bool;
     /// The errors reported since `mark`, with their files.
     fn new_errors(&self, mark: &ErrorMark) -> Vec<(u32, Diagnostic)>;
+    /// The constants whose own check reported an error, whenever it ran:
+    /// before this run's round too, by an earlier group (#1480). A run
+    /// that reaches one is refused, as one the round checks with errors.
+    fn consts_with_errors(&self) -> &[ConstId];
     /// The `static` statements still to run (`World::static_stmts`
     /// indices), the running one included: the lowering reaches the
     /// methods of their classes, and of the classes under them, only

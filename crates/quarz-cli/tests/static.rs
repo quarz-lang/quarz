@@ -1198,6 +1198,62 @@ fn a_method_with_errors_does_not_run_through_the_runtime() {
     assert_eq!(out, "\"fine [1, 3] {1 => 2}\"\n");
 }
 
+/// A constant whose own check reported an error before the statement's
+/// round, by an earlier file's check, is not evaluated by the run: the
+/// statement is refused, reached directly, through a method, through
+/// another constant's initializer or through a call by name (an
+/// interpolation's `to_s`), as one the round checks with errors is. Main
+/// gave "internal error: QIR fact violated" (#1480). One no statement
+/// reaches is reported, and the statement runs. Each case gives the same
+/// output with the cache cold and warm.
+#[test]
+fn a_constant_checked_with_errors_earlier_is_not_evaluated() {
+    // (`Shown#to_s` and `Gen.read` read `R`: every case but the last
+    // has them, and a `puts` there may reach `Shown#to_s` by name.)
+    let lib = |reach: &str, extra: &str, readers: bool| {
+        let readers = if readers {
+            "class Shown\n  def initialize; end\n  override def to_s -> String = \"#{R}\"\nend\n"
+        } else {
+            ""
+        };
+        format!(
+            "def nn -> Int? = nil\n{readers}class Gen\n  def self.read -> Int = {}\n  static def self.mk -> Void\n    {reach}\n  end\nend\nR = nn() + 1\n{extra}",
+            if readers.is_empty() { "1" } else { "R" }
+        )
+    };
+    let refused = "error: `mk` did not run: it reaches `R`, which has errors (reported above)";
+    for (name, reach, extra, want) in [
+        ("direct", "x = R", "", refused),
+        ("method", "x = Gen.read", "", refused),
+        ("constant", "x = S", "S = [R, 2]\n", refused),
+        ("by_name", "puts Shown.new", "", refused),
+        ("unreached", "puts \"ran\"", "", "ran\n"),
+    ] {
+        let d = dir();
+        write(&d.0, "lib.qz", &lib(reach, extra, name != "unreached"));
+        let app = write(
+            &d.0,
+            "app.qz",
+            "require_relative \"lib\"\nclass Use < Gen\n  mk\nend\n",
+        );
+        let cache = d.0.join("cache");
+        let env = [("QUARZ_CACHE_DIR", cache.to_str().unwrap())];
+        let mut seen = Vec::new();
+        for run in ["cold", "warm"] {
+            let (ok, _, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &env);
+            assert!(!ok, "{name} {run}: {err}");
+            assert!(
+                err.contains("error: undefined method `+` for Nil"),
+                "{name} {run}: {err}"
+            );
+            assert!(err.contains(want), "{name} {run}: {err}");
+            assert!(!err.contains("internal error"), "{name} {run}: {err}");
+            seen.push(err);
+        }
+        assert_eq!(seen[0], seen[1], "{name}: cold and warm differ");
+    }
+}
+
 /// The refusals of a compile-time run (a native acting on the outside
 /// world, reached at run time; a method with no body yet; the time
 /// limit) raise `Meta::CompileTimeError`, a direct subclass of
