@@ -161,10 +161,55 @@ mod wasm {
 
     type Body<R> = Box<dyn FnOnce(&Suspender, ()) -> R>;
 
+    /// Memory that nothing reads before writing it, allocated without
+    /// being cleared (#1713): a task's shadow-stack area (a stack, which
+    /// no Rust code reads but for the canary at its low end, written at
+    /// once; what the task's compiled frames may copy unwritten is some
+    /// byte of linear memory, as a reused native stack's is) and its
+    /// Asyncify buffer (Asyncify writes the saved locals when it unwinds,
+    /// before the rewind reads them, between `current` and `end`).
+    /// Clearing them touched every page, about 520 KB resident a task.
+    struct Raw {
+        ptr: std::ptr::NonNull<u8>,
+        len: usize,
+    }
+
+    impl Raw {
+        /// Aligned for the stack (16 bytes, the stack pointer's).
+        const ALIGN: usize = 16;
+
+        fn new(len: usize) -> Self {
+            let layout = std::alloc::Layout::from_size_align(len, Self::ALIGN)
+                .expect("a task's area is a valid layout");
+            assert!(len > 0);
+            // SAFETY: the layout's size is not zero.
+            let ptr = unsafe { std::alloc::alloc(layout) };
+            let ptr = std::ptr::NonNull::new(ptr)
+                .unwrap_or_else(|| std::alloc::handle_alloc_error(layout));
+            Raw { ptr, len }
+        }
+
+        fn start(&self) -> usize {
+            self.ptr.as_ptr() as usize
+        }
+    }
+
+    impl Drop for Raw {
+        fn drop(&mut self) {
+            // SAFETY: allocated by `Raw::new` with this layout, freed once.
+            unsafe {
+                std::alloc::dealloc(
+                    self.ptr.as_ptr(),
+                    std::alloc::Layout::from_size_align_unchecked(self.len, Self::ALIGN),
+                )
+            }
+        }
+    }
+
     struct Inner<R> {
         data: Box<Data>,
-        buf: Vec<u8>,
-        area: Vec<u8>,
+        buf: Raw,
+        area: Raw,
         /// The shadow stack pointer where the task suspended.
         sp: usize,
         started: bool,
@@ -196,13 +241,16 @@ mod wasm {
             let area = area_size(stack_size);
             let mut data = Box::new(Data { current: 0, end: 0 });
             let data_ptr: *mut Data = &mut *data;
-            let mut area = vec![0u8; area];
-            area[..CANARY.len()].copy_from_slice(&CANARY);
+            let area = Raw::new(area);
+            // SAFETY: the area holds more than the canary (64 KiB at least).
+            unsafe {
+                std::ptr::copy_nonoverlapping(CANARY.as_ptr(), area.ptr.as_ptr(), CANARY.len())
+            };
             Coro(Box::new(Inner {
                 data,
                 // The saved locals of the task's wasm frames: as large as
                 // its area (to settle by measurement).
-                buf: vec![0; area.len()],
+                buf: Raw::new(area.len),
                 area,
                 sp: 0,
                 started: false,
@@ -237,9 +285,9 @@ mod wasm {
                 assert!(!i.done, "a finished coroutine resumed");
                 if !i.started {
                     i.started = true;
-                    i.data.current = i.buf.as_mut_ptr() as usize;
-                    i.data.end = i.data.current + i.buf.len();
-                    quarz_sp_set((i.area.as_mut_ptr() as usize + i.area.len()) & !15);
+                    i.data.current = i.buf.start();
+                    i.data.end = i.data.current + i.buf.len;
+                    quarz_sp_set((i.area.start() + i.area.len) & !15);
                 } else {
                     // The buffer as the unwind left it.
                     quarz_sp_set(i.sp);
@@ -272,8 +320,11 @@ mod wasm {
     /// of one that skipped over it.)
     const CANARY: [u8; 64] = [0xA5; 64];
 
-    fn check_canary(area: &[u8]) {
-        if area[..CANARY.len()] != CANARY {
+    fn check_canary(area: &Raw) {
+        // SAFETY: the first bytes were written with the canary when the
+        // area was made (and only ever overwritten since), within it.
+        let head = unsafe { std::slice::from_raw_parts(area.ptr.as_ptr(), CANARY.len()) };
+        if head != CANARY {
             eprintln!("quarz: a task overflowed its stack area (wasm); aborting");
             std::process::abort();
         }
