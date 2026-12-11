@@ -424,6 +424,7 @@ op_entry!(
         if let Some(c) = kept {
             std::mem::forget(c);
             let key = rt.program.method(method).native_key.clone().unwrap_or_default();
+            crate::interp::flush_registered_output();
             eprintln!(
                 "internal error: `{key}` kept the block it is registered to call only during the call (#1233); please report"
             );

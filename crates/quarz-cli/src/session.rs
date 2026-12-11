@@ -105,7 +105,7 @@ impl Repl {
                 .collect::<Vec<_>>()
         })?;
         let mut state = SharedState::new(out);
-        state.flush_on_panic();
+        state.register_output();
         state.repl_frame = Some(Frame::new(16, None));
         let files = vec![prelude_file.clone(), SourceFile::new("<repl>", "")];
         Ok(Repl {
