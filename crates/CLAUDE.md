@@ -40,10 +40,11 @@ to every change here).
   first key (`fast!`, `owned!`), and a compiled program's table lists
   only those its methods use. A compiled program takes the symbols from
   the host build: a native the wasm runtime is not built with is a stub
-  there under the same symbols, raising `NotImplementedError`
-  (`tools/wasm-native-symbols.sh`, in CI, #1712). Register a key once (a second one
-  is a duplicate symbol), and build the full registries
-  (`natives::all`) only through the installed interpreter.
+  there, made with the same macro (so with the same symbols), raising
+  `NotImplementedError` (`tools/wasm-native-symbols.sh`, in CI, #1712).
+  Register a key once (a second one is a duplicate symbol), and build
+  the full registries (`natives::all`) only through the installed
+  interpreter.
 - `quarz_ir::shake` keeps a method found by name only when its owner
   can have values. A native must declare, in its result or block type,
   every class whose values it makes (beyond the literals' classes and

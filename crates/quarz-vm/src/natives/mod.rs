@@ -13,6 +13,19 @@ use smallvec::smallvec;
 /// to the natives it uses by these names (see `quarz_aot`), so that the
 /// linker leaves out the others.
 macro_rules! native {
+    // One key: one function.
+    ($m:expr, [$key:literal $(,)?], $f:expr $(,)?) => {{
+        #[export_name = concat!("qzn.", $key)]
+        fn native(
+            i: &crate::interp::Interp,
+            r: &crate::value::Value,
+            a: crate::interp::Args,
+        ) -> crate::interp::EvalResult {
+            let f: crate::interp::NativeFn = $f;
+            crate::natives::keys_raised(f(i, r, a))
+        }
+        $m.add(&[$key], native, concat!("qzn.", $key));
+    }};
     // Several keys, one body: a symbol per key (`qzn.KEY`), each calling
     // the body, so that a key's symbol does not depend on which keys a
     // line groups. The groups differ between builds (a target's stubs, a

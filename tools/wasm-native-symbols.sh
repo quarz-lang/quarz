@@ -14,10 +14,16 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 nm=${WASI_SDK_PATH:-/opt/wasi-sdk}/bin/llvm-nm
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-(cd "$root" && cargo run -q -p quarz-vm --example native_symbols) > "$out/host" || {
+# (For the host: without a target from the environment, which would list
+# that target's symbols. The repository's .cargo/config.toml sets none.)
+(cd "$root" && env -u CARGO_BUILD_TARGET cargo run -q -p quarz-vm --example native_symbols) > "$out/host" || {
   echo "FAIL: listing the host's native symbols"
   exit 1
 }
+if [ ! -s "$out/host" ]; then
+  echo "FAIL: no native symbols listed for the host"
+  exit 1
+fi
 "$nm" --defined-only -j "$lib" 2> "$out/nm.err" | grep -E '^qz(n|f|fc|o)\.' | LC_ALL=C sort -u > "$out/wasm"
 if [ ! -s "$out/wasm" ]; then
   echo "FAIL: no native symbols in $lib"
