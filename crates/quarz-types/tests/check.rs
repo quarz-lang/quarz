@@ -9904,6 +9904,106 @@ fn calls_a_class_test_cannot_choose_are_errors() {
     ok("module M\nend\nclass A\n  include M\nend\nextension A\n  def ext -> String = \"A\"\nend\nextension M\n  def ext -> String = \"M\"\nend\ndef pk(i: Int) -> A | M = A.new\nputs pk(1).ext");
 }
 
+/// #1674: one rule for the three run-time tables, `entries_clash`, matrix
+/// `bare_call_tables`. Each shape is checked as a call's table (`v.tj`),
+/// an interpolation's `to_s` (`"#{v}"`) and `!`'s (`!v`), in both orders
+/// of the union, written directly and through a block checked once per
+/// type (where `!`'s own table is written: directly, a union whose
+/// members all answer `!` is the call's table). The verdict is the rule's:
+/// (i) one class with two methods, (ii) a module beside an unrelated
+/// member or `Object` with an extension's method: refused for the three;
+/// (iii) a class object's entry at `Class` beside an ancestor of it:
+/// refused for an interpolation and, in a block, `!` (their tables key
+/// class objects at `Class`), accepted for a call (which tells them
+/// apart; `!` written directly is one). A module and an unrelated class
+/// with their own methods: accepted. Skipped: the interpolation's arm of
+/// (ii) with no extension (#1674's (A)), which needs a module's `to_s`
+/// that only an extension's `include` brings beside an unrelated module
+/// member (none built); another cog (the same tables); the compiled
+/// backend (the checker's tables, the lowering unchanged); a type
+/// parameter's `!` entry, keyed apart (#1746); members answering `!` by
+/// the built-in negation (#1344's test, `check_table_tests`).
+#[test]
+fn bare_call_tables_matrix() {
+    let bx = "class Box[T]\n  var @v: T\n  def initialize(@v: T); end\n  def each(&blk: (T) -> Void) -> Void\n    blk.call(@v)\n    nil\n  end\nend\n";
+    // (name, how it is declared, the use, the result type)
+    let tables = [
+        ("tj", "def tj -> String", "v.tj", "String"),
+        ("to_s", "def to_s -> String", "\"#{v}\"", "String"),
+        ("!", "def ! -> Bool", "!v", "Bool"),
+    ];
+    for (k, (name, decl, form, ret)) in tables.iter().enumerate() {
+        let val = if *ret == "Bool" { "true" } else { "\"x\"" };
+        let own = if *name == "to_s" {
+            format!("override {decl} = {val}")
+        } else {
+            format!("{decl} = {val}")
+        };
+        let refused = format!("cannot tell at run time which `{name}`");
+        let check = |prelude: &str,
+                     direct: &[&str],
+                     members: (&str, &str),
+                     refuse: (bool, bool)| {
+            for u in direct {
+                let src = format!("{prelude}def f{u} -> {ret} = {form}\n");
+                if refuse.0 {
+                    err(&src, &refused)
+                } else {
+                    ok(&src)
+                }
+            }
+            let (a, b) = members;
+            for (x, y) in [(a, b), (b, a)] {
+                let src = format!("{prelude}{bx}def f(w: Box[{x}] | Box[{y}]) -> Void\n  w.each {{ |v| r = {form} }}\nend\n");
+                if refuse.1 {
+                    err(&src, &refused)
+                } else {
+                    ok(&src)
+                }
+            }
+        };
+        // (i) One class, two methods: `D[Int]` beside `D[String]`, one by
+        // a conditional extension.
+        check(
+            &format!("class D[T]\n  @v: T\n  def initialize(@v: T); end\n  {own}\nend\nextension D[T <: Int]\n  {decl} = {val}\nend\n"),
+            &["(v: D[Int] | D[String])", "(v: D[String] | D[Int])"],
+            ("D[Int]", "D[String]"),
+            (true, true),
+        );
+        // (ii) A module beside `Object`, an extension's on each side.
+        check(
+            &format!("module M[X]\n  abstract def x -> X\nend\nextension Object\n  {decl} = {val}\nend\nextension M[X <: String]\n  {decl} = {val}\nend\n"),
+            &["[A](v: A | M[String])", "[A](v: M[String] | A)"],
+            ("Object", "M[String]"),
+            (true, true),
+        );
+        // (ii) A module beside an unrelated class, the module's method an
+        // extension's.
+        check(
+            &format!("module N\nend\nclass C\n  include N\n  def initialize; end\nend\nclass E\n  def initialize; end\n  {own}\nend\nextension N\n  {decl} = {val}\nend\n"),
+            &["(v: E | N)", "(v: N | E)"],
+            ("E", "N"),
+            (true, true),
+        );
+        // (iii) A class object beside `Object` (an unbounded parameter's
+        // key), with an extension's class-side method.
+        check(
+            &format!("class Foo\nend\nextension Object\n  {decl} = {val}\nend\nextension Foo\n  {} = {val}\nend\n", decl.replacen("def ", "def self.", 1)),
+            &["[A](v: A | Type[Foo])", "[A](v: Type[Foo] | A)"],
+            ("Object", "Type[Foo]"),
+            (k == 1, k != 0),
+        );
+        // A module and an unrelated class, each with its own method: told
+        // apart by a class test.
+        check(
+            &format!("module P\n  {own}\nend\nclass C\n  include P\n  def initialize; end\nend\nclass E\n  def initialize; end\n  {own}\nend\n"),
+            &["(v: E | P)", "(v: P | E)"],
+            ("E", "P"),
+            (false, false),
+        );
+    }
+}
+
 #[test]
 fn std_exports_are_the_top_level_declarations() {
     let scanned: Vec<(&str, Vec<String>)> = quarz_types::load::std_exports().to_vec();
