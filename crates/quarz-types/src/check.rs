@@ -524,6 +524,9 @@ struct Probe {
     errors: Vec<(u32, Diagnostic)>,
     ambiguities: usize,
     extension_conflicts: usize,
+    /// Whether the resolution decided an inference variable that was not
+    /// decided before the probe (the binding is undone with it).
+    decided: bool,
 }
 
 /// `Checker::union_symbol`'s answer: the method the procedure calls (the
@@ -7359,7 +7362,13 @@ impl Checker {
             self.report_probe(&probe);
             return None;
         }
-        let to_s = probe.found;
+        // (Not one found only by deciding a type not decided yet: the
+        // binding is undone, and the type may be decided otherwise later,
+        // where the extension's bound would not hold (#1716's review).
+        // Approximation: where the written call `v.to_s` decides the type
+        // and runs an extension's `to_s`, the interpolation runs the
+        // value's own, #1729.)
+        let to_s = probe.found.filter(|_| !probe.decided);
         let found = to_s.filter(|k| {
             let mi = self.world.method(*k);
             mi.extension.is_some()
@@ -11175,7 +11184,10 @@ impl Checker {
                 // the record's entries come from `interp_to_s_on` alone.)
                 let object = self.world.object();
                 let on_self = matches!(e.kind, ExprKind::SelfRef);
-                let object_to_s = self.probe_call(&object, "to_s", &[], false, e.span).found;
+                let object_to_s = {
+                    let probe = self.probe_call(&object, "to_s", &[], false, e.span);
+                    probe.found.filter(|_| !probe.decided)
+                };
                 let mut members: Vec<(Type, MethodId)> = Vec::new();
                 // Each class the value may be of (`Foo?`, a union).
                 for written in t.members() {
@@ -14900,13 +14912,9 @@ impl Checker {
             .filter(|(_, d)| d.is_error())
             .cloned()
             .collect();
-        // (A resolution that decided a type not decided yet, an extension's
-        // bound met by binding `Array[?]`'s element: the binding is undone
-        // with the trial, and the type may be decided otherwise later, so
-        // the method is not taken; the caller falls back to what main's
-        // lookup found, the value's own method, #1716's review.
-        // Approximation: where the written call would decide the type and
-        // run the extension's method, this runs the value's own.)
+        // (Whether the resolution decided a type not decided yet, an
+        // extension's bound met by binding `Array[?]`'s element: the
+        // binding is undone with the trial, `Probe::decided`.)
         let decided = (self.infer.bindings.iter().zip(&infer))
             .any(|(now, was)| was.is_none() && now.is_some());
         let ambiguities = self.table_journal[mark.0..]
@@ -14931,14 +14939,11 @@ impl Checker {
             self.out.call_type_args.remove(&n);
         }
         Probe {
-            found: if errors.is_empty() && !decided {
-                found
-            } else {
-                None
-            },
+            found: if errors.is_empty() { found } else { None },
             errors,
             ambiguities,
             extension_conflicts: ambiguities + (self.own_pair_refusals - own_pairs),
+            decided,
         }
     }
 
