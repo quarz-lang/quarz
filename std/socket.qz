@@ -627,13 +627,19 @@ module Socket
   end
 
   # :nodoc:
-  # What a lookup for one family found.
-  data Lookup = (family: Int, addresses: Array[Address], error: String?, refused: Int = 0)
+  # What a lookup for one family found; `unsupported`, the message of the
+  # `NotImplementedError` a lookup raises where there is no resolver
+  # (wasm, #1737), which a lookup task hands to the caller.
+  data Lookup = (family: Int, addresses: Array[Address], error: String?, refused: Int = 0,
+                 unsupported: String? = nil)
 
   # :nodoc:
   # `found` with only the addresses `allow_address` returns true for, and
-  # the number it refused.
+  # the number it refused. Raises the `NotImplementedError` the lookup
+  # met, in the task that waited for it.
   def self.allowed(found: Lookup, allow_address: (shareable (Address) -> Bool)?) -> Lookup
+    unsupported = found.unsupported
+    raise NotImplementedError, unsupported if unsupported
     return found if allow_address.nil?
     kept = found.addresses.select { |a| allow_address.call(a) }
     found.with(addresses: kept, refused: found.refused + found.addresses.size - kept.size)
@@ -701,6 +707,10 @@ module Socket
             Lookup.new(family, getaddrinfo(host, port, family), nil)
           rescue SocketError => e
             Lookup.new(family, [], e.message)
+          rescue NotImplementedError => e
+            # (Sent on, not raised here: the scope's body waits for an
+            # answer and would wait for ever.)
+            Lookup.new(family, [], nil, unsupported: e.message)
           end
           lookups.send(found)
         end
