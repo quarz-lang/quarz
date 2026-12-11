@@ -184,8 +184,16 @@ mod wasm {
             assert!(len > 0);
             // SAFETY: the layout's size is not zero.
             let ptr = unsafe { std::alloc::alloc(layout) };
-            let ptr = std::ptr::NonNull::new(ptr)
-                .unwrap_or_else(|| std::alloc::handle_alloc_error(layout));
+            let Some(ptr) = std::ptr::NonNull::new(ptr) else {
+                // (Out of linear memory: a Worker's isolate has 128 MB,
+                // about 200 parked tasks at today's sizes, #1727. Said so
+                // before the abort, which Rust's own message does not.)
+                eprintln!(
+                    "quarz: out of memory for a task's stack ({} KiB for its stack area and as much for its switching buffer, wasm); aborting",
+                    len / 1024
+                );
+                std::process::abort();
+            };
             Raw { ptr, len }
         }
 
