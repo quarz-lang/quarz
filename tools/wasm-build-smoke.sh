@@ -5,6 +5,7 @@
 #   tasks suspend in compiled code), under wasmtime and, built with
 #   `--js`, under Node (tools/wasm-node.mjs);
 # - tests/wasm/trap_flush.qz, built with `--js`, under Node;
+# - a module that fails to initialize, under a built glue;
 # - the fixtures tools/wasm-fixtures.txt lists, under wasmtime;
 # - an application with a cog without natives (tests/wasm_cog), whose
 #   cog it fetches from a git repository it makes, under wasmtime.
@@ -112,6 +113,36 @@ while IFS='|' read -r name how _ _ expected code env <&3; do
   fi
   check "$name" "$how" $? "$expected" "$code"
 done 3< "$out/specs"
+# A module that fails to initialize (its `_initialize` traps), under a
+# built glue: the program ends with 70 and says why, on Node as on a
+# Worker, whose later requests answer with that end (#1735). (A module
+# of one function: the type `() -> ()`, exported as `_initialize`, its
+# body `unreachable`.)
+printf '\0asm\1\0\0\0\1\4\1\x60\0\0\3\2\1\0\7\x0f\1\x0b_initialize\0\0\n\5\1\3\0\0\x0b' > "$out/initfail.wasm"
+sed 's|"\./trap_flush-js\.wasm"|"./initfail.wasm"|' "$out/trap_flush-js.mjs" > "$out/initfail.mjs"
+cat > "$out/initfail-worker.mjs" << 'END'
+import glue, { finished } from "./initfail.mjs";
+const code = await finished;
+for (let i = 0; i < 2; i++) {
+  const r = await glue.fetch(new Request("http://localhost/"), {}, {});
+  console.log(`${code} ${r.status} ${(await r.text()).trim()}`);
+}
+END
+if ! grep -q '"\./initfail\.wasm"' "$out/initfail.mjs"; then
+  fail=$((fail + 1))
+  echo "FAIL initfail: the glue's import of its module was not found"
+else
+  : > "$out/initfail.out"
+  node "$root/tools/wasm-node.mjs" "$out/initfail.mjs" < /dev/null > "$out/got" 2> "$out/err"
+  rc=$?
+  grep -q '^quarz: the program could not start: ' "$out/err" || echo "(no message)" >> "$out/got"
+  check initfail-js node $rc "$out/initfail.out" 70
+  printf '70 200 exit 70\n70 200 exit 70\n' > "$out/initfail-worker.out"
+  node "$root/tools/wasm-node.mjs" "$out/initfail-worker.mjs" < /dev/null > "$out/got" 2> "$out/err"
+  rc=$?
+  grep -q '^quarz: the program could not start: ' "$out/err" || echo "(no message)" >> "$out/got"
+  check initfail-fetch node $rc "$out/initfail-worker.out" 70
+fi
 # The cog's application on the VM too, against the same output.
 cd "$out/app" || exit 1
 "$quarz" run < /dev/null > "$out/got" 2> "$out/err"

@@ -197,12 +197,23 @@ function drive(call) {
 
 let started = false;
 /// Start the program, once: the module instantiated and initialized, and
-/// its top level run until it ends or waits.
+/// its top level run until it ends or waits. When instantiating or
+/// initializing it fails, it ends there with 70 (as the runtime's
+/// internal errors), saying why: on a Worker, later requests answer with
+/// that end rather than with 503 (#1735).
 function start() {
   if (started) return;
   started = true;
-  instance = new WebAssembly.Instance(wasm, { wasi_snapshot_preview1: wasi });
-  instance.exports._initialize();
+  try {
+    instance = new WebAssembly.Instance(wasm, { wasi_snapshot_preview1: wasi });
+    instance.exports._initialize();
+  } catch (e) {
+    if (e instanceof Exit) return finish(e.code);
+    stdout.flush();
+    stderr.flush();
+    console.error(`quarz: the program could not start: ${e}`);
+    return finish(70);
+  }
   drive(() => instance.exports.quarz_start());
 }
 
