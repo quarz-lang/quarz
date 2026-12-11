@@ -44,7 +44,8 @@ check() { # name, how it ran, exit code, expected output, expected exit code
 # its own: its build's files are named after it), how it runs
 # (wasmtime or --js), source (a file, or empty for the application in
 # the directory given next), directory, expected output, expected exit
-# code, a variable `NAME=VALUE` for the program or nothing.
+# code, a variable `NAME=VALUE` for the program (wasmtime) or options
+# for Node (--js), or nothing.
 add() { printf '%s|%s|%s|%s|%s|%s|%s\n' "$1" "$2" "$3" "$4" "$5" "$6" "${7:-}" >> "$out/specs"; }
 : > "$out/specs"
 for f in "$tests"/fixtures/wasm_*.qz "$tests"/threads/channels.qz; do
@@ -54,7 +55,10 @@ for f in "$tests"/fixtures/wasm_*.qz "$tests"/threads/channels.qz; do
 done
 # A trap the runtime does not see (the engine's stack exhausted), under
 # the glue: what the program printed before it is written out (#1722).
-add trap_flush-js --js "$tests/wasm/trap_flush.qz" "$root" "$tests/wasm/trap_flush.out" 134
+# (A small stack for Node, so that the engine's runs out well before the
+# runtime's shadow stack does, which raises SystemStackError instead: at
+# -O2 Node's default leaves a margin of about 15%.)
+add trap_flush-js --js "$tests/wasm/trap_flush.qz" "$root" "$tests/wasm/trap_flush.out" 134 --stack-size=500
 list=$root/tools/wasm-fixtures.txt
 [ -f "$list" ] || { echo "FAIL: no $list"; exit 1; }
 while read -r path code env; do
@@ -104,7 +108,7 @@ while IFS='|' read -r name how _ _ expected code env <&3; do
   if [ "$how" = wasmtime ]; then
     wasmtime run -W max-wasm-stack=4194304 ${env:+--env "$env"} "$out/$name.wasm" < /dev/null 3<&- > "$out/got" 2> "$out/err"
   else
-    node "$root/tools/wasm-node.mjs" "$out/$name.mjs" < /dev/null 3<&- > "$out/got" 2> "$out/err"
+    node $env "$root/tools/wasm-node.mjs" "$out/$name.mjs" < /dev/null 3<&- > "$out/got" 2> "$out/err"
   fi
   check "$name" "$how" $? "$expected" "$code"
 done 3< "$out/specs"
