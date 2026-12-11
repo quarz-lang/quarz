@@ -2438,16 +2438,20 @@ module HTTP
     # domain (`example.com` or `.example.com`: it and its subdomains), an
     # address, a network (`10.0.0.0/8`, `fd00::/8`: CIDR, RFC 4632 and
     # RFC 4291 section 2.3), each with an optional `:port`
-    # (`[v6]:port` for an address), or `*` for every host.
+    # (`[v6]:port` for an IPv6 address or network: `[fd00::/8]:443`), or
+    # `*` for every host.
     #
     # An address or a network matches a target whose host is an address
-    # literal in it, an IPv4-mapped IPv6 one as its IPv4 address
-    # ([Socket::IP#in?]); a host name is not resolved for it. An entry
-    # with an invalid prefix (`10.0.0.0/33`) matches nothing. An entry
-    # with a zone (`fe80::%eth0/64`, RFC 4007 section 11) matches only a
-    # target with the same zone (`http://[fe80::1%25eth0]/`, RFC 6874);
-    # one without a zone matches whatever the target's zone. curl 8.14.1
-    # matches no entry with a zone, nor any IPv6 network: here both do.
+    # literal in it, as [Socket::IP#in?] tells (an IPv4-mapped IPv6 host
+    # is in an IPv4 network as its IPv4 address); a host name is not
+    # resolved for it. An entry with an invalid prefix (`10.0.0.0/33`) or
+    # an empty zone matches nothing. An entry with a zone
+    # (`fe80::%eth0/64`, RFC 4007 section 11) matches only a target with
+    # the same zone, compared without case (`http://[fe80::1%25eth0]/`,
+    # RFC 6874, or `http://[fe80::1%eth0]/`); one without a zone matches
+    # whatever the target's zone. An entry that is the target's host as
+    # written matches it too. curl 8.14.1 matches no entry with a zone,
+    # nor any IPv6 network: here both do.
     no_proxy: Array[String]
   )
     # One proxy for both schemes. Raises [ArgumentError] when `url` is not
@@ -2575,16 +2579,20 @@ module HTTP
     # :nodoc:
     # Whether the address or network `entry` (`addr[%zone][/len]`) holds
     # `host`, an address literal with or without a zone (`fe80::1%25eth0`
-    # as a URI keeps it): same zone when the entry has one. An entry that
-    # is not a network matches only the same text (as before networks).
+    # or `fe80::1%eth0`, as a URI keeps them): same zone when the entry
+    # has one. An entry that is the host's text matches it, whatever it
+    # parses as (as before networks: `0.0.1`, `fe80::1%25eth0`).
     def self.covers?(entry: String, host: String) -> Bool
+      return true if entry == host
       base, slash, bits = entry.partition("/")
-      addr, _, zone = base.partition("%")
+      addr, pct, zone = base.partition("%")
+      return false if !pct.empty? && zone.empty?
       net = Socket::IP::Network.parse(slash.empty? ? addr : "#{addr}/#{bits}")
-      if net.nil?
-        return slash.empty? && zone.empty? && entry == host
-      end
-      host_addr, _, host_zone = host.partition("%25")
+      return false if net.nil?
+      # The host's zone: after `%25` as a URL writes it (RFC 6874), or
+      # after a bare `%`, which `URI` keeps too.
+      host_addr, d, host_zone = host.partition("%25")
+      host_addr, _, host_zone = host.partition("%") if d.empty?
       return false unless zone.empty? || zone == host_zone
       ip = Socket::IP.parse(host_addr)
       !ip.nil? && ip.in?(net)

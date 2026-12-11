@@ -713,6 +713,16 @@ class HttpClientTest < Test::Case
     assert_equal(via, z.proxy_for(URI.parse("http://[fe80::1]/")).to_s)
     assert_nil(z.proxy_for(URI.parse("http://[fe80::1:5%25eth1]/")))
     assert_nil(z.proxy_for(URI.parse("http://[fe80::1:5]/")))
+    # A zone written with a bare `%`, which URI keeps as well.
+    assert_nil(z.proxy_for(URI.parse("http://[fe80::1%eth0]/")))
+    assert_equal(via, z.proxy_for(URI.parse("http://[fe80::1%eth1]/")).to_s)
+    assert_nil(z.proxy_for(URI.parse("http://[fe80::1:5%eth1]/")))
+    # An empty zone matches nothing; an entry as a URL writes the host
+    # matches that host as text.
+    e = HTTP::Proxy.new(via, no_proxy: ["fe80::1%", "fe80::2%25eth0"])
+    assert_equal(via, e.proxy_for(URI.parse("http://[fe80::1]/")).to_s)
+    assert_equal(via, e.proxy_for(URI.parse("http://[fe80::1%25eth0]/")).to_s)
+    assert_nil(e.proxy_for(URI.parse("http://[fe80::2%25eth0]/")))
   end
 
   def test_request_values
