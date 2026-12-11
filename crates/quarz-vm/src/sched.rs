@@ -2002,13 +2002,14 @@ fn pool_submit(kind: JobKind, job: Job) {
 /// Run `f` on a thread of the runtime's own (a worker, a helper): a panic
 /// in it ends the program with status 101, as one on the main thread
 /// does, the panic hook having printed it, and the program's output
-/// written out first (#1719). Left to end only its thread,
+/// written out first, with what a helper's block printed so far (#1719). Left to end only its thread,
 /// it would leave tasks waiting for what that thread was doing: a
 /// worker's tasks, or the task whose job a helper ran (#1156).
 pub(crate) fn exit_on_panic<R>(f: impl FnOnce() -> R) -> R {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
         Ok(r) => r,
         Err(_) => {
+            crate::transfer::write_worker_output();
             crate::interp::flush_registered_output();
             std::process::exit(101)
         }

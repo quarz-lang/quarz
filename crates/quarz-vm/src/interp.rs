@@ -514,7 +514,7 @@ const _: () = {
 /// build, and a module that ships has no such device):
 /// `QUARZ_TEST_PANIC_AT_END` set makes a program panic at its end, before
 /// its output is flushed, so that a test sees the panic hook flush it
-/// (`flush_on_panic`). Elsewhere, none.
+/// (`install_panic_flush`). Elsewhere, none.
 fn panic_at_end_for_test() {
     #[cfg(all(target_family = "wasm", feature = "test-hooks"))]
     if std::env::var_os("QUARZ_TEST_PANIC_AT_END").is_some() {
@@ -528,10 +528,12 @@ static PANIC_FLUSH: std::sync::Mutex<std::sync::Weak<Global>> =
     std::sync::Mutex::new(std::sync::Weak::new());
 
 /// Write out the registered program's standard output
-/// (`SharedState::flush_on_panic`), before the process ends without its
+/// (`SharedState::register_output`), before the process ends without its
 /// usual flush (an internal error's exit or abort, a panic on wasm,
-/// #1719). It waits for no lock: an output held, or poisoned by a panic
-/// in the middle of a write, is left as it is.
+/// #1719). It waits for no lock of ours: an output held, or poisoned by
+/// a panic in the middle of a write, is left as it is. (The process's
+/// standard output under it is std's, whose flush may wait: for a reader
+/// that stopped reading, as a normal end would.)
 pub(crate) fn flush_registered_output() {
     use std::io::Write;
     let global = PANIC_FLUSH.try_lock().ok().and_then(|g| g.upgrade());
@@ -549,7 +551,7 @@ pub(crate) fn flush_registered_output() {
 /// registered last (`flush_registered_output`), then prints the panic as
 /// before.
 #[cfg(target_family = "wasm")]
-fn flush_on_panic() {
+fn install_panic_flush() {
     static HOOK: std::sync::Once = std::sync::Once::new();
     HOOK.call_once(|| {
         let previous = std::panic::take_hook();
@@ -666,10 +668,10 @@ impl SharedState {
     /// start, the REPL), not every state made: the compiler's
     /// compile-time runs make theirs later, in the REPL, and must not take
     /// the place of its program.
-    pub fn flush_on_panic(&self) {
+    pub fn register_output(&self) {
         *lock(&PANIC_FLUSH) = std::sync::Arc::downgrade(&self.global);
         #[cfg(target_family = "wasm")]
-        flush_on_panic();
+        install_panic_flush();
     }
 
     /// State for a program run by one worker (the REPL, a helper thread).
@@ -1215,7 +1217,7 @@ impl Interp {
         out: Box<dyn std::io::Write + Send>,
     ) -> std::rc::Rc<Interp> {
         let state = SharedState::with_threads(out, sched::Workers::count_from_env());
-        state.flush_on_panic();
+        state.register_output();
         let quarz_ir::Module {
             world,
             functions,
@@ -5552,11 +5554,13 @@ mod flush_tests {
 
     /// What an internal error's exit or abort writes out first (#1719):
     /// the registered program's buffered output, unless its lock is held.
+    /// (The registration is the process's: no other test of this crate
+    /// registers a program, which would race this one.)
     #[test]
     fn writes_out_the_registered_programs_output() {
         let sink = Arc::new(Mutex::new(Vec::new()));
         let state = SharedState::new(Box::new(std::io::BufWriter::new(Sink(sink.clone()))));
-        state.flush_on_panic();
+        state.register_output();
         lock(&state.global.stdout).write_all(b"kept\n").unwrap();
         assert!(sink.lock().unwrap().is_empty(), "buffered until flushed");
         flush_registered_output();

@@ -325,8 +325,10 @@ mod wasm {
         // area was made (and only ever overwritten since), within it.
         let head = unsafe { std::slice::from_raw_parts(area.ptr.as_ptr(), CANARY.len()) };
         if head != CANARY {
-            crate::interp::flush_registered_output();
             eprintln!("quarz: a task overflowed its stack area (wasm); aborting");
+            // (After the message: the overflow may have reached the heap
+            // the output lives in.)
+            crate::interp::flush_registered_output();
             std::process::abort();
         }
     }

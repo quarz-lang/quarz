@@ -1067,12 +1067,14 @@ thread_local! {
     static WORKER: RefCell<Option<Worker>> = const { RefCell::new(None) };
 }
 
-/// For `exit!` on a helper thread: write what the block printed so far to
-/// the process's standard output, which the caller would have written on
-/// its return. Nothing on another thread.
+/// For `exit!` and a panic (`sched::exit_on_panic`) on a helper thread:
+/// write what the block printed so far to the process's standard output,
+/// which the caller would have written on its return. Nothing on another
+/// thread, nor while the thread's record is being changed.
 pub fn write_worker_output() {
     WORKER.with(|w| {
-        if let Some((_, interp, out)) = &*w.borrow() {
+        let Ok(w) = w.try_borrow() else { return };
+        if let Some((_, interp, out)) = &*w {
             interp.flush();
             let bytes = std::mem::take(&mut *out.lock().unwrap_or_else(|e| e.into_inner()));
             use std::io::Write;
