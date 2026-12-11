@@ -2424,6 +2424,10 @@ module HTTP
   # proxy = HTTP::Proxy.new("http://proxy.example:3128", no_proxy: ["localhost", ".internal"])
   # proxy.proxy_for(URI.parse("https://example.com/")).to_s   # => "http://proxy.example:3128"
   # proxy.proxy_for(URI.parse("http://db.internal/"))         # => nil
+  #
+  # lan = HTTP::Proxy.new("http://proxy.example:3128", no_proxy: ["127.0.0.0/8", "::1"])
+  # lan.proxy_for(URI.parse("http://127.0.0.2:8080/"))         # => nil
+  # lan.proxy_for(URI.parse("http://[::1]/"))                  # => nil
   # ```
   data Proxy(
     # The proxy for [https] targets, nil for none.
@@ -2431,8 +2435,19 @@ module HTTP
     # The proxy for [http] targets, nil for none.
     http: URI?,
     # The hosts reached directly, as curl reads NO_PROXY: a host, a
-    # domain (`example.com` or `.example.com`: it and its subdomains), a
-    # `host:port`, or `*` for every host.
+    # domain (`example.com` or `.example.com`: it and its subdomains), an
+    # address, a network (`10.0.0.0/8`, `fd00::/8`: CIDR, RFC 4632 and
+    # RFC 4291 section 2.3), each with an optional `:port`
+    # (`[v6]:port` for an address), or `*` for every host.
+    #
+    # An address or a network matches a target whose host is an address
+    # literal in it, an IPv4-mapped IPv6 one as its IPv4 address
+    # ([Socket::IP#in?]); a host name is not resolved for it. An entry
+    # with an invalid prefix (`10.0.0.0/33`) matches nothing. An entry
+    # with a zone (`fe80::%eth0/64`, RFC 4007 section 11) matches only a
+    # target with the same zone (`http://[fe80::1%25eth0]/`, RFC 6874);
+    # one without a zone matches whatever the target's zone. curl 8.14.1
+    # matches no entry with a zone, nor any IPv6 network: here both do.
     no_proxy: Array[String]
   )
     # One proxy for both schemes. Raises [ArgumentError] when `url` is not
@@ -2526,7 +2541,8 @@ module HTTP
     # :nodoc:
     # Whether the NO_PROXY entry `e` covers `host` (lower case, no
     # trailing dot) at `port`: `*`, a name and its subdomains, an address
-    # exactly, each with an optional `:port` (`[v6]:port` for IPv6).
+    # or a network (with a zone or not) containing the host's address,
+    # each with an optional `:port` (`[v6]:port` for IPv6).
     def self.matches?(e: String, host: String, port: Int?) -> Bool
       return true if e == "*"
       name = e
@@ -2549,12 +2565,29 @@ module HTTP
         end
       end
       return false if want_port && want_port != port
-      # An address matches only itself.
-      return name == host if name.include?(":") || name.match?(/\A[0-9.]+\z/)
+      return covers?(name, host) if name.include?(":") || name.match?(/\A[0-9.]+(\/.*)?\z/)
       name = name[1..] if name.start_with?(".")
       name = name[0, name.size - 1] if name.end_with?(".")
       return false if name.empty?
       host == name || host.end_with?(".#{name}")
+    end
+
+    # :nodoc:
+    # Whether the address or network `entry` (`addr[%zone][/len]`) holds
+    # `host`, an address literal with or without a zone (`fe80::1%25eth0`
+    # as a URI keeps it): same zone when the entry has one. An entry that
+    # is not a network matches only the same text (as before networks).
+    def self.covers?(entry: String, host: String) -> Bool
+      base, slash, bits = entry.partition("/")
+      addr, _, zone = base.partition("%")
+      net = Socket::IP::Network.parse(slash.empty? ? addr : "#{addr}/#{bits}")
+      if net.nil?
+        return slash.empty? && zone.empty? && entry == host
+      end
+      host_addr, _, host_zone = host.partition("%25")
+      return false unless zone.empty? || zone == host_zone
+      ip = Socket::IP.parse(host_addr)
+      !ip.nil? && ip.in?(net)
     end
   end
 

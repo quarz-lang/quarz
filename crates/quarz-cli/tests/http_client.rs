@@ -25,8 +25,13 @@ const PROXY_VARS: [&str; 7] = [
 /// What `proxy_env.qz` prints (and its STDERR) with `vars` as the only
 /// proxy variables.
 fn from_env_err(vars: &[(&str, &str)]) -> (String, String) {
+    from_env_for(vars, &[])
+}
+
+/// The same, for the targets `urls` (its four by default).
+fn from_env_for(vars: &[(&str, &str)], urls: &[&str]) -> (String, String) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_quarz"));
-    cmd.arg("run").arg(program("proxy_env.qz"));
+    cmd.arg("run").arg(program("proxy_env.qz")).args(urls);
     for v in PROXY_VARS {
         cmd.env_remove(v);
     }
@@ -105,6 +110,30 @@ fn proxy_from_env() {
          http://example.com/ -> http://p:8080\n\
          https://api.internal/ -> direct\n\
          http://localhost:8080/ -> http://p:8080\n"
+    );
+}
+
+/// Networks in `no_proxy` from the environment (#1692): as curl reads
+/// it, a comma-separated list with CIDR entries.
+#[test]
+fn proxy_from_env_with_networks() {
+    let (out, _) = from_env_for(
+        &[
+            ("http_proxy", "http://p:8080"),
+            ("no_proxy", "127.0.0.0/8, ::1, 10.0.0.0/33"),
+        ],
+        &[
+            "http://127.0.0.2/",
+            "http://[::1]:8080/",
+            "http://10.0.0.1/",
+        ],
+    );
+    assert_eq!(
+        out,
+        "[nil, \"http://p:8080\", [\"127.0.0.0/8\", \"::1\", \"10.0.0.0/33\"]]\n\
+         http://127.0.0.2/ -> direct\n\
+         http://[::1]:8080/ -> direct\n\
+         http://10.0.0.1/ -> http://p:8080\n"
     );
 }
 

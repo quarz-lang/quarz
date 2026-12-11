@@ -678,6 +678,43 @@ class HttpClientTest < Test::Case
     assert_raise(ArgumentError) { HTTP::Proxy.new("https://proxy:3128") }
   end
 
+  # Networks in no_proxy (#1692): CIDR for IPv4 and IPv6, edges
+  # included; a name is not resolved; an invalid prefix matches nothing
+  # and leaves the other entries working; a zone must match when the
+  # entry has one.
+  def test_no_proxy_networks
+    via = "http://proxy:3128"
+    p = HTTP::Proxy.new(via, no_proxy: ["127.0.0.0/8", "2001:db8::/32", "10.0.0.0/33", "example.com"])
+    assert_nil(p.proxy_for(URI.parse("http://127.0.0.2/")))
+    assert_nil(p.proxy_for(URI.parse("http://127.0.0.0/")))
+    assert_nil(p.proxy_for(URI.parse("http://127.255.255.255:8080/")))
+    assert_equal(via, p.proxy_for(URI.parse("http://128.0.0.0/")).to_s)
+    assert_equal(via, p.proxy_for(URI.parse("http://126.255.255.255/")).to_s)
+    assert_nil(p.proxy_for(URI.parse("http://[2001:db8::5]/")))
+    assert_nil(p.proxy_for(URI.parse("http://[2001:db8:ffff:ffff:ffff:ffff:ffff:ffff]/")))
+    assert_equal(via, p.proxy_for(URI.parse("http://[2001:db9::]/")).to_s)
+    # An IPv4-mapped host as its IPv4 address.
+    assert_nil(p.proxy_for(URI.parse("http://[::ffff:127.0.0.9]/")))
+    # A name is not resolved.
+    assert_equal(via, p.proxy_for(URI.parse("http://localhost/")).to_s)
+    # The invalid entry matches nothing; the others still work.
+    assert_equal(via, p.proxy_for(URI.parse("http://10.0.0.1/")).to_s)
+    assert_nil(p.proxy_for(URI.parse("http://www.example.com/")))
+    # A network with a port: that port only, as for a host.
+    q = HTTP::Proxy.new(via, no_proxy: ["10.0.0.0/8:8080", "[fd00::/8]:443"])
+    assert_nil(q.proxy_for(URI.parse("http://10.1.2.3:8080/")))
+    assert_equal(via, q.proxy_for(URI.parse("http://10.1.2.3/")).to_s)
+    assert_nil(q.proxy_for(URI.parse("https://[fd12::1]/")))
+    assert_equal(via, q.proxy_for(URI.parse("http://[fd12::1]/")).to_s)
+    # Zones: an entry with one matches that zone only; one without, any.
+    z = HTTP::Proxy.new(via, no_proxy: ["fe80::%eth0/64", "fe80::1:5"])
+    assert_nil(z.proxy_for(URI.parse("http://[fe80::1%25eth0]/")))
+    assert_equal(via, z.proxy_for(URI.parse("http://[fe80::1%25eth1]/")).to_s)
+    assert_equal(via, z.proxy_for(URI.parse("http://[fe80::1]/")).to_s)
+    assert_nil(z.proxy_for(URI.parse("http://[fe80::1:5%25eth1]/")))
+    assert_nil(z.proxy_for(URI.parse("http://[fe80::1:5]/")))
+  end
+
   def test_request_values
     req = HTTP::Client::Request.post("https://example.com/inbox", body: "{}", content_type: "application/json",
                                      headers: {"Accept" => "application/json"})
