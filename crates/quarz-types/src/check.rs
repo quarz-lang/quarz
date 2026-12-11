@@ -1398,6 +1398,15 @@ impl InferTable {
         self.bindings.clone()
     }
 
+    /// Whether a variable that was not decided at `saved` (`save`) is
+    /// decided now: a trial that met a bound by deciding a type not decided
+    /// yet (`Array[?]`'s element for `extension Array[T <: Int]`), whose
+    /// binding the trial's undo drops. The variables made since are the
+    /// trial's own, and not counted.
+    fn decided_since(&self, saved: &[Option<Type>]) -> bool {
+        (self.bindings.iter().zip(saved)).any(|(now, was)| was.is_none() && now.is_some())
+    }
+
     fn restore(&mut self, saved: Vec<Option<Type>>) {
         self.bindings = saved;
     }
@@ -14915,8 +14924,7 @@ impl Checker {
         // (Whether the resolution decided a type not decided yet, an
         // extension's bound met by binding `Array[?]`'s element: the
         // binding is undone with the trial, `Probe::decided`.)
-        let decided = (self.infer.bindings.iter().zip(&infer))
-            .any(|(now, was)| was.is_none() && now.is_some());
+        let decided = self.infer.decided_since(&infer);
         let ambiguities = self.table_journal[mark.0..]
             .iter()
             .filter(|u| matches!(u, TableUndo::ExtensionAmbiguity))
@@ -16761,7 +16769,14 @@ impl Checker {
                 // to, `probe_call`, #1674; its refusal is the call's above.)
                 let own = found
                     .or_else(|| table.iter().find(|(u, _)| *u == m).map(|(_, k)| *k))
-                    .or_else(|| self.probe_call(&m, "!", &[], false, expr.span).found);
+                    .or_else(|| {
+                        // (Not one found only by deciding a type not
+                        // decided yet, as the interpolation's, #1728: not
+                        // reached today, as the call checked above keeps
+                        // its bindings, deciding the member first.)
+                        let probe = self.probe_call(&m, "!", &[], false, expr.span);
+                        probe.found.filter(|_| !probe.decided)
+                    });
                 match own {
                     Some(k) => targets.push((m, k)),
                     None => without.push(m),
@@ -19865,7 +19880,12 @@ impl Checker {
     }
 
     /// Of `cands`, those `&:name` can call (`symbol_callable`), each
-    /// tried and undone.
+    /// tried and undone. Not one it can call only by deciding a type not
+    /// decided yet (`decided_since`): the binding is undone, and the type
+    /// may be decided otherwise later, where the extension's bound would
+    /// not hold (#1728). Approximation, as the interpolation's (the
+    /// maintainer's (b), #1716): where the call `x.name` would decide the
+    /// type and run an extension's method, the member's own runs, #1729.
     fn symbol_callable_cands(
         &mut self,
         cands: &[(MethodId, HashMap<TypeParamId, Type>)],
@@ -19875,7 +19895,8 @@ impl Checker {
             .iter()
             .filter(|(k, ks)| {
                 let saved = self.infer.save();
-                let ok = self.symbol_callable(*k, ks, name).is_ok();
+                let ok =
+                    self.symbol_callable(*k, ks, name).is_ok() && !self.infer.decided_since(&saved);
                 self.infer.restore(saved);
                 ok
             })
@@ -21689,8 +21710,11 @@ impl Checker {
             if probe.extension_conflicts > 0 {
                 return None;
             }
+            // (Not one found only by deciding a type not decided yet, as
+            // `symbol_callable_cands`, #1728.)
             let found = probe
                 .found
+                .filter(|_| !probe.decided)
                 .and_then(|k| all.iter().find(|(x, _)| *x == k).cloned())
                 .unwrap_or(first);
             table.push((m.clone(), found.0));
