@@ -6408,6 +6408,23 @@ fn an_interpolation_between_two_extensions_to_s_is_refused_as_the_call() {
     assert!(ambiguous(18) && ambiguous(19) && ambiguous(20), "{out:?}");
 }
 
+/// #1728, (ii): `&:name` on a union whose undecided member has no method
+/// of the name but a bounded extension's keeps it, deciding the member's
+/// type as the call does: a later decision to another type is refused
+/// (with the member's own to fall back on, the fixture
+/// `symbol_proc_undecided_member_1728`, it is given up instead).
+#[test]
+fn a_symbol_procs_only_bounded_method_decides_an_undecided_member() {
+    let src = "module D\n  extension Array[T <: Int]\n    def dbl -> Int = size\n  end\nend\nclass Foo\n  def initialize; end\n  def dbl -> Int = 7\nend\nusing D\nc = []\nx = true ? Foo.new : c\nputs [x].map(&:dbl)\nc = c.push(\"y\")\n";
+    let out = common::diagnostics(src);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert!(
+        out[0]
+            .contains(":14:5: error: cannot assign Array[Int | String] to `c` of type Array[Int]"),
+        "{out:?}"
+    );
+}
+
 /// #585: a `super` that would take a method of an extension reaching its
 /// own back (no order between them) is an error at the `super`: two
 /// top-level extensions, two scoped ones whose modules `using` each other,

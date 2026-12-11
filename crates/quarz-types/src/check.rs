@@ -7371,13 +7371,12 @@ impl Checker {
             self.report_probe(&probe);
             return None;
         }
-        // (Not one found only by deciding a type not decided yet: the
-        // binding is undone, and the type may be decided otherwise later,
-        // where the extension's bound would not hold (#1716's review).
-        // Approximation: where the written call `v.to_s` decides the type
-        // and runs an extension's `to_s`, the interpolation runs the
-        // value's own, #1729.)
-        let to_s = probe.found.filter(|_| !probe.decided);
+        // (Not one found only by deciding a type not decided yet, as
+        // `gives_up_deciding` rules: every value has a `to_s` to fall back
+        // on, `Object`'s, which runs.)
+        let to_s = probe
+            .found
+            .filter(|_| !Self::gives_up_deciding(probe.decided, true));
         let found = to_s.filter(|k| {
             let mi = self.world.method(*k);
             mi.extension.is_some()
@@ -11195,7 +11194,9 @@ impl Checker {
                 let on_self = matches!(e.kind, ExprKind::SelfRef);
                 let object_to_s = {
                     let probe = self.probe_call(&object, "to_s", &[], false, e.span);
-                    probe.found.filter(|_| !probe.decided)
+                    probe
+                        .found
+                        .filter(|_| !Self::gives_up_deciding(probe.decided, true))
                 };
                 let mut members: Vec<(Type, MethodId)> = Vec::new();
                 // Each class the value may be of (`Foo?`, a union).
@@ -16771,11 +16772,14 @@ impl Checker {
                     .or_else(|| table.iter().find(|(u, _)| *u == m).map(|(_, k)| *k))
                     .or_else(|| {
                         // (Not one found only by deciding a type not
-                        // decided yet, as the interpolation's, #1728: not
-                        // reached today, as the call checked above keeps
-                        // its bindings, deciding the member first.)
+                        // decided yet, as `gives_up_deciding` rules, with
+                        // the built-in negation to fall back on, #1728.
+                        // Its `decided` cannot be true: the call checked
+                        // above kept its bindings, deciding the member.)
                         let probe = self.probe_call(&m, "!", &[], false, expr.span);
-                        probe.found.filter(|_| !probe.decided)
+                        probe
+                            .found
+                            .filter(|_| !Self::gives_up_deciding(probe.decided, true))
                     });
                 match own {
                     Some(k) => targets.push((m, k)),
@@ -19879,29 +19883,54 @@ impl Checker {
         msg
     }
 
+    /// The maintainer's rule for a method a lookup by name finds only by
+    /// deciding a type not decided yet (`decided`, `decided_since`: an
+    /// extension's bound met by binding `Array[?]`'s element), whose trial
+    /// undoes the binding: it is given up where the value has another
+    /// method to fall back on (`has_fallback`), which then runs ((b),
+    /// #1716); where it has none, it is kept with its binding, as the call
+    /// `x.name` keeps it ((ii), #1728), so that a later decision to
+    /// another type is refused. Giving it up is an approximation: the
+    /// value's own method runs where the call would decide the type and
+    /// run the extension's, never an extension's whose bound fails; #1729
+    /// makes it exact.
+    fn gives_up_deciding(decided: bool, has_fallback: bool) -> bool {
+        decided && has_fallback
+    }
+
     /// Of `cands`, those `&:name` can call (`symbol_callable`), each
-    /// tried and undone. Not one it can call only by deciding a type not
-    /// decided yet (`decided_since`): the binding is undone, and the type
-    /// may be decided otherwise later, where the extension's bound would
-    /// not hold (#1728). Approximation, as the interpolation's (the
-    /// maintainer's (b), #1716): where the call `x.name` would decide the
-    /// type and run an extension's method, the member's own runs, #1729.
+    /// tried and undone; of those it can call only by deciding a type not
+    /// decided yet, as `gives_up_deciding` rules: none where another
+    /// needs no such decision, else the first, its binding kept (#1728).
     fn symbol_callable_cands(
         &mut self,
         cands: &[(MethodId, HashMap<TypeParamId, Type>)],
         name: &str,
     ) -> Vec<(MethodId, HashMap<TypeParamId, Type>)> {
-        cands
-            .iter()
-            .filter(|(k, ks)| {
-                let saved = self.infer.save();
-                let ok =
-                    self.symbol_callable(*k, ks, name).is_ok() && !self.infer.decided_since(&saved);
-                self.infer.restore(saved);
-                ok
-            })
-            .cloned()
-            .collect()
+        let mut plain = Vec::new();
+        let mut deciding = Vec::new();
+        for (k, ks) in cands {
+            let saved = self.infer.save();
+            let ok = self.symbol_callable(*k, ks, name).is_ok();
+            let decided = self.infer.decided_since(&saved);
+            self.infer.restore(saved);
+            if ok {
+                if decided {
+                    deciding.push((*k, ks.clone()));
+                } else {
+                    plain.push((*k, ks.clone()));
+                }
+            }
+        }
+        if !Self::gives_up_deciding(!deciding.is_empty(), !plain.is_empty()) {
+            if let Some((k, ks)) = deciding.first() {
+                // (Checked again, its binding kept.)
+                if self.symbol_callable(*k, ks, name).is_ok() {
+                    return std::iter::once((*k, ks.clone())).chain(plain).collect();
+                }
+            }
+        }
+        plain
     }
 
     /// For a call found by name (`chosen`, among `cands`, the candidates
@@ -21710,11 +21739,13 @@ impl Checker {
             if probe.extension_conflicts > 0 {
                 return None;
             }
-            // (Not one found only by deciding a type not decided yet, as
-            // `symbol_callable_cands`, #1728.)
+            // (Not one found only by deciding a type not decided yet: the
+            // candidates fall back on (`gives_up_deciding`). Where the
+            // member has no other, `symbol_callable_cands` kept the first
+            // with its binding, so the probe decides nothing, #1728.)
             let found = probe
                 .found
-                .filter(|_| !probe.decided)
+                .filter(|_| !Self::gives_up_deciding(probe.decided, true))
                 .and_then(|k| all.iter().find(|(x, _)| *x == k).cloned())
                 .unwrap_or(first);
             table.push((m.clone(), found.0));
