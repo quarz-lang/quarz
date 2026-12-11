@@ -1,5 +1,5 @@
 # On wasm, an OS facility the platform lacks raises NotImplementedError
-# (decided on #1705 and #1707), where natively it answers: wasm only
+# (decided on #1705 and #1707; #1718), where natively it answers: wasm only
 # (tools/wasm-fixtures.txt), against the output this target gives.
 begin
   p Process.pid
@@ -11,4 +11,29 @@ begin
 rescue NotImplementedError => e
   puts e.message
 end
-puts "after both"
+begin
+  Process.run("ls")
+rescue NotImplementedError => e
+  puts e.message
+end
+begin
+  Process.sh("ls")
+rescue NotImplementedError => e
+  puts e.message
+end
+begin
+  File.chmod("x", 0o644)
+rescue NotImplementedError => e
+  puts e.message
+end
+begin
+  File.write("x", "y", perm: 0o600)
+rescue NotImplementedError => e
+  puts e.message
+end
+begin
+  Dir.mkdir("d", perm: 0o700)
+rescue NotImplementedError => e
+  puts e.message
+end
+puts "after all"

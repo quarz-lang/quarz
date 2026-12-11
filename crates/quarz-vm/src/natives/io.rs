@@ -54,6 +54,11 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         Ok(Value::Float(super::clock_start().elapsed().as_secs_f64()))
     });
     native!(m, "Process.run", |i, _, a| {
+        // (No processes on wasm: refused as `Process.spawn` is there,
+        // rather than as a failed spawn's `SystemCallError`, #1718.)
+        if cfg!(target_family = "wasm") {
+            return Err(processes_unsupported(i));
+        }
         if a.pos.is_empty() {
             return Err(i.err_arg("Process.run needs a command"));
         }
@@ -66,6 +71,9 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         run_command(i, command, &parts[0])
     });
     native!(m, "Process.sh", |i, _, a| {
+        if cfg!(target_family = "wasm") {
+            return Err(processes_unsupported(i));
+        }
         let script = string(i, a.arg(0), "script")?;
         let mut command = std::process::Command::new("sh");
         command.arg("-c").arg(script);
@@ -401,7 +409,11 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
             let _ = (p, bits);
             Err(i.raise(
                 i.program.exc.not_implemented,
-                "File.chmod is not supported on this platform",
+                if cfg!(target_family = "wasm") {
+                    "File.chmod is not supported on this target (wasm)"
+                } else {
+                    "File.chmod is not supported on this platform"
+                },
             ))
         }
     });
@@ -811,6 +823,15 @@ pub(super) fn os_error(interp: &Interp, e: std::io::Error, what: &str) -> Flow {
     )
 }
 
+/// What `Process.run` and `Process.sh` raise on wasm, as the target's
+/// process stubs do (`natives/wasm/process.rs`).
+fn processes_unsupported(i: &crate::interp::Interp) -> crate::interp::Flow {
+    i.raise(
+        i.program.exc.not_implemented,
+        "processes are not supported on this target (wasm)",
+    )
+}
+
 /// A file mode (`perm:`, `File.chmod`'s `mode`): 0 to 0o7777 (#1159).
 fn perm_bits(interp: &Interp, v: &Value, what: &str) -> Result<u32, Flow> {
     let n = super::int(interp, v, what)?;
@@ -847,7 +868,11 @@ fn set_create_mode(
         let _ = (options, bits);
         Err(interp.raise(
             interp.program.exc.not_implemented,
-            "perm: is not supported on this platform",
+            if cfg!(target_family = "wasm") {
+                "perm: is not supported on this target (wasm)"
+            } else {
+                "perm: is not supported on this platform"
+            },
         ))
     }
 }
@@ -868,7 +893,11 @@ fn dir_builder(interp: &Interp, args: &Args, recursive: bool) -> Result<std::fs:
             let _ = bits;
             return Err(interp.raise(
                 interp.program.exc.not_implemented,
-                "perm: is not supported on this platform",
+                if cfg!(target_family = "wasm") {
+                    "perm: is not supported on this target (wasm)"
+                } else {
+                    "perm: is not supported on this platform"
+                },
             ));
         }
     }
