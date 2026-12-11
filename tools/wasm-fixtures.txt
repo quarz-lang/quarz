@@ -32,3 +32,4 @@ fixtures/builtins/collections.qz
 fixtures/builtins/numbers.qz
 wasm/unsupported.qz
 wasm/panic_flush.qz 134 QUARZ_TEST_PANIC_AT_END=1
+wasm/unsupported_natives.qz

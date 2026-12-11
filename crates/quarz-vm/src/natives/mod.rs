@@ -9,13 +9,17 @@ use crate::value::Value;
 use smallvec::smallvec;
 
 /// Register a native under its keys (one, or a list), as a function of
-/// its own named `qzn.` and its first key: a compiled program refers to
-/// the natives it uses by these names (see `quarz_aot`), so that the
+/// its own per key, named `qzn.` and the key: a compiled program refers
+/// to the natives it uses by these names (see `quarz_aot`), so that the
 /// linker leaves out the others.
 macro_rules! native {
-    ($m:expr, [$first:literal $(, $key:literal)* $(,)?], $f:expr $(,)?) => {{
-        #[export_name = concat!("qzn.", $first)]
-        fn native(
+    // Several keys, one body: a symbol per key (`qzn.KEY`), each calling
+    // the body, so that a key's symbol does not depend on which keys a
+    // line groups. The groups differ between builds (a target's stubs, a
+    // feature's), and a compiled program takes its symbols from the
+    // host's (#1712).
+    ($m:expr, [$($key:literal),+ $(,)?], $f:expr $(,)?) => {{
+        fn body(
             i: &crate::interp::Interp,
             r: &crate::value::Value,
             a: crate::interp::Args,
@@ -23,7 +27,17 @@ macro_rules! native {
             let f: crate::interp::NativeFn = $f;
             crate::natives::keys_raised(f(i, r, a))
         }
-        $m.add(&[$first $(, $key)*], native, concat!("qzn.", $first));
+        $({
+            #[export_name = concat!("qzn.", $key)]
+            fn native(
+                i: &crate::interp::Interp,
+                r: &crate::value::Value,
+                a: crate::interp::Args,
+            ) -> crate::interp::EvalResult {
+                body(i, r, a)
+            }
+            $m.add(&[$key], native, concat!("qzn.", $key));
+        })+
     }};
     ($m:expr, $key:literal, $f:expr $(,)?) => {
         native!($m, [$key], $f)

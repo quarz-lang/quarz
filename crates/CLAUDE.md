@@ -36,8 +36,12 @@ to every change here).
   `Inst`, `Block` or the interpreter, or the linker keeps them.
 - Natives are registered with `native!`/`fast!`/`owned!`
   (`natives/mod.rs`): each is a function of its own, exported as
-  `qzn.`/`qzf.`/`qzo.` and its first key, and a compiled program's table
-  lists only those its methods use. Register a key once (a second one
+  `qzn.` and each of its keys (`native!`) or as `qzf.`/`qzo.` and its
+  first key (`fast!`, `owned!`), and a compiled program's table lists
+  only those its methods use. A compiled program takes the symbols from
+  the host build: a native the wasm runtime is not built with is a stub
+  there under the same symbols, raising `NotImplementedError`
+  (`tools/wasm-native-symbols.sh`, in CI, #1712). Register a key once (a second one
   is a duplicate symbol), and build the full registries
   (`natives::all`) only through the installed interpreter.
 - `quarz_ir::shake` keeps a method found by name only when its owner
