@@ -1,0 +1,42 @@
+# An interpolation runs the `to_s` the call `v.to_s` written there resolves
+# to (#1674's one lookup, #1716): an extension's whose block is optional
+# (#1693), a private extension's only on `self` (`"#{self}"` as
+# `self.to_s`), a bounded extension's on a decided type. Where the call
+# would resolve only by deciding a type not decided yet (`[]`, its element
+# decided later), the value's own `to_s` runs (#1716's review: the
+# extension's bound would not hold for the later element).
+class Foo
+  def initialize; end
+end
+module S
+  extension Foo
+    def to_s(&b: (() -> Int)?) -> String = "OB"
+  end
+end
+class Bar
+  def initialize; end
+end
+module P
+  extension Bar
+    private def to_s -> String = "PRIV"
+    def show -> String = "#{self}|#{self.to_s}"
+  end
+end
+module I
+  extension Array[T <: Int]
+    def to_s -> String = "IA"
+  end
+end
+using S
+using P
+using I
+f = Foo.new
+puts "#{f}|#{f.to_s}"
+b = Bar.new
+puts "#{b}|#{b.to_s}"
+puts b.show
+puts "#{[1, 2]}|#{[1, 2].to_s}"
+c = []
+g = -> { "#{c}" }
+c = c.push("y")
+puts g.call

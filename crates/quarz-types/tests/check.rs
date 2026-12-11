@@ -6523,6 +6523,52 @@ fn extensions() {
     err("using Nope", "unknown constant `Nope`");
 }
 
+/// A call checked only to see what it resolves to (`probe_call`, #1674:
+/// an interpolation's `to_s`, `&:name`, a `!` of a block checked per type)
+/// leaves nothing under its own nodes, and a member's entry of a table is
+/// recorded once: in blocks checked once per type, with extensions' `to_s`
+/// and `!` that the probed calls resolve to.
+#[test]
+fn a_probed_call_leaves_no_trace_in_the_tables() {
+    let src = "class Foo\n  def initialize; end\nend\nclass Bar\n  def initialize; end\nend\nmodule S\n  extension Foo\n    def to_s -> String = \"F\"\n    def ! -> Bool = true\n  end\nend\nusing S\ndef show(xs: Array[Foo | Bar]) -> String\n  r = \"\"\n  xs.each { |x| r = r + \"#{x}\" + (!x).to_s }\n  [Foo.new, 1].each { |y| r = r + \"#{y} #{!y}\" }\n  r + xs.map(&:to_s).join\nend\nputs show([Foo.new, Bar.new])\n";
+    let prelude = parse(PRELUDE_SOURCE);
+    let base = unit_base(0);
+    let parsed = parse_with_bases(src, base, base);
+    let (checked, diags) = check(&prelude.program, &parsed.program);
+    let errors: Vec<_> = diags.iter().filter(|(_, d)| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    let out = checked.expect("checked").output;
+    // (`PROBE_ID` and the `OP_VALUE_ID` nodes of a probe's receiver and
+    // arguments, in `load::SYNTH_UNIT`'s range.)
+    let probe_nodes = |id: u32| {
+        id == u32::MAX - 0x20000 || (u32::MAX - 0x10000 - 4..=u32::MAX - 0x10000).contains(&id)
+    };
+    assert!(!out.node_types.keys().any(|k| probe_nodes(*k)));
+    assert!(!out.calls.keys().any(|k| probe_nodes(*k)));
+    assert!(!out.union_calls.keys().any(|k| probe_nodes(*k)));
+    assert!(!out.interp_to_s.keys().any(|k| probe_nodes(*k)));
+    assert!(!out.not_dispatch.keys().any(|k| probe_nodes(*k)));
+    assert!(!out.interp_to_s.is_empty() && !out.not_dispatch.is_empty());
+    for entries in out.interp_to_s.values() {
+        let mut classes: Vec<_> = entries.iter().map(|(c, _)| *c).collect();
+        let n = classes.len();
+        classes.sort();
+        classes.dedup();
+        assert_eq!(
+            classes.len(),
+            n,
+            "an interpolation's class twice: {entries:?}"
+        );
+    }
+    for entries in out.not_dispatch.values() {
+        let n = entries.len();
+        let mut seen: Vec<_> = entries.iter().map(|(t, _)| format!("{t:?}")).collect();
+        seen.sort();
+        seen.dedup();
+        assert_eq!(seen.len(), n, "a `!` member twice: {entries:?}");
+    }
+}
+
 #[test]
 fn captured_self_in_task_blocks() {
     // `self` is captured like a variable: a mutable object cannot be.
