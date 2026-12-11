@@ -1,0 +1,32 @@
+  receive: the block's ensure ran
+receive: raised receive
+sleep: raised sleep
+await: raised await
+select: raised select
+yield: raised yield
+  rescued: the block rescued Task::Cancelled
+rescued: raised rescued
+  again: the second wait was cancelled too
+again: raised again
+  computes: the block ended with 499500
+computes: raised computes
+  ensure: the plain wait was cancelled
+  ensure: the uncancellable wait completed
+ensure: raised ensure
+first in time: raised first to fail
+  shielded: the shielded wait completed
+  shielded: the next wait raised Task::Cancelled
+shielded: raised shielded
+outside: returned 2
+  outside: the inner scope raised inner child
+  outside: the task is still cancelled
+inner fails: raised inner child
+  outer fails: the inner scope raised Task::Cancelled
+outer fails: raised outer child
+timeout around: raised Task::Timeout
+timeout inside: raised timeout inside
+timeout after: raised timeout after
+after the block: raised after the block
+block first: raised block first
+  block first: the child's ensure ran (1)
+the main task waits again

@@ -21,6 +21,7 @@ fixtures/builtins/object_arrays.qz
 fixtures/builtins/strings.qz
 fixtures/builtins/bytes_search.qz
 threads/kept_blocks.qz
+fixtures/builtins/scope_body_cancel.qz
 fixtures/builtins/reraise.qz
 fixtures/builtins/typed_backtrace.qz
 fixtures/builtins/deinitialize_unwind.qz

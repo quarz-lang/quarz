@@ -2383,7 +2383,11 @@ impl Interp {
 
     pub fn check_cancel(&self, task: &TaskHandle) -> Result<(), Flow> {
         if task.cancel_due() {
-            task.note_cancel_delivered();
+            // Only the task's own cancellation, not a scope's of its block
+            // (#1744): `Task.timeout` reads it as "cut short by the deadline".
+            if task.cancel_requested() {
+                task.note_cancel_delivered();
+            }
             return Err(self.raise(self.program.exc.cancelled, "task cancelled"));
         }
         match self.own_exit(task) {

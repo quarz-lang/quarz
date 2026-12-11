@@ -472,14 +472,34 @@ fn cancel_children(interp: &Interp, scope: &Rc<ScopeInner>) {
 }
 
 fn task_scope(interp: &Interp, _: &Value, args: Args) -> EvalResult {
+    use crate::sched::ScopeFailure;
     let b = block(interp, &args)?;
-    let scope = ScopeInner::new(interp.sched.borrow().current_ref());
+    let owner = interp.current_task();
+    let scope = ScopeInner::new(owner.task_ref(), owner.body_cancels());
+    drop(owner);
     let result = interp.call_block(&b, smallvec![Value::Scope(scope.clone())]);
-    let (value, mut failure): (Value, Option<Flow>) = match result {
-        Ok(v) => (v, None),
+    // From here on the block's waits are its own again (a failed child
+    // cancelled them until now, #1744).
+    scope.end_body();
+    // What the scope may raise: an exit (which wins), the exception of the
+    // first failure in time (`ScopeInner::claim_failure`), a child's or
+    // the owner's.
+    let mut exit: Option<Flow> = None;
+    let mut own: Option<Flow> = None;
+    let mut child_failure: Option<Flow> = None;
+    let value = match result {
+        Ok(v) => v,
         Err(e) => {
+            // After a child failed, what the block raised (the
+            // cancellation, or what it raised after) loses to that
+            // child's exception: the claim is the child's already.
+            if flow_is_exit(interp, &e) {
+                exit = Some(e);
+            } else if scope.claim_failure(ScopeFailure::Owner) {
+                own = Some(e);
+            }
             cancel_children(interp, &scope);
-            (Value::Nil, Some(e))
+            Value::Nil
         }
     };
     // Wait for every child; the first failure cancels the rest.
@@ -487,10 +507,10 @@ fn task_scope(interp: &Interp, _: &Value, args: Args) -> EvalResult {
         let Some(child) = scope.first_child_or_end() else {
             break;
         };
-        // Once the children are cancelled (or a failure is kept), the wait
-        // for them is uncancellable: the owner's cancellation, a state, would
-        // otherwise interrupt every wait.
-        let r = if failure.is_some() || scope.is_cancelled() {
+        // Once the children are cancelled (or the scope failed), the wait
+        // for them is uncancellable: the owner's cancellation, a state,
+        // would otherwise interrupt every wait.
+        let r = if exit.is_some() || scope.failure().is_some() || scope.is_cancelled() {
             interp.uncancellable(|| interp.await_task(&child))
         } else {
             interp.await_task(&child)
@@ -502,38 +522,56 @@ fn task_scope(interp: &Interp, _: &Value, args: Args) -> EvalResult {
         };
         if let (Err(Flow::Raise(e)), true) = (&r, interrupted) {
             // The wait itself was interrupted: the task running the scope
-            // was cancelled. That is the scope's failure; it cancels the
-            // children and still waits for them (their `ensure` runs
+            // was cancelled. That is a failure of the owner's; it cancels
+            // the children and still waits for them (their `ensure` runs
             // before the scope ends).
-            if failure.is_none() || (is_exit(interp, e) && !failure_is_exit(interp, &failure)) {
-                failure = Some(Flow::Raise(e.clone()));
+            if is_exit(interp, e) {
+                exit.get_or_insert_with(|| Flow::Raise(e.clone()));
+            } else if scope.claim_failure(ScopeFailure::Owner) {
+                own = Some(Flow::Raise(e.clone()));
             }
             cancel_children(interp, &scope);
             continue;
         }
         scope.remove_child(&child);
+        let me = ScopeFailure::Child(child.task_ref());
         match r {
             Ok(_) => {}
             Err(Flow::Raise(e)) => {
                 let is_cancel = interp.exception_is_a(&e, interp.program.exc.cancelled);
-                if is_cancel && scope.is_cancelled() {
+                if is_exit(interp, &e) {
+                    if exit.is_none() {
+                        exit = handed_over(interp, Err(Flow::Raise(e))).err();
+                    }
+                    cancel_children(interp, &scope);
+                } else if scope.failure() == Some(me) {
+                    // The first failure (claimed by its worker as it ended).
+                    child_failure = handed_over(interp, Err(Flow::Raise(e))).err();
+                    cancel_children(interp, &scope);
+                } else if is_cancel && scope.is_cancelled() {
                     // Cancelled by the scope itself: expected.
-                } else if failure.is_none()
-                    || (is_exit(interp, &e) && !failure_is_exit(interp, &failure))
-                {
-                    failure = handed_over(interp, Err(Flow::Raise(e))).err();
+                } else if scope.claim_failure(me) {
+                    // A failure its worker did not claim (it ended a
+                    // cancellation it was asked for).
+                    child_failure = handed_over(interp, Err(Flow::Raise(e))).err();
                     cancel_children(interp, &scope);
                 }
             }
             Err(e) => {
-                if failure.is_none() {
-                    failure = Some(e);
+                if flow_is_exit(interp, &e) {
+                    exit.get_or_insert(e);
+                } else if scope.failure() == Some(me) || scope.claim_failure(me) {
+                    child_failure = Some(e);
                 }
             }
         }
     }
-    match failure {
-        Some(e) => Err(e),
+    if let Some(e) = exit {
+        return Err(e);
+    }
+    match scope.failure() {
+        Some(ScopeFailure::Owner) => Err(own.expect("the owner's failure is kept")),
+        Some(ScopeFailure::Child(_)) => Err(child_failure.expect("the child's failure is kept")),
         None => Ok(value),
     }
 }
@@ -708,12 +746,6 @@ fn wait_until(
 /// or `Task.timeout` would raise, so that waiting does not lose it.
 fn is_exit(interp: &Interp, e: &Value) -> bool {
     interp.exception_is_a(e, interp.program.exc.system_exit)
-}
-
-/// Whether a scope's failure already ends the program: a `SystemExit`, or
-/// a hard exit (which no `SystemExit` replaces).
-fn failure_is_exit(interp: &Interp, failure: &Option<Flow>) -> bool {
-    failure.as_ref().is_some_and(|f| flow_is_exit(interp, f))
 }
 
 /// Whether `f` ends the program: a `SystemExit`, or a hard exit.

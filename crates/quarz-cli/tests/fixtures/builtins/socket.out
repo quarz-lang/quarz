@@ -22,6 +22,7 @@ true
 true
 refused
 no such host
+port 70000 out of range
 timed out
 "unix hi\n"
 false

@@ -1,0 +1,328 @@
+# A child failing while a scope's block runs cancels the block (#1744):
+# the block's next wait raises `Task::Cancelled`, and `Task.scope` raises
+# the child's exception once the block and the children have ended. The
+# first failure in time is the scope's (decided on #1744).
+#
+# Every cell orders what it prints through buffered channels, so that it
+# prints the same with one worker or four, interpreted or compiled (a
+# copy runs under tests/threads/ with four workers). Only the main task
+# prints.
+#
+# Cells skipped: two scopes nested in one task whose children fail at
+# about the same time (no order a program can force without the
+# failures being one after the other, which the cells below are); a
+# child's `exit` (tests/threads/exit.qz and fixtures/builtins/exits.qz
+# cover a scope's exits, which this change leaves as they were).
+
+def boom(what: String) -> Int
+  raise ArgumentError, what
+end
+
+never = Channel[Int].new
+
+def run(name: String, &: () -> Int)
+  begin
+    v = yield
+    puts "#{name}: returned #{v}"
+  rescue ArgumentError => e
+    puts "#{name}: raised #{e.message}"
+  rescue Task::Cancelled
+    puts "#{name}: raised Task::Cancelled"
+  rescue Task::Timeout
+    puts "#{name}: raised Task::Timeout"
+  end
+end
+
+# 1. The block waits, in each kind of wait, when a child fails.
+run("receive") do
+  Task.scope do |s|
+    s.spawn { boom("receive") }
+    begin
+      never.receive
+    ensure
+      puts "  receive: the block's ensure ran"
+    end
+  end
+end
+
+run("sleep") do
+  Task.scope do |s|
+    s.spawn { boom("sleep") }
+    Task.sleep(60.seconds)
+    1
+  end
+end
+
+run("await") do
+  Task.scope do |s|
+    sibling = s.spawn { never.receive }
+    s.spawn { boom("await") }
+    sibling.await
+  end
+end
+
+run("select") do
+  Task.scope do |s|
+    s.spawn { boom("select") }
+    n = 0
+    Channel.select do |sel|
+      sel.receive(never) { |v| n = v }
+    end
+    n
+  end
+end
+
+run("yield") do
+  Task.scope do |s|
+    s.spawn { boom("yield") }
+    loop { Task.yield }
+  end
+end
+
+# 2. The block rescues the cancellation and returns a value: dropped.
+run("rescued") do
+  Task.scope do |s|
+    s.spawn { boom("rescued") }
+    begin
+      never.receive
+    rescue Task::Cancelled
+      puts "  rescued: the block rescued Task::Cancelled"
+    end
+    42
+  end
+end
+
+# 3. The block rescues it and waits again: cancelled again.
+run("again") do
+  Task.scope do |s|
+    s.spawn { boom("again") }
+    begin
+      never.receive
+    rescue Task::Cancelled
+      begin
+        never.receive
+      rescue Task::Cancelled
+        puts "  again: the second wait was cancelled too"
+      end
+    end
+    1
+  end
+end
+
+# 4. The block never waits: not interrupted, its value dropped.
+run("computes") do
+  Task.scope do |s|
+    s.spawn { boom("computes") }
+    sum = 0
+    1000.times { |i| sum += i }
+    puts "  computes: the block ended with #{sum}"
+    sum
+  end
+end
+
+# 5. A wait in the block's ensure: interrupted at once, but not inside
+# Task.uncancellable.
+run("ensure") do
+  Task.scope do |s|
+    s.spawn { boom("ensure") }
+    begin
+      never.receive
+    ensure
+      begin
+        Task.sleep(1.ms)
+        puts "  ensure: the plain wait completed"
+      rescue Task::Cancelled
+        puts "  ensure: the plain wait was cancelled"
+      end
+      Task.uncancellable { Task.sleep(1.ms) }
+      puts "  ensure: the uncancellable wait completed"
+    end
+  end
+end
+
+# 6. Two children fail one after the other: the first in time wins, the
+# second of them spawned first.
+run("first in time") do
+  done = Channel[Int].new(1)
+  Task.scope do |s|
+    s.spawn do
+      Task.uncancellable { done.receive }
+      boom("second to fail")
+    end
+    s.spawn { boom("first to fail") }
+    begin
+      never.receive
+    ensure
+      Task.uncancellable { done.send(1) }
+    end
+  end
+end
+
+# 7. A child fails while the block waits inside Task.uncancellable: that
+# wait completes, and the next one outside it raises.
+run("shielded") do
+  started = Channel[Int].new(1)
+  gate = Channel[Int].new(1)
+  Task.scope do |s|
+    s.spawn do
+      begin
+        started.send(1)
+        never.receive
+      ensure
+        Task.uncancellable { gate.send(1) }
+      end
+    end
+    s.spawn do
+      started.receive
+      boom("shielded")
+    end
+    Task.uncancellable { gate.receive }
+    puts "  shielded: the shielded wait completed"
+    begin
+      never.receive
+    rescue Task::Cancelled
+      puts "  shielded: the next wait raised Task::Cancelled"
+      raise
+    end
+  end
+end
+
+# 8. The task running the scope is cancelled from outside after a child
+# failed: the scope raises the child's exception, and the task stays
+# cancelled (so its channel operations go in Task.uncancellable).
+log = Channel[String].new(8)
+run("outside") do
+  ready = Channel[Int].new(1)
+  proceed = Channel[Int].new(1)
+  Task.scope do |outer|
+    t = outer.spawn do
+      begin
+        Task.scope do |s|
+          s.spawn { boom("inner child") }
+          begin
+            never.receive
+          rescue Task::Cancelled
+            Task.uncancellable do
+              ready.send(1)
+              proceed.receive
+            end
+          end
+          1
+        end
+      rescue ArgumentError => e
+        Task.uncancellable { log.send("outside: the inner scope raised #{e.message}") }
+      end
+      begin
+        Task.sleep(1.ms)
+        Task.uncancellable { log.send("outside: the task's next wait completed") }
+      rescue Task::Cancelled
+        Task.uncancellable { log.send("outside: the task is still cancelled") }
+      end
+      2
+    end
+    outer.spawn do
+      ready.receive
+      t.cancel
+      proceed.send(1)
+      3
+    end
+    t.await
+  end
+end
+2.times { puts "  #{log.receive}" }
+
+# 9. Nested scopes in one task.
+run("inner fails") do
+  Task.scope do |outer|
+    outer.spawn { never.receive }
+    Task.scope do |inner|
+      inner.spawn { boom("inner child") }
+      never.receive
+    end
+  end
+end
+
+run("outer fails") do
+  Task.scope do |outer|
+    outer.spawn { boom("outer child") }
+    begin
+      Task.scope do |inner|
+        inner.spawn { never.receive }
+        never.receive
+      end
+    rescue Task::Cancelled
+      puts "  outer fails: the inner scope raised Task::Cancelled"
+      raise
+    end
+  end
+end
+
+# 10. Task.timeout around a scope, and inside a scope's block.
+run("timeout around") do
+  Task.timeout(10.ms) do
+    Task.scope do |s|
+      s.spawn { never.receive }
+      never.receive
+    end
+  end
+end
+
+run("timeout inside") do
+  Task.scope do |s|
+    s.spawn { boom("timeout inside") }
+    Task.timeout(60.seconds) { never.receive }
+  end
+end
+
+# The scope's own cancellation of its block is not the deadline's: a
+# deadline that passes after it (here in an uncancellable ensure) leaves
+# the block's outcome, the child's exception.
+run("timeout after") do
+  Task.timeout(200.ms) do
+    Task.scope do |s|
+      s.spawn { boom("timeout after") }
+      begin
+        never.receive
+      ensure
+        Task.uncancellable { Task.sleep(400.ms) }
+      end
+    end
+  end
+end
+
+# 11. A child fails after the block returned: as before.
+run("after the block") do
+  go = Channel[Int].new(1)
+  Task.scope do |s|
+    s.spawn do
+      go.receive
+      boom("after the block")
+    end
+    go.send(1)
+    5
+  end
+end
+
+# 12. The block fails first: its exception, as before.
+ended = Channel[Int].new(1)
+run("block first") do
+  started = Channel[Int].new(1)
+  r = Task.scope do |s|
+    s.spawn do
+      begin
+        started.send(1)
+        never.receive
+      ensure
+        Task.uncancellable { ended.send(1) }
+      end
+    end
+    started.receive
+    boom("block first")
+  end
+  r
+end
+puts "  block first: the child's ensure ran (#{ended.receive})"
+
+# The scope's task goes on normally afterwards: it is not cancelled.
+Task.sleep(1.ms)
+puts "the main task waits again"

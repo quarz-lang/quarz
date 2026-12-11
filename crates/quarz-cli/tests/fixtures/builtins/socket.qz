@@ -116,6 +116,13 @@ begin
 rescue SocketError => e
   puts "no such host"
 end
+# A lookup task's own error (here the port's, raised by every lookup)
+# ends the race at once: it cancels the wait for the answers (#1744).
+begin
+  Socket.tcp("localhost", 70000)
+rescue ArgumentError => e
+  puts e.message
+end
 slow = TCPServer.new("127.0.0.1", 0)
 begin
   Task.scope do |scope|
