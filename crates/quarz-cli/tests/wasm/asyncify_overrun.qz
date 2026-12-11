@@ -1,0 +1,22 @@
+# A task whose saved frames overrun its Asyncify buffer ends the process
+# with a message, before the stop of the unwind would trap, and what the
+# program printed is written out (#1734): run with
+# QUARZ_TEST_ASYNCIFY_BUFFER=8192 against a runtime with the `test-hooks`
+# feature, a task suspending 200 calls deep saves about 30 KB. Exit 134.
+# Wasm only (tools/wasm-fixtures.txt).
+def down(n: Int, a: Int, b: Int, c: Int, d: Int) -> Int
+  if n == 0
+    sleep 1.milliseconds
+    return a + b + c + d
+  end
+  x = a * 3 + n
+  y = b * 5 + x
+  z = c * 7 + y
+  w = d * 11 + z
+  down(n - 1, x % 1000, y % 1000, z % 1000, w % 1000) + x + y + z + w
+end
+
+puts "printed before the overrun"
+t = Task.spawn { down(200, 1, 2, 3, 4) }
+p t.await
+puts "not reached"
