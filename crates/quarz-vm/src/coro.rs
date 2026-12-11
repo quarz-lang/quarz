@@ -147,11 +147,19 @@ mod wasm {
     /// The shadow stack pointer at the last suspension.
     static mut SUSPENDED_SP: usize = 0;
 
-    /// Asyncify's data: the next free byte and the end of the buffer.
+    /// The data of the unwind in progress (`quarz_coro_suspend` to
+    /// `quarz_coro_switch`).
+    static mut UNWIND_DATA: *mut Data = std::ptr::null_mut();
+
+    /// Asyncify's data: the next free byte and the end of the buffer
+    /// (the two words the pass reads), then what this module keeps: the
+    /// bytes after the buffer that are the task's own (its area, which
+    /// follows the buffer, #1734).
     #[repr(C)]
     struct Data {
         current: usize,
         end: usize,
+        own_after: usize,
     }
 
     /// What a running task suspends through: its Asyncify data.
@@ -162,13 +170,20 @@ mod wasm {
     type Body<R> = Box<dyn FnOnce(&Suspender, ()) -> R>;
 
     /// Memory that nothing reads before writing it, allocated without
-    /// being cleared (#1713): a task's shadow-stack area (a stack, which
-    /// no Rust code reads but for the canary at its low end, written at
-    /// once; what the task's compiled frames may copy unwritten is some
-    /// byte of linear memory, as a reused native stack's is) and its
-    /// Asyncify buffer (Asyncify writes the saved locals when it unwinds,
-    /// before the rewind reads them, between `current` and `end`).
-    /// Clearing them touched every page, about 520 KB resident a task.
+    /// being cleared (#1713): a task's Asyncify buffer (Asyncify writes
+    /// the saved locals when it unwinds, before the rewind reads them,
+    /// between `current` and `end`) and, right after it, its shadow-stack
+    /// area (a stack, which no Rust code reads but for the canary at its
+    /// low end, written at once; what the task's compiled frames may copy
+    /// unwritten is some byte of linear memory, as a reused native
+    /// stack's is). Clearing them touched every page, about 520 KB
+    /// resident a task.
+    ///
+    /// The buffer comes first (#1734): Asyncify checks its end only when
+    /// the unwind stops, after writing past it, so an unwind that
+    /// overruns writes into the task's own area (its canary, then the
+    /// low quarter its frames leave unused) before any other allocation,
+    /// and `quarz_coro_switch` ends the process before the stop.
     struct Raw {
         ptr: std::ptr::NonNull<u8>,
         len: usize,
@@ -189,7 +204,7 @@ mod wasm {
                 // about 200 parked tasks at today's sizes, #1727. Said so
                 // before the abort, which Rust's own message does not.)
                 eprintln!(
-                    "quarz: out of memory for a task's stack ({} KiB for its stack area and as much for its switching buffer, wasm); aborting",
+                    "quarz: out of memory for a task's stack ({} KiB for its stack area and its switching buffer, wasm); aborting",
                     len / 1024
                 );
                 // What the program printed, as before the other aborts
@@ -219,8 +234,11 @@ mod wasm {
 
     struct Inner<R> {
         data: Box<Data>,
-        buf: Raw,
-        area: Raw,
+        /// The Asyncify buffer (`buf` bytes), then the shadow-stack area
+        /// (`half`).
+        mem: Raw,
+        buf: usize,
+        half: usize,
         /// The shadow stack pointer where the task suspended.
         sp: usize,
         started: bool,
@@ -244,25 +262,49 @@ mod wasm {
         (stack_size / 64).clamp(64 * 1024, 8 * 1024 * 1024)
     }
 
+    /// The Asyncify buffer for an area of `half` bytes: as large (to
+    /// settle by measurement, #1682). With the `test-hooks` feature,
+    /// `QUARZ_TEST_ASYNCIFY_BUFFER` bytes when set, so that a test can
+    /// overrun it (#1734; a module that ships has no such device).
+    fn buffer_size(half: usize) -> usize {
+        #[cfg(feature = "test-hooks")]
+        if let Some(n) = std::env::var("QUARZ_TEST_ASYNCIFY_BUFFER")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+        {
+            return n.clamp(64, 1 << 30) & !15;
+        }
+        half
+    }
+
     impl<R: 'static> Coro<R> {
         /// A coroutine running `body` on a new shadow-stack area for a
         /// requested stack of `stack_size` bytes (`area_size`), from its
         /// first resume.
         pub fn new(stack_size: usize, body: impl FnOnce(&Suspender, ()) -> R + 'static) -> Self {
-            let area = area_size(stack_size);
-            let mut data = Box::new(Data { current: 0, end: 0 });
+            let half = area_size(stack_size);
+            let buf = buffer_size(half);
+            let mut data = Box::new(Data {
+                current: 0,
+                end: 0,
+                own_after: half,
+            });
             let data_ptr: *mut Data = &mut *data;
-            let area = Raw::new(area);
+            // The saved locals of the task's wasm frames, then the area.
+            let mem = Raw::new(buf + half);
             // SAFETY: the area holds more than the canary (64 KiB at least).
             unsafe {
-                std::ptr::copy_nonoverlapping(CANARY.as_ptr(), area.ptr.as_ptr(), CANARY.len())
+                std::ptr::copy_nonoverlapping(
+                    CANARY.as_ptr(),
+                    (mem.start() + buf) as *mut u8,
+                    CANARY.len(),
+                )
             };
             Coro(Box::new(Inner {
                 data,
-                // The saved locals of the task's wasm frames: as large as
-                // its area (to settle by measurement).
-                buf: Raw::new(area.len),
-                area,
+                mem,
+                buf,
+                half,
                 sp: 0,
                 started: false,
                 done: false,
@@ -296,9 +338,9 @@ mod wasm {
                 assert!(!i.done, "a finished coroutine resumed");
                 if !i.started {
                     i.started = true;
-                    i.data.current = i.buf.start();
-                    i.data.end = i.data.current + i.buf.len;
-                    quarz_sp_set((i.area.start() + i.area.len) & !15);
+                    i.data.current = i.mem.start();
+                    i.data.end = i.data.current + i.buf;
+                    quarz_sp_set((i.mem.start() + i.buf + i.half) & !15);
                 } else {
                     // The buffer as the unwind left it.
                     quarz_sp_set(i.sp);
@@ -307,7 +349,7 @@ mod wasm {
                 }
                 let unwound = quarz_coro_switch(inner as *mut u8, entry::<R>);
                 let i = &mut *inner;
-                check_canary(&i.area);
+                check_canary(i.mem.start() + i.buf);
                 let r = if unwound {
                     i.sp = SUSPENDED_SP;
                     Resumed::Yield
@@ -325,16 +367,17 @@ mod wasm {
     /// quarter of the area above them (`bounds`, which `stack_exhausted`
     /// compares), but a native that recurses without that check could
     /// pass them: linear memory has no guard page, and what lies below
-    /// the area is the heap. Overwritten bytes end the process at the
-    /// next switch, rather than leaving the heap silently corrupted. (A
+    /// the area is the task's Asyncify buffer (unused while it runs),
+    /// then the heap. Overwritten bytes end the process at the next
+    /// switch, rather than leaving the heap silently corrupted. (A
     /// detection after the fact, of a write that reached the canary, not
     /// of one that skipped over it.)
     const CANARY: [u8; 64] = [0xA5; 64];
 
-    fn check_canary(area: &Raw) {
+    fn check_canary(area: usize) {
         // SAFETY: the first bytes were written with the canary when the
         // area was made (and only ever overwritten since), within it.
-        let head = unsafe { std::slice::from_raw_parts(area.ptr.as_ptr(), CANARY.len()) };
+        let head = unsafe { std::slice::from_raw_parts(area as *const u8, CANARY.len()) };
         if head != CANARY {
             eprintln!("quarz: a task overflowed its stack area (wasm); aborting");
             // (After the message: the overflow may have reached the heap
@@ -368,14 +411,42 @@ mod wasm {
         // (see `STATE`).
         unsafe {
             if STATE == UNWINDING {
-                // An unwind is in progress and has reached here.
+                // An unwind is in progress and has reached here. One that
+                // wrote past its buffer's end would trap in the stop, with
+                // no word of why: let the stop pass, then end the process
+                // (#1734).
+                let d = &mut *UNWIND_DATA;
+                let over = d.current.saturating_sub(d.end);
+                if over > 0 {
+                    d.end = d.current;
+                }
                 asyncify_stop_unwind();
                 STATE = NORMAL;
+                if over > 0 {
+                    buffer_overrun(over, d.own_after);
+                }
                 true
             } else {
                 false
             }
         }
+    }
+
+    /// End the process after an unwind wrote `over` bytes past its
+    /// buffer, the first `own_after` of which are the task's own area
+    /// (`Raw`): the task cannot be resumed, and past its area the heap is
+    /// damaged.
+    #[cold]
+    fn buffer_overrun(over: usize, own_after: usize) -> ! {
+        eprintln!(
+            "quarz: a task's saved frames overflowed its switching buffer by {over} bytes (wasm); aborting"
+        );
+        // What the program printed, unless the overrun went past the
+        // task's own area, where the heap the output lives in begins.
+        if over <= own_after {
+            crate::interp::flush_registered_output();
+        }
+        std::process::abort();
     }
 
     /// Suspend the task `s` belongs to, from inside it.
@@ -402,6 +473,7 @@ mod wasm {
                 return;
             }
             SUSPENDED_SP = quarz_sp_get();
+            UNWIND_DATA = data;
             STATE = UNWINDING;
             asyncify_start_unwind(data);
         }
