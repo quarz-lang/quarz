@@ -695,9 +695,15 @@ impl ScopeInner {
     /// The child `child` failed (an exception, not a cancellation it was
     /// asked for): it is the first failure if none came before, and the
     /// block, while it runs, is cancelled until it ends. Called by the
-    /// child's worker before the child is seen done.
+    /// child's worker before the child is seen done. Nothing once the
+    /// scope has ended: a child spawned through a `Task::Scope` that
+    /// outlived it is waited for by no one, and its failure is not the
+    /// scope's (`ended` is set under the children's lock).
     pub fn note_failure(&self, child: TaskRef) {
         let _children = lock(&self.children);
+        if self.ended.load(Ordering::Acquire) {
+            return;
+        }
         self.claim_failure(ScopeFailure::Child(child));
         if self.phase.load(Ordering::Acquire) == SCOPE_BODY {
             self.phase.store(SCOPE_BODY_FAILED, Ordering::Release);

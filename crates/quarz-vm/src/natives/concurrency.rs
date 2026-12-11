@@ -478,12 +478,11 @@ fn task_scope(interp: &Interp, _: &Value, args: Args) -> EvalResult {
     let scope = ScopeInner::new(owner.task_ref(), owner.body_cancels());
     drop(owner);
     let result = interp.call_block(&b, smallvec![Value::Scope(scope.clone())]);
-    // From here on the block's waits are its own again (a failed child
-    // cancelled them until now, #1744).
-    scope.end_body();
     // What the scope may raise: an exit (which wins), the exception of the
     // first failure in time (`ScopeInner::claim_failure`), a child's or
-    // the owner's.
+    // the owner's. The block's failure counts from when it leaves the
+    // block (after its `ensure`), and is claimed before the block's phase
+    // ends, so that no child failing meanwhile cancels the scope's waits.
     let mut exit: Option<Flow> = None;
     let mut own: Option<Flow> = None;
     let mut child_failure: Option<Flow> = None;
@@ -498,10 +497,15 @@ fn task_scope(interp: &Interp, _: &Value, args: Args) -> EvalResult {
             } else if scope.claim_failure(ScopeFailure::Owner) {
                 own = Some(e);
             }
-            cancel_children(interp, &scope);
             Value::Nil
         }
     };
+    // From here on the block's waits are its own again (a failed child
+    // cancelled them until now, #1744).
+    scope.end_body();
+    if exit.is_some() || own.is_some() {
+        cancel_children(interp, &scope);
+    }
     // Wait for every child; the first failure cancels the rest.
     loop {
         let Some(child) = scope.first_child_or_end() else {

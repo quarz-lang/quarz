@@ -30,3 +30,4 @@ after the block: raised after the block
 block first: raised block first
   block first: the child's ensure ran (1)
 the main task waits again
+a child's exit: the block saw SystemExit

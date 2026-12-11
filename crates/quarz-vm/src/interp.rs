@@ -2382,18 +2382,22 @@ impl Interp {
     }
 
     pub fn check_cancel(&self, task: &TaskHandle) -> Result<(), Flow> {
-        if task.cancel_due() {
-            // Only the task's own cancellation, not a scope's of its block
-            // (#1744): `Task.timeout` reads it as "cut short by the deadline".
-            if task.cancel_requested() {
-                task.note_cancel_delivered();
-            }
+        if task.cancel_due() && task.cancel_requested() {
+            task.note_cancel_delivered();
             return Err(self.raise(self.program.exc.cancelled, "task cancelled"));
         }
-        match self.own_exit(task) {
-            Some(exit) => Err(exit),
-            None => Ok(()),
+        if let Some(exit) = self.own_exit(task) {
+            return Err(exit);
         }
+        // A scope's cancellation of its block (a child failed, #1744): after
+        // an exit delivered to the task (a child's `exit` fails it too, and
+        // the block sees the `SystemExit`, as before), and not noted as
+        // delivered (`Task.timeout` reads that as "cut short by the
+        // deadline").
+        if task.cancel_due() {
+            return Err(self.raise(self.program.exc.cancelled, "task cancelled"));
+        }
+        Ok(())
     }
 
     /// The `SystemExit` of an `exit` delivered to `task` as a sink (or, for

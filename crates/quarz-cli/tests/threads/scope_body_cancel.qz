@@ -10,9 +10,8 @@
 #
 # Cells skipped: two scopes nested in one task whose children fail at
 # about the same time (no order a program can force without the
-# failures being one after the other, which the cells below are); a
-# child's `exit` (tests/threads/exit.qz and fixtures/builtins/exits.qz
-# cover a scope's exits, which this change leaves as they were).
+# failures being one after the other, which the cells below are). The
+# last cell, a child's `exit`, ends the program.
 
 def boom(what: String) -> Int
   raise ArgumentError, what
@@ -278,13 +277,13 @@ end
 # deadline that passes after it (here in an uncancellable ensure) leaves
 # the block's outcome, the child's exception.
 run("timeout after") do
-  Task.timeout(200.ms) do
+  Task.timeout(500.ms) do
     Task.scope do |s|
       s.spawn { boom("timeout after") }
       begin
         never.receive
       ensure
-        Task.uncancellable { Task.sleep(400.ms) }
+        Task.uncancellable { Task.sleep(1.second) }
       end
     end
   end
@@ -326,3 +325,19 @@ puts "  block first: the child's ensure ran (#{ended.receive})"
 # The scope's task goes on normally afterwards: it is not cancelled.
 Task.sleep(1.ms)
 puts "the main task waits again"
+
+# A child's exit reaches the block as the `SystemExit`, not as a
+# cancellation, and ends the program.
+Task.scope do |s|
+  s.spawn { exit 0 }
+  begin
+    never.receive
+  rescue Task::Cancelled
+    puts "a child's exit: the block saw Task::Cancelled"
+    raise
+  rescue SystemExit
+    puts "a child's exit: the block saw SystemExit"
+    raise
+  end
+end
+puts "not reached"
