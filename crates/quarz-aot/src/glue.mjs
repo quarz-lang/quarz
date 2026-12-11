@@ -169,6 +169,18 @@ function drive(call) {
     r = call();
   } catch (e) {
     if (e instanceof Exit) return finish(e.code);
+    // What the program printed is still in the runtime's buffer (#1722).
+    // Asyncify instruments the call (its writer is called indirectly): a
+    // trap in the middle of a task switch left it unwinding or rewinding,
+    // which would have the call restore another frame's state. Stopped
+    // first, the call runs as a plain one.
+    try {
+      const x = instance.exports;
+      if (x.asyncify_get_state() !== 0) x.asyncify_stop_unwind();
+      x.quarz_flush_output();
+    } catch {
+      // (Trapping again: what was written out so far is kept.)
+    }
     stdout.flush();
     stderr.flush();
     console.error(`quarz: the program trapped: ${e}`);
