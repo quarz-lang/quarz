@@ -2448,9 +2448,10 @@ module HTTP
     # matches nothing, and one with an empty zone (`fe80::1%`) nothing at
     # all. An entry with a zone
     # (`fe80::%eth0/64`, RFC 4007 section 11) matches only a target with
-    # the same zone, compared without case (`http://[fe80::1%25eth0]/`,
-    # RFC 6874, or `http://[fe80::1%eth0]/`); one without a zone matches
-    # whatever the target's zone. An entry that is the target's host as
+    # the same zone (`http://[fe80::1%25eth0]/`, RFC 6874, or
+    # `http://[fe80::1%eth0]/`), compared with case, as interface names
+    # are (the rest of an entry and of the host, without case); one
+    # without a zone matches whatever the target's zone. An entry that is the target's host as
     # written matches it too. curl 8.14.1 matches no entry with a zone,
     # nor any IPv6 network: here both do.
     no_proxy: Array[String]
@@ -2537,15 +2538,23 @@ module HTTP
 
     # Whether `target` is in [no_proxy].
     def direct?(target: URI) -> Bool
-      host = URI.ascii_downcase(target.host || "")
+      host = Proxy.fold(target.host || "")
       host = host[0, host.size - 1] if host.end_with?(".")
       port = target.port || target.default_port
-      no_proxy.any? { |entry| Proxy.matches?(URI.ascii_downcase(entry.strip), host, port) }
+      no_proxy.any? { |entry| Proxy.matches?(Proxy.fold(entry.strip), host, port) }
     end
 
     # :nodoc:
-    # Whether the NO_PROXY entry `e` covers `host` (lower case, no
-    # trailing dot) at `port`: `*`, a name and its subdomains, an address
+    # `text` in lower case up to its first `%`, the zone after it as
+    # written: zones compare with case, as interface names do.
+    def self.fold(text: String) -> String
+      head, pct, rest = text.partition("%")
+      URI.ascii_downcase(head) + pct + rest
+    end
+
+    # :nodoc:
+    # Whether the NO_PROXY entry `e` covers `host` (both lower case but
+    # for a zone, `fold`; the host without a trailing dot) at `port`: `*`, a name and its subdomains, an address
     # or a network (with a zone or not) containing the host's address,
     # each with an optional `:port` (`[v6]:port` for IPv6).
     def self.matches?(e: String, host: String, port: Int?) -> Bool

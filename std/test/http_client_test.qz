@@ -727,6 +727,13 @@ class HttpClientTest < Test::Case
     assert_equal(via, e.proxy_for(URI.parse("http://[fe80::2%eth0]/")).to_s)
     # A URL's zone is percent-decoded.
     assert_nil(HTTP::Proxy.new(via, no_proxy: ["fe80::%en0/64"]).proxy_for(URI.parse("http://[fe80::1%25en%30]/")))
+    # Zones compare with case, the address without.
+    c = HTTP::Proxy.new(via, no_proxy: ["FE80::%eth0/64", "fe80::2%Eth1"])
+    assert_nil(c.proxy_for(URI.parse("http://[fe80::1%25eth0]/")))
+    assert_equal(via, c.proxy_for(URI.parse("http://[fe80::1%25ETH0]/")).to_s)
+    assert_equal(via, c.proxy_for(URI.parse("http://[fe80::1%Eth0]/")).to_s)
+    assert_nil(c.proxy_for(URI.parse("http://[FE80::2%25Eth1]/")))
+    assert_equal(via, c.proxy_for(URI.parse("http://[fe80::2%25eth1]/")).to_s)
   end
 
   def test_request_values
