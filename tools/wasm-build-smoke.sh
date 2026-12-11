@@ -120,13 +120,16 @@ done 3< "$out/specs"
 # body `unreachable`.)
 printf '\0asm\1\0\0\0\1\4\1\x60\0\0\3\2\1\0\7\x0f\1\x0b_initialize\0\0\n\5\1\3\0\0\x0b' > "$out/initfail.wasm"
 sed 's|"\./trap_flush-js\.wasm"|"./initfail.wasm"|' "$out/trap_flush-js.mjs" > "$out/initfail.mjs"
+# (The driver passes for a Worker, so that the first request starts the
+# program, as on workerd; the exit code is then the driver's.)
 cat > "$out/initfail-worker.mjs" << 'END'
-import glue, { finished } from "./initfail.mjs";
-const code = await finished;
+Object.defineProperty(globalThis, "navigator", { value: { userAgent: "Cloudflare-Workers" } });
+const { default: glue, finished } = await import("./initfail.mjs");
 for (let i = 0; i < 2; i++) {
   const r = await glue.fetch(new Request("http://localhost/"), {}, {});
-  console.log(`${code} ${r.status} ${(await r.text()).trim()}`);
+  console.log(`${r.status} ${(await r.text()).trim()}`);
 }
+process.exitCode = await finished;
 END
 if ! grep -q '"\./initfail\.wasm"' "$out/initfail.mjs"; then
   fail=$((fail + 1))
@@ -137,7 +140,7 @@ else
   rc=$?
   grep -q '^quarz: the program could not start: ' "$out/err" || echo "(no message)" >> "$out/got"
   check initfail-js node $rc "$out/initfail.out" 70
-  printf '70 200 exit 70\n70 200 exit 70\n' > "$out/initfail-worker.out"
+  printf '200 exit 70\n200 exit 70\n' > "$out/initfail-worker.out"
   node "$root/tools/wasm-node.mjs" "$out/initfail-worker.mjs" < /dev/null > "$out/got" 2> "$out/err"
   rc=$?
   grep -q '^quarz: the program could not start: ' "$out/err" || echo "(no message)" >> "$out/got"

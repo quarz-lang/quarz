@@ -209,6 +209,14 @@ function start() {
     instance.exports._initialize();
   } catch (e) {
     if (e instanceof Exit) return finish(e.code);
+    // (What initialization printed, if it got that far, as `drive` does.)
+    try {
+      const x = instance?.exports;
+      if (x?.asyncify_get_state?.() !== 0) x?.asyncify_stop_unwind?.();
+      x?.quarz_flush_output?.();
+    } catch {
+      // (Trapping again: what was written out so far is kept.)
+    }
     stdout.flush();
     stderr.flush();
     console.error(`quarz: the program could not start: ${e}`);
