@@ -6392,6 +6392,22 @@ fn super_between_two_other_extensions_is_ambiguous() {
     );
 }
 
+/// #1688: an interpolation and `&:to_s` of a value two active extensions
+/// give their own `to_s` (#585), on the instance and the class side, are
+/// refused as the call `v.to_s` is, where they ran the first one.
+#[test]
+fn an_interpolation_between_two_extensions_to_s_is_refused_as_the_call() {
+    let src = "class Foo\n  def initialize; end\nend\nmodule S1\n  extension Foo\n    def to_s -> String = \"S1\"\n    def self.to_s -> String = \"CS1\"\n  end\nend\nmodule S2\n  extension Foo\n    def to_s -> String = \"S2\"\n    def self.to_s -> String = \"CS2\"\n  end\nend\nusing S1\nusing S2\nputs \"#{Foo.new}\"\nputs \"#{Foo}\"\nputs [Foo.new].map(&:to_s)\n";
+    let out = common::diagnostics(src);
+    let ambiguous = |line: usize| {
+        out.iter().any(|d| {
+            d.contains(&format!(":{line}:"))
+                && d.contains("the call of `to_s` is ambiguous: the extension of `Foo` in `S1` and the extension of `Foo` in `S2`")
+        })
+    };
+    assert!(ambiguous(18) && ambiguous(19) && ambiguous(20), "{out:?}");
+}
+
 /// #585: a `super` that would take a method of an extension reaching its
 /// own back (no order between them) is an error at the `super`: two
 /// top-level extensions, two scoped ones whose modules `using` each other,

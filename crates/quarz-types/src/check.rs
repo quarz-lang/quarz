@@ -7344,15 +7344,17 @@ impl Checker {
     /// with the call's error.
     ///
     /// With `class_side` (a class object's, or a type parameter's looked
-    /// up on `Object`), only an extension's is called directly.
+    /// up on `Object`), only an extension's is called directly. With
+    /// `on_self` (`"#{self}"`), as `self.to_s`: a private one is found.
     fn interp_to_s_on(
         &mut self,
         m: &Type,
         cid: ClassId,
         class_side: bool,
+        on_self: bool,
         span: Span,
     ) -> Option<(Option<MethodId>, Option<MethodId>)> {
-        let probe = self.probe_call(m, "to_s", &[], span);
+        let probe = self.probe_call(m, "to_s", &[], on_self, span);
         if !probe.errors.is_empty() {
             self.report_probe(&probe);
             return None;
@@ -11172,7 +11174,8 @@ impl Checker {
                 // Only #1344's test reads it:
                 // the record's entries come from `interp_to_s_on` alone.)
                 let object = self.world.object();
-                let object_to_s = self.probe_call(&object, "to_s", &[], e.span).found;
+                let on_self = matches!(e.kind, ExprKind::SelfRef);
+                let object_to_s = self.probe_call(&object, "to_s", &[], false, e.span).found;
                 let mut members: Vec<(Type, MethodId)> = Vec::new();
                 // Each class the value may be of (`Foo?`, a union).
                 for written in t.members() {
@@ -11197,7 +11200,8 @@ impl Checker {
                     // calls directly (`None`: the value's own), and the
                     // `to_s` it runs, for #1344's test (`members`).
                     let (cid, found, runs) = if let Type::Class(cid, _) = &m {
-                        let Some((to_s, found)) = self.interp_to_s_on(&m, *cid, false, e.span)
+                        let Some((to_s, found)) =
+                            self.interp_to_s_on(&m, *cid, false, on_self, e.span)
                         else {
                             continue;
                         };
@@ -11212,7 +11216,8 @@ impl Checker {
                         // finds no such extension (#1662, decided (1)):
                         // keyed below, as a call's table keys it.)
                         let class = self.world.builtin.class_;
-                        let Some((to_s, found)) = self.interp_to_s_on(&m, class, true, e.span)
+                        let Some((to_s, found)) =
+                            self.interp_to_s_on(&m, class, true, on_self, e.span)
                         else {
                             continue;
                         };
@@ -11229,7 +11234,7 @@ impl Checker {
                         // see it, #1662. Last and `None`, it adds no test.)
                         let object_id = self.world.builtin.object;
                         let Some((to_s, found)) =
-                            self.interp_to_s_on(&object, object_id, true, e.span)
+                            self.interp_to_s_on(&object, object_id, true, false, e.span)
                         else {
                             continue;
                         };
@@ -14812,8 +14817,14 @@ impl Checker {
     /// leaving no trace of the trial (`probe_call`); `None` where the call
     /// is refused too.
     fn probe_method(&mut self, recv: &Type, name: &str, arg: &Type) -> Option<MethodId> {
-        self.probe_call(recv, name, std::slice::from_ref(arg), Span::new(0, 0))
-            .found
+        self.probe_call(
+            recv,
+            name,
+            std::slice::from_ref(arg),
+            false,
+            Span::new(0, 0),
+        )
+        .found
     }
 
     /// The method `recv.name(args...)`, written with no block, resolves to
@@ -14836,7 +14847,14 @@ impl Checker {
     /// checks first stays checked (`const_type`, `ensure_method_checked`),
     /// as any first reach does, with the errors of that check reported
     /// and recorded where they are (`consts_with_errors`).
-    fn probe_call(&mut self, recv: &Type, name: &str, args: &[Type], span: Span) -> Probe {
+    fn probe_call(
+        &mut self,
+        recv: &Type,
+        name: &str,
+        args: &[Type],
+        on_self: bool,
+        span: Span,
+    ) -> Probe {
         let id = PROBE_ID;
         let arg = |i: usize| Expr {
             id: OP_VALUE_ID - 1 - i as NodeId,
@@ -14872,7 +14890,7 @@ impl Checker {
         let touched = self.touched.len();
         let last = self.last_winner;
         let own_pairs = self.own_pair_refusals;
-        self.check_call_on(&probe, &call, recv, false, None);
+        self.check_call_on(&probe, &call, recv, on_self, None);
         let found = match self.out.calls.remove(&id) {
             Some(CallTarget::Method { method }) => Some(method),
             _ => None,
@@ -14882,6 +14900,15 @@ impl Checker {
             .filter(|(_, d)| d.is_error())
             .cloned()
             .collect();
+        // (A resolution that decided a type not decided yet, an extension's
+        // bound met by binding `Array[?]`'s element: the binding is undone
+        // with the trial, and the type may be decided otherwise later, so
+        // the method is not taken; the caller falls back to what main's
+        // lookup found, the value's own method, #1716's review.
+        // Approximation: where the written call would decide the type and
+        // run the extension's method, this runs the value's own.)
+        let decided = (self.infer.bindings.iter().zip(&infer))
+            .any(|(now, was)| was.is_none() && now.is_some());
         let ambiguities = self.table_journal[mark.0..]
             .iter()
             .filter(|u| matches!(u, TableUndo::ExtensionAmbiguity))
@@ -14904,7 +14931,11 @@ impl Checker {
             self.out.call_type_args.remove(&n);
         }
         Probe {
-            found: if errors.is_empty() { found } else { None },
+            found: if errors.is_empty() && !decided {
+                found
+            } else {
+                None
+            },
             errors,
             ambiguities,
             extension_conflicts: ambiguities + (self.own_pair_refusals - own_pairs),
@@ -16725,7 +16756,7 @@ impl Checker {
                 // to, `probe_call`, #1674; its refusal is the call's above.)
                 let own = found
                     .or_else(|| table.iter().find(|(u, _)| *u == m).map(|(_, k)| *k))
-                    .or_else(|| self.probe_call(&m, "!", &[], expr.span).found);
+                    .or_else(|| self.probe_call(&m, "!", &[], false, expr.span).found);
                 match own {
                     Some(k) => targets.push((m, k)),
                     None => without.push(m),
@@ -19813,14 +19844,17 @@ impl Checker {
     /// the form's name, reported when `report`, with the extension
     /// ambiguities the call counts (#577).
     fn symbol_refusal(&mut self, probe: &Probe, name: &str, report: bool) -> String {
-        let (_, first) = &probe.errors[0];
-        let msg = format!("{} (in `&:{name}`)", first.message);
+        let (text, span) = probe
+            .errors
+            .first()
+            .map_or(("", Span::new(0, 0)), |(_, d)| (d.message.as_str(), d.span));
+        let msg = format!("{text} (in `&:{name}`)");
         if report {
             for _ in 0..probe.ambiguities {
                 self.extension_ambiguities += 1;
                 self.table_journal.push(TableUndo::ExtensionAmbiguity);
             }
-            self.error(msg.clone(), first.span);
+            self.error(msg.clone(), span);
         }
         msg
     }
@@ -20782,7 +20816,7 @@ impl Checker {
                         // refusals are this form's own, below.)
                         if matches!(recv, Type::Union(_)) {
                             for m in recv.members() {
-                                let probe = self.probe_call(&m, name, &[], e.span);
+                                let probe = self.probe_call(&m, name, &[], false, e.span);
                                 if probe.extension_conflicts > 0 {
                                     return Err(self.symbol_refusal(&probe, name, report));
                                 }
@@ -20855,7 +20889,7 @@ impl Checker {
                         // #1688) is this form's. (Not an overload tie of
                         // defaulted parameters, which `&:name` chooses by
                         // `symbol_callable`, #1333's fixture.)
-                        let probe = self.probe_call(&recv, name, &[], e.span);
+                        let probe = self.probe_call(&recv, name, &[], false, e.span);
                         if probe.extension_conflicts > 0 {
                             return Err(self.symbol_refusal(&probe, name, report));
                         }
@@ -21646,7 +21680,7 @@ impl Checker {
             let all = self.world.lookup_methods(m, name);
             let all = self.symbol_callable_cands(&all, name);
             let first = all.first().cloned()?;
-            let probe = self.probe_call(m, name, &[], Span::new(0, 0));
+            let probe = self.probe_call(m, name, &[], false, Span::new(0, 0));
             if probe.extension_conflicts > 0 {
                 return None;
             }
