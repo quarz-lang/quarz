@@ -4,6 +4,7 @@
 # - the fixtures named `wasm_*.qz` and tests/threads' `channels` (whose
 #   tasks suspend in compiled code), under wasmtime and, built with
 #   `--js`, under Node (tools/wasm-node.mjs);
+# - tests/wasm/trap_flush.qz, built with `--js`, under Node;
 # - the fixtures tools/wasm-fixtures.txt lists, under wasmtime;
 # - an application with a cog without natives (tests/wasm_cog), whose
 #   cog it fetches from a git repository it makes, under wasmtime.
@@ -51,6 +52,9 @@ for f in "$tests"/fixtures/wasm_*.qz "$tests"/threads/channels.qz; do
   add "$b" wasmtime "$f" "$root" "${f%.qz}.out" 0
   add "$b-js" --js "$f" "$root" "${f%.qz}.out" 0
 done
+# A trap the runtime does not see (the engine's stack exhausted), under
+# the glue: what the program printed before it is written out (#1722).
+add trap_flush-js --js "$tests/wasm/trap_flush.qz" "$root" "$tests/wasm/trap_flush.out" 134
 list=$root/tools/wasm-fixtures.txt
 [ -f "$list" ] || { echo "FAIL: no $list"; exit 1; }
 while read -r path code env; do

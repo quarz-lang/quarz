@@ -1634,6 +1634,18 @@ pub extern "C" fn quarz_run() -> i64 {
     }
 }
 
+/// Write out what the program printed, after a call into the module
+/// trapped (wasm targets, #1722): the glue calls this when `qz_start` or
+/// `quarz_run` threw, before it reports the trap. It takes only
+/// `try_lock`s (the trap may have left a lock held) and runs no program
+/// code, on the stack the trap left (Asyncify does not instrument it:
+/// it never suspends).
+#[cfg(target_family = "wasm")]
+#[no_mangle]
+pub extern "C" fn quarz_flush_output() {
+    crate::interp::flush_registered_output();
+}
+
 /// The host completed its operation `op` with `status` and the `len`
 /// bytes at `data` (wasm targets): kept for the task waiting on it, which
 /// runs at the next `quarz_run`. False (0) for an operation not in

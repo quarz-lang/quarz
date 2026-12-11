@@ -169,6 +169,12 @@ function drive(call) {
     r = call();
   } catch (e) {
     if (e instanceof Exit) return finish(e.code);
+    // What the program printed is still in the runtime's buffer (#1722).
+    try {
+      instance.exports.quarz_flush_output();
+    } catch {
+      // (Trapping again: what was written out so far is kept.)
+    }
     stdout.flush();
     stderr.flush();
     console.error(`quarz: the program trapped: ${e}`);

@@ -276,7 +276,12 @@ fn link_wasm(
         // (The glue calls `_initialize`, then these; `quarz_start` is the
         // generator's, the others the runtime's.)
         link.arg("-mexec-model=reactor");
-        for export in ["quarz_start", "quarz_run", "quarz_complete"] {
+        for export in [
+            "quarz_start",
+            "quarz_run",
+            "quarz_complete",
+            "quarz_flush_output",
+        ] {
             link.arg(format!("-Wl,--export={export}"));
         }
     }
