@@ -443,7 +443,9 @@ fn sockaddr_of(addr: SocketAddr) -> (libc::sockaddr_storage, libc::socklen_t) {
 /// The addresses of `host` for `port` in `family` (`AF_INET`, `AF_INET6`
 /// or `AF_UNSPEC`), in the resolver's order: at once for a numeric
 /// address, else on a helper thread. A failure is a `SocketError` (as
-/// for a family the host has no address in).
+/// for a family the host has no address in). On wasm, where there is no
+/// resolver, a name raises `NotImplementedError` (decided on #1737, as
+/// for the other missing OS facilities).
 fn getaddrinfo(
     interp: &Interp,
     host: String,
@@ -462,22 +464,23 @@ fn getaddrinfo(
             Vec::new()
         });
     }
-    let label = host.clone();
-    let found = interp.block_on_kind(crate::sched::JobKind::Lookup, move || {
-        lookup(&host, port, family)
-    })?;
-    found.map_err(|e| {
-        interp.raise(
-            interp.program.exc.socket_error,
-            &format!("getaddrinfo: {label}: {e}"),
-        )
-    })
-}
-
-/// No resolver on wasm: a lookup fails (a `SocketError`).
-#[cfg(target_family = "wasm")]
-fn lookup(_: &str, _: u16, _: libc::c_int) -> Result<Vec<SocketAddr>, String> {
-    Err("name resolution is not supported on this target (wasm)".to_string())
+    #[cfg(target_family = "wasm")]
+    {
+        Err(unsupported_on_wasm(interp, "host name lookups"))
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let label = host.clone();
+        let found = interp.block_on_kind(crate::sched::JobKind::Lookup, move || {
+            lookup(&host, port, family)
+        })?;
+        found.map_err(|e| {
+            interp.raise(
+                interp.program.exc.socket_error,
+                &format!("getaddrinfo: {label}: {e}"),
+            )
+        })
+    }
 }
 
 /// `getaddrinfo(3)` for stream sockets.

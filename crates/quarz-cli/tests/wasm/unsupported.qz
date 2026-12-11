@@ -56,4 +56,14 @@ begin
 rescue NotImplementedError => e
   puts e.message
 end
+begin
+  TCPSocket.new("localhost", 80)
+rescue NotImplementedError => e
+  puts e.message
+end
+begin
+  Socket.getaddrinfo("example.com", 443)
+rescue NotImplementedError => e
+  puts e.message
+end
 puts "after all"
