@@ -516,11 +516,14 @@ const PROBE_ID: NodeId = u32::MAX - 0x20000;
 
 /// What a call checked only to see what it resolves to found
 /// (`Checker::probe_call`): the method, unless the call is refused, and
-/// the call's errors, with how many of them are extension ambiguities.
+/// the call's errors, with how many of them are extension ambiguities
+/// (#577, counted as the call counts them) and how many refuse two active
+/// extensions' methods at all (#577 and #585).
 struct Probe {
     found: Option<MethodId>,
     errors: Vec<(u32, Diagnostic)>,
     ambiguities: usize,
+    extension_conflicts: usize,
 }
 
 /// `Checker::union_symbol`'s answer: the method the procedure calls (the
@@ -1666,6 +1669,10 @@ pub struct Checker {
     /// How many calls `extension_ambiguity` reported (#577): a `for` whose
     /// `each` form is ambiguous keeps that error rather than its fallback.
     extension_ambiguities: usize,
+    /// How many calls were refused for two active extensions' own methods
+    /// of the same parameters (#585), ever: only a difference across one
+    /// check is read (`probe_call`), so a trial does not undo it.
+    own_pair_refusals: usize,
     self_news: Vec<SelfNew>,
     /// The generated methods building their receiver's class
     /// (`StaticHost::generated_new`): class generated into, the class
@@ -1886,6 +1893,7 @@ impl Checker {
             checking_bound: false,
             last_winner: None,
             extension_ambiguities: 0,
+            own_pair_refusals: 0,
             self_news: Vec::new(),
             generated_news: Vec::new(),
             repl_ctor_marks: (0, 0, 0, 0),
@@ -14863,6 +14871,7 @@ impl Checker {
         let infer = self.infer.save();
         let touched = self.touched.len();
         let last = self.last_winner;
+        let own_pairs = self.own_pair_refusals;
         self.check_call_on(&probe, &call, recv, false, None);
         let found = match self.out.calls.remove(&id) {
             Some(CallTarget::Method { method }) => Some(method),
@@ -14898,6 +14907,7 @@ impl Checker {
             found: if errors.is_empty() { found } else { None },
             errors,
             ambiguities,
+            extension_conflicts: ambiguities + (self.own_pair_refusals - own_pairs),
         }
     }
 
@@ -19119,6 +19129,7 @@ impl Checker {
             if let Some((x, y, (ea, eb))) = ext_pair {
                 self.extension_ambiguity(&call.name, x, y, ea, eb, expr.span);
             } else if let Some((ea, eb)) = own_pair {
+                self.own_pair_refusals += 1;
                 let (na, nb) = (self.extension_name(ea), self.extension_name(eb));
                 // (A standard module's beside the program's, named, since
                 // the program wrote only one of them, #936.)
@@ -19797,7 +19808,8 @@ impl Checker {
     }
 
     /// The refusal of `&:name` where the call `x.name` its block stands
-    /// for is refused (`probe`, with errors): the call's first error, with
+    /// for is refused for two active extensions' methods (`probe`, with
+    /// `extension_conflicts`): the call's first error, with
     /// the form's name, reported when `report`, with the extension
     /// ambiguities the call counts (#577).
     fn symbol_refusal(&mut self, probe: &Probe, name: &str, report: bool) -> String {
@@ -20764,13 +20776,14 @@ impl Checker {
                             return Err(format!("`&:{name}` needs a block with one parameter"));
                         }
                         let recv = self.infer.resolve(&params[0]);
-                        // (A member whose `x.name` is refused as ambiguous,
-                        // two active extensions giving the method, #577 and
-                        // #585: the call's error, by its name, #1688.)
+                        // (A member whose `x.name` is refused for two active
+                        // extensions giving the method, #577 and #585: the
+                        // call's error, by its name, #1688. Its other
+                        // refusals are this form's own, below.)
                         if matches!(recv, Type::Union(_)) {
                             for m in recv.members() {
                                 let probe = self.probe_call(&m, name, &[], e.span);
-                                if !probe.errors.is_empty() {
+                                if probe.extension_conflicts > 0 {
                                     return Err(self.symbol_refusal(&probe, name, report));
                                 }
                             }
@@ -20839,9 +20852,11 @@ impl Checker {
                         // Of the callable ones, the method `x.name` resolves
                         // to (`probe_call`, #1674): the call's refusal of
                         // two active extensions' methods (#577 and #585,
-                        // #1688) is this form's.
+                        // #1688) is this form's. (Not an overload tie of
+                        // defaulted parameters, which `&:name` chooses by
+                        // `symbol_callable`, #1333's fixture.)
                         let probe = self.probe_call(&recv, name, &[], e.span);
-                        if !probe.errors.is_empty() {
+                        if probe.extension_conflicts > 0 {
                             return Err(self.symbol_refusal(&probe, name, report));
                         }
                         let (mid, msubst) = probe
@@ -21626,13 +21641,13 @@ impl Checker {
         let mut substs = Vec::new();
         for m in &members {
             // (Of the callable ones, the one `x.name` on the member resolves
-            // to, `probe_call`; none where that call is refused, two active
+            // to, `probe_call`; none where that call is refused for two active
             // extensions giving it, #577 and #585, which `&:name` reports.)
             let all = self.world.lookup_methods(m, name);
             let all = self.symbol_callable_cands(&all, name);
             let first = all.first().cloned()?;
             let probe = self.probe_call(m, name, &[], Span::new(0, 0));
-            if !probe.errors.is_empty() {
+            if probe.extension_conflicts > 0 {
                 return None;
             }
             let found = probe
