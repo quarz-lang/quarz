@@ -54,6 +54,11 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         Ok(Value::Float(super::clock_start().elapsed().as_secs_f64()))
     });
     native!(m, "Process.run", |i, _, a| {
+        // (No processes on wasm: refused as `Process.spawn` is there,
+        // rather than as a failed spawn's `SystemCallError`, #1718.)
+        if cfg!(target_family = "wasm") {
+            return Err(processes_unsupported(i));
+        }
         if a.pos.is_empty() {
             return Err(i.err_arg("Process.run needs a command"));
         }
@@ -66,6 +71,9 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         run_command(i, command, &parts[0])
     });
     native!(m, "Process.sh", |i, _, a| {
+        if cfg!(target_family = "wasm") {
+            return Err(processes_unsupported(i));
+        }
         let script = string(i, a.arg(0), "script")?;
         let mut command = std::process::Command::new("sh");
         command.arg("-c").arg(script);
@@ -401,7 +409,11 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
             let _ = (p, bits);
             Err(i.raise(
                 i.program.exc.not_implemented,
-                "File.chmod is not supported on this platform",
+                if cfg!(target_family = "wasm") {
+                    "File.chmod is not supported on this target (wasm)"
+                } else {
+                    "File.chmod is not supported on this platform"
+                },
             ))
         }
     });
@@ -808,6 +820,15 @@ pub(super) fn os_error(interp: &Interp, e: std::io::Error, what: &str) -> Flow {
     interp.raise(
         interp.program.exc.system_call_error,
         &format!("{what}: {e}"),
+    )
+}
+
+/// What `Process.run` and `Process.sh` raise on wasm, as the target's
+/// process stubs do (`natives/wasm/process.rs`).
+fn processes_unsupported(i: &crate::interp::Interp) -> crate::interp::Flow {
+    i.raise(
+        i.program.exc.not_implemented,
+        "processes are not supported on this target (wasm)",
     )
 }
 
