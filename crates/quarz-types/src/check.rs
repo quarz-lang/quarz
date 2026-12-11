@@ -1398,6 +1398,15 @@ impl InferTable {
         self.bindings.clone()
     }
 
+    /// Whether a variable that was not decided at `saved` (`save`) is
+    /// decided now: a trial that met a bound by deciding a type not decided
+    /// yet (`Array[?]`'s element for `extension Array[T <: Int]`), whose
+    /// binding the trial's undo drops. The variables made since are the
+    /// trial's own, and not counted.
+    fn decided_since(&self, saved: &[Option<Type>]) -> bool {
+        (self.bindings.iter().zip(saved)).any(|(now, was)| was.is_none() && now.is_some())
+    }
+
     fn restore(&mut self, saved: Vec<Option<Type>>) {
         self.bindings = saved;
     }
@@ -7362,13 +7371,12 @@ impl Checker {
             self.report_probe(&probe);
             return None;
         }
-        // (Not one found only by deciding a type not decided yet: the
-        // binding is undone, and the type may be decided otherwise later,
-        // where the extension's bound would not hold (#1716's review).
-        // Approximation: where the written call `v.to_s` decides the type
-        // and runs an extension's `to_s`, the interpolation runs the
-        // value's own, #1729.)
-        let to_s = probe.found.filter(|_| !probe.decided);
+        // (Not one found only by deciding a type not decided yet, as
+        // `gives_up_deciding` rules: every value has a `to_s` to fall back
+        // on, `Object`'s, which runs.)
+        let to_s = probe
+            .found
+            .filter(|_| !Self::gives_up_deciding(probe.decided, true));
         let found = to_s.filter(|k| {
             let mi = self.world.method(*k);
             mi.extension.is_some()
@@ -11186,7 +11194,9 @@ impl Checker {
                 let on_self = matches!(e.kind, ExprKind::SelfRef);
                 let object_to_s = {
                     let probe = self.probe_call(&object, "to_s", &[], false, e.span);
-                    probe.found.filter(|_| !probe.decided)
+                    probe
+                        .found
+                        .filter(|_| !Self::gives_up_deciding(probe.decided, true))
                 };
                 let mut members: Vec<(Type, MethodId)> = Vec::new();
                 // Each class the value may be of (`Foo?`, a union).
@@ -14915,8 +14925,7 @@ impl Checker {
         // (Whether the resolution decided a type not decided yet, an
         // extension's bound met by binding `Array[?]`'s element: the
         // binding is undone with the trial, `Probe::decided`.)
-        let decided = (self.infer.bindings.iter().zip(&infer))
-            .any(|(now, was)| was.is_none() && now.is_some());
+        let decided = self.infer.decided_since(&infer);
         let ambiguities = self.table_journal[mark.0..]
             .iter()
             .filter(|u| matches!(u, TableUndo::ExtensionAmbiguity))
@@ -16761,7 +16770,17 @@ impl Checker {
                 // to, `probe_call`, #1674; its refusal is the call's above.)
                 let own = found
                     .or_else(|| table.iter().find(|(u, _)| *u == m).map(|(_, k)| *k))
-                    .or_else(|| self.probe_call(&m, "!", &[], false, expr.span).found);
+                    .or_else(|| {
+                        // (Not one found only by deciding a type not
+                        // decided yet, as `gives_up_deciding` rules, with
+                        // the built-in negation to fall back on, #1728.
+                        // Its `decided` cannot be true: the call checked
+                        // above kept its bindings, deciding the member.)
+                        let probe = self.probe_call(&m, "!", &[], false, expr.span);
+                        probe
+                            .found
+                            .filter(|_| !Self::gives_up_deciding(probe.decided, true))
+                    });
                 match own {
                     Some(k) => targets.push((m, k)),
                     None => without.push(m),
@@ -19864,23 +19883,57 @@ impl Checker {
         msg
     }
 
+    /// The maintainer's rule for a method a lookup by name finds only by
+    /// deciding a type not decided yet (`decided`, `decided_since`: an
+    /// extension's bound met by binding `Array[?]`'s element), whose trial
+    /// undoes the binding: it is given up where the value has another
+    /// method to fall back on (`has_fallback`), which then runs ((b),
+    /// #1716); where it has none, it is kept with its binding, as `&:name`
+    /// on one type keeps it and the call `x.name` does ((ii), #1728), so
+    /// that a later decision to another type is refused. (Of several such,
+    /// the first, in the order of the lookup, as `&:name` on one type
+    /// chooses, #1333: where their parameters differ the call `x.name`
+    /// may find them tied instead.) Giving it up is an approximation: the
+    /// value's own method runs where the call would decide the type and
+    /// run the extension's, never an extension's whose bound fails; #1729
+    /// makes it exact.
+    fn gives_up_deciding(decided: bool, has_fallback: bool) -> bool {
+        decided && has_fallback
+    }
+
     /// Of `cands`, those `&:name` can call (`symbol_callable`), each
-    /// tried and undone.
+    /// tried and undone; of those it can call only by deciding a type not
+    /// decided yet, as `gives_up_deciding` rules: none where another
+    /// needs no such decision, else the first, its binding kept (#1728).
     fn symbol_callable_cands(
         &mut self,
         cands: &[(MethodId, HashMap<TypeParamId, Type>)],
         name: &str,
     ) -> Vec<(MethodId, HashMap<TypeParamId, Type>)> {
-        cands
-            .iter()
-            .filter(|(k, ks)| {
-                let saved = self.infer.save();
-                let ok = self.symbol_callable(*k, ks, name).is_ok();
-                self.infer.restore(saved);
-                ok
-            })
-            .cloned()
-            .collect()
+        let mut plain = Vec::new();
+        let mut deciding = Vec::new();
+        for (k, ks) in cands {
+            let saved = self.infer.save();
+            let ok = self.symbol_callable(*k, ks, name).is_ok();
+            let decided = self.infer.decided_since(&saved);
+            self.infer.restore(saved);
+            if ok {
+                if decided {
+                    deciding.push((*k, ks.clone()));
+                } else {
+                    plain.push((*k, ks.clone()));
+                }
+            }
+        }
+        if !Self::gives_up_deciding(!deciding.is_empty(), !plain.is_empty()) {
+            if let Some((k, ks)) = deciding.first() {
+                // (Checked again, its binding kept.)
+                if self.symbol_callable(*k, ks, name).is_ok() {
+                    return std::iter::once((*k, ks.clone())).chain(plain).collect();
+                }
+            }
+        }
+        plain
     }
 
     /// For a call found by name (`chosen`, among `cands`, the candidates
@@ -21678,19 +21731,32 @@ impl Checker {
         }
         let mut table = Vec::new();
         let mut substs = Vec::new();
+        // (A binding `symbol_callable_cands` kept for one member stands only
+        // with an answer: undone where the union gets none, so that what
+        // is reported after shows the types as they were, #1739's review.)
+        let saved = self.infer.save();
         for m in &members {
             // (Of the callable ones, the one `x.name` on the member resolves
             // to, `probe_call`; none where that call is refused for two active
             // extensions giving it, #577 and #585, which `&:name` reports.)
             let all = self.world.lookup_methods(m, name);
             let all = self.symbol_callable_cands(&all, name);
-            let first = all.first().cloned()?;
+            let Some(first) = all.first().cloned() else {
+                self.infer.restore(saved);
+                return None;
+            };
             let probe = self.probe_call(m, name, &[], false, Span::new(0, 0));
             if probe.extension_conflicts > 0 {
+                self.infer.restore(saved);
                 return None;
             }
+            // (Not one found only by deciding a type not decided yet: the
+            // candidates fall back on (`gives_up_deciding`). Where the
+            // member has no other, `symbol_callable_cands` kept the first
+            // with its binding, so the probe decides nothing, #1728.)
             let found = probe
                 .found
+                .filter(|_| !Self::gives_up_deciding(probe.decided, true))
                 .and_then(|k| all.iter().find(|(x, _)| *x == k).cloned())
                 .unwrap_or(first);
             table.push((m.clone(), found.0));

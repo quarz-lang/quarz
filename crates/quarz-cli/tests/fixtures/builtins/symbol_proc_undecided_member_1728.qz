@@ -1,0 +1,58 @@
+# `&:to_s` on a union whose member's type is not decided yet (`c = []`):
+# a bounded extension's `to_s` that member could take only by deciding it
+# is not taken, and the member's own `to_s` runs (#1728). The type is
+# decided later to another (`c.push("y")`), where the extension's bound
+# would not hold. As the interpolation's (the maintainer's (b), #1716): an
+# approximation, #1729. With the member's type decided, the extension's
+# `to_s` runs. Either order of the union's members. Where the member has
+# no other method of the name (`dbl`), the extension's is kept, deciding
+# its type as the call does ((ii), #1728): a later `push(1)` runs it.
+module S
+  extension Array[T <: Int]
+    def to_s -> String
+      n = 0
+      each { |x| n = n + x * 2 }
+      "IA#{n}"
+    end
+  end
+end
+class Foo
+  def initialize; end
+  override def to_s -> String = "Foo"
+  def dbl -> Int = 7
+end
+module D
+  extension Array[T <: Int]
+    def dbl -> Int
+      n = 0
+      each { |x| n = n + x * 2 }
+      n
+    end
+  end
+end
+using S
+using D
+c = []
+f = -> (k: Bool) {
+  x = k ? Foo.new : c
+  [x].map(&:to_s).join
+}
+g = -> (k: Bool) {
+  x = k ? c : Foo.new
+  [x].map(&:to_s).join
+}
+c = c.push("y")
+puts f.call(true), f.call(false), g.call(true), g.call(false)
+d = [1, 2]
+h = -> (k: Bool) {
+  x = k ? Foo.new : d
+  [x].map(&:to_s).join
+}
+puts h.call(true), h.call(false), [d].map(&:to_s).join
+e = []
+k = -> (b: Bool) {
+  x = b ? Foo.new : e
+  [x].map(&:dbl).sum
+}
+e = e.push(1)
+puts k.call(true), k.call(false)
