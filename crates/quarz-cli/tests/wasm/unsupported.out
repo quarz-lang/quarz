@@ -9,4 +9,6 @@ UNIX sockets are not supported on this target (wasm)
 UNIX sockets are not supported on this target (wasm)
 TCP servers are not supported on this target (wasm)
 UDP sockets are not supported on this target (wasm)
+host name lookups are not supported on this target (wasm)
+host name lookups are not supported on this target (wasm)
 after all
