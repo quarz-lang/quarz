@@ -192,6 +192,9 @@ mod wasm {
                     "quarz: out of memory for a task's stack ({} KiB for its stack area and as much for its switching buffer, wasm); aborting",
                     len / 1024
                 );
+                // What the program printed, as before the other aborts
+                // (#1719; writing it out allocates nothing).
+                crate::interp::flush_registered_output();
                 std::process::abort();
             };
             Raw { ptr, len }
