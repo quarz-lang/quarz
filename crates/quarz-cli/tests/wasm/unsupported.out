@@ -5,4 +5,8 @@ processes are not supported on this target (wasm)
 File.chmod is not supported on this target (wasm)
 perm: is not supported on this target (wasm)
 perm: is not supported on this target (wasm)
+UNIX sockets are not supported on this target (wasm)
+UNIX sockets are not supported on this target (wasm)
+TCP servers are not supported on this target (wasm)
+UDP sockets are not supported on this target (wasm)
 after all

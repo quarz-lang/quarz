@@ -1,5 +1,5 @@
 # On wasm, an OS facility the platform lacks raises NotImplementedError
-# (decided on #1705 and #1707; #1718), where natively it answers: wasm only
+# (decided on #1705 and #1707; #1718, #1724), where natively it answers: wasm only
 # (tools/wasm-fixtures.txt), against the output this target gives.
 begin
   p Process.pid
@@ -33,6 +33,26 @@ rescue NotImplementedError => e
 end
 begin
   Dir.mkdir("d", perm: 0o700)
+rescue NotImplementedError => e
+  puts e.message
+end
+begin
+  UNIXServer.new("s")
+rescue NotImplementedError => e
+  puts e.message
+end
+begin
+  UNIXSocket.new("s")
+rescue NotImplementedError => e
+  puts e.message
+end
+begin
+  TCPServer.new("127.0.0.1", 0)
+rescue NotImplementedError => e
+  puts e.message
+end
+begin
+  UDPSocket.new
 rescue NotImplementedError => e
   puts e.message
 end
