@@ -2390,9 +2390,10 @@ impl Interp {
             return Err(exit);
         }
         // A scope's cancellation of its block (a child failed, #1744): after
-        // an exit delivered to the task (a child's `exit` fails it too, and
-        // the block sees the `SystemExit`, as before), and not noted as
-        // delivered (`Task.timeout` reads that as "cut short by the
+        // an exit delivered to the task (a child's `exit` fails it too; when
+        // the scope's task is the exit's sink, the root or a `Task.timeout`
+        // block, the block sees the `SystemExit`, as before), and not noted
+        // as delivered (`Task.timeout` reads that as "cut short by the
         // deadline").
         if task.cancel_due() {
             return Err(self.raise(self.program.exc.cancelled, "task cancelled"));
