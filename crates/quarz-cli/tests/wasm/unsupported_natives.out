@@ -1,0 +1,6 @@
+Signal.names: signals are not supported on this target (wasm)
+Signal.watch: signals are not supported on this target (wasm)
+Signal.action: signals are not supported on this target (wasm)
+Signal.reader: signals are not supported on this target (wasm)
+Process.exec: processes are not supported on this target (wasm)
+TLS::Roots.from_pem: TLS is not built in (the `tls` feature of quarz-vm)

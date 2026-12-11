@@ -1,0 +1,19 @@
+# Natives the wasm runtime is not built with link and raise
+# NotImplementedError (#1712): the keys of a stub line after its first
+# (Signal's, Process's), and a feature the runtime lacks (TLS, which CI's
+# wasm build leaves out). Wasm only (tools/wasm-fixtures.txt).
+require "tls"
+
+def try(what: String, &blk: () -> Object)
+  blk.call
+  puts "#{what}: no error"
+rescue NotImplementedError => e
+  puts "#{what}: #{e.message}"
+end
+
+try("Signal.names") { Signal.names }
+try("Signal.watch") { Signal.watch(2) }
+try("Signal.action") { Signal.action(2, true) }
+try("Signal.reader") { Signal.reader }
+try("Process.exec") { Process.exec("ls") }
+try("TLS::Roots.from_pem") { TLS::Roots.from_pem("") }
