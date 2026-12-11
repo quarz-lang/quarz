@@ -2,7 +2,9 @@
 # with a message, before the stop of the unwind would trap, and what the
 # program printed is written out (#1734): run with
 # QUARZ_TEST_ASYNCIFY_BUFFER=8192 against a runtime with the `test-hooks`
-# feature, a task suspending 200 calls deep saves about 30 KB. Exit 134.
+# feature, a task suspending 100 calls deep saves about 15 KB compiled
+# with -O2 (CI's level) and about 115 KB with -O0, within its 256 KiB
+# area either way. Exit 134.
 # Wasm only (tools/wasm-fixtures.txt).
 def down(n: Int, a: Int, b: Int, c: Int, d: Int) -> Int
   if n == 0
@@ -17,6 +19,6 @@ def down(n: Int, a: Int, b: Int, c: Int, d: Int) -> Int
 end
 
 puts "printed before the overrun"
-t = Task.spawn { down(200, 1, 2, 3, 4) }
+t = Task.spawn { down(100, 1, 2, 3, 4) }
 p t.await
 puts "not reached"

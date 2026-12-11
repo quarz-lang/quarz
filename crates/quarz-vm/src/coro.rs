@@ -272,7 +272,7 @@ mod wasm {
             .ok()
             .and_then(|v| v.parse::<usize>().ok())
         {
-            return n.max(64) & !15;
+            return n.clamp(64, 1 << 30) & !15;
         }
         half
     }

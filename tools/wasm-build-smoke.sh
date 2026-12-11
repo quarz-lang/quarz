@@ -17,7 +17,8 @@
 # (WASI_SDK_PATH), Binaryen's wasm-opt, wasmtime, git, Node (23.5 or
 # later, for its module hooks) and the runtime built for the target with
 # the `test-hooks` feature, as CI's wasm job builds it, for the panic test
-# of tests/wasm/panic_flush.qz and the overrun of asyncify_overrun.qz (`cargo build --release -p quarz-vm
+# of tests/wasm/panic_flush.qz and the overrun of
+# tests/wasm/asyncify_overrun.qz (`cargo build --release -p quarz-vm
 # --target wasm32-wasip1 --no-default-features --features
 # crypto,test-hooks`).
 #
