@@ -522,32 +522,39 @@ fn panic_at_end_for_test() {
     }
 }
 
-/// The program whose output a panic flushes on wasm (#1708).
-#[cfg(target_family = "wasm")]
+/// The program whose output is written out before an abnormal end: a
+/// panic on wasm (#1708), an internal error's exit or abort (#1719).
 static PANIC_FLUSH: std::sync::Mutex<std::sync::Weak<Global>> =
     std::sync::Mutex::new(std::sync::Weak::new());
+
+/// Write out the registered program's standard output
+/// (`SharedState::flush_on_panic`), before the process ends without its
+/// usual flush (an internal error's exit or abort, a panic on wasm,
+/// #1719). It waits for no lock: an output held, or poisoned by a panic
+/// in the middle of a write, is left as it is.
+pub(crate) fn flush_registered_output() {
+    use std::io::Write;
+    let global = PANIC_FLUSH.try_lock().ok().and_then(|g| g.upgrade());
+    if let Some(global) = global {
+        if let Ok(mut out) = global.stdout.try_lock() {
+            let _ = out.flush();
+        }
+    }
+}
 
 /// On wasm a panic ends the instance (`unreachable`) without the flush a
 /// program's end or an uncaught exception makes, so what the program
 /// printed before it was lost, and with it where it trapped (#1708). A
-/// panic hook, installed once, flushes `global`'s output (the program
-/// registered last, `SharedState::flush_on_panic`), then prints the panic
-/// as before. It does not wait for the
-/// output's lock: a panic while it was held leaves that output as it is.
+/// panic hook, installed once, flushes the output of the program
+/// registered last (`flush_registered_output`), then prints the panic as
+/// before.
 #[cfg(target_family = "wasm")]
-fn flush_on_panic(global: &std::sync::Arc<Global>) {
-    use std::io::Write;
+fn flush_on_panic() {
     static HOOK: std::sync::Once = std::sync::Once::new();
-    *lock(&PANIC_FLUSH) = std::sync::Arc::downgrade(global);
     HOOK.call_once(|| {
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
-            let global = PANIC_FLUSH.try_lock().ok().and_then(|g| g.upgrade());
-            if let Some(global) = global {
-                if let Ok(mut out) = global.stdout.try_lock() {
-                    let _ = out.flush();
-                }
-            }
+            flush_registered_output();
             previous(info);
         }));
     });
@@ -652,14 +659,17 @@ impl SharedState {
         }
     }
 
-    /// Make this the program whose standard output a panic flushes on wasm
-    /// (#1708); nothing elsewhere. A program's entry points call it (a
-    /// script's interpreter, a compiled program's start, the REPL), not
-    /// every state made: the compiler's compile-time runs make theirs
-    /// later, in the REPL, and must not take the hook from its program.
+    /// Make this the program whose standard output is written out before
+    /// an abnormal end (`flush_registered_output`): a panic on wasm
+    /// (#1708), an internal error's exit or abort (#1719). A program's
+    /// entry points call it (a script's interpreter, a compiled program's
+    /// start, the REPL), not every state made: the compiler's
+    /// compile-time runs make theirs later, in the REPL, and must not take
+    /// the place of its program.
     pub fn flush_on_panic(&self) {
+        *lock(&PANIC_FLUSH) = std::sync::Arc::downgrade(&self.global);
         #[cfg(target_family = "wasm")]
-        flush_on_panic(&self.global);
+        flush_on_panic();
     }
 
     /// State for a program run by one worker (the REPL, a helper thread).
@@ -5519,4 +5529,47 @@ fn set_some_bindings(handle: &TaskHandle, bindings: crate::task_local::Bindings)
     handle
         .has_bindings
         .store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(test)]
+mod flush_tests {
+    use super::{flush_registered_output, lock, SharedState};
+    use std::io::Write;
+    use std::sync::{Arc, Mutex};
+
+    /// An output whose bytes the test reads.
+    struct Sink(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Sink {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// What an internal error's exit or abort writes out first (#1719):
+    /// the registered program's buffered output, unless its lock is held.
+    #[test]
+    fn writes_out_the_registered_programs_output() {
+        let sink = Arc::new(Mutex::new(Vec::new()));
+        let state = SharedState::new(Box::new(std::io::BufWriter::new(Sink(sink.clone()))));
+        state.flush_on_panic();
+        lock(&state.global.stdout).write_all(b"kept\n").unwrap();
+        assert!(sink.lock().unwrap().is_empty(), "buffered until flushed");
+        flush_registered_output();
+        assert_eq!(&*sink.lock().unwrap(), b"kept\n");
+
+        let mut held = lock(&state.global.stdout);
+        held.write_all(b"more\n").unwrap();
+        flush_registered_output();
+        assert_eq!(
+            &*sink.lock().unwrap(),
+            b"kept\n",
+            "a held output is left as it is"
+        );
+        drop(held);
+    }
 }
