@@ -563,18 +563,21 @@ impl Global {
     /// host), so that what a program printed before waiting is seen
     /// while it waits. Skipped while another worker holds the output
     /// (`try_lock`: it is writing, and its own scheduler writes it out
-    /// when it waits), with the mark left for the next time.
+    /// when it waits), with the mark left set. The mark is cleared only
+    /// under the lock, where `write_out_bytes` sets it: cleared outside,
+    /// the writer's own check could find it clear and leave its output,
+    /// and this one's, in the buffer while both wait. It is read before
+    /// anything is written to it, so idle workers leave its line shared.
     pub(crate) fn write_out_pending(&self) {
         use std::io::Write;
         use std::sync::atomic::Ordering;
-        if !self.out_pending.swap(false, Ordering::Relaxed) {
+        if !self.out_pending.load(Ordering::Relaxed) {
             return;
         }
-        match self.stdout.try_lock() {
-            Ok(mut out) => {
+        if let Ok(mut out) = self.stdout.try_lock() {
+            if self.out_pending.swap(false, Ordering::Relaxed) {
                 let _ = out.flush();
             }
-            Err(_) => self.out_pending.store(true, Ordering::Relaxed),
         }
     }
 
