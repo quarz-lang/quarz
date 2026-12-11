@@ -19888,9 +19888,12 @@ impl Checker {
     /// extension's bound met by binding `Array[?]`'s element), whose trial
     /// undoes the binding: it is given up where the value has another
     /// method to fall back on (`has_fallback`), which then runs ((b),
-    /// #1716); where it has none, it is kept with its binding, as the call
-    /// `x.name` keeps it ((ii), #1728), so that a later decision to
-    /// another type is refused. Giving it up is an approximation: the
+    /// #1716); where it has none, it is kept with its binding, as `&:name`
+    /// on one type keeps it and the call `x.name` does ((ii), #1728), so
+    /// that a later decision to another type is refused. (Of several such,
+    /// the first, in the order of the lookup, as `&:name` on one type
+    /// chooses, #1333: where their parameters differ the call `x.name`
+    /// may find them tied instead.) Giving it up is an approximation: the
     /// value's own method runs where the call would decide the type and
     /// run the extension's, never an extension's whose bound fails; #1729
     /// makes it exact.
@@ -21728,15 +21731,23 @@ impl Checker {
         }
         let mut table = Vec::new();
         let mut substs = Vec::new();
+        // (A binding `symbol_callable_cands` kept for one member stands only
+        // with an answer: undone where the union gets none, so that what
+        // is reported after shows the types as they were, #1739's review.)
+        let saved = self.infer.save();
         for m in &members {
             // (Of the callable ones, the one `x.name` on the member resolves
             // to, `probe_call`; none where that call is refused for two active
             // extensions giving it, #577 and #585, which `&:name` reports.)
             let all = self.world.lookup_methods(m, name);
             let all = self.symbol_callable_cands(&all, name);
-            let first = all.first().cloned()?;
+            let Some(first) = all.first().cloned() else {
+                self.infer.restore(saved);
+                return None;
+            };
             let probe = self.probe_call(m, name, &[], false, Span::new(0, 0));
             if probe.extension_conflicts > 0 {
+                self.infer.restore(saved);
                 return None;
             }
             // (Not one found only by deciding a type not decided yet: the
