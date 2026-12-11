@@ -26,4 +26,14 @@ begin
 rescue NotImplementedError => e
   puts e.message
 end
+begin
+  File.write("x", "y", perm: 0o600)
+rescue NotImplementedError => e
+  puts e.message
+end
+begin
+  Dir.mkdir("d", perm: 0o700)
+rescue NotImplementedError => e
+  puts e.message
+end
 puts "after all"

@@ -868,7 +868,11 @@ fn set_create_mode(
         let _ = (options, bits);
         Err(interp.raise(
             interp.program.exc.not_implemented,
-            "perm: is not supported on this platform",
+            if cfg!(target_family = "wasm") {
+                "perm: is not supported on this target (wasm)"
+            } else {
+                "perm: is not supported on this platform"
+            },
         ))
     }
 }
@@ -889,7 +893,11 @@ fn dir_builder(interp: &Interp, args: &Args, recursive: bool) -> Result<std::fs:
             let _ = bits;
             return Err(interp.raise(
                 interp.program.exc.not_implemented,
-                "perm: is not supported on this platform",
+                if cfg!(target_family = "wasm") {
+                    "perm: is not supported on this target (wasm)"
+                } else {
+                    "perm: is not supported on this platform"
+                },
             ));
         }
     }

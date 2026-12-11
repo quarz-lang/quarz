@@ -3,4 +3,6 @@ Dir.tmpdir is not supported on this target (wasm)
 processes are not supported on this target (wasm)
 processes are not supported on this target (wasm)
 File.chmod is not supported on this target (wasm)
+perm: is not supported on this target (wasm)
+perm: is not supported on this target (wasm)
 after all
