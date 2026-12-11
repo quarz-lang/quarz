@@ -2444,8 +2444,9 @@ module HTTP
     # An address or a network matches a target whose host is an address
     # literal in it, as [Socket::IP#in?] tells (an IPv4-mapped IPv6 host
     # is in an IPv4 network as its IPv4 address); a host name is not
-    # resolved for it. An entry with an invalid prefix (`10.0.0.0/33`) or
-    # an empty zone matches nothing. An entry with a zone
+    # resolved for it. An entry with an invalid prefix (`10.0.0.0/33`)
+    # matches nothing, and one with an empty zone (`fe80::1%`) nothing at
+    # all. An entry with a zone
     # (`fe80::%eth0/64`, RFC 4007 section 11) matches only a target with
     # the same zone, compared without case (`http://[fe80::1%25eth0]/`,
     # RFC 6874, or `http://[fe80::1%eth0]/`); one without a zone matches
@@ -2583,19 +2584,31 @@ module HTTP
     # has one. An entry that is the host's text matches it, whatever it
     # parses as (as before networks: `0.0.1`, `fe80::1%25eth0`).
     def self.covers?(entry: String, host: String) -> Bool
-      return true if entry == host
       base, slash, bits = entry.partition("/")
       addr, pct, zone = base.partition("%")
       return false if !pct.empty? && zone.empty?
+      return true if entry == host
       net = Socket::IP::Network.parse(slash.empty? ? addr : "#{addr}/#{bits}")
       return false if net.nil?
-      # The host's zone: after `%25` as a URL writes it (RFC 6874), or
-      # after a bare `%`, which `URI` keeps too.
-      host_addr, d, host_zone = host.partition("%25")
-      host_addr, _, host_zone = host.partition("%") if d.empty?
+      # The host's zone: after its first `%`; when that is `%25`, as a
+      # URL writes it (RFC 6874), percent-decoded (`%25en%30` is `en0`);
+      # a bare `%`, which `URI` keeps too, as it stands.
+      host_addr, _, host_zone = host.partition("%")
+      host_zone = Proxy.url_zone(host_zone[2..]) if host_zone.start_with?("25")
       return false unless zone.empty? || zone == host_zone
       ip = Socket::IP.parse(host_addr)
       !ip.nil? && ip.in?(net)
+    end
+
+    # :nodoc:
+    # A URL's zone after its `%25`, decoded; as written when it does not
+    # decode.
+    def self.url_zone(text: String) -> String
+      begin
+        URI.decode_component(text)
+      rescue ArgumentError
+        text
+      end
     end
   end
 
