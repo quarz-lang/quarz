@@ -72,6 +72,9 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
                 int(i, a.arg(1), "port")?,
             ),
         };
+        if cfg!(target_family = "wasm") {
+            return Err(unsupported_on_wasm(i, "TCP servers"));
+        }
         let label = format!("{host}:{port}");
         let addr = label.clone();
         let listener = i
@@ -92,6 +95,9 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
     });
     native!(m, "UNIXServer.new", |i, _, a| {
         let path = string(i, a.arg(0), "path")?;
+        if cfg!(target_family = "wasm") {
+            return Err(unsupported_on_wasm(i, "UNIX sockets"));
+        }
         let listener = UnixListener::bind(path).map_err(|e| os_error(i, e, path))?;
         listener
             .set_nonblocking(true)
@@ -278,10 +284,18 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
 /// then read the outcome.
 #[cfg(target_family = "wasm")]
 fn tcp_connect(interp: &Interp, _: SocketAddr) -> EvalResult {
-    Err(interp.raise(
+    Err(unsupported_on_wasm(interp, "TCP connections"))
+}
+
+/// `NotImplementedError` for a kind of socket wasm targets lack (#1724,
+/// the maintainer's rule of #1705: a missing OS facility raises it, as
+/// `Task.blocking` does), raised before the call that would fail with a
+/// `SystemCallError`.
+fn unsupported_on_wasm(interp: &Interp, what: &str) -> Flow {
+    interp.raise(
         interp.program.exc.not_implemented,
-        "TCP connections are not supported on this target (wasm)",
-    ))
+        &format!("{what} are not supported on this target (wasm)"),
+    )
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -554,6 +568,9 @@ fn address_value(interp: &Interp, addr: SocketAddr) -> EvalResult {
 
 fn unix_connect(interp: &Interp, args: &Args) -> EvalResult {
     let path = string(interp, args.arg(0), "path")?;
+    if cfg!(target_family = "wasm") {
+        return Err(unsupported_on_wasm(interp, "UNIX sockets"));
+    }
     let stream = UnixStream::connect(path).map_err(|e| os_error(interp, e, path))?;
     stream
         .set_nonblocking(true)
@@ -566,6 +583,9 @@ fn unix_connect(interp: &Interp, args: &Args) -> EvalResult {
 }
 
 fn udp_bind(interp: &Interp, addr: &str) -> Result<UdpSocket, Flow> {
+    if cfg!(target_family = "wasm") {
+        return Err(unsupported_on_wasm(interp, "UDP sockets"));
+    }
     let socket = UdpSocket::bind(addr).map_err(|e| os_error(interp, e, addr))?;
     socket
         .set_nonblocking(true)

@@ -1,6 +1,8 @@
 //! UNIX sockets on wasm targets (#1679): none exist. The types stand in
-//! for `std::os::unix::net`'s in `Stream` and `Listener`; making one
-//! fails as an unsupported operation, so no value of them is ever made.
+//! for `std::os::unix::net`'s in `Stream` and `Listener`; the natives
+//! raise `NotImplementedError` before making one (#1724), and making one
+//! fails as an unsupported operation anyway, so no value of them is ever
+//! made.
 
 use std::io;
 use std::os::fd::{AsRawFd, RawFd};
