@@ -524,6 +524,43 @@ fn standard_output() {
     );
 }
 
+/// What a program printed before it waits reaches a pipe while it
+/// waits, not at its end (#1726): the scheduler writes standard output
+/// out when it has nothing to run, with one worker and with several.
+#[test]
+fn standard_output_is_written_out_when_the_program_waits() {
+    use std::io::BufRead;
+    for threads in ["1", "4"] {
+        let dir = std::env::temp_dir().join(format!(
+            "quarz-run-written-out-{threads}-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("main.qz");
+        std::fs::write(&file, "puts \"before\"\nsleep 60.seconds\nputs \"after\"\n").unwrap();
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+            .arg("run")
+            .arg(&file)
+            .env("QUARZ_THREADS", threads)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            let _ = std::io::BufReader::new(stdout).read_line(&mut line);
+            let _ = tx.send(line);
+        });
+        let line = rx.recv_timeout(std::time::Duration::from_secs(30));
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(line.as_deref(), Ok("before\n"), "QUARZ_THREADS={threads}");
+    }
+}
+
 /// The server's default report of a handler's error, on STDERR, names
 /// the method and the path as sent, still encoded (a decoded `%0a` would
 /// forge a line), but not the query, which may carry a token.

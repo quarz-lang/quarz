@@ -1464,7 +1464,7 @@ unsafe fn setup(
         }
     }
     let state = SharedState::with_threads(
-        Box::new(std::io::BufWriter::new(std::io::stdout())),
+        crate::interp::program_stdout(),
         crate::sched::Workers::count_from_env(),
     );
     state.register_output();

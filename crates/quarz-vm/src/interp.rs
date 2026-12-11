@@ -491,6 +491,9 @@ pub struct Global {
     unit_selfs: std::sync::Mutex<HashMap<u32, SharedValue>>,
     at_exit: std::sync::Mutex<Vec<SharedValue>>,
     stdout: std::sync::Mutex<Box<dyn std::io::Write + Send>>,
+    /// Something was written to `stdout` since a scheduler last wrote it
+    /// out while going idle (`write_out_pending`, #1726).
+    out_pending: std::sync::atomic::AtomicBool,
     /// The status of an `exit` in a task nobody waits for, which the root
     /// task raises as `SystemExit` where it next waits (as Ruby raises a
     /// thread's in the main thread); `NO_EXIT` for none.
@@ -563,6 +566,30 @@ fn install_panic_flush() {
 }
 
 impl Global {
+    /// Write out the program's standard output if something was written
+    /// to it since the last time (#1726): what a scheduler does before it
+    /// waits (natively before blocking, on wasm before returning to the
+    /// host), so that what a program printed before waiting is seen
+    /// while it waits. Skipped while another worker holds the output
+    /// (`try_lock`: it is writing, and its own scheduler writes it out
+    /// when it waits), with the mark left set. The mark is cleared only
+    /// under the lock, where `write_out_bytes` sets it: cleared outside,
+    /// the writer's own check could find it clear and leave its output,
+    /// and this one's, in the buffer while both wait. It is read before
+    /// anything is written to it, so idle workers leave its line shared.
+    pub(crate) fn write_out_pending(&self) {
+        use std::io::Write;
+        use std::sync::atomic::Ordering;
+        if !self.out_pending.load(Ordering::Relaxed) {
+            return;
+        }
+        if let Ok(mut out) = self.stdout.try_lock() {
+            if self.out_pending.swap(false, Ordering::Relaxed) {
+                let _ = out.flush();
+            }
+        }
+    }
+
     pub fn new(out: Box<dyn std::io::Write + Send>, threads: usize) -> Global {
         Global {
             workers: sched::Workers::new(threads),
@@ -572,6 +599,7 @@ impl Global {
             unit_selfs: std::sync::Mutex::new(HashMap::new()),
             at_exit: std::sync::Mutex::new(Vec::new()),
             stdout: std::sync::Mutex::new(out),
+            out_pending: std::sync::atomic::AtomicBool::new(false),
             exit_request: std::sync::atomic::AtomicI64::new(NO_EXIT),
             root: std::sync::Mutex::new(None),
             id: {
@@ -703,6 +731,9 @@ impl SharedState {
         worker: u32,
         sched: Scheduler,
     ) -> SharedState {
+        let mut sched = sched;
+        let out = global.clone();
+        sched.before_wait = Some(Box::new(move || out.write_out_pending()));
         SharedState {
             global,
             sched: Rc::new(RefCell::new(sched)),
@@ -1201,13 +1232,22 @@ pub(crate) enum Step {
     Wait(Option<std::time::Duration>),
 }
 
+/// The writer a program's standard output goes through (#1726): a line
+/// at a time when it is a terminal, as Ruby and Python write it;
+/// otherwise in 8 KiB blocks, also written out when the scheduler waits
+/// (`Global::write_out_pending`), at the end, and on `IO#flush`.
+pub fn program_stdout() -> Box<dyn std::io::Write + Send> {
+    use std::io::IsTerminal;
+    if std::io::stdout().is_terminal() {
+        Box::new(std::io::LineWriter::new(std::io::stdout()))
+    } else {
+        Box::new(std::io::BufWriter::new(std::io::stdout()))
+    }
+}
+
 impl Interp {
     pub fn new(module: quarz_ir::Module, argv: Vec<String>) -> std::rc::Rc<Interp> {
-        Interp::with_output(
-            module,
-            argv,
-            Box::new(std::io::BufWriter::new(std::io::stdout())),
-        )
+        Interp::with_output(module, argv, program_stdout())
     }
 
     /// Create an interpreter writing standard output to `out`.
@@ -5178,7 +5218,14 @@ impl Interp {
 
     pub fn write_out_bytes(&self, bytes: &[u8]) {
         use std::io::Write;
-        let _ = lock(&self.global.stdout).write_all(bytes);
+        let mut out = lock(&self.global.stdout);
+        let _ = out.write_all(bytes);
+        // (Read first: a busy program's writes then leave the line alone
+        // while the mark is set, #1726.)
+        let pending = &self.global.out_pending;
+        if !pending.load(std::sync::atomic::Ordering::Relaxed) {
+            pending.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 }
 

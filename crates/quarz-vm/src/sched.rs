@@ -1202,6 +1202,10 @@ pub struct Scheduler {
     /// one stays in the heap until it comes up, and is then skipped.
     pending_timers: rustc_hash::FxHashSet<u64>,
     pub reactor: Reactor,
+    /// Called when nothing is runnable, before the scheduler waits (for
+    /// IO, a timer or another worker natively; on wasm before it returns
+    /// to the host): writes out the program's standard output (#1726).
+    pub before_wait: Option<Box<dyn Fn()>>,
 }
 
 impl Scheduler {
@@ -1243,6 +1247,7 @@ impl Scheduler {
             current: None,
             pending_timers: Default::default(),
             reactor,
+            before_wait: None,
         }
     }
 
@@ -1685,6 +1690,11 @@ impl Scheduler {
                     self.current = Some(id);
                     return Next::Run(task, co);
                 }
+            }
+            // Nothing runnable: what the program printed is written out
+            // before it waits (#1726).
+            if let Some(f) = &self.before_wait {
+                f();
             }
             // On wasm the loop never blocks: it returns to the host when
             // nothing is runnable (#1679, #1676 plan §2a).
