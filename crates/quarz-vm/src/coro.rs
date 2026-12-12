@@ -21,7 +21,7 @@ use std::cell::Cell;
 #[cfg(not(target_family = "wasm"))]
 pub use native::{bounds, Coro, Suspender};
 #[cfg(target_family = "wasm")]
-pub use wasm::{bounds, Coro, Suspender};
+pub use wasm::{bounds, set_compact_frames, Coro, Suspender};
 
 /// How a resume ended: the coroutine suspended, or its body returned.
 pub enum Resumed<R> {
@@ -265,18 +265,36 @@ mod wasm {
         (stack_size / 64).clamp(64 * 1024, 1536 * 1024)
     }
 
-    /// The Asyncify buffer for an area of `half` bytes: 9/32 of it (a
-    /// quarter and a 32nd, #1727), so that a task waiting at any depth its
-    /// area allows has room for its saved frames, and `SystemStackError`
-    /// comes before the buffer's abort, with 13% to spare. Measured on
-    /// wasmtime over eight frame shapes, interpreted (quarz.wasm) and
-    /// compiled: the interpreter's frames need about 0.248 of the area at
-    /// the deepest wait, whatever the shape (64,972 bytes in a 256 KiB
-    /// area: about a third of the shadow stack used, three quarters of the
-    /// area at `SystemStackError`), so the need scales with the area;
-    /// compiled code needs at most 0.17 (45,104). With the `test-hooks`
-    /// feature, `QUARZ_TEST_ASYNCIFY_BUFFER` bytes when set, so that a
-    /// test can overrun it (#1734; a module that ships has no such device).
+    /// Whether the program's frames are known to fit a 9/32 buffer: set
+    /// by a module built at -O1 or above (bit 1 of `qz_main`'s flags) and
+    /// by the interpreter (`quarz.wasm`), before the first task. Unset,
+    /// as in an object built before this existed or a module built at
+    /// -O0, the buffer is the whole area: the runtime does not guess.
+    static COMPACT_FRAMES: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+
+    /// Say that the program's frames fit a 9/32 buffer (`buffer_size`).
+    pub fn set_compact_frames(on: bool) {
+        COMPACT_FRAMES.store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The Asyncify buffer for an area of `half` bytes, so that a task
+    /// waiting at any depth its area allows has room for its saved frames,
+    /// and `SystemStackError` comes before the buffer's abort (#1727).
+    /// Measured on wasmtime over eight frame shapes, as the fraction of
+    /// the area a task needs at its deepest wait:
+    /// - the interpreter (quarz.wasm): 0.248 in every shape (64,972
+    ///   bytes in a 256 KiB area: about a third of the shadow stack used,
+    ///   three quarters of the area at `SystemStackError`), so the need
+    ///   scales with the area;
+    /// - compiled code at -O1 or -O2: at most 0.17;
+    /// - compiled code at -O0: up to 0.78 (its frames are not optimized).
+    ///
+    /// So 9/32 of the area (a quarter and a 32nd: 13% to spare) where
+    /// `set_compact_frames` said so, the whole area otherwise. With the
+    /// `test-hooks` feature, `QUARZ_TEST_ASYNCIFY_BUFFER` bytes when set,
+    /// so that a test can overrun it (#1734; a module that ships has no
+    /// such device).
     fn buffer_size(half: usize) -> usize {
         #[cfg(feature = "test-hooks")]
         if let Some(n) = std::env::var("QUARZ_TEST_ASYNCIFY_BUFFER")
@@ -285,7 +303,11 @@ mod wasm {
         {
             return n.clamp(64, 1 << 30) & !15;
         }
-        (half / 4 + half / 32) & !15
+        if COMPACT_FRAMES.load(std::sync::atomic::Ordering::Relaxed) {
+            (half / 4 + half / 32) & !15
+        } else {
+            half
+        }
     }
 
     impl<R: 'static> Coro<R> {

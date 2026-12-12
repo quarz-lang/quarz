@@ -1441,6 +1441,10 @@ unsafe fn setup(
     flags: u64,
 ) -> Result<std::rc::Rc<Interp>, i32> {
     crate::natives::signal::ignore_sigpipe();
+    // Bit 1: built at -O1 or above, whose frames fit a smaller Asyncify
+    // buffer (wasm; before the first task is made).
+    #[cfg(target_family = "wasm")]
+    crate::coro::set_compact_frames(flags & 2 != 0);
     let bytes = std::slice::from_raw_parts(blob, len as usize);
     // What start-up builds lives as long as the program (see `alloc`).
     #[cfg(feature = "mimalloc")]

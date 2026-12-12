@@ -2326,7 +2326,12 @@ fn tables(out: &mut String, module: &Module, body_names: &[String], platform: Pl
         ),
         // Bit 0: compiled frames are found by the native unwinder, where
         // typed entries push no activation (`lazy_act`); not on wasm.
-        format!("i64 {}", u8::from(!platform.is_wasm())),
+        // Bit 1: built at -O1 or above, whose frames fit a smaller
+        // Asyncify buffer (wasm, #1727; -O0's need several times more).
+        format!(
+            "i64 {}",
+            u8::from(!platform.is_wasm()) | (u8::from(opt_level().is_ok_and(|o| o != "-O0")) << 1)
+        ),
     ];
     if platform.is_reactor() {
         // A reactor (`--js`): `quarz_start()`, which the glue calls, starts

@@ -55,6 +55,10 @@ Cog.lock, and --offline fetches nothing.
 ";
 
 fn main() -> ExitCode {
+    // The interpreter's frames fit the smaller Asyncify buffer (#1727:
+    // measured, a quarter of the area and less).
+    #[cfg(target_family = "wasm")]
+    quarz_vm::coro::set_compact_frames(true);
     let args: Vec<String> = std::env::args().skip(1).collect();
     // `QUARZ_BY_NAME` (#1333's count): a value that says no mode is an
     // error, never "off".
