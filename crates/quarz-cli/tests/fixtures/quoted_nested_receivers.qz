@@ -13,8 +13,11 @@ class User
   def id -> Int = 1
   def age -> Int = 30
   def self.where(&c: Quoted[Self.() -> Bool]) -> Meta::Expr = c.expr
-  def self.where_q(&c: Quoted[Self.() -> Bool]) -> Quoted[Self.() -> Bool] = c
-  def self.where1(&c: Quoted[(Self) -> Bool]) -> Quoted[(Self) -> Bool] = c
+  # (`User`, not `Self`, where the result hands the block back: a
+  # receiver or parameter of `Self` there would let an override hand
+  # back a block for its subclass only, #1767.)
+  def self.where_q(&c: Quoted[User.() -> Bool]) -> Quoted[User.() -> Bool] = c
+  def self.where1(&c: Quoted[(User) -> Bool]) -> Quoted[(User) -> Bool] = c
 end
 
 def show(e: Meta::Expr) -> String
