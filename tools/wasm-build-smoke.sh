@@ -7,6 +7,8 @@
 # - tests/wasm/trap_flush.qz, built with `--js`, under Node;
 # - a module that fails to initialize, under a built glue;
 # - the fixtures tools/wasm-fixtures.txt lists, under wasmtime;
+# - tests/wasm/deep_wait.qz built at -O0 (QUARZ_AOT_OPT=0), under
+#   wasmtime;
 # - an application with a cog without natives (tests/wasm_cog), whose
 #   cog it fetches from a git repository it makes, under wasmtime.
 # They are built in parallel, then run one at a time. Each is compared
@@ -44,7 +46,7 @@ check() { # name, how it ran, exit code, expected output, expected exit code
 }
 # The programs, one per line of $out/specs, separated by `|`: name (each
 # its own: its build's files are named after it), how it runs
-# (wasmtime or --js), source (a file, or empty for the application in
+# (wasmtime, wasmtime-O0 for a build at -O0, or --js), source (a file, or empty for the application in
 # the directory given next), directory, expected output, expected exit
 # code, a variable `NAME=VALUE` for the program (wasmtime) or options
 # for Node (--js), or nothing.
@@ -58,9 +60,18 @@ done
 # A trap the runtime does not see (the engine's stack exhausted), under
 # the glue: what the program printed before it is written out (#1722).
 # (A small stack for Node, so that the engine's runs out well before the
-# runtime's shadow stack does, which raises SystemStackError instead: at
-# -O2 Node's default leaves a margin of about 15%.)
-add trap_flush-js --js "$tests/wasm/trap_flush.qz" "$root" "$tests/wasm/trap_flush.out" 134 --stack-size=500
+# runtime's shadow stack does, which raises SystemStackError instead:
+# Node's default holds about 31,000 of its frames, the main task's
+# shadow stack 13,000 (#1695); 200 KB holds about 6,000.)
+add trap_flush-js --js "$tests/wasm/trap_flush.qz" "$root" "$tests/wasm/trap_flush.out" 134 --stack-size=200
+# A deep recursion in the main task ends with SystemStackError, not the
+# engine's trap, on Node's default stack and under wasmtime's 4 MiB
+# (#1695: the main task's shadow stack is sized for it).
+add main_stack-js --js "$tests/wasm/main_stack.qz" "$root" "$tests/wasm/main_stack.out" 0
+# Built at -O0 (whose frames need several times the buffer of -O1's and
+# above, #1727): its tasks get the whole area as their buffer, and waits
+# at every depth still end with SystemStackError, not the buffer's abort.
+add deep_wait-O0 wasmtime-O0 "$tests/wasm/deep_wait.qz" "$root" "$tests/wasm/deep_wait.out" 0
 list=$root/tools/wasm-fixtures.txt
 [ -f "$list" ] || { echo "FAIL: no $list"; exit 1; }
 while read -r path code env; do
@@ -84,9 +95,10 @@ dup=$(cut -d'|' -f1 "$out/specs" | sort | uniq -d)
 # Build them all, as many at a time as there are CPUs (a build is mostly
 # wasm-opt's Asyncify pass, on one thread), each's status in NAME.rc.
 build() { # name, how, source, directory
-  local js=
+  local js= opt=
   [ "$2" = --js ] && js=--js
-  (cd "$4" && "$quarz" build --target wasm32-wasip1 $js $3 -o "$out/$1.wasm") < /dev/null > "$out/$1.build" 2>&1
+  [ "$2" = wasmtime-O0 ] && opt=QUARZ_AOT_OPT=0
+  (cd "$4" && env $opt "$quarz" build --target wasm32-wasip1 $js $3 -o "$out/$1.wasm") < /dev/null > "$out/$1.build" 2>&1
   echo $? > "$out/$1.rc"
 }
 par=$(nproc 2> /dev/null || echo 2)
@@ -107,7 +119,7 @@ while IFS='|' read -r name how _ _ expected code env <&3; do
     head -20 "$out/$name.build"
     continue
   fi
-  if [ "$how" = wasmtime ]; then
+  if [ "$how" = wasmtime ] || [ "$how" = wasmtime-O0 ]; then
     wasmtime run -W max-wasm-stack=4194304 ${env:+--env "$env"} "$out/$name.wasm" < /dev/null 3<&- > "$out/got" 2> "$out/err"
   else
     node $env "$root/tools/wasm-node.mjs" "$out/$name.mjs" < /dev/null 3<&- > "$out/got" 2> "$out/err"

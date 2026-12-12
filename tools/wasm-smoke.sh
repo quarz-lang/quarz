@@ -47,5 +47,9 @@ for f in "$programs"/*.qz; do
   b=$(basename "$f" .qz)
   check "$b" "$programs" "$b.qz" "$programs/$b.wasm.out" 0
 done
+# The interpreter's waits at any depth its stack allows fit in the
+# Asyncify buffer (#1727: its plain recursion is the tightest case).
+wasm="$root/crates/quarz-cli/tests/wasm"
+check deep_wait "$wasm" deep_wait.qz "$wasm/deep_wait.out" 0
 echo "wasm smoke: $pass passed, $fail failed"
 [ "$fail" = 0 ]

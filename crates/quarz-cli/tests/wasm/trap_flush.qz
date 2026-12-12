@@ -1,8 +1,9 @@
 # What a program printed before a trap the runtime does not see (the
-# engine's call stack exhausted by compiled code, until #1695) is written
-# out by the JS glue, which asks the runtime for it before reporting the
-# trap (#1722): under Node, exit 134. Wasm only, built with `--js`
-# (tools/wasm-build-smoke.sh).
+# engine's call stack exhausted by compiled code, on a stack smaller
+# than the main task's shadow stack needs) is written out by the JS glue,
+# which asks the runtime for it before reporting the trap (#1722): under
+# Node, exit 134. Wasm only, built with `--js` (tools/wasm-build-smoke.sh,
+# which gives Node a small stack).
 def depth(n: Int) -> Int
   n == 0 ? 0 : 1 + depth(n - 1)
 end

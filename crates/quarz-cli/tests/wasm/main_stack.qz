@@ -1,0 +1,31 @@
+# A deep recursion in the main task ends with SystemStackError, not with
+# the engine's stack trap (#1695): the main task's shadow stack (1.5 MiB)
+# runs out first on Node's default engine stack and under the 4 MiB
+# tools/wasm-build-smoke.sh gives wasmtime. Two shapes: the one whose
+# frames use the least shadow stack for their engine stack (`locals`,
+# measured on #1695), and a plain one. Wasm only: natively the limit is
+# far deeper.
+def plain(n: Int) -> Int
+  n == 0 ? 0 : 1 + plain(n - 1)
+end
+
+def locals(n: Int, a: Int, b: Int, c: Int, d: Int) -> Int
+  return a + b + c + d if n == 0
+  x = a * 3 + n
+  y = b * 5 + x
+  z = c * 7 + y
+  w = d * 11 + z
+  locals(n - 1, x % 1000, y % 1000, z % 1000, w % 1000) + x + y + z + w
+end
+
+begin
+  p plain(100_000_000)
+rescue SystemStackError
+  puts "plain: SystemStackError"
+end
+begin
+  p locals(100_000_000, 1, 2, 3, 4)
+rescue SystemStackError
+  puts "locals: SystemStackError"
+end
+puts "the program goes on"
