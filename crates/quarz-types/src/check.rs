@@ -514,6 +514,18 @@ const OP_VALUE_ID: NodeId = u32::MAX - 0x10000;
 /// (`Checker::probe_method`), outside every file's range.
 const PROBE_ID: NodeId = u32::MAX - 0x20000;
 
+/// Which run-time table two entries are of (`Checker::entries_clash`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum TableKind {
+    /// A call's on a union, or in a block checked once per type
+    /// (`Output::union_calls`).
+    Call,
+    /// `!`'s (`Output::not_dispatch`).
+    Not,
+    /// An interpolation's `to_s` (`Output::interp_to_s`).
+    Interp,
+}
+
 /// What a call checked only to see what it resolves to found
 /// (`Checker::probe_call`): the method, unless the call is refused, and
 /// the call's errors, with how many of them are extension ambiguities
@@ -6442,7 +6454,7 @@ impl Checker {
             // the method's owner, `Object` for an `extension Object`
             // method, a module member never clashed with it):
             // `param_entry_class`; one keyed at `Object` clashes with
-            // every module member besides, `object_beside_module`, #1645.
+            // every module member besides, `entries_clash` (ii), #1645.
             let tested;
             let (c, t) = match self.test_class(t) {
                 Some(c) => (c, t),
@@ -6486,15 +6498,8 @@ impl Checker {
                     return;
                 }
             };
-            let ext = |k: MethodId| self.world.method(k).extension.is_some();
             let clash = by_class.iter().find(|(d, _, n)| {
-                n != m
-                    && (*d == c
-                        || ((self.world.class(*d).kind == ClassKind::Module
-                            || self.world.class(c).kind == ClassKind::Module)
-                            && (ext(*n) || ext(*m))
-                            && ((!self.world.class_is_a(*d, c) && !self.world.class_is_a(c, *d))
-                                || self.object_beside_module(*d, c))))
+                self.entries_clash(TableKind::Call, (*d, Some(*n)), (c, Some(*m)))
             });
             if let Some((d, u, n)) = clash {
                 // (Overloads of one native for one class: one entry,
@@ -6595,42 +6600,71 @@ impl Checker {
     /// its single bound's class, which every value of `p` is of; else the
     /// owner of `m`. One keyed at `Object` (no bound, an `Object` bound,
     /// or a bound no class test tells) clashes with every module member,
-    /// as any entry at `Object` does (`object_beside_module`, #1645).
+    /// as any entry at `Object` does (`entries_clash` (ii), #1645).
     fn param_entry_class(&self, p: TypeParamId, m: MethodId) -> ClassId {
         (self.param_bound(p).and_then(|b| self.test_class(&b)))
             .unwrap_or(self.world.method(m).owner)
     }
 
-    /// Whether two entries of a run-time table, of classes `d` and `c`, one
-    /// `Object` and the other a module, clash (when their methods differ
-    /// and one is an extension's, for a call and an interpolation's `to_s`
-    /// alike): a test of `Object` matches every value, an instance of a
-    /// class including the module or not, so whichever entry comes first
-    /// takes values its member's type does not call it for. Every entry at `Object` counts, a type
-    /// parameter's (`param_entry_class`) or a concrete `Object` member's
-    /// (#1645, decided (i)).
-    fn object_beside_module(&self, d: ClassId, c: ClassId) -> bool {
-        let object = self.world.builtin.object;
+    /// Whether two entries of a run-time table of kind `kind`, of classes
+    /// `d` and `c` with the methods `n` and `m` (`None`: the value's own,
+    /// an interpolation's, #1675), clash: no run-time test of the value's
+    /// class can choose between them, so whichever entry the lowering tests
+    /// first (`subclasses_first`) would take values its member's type does
+    /// not call it for. The one rule of the three tables (#1674): a call's
+    /// (`note_union_table_in`), an interpolation's `to_s`
+    /// (`note_interp_to_s`) and `!`'s (`note_not_table`). With `n != m`:
+    /// - (i) one class, `d == c`;
+    /// - (ii) a module beside a member it is unrelated to, when one of the
+    ///   two methods is an extension's (an interpolation's: always, its
+    ///   `None` entries being the value's own: the arm kept from before
+    ///   #1674, as decided there, (A), over the call's rule);
+    ///   or a module beside `Object`, when one is an extension's: a test of
+    ///   `Object` matches every value, an instance of a class including the
+    ///   module or not. Every entry at `Object` counts, a type parameter's
+    ///   (`param_entry_class`) or a concrete `Object` member's (#1645,
+    ///   decided (i));
+    /// - (iii) for the tables keying every class object at `Class` (an
+    ///   interpolation's and `!`'s; a call's tells class objects apart,
+    ///   `recv_class_objects`), `Class` beside a strict ancestor of it
+    ///   (`Object`, `Shareable`, a module `Type` includes, a type parameter
+    ///   keyed there), when one is an extension's (#1662, decided (a)): the
+    ///   `ClassIsA(Class)` test, tested first, takes every class object,
+    ///   those the ancestor member's type holds too, and would run one
+    ///   class's extension on another's.
+    fn entries_clash(
+        &self,
+        kind: TableKind,
+        (d, n): (ClassId, Option<MethodId>),
+        (c, m): (ClassId, Option<MethodId>),
+    ) -> bool {
+        if n == m {
+            return false;
+        }
+        if d == c {
+            return true;
+        }
+        let ext = |k: Option<MethodId>| k.is_some_and(|k| self.world.method(k).extension.is_some());
+        let an_extension = ext(n) || ext(m);
         let is_mod = |k: ClassId| self.world.class(k).kind == ClassKind::Module;
-        (d == object && is_mod(c)) || (c == object && is_mod(d))
-    }
-
-    /// Whether two entries of an interpolation's record, of classes `d` and
-    /// `c`, are one at `Class` and the other at a strict ancestor of it
-    /// (`Object`, `Shareable`, a module `Type` includes, a type parameter
-    /// keyed there): they clash when their `to_s` differ and one is an
-    /// extension's (#1662, decided (a)). A class object's entry is keyed at
-    /// `Class`, the class its test sees (`test_class`), which is coarser
-    /// than its member's type: the `ClassIsA(Class)` test, tested first
-    /// (`subclasses_first`), takes every class object, those the ancestor
-    /// member's type holds too (`A | Type[Foo]` given `Bar`), and would run
-    /// `Foo`'s extension on them. The cost, accepted: a call `v.to_s` there
-    /// is accepted, its table telling class objects apart
-    /// (`recv_class_objects`), where the interpolation is refused.
-    fn class_beside_ancestor(&self, d: ClassId, c: ClassId) -> bool {
-        let class = self.world.builtin.class_;
-        let below = |k: ClassId| k != class && self.world.class_is_a(class, k);
-        (d == class && below(c)) || (c == class && below(d))
+        if is_mod(d) || is_mod(c) {
+            let unrelated = !self.world.class_is_a(d, c) && !self.world.class_is_a(c, d);
+            if unrelated && (an_extension || kind == TableKind::Interp) {
+                return true;
+            }
+            let object = self.world.builtin.object;
+            if ((d == object && is_mod(c)) || (c == object && is_mod(d))) && an_extension {
+                return true;
+            }
+        }
+        if kind != TableKind::Call && an_extension {
+            let class = self.world.builtin.class_;
+            let below = |k: ClassId| k != class && self.world.class_is_a(class, k);
+            if (d == class && below(c)) || (c == class && below(d)) {
+                return true;
+            }
+        }
+        false
     }
 
     /// The type a type parameter `p` is read at where its class is asked
@@ -7108,6 +7142,11 @@ impl Checker {
         // lookup by name picks by arity, not by the overload a check typed,
         // and never finds an extension's method; overloads of one native
         // are kept as that native by the callers.)
+        // (Journaled here, for every writer: a refusal in a check thrown
+        // away, an overload not taken, leaves no mark, #1747's review. A
+        // writer that journaled the node already adds a second entry,
+        // undone first, the first then restoring what stood before.)
+        self.journal_union(id);
         self.out.union_conflicts.insert(id);
         let name = self.world.method(m).name.clone();
         let (wm, wn) = (self.method_label(m), self.method_label(n));
@@ -7409,24 +7448,10 @@ impl Checker {
         let before = self.out.interp_to_s.get(&id).cloned();
         self.table_journal.push(TableUndo::Interp(id, before));
         let mut table = self.out.interp_to_s.remove(&id).unwrap_or_default();
-        // As for a call (`note_union_table`): one class, or a module and an
-        // unrelated member, answered differently; or a module and an
-        // `Object` entry (`object_beside_module`) when one of the two is an
-        // extension's `to_s`, as the call's clause has it (#1645, decided
-        // (1)): otherwise both run the value's own `to_s`; or, alike, a
-        // class object's entry at `Class` and one at an ancestor of it
-        // (`class_beside_ancestor`, #1662).
-        let ext =
-            |k: &Option<MethodId>| k.is_some_and(|k| self.world.method(k).extension.is_some());
-        let clash = table.iter().find(|(d, n)| {
-            *n != m
-                && (*d == cid
-                    || ((self.world.class(*d).kind == ClassKind::Module
-                        || self.world.class(cid).kind == ClassKind::Module)
-                        && ((!self.world.class_is_a(*d, cid) && !self.world.class_is_a(cid, *d))
-                            || (self.object_beside_module(*d, cid) && (ext(n) || ext(&m)))))
-                    || (self.class_beside_ancestor(*d, cid) && (ext(n) || ext(&m))))
-        });
+        // (As for a call: `entries_clash`.)
+        let clash = table
+            .iter()
+            .find(|(d, n)| self.entries_clash(TableKind::Interp, (*d, *n), (cid, m)));
         if let Some((d, _)) = clash {
             self.out.interp_conflicts.insert(id);
             // (The members keyed at `Class`, class objects and type
@@ -11251,9 +11276,8 @@ impl Checker {
                         // looks it up, on `Object` (#1691 for the
                         // `Type[...]` bound), through `interp_to_s_on`, as
                         // every member's; keyed as a call's table keys it,
-                        // `param_entry_class`, so that
-                        // `class_beside_ancestor` and `object_beside_module`
-                        // see it, #1662. Last and `None`, it adds no test.)
+                        // `param_entry_class`, so that `entries_clash`'s
+                        // (ii) and (iii) see it, #1662. Last and `None`, it adds no test.)
                         let object_id = self.world.builtin.object;
                         let Some((to_s, found)) =
                             self.interp_to_s_on(&object, object_id, true, false, e.span)
@@ -17134,8 +17158,15 @@ impl Checker {
                 members.push(tm);
             }
         }
-        // One entry per class, the first member's method for its class,
-        // a type parameter tested by its method's owner (as a call's).
+        // One entry per class, a type parameter tested by its method's
+        // owner (#1746: a call's keys it at `param_entry_class`); two that
+        // no class test chooses between (`entries_clash`, #1674: (i) one
+        // class answered by two `!`, (ii) a module beside an unrelated
+        // member or `Object`, (iii) `Class` beside a strict ancestor of
+        // it, with an extension's) refuse the `!`, as a call's table does.
+        // (Class objects whose `self.!` override one common class method
+        // are refused too, by (i) at `Class`, where the call `v.!()` takes
+        // their common base, `class_object_base`, #1747's review.)
         let mut entries: Vec<(ClassId, Type, MethodId)> = Vec::new();
         for (t, m) in members.iter().filter_map(|(t, m)| m.map(|m| (t, m))) {
             let c = match self.test_class(t) {
@@ -17143,6 +17174,21 @@ impl Checker {
                 None if matches!(t, Type::Param(_)) => self.world.method(m).owner,
                 None => continue,
             };
+            let clash = entries
+                .iter()
+                .find(|(d, _, n)| self.entries_clash(TableKind::Not, (*d, Some(*n)), (c, Some(m))))
+                .map(|(_, u, n)| (u.clone(), *n));
+            if let Some((u, n)) = clash {
+                // (Overloads of one native for one class: one entry, as a
+                // call's, #1415.)
+                let one = self.world.method(n).name.clone();
+                if !(self.world.one_native(&one, &[n, m]).is_some()
+                    && self.test_class(&u) == Some(c))
+                {
+                    self.ambiguous_call(id, &u, t, n, m, span);
+                    return;
+                }
+            }
             if !entries.iter().any(|(d, _, _)| *d == c) {
                 let shown = match t {
                     Type::Param(_) => Type::Class(c, Vec::new()),

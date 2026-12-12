@@ -1,0 +1,88 @@
+# #1674: the call, interpolation and `!` tables judged by one rule
+# (`entries_clash`); the programs it accepts run each member's own method,
+# as the call written out does. Matrix `bare_call_tables`; the refused
+# cells are quarz-types' `bare_call_tables_matrix`. Cells, on the VM
+# (`builtins`) and compiled (`build`), each through the table and the
+# explicit call, directly and in a block checked once per type unless
+# said otherwise:
+# - a module and an unrelated class, each with its own method;
+# - a class and its subclass, each with an extension's method: in a block
+#   checked per type, told apart in order, the subclass first; written
+#   directly, `Foo | Sub` is `Foo`, whose extension a `Sub` runs, as an
+#   extension is chosen for the type (as in `class_object_interp_to_s`);
+# - a class object with an extension's class-side method beside `Object`
+#   with an extension's, through the call only, written directly (a
+#   call's table tells class objects apart: (iii) is not its rule);
+# - `!` written directly on a union whose members all answer it (the
+#   call's table).
+# Skipped: another cog (the tables are global, the same lookup).
+module P
+  def tj -> String = "P"
+  def ! -> Bool = true
+  override def to_s -> String = "P-own"
+end
+class C
+  include P
+  def initialize; end
+end
+class E
+  def initialize; end
+  def tj -> String = "E"
+  def ! -> Bool = false
+  override def to_s -> String = "E-own"
+end
+class Foo
+  def initialize; end
+end
+class Sub < Foo
+  def initialize; end
+end
+extension Foo
+  def tj -> String = "Foo-ext"
+  def ! -> Bool = true
+  def to_s -> String = "Foo-ext"
+end
+extension Sub
+  def tj -> String = "Sub-ext"
+  def ! -> Bool = false
+  def to_s -> String = "Sub-ext"
+end
+extension Object
+  def tj -> String = "Obj-ext"
+end
+class K
+end
+extension K
+  def self.tj -> String = "K-ext"
+end
+class Box[T]
+  var @v: T
+  def initialize(@v: T); end
+  def each(&blk: (T) -> Void) -> Void
+    blk.call(@v)
+    nil
+  end
+end
+def ep(i: Int) -> E | P
+  p: P = C.new
+  i == 0 ? E.new : p
+end
+def fs(i: Int) -> Foo | Sub = i == 0 ? Foo.new : Sub.new
+def line(a: String, b: String, c: Bool, d: Bool) -> String = "#{a} #{b} #{c} #{d}"
+[0, 1].each do |i|
+  v = ep(i)
+  puts line(v.tj, "#{v}", !v, v.!())
+  w = fs(i)
+  puts line(w.tj, "#{w}", !w, w.!())
+end
+def bx(i: Int) -> Box[E] | Box[P]
+  p: P = C.new
+  i == 0 ? Box[E].new(E.new) : Box[P].new(p)
+end
+def bf(i: Int) -> Box[Foo] | Box[Sub] = i == 0 ? Box[Foo].new(Foo.new) : Box[Sub].new(Sub.new)
+[0, 1].each do |i|
+  bx(i).each { |v| puts line(v.tj, "#{v}", !v, v.!()) }
+  bf(i).each { |v| puts line(v.tj, "#{v}", !v, v.!()) }
+end
+def k[A](v: A | Type[K]) -> String = v.tj
+puts k[Int](1), k[Int](K)
