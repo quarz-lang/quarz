@@ -263,6 +263,12 @@ pub struct TaskHandle {
     /// Tasks waiting for this one to finish.
     pub joiners: Mutex<Vec<TaskRef>>,
     cancel_requested: AtomicBool,
+    /// How many of the scopes this task runs the block of have a failed
+    /// child (#1744): while any has, its waits raise `Task::Cancelled` as
+    /// a cancelled task's do. Not a cancellation of the task: each scope
+    /// takes its count back when its block ends (`ScopeInner::end_body`).
+    /// Shared with those scopes, which another worker's task may change.
+    body_cancels: std::sync::Arc<std::sync::atomic::AtomicU32>,
     /// Whether a wait raised `Task::Cancelled` in it: the cancellation
     /// interrupted it (`Task.timeout` tells a block it cut short from one
     /// that ended first, whatever the block did with the exception).
@@ -343,6 +349,7 @@ impl TaskHandle {
             released: std::sync::Arc::new(AtomicBool::new(true)),
             joiners: Mutex::new(Vec::new()),
             cancel_requested: AtomicBool::new(false),
+            body_cancels: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0)),
             cancel_delivered: AtomicBool::new(false),
             uncancellable: std::sync::atomic::AtomicU32::new(0),
             in_native: std::sync::atomic::AtomicU32::new(0),
@@ -557,8 +564,15 @@ impl TaskHandle {
     }
 
     pub fn cancel_due(&self) -> bool {
-        self.cancel_requested.load(Ordering::Acquire)
+        (self.cancel_requested.load(Ordering::Acquire)
+            || self.body_cancels.load(Ordering::Acquire) > 0)
             && self.uncancellable.load(Ordering::Relaxed) == 0
+    }
+
+    /// The count of its scopes' blocks cancelled by a failed child, for a
+    /// scope it owns (`ScopeInner::new`).
+    pub fn body_cancels(&self) -> std::sync::Arc<std::sync::atomic::AtomicU32> {
+        self.body_cancels.clone()
     }
 
     /// A cog's native calls a block on this task (`on`), or that call
@@ -614,11 +628,33 @@ impl TaskHandle {
     }
 }
 
+/// Where a `Task.scope` is (`ScopeInner::phase`, under the children's
+/// lock): running its block, running it after a child failed (the block's
+/// waits raise `Task::Cancelled`, #1744), or waiting for the children.
+const SCOPE_BODY: u8 = 0;
+const SCOPE_BODY_FAILED: u8 = 1;
+const SCOPE_WAITING: u8 = 2;
+
+/// What made a scope fail: a child, or the task running it (its block
+/// raised, or its wait for the children was interrupted).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScopeFailure {
+    Child(TaskRef),
+    Owner,
+}
+
 /// A `Task.scope` with its child tasks.
 pub struct ScopeInner {
     pub owner: TaskRef,
     pub children: Mutex<std::collections::VecDeque<Rc<TaskHandle>>>,
     cancelled: AtomicBool,
+    /// `SCOPE_BODY`, `SCOPE_BODY_FAILED` or `SCOPE_WAITING`; changed under
+    /// the children's lock.
+    phase: AtomicU8,
+    /// The owner's `body_cancels`.
+    owner_cancels: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    /// What failed first: its exception is the scope's (`claim_failure`).
+    first_failed: Mutex<Option<ScopeFailure>>,
     /// Set (under the children's lock) when `Task.scope` has waited for
     /// the last child: one spawned into it from then on (a `Task::Scope` kept
     /// past its block) is waited for by nobody.
@@ -632,11 +668,17 @@ impl std::fmt::Debug for ScopeInner {
 }
 
 impl ScopeInner {
-    pub fn new(owner: TaskRef) -> Rc<ScopeInner> {
+    pub fn new(
+        owner: TaskRef,
+        owner_cancels: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    ) -> Rc<ScopeInner> {
         Rc::new_shared(ScopeInner {
             owner,
             children: Mutex::new(std::collections::VecDeque::new()),
             cancelled: AtomicBool::new(false),
+            phase: AtomicU8::new(SCOPE_BODY),
+            owner_cancels,
+            first_failed: Mutex::new(None),
             ended: AtomicBool::new(false),
         })
     }
@@ -648,6 +690,51 @@ impl ScopeInner {
     /// Mark the scope cancelled; returns whether it was not yet.
     pub fn cancel(&self) -> bool {
         !self.cancelled.swap(true, Ordering::AcqRel)
+    }
+
+    /// The child `child` failed (an exception, not a cancellation it was
+    /// asked for): it is the first failure if none came before, and the
+    /// block, while it runs, is cancelled until it ends. Called by the
+    /// child's worker before the child is seen done. Nothing once the
+    /// scope has ended: a child spawned through a `Task::Scope` that
+    /// outlived it is waited for by no one, and its failure is not the
+    /// scope's (`ended` is set under the children's lock).
+    pub fn note_failure(&self, child: TaskRef) {
+        let _children = lock(&self.children);
+        if self.ended.load(Ordering::Acquire) {
+            return;
+        }
+        self.claim_failure(ScopeFailure::Child(child));
+        if self.phase.load(Ordering::Acquire) == SCOPE_BODY {
+            self.phase.store(SCOPE_BODY_FAILED, Ordering::Release);
+            ANY_CANCELLED.store(true, Ordering::Release);
+            self.owner_cancels.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    /// The block has ended: the scope waits for its children from now on.
+    /// Whether a failed child had cancelled the block (its count is taken
+    /// back from the owner).
+    pub fn end_body(&self) -> bool {
+        let _children = lock(&self.children);
+        let was = self.phase.swap(SCOPE_WAITING, Ordering::AcqRel);
+        if was == SCOPE_BODY_FAILED {
+            self.owner_cancels.fetch_sub(1, Ordering::AcqRel);
+        }
+        was == SCOPE_BODY_FAILED
+    }
+
+    /// Record `who` as the scope's failure unless one came before: the
+    /// first failure in time is the one the scope raises (decided on
+    /// #1744; an exit wins over it, `task_scope`). Whether it is `who`'s
+    /// now. The one place that order is chosen.
+    pub fn claim_failure(&self, who: ScopeFailure) -> bool {
+        *lock(&self.first_failed).get_or_insert(who) == who
+    }
+
+    /// The scope's failure, if any: what claimed it first.
+    pub fn failure(&self) -> Option<ScopeFailure> {
+        *lock(&self.first_failed)
     }
 
     /// A new child. A scope that lives long (a server's, spawning a task
@@ -1792,6 +1879,14 @@ impl Scheduler {
                     }
                     TaskExit::Result(r) => {
                         let failed = matches!(r, TaskResult::Error(_));
+                        // A failure of its own (not the end of a
+                        // cancellation it was asked for) is its scope's,
+                        // noted before it is seen done (#1744).
+                        if failed && !task.cancel_requested() {
+                            if let Some(scope) = &task.scope {
+                                scope.note_failure(task.task_ref());
+                            }
+                        }
                         // The result (or exception) passes to whoever
                         // awaits the task; it is in place before the task
                         // is seen done.

@@ -109,6 +109,13 @@ fn scopes_cancellation_and_exceptions_between_workers() {
     prints_its_out("scopes.qz");
 }
 
+/// A child failing on one worker cancels its scope's block on another
+/// (#1744; a copy of `fixtures/builtins/scope_body_cancel.qz`).
+#[test]
+fn a_failing_child_cancels_its_scopes_block_across_workers() {
+    prints_its_out("scope_body_cancel.qz");
+}
+
 #[test]
 fn a_task_suspended_in_a_native_with_borrowed_arguments() {
     prints_its_out("borrowed_args.qz");
