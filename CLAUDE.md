@@ -11,6 +11,9 @@ A Rust workspace, front end to back ends:
   then the QIR passes) → `quarz-vm` (interpreter and the runtime that
   compiled code calls) or `quarz-aot` (one generator, `gen.rs`, behind a
   `Builder` trait, for LLVM IR text compiled by clang).
+- `quarz-vm-jspi` is `quarz-vm` with its `jspi` feature on wasm, the
+  runtime of `--js` modules (`libquarz_vm_jspi.a`): built for wasm in a
+  cargo invocation of its own, and not in `default-members`.
 - `quarz-ir` is QIR itself, with `live.rs` (liveness, last reads, moves).
 - `quarz-cli` is the `quarz` command and the integration tests.
 - `docs/0N-*.md` describe the language and implementation.
