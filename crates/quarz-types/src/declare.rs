@@ -8403,6 +8403,42 @@ impl<'ast> Declarer<'ast> {
                 self.world.lower_bounds.insert(type_params[i].id, l.clone());
             }
         }
+        // `Self` in a type parameter's bound, anywhere in it (`U <: Self`,
+        // `Type[Self]`, `G[Self]`, `U >: (Self) -> R`), of a method a subclass may
+        // override: the bound is met at a call against the receiver's
+        // static class, while the override run has a narrower `Self`, so
+        // it would receive values of its parent, as a parameter of type
+        // `Self` would (#1761, decided 2026-12-12). A `static def` is under
+        // it too: one that reaches nothing compile-time-only is a run-time
+        // method an `override static def` replaces (docs/14 §1). Out of
+        // the rule: a method of a class that can have no subclass (a
+        // `data` type, a variant), where no override runs; and a bare
+        // lower bound, `U >: Self`: met at a call against the static class
+        // (`Foo`), it makes `U` `Foo` or above, which is above an
+        // override's narrower `Self` too. `Self` elsewhere in a lower
+        // bound is refused (#1761 (C)): `U >: (Self) -> String` is met as
+        // `(Foo) -> String`, and an override would hand out a
+        // `(Sub) -> String` as that `U`.
+        let overridable = !matches!(
+            self.world.class(owner).kind,
+            ClassKind::Data | ClassKind::Variant
+        );
+        if overridable {
+            for tp in &def.type_params {
+                let lower = tp
+                    .lower
+                    .iter()
+                    .filter(|l| !matches!(l.kind, TypeExprKind::SelfType));
+                if let Some(span) = tp.bounds.iter().chain(lower).find_map(|b| {
+                    self_against_variance(b, false).or_else(|| self_against_variance(b, true))
+                }) {
+                    self.error(
+                        "`Self` cannot be in a type parameter's bound of a method a subclass may override: an override would receive values of its parent; use a type parameter of the class",
+                        span,
+                    );
+                }
+            }
+        }
         let spans: Vec<Span> = def.type_params.iter().map(|tp| tp.span).collect();
         self.refuse_bound_cycles(&mut type_params, &spans);
         // A parameter list has one block parameter at most, its last
