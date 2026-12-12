@@ -1306,7 +1306,8 @@ module HTTP
       # The client's address as the host that made the request knows it,
       # which [#remote_ip] prefers: set by a host in front of the program
       # that knows it (the `cloudflare` cog, from `CF-Connecting-IP`),
-      # never by [Server], which has its peer and `trusted_proxies`.
+      # never by [Server], which has its peer and `trusted_proxies`. It is
+      # taken as the host gives it, not checked.
       client_ip: String? = nil
     )
       # A request for a test: `HTTP::Server::Request.get("/users/1")`.
@@ -2808,9 +2809,10 @@ module HTTP
       # body (a `HEAD` stays `HEAD`), after 307 or 308 the same method and
       # body; `Authorization`, `Cookie` and `Proxy-Authorization` dropped
       # when the redirect leaves the origin. Raises [RedirectError] when
-      # `location` is not an `http` or `https` URL with a host, or a 307 or
-      # 308 needs a [Content::Stream] body again, and [ArgumentError] for
-      # a status that is not one of those.
+      # `location` resolves to a URL that [Request.new] refuses (not `http`
+      # or `https` with a host, or holding whitespace or a control
+      # character), or a 307 or 308 needs a [Content::Stream] body again,
+      # and [ArgumentError] for a status that is not one of those.
       def redirected(status: Int, location: String) -> Request
         raise ArgumentError, "not a redirect status: #{status}" unless Request.redirect_status?(status)
         target = begin
