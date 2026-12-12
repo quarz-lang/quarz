@@ -10038,6 +10038,34 @@ fn type_bound_lookup_matrix() {
         &format!("{fb}def f[A <: Type[Foo] & Shareable](v: A) -> String = v.mk\n"),
         "undefined method `mk` for A",
     );
+    // #1756: a bound that mentions `Self` gives no class-side method (the
+    // override run may have a narrower `Self` than the static receiver's
+    // class the bound was checked against), as the written form is
+    // refused; the instance side, `[A <: Self]`, is as before.
+    let sf = "class G[T]\n  def self.gk -> String = \"G\"\nend\nclass Foo\n  def initialize; end\n  def self.build -> Self = new\n";
+    for (sig, call) in [
+        ("[A <: Type[Self]](v: A) -> Self", "v.build"),
+        ("[B <: Type[Self], A <: B](v: A) -> Self", "v.build"),
+        ("[A <: Type[G[Self]]](v: A) -> String", "v.gk"),
+    ] {
+        err(
+            &format!("{sf}  def self.pick{sig} = {call}\nend\n"),
+            "undefined method",
+        );
+    }
+    for sig in ["(v: Type[Self]) -> Self", "(v: Type[G[Self]]) -> String"] {
+        err(
+            &format!("{sf}  def self.pick{sig} = raise \"no\"\nend\n"),
+            "`Self` cannot be the type of a value the caller passes in",
+        );
+    }
+    err(
+        &format!("{sf}  def take[A <: Self](v: A) -> String = \"foo\"\nend\nclass Own < Foo\n  def hi -> String = \"hi\"\n  override def take[A <: Self](v: A) -> String = v.hi\nend\n"),
+        "undefined method `hi` for A",
+    );
+    ok(&format!(
+        "{sf}  def self.show[A <: Type[Self]](v: A) -> String = \"#{{v}} #{{v.to_s}} #{{v == Foo}}\"\nend\n"
+    ));
 }
 
 /// #1674: one rule for the three run-time tables, `entries_clash`, matrix

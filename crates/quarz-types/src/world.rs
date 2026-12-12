@@ -8031,14 +8031,27 @@ impl World {
     /// and the call's, `!`'s and `&:name`'s tables key it as the bound.
     /// `Unreadable`: any other with a class object's type in that closure
     /// (several bounds, `Type[Foo] & Shareable`; a narrowed one,
-    /// `A & Type[Own]`): an approximation that refuses more, its instance
-    /// side alone, no class-side method, as before #1691 (#1753 makes it
+    /// `A & Type[Own]`; a bound that mentions `Self`, `Type[Self]`, #1756):
+    /// an approximation that refuses more, its instance side alone, no
+    /// class-side method, as before #1691 (#1753 makes the first two
     /// exact).
     pub fn class_object_reading(&self, t: &Type) -> ClassObjectReading {
         let Type::Param(p) = t else {
             return ClassObjectReading::No;
         };
         if let Some(b @ (Type::ClassObject(..) | Type::TypeOf(_))) = self.param_bound(*p) {
+            // (A bound that mentions `Self`, `Type[Self]` in a class
+            // method: an approximation that refuses more, #1756. The bound
+            // is checked at a call against the receiver's static class,
+            // while the body run is its dynamic class's override, whose
+            // `Self` is narrower: read as the bound, an override's
+            // `v.build -> Self` would be a parent's instance typed as the
+            // subclass's. No class-side method through it, as for a
+            // parameter of type `Self`; which methods could read it
+            // exactly is #1757.)
+            if b.mentions_param(crate::declare::SELF_PARAM) {
+                return ClassObjectReading::Unreadable;
+            }
             return ClassObjectReading::As(b);
         }
         let mut seen = vec![*p];
