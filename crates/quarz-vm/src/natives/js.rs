@@ -192,9 +192,19 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         let s = unsafe { sys::object(words.as_ptr(), words.len() / 4, out.as_mut_ptr()) };
         made(i, s, &out)
     });
-    native!(m, "JS.stringify", |i, _, a| {
+    native!(m, "JS.from_arg", |i, _, a| {
+        let v = a.arg(0);
+        if js_handle(i, v)?.is_some() {
+            return Ok(v.clone());
+        }
+        // (The handle made goes to the new value, not to `temps`.)
         let mut temps = Temps::default();
-        let h = arg_handle(i, a.arg(0), &mut temps)?;
+        let h = arg_handle(i, v, &mut temps)?;
+        temps.0.clear();
+        Ok(wrap(i, h))
+    });
+    native!(m, "JS.json_text", |i, _, a| {
+        let h = handle_of(i, a.arg(0))?;
         match read_text(i, h, STRINGIFY)? {
             Ok(text) => Ok(Value::string(text)),
             Err(NO_TEXT) => Err(i.err_type(&format!(
@@ -625,8 +635,11 @@ fn js_error(i: &Interp, h: Handle) -> Flow {
             ("js_stack", stack),
             ("value", wrap(i, h)),
         ] {
-            if let Some(n) = i.field_index(class, f) {
-                o.set_field(n, v);
+            match i.field_index(class, f) {
+                Some(n) => o.set_field(n, v),
+                None => {
+                    return i.err_type(&format!("internal error: JS::Error has no field `{f}`"))
+                }
             }
         }
     }

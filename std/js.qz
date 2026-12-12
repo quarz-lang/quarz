@@ -50,7 +50,9 @@ module JS
     # The property `name` (`undefined` when it has none).
     native def get(name: String) -> Value
 
-    # Sets the property `name` to `value`.
+    # Sets the property `name` to `value`; a [JS::Error] (JS's
+    # `TypeError`) where JS refuses it (a frozen object, a read-only
+    # property).
     native def set(name: String, value: Arg) -> Void
 
     # The element at `index` (`undefined` past the end).
@@ -59,7 +61,9 @@ module JS
     # Whether it has the property `name`, its own or inherited (JS's `in`).
     native def has?(name: String) -> Bool
 
-    # Deletes the property `name`: whether JS reports it deleted.
+    # Deletes the property `name`: true, also when there was none; a
+    # [JS::Error] (JS's `TypeError`) for one JS may not delete (a
+    # non-configurable property).
     native def delete(name: String) -> Bool
 
     # Calls its method `method` with `args`.
@@ -180,7 +184,15 @@ module JS
 
   # JS's `JSON.stringify(value)`; a [TypeError] for a value it gives no
   # text for (`undefined`, a function).
-  native def self.stringify(value: Arg) -> String
+  def self.stringify(value: Arg) -> String = json_text(from_arg(value))
+
+  # `value` as a [JS::Value] (itself when it is one). (`stringify` goes
+  # through it so that a program whose only call into JS is `stringify`
+  # still has the class of what a [JS::Error] holds: a native names what
+  # it makes in its result type.)
+  private native def self.from_arg(value: Arg) -> Value
+
+  private native def self.json_text(value: Value) -> String
 
   # JS's `JSON.parse(text)`; a [JS::Error] for malformed text.
   native def self.parse(text: String) -> Value

@@ -234,9 +234,11 @@ function deliver() {
   }
 }
 
-/// The value of a handle; `staleHandle` thrown for a released one.
+/// The value of a handle; `staleHandle` thrown for a released one. (A
+/// wasm `u32` arrives as a signed number: `g >>> 0` is the generation
+/// as the table keeps it.)
 function valueOf(i, g) {
-  if (i === 0 || i >= values.length || generations[i] !== g) throw staleHandle;
+  if (i === 0 || i >= values.length || generations[i] !== g >>> 0) throw staleHandle;
   return values[i];
 }
 

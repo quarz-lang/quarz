@@ -23,6 +23,7 @@ puts JS.parse("42").as_int                          # 42
 puts JS.parse("true").as_bool                       # true
 arr = JS.array([1, "two", nil, true, 2.5, b"\x01\x02"])
 puts JS.stringify(arr)                              # [1,"two",null,true,2.5,{"0":1,"1":2}]
+puts JS.stringify("q\"")                            # "q\""
 puts arr.get("length").as_int                       # 6
 puts arr[1].as_string                               # two
 puts arr[9].undefined?                              # true
