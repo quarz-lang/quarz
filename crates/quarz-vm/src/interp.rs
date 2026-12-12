@@ -1221,6 +1221,13 @@ pub struct Interp {
     /// Whether the run that last ended did on a deadlock (`deadlock`):
     /// an event's run tells it from an exit that way.
     deadlocked: Cell<bool>,
+    /// Whether the top level ended with an exception nothing rescued
+    /// (wasm targets, `quarz_top_level_failed`): a host that serves
+    /// retries it on a new instance, as it does not an exit.
+    top_level_failed: Cell<bool>,
+    /// Whether an event ended with tasks left (wasm targets, `JS.serve`):
+    /// the program takes no other event (`start_event`).
+    event_left_tasks: Cell<bool>,
 }
 
 /// Where a program a host drives is (`Interp::drive`, wasm targets): its
@@ -1584,6 +1591,8 @@ impl Interp {
             root_task: Cell::new(None),
             served: RefCell::new(None),
             deadlocked: Cell::new(false),
+            top_level_failed: Cell::new(false),
+            event_left_tasks: Cell::new(false),
         });
         *interp.self_rc.borrow_mut() = std::rc::Rc::downgrade(&interp);
         let deinit: Vec<bool> = (0..interp.program.world.classes.len() as ClassId)
@@ -1781,6 +1790,9 @@ impl Interp {
                             *d = Driven::Serving;
                             return self.served_step();
                         }
+                        if exit.is_none() && matches!(root.result(), Some(TaskResult::Error(_))) {
+                            self.top_level_failed.set(true);
+                        }
                         let c = match exit {
                             Some(status) if c == 0 => status as i32,
                             _ => c,
@@ -1808,7 +1820,11 @@ impl Interp {
                             // goes on serving.
                             None if root.result().is_some() => {
                                 *d = Driven::Serving;
-                                return self.served_step();
+                                let step = self.served_step();
+                                if matches!(step, Step::Served { tasks_left: true }) {
+                                    self.event_left_tasks.set(true);
+                                }
+                                return step;
                             }
                             // An exit: the program ends, with its
                             // `at_exit` blocks.
@@ -1890,6 +1906,27 @@ impl Interp {
         }
     }
 
+    /// Whether the top level ended with an exception nothing rescued
+    /// (rather than an exit, a deadlock or its end).
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn top_level_failed(&self) -> bool {
+        self.top_level_failed.get()
+    }
+
+    /// Cancel the event running (`quarz_cancel_event`, #1681): its task,
+    /// and so the scope its `JS.wait_until` tasks run in; tasks waiting
+    /// in it see `Task::Cancelled`. False when no event runs.
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn cancel_event(&self, d: &Driven) -> bool {
+        match d {
+            Driven::Event(root) if !root.is_done() => {
+                self.cancel_task(root);
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// `Step::Served`, with whether tasks are left.
     #[cfg(target_family = "wasm")]
     fn served_step(&self) -> Step {
@@ -1904,11 +1941,13 @@ impl Interp {
     /// what `JS.serve` stored with `event`, which starts with every
     /// `Task::Local` at its default (as an `at_exit` block does), the root
     /// of the runs until it ends. False when the program is not between
-    /// events, or tasks are left (`Step::Served`'s `tasks_left`): they
-    /// would run in this event's runs, bound to an earlier one's scope.
+    /// events, or an event left tasks: they would run in this event's
+    /// runs, bound to that event's scope. (Tasks the top level left are
+    /// a program's background tasks: the instance takes its first event,
+    /// and the host none after it, #1681's single use.)
     #[cfg(target_family = "wasm")]
     pub(crate) fn start_event(self: &std::rc::Rc<Interp>, d: &mut Driven, event: Value) -> bool {
-        if !matches!(d, Driven::Serving) || !self.sched.borrow().live_tasks().is_empty() {
+        if !matches!(d, Driven::Serving) || self.event_left_tasks.get() {
             return false;
         }
         let Some(run) = self.served.borrow().clone() else {

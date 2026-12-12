@@ -1,0 +1,8 @@
+# A top level that raises (#1681), driven by tools/wasm-fetch.mjs: the
+# request answers 500 and its instance is dropped; the next request
+# runs the top level again on a new instance.
+require "js"
+
+puts "top level"
+raise ArgumentError.new("no configuration")
+JS.serve { |event| event }

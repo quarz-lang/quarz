@@ -169,7 +169,13 @@ module JS
 
   # The scope of the event being served, whose tasks [JS.wait_until]
   # starts: bound for the handler's task and every task it spawns. The
-  # bridge's own: a program does not bind or keep it.
+  # bridge's own: a program does not bind or keep it. (Quarz has no
+  # private constants. Binding it gives a program nothing it does not
+  # have: under a scope it binds, [JS.wait_until] spawns into that
+  # scope, as the scope's own `spawn` does; bound to nil in a handler,
+  # it lets [JS.serve] past its check, and the runtime still refuses a
+  # second call; bound at the top level, it only makes [JS.serve]
+  # refuse.)
   AFTER_SCOPE = Task::Local[Task::Scope?].new(nil)
 
   # Serves events with `handler`, from when the program's top level has
@@ -179,8 +185,9 @@ module JS
   # returns, a JS `Response` or a promise of one, is the answer (another
   # value answers 500).
   # An exception from the block answers 500. It stores the handler and
-  # returns: call it last. A top level that leaves a task running makes
-  # an instance that takes no event, as does an event that leaves one.
+  # returns: call it last. On a Worker, an instance whose top level left
+  # a task running takes one event, and one whose event left a task
+  # running takes no other: the next requests go to new instances.
   #
   # Called inside a handler, or a second time, it raises [RuntimeError].
   # A program that never calls it runs to its end once.

@@ -1618,8 +1618,9 @@ pub unsafe extern "C" fn qz_start(
 ///
 /// Serving, no task left: the instance may be given another event.
 pub const QUARZ_READY: i64 = i64::MIN;
-/// Serving, an event (or the top level) ended with tasks left: the
-/// instance is not given another event.
+/// Serving, the top level or an event ended with tasks left: after the
+/// top level, the instance takes one event (the host gives it no other);
+/// after an event, none.
 pub const QUARZ_EVENT_DONE: i64 = i64::MIN + 1;
 
 /// Run the program `qz_start` started until it ends or waits again
@@ -1655,11 +1656,44 @@ pub extern "C" fn quarz_run() -> i64 {
     }
 }
 
+/// Cancel the event running (wasm targets, `JS.serve`, #1681): its
+/// task and the tasks of its `JS.wait_until` (a request aborted, or
+/// timed out), which see `Task::Cancelled` at their next wait, in the
+/// next run. 1 when an event was running, 0 otherwise. The glue calls it
+/// only between two runs, as `quarz_complete`.
+#[cfg(target_family = "wasm")]
+#[no_mangle]
+pub extern "C" fn quarz_cancel_event() -> i32 {
+    let Some(interp) = DRIVEN_INTERP.with(|d| d.borrow().clone()) else {
+        return 0;
+    };
+    DRIVEN.with(|d| match d.borrow().as_ref() {
+        Some(driven) => i32::from(interp.cancel_event(driven)),
+        None => 0,
+    })
+}
+
+/// Whether the program's top level ended with an exception nothing
+/// rescued (wasm targets, #1681): 1 then, 0 for an end by `exit`, a
+/// deadlock or the top level's last line. A host that serves retries the
+/// first on a new instance, and keeps the others' exit code.
+#[cfg(target_family = "wasm")]
+#[no_mangle]
+pub extern "C" fn quarz_top_level_failed() -> i32 {
+    DRIVEN_INTERP.with(|d| {
+        d.borrow()
+            .as_ref()
+            .map_or(0, |i| i32::from(i.top_level_failed()))
+    })
+}
+
 /// Start an event (wasm targets, `JS.serve`, #1681): a task running the
 /// handler with the JS value at handle (`index`, `generation`), which
 /// the interpreter now owns, then run as `quarz_run` does. `70` when the
-/// program is not between events, or tasks are left (`QUARZ_EVENT_DONE`;
-/// the handle is released).
+/// program is not between events, or an event left tasks
+/// (`QUARZ_EVENT_DONE` after an event; the handle is released). After a
+/// top level that left tasks it starts one: the host gives that instance
+/// no other.
 #[cfg(target_family = "wasm")]
 #[no_mangle]
 pub extern "C" fn quarz_event(index: u32, generation: u32) -> i64 {
@@ -1673,7 +1707,7 @@ pub extern "C" fn quarz_event(index: u32, generation: u32) -> i64 {
         None => false,
     });
     if !started {
-        eprintln!("quarz: quarz_event while the program is not between events with no task left");
+        eprintln!("quarz: quarz_event while the program is not between events, or after an event left tasks");
         return 70;
     }
     quarz_run()

@@ -1,0 +1,6 @@
+JS.wait_until outside an event: it runs after a response, inside a handler
+JS.serve was called already: call it once, at the top level
+top level done
+wait cancelled
+500 Internal Server Error
+200 hello 1 local=nil

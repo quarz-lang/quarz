@@ -1,0 +1,16 @@
+# A program whose top level takes a while before it serves (#1681),
+# driven by tools/wasm-fetch.mjs: a request aborted during the top level
+# gives the instance back when the top level ends (the next request
+# takes it, the top level run once); with QUARZ_REQUEST_TIMEOUT shorter
+# than the top level, the request answers 504 and the instance is
+# dropped.
+require "js"
+
+Task.sleep(100.milliseconds)
+puts "top level done"
+HITS = Atom.new(0)
+
+JS.serve do |event|
+  n = HITS.update { |c| c + 1 }
+  JS.global.get("Response").construct("hello #{n}")
+end
