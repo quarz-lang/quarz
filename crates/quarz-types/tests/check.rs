@@ -7680,6 +7680,15 @@ fn self_occurs_only_covariantly_matrix() {
         "module M[T]\n  def make -> Hash[T, Int] = {}\nend\nclass Foo\n  include M[Self]\n  def initialize; end\nend\n",
         "`Self` in `M[Self]` reaches where `M#make` takes a value in",
     );
+    // The class side too: a class method reached as `Foo.take`.
+    err(
+        "module M[T]\n  def self.take(v: T) -> String = \"m\"\nend\nclass Foo\n  include M[Self]\n  def initialize; end\nend\n",
+        "`Self` in `M[Self]` reaches where `M.take` takes a value in",
+    );
+    err(
+        "class Base[T]\n  def initialize; end\n  def self.take(v: T) -> String = \"b\"\nend\nclass Foo < Base[Self]\nend\n",
+        "`Self` in `Base[Self]` reaches where `Base.take` takes a value in",
+    );
     // Each method once (an overloaded `clamp` too).
     let errors = diagnostics("class Foo\n  include Comparable[Self]\n  def initialize; end\n  def <=>(o: Foo) -> Int = 0\nend\n");
     assert!(

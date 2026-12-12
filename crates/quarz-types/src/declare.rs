@@ -5638,7 +5638,7 @@ impl<'ast> Declarer<'ast> {
 
     /// `Self` given to a superclass or an included module (`class Foo <
     /// Base[Self]`, `include M[Self]`) reaches the signatures of their
-    /// methods with the arguments substituted: each is asked where
+    /// methods, instance and class side, with the arguments substituted: each is asked where
     /// `Self` may appear (`World::self_occurs_contravariantly`, #1765),
     /// as a method declared in the class is, through every ancestor the
     /// written type brings with those arguments. Reported once per
@@ -5675,10 +5675,17 @@ impl<'ast> Declarer<'ast> {
                     .map(|p| p.id)
                     .zip(aargs.iter().cloned())
                     .collect();
-                let mut names: Vec<&String> = k.methods.keys().collect();
-                names.sort();
-                for name in names {
-                    for &m in &k.methods[name] {
+                // Both sides: a class method of `Base[T]` reached as
+                // `Foo.take` takes its `T` as `Self` too.
+                let mut names: Vec<(&String, &Vec<MethodId>, &str)> = k
+                    .methods
+                    .iter()
+                    .map(|(n, ms)| (n, ms, "#"))
+                    .chain(k.singleton_methods.iter().map(|(n, ms)| (n, ms, ".")))
+                    .collect();
+                names.sort_by(|a, b| (a.0, a.2).cmp(&(b.0, b.2)));
+                for (_, ms, side) in names {
+                    for &m in ms {
                         let mi = self.world.method(m);
                         let w = &self.world;
                         let bare = |t: &Type| matches!(t, Type::Param(p) if *p == SELF_PARAM);
@@ -5699,7 +5706,7 @@ impl<'ast> Declarer<'ast> {
                                         !bare(&l) && w.self_occurs_contravariantly(&l, 0)
                                     })
                             });
-                        let shown = format!("`{}#{}`", k.name, mi.name);
+                        let shown = format!("`{}{side}{}`", k.name, mi.name);
                         // (Once per name: overloads share it.)
                         if bad && !where_.contains(&shown) {
                             where_.push(shown);
