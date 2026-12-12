@@ -1,0 +1,5 @@
+# A program that never calls JS.serve (#1681, W4), driven by
+# tools/wasm-fetch.mjs: the first request runs its top level, once, and
+# answers with its exit code; every later request answers with it too,
+# running nothing.
+puts "top level ran"

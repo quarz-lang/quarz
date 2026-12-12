@@ -3,8 +3,12 @@
 # that starts with every Task::Local at its default; JS.wait_until's
 # tasks after the response, with the handler's bindings; an exception
 # answering 500, as does a value that is not a Response (a promise of
-# one answers with it); a request while another runs, or after an event
-# left a task behind, answering 503. The requests are the smoke's.
+# one answers with it); a pool of instances, each taking one request at
+# a time, its state (HITS) its own: a request while another runs goes to
+# a new instance (its top level runs first), and an event that leaves a
+# task gets its instance dropped. With the smoke's settings: the pool at
+# its cap, an abort and a timeout of `/wait`, the idle memory limit. The
+# requests are the smoke's.
 require "js"
 
 ID = Task::Local[String?].new(nil)
@@ -49,6 +53,25 @@ ID.with("top") do
         text("served twice")
       rescue RuntimeError => e
         text(e.message)
+      end
+    when "/rebind"
+      # (Binding the after-scope's key does not make JS.serve callable
+      # again: the native refuses a second call.)
+      begin
+        JS::AFTER_SCOPE.with(nil) { JS.serve { |e| e } }
+        text("served twice")
+      rescue RuntimeError => e
+        text(e.message)
+      end
+    when "/wait"
+      # (A promise that never settles: the request's abort, or its
+      # timeout, cancels the wait.)
+      begin
+        JS.global.call("eval", "new Promise(() => {})").await
+        text("settled")
+      rescue Task::Cancelled => e
+        puts "wait cancelled"
+        raise e
       end
     when "/slow"
       Task.sleep(20.milliseconds)

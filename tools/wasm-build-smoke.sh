@@ -81,14 +81,26 @@ add trap_flush-js --js "$tests/wasm/trap_flush.qz" "$root" "$tests/wasm/trap_flu
 add js_bridge-js --js "$tests/wasm/js_bridge.qz" "$root" "$tests/wasm/js_bridge.out" 0
 add js_never-js --js "$tests/wasm/js_never.qz" "$root" "$tests/wasm/js_never.out" 70
 add js_unavailable wasmtime "$tests/wasm/js_unavailable.qz" "$root" "$tests/wasm/js_unavailable.out" 0
-# Serving (`JS.serve`, #1681): requests to the handler, one at a time on
-# the instance, a top level that leaves a task (the instance takes no
-# event), and the two ways an event ends the program.
-add js_serve-fetch fetch "$tests/wasm/js_serve.qz" "$root" "$tests/wasm/js_serve.out" 0 \
-  "/hello /await /after /raise /request /promise /nested /slow,/hello /hello /left /hello"
-add js_serve_left-fetch fetch "$tests/wasm/js_serve_left.qz" "$root" "$tests/wasm/js_serve_left.out" 0 "/hello"
-add js_serve_end-exit fetch "$tests/wasm/js_serve_end.qz" "$root" "$tests/wasm/js_serve_end-exit.out" 3 "/exit /hello"
-add js_serve_end-deadlock fetch "$tests/wasm/js_serve_end.qz" "$root" "$tests/wasm/js_serve_end-deadlock.out" 1 "/deadlock /hello"
+# Serving (`JS.serve`, #1681), through the glue's pool of instances:
+# requests to the handler, reused instances and new ones; the pool at
+# its cap (503 at once, or served after a wait); an abort and a timeout
+# (504); the idle memory limit; a top level that leaves a task (one
+# event per instance); the two ways an event ends its instance; a
+# program that does not serve (its top level once); a top level that
+# raises (500, run again on the next request).
+s=$tests/wasm
+add js_serve-fetch fetch "$s/js_serve.qz" "$root" "$s/js_serve.out" 0 \
+  "/hello /await /after /raise /request /promise /nested /rebind /slow,/hello /hello /left /hello"
+add js_serve-busy fetch "$s/js_serve.qz" "$root" "$s/js_serve-busy.out" 0 "--env QUARZ_MAX_INSTANCES=1 --env QUARZ_BUSY_WAIT=0 /slow,/hello"
+add js_serve-wait fetch "$s/js_serve.qz" "$root" "$s/js_serve-wait.out" 0 "--env QUARZ_MAX_INSTANCES=1 /slow,/hello"
+add js_serve-abort fetch "$s/js_serve.qz" "$root" "$s/js_serve-abort.out" 0 "/wait!30 /hello"
+add js_serve-timeout fetch "$s/js_serve.qz" "$root" "$s/js_serve-timeout.out" 0 "--env QUARZ_REQUEST_TIMEOUT=30 /wait /hello"
+add js_serve-memory fetch "$s/js_serve.qz" "$root" "$s/js_serve-memory.out" 0 "--env QUARZ_IDLE_MEMORY_LIMIT=1KiB /hello /hello"
+add js_serve_left-fetch fetch "$s/js_serve_left.qz" "$root" "$s/js_serve_left.out" 0 "/hello /hello"
+add js_serve_end-exit fetch "$s/js_serve_end.qz" "$root" "$s/js_serve_end-exit.out" 0 "/exit /hello"
+add js_serve_end-deadlock fetch "$s/js_serve_end.qz" "$root" "$s/js_serve_end-deadlock.out" 0 "/deadlock /hello"
+add js_once-fetch fetch "$s/js_once.qz" "$root" "$s/js_once.out" 0 "/a /b"
+add js_fail-fetch fetch "$s/js_fail.qz" "$root" "$s/js_fail.out" 0 "/a /b"
 # Built at -O0 (whose frames need several times the buffer of -O1's and
 # above, #1727): its tasks get the whole area as their buffer, and waits
 # at every depth still end with SystemStackError, not the buffer's abort.

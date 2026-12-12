@@ -1,6 +1,6 @@
 # A top level that leaves a task running (JS.serve, #1681), driven by
-# tools/wasm-fetch.mjs: the instance takes no event, and the request
-# answers 503 (with a pool, another instance would take it).
+# tools/wasm-fetch.mjs: the instance takes one event, then is dropped,
+# and the next request goes to a new one (its top level runs again).
 require "js"
 
 Task.spawn { Task.sleep(1.hour) }
