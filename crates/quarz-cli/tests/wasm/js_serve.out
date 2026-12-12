@@ -1,0 +1,16 @@
+JS.wait_until outside an event: it runs after a response, inside a handler
+JS.serve was called already: call it once, at the top level
+top level done
+200 hello 1 local=nil
+200 awaited 5
+200 queued
+after ran with "r-after"
+500 Internal Server Error
+500 Internal Server Error
+200 promised
+200 JS.serve inside a handler: call it once, at the top level
+200 slow
+503 Service Unavailable
+200 hello 2 local=nil
+200 left a task
+503 Service Unavailable

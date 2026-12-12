@@ -1,0 +1,8 @@
+# A top level that leaves a task running (JS.serve, #1681), driven by
+# tools/wasm-fetch.mjs: the instance takes no event, and the request
+# answers 503 (with a pool, another instance would take it).
+require "js"
+
+Task.spawn { Task.sleep(1.hour) }
+JS.serve { |event| JS.global.get("Response").construct("served") }
+puts "top level done"

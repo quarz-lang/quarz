@@ -407,7 +407,7 @@ mod crypto;
 mod enumerable;
 mod fast;
 mod io;
-mod js;
+pub(crate) mod js;
 mod json;
 mod matching;
 mod math;

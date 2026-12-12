@@ -1215,15 +1215,25 @@ pub struct Interp {
     pub(crate) verify_heap: RefCell<Vec<Option<crate::verify::Heap>>>,
     self_rc: RefCell<Weak<Interp>>,
     pub root_task: Cell<Option<TaskId>>,
+    /// What `JS.serve` stored: the procedure each event runs in a task
+    /// of its own (`start_event`), from when the top level has ended.
+    pub(crate) served: RefCell<Option<Value>>,
+    /// Whether the run that last ended did on a deadlock (`deadlock`):
+    /// an event's run tells it from an exit that way.
+    deadlocked: Cell<bool>,
 }
 
 /// Where a program a host drives is (`Interp::drive`, wasm targets): its
-/// top level, an `at_exit` block (with the exit code so far), or its end.
+/// top level, an `at_exit` block (with the exit code so far), or its end;
+/// or, once its top level ended after `JS.serve` (#1681), serving: between
+/// events, or running one (its task).
 #[cfg(target_family = "wasm")]
 pub(crate) enum Driven {
     Main(Rc<TaskHandle>),
     AtExit(Rc<TaskHandle>, i32),
     Done(i32),
+    Serving,
+    Event(Rc<TaskHandle>),
 }
 
 /// How many turns in a row the driven run loop takes while something
@@ -1240,6 +1250,11 @@ pub(crate) enum Step {
     /// this long), or, when `None`, before a host operation completes.
     #[cfg(target_family = "wasm")]
     Wait(Option<std::time::Duration>),
+    /// On wasm targets, serving (`JS.serve`): the top level or an event
+    /// ended, with tasks left (the instance is not to be given another
+    /// event) or none.
+    #[cfg(target_family = "wasm")]
+    Served { tasks_left: bool },
 }
 
 /// The writer a program's standard output goes through (#1726): a line
@@ -1567,6 +1582,8 @@ impl Interp {
             verify_heap: RefCell::new(Vec::new()),
             self_rc: RefCell::new(Weak::new()),
             root_task: Cell::new(None),
+            served: RefCell::new(None),
+            deadlocked: Cell::new(false),
         });
         *interp.self_rc.borrow_mut() = std::rc::Rc::downgrade(&interp);
         let deinit: Vec<bool> = (0..interp.program.world.classes.len() as ClassId)
@@ -1752,9 +1769,58 @@ impl Interp {
             let code = match d {
                 Driven::Main(root) => match self.run_steps(root, true) {
                     Step::Done(c) => {
-                        let c = self.pending_exit(root, c);
+                        let exit = root.take_exit().or_else(|| self.take_exit_request());
+                        // A top level that ended after `JS.serve`, without
+                        // an exit (whose task keeps no result) or an
+                        // error: the program goes on, serving.
+                        if exit.is_none()
+                            && c == 0
+                            && matches!(root.result(), Some(TaskResult::Value(_)))
+                            && self.served.borrow().is_some()
+                        {
+                            *d = Driven::Serving;
+                            return self.served_step();
+                        }
+                        let c = match exit {
+                            Some(status) if c == 0 => status as i32,
+                            _ => c,
+                        };
                         self.global.workers.stop();
                         self.at_exit_code(c)
+                    }
+                    wait => return wait,
+                },
+                Driven::Serving => return self.served_step(),
+                Driven::Event(root) => match self.run_steps(root, true) {
+                    // A deadlock (reported) ends the program, with its
+                    // `at_exit` blocks, as at the top level: its tasks
+                    // are left where they wait.
+                    Step::Done(c) if self.deadlocked.get() => {
+                        self.global.workers.stop();
+                        self.at_exit_code(c)
+                    }
+                    Step::Done(c) => {
+                        let exit = root.take_exit().or_else(|| self.take_exit_request());
+                        match exit {
+                            // The event's task ended with a result (what
+                            // escaped its handler, a cancellation, is
+                            // reported; an exit leaves none): the program
+                            // goes on serving.
+                            None if root.result().is_some() => {
+                                *d = Driven::Serving;
+                                return self.served_step();
+                            }
+                            // An exit: the program ends, with its
+                            // `at_exit` blocks.
+                            Some(status) if c == 0 => {
+                                self.global.workers.stop();
+                                self.at_exit_code(status as i32)
+                            }
+                            _ => {
+                                self.global.workers.stop();
+                                self.at_exit_code(c)
+                            }
+                        }
                     }
                     wait => return wait,
                 },
@@ -1822,6 +1888,45 @@ impl Interp {
             Some(status) if code == 0 => status as i32,
             _ => code,
         }
+    }
+
+    /// `Step::Served`, with whether tasks are left.
+    #[cfg(target_family = "wasm")]
+    fn served_step(&self) -> Step {
+        // (What the program printed goes out before the host waits for
+        // its next event.)
+        self.flush();
+        let tasks_left = !self.sched.borrow().live_tasks().is_empty();
+        Step::Served { tasks_left }
+    }
+
+    /// Start an event (wasm targets, `JS.serve`, #1681): a task running
+    /// what `JS.serve` stored with `event`, which starts with every
+    /// `Task::Local` at its default (as an `at_exit` block does), the root
+    /// of the runs until it ends. False when the program is not between
+    /// events, or tasks are left (`Step::Served`'s `tasks_left`): they
+    /// would run in this event's runs, bound to an earlier one's scope.
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn start_event(self: &std::rc::Rc<Interp>, d: &mut Driven, event: Value) -> bool {
+        if !matches!(d, Driven::Serving) || !self.sched.borrow().live_tasks().is_empty() {
+            return false;
+        }
+        let Some(run) = self.served.borrow().clone() else {
+            return false;
+        };
+        let me = self.clone();
+        let body: Box<dyn FnOnce() -> TaskExit> = Box::new(move || {
+            let r = me.call_block(&run, smallvec![event]);
+            task_exit(&me, r)
+        });
+        let root = self
+            .sched
+            .borrow_mut()
+            .spawn(body, None, "event".to_string(), 16 * 1024 * 1024);
+        self.root_task.set(Some(root.id));
+        self.set_root(&root);
+        *d = Driven::Event(root);
+        true
     }
 
     /// The next `at_exit` block (the last registered first) as the root
@@ -1994,6 +2099,10 @@ impl Interp {
                 // complete them: no task can run again.
                 #[cfg(target_family = "wasm")]
                 Step::Wait(None) => return self.deadlock(),
+                // Only `drive` gives these.
+                Step::Served { .. } => {
+                    unreachable!("run_steps returned a serving result")
+                }
             }
         }
     }
@@ -2061,6 +2170,7 @@ impl Interp {
     /// No runnable task, no timer and nothing on its way, the root not
     /// done: report the tasks that wait; the exit code.
     fn deadlock(&self) -> i32 {
+        self.deadlocked.set(true);
         self.flush();
         let waiting = self.sched.borrow().waiting_tasks();
         eprintln!(

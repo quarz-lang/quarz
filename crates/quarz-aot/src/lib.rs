@@ -303,6 +303,7 @@ fn link_wasm(
             "quarz_start",
             "quarz_run",
             "quarz_complete",
+            "quarz_event",
             "quarz_flush_output",
             "quarz_jspi_entry",
         ] {

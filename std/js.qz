@@ -167,6 +167,64 @@ module JS
     def value -> Value? = @value
   end
 
+  # The scope of the event being served, whose tasks [JS.wait_until]
+  # starts: bound for the handler's task and every task it spawns. The
+  # bridge's own: a program does not bind or keep it.
+  AFTER_SCOPE = Task::Local[Task::Scope?].new(nil)
+
+  # Serves events with `handler`, from when the program's top level has
+  # ended: each event (a JS object, `{type: "fetch", request, env, ctx}`
+  # on a Worker) is given to the block in a task of its own, which starts
+  # with every [Task::Local] at its default, and the value the block
+  # returns, a JS `Response` or a promise of one, is the answer (another
+  # value answers 500).
+  # An exception from the block answers 500. It stores the handler and
+  # returns: call it last. A top level that leaves a task running makes
+  # an instance that takes no event, as does an event that leaves one.
+  #
+  # Called inside a handler, or a second time, it raises [RuntimeError].
+  # A program that never calls it runs to its end once.
+  def self.serve(&handler: shareable (Value) -> Value) -> Void
+    if AFTER_SCOPE.value
+      raise RuntimeError.new("JS.serve inside a handler: call it once, at the top level")
+    end
+    serve_with { |event| run_event(handler, event) }
+  end
+
+  # Starts `block` in the event's after-scope (JS's `waitUntil`): it runs
+  # on after the response, and the event ends when it has. Outside an
+  # event it raises [RuntimeError].
+  def self.wait_until(&block: shareable () -> Void) -> Void
+    scope = AFTER_SCOPE.value
+    if scope
+      scope.spawn(&block)
+    else
+      raise RuntimeError.new("JS.wait_until outside an event: it runs after a response, inside a handler")
+    end
+  end
+
+  # One event: the handler run in the after-scope, its value the
+  # response, its exception a 500 (the glue logs what it says).
+  private def self.run_event(handler: shareable (Value) -> Value, event: Value)
+    Task.scope do |after|
+      AFTER_SCOPE.with(after) do
+        response = begin
+          handler.call(event)
+        rescue => e
+          respond_error("#{e.class}: #{e.message}")
+          nil
+        end
+        respond(response) if response
+      end
+    end
+  end
+
+  private native def self.serve_with(&run: shareable (Value) -> Void) -> Void
+
+  private native def self.respond(response: Value) -> Void
+
+  private native def self.respond_error(message: String) -> Void
+
   # JS's `globalThis`.
   native def self.global -> Value
 

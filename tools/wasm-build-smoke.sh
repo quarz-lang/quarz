@@ -5,6 +5,8 @@
 #   tasks suspend in compiled code), under wasmtime and, built with
 #   `--js`, under Node (tools/wasm-node.mjs);
 # - tests/wasm/trap_flush.qz, built with `--js`, under Node;
+# - the programs of tests/wasm that serve (`JS.serve`), built with
+#   `--js`, given requests by tools/wasm-fetch.mjs;
 # - a module that fails to initialize, under a built glue;
 # - the fixtures tools/wasm-fixtures.txt lists, under wasmtime and,
 #   built with `--js`, under Node, but those given a variable (the glue
@@ -51,10 +53,12 @@ check() { # name, how it ran, exit code, expected output, expected exit code
 }
 # The programs, one per line of $out/specs, separated by `|`: name (each
 # its own: its build's files are named after it), how it runs
-# (wasmtime, wasmtime-O0 for a build at -O0, or --js), source (a file, or empty for the application in
+# (wasmtime, wasmtime-O0 for a build at -O0, --js, or fetch for a `--js`
+# build given requests), source (a file, or empty for the application in
 # the directory given next), directory, expected output, expected exit
-# code, a variable `NAME=VALUE` for the program (wasmtime) or options
-# for Node (--js), or nothing.
+# code, a variable `NAME=VALUE` for the program (wasmtime), options for
+# Node (--js), the requests (fetch: tools/wasm-fetch.mjs's arguments),
+# or nothing.
 add() { printf '%s|%s|%s|%s|%s|%s|%s\n' "$1" "$2" "$3" "$4" "$5" "$6" "${7:-}" >> "$out/specs"; }
 : > "$out/specs"
 for f in "$tests"/fixtures/wasm_*.qz "$tests"/threads/channels.qz; do
@@ -77,6 +81,14 @@ add trap_flush-js --js "$tests/wasm/trap_flush.qz" "$root" "$tests/wasm/trap_flu
 add js_bridge-js --js "$tests/wasm/js_bridge.qz" "$root" "$tests/wasm/js_bridge.out" 0
 add js_never-js --js "$tests/wasm/js_never.qz" "$root" "$tests/wasm/js_never.out" 70
 add js_unavailable wasmtime "$tests/wasm/js_unavailable.qz" "$root" "$tests/wasm/js_unavailable.out" 0
+# Serving (`JS.serve`, #1681): requests to the handler, one at a time on
+# the instance, a top level that leaves a task (the instance takes no
+# event), and the two ways an event ends the program.
+add js_serve-fetch fetch "$tests/wasm/js_serve.qz" "$root" "$tests/wasm/js_serve.out" 0 \
+  "/hello /await /after /raise /request /promise /nested /slow,/hello /hello /left /hello"
+add js_serve_left-fetch fetch "$tests/wasm/js_serve_left.qz" "$root" "$tests/wasm/js_serve_left.out" 0 "/hello"
+add js_serve_end-exit fetch "$tests/wasm/js_serve_end.qz" "$root" "$tests/wasm/js_serve_end-exit.out" 3 "/exit /hello"
+add js_serve_end-deadlock fetch "$tests/wasm/js_serve_end.qz" "$root" "$tests/wasm/js_serve_end-deadlock.out" 1 "/deadlock /hello"
 # Built at -O0 (whose frames need several times the buffer of -O1's and
 # above, #1727): its tasks get the whole area as their buffer, and waits
 # at every depth still end with SystemStackError, not the buffer's abort.
@@ -107,7 +119,7 @@ dup=$(cut -d'|' -f1 "$out/specs" | sort | uniq -d)
 # status in NAME.rc.
 build() { # name, how, source, directory
   local js= opt=
-  [ "$2" = --js ] && js=--js
+  [ "$2" = --js ] || [ "$2" = fetch ] && js=--js
   [ "$2" = wasmtime-O0 ] && opt=QUARZ_AOT_OPT=0
   (cd "$4" && env $opt "$quarz" build --target wasm32-wasip1 $js $3 -o "$out/$1.wasm") < /dev/null > "$out/$1.build" 2>&1
   echo $? > "$out/$1.rc"
@@ -132,6 +144,8 @@ while IFS='|' read -r name how _ _ expected code env <&3; do
   fi
   if [ "$how" = wasmtime ] || [ "$how" = wasmtime-O0 ]; then
     wasmtime run -W max-wasm-stack=4194304 ${env:+--env "$env"} "$out/$name.wasm" < /dev/null 3<&- > "$out/got" 2> "$out/err"
+  elif [ "$how" = fetch ]; then
+    node "$root/tools/wasm-fetch.mjs" "$out/$name.mjs" $env < /dev/null 3<&- > "$out/got" 2> "$out/err"
   else
     node $env "$root/tools/wasm-node.mjs" "$out/$name.mjs" < /dev/null 3<&- > "$out/got" 2> "$out/err"
   fi
