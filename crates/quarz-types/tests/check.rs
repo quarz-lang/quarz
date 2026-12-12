@@ -10004,6 +10004,54 @@ fn bare_call_tables_matrix() {
     }
 }
 
+/// #1747's review: a `!` refused in a check that is thrown away (the block
+/// checked for an overload not taken) leaves no conflict mark on the node,
+/// so the overload taken records its table.
+#[test]
+fn a_not_refused_in_an_overload_not_taken_leaves_no_mark() {
+    let src = "class Foo\n  def self.! -> Bool = false\nend\nclass Bar\n  def self.! -> Bool = true\nend\nclass P\n  def initialize; end\n  def ! -> Bool = true\nend\nclass Q\n  def initialize; end\nend\nextension Q\n  def ! -> Bool = false\nend\nclass R\n  def initialize; end\n  def run(x: Int, &blk: (Type[Foo] | Type[Bar] | Nil) -> Int) -> Void\n    puts \"int\"\n  end\n  def run(x: Int, &blk: (P | Q) -> Bool) -> Void\n    puts blk.call(P.new)\n  end\nend\nR.new.run(1) { |v| !v }\n";
+    let prelude = parse(PRELUDE_SOURCE);
+    let base = unit_base(0);
+    let parsed = parse_with_bases(src, base, base);
+    let (checked, diags) = check(&prelude.program, &parsed.program);
+    let errors: Vec<_> = diags.iter().filter(|(_, d)| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    let out = checked.expect("checked").output;
+    assert!(out.union_conflicts.is_empty(), "{:?}", out.union_conflicts);
+    assert!(!out.union_calls.is_empty());
+}
+
+/// #1747's review: the `!` table judged written directly too, where a
+/// union mixes members with their own `!` and the built-in negation's
+/// (`... | Nil`): its own table, so `entries_clash` (where a call's table
+/// would be #1344's test). Class objects each with their own `self.!`:
+/// refused, as main ran one's for the other (F2 (a)); and, in a block,
+/// two overriding one common class method, refused where the call
+/// `v.!()` takes their common base (F2 (b), (b1)).
+#[test]
+fn not_tables_mixed_with_the_built_in_negation() {
+    let clash = "cannot tell at run time which `!` to call for";
+    err(
+        "class D[T]\n  @v: T\n  def initialize(@v: T); end\n  def ! -> Bool = true\nend\nextension D[T <: Int]\n  def ! -> Bool = false\nend\ndef f(v: D[Int] | D[String] | Nil) -> Bool = !v\n",
+        &format!("{clash} D[Int] and D[String]"),
+    );
+    err(
+        "class Foo\n  def self.! -> Bool = false\nend\nclass Bar\n  def self.! -> Bool = true\nend\ndef g(x: Type[Foo] | Type[Bar] | Nil) -> Bool = !x\n",
+        &format!("{clash} Type[Foo] and Type[Bar]"),
+    );
+    err(
+        "class Foo\nend\nclass Bar\nend\nextension Foo\n  def self.! -> Bool = false\nend\ndef g(x: Type[Foo] | Type[Bar] | Nil) -> Bool = !x\n",
+        "cannot tell at run time which `!`",
+    );
+    let bx = "class Box[T]\n  var @v: T\n  def initialize(@v: T); end\n  def each(&blk: (T) -> Void) -> Void\n    blk.call(@v)\n    nil\n  end\nend\n";
+    let ab = "class A\n  def self.! -> Bool = true\nend\nclass Foo < A\n  override def self.! -> Bool = false\nend\nclass Bar < A\n  override def self.! -> Bool = true\nend\n";
+    err(
+        &format!("{ab}{bx}def f(w: Box[Type[Foo]] | Box[Type[Bar]]) -> Void\n  w.each {{ |v| puts !v }}\nend\n"),
+        &format!("{clash} Type[Foo] and Type[Bar]"),
+    );
+    ok(&format!("{ab}{bx}def f(w: Box[Type[Foo]] | Box[Type[Bar]]) -> Void\n  w.each {{ |v| puts v.!() }}\nend\n"));
+}
+
 #[test]
 fn std_exports_are_the_top_level_declarations() {
     let scanned: Vec<(&str, Vec<String>)> = quarz_types::load::std_exports().to_vec();

@@ -6618,7 +6618,7 @@ impl Checker {
     /// - (ii) a module beside a member it is unrelated to, when one of the
     ///   two methods is an extension's (an interpolation's: always, its
     ///   `None` entries being the value's own, the arm kept from before
-    ///   #1674, pending the maintainer's choice between it and the call's);
+    ///   #1674: decided on #1674, (A), over the call's rule);
     ///   or a module beside `Object`, when one is an extension's: a test of
     ///   `Object` matches every value, an instance of a class including the
     ///   module or not. Every entry at `Object` counts, a type parameter's
@@ -7142,6 +7142,11 @@ impl Checker {
         // lookup by name picks by arity, not by the overload a check typed,
         // and never finds an extension's method; overloads of one native
         // are kept as that native by the callers.)
+        // (Journaled here, for every writer: a refusal in a check thrown
+        // away, an overload not taken, leaves no mark, #1747's review. A
+        // writer that journaled the node already adds a second entry,
+        // undone first, the first then restoring what stood before.)
+        self.journal_union(id);
         self.out.union_conflicts.insert(id);
         let name = self.world.method(m).name.clone();
         let (wm, wn) = (self.method_label(m), self.method_label(n));
@@ -17155,9 +17160,13 @@ impl Checker {
         }
         // One entry per class, a type parameter tested by its method's
         // owner (#1746: a call's keys it at `param_entry_class`); two that
-        // no class test chooses between (`entries_clash`, #1674: one class
-        // answered by two `!`, or a module beside `Object` or `Class` with
-        // an extension's) refuse the `!`, as a call's table does.
+        // no class test chooses between (`entries_clash`, #1674: (i) one
+        // class answered by two `!`, (ii) a module beside an unrelated
+        // member or `Object`, (iii) `Class` beside a strict ancestor of
+        // it, with an extension's) refuse the `!`, as a call's table does.
+        // (Class objects whose `self.!` override one common class method
+        // are refused too, by (i) at `Class`, where the call `v.!()` takes
+        // their common base, `class_object_base`, #1747's review.)
         let mut entries: Vec<(ClassId, Type, MethodId)> = Vec::new();
         for (t, m) in members.iter().filter_map(|(t, m)| m.map(|m| (t, m))) {
             let c = match self.test_class(t) {
