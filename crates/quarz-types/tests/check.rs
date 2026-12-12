@@ -7694,7 +7694,7 @@ fn self_occurs_only_covariantly_matrix() {
     assert!(
         errors
             .iter()
-            .any(|e| e.contains("`Comparable#between?`, `Comparable#clamp` takes a value in")),
+            .any(|e| e.contains("`Comparable#between?`, `Comparable#clamp` take a value in")),
         "{errors:?}"
     );
     // Where it only comes out, fine; and the class itself is fine.

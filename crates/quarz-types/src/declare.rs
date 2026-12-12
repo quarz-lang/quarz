@@ -5642,7 +5642,9 @@ impl<'ast> Declarer<'ast> {
     /// `Self` may appear (`World::self_occurs_contravariantly`, #1765),
     /// as a method declared in the class is, through every ancestor the
     /// written type brings with those arguments. Reported once per
-    /// written type, at the class.
+    /// written type, at the class. (Not an extension's `include
+    /// M[Self]`: there `Self` is the extended class itself, which no
+    /// subclass narrows.)
     fn check_self_through_ancestors(&mut self, id: ClassId) {
         let class = self.world.class(id);
         if matches!(class.kind, ClassKind::Data | ClassKind::Variant) {
@@ -5715,12 +5717,16 @@ impl<'ast> Declarer<'ast> {
                 }
             }
             if !where_.is_empty() {
-                found.push((self.world.type_name(t), where_.join(", ")));
+                let verb = if where_.len() == 1 { "takes" } else { "take" };
+                found.push((
+                    self.world.type_name(t),
+                    format!("{} {verb}", where_.join(", ")),
+                ));
             }
         }
         for (t, methods) in found {
             self.error(
-                format!("`Self` in `{t}` reaches where {methods} takes a value in: a subclass would receive values of its parent; give the class itself, or a type parameter"),
+                format!("`Self` in `{t}` reaches where {methods} a value in: a subclass would receive values of its parent; give the class itself, or a type parameter"),
                 span,
             );
         }
