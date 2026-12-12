@@ -2,6 +2,9 @@
 // wasm32-wasip1 --js` (#1680): it instantiates the program's module (a
 // WASI reactor), gives it the WASI calls it makes, and drives its run
 // loop, which returns here rather than block (a timer: `setTimeout`).
+// Tasks switch through JSPI (#1682): the engine must have
+// `WebAssembly.Suspending` and `WebAssembly.promising` (Node 25 or later,
+// workerd), or the program ends at its start with 70, saying so.
 // Experimental: what this file exports and how it drives the module are
 // not settled until the bridge to the host is (#1681).
 //
@@ -54,6 +57,66 @@ const args = [decodeURIComponent("@WASM@"), ...(nodeProcess ? nodeProcess.argv.s
 const encoder = new TextEncoder();
 const stdout = new Lines((line) => console.log(line));
 const stderr = new Lines((line) => console.error(line));
+
+/// The tasks started and not finished, by id (`quarz_vm::coro`'s
+/// `jspi`): what the scheduler's `start` or `resume` waits for (`waiter`,
+/// settled when the task suspends or ends) and what goes back into the
+/// suspended task (`resume`).
+const tasks = new Map();
+/// The module's `quarz_jspi_entry`, through `WebAssembly.promising`.
+let taskEntry;
+
+/// The switching imports (`quarz_jspi`). `start` and `resume` suspend the
+/// scheduler's engine stack until the task suspends (1) or returns (0); a
+/// JS exception out of the task (`Exit`, a trap) rejects them instead, and
+/// goes on through the scheduler to `drive`.
+function switching() {
+  const settleWaiter = (id, how, value) => {
+    const t = tasks.get(id);
+    const w = t.waiter;
+    t.waiter = null;
+    w[how](value);
+  };
+  return {
+    start: new WebAssembly.Suspending(
+      (id, f) =>
+        new Promise((res, rej) => {
+          tasks.set(id, { waiter: { res, rej }, resume: null });
+          taskEntry(id, f).then(
+            () => {
+              settleWaiter(id, "res", 0);
+              tasks.delete(id);
+            },
+            (e) => {
+              settleWaiter(id, "rej", e);
+              tasks.delete(id);
+            },
+          );
+        }),
+    ),
+    resume: new WebAssembly.Suspending(
+      (id) =>
+        new Promise((res, rej) => {
+          const t = tasks.get(id);
+          t.waiter = { res, rej };
+          const r = t.resume;
+          t.resume = null;
+          r();
+        }),
+    ),
+    suspend: new WebAssembly.Suspending(
+      (id) =>
+        new Promise((res) => {
+          tasks.get(id).resume = res;
+          settleWaiter(id, "res", 1);
+        }),
+    ),
+    // (A suspended task dropped: its engine stack goes to the collector.)
+    release(id) {
+      tasks.delete(id);
+    },
+  };
+}
 
 let instance;
 const memory = () => instance.exports.memory.buffer;
@@ -160,24 +223,19 @@ function finish(code) {
   settle(code);
 }
 
-/// Call into the module (`quarz_start`, `quarz_run`) and act on what it
-/// returns: the exit code, or a wait for a timer (`-2 - µs`) or for the
-/// host (`-1`, which nothing starts before #1681).
-function drive(call) {
+/// Call into the module (`quarz_start`, `quarz_run`, through
+/// `WebAssembly.promising`) and act on what it returns: the exit code, or
+/// a wait for a timer (`-2 - µs`) or for the host (`-1`, which nothing
+/// starts before #1681).
+async function drive(call) {
   let r;
   try {
-    r = call();
+    r = await call();
   } catch (e) {
     if (e instanceof Exit) return finish(e.code);
     // What the program printed is still in the runtime's buffer (#1722).
-    // Asyncify instruments the call (its writer is called indirectly): a
-    // trap in the middle of a task switch left it unwinding or rewinding,
-    // which would have the call restore another frame's state. Stopped
-    // first, the call runs as a plain one.
     try {
-      const x = instance.exports;
-      if (x.asyncify_get_state() !== 0) x.asyncify_stop_unwind();
-      x.quarz_flush_output();
+      instance.exports.quarz_flush_output();
     } catch {
       // (Trapping again: what was written out so far is kept.)
     }
@@ -192,28 +250,41 @@ function drive(call) {
   // at once, warning each time. Woken early, the program says how long is
   // left.)
   const ms = Math.min(Number(-(r + 2n)) / 1000, 2 ** 31 - 1);
-  setTimeout(() => drive(() => instance.exports.quarz_run()), ms);
+  setTimeout(() => drive(run), ms);
 }
 
 let started = false;
+/// The run loop's entries, through `WebAssembly.promising`: a task's
+/// switch suspends them.
+let run;
 /// Start the program, once: the module instantiated and initialized, and
 /// its top level run until it ends or waits. When instantiating or
-/// initializing it fails, it ends there with 70 (as the runtime's
-/// internal errors), saying why: on a Worker, later requests answer with
-/// that end rather than with 503 (#1735).
+/// initializing it fails, or the engine has no JSPI, it ends there with
+/// 70 (as the runtime's internal errors), saying why: on a Worker, later
+/// requests answer with that end rather than with 503 (#1735).
 function start() {
   if (started) return;
   started = true;
+  let begin;
   try {
-    instance = new WebAssembly.Instance(wasm, { wasi_snapshot_preview1: wasi });
+    if (typeof WebAssembly.Suspending !== "function" || typeof WebAssembly.promising !== "function") {
+      throw new Error(
+        "this engine has no JSPI (WebAssembly.Suspending and WebAssembly.promising), which a --js module switches tasks with: Node 25 or later, or workerd",
+      );
+    }
+    instance = new WebAssembly.Instance(wasm, {
+      wasi_snapshot_preview1: wasi,
+      quarz_jspi: switching(),
+    });
+    taskEntry = WebAssembly.promising(instance.exports.quarz_jspi_entry);
+    run = WebAssembly.promising(instance.exports.quarz_run);
+    begin = WebAssembly.promising(instance.exports.quarz_start);
     instance.exports._initialize();
   } catch (e) {
     if (e instanceof Exit) return finish(e.code);
     // (What initialization printed, if it got that far, as `drive` does.)
     try {
-      const x = instance?.exports;
-      if (x?.asyncify_get_state?.() !== 0) x?.asyncify_stop_unwind?.();
-      x?.quarz_flush_output?.();
+      instance?.exports?.quarz_flush_output?.();
     } catch {
       // (Trapping again: what was written out so far is kept.)
     }
@@ -222,7 +293,7 @@ function start() {
     console.error(`quarz: the program could not start: ${e}`);
     return finish(70);
   }
-  drive(() => instance.exports.quarz_start());
+  drive(begin);
 }
 
 // On Node the program starts when this module is loaded. A Worker may

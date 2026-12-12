@@ -27,7 +27,7 @@ commands:
                  without .qz, or the cog's name in its directory), or to a
                  WebAssembly module for WASI (needs wasi-sdk and Binaryen);
                  --js (experimental): a module for OUT.mjs, the JS glue
-                 written beside it, to run on Node or workerd
+                 written beside it, to run on Node 25+ or workerd (JSPI)
   run [TARGET] [ARGS...]   type-check and run TARGET (`--` before ARGS
                  when TARGET is left out)
   test [PATHS...] [OPTIONS]
@@ -53,6 +53,15 @@ Cog.toml, its src/main.qz, or (left out) the one around the current
 directory. With an application, --locked fails rather than write
 Cog.lock, and --offline fetches nothing.
 ";
+
+// `quarz` built for wasm runs under WASI hosts, which have no JSPI: its
+// runtime switches tasks with Asyncify (a wasm build of the workspace
+// with `quarz-vm-jspi` in it would unify quarz-vm's `jspi` feature in).
+#[cfg(target_family = "wasm")]
+const _: () = assert!(
+    matches!(quarz_vm::coro::SWITCH.as_bytes(), b"asyncify"),
+    "quarz for wasm needs quarz-vm without `jspi`: build quarz-vm-jspi in a cargo invocation of its own"
+);
 
 fn main() -> ExitCode {
     // The interpreter's frames fit the smaller Asyncify buffer (#1727:

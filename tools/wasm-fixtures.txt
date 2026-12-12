@@ -1,6 +1,7 @@
 # The fixtures tools/wasm-build-smoke.sh compiles for wasm32-wasip1 and
-# runs under wasmtime, against their `.out` (#1680 step 4): one or two
-# per area, within the wasm job's time. Paths from
+# runs under wasmtime and, but those given a variable, built with `--js`
+# under Node (JSPI, #1682), against their `.out` (#1680 step 4): one or
+# two per area, within the wasm job's time. Paths from
 # crates/quarz-cli/tests/, each followed by the exit code expected when
 # it is not 0, then by one variable `NAME=VALUE` to give the program when
 # it needs one (with the exit code written then, 0 too). Those under

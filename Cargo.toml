@@ -6,6 +6,24 @@ members = [
     "crates/quarz-ir",
     "crates/quarz-lower",
     "crates/quarz-vm",
+    "crates/quarz-vm-jspi",
+    "crates/quarz-aot",
+    "crates/quarz-cog",
+    "crates/quarz-cli",
+    "crates/quarz-ext",
+    "crates/quarz-ext-macros",
+    "crates/quarz-wasm-harness",
+]
+# Every member but `quarz-vm-jspi`, the runtime `--js` modules link
+# (#1682): it is built for wasm only, in a cargo invocation of its own
+# (its manifest says why), and a plain `cargo build` would otherwise
+# also make a second host copy of the runtime (152 MB in a debug build).
+default-members = [
+    "crates/quarz-syntax",
+    "crates/quarz-types",
+    "crates/quarz-ir",
+    "crates/quarz-lower",
+    "crates/quarz-vm",
     "crates/quarz-aot",
     "crates/quarz-cog",
     "crates/quarz-cli",

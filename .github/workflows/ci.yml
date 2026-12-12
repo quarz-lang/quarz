@@ -222,7 +222,7 @@ jobs:
           RUSTUP_TOOLCHAIN: "1.96"
 
   # The wasm32-wasip1 target (#1676, experimental): lints, the task
-  # switching and run-loop harness, and `quarz` itself built for wasm
+  # switching (Asyncify, and JSPI for `--js`, #1682) and run-loop harness, and `quarz` itself built for wasm
   # running tests/threads' fixtures and the harness's programs
   # (tools/wasm-smoke.sh). The tools are the versions the target was
   # made with (wasi-sdk for coro's assembly, Binaryen for Asyncify,
@@ -286,6 +286,10 @@ jobs:
         run: |
           cargo clippy -p quarz-vm -p quarz-wasm-harness --all-targets --no-default-features --features quarz-vm/crypto,quarz-vm/test-hooks --target wasm32-wasip1 -- -D warnings
           cargo clippy -p quarz-cli --lib --bins --no-default-features --features crypto --target wasm32-wasip1 -- -D warnings
+          # (The JSPI runtime, quarz-vm with `jspi`: in an invocation of
+          # its own, which would otherwise unify the feature into the
+          # others.)
+          cargo clippy -p quarz-vm-jspi --all-targets --features crypto,test-hooks --target wasm32-wasip1 -- -D warnings
       - name: Harness
         run: cargo run --release -p quarz-wasm-harness --target wasm32-wasip1
       - name: Build quarz
@@ -294,16 +298,21 @@ jobs:
         run: tools/wasm-smoke.sh target/wasm32-wasip1/release/quarz.wasm
       - uses: actions/setup-node@v7
         with:
-          node-version: "24"
+          # (JSPI, which `--js` modules switch tasks with, is on by
+          # default from Node 25, #1682.)
+          node-version: "26"
       - name: Compiled programs
         # (`quarz build --target wasm32-wasip1`, #1680: the host's `quarz`
-        # and the runtime built for the target; with `--js`, on Node. The
-        # runtime has `test-hooks` here only, for the smoke's panic test,
-        # #1708: no module that ships has it. Every native symbol the
-        # host names must be defined in it, #1712.)
+        # and the two runtimes built for the target, each in a cargo
+        # invocation of its own: Asyncify's for wasmtime, JSPI's for
+        # `--js` on Node, #1682. They have `test-hooks` here only, for the
+        # smoke's panic test, #1708: no module that ships has it. Every
+        # native symbol the host names must be defined in each, #1712.)
         run: |
           cargo build --release -p quarz-vm --no-default-features --features crypto,test-hooks --target wasm32-wasip1
+          cargo build --release -p quarz-vm-jspi --features crypto,test-hooks --target wasm32-wasip1
           tools/wasm-native-symbols.sh target/wasm32-wasip1/release/libquarz_vm.a
+          tools/wasm-native-symbols.sh target/wasm32-wasip1/release/libquarz_vm_jspi.a
           cargo build -p quarz-cli
           tools/wasm-build-smoke.sh target/debug/quarz
 
