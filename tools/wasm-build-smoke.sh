@@ -88,7 +88,8 @@ add js_unavailable wasmtime "$tests/wasm/js_unavailable.qz" "$root" "$tests/wasm
 # event per instance); the two ways an event ends its instance; a
 # program that does not serve (its top level once); a top level that
 # raises (500, run again on the next request); a request aborted, or
-# timed out, while its instance's top level runs.
+# timed out, while its instance's top level runs; a program that does
+# not serve, its top level longer than the timeout, then with it off.
 s=$tests/wasm
 add js_serve-fetch fetch "$s/js_serve.qz" "$root" "$s/js_serve.out" 0 \
   "/hello /await /after /raise /request /promise /nested /rebind /slow,/hello /hello /left /hello"
@@ -103,6 +104,8 @@ add js_serve_end-deadlock fetch "$s/js_serve_end.qz" "$root" "$s/js_serve_end-de
 add js_slow_top-abort fetch "$s/js_slow_top.qz" "$root" "$s/js_slow_top-abort.out" 0 "/a!10 /b"
 add js_slow_top-timeout fetch "$s/js_slow_top.qz" "$root" "$s/js_slow_top-timeout.out" 0 "--env QUARZ_REQUEST_TIMEOUT=30 /a"
 add js_once-fetch fetch "$s/js_once.qz" "$root" "$s/js_once.out" 0 "/a /b"
+add js_long-timeout fetch "$s/js_long.qz" "$root" "$s/js_long-timeout.out" 0 "--env QUARZ_REQUEST_TIMEOUT=50 /a"
+add js_long-off fetch "$s/js_long.qz" "$root" "$s/js_long-off.out" 0 "--env QUARZ_REQUEST_TIMEOUT=off /a /b"
 add js_fail-fetch fetch "$s/js_fail.qz" "$root" "$s/js_fail.out" 0 "/a /b"
 # Built at -O0 (whose frames need several times the buffer of -O1's and
 # above, #1727): its tasks get the whole area as their buffer, and waits

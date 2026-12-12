@@ -1,0 +1,6 @@
+# A program that never calls JS.serve and runs a while (#1681, W4),
+# driven by tools/wasm-fetch.mjs: QUARZ_REQUEST_TIMEOUT bounds its top
+# level too, so a shorter timeout answers 504 (the run dropped), and
+# `off` lets it finish, every later request answering with its end.
+Task.sleep(200.milliseconds)
+puts "long run done"

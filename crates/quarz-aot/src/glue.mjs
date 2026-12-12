@@ -602,8 +602,9 @@ function createInstance() {
   const finished = new Promise((resolve) => {
     settleEnd = resolve;
   });
-  /// Whether its top level failed (an exception nothing rescued, or a
-  /// trap) rather than ended: a host that serves tries another instance.
+  /// Whether its top level failed (an exception nothing rescued, a trap,
+  /// or the instance running out of memory as it was made) rather than
+  /// ended: a host that serves tries another instance.
   let failed = false;
   /// Once the top level ended after `JS.serve`: whether the instance
   /// takes one event only (its top level left tasks running).
@@ -747,7 +748,8 @@ function createInstance() {
   /// Start the program: the module instantiated and initialized, and its
   /// top level run until it ends, serves or waits. When instantiating or
   /// initializing it fails, or the engine has no JSPI, it ends there with
-  /// 70 (as the runtime's internal errors), saying why.
+  /// 70 (as the runtime's internal errors), saying why; out of memory, it
+  /// is `failed` too.
   function start() {
     const jspi = typeof WebAssembly.Suspending === "function" && typeof WebAssembly.promising === "function";
     try {
@@ -781,7 +783,7 @@ function createInstance() {
       // (Running out of memory may pass: a host that serves tries another
       // instance. A module that traps or does not link, or an engine
       // without JSPI, never runs it: the program ends, #1735.)
-      failed = jspi && e instanceof RangeError;
+      failed = jspi && e instanceof RangeError && /out of memory/i.test(e.message);
       return finish(70);
     }
     drive(begin, true);
@@ -944,6 +946,12 @@ function readSettings(env) {
     return got;
   };
   const count = (t) => (/^[1-9][0-9]*$/.test(t) ? Number(t) : undefined);
+  // (A timer's delay is at most 2^31 - 1 ms: Node fires a longer one at
+  // once.)
+  const delay = (t) => {
+    const n = count(t);
+    return n !== undefined && n < 2 ** 31 ? n : undefined;
+  };
   const ms = (t) => (/^[0-9]+$/.test(t) ? Number(t) : undefined);
   const bytes = (t) => {
     const m = /^([1-9][0-9]*)\s*(KiB|MiB|GiB)?$/.exec(t);
@@ -951,7 +959,7 @@ function readSettings(env) {
   };
   s.maxInstances = read("QUARZ_MAX_INSTANCES", count) ?? s.maxInstances;
   s.idleMemoryLimit = read("QUARZ_IDLE_MEMORY_LIMIT", bytes) ?? s.idleMemoryLimit;
-  const timeout = read("QUARZ_REQUEST_TIMEOUT", (t) => (t === "off" ? null : count(t)));
+  const timeout = read("QUARZ_REQUEST_TIMEOUT", (t) => (t === "off" ? null : delay(t)));
   s.requestTimeout = timeout === null ? undefined : (timeout ?? s.requestTimeout);
   s.busyWait = read("QUARZ_BUSY_WAIT", ms) ?? s.busyWait;
   return s;
@@ -1005,9 +1013,10 @@ const timedOut = () => new Response("Gateway Timeout\n", { status: 504 });
 
 /// The one instance on Node (#1763's serving, unchanged): its event when
 /// it is between events, else 503.
-async function acquireOnNode() {
+async function acquireOnNode(signal) {
   await nodeInstance.topLevel;
   if (nodeInstance.ended !== undefined) return exitResponse(nodeInstance.ended);
+  if (signal?.aborted) return internalError();
   if (!nodeInstance.idle || nodeInstance.spent) return busy();
   nodeInstance.reserve();
   return nodeInstance;
@@ -1089,14 +1098,20 @@ export default {
     settings ??= readSettings(env);
     const timeout = nodeInstance ? undefined : (settings.requestTimeout ?? undefined);
     const due = timeout === undefined ? undefined : Date.now() + timeout;
-    const got = nodeInstance ? await acquireOnNode() : await acquire(ctx, due);
+    const got = nodeInstance ? await acquireOnNode(request?.signal) : await acquire(ctx, due);
     if (got instanceof Response) return got;
+    // (Its time ran out just as it got an instance: the instance, which
+    // has done nothing wrong, goes back.)
+    if (due !== undefined && Date.now() >= due) {
+      got.unreserve();
+      return timedOut();
+    }
     // (A request aborted before its event started gives the instance
     // back: its client is gone.)
     if (request?.signal?.aborted) {
       got.unreserve();
       return internalError();
     }
-    return got.serve({ type: "fetch", request, env, ctx }, ctx, request?.signal, due === undefined ? undefined : Math.max(0, due - Date.now()));
+    return got.serve({ type: "fetch", request, env, ctx }, ctx, request?.signal, due === undefined ? undefined : due - Date.now());
   },
 };
