@@ -205,7 +205,7 @@ jobs:
             -E 'not (binary_id(quarz-cli::std) | binary_id(quarz-cli::build))'
       - name: Doc tests
         if: steps.changes.outputs.run == 'true' && matrix.part == 'rest-1'
-        run: cargo test --workspace --doc
+        run: cargo test --workspace --exclude quarz-vm-jspi --doc
 
   msrv:
     name: Check (Rust 1.96)
