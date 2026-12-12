@@ -10190,7 +10190,7 @@ fn type_bound_lookup_matrix() {
     // type `Self` is: the bound is met against the receiver's static
     // class, the override run has a narrower `Self`. #1756's and #1761's
     // reproducers are refused there. Out of the rule: a `data` type's
-    // methods (no override runs), and a lower bound.
+    // methods (no override runs), and a bare lower bound, `U >: Self`.
     let sf = "class G[T]\n  def self.gk -> String = \"G\"\nend\nclass Foo\n  def initialize; end\n  def self.build -> Self = new\n";
     let refused =
         "`Self` cannot be in a type parameter's bound of a method a subclass may override";

@@ -8403,8 +8403,8 @@ impl<'ast> Declarer<'ast> {
                 self.world.lower_bounds.insert(type_params[i].id, l.clone());
             }
         }
-        // `Self` in a type parameter's bound, anywhere in it (`U <:
-        // Self`, `Type[Self]`, `G[Self]`, `U >: (Self) -> R`), of a method a subclass may
+        // `Self` in a type parameter's bound, anywhere in it (`U <: Self`,
+        // `Type[Self]`, `G[Self]`, `U >: (Self) -> R`), of a method a subclass may
         // override: the bound is met at a call against the receiver's
         // static class, while the override run has a narrower `Self`, so
         // it would receive values of its parent, as a parameter of type

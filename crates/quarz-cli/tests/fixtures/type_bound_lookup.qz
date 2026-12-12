@@ -124,8 +124,8 @@ puts mb(Own)
 def nr[A <: Type[Foo]](v: A) -> String = v.is_a?(Type[Own]) ? "#{v} #{v.to_s}" : "#{v} #{v.to_s}"
 puts nr(Own), nr(Foo)
 # #1761: `Self` in a type parameter's bound is refused where an override
-# may run; a `data` type's methods, which none replaces, read it as the
-# class.
+# may run; a `data` type's methods, which none replaces, keep it, and
+# find through a `Type[Self]` bound `Type`'s own methods alone.
 data Sb(n: Int)
   def self.show[A <: Type[Self]](v: A) -> String = "#{v} #{v.name} #{v == Sb}"
   def same[U <: Self](o: U) -> Bool = o == self

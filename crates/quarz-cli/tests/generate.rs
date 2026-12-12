@@ -4837,8 +4837,9 @@ p a, b, User.new.held(Box[Int].new), c, e, Post.new.macro_class, User.new.read1,
 
 /// What a carried class could otherwise slip past: a `def_method` handle
 /// typed by the generic method's `T` as its caller sees it (wider than
-/// the method it names), a bound naming `Self` of a generic class, and a
-/// `Type[T]` parameter rebound by a bang call.
+/// the method it names), and a `Type[T]` parameter rebound by a bang call.
+/// (A bound naming `Self`, which a subclass's expansion read as its own,
+/// is refused where the macro is declared since #1761: the next test.)
 #[test]
 fn carried_classes_refused_where_they_could_mislead() {
     let d = dir();
@@ -4862,14 +4863,6 @@ class Base
       "base"
     end
   end
-  static def self.selfish(t: Type[Base]) -> Void
-    via_self(t)
-  end
-  private static def self.via_self[T <: Self](t: Type[T]) -> Void
-    def_method(:item, :y) do |y: T| -> Self
-      y
-    end
-  end
   static def self.banged(t: Type[Object]) -> Void
     via_bang(t)
   end
@@ -4885,17 +4878,46 @@ end
     let bad = write(
         &d.0,
         "bad.qz",
-        "require_relative \"lib\"\nclass Post < Base; end\nclass User < Base\n  go Dog\n  banged String\nend\nclass Box[E] < Base\n  def initialize; end\n  selfish Post\nend\n",
+        "require_relative \"lib\"\nclass Post < Base; end\nclass User < Base\n  go Dog\n  banged String\nend\n",
     );
     let (ok, _, err) = quarz(&d.0, &["check", bad.to_str().unwrap()], &[]);
     assert!(!ok);
     for expected in [
         "bad.qz:4:3: error: `def_method(:m1)`: the handle to `User#m0` is typed with a type parameter its method took a carried class for",
         "bad.qz:5:3: error: `def_method(:bang_item)`: the block's type mentions `T`, a type parameter the generated method cannot carry",
-        "bad.qz:9:3: error: `def_method(:item)`: `T` is `Post` here, which is not a `Box[E]`",
     ] {
         assert!(err.contains(expected), "missing {expected:?} in\n{err}");
     }
+}
+
+/// #1761: a macro's type parameter bounded by `Self` is refused where the
+/// macro is declared, a `static def` being a method a subclass's `override
+/// static def` may replace: before, a subclass's expansion read `Self` as
+/// its own class (`T` is `Post` there, not a `Box[E]`), refused only then.
+#[test]
+fn a_macro_bound_naming_self_is_refused_where_declared() {
+    let d = dir();
+    let lib = write(
+        &d.0,
+        "lib.qz",
+        r##"class Base
+  static def self.selfish(t: Type[Base]) -> Void
+    via_self(t)
+  end
+  private static def self.via_self[T <: Self](t: Type[T]) -> Void
+    def_method(:item, :y) do |y: T| -> Self
+      y
+    end
+  end
+end
+"##,
+    );
+    let (ok, _, err) = quarz(&d.0, &["check", lib.to_str().unwrap()], &[]);
+    assert!(!ok);
+    assert!(
+        err.contains("lib.qz:5:41: error: `Self` cannot be in a type parameter's bound of a method a subclass may override"),
+        "{err}"
+    );
 }
 
 /// Whether a statement's type arguments hold does not depend on the
