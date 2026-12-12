@@ -19847,13 +19847,20 @@ impl Checker {
                 .collect(),
             // (A class object of a type parameter, `Type[T]`: its bounds'.)
             Type::TypeOf(t) => self.extension_sources(t),
-            // (A type parameter's: its bounds', as its lookup is.)
-            Type::Param(p) => self
-                .world
-                .param_bounds(*p)
-                .iter()
-                .flat_map(|b| self.extension_sources(b))
-                .collect(),
+            // (A type parameter's: as its lookup reads it, the class object's
+            // type it is read as, else its instance-side bounds', #1753.)
+            Type::Param(p) => match self.world.class_object_reading(recv) {
+                ClassObjectReading::As(t) => self.extension_sources(&t),
+                // (And `Object`'s, as its lookup adds `Object`'s methods to
+                // every parameter's, an unbounded one's too, #1759.)
+                _ => self
+                    .world
+                    .param_instance_bounds(*p)
+                    .iter()
+                    .chain([&self.world.object()])
+                    .flat_map(|b| self.extension_sources(b))
+                    .collect(),
+            },
             _ => Vec::new(),
         }
     }
@@ -20125,11 +20132,15 @@ impl Checker {
                 out.push((*id, true))
             }
             Type::TypeOf(t) => self.dispatch_chains(t, true, out),
-            Type::Param(p) => {
-                for b in self.world.param_bounds(*p) {
-                    self.dispatch_chains(&b, class_side, out);
+            // (As its lookup reads it, #1753.)
+            Type::Param(p) => match self.world.class_object_reading(recv) {
+                ClassObjectReading::As(t) => self.dispatch_chains(&t, class_side, out),
+                _ => {
+                    for b in self.world.param_instance_bounds(*p) {
+                        self.dispatch_chains(&b, class_side, out);
+                    }
                 }
-            }
+            },
             _ => {}
         }
     }
@@ -21114,10 +21125,15 @@ impl Checker {
                             }
                             return Err(msg);
                         }
-                        let on_class_objects = recv
-                            .members()
-                            .iter()
-                            .all(|m| matches!(m, Type::ClassObject(..) | Type::TypeOf(_)));
+                        // (A type parameter read as a class object's type
+                        // too, #1753.)
+                        let on_class_objects = recv.members().iter().all(|m| {
+                            matches!(m, Type::ClassObject(..) | Type::TypeOf(_))
+                                || matches!(
+                                    self.world.class_object_reading(m),
+                                    ClassObjectReading::As(_)
+                                )
+                        });
                         if on_class_objects {
                             self.symbol_on_class_object.insert(e.id);
                         }
