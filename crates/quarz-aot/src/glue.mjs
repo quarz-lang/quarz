@@ -778,10 +778,10 @@ function createInstance() {
       stdout.flush();
       stderr.flush();
       console.error(`quarz: the program could not start: ${e}`);
-      // (An engine without JSPI never runs it: the program ends. Any
-      // other failure (out of memory among them) may pass: a host that
-      // serves tries another instance.)
-      failed = jspi;
+      // (Running out of memory may pass: a host that serves tries another
+      // instance. A module that traps or does not link, or an engine
+      // without JSPI, never runs it: the program ends, #1735.)
+      failed = jspi && e instanceof RangeError;
       return finish(70);
     }
     drive(begin, true);
@@ -929,9 +929,13 @@ export { finished };
 
 /// The settings (#1681), read once from the deployment's variables at
 /// the first request: a bad value is logged and the default kept.
+/// QUARZ_REQUEST_TIMEOUT is 60 s unless set (`off` turns it off): workerd
+/// cancels a request that waits on what never comes as hung without
+/// aborting its signal, so without a timeout its instance would stay
+/// held (decided on #1681, 2026-12-12).
 let settings;
 function readSettings(env) {
-  const s = { maxInstances: 8, idleMemoryLimit: 32 * 2 ** 20, requestTimeout: undefined, busyWait: 1000 };
+  const s = { maxInstances: 8, idleMemoryLimit: 32 * 2 ** 20, requestTimeout: 60_000, busyWait: 1000 };
   const read = (name, parse) => {
     const v = env?.[name];
     if (v === undefined || v === null) return undefined;
@@ -947,7 +951,8 @@ function readSettings(env) {
   };
   s.maxInstances = read("QUARZ_MAX_INSTANCES", count) ?? s.maxInstances;
   s.idleMemoryLimit = read("QUARZ_IDLE_MEMORY_LIMIT", bytes) ?? s.idleMemoryLimit;
-  s.requestTimeout = read("QUARZ_REQUEST_TIMEOUT", (t) => (t === "off" ? null : count(t))) ?? undefined;
+  const timeout = read("QUARZ_REQUEST_TIMEOUT", (t) => (t === "off" ? null : count(t)));
+  s.requestTimeout = timeout === null ? undefined : (timeout ?? s.requestTimeout);
   s.busyWait = read("QUARZ_BUSY_WAIT", ms) ?? s.busyWait;
   return s;
 }

@@ -1,13 +1,14 @@
 #!/bin/bash
 # #1681's acceptance on a local workerd: revision 6's probes (a)-(d),
-# P1, P2's short case and P4, against a Quarz program built with `--js`
-# (accept.qz) and served by the glue's pool. Not in CI (a workerd job is
+# P1, P2's short case and P4, and the request timeout, against a Quarz
+# program built with `--js` (accept.qz) and served by the glue's pool. Not in CI (a workerd job is
 # a follow-up); run it after a change to the glue or the runtime's
 # serving, and for a new workerd or compatibility date.
 #
 #   tools/workerd-acceptance/run.sh path/to/quarz path/to/workerd
 #
-# Ports: 18796 and 18797 (PORT and PORT1 override them).
+# Ports: 18796 and 18797 (PORT and PORT1 override them). It takes about
+# 10 s.
 set -u
 quarz=$(realpath "$1")
 workerd=$(realpath "$2")
@@ -70,6 +71,12 @@ done
 wait "${pids[@]}"
 ok=$(grep -l ' 200$' "$out"/answer-b* | wc -l)
 check "(b) 4 requests at once on one instance" 4 "$ok"
+# The request timeout (60 s by default, 2 s on `one`): a handler that
+# waits on a promise that never settles answers 504, and its instance is
+# freed: the next request, at the cap of 1, is served.
+check "timeout: a hung event answers 504" "Gateway Timeout
+ 504" "$(get $port1 /hang)"
+check "timeout: the instance is freed" " 200" "$(get $port1 /await | sed 's/^awaited [0-9]*//')"
 # P1: a subrequest through a service binding.
 check "P1 service binding" "up said pong 200" "$(get $port /up)"
 # P2 (short): JS.wait_until's task runs after the response.

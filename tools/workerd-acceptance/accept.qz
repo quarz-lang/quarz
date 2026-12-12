@@ -51,6 +51,12 @@ JS.serve do |event|
     end
     t.await
     text("settled while busy: #{turns < 1_000_000}")
+  when "/hang"
+    # QUARZ_REQUEST_TIMEOUT: a promise that never settles. workerd
+    # cancels the request as hung without aborting its signal; the
+    # timeout answers 504 and frees the instance.
+    JS.global.get("Promise").construct(JS.global.get("Object")).await
+    text("settled")
   else
     text("no #{path_of(event)}")
   end
