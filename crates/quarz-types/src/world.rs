@@ -8071,14 +8071,11 @@ impl World {
     ///   instances), and the call's, `!`'s, interpolation's and `&:name`'s
     ///   tables. A narrowed `A & Type[Own]` reads as `Type[Own]`, a
     ///   `Type[Foo] & Shareable` as `Type[Foo]`; other bounds do not count;
-    /// - several and no least one, or a least one that mentions `Self`
-    ///   (`Type[Self]`, #1756): `Unreadable`, its instance side alone, no
-    ///   class-side method. An approximation that refuses more: a
+    /// - several and no least one: `Unreadable`, its instance side alone,
+    ///   no class-side method. An approximation that refuses more: a
     ///   `Type[U]` narrowed by a class unrelated to `U`, two modules'
     ///   class objects, a generic class's at different arguments (their
-    ///   meet would read them, left until a program needs it, #1753); a
-    ///   `Self`-mentioning bound, sound to read only where no override
-    ///   runs (#1757).
+    ///   meet would read them, left until a program needs it, #1753).
     pub fn class_object_reading(&self, t: &Type) -> ClassObjectReading {
         let Type::Param(p) = t else {
             return ClassObjectReading::No;
@@ -8095,15 +8092,11 @@ impl World {
             .iter()
             .find(|t| objects.iter().all(|b| self.is_subtype(t, b)))
         {
-            // (A least bound that mentions `Self`, `Type[Self]` in a class
-            // method: no class side, #1756. The bound is checked at a call
-            // against the receiver's static class, while the body run is
-            // its dynamic class's override, whose `Self` is narrower; which
-            // methods could read it exactly is #1757.)
-            Some(least) if !least.mentions_param(crate::declare::SELF_PARAM) => {
-                ClassObjectReading::As(least.clone())
-            }
-            _ => ClassObjectReading::Unreadable,
+            // (A bound that mentions `Self` is refused at the declaration
+            // of a method an override may replace, #1761: one that is
+            // left, a `static def`'s, runs no override.)
+            Some(least) => ClassObjectReading::As(least.clone()),
+            None => ClassObjectReading::Unreadable,
         }
     }
 

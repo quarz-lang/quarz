@@ -10184,34 +10184,74 @@ fn type_bound_lookup_matrix() {
         "class Q\n  def self.eq(o: Self) -> Bool = true\nend\n",
         "`Self` cannot be the type of a value the caller passes in",
     );
-    // #1756: a bound that mentions `Self` gives no class-side method (the
-    // override run may have a narrower `Self` than the static receiver's
-    // class the bound was checked against), as the written form is
-    // refused; the instance side, `[A <: Self]`, is as before.
+    // #1761 (decided 2026-12-12): `Self` anywhere in a type parameter's
+    // upper bound of a method a subclass may override is refused at the
+    // declaration, instance and class methods alike, as a parameter of
+    // type `Self` is: the bound is met against the receiver's static
+    // class, the override run has a narrower `Self`. #1756's and #1761's
+    // reproducers are refused there. Out of the rule: a `static def`, a
+    // `data` type's methods (no override runs), and a lower bound.
     let sf = "class G[T]\n  def self.gk -> String = \"G\"\nend\nclass Foo\n  def initialize; end\n  def self.build -> Self = new\n";
-    for (sig, call) in [
-        ("[A <: Type[Self]](v: A) -> Self", "v.build"),
-        ("[B <: Type[Self], A <: B](v: A) -> Self", "v.build"),
-        ("[A <: Type[G[Self]]](v: A) -> String", "v.gk"),
+    let refused =
+        "`Self` cannot be in a type parameter's bound of a method a subclass may override";
+    for def in [
+        "def self.pick[A <: Type[Self]](v: A) -> Self = v.build",
+        "def self.pick[B <: Type[Self], A <: B](v: A) -> Self = v.build",
+        "def self.pick[A <: Type[G[Self]]](v: A) -> String = v.gk",
+        "def self.pick[U <: Self](v: U) -> Self = v",
+        "def self.pick[U <: Self, A <: Type[U]](v: A) -> Self = v.build",
+        "def take[U <: Self](v: U) -> String = \"\"",
+        "def take[U <: G[Self]](v: U) -> String = \"\"",
+        "def take[U <: Comparable[Self] & Shareable](v: U) -> String = \"\"",
+        "def take[U <: (Self) -> Int](v: U) -> String = \"\"",
+    ] {
+        err(&format!("{sf}  {def}\nend\n"), refused);
+    }
+    // (In a module, an extension, and an override, too.)
+    err(
+        "module M\n  def take[U <: Self](v: U) -> String = \"\"\nend\n",
+        refused,
+    );
+    err(
+        &format!("{sf}end\nextension Foo\n  def take[U <: Self](v: U) -> String = \"\"\nend\n"),
+        refused,
+    );
+    // (#1756's and #1761's reproducers, at the declaration.)
+    for (base, over) in [
+        (
+            "def self.pick[A <: Type[Self]](v: A) -> Self = v.build",
+            "override def self.pick[A <: Type[Self]](v: A) -> Self\n    x = v.build\n    puts x.hi\n    x\n  end",
+        ),
+        (
+            "def self.pick[U <: Self](v: U) -> Self = v",
+            "override def self.pick[U <: Self](v: U) -> Self\n    puts v.hi\n    v\n  end",
+        ),
     ] {
         err(
-            &format!("{sf}  def self.pick{sig} = {call}\nend\n"),
-            "undefined method",
+            &format!("{sf}  {base}\nend\nclass Own < Foo\n  def hi -> String = \"hi\"\n  {over}\nend\ndef via(c: Type[Foo]) -> Foo = c.pick(Foo)\n"),
+            refused,
         );
     }
+    // (Not refused: no override runs, or `Self` is a lower bound.)
+    ok(&format!(
+        "{sf}  static def self.pick[A <: Type[Self]](v: A) -> String = v.name\nend\n"
+    ));
+    ok("data Pt(x: Int)\n  def self.pick[A <: Type[Self]](v: A) -> String = \"#{v} #{v.name}\"\n  def take[U <: Self](v: U) -> String = \"\"\nend\n");
+    // (A lower bound: `U` is the static class or above, so above an
+    // override's `Self` too; an override's body never reads a `U` as its
+    // own `Self`.)
+    ok(&format!("{sf}  def take[U >: Self](v: U) -> String = \"\"\nend\nclass Own < Foo\n  override def take[U >: Self](v: U) -> String = v.to_s\nend\ndef via(c: Foo) -> String = c.take(Foo.new)\n"));
+    err(
+        &format!("{sf}  def take[U >: Self](v: U) -> String = \"\"\nend\nclass Own < Foo\n  def hi -> String = \"hi\"\n  override def take[U >: Self](v: U) -> String = v.hi\nend\n"),
+        "undefined method `hi` for U",
+    );
+    // (The written forms, refused as before: a parameter of type `Self`.)
     for sig in ["(v: Type[Self]) -> Self", "(v: Type[G[Self]]) -> String"] {
         err(
             &format!("{sf}  def self.pick{sig} = raise \"no\"\nend\n"),
             "`Self` cannot be the type of a value the caller passes in",
         );
     }
-    err(
-        &format!("{sf}  def take[A <: Self](v: A) -> String = \"foo\"\nend\nclass Own < Foo\n  def hi -> String = \"hi\"\n  override def take[A <: Self](v: A) -> String = v.hi\nend\n"),
-        "undefined method `hi` for A",
-    );
-    ok(&format!(
-        "{sf}  def self.show[A <: Type[Self]](v: A) -> String = \"#{{v}} #{{v.to_s}} #{{v == Foo}}\"\nend\n"
-    ));
 }
 
 /// #1674: one rule for the three run-time tables, `entries_clash`, matrix

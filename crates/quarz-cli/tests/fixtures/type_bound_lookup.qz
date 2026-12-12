@@ -35,7 +35,8 @@
 # the narrowed class, and its subclass with its own (`Deep.mk`, reached
 # only through a parameter: kept by `quarz_ir::shake`). The refused cells
 # (`-> A`, `in`, `Type[U]` narrowed by a class, generics narrowed, two
-# modules', `Type[Self]` in a class method, #1756) are quarz-types'
+# modules'; `Type[Self]` in an overridable method, refused at its
+# declaration since #1761) are quarz-types'
 # `type_bound_lookup_matrix`.
 # Skipped: another cog (the same lookup as `Type[T]`'s).
 class Foo
@@ -122,20 +123,14 @@ def mb[A <: Type[Foo] & Shareable](v: A) -> String = "#{v} #{v.to_s}"
 puts mb(Own)
 def nr[A <: Type[Foo]](v: A) -> String = v.is_a?(Type[Own]) ? "#{v} #{v.to_s}" : "#{v} #{v.to_s}"
 puts nr(Own), nr(Foo)
-# #1756: a bound that mentions `Self` reads no class side; its instance
-# side (interpolation, `to_s`, `==`) is as before, through an override.
-class Gs[T]
+# #1761: `Self` in a type parameter's bound is refused where an override
+# may run; a `data` type's methods, which none replaces, read it as the
+# class.
+data Sb(n: Int)
+  def self.show[A <: Type[Self]](v: A) -> String = "#{v} #{v.name} #{v == Sb}"
+  def same[U <: Self](o: U) -> Bool = o == self
 end
-class Sb
-  def initialize; end
-  def self.show[A <: Type[Self]](v: A) -> String = "#{v} #{v.to_s} #{v == Sb}"
-  def self.showg[A <: Type[Gs[Self]]](v: A) -> String = "#{v}"
-end
-class SbOwn < Sb
-  override def self.show[A <: Type[Self]](v: A) -> String = "own #{v}"
-end
-def sbv(c: Type[Sb]) -> String = c.show(Sb)
-puts sbv(Sb), sbv(SbOwn), Sb.showg(Gs[Sb])
+puts Sb.show(Sb), Sb.new(1).same(Sb.new(1))
 def pr(a: String, b: String) -> String = "#{a} | #{b}"
 def foo_all[A <: Type[Foo]](v: A) -> String = "#{v.mk} #{v.ex} #{v.name} #{v} #{v.to_s} #{v.build.class} #{!v}"
 def foo_all_w(v: Type[Foo]) -> String = "#{v.mk} #{v.ex} #{v.name} #{v} #{v.to_s} #{v.build.class} #{!v}"

@@ -23,8 +23,7 @@ Foo-ext Foo-ext
 Own-own Own-own
 Foo-ext Foo-ext
 Sb Sb true
-own Sb
-Gs
+true
 Foo.mk Foo.ex Foo Foo-ext Foo-ext Foo true | Foo.mk Foo.ex Foo Foo-ext Foo-ext Foo true
 - | -
 - | -

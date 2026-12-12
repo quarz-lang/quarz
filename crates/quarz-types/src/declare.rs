@@ -8403,6 +8403,36 @@ impl<'ast> Declarer<'ast> {
                 self.world.lower_bounds.insert(type_params[i].id, l.clone());
             }
         }
+        // `Self` in a type parameter's upper bound, anywhere in it (`U <:
+        // Self`, `Type[Self]`, `G[Self]`), of a method a subclass may
+        // override: the bound is met at a call against the receiver's
+        // static class, while the override run has a narrower `Self`, so
+        // it would receive values of its parent, as a parameter of type
+        // `Self` would (#1761, decided 2026-12-12). Out of the rule: a
+        // `static def`, and a method of a class that can have no subclass
+        // (a `data` type, a variant), where no override runs; and a lower
+        // bound, `U >: Self`: met at a call against the static class
+        // (`Foo`), it makes `U` `Foo` or above, which is above an
+        // override's narrower `Self` too, so the override only ever sees
+        // a `U` its own `Self` values fit into, nothing it would read as
+        // its own (the bound is contravariant).
+        let overridable = !def.is_static
+            && !matches!(
+                self.world.class(owner).kind,
+                ClassKind::Data | ClassKind::Variant
+            );
+        if overridable {
+            for tp in &def.type_params {
+                if let Some(span) = tp.bounds.iter().find_map(|b| {
+                    self_against_variance(b, false).or_else(|| self_against_variance(b, true))
+                }) {
+                    self.error(
+                        "`Self` cannot be in a type parameter's bound of a method a subclass may override: an override would receive values of its parent; use a type parameter of the class, or a `static def`",
+                        span,
+                    );
+                }
+            }
+        }
         let spans: Vec<Span> = def.type_params.iter().map(|tp| tp.span).collect();
         self.refuse_bound_cycles(&mut type_params, &spans);
         // A parameter list has one block parameter at most, its last
