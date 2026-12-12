@@ -6373,7 +6373,7 @@ impl Checker {
         // the member written is, #1691.)
         let table: Vec<(Type, MethodId)> = table
             .into_iter()
-            .map(|(t, m)| (self.world.class_object_reading(&t), m))
+            .map(|(t, m)| (self.world.class_object_reading(&t).or(&t), m))
             .collect();
         if self.out.union_conflicts.contains(&id) {
             // (Gone by name: a procedure check of the node is refused.)
@@ -9778,9 +9778,16 @@ impl Checker {
             Type::TypeOf(t) if m.singleton => (**t).clone(),
             // (A class object's parameter: its bound's instances, #1691's
             // review.)
-            Type::Param(_) if m.singleton && world.class_object_param(recv) => {
-                Self::self_binding(world, m, &world.class_object_reading(recv))
-            }
+            // (A class object's parameter: its bound's instances, #1691's
+            // review. A class method found on any other parameter is a bug:
+            // its lookup finds none, `World::lookup_param_instance`.)
+            Type::Param(_) if m.singleton => match world.class_object_reading(recv) {
+                ClassObjectReading::As(bound) => Self::self_binding(world, m, &bound),
+                r => panic!(
+                    "internal error: class method `{}` found on a type parameter read {r:?} (#1691)",
+                    m.name
+                ),
+            },
             t => match (m.singleton, world.class_object_instance(t)) {
                 (true, Some(instance)) => instance,
                 _ => t.clone(),
@@ -11252,7 +11259,10 @@ impl Checker {
                         };
                         (*cid, found, found.or(to_s).or(object_to_s))
                     } else if matches!(written, Type::ClassObject(..) | Type::TypeOf(_))
-                        || self.world.class_object_param(&written)
+                        || matches!(
+                            self.world.class_object_reading(&written),
+                            ClassObjectReading::As(_)
+                        )
                     {
                         // (A class object, `Type[Foo]` or `Type[T]`, or a
                         // type parameter bounded by one, whose call `v.to_s`
@@ -15784,9 +15794,15 @@ impl Checker {
             }
             // (A type parameter bounded by a class object's type, #1691: a
             // class object not written either, refused as its bound is.)
-            ty @ Type::Param(p) if name == "new" && self.world.class_object_param(ty) => {
-                match self.world.param_bound(*p) {
-                    Some(Type::ClassObject(cid, _)) => {
+            ty @ Type::Param(_)
+                if name == "new"
+                    && matches!(
+                        self.world.class_object_reading(ty),
+                        ClassObjectReading::As(_)
+                    ) =>
+            {
+                match self.world.class_object_reading(ty) {
+                    ClassObjectReading::As(Type::ClassObject(cid, _)) => {
                         self.refuse_new_on_class_value(ty, cid, expr.span)
                     }
                     _ => self.error(
@@ -17176,7 +17192,7 @@ impl Checker {
         for (t, m) in members.iter().filter_map(|(t, m)| m.map(|m| (t, m))) {
             // (A class object's parameter read as its bound, at `Class`, as
             // a call's table reads it, #1691's review.)
-            let read = self.world.class_object_reading(t);
+            let read = self.world.class_object_reading(t).or(t);
             let t = &read;
             let c = match self.world.test_class(t) {
                 Some(c) => c,
@@ -21816,13 +21832,16 @@ impl Checker {
                 .unwrap_or(first);
             // (A class object's parameter read as its bound, as a call's
             // table reads it, #1691's review.)
-            table.push((self.world.class_object_reading(m), found.0));
+            table.push((self.world.class_object_reading(m).or(m), found.0));
             substs.push(found);
         }
         // (One method for every member: that one.)
-        let class_objects = members
-            .iter()
-            .all(|m| matches!(self.world.class_object_reading(m), Type::ClassObject(..)));
+        let class_objects = members.iter().all(|m| {
+            matches!(
+                self.world.class_object_reading(m).or(m),
+                Type::ClassObject(..)
+            )
+        });
         let (base, table) = if table.iter().all(|(_, k)| *k == table[0].1) {
             (table[0].1, None)
         } else if class_objects {

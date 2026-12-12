@@ -7140,6 +7140,53 @@ impl World {
     /// ancestors of the most derived class among the bounds in its own
     /// order (a value's class orders them so: two modules it includes),
     /// after the others (modules a value's class includes below it).
+    /// The instance side of type parameter `p`'s lookup: its class
+    /// bounds', down the closure of its parameter bounds (a narrowed `T`
+    /// has `T`'s methods too), then `Object`'s. Never a class object's
+    /// class side: that is `lookup_methods`' for a parameter read
+    /// `As(...)` alone, so that a parameter reached through a bound (a
+    /// narrowed one, `A & Type[Own]`) is not read as one again (#1691's
+    /// review, the two holes).
+    fn lookup_param_instance(
+        &self,
+        p: TypeParamId,
+        name: &str,
+    ) -> Vec<(MethodId, HashMap<TypeParamId, Type>)> {
+        let mut out: Vec<(MethodId, HashMap<TypeParamId, Type>)> = Vec::new();
+        for b in self.param_bounds(p) {
+            let found = match &b {
+                // (Each method once: a narrowed `T`'s class and `T`
+                // itself, or two bounds, share ancestors.)
+                Type::Class(bid, bargs) => {
+                    let mut found = Vec::new();
+                    self.lookup_instance_methods(*bid, bargs, name, &mut found);
+                    found
+                }
+                Type::Param(q) => self.lookup_param_instance(*q, name),
+                _ => Vec::new(),
+            };
+            for f in found {
+                if !out.iter().any(|(m, _)| *m == f.0) {
+                    out.push(f);
+                }
+            }
+        }
+        if !out.is_empty() && self.narrowed_params.contains_key(&p) {
+            return self.most_derived_first(p, out);
+        }
+        // A value of any type is an object: `Object`'s methods, but once
+        // (a class bound's ancestors have them already, and the same
+        // method twice made a call ambiguous).
+        let mut object = Vec::new();
+        self.lookup_instance_methods(self.builtin.object, &[], name, &mut object);
+        for found in object {
+            if !out.iter().any(|(m, _)| *m == found.0) {
+                out.push(found);
+            }
+        }
+        out
+    }
+
     fn most_derived_first(
         &self,
         param: TypeParamId,
@@ -7670,52 +7717,14 @@ impl World {
             Type::Proc(..) => {
                 self.lookup_instance_methods(self.builtin.proc_, &[], name, &mut out);
             }
-            // One whose values are class objects, bounded by `Type[Foo]` or
-            // `Type[U]`: the bound's methods (#1691, decided (a)), its class
-            // methods, an active extension's, and `Class`'s.
-            Type::Param(_) if self.class_object_param(recv) => {
-                return self.lookup_methods(&self.class_object_reading(recv), name);
-            }
-            Type::Param(p) => {
-                let bounds = self.param_bounds(*p);
-                for b in bounds {
-                    match &b {
-                        // (Each method once: a narrowed `T`'s class and
-                        // `T` itself, or two bounds, share ancestors.)
-                        Type::Class(bid, bargs) => {
-                            let mut found = Vec::new();
-                            self.lookup_instance_methods(*bid, bargs, name, &mut found);
-                            for f in found {
-                                if !out.iter().any(|(m, _)| *m == f.0) {
-                                    out.push(f);
-                                }
-                            }
-                        }
-                        // A narrowed `T` has `T`'s methods too.
-                        Type::Param(_) => {
-                            for found in self.lookup_methods(&b, name) {
-                                if !out.iter().any(|(m, _)| *m == found.0) {
-                                    out.push(found);
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                if !out.is_empty() && self.narrowed_params.contains_key(p) {
-                    return self.most_derived_first(*p, out);
-                }
-                // A value of any type is an object: `Object`'s methods, but
-                // once (a class bound's ancestors have them already, and the
-                // same method twice made a call ambiguous).
-                let mut object = Vec::new();
-                self.lookup_instance_methods(self.builtin.object, &[], name, &mut object);
-                for found in object {
-                    if !out.iter().any(|(m, _)| *m == found.0) {
-                        out.push(found);
-                    }
-                }
-            }
+            // One read as a class object's type, `As(Type[Foo])`: the
+            // bound's methods (#1691, decided (a)), its class methods, an
+            // active extension's, and `Class`'s. Any other, `Unreadable`
+            // too: its instance side only (#1753).
+            Type::Param(p) => match self.class_object_reading(recv) {
+                ClassObjectReading::As(bound) => return self.lookup_methods(&bound, name),
+                _ => out = self.lookup_param_instance(*p, name),
+            },
             Type::Void => return self.lookup_methods(&self.nil(), name),
             Type::Union(_) | Type::Nothing | Type::Var(_) => {}
         }
@@ -8011,30 +8020,44 @@ impl World {
         }
     }
 
-    /// `t` as a run-time table and the class side read it: a type
-    /// parameter whose bound (`param_bound`) is a class object's type,
-    /// `Type[Foo]` or `Type[U]`, its values being class objects, is read
-    /// as that bound (#1691, decided (a)): its lookup is the bound's
-    /// (`lookup_methods`), `Self` in a class method found so binds to the
-    /// bound's instances, and the call's, `!`'s and `&:name`'s tables key
-    /// it as the bound. Anything else is itself. An approximation: with
-    /// several bounds (`Type[Foo] & Shareable`) the parameter is itself,
-    /// and finds no class-side method, as before #1691 (it refuses more;
-    /// #1753 makes it exact).
-    pub fn class_object_reading(&self, t: &Type) -> Type {
-        match t {
-            Type::Param(p) => match self.param_bound(*p) {
-                Some(b @ (Type::ClassObject(..) | Type::TypeOf(_))) => b,
-                _ => t.clone(),
-            },
-            _ => t.clone(),
+    /// `t` as the class side and the run-time tables read it, the one
+    /// reading of "a type parameter whose values are class objects"
+    /// (#1691, decided (a); the three values decided on #1753). `No`: not
+    /// a type parameter, or one no bound in the closure of whose bounds is
+    /// a class object's type. `As(b)`: one whose `param_bound` (a single
+    /// bound, or a chain of single bounds) is `Type[Foo]` or `Type[U]`,
+    /// read as that bound: its lookup is the bound's (`lookup_methods`),
+    /// `Self` in a class method found so binds to the bound's instances,
+    /// and the call's, `!`'s and `&:name`'s tables key it as the bound.
+    /// `Unreadable`: any other with a class object's type in that closure
+    /// (several bounds, `Type[Foo] & Shareable`; a narrowed one,
+    /// `A & Type[Own]`): an approximation that refuses more, its instance
+    /// side alone, no class-side method, as before #1691 (#1753 makes it
+    /// exact).
+    pub fn class_object_reading(&self, t: &Type) -> ClassObjectReading {
+        let Type::Param(p) = t else {
+            return ClassObjectReading::No;
+        };
+        if let Some(b @ (Type::ClassObject(..) | Type::TypeOf(_))) = self.param_bound(*p) {
+            return ClassObjectReading::As(b);
         }
-    }
-
-    /// Whether `t` is a type parameter read as a class object's type
-    /// (`class_object_reading`).
-    pub fn class_object_param(&self, t: &Type) -> bool {
-        matches!(t, Type::Param(_)) && !matches!(self.class_object_reading(t), Type::Param(_))
+        let mut seen = vec![*p];
+        let mut work = vec![*p];
+        while let Some(q) = work.pop() {
+            for b in self.param_bounds(q) {
+                match b {
+                    Type::ClassObject(..) | Type::TypeOf(_) => {
+                        return ClassObjectReading::Unreadable;
+                    }
+                    Type::Param(r) if !seen.contains(&r) => {
+                        seen.push(r);
+                        work.push(r);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        ClassObjectReading::No
     }
 
     pub fn class_object_instance(&self, t: &Type) -> Option<Type> {
@@ -9564,4 +9587,27 @@ pub enum OverrideFault {
     BlockRequired,
     /// A result not within the other's.
     Result { mine: Type, theirs: Type },
+}
+
+/// How a type is read as a class object (`World::class_object_reading`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum ClassObjectReading {
+    /// Not a type parameter whose values are class objects.
+    No,
+    /// A type parameter read as this class object's type.
+    As(Type),
+    /// A type parameter whose values are class objects, which no single
+    /// class object's type reads (#1753).
+    Unreadable,
+}
+
+impl ClassObjectReading {
+    /// The type a run-time table reads member `t` as: the class object's
+    /// type for `As`, `t` itself otherwise.
+    pub fn or(self, t: &Type) -> Type {
+        match self {
+            ClassObjectReading::As(b) => b,
+            _ => t.clone(),
+        }
+    }
 }

@@ -9987,6 +9987,51 @@ fn type_bound_lookup_matrix() {
         &format!("{bd}def f[U <: Foo, A <: Type[U]](v: A) -> A = v.build\n"),
         "returns A but its body has type U",
     );
+    // (A narrowed class object's parameter, `A & Type[Own]`, is read
+    // `Unreadable`: no class-side method, its `Self` never bound to it,
+    // #1691's review, round two's hole; and the call and interpolation
+    // agree. Through `is_a?`, `in`, a chain, a double narrowing, and
+    // `is_a?(Shareable)`; #1753 makes them exact.)
+    let fo = "class Foo\n  def self.build -> Self = new\n  def self.mk -> String = \"F\"\nend\nclass Own < Foo\nend\nclass Deep < Own\nend\n";
+    for (sig, body, refused) in [
+        (
+            "[A <: Type[Foo]](v: A) -> A",
+            "if v.is_a?(Type[Own]) then v.build else v end",
+            "undefined method `build` for A & Type[Own]",
+        ),
+        (
+            "[A <: Type[Foo]](v: A) -> String",
+            "if v.is_a?(Type[Own]) then v.mk else \"\" end",
+            "undefined method `mk` for A & Type[Own]",
+        ),
+        (
+            "[U <: Foo, A <: Type[U]](v: A) -> A",
+            "if v.is_a?(Type[Own]) then v.build else v end",
+            "undefined method `build` for A & Type[Own]",
+        ),
+        (
+            "[A <: Type[Foo], B <: A](v: B) -> B",
+            "if v.is_a?(Type[Own]) then v.build else v end",
+            "undefined method `build` for B & Type[Own]",
+        ),
+        (
+            "[A <: Type[Foo]](v: A) -> A",
+            "if v.is_a?(Type[Own])\n  if v.is_a?(Type[Deep]) then v.build else v end\nelse\n  v\nend",
+            "undefined method `build` for A & Type[Own] & Type[Deep]",
+        ),
+        // (`in`: refused before its arm, by the pattern's own rule.)
+        (
+            "[A <: Type[Foo]](v: A) -> A",
+            "case v\n  in Type[Own] then v.build\n  else v\n  end",
+            "cannot deconstruct a value of type A",
+        ),
+    ] {
+        err(&format!("{fo}def f{sig}\n  {body}\nend\n"), refused);
+    }
+    // (`is_a?(Shareable)` narrows nothing, every class object being
+    // `Shareable`: `v` stays `A`, read `As(Type[Foo])`.)
+    ok(&format!("{fo}def f[A <: Type[Foo]](v: A) -> String = v.is_a?(Shareable) ? \"#{{v.mk}} #{{v}}\" : \"\"\n"));
+    ok(&format!("{fo}extension Foo\n  def self.to_s -> String = \"Foo-ext\"\nend\ndef f[A <: Type[Foo]](v: A) -> String = v.is_a?(Type[Own]) ? \"#{{v}} #{{v.to_s}}\" : \"\"\n"));
     // (Several bounds: no class-side lookup, as before #1691, call and
     // interpolation alike; `World::class_object_reading`, #1753.)
     err(
