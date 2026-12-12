@@ -7,6 +7,8 @@
 # - tests/wasm/trap_flush.qz, built with `--js`, under Node;
 # - a module that fails to initialize, under a built glue;
 # - the fixtures tools/wasm-fixtures.txt lists, under wasmtime;
+# - tests/wasm/deep_wait.qz built at -O0 (QUARZ_AOT_OPT=0), under
+#   wasmtime;
 # - an application with a cog without natives (tests/wasm_cog), whose
 #   cog it fetches from a git repository it makes, under wasmtime.
 # They are built in parallel, then run one at a time. Each is compared
@@ -44,7 +46,7 @@ check() { # name, how it ran, exit code, expected output, expected exit code
 }
 # The programs, one per line of $out/specs, separated by `|`: name (each
 # its own: its build's files are named after it), how it runs
-# (wasmtime or --js), source (a file, or empty for the application in
+# (wasmtime, wasmtime-O0 for a build at -O0, or --js), source (a file, or empty for the application in
 # the directory given next), directory, expected output, expected exit
 # code, a variable `NAME=VALUE` for the program (wasmtime) or options
 # for Node (--js), or nothing.

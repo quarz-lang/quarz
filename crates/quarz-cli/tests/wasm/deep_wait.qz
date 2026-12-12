@@ -1,6 +1,6 @@
 # A task that waits at any depth its shadow stack allows has room for its
-# saved frames in its Asyncify buffer (a quarter of its area and a 32nd,
-# #1727): a recursion that waits on its way down ends with
+# saved frames in its Asyncify buffer (9/32 of its area, or all of it in
+# a module built at -O0, #1727): a recursion that waits on its way down ends with
 # SystemStackError, not with the abort of an overflowing buffer, in a
 # spawned task (256 KiB; a wait at every level) and in the main task
 # (1.5 MiB; every 64 levels). Compiled (tools/wasm-build-smoke.sh) and

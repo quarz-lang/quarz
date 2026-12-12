@@ -201,7 +201,8 @@ mod wasm {
             let ptr = unsafe { std::alloc::alloc(layout) };
             let Some(ptr) = std::ptr::NonNull::new(ptr) else {
                 // (Out of linear memory: a Worker's isolate has 128 MB,
-                // about 380 parked tasks of 328 KiB each, #1727. Said so
+                // about 380 parked tasks of 328 KiB each, #1727; about
+                // 250 of 512 KiB in a module built at -O0. Said so
                 // before the abort, which Rust's own message does not.)
                 eprintln!(
                     "quarz: out of memory for a task's stack ({} KiB for its stack area and its switching buffer, wasm); aborting",
