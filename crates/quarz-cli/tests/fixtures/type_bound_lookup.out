@@ -1,0 +1,24 @@
+Foo.mk Foo.ex Foo Foo-ext Foo-ext
+Foo.mk Foo.ex Sub Foo-ext Foo-ext
+Own.mk Foo.ex Own Foo-ext Foo-ext
+Own.mk Foo.ex Foo-ext
+G.gk G
+Abstr.ak Con Con
+M.mm
+Foo-ext Foo-ext
+3 3
+Foo-ext Foo-ext
+4 4
+Foo.sc
+Own
+[Foo, Own]
+Own
+true
+true
+false
+Foo.mk
+Own.mk
+["Foo.mk", "Own.mk"]
+Own-own Own-own
+Own-own Own-own
+Foo-ext Foo-ext

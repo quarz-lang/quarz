@@ -6369,6 +6369,12 @@ impl Checker {
     }
 
     fn note_union_table_in(&mut self, id: NodeId, table: Vec<(Type, MethodId)>, span: Span) {
+        // (A class object's parameter read as its bound, a class object as
+        // the member written is, #1691.)
+        let table: Vec<(Type, MethodId)> = table
+            .into_iter()
+            .map(|(t, m)| (self.world.class_object_reading(&t).or(&t), m))
+            .collect();
         if self.out.union_conflicts.contains(&id) {
             // (Gone by name: a procedure check of the node is refused.)
             if let Some((_, m)) = table.first() {
@@ -6456,7 +6462,7 @@ impl Checker {
             // `param_entry_class`; one keyed at `Object` clashes with
             // every module member besides, `entries_clash` (ii), #1645.
             let tested;
-            let (c, t) = match self.test_class(t) {
+            let (c, t) = match self.world.test_class(t) {
                 Some(c) => (c, t),
                 None if matches!(t, Type::Param(_)) && !self.world.method(*m).singleton => {
                     let Type::Param(p) = t else { unreachable!() };
@@ -6602,8 +6608,11 @@ impl Checker {
     /// or a bound no class test tells) clashes with every module member,
     /// as any entry at `Object` does (`entries_clash` (ii), #1645).
     fn param_entry_class(&self, p: TypeParamId, m: MethodId) -> ClassId {
-        (self.param_bound(p).and_then(|b| self.test_class(&b)))
-            .unwrap_or(self.world.method(m).owner)
+        (self
+            .world
+            .param_bound(p)
+            .and_then(|b| self.world.test_class(&b)))
+        .unwrap_or(self.world.method(m).owner)
     }
 
     /// Whether two entries of a run-time table of kind `kind`, of classes
@@ -6667,27 +6676,21 @@ impl Checker {
         false
     }
 
-    /// The type a type parameter `p` is read at where its class is asked
-    /// for (a union call's table, an interpolation's `to_s`): its single
-    /// bound, when a run-time test can tell that bound's class. `None`
-    /// otherwise: no bound, or several, here or down a chain of single
-    /// parameter bounds (approximations, #1645, #1657).
-    fn param_bound(&self, p: TypeParamId) -> Option<Type> {
-        // (A single bound that is itself a parameter is followed to its
-        // own, `B <: A`, `A <: Q[Int]` read at `Q[Int]`, #1657; the
-        // visited set stops a cycle the declaration check refuses.)
-        let mut seen = vec![p];
-        let mut at = p;
-        loop {
-            match self.world.param_bounds(at).as_slice() {
-                [Type::Param(q)] if !seen.contains(q) => {
-                    seen.push(*q);
-                    at = *q;
-                }
-                [b] if self.test_class(b).is_some() => return Some(b.clone()),
-                _ => return None,
-            }
-        }
+    /// Refuse `v.new` on a value of type `recv_ty` holding a class object
+    /// of `cid` or a subclass, not the class written.
+    fn refuse_new_on_class_value(&mut self, recv_ty: &Type, cid: ClassId, span: Span) {
+        let hint = if cid == self.world.builtin.object {
+            String::new()
+        } else {
+            format!(" (`{}.new`)", self.world.class(cid).name)
+        };
+        self.error(
+            format!(
+                "cannot call `new` on a `{}` value: `new` constructs the class that is written{hint} or the receiver of a class method; the value may be a subclass whose `initialize` takes other arguments",
+                self.name(recv_ty)
+            ),
+            span,
+        );
     }
 
     /// #1344's rule (decided 2026-12-04, R-type′). A call on a union receiver
@@ -6884,7 +6887,7 @@ impl Checker {
                         }
                         // (At the bound `param_entry_class` keyed it by,
                         // through a parameter bound too, #1657.)
-                        let bounds = match self.param_bound(*p) {
+                        let bounds = match self.world.param_bound(*p) {
                             Some(b) => vec![b],
                             None => self.world.param_bounds(*p),
                         };
@@ -6909,7 +6912,7 @@ impl Checker {
                             }
                         }
                     }
-                    _ if self.test_class(mt) == Some(*c) => {
+                    _ if self.world.test_class(mt) == Some(*c) => {
                         keyed.push((mt.clone(), self.world.runtime_reading(mt)));
                     }
                     _ => {}
@@ -6991,7 +6994,7 @@ impl Checker {
                 {
                     continue;
                 }
-                let (ca, cb) = (self.test_class(a), self.test_class(b));
+                let (ca, cb) = (self.world.test_class(a), self.world.test_class(b));
                 if let (Some(c), true) = (ca, ca == cb) {
                     return Some(format!(
                         "cannot tell at run time which `{name}` to call: values of type {} and {} are both of class {}, and a run-time test sees only the class, but their types call `{}` and `{}` (give the value one type first)",
@@ -7360,20 +7363,7 @@ impl Checker {
     }
 
     fn union_testable(&self, t: &Type) -> bool {
-        self.test_class(t).is_some() || matches!(t, Type::Param(_))
-    }
-
-    fn test_class(&self, t: &Type) -> Option<ClassId> {
-        let b = &self.world.builtin;
-        match t {
-            Type::Class(c, _) => Some(*c),
-            Type::Tuple(_) => Some(b.array),
-            Type::Proc(..) => Some(b.proc_),
-            // (`Type[T]` is a class object as `Type[Foo]` is: two of them
-            // a test cannot tell apart.)
-            Type::ClassObject(..) | Type::TypeOf(_) => Some(b.class_),
-            _ => None,
-        }
+        self.world.test_class(t).is_some() || matches!(t, Type::Param(_))
     }
 
     /// Order entries so that a subclass comes before its superclasses
@@ -7461,9 +7451,10 @@ impl Checker {
                 .iter()
                 .filter(|t| match t {
                     Type::ClassObject(..) | Type::TypeOf(_) => true,
-                    Type::Param(p) => self
-                        .param_bound(*p)
-                        .is_some_and(|b| self.test_class(&b) == Some(self.world.builtin.class_)),
+                    Type::Param(_) => matches!(
+                        self.world.class_object_reading(t),
+                        ClassObjectReading::As(_)
+                    ),
                     _ => false,
                 })
                 .map(|t| self.name(t))
@@ -9786,6 +9777,16 @@ impl Checker {
         match recv {
             Type::ClassObject(id, args) if m.singleton => Type::Class(*id, args.clone()),
             Type::TypeOf(t) if m.singleton => (**t).clone(),
+            // (A class object's parameter: its bound's instances, #1691's
+            // review. A class method found on any other parameter is a bug:
+            // its lookup finds none, `World::lookup_param_instance`.)
+            Type::Param(_) if m.singleton => match world.class_object_reading(recv) {
+                ClassObjectReading::As(bound) => Self::self_binding(world, m, &bound),
+                r => panic!(
+                    "internal error: class method `{}` found on a type parameter read {r:?} (#1691)",
+                    m.name
+                ),
+            },
             t => match (m.singleton, world.class_object_instance(t)) {
                 (true, Some(instance)) => instance,
                 _ => t.clone(),
@@ -11234,7 +11235,10 @@ impl Checker {
                     // its value's own `to_s` running where `v.to_s` finds
                     // an extension's of a bound's class, #1657.)
                     let read = match &written {
-                        Type::Param(p) => self.param_bound(*p).unwrap_or_else(|| written.clone()),
+                        Type::Param(p) => self
+                            .world
+                            .param_bound(*p)
+                            .unwrap_or_else(|| written.clone()),
                         _ => written.clone(),
                     };
                     // (A tuple or a procedure as the class a run-time test
@@ -11253,15 +11257,19 @@ impl Checker {
                             continue;
                         };
                         (*cid, found, found.or(to_s).or(object_to_s))
-                    } else if matches!(written, Type::ClassObject(..) | Type::TypeOf(_)) {
-                        // (A class object written so, `Type[Foo]` or
-                        // `Type[T]`: its class-side `to_s`, which an active
+                    } else if matches!(written, Type::ClassObject(..) | Type::TypeOf(_))
+                        || matches!(
+                            self.world.class_object_reading(&written),
+                            ClassObjectReading::As(_)
+                        )
+                    {
+                        // (A class object, `Type[Foo]` or `Type[T]`, or a
+                        // type parameter bounded by one, whose call `v.to_s`
+                        // finds it through the bound (#1691, decided (a)):
+                        // its class-side `to_s`, which an active
                         // extension's `def self.to_s` may give, at `Class`,
                         // the class every class object's test sees,
-                        // `test_class` (#1662). Not a type parameter read
-                        // through a `Type[...]` bound, whose call `v.to_s`
-                        // finds no such extension (#1662, decided (1)):
-                        // keyed below, as a call's table keys it.)
+                        // `test_class` (#1662).)
                         let class = self.world.builtin.class_;
                         let Some((to_s, found)) =
                             self.interp_to_s_on(&m, class, true, on_self, e.span)
@@ -11271,10 +11279,9 @@ impl Checker {
                         (class, found, found.or(to_s).or(object_to_s))
                     } else if let Type::Param(p) = &written {
                         // (A type parameter no class test reads at a class,
-                        // unbounded, of several bounds or of a `Type[...]`
-                        // one: its `to_s` looked up as the call `v.to_s`
-                        // looks it up, on `Object` (#1691 for the
-                        // `Type[...]` bound), through `interp_to_s_on`, as
+                        // unbounded or of several bounds: its `to_s` looked
+                        // up as the call `v.to_s` looks it up, on `Object`,
+                        // through `interp_to_s_on`, as
                         // every member's; keyed as a call's table keys it,
                         // `param_entry_class`, so that `entries_clash`'s
                         // (ii) and (iii) see it, #1662. Last and `None`, it adds no test.)
@@ -11339,7 +11346,7 @@ impl Checker {
                             .iter()
                             .find(|(mt, m)| match mt {
                                 Type::Param(p) => self.param_entry_class(*p, *m) == *c,
-                                _ => self.test_class(mt) == Some(*c),
+                                _ => self.world.test_class(mt) == Some(*c),
                             })
                             .map(|(mt, _)| mt.clone())?;
                         let k = match k {
@@ -15784,6 +15791,30 @@ impl Checker {
                 self.check_args_blindly(call);
                 Type::Nothing
             }
+            // (A type parameter bounded by a class object's type, #1691: a
+            // class object not written either, refused as its bound is.)
+            ty @ Type::Param(_)
+                if name == "new"
+                    && matches!(
+                        self.world.class_object_reading(ty),
+                        ClassObjectReading::As(_)
+                    ) =>
+            {
+                match self.world.class_object_reading(ty) {
+                    ClassObjectReading::As(Type::ClassObject(cid, _)) => {
+                        self.refuse_new_on_class_value(ty, cid, expr.span)
+                    }
+                    _ => self.error(
+                        format!(
+                            "cannot construct a `{}`: what `initialize` takes depends on the class",
+                            self.name(ty)
+                        ),
+                        expr.span,
+                    ),
+                }
+                self.check_args_blindly(call);
+                Type::Nothing
+            }
             Type::ClassObject(cid, args) if name == "new" => {
                 let cid = *cid;
                 let args = args.clone();
@@ -15809,18 +15840,7 @@ impl Checker {
                     }
                 };
                 if !written {
-                    let hint = if cid == self.world.builtin.object {
-                        String::new()
-                    } else {
-                        format!(" (`{}.new`)", self.world.class(cid).name)
-                    };
-                    self.error(
-                        format!(
-                            "cannot call `new` on a `{}` value: `new` constructs the class that is written{hint} or the receiver of a class method; the value may be a subclass whose `initialize` takes other arguments",
-                            self.name(recv_ty)
-                        ),
-                        expr.span,
-                    );
+                    self.refuse_new_on_class_value(recv_ty, cid, expr.span);
                     self.check_args_blindly(call);
                     return Type::Nothing;
                 }
@@ -17169,7 +17189,11 @@ impl Checker {
         // their common base, `class_object_base`, #1747's review.)
         let mut entries: Vec<(ClassId, Type, MethodId)> = Vec::new();
         for (t, m) in members.iter().filter_map(|(t, m)| m.map(|m| (t, m))) {
-            let c = match self.test_class(t) {
+            // (A class object's parameter read as its bound, at `Class`, as
+            // a call's table reads it, #1691's review.)
+            let read = self.world.class_object_reading(t).or(t);
+            let t = &read;
+            let c = match self.world.test_class(t) {
                 Some(c) => c,
                 None if matches!(t, Type::Param(_)) => self.world.method(m).owner,
                 None => continue,
@@ -17183,7 +17207,7 @@ impl Checker {
                 // call's, #1415.)
                 let one = self.world.method(n).name.clone();
                 if !(self.world.one_native(&one, &[n, m]).is_some()
-                    && self.test_class(&u) == Some(c))
+                    && self.world.test_class(&u) == Some(c))
                 {
                     self.ambiguous_call(id, &u, t, n, m, span);
                     return;
@@ -21805,11 +21829,18 @@ impl Checker {
                 .filter(|_| !Self::gives_up_deciding(probe.decided, true))
                 .and_then(|k| all.iter().find(|(x, _)| *x == k).cloned())
                 .unwrap_or(first);
-            table.push((m.clone(), found.0));
+            // (A class object's parameter read as its bound, as a call's
+            // table reads it, #1691's review.)
+            table.push((self.world.class_object_reading(m).or(m), found.0));
             substs.push(found);
         }
         // (One method for every member: that one.)
-        let class_objects = members.iter().all(|m| matches!(m, Type::ClassObject(..)));
+        let class_objects = members.iter().all(|m| {
+            matches!(
+                self.world.class_object_reading(m).or(m),
+                Type::ClassObject(..)
+            )
+        });
         let (base, table) = if table.iter().all(|(_, k)| *k == table[0].1) {
             (table[0].1, None)
         } else if class_objects {

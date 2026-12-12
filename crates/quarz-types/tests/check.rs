@@ -9904,6 +9904,142 @@ fn calls_a_class_test_cannot_choose_are_errors() {
     ok("module M\nend\nclass A\n  include M\nend\nextension A\n  def ext -> String = \"A\"\nend\nextension M\n  def ext -> String = \"M\"\nend\ndef pk(i: Int) -> A | M = A.new\nputs pk(1).ext");
 }
 
+/// #1691, decided (a): a type parameter bounded by a class object's type
+/// finds what that type finds, so each refusal of the written form holds
+/// for the parameter, and each acceptance: matrix `type_bound_lookup`,
+/// whose accepted cells run in the fixture `type_bound_lookup.qz`. Each
+/// cell is checked written (`Type[Foo]`) and through a parameter
+/// (`A <: Type[Foo]`): `new` on a class object not written, an
+/// extension not active, two class objects' different class methods (a
+/// call's table, (i) at `Class`), an extension's `to_s` beside `Object`
+/// (an interpolation's, (iii)), the accepted controls, `!` (alone and
+/// beside `Int`), and a class method's `Self` result through a call, a
+/// method handle and `&:name` (the bound's instances, never the
+/// parameter: #1691's review). Several bounds find no class-side method,
+/// as before (`World::class_object_reading`, #1753).
+#[test]
+fn type_bound_lookup_matrix() {
+    let fb = "class Foo\n  def initialize; end\n  def self.mk -> String = \"F\"\nend\nclass Bar\n  def self.mk -> String = \"B\"\nend\nextension Foo\n  def self.to_s -> String = \"Foo-ext\"\nend\nmodule Sc\n  extension Foo\n    def self.sc -> String = \"S\"\n  end\nend\n";
+    // (the parameters, the value's type written, then through them)
+    let forms = |written: &str, through: &str| -> [String; 2] {
+        [written.to_string(), through.to_string()]
+    };
+    for sig in forms("(v: Type[Foo])", "[A <: Type[Foo]](v: A)") {
+        err(
+            &format!("{fb}def f{sig} -> Foo = v.new\n"),
+            "value: `new` constructs the class that is written (`Foo.new`)",
+        );
+        err(
+            &format!("{fb}def f{sig} -> String = v.sc\n"),
+            "undefined method `sc`",
+        );
+        ok(&format!(
+            "{fb}def f{sig} -> String = \"#{{v.mk}} #{{v}} #{{v.name}}\"\nputs f(Foo)\n"
+        ));
+    }
+    for sig in forms(
+        "(v: Type[Foo] | Type[Bar])",
+        "[A <: Type[Foo], C <: Type[Bar]](v: A | C)",
+    ) {
+        err(
+            &format!("{fb}def f{sig} -> String = v.mk\n"),
+            "cannot tell at run time which `mk` to call",
+        );
+        err(
+            &format!("{fb}def f{sig} -> String = \"#{{v}}\"\n"),
+            "cannot tell at run time which `to_s` the interpolation calls",
+        );
+    }
+    for sig in forms("[B](v: B | Type[Foo])", "[B, A <: Type[Foo]](v: B | A)") {
+        err(
+            &format!("{fb}def f{sig} -> String = \"#{{v}}\"\n"),
+            "cannot tell at run time which `to_s` the interpolation calls",
+        );
+        // (A call's table tells class objects apart: no (iii).)
+        ok(&format!("{fb}def f{sig} -> String = v.to_s\n"));
+    }
+    for sig in forms("(v: Type[Foo] | Int)", "[A <: Type[Foo]](v: A | Int)") {
+        ok(&format!(
+            "{fb}def f{sig} -> String = \"#{{v.to_s}} #{{v}}\"\n"
+        ));
+        ok(&format!(
+            "{fb}extension Foo\n  def self.! -> Bool = true\nend\ndef f{sig} -> Bool = !v\n"
+        ));
+    }
+    // (`Self` in a class method found through the bound: the bound's
+    // instances, as on `Type[Foo]`, through a call, a method handle and
+    // `&:name`; not the parameter, #1691's review: a `Foo` typed `A`.)
+    let bd = "class Foo\n  def self.build -> Self = new\nend\n";
+    for sig in forms("(v: Type[Foo])", "[A <: Type[Foo]](v: A)") {
+        ok(&format!("{bd}def f{sig} -> Foo = v.build\n"));
+        ok(&format!("{bd}def f{sig} -> Foo = v.:build.call\n"));
+    }
+    for sig in forms("(xs: Array[Type[Foo]])", "[A <: Type[Foo]](xs: Array[A])") {
+        ok(&format!("{bd}def f{sig} -> Array[Foo] = xs.map(&:build)\n"));
+    }
+    for body in ["v.build", "v.:build.call"] {
+        err(
+            &format!("{bd}def f[A <: Type[Foo]](v: A) -> A = {body}\n"),
+            "returns A but its body has type Foo",
+        );
+    }
+    err(
+        &format!("{bd}def f[U <: Foo, A <: Type[U]](v: A) -> A = v.build\n"),
+        "returns A but its body has type U",
+    );
+    // (A narrowed class object's parameter, `A & Type[Own]`, is read
+    // `Unreadable`: no class-side method, its `Self` never bound to it,
+    // #1691's review, round two's hole; and the call and interpolation
+    // agree. Through `is_a?`, `in`, a chain, a double narrowing, and
+    // `is_a?(Shareable)`; #1753 makes them exact.)
+    let fo = "class Foo\n  def self.build -> Self = new\n  def self.mk -> String = \"F\"\nend\nclass Own < Foo\nend\nclass Deep < Own\nend\n";
+    for (sig, body, refused) in [
+        (
+            "[A <: Type[Foo]](v: A) -> A",
+            "if v.is_a?(Type[Own]) then v.build else v end",
+            "undefined method `build` for A & Type[Own]",
+        ),
+        (
+            "[A <: Type[Foo]](v: A) -> String",
+            "if v.is_a?(Type[Own]) then v.mk else \"\" end",
+            "undefined method `mk` for A & Type[Own]",
+        ),
+        (
+            "[U <: Foo, A <: Type[U]](v: A) -> A",
+            "if v.is_a?(Type[Own]) then v.build else v end",
+            "undefined method `build` for A & Type[Own]",
+        ),
+        (
+            "[A <: Type[Foo], B <: A](v: B) -> B",
+            "if v.is_a?(Type[Own]) then v.build else v end",
+            "undefined method `build` for B & Type[Own]",
+        ),
+        (
+            "[A <: Type[Foo]](v: A) -> A",
+            "if v.is_a?(Type[Own])\n  if v.is_a?(Type[Deep]) then v.build else v end\nelse\n  v\nend",
+            "undefined method `build` for A & Type[Own] & Type[Deep]",
+        ),
+        // (`in`: refused before its arm, by the pattern's own rule.)
+        (
+            "[A <: Type[Foo]](v: A) -> A",
+            "case v\n  in Type[Own] then v.build\n  else v\n  end",
+            "cannot deconstruct a value of type A",
+        ),
+    ] {
+        err(&format!("{fo}def f{sig}\n  {body}\nend\n"), refused);
+    }
+    // (`is_a?(Shareable)` narrows nothing, every class object being
+    // `Shareable`: `v` stays `A`, read `As(Type[Foo])`.)
+    ok(&format!("{fo}def f[A <: Type[Foo]](v: A) -> String = v.is_a?(Shareable) ? \"#{{v.mk}} #{{v}}\" : \"\"\n"));
+    ok(&format!("{fo}extension Foo\n  def self.to_s -> String = \"Foo-ext\"\nend\ndef f[A <: Type[Foo]](v: A) -> String = v.is_a?(Type[Own]) ? \"#{{v}} #{{v.to_s}}\" : \"\"\n"));
+    // (Several bounds: no class-side lookup, as before #1691, call and
+    // interpolation alike; `World::class_object_reading`, #1753.)
+    err(
+        &format!("{fb}def f[A <: Type[Foo] & Shareable](v: A) -> String = v.mk\n"),
+        "undefined method `mk` for A",
+    );
+}
+
 /// #1674: one rule for the three run-time tables, `entries_clash`, matrix
 /// `bare_call_tables`. Each shape is checked as a call's table (`v.tj`),
 /// an interpolation's `to_s` (`"#{v}"`) and `!`'s (`!v`), in both orders

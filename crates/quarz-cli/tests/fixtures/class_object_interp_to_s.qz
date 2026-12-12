@@ -10,8 +10,8 @@
 #   `Type[Foo]` narrowed and not, `Type[T]` with `T <: Foo`, and
 #   `Type[Foo] | Int`;
 # - a type parameter bounded by `Type[Foo]`, alone and with `Int`: its
-#   call finds no extension through the bound, nor does the
-#   interpolation (#1662, decided (1));
+#   call finds the extension through the bound, as `Type[T]`'s does, and
+#   so does the interpolation (#1691, decided (a));
 # - a scoped extension, active;
 # - last, a type parameter's value under an active `extension Object`'s
 #   `to_s`, which the record carries for the parameter as the call
