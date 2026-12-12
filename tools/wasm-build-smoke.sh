@@ -67,7 +67,9 @@ done
 # (A small stack for Node, so that the engine's runs out well before the
 # runtime's shadow stack does, which raises SystemStackError instead:
 # Node's default holds about 31,000 of its frames, the main task's
-# shadow stack 13,000 (#1695); 200 KB holds about 6,000.)
+# shadow stack 13,000 (#1695); 200 KB holds about 6,000. Measured under
+# Asyncify; under JSPI, whose main task runs on an engine stack of its
+# own, `--stack-size` still bounds it: the cell traps.)
 add trap_flush-js --js "$tests/wasm/trap_flush.qz" "$root" "$tests/wasm/trap_flush.out" 134 --stack-size=200
 # Built at -O0 (whose frames need several times the buffer of -O1's and
 # above, #1727): its tasks get the whole area as their buffer, and waits
@@ -133,7 +135,8 @@ done 3< "$out/specs"
 # built glue: the program ends with 70 and says why, on Node as on a
 # Worker, whose later requests answer with that end (#1735). (A module
 # of one function: the type `() -> ()`, exported as `_initialize`, its
-# body `unreachable`.)
+# body `unreachable`, which the message must name: the trap in
+# `_initialize`, not a failure of the glue's before or after it.)
 printf '\0asm\1\0\0\0\1\4\1\x60\0\0\3\2\1\0\7\x0f\1\x0b_initialize\0\0\n\5\1\3\0\0\x0b' > "$out/initfail.wasm"
 sed 's|"\./trap_flush-js\.wasm"|"./initfail.wasm"|' "$out/trap_flush-js.mjs" > "$out/initfail.mjs"
 # (The driver passes for a Worker, so that the first request starts the
@@ -154,12 +157,12 @@ else
   : > "$out/initfail.out"
   node "$root/tools/wasm-node.mjs" "$out/initfail.mjs" < /dev/null > "$out/got" 2> "$out/err"
   rc=$?
-  grep -q '^quarz: the program could not start: ' "$out/err" || echo "(no message)" >> "$out/got"
+  grep -q '^quarz: the program could not start: .*unreachable' "$out/err" || echo "(no message)" >> "$out/got"
   check initfail-js node $rc "$out/initfail.out" 70
   printf '200 exit 70\n200 exit 70\n' > "$out/initfail-worker.out"
   node "$root/tools/wasm-node.mjs" "$out/initfail-worker.mjs" < /dev/null > "$out/got" 2> "$out/err"
   rc=$?
-  grep -q '^quarz: the program could not start: ' "$out/err" || echo "(no message)" >> "$out/got"
+  grep -q '^quarz: the program could not start: .*unreachable' "$out/err" || echo "(no message)" >> "$out/got"
   check initfail-fetch node $rc "$out/initfail-worker.out" 70
 fi
 # The cog's application on the VM too, against the same output.

@@ -118,7 +118,10 @@ jobs:
         run: clang --version
       - name: Build
         if: steps.changes.outputs.run == 'true'
-        run: cargo build --workspace
+        # (quarz-vm-jspi is the runtime `--js` modules link, built for
+        # wasm in the wasm job: its native staticlib, a second copy of
+        # the runtime, is of no use here.)
+        run: cargo build --workspace --exclude quarz-vm-jspi
       # The test files in two shards, every file in exactly one (by its
       # name, so a new file moves no other); the first shard also runs the
       # documentation's examples and the count of every file's tests
@@ -197,7 +200,7 @@ jobs:
       - name: Test the rest
         if: steps.changes.outputs.run == 'true' && startsWith(matrix.part, 'rest-')
         run: |
-          cargo nextest run --workspace --no-fail-fast \
+          cargo nextest run --workspace --exclude quarz-vm-jspi --no-fail-fast \
             --partition "hash:${{ matrix.part == 'rest-1' && '1' || '2' }}/2" \
             -E 'not (binary_id(quarz-cli::std) | binary_id(quarz-cli::build))'
       - name: Doc tests
@@ -222,7 +225,8 @@ jobs:
           RUSTUP_TOOLCHAIN: "1.96"
 
   # The wasm32-wasip1 target (#1676, experimental): lints, the task
-  # switching (Asyncify, and JSPI for `--js`, #1682) and run-loop harness, and `quarz` itself built for wasm
+  # switching and run-loop harness (Asyncify; JSPI, which `--js` modules
+  # use, #1682, runs in the compiled programs on Node), and `quarz` itself built for wasm
   # running tests/threads' fixtures and the harness's programs
   # (tools/wasm-smoke.sh). The tools are the versions the target was
   # made with (wasi-sdk for coro's assembly, Binaryen for Asyncify,

@@ -155,8 +155,9 @@ mod wasm_area {
                 // (Out of linear memory: a Worker's isolate has 128 MB,
                 // about 380 parked tasks of 328 KiB each under Asyncify,
                 // #1727, about 250 of 512 KiB in a module built at -O0,
-                // and about 500 of 256 KiB under JSPI, whose engine
-                // stacks are outside linear memory. Said so before the
+                // and about 500 of 256 KiB under JSPI, counting linear
+                // memory only: its engine stacks are V8's, which may
+                // count against the isolate too, unmeasured on Workers. Said so before the
                 // abort, which Rust's own message does not.)
                 eprintln!(
                     "quarz: out of memory for a task's stack ({} KiB for {what}, wasm); aborting",

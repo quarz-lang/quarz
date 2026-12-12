@@ -218,7 +218,11 @@ const finished = new Promise((resolve) => {
 function finish(code) {
   stdout.flush();
   stderr.flush();
+  // (Everything that holds the instance: the suspended tasks' stacks and
+  // the wrapped exports too, so that its memory goes on a Worker.)
   instance = undefined;
+  tasks.clear();
+  taskEntry = run = begin = undefined;
   if (nodeProcess) nodeProcess.exitCode = code;
   settle(code);
 }
@@ -256,7 +260,7 @@ async function drive(call) {
 let started = false;
 /// The run loop's entries, through `WebAssembly.promising`: a task's
 /// switch suspends them.
-let run;
+let run, begin;
 /// Start the program, once: the module instantiated and initialized, and
 /// its top level run until it ends or waits. When instantiating or
 /// initializing it fails, or the engine has no JSPI, it ends there with
@@ -265,7 +269,6 @@ let run;
 function start() {
   if (started) return;
   started = true;
-  let begin;
   try {
     if (typeof WebAssembly.Suspending !== "function" || typeof WebAssembly.promising !== "function") {
       throw new Error(
@@ -276,10 +279,10 @@ function start() {
       wasi_snapshot_preview1: wasi,
       quarz_jspi: switching(),
     });
+    instance.exports._initialize();
     taskEntry = WebAssembly.promising(instance.exports.quarz_jspi_entry);
     run = WebAssembly.promising(instance.exports.quarz_run);
     begin = WebAssembly.promising(instance.exports.quarz_start);
-    instance.exports._initialize();
   } catch (e) {
     if (e instanceof Exit) return finish(e.code);
     // (What initialization printed, if it got that far, as `drive` does.)
