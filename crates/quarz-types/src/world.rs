@@ -8102,6 +8102,88 @@ impl World {
         }
     }
 
+    /// Walk `t` at polarity `pol` (1 covariant, -1 contravariant, 0 both),
+    /// calling `report` for each of `params` met where its declared
+    /// variance does not allow it: an argument of a class takes the
+    /// class's parameter's variance (`out` keeps the polarity, `in` flips
+    /// it, an unmarked one makes it 0), a procedure's parameters and
+    /// receiver flip it, `Type[T]` keeps it. The checker's variance check
+    /// of a class's `out`/`in` parameters (`Declarer::check_variance`)
+    /// and where `Self` may appear (`self_occurs_contravariantly`) read it.
+    pub fn variance_walk(
+        &self,
+        t: &Type,
+        pol: i8,
+        params: &[(TypeParamId, Variance, String)],
+        report: &mut dyn FnMut(&str, i8),
+    ) {
+        match t {
+            Type::Param(p) => {
+                if let Some((_, v, name)) = params.iter().find(|(id, _, _)| id == p) {
+                    let ok = match v {
+                        Variance::Covariant => pol > 0,
+                        Variance::Contravariant => pol < 0,
+                        Variance::Invariant => true,
+                    };
+                    if !ok {
+                        report(name, pol);
+                    }
+                }
+            }
+            Type::Class(c, args) | Type::ClassObject(c, args) => {
+                let cps = &self.class(*c).type_params;
+                for (i, a) in args.iter().enumerate() {
+                    let v = cps.get(i).map_or(Variance::Invariant, |p| p.variance);
+                    let pol = match v {
+                        Variance::Covariant => pol,
+                        Variance::Contravariant => -pol,
+                        Variance::Invariant => 0,
+                    };
+                    self.variance_walk(a, pol, params, report);
+                }
+            }
+            Type::Union(ms) | Type::Tuple(ms) => {
+                for m in ms {
+                    self.variance_walk(m, pol, params, report);
+                }
+            }
+            // `Type[T]` is covariant in `T`.
+            Type::TypeOf(t) => self.variance_walk(t, pol, params, report),
+            Type::Proc(recv, ps, r, _, kws) => {
+                if let Some(recv) = recv {
+                    self.variance_walk(recv, -pol, params, report);
+                }
+                for p in ps.iter().chain(kws.iter().map(|k| &k.ty)) {
+                    self.variance_walk(p, -pol, params, report);
+                }
+                self.variance_walk(r, pol, params, report);
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether `Self` occurs in `t` at polarity `pol` other than
+    /// covariantly: the one rule of where `Self` may appear in an
+    /// overridable method's signature, "`Self` occurs only covariantly"
+    /// (#1765 (b), #1767 (a), decided 2026-12-12). A caller meets the
+    /// signature with `Self` read as the receiver's static class, while
+    /// an override runs with a narrower `Self`: where a value goes in to
+    /// it, the override would receive its parent's. Over resolved types
+    /// (an alias expanded), by `variance_walk` with `Self` as an `out`
+    /// parameter: a parameter's and the block's type are asked at -1,
+    /// the result at 1, a type parameter's bound at 0 (anywhere, #1761
+    /// (C)), a field a generated writer sets at -1.
+    pub fn self_occurs_contravariantly(&self, t: &Type, pol: i8) -> bool {
+        let params = [(
+            crate::declare::SELF_PARAM,
+            Variance::Covariant,
+            "Self".to_string(),
+        )];
+        let mut found = false;
+        self.variance_walk(t, pol, &params, &mut |_, _| found = true);
+        found
+    }
+
     pub fn class_object_instance(&self, t: &Type) -> Option<Type> {
         match t {
             Type::Class(id, _) if *id == self.builtin.meta_classdef => self.type_instance(t),

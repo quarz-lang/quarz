@@ -1406,6 +1406,7 @@ impl<'ast> Declarer<'ast> {
             self.check_conformance(p);
             self.check_shareable_promise(p.id);
             self.check_variance(p.id);
+            self.check_self_through_ancestors(p.id);
             self.check_quoted_overrides(p.id);
             self.check_override_returns(p.id);
             self.check_partial_includes(p.id);
@@ -5550,7 +5551,7 @@ impl<'ast> Declarer<'ast> {
                 Type::Class(c, _) => self.world.class(*c).name.clone(),
                 _ => continue,
             };
-            self.variance_walk(t, 1, &params, &mut |p, _| {
+            self.world.variance_walk(t, 1, &params, &mut |p, _| {
                 found.push((
                     format!("`{p}` appears in the type arguments of `{owner}`"),
                     span,
@@ -5566,7 +5567,7 @@ impl<'ast> Declarer<'ast> {
             } else {
                 (1, "a result position of the field")
             };
-            self.variance_walk(&f.ty, pol, &params, &mut |p, _| {
+            self.world.variance_walk(&f.ty, pol, &params, &mut |p, _| {
                 found.push((
                     format!("`{p}` appears in {what} `@{}`", f.name),
                     f.span,
@@ -5607,18 +5608,18 @@ impl<'ast> Declarer<'ast> {
                 ));
             };
             for p in &m.params {
-                self.variance_walk(&p.ty, -1, &params, &mut report);
+                self.world.variance_walk(&p.ty, -1, &params, &mut report);
             }
             if let Some((_, t)) = &m.block {
-                self.variance_walk(t, -1, &params, &mut report);
+                self.world.variance_walk(t, -1, &params, &mut report);
             }
-            self.variance_walk(&m.ret, 1, &params, &mut report);
+            self.world.variance_walk(&m.ret, 1, &params, &mut report);
             for tp in &m.type_params {
                 for b in &tp.bounds {
-                    self.variance_walk(b, -1, &params, &mut report);
+                    self.world.variance_walk(b, -1, &params, &mut report);
                 }
                 if let Some(l) = &tp.lower {
-                    self.variance_walk(l, 1, &params, &mut report);
+                    self.world.variance_walk(l, 1, &params, &mut report);
                 }
             }
         }
@@ -5635,58 +5636,84 @@ impl<'ast> Declarer<'ast> {
         }
     }
 
-    /// Report each variant type parameter of `params` that `t` uses
-    /// against its variance, `pol` being 1 where values come out, -1
-    /// where they go in and 0 where both.
-    fn variance_walk(
-        &self,
-        t: &Type,
-        pol: i8,
-        params: &[(TypeParamId, Variance, String)],
-        report: &mut dyn FnMut(&str, i8),
-    ) {
-        match t {
-            Type::Param(p) => {
-                if let Some((_, v, name)) = params.iter().find(|(id, _, _)| id == p) {
-                    let ok = match v {
-                        Variance::Covariant => pol > 0,
-                        Variance::Contravariant => pol < 0,
-                        Variance::Invariant => true,
-                    };
-                    if !ok {
-                        report(name, pol);
+    /// `Self` given to a superclass or an included module (`class Foo <
+    /// Base[Self]`, `include M[Self]`) reaches the signatures of their
+    /// methods with the arguments substituted: each is asked where
+    /// `Self` may appear (`World::self_occurs_contravariantly`, #1765),
+    /// as a method declared in the class is, through every ancestor the
+    /// written type brings with those arguments. Reported once per
+    /// written type, at the class.
+    fn check_self_through_ancestors(&mut self, id: ClassId) {
+        let class = self.world.class(id);
+        if matches!(class.kind, ClassKind::Data | ClassKind::Variant) {
+            return;
+        }
+        let span = class.span;
+        let written: Vec<Type> = class
+            .superclass
+            .iter()
+            .chain(&class.includes)
+            .cloned()
+            .collect();
+        let mut found: Vec<(String, String)> = Vec::new();
+        for t in &written {
+            let Type::Class(c, args) = t else {
+                continue;
+            };
+            if !args.iter().any(|a| a.mentions_param(SELF_PARAM)) {
+                continue;
+            }
+            let mut where_: Vec<String> = Vec::new();
+            for (anc, aargs) in self.world.ancestors(*c, args) {
+                if !aargs.iter().any(|a| a.mentions_param(SELF_PARAM)) {
+                    continue;
+                }
+                let k = self.world.class(anc);
+                let subst: HashMap<TypeParamId, Type> = k
+                    .type_params
+                    .iter()
+                    .map(|p| p.id)
+                    .zip(aargs.iter().cloned())
+                    .collect();
+                let mut names: Vec<&String> = k.methods.keys().collect();
+                names.sort();
+                for name in names {
+                    for &m in &k.methods[name] {
+                        let mi = self.world.method(m);
+                        let w = &self.world;
+                        let bare = |t: &Type| matches!(t, Type::Param(p) if *p == SELF_PARAM);
+                        let bad = mi
+                            .params
+                            .iter()
+                            .any(|p| w.self_occurs_contravariantly(&p.ty.subst(&subst), -1))
+                            || mi.block.as_ref().is_some_and(|(_, t)| {
+                                w.self_occurs_contravariantly(&t.subst(&subst), -1)
+                            })
+                            || w.self_occurs_contravariantly(&mi.ret.subst(&subst), 1)
+                            || mi.type_params.iter().any(|tp| {
+                                tp.bounds
+                                    .iter()
+                                    .any(|b| w.self_occurs_contravariantly(&b.subst(&subst), 0))
+                                    || tp.lower.as_ref().is_some_and(|l| {
+                                        let l = l.subst(&subst);
+                                        !bare(&l) && w.self_occurs_contravariantly(&l, 0)
+                                    })
+                            });
+                        if bad {
+                            where_.push(format!("`{}#{}`", k.name, mi.name));
+                        }
                     }
                 }
             }
-            Type::Class(c, args) | Type::ClassObject(c, args) => {
-                let cps = &self.world.class(*c).type_params;
-                for (i, a) in args.iter().enumerate() {
-                    let v = cps.get(i).map_or(Variance::Invariant, |p| p.variance);
-                    let pol = match v {
-                        Variance::Covariant => pol,
-                        Variance::Contravariant => -pol,
-                        Variance::Invariant => 0,
-                    };
-                    self.variance_walk(a, pol, params, report);
-                }
+            if !where_.is_empty() {
+                found.push((self.world.type_name(t), where_.join(", ")));
             }
-            Type::Union(ms) | Type::Tuple(ms) => {
-                for m in ms {
-                    self.variance_walk(m, pol, params, report);
-                }
-            }
-            // `Type[T]` is covariant in `T`.
-            Type::TypeOf(t) => self.variance_walk(t, pol, params, report),
-            Type::Proc(recv, ps, r, _, kws) => {
-                if let Some(recv) = recv {
-                    self.variance_walk(recv, -pol, params, report);
-                }
-                for p in ps.iter().chain(kws.iter().map(|k| &k.ty)) {
-                    self.variance_walk(p, -pol, params, report);
-                }
-                self.variance_walk(r, pol, params, report);
-            }
-            _ => {}
+        }
+        for (t, methods) in found {
+            self.error(
+                format!("`Self` in `{t}` reaches where {methods} takes a value in: a subclass would receive values of its parent; give the class itself, or a type parameter"),
+                span,
+            );
         }
     }
 
@@ -6139,6 +6166,7 @@ impl<'ast> Declarer<'ast> {
             }
             self.check_shareable_promise(id);
             self.check_variance(id);
+            self.check_self_through_ancestors(id);
             self.check_quoted_overrides(id);
             self.check_override_returns(id);
             self.check_partial_includes(id);
@@ -7891,6 +7919,19 @@ impl<'ast> Declarer<'ast> {
                                 );
                                 continue;
                             }
+                            // (Its writer takes the field's type: `Self` there
+                            // only as a parameter may have it, #1767, in a
+                            // class an override may extend.)
+                            let kind = self.world.class(id).kind;
+                            if !matches!(kind, ClassKind::Data | ClassKind::Variant)
+                                && self.world.self_occurs_contravariantly(&field.ty, -1)
+                            {
+                                self.error(
+                                    format!("`attr_writer :{name}`: the field's type has `Self` where the writer takes a value in: a subclass would receive values of its parent; declare the field with a type parameter instead"),
+                                    expr.span,
+                                );
+                                continue;
+                            }
                             let param = ParamInfo {
                                 name: "value".to_string(),
                                 kind: ParamKind::Positional,
@@ -8423,15 +8464,27 @@ impl<'ast> Declarer<'ast> {
             self.world.class(owner).kind,
             ClassKind::Data | ClassKind::Variant
         );
+        // (Over the resolved bounds, `World::self_occurs_contravariantly`
+        // at 0: an alias of `Self` too, #1765.)
         if overridable {
-            for tp in &def.type_params {
-                let lower = tp
+            for (tp, info) in def.type_params.iter().zip(&type_params) {
+                let bad = |t: &Type| self.world.self_occurs_contravariantly(t, 0);
+                let bare = |t: &Type| matches!(t, Type::Param(p) if *p == SELF_PARAM);
+                let upper = if info.bounds.len() == tp.bounds.len() {
+                    info.bounds
+                        .iter()
+                        .zip(&tp.bounds)
+                        .find(|(b, _)| bad(b))
+                        .map(|(_, e)| e.span)
+                } else {
+                    info.bounds.iter().any(bad).then_some(tp.span)
+                };
+                let lower = info
                     .lower
-                    .iter()
-                    .filter(|l| !matches!(l.kind, TypeExprKind::SelfType));
-                if let Some(span) = tp.bounds.iter().chain(lower).find_map(|b| {
-                    self_against_variance(b, false).or_else(|| self_against_variance(b, true))
-                }) {
+                    .as_ref()
+                    .filter(|l| !bare(l) && bad(l))
+                    .map(|_| tp.lower.as_ref().map_or(tp.span, |e| e.span));
+                if let Some(span) = upper.or(lower) {
                     self.error(
                         "`Self` cannot be in a type parameter's bound of a method a subclass may override: an override would receive values of its parent; use a type parameter of the class",
                         span,
@@ -8452,12 +8505,6 @@ impl<'ast> Declarer<'ast> {
         let mut block_optional = false;
         let mut block_usings: Vec<ExtensionId> = Vec::new();
         for p in &def.params.list {
-            if let Some(span) = p.ty.as_ref().and_then(|t| self_against_variance(t, false)) {
-                self.error(
-                    "`Self` cannot be the type of a value the caller passes in (a parameter, or a block's result): a subclass would receive values of its parent; use a type parameter instead (`module M[T]` with `other: T`)",
-                    span,
-                );
-            }
             if p.kind == ParamKind::Block {
                 for path in &p.usings {
                     if let Some(found) = self.resolve_using(scope.namespace, path, p.span) {
@@ -8594,6 +8641,40 @@ impl<'ast> Declarer<'ast> {
             // returns nil).
             None => Type::Void,
         };
+        // `Self` only covariantly in the signature, over its resolved types
+        // (`World::self_occurs_contravariantly`, #1765, #1767): where the
+        // caller hands a value in (a parameter, a block's result, a
+        // procedure's parameter in the result), an override would receive
+        // values of its parent. The parameters and the block in every
+        // method, as before; the result in an overridable one.
+        let written = def
+            .params
+            .list
+            .iter()
+            .filter(|p| p.kind != ParamKind::Block);
+        for (p, info) in written.zip(&params) {
+            if self.world.self_occurs_contravariantly(&info.ty, -1) {
+                self.error(
+                    "`Self` cannot be the type of a value the caller passes in (a parameter, or a block's result): a subclass would receive values of its parent; use a type parameter instead (`module M[T]` with `other: T`)",
+                    p.ty.as_ref().map_or(p.span, |t| t.span),
+                );
+            }
+        }
+        if let Some((_, t)) = &block {
+            if self.world.self_occurs_contravariantly(t, -1) {
+                let p = def.params.list.iter().find(|p| p.kind == ParamKind::Block);
+                self.error(
+                    "`Self` cannot be the type of a value the caller passes in (a parameter, or a block's result): a subclass would receive values of its parent; use a type parameter instead (`module M[T]` with `other: T`)",
+                    p.and_then(|p| p.ty.as_ref()).map_or(def.span, |t| t.span),
+                );
+            }
+        }
+        if overridable && self.world.self_occurs_contravariantly(&ret, 1) {
+            self.error(
+                "`Self` cannot be where the result takes values in (a procedure's parameter, an `in` or unmarked type argument): an override's result would receive values of its parent; use a type parameter instead",
+                def.ret.as_ref().map_or(def.span, |t| t.span),
+            );
+        }
         if def.is_abstract && extension.is_some() {
             // An extension declares no abstract method (#534): the
             // requirement belongs to the module or abstract class itself,
@@ -9090,39 +9171,6 @@ impl<'ast> Declarer<'ast> {
                 }
             }
         }
-    }
-}
-
-/// Where `Self` appears in a contravariant position of `t`,
-/// `t` itself being in a covariant position when `covariant`: a method
-/// parameter is contravariant, the parameters of a procedure type flip
-/// the position and its result keeps it. `&: (Self) -> Void` (the method
-/// hands `self` to the block) is fine; `other: Self` and `&: () -> Self`
-/// (the caller hands one in) are not.
-fn self_against_variance(t: &TypeExpr, covariant: bool) -> Option<Span> {
-    match &t.kind {
-        TypeExprKind::SelfType => (!covariant).then_some(t.span),
-        TypeExprKind::Named { args, .. } => args
-            .iter()
-            .find_map(|a| self_against_variance(a, covariant)),
-        TypeExprKind::Nilable(inner) => self_against_variance(inner, covariant),
-        TypeExprKind::Union(ts) | TypeExprKind::Tuple(ts) => {
-            ts.iter().find_map(|a| self_against_variance(a, covariant))
-        }
-        TypeExprKind::Proc {
-            recv,
-            params,
-            ret,
-            keywords,
-            ..
-        } => recv
-            .iter()
-            .map(|r| &**r)
-            .chain(params.iter())
-            .chain(keywords.iter().map(|k| &k.ty))
-            .find_map(|a| self_against_variance(a, !covariant))
-            .or_else(|| self_against_variance(ret, covariant)),
-        TypeExprKind::Nothing | TypeExprKind::Void => None,
     }
 }
 

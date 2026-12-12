@@ -7526,6 +7526,162 @@ fn self_type_positions() {
 }
 
 #[test]
+fn self_occurs_only_covariantly_matrix() {
+    // `Self` may appear in an overridable method's signature only where
+    // values come out (#1765, #1767, decided 2026-12-12): one function,
+    // `World::self_occurs_contravariantly`, over resolved types. The
+    // cells come from the rule: a parameter and the block at -1, the
+    // result at 1, a bound anywhere (bare `U >: Self` aside); an `in` or
+    // unmarked argument flips or freezes the polarity, an `out` one and
+    // `Type[T]` keep it, a procedure's parameters flip it.
+    let param = "`Self` cannot be the type of a value the caller passes in";
+    let result = "`Self` cannot be where the result takes values in";
+    let bound = "`Self` cannot be in a type parameter's bound";
+    let defs = "class FnSink[in T]\n  def initialize; end\nend\nclass Cell[T]\n  def initialize; end\nend\nclass Box[out T]\n  def initialize; end\nend\n";
+    // The result: a procedure's parameter (quarz-lean's r1), an `in`
+    // argument (r4), an unmarked one (k2), inside a union or a `?`.
+    for (ret, why) in [
+        ("(Self) -> String", result),
+        ("FnSink[Self]", result),
+        ("Cell[Self]", result),
+        ("Cell[Self]?", result),
+        ("Box[Self] | Cell[Self]", result),
+        ("() -> (Self) -> Int", result),
+        ("Box[(Self) -> Int]", result),
+        ("Box[Cell[Self]]", result),
+    ] {
+        err(
+            &format!("{defs}abstract class Foo\n  abstract def f -> {ret}\nend\n"),
+            why,
+        );
+    }
+    // Where it comes out: fine.
+    for ret in [
+        "Self",
+        "Self?",
+        "Box[Self]",
+        "Box[Box[Self]]",
+        "() -> Self",
+        "((Self) -> Int) -> Int",
+        "FnSink[(Self) -> Int]",
+        "FnSink[FnSink[Self]]",
+        "Type[Self]",
+    ] {
+        ok(&format!(
+            "{defs}abstract class Foo\n  abstract def f -> {ret}\nend\n"
+        ));
+    }
+    // A parameter and the block (j1, k1; the rest of r11 is in
+    // `self_type_positions`): `Self` only where the method hands one out.
+    for sig in [
+        "g(v: FnSink[FnSink[Self]]) -> Int",
+        "g(v: Cell[Self]) -> Int",
+        "g(v: Box[Self]) -> Int",
+        "g(&b: (FnSink[Self]) -> String) -> Int",
+        "g(&b: (Cell[Self]) -> Void) -> Int",
+        "g(*vs: Self) -> Int",
+        "g(*, k: Self) -> Int",
+        "g(v: Type[Self]) -> Int",
+    ] {
+        err(
+            &format!("{defs}abstract class Foo\n  abstract def {sig}\nend\n"),
+            param,
+        );
+    }
+    for sig in [
+        "g(v: FnSink[Self]) -> Int",
+        "g(&b: (Box[Self]) -> Void) -> Int",
+        "g(v: (Box[Self]) -> Void) -> Int",
+        "g(v: Box[FnSink[Self]]) -> Int",
+    ] {
+        ok(&format!(
+            "{defs}abstract class Foo\n  abstract def {sig}\nend\n"
+        ));
+    }
+    // Through an alias, resolved first (#1765): of `Self`, of `Self | Nil`,
+    // nested, in a union, in a bound, an aliased procedure both ways.
+    let aliases = "  type Me = Self\n  type MaybeMe = Self | Nil\n  type Nested = MaybeMe\n  type Taker = (Self) -> Void\n  type Giver = () -> Self\n";
+    for (sig, why) in [
+        ("a(v: Me) -> Int", param),
+        ("b(v: MaybeMe) -> Int", param),
+        ("c(v: Me | Int) -> Int", param),
+        ("d(v: Nested) -> Int", param),
+        ("e(v: Giver) -> Int", param),
+        ("f[U <: Me](v: U) -> Int", bound),
+        ("g -> Taker", result),
+    ] {
+        err(
+            &format!("abstract class Foo\n{aliases}  abstract def {sig}\nend\n"),
+            why,
+        );
+    }
+    for sig in [
+        "h(v: Taker) -> Int",
+        "i -> Giver",
+        "j -> Me",
+        "k[U >: Me](v: U) -> U",
+    ] {
+        ok(&format!(
+            "abstract class Foo\n{aliases}  abstract def {sig}\nend\n"
+        ));
+    }
+    // A bound at 0 (#1761 (C)), as before, now over resolved types.
+    err(
+        &format!("{defs}abstract class Foo\n  abstract def f[U <: Box[Self]](v: U) -> Int\nend\n"),
+        bound,
+    );
+    err(
+        &format!("{defs}abstract class Foo\n  abstract def f[U >: Box[Self]](v: U) -> Int\nend\n"),
+        bound,
+    );
+    // The result is under the rule only where an override may run: a
+    // `data` type's and a variant's methods are out, a module's in.
+    ok(&format!(
+        "{defs}data D(n: Int)\n  def f -> Cell[Self] = Cell[Self].new\nend\n"
+    ));
+    err(
+        &format!("{defs}module M\n  abstract def f -> Cell[Self]\nend\n"),
+        result,
+    );
+    err(&format!("{defs}class C\n  def initialize; end\nend\nextension C\n  def f -> FnSink[Self]? = nil\nend\n"), result);
+    // A writer of a field whose type has `Self` (quarz-lean's s1): the
+    // writer's parameter. A reader alone hands it out.
+    err(
+        "class Foo\n  var @peer: Self? = nil\n  attr_accessor :peer\n  def initialize; end\nend\n",
+        "`attr_writer :peer`: the field's type has `Self` where the writer takes a value in",
+    );
+    err(
+        "class Foo\n  var @peer: Self? = nil\n  attr_writer :peer\n  def initialize; end\nend\n",
+        "`attr_writer :peer`: the field's type has `Self`",
+    );
+    ok("class Foo\n  var @peer: Self? = nil\n  attr_reader :peer\n  def initialize; end\nend\n");
+    // `Self` given to a superclass or an included module reaches their
+    // methods with the argument substituted (#1765): refused where it
+    // lands where a value goes in, through a further ancestor too.
+    let base = "class Base[T]\n  def initialize; end\n  def take(v: T) -> String = \"b\"\nend\n";
+    err(
+        &format!("{base}class Foo < Base[Self]\nend\n"),
+        "`Self` in `Base[Self]` reaches where `Base#take` takes a value in",
+    );
+    err(
+        "module M[T]\n  def take(v: T) -> String = \"m\"\nend\nclass Foo\n  include M[Self]\n  def initialize; end\nend\n",
+        "`Self` in `M[Self]` reaches where `M#take` takes a value in",
+    );
+    err(
+        &format!("{base}class Mid[U] < Base[U]\nend\nclass Foo < Mid[Self]\nend\n"),
+        "`Self` in `Mid[Self]` reaches where `Base#take` takes a value in",
+    );
+    err(
+        "module M[T]\n  def make -> Hash[T, Int] = {}\nend\nclass Foo\n  include M[Self]\n  def initialize; end\nend\n",
+        "`Self` in `M[Self]` reaches where `M#make` takes a value in",
+    );
+    // Where it only comes out, fine; and the class itself is fine.
+    ok("module M[T]\n  abstract def make -> T\nend\nclass Foo\n  include M[Self]\n  def initialize; end\n  def make -> Self = self\nend\n");
+    ok(&format!("{base}class Foo < Base[Foo]\nend\n"));
+    ok("module M[T]\n  def take(v: T) -> String = \"m\"\nend\ndata D(n: Int)\n  include M[Self]\nend\n");
+}
+
+#[test]
 fn class_methods_and_self() {
     // `Self` in a class method is an instance of the receiving class.
     ok("class S\n  def self.build -> Self = new\nend\nclass C < S\n  def area -> Int = 1\nend\nputs C.build.area");
@@ -11840,8 +11996,9 @@ fn a_written_type_meets_the_bounds_through_its_parameters() {
         refused,
     );
     // `Self` in a signature is bounded by the declaring class (a module:
-    // the module), as in a body.
-    let model = "class Changeset[M <: Model]\n  def initialize; end\nend\n";
+    // the module), as in a body. (`out`: `Self` goes in a result only
+    // covariantly, #1767.)
+    let model = "class Changeset[out M <: Model]\n  def initialize; end\nend\n";
     for body in [
         "class Model\n  def initialize; end\n  def changes -> Changeset[Self] = Changeset[Self].new\nend\nclass Post < Model\nend\np Post.new.changes",
         "class Model\n  def initialize; end\n  def self.blank -> Changeset[Self] = Changeset[Self].new\nend",
@@ -11853,9 +12010,9 @@ fn a_written_type_meets_the_bounds_through_its_parameters() {
     ok("data D(n: Int)\n  include Comparable[D]\n  def <=>(o: D) -> Int = n <=> o.n\n  def r -> Range[Self]? = nil\nend");
     // A class with a native `self.new` of its own has no subclass either
     // (#1620, #1631): `Self` in it is the class itself.
-    ok("module Ord\n  extension Random\n    include Comparable[Random]\n    def <=>(o: Random) -> Int = 0\n    def r -> Range[Self]? = nil\n  end\nend");
+    ok("module Ord\n  extension Random\n    include Comparable[Random]\n    def <=>(o: Random) -> Int = 0\n    def r -> Int\n      x: Range[Self]? = nil\n      0\n    end\n  end\nend");
     err(
-        "class Sh[T <: Shareable]\nend\nextension Random\n  def s -> Sh[Self]? = nil\nend",
+        "class Sh[T <: Shareable]\nend\nextension Random\n  def s -> Int\n    x: Sh[Self]? = nil\n    0\n  end\nend",
         "type argument Random for `T` of `Sh` must be Shareable",
     );
     // (`Self.new` on it is refused as before: it is not built with `new`.)
@@ -11872,10 +12029,11 @@ fn a_written_type_meets_the_bounds_through_its_parameters() {
         "`==` compares `Random` with `String`: they are never equal",
     );
     // An enum's `Self` may be a variant, which `Comparable[E]` does not
-    // make comparable to itself (`Comparable` is invariant, #1367).
+    // make comparable to itself (`Comparable` is invariant, #1367). (In
+    // its result, `Range`'s unmarked argument is refused first, #1767.)
     err(
         "enum E\n  variant A(n: Int)\n  include Comparable[E]\n  def <=>(o: E) -> Int = 0\n  def r -> Range[Self]? = nil\nend",
-        "type argument Self for `T` of `Range` must be Comparable[Self]",
+        "`Self` cannot be where the result takes values in",
     );
     // `Self` in a `data` type's body is the type itself, too.
     ok("data D(n: Int)\n  include Comparable[D]\n  def <=>(o: D) -> Int = n <=> o.n\n  def r -> Self\n    x: Range[Self]? = nil\n    self\n  end\nend\np D.new(1).r");
@@ -11893,7 +12051,7 @@ fn a_written_type_meets_the_bounds_through_its_parameters() {
     ok(&format!("{w}class F\n  @r: Range[W[Int]]? = nil\nend"));
     ok("class Sc\n  def initialize(@v: Int); end\n  def v -> Int = @v\nend\nmodule ScS\n  extension Sc\n    include Comparable[Sc]\n    def <=>(o: Sc) -> Int = v <=> o.v\n  end\nend\nmodule UseS\n  using ScS\n  def self.r -> Range[Sc]? = nil\n  type RS = Range[Sc]\nend");
     ok(&format!(
-        "{span}extension Array[U <: Comparable[U]]\n  def sp -> Span[Self]? = nil\nend"
+        "{span}extension Array[U <: Comparable[U]]\n  def sp -> Int\n    x: Span[Self]? = nil\n    0\n  end\nend"
     ));
     // An alias's parts that name none of its own parameters.
     err(
