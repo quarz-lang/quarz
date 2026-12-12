@@ -6369,6 +6369,12 @@ impl Checker {
     }
 
     fn note_union_table_in(&mut self, id: NodeId, table: Vec<(Type, MethodId)>, span: Span) {
+        // (A class object's parameter read as its bound, a class object as
+        // the member written is, #1691.)
+        let table: Vec<(Type, MethodId)> = table
+            .into_iter()
+            .map(|(t, m)| (self.world.class_object_reading(&t), m))
+            .collect();
         if self.out.union_conflicts.contains(&id) {
             // (Gone by name: a procedure check of the node is refused.)
             if let Some((_, m)) = table.first() {
@@ -6458,14 +6464,6 @@ impl Checker {
             let tested;
             let (c, t) = match self.test_class(t) {
                 Some(c) => (c, t),
-                // (One bounded by a class object's type, whose values are
-                // class objects: keyed as its bound, `Type[Foo]` at `Class`,
-                // as that member written is, #1691.)
-                None if self.class_object_param(t) => {
-                    let Type::Param(p) = t else { unreachable!() };
-                    tested = self.param_bound(*p).expect("a class object's type");
-                    (self.world.builtin.class_, &tested)
-                }
                 None if matches!(t, Type::Param(_)) && !self.world.method(*m).singleton => {
                     let Type::Param(p) = t else { unreachable!() };
                     let c = self.param_entry_class(*p, *m);
@@ -6675,11 +6673,6 @@ impl Checker {
         false
     }
 
-    /// The type a type parameter `p` is read at where its class is asked
-    /// for (a union call's table, an interpolation's `to_s`): its single
-    /// bound, when a run-time test can tell that bound's class. `None`
-    /// otherwise: no bound, or several, here or down a chain of single
-    /// parameter bounds (approximations, #1645, #1657).
     /// Refuse `v.new` on a value of type `recv_ty` holding a class object
     /// of `cid` or a subclass, not the class written.
     fn refuse_new_on_class_value(&mut self, recv_ty: &Type, cid: ClassId, span: Span) {
@@ -6697,14 +6690,16 @@ impl Checker {
         );
     }
 
-    /// Whether `t` is a type parameter whose bound, read as `param_bound`
-    /// reads it, is a class object's type, `Type[Foo]` or `Type[U]`: its
-    /// values are class objects, its methods the bound's (#1691).
+    /// Whether `t` is a class object's parameter (`World::class_object_bound`).
     fn class_object_param(&self, t: &Type) -> bool {
-        matches!(t, Type::Param(p)
-            if matches!(self.param_bound(*p), Some(Type::ClassObject(..) | Type::TypeOf(_))))
+        matches!(t, Type::Param(p) if self.world.class_object_bound(*p).is_some())
     }
 
+    /// The type a type parameter `p` is read at where its class is asked
+    /// for (a union call's table, an interpolation's `to_s`): its single
+    /// bound, when a run-time test can tell that bound's class. `None`
+    /// otherwise: no bound, or several, here or down a chain of single
+    /// parameter bounds (approximations, #1645, #1657).
     fn param_bound(&self, p: TypeParamId) -> Option<Type> {
         // (A single bound that is itself a parameter is followed to its
         // own, `B <: A`, `A <: Q[Int]` read at `Q[Int]`, #1657; the
@@ -9819,6 +9814,12 @@ impl Checker {
         match recv {
             Type::ClassObject(id, args) if m.singleton => Type::Class(*id, args.clone()),
             Type::TypeOf(t) if m.singleton => (**t).clone(),
+            // (A class object's parameter: its bound's instances, #1691's
+            // review.)
+            Type::Param(p) if m.singleton && world.class_object_bound(*p).is_some() => {
+                let bound = world.class_object_bound(*p).expect("a class object's type");
+                Self::self_binding(world, m, &bound)
+            }
             t => match (m.singleton, world.class_object_instance(t)) {
                 (true, Some(instance)) => instance,
                 _ => t.clone(),
@@ -17209,6 +17210,10 @@ impl Checker {
         // their common base, `class_object_base`, #1747's review.)
         let mut entries: Vec<(ClassId, Type, MethodId)> = Vec::new();
         for (t, m) in members.iter().filter_map(|(t, m)| m.map(|m| (t, m))) {
+            // (A class object's parameter read as its bound, at `Class`, as
+            // a call's table reads it, #1691's review.)
+            let read = self.world.class_object_reading(t);
+            let t = &read;
             let c = match self.test_class(t) {
                 Some(c) => c,
                 None if matches!(t, Type::Param(_)) => self.world.method(m).owner,
@@ -21845,11 +21850,15 @@ impl Checker {
                 .filter(|_| !Self::gives_up_deciding(probe.decided, true))
                 .and_then(|k| all.iter().find(|(x, _)| *x == k).cloned())
                 .unwrap_or(first);
-            table.push((m.clone(), found.0));
+            // (A class object's parameter read as its bound, as a call's
+            // table reads it, #1691's review.)
+            table.push((self.world.class_object_reading(m), found.0));
             substs.push(found);
         }
         // (One method for every member: that one.)
-        let class_objects = members.iter().all(|m| matches!(m, Type::ClassObject(..)));
+        let class_objects = members
+            .iter()
+            .all(|m| matches!(self.world.class_object_reading(m), Type::ClassObject(..)));
         let (base, table) = if table.iter().all(|(_, k)| *k == table[0].1) {
             (table[0].1, None)
         } else if class_objects {

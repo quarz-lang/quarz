@@ -10,3 +10,13 @@ Foo-ext Foo-ext
 Foo-ext Foo-ext
 4 4
 Foo.sc
+Own
+[Foo, Own]
+Own
+true
+true
+false
+Foo.mk
+Own.mk
+["Foo.mk", "Own.mk"]
+Own-own Own-own

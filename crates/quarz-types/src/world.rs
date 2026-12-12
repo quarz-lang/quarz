@@ -7670,6 +7670,13 @@ impl World {
             Type::Proc(..) => {
                 self.lookup_instance_methods(self.builtin.proc_, &[], name, &mut out);
             }
+            // One whose values are class objects, bounded by `Type[Foo]` or
+            // `Type[U]`: the bound's methods (#1691, decided (a)), its class
+            // methods, an active extension's, and `Class`'s.
+            Type::Param(p) if self.class_object_bound(*p).is_some() => {
+                let bound = self.class_object_bound(*p).expect("a class object's type");
+                return self.lookup_methods(&bound, name);
+            }
             Type::Param(p) => {
                 let bounds = self.param_bounds(*p);
                 for b in bounds {
@@ -7685,12 +7692,8 @@ impl World {
                                 }
                             }
                         }
-                        // A narrowed `T` has `T`'s methods too; one bounded
-                        // by `Type[Foo]` or `Type[U]` is a class object, its
-                        // methods those of the bound (#1691, decided (a)):
-                        // its class methods, an active extension's, and
-                        // `Class`'s.
-                        Type::Param(_) | Type::ClassObject(..) | Type::TypeOf(_) => {
+                        // A narrowed `T` has `T`'s methods too.
+                        Type::Param(_) => {
                             for found in self.lookup_methods(&b, name) {
                                 if !out.iter().any(|(m, _)| *m == found.0) {
                                     out.push(found);
@@ -7970,6 +7973,40 @@ impl World {
     /// but it stands for no class whose class methods, `Self` or `new` a
     /// call on it could take (a cog root is a module: its value would get
     /// `Object`'s, and `c.new` would check as `Object.new`, #744).
+    /// The class object's type (`Type[Foo]`, `Type[U]`) a type parameter
+    /// `p` is bounded by, its values being class objects of that type: its
+    /// only bound, or a chain of single bounds to it (`B <: A`,
+    /// `A <: Type[Foo]`). The one reading of "a class object's parameter"
+    /// (#1691): its lookup is the bound's (`lookup_methods`), `Self` in a
+    /// class method found so binds to the bound's instances, and the
+    /// run-time tables key it as the bound (`Checker::class_object_param`).
+    /// An approximation: with several bounds (`Type[Foo] & Shareable`) it
+    /// is `None`, and the parameter finds no class-side method, as before
+    /// #1691 (it refuses more; #1753 makes it exact).
+    pub fn class_object_bound(&self, p: TypeParamId) -> Option<Type> {
+        let mut seen = vec![p];
+        let mut at = p;
+        loop {
+            match self.param_bounds(at).as_slice() {
+                [Type::Param(q)] if !seen.contains(q) => {
+                    seen.push(*q);
+                    at = *q;
+                }
+                [b @ (Type::ClassObject(..) | Type::TypeOf(_))] => return Some(b.clone()),
+                _ => return None,
+            }
+        }
+    }
+
+    /// `t`, or for a class object's parameter its bound
+    /// (`class_object_bound`): what a run-time table reads the member as.
+    pub fn class_object_reading(&self, t: &Type) -> Type {
+        match t {
+            Type::Param(p) => self.class_object_bound(*p).unwrap_or_else(|| t.clone()),
+            _ => t.clone(),
+        }
+    }
+
     pub fn class_object_instance(&self, t: &Type) -> Option<Type> {
         match t {
             Type::Class(id, _) if *id == self.builtin.meta_classdef => self.type_instance(t),

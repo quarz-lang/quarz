@@ -11,12 +11,18 @@
 #   module's `Type[M]`, and through a chain `[A <: Type[Foo], B <: A]`;
 # - methods: own class method, inherited, an extension's (top-level, and
 #   scoped where active), `Class#name`, `to_s`;
-# - forms: a call, an interpolation, a union with `Int`, a block checked
-#   once per type;
+# - forms: a call, an interpolation, `!` (alone and beside `Int`), a
+#   union with `Int`, a block checked once per type, a union with a
+#   subclass's `Type[Own]` (one class method both override: the call runs
+#   the value's), `&:name`, a class method's `Self` result (the value's
+#   class's instance), and several bounds (`Type[Foo] & Shareable`: no
+#   class-side lookup, as before #1691, call and interpolation alike,
+#   `World::class_object_bound`, #1753);
 # - values: the bound's class, a subclass, a subclass with its own.
 # Skipped: another cog (the same lookup as `Type[T]`'s).
 class Foo
   def self.mk -> String = "Foo.mk"
+  def self.build -> Self = new
 end
 class Sub < Foo
 end
@@ -38,6 +44,7 @@ end
 extension Foo
   def self.ex -> String = "Foo.ex"
   def self.to_s -> String = "Foo-ext"
+  def self.! -> Bool = true
 end
 module Sc
   extension Foo
@@ -72,3 +79,18 @@ blk[Type[Foo]](Box[Int].new(4))
 using Sc
 def sc[A <: Type[Foo]](v: A) -> String = v.sc
 puts sc(Own)
+def bu[A <: Type[Foo]](v: A) -> Foo = v.build
+p bu(Own).class
+def bm[A <: Type[Foo]](xs: Array[A]) -> Array[Foo] = xs.map(&:build)
+p bm[Type[Foo]]([Foo, Own]).map(&:class)
+def bh[U <: Foo, A <: Type[U]](v: A) -> U = v.build
+p bh[Own, Type[Own]](Own).class
+def n1[A <: Type[Foo]](v: A) -> Bool = !v
+def n2[A <: Type[Foo]](v: A | Int) -> Bool = !v
+puts n1(Own), n2[Type[Foo]](Own), n2[Type[Foo]](3)
+def uo[A <: Type[Foo]](v: A | Type[Own]) -> String = v.mk
+puts uo[Type[Foo]](Sub), uo[Type[Foo]](Own)
+def um[A <: Type[Foo]](xs: Array[A | Type[Own]]) -> Array[String] = xs.map(&:mk)
+p um[Type[Foo]]([Sub, Own])
+def mb[A <: Type[Foo] & Shareable](v: A) -> String = "#{v} #{v.to_s}"
+puts mb(Own)
