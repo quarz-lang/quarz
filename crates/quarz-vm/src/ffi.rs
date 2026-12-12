@@ -1642,9 +1642,9 @@ pub extern "C" fn quarz_run() -> i64 {
 /// trapped (wasm targets, #1722): the glue calls this when `qz_start` or
 /// `quarz_run` threw, before it reports the trap. It takes only
 /// `try_lock`s (the trap may have left a lock held) and runs no program
-/// code, on the shadow stack the trap left. Asyncify instruments it (the
-/// output's writer is called indirectly), so the glue first stops an
-/// unwinding or a rewinding the trap interrupted.
+/// code, on the shadow stack the trap left. (The glue's modules switch
+/// tasks with JSPI, #1682, so no Asyncify unwinding can be in progress
+/// here: it calls this as a plain export.)
 #[cfg(target_family = "wasm")]
 #[no_mangle]
 pub extern "C" fn quarz_flush_output() {

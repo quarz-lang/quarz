@@ -6,7 +6,10 @@
 #   `--js`, under Node (tools/wasm-node.mjs);
 # - tests/wasm/trap_flush.qz, built with `--js`, under Node;
 # - a module that fails to initialize, under a built glue;
-# - the fixtures tools/wasm-fixtures.txt lists, under wasmtime;
+# - the fixtures tools/wasm-fixtures.txt lists, under wasmtime and,
+#   built with `--js`, under Node, but those given a variable (the glue
+#   gives a program no environment: they are the Asyncify runtime's
+#   test devices);
 # - tests/wasm/deep_wait.qz built at -O0 (QUARZ_AOT_OPT=0), under
 #   wasmtime;
 # - an application with a cog without natives (tests/wasm_cog), whose
@@ -17,13 +20,15 @@
 # this script for the cog's application, which it also runs with
 # `quarz run` against the same file; tests/wasm's fixtures are wasm
 # only, their `.out` what this target prints. Needs wasi-sdk
-# (WASI_SDK_PATH), Binaryen's wasm-opt, wasmtime, git, Node (23.5 or
-# later, for its module hooks) and the runtime built for the target with
-# the `test-hooks` feature, as CI's wasm job builds it, for the panic test
-# of tests/wasm/panic_flush.qz and the overrun of
-# tests/wasm/asyncify_overrun.qz (`cargo build --release -p quarz-vm
-# --target wasm32-wasip1 --no-default-features --features
-# crypto,test-hooks`).
+# (WASI_SDK_PATH), Binaryen's wasm-opt, wasmtime, git, Node (25 or
+# later, for JSPI, which `--js` modules switch tasks with, #1682) and the
+# two runtimes built for the target with the `test-hooks` feature, as
+# CI's wasm job builds them, for the panic test of
+# tests/wasm/panic_flush.qz and the overrun of
+# tests/wasm/asyncify_overrun.qz, each in a cargo invocation of its own
+# (`cargo build --release -p quarz-vm --target wasm32-wasip1
+# --no-default-features --features crypto,test-hooks`, then the same
+# with `-p quarz-vm-jspi` and without `--no-default-features`).
 #
 #   tools/wasm-build-smoke.sh path/to/host/quarz
 set -u
@@ -62,12 +67,10 @@ done
 # (A small stack for Node, so that the engine's runs out well before the
 # runtime's shadow stack does, which raises SystemStackError instead:
 # Node's default holds about 31,000 of its frames, the main task's
-# shadow stack 13,000 (#1695); 200 KB holds about 6,000.)
+# shadow stack 13,000 (#1695); 200 KB holds about 6,000. Measured under
+# Asyncify; under JSPI, whose main task runs on an engine stack of its
+# own, `--stack-size` still bounds it: the cell traps.)
 add trap_flush-js --js "$tests/wasm/trap_flush.qz" "$root" "$tests/wasm/trap_flush.out" 134 --stack-size=200
-# A deep recursion in the main task ends with SystemStackError, not the
-# engine's trap, on Node's default stack and under wasmtime's 4 MiB
-# (#1695: the main task's shadow stack is sized for it).
-add main_stack-js --js "$tests/wasm/main_stack.qz" "$root" "$tests/wasm/main_stack.out" 0
 # Built at -O0 (whose frames need several times the buffer of -O1's and
 # above, #1727): its tasks get the whole area as their buffer, and waits
 # at every depth still end with SystemStackError, not the buffer's abort.
@@ -78,6 +81,7 @@ while read -r path code env; do
   case $path in '' | '#'*) continue ;; esac
   f=$tests/$path
   add "$(basename "$f" .qz)" wasmtime "$f" "$root" "${f%.qz}.out" "${code:-0}" "$env"
+  [ -n "$env" ] || add "$(basename "$f" .qz)-js" --js "$f" "$root" "${f%.qz}.out" "${code:-0}"
 done < "$list"
 # The cog: ../greet as a tagged git repository, the application
 # depending on it by that tag.
@@ -93,7 +97,8 @@ dup=$(cut -d'|' -f1 "$out/specs" | sort | uniq -d)
 [ -z "$dup" ] || { echo "FAIL: programs listed twice: $dup"; exit 1; }
 
 # Build them all, as many at a time as there are CPUs (a build is mostly
-# wasm-opt's Asyncify pass, on one thread), each's status in NAME.rc.
+# wasm-opt, on one thread: with the Asyncify pass but for `--js`), each's
+# status in NAME.rc.
 build() { # name, how, source, directory
   local js= opt=
   [ "$2" = --js ] && js=--js
@@ -130,7 +135,8 @@ done 3< "$out/specs"
 # built glue: the program ends with 70 and says why, on Node as on a
 # Worker, whose later requests answer with that end (#1735). (A module
 # of one function: the type `() -> ()`, exported as `_initialize`, its
-# body `unreachable`.)
+# body `unreachable`, which the message must name: the trap in
+# `_initialize`, not a failure of the glue's before or after it.)
 printf '\0asm\1\0\0\0\1\4\1\x60\0\0\3\2\1\0\7\x0f\1\x0b_initialize\0\0\n\5\1\3\0\0\x0b' > "$out/initfail.wasm"
 sed 's|"\./trap_flush-js\.wasm"|"./initfail.wasm"|' "$out/trap_flush-js.mjs" > "$out/initfail.mjs"
 # (The driver passes for a Worker, so that the first request starts the
@@ -151,12 +157,12 @@ else
   : > "$out/initfail.out"
   node "$root/tools/wasm-node.mjs" "$out/initfail.mjs" < /dev/null > "$out/got" 2> "$out/err"
   rc=$?
-  grep -q '^quarz: the program could not start: ' "$out/err" || echo "(no message)" >> "$out/got"
+  grep -q '^quarz: the program could not start: .*unreachable' "$out/err" || echo "(no message)" >> "$out/got"
   check initfail-js node $rc "$out/initfail.out" 70
   printf '200 exit 70\n200 exit 70\n' > "$out/initfail-worker.out"
   node "$root/tools/wasm-node.mjs" "$out/initfail-worker.mjs" < /dev/null > "$out/got" 2> "$out/err"
   rc=$?
-  grep -q '^quarz: the program could not start: ' "$out/err" || echo "(no message)" >> "$out/got"
+  grep -q '^quarz: the program could not start: .*unreachable' "$out/err" || echo "(no message)" >> "$out/got"
   check initfail-fetch node $rc "$out/initfail-worker.out" 70
 fi
 # The cog's application on the VM too, against the same output.

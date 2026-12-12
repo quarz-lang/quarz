@@ -1,0 +1,31 @@
+[package]
+name = "quarz-vm-jspi"
+description = "The Quarz runtime for `quarz build --js`: quarz-vm with task switching through JSPI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# A library of its own (`libquarz_vm_jspi.a`) beside quarz-vm's
+# Asyncify one, built for wasm32-wasip1 in a cargo invocation of its own:
+# cargo unifies a package's features within one invocation, so building
+# this with quarz-vm, quarz-cli or quarz-wasm-harness for wasm would give
+# them JSPI too. (`quarz-cli` and `quarz-wasm-harness` refuse to build
+# for wasm with it, and `quarz build` checks which runtime it links.)
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+# `jspi` only for wasm: natively (`--workspace` commands) quarz-vm keeps
+# the features every other package resolves it with, so that the native
+# builds and their caches are the same with or without this package.
+[target.'cfg(target_family = "wasm")'.dependencies]
+quarz-vm = { workspace = true, features = ["jspi"] }
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+quarz-vm = { workspace = true }
+
+[features]
+default = []
+crypto = ["quarz-vm/crypto"]
+test-hooks = ["quarz-vm/test-hooks"]

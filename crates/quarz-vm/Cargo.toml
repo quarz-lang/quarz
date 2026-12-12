@@ -82,6 +82,11 @@ crypto = ["dep:rsa", "dep:rand", "dep:pem-rfc7468", "dep:aes-gcm", "dep:getrando
 # every build that ships: on wasm, `QUARZ_TEST_PANIC_AT_END` (interp.rs).
 # Only CI's wasm runtime build turns it on, for tools/wasm-build-smoke.sh.
 test-hooks = []
+# Task switching through JSPI (`coro.rs`'s `jspi`, #1682) instead of
+# Asyncify, on wasm; no effect elsewhere. Only `quarz-vm-jspi` turns it
+# on, in a cargo invocation of its own: the runtime `quarz build --js`
+# links (`libquarz_vm_jspi.a`).
+jspi = []
 
 # Task switching (`coro.rs`): corosensei natively; on wasm, Asyncify
 # (no dependency; `build.rs` assembles `src/wasm_sp.s` there).

@@ -1,5 +1,6 @@
-# The shadow stack pointer of a wasm module, for coro.rs's Asyncify back
-# end: a task runs on an area of its own (#1679). In assembly rather than
+# The shadow stack pointer of a wasm module, for coro.rs's wasm back
+# ends (Asyncify, and JSPI for `--js`): a task runs on an area of its own
+# (#1679). In assembly rather than
 # C or Rust: Rust's asm! is unstable on wasm32 (asm_experimental_arch),
 # and a C function at -O0 has a frame of its own, whose epilogue would
 # write __stack_pointer back after the set.

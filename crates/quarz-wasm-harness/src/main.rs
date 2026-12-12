@@ -8,6 +8,15 @@
 
 mod sched_checks;
 
+// Under wasmtime there is no JSPI: the runtime must switch with Asyncify
+// (a wasm build with quarz-vm-jspi in the same cargo invocation would
+// unify quarz-vm's `jspi` feature in).
+#[cfg(target_family = "wasm")]
+const _: () = assert!(
+    matches!(coro::SWITCH.as_bytes(), b"asyncify"),
+    "the harness for wasm needs quarz-vm without `jspi`: build quarz-vm-jspi in a cargo invocation of its own"
+);
+
 use quarz_vm::coro::{self, Coro, Resumed, Suspender};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

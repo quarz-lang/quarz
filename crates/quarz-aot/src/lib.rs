@@ -80,15 +80,26 @@ pub fn find_runtime_lib() -> Result<PathBuf, String> {
 /// `$QUARZ_WASM_RT_LIB` (an error when it names no file), or Cargo's
 /// build of it for that target beside the host's
 /// (`target/wasm32-wasip1/{release,debug}/libquarz_vm.a`, the newer of
-/// the two: the other may be stale).
+/// the two: the other may be stale). With `--js`, the runtime that
+/// switches tasks through JSPI (#1682): `$QUARZ_WASM_JSPI_RT_LIB`, or
+/// `libquarz_vm_jspi.a` there (the `quarz-vm-jspi` package).
 pub fn find_runtime_lib_for(platform: Platform) -> Result<PathBuf, String> {
     if platform.is_wasm() {
-        if let Some(p) = std::env::var_os("QUARZ_WASM_RT_LIB") {
+        let (var, file, package) = if platform.is_reactor() {
+            (
+                "QUARZ_WASM_JSPI_RT_LIB",
+                "libquarz_vm_jspi.a",
+                "quarz-vm-jspi",
+            )
+        } else {
+            ("QUARZ_WASM_RT_LIB", "libquarz_vm.a", "quarz-vm")
+        };
+        if let Some(p) = std::env::var_os(var) {
             let p = PathBuf::from(p);
             if p.exists() {
                 return Ok(p);
             }
-            return Err(format!("QUARZ_WASM_RT_LIB names no file: {}", p.display()));
+            return Err(format!("{var} names no file: {}", p.display()));
         }
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let mut dir = exe.parent();
@@ -97,7 +108,7 @@ pub fn find_runtime_lib_for(platform: Platform) -> Result<PathBuf, String> {
                 // (The newer of the two builds: the other may be stale.)
                 let newest = ["release", "debug"]
                     .iter()
-                    .map(|profile| d.join("wasm32-wasip1").join(profile).join("libquarz_vm.a"))
+                    .map(|profile| d.join("wasm32-wasip1").join(profile).join(file))
                     .filter_map(|c| Some((std::fs::metadata(&c).ok()?.modified().ok()?, c)))
                     .max_by_key(|(t, _)| *t);
                 if let Some((_, lib)) = newest {
@@ -106,7 +117,12 @@ pub fn find_runtime_lib_for(platform: Platform) -> Result<PathBuf, String> {
                 dir = d.parent();
             }
         }
-        return Err("cannot find the runtime for wasm32-wasip1 (build it with `cargo build --release -p quarz-vm --target wasm32-wasip1 --no-default-features --features crypto`, or set QUARZ_WASM_RT_LIB)".to_string());
+        let features = if platform.is_reactor() {
+            ""
+        } else {
+            " --no-default-features"
+        };
+        return Err(format!("cannot find the runtime for wasm32-wasip1{} (build it with `cargo build --release -p {package} --target wasm32-wasip1{features} --features crypto`, or set {var})", if platform.is_reactor() { " --js" } else { "" }));
     }
     if let Ok(p) = std::env::var("QUARZ_RT_LIB") {
         let p = PathBuf::from(p);
@@ -237,7 +253,9 @@ fn link(
 /// Link the object (one: wasm-ld equates no names, so a wasm build is
 /// one partition) with the runtime for wasm32-wasip1 into the module
 /// `output` (#1680), then give it Asyncify, which the runtime's tasks
-/// need (`quarz_vm::coro`), by `wasm-opt`.
+/// need (`quarz_vm::coro`), by `wasm-opt`. A reactor (`--js`) links the
+/// runtime that switches tasks through JSPI instead (#1682): no Asyncify
+/// pass, and the export the glue runs a task's entry through.
 ///
 /// - The link is wasi-sdk's clang (`llvm::wasi_clang`), with Binaryen off
 ///   `PATH`: clang runs `wasm-opt` itself when it finds one, which would
@@ -263,7 +281,12 @@ fn link_wasm(
             "internal error: a wasm build is one partition (wasm-ld equates no names)".to_string(),
         );
     }
-    let runtime = find_runtime_lib_for(Platform::Wasm32Wasip1)?;
+    let runtime = find_runtime_lib_for(if reactor {
+        Platform::Wasm32Wasip1Js
+    } else {
+        Platform::Wasm32Wasip1
+    })?;
+    check_switch(&runtime, reactor)?;
     let start = std::time::Instant::now();
     let (clang, _) = llvm::wasi_clang()?;
     let linked = dir.join("linked.wasm");
@@ -281,6 +304,7 @@ fn link_wasm(
             "quarz_run",
             "quarz_complete",
             "quarz_flush_output",
+            "quarz_jspi_entry",
         ] {
             link.arg(format!("-Wl,--export={export}"));
         }
@@ -302,13 +326,17 @@ fn link_wasm(
         return Err(format!("linking failed ({status})"));
     }
     report("link", start, &[]);
+    let linked_bytes = std::fs::read(&linked).map_err(|e| format!("{}: {e}", linked.display()))?;
+    let has = |name: &[u8]| linked_bytes.windows(name.len()).any(|w| w == name);
     let start = std::time::Instant::now();
     let wasm_opt = std::env::var("QUARZ_WASM_OPT").unwrap_or_else(|_| "wasm-opt".to_string());
     let mut cmd = Command::new(&wasm_opt);
     cmd.arg(&linked).arg("-o").arg(output).args(WASM_FEATURES);
-    cmd.arg("--asyncify");
-    for a in ASYNCIFY_ARGS {
-        cmd.arg(format!("--pass-arg={a}"));
+    if !reactor {
+        cmd.arg("--asyncify");
+        for a in ASYNCIFY_ARGS {
+            cmd.arg(format!("--pass-arg={a}"));
+        }
     }
     match llvm::opt_level()? {
         "-O0" => {}
@@ -324,7 +352,7 @@ fn link_wasm(
     }
     let out = cmd
         .output()
-        .map_err(|e| format!("cannot run {wasm_opt} (Binaryen's, for Asyncify): {e}"))?;
+        .map_err(|e| format!("cannot run {wasm_opt} (Binaryen's): {e}"))?;
     let stderr = String::from_utf8_lossy(&out.stderr);
     if !out.status.success() {
         return Err(format!("{wasm_opt} failed ({}): {stderr}", out.status));
@@ -333,10 +361,7 @@ fn link_wasm(
     // `--gc-sections`, and with it the import that starts an unwind: the
     // list may then name it in vain. Where that import is kept, a task can
     // suspend, and every name must match.)
-    let suspends = std::fs::read(&linked)
-        .map_err(|e| format!("{}: {e}", linked.display()))?
-        .windows(b"start_unwind".len())
-        .any(|w| w == b"start_unwind");
+    let suspends = has(b"start_unwind");
     if let Some(line) = stderr
         .lines()
         .find(|l| suspends && l.contains("non-existing function name"))
@@ -346,11 +371,39 @@ fn link_wasm(
             "internal error: Asyncify's lists do not match the module ({line})"
         ));
     }
-    report("asyncify", start, &[]);
+    report(if reactor { "wasm-opt" } else { "asyncify" }, start, &[]);
     if reactor {
         write_glue(output)?;
     }
     Ok(())
+}
+
+/// Check that the runtime `lib` switches tasks the way the module needs:
+/// through JSPI for a reactor (`--js`), whose runtime defines
+/// `quarz_jspi_entry`, and with Asyncify otherwise. A library built the
+/// other way (a wasm build of the workspace, which unifies quarz-vm's
+/// `jspi` feature in; the other file named by a variable) would fail to
+/// link, trap at the first switch or not load: said here instead.
+fn check_switch(lib: &Path, reactor: bool) -> Result<(), String> {
+    let bytes = std::fs::read(lib).map_err(|e| format!("{}: {e}", lib.display()))?;
+    let jspi = bytes
+        .windows(b"quarz_jspi_entry".len())
+        .any(|w| w == b"quarz_jspi_entry");
+    if jspi == reactor {
+        return Ok(());
+    }
+    let (has, needs) = if jspi {
+        (
+            "JSPI",
+            "a module for WASI hosts needs Asyncify's (quarz-vm)",
+        )
+    } else {
+        ("Asyncify", "a --js module needs JSPI's (quarz-vm-jspi)")
+    };
+    Err(format!(
+        "{}: this runtime switches tasks with {has}; {needs}. Build quarz-vm and quarz-vm-jspi for wasm32-wasip1 in separate cargo invocations",
+        lib.display()
+    ))
 }
 
 /// The JS glue for the reactor `wasm` (`--js`): `<wasm's stem>.mjs` beside

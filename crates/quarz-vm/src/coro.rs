@@ -9,19 +9,38 @@
 //! Two back ends implement it (#1679):
 //! - native: corosensei. Dropping a suspended coroutine unwinds its
 //!   stack.
-//! - `target_family = "wasm"`: Asyncify (`wasm` below). A task runs on a
-//!   shadow-stack area of its own in linear memory; a switch unwinds the
-//!   task's wasm frames into a buffer and rewinds them on the next resume.
-//!   Dropping a suspended coroutine frees its area and buffer without
+//! - `target_family = "wasm"`: a task runs on a shadow-stack area of its
+//!   own in linear memory (`wasm_area`), and its wasm frames are switched
+//!   by one of two back ends:
+//!   - Asyncify (`wasm` below), in modules for WASI hosts and in
+//!     `quarz.wasm`: a switch unwinds the task's wasm frames into a buffer
+//!     and rewinds them on the next resume;
+//!   - JSPI (`jspi`, the `jspi` feature, #1682), in `--js` modules: the
+//!     engine keeps each task's frames on a stack of its own.
+//!
+//!   Dropping a suspended coroutine frees its area (and buffer) without
 //!   running the destructors of the values on its stack (wasm has no
 //!   unwinding).
 
 use std::cell::Cell;
 
+#[cfg(all(target_family = "wasm", feature = "jspi"))]
+pub use jspi::{bounds, set_compact_frames, Coro, Suspender};
 #[cfg(not(target_family = "wasm"))]
 pub use native::{bounds, Coro, Suspender};
-#[cfg(target_family = "wasm")]
+#[cfg(all(target_family = "wasm", not(feature = "jspi")))]
 pub use wasm::{bounds, set_compact_frames, Coro, Suspender};
+
+/// How this runtime switches tasks: `"native"`, `"asyncify"` or `"jspi"`.
+/// `quarz-cli` checks it when built for wasm (it runs under WASI, which
+/// has no JSPI).
+pub const SWITCH: &str = if cfg!(not(target_family = "wasm")) {
+    "native"
+} else if cfg!(feature = "jspi") {
+    "jspi"
+} else {
+    "asyncify"
+};
 
 /// How a resume ended: the coroutine suspended, or its body returned.
 pub enum Resumed<R> {
@@ -88,6 +107,139 @@ mod native {
 }
 
 #[cfg(target_family = "wasm")]
+mod wasm_area {
+    //! What both wasm back ends share: a task's shadow-stack area in
+    //! linear memory, its canary, its size and its bounds. The shadow
+    //! stack (`__stack_pointer`) is not an engine local: each task has an
+    //! area of its own, and a resume sets the pointer to the task's
+    //! (`wasm_sp.s`: Rust's `asm!` is unstable on wasm32,
+    //! `asm_experimental_arch`).
+
+    unsafe extern "C" {
+        pub(super) fn quarz_sp_get() -> usize;
+        pub(super) fn quarz_sp_set(sp: usize);
+    }
+
+    /// Memory that nothing reads before writing it, allocated without
+    /// being cleared (#1713): under Asyncify, a task's buffer (Asyncify
+    /// writes the saved locals when it unwinds, before the rewind reads
+    /// them, between `current` and `end`) and, right after it, its
+    /// shadow-stack area; under JSPI, the area alone (a stack, which no Rust code reads but for the canary at its
+    /// low end, written at once; what the task's compiled frames may copy
+    /// unwritten is some byte of linear memory, as a reused native
+    /// stack's is). Clearing them touched every page, about 520 KB
+    /// resident a task.
+    ///
+    /// The buffer comes first (#1734): Asyncify checks its end only when
+    /// the unwind stops, after writing past it, so an unwind that
+    /// overruns writes into the task's own area (its canary, then the
+    /// low quarter its frames leave unused) before any other allocation,
+    /// and `quarz_coro_switch` ends the process before the stop.
+    pub(super) struct Raw {
+        ptr: std::ptr::NonNull<u8>,
+        len: usize,
+    }
+
+    impl Raw {
+        /// Aligned for the stack (16 bytes, the stack pointer's).
+        const ALIGN: usize = 16;
+
+        /// `len` bytes; `what` names them in the out-of-memory message.
+        pub(super) fn new(len: usize, what: &str) -> Self {
+            let layout = std::alloc::Layout::from_size_align(len, Self::ALIGN)
+                .expect("a task's area is a valid layout");
+            assert!(len > 0);
+            // SAFETY: the layout's size is not zero.
+            let ptr = unsafe { std::alloc::alloc(layout) };
+            let Some(ptr) = std::ptr::NonNull::new(ptr) else {
+                // (Out of linear memory: a Worker's isolate has 128 MB,
+                // about 380 parked tasks of 328 KiB each under Asyncify,
+                // #1727, about 250 of 512 KiB in a module built at -O0,
+                // and about 500 of 256 KiB under JSPI, counting linear
+                // memory only: its engine stacks are V8's, which may
+                // count against the isolate too, unmeasured on Workers. Said so before the
+                // abort, which Rust's own message does not.)
+                eprintln!(
+                    "quarz: out of memory for a task's stack ({} KiB for {what}, wasm); aborting",
+                    len / 1024
+                );
+                // What the program printed, as before the other aborts
+                // (#1719; writing it out allocates nothing).
+                crate::interp::flush_registered_output();
+                std::process::abort();
+            };
+            Raw { ptr, len }
+        }
+
+        pub(super) fn start(&self) -> usize {
+            self.ptr.as_ptr() as usize
+        }
+
+        #[cfg_attr(not(feature = "jspi"), allow(dead_code))]
+        pub(super) fn len(&self) -> usize {
+            self.len
+        }
+    }
+
+    impl Drop for Raw {
+        fn drop(&mut self) {
+            // SAFETY: allocated by `Raw::new` with this layout, freed once.
+            unsafe {
+                std::alloc::dealloc(
+                    self.ptr.as_ptr(),
+                    std::alloc::Layout::from_size_align_unchecked(self.len, Self::ALIGN),
+                )
+            }
+        }
+    }
+
+    /// The shadow-stack area for a requested native stack size: the
+    /// native sizes (16 MiB per task, 256 MiB for a program's main task)
+    /// scaled down, within [64 KiB, 1.5 MiB]. The upper bound keeps the
+    /// main task's `SystemStackError` before the engine's stack trap on
+    /// Node and workerd for every frame shape measured, with 27% of the
+    /// engine stack spare for the worst (#1695: 2.07 MiB was the largest
+    /// that still came first). The same under JSPI, whose engine stacks
+    /// are V8's too.
+    pub fn area_size(stack_size: usize) -> usize {
+        (stack_size / 64).clamp(64 * 1024, 1536 * 1024)
+    }
+
+    /// The bytes at the bottom of each task's area. Its frames stay a
+    /// quarter of the area above them (`bounds`, which `stack_exhausted`
+    /// compares), but a native that recurses without that check could
+    /// pass them: linear memory has no guard page, and what lies below
+    /// the area is the task's Asyncify buffer (unused while it runs) or,
+    /// under JSPI, the heap. Overwritten bytes end the process at the next
+    /// switch, rather than leaving the heap silently corrupted. (A
+    /// detection after the fact, of a write that reached the canary, not
+    /// of one that skipped over it.)
+    pub(super) const CANARY: [u8; 64] = [0xA5; 64];
+
+    pub(super) fn check_canary(area: usize) {
+        // SAFETY: the first bytes were written with the canary when the
+        // area was made (and only ever overwritten since), within it.
+        let head = unsafe { std::slice::from_raw_parts(area as *const u8, CANARY.len()) };
+        if head != CANARY {
+            eprintln!("quarz: a task overflowed its stack area (wasm); aborting");
+            // (After the message: the overflow may have reached the heap
+            // the output lives in.)
+            crate::interp::flush_registered_output();
+            std::process::abort();
+        }
+    }
+
+    /// The stack limit and range of a task whose body's first frame has a
+    /// local at `base`, in an area for `stack_size` (`area_size`): a
+    /// quarter of the area is the margin below the limit.
+    pub fn bounds(base: usize, stack_size: usize) -> (usize, (usize, usize)) {
+        let area = area_size(stack_size);
+        let limit = base.saturating_sub(area - area / 4);
+        (limit, (base.saturating_sub(area), base + 4096))
+    }
+}
+
+#[cfg(all(target_family = "wasm", not(feature = "jspi")))]
 mod wasm {
     //! Asyncify (Binaryen's `--asyncify` pass, run on the linked module):
     //! - a suspension calls `asyncify.start_unwind`: every instrumented
@@ -104,10 +256,9 @@ mod wasm {
     //!   restores its locals and goes back into the call it was in, down to
     //!   the suspension, which stops the rewind and returns.
     //!
-    //! The shadow stack (`__stack_pointer`, in linear memory) is not a
-    //! local: each task has an area of its own, and a resume sets the
-    //! pointer to the task's (`wasm_sp.s`: Rust's `asm!` is unstable on
-    //! wasm32, `asm_experimental_arch`).
+    //! The shadow stack is switched as `wasm_area` says.
+    pub use super::wasm_area::bounds;
+    use super::wasm_area::{area_size, check_canary, quarz_sp_get, quarz_sp_set, Raw, CANARY};
     use super::Resumed;
 
     #[link(wasm_import_module = "asyncify")]
@@ -121,11 +272,6 @@ mod wasm {
         #[link_name = "stop_rewind"]
         fn asyncify_stop_rewind();
     }
-    unsafe extern "C" {
-        fn quarz_sp_get() -> usize;
-        fn quarz_sp_set(sp: usize);
-    }
-
     const NORMAL: u8 = 0;
     const UNWINDING: u8 = 1;
     const REWINDING: u8 = 2;
@@ -169,70 +315,6 @@ mod wasm {
 
     type Body<R> = Box<dyn FnOnce(&Suspender, ()) -> R>;
 
-    /// Memory that nothing reads before writing it, allocated without
-    /// being cleared (#1713): a task's Asyncify buffer (Asyncify writes
-    /// the saved locals when it unwinds, before the rewind reads them,
-    /// between `current` and `end`) and, right after it, its shadow-stack
-    /// area (a stack, which no Rust code reads but for the canary at its
-    /// low end, written at once; what the task's compiled frames may copy
-    /// unwritten is some byte of linear memory, as a reused native
-    /// stack's is). Clearing them touched every page, about 520 KB
-    /// resident a task.
-    ///
-    /// The buffer comes first (#1734): Asyncify checks its end only when
-    /// the unwind stops, after writing past it, so an unwind that
-    /// overruns writes into the task's own area (its canary, then the
-    /// low quarter its frames leave unused) before any other allocation,
-    /// and `quarz_coro_switch` ends the process before the stop.
-    struct Raw {
-        ptr: std::ptr::NonNull<u8>,
-        len: usize,
-    }
-
-    impl Raw {
-        /// Aligned for the stack (16 bytes, the stack pointer's).
-        const ALIGN: usize = 16;
-
-        fn new(len: usize) -> Self {
-            let layout = std::alloc::Layout::from_size_align(len, Self::ALIGN)
-                .expect("a task's area is a valid layout");
-            assert!(len > 0);
-            // SAFETY: the layout's size is not zero.
-            let ptr = unsafe { std::alloc::alloc(layout) };
-            let Some(ptr) = std::ptr::NonNull::new(ptr) else {
-                // (Out of linear memory: a Worker's isolate has 128 MB,
-                // about 380 parked tasks of 328 KiB each, #1727; about
-                // 250 of 512 KiB in a module built at -O0. Said so
-                // before the abort, which Rust's own message does not.)
-                eprintln!(
-                    "quarz: out of memory for a task's stack ({} KiB for its stack area and its switching buffer, wasm); aborting",
-                    len / 1024
-                );
-                // What the program printed, as before the other aborts
-                // (#1719; writing it out allocates nothing).
-                crate::interp::flush_registered_output();
-                std::process::abort();
-            };
-            Raw { ptr, len }
-        }
-
-        fn start(&self) -> usize {
-            self.ptr.as_ptr() as usize
-        }
-    }
-
-    impl Drop for Raw {
-        fn drop(&mut self) {
-            // SAFETY: allocated by `Raw::new` with this layout, freed once.
-            unsafe {
-                std::alloc::dealloc(
-                    self.ptr.as_ptr(),
-                    std::alloc::Layout::from_size_align_unchecked(self.len, Self::ALIGN),
-                )
-            }
-        }
-    }
-
     struct Inner<R> {
         data: Box<Data>,
         /// The Asyncify buffer (`buf` bytes), then the shadow-stack area
@@ -254,17 +336,6 @@ mod wasm {
 
     /// A task's coroutine, on a shadow-stack area of its own.
     pub struct Coro<R>(Box<Inner<R>>);
-
-    /// The shadow-stack area for a requested native stack size: the
-    /// native sizes (16 MiB per task, 256 MiB for a program's main task)
-    /// scaled down, within [64 KiB, 1.5 MiB]. The upper bound keeps the
-    /// main task's `SystemStackError` before the engine's stack trap on
-    /// Node and workerd for every frame shape measured, with 27% of the
-    /// engine stack spare for the worst (#1695: 2.07 MiB was the largest
-    /// that still came first).
-    pub fn area_size(stack_size: usize) -> usize {
-        (stack_size / 64).clamp(64 * 1024, 1536 * 1024)
-    }
 
     /// Whether the program's frames are known to fit a 9/32 buffer: set
     /// by a module built at -O1 or above (bit 1 of `qz_main`'s flags) and
@@ -326,7 +397,7 @@ mod wasm {
             });
             let data_ptr: *mut Data = &mut *data;
             // The saved locals of the task's wasm frames, then the area.
-            let mem = Raw::new(buf + half);
+            let mem = Raw::new(buf + half, "its stack area and its switching buffer");
             // SAFETY: the area holds more than the canary (64 KiB at least).
             unsafe {
                 std::ptr::copy_nonoverlapping(
@@ -395,30 +466,6 @@ mod wasm {
                 quarz_sp_set(outer_sp);
                 r
             }
-        }
-    }
-
-    /// The bytes at the bottom of each task's area. Its frames stay a
-    /// quarter of the area above them (`bounds`, which `stack_exhausted`
-    /// compares), but a native that recurses without that check could
-    /// pass them: linear memory has no guard page, and what lies below
-    /// the area is the task's Asyncify buffer (unused while it runs),
-    /// then the heap. Overwritten bytes end the process at the next
-    /// switch, rather than leaving the heap silently corrupted. (A
-    /// detection after the fact, of a write that reached the canary, not
-    /// of one that skipped over it.)
-    const CANARY: [u8; 64] = [0xA5; 64];
-
-    fn check_canary(area: usize) {
-        // SAFETY: the first bytes were written with the canary when the
-        // area was made (and only ever overwritten since), within it.
-        let head = unsafe { std::slice::from_raw_parts(area as *const u8, CANARY.len()) };
-        if head != CANARY {
-            eprintln!("quarz: a task overflowed its stack area (wasm); aborting");
-            // (After the message: the overflow may have reached the heap
-            // the output lives in.)
-            crate::interp::flush_registered_output();
-            std::process::abort();
         }
     }
 
@@ -513,14 +560,202 @@ mod wasm {
             asyncify_start_unwind(data);
         }
     }
+}
 
-    /// The stack limit and range of a task whose body's first frame has a
-    /// local at `base`, in an area for `stack_size` (`area_size`): a
-    /// quarter of the area is the margin below the limit.
-    pub fn bounds(base: usize, stack_size: usize) -> (usize, (usize, usize)) {
-        let area = area_size(stack_size);
-        let limit = base.saturating_sub(area - area / 4);
-        (limit, (base.saturating_sub(area), base + 4096))
+#[cfg(all(target_family = "wasm", feature = "jspi"))]
+mod jspi {
+    //! JSPI (JavaScript Promise Integration, #1682), for `--js` modules:
+    //! the engine keeps each task's wasm frames on a stack of its own, and
+    //! a switch is a call of one of three imports the glue makes
+    //! `WebAssembly.Suspending` (`quarz_jspi`, in quarz-aot's `glue.mjs`):
+    //! - `start(id, f)` runs a task's entry, through `quarz_jspi_entry`
+    //!   which the glue calls through `WebAssembly.promising`, on a new
+    //!   engine stack;
+    //! - `resume(id)` goes back into a suspended task;
+    //! - each returns, to the scheduler, 1 when the task suspended and 0
+    //!   when its body returned;
+    //! - `suspend(id)`, called by the task, settles what its `start` or
+    //!   `resume` waits for with 1, and returns at the next `resume`.
+    //!
+    //! So the scheduler's own engine stack suspends while a task runs: the
+    //! glue calls the run loop's exports (`quarz_start`, `quarz_run`)
+    //! through `promising` too. Nothing is saved into linear memory but
+    //! the shadow stack pointer (`wasm_area`): there is no buffer, and a
+    //! parked task takes its area only.
+    //!
+    //! A JS exception that leaves a task (the `Exit` of `proc_exit`, a
+    //! trap) rejects its `start` or `resume`, and so goes on through the
+    //! scheduler's frames to the glue, as without tasks.
+    pub use super::wasm_area::bounds;
+    use super::wasm_area::{area_size, check_canary, quarz_sp_get, quarz_sp_set, Raw, CANARY};
+    use super::Resumed;
+
+    #[link(wasm_import_module = "quarz_jspi")]
+    unsafe extern "C" {
+        /// Run the task `id`'s entry `f` on a new engine stack: 1 when it
+        /// suspended, 0 when it returned.
+        fn start(id: *mut u8, f: extern "C" fn(*mut u8)) -> i32;
+        /// Go back into the suspended task `id`: as `start`.
+        fn resume(id: *mut u8) -> i32;
+        /// Suspend the running task `id` until its next `resume`.
+        #[link_name = "suspend"]
+        fn suspend_import(id: *mut u8);
+        /// Forget the suspended task `id`, never resumed: its engine stack
+        /// is the garbage collector's.
+        fn release(id: *mut u8);
+    }
+
+    /// The shadow stack pointer at the last suspension. Sound without
+    /// synchronization for the reason the Asyncify back end's statics
+    /// are: one thread runs the module.
+    static mut SUSPENDED_SP: usize = 0;
+
+    /// What a running task suspends through: its coroutine's id (the
+    /// address of its `Inner`).
+    pub struct Suspender {
+        id: *mut u8,
+    }
+
+    type Body<R> = Box<dyn FnOnce(&Suspender, ()) -> R>;
+
+    struct Inner<R> {
+        /// The shadow-stack area.
+        area: Raw,
+        /// The shadow stack pointer where the task suspended.
+        sp: usize,
+        started: bool,
+        /// Its body returned: it is never resumed again.
+        done: bool,
+        /// Its call depth where it suspended (`super::Depth`).
+        depth: u32,
+        body: Option<Body<R>>,
+        result: Option<R>,
+        suspender: Suspender,
+    }
+
+    /// A task's coroutine, on a shadow-stack area and an engine stack of
+    /// its own.
+    pub struct Coro<R>(Box<Inner<R>>);
+
+    /// A no-op here: there is no buffer to size (the Asyncify back end's
+    /// `set_compact_frames`).
+    pub fn set_compact_frames(_on: bool) {}
+
+    impl<R: 'static> Coro<R> {
+        /// A coroutine running `body` on a new shadow-stack area for a
+        /// requested stack of `stack_size` bytes (`area_size`), from its
+        /// first resume.
+        pub fn new(stack_size: usize, body: impl FnOnce(&Suspender, ()) -> R + 'static) -> Self {
+            let area = Raw::new(area_size(stack_size), "its stack area");
+            // SAFETY: the area holds more than the canary (64 KiB at least).
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    CANARY.as_ptr(),
+                    area.start() as *mut u8,
+                    CANARY.len(),
+                )
+            };
+            let mut inner = Box::new(Inner {
+                area,
+                sp: 0,
+                started: false,
+                done: false,
+                depth: 0,
+                body: Some(Box::new(body)),
+                result: None,
+                suspender: Suspender {
+                    id: std::ptr::null_mut(),
+                },
+            });
+            inner.suspender.id = (&mut *inner) as *mut Inner<R> as *mut u8;
+            Coro(inner)
+        }
+
+        /// Its call depth where it suspended, and the place to keep it.
+        pub(super) fn depth_mut(&mut self) -> &mut u32 {
+            &mut self.0.depth
+        }
+
+        /// Leave a suspended coroutine as it is: its area is not freed and
+        /// its engine stack stays suspended in the glue.
+        pub fn forget(self) {
+            std::mem::forget(self);
+        }
+
+        pub(super) fn switch(&mut self) -> Resumed<R> {
+            let inner: *mut Inner<R> = &mut *self.0;
+            // SAFETY: `inner` is this coroutine's, alive for the call; the
+            // body runs on its own engine stack and the task's area, and
+            // the import returns when it suspends or returns.
+            unsafe {
+                let outer_sp = quarz_sp_get();
+                let i = &mut *inner;
+                assert!(!i.done, "a finished coroutine resumed");
+                let suspended = if !i.started {
+                    i.started = true;
+                    quarz_sp_set((i.area.start() + i.area.len()) & !15);
+                    start(inner as *mut u8, entry::<R>)
+                } else {
+                    quarz_sp_set(i.sp);
+                    resume(inner as *mut u8)
+                };
+                let i = &mut *inner;
+                check_canary(i.area.start());
+                let r = if suspended != 0 {
+                    i.sp = SUSPENDED_SP;
+                    Resumed::Yield
+                } else {
+                    i.done = true;
+                    Resumed::Return(i.result.take().expect("a task's body returned no result"))
+                };
+                quarz_sp_set(outer_sp);
+                r
+            }
+        }
+    }
+
+    impl<R> Drop for Inner<R> {
+        fn drop(&mut self) {
+            // A suspended task dropped (not forgotten): the glue lets go
+            // of its engine stack. Its values are not dropped, as under
+            // Asyncify: wasm has no unwinding.
+            if self.started && !self.done {
+                // SAFETY: the id is this task's, which the glue still
+                // holds (it is suspended).
+                unsafe { release(self.suspender.id) };
+            }
+        }
+    }
+
+    /// The task's entry, on its own engine stack.
+    extern "C" fn entry<R>(inner: *mut u8) {
+        let inner = inner as *mut Inner<R>;
+        // SAFETY: `inner` is the coroutine `switch` started, alive until
+        // its body returns (the scheduler holds it).
+        unsafe {
+            let body = (*inner).body.take().expect("a task's body runs once");
+            let r = body(&(*inner).suspender, ());
+            (*inner).result = Some(r);
+        }
+    }
+
+    /// The export the glue runs a task's entry through, under
+    /// `WebAssembly.promising` (`start`).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn quarz_jspi_entry(inner: *mut u8, f: extern "C" fn(*mut u8)) {
+        f(inner);
+    }
+
+    /// Suspend the task `s` belongs to, from inside it.
+    ///
+    /// # Safety
+    /// `s` is the running task's suspender.
+    pub(super) unsafe fn suspend(s: *const Suspender) {
+        // SAFETY: as the caller says; one thread runs the module.
+        unsafe {
+            SUSPENDED_SP = quarz_sp_get();
+            suspend_import((*s).id);
+        }
     }
 }
 
@@ -655,7 +890,11 @@ pub fn suspend_raw() {
     unsafe {
         native::suspend(yielder)
     };
-    #[cfg(target_family = "wasm")]
+    #[cfg(all(target_family = "wasm", feature = "jspi"))]
+    unsafe {
+        jspi::suspend(yielder)
+    };
+    #[cfg(all(target_family = "wasm", not(feature = "jspi")))]
     unsafe {
         wasm::suspend(yielder)
     };

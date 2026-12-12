@@ -1,5 +1,5 @@
 // On wasm targets, the shadow stack pointer's accessors that coro.rs's
-// Asyncify back end calls (`src/wasm_sp.s`); nothing elsewhere. The
+// wasm back ends (Asyncify and JSPI) call (`src/wasm_sp.s`); nothing elsewhere. The
 // assembler is the one `CC_<target>` names, else wasi-sdk's under
 // `WASI_SDK_PATH`.
 fn main() {

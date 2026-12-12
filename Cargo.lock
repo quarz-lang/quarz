@@ -1070,6 +1070,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "quarz-vm-jspi"
+version = "0.0.1"
+dependencies = [
+ "quarz-vm",
+]
+
+[[package]]
 name = "quarz-wasm-harness"
 version = "0.0.1"
 dependencies = [
