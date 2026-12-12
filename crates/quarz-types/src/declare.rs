@@ -5699,8 +5699,10 @@ impl<'ast> Declarer<'ast> {
                                         !bare(&l) && w.self_occurs_contravariantly(&l, 0)
                                     })
                             });
-                        if bad {
-                            where_.push(format!("`{}#{}`", k.name, mi.name));
+                        let shown = format!("`{}#{}`", k.name, mi.name);
+                        // (Once per name: overloads share it.)
+                        if bad && !where_.contains(&shown) {
+                            where_.push(shown);
                         }
                     }
                 }

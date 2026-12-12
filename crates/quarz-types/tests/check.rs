@@ -7655,6 +7655,11 @@ fn self_occurs_only_covariantly_matrix() {
         "`attr_writer :peer`: the field's type has `Self`",
     );
     ok("class Foo\n  var @peer: Self? = nil\n  attr_reader :peer\n  def initialize; end\nend\n");
+    // An `@x` parameter typed from such a field takes the field's type in.
+    err(
+        "class Foo\n  var @peer: Self? = nil\n  def initialize; end\n  def link(@peer)\n  end\nend\n",
+        param,
+    );
     // `Self` given to a superclass or an included module reaches their
     // methods with the argument substituted (#1765): refused where it
     // lands where a value goes in, through a further ancestor too.
@@ -7674,6 +7679,14 @@ fn self_occurs_only_covariantly_matrix() {
     err(
         "module M[T]\n  def make -> Hash[T, Int] = {}\nend\nclass Foo\n  include M[Self]\n  def initialize; end\nend\n",
         "`Self` in `M[Self]` reaches where `M#make` takes a value in",
+    );
+    // Each method once (an overloaded `clamp` too).
+    let errors = diagnostics("class Foo\n  include Comparable[Self]\n  def initialize; end\n  def <=>(o: Foo) -> Int = 0\nend\n");
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.contains("`Comparable#between?`, `Comparable#clamp` takes a value in")),
+        "{errors:?}"
     );
     // Where it only comes out, fine; and the class itself is fine.
     ok("module M[T]\n  abstract def make -> T\nend\nclass Foo\n  include M[Self]\n  def initialize; end\n  def make -> Self = self\nend\n");
