@@ -63,14 +63,15 @@ class HTTP::Server   # (its requests and responses are its own types)
     params: Hash[String, String],   # path parameters the router bound (§6); empty otherwise
     proxies: Proxies,               # the server's trusted proxies
     trusted: Bool,                  # whether the peer is one
-    tls: Bool                       # whether the connection is TLS (the server's `tls:`)
+    tls: Bool,                      # whether the connection is TLS (the server's `tls:`)
+    client_ip: String? = nil        # the client's address, set by a host that knows it (Behind a proxy)
   )
     def host -> String?                              # an absolute-form target's authority, else the Host header
     def content_length -> Int?
     def query_params -> Hash[String, Array[String]]  # decoded; a key may repeat
     def form_params -> Hash[String, Array[String]]   # application/x-www-form-urlencoded body
     def scheme -> String                             # "https" over tls:, else "http"; X-Forwarded-Proto's last value from a trusted proxy
-    def remote_ip -> String?                         # remote_address.host, or X-Forwarded-For's client from a trusted proxy
+    def remote_ip -> String?                         # client_ip; else remote_address.host, or X-Forwarded-For's client from a trusted proxy
     def keep_alive? -> Bool
   end
 end
@@ -208,7 +209,7 @@ A server on a UNIX socket (`Server.unix`) has no peer addresses: `remote_address
 
 ### Behind a proxy
 
-With `trusted_proxies: ["127.0.0.1", "::1"]` (addresses, or networks as `"10.0.0.0/8"`), a request from one of them has its `scheme` taken from the last value of `X-Forwarded-Proto` (the one the nearest proxy wrote; a proxy that appends leaves the client's own values before it) and its `remote_ip` from `X-Forwarded-For`: the values of every such header joined in order, read from the right, skipping the trusted proxies; the first other address is the client. When there is none (no header, a malformed one, or every address trusted), `remote_ip` is the peer's address. From any other peer, the headers are ignored. `Host` is passed on as received: the proxy sets it. A request whose target is in absolute form (`GET http://example.com/a HTTP/1.1`, as a client talking to a proxy sends) has as its `host` the target's authority, as written there (port included when given), and not its `Host` header, which `headers` still gives: RFC 9112 §3.2.2 has an origin server use the target's host information and ignore `Host`. Nothing more is refused for it: the `Host` rules above still apply.
+With `trusted_proxies: ["127.0.0.1", "::1"]` (addresses, or networks as `"10.0.0.0/8"`), a request from one of them has its `scheme` taken from the last value of `X-Forwarded-Proto` (the one the nearest proxy wrote; a proxy that appends leaves the client's own values before it) and its `remote_ip` from `X-Forwarded-For`: the values of every such header joined in order, read from the right, skipping the trusted proxies; the first other address is the client. When there is none (no header, a malformed one, or every address trusted), `remote_ip` is the peer's address. From any other peer, the headers are ignored. A request that a host in front of the program made, which knows the client's address better than any header (Cloudflare Workers, through the `cloudflare` cog, from `CF-Connecting-IP`), carries it as `client_ip`, which `remote_ip` returns before anything else; `HTTP::Server` never sets it (#1681). `Host` is passed on as received: the proxy sets it. A request whose target is in absolute form (`GET http://example.com/a HTTP/1.1`, as a client talking to a proxy sends) has as its `host` the target's authority, as written there (port included when given), and not its `Host` header, which `headers` still gives: RFC 9112 §3.2.2 has an origin server use the target's host information and ignore `Host`. Nothing more is refused for it: the `Host` rules above still apply.
 
 ### Shutdown and signals
 
@@ -308,6 +309,7 @@ module HTTP
       def self.stream(method: String, url, headers = Headers.empty,
                       &write: shareable (BodyWriter) -> Void) -> Request   # sent chunked
       def header(name: String, value: String) -> Request
+      def redirected(status: Int, location: String) -> Request   # the request a redirect leads to (Redirects), or RedirectError
       def with(*, method:, url:, headers:, body:) -> Request   # written by hand: through `new`'s checks
     end
 
@@ -349,7 +351,7 @@ What the client adds to a request: `Host` (from the URL; a request's own is repl
 
   Its limits: a network-specific NAT64 prefix cannot be known; a private service at a global address (the machine's own public one) passes; through a proxy, only the proxy's address is checked, and it must pass too.
 
-**Redirects** (Go's rules). Up to `max_redirects`: 301, 302 and 303 are followed with `GET` and no body (a `HEAD` stays `HEAD`), 307 and 308 with the same method and body (a `Stream` body cannot be sent again: `RedirectError`). `Location` is resolved against the request's URL (`URI#resolve`). When a redirect leaves the origin (`URI#origin`: scheme, host and port), `Authorization`, `Cookie` and `Proxy-Authorization` are dropped. A redirect's body is drained (or its connection closed) before the next request. More than `max_redirects` is `TooManyRedirects`. A signed request should set `max_redirects: 0` and sign again: the client cannot.
+**Redirects** (Go's rules). Up to `max_redirects`: 301, 302 and 303 are followed with `GET` and no body (a `HEAD` stays `HEAD`), 307 and 308 with the same method and body (a `Stream` body cannot be sent again: `RedirectError`). `Location` is resolved against the request's URL (`URI#resolve`). When a redirect leaves the origin (`URI#origin`: scheme, host and port), `Authorization`, `Cookie` and `Proxy-Authorization` are dropped. A redirect's body is drained (or its connection closed) before the next request. More than `max_redirects` is `TooManyRedirects`. A signed request should set `max_redirects: 0` and sign again: the client cannot. The step is `Request#redirected(status, location)`, public so that another transport (the `cloudflare` cog's `fetch`) follows redirects by the same rules; it raises `RedirectError` for a `Location` that is not an `http` or `https` URL, as the client does.
 
 **Errors.** `HTTP::Client::Error < StandardError` (not `HTTP::Error`, whose status is for a server to answer with): `ConnectError` (the name has no address, refused, unreachable, the TLS handshake, the connection failing under a request; the message carries the cause's), `ForbiddenAddress` (`allow_address` refused every address), `TimeoutError` (`Task::Timeout` of `timeout`, `connect_timeout`, `read_timeout` and `write_timeout`), `ProtocolError` (a bad status line, header or framing, headers over `max_header_bytes`, a connection closed without a response), `ResponseTooLarge`, `RedirectError`, `TooManyRedirects`, `ProxyError` (`status`), `StatusError`. An exception is Shareable and a response's body is not, so `StatusError` carries the response's `status`, `headers`, `url` and its `body` as `Bytes` (read by `ensure_success`, nil when it could not be; the message names the status and the URL, never the body), and `TooManyRedirects` the last redirect's `status`, `headers` and `url`.
 

@@ -199,6 +199,38 @@ class HttpClientTest < Test::Case
     end
   end
 
+  # The redirect step itself, which the client follows and another
+  # transport may call (#1681).
+  def test_redirected
+    post = HTTP::Client::Request.post("https://a.example/x/y?q=1", body: "data", content_type: "text/plain",
+                                      headers: {"Authorization" => "Bearer t", "Cookie" => "c=1"})
+    # 303: a GET with no body, its framing dropped; the Location resolved,
+    # its fragment dropped; the same origin keeps the credentials.
+    r = post.redirected(303, "../z?w=2#frag")
+    assert_equal("GET", r.method)
+    assert_equal("https://a.example/z?w=2", r.url.to_s)
+    assert_true(r.body.is_a?(HTTP::Content::Empty))
+    assert_nil(r.headers["content-type"])
+    assert_equal("Bearer t", r.headers["authorization"])
+    # A HEAD stays a HEAD.
+    assert_equal("HEAD", HTTP::Client::Request.head("https://a.example/").redirected(301, "/b").method)
+    # 307 and 308: the same method and body; leaving the origin drops
+    # Authorization and Cookie.
+    r = post.redirected(307, "http://b.example/")
+    assert_equal("POST", r.method)
+    assert_equal("text/plain", r.headers["content-type"])
+    assert_nil(r.headers["authorization"])
+    assert_nil(r.headers["cookie"])
+    stream = HTTP::Client::Request.stream("POST", "https://a.example/") { |w| w.write("x") }
+    assert_raise(HTTP::Client::RedirectError) { stream.redirected(308, "/b"); nil }
+    assert_equal("GET", stream.redirected(302, "/b").method)
+    # A Location that is not http or https with a host.
+    e = assert_raise(HTTP::Client::RedirectError) { post.redirected(302, "ftp://c.example/"); nil }
+    assert_true(e.message.start_with?("cannot follow Location \"ftp://c.example/\""))
+    # A status that is not a redirect.
+    assert_raise(ArgumentError) { post.redirected(200, "/b"); nil }
+  end
+
   def test_cross_origin_redirects_drop_credentials
     serving do |a|
       serving do |b|
