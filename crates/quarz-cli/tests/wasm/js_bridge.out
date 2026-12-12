@@ -1,0 +1,65 @@
+#<JS::Value object #1>
+7.5
+number
+true
+true
+object
+true
+hé
+42
+true
+[1,"two",null,true,2.5,{"0":1,"1":2}]
+"q\""
+6
+two
+true
+true
+{"a":1,"__proto__":"x"}
+true
+false
+true
+2
+true
+false
+12
+0
+true
+false
+false
+true
+"x"
+-0
+null
+true
+false
+true
+true
+math
+true
+true
+false
+TypeError
+true
+false
+SyntaxError
+not a number: a JS string
+not a safe integer: 1.5
+9007199254740992 is not a safe integer, which a JS number holds exactly
+true
+JSON.stringify gives no text for a JS undefined
+TypeError
+TypeError
+5
+no
+RangeError
+7
+timer
+10
+20
+30
+timed out
+timed out
+still fine
+true
+3
+done

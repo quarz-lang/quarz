@@ -1,0 +1,166 @@
+# The JS bridge (`require "js"`, #1681) in a `--js` module, under Node:
+# tools/wasm-build-smoke.sh runs it with `--js` only.
+require "js"
+
+# A value's handle is released with its last reference (its class's
+# `deinitialize`): a thousand values made and dropped leave the table
+# as it was, its first index given again.
+1000.times { JS.global.get("Math").get("PI") }
+first = JS.global
+puts first.inspect                                  # #<JS::Value object #1>
+
+g = JS.global
+math = g.get("Math")
+puts math.call("max", 3, 7.5, -1).as_float          # 7.5
+puts math.get("PI").typeof                          # number
+puts JS.undefined.undefined?                        # true
+puts JS.null.null?, JS.null.typeof                  # true object
+puts g.get("nope").undefined?                       # true
+
+# Conversions in and out.
+puts JS.parse("\"h\\u00e9\"").as_string             # hé
+puts JS.parse("42").as_int                          # 42
+puts JS.parse("true").as_bool                       # true
+arr = JS.array([1, "two", nil, true, 2.5, b"\x01\x02"])
+puts JS.stringify(arr)                              # [1,"two",null,true,2.5,{"0":1,"1":2}]
+puts JS.stringify("q\"")                            # "q\""
+puts arr.get("length").as_int                       # 6
+puts arr[1].as_string                               # two
+puts arr[9].undefined?                              # true
+puts arr[5].as_bytes == b"\x01\x02"                 # true
+obj = JS.object({ "a" => 1, "__proto__" => "x" })
+puts JS.stringify(obj)                              # {"a":1,"__proto__":"x"}
+puts obj.has?("a"), obj.has?("b"), obj.has?("toString")  # true false true
+obj.set("b", JS.array([]))
+puts obj.get("b").call("concat", 1, 2).get("length").as_int  # 2
+puts obj.delete("a"), obj.has?("a")                 # true false
+
+# Calls of the value, and `new`.
+puts g.get("String").invoke(12).as_string           # 12
+date = g.get("Date").construct(0)
+puts date.call("getTime").as_int                    # 0
+puts date.instance_of?(g.get("Date"))               # true
+puts arr.instance_of?(g.get("Date"))                # false
+puts date.to_s.empty?                               # false
+puts date.inspect.start_with?("#<JS::Value object #")  # true
+puts JS.parse("\"x\"").inspect, JS.parse("-0").inspect, JS.null.inspect  # "x" -0 null
+
+# Equality and hashing (Object.is).
+puts g.get("NaN") == g.get("NaN")                   # true
+puts JS.parse("0") == JS.parse("-0")                # false
+puts g.get("Math") == math                          # true
+puts g.get("Math").hash == math.hash                # true
+h = { math => "math" }
+puts h[g.get("Math")]                               # math
+puts JS.parse("\"k\"") == JS.parse("\"k\""), JS.parse("\"k\"").hash == JS.parse("\"k\"").hash  # true true
+puts math == (1 > 0 ? "Math" : math)                # false
+
+# Errors.
+begin
+  g.call("nonexistent")
+rescue JS::Error => e
+  puts e.js_name                                    # TypeError
+  if v = e.value
+    puts v.instance_of?(g.get("TypeError"))         # true
+  end
+  puts e.js_stack.nil?                              # false
+end
+begin
+  JS.parse("{bad")
+rescue JS::Error => e
+  puts e.js_name                                    # SyntaxError
+end
+begin
+  g.get("Symbol").invoke("s").call("toString").as_int
+rescue TypeError => e
+  puts e.message                                    # not a number: a JS string
+end
+begin
+  JS.parse("1.5").as_int
+rescue RangeError => e
+  puts e.message                                    # not a safe integer: 1.5
+end
+begin
+  JS.array([9007199254740992])
+rescue RangeError => e
+  puts e.message
+end
+begin
+  JS.parse("\"\\ud800\"").as_string
+rescue JS::Error => e
+  puts e.message.start_with?("not valid Unicode")   # true
+end
+begin
+  JS.stringify(JS.undefined)
+rescue TypeError => e
+  puts e.message                                    # JSON.stringify gives no text for a JS undefined
+end
+begin
+  JS.parse("null").get("x")
+rescue JS::Error => e
+  puts e.js_name                                    # TypeError
+end
+thrown = JS.parse("[1]").get("map")
+begin
+  thrown.invoke
+rescue JS::Error => e
+  puts e.js_name                                    # TypeError
+end
+
+# Awaiting: fulfilled, rejected, a value that is no promise.
+promise = g.get("Promise")
+puts promise.call("resolve", 5).await.as_int        # 5
+begin
+  promise.call("reject", g.get("RangeError").construct("no")).await
+rescue JS::Error => e
+  puts e.message, e.js_name                         # no RangeError
+end
+puts JS.parse("7").await.as_int                     # 7
+
+# Promises settled by JS's timers, awaited by tasks at once: each task
+# goes on when its own settles.
+after = g.get("Function").construct("ms", "v", "return new Promise((r) => setTimeout(() => r(v), ms))")
+puts after.invoke(5, "timer").await.as_string       # timer
+order = Channel[Int].new(3)
+waiting = [30, 10, 20].map { |ms| Task.spawn { order.send(after.invoke(ms, ms).await.as_int) } }
+3.times { puts order.receive }                      # 10 20 30
+waiting.each(&:await)
+
+# A task cancelled while it awaits stops waiting; the promise goes on
+# in JS, and what it settles with later is let go.
+begin
+  Task.timeout(5.milliseconds) { after.invoke(20, "late").await }
+rescue Task::Timeout
+  puts "timed out"
+end
+never = g.get("Function").construct("return new Promise(() => {})").invoke
+begin
+  Task.timeout(5.milliseconds) { never.await }
+rescue Task::Timeout
+  puts "timed out"
+end
+Task.sleep(40.milliseconds)
+puts after.invoke(0, "still fine").await.as_string  # still fine
+
+# A busy task does not keep a settlement out: the run loop hands JS a
+# turn after a run of turns.
+settled = Atom.new(false)
+busy = Task.spawn do
+  after.invoke(0, nil).await
+  settled.set(true)
+end
+turns = 0
+while !settled.get && turns < 100_000
+  Task.yield
+  turns += 1
+end
+puts settled.get                                    # true
+busy.await
+
+# A value given to a task (it is Shareable), used there across a switch.
+abs = Task.spawn do
+  Task.sleep(1.milliseconds)
+  math.call("abs", -3).as_int
+end
+puts abs.await                                      # 3
+puts "done"

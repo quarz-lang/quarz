@@ -769,6 +769,8 @@ pub struct ExcClasses {
     pub tls_error: ClassId,
     pub tls_certificate_error: ClassId,
     pub crypto_error: ClassId,
+    /// `JS::Error` (`ClassId::MAX` when `js` is not required).
+    pub js_error: ClassId,
     /// `Bytes::Secret::WipedError`: a use of a wiped secret.
     pub secret_wiped: ClassId,
     pub eof_error: ClassId,
@@ -818,6 +820,8 @@ pub struct RtClasses {
     pub result_ok: ClassId,
     pub result_err: ClassId,
     pub socket_address: ClassId,
+    /// `JS::Value` (`ClassId::MAX` when `js` is not required).
+    pub js_value: ClassId,
 }
 
 /// The part of the interpreter compiled code reads and writes directly
@@ -1222,6 +1226,12 @@ pub(crate) enum Driven {
     Done(i32),
 }
 
+/// How many turns in a row the driven run loop takes while something
+/// waits on the host before it gives the host a turn (`run_steps`, wasm
+/// targets): the design's 64 (#1681).
+#[cfg(target_family = "wasm")]
+const HOST_TURN_EVERY: u32 = 64;
+
 /// How `Interp::run_steps` stopped.
 pub(crate) enum Step {
     /// The root task ended, or the program: the exit code.
@@ -1392,6 +1402,7 @@ impl Interp {
             tls_error: library_class("TLS::Error"),
             tls_certificate_error: library_class("TLS::CertificateError"),
             crypto_error: library_class("Crypto::Error"),
+            js_error: library_class("JS::Error"),
             secret_wiped: class_by_name("Bytes::Secret::WipedError"),
             eof_error: class_by_name("EOFError"),
             line_too_long: class_by_name("IO::LineTooLong"),
@@ -1428,6 +1439,7 @@ impl Interp {
             result_ok: class_by_name("Result::Ok"),
             result_err: class_by_name("Result::Err"),
             socket_address: library_class("Socket::Address"),
+            js_value: library_class("JS::Value"),
         };
         // Each unit's top-level object, made now if no worker, earlier
         // REPL input or compile-time run made it.
@@ -1990,7 +2002,14 @@ impl Interp {
     /// or, on wasm targets, until nothing is runnable before a timer or a
     /// host operation (`Step::Wait`): the host calls this again then,
     /// rather than the loop blocking (#1679).
+    ///
+    /// After `HOST_TURN_EVERY` turns in one run, it returns as if for a
+    /// timer due now at the first turn something waits on the host
+    /// (`Scheduler::waits_on_host`), so that busy tasks do not keep the
+    /// host from settling what others wait for (#1681).
     pub(crate) fn run_steps(&self, root: &Rc<TaskHandle>, report: bool) -> Step {
+        #[cfg(target_family = "wasm")]
+        let mut turns = 0u32;
         loop {
             let next = self.sched.borrow_mut().next_step();
             match next {
@@ -2000,6 +2019,13 @@ impl Interp {
                     }
                     if root.is_done() {
                         break;
+                    }
+                    #[cfg(target_family = "wasm")]
+                    {
+                        turns += 1;
+                        if turns >= HOST_TURN_EVERY && self.sched.borrow_mut().waits_on_host() {
+                            return Step::Wait(Some(std::time::Duration::ZERO));
+                        }
                     }
                 }
                 sched::Next::Spawn(requests) => self.adopt_tasks(requests),

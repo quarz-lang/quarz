@@ -145,6 +145,308 @@ function sizes(strings, countPtr, sizePtr) {
   return ESUCCESS;
 }
 
+// The bridge to JS (`require "js"`, #1681; `quarz_vm`'s `natives/js.rs`):
+// a table of the JS values the program holds, and the imports
+// (`quarz_js`) that act on them. A handle is an index and its
+// generation, which moves on when the index is released, so that a
+// stale handle is refused rather than read. Each import is wrapped
+// (`guarded`) so that no JS exception crosses a wasm frame: a throw
+// returns `THREW`, with the handle of what was thrown in `out`.
+
+const THREW = 1;
+const STALE = 2;
+const WRONG_TYPE = 3;
+const NOT_UNICODE = 4;
+const NO_TEXT = 5;
+const ABSENT = 6;
+
+/// The values by index, and their generations (index 0 is never used).
+const values = [undefined];
+const generations = [0];
+const freeIndices = [];
+/// Thrown inside an import for a stale handle: `STALE`.
+const staleHandle = Symbol("stale handle");
+const noBytes = new Uint8Array(0);
+/// What the last import left for the module to `take`.
+let pending = noBytes;
+/// The identities `hash` gives objects and symbols, at their first hash
+/// (a symbol's is kept for good: symbols are few).
+const objectIds = new WeakMap();
+const symbolIds = new Map();
+let nextId = 1;
+const utf8 = new TextDecoder();
+const TYPES = ["undefined", "object", "boolean", "number", "bigint", "string", "symbol", "function"];
+
+/// `v` into the table: its index.
+function store(v) {
+  let i = freeIndices.pop();
+  if (i === undefined) {
+    i = values.length;
+    values.push(v);
+    generations.push(1);
+  } else {
+    values[i] = v;
+  }
+  return i;
+}
+
+/// Index `i` let go: its generation moves on.
+function drop(i) {
+  values[i] = undefined;
+  generations[i] = (generations[i] + 1) >>> 0 || 1;
+  freeIndices.push(i);
+}
+
+/// `v` into the table: its handle written at `out`.
+function putValue(out, v) {
+  const i = store(v);
+  const dv = view();
+  dv.setUint32(out, i, true);
+  dv.setUint32(out + 4, generations[i], true);
+}
+
+/// The promises the program awaits that settled, in order, for `drive`
+/// to deliver between two runs of the loop: the host operation each
+/// settles (`quarz_vm`'s `Scheduler::start_host_op`), the value, and
+/// whether it was a rejection. A promise's handlers only queue: nothing
+/// calls into the module from them, so nothing enters it while a run
+/// is suspended in a task's switch.
+let settledPromises = [];
+/// What ends `drive`'s wait for the next turn, while it waits.
+let wakeDriver;
+
+function settlePromise(op, value, rejected) {
+  // (After the end there is nothing to deliver to.)
+  if (instance === undefined) return;
+  settledPromises.push({ op, value, rejected });
+  wakeDriver?.();
+}
+
+/// Deliver the settled promises (`quarz_complete`): the value's index in
+/// the status (`-1 - index` for a rejection). One the runtime refuses,
+/// whose task stopped waiting, is let go here.
+function deliver() {
+  const batch = settledPromises;
+  settledPromises = [];
+  for (const { op, value, rejected } of batch) {
+    const i = store(value);
+    if (instance.exports.quarz_complete(op, rejected ? -1 - i : i, 0, 0) === 0) drop(i);
+  }
+}
+
+/// The value of a handle; `staleHandle` thrown for a released one. (A
+/// wasm `u32` arrives as a signed number: `g >>> 0` is the generation
+/// as the table keeps it.)
+function valueOf(i, g) {
+  if (i === 0 || i >= values.length || generations[i] !== g >>> 0) throw staleHandle;
+  return values[i];
+}
+
+/// A number (a flag, a code, a length) written at `out`.
+function putWord(out, n) {
+  view().setUint32(out, Number(n) >>> 0, true);
+}
+
+const text = (ptr, len) => utf8.decode(new Uint8Array(memory(), ptr, len));
+
+/// The `n` handles at `ptr`, as their values.
+function valuesAt(ptr, n) {
+  const dv = view();
+  const vs = new Array(n);
+  for (let k = 0; k < n; k++) vs[k] = valueOf(dv.getUint32(ptr + 8 * k, true), dv.getUint32(ptr + 8 * k + 4, true));
+  return vs;
+}
+
+/// `s` for the module to `take`: its length at `out`.
+function putText(out, s) {
+  pending = encoder.encode(s);
+  putWord(out, pending.length);
+}
+
+function stringHash(s) {
+  let h = 0x811c9dc5;
+  for (let k = 0; k < s.length; k++) h = Math.imul(h ^ s.charCodeAt(k), 0x01000193);
+  return h >>> 0;
+}
+
+const scratch = new DataView(new ArrayBuffer(8));
+
+/// A hash that agrees with `Object.is`: from the value for a primitive
+/// (`NaN` one value, `+0` and `-0` apart), from an identity for an object
+/// or a symbol.
+function hashOf(v) {
+  switch (typeof v) {
+    case "undefined":
+      return 1;
+    case "boolean":
+      return v ? 3 : 2;
+    case "number":
+      if (Number.isNaN(v)) return 4;
+      scratch.setFloat64(0, v);
+      return (scratch.getUint32(0) ^ scratch.getUint32(4)) >>> 0;
+    case "string":
+      return stringHash(v);
+    case "bigint":
+      return (stringHash(v.toString()) ^ 0x5bd1e995) >>> 0;
+    case "symbol": {
+      let id = symbolIds.get(v);
+      if (id === undefined) symbolIds.set(v, (id = nextId++));
+      return id;
+    }
+    default: {
+      if (v === null) return 5;
+      let id = objectIds.get(v);
+      if (id === undefined) objectIds.set(v, (id = nextId++));
+      return id;
+    }
+  }
+}
+
+/// What `inspect` shows, running no JS: a primitive as itself, anything
+/// else by its kind and index.
+function describe(v, i) {
+  switch (typeof v) {
+    case "string":
+      return JSON.stringify(v);
+    case "number":
+      return Object.is(v, -0) ? "-0" : String(v);
+    case "bigint":
+      return `${v}n`;
+    case "boolean":
+    case "undefined":
+      return String(v);
+    default:
+      return v === null ? "null" : `#<JS::Value ${typeof v} #${i}>`;
+  }
+}
+
+/// An error's text for `JS::Error` (`text`'s modes 4 to 6), never
+/// throwing: `ABSENT` when there is none.
+function errorText(v, mode) {
+  try {
+    if (mode === 4) {
+      const m = v?.message;
+      return (typeof m === "string" ? m : String(v)).toWellFormed();
+    }
+    const t = v?.[mode === 5 ? "name" : "stack"];
+    return typeof t === "string" ? t.toWellFormed() : ABSENT;
+  } catch {
+    return ABSENT;
+  }
+}
+
+/// An import that never lets a JS exception out: `THREW` with the thrown
+/// value's handle at `out` (its last parameter), `STALE` for a released
+/// handle; otherwise what it returns, or 0.
+function guarded(f) {
+  return (...a) => {
+    try {
+      return f(...a) ?? 0;
+    } catch (e) {
+      if (e === staleHandle) return STALE;
+      putValue(a[a.length - 1], e);
+      return THREW;
+    }
+  };
+}
+
+/// The bridge's imports (`quarz_js`).
+function bridge() {
+  const imports = {
+    constant(which, out) {
+      putValue(out, which === 0 ? globalThis : which === 1 ? undefined : null);
+    },
+    number: (n, out) => putValue(out, n),
+    boolean: (b, out) => putValue(out, b !== 0),
+    string: (ptr, len, out) => putValue(out, text(ptr, len)),
+    bytes: (ptr, len, out) => putValue(out, new Uint8Array(memory(), ptr, len).slice()),
+    get: (i, g, ptr, len, out) => putValue(out, valueOf(i, g)[text(ptr, len)]),
+    get_index: (i, g, n, out) => putValue(out, valueOf(i, g)[n]),
+    set(i, g, ptr, len, vi, vg) {
+      valueOf(i, g)[text(ptr, len)] = valueOf(vi, vg);
+    },
+    has: (i, g, ptr, len, out) => putWord(out, text(ptr, len) in valueOf(i, g)),
+    remove: (i, g, ptr, len, out) => putWord(out, delete valueOf(i, g)[text(ptr, len)]),
+    call(i, g, ptr, len, args, argc, out) {
+      const self = valueOf(i, g);
+      putValue(out, Reflect.apply(self[text(ptr, len)], self, valuesAt(args, argc)));
+    },
+    invoke: (i, g, args, argc, out) => putValue(out, Reflect.apply(valueOf(i, g), undefined, valuesAt(args, argc))),
+    construct: (i, g, args, argc, out) => putValue(out, Reflect.construct(valueOf(i, g), valuesAt(args, argc))),
+    type_of: (i, g, out) => putWord(out, TYPES.indexOf(typeof valueOf(i, g))),
+    instance_of: (i, g, ci, cg, out) => putWord(out, valueOf(i, g) instanceof valueOf(ci, cg)),
+    is: (i, g, j, h, out) => putWord(out, Object.is(valueOf(i, g), valueOf(j, h))),
+    hash: (i, g, out) => putWord(out, hashOf(valueOf(i, g))),
+    text(i, g, mode, out) {
+      const v = valueOf(i, g);
+      let s;
+      if (mode === 0) {
+        if (typeof v !== "string") return WRONG_TYPE;
+        s = v;
+      } else if (mode === 1) {
+        s = String(v);
+      } else if (mode === 2) {
+        s = JSON.stringify(v);
+        if (s === undefined) return NO_TEXT;
+      } else if (mode === 3) {
+        s = describe(v, i);
+      } else {
+        s = errorText(v, mode);
+        if (s === ABSENT) return ABSENT;
+      }
+      if (!s.isWellFormed()) return NOT_UNICODE;
+      putText(out, s);
+    },
+    take(ptr) {
+      new Uint8Array(memory()).set(pending, ptr);
+      pending = noBytes;
+    },
+    read_number(i, g, out) {
+      const v = valueOf(i, g);
+      if (typeof v !== "number") return WRONG_TYPE;
+      view().setFloat64(out, v, true);
+    },
+    read_bool(i, g, out) {
+      const v = valueOf(i, g);
+      if (typeof v !== "boolean") return WRONG_TYPE;
+      putWord(out, v);
+    },
+    read_bytes(i, g, out) {
+      const v = valueOf(i, g);
+      let b;
+      if (v instanceof ArrayBuffer) b = new Uint8Array(v);
+      else if (ArrayBuffer.isView(v)) b = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+      else return WRONG_TYPE;
+      pending = b.slice();
+      putWord(out, pending.length);
+    },
+    array: (args, n, out) => putValue(out, valuesAt(args, n)),
+    object(pairs, n, out) {
+      // (`fromEntries` defines each property, so a key `__proto__` is a
+      // property, not the prototype.)
+      const kv = valuesAt(pairs, 2 * n);
+      const entries = [];
+      for (let k = 0; k < n; k++) entries.push([kv[2 * k], kv[2 * k + 1]]);
+      putValue(out, Object.fromEntries(entries));
+    },
+    parse: (ptr, len, out) => putValue(out, JSON.parse(text(ptr, len))),
+    release(i, g) {
+      valueOf(i, g);
+      drop(i);
+    },
+    // (A thenable's `then` runs later, in a job, not inside the import.)
+    await_promise(i, g, op) {
+      Promise.resolve(valueOf(i, g)).then(
+        (v) => settlePromise(op, v, false),
+        (e) => settlePromise(op, e, true),
+      );
+    },
+    generation: (i, out) => putWord(out, generations[i]),
+  };
+  for (const name of Object.keys(imports)) imports[name] = guarded(imports[name]);
+  return imports;
+}
+
 // The WASI calls the runtime makes. Files, directories and sockets are not
 // there (`ENOSYS`, no preopened directory): `File` and `Dir` raise
 // `SystemCallError`, as on Workers (#1676).
@@ -223,38 +525,90 @@ function finish(code) {
   instance = undefined;
   tasks.clear();
   taskEntry = run = begin = undefined;
+  values.length = generations.length = 1;
+  freeIndices.length = 0;
+  pending = noBytes;
+  settledPromises = [];
+  wakeDriver = undefined;
   if (nodeProcess) nodeProcess.exitCode = code;
   settle(code);
 }
 
-/// Call into the module (`quarz_start`, `quarz_run`, through
-/// `WebAssembly.promising`) and act on what it returns: the exit code, or
-/// a wait for a timer (`-2 - µs`) or for the host (`-1`, which nothing
-/// starts before #1681).
-async function drive(call) {
-  let r;
-  try {
-    r = await call();
-  } catch (e) {
-    if (e instanceof Exit) return finish(e.code);
-    // What the program printed is still in the runtime's buffer (#1722).
+/// Run the program: call into the module (`quarz_start`, then
+/// `quarz_run`, through `WebAssembly.promising`) until it ends, and
+/// between two runs wait for what it waits on (`nextTurn`) and deliver
+/// the promises that settled. It returns the exit code, a wait for a
+/// timer (`-2 - µs`; 0 µs when the run loop hands JS a turn while busy)
+/// or for the host alone (`-1`). One loop, so that runs never overlap.
+async function drive() {
+  let call = begin;
+  for (;;) {
+    let r;
     try {
-      instance.exports.quarz_flush_output();
-    } catch {
-      // (Trapping again: what was written out so far is kept.)
+      r = await call();
+    } catch (e) {
+      if (e instanceof Exit) return finish(e.code);
+      // What the program printed is still in the runtime's buffer (#1722).
+      try {
+        instance.exports.quarz_flush_output();
+      } catch {
+        // (Trapping again: what was written out so far is kept.)
+      }
+      stdout.flush();
+      stderr.flush();
+      console.error(`quarz: the program trapped: ${e}`);
+      return finish(134);
     }
-    stdout.flush();
-    stderr.flush();
-    console.error(`quarz: the program trapped: ${e}`);
-    return finish(134);
+    if (r >= 0n) return finish(Number(r));
+    call = run;
+    // (A timer's delay is at most 2^31 - 1 ms: Node would fire a longer
+    // one at once, warning each time. Woken early, the program says how
+    // long is left.)
+    await nextTurn(r === -1n ? undefined : Math.min(Number(-(r + 2n)) / 1000, 2 ** 31 - 1));
+    deliver();
   }
-  if (r >= 0n) return finish(Number(r));
-  if (r === -1n) return;
-  // (A timer's delay is at most 2^31 - 1 ms: Node would fire a longer one
-  // at once, warning each time. Woken early, the program says how long is
-  // left.)
-  const ms = Math.min(Number(-(r + 2n)) / 1000, 2 ** 31 - 1);
-  setTimeout(() => drive(run), ms);
+}
+
+/// Run `f` in a macrotask, which lets in what JS settled meanwhile
+/// (a microtask lets nothing in, #1681's probe P4): `setImmediate` where
+/// there is one (Node, whose `setTimeout(0)` waits a millisecond at
+/// least, and workerd under `nodejs_compat`), `setTimeout(0)` elsewhere
+/// (workerd without it; a `MessageChannel` message lets nothing in
+/// there: #1755's probe). What stops it.
+const macrotask =
+  typeof setImmediate === "function"
+    ? (f) => {
+        const t = setImmediate(f);
+        return () => clearImmediate(t);
+      }
+    : (f) => {
+        const t = setTimeout(f, 0);
+        return () => clearTimeout(t);
+      };
+
+/// Wait until a promise the program awaits has settled, or its timer is
+/// due (`ms`; none when it waits on the host alone). Due now (0, the run
+/// loop handing JS a turn while busy), it waits a macrotask, and a
+/// second when nothing settled in the first.
+function nextTurn(ms) {
+  return new Promise((resolve) => {
+    let stop = () => {};
+    const done = () => {
+      stop();
+      wakeDriver = undefined;
+      resolve();
+    };
+    if (settledPromises.length > 0) return done();
+    wakeDriver = done;
+    if (ms === 0) {
+      stop = macrotask(() => {
+        stop = macrotask(done);
+      });
+    } else if (ms !== undefined) {
+      const t = setTimeout(done, ms);
+      stop = () => clearTimeout(t);
+    }
+  });
 }
 
 let started = false;
@@ -278,6 +632,7 @@ function start() {
     instance = new WebAssembly.Instance(wasm, {
       wasi_snapshot_preview1: wasi,
       quarz_jspi: switching(),
+      quarz_js: bridge(),
     });
     instance.exports._initialize();
     taskEntry = WebAssembly.promising(instance.exports.quarz_jspi_entry);
@@ -296,7 +651,7 @@ function start() {
     console.error(`quarz: the program could not start: ${e}`);
     return finish(70);
   }
-  drive(begin);
+  drive();
 }
 
 // On Node the program starts when this module is loaded. A Worker may
@@ -304,6 +659,15 @@ function start() {
 // runtime does from its start: there the program starts on the first
 // request.
 if (!inWorker) start();
+
+// On Node, a program left waiting on promises that never settle would
+// end silently when nothing else is left to run: it ends with 70, saying
+// so.
+nodeProcess?.once("beforeExit", () => {
+  if (ended !== undefined || instance === undefined) return;
+  console.error("quarz: the program waits on JS promises that never settle");
+  finish(70);
+});
 
 export { finished };
 

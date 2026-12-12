@@ -37,6 +37,7 @@ pub const STD_MODULES: &[(&str, &str)] = &[
     ("decimal", include_str!("../../../std/decimal.qz")),
     ("command_line", include_str!("../../../std/command_line.qz")),
     ("test", include_str!("../../../std/test.qz")),
+    ("js", include_str!("../../../std/js.qz")),
 ];
 
 /// The constants each standard library module declares at the top level,

@@ -1653,10 +1653,10 @@ impl Scheduler {
 
     /// A host operation started for task `id` (wasm targets): its number,
     /// for the host to complete it with. The task waits until then (the
-    /// caller parks it, as for a descriptor). Nothing calls it yet: the
-    /// natives that will (phase 2) must also remove the entry when the
-    /// task is cancelled or dropped, or it keeps the reactor from being
-    /// idle and its result is never taken.
+    /// caller parks it, as for a descriptor). The native that starts one
+    /// (`JS::Value#await`, `natives/js.rs`) gives it up when its task
+    /// stops waiting before taking the result (`abandon_host_op`), or it
+    /// keeps the reactor from being idle and its result is never taken.
     #[cfg(target_family = "wasm")]
     pub fn start_host_op(&mut self, id: TaskId) -> u32 {
         let r = &mut self.reactor;
@@ -1683,6 +1683,26 @@ impl Scheduler {
     #[cfg(target_family = "wasm")]
     pub fn take_host_result(&mut self, op: u32) -> Option<HostResult> {
         self.reactor.host_results.remove(&op)
+    }
+
+    /// Give up operation `op`, whose task no longer waits for it (it was
+    /// cancelled): a later completion is refused (`complete_host_op`
+    /// answers false, and the host drops what it had), and a result it
+    /// got already is returned, for the caller to release what it holds.
+    #[cfg(target_family = "wasm")]
+    pub fn abandon_host_op(&mut self, op: u32) -> Option<HostResult> {
+        self.reactor.host_ops.remove(&op);
+        self.reactor.host_results.remove(&op)
+    }
+
+    /// Whether anything waits on the host: a host operation or a timer
+    /// (wasm targets). The driven run loop then hands the host a turn
+    /// after a run of turns (`Interp::run_steps`), so that what the host
+    /// settles gets in, and a timer fires where the host's clock only
+    /// moves between turns (a Worker's).
+    #[cfg(target_family = "wasm")]
+    pub fn waits_on_host(&mut self) -> bool {
+        !self.reactor.host_ops.is_empty() || self.next_timer().is_some()
     }
 
     pub fn add_timer(&mut self, after: Duration, id: TaskId) -> u64 {

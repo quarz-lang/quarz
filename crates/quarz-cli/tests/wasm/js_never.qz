@@ -1,0 +1,8 @@
+# A program left waiting on a JS promise that never settles, under Node:
+# it ends with 70 when nothing else is left to run, rather than silently
+# (the glue says why on standard error).
+require "js"
+
+puts "waiting"
+JS.global.get("Function").construct("return new Promise(() => {})").invoke.await
+puts "not reached"
