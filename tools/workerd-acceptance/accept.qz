@@ -1,0 +1,57 @@
+# The program of #1681's local workerd acceptance (run.sh): one handler
+# per probe of revision 6, each answering what the probe checks.
+require "js"
+
+# This instance's requests so far.
+HITS = Atom.new(0)
+
+def text(body: String) -> JS::Value = JS.global.get("Response").construct(body)
+
+def path_of(event: JS::Value) -> String
+  JS.global.get("URL").construct(event.get("request").get("url")).get("pathname").as_string
+end
+
+# A JS timer's promise, awaited (workerd's `scheduler.wait`).
+def wait(ms: Int) -> JS::Value = JS.global.get("scheduler").call("wait", ms).await
+
+# A subrequest to the service bound as UP, its body's text.
+def up(event: JS::Value) -> String
+  r = event.get("env").get("UP").call("fetch", "http://up/").await
+  r.call("text").await.as_string
+end
+
+JS.serve do |event|
+  n = HITS.update { |c| c + 1 }
+  case path_of(event)
+  when "/await"
+    # (a), (b), (c), (d): a promise made and awaited in this request.
+    wait(20)
+    text("awaited #{n}")
+  when "/up"
+    # P1: a subrequest through a service binding.
+    text("up said #{up(event)}")
+  when "/after"
+    # P2: JS.wait_until's task after the response.
+    JS.wait_until do
+      wait(200)
+      puts "after ran"
+    end
+    text("queued")
+  when "/busy"
+    # P4: a subrequest's settlement gets in while another task is busy.
+    done = Atom.new(false)
+    t = Task.spawn do
+      up(event)
+      done.set(true)
+    end
+    turns = 0
+    until done.get || turns >= 1_000_000
+      Task.yield
+      turns += 1
+    end
+    t.await
+    text("settled while busy: #{turns < 1_000_000}")
+  else
+    text("no #{path_of(event)}")
+  end
+end
