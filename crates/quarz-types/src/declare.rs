@@ -8403,8 +8403,8 @@ impl<'ast> Declarer<'ast> {
                 self.world.lower_bounds.insert(type_params[i].id, l.clone());
             }
         }
-        // `Self` in a type parameter's upper bound, anywhere in it (`U <:
-        // Self`, `Type[Self]`, `G[Self]`), of a method a subclass may
+        // `Self` in a type parameter's bound, anywhere in it (`U <:
+        // Self`, `Type[Self]`, `G[Self]`, `U >: (Self) -> R`), of a method a subclass may
         // override: the bound is met at a call against the receiver's
         // static class, while the override run has a narrower `Self`, so
         // it would receive values of its parent, as a parameter of type
@@ -8412,19 +8412,24 @@ impl<'ast> Declarer<'ast> {
         // it too: one that reaches nothing compile-time-only is a run-time
         // method an `override static def` replaces (docs/14 §1). Out of
         // the rule: a method of a class that can have no subclass (a
-        // `data` type, a variant), where no override runs; and a lower
-        // bound, `U >: Self`: met at a call against the static class
+        // `data` type, a variant), where no override runs; and a bare
+        // lower bound, `U >: Self`: met at a call against the static class
         // (`Foo`), it makes `U` `Foo` or above, which is above an
-        // override's narrower `Self` too, so the override only ever sees
-        // a `U` its own `Self` values fit into, nothing it would read as
-        // its own (the bound is contravariant).
+        // override's narrower `Self` too. `Self` elsewhere in a lower
+        // bound is refused (#1761 (C)): `U >: (Self) -> String` is met as
+        // `(Foo) -> String`, and an override would hand out a
+        // `(Sub) -> String` as that `U`.
         let overridable = !matches!(
             self.world.class(owner).kind,
             ClassKind::Data | ClassKind::Variant
         );
         if overridable {
             for tp in &def.type_params {
-                if let Some(span) = tp.bounds.iter().find_map(|b| {
+                let lower = tp
+                    .lower
+                    .iter()
+                    .filter(|l| !matches!(l.kind, TypeExprKind::SelfType));
+                if let Some(span) = tp.bounds.iter().chain(lower).find_map(|b| {
                     self_against_variance(b, false).or_else(|| self_against_variance(b, true))
                 }) {
                     self.error(

@@ -10207,6 +10207,19 @@ fn type_bound_lookup_matrix() {
     ] {
         err(&format!("{sf}  {def}\nend\n"), refused);
     }
+    for def in [
+        "def mk[U >: (Self) -> String](seed: U, &blk: (Self) -> Void) -> U = seed",
+        "def mk[U >: Array[Self]](seed: U) -> U = seed",
+        "def mk[U >: Self?](seed: U) -> U = seed",
+        "def self.mk[A >: Type[Self]](seed: A) -> A = seed",
+    ] {
+        err(&format!("{sf}  {def}\nend\n"), refused);
+    }
+    // (Round two's reproducer, at the declaration.)
+    err(
+        &format!("{sf}  def tag -> String = \"foo\"\n  def mk[U >: (Self) -> String](seed: U, &blk: (Self) -> Void) -> U\n    h: (Self) -> String = ->(s: Self) {{ s.tag }}\n    h\n  end\nend\nclass Sub < Foo\n  @extra: String\n  def initialize\n    @extra = \"x\"\n  end\n  override def mk[U >: (Self) -> String](seed: U, &blk: (Self) -> Void) -> U\n    h: (Self) -> String = ->(s: Self) {{ s.extra_of }}\n    h\n  end\n  def extra_of -> String = @extra\nend\n"),
+        refused,
+    );
     // (In a module, an extension, and an override, too.)
     err(
         "module M\n  def take[U <: Self](v: U) -> String = \"\"\nend\n",
@@ -10242,9 +10255,10 @@ fn type_bound_lookup_matrix() {
     // (Not refused: no override runs, a `data` type's, whose `Type[Self]`
     // finds `Type`'s own methods alone; or `Self` is a lower bound.)
     ok("data Pt(x: Int)\n  def self.pick[A <: Type[Self]](v: A) -> String = \"#{v} #{v.name}\"\n  def take[U <: Self](v: U) -> String = \"\"\nend\n");
-    // (A lower bound: `U` is the static class or above, so above an
-    // override's `Self` too; an override's body never reads a `U` as its
-    // own `Self`.)
+    // (A bare lower bound, `U >: Self`: `U` is the static class or above,
+    // so above an override's `Self` too. `Self` elsewhere in a lower bound
+    // is refused, #1761 (C): round two's review of #1764 had an override
+    // hand out a `(Sub) -> String` as a `U >: (Self) -> String`.)
     ok(&format!("{sf}  def take[U >: Self](v: U) -> String = \"\"\nend\nclass Own < Foo\n  override def take[U >: Self](v: U) -> String = v.to_s\nend\ndef via(c: Foo) -> String = c.take(Foo.new)\n"));
     err(
         &format!("{sf}  def take[U >: Self](v: U) -> String = \"\"\nend\nclass Own < Foo\n  def hi -> String = \"hi\"\n  override def take[U >: Self](v: U) -> String = v.hi\nend\n"),
