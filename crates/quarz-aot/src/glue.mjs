@@ -617,6 +617,13 @@ function createInstance() {
   /// Whether a run is in progress: the module entered, its promise not
   /// yet settled.
   let running = false;
+  /// Whether a run was cut off: still in progress at the macrotask after
+  /// its start. A run's switches settle in microtasks (every `Suspending`
+  /// promise is settled by the run itself), so a run that outlives a
+  /// macrotask was stopped in the module (the platform's CPU limit, or a
+  /// request cancelled), and its instance is poisoned.
+  let cutOff = false;
+  let currentRun;
   /// Whether the instance was forgotten: its runs and entries end.
   let forgotten = false;
   /// A cancellation of the event to deliver between runs (an abort).
@@ -680,6 +687,11 @@ function createInstance() {
       if (forgotten || ended !== undefined) return;
       let r;
       running = true;
+      const thisRun = {};
+      currentRun = thisRun;
+      macrotask(() => {
+        if (running && currentRun === thisRun) cutOff = true;
+      });
       try {
         r = await call();
       } catch (e) {
@@ -709,7 +721,7 @@ function createInstance() {
         const left = r === QUARZ_EVENT_DONE;
         // (The top level leaving tasks makes an instance that takes one
         // event; an event leaving them, one that takes no other.)
-        serving = topLevelRun ? { singleUse: left, left: false } : { singleUse: serving.singleUse, left };
+        serving = topLevelRun ? { singleUse: left, served: false, left: false } : { ...serving, left };
         // (An event that ended without an answer: its handler's task
         // was cancelled.)
         answer(internalError());
@@ -737,6 +749,7 @@ function createInstance() {
   /// initializing it fails, or the engine has no JSPI, it ends there with
   /// 70 (as the runtime's internal errors), saying why.
   function start() {
+    const jspi = typeof WebAssembly.Suspending === "function" && typeof WebAssembly.promising === "function";
     try {
       if (typeof WebAssembly.Suspending !== "function" || typeof WebAssembly.promising !== "function") {
         throw new Error(
@@ -765,6 +778,10 @@ function createInstance() {
       stdout.flush();
       stderr.flush();
       console.error(`quarz: the program could not start: ${e}`);
+      // (An engine without JSPI never runs it: the program ends. Any
+      // other failure (out of memory among them) may pass: a host that
+      // serves tries another instance.)
+      failed = jspi;
       return finish(70);
     }
     drive(begin, true);
@@ -786,7 +803,7 @@ function createInstance() {
         if (e.answered) return;
         e.answered = true;
         e.resolve(new Response("Gateway Timeout\n", { status: 504 }));
-        forget("a request timed out (QUARZ_REQUEST_TIMEOUT)");
+        forget("a request timed out (QUARZ_REQUEST_TIMEOUT)", true);
       }, timeout);
     }
     // (A client gone before the answer cancels the event; after it, the
@@ -805,15 +822,17 @@ function createInstance() {
 
   /// Forget the instance (`why` logged, unless the caller said why):
   /// its runs stop at their next return, its entries refuse, an
-  /// unanswered event answers 500.
-  function forget(why) {
+  /// unanswered event answers 500. `wake`, from the event's own request
+  /// only, ends a driver waiting for its next turn (another request may
+  /// not settle what this one awaits; a driver left waiting is let go
+  /// with the instance).
+  function forget(why, wake = false) {
     if (forgotten || ended !== undefined) return;
     forgotten = true;
     if (why !== undefined) console.error(`quarz: an instance was dropped: ${why}`);
     stdout.flush();
     stderr.flush();
-    // (A driver waiting for its next turn returns, seeing it forgotten.)
-    wakeDriver?.();
+    if (wake) wakeDriver?.();
     release();
     settleTopLevel();
   }
@@ -849,14 +868,18 @@ function createInstance() {
       reserved = true;
       if (serving) serving.served = true;
     },
+    /// Give it back unused (its request went before its event started).
+    unreserve() {
+      reserved = false;
+      if (serving) serving.served = false;
+    },
     /// Whether it may take an event now.
     get idle() {
       return ended === undefined && !forgotten && !reserved && serving !== undefined && currentEvent === undefined && !running;
     },
-    /// Whether a run is in progress though no event runs: one cut off
-    /// in the module (its promise never settled), which poisons it.
+    /// Whether a run was cut off in the module (see `cutOff` above).
     get cutOff() {
-      return running && serving !== undefined && currentEvent === undefined;
+      return cutOff;
     },
     get eventRunning() {
       return currentEvent !== undefined;
@@ -877,6 +900,7 @@ function createInstance() {
 // request starts an instance, and the pool below gives requests to
 // instances.
 const nodeInstance = inWorker ? undefined : createInstance();
+nodeInstance?.unreserve();
 nodeInstance?.start();
 
 // On Node, a program left waiting on promises that never settle would
@@ -918,12 +942,12 @@ function readSettings(env) {
   const count = (t) => (/^[1-9][0-9]*$/.test(t) ? Number(t) : undefined);
   const ms = (t) => (/^[0-9]+$/.test(t) ? Number(t) : undefined);
   const bytes = (t) => {
-    const m = /^([0-9]+)\s*(KiB|MiB|GiB)?$/.exec(t);
+    const m = /^([1-9][0-9]*)\s*(KiB|MiB|GiB)?$/.exec(t);
     return m ? Number(m[1]) * { undefined: 1, KiB: 2 ** 10, MiB: 2 ** 20, GiB: 2 ** 30 }[m[2]] : undefined;
   };
   s.maxInstances = read("QUARZ_MAX_INSTANCES", count) ?? s.maxInstances;
   s.idleMemoryLimit = read("QUARZ_IDLE_MEMORY_LIMIT", bytes) ?? s.idleMemoryLimit;
-  s.requestTimeout = read("QUARZ_REQUEST_TIMEOUT", (t) => (t === "off" ? null : ms(t))) ?? undefined;
+  s.requestTimeout = read("QUARZ_REQUEST_TIMEOUT", (t) => (t === "off" ? null : count(t))) ?? undefined;
   s.busyWait = read("QUARZ_BUSY_WAIT", ms) ?? s.busyWait;
   return s;
 }
@@ -971,14 +995,29 @@ function sweep() {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const exitResponse = (code) => new Response(`exit ${code}\n`);
+const busy = () => new Response("Service Unavailable\n", { status: 503, headers: { "Retry-After": "1" } });
+const timedOut = () => new Response("Gateway Timeout\n", { status: 504 });
+
+/// The one instance on Node (#1763's serving, unchanged): its event when
+/// it is between events, else 503.
+async function acquireOnNode() {
+  await nodeInstance.topLevel;
+  if (nodeInstance.ended !== undefined) return exitResponse(nodeInstance.ended);
+  if (!nodeInstance.idle || nodeInstance.spent) return busy();
+  nodeInstance.reserve();
+  return nodeInstance;
+}
 
 /// An instance that takes this request's event (a new one's top level run
-/// in this request), or the response that answers it instead.
-async function acquire(ctx) {
+/// in this request), or the response that answers it instead. `due`,
+/// when given, is when QUARZ_REQUEST_TIMEOUT answers 504: a top level
+/// still running then has its instance dropped.
+async function acquire(ctx, due) {
   const since = Date.now();
   let wait = POLL_FIRST_MS;
   for (;;) {
     if (programEnd !== undefined) return exitResponse(programEnd);
+    if (due !== undefined && Date.now() >= due) return timedOut();
     sweep();
     const idle = pool.find((inst) => inst.idle);
     if (idle) {
@@ -992,7 +1031,22 @@ async function acquire(ctx) {
       // (Its top level, in this request's context: a program that serves
       // runs on after it, a program that does not runs to its end.)
       ctx?.waitUntil?.(inst.topLevel);
-      await inst.topLevel;
+      if (due === undefined) await inst.topLevel;
+      else {
+        let timer;
+        const late = await Promise.race([
+          inst.topLevel.then(() => false),
+          new Promise((resolve) => {
+            timer = setTimeout(() => resolve(true), Math.max(0, due - Date.now()));
+          }),
+        ]);
+        clearTimeout(timer);
+        if (late) {
+          inst.forget("a request timed out in its instance's top level (QUARZ_REQUEST_TIMEOUT)", true);
+          remove(inst);
+          return timedOut();
+        }
+      }
       if (inst.ended === undefined && !inst.forgotten) {
         inst.reserve();
         return inst;
@@ -1010,9 +1064,9 @@ async function acquire(ctx) {
     // another's context settles, so it polls on its own timer.)
     if (Date.now() - since >= settings.busyWait) {
       sayOnce("a request found every instance busy (QUARZ_MAX_INSTANCES)");
-      return new Response("Service Unavailable\n", { status: 503, headers: { "Retry-After": "1" } });
+      return busy();
     }
-    await sleep(wait);
+    await sleep(due === undefined ? wait : Math.max(0, Math.min(wait, due - Date.now())));
     wait = Math.min(wait * 2, POLL_MAX_MS);
   }
 }
@@ -1028,8 +1082,16 @@ export default {
   // dropped.)
   async fetch(request, env, ctx) {
     settings ??= readSettings(env);
-    const got = await acquire(ctx);
+    const timeout = nodeInstance ? undefined : (settings.requestTimeout ?? undefined);
+    const due = timeout === undefined ? undefined : Date.now() + timeout;
+    const got = nodeInstance ? await acquireOnNode() : await acquire(ctx, due);
     if (got instanceof Response) return got;
-    return got.serve({ type: "fetch", request, env, ctx }, ctx, request?.signal, settings.requestTimeout ?? undefined);
+    // (A request aborted before its event started gives the instance
+    // back: its client is gone.)
+    if (request?.signal?.aborted) {
+      got.unreserve();
+      return internalError();
+    }
+    return got.serve({ type: "fetch", request, env, ctx }, ctx, request?.signal, due === undefined ? undefined : Math.max(0, due - Date.now()));
   },
 };

@@ -87,7 +87,8 @@ add js_unavailable wasmtime "$tests/wasm/js_unavailable.qz" "$root" "$tests/wasm
 # (504); the idle memory limit; a top level that leaves a task (one
 # event per instance); the two ways an event ends its instance; a
 # program that does not serve (its top level once); a top level that
-# raises (500, run again on the next request).
+# raises (500, run again on the next request); a request aborted, or
+# timed out, while its instance's top level runs.
 s=$tests/wasm
 add js_serve-fetch fetch "$s/js_serve.qz" "$root" "$s/js_serve.out" 0 \
   "/hello /await /after /raise /request /promise /nested /rebind /slow,/hello /hello /left /hello"
@@ -99,6 +100,8 @@ add js_serve-memory fetch "$s/js_serve.qz" "$root" "$s/js_serve-memory.out" 0 "-
 add js_serve_left-fetch fetch "$s/js_serve_left.qz" "$root" "$s/js_serve_left.out" 0 "/hello /hello"
 add js_serve_end-exit fetch "$s/js_serve_end.qz" "$root" "$s/js_serve_end-exit.out" 0 "/exit /hello"
 add js_serve_end-deadlock fetch "$s/js_serve_end.qz" "$root" "$s/js_serve_end-deadlock.out" 0 "/deadlock /hello"
+add js_slow_top-abort fetch "$s/js_slow_top.qz" "$root" "$s/js_slow_top-abort.out" 0 "/a!10 /b"
+add js_slow_top-timeout fetch "$s/js_slow_top.qz" "$root" "$s/js_slow_top-timeout.out" 0 "--env QUARZ_REQUEST_TIMEOUT=30 /a"
 add js_once-fetch fetch "$s/js_once.qz" "$root" "$s/js_once.out" 0 "/a /b"
 add js_fail-fetch fetch "$s/js_fail.qz" "$root" "$s/js_fail.out" 0 "/a /b"
 # Built at -O0 (whose frames need several times the buffer of -O1's and
