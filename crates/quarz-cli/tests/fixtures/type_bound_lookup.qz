@@ -98,3 +98,17 @@ def mb[A <: Type[Foo] & Shareable](v: A) -> String = "#{v} #{v.to_s}"
 puts mb(Own)
 def nr[A <: Type[Foo]](v: A) -> String = v.is_a?(Type[Own]) ? "#{v} #{v.to_s}" : "#{v} #{v.to_s}"
 puts nr(Own), nr(Foo)
+# #1756: a bound that mentions `Self` reads no class side; its instance
+# side (interpolation, `to_s`, `==`) is as before, through an override.
+class Gs[T]
+end
+class Sb
+  def initialize; end
+  def self.show[A <: Type[Self]](v: A) -> String = "#{v} #{v.to_s} #{v == Sb}"
+  def self.showg[A <: Type[Gs[Self]]](v: A) -> String = "#{v}"
+end
+class SbOwn < Sb
+  override def self.show[A <: Type[Self]](v: A) -> String = "own #{v}"
+end
+def sbv(c: Type[Sb]) -> String = c.show(Sb)
+puts sbv(Sb), sbv(SbOwn), Sb.showg(Gs[Sb])

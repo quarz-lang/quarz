@@ -22,3 +22,6 @@ Own.mk
 Own-own Own-own
 Own-own Own-own
 Foo-ext Foo-ext
+Sb Sb true
+own Sb
+Gs
