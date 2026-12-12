@@ -7673,9 +7673,8 @@ impl World {
             // One whose values are class objects, bounded by `Type[Foo]` or
             // `Type[U]`: the bound's methods (#1691, decided (a)), its class
             // methods, an active extension's, and `Class`'s.
-            Type::Param(p) if self.class_object_bound(*p).is_some() => {
-                let bound = self.class_object_bound(*p).expect("a class object's type");
-                return self.lookup_methods(&bound, name);
+            Type::Param(_) if self.class_object_param(recv) => {
+                return self.lookup_methods(&self.class_object_reading(recv), name);
             }
             Type::Param(p) => {
                 let bounds = self.param_bounds(*p);
@@ -7973,17 +7972,31 @@ impl World {
     /// but it stands for no class whose class methods, `Self` or `new` a
     /// call on it could take (a cog root is a module: its value would get
     /// `Object`'s, and `c.new` would check as `Object.new`, #744).
-    /// The class object's type (`Type[Foo]`, `Type[U]`) a type parameter
-    /// `p` is bounded by, its values being class objects of that type: its
-    /// only bound, or a chain of single bounds to it (`B <: A`,
-    /// `A <: Type[Foo]`). The one reading of "a class object's parameter"
-    /// (#1691): its lookup is the bound's (`lookup_methods`), `Self` in a
-    /// class method found so binds to the bound's instances, and the
-    /// run-time tables key it as the bound (`Checker::class_object_param`).
-    /// An approximation: with several bounds (`Type[Foo] & Shareable`) it
-    /// is `None`, and the parameter finds no class-side method, as before
-    /// #1691 (it refuses more; #1753 makes it exact).
-    pub fn class_object_bound(&self, p: TypeParamId) -> Option<Type> {
+    /// The class a run-time test of a value of type `t` sees: its class,
+    /// `Array` for a tuple, `Proc` for a procedure, `Class` for a class
+    /// object (`Type[Foo]`, `Type[T]`: two of them a test cannot tell
+    /// apart). `None` for a type no test reads at one class.
+    pub fn test_class(&self, t: &Type) -> Option<ClassId> {
+        let b = &self.builtin;
+        match t {
+            Type::Class(c, _) => Some(*c),
+            Type::Tuple(_) => Some(b.array),
+            Type::Proc(..) => Some(b.proc_),
+            Type::ClassObject(..) | Type::TypeOf(_) => Some(b.class_),
+            _ => None,
+        }
+    }
+
+    /// The type a type parameter `p` is read at where its class is asked
+    /// for (a union call's table, an interpolation's `to_s`, its class
+    /// side, `class_object_reading`): its single bound, when a run-time
+    /// test can tell that bound's class (`test_class`). `None` otherwise:
+    /// no bound, or several, here or down a chain of single parameter
+    /// bounds (approximations, #1645, #1657, #1753).
+    pub fn param_bound(&self, p: TypeParamId) -> Option<Type> {
+        // (A single bound that is itself a parameter is followed to its
+        // own, `B <: A`, `A <: Q[Int]` read at `Q[Int]`, #1657; the
+        // visited set stops a cycle the declaration check refuses.)
         let mut seen = vec![p];
         let mut at = p;
         loop {
@@ -7992,19 +8005,36 @@ impl World {
                     seen.push(*q);
                     at = *q;
                 }
-                [b @ (Type::ClassObject(..) | Type::TypeOf(_))] => return Some(b.clone()),
+                [b] if self.test_class(b).is_some() => return Some(b.clone()),
                 _ => return None,
             }
         }
     }
 
-    /// `t`, or for a class object's parameter its bound
-    /// (`class_object_bound`): what a run-time table reads the member as.
+    /// `t` as a run-time table and the class side read it: a type
+    /// parameter whose bound (`param_bound`) is a class object's type,
+    /// `Type[Foo]` or `Type[U]`, its values being class objects, is read
+    /// as that bound (#1691, decided (a)): its lookup is the bound's
+    /// (`lookup_methods`), `Self` in a class method found so binds to the
+    /// bound's instances, and the call's, `!`'s and `&:name`'s tables key
+    /// it as the bound. Anything else is itself. An approximation: with
+    /// several bounds (`Type[Foo] & Shareable`) the parameter is itself,
+    /// and finds no class-side method, as before #1691 (it refuses more;
+    /// #1753 makes it exact).
     pub fn class_object_reading(&self, t: &Type) -> Type {
         match t {
-            Type::Param(p) => self.class_object_bound(*p).unwrap_or_else(|| t.clone()),
+            Type::Param(p) => match self.param_bound(*p) {
+                Some(b @ (Type::ClassObject(..) | Type::TypeOf(_))) => b,
+                _ => t.clone(),
+            },
             _ => t.clone(),
         }
+    }
+
+    /// Whether `t` is a type parameter read as a class object's type
+    /// (`class_object_reading`).
+    pub fn class_object_param(&self, t: &Type) -> bool {
+        matches!(t, Type::Param(_)) && !matches!(self.class_object_reading(t), Type::Param(_))
     }
 
     pub fn class_object_instance(&self, t: &Type) -> Option<Type> {

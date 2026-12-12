@@ -9916,7 +9916,7 @@ fn calls_a_class_test_cannot_choose_are_errors() {
 /// beside `Int`), and a class method's `Self` result through a call, a
 /// method handle and `&:name` (the bound's instances, never the
 /// parameter: #1691's review). Several bounds find no class-side method,
-/// as before (`World::class_object_bound`, #1753).
+/// as before (`World::class_object_reading`, #1753).
 #[test]
 fn type_bound_lookup_matrix() {
     let fb = "class Foo\n  def initialize; end\n  def self.mk -> String = \"F\"\nend\nclass Bar\n  def self.mk -> String = \"B\"\nend\nextension Foo\n  def self.to_s -> String = \"Foo-ext\"\nend\nmodule Sc\n  extension Foo\n    def self.sc -> String = \"S\"\n  end\nend\n";
@@ -9988,7 +9988,7 @@ fn type_bound_lookup_matrix() {
         "returns A but its body has type U",
     );
     // (Several bounds: no class-side lookup, as before #1691, call and
-    // interpolation alike; `World::class_object_bound`, #1753.)
+    // interpolation alike; `World::class_object_reading`, #1753.)
     err(
         &format!("{fb}def f[A <: Type[Foo] & Shareable](v: A) -> String = v.mk\n"),
         "undefined method `mk` for A",

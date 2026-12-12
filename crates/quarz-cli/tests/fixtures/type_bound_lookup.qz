@@ -17,7 +17,7 @@
 #   the value's), `&:name`, a class method's `Self` result (the value's
 #   class's instance), and several bounds (`Type[Foo] & Shareable`: no
 #   class-side lookup, as before #1691, call and interpolation alike,
-#   `World::class_object_bound`, #1753);
+#   `World::class_object_reading`, #1753);
 # - values: the bound's class, a subclass, a subclass with its own.
 # Skipped: another cog (the same lookup as `Type[T]`'s).
 class Foo
