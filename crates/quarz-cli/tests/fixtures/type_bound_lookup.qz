@@ -21,6 +21,22 @@
 #   (`A & Type[Own]`, read `Unreadable`): its instance side alone, so
 #   its interpolation and call both run the class object's own `to_s`;
 # - values: the bound's class, a subclass, a subclass with its own.
+# #1753 (decided 2026-12-12): of the class objects' types in a
+# parameter's bound closure, the least by `is_subtype` reads it (a
+# narrowed `A & Type[Own]` as `Type[Own]`, `Type[Foo] & Shareable` as
+# `Type[Foo]`). Each line below prints the parameter's form, `|`, then
+# the written form after the same test: the halves are the same. Cells:
+# narrowed by a subclass (`is_a?`, `case/when`), by a superclass, by
+# `Shareable` (no narrowing), twice; written `Type[Foo] & Shareable`,
+# `Type[Foo] & Type[Own]`, `B <: A & Shareable`; `Type[U]`; `Type[T]`,
+# `T <: M` (#494's own rule); a module's; an abstract class's; a union
+# instantiation; a union with `Int`, with
+# another class object, a block checked once; values the bound's class,
+# the narrowed class, and its subclass with its own (`Deep.mk`, reached
+# only through a parameter: kept by `quarz_ir::shake`). The refused cells
+# (`-> A`, `in`, `Type[U]` narrowed by a class, generics narrowed, two
+# modules', `Type[Self]` in a class method, #1756) are quarz-types'
+# `type_bound_lookup_matrix`.
 # Skipped: another cog (the same lookup as `Type[T]`'s).
 class Foo
   def self.mk -> String = "Foo.mk"
@@ -31,6 +47,11 @@ end
 class Own < Foo
   override def self.mk -> String = "Own.mk"
   override def self.to_s -> String = "Own-own"
+end
+class Deep < Own
+  override def self.mk -> String = "Deep.mk"
+end
+class Other
 end
 class G[T]
   def self.gk -> String = "G.gk"
@@ -47,6 +68,9 @@ extension Foo
   def self.ex -> String = "Foo.ex"
   def self.to_s -> String = "Foo-ext"
   def self.! -> Bool = true
+end
+extension Own
+  def self.ox -> String = "Own.ox"
 end
 module Sc
   extension Foo
@@ -112,3 +136,85 @@ class SbOwn < Sb
 end
 def sbv(c: Type[Sb]) -> String = c.show(Sb)
 puts sbv(Sb), sbv(SbOwn), Sb.showg(Gs[Sb])
+def pr(a: String, b: String) -> String = "#{a} | #{b}"
+def foo_all[A <: Type[Foo]](v: A) -> String = "#{v.mk} #{v.ex} #{v.name} #{v} #{v.to_s} #{v.build.class} #{!v}"
+def foo_all_w(v: Type[Foo]) -> String = "#{v.mk} #{v.ex} #{v.name} #{v} #{v.to_s} #{v.build.class} #{!v}"
+def own_t[A <: Type[Foo]](v: A) -> String = v.is_a?(Type[Own]) ? "#{v.mk} #{v.ox} #{v.ex} #{v.name} #{v} #{v.to_s} #{v.build.class} #{!v}" : "-"
+def own_w(v: Type[Foo]) -> String = v.is_a?(Type[Own]) ? "#{v.mk} #{v.ox} #{v.ex} #{v.name} #{v} #{v.to_s} #{v.build.class} #{!v}" : "-"
+def deep_t[A <: Type[Foo]](v: A) -> String
+  if v.is_a?(Type[Own])
+    v.is_a?(Type[Deep]) ? "#{v.mk} #{v.ox} #{v.build.class}" : "own"
+  else
+    "-"
+  end
+end
+def deep_w(v: Type[Foo]) -> String
+  if v.is_a?(Type[Own])
+    v.is_a?(Type[Deep]) ? "#{v.mk} #{v.ox} #{v.build.class}" : "own"
+  else
+    "-"
+  end
+end
+def sup_t[A <: Type[Own]](v: A) -> String = v.is_a?(Type[Foo]) ? "#{v.mk} #{v.ox} #{v}" : "-"
+def sup_w(v: Type[Own]) -> String = v.is_a?(Type[Foo]) ? "#{v.mk} #{v.ox} #{v}" : "-"
+def sh_t[A <: Type[Foo]](v: A) -> String = v.is_a?(Shareable) ? "#{v.mk} #{v}" : "-"
+def sh_w(v: Type[Foo]) -> String = v.is_a?(Shareable) ? "#{v.mk} #{v}" : "-"
+def when_t[A <: Type[Foo]](v: A) -> String
+  case v
+  when Own then "when #{v.mk}"
+  else "else #{v.mk}"
+  end
+end
+def when_w(v: Type[Foo]) -> String
+  case v
+  when Own then "when #{v.mk}"
+  else "else #{v.mk}"
+  end
+end
+def chain_t[A <: Type[Foo], B <: A](v: B) -> String = v.is_a?(Type[Own]) ? "#{v.mk} #{v.ox}" : v.mk
+def chain_w(v: Type[Foo]) -> String = v.is_a?(Type[Own]) ? "#{v.mk} #{v.ox}" : v.mk
+def wsh_t[A <: Type[Foo] & Shareable](v: A) -> String = "#{v.mk} #{v.ex} #{v} #{v.build.class}"
+def wo_t[A <: Type[Foo] & Type[Own]](v: A) -> String = "#{v.mk} #{v.ox} #{v} #{v.build.class}"
+def wo_w(v: Type[Own]) -> String = "#{v.mk} #{v.ox} #{v} #{v.build.class}"
+def bsh_t[A <: Type[Foo], B <: A & Shareable](v: B) -> String = "#{v.mk} #{v.ex} #{v}"
+def tu_t[U <: Foo, A <: Type[U]](v: A) -> String = "#{v.mk} #{v.ex} #{v.build.class}"
+def tu_w[U <: Foo](v: Type[U]) -> String = "#{v.mk} #{v.ex} #{v.build.class}"
+def tm_t[T <: M, A <: Type[T]](v: A) -> String = v.mm
+def tm_w[T <: M](v: Type[T]) -> String = v.mm
+def ab_t[A <: Type[Abstr]](v: A) -> String = "#{v.ak} #{v.name}"
+def ab_w(v: Type[Abstr]) -> String = "#{v.ak} #{v.name}"
+def ui_t[A <: Type[Foo]](v: A | Int) -> String = v.is_a?(Type[Own]) ? "#{v.mk} #{v}" : v.to_s
+def ui_w(v: Type[Foo] | Int) -> String = v.is_a?(Type[Own]) ? "#{v.mk} #{v}" : v.to_s
+def uo_t[A <: Type[Foo]](v: A | Type[Other]) -> String = v.name
+def uo_w(v: Type[Foo] | Type[Other]) -> String = v.name
+def bk_t[A <: Type[Foo]](w: Box[A] | Box[Int]) -> String
+  r = ""
+  w.each { |v| r = v.is_a?(Type[Own]) ? "#{v.mk} #{v}" : "#{v}" }
+  r
+end
+def bk_w(w: Box[Type[Foo]] | Box[Int]) -> String
+  r = ""
+  w.each { |v| r = v.is_a?(Type[Own]) ? "#{v.mk} #{v}" : "#{v}" }
+  r
+end
+[Foo, Own, Deep].each do |c|
+  puts pr(foo_all(c), foo_all_w(c))
+  puts pr(own_t(c), own_w(c))
+  puts pr(deep_t(c), deep_w(c))
+  puts pr(sh_t(c), sh_w(c))
+  puts pr(when_t(c), when_w(c))
+  puts pr(chain_t[Type[Foo], Type[Foo]](c), chain_w(c))
+  puts pr(wsh_t(c), "#{c.mk} #{c.ex} #{c} #{c.build.class}")
+  puts pr(bsh_t[Type[Foo], Type[Foo]](c), "#{c.mk} #{c.ex} #{c}")
+  puts pr(tu_t[Foo, Type[Foo]](c), tu_w[Foo](c))
+  puts pr(ui_t[Type[Foo]](c), ui_w(c))
+  puts pr(uo_t[Type[Foo]](c), uo_w(c))
+  puts pr(bk_t[Type[Foo]](Box[Type[Foo]].new(c)), bk_w(Box[Type[Foo]].new(c)))
+end
+[Own, Deep].each do |c|
+  puts pr(sup_t(c), sup_w(c))
+  puts pr(wo_t[Type[Own]](c), wo_w(c))
+end
+puts pr(ui_t[Type[Foo]](5), ui_w(5)), pr(uo_t[Type[Foo]](Other), uo_w(Other))
+puts pr(tm_t[M, Type[M]](M), tm_w[M](M)), pr(ab_t(Con), ab_w(Con))
+puts pr(own_t[Type[Own] | Type[Deep]](Deep), own_w(Deep))

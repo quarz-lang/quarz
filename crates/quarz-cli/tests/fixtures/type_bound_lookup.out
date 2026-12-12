@@ -19,9 +19,54 @@ false
 Foo.mk
 Own.mk
 ["Foo.mk", "Own.mk"]
-Own-own Own-own
+Foo-ext Foo-ext
 Own-own Own-own
 Foo-ext Foo-ext
 Sb Sb true
 own Sb
 Gs
+Foo.mk Foo.ex Foo Foo-ext Foo-ext Foo true | Foo.mk Foo.ex Foo Foo-ext Foo-ext Foo true
+- | -
+- | -
+Foo.mk Foo-ext | Foo.mk Foo-ext
+else Foo.mk | else Foo.mk
+Foo.mk | Foo.mk
+Foo.mk Foo.ex Foo-ext Foo | Foo.mk Foo.ex Foo-ext Foo
+Foo.mk Foo.ex Foo-ext | Foo.mk Foo.ex Foo-ext
+Foo.mk Foo.ex Foo | Foo.mk Foo.ex Foo
+Foo-ext | Foo-ext
+Foo | Foo
+Foo-ext | Foo-ext
+Own.mk Foo.ex Own Foo-ext Foo-ext Own-own true | Own.mk Foo.ex Own Foo-ext Foo-ext Own-own true
+Own.mk Own.ox Foo.ex Own Own-own Own-own Own-own true | Own.mk Own.ox Foo.ex Own Own-own Own-own Own-own true
+own | own
+Own.mk Foo-ext | Own.mk Foo-ext
+else Own.mk | else Own.mk
+Own.mk Own.ox | Own.mk Own.ox
+Own.mk Foo.ex Foo-ext Own-own | Own.mk Foo.ex Foo-ext Own-own
+Own.mk Foo.ex Foo-ext | Own.mk Foo.ex Foo-ext
+Own.mk Foo.ex Own-own | Own.mk Foo.ex Own-own
+Own.mk Own-own | Own.mk Own-own
+Own | Own
+Own.mk Own-own | Own.mk Own-own
+Deep.mk Foo.ex Deep Foo-ext Foo-ext Own-own true | Deep.mk Foo.ex Deep Foo-ext Foo-ext Own-own true
+Deep.mk Own.ox Foo.ex Deep Own-own Own-own Own-own true | Deep.mk Own.ox Foo.ex Deep Own-own Own-own Own-own true
+Deep.mk Own.ox Own-own | Deep.mk Own.ox Own-own
+Deep.mk Foo-ext | Deep.mk Foo-ext
+else Deep.mk | else Deep.mk
+Deep.mk Own.ox | Deep.mk Own.ox
+Deep.mk Foo.ex Foo-ext Own-own | Deep.mk Foo.ex Foo-ext Own-own
+Deep.mk Foo.ex Foo-ext | Deep.mk Foo.ex Foo-ext
+Deep.mk Foo.ex Own-own | Deep.mk Foo.ex Own-own
+Deep.mk Own-own | Deep.mk Own-own
+Deep | Deep
+Deep.mk Own-own | Deep.mk Own-own
+Own.mk Own.ox Own-own | Own.mk Own.ox Own-own
+Own.mk Own.ox Own-own Own-own | Own.mk Own.ox Own-own Own-own
+Deep.mk Own.ox Own-own | Deep.mk Own.ox Own-own
+Deep.mk Own.ox Own-own Own-own | Deep.mk Own.ox Own-own Own-own
+5 | 5
+Other | Other
+M.mm | M.mm
+Abstr.ak Con | Abstr.ak Con
+Deep.mk Own.ox Foo.ex Deep Own-own Own-own Own-own true | Deep.mk Own.ox Foo.ex Deep Own-own Own-own Own-own true

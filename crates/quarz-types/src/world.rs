@@ -7119,14 +7119,50 @@ impl World {
         })
     }
 
+    /// Every bound in type parameter `p`'s bound closure that is not itself
+    /// a parameter: its bounds, and through each parameter bound (a
+    /// narrowed `T & C`'s `T`, a chain `B <: A`) that one's, depth first,
+    /// each parameter once. The one walk of the closure: its class-object
+    /// bounds are `class_object_reading`'s, the others
+    /// `param_instance_bounds` (#1753).
+    pub fn bound_closure(&self, p: TypeParamId) -> Vec<Type> {
+        fn walk(w: &World, q: TypeParamId, seen: &mut Vec<TypeParamId>, out: &mut Vec<Type>) {
+            for b in w.param_bounds(q) {
+                match b {
+                    Type::Param(r) => {
+                        if !seen.contains(&r) {
+                            seen.push(r);
+                            walk(w, r, seen, out);
+                        }
+                    }
+                    b => out.push(b),
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(self, p, &mut vec![p], &mut out);
+        out
+    }
+
+    /// The instance-side bounds of type parameter `p`: those of its bound
+    /// closure (`bound_closure`) that are not class objects' types. Its
+    /// lookup's instance side (`lookup_param_instance`) and the checker's
+    /// extension and dispatch walks read them (#1753).
+    pub fn param_instance_bounds(&self, p: TypeParamId) -> Vec<Type> {
+        self.bound_closure(p)
+            .into_iter()
+            .filter(|b| !matches!(b, Type::ClassObject(..) | Type::TypeOf(_)))
+            .collect()
+    }
+
     /// The classes (not modules) a type parameter is bounded by, through
     /// narrowed ones.
     fn bound_classes(&self, id: TypeParamId, out: &mut Vec<ClassId>) {
-        for b in self.param_bounds(id) {
-            match b {
-                Type::Class(c, _) if self.class(c).kind == ClassKind::Class => out.push(c),
-                Type::Param(q) => self.bound_classes(q, out),
-                _ => {}
+        for b in self.param_instance_bounds(id) {
+            if let Type::Class(c, _) = b {
+                if self.class(c).kind == ClassKind::Class {
+                    out.push(c);
+                }
             }
         }
     }
@@ -7144,21 +7180,16 @@ impl World {
         name: &str,
     ) -> Vec<(MethodId, HashMap<TypeParamId, Type>)> {
         let mut out: Vec<(MethodId, HashMap<TypeParamId, Type>)> = Vec::new();
-        for b in self.param_bounds(p) {
-            let found = match &b {
-                // (Each method once: a narrowed `T`'s class and `T`
-                // itself, or two bounds, share ancestors.)
-                Type::Class(bid, bargs) => {
-                    let mut found = Vec::new();
-                    self.lookup_instance_methods(*bid, bargs, name, &mut found);
-                    found
-                }
-                Type::Param(q) => self.lookup_param_instance(*q, name),
-                _ => Vec::new(),
-            };
-            for f in found {
-                if !out.iter().any(|(m, _)| *m == f.0) {
-                    out.push(f);
+        // (Each method once: a narrowed `T`'s class and `T` itself, or two
+        // bounds, share ancestors.)
+        for b in self.param_instance_bounds(p) {
+            if let Type::Class(bid, bargs) = &b {
+                let mut found = Vec::new();
+                self.lookup_instance_methods(*bid, bargs, name, &mut found);
+                for f in found {
+                    if !out.iter().any(|(m, _)| *m == f.0) {
+                        out.push(f);
+                    }
                 }
             }
         }
@@ -8022,55 +8053,50 @@ impl World {
 
     /// `t` as the class side and the run-time tables read it, the one
     /// reading of "a type parameter whose values are class objects"
-    /// (#1691, decided (a); the three values decided on #1753). `No`: not
-    /// a type parameter, or one no bound in the closure of whose bounds is
-    /// a class object's type. `As(b)`: one whose `param_bound` (a single
-    /// bound, or a chain of single bounds) is `Type[Foo]` or `Type[U]`,
-    /// read as that bound: its lookup is the bound's (`lookup_methods`),
-    /// `Self` in a class method found so binds to the bound's instances,
-    /// and the call's, `!`'s and `&:name`'s tables key it as the bound.
-    /// `Unreadable`: any other with a class object's type in that closure
-    /// (several bounds, `Type[Foo] & Shareable`; a narrowed one,
-    /// `A & Type[Own]`; a bound that mentions `Self`, `Type[Self]`, #1756):
-    /// an approximation that refuses more, its instance side alone, no
-    /// class-side method, as before #1691 (#1753 makes the first two
-    /// exact, #1757 the third).
+    /// (#1691, decided (a); #1753, decided 2026-12-12). Of the class
+    /// objects' types (`Type[Foo]`, `Type[U]`) in the parameter's bound
+    /// closure (`bound_closure`, narrowed bounds included):
+    /// - none: `No`;
+    /// - one below every other by `is_subtype`, the least: `As(it)`, the
+    ///   parameter read exactly as that type written: its lookup
+    ///   (`lookup_methods`), `Self` in a class method found so (its
+    ///   instances), and the call's, `!`'s, interpolation's and `&:name`'s
+    ///   tables. A narrowed `A & Type[Own]` reads as `Type[Own]`, a
+    ///   `Type[Foo] & Shareable` as `Type[Foo]`; other bounds do not count;
+    /// - several and no least one, or a least one that mentions `Self`
+    ///   (`Type[Self]`, #1756): `Unreadable`, its instance side alone, no
+    ///   class-side method. An approximation that refuses more: a
+    ///   `Type[U]` narrowed by a class unrelated to `U`, two modules'
+    ///   class objects, a generic class's at different arguments (their
+    ///   meet would read them, left until a program needs it, #1753); a
+    ///   `Self`-mentioning bound, sound to read only where no override
+    ///   runs (#1757).
     pub fn class_object_reading(&self, t: &Type) -> ClassObjectReading {
         let Type::Param(p) = t else {
             return ClassObjectReading::No;
         };
-        if let Some(b @ (Type::ClassObject(..) | Type::TypeOf(_))) = self.param_bound(*p) {
-            // (A bound that mentions `Self`, `Type[Self]` in a class
-            // method: an approximation that refuses more, #1756. The bound
-            // is checked at a call against the receiver's static class,
-            // while the body run is its dynamic class's override, whose
-            // `Self` is narrower: read as the bound, an override's
-            // `v.build -> Self` would be a parent's instance typed as the
-            // subclass's. No class-side method through it, as for a
-            // parameter of type `Self`; which methods could read it
-            // exactly is #1757.)
-            if b.mentions_param(crate::declare::SELF_PARAM) {
-                return ClassObjectReading::Unreadable;
-            }
-            return ClassObjectReading::As(b);
+        let objects: Vec<Type> = self
+            .bound_closure(*p)
+            .into_iter()
+            .filter(|b| matches!(b, Type::ClassObject(..) | Type::TypeOf(_)))
+            .collect();
+        if objects.is_empty() {
+            return ClassObjectReading::No;
         }
-        let mut seen = vec![*p];
-        let mut work = vec![*p];
-        while let Some(q) = work.pop() {
-            for b in self.param_bounds(q) {
-                match b {
-                    Type::ClassObject(..) | Type::TypeOf(_) => {
-                        return ClassObjectReading::Unreadable;
-                    }
-                    Type::Param(r) if !seen.contains(&r) => {
-                        seen.push(r);
-                        work.push(r);
-                    }
-                    _ => {}
-                }
+        match objects
+            .iter()
+            .find(|t| objects.iter().all(|b| self.is_subtype(t, b)))
+        {
+            // (A least bound that mentions `Self`, `Type[Self]` in a class
+            // method: no class side, #1756. The bound is checked at a call
+            // against the receiver's static class, while the body run is
+            // its dynamic class's override, whose `Self` is narrower; which
+            // methods could read it exactly is #1757.)
+            Some(least) if !least.mentions_param(crate::declare::SELF_PARAM) => {
+                ClassObjectReading::As(least.clone())
             }
+            _ => ClassObjectReading::Unreadable,
         }
-        ClassObjectReading::No
     }
 
     pub fn class_object_instance(&self, t: &Type) -> Option<Type> {

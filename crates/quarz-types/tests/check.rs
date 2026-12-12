@@ -9987,56 +9987,193 @@ fn type_bound_lookup_matrix() {
         &format!("{bd}def f[U <: Foo, A <: Type[U]](v: A) -> A = v.build\n"),
         "returns A but its body has type U",
     );
-    // (A narrowed class object's parameter, `A & Type[Own]`, is read
-    // `Unreadable`: no class-side method, its `Self` never bound to it,
-    // #1691's review, round two's hole; and the call and interpolation
-    // agree. Through `is_a?`, `in`, a chain, a double narrowing, and
-    // `is_a?(Shareable)`; #1753 makes them exact.)
-    let fo = "class Foo\n  def self.build -> Self = new\n  def self.mk -> String = \"F\"\nend\nclass Own < Foo\nend\nclass Deep < Own\nend\n";
-    for (sig, body, refused) in [
+    // (#1753: of the class objects' types in a parameter's bound closure,
+    // the least by `is_subtype` reads it, a narrowed `A & Type[Own]` as
+    // `Type[Own]`: each cell against the written form after the same
+    // test, same verdict. #1691's two holes stay refused: `Self` found
+    // through the bound is the least bound's instances, never `A`.)
+    let fo = "module M\n  def self.mm -> String = \"M\"\nend\nmodule N\nend\nclass Foo\n  def self.build -> Self = new\n  def self.mk -> String = \"F\"\nend\nclass Own < Foo\n  def self.ox -> String = \"O\"\nend\nclass Deep < Own\nend\nmodule Sc\n  extension Own\n    def self.sc -> String = \"S\"\n  end\nend\n";
+    for (through, written, body, refused) in [
+        // (The holes: through `is_a?`, a `Type[U]`, a chain, a double
+        // narrowing; `-> A` refused, the value being an `Own`.)
         (
             "[A <: Type[Foo]](v: A) -> A",
+            None,
             "if v.is_a?(Type[Own]) then v.build else v end",
-            "undefined method `build` for A & Type[Own]",
-        ),
-        (
-            "[A <: Type[Foo]](v: A) -> String",
-            "if v.is_a?(Type[Own]) then v.mk else \"\" end",
-            "undefined method `mk` for A & Type[Own]",
+            Some("returns A but its body has type Own | A"),
         ),
         (
             "[U <: Foo, A <: Type[U]](v: A) -> A",
+            None,
             "if v.is_a?(Type[Own]) then v.build else v end",
-            "undefined method `build` for A & Type[Own]",
+            Some("undefined method `build` for A & Type[Own]"),
         ),
         (
             "[A <: Type[Foo], B <: A](v: B) -> B",
+            None,
             "if v.is_a?(Type[Own]) then v.build else v end",
-            "undefined method `build` for B & Type[Own]",
+            Some("returns B but its body has type Own | B"),
         ),
         (
             "[A <: Type[Foo]](v: A) -> A",
+            None,
             "if v.is_a?(Type[Own])\n  if v.is_a?(Type[Deep]) then v.build else v end\nelse\n  v\nend",
-            "undefined method `build` for A & Type[Own] & Type[Deep]",
+            Some("returns A but its body has type Deep | A"),
         ),
-        // (`in`: refused before its arm, by the pattern's own rule.)
+        // (`in`: refused before its arm, by the pattern's own rule, as
+        // on `Type[Foo]`.)
         (
-            "[A <: Type[Foo]](v: A) -> A",
-            "case v\n  in Type[Own] then v.build\n  else v\n  end",
-            "cannot deconstruct a value of type A",
+            "[A <: Type[Foo]](v: A) -> Foo",
+            Some("(v: Type[Foo]) -> Foo"),
+            "case v\n  in Type[Own] then v.build\n  else Foo.new\n  end",
+            Some("cannot deconstruct a value of type"),
+        ),
+        // (Accepted as on the written type: `-> Self` to the least
+        // bound's instances and to a wider class; own, inherited and an
+        // active extension's methods; a chain; twice narrowed.)
+        (
+            "[A <: Type[Foo]](v: A) -> Own",
+            Some("(v: Type[Foo]) -> Own"),
+            "if v.is_a?(Type[Own]) then v.build else Own.new end",
+            None,
+        ),
+        (
+            "[A <: Type[Foo]](v: A) -> Foo",
+            Some("(v: Type[Foo]) -> Foo"),
+            "if v.is_a?(Type[Own]) then v.build else Foo.new end",
+            None,
+        ),
+        (
+            "[A <: Type[Foo]](v: A) -> String",
+            Some("(v: Type[Foo]) -> String"),
+            "if v.is_a?(Type[Own]) then \"#{v.mk} #{v.ox} #{v.name} #{v}\" else \"\" end",
+            None,
+        ),
+        (
+            "[A <: Type[Foo], B <: A](v: B) -> Own",
+            Some("(v: Type[Foo]) -> Own"),
+            "if v.is_a?(Type[Own]) then v.build else Own.new end",
+            None,
+        ),
+        (
+            "[A <: Type[Foo]](v: A) -> Deep",
+            Some("(v: Type[Foo]) -> Deep"),
+            "if v.is_a?(Type[Own])\n  if v.is_a?(Type[Deep]) then v.build else Deep.new end\nelse\n  Deep.new\nend",
+            None,
+        ),
+        // (Narrowed by a superclass: the bound stays least.)
+        (
+            "[A <: Type[Own]](v: A) -> Own",
+            Some("(v: Type[Own]) -> Own"),
+            "if v.is_a?(Type[Foo]) then v.build else Own.new end",
+            None,
+        ),
+        // (A scoped extension, inactive here: not found, as written.)
+        (
+            "[A <: Type[Foo]](v: A) -> String",
+            Some("(v: Type[Foo]) -> String"),
+            "if v.is_a?(Type[Own]) then v.sc else \"\" end",
+            Some("undefined method `sc`"),
+        ),
+        // (`new` on the class value: refused as written.)
+        (
+            "[A <: Type[Foo]](v: A) -> Foo",
+            Some("(v: Type[Foo]) -> Foo"),
+            "if v.is_a?(Type[Own]) then v.new else Foo.new end",
+            Some("`new` constructs the class that is written"),
+        ),
+        // (Unreadable, an approximation that refuses more: `Type[U]`
+        // narrowed by a class, the written one reading `Type[U] & ...`
+        // by its own rule; two modules' class objects; a class's beside
+        // an unrelated module's.)
+        (
+            "[U <: Foo, A <: Type[U]](v: A) -> String",
+            None,
+            "if v.is_a?(Type[Own]) then v.mk else \"\" end",
+            Some("undefined method `mk` for A & Type[Own]"),
+        ),
+        (
+            "[A <: Type[M] & Type[N]](v: A) -> String",
+            None,
+            "v.mm",
+            Some("undefined method `mm` for A"),
+        ),
+        (
+            "[A <: Type[Foo] & Type[M]](v: A) -> String",
+            None,
+            "v.mk",
+            Some("undefined method `mk` for A"),
         ),
     ] {
-        err(&format!("{fo}def f{sig}\n  {body}\nend\n"), refused);
+        for sig in std::iter::once(through).chain(written) {
+            let src = format!("{fo}def f{sig}\n  {body}\nend\n");
+            match refused {
+                Some(msg) => err(&src, msg),
+                None => ok(&src),
+            }
+        }
     }
-    // (`is_a?(Shareable)` narrows nothing, every class object being
-    // `Shareable`: `v` stays `A`, read `As(Type[Foo])`.)
+    // (A generic class's class object narrowed at other arguments: the
+    // test itself is refused, through the bound and written alike.)
+    let gh = "class G[T]\n  def self.gk -> String = \"G\"\nend\nclass H[T] < G[T]\nend\n";
+    for arg in ["Int", "String"] {
+        for sig in ["[A <: Type[G[Int]]](v: A)", "(v: Type[G[Int]])"] {
+            err(
+                &format!("{gh}def f{sig} -> String = v.is_a?(Type[H[{arg}]]) ? v.gk : \"\"\n"),
+                "type arguments are not known then",
+            );
+        }
+    }
+    // (Several bounds, `Shareable` beside the class object's type: read as
+    // the class object's, as written; `is_a?(Shareable)` narrows nothing.)
+    for sig in [
+        "[A <: Type[Foo] & Shareable](v: A)",
+        "[A <: Type[Foo], B <: A & Shareable](v: B)",
+        "[A <: Type[Foo] & Type[Own]](v: A)",
+        "(v: Type[Own])",
+    ] {
+        ok(&format!("{fo}def f{sig} -> Foo = v.build\n"));
+    }
     ok(&format!("{fo}def f[A <: Type[Foo]](v: A) -> String = v.is_a?(Shareable) ? \"#{{v.mk}} #{{v}}\" : \"\"\n"));
-    ok(&format!("{fo}extension Foo\n  def self.to_s -> String = \"Foo-ext\"\nend\ndef f[A <: Type[Foo]](v: A) -> String = v.is_a?(Type[Own]) ? \"#{{v}} #{{v.to_s}}\" : \"\"\n"));
-    // (Several bounds: no class-side lookup, as before #1691, call and
-    // interpolation alike; `World::class_object_reading`, #1753.)
+    // (A union of class objects with another class object's: interpolation
+    // refused alike when their `to_s` differ by an extension.)
+    let ux = "class Foo\nend\nclass Other\nend\nextension Foo\n  def self.to_s -> String = \"Foo-ext\"\nend\n";
+    for sig in [
+        "[A <: Type[Foo]](v: A | Type[Other])",
+        "(v: Type[Foo] | Type[Other])",
+    ] {
+        err(
+            &format!("{ux}def f{sig} -> String = \"#{{v}}\"\n"),
+            "cannot tell at run time which `to_s` the interpolation calls",
+        );
+    }
+    // (Two active extensions' modules both answering, through a narrowed
+    // parameter and written alike: ambiguous, #577; `extension_sources`
+    // reads the parameter as its lookup does, #1753.)
+    let xo = "module M2\n  def it -> String = \"M2\"\nend\nmodule M3\n  def it -> String = \"M3\"\nend\nclass Foo\nend\nclass Own < Foo\nend\nmodule S2\n  extension Object\n    include M2\n  end\nend\nmodule S3\n  extension Object\n    include M3\n  end\nend\n";
+    for sig in [
+        "[A <: Type[Foo]](v: A)",
+        "(v: Type[Foo])",
+        "[A <: Type[Foo] & Type[M2]](v: A)",
+    ] {
+        err(
+            &format!("{xo}def f{sig} -> String\n  using S2\n  using S3\n  v.is_a?(Type[Own]) ? v.it : \"\"\nend\n"),
+            "the call of `it` is ambiguous",
+        );
+    }
+    // (An unbounded parameter, as `Object`, #1759: its lookup has
+    // `Object`'s methods, the extensions' among them.)
+    for sig in ["[T](v: T)", "(v: Object)"] {
+        err(
+            &format!("{xo}def f{sig} -> String\n  using S2\n  using S3\n  v.it\nend\n"),
+            "the call of `it` is ambiguous",
+        );
+    }
+    // (`Self` as a class method's parameter type: refused at the
+    // declaration, so no override can take a parent's class object.)
     err(
-        &format!("{fb}def f[A <: Type[Foo] & Shareable](v: A) -> String = v.mk\n"),
-        "undefined method `mk` for A",
+        "class Q\n  def self.eq(o: Self) -> Bool = true\nend\n",
+        "`Self` cannot be the type of a value the caller passes in",
     );
     // #1756: a bound that mentions `Self` gives no class-side method (the
     // override run may have a narrower `Self` than the static receiver's
