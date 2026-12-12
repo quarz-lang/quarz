@@ -6617,8 +6617,8 @@ impl Checker {
     /// - (i) one class, `d == c`;
     /// - (ii) a module beside a member it is unrelated to, when one of the
     ///   two methods is an extension's (an interpolation's: always, its
-    ///   `None` entries being the value's own, the arm kept from before
-    ///   #1674: decided on #1674, (A), over the call's rule);
+    ///   `None` entries being the value's own: the arm kept from before
+    ///   #1674, as decided there, (A), over the call's rule);
     ///   or a module beside `Object`, when one is an extension's: a test of
     ///   `Object` matches every value, an instance of a class including the
     ///   module or not. Every entry at `Object` counts, a type parameter's

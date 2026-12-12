@@ -1,17 +1,18 @@
 # #1674: the call, interpolation and `!` tables judged by one rule
 # (`entries_clash`); the programs it accepts run each member's own method,
 # as the call written out does. Matrix `bare_call_tables`; the refused
-# cells are quarz-types' `bare_call_tables_matrix`. Cells, each through
-# the table and the explicit call, directly and in a block checked once
-# per type, on the VM (`builtins`) and compiled (`build`):
+# cells are quarz-types' `bare_call_tables_matrix`. Cells, on the VM
+# (`builtins`) and compiled (`build`), each through the table and the
+# explicit call, directly and in a block checked once per type unless
+# said otherwise:
 # - a module and an unrelated class, each with its own method;
 # - a class and its subclass, each with an extension's method: in a block
 #   checked per type, told apart in order, the subclass first; written
 #   directly, `Foo | Sub` is `Foo`, whose extension a `Sub` runs, as an
 #   extension is chosen for the type (as in `class_object_interp_to_s`);
 # - a class object with an extension's class-side method beside `Object`
-#   with an extension's, called (the call's table tells class objects apart, (iii) not being
-#   its);
+#   with an extension's, through the call only, written directly (a
+#   call's table tells class objects apart: (iii) is not its rule);
 # - `!` written directly on a union whose members all answer it (the
 #   call's table).
 # Skipped: another cog (the tables are global, the same lookup).
