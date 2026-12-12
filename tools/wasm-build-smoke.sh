@@ -82,9 +82,11 @@ add js_bridge-js --js "$tests/wasm/js_bridge.qz" "$root" "$tests/wasm/js_bridge.
 add js_never-js --js "$tests/wasm/js_never.qz" "$root" "$tests/wasm/js_never.out" 70
 add js_unavailable wasmtime "$tests/wasm/js_unavailable.qz" "$root" "$tests/wasm/js_unavailable.out" 0
 # Serving (`JS.serve`, #1681): requests to the handler, one at a time on
-# the instance, and the two ways an event ends the program.
+# the instance, a top level that leaves a task (the instance takes no
+# event), and the two ways an event ends the program.
 add js_serve-fetch fetch "$tests/wasm/js_serve.qz" "$root" "$tests/wasm/js_serve.out" 0 \
-  "/hello /await /after /raise /nested /slow,/hello /hello /left /hello"
+  "/hello /await /after /raise /request /nested /slow,/hello /hello /left /hello"
+add js_serve_left-fetch fetch "$tests/wasm/js_serve_left.qz" "$root" "$tests/wasm/js_serve_left.out" 0 "/hello"
 add js_serve_end-exit fetch "$tests/wasm/js_serve_end.qz" "$root" "$tests/wasm/js_serve_end-exit.out" 3 "/exit /hello"
 add js_serve_end-deadlock fetch "$tests/wasm/js_serve_end.qz" "$root" "$tests/wasm/js_serve_end-deadlock.out" 1 "/deadlock /hello"
 # Built at -O0 (whose frames need several times the buffer of -O1's and

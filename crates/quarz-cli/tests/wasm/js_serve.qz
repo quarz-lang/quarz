@@ -2,7 +2,8 @@
 # tools/wasm-fetch.mjs: each request to its handler, in a task of its own
 # that starts with every Task::Local at its default; JS.wait_until's
 # tasks after the response, with the handler's bindings; an exception
-# answering 500; a request while another runs, or after an event left a
+# answering 500, as does a value that is not a Response; a request
+# while another runs, or after an event left a
 # task behind, answering 503. The requests are the smoke's.
 require "js"
 
@@ -38,6 +39,8 @@ ID.with("top") do
       text("queued")
     when "/raise"
       raise ArgumentError.new("bad request")
+    when "/request"
+      event.get("request")
     when "/nested"
       begin
         JS.serve { |e| e }

@@ -1255,9 +1255,6 @@ pub(crate) enum Step {
     /// event) or none.
     #[cfg(target_family = "wasm")]
     Served { tasks_left: bool },
-    /// On wasm targets: an event's run ended on a deadlock (reported).
-    #[cfg(target_family = "wasm")]
-    Deadlock,
 }
 
 /// The writer a program's standard output goes through (#1726): a line
@@ -1795,9 +1792,12 @@ impl Interp {
                 },
                 Driven::Serving => return self.served_step(),
                 Driven::Event(root) => match self.run_steps(root, true) {
-                    Step::Done(_) if self.deadlocked.get() => {
-                        *d = Driven::Done(1);
-                        return Step::Deadlock;
+                    // A deadlock (reported) ends the program, with its
+                    // `at_exit` blocks, as at the top level: its tasks
+                    // are left where they wait.
+                    Step::Done(c) if self.deadlocked.get() => {
+                        self.global.workers.stop();
+                        self.at_exit_code(c)
                     }
                     Step::Done(c) => {
                         let exit = root.take_exit().or_else(|| self.take_exit_request());
@@ -1890,8 +1890,6 @@ impl Interp {
         }
     }
 
-    /// The next `at_exit` block (the last registered first) as the root
-    /// task, spawned; none when no block is left.
     /// `Step::Served`, with whether tasks are left.
     #[cfg(target_family = "wasm")]
     fn served_step(&self) -> Step {
@@ -1905,10 +1903,12 @@ impl Interp {
     /// Start an event (wasm targets, `JS.serve`, #1681): a task running
     /// what `JS.serve` stored with `event`, which starts with every
     /// `Task::Local` at its default (as an `at_exit` block does), the root
-    /// of the runs until it ends. None when the program is not serving.
+    /// of the runs until it ends. False when the program is not between
+    /// events, or tasks are left (`Step::Served`'s `tasks_left`): they
+    /// would run in this event's runs, bound to an earlier one's scope.
     #[cfg(target_family = "wasm")]
     pub(crate) fn start_event(self: &std::rc::Rc<Interp>, d: &mut Driven, event: Value) -> bool {
-        if !matches!(d, Driven::Serving) {
+        if !matches!(d, Driven::Serving) || !self.sched.borrow().live_tasks().is_empty() {
             return false;
         }
         let Some(run) = self.served.borrow().clone() else {
@@ -1929,6 +1929,8 @@ impl Interp {
         true
     }
 
+    /// The next `at_exit` block (the last registered first) as the root
+    /// task, spawned; none when no block is left.
     fn spawn_at_exit(self: &std::rc::Rc<Interp>) -> Option<Rc<TaskHandle>> {
         let block = lock(&self.global.at_exit).pop()?.into_inner();
         let me = self.clone();
@@ -2098,7 +2100,7 @@ impl Interp {
                 #[cfg(target_family = "wasm")]
                 Step::Wait(None) => return self.deadlock(),
                 // Only `drive` gives these.
-                Step::Served { .. } | Step::Deadlock => {
+                Step::Served { .. } => {
                     unreachable!("run_steps returned a serving result")
                 }
             }

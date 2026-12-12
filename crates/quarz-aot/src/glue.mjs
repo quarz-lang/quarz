@@ -437,7 +437,12 @@ function bridge() {
     // (A thenable's `then` runs later, in a job, not inside the import.)
     // The handler's response (`JS.serve`): the event's answer.
     respond(i, g) {
-      answer(valueOf(i, g));
+      const v = valueOf(i, g);
+      if (typeof Response === "function" && !(v instanceof Response)) {
+        console.error(`quarz: the handler gave ${describe(v, i)}, not a Response`);
+        return answer(internalError());
+      }
+      answer(v);
     },
     respond_error(ptr, len) {
       console.error(`quarz: the handler raised ${text(ptr, len)}`);
@@ -546,11 +551,10 @@ function finish(code) {
 
 /// `quarz_run`'s results for a program that serves (`JS.serve`, #1681),
 /// as `quarz_vm::ffi` names them: serving with no task left (the
-/// instance may take another event), an event ended with tasks left (it
-/// takes none), an event's deadlock (the program is over).
+/// instance may take another event), and with tasks left, by the top
+/// level or an event (it takes none).
 const QUARZ_READY = -(2n ** 63n);
 const QUARZ_EVENT_DONE = QUARZ_READY + 1n;
-const QUARZ_DEADLOCK = QUARZ_READY + 2n;
 
 /// Once the top level ended after `JS.serve`: whether the instance takes
 /// another event (`reusable`), and the event it runs, if any.
@@ -579,7 +583,7 @@ const internalError = () => new Response("Internal Server Error\n", { status: 50
 /// on (`nextTurn`) and deliver the promises that settled. A run returns
 /// the exit code, a wait for a timer (`-2 - µs`; 0 µs when the run loop
 /// hands JS a turn while busy) or for the host alone (`-1`), or one of
-/// the serving results. One loop at a time, so that runs never overlap:
+/// the serving results (a deadlock ends the program, with 1). One loop at a time, so that runs never overlap:
 /// an event's starts only once the previous one returned.
 async function drive(call) {
   for (;;) {
@@ -608,11 +612,6 @@ async function drive(call) {
       currentEvent = undefined;
       settleTopLevel();
       return;
-    }
-    if (r === QUARZ_DEADLOCK) {
-      stdout.flush();
-      stderr.flush();
-      return finish(1);
     }
     call = run;
     // (A timer's delay is at most 2^31 - 1 ms: Node would fire a longer
@@ -777,7 +776,7 @@ export default {
     }
     if (ended !== undefined) return new Response(`exit ${ended}\n`);
     if (currentEvent !== undefined) return refuse("an event is running; one at a time on an instance");
-    if (!serving.reusable) return refuse("an event left tasks running: the instance takes no other event");
+    if (!serving.reusable) return refuse("tasks were left running (by the top level or an event): the instance takes no event");
     return serveEvent({ type: "fetch", request, env, ctx }, ctx);
   },
 };
