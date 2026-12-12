@@ -10189,8 +10189,8 @@ fn type_bound_lookup_matrix() {
     // declaration, instance and class methods alike, as a parameter of
     // type `Self` is: the bound is met against the receiver's static
     // class, the override run has a narrower `Self`. #1756's and #1761's
-    // reproducers are refused there. Out of the rule: a `static def`, a
-    // `data` type's methods (no override runs), and a lower bound.
+    // reproducers are refused there. Out of the rule: a `data` type's
+    // methods (no override runs), and a lower bound.
     let sf = "class G[T]\n  def self.gk -> String = \"G\"\nend\nclass Foo\n  def initialize; end\n  def self.build -> Self = new\n";
     let refused =
         "`Self` cannot be in a type parameter's bound of a method a subclass may override";
@@ -10232,10 +10232,15 @@ fn type_bound_lookup_matrix() {
             refused,
         );
     }
-    // (Not refused: no override runs, or `Self` is a lower bound.)
-    ok(&format!(
-        "{sf}  static def self.pick[A <: Type[Self]](v: A) -> String = v.name\nend\n"
-    ));
+    // (A `static def` too: an `override static def` replaces it at run
+    // time, docs/14 §1; round one's review of #1764 ran `Own#hi` on a
+    // `Foo` through `c.cast(o)`.)
+    err(
+        &format!("{sf}  static def self.pick[A <: Type[Self]](c: A, o: Object) -> String = c.name\nend\nclass Own < Foo\n  def hi -> String = \"hi\"\n  override static def self.pick[A <: Type[Self]](c: A, o: Object) -> String = c.cast(o).hi\nend\n"),
+        refused,
+    );
+    // (Not refused: no override runs, a `data` type's, whose `Type[Self]`
+    // finds `Type`'s own methods alone; or `Self` is a lower bound.)
     ok("data Pt(x: Int)\n  def self.pick[A <: Type[Self]](v: A) -> String = \"#{v} #{v.name}\"\n  def take[U <: Self](v: U) -> String = \"\"\nend\n");
     // (A lower bound: `U` is the static class or above, so above an
     // override's `Self` too; an override's body never reads a `U` as its

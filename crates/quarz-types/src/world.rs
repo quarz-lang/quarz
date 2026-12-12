@@ -8094,7 +8094,9 @@ impl World {
         {
             // (A bound that mentions `Self` is refused at the declaration
             // of a method an override may replace, #1761: one that is
-            // left, a `static def`'s, runs no override.)
+            // left, a `data` type's, runs no override; through it only
+            // `Type`'s own methods are found, `Self` there having no
+            // class side of its own.)
             Some(least) => ClassObjectReading::As(least.clone()),
             None => ClassObjectReading::Unreadable,
         }
