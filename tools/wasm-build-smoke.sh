@@ -58,9 +58,14 @@ done
 # A trap the runtime does not see (the engine's stack exhausted), under
 # the glue: what the program printed before it is written out (#1722).
 # (A small stack for Node, so that the engine's runs out well before the
-# runtime's shadow stack does, which raises SystemStackError instead: at
-# -O2 Node's default leaves a margin of about 15%.)
-add trap_flush-js --js "$tests/wasm/trap_flush.qz" "$root" "$tests/wasm/trap_flush.out" 134 --stack-size=500
+# runtime's shadow stack does, which raises SystemStackError instead:
+# Node's default holds about 31,000 of its frames, the main task's
+# shadow stack 13,000 (#1695); 200 KB holds about 6,000.)
+add trap_flush-js --js "$tests/wasm/trap_flush.qz" "$root" "$tests/wasm/trap_flush.out" 134 --stack-size=200
+# A deep recursion in the main task ends with SystemStackError, not the
+# engine's trap, on Node's default stack and under wasmtime's 4 MiB
+# (#1695: the main task's shadow stack is sized for it).
+add main_stack-js --js "$tests/wasm/main_stack.qz" "$root" "$tests/wasm/main_stack.out" 0
 list=$root/tools/wasm-fixtures.txt
 [ -f "$list" ] || { echo "FAIL: no $list"; exit 1; }
 while read -r path code env; do

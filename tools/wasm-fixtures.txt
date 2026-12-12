@@ -32,6 +32,8 @@ fixtures/builtins/hash_keys.qz
 fixtures/builtins/collections.qz
 fixtures/builtins/numbers.qz
 wasm/unsupported.qz
+wasm/main_stack.qz
+wasm/deep_wait.qz
 wasm/panic_flush.qz 134 QUARZ_TEST_PANIC_AT_END=1
 wasm/asyncify_overrun.qz 134 QUARZ_TEST_ASYNCIFY_BUFFER=8192
 wasm/unsupported_natives.qz

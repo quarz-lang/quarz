@@ -256,16 +256,27 @@ mod wasm {
 
     /// The shadow-stack area for a requested native stack size: the
     /// native sizes (16 MiB per task, 256 MiB for a program's main task)
-    /// scaled down, within [64 KiB, 8 MiB]. To settle by measurement
-    /// (#1676 plan §4.4).
+    /// scaled down, within [64 KiB, 1.5 MiB]. The upper bound keeps the
+    /// main task's `SystemStackError` before the engine's stack trap on
+    /// Node and workerd for every frame shape measured, with 27% of the
+    /// engine stack spare for the worst (#1695: 2.07 MiB was the largest
+    /// that still came first).
     pub fn area_size(stack_size: usize) -> usize {
-        (stack_size / 64).clamp(64 * 1024, 8 * 1024 * 1024)
+        (stack_size / 64).clamp(64 * 1024, 1536 * 1024)
     }
 
-    /// The Asyncify buffer for an area of `half` bytes: as large (to
-    /// settle by measurement, #1682). With the `test-hooks` feature,
-    /// `QUARZ_TEST_ASYNCIFY_BUFFER` bytes when set, so that a test can
-    /// overrun it (#1734; a module that ships has no such device).
+    /// The Asyncify buffer for an area of `half` bytes: 9/32 of it (a
+    /// quarter and a 32nd, #1727), so that a task waiting at any depth its
+    /// area allows has room for its saved frames, and `SystemStackError`
+    /// comes before the buffer's abort, with 13% to spare. Measured on
+    /// wasmtime over eight frame shapes, interpreted (quarz.wasm) and
+    /// compiled: the interpreter's frames need about 0.248 of the area at
+    /// the deepest wait, whatever the shape (64,972 bytes in a 256 KiB
+    /// area: about a third of the shadow stack used, three quarters of the
+    /// area at `SystemStackError`), so the need scales with the area;
+    /// compiled code needs at most 0.17 (45,104). With the `test-hooks`
+    /// feature, `QUARZ_TEST_ASYNCIFY_BUFFER` bytes when set, so that a
+    /// test can overrun it (#1734; a module that ships has no such device).
     fn buffer_size(half: usize) -> usize {
         #[cfg(feature = "test-hooks")]
         if let Some(n) = std::env::var("QUARZ_TEST_ASYNCIFY_BUFFER")
@@ -274,7 +285,7 @@ mod wasm {
         {
             return n.clamp(64, 1 << 30) & !15;
         }
-        half
+        (half / 4 + half / 32) & !15
     }
 
     impl<R: 'static> Coro<R> {
