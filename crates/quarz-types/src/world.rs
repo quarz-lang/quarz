@@ -8034,7 +8034,7 @@ impl World {
     /// `A & Type[Own]`; a bound that mentions `Self`, `Type[Self]`, #1756):
     /// an approximation that refuses more, its instance side alone, no
     /// class-side method, as before #1691 (#1753 makes the first two
-    /// exact).
+    /// exact, #1757 the third).
     pub fn class_object_reading(&self, t: &Type) -> ClassObjectReading {
         let Type::Param(p) = t else {
             return ClassObjectReading::No;
