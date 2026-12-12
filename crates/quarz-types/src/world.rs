@@ -7750,10 +7750,18 @@ impl World {
             }
             // One read as a class object's type, `As(Type[Foo])`: the
             // bound's methods (#1691, decided (a)), its class methods, an
-            // active extension's, and `Class`'s. Any other, `Unreadable`
-            // too: its instance side only (#1753).
+            // active extension's, and `Class`'s; a name they lack, its
+            // other bounds' (a class test narrowing it, `A & M`, as on a
+            // written `Type[Foo]` after the same test). Any other,
+            // `Unreadable` too: its instance side only (#1753).
             Type::Param(p) => match self.class_object_reading(recv) {
-                ClassObjectReading::As(bound) => return self.lookup_methods(&bound, name),
+                ClassObjectReading::As(bound) => {
+                    let found = self.lookup_methods(&bound, name);
+                    if !found.is_empty() {
+                        return found;
+                    }
+                    out = self.lookup_param_instance(*p, name);
+                }
                 _ => out = self.lookup_param_instance(*p, name),
             },
             Type::Void => return self.lookup_methods(&self.nil(), name),

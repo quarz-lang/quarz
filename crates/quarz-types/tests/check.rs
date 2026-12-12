@@ -9992,7 +9992,7 @@ fn type_bound_lookup_matrix() {
     // `Type[Own]`: each cell against the written form after the same
     // test, same verdict. #1691's two holes stay refused: `Self` found
     // through the bound is the least bound's instances, never `A`.)
-    let fo = "module M\n  def self.mm -> String = \"M\"\nend\nmodule N\nend\nclass Foo\n  def self.build -> Self = new\n  def self.mk -> String = \"F\"\nend\nclass Own < Foo\n  def self.ox -> String = \"O\"\nend\nclass Deep < Own\nend\nmodule Sc\n  extension Own\n    def self.sc -> String = \"S\"\n  end\nend\n";
+    let fo = "module M\n  def self.mm -> String = \"M\"\nend\nmodule N\nend\nclass Foo\n  def self.build -> Self = new\n  def self.mk -> String = \"F\"\nend\nclass Own < Foo\n  def hi -> String = \"hi\"\n  def self.ox -> String = \"O\"\nend\nclass Deep < Own\nend\nmodule Sc\n  extension Own\n    def self.sc -> String = \"S\"\n  end\nend\n";
     for (through, written, body, refused) in [
         // (The holes: through `is_a?`, a `Type[U]`, a chain, a double
         // narrowing; `-> A` refused, the value being an `Own`.)
@@ -10066,6 +10066,15 @@ fn type_bound_lookup_matrix() {
             "[A <: Type[Own]](v: A) -> Own",
             Some("(v: Type[Own]) -> Own"),
             "if v.is_a?(Type[Foo]) then v.build else Own.new end",
+            None,
+        ),
+        // (A class test on instances, `when Own`, never true of a class
+        // object: its arm sees the instance side too, as written; the
+        // lookup reads the other bounds for a name the class side lacks.)
+        (
+            "[A <: Type[Foo]](v: A) -> String",
+            Some("(v: Type[Foo]) -> String"),
+            "case v\n  when Own then v.hi\n  else \"\"\n  end",
             None,
         ),
         // (A scoped extension, inactive here: not found, as written.)
