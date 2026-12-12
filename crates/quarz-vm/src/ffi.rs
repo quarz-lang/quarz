@@ -1611,11 +1611,26 @@ pub unsafe extern "C" fn qz_start(
     quarz_run()
 }
 
+/// `quarz_run`'s results for a program that serves (`JS.serve`, #1681),
+/// beside the exit code and the waits. The glue names the same values
+/// (`glue.mjs`).
+///
+/// Serving, no task left: the instance may be given another event.
+pub const QUARZ_READY: i64 = i64::MIN;
+/// Serving, an event (or the top level) ended with tasks left: the
+/// instance is not given another event.
+pub const QUARZ_EVENT_DONE: i64 = i64::MIN + 1;
+/// An event's run ended on a deadlock (reported on standard error).
+pub const QUARZ_DEADLOCK: i64 = i64::MIN + 2;
+
 /// Run the program `qz_start` started until it ends or waits again
 /// (wasm targets, #1680): the exit code (0 to 255) when it ended, `-1`
 /// when it waits for a host operation (`quarz_complete`), or
 /// `-2 - n` when it waits for a timer, due in `n` microseconds. Once it
-/// ended, the exit code again.
+/// ended, the exit code again. A program that serves (`JS.serve`) does
+/// not end when its top level or an event does: `QUARZ_READY` or
+/// `QUARZ_EVENT_DONE` then, and `QUARZ_DEADLOCK` for an event that
+/// deadlocked (the program is over after it).
 #[cfg(target_family = "wasm")]
 #[no_mangle]
 pub extern "C" fn quarz_run() -> i64 {
@@ -1633,9 +1648,37 @@ pub extern "C" fn quarz_run() -> i64 {
         crate::interp::Step::Done(code) => i64::from(code & 0xff),
         crate::interp::Step::Wait(None) => -1,
         crate::interp::Step::Wait(Some(after)) => {
-            -2 - i64::try_from(after.as_micros()).unwrap_or(i64::MAX - 2)
+            -2 - i64::try_from(after.as_micros())
+                .unwrap_or(i64::MAX - 4)
+                .min(i64::MAX - 4)
         }
+        crate::interp::Step::Served { tasks_left: false } => QUARZ_READY,
+        crate::interp::Step::Served { tasks_left: true } => QUARZ_EVENT_DONE,
+        crate::interp::Step::Deadlock => QUARZ_DEADLOCK,
     }
+}
+
+/// Start an event (wasm targets, `JS.serve`, #1681): a task running the
+/// handler with the JS value at handle (`index`, `generation`), which
+/// the interpreter now owns, then run as `quarz_run` does. `70` when the
+/// program is not between events (the handle is released).
+#[cfg(target_family = "wasm")]
+#[no_mangle]
+pub extern "C" fn quarz_event(index: u32, generation: u32) -> i64 {
+    let Some(interp) = DRIVEN_INTERP.with(|d| d.borrow().clone()) else {
+        eprintln!("quarz: quarz_event before qz_start");
+        return 70;
+    };
+    let event = crate::natives::js::event_value(&interp, index, generation);
+    let started = DRIVEN.with(|d| match d.borrow_mut().as_mut() {
+        Some(driven) => interp.start_event(driven, event),
+        None => false,
+    });
+    if !started {
+        eprintln!("quarz: quarz_event while the program is not between events");
+        return 70;
+    }
+    quarz_run()
 }
 
 /// Write out what the program printed, after a call into the module

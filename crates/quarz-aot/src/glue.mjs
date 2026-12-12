@@ -435,6 +435,14 @@ function bridge() {
       drop(i);
     },
     // (A thenable's `then` runs later, in a job, not inside the import.)
+    // The handler's response (`JS.serve`): the event's answer.
+    respond(i, g) {
+      answer(valueOf(i, g));
+    },
+    respond_error(ptr, len) {
+      console.error(`quarz: the handler raised ${text(ptr, len)}`);
+      answer(internalError());
+    },
     await_promise(i, g, op) {
       Promise.resolve(valueOf(i, g)).then(
         (v) => settlePromise(op, v, false),
@@ -524,7 +532,9 @@ function finish(code) {
   // the wrapped exports too, so that its memory goes on a Worker.)
   instance = undefined;
   tasks.clear();
-  taskEntry = run = begin = undefined;
+  taskEntry = run = begin = eventEntry = undefined;
+  serving = undefined;
+  if (currentEvent) answer(internalError());
   values.length = generations.length = 1;
   freeIndices.length = 0;
   pending = noBytes;
@@ -534,14 +544,44 @@ function finish(code) {
   settle(code);
 }
 
-/// Run the program: call into the module (`quarz_start`, then
-/// `quarz_run`, through `WebAssembly.promising`) until it ends, and
-/// between two runs wait for what it waits on (`nextTurn`) and deliver
-/// the promises that settled. It returns the exit code, a wait for a
-/// timer (`-2 - µs`; 0 µs when the run loop hands JS a turn while busy)
-/// or for the host alone (`-1`). One loop, so that runs never overlap.
-async function drive() {
-  let call = begin;
+/// `quarz_run`'s results for a program that serves (`JS.serve`, #1681),
+/// as `quarz_vm::ffi` names them: serving with no task left (the
+/// instance may take another event), an event ended with tasks left (it
+/// takes none), an event's deadlock (the program is over).
+const QUARZ_READY = -(2n ** 63n);
+const QUARZ_EVENT_DONE = QUARZ_READY + 1n;
+const QUARZ_DEADLOCK = QUARZ_READY + 2n;
+
+/// Once the top level ended after `JS.serve`: whether the instance takes
+/// another event (`reusable`), and the event it runs, if any.
+let serving;
+/// The event running: what answers its request.
+let currentEvent;
+/// What settles when the top level ends, or the program does.
+let settleTopLevel;
+const topLevel = new Promise((resolve) => {
+  settleTopLevel = resolve;
+});
+
+/// The event's answer, once (a later one is dropped).
+function answer(response) {
+  const e = currentEvent;
+  if (e === undefined || e.answered) return;
+  e.answered = true;
+  e.resolve(response);
+}
+
+const internalError = () => new Response("Internal Server Error\n", { status: 500 });
+
+/// Run the program: call into the module (`call`: `quarz_start`,
+/// `quarz_event`, then `quarz_run`, through `WebAssembly.promising`)
+/// until it ends or serves, and between two runs wait for what it waits
+/// on (`nextTurn`) and deliver the promises that settled. A run returns
+/// the exit code, a wait for a timer (`-2 - µs`; 0 µs when the run loop
+/// hands JS a turn while busy) or for the host alone (`-1`), or one of
+/// the serving results. One loop at a time, so that runs never overlap:
+/// an event's starts only once the previous one returned.
+async function drive(call) {
   for (;;) {
     let r;
     try {
@@ -560,6 +600,20 @@ async function drive() {
       return finish(134);
     }
     if (r >= 0n) return finish(Number(r));
+    if (r === QUARZ_READY || r === QUARZ_EVENT_DONE) {
+      serving = { reusable: r === QUARZ_READY };
+      // (An event that ended without an answer: its handler's task was
+      // cancelled.)
+      answer(internalError());
+      currentEvent = undefined;
+      settleTopLevel();
+      return;
+    }
+    if (r === QUARZ_DEADLOCK) {
+      stdout.flush();
+      stderr.flush();
+      return finish(1);
+    }
     call = run;
     // (A timer's delay is at most 2^31 - 1 ms: Node would fire a longer
     // one at once, warning each time. Woken early, the program says how
@@ -614,7 +668,7 @@ function nextTurn(ms) {
 let started = false;
 /// The run loop's entries, through `WebAssembly.promising`: a task's
 /// switch suspends them.
-let run, begin;
+let run, begin, eventEntry;
 /// Start the program, once: the module instantiated and initialized, and
 /// its top level run until it ends or waits. When instantiating or
 /// initializing it fails, or the engine has no JSPI, it ends there with
@@ -638,6 +692,7 @@ function start() {
     taskEntry = WebAssembly.promising(instance.exports.quarz_jspi_entry);
     run = WebAssembly.promising(instance.exports.quarz_run);
     begin = WebAssembly.promising(instance.exports.quarz_start);
+    eventEntry = WebAssembly.promising(instance.exports.quarz_event);
   } catch (e) {
     if (e instanceof Exit) return finish(e.code);
     // (What initialization printed, if it got that far, as `drive` does.)
@@ -651,7 +706,7 @@ function start() {
     console.error(`quarz: the program could not start: ${e}`);
     return finish(70);
   }
-  drive();
+  drive(begin);
 }
 
 // On Node the program starts when this module is loaded. A Worker may
@@ -665,6 +720,8 @@ if (!inWorker) start();
 // so.
 nodeProcess?.once("beforeExit", () => {
   if (ended !== undefined || instance === undefined) return;
+  // (A program serving, between events: nothing more comes on Node.)
+  if (serving && currentEvent === undefined) return finish(0);
   console.error("quarz: the program waits on JS promises that never settle");
   finish(70);
 });
@@ -674,20 +731,53 @@ export { finished };
 let ended;
 finished.then((code) => {
   ended = code;
+  settleTopLevel();
 });
 
+/// Why the instance took no event, each said once.
+const refusalsSaid = new Set();
+function refuse(why) {
+  if (!refusalsSaid.has(why)) console.error(`quarz: ${why}`);
+  refusalsSaid.add(why);
+  return new Response("Service Unavailable\n", { status: 503, headers: { "Retry-After": "1" } });
+}
+
+/// Run one event (`quarz_event`, its handle the event's): its answer,
+/// once the handler gave it or the event ended without one. The event's
+/// runs go on after the answer until it ends (`waitUntil`).
+function serveEvent(event, ctx) {
+  const response = new Promise((resolve) => {
+    currentEvent = { resolve, answered: false };
+  });
+  const i = store(event);
+  const g = generations[i];
+  const done = drive(() => eventEntry(i, g));
+  ctx?.waitUntil?.(done);
+  return response;
+}
+
 export default {
-  // (A Worker. The first request starts the program and answers with how
-  // it ended, once it has; `waitUntil` keeps its timers going if its
-  // client goes. A request while it runs answers at once, with 503: it
-  // may not wait on what another request's context settles. After the
-  // end, every request answers with the exit code.)
-  async fetch(_request, _env, ctx) {
+  // (A Worker. The first request starts the program. A program that
+  // never calls `JS.serve` answers with how it ended, once it has, and
+  // every later request with the same; `waitUntil` keeps its timers going
+  // if its client goes. A program that serves gives each request to its
+  // handler, one at a time: a request while another runs, or after an
+  // event left tasks behind, answers 503 (the pool of instances that
+  // takes them is #1681's next part).)
+  async fetch(request, env, ctx) {
+    if (ended === undefined && serving === undefined) {
+      // (Only the request that started the program waits for its top
+      // level: another may not wait on what that request's context
+      // settles.)
+      if (started) return refuse("the program is starting");
+      start();
+      // (Its top level only: a program that serves runs on after it.)
+      ctx?.waitUntil?.(topLevel);
+      await topLevel;
+    }
     if (ended !== undefined) return new Response(`exit ${ended}\n`);
-    if (started) return new Response("the program is running\n", { status: 503 });
-    start();
-    ctx?.waitUntil?.(finished);
-    const code = await finished;
-    return new Response(`exit ${code}\n`);
+    if (currentEvent !== undefined) return refuse("an event is running; one at a time on an instance");
+    if (!serving.reusable) return refuse("an event left tasks running: the instance takes no other event");
+    return serveEvent({ type: "fetch", request, env, ctx }, ctx);
   },
 };

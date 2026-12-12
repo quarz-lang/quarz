@@ -1,0 +1,31 @@
+# How a program that serves (JS.serve, #1681) ends from a handler,
+# driven by tools/wasm-fetch.mjs, one ending per run:
+# - `/exit`: `exit` in the handler. The request answers 500, the
+#   event's JS.wait_until tasks are cancelled (their `ensure` runs), the
+#   `at_exit` blocks run, and later requests answer with the exit code.
+# - `/deadlock`: every task of the event waits on a Quarz value. The
+#   request answers 500, the deadlock is reported, and the program ends
+#   with 1, its tasks left where they wait (as a deadlock leaves them in
+#   a program that does not serve).
+require "js"
+
+at_exit { puts "at_exit" }
+
+JS.serve do |event|
+  case JS.global.get("URL").construct(event.get("request").get("url")).get("pathname").as_string
+  when "/exit"
+    JS.wait_until do
+      begin
+        Task.sleep(10.seconds)
+        puts "slept"
+      ensure
+        puts "after-scope task cancelled"
+      end
+    end
+    Task.yield
+    exit 3
+  else
+    Channel[Int].new.receive
+    JS.global.get("Response").construct("received")
+  end
+end

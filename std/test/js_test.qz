@@ -16,6 +16,13 @@ class JSUnavailableTest < Test::Case
     assert_raise(NotImplementedError) { JS.stringify(1) }
   end
 
+  def test_serving_raises
+    assert_raise(NotImplementedError) { JS.serve { |event| event } }
+    # (Outside an event, wherever it runs.)
+    e = assert_raise(RuntimeError) { JS.wait_until { puts "never" } }
+    assert_equal("JS.wait_until outside an event: it runs after a response, inside a handler", e.message)
+  end
+
   def test_arguments_are_checked_first
     # (An Int a JS number does not hold exactly is refused before the
     # bridge is reached.)

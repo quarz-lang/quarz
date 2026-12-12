@@ -1,0 +1,65 @@
+# A program that serves (JS.serve, #1681), driven by
+# tools/wasm-fetch.mjs: each request to its handler, in a task of its own
+# that starts with every Task::Local at its default; JS.wait_until's
+# tasks after the response, with the handler's bindings; an exception
+# answering 500; a request while another runs, or after an event left a
+# task behind, answering 503. The requests are the smoke's.
+require "js"
+
+ID = Task::Local[String?].new(nil)
+HITS = Atom.new(0)
+
+def text(body: String) -> JS::Value
+  JS.global.get("Response").construct(body)
+end
+
+begin
+  JS.wait_until { puts "never" }
+rescue RuntimeError => e
+  puts e.message
+end
+
+ID.with("top") do
+  JS.serve do |event|
+    path = JS.global.get("URL").construct(event.get("request").get("url")).get("pathname").as_string
+    case path
+    when "/hello"
+      HITS.update { |n| n + 1 }
+      text("hello #{HITS.get} local=#{ID.value.inspect}")
+    when "/await"
+      text("awaited #{JS.global.get("Promise").call("resolve", 5).await.as_int}")
+    when "/after"
+      ID.with("r-after") do
+        JS.wait_until do
+          Task.sleep(10.milliseconds)
+          puts "after ran with #{ID.value.inspect}"
+        end
+      end
+      text("queued")
+    when "/raise"
+      raise ArgumentError.new("bad request")
+    when "/nested"
+      begin
+        JS.serve { |e| e }
+        text("served twice")
+      rescue RuntimeError => e
+        text(e.message)
+      end
+    when "/slow"
+      Task.sleep(20.milliseconds)
+      text("slow")
+    when "/left"
+      Task.spawn { Task.sleep(1.hour) }
+      text("left a task")
+    else
+      text("no #{path}")
+    end
+  end
+end
+
+begin
+  JS.serve { |e| e }
+rescue RuntimeError => e
+  puts e.message
+end
+puts "top level done"

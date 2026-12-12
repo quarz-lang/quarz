@@ -151,6 +151,8 @@ imports! {
     fn parse(ptr: *const u8, len: usize, out: *mut u32);
     fn release(i: u32, g: u32);
     fn await_promise(i: u32, g: u32, op: u32, out: *mut u32);
+    fn respond(i: u32, g: u32, out: *mut u32);
+    fn respond_error(ptr: *const u8, len: usize, out: *mut u32);
     fn generation(i: u32, out: *mut u32);
 }
 
@@ -470,6 +472,34 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
             (u64::from(out[0]).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 1) as i64,
         ))
     });
+    native!(m, "JS.serve_with", |i, _, a| {
+        if !cfg!(all(target_family = "wasm", feature = "jspi")) {
+            return Err(unexpected(i, NO_BRIDGE));
+        }
+        let run = super::block(i, &a)?;
+        let mut served = i.served.borrow_mut();
+        if served.is_some() {
+            return Err(
+                i.err_runtime("JS.serve was called already: call it once, at the top level")
+            );
+        }
+        *served = Some(run);
+        Ok(Value::Nil)
+    });
+    native!(m, "JS.respond", |i, _, a| {
+        let h = handle_of(i, a.arg(0))?;
+        let mut out = Out::default();
+        let s = unsafe { sys::respond(h.index, h.generation, out.as_mut_ptr()) };
+        check(i, s, &out)?;
+        Ok(Value::Nil)
+    });
+    native!(m, "JS.respond_error", |i, _, a| {
+        let message = string(i, a.arg(0), "message")?;
+        let mut out = Out::default();
+        let s = unsafe { sys::respond_error(message.as_ptr(), message.len(), out.as_mut_ptr()) };
+        check(i, s, &out)?;
+        Ok(Value::Nil)
+    });
     native!(m, "JS::Value#await", |i, r, _| {
         let h = handle_of(i, r)?;
         await_value(i, h)
@@ -774,4 +804,10 @@ fn settled(i: &Interp, status: i32) -> EvalResult {
         (h, false) => Ok(wrap(i, h)),
         (h, true) => Err(js_error(i, h)),
     }
+}
+
+/// An event's value, from the handle the glue made for it (`quarz_event`).
+#[cfg(target_family = "wasm")]
+pub(crate) fn event_value(i: &Interp, index: u32, generation: u32) -> Value {
+    wrap(i, Handle { index, generation })
 }
