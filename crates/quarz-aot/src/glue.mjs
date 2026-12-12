@@ -436,13 +436,21 @@ function bridge() {
     },
     // (A thenable's `then` runs later, in a job, not inside the import.)
     // The handler's response (`JS.serve`): the event's answer.
+    // (A promise, as `fetch(request)` gives, answers with what it
+    // settles to.)
     respond(i, g) {
       const v = valueOf(i, g);
-      if (typeof Response === "function" && !(v instanceof Response)) {
-        console.error(`quarz: the handler gave ${describe(v, i)}, not a Response`);
-        return answer(internalError());
-      }
-      answer(v);
+      const said = describe(v, i);
+      const checked = (r) => {
+        if (typeof Response !== "function" || r instanceof Response) return r;
+        console.error(`quarz: the handler gave ${said}, not a Response`);
+        return internalError();
+      };
+      const rejected = (e) => {
+        console.error(`quarz: the handler's promise rejected: ${e}`);
+        return internalError();
+      };
+      answer(typeof v?.then === "function" ? Promise.resolve(v).then(checked, rejected) : checked(v));
     },
     respond_error(ptr, len) {
       console.error(`quarz: the handler raised ${text(ptr, len)}`);
@@ -583,8 +591,9 @@ const internalError = () => new Response("Internal Server Error\n", { status: 50
 /// on (`nextTurn`) and deliver the promises that settled. A run returns
 /// the exit code, a wait for a timer (`-2 - µs`; 0 µs when the run loop
 /// hands JS a turn while busy) or for the host alone (`-1`), or one of
-/// the serving results (a deadlock ends the program, with 1). One loop at a time, so that runs never overlap:
-/// an event's starts only once the previous one returned.
+/// the serving results (a deadlock ends the program, with 1). One loop
+/// at a time, so that runs never overlap: an event's starts only once
+/// the previous one returned.
 async function drive(call) {
   for (;;) {
     let r;
@@ -760,9 +769,9 @@ export default {
   // never calls `JS.serve` answers with how it ended, once it has, and
   // every later request with the same; `waitUntil` keeps its timers going
   // if its client goes. A program that serves gives each request to its
-  // handler, one at a time: a request while another runs, or after an
-  // event left tasks behind, answers 503 (the pool of instances that
-  // takes them is #1681's next part).)
+  // handler, one at a time: a request while another runs, or after the
+  // top level or an event left tasks behind, answers 503 (the pool of
+  // instances that takes them is #1681's next part).)
   async fetch(request, env, ctx) {
     if (ended === undefined && serving === undefined) {
       // (Only the request that started the program waits for its top

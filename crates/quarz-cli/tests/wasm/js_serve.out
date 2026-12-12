@@ -7,6 +7,7 @@ top level done
 after ran with "r-after"
 500 Internal Server Error
 500 Internal Server Error
+200 promised
 200 JS.serve inside a handler: call it once, at the top level
 200 slow
 503 Service Unavailable

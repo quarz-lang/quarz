@@ -85,7 +85,7 @@ add js_unavailable wasmtime "$tests/wasm/js_unavailable.qz" "$root" "$tests/wasm
 # the instance, a top level that leaves a task (the instance takes no
 # event), and the two ways an event ends the program.
 add js_serve-fetch fetch "$tests/wasm/js_serve.qz" "$root" "$tests/wasm/js_serve.out" 0 \
-  "/hello /await /after /raise /request /nested /slow,/hello /hello /left /hello"
+  "/hello /await /after /raise /request /promise /nested /slow,/hello /hello /left /hello"
 add js_serve_left-fetch fetch "$tests/wasm/js_serve_left.qz" "$root" "$tests/wasm/js_serve_left.out" 0 "/hello"
 add js_serve_end-exit fetch "$tests/wasm/js_serve_end.qz" "$root" "$tests/wasm/js_serve_end-exit.out" 3 "/exit /hello"
 add js_serve_end-deadlock fetch "$tests/wasm/js_serve_end.qz" "$root" "$tests/wasm/js_serve_end-deadlock.out" 1 "/deadlock /hello"

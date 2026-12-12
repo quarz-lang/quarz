@@ -176,7 +176,8 @@ module JS
   # ended: each event (a JS object, `{type: "fetch", request, env, ctx}`
   # on a Worker) is given to the block in a task of its own, which starts
   # with every [Task::Local] at its default, and the value the block
-  # returns, a JS `Response`, is the answer (another value answers 500).
+  # returns, a JS `Response` or a promise of one, is the answer (another
+  # value answers 500).
   # An exception from the block answers 500. It stores the handler and
   # returns: call it last. A top level that leaves a task running makes
   # an instance that takes no event, as does an event that leaves one.
