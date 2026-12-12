@@ -183,7 +183,8 @@ module JS
   native def self.object(pairs: Hash[String, Arg]) -> Value
 
   # JS's `JSON.stringify(value)`; a [TypeError] for a value it gives no
-  # text for (`undefined`, a function).
+  # text for (`undefined`, a function, a symbol), and a [JS::Error] for
+  # what it throws (a `BigInt`, a cycle, a throwing `toJSON`).
   def self.stringify(value: Arg) -> String = json_text(from_arg(value))
 
   # `value` as a [JS::Value] (itself when it is one). (`stringify` goes

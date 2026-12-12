@@ -572,8 +572,9 @@ async function drive() {
 /// Run `f` in a macrotask, which lets in what JS settled meanwhile
 /// (a microtask lets nothing in, #1681's probe P4): `setImmediate` where
 /// there is one (Node, whose `setTimeout(0)` waits a millisecond at
-/// least), `setTimeout(0)` elsewhere (workerd, where a `MessageChannel`
-/// message lets nothing in either: #1755's probe). What stops it.
+/// least, and workerd under `nodejs_compat`), `setTimeout(0)` elsewhere
+/// (workerd without it; a `MessageChannel` message lets nothing in
+/// there: #1755's probe). What stops it.
 const macrotask =
   typeof setImmediate === "function"
     ? (f) => {
