@@ -288,7 +288,8 @@ mod wasm {
     ///   bytes in a 256 KiB area: about a third of the shadow stack used,
     ///   three quarters of the area at `SystemStackError`), so the need
     ///   scales with the area;
-    /// - compiled code at -O1 or -O2: at most 0.17;
+    /// - compiled code at -O1, -O2 or -O3: at most 0.17 (-O3's worst,
+    ///   `map`, 45,296 bytes: 39% under 9/32);
     /// - compiled code at -O0: up to 0.78 (its frames are not optimized).
     ///
     /// So 9/32 of the area (a quarter and a 32nd: 13% to spare) where

@@ -2327,7 +2327,7 @@ fn tables(out: &mut String, module: &Module, body_names: &[String], platform: Pl
         // Bit 0: compiled frames are found by the native unwinder, where
         // typed entries push no activation (`lazy_act`); not on wasm.
         // Bit 1: built at -O1 or above, whose frames fit a smaller
-        // Asyncify buffer (wasm, #1727: measured at -O1 and -O2, -O3 not;
+        // Asyncify buffer (wasm, #1727: measured at -O1, -O2 and -O3;
         // -O0's need several times more).
         format!(
             "i64 {}",
