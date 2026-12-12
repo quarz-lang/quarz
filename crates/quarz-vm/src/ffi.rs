@@ -1654,7 +1654,9 @@ pub extern "C" fn quarz_flush_output() {
 /// The host completed its operation `op` with `status` and the `len`
 /// bytes at `data` (wasm targets): kept for the task waiting on it, which
 /// runs at the next `quarz_run`. False (0) for an operation not in
-/// progress. Nothing starts one before phase 3 (#1676).
+/// progress: completed already, or given up by its task (the host then
+/// lets go of what it delivered). The glue calls it only between two
+/// runs, never while one is in progress (`JS::Value#await`, #1681).
 ///
 /// # Safety
 /// `data` points to `len` readable bytes (or `len` is 0).

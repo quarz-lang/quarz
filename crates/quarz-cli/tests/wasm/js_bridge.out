@@ -48,5 +48,17 @@ true
 JSON.stringify gives no text for a JS undefined
 TypeError
 TypeError
+5
+no
+RangeError
+7
+timer
+10
+20
+30
+timed out
+timed out
+still fine
+true
 3
 done

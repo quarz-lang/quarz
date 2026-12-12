@@ -106,6 +106,56 @@ rescue JS::Error => e
   puts e.js_name                                    # TypeError
 end
 
+# Awaiting: fulfilled, rejected, a value that is no promise.
+promise = g.get("Promise")
+puts promise.call("resolve", 5).await.as_int        # 5
+begin
+  promise.call("reject", g.get("RangeError").construct("no")).await
+rescue JS::Error => e
+  puts e.message, e.js_name                         # no RangeError
+end
+puts JS.parse("7").await.as_int                     # 7
+
+# Promises settled by JS's timers, awaited by tasks at once: each task
+# goes on when its own settles.
+after = g.get("Function").construct("ms", "v", "return new Promise((r) => setTimeout(() => r(v), ms))")
+puts after.invoke(5, "timer").await.as_string       # timer
+order = Channel[Int].new(3)
+waiting = [30, 10, 20].map { |ms| Task.spawn { order.send(after.invoke(ms, ms).await.as_int) } }
+3.times { puts order.receive }                      # 10 20 30
+waiting.each(&:await)
+
+# A task cancelled while it awaits stops waiting; the promise goes on
+# in JS, and what it settles with later is let go.
+begin
+  Task.timeout(5.milliseconds) { after.invoke(20, "late").await }
+rescue Task::Timeout
+  puts "timed out"
+end
+never = g.get("Function").construct("return new Promise(() => {})").invoke
+begin
+  Task.timeout(5.milliseconds) { never.await }
+rescue Task::Timeout
+  puts "timed out"
+end
+Task.sleep(40.milliseconds)
+puts after.invoke(0, "still fine").await.as_string  # still fine
+
+# A busy task does not keep a settlement out: the run loop hands JS a
+# turn after a run of turns.
+settled = Atom.new(false)
+busy = Task.spawn do
+  after.invoke(0, nil).await
+  settled.set(true)
+end
+turns = 0
+while !settled.get && turns < 100_000
+  Task.yield
+  turns += 1
+end
+puts settled.get                                    # true
+busy.await
+
 # A value given to a task (it is Shareable), used there across a switch.
 abs = Task.spawn do
   Task.sleep(1.milliseconds)

@@ -71,6 +71,14 @@ module JS
     # JS's `new` of the value, a constructor, with `args`.
     native def construct(*args: Arg) -> Value
 
+    # JS's `await`: the value a promise fulfills with, or its rejection
+    # raised as a [JS::Error]; a value that is not a promise (or a
+    # thenable) as it is. The task waits, as for any wait, and other
+    # tasks run meanwhile. A task cancelled while it waits stops waiting
+    # ([Task::Cancelled]); the promise goes on in JS, and what it settles
+    # with is dropped.
+    native def await -> Value
+
     # JS's `typeof`: `"undefined"`, `"object"` (for `null` too),
     # `"boolean"`, `"number"`, `"bigint"`, `"string"`, `"symbol"` or
     # `"function"`.

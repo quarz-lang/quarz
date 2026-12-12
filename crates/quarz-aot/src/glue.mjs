@@ -177,8 +177,8 @@ let nextId = 1;
 const utf8 = new TextDecoder();
 const TYPES = ["undefined", "object", "boolean", "number", "bigint", "string", "symbol", "function"];
 
-/// `v` into the table: its handle written at `out`.
-function putValue(out, v) {
+/// `v` into the table: its index.
+function store(v) {
   let i = freeIndices.pop();
   if (i === undefined) {
     i = values.length;
@@ -187,9 +187,51 @@ function putValue(out, v) {
   } else {
     values[i] = v;
   }
+  return i;
+}
+
+/// Index `i` let go: its generation moves on.
+function drop(i) {
+  values[i] = undefined;
+  generations[i] = (generations[i] + 1) >>> 0 || 1;
+  freeIndices.push(i);
+}
+
+/// `v` into the table: its handle written at `out`.
+function putValue(out, v) {
+  const i = store(v);
   const dv = view();
   dv.setUint32(out, i, true);
   dv.setUint32(out + 4, generations[i], true);
+}
+
+/// The promises the program awaits that settled, in order, for `drive`
+/// to deliver between two runs of the loop: the host operation each
+/// settles (`quarz_vm`'s `Scheduler::start_host_op`), the value, and
+/// whether it was a rejection. A promise's handlers only queue: nothing
+/// calls into the module from them, so nothing enters it while a run
+/// is suspended in a task's switch.
+let settledPromises = [];
+/// What ends `drive`'s wait for the next turn, while it waits.
+let wakeDriver;
+
+function settlePromise(op, value, rejected) {
+  // (After the end there is nothing to deliver to.)
+  if (instance === undefined) return;
+  settledPromises.push({ op, value, rejected });
+  wakeDriver?.();
+}
+
+/// Deliver the settled promises (`quarz_complete`): the value's index in
+/// the status (`-1 - index` for a rejection). One the runtime refuses,
+/// whose task stopped waiting, is let go here.
+function deliver() {
+  const batch = settledPromises;
+  settledPromises = [];
+  for (const { op, value, rejected } of batch) {
+    const i = store(value);
+    if (instance.exports.quarz_complete(op, rejected ? -1 - i : i, 0, 0) === 0) drop(i);
+  }
 }
 
 /// The value of a handle; `staleHandle` thrown for a released one.
@@ -388,10 +430,16 @@ function bridge() {
     parse: (ptr, len, out) => putValue(out, JSON.parse(text(ptr, len))),
     release(i, g) {
       valueOf(i, g);
-      values[i] = undefined;
-      generations[i] = (generations[i] + 1) >>> 0 || 1;
-      freeIndices.push(i);
+      drop(i);
     },
+    // (A thenable's `then` runs later, in a job, not inside the import.)
+    await_promise(i, g, op) {
+      Promise.resolve(valueOf(i, g)).then(
+        (v) => settlePromise(op, v, false),
+        (e) => settlePromise(op, e, true),
+      );
+    },
+    generation: (i, out) => putWord(out, generations[i]),
   };
   for (const name of Object.keys(imports)) imports[name] = guarded(imports[name]);
   return imports;
@@ -478,38 +526,70 @@ function finish(code) {
   values.length = generations.length = 1;
   freeIndices.length = 0;
   pending = noBytes;
+  settledPromises = [];
+  wakeDriver = undefined;
   if (nodeProcess) nodeProcess.exitCode = code;
   settle(code);
 }
 
-/// Call into the module (`quarz_start`, `quarz_run`, through
-/// `WebAssembly.promising`) and act on what it returns: the exit code, or
-/// a wait for a timer (`-2 - µs`) or for the host (`-1`, which nothing
-/// starts before #1681).
-async function drive(call) {
-  let r;
-  try {
-    r = await call();
-  } catch (e) {
-    if (e instanceof Exit) return finish(e.code);
-    // What the program printed is still in the runtime's buffer (#1722).
+/// Run the program: call into the module (`quarz_start`, then
+/// `quarz_run`, through `WebAssembly.promising`) until it ends, and
+/// between two runs wait for what it waits on (`nextTurn`) and deliver
+/// the promises that settled. It returns the exit code, a wait for a
+/// timer (`-2 - µs`; 0 µs when the run loop hands JS a turn while busy)
+/// or for the host alone (`-1`). One loop, so that runs never overlap.
+async function drive() {
+  let call = begin;
+  for (;;) {
+    let r;
     try {
-      instance.exports.quarz_flush_output();
-    } catch {
-      // (Trapping again: what was written out so far is kept.)
+      r = await call();
+    } catch (e) {
+      if (e instanceof Exit) return finish(e.code);
+      // What the program printed is still in the runtime's buffer (#1722).
+      try {
+        instance.exports.quarz_flush_output();
+      } catch {
+        // (Trapping again: what was written out so far is kept.)
+      }
+      stdout.flush();
+      stderr.flush();
+      console.error(`quarz: the program trapped: ${e}`);
+      return finish(134);
     }
-    stdout.flush();
-    stderr.flush();
-    console.error(`quarz: the program trapped: ${e}`);
-    return finish(134);
+    if (r >= 0n) return finish(Number(r));
+    call = run;
+    // (A timer's delay is at most 2^31 - 1 ms: Node would fire a longer
+    // one at once, warning each time. Woken early, the program says how
+    // long is left.)
+    await nextTurn(r === -1n ? undefined : Math.min(Number(-(r + 2n)) / 1000, 2 ** 31 - 1));
+    deliver();
   }
-  if (r >= 0n) return finish(Number(r));
-  if (r === -1n) return;
-  // (A timer's delay is at most 2^31 - 1 ms: Node would fire a longer one
-  // at once, warning each time. Woken early, the program says how long is
-  // left.)
-  const ms = Math.min(Number(-(r + 2n)) / 1000, 2 ** 31 - 1);
-  setTimeout(() => drive(run), ms);
+}
+
+/// Wait until a promise the program awaits has settled, or its timer is
+/// due (`ms`; none when it waits on the host alone). Due now (0), it
+/// waits a macrotask, and a second when nothing settled in the first:
+/// a settlement may need both, where a microtask lets nothing in (#1681,
+/// probe P4).
+function nextTurn(ms) {
+  return new Promise((resolve) => {
+    let timer;
+    const done = () => {
+      clearTimeout(timer);
+      wakeDriver = undefined;
+      resolve();
+    };
+    if (settledPromises.length > 0) return done();
+    wakeDriver = done;
+    if (ms === 0) {
+      timer = setTimeout(() => {
+        timer = setTimeout(done, 0);
+      }, 0);
+    } else if (ms !== undefined) {
+      timer = setTimeout(done, ms);
+    }
+  });
 }
 
 let started = false;
@@ -552,7 +632,7 @@ function start() {
     console.error(`quarz: the program could not start: ${e}`);
     return finish(70);
   }
-  drive(begin);
+  drive();
 }
 
 // On Node the program starts when this module is loaded. A Worker may
@@ -560,6 +640,15 @@ function start() {
 // runtime does from its start: there the program starts on the first
 // request.
 if (!inWorker) start();
+
+// On Node, a program left waiting on promises that never settle would
+// end silently when nothing else is left to run: it ends with 70, saying
+// so.
+nodeProcess?.once("beforeExit", () => {
+  if (ended !== undefined || instance === undefined) return;
+  console.error("quarz: the program waits on JS promises that never settle");
+  finish(70);
+});
 
 export { finished };
 

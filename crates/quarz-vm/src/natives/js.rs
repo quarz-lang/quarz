@@ -108,8 +108,9 @@ macro_rules! imports {
                 $(pub fn $name($($p: $t),*) -> i32;)*
             }
         }
+        // (Natively, `await` raises before reaching its imports.)
         #[cfg(not(all(target_family = "wasm", feature = "jspi")))]
-        #[allow(unused_variables)]
+        #[allow(unused_variables, dead_code)]
         mod sys {
             $(
                 /// # Safety
@@ -149,6 +150,8 @@ imports! {
     fn object(pairs: *const u32, n: usize, out: *mut u32);
     fn parse(ptr: *const u8, len: usize, out: *mut u32);
     fn release(i: u32, g: u32);
+    fn await_promise(i: u32, g: u32, op: u32, out: *mut u32);
+    fn generation(i: u32, out: *mut u32);
 }
 
 pub fn register(m: &mut super::Registry<NativeFn>) {
@@ -457,6 +460,10 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
             (u64::from(out[0]).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 1) as i64,
         ))
     });
+    native!(m, "JS::Value#await", |i, r, _| {
+        let h = handle_of(i, r)?;
+        await_value(i, h)
+    });
     native!(m, "JS::Value#release", |i, r, _| {
         // A stale handle was released already (a value its instance
         // forgot, 1b): nothing to do.
@@ -688,4 +695,70 @@ fn taken(len: u32) -> Vec<u8> {
     let mut buf = vec![0u8; len as usize];
     unsafe { sys::take(buf.as_mut_ptr()) };
     buf
+}
+
+/// `await`: the task waits, as for any host operation, until the glue
+/// delivers the promise's settlement between two runs of the loop
+/// (`quarz_complete`, with the settled value's index in the status:
+/// itself when fulfilled, `-1 - index` when rejected). A task that stops
+/// waiting (cancelled) gives the operation up: a settlement that came
+/// already is released here, and a later one by the glue, which
+/// `quarz_complete` refuses.
+#[cfg(target_family = "wasm")]
+fn await_value(i: &Interp, h: Handle) -> EvalResult {
+    let id = i.current_task().id;
+    let op = i.sched.borrow_mut().start_host_op(id);
+    let mut out = Out::default();
+    let s = unsafe { sys::await_promise(h.index, h.generation, op, out.as_mut_ptr()) };
+    if s != OK {
+        i.sched.borrow_mut().abandon_host_op(op);
+        check(i, s, &out)?;
+    }
+    loop {
+        let done = i.sched.borrow_mut().take_host_result(op);
+        if let Some(r) = done {
+            return settled(i, r.status);
+        }
+        if let Err(e) = i.park() {
+            let done = i.sched.borrow_mut().abandon_host_op(op);
+            if let Some(r) = done {
+                let s = settled_handle(r.status).0;
+                unsafe { sys::release(s.index, s.generation) };
+            }
+            return Err(e);
+        }
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn await_value(i: &Interp, _: Handle) -> EvalResult {
+    Err(unexpected(i, NO_BRIDGE))
+}
+
+/// A settlement's handle, and whether it was a rejection.
+#[cfg(target_family = "wasm")]
+fn settled_handle(status: i32) -> (Handle, bool) {
+    let (index, rejected) = if status < 0 {
+        ((-1 - i64::from(status)) as u32, true)
+    } else {
+        (status as u32, false)
+    };
+    let mut out = Out::default();
+    unsafe { sys::generation(index, out.as_mut_ptr()) };
+    (
+        Handle {
+            index,
+            generation: out[0],
+        },
+        rejected,
+    )
+}
+
+/// The value a promise settled with, or its rejection as `JS::Error`.
+#[cfg(target_family = "wasm")]
+fn settled(i: &Interp, status: i32) -> EvalResult {
+    match settled_handle(status) {
+        (h, false) => Ok(wrap(i, h)),
+        (h, true) => Err(js_error(i, h)),
+    }
 }
