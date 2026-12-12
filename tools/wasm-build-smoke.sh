@@ -71,6 +71,10 @@ done
 # Asyncify; under JSPI, whose main task runs on an engine stack of its
 # own, `--stack-size` still bounds it: the cell traps.)
 add trap_flush-js --js "$tests/wasm/trap_flush.qz" "$root" "$tests/wasm/trap_flush.out" 134 --stack-size=200
+# The JS bridge (#1681): there under the glue, and every method raising
+# NotImplementedError in a WASI module, which has none.
+add js_bridge-js --js "$tests/wasm/js_bridge.qz" "$root" "$tests/wasm/js_bridge.out" 0
+add js_unavailable wasmtime "$tests/wasm/js_unavailable.qz" "$root" "$tests/wasm/js_unavailable.out" 0
 # Built at -O0 (whose frames need several times the buffer of -O1's and
 # above, #1727): its tasks get the whole area as their buffer, and waits
 # at every depth still end with SystemStackError, not the buffer's abort.

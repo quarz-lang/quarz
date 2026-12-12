@@ -196,6 +196,10 @@ pub fn native_calls(key: &str) -> &'static [&'static str] {
 /// - the TLS configuration and sockets (`tls.rs`, `tls_io.rs`): bytes,
 ///   strings, paths;
 /// - `Cog`: what the class knows of its cog;
+/// - `JS` and `JS::Value` (`js.rs`): built-in values converted by their
+///   kind (`nil`, booleans, numbers, strings, bytes, a `JS::Value`'s
+///   handle), and handles into JS; `JS.array` and `JS.object` read the
+///   collection they are given the same way, element by element;
 /// - `Bytes::Secret`: bytes; its `==` compares two secrets' contents;
 /// - `Bytes::Builder`: bytes and strings appended as bytes;
 /// - `Atom` (`natives/concurrency.rs`): it holds a value, gives it back,
@@ -229,6 +233,8 @@ const CALLS_NONE_CLASSES: &[&str] = &[
     "TLS::Testing",
     "TLSSocket",
     "Cog",
+    "JS",
+    "JS::Value",
     "Bytes::Secret",
     "Bytes::Builder",
     "Atom",

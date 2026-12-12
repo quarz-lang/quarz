@@ -407,6 +407,7 @@ mod crypto;
 mod enumerable;
 mod fast;
 mod io;
+mod js;
 mod json;
 mod matching;
 mod math;
@@ -581,6 +582,9 @@ const PURITY_BY_CLASS: &[(&str, Purity)] = &[
     ("Meta::MethodRef", Pure),
     ("Meta::StatementValues", Pure),
     ("JSON", Pure),
+    // JS's world: only in a `--js` module, at run time.
+    ("JS", Denied),
+    ("JS::Value", Denied),
     ("Base64", Pure),
     ("Digest::MD5", Pure),
     ("Digest::SHA256", Pure),
@@ -780,6 +784,7 @@ fn registry() -> Registry<NativeFn> {
     bytes_search::register(&mut m);
     time::register(&mut m);
     json::register(&mut m);
+    js::register(&mut m);
     digest::register(&mut m);
     tls_io::register(&mut m);
     #[cfg(feature = "tls")]

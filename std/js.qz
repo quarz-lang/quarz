@@ -1,0 +1,179 @@
+# JS: the bridge to JavaScript, in a module `quarz build --js` makes
+# (#1681). A [JS::Value] is a handle to any JS value: an object, a
+# function, a promise or a primitive, as Go's `js.Value` is.
+#
+# ```quarz no_run
+# require "js"
+# console = JS.global.get("console")
+# console.call("log", "hello from Quarz", 42)
+# url = JS.global.get("URL").construct("https://example.com/a?b=1")
+# url.get("pathname").as_string                     # => "/a"
+# JS.parse("[1, 2]").call("map", JS.global.get("Math").get("sqrt"))
+# ```
+#
+# Values go into JS as they are: `nil` as `null`, a [Bool] as a boolean,
+# a [Float] as a number, a [String] as a string and [Bytes] as a
+# `Uint8Array` (both copied), an [Int] as a number when it is a safe
+# integer (a [RangeError] otherwise: there is no `BigInt`). Arrays and
+# hashes go through [JS.array] and [JS.object]. Out of JS, a value is read
+# with the `as_*` methods, which raise rather than convert: nothing is
+# replaced silently either way.
+#
+# Outside a `--js` module every method of the bridge raises
+# [NotImplementedError].
+module JS
+  # What a call into JS takes: `nil`, a [Bool], an [Int], a [Float], a
+  # [String], [Bytes] or a [JS::Value].
+  type Arg = Nil | Bool | Int | Float | String | Bytes | Value
+
+  # A JS value, held by a handle into the bridge's table: the value stays
+  # alive in JS while the handle does, and goes when its last reference
+  # does (as any class with `deinitialize`, it cannot be copied with
+  # `dup`; a handle held in a constant is never released). Only the
+  # bridge makes one: there is no `new`.
+  #
+  # It is Shareable: a `--js` module runs one worker, so a task given a
+  # value uses it on the thread JS runs on.
+  #
+  # `==` is JS's `Object.is` (`NaN` equals itself, `+0` and `-0` differ),
+  # and [#hash] agrees with it, so a value can be a hash key: two
+  # handles to one object are equal.
+  class Value
+    include Shareable
+
+    # The handle (index and generation), which only the bridge sets.
+    @handle: Int = 0
+
+    # Only the bridge makes a value.
+    private native def self.new -> Value
+
+    # The property `name` (`undefined` when it has none).
+    native def get(name: String) -> Value
+
+    # Sets the property `name` to `value`.
+    native def set(name: String, value: Arg) -> Void
+
+    # The element at `index` (`undefined` past the end).
+    native def [](index: Int) -> Value
+
+    # Whether it has the property `name`, its own or inherited (JS's `in`).
+    native def has?(name: String) -> Bool
+
+    # Deletes the property `name`: whether JS reports it deleted.
+    native def delete(name: String) -> Bool
+
+    # Calls its method `method` with `args`.
+    native def call(method: String, *args: Arg) -> Value
+
+    # Calls the value itself, a function, with `args` (`this` undefined).
+    native def invoke(*args: Arg) -> Value
+
+    # JS's `new` of the value, a constructor, with `args`.
+    native def construct(*args: Arg) -> Value
+
+    # JS's `typeof`: `"undefined"`, `"object"` (for `null` too),
+    # `"boolean"`, `"number"`, `"bigint"`, `"string"`, `"symbol"` or
+    # `"function"`.
+    native def typeof -> String
+
+    # Whether it is `undefined`.
+    def undefined? -> Bool = typeof == "undefined"
+
+    # Whether it is `null`.
+    native def null? -> Bool
+
+    # JS's `instanceof`.
+    native def instance_of?(constructor: Value) -> Bool
+
+    # The string, for a JS string; a [TypeError] for any other value, and
+    # a [JS::Error] for one with a lone surrogate, which is not valid
+    # Unicode (JS's `toWellFormed()` replaces them first).
+    native def as_string -> String
+
+    # The number, for a JS number; a [TypeError] otherwise.
+    native def as_float -> Float
+
+    # The number, for a JS number that is a safe integer: a [TypeError]
+    # for another value, a [RangeError] for another number.
+    native def as_int -> Int
+
+    # The boolean, for a JS boolean; a [TypeError] otherwise.
+    native def as_bool -> Bool
+
+    # The bytes of a `Uint8Array`, an `ArrayBuffer` or another typed array
+    # or `DataView` (copied); a [TypeError] for another value.
+    native def as_bytes -> Bytes
+
+    # JS's `String(value)`, which may run JS (a `toString` method).
+    native override def to_s -> String
+
+    # The value without running JS: a primitive as itself, an object by
+    # its kind and handle (`#<JS::Value object #12>`).
+    native override def inspect -> String
+
+    # JS's `Object.is`.
+    override def ==(other: Object) -> Bool
+      case other
+      in Value => o
+        same_value?(o)
+      else
+        false
+      end
+    end
+
+    # Agrees with [#==]: from the value for a primitive, from an identity
+    # the bridge keeps for an object.
+    # (Written in Quarz, as [#==] is: the keys of a hash compare by a
+    # class's own methods, not its natives.)
+    override def hash -> Int = js_hash
+
+    private native def same_value?(other: Value) -> Bool
+
+    private native def js_hash -> Int
+
+    private native def release -> Void
+
+    def deinitialize
+      release
+    end
+  end
+
+  # An error JS threw (or a promise's rejection): [#message] is its
+  # `message` (`String(error)` for a value without one).
+  class Error < StandardError
+    @js_name: String?
+    @js_stack: String?
+    @value: Value?
+
+    # Its `name` (`"TypeError"`, ...), when it has a string one.
+    def js_name -> String? = @js_name
+
+    # Its `stack`, when it has a string one (not printed with the error).
+    def js_stack -> String? = @js_stack
+
+    # What JS threw; nil for an error a program made itself.
+    def value -> Value? = @value
+  end
+
+  # JS's `globalThis`.
+  native def self.global -> Value
+
+  # JS's `undefined`.
+  native def self.undefined -> Value
+
+  # JS's `null`.
+  native def self.null -> Value
+
+  # A new JS array of `values`.
+  native def self.array(values: Array[Arg]) -> Value
+
+  # A new JS object with the properties `pairs`, in their order.
+  native def self.object(pairs: Hash[String, Arg]) -> Value
+
+  # JS's `JSON.stringify(value)`; a [TypeError] for a value it gives no
+  # text for (`undefined`, a function).
+  native def self.stringify(value: Arg) -> String
+
+  # JS's `JSON.parse(text)`; a [JS::Error] for malformed text.
+  native def self.parse(text: String) -> Value
+end

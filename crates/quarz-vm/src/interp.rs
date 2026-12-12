@@ -769,6 +769,8 @@ pub struct ExcClasses {
     pub tls_error: ClassId,
     pub tls_certificate_error: ClassId,
     pub crypto_error: ClassId,
+    /// `JS::Error` (`ClassId::MAX` when `js` is not required).
+    pub js_error: ClassId,
     /// `Bytes::Secret::WipedError`: a use of a wiped secret.
     pub secret_wiped: ClassId,
     pub eof_error: ClassId,
@@ -818,6 +820,8 @@ pub struct RtClasses {
     pub result_ok: ClassId,
     pub result_err: ClassId,
     pub socket_address: ClassId,
+    /// `JS::Value` (`ClassId::MAX` when `js` is not required).
+    pub js_value: ClassId,
 }
 
 /// The part of the interpreter compiled code reads and writes directly
@@ -1392,6 +1396,7 @@ impl Interp {
             tls_error: library_class("TLS::Error"),
             tls_certificate_error: library_class("TLS::CertificateError"),
             crypto_error: library_class("Crypto::Error"),
+            js_error: library_class("JS::Error"),
             secret_wiped: class_by_name("Bytes::Secret::WipedError"),
             eof_error: class_by_name("EOFError"),
             line_too_long: class_by_name("IO::LineTooLong"),
@@ -1428,6 +1433,7 @@ impl Interp {
             result_ok: class_by_name("Result::Ok"),
             result_err: class_by_name("Result::Err"),
             socket_address: library_class("Socket::Address"),
+            js_value: library_class("JS::Value"),
         };
         // Each unit's top-level object, made now if no worker, earlier
         // REPL input or compile-time run made it.

@@ -1,0 +1,25 @@
+require "js"
+require "test"
+
+# Natively (and in a WASI module) there is no JS: every method of the
+# bridge raises. The bridge itself is tested under Node by
+# tools/wasm-build-smoke.sh (crates/quarz-cli/tests/wasm/js_bridge.qz).
+class JSUnavailableTest < Test::Case
+  def test_module_functions_raise
+    e = assert_raise(NotImplementedError) { JS.global }
+    assert_equal("the JS bridge exists only in a --js module", e.message)
+    assert_raise(NotImplementedError) { JS.undefined }
+    assert_raise(NotImplementedError) { JS.null }
+    assert_raise(NotImplementedError) { JS.parse("1") }
+    assert_raise(NotImplementedError) { JS.array([1, "a"]) }
+    assert_raise(NotImplementedError) { JS.object({ "a" => 1 }) }
+    assert_raise(NotImplementedError) { JS.stringify(1) }
+  end
+
+  def test_arguments_are_checked_first
+    # (An Int a JS number does not hold exactly is refused before the
+    # bridge is reached.)
+    assert_raise(RangeError) { JS.array([9007199254740992]) }
+    assert_raise(RangeError) { JS.stringify(-9007199254740992) }
+  end
+end

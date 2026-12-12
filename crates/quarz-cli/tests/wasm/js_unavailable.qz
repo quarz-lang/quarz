@@ -1,0 +1,10 @@
+# The JS bridge in a WASI module (no glue): every method raises.
+require "js"
+
+[-> { JS.global }, -> { JS.parse("[1]") }, -> { JS.stringify("x") }].each do |f|
+  begin
+    f.call
+  rescue NotImplementedError => e
+    puts e.message
+  end
+end
