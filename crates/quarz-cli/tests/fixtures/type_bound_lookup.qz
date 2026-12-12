@@ -1,0 +1,74 @@
+# #1691, decided (a): a value of a type parameter bounded by a class
+# object's type (`A <: Type[Foo]`) finds what a value of `Type[Foo]`
+# finds: its class methods, own and inherited (run on the class object,
+# so a subclass's override runs), an active extension's `def self.`
+# (chosen for the type, so a subclass runs it too), and `Class`'s
+# (`name`). The interpolation follows the call. Matrix
+# `type_bound_lookup`; the refused cells (`new`, an extension not active,
+# clashes at `Class`) are quarz-types' `type_bound_lookup_matrix`. Cells,
+# on the VM (`builtins`) and compiled (`build`):
+# - bounds: `Type[Foo]`, `Type[G[Int]]`, `Type[Abstr]` (abstract), a
+#   module's `Type[M]`, and through a chain `[A <: Type[Foo], B <: A]`;
+# - methods: own class method, inherited, an extension's (top-level, and
+#   scoped where active), `Class#name`, `to_s`;
+# - forms: a call, an interpolation, a union with `Int`, a block checked
+#   once per type;
+# - values: the bound's class, a subclass, a subclass with its own.
+# Skipped: another cog (the same lookup as `Type[T]`'s).
+class Foo
+  def self.mk -> String = "Foo.mk"
+end
+class Sub < Foo
+end
+class Own < Foo
+  override def self.mk -> String = "Own.mk"
+  override def self.to_s -> String = "Own-own"
+end
+class G[T]
+  def self.gk -> String = "G.gk"
+end
+abstract class Abstr
+  def self.ak -> String = "Abstr.ak"
+end
+class Con < Abstr
+end
+module M
+  def self.mm -> String = "M.mm"
+end
+extension Foo
+  def self.ex -> String = "Foo.ex"
+  def self.to_s -> String = "Foo-ext"
+end
+module Sc
+  extension Foo
+    def self.sc -> String = "Foo.sc"
+  end
+end
+class Box[T]
+  var @v: T
+  def initialize(@v: T); end
+  def each(&blk: (T) -> Void) -> Void
+    blk.call(@v)
+    nil
+  end
+end
+def calls[A <: Type[Foo]](v: A) -> String = "#{v.mk} #{v.ex} #{v.name} #{v.to_s} #{v}"
+puts calls(Foo), calls(Sub), calls(Own)
+def chain[A <: Type[Foo], B <: A](v: B) -> String = "#{v.mk} #{v.ex} #{v}"
+puts chain[Type[Foo], Type[Own]](Own)
+def gen[A <: Type[G[Int]]](v: A) -> String = "#{v.gk} #{v.name}"
+puts gen(G[Int])
+def ab[A <: Type[Abstr]](v: A) -> String = "#{v.ak} #{v.name} #{v}"
+puts ab(Con)
+def mo[A <: Type[M]](v: A) -> String = v.mm
+puts mo(M)
+def un[A <: Type[Foo]](v: A | Int) -> String = "#{v.to_s} #{v}"
+puts un[Type[Foo]](Own), un[Type[Foo]](3)
+def blk[A <: Type[Foo]](w: Box[A] | Box[Int]) -> Void
+  w.each { |v| puts "#{v.to_s} #{v}" }
+end
+blk[Type[Foo]](Box[Type[Foo]].new(Sub))
+blk[Type[Foo]](Box[Int].new(4))
+using Sc
+def sc[A <: Type[Foo]](v: A) -> String = v.sc
+puts sc(Own)

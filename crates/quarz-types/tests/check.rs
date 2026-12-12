@@ -9922,6 +9922,63 @@ fn calls_a_class_test_cannot_choose_are_errors() {
 /// member (none built); another cog (the same tables); the compiled
 /// backend (the checker's tables, the lowering unchanged); a type
 /// parameter's `!` entry, keyed apart (#1746); members answering `!` by
+/// #1691, decided (a): a type parameter bounded by a class object's type
+/// finds what that type finds, so each refusal of the written form holds
+/// for the parameter, and each acceptance: matrix `type_bound_lookup`,
+/// whose accepted cells run in the fixture `type_bound_lookup.qz`. Each
+/// cell is checked written (`Type[Foo]`) and through a parameter
+/// (`A <: Type[Foo]`): `new` on a class object not written, an
+/// extension not active, two class objects' different class methods (a
+/// call's table, (i) at `Class`), an extension's `to_s` beside `Object`
+/// (an interpolation's, (iii)), and the accepted controls.
+#[test]
+fn type_bound_lookup_matrix() {
+    let fb = "class Foo\n  def initialize; end\n  def self.mk -> String = \"F\"\nend\nclass Bar\n  def self.mk -> String = \"B\"\nend\nextension Foo\n  def self.to_s -> String = \"Foo-ext\"\nend\nmodule Sc\n  extension Foo\n    def self.sc -> String = \"S\"\n  end\nend\n";
+    // (the parameters, the value's type written, then through them)
+    let forms = |written: &str, through: &str| -> [String; 2] {
+        [written.to_string(), through.to_string()]
+    };
+    for sig in forms("(v: Type[Foo])", "[A <: Type[Foo]](v: A)") {
+        err(
+            &format!("{fb}def f{sig} -> Foo = v.new\n"),
+            "value: `new` constructs the class that is written (`Foo.new`)",
+        );
+        err(
+            &format!("{fb}def f{sig} -> String = v.sc\n"),
+            "undefined method `sc`",
+        );
+        ok(&format!(
+            "{fb}def f{sig} -> String = \"#{{v.mk}} #{{v}} #{{v.name}}\"\nputs f(Foo)\n"
+        ));
+    }
+    for sig in forms(
+        "(v: Type[Foo] | Type[Bar])",
+        "[A <: Type[Foo], C <: Type[Bar]](v: A | C)",
+    ) {
+        err(
+            &format!("{fb}def f{sig} -> String = v.mk\n"),
+            "cannot tell at run time which `mk` to call",
+        );
+        err(
+            &format!("{fb}def f{sig} -> String = \"#{{v}}\"\n"),
+            "cannot tell at run time which `to_s` the interpolation calls",
+        );
+    }
+    for sig in forms("[B](v: B | Type[Foo])", "[B, A <: Type[Foo]](v: B | A)") {
+        err(
+            &format!("{fb}def f{sig} -> String = \"#{{v}}\"\n"),
+            "cannot tell at run time which `to_s` the interpolation calls",
+        );
+        // (A call's table tells class objects apart: no (iii).)
+        ok(&format!("{fb}def f{sig} -> String = v.to_s\n"));
+    }
+    for sig in forms("(v: Type[Foo] | Int)", "[A <: Type[Foo]](v: A | Int)") {
+        ok(&format!(
+            "{fb}def f{sig} -> String = \"#{{v.to_s}} #{{v}}\"\n"
+        ));
+    }
+}
+
 /// the built-in negation (#1344's test, `check_table_tests`).
 #[test]
 fn bare_call_tables_matrix() {

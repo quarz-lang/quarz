@@ -7685,8 +7685,12 @@ impl World {
                                 }
                             }
                         }
-                        // A narrowed `T` has `T`'s methods too.
-                        Type::Param(_) => {
+                        // A narrowed `T` has `T`'s methods too; one bounded
+                        // by `Type[Foo]` or `Type[U]` is a class object, its
+                        // methods those of the bound (#1691, decided (a)):
+                        // its class methods, an active extension's, and
+                        // `Class`'s.
+                        Type::Param(_) | Type::ClassObject(..) | Type::TypeOf(_) => {
                             for found in self.lookup_methods(&b, name) {
                                 if !out.iter().any(|(m, _)| *m == found.0) {
                                     out.push(found);

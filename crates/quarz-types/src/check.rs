@@ -6458,6 +6458,14 @@ impl Checker {
             let tested;
             let (c, t) = match self.test_class(t) {
                 Some(c) => (c, t),
+                // (One bounded by a class object's type, whose values are
+                // class objects: keyed as its bound, `Type[Foo]` at `Class`,
+                // as that member written is, #1691.)
+                None if self.class_object_param(t) => {
+                    let Type::Param(p) = t else { unreachable!() };
+                    tested = self.param_bound(*p).expect("a class object's type");
+                    (self.world.builtin.class_, &tested)
+                }
                 None if matches!(t, Type::Param(_)) && !self.world.method(*m).singleton => {
                     let Type::Param(p) = t else { unreachable!() };
                     let c = self.param_entry_class(*p, *m);
@@ -6672,6 +6680,31 @@ impl Checker {
     /// bound, when a run-time test can tell that bound's class. `None`
     /// otherwise: no bound, or several, here or down a chain of single
     /// parameter bounds (approximations, #1645, #1657).
+    /// Refuse `v.new` on a value of type `recv_ty` holding a class object
+    /// of `cid` or a subclass, not the class written.
+    fn refuse_new_on_class_value(&mut self, recv_ty: &Type, cid: ClassId, span: Span) {
+        let hint = if cid == self.world.builtin.object {
+            String::new()
+        } else {
+            format!(" (`{}.new`)", self.world.class(cid).name)
+        };
+        self.error(
+            format!(
+                "cannot call `new` on a `{}` value: `new` constructs the class that is written{hint} or the receiver of a class method; the value may be a subclass whose `initialize` takes other arguments",
+                self.name(recv_ty)
+            ),
+            span,
+        );
+    }
+
+    /// Whether `t` is a type parameter whose bound, read as `param_bound`
+    /// reads it, is a class object's type, `Type[Foo]` or `Type[U]`: its
+    /// values are class objects, its methods the bound's (#1691).
+    fn class_object_param(&self, t: &Type) -> bool {
+        matches!(t, Type::Param(p)
+            if matches!(self.param_bound(*p), Some(Type::ClassObject(..) | Type::TypeOf(_))))
+    }
+
     fn param_bound(&self, p: TypeParamId) -> Option<Type> {
         // (A single bound that is itself a parameter is followed to its
         // own, `B <: A`, `A <: Q[Int]` read at `Q[Int]`, #1657; the
@@ -11253,15 +11286,16 @@ impl Checker {
                             continue;
                         };
                         (*cid, found, found.or(to_s).or(object_to_s))
-                    } else if matches!(written, Type::ClassObject(..) | Type::TypeOf(_)) {
-                        // (A class object written so, `Type[Foo]` or
-                        // `Type[T]`: its class-side `to_s`, which an active
+                    } else if matches!(written, Type::ClassObject(..) | Type::TypeOf(_))
+                        || self.class_object_param(&written)
+                    {
+                        // (A class object, `Type[Foo]` or `Type[T]`, or a
+                        // type parameter bounded by one, whose call `v.to_s`
+                        // finds it through the bound (#1691, decided (a)):
+                        // its class-side `to_s`, which an active
                         // extension's `def self.to_s` may give, at `Class`,
                         // the class every class object's test sees,
-                        // `test_class` (#1662). Not a type parameter read
-                        // through a `Type[...]` bound, whose call `v.to_s`
-                        // finds no such extension (#1662, decided (1)):
-                        // keyed below, as a call's table keys it.)
+                        // `test_class` (#1662).)
                         let class = self.world.builtin.class_;
                         let Some((to_s, found)) =
                             self.interp_to_s_on(&m, class, true, on_self, e.span)
@@ -11271,10 +11305,9 @@ impl Checker {
                         (class, found, found.or(to_s).or(object_to_s))
                     } else if let Type::Param(p) = &written {
                         // (A type parameter no class test reads at a class,
-                        // unbounded, of several bounds or of a `Type[...]`
-                        // one: its `to_s` looked up as the call `v.to_s`
-                        // looks it up, on `Object` (#1691 for the
-                        // `Type[...]` bound), through `interp_to_s_on`, as
+                        // unbounded or of several bounds: its `to_s` looked
+                        // up as the call `v.to_s` looks it up, on `Object`,
+                        // through `interp_to_s_on`, as
                         // every member's; keyed as a call's table keys it,
                         // `param_entry_class`, so that `entries_clash`'s
                         // (ii) and (iii) see it, #1662. Last and `None`, it adds no test.)
@@ -15784,6 +15817,24 @@ impl Checker {
                 self.check_args_blindly(call);
                 Type::Nothing
             }
+            // (A type parameter bounded by a class object's type, #1691: a
+            // class object not written either, refused as its bound is.)
+            ty @ Type::Param(p) if name == "new" && self.class_object_param(ty) => {
+                match self.param_bound(*p) {
+                    Some(Type::ClassObject(cid, _)) => {
+                        self.refuse_new_on_class_value(ty, cid, expr.span)
+                    }
+                    _ => self.error(
+                        format!(
+                            "cannot construct a `{}`: what `initialize` takes depends on the class",
+                            self.name(ty)
+                        ),
+                        expr.span,
+                    ),
+                }
+                self.check_args_blindly(call);
+                Type::Nothing
+            }
             Type::ClassObject(cid, args) if name == "new" => {
                 let cid = *cid;
                 let args = args.clone();
@@ -15809,18 +15860,7 @@ impl Checker {
                     }
                 };
                 if !written {
-                    let hint = if cid == self.world.builtin.object {
-                        String::new()
-                    } else {
-                        format!(" (`{}.new`)", self.world.class(cid).name)
-                    };
-                    self.error(
-                        format!(
-                            "cannot call `new` on a `{}` value: `new` constructs the class that is written{hint} or the receiver of a class method; the value may be a subclass whose `initialize` takes other arguments",
-                            self.name(recv_ty)
-                        ),
-                        expr.span,
-                    );
+                    self.refuse_new_on_class_value(recv_ty, cid, expr.span);
                     self.check_args_blindly(call);
                     return Type::Nothing;
                 }
