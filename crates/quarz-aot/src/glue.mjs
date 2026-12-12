@@ -569,27 +569,43 @@ async function drive() {
   }
 }
 
+/// Run `f` in a macrotask, which lets in what JS settled meanwhile
+/// (a microtask lets nothing in, #1681's probe P4): `setImmediate` where
+/// there is one (Node, whose `setTimeout(0)` waits a millisecond at
+/// least), `setTimeout(0)` elsewhere (workerd, where a `MessageChannel`
+/// message lets nothing in either: #1755's probe). What stops it.
+const macrotask =
+  typeof setImmediate === "function"
+    ? (f) => {
+        const t = setImmediate(f);
+        return () => clearImmediate(t);
+      }
+    : (f) => {
+        const t = setTimeout(f, 0);
+        return () => clearTimeout(t);
+      };
+
 /// Wait until a promise the program awaits has settled, or its timer is
-/// due (`ms`; none when it waits on the host alone). Due now (0), it
-/// waits a macrotask, and a second when nothing settled in the first:
-/// a settlement may need both, where a microtask lets nothing in (#1681,
-/// probe P4).
+/// due (`ms`; none when it waits on the host alone). Due now (0, the run
+/// loop handing JS a turn while busy), it waits a macrotask, and a
+/// second when nothing settled in the first.
 function nextTurn(ms) {
   return new Promise((resolve) => {
-    let timer;
+    let stop = () => {};
     const done = () => {
-      clearTimeout(timer);
+      stop();
       wakeDriver = undefined;
       resolve();
     };
     if (settledPromises.length > 0) return done();
     wakeDriver = done;
     if (ms === 0) {
-      timer = setTimeout(() => {
-        timer = setTimeout(done, 0);
-      }, 0);
+      stop = macrotask(() => {
+        stop = macrotask(done);
+      });
     } else if (ms !== undefined) {
-      timer = setTimeout(done, ms);
+      const t = setTimeout(done, ms);
+      stop = () => clearTimeout(t);
     }
   });
 }
