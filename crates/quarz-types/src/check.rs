@@ -7451,9 +7451,10 @@ impl Checker {
                 .iter()
                 .filter(|t| match t {
                     Type::ClassObject(..) | Type::TypeOf(_) => true,
-                    Type::Param(p) => self.world.param_bound(*p).is_some_and(|b| {
-                        self.world.test_class(&b) == Some(self.world.builtin.class_)
-                    }),
+                    Type::Param(_) => matches!(
+                        self.world.class_object_reading(t),
+                        ClassObjectReading::As(_)
+                    ),
                     _ => false,
                 })
                 .map(|t| self.name(t))
@@ -9776,8 +9777,6 @@ impl Checker {
         match recv {
             Type::ClassObject(id, args) if m.singleton => Type::Class(*id, args.clone()),
             Type::TypeOf(t) if m.singleton => (**t).clone(),
-            // (A class object's parameter: its bound's instances, #1691's
-            // review.)
             // (A class object's parameter: its bound's instances, #1691's
             // review. A class method found on any other parameter is a bug:
             // its lookup finds none, `World::lookup_param_instance`.)

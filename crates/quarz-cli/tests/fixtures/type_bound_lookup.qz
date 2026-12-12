@@ -17,7 +17,9 @@
 #   the value's), `&:name`, a class method's `Self` result (the value's
 #   class's instance), and several bounds (`Type[Foo] & Shareable`: no
 #   class-side lookup, as before #1691, call and interpolation alike,
-#   `World::class_object_reading`, #1753);
+#   `World::class_object_reading`, #1753); and a narrowed value
+#   (`A & Type[Own]`, read `Unreadable`): its instance side alone, so
+#   its interpolation and call both run the class object's own `to_s`;
 # - values: the bound's class, a subclass, a subclass with its own.
 # Skipped: another cog (the same lookup as `Type[T]`'s).
 class Foo
@@ -94,3 +96,5 @@ def um[A <: Type[Foo]](xs: Array[A | Type[Own]]) -> Array[String] = xs.map(&:mk)
 p um[Type[Foo]]([Sub, Own])
 def mb[A <: Type[Foo] & Shareable](v: A) -> String = "#{v} #{v.to_s}"
 puts mb(Own)
+def nr[A <: Type[Foo]](v: A) -> String = v.is_a?(Type[Own]) ? "#{v} #{v.to_s}" : "#{v} #{v.to_s}"
+puts nr(Own), nr(Foo)

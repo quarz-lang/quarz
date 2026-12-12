@@ -7131,15 +7131,6 @@ impl World {
         }
     }
 
-    /// A narrowed `T & C`'s methods, gathered from its bounds, ordered as
-    /// the class of every value that passes the test orders their owners
-    /// (overrides before what they override): a class before its
-    /// ancestors, a module before a class that does not include it (a
-    /// value's class includes the module below that class); owners neither
-    /// orders keep the order found (a stable topological sort). Then the
-    /// ancestors of the most derived class among the bounds in its own
-    /// order (a value's class orders them so: two modules it includes),
-    /// after the others (modules a value's class includes below it).
     /// The instance side of type parameter `p`'s lookup: its class
     /// bounds', down the closure of its parameter bounds (a narrowed `T`
     /// has `T`'s methods too), then `Object`'s. Never a class object's
@@ -7187,6 +7178,15 @@ impl World {
         out
     }
 
+    /// A narrowed `T & C`'s methods, gathered from its bounds, ordered as
+    /// the class of every value that passes the test orders their owners
+    /// (overrides before what they override): a class before its
+    /// ancestors, a module before a class that does not include it (a
+    /// value's class includes the module below that class); owners neither
+    /// orders keep the order found (a stable topological sort). Then the
+    /// ancestors of the most derived class among the bounds in its own
+    /// order (a value's class orders them so: two modules it includes),
+    /// after the others (modules a value's class includes below it).
     fn most_derived_first(
         &self,
         param: TypeParamId,
