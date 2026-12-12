@@ -1302,7 +1302,13 @@ module HTTP
       # Whether the peer is a trusted proxy (always, on a UNIX socket).
       trusted: Bool,
       # Whether the connection is TLS (the server's `tls:`).
-      tls: Bool
+      tls: Bool,
+      # The client's address as the host that made the request knows it,
+      # which [#remote_ip] prefers: set by a host in front of the program
+      # that knows it (the `cloudflare` cog, from `CF-Connecting-IP`),
+      # never by [Server], which has its peer and `trusted_proxies`. It is
+      # taken as the host gives it, not checked.
+      client_ip: String? = nil
     )
       # A request for a test: `HTTP::Server::Request.get("/users/1")`.
       def self.build(method: String, target: String, headers: Headers = Headers.empty,
@@ -1414,9 +1420,12 @@ module HTTP
         tls ? "https" : "http"
       end
 
-      # The client's address: the peer's, or, from a trusted proxy, the last
-      # address of X-Forwarded-For that is not a trusted proxy's.
+      # The client's address: [#client_ip] when the host set it; else the
+      # peer's, or, from a trusted proxy, the last address of
+      # X-Forwarded-For that is not a trusted proxy's.
       def remote_ip -> String?
+        ip = client_ip
+        return ip if ip
         peer = remote_address
         peer_host = peer ? peer.host : nil
         return peer_host unless trusted
@@ -2794,6 +2803,46 @@ module HTTP
         @body = body
       end
 
+      # The request a redirect of this one leads to, by Go's rules, as
+      # [Client#request] follows them: `location` resolved against [#url]
+      # (its fragment dropped); after 301, 302 or 303, a `GET` with no
+      # body (a `HEAD` stays `HEAD`), after 307 or 308 the same method and
+      # body; `Authorization`, `Cookie` and `Proxy-Authorization` dropped
+      # when the redirect leaves the origin. Raises [RedirectError] when
+      # `location` resolves to a URL that [Request.new] refuses (not `http`
+      # or `https` with a host, or holding whitespace or a control
+      # character), or a 307 or 308 needs a [Content::Stream] body again,
+      # and [ArgumentError] for a status that is not one of those.
+      def redirected(status: Int, location: String) -> Request
+        raise ArgumentError, "not a redirect status: #{status}" unless Request.redirect_status?(status)
+        target = begin
+          Request.check_url(url.resolve(location).with(fragment: nil))
+        rescue ArgumentError => e
+          raise RedirectError.new("cannot follow Location #{URI.hide_password(location).inspect}: #{e.message}")
+        end
+        headers = self.headers
+        body = self.body
+        method = self.method
+        if status == 301 || status == 302 || status == 303
+          unless method == "HEAD"
+            method = "GET"
+            body = Content::Empty
+            headers = headers.delete("content-type").delete("content-length").delete("transfer-encoding")
+          end
+        elsif body.is_a?(Content::Stream)
+          raise RedirectError.new("a #{status} redirect needs the body again, and a streamed body cannot be sent twice")
+        end
+        unless target.origin == url.origin
+          headers = headers.delete("authorization").delete("cookie").delete("proxy-authorization")
+        end
+        Request.new(method, target, headers: headers, body: body)
+      end
+
+      # :nodoc:
+      def self.redirect_status?(status: Int) -> Bool
+        status == 301 || status == 302 || status == 303 || status == 307 || status == 308
+      end
+
       # :nodoc:
       def self.check_url(u: URI) -> URI
         scheme = u.scheme.downcase
@@ -2927,7 +2976,7 @@ module HTTP
 
       # Whether it is a redirect the client follows (301, 302, 303, 307,
       # 308).
-      def redirect? -> Bool = status == 301 || status == 302 || status == 303 || status == 307 || status == 308
+      def redirect? -> Bool = Request.redirect_status?(status)
 
       # The response itself when it is 2xx; otherwise [StatusError], with
       # its status, headers, URL and body (read here).
@@ -3220,36 +3269,14 @@ module HTTP
           res.close
           raise TooManyRedirects.new(res.status, res.headers, res.url, @max_redirects)
         end
-        target = begin
-          Request.check_url(req.url.resolve(location).with(fragment: nil))
-        rescue ArgumentError => e
+        following = begin
+          req.redirected(res.status, location)
+        ensure
           res.close
-          raise RedirectError.new("cannot follow Location #{URI.hide_password(location).inspect}: #{e.message}")
         end
-        res.close
-        req = redirected(req, res.status, target)
+        req = following
         count += 1
       end
-    end
-
-    # The request a redirect leads to (Go's rules).
-    private def redirected(req: Request, status: Int, target: URI) -> Request
-      headers = req.headers
-      body = req.body
-      method = req.method
-      if status == 301 || status == 302 || status == 303
-        unless method == "HEAD"
-          method = "GET"
-          body = Content::Empty
-          headers = headers.delete("content-type").delete("content-length").delete("transfer-encoding")
-        end
-      elsif body.is_a?(Content::Stream)
-        raise RedirectError.new("a #{status} redirect needs the body again, and a streamed body cannot be sent twice")
-      end
-      unless target.origin == req.url.origin
-        headers = headers.delete("authorization").delete("cookie").delete("proxy-authorization")
-      end
-      Request.new(method, target, headers: headers, body: body)
     end
 
     # What [Trace] gets for a round trip (`http.client.request`, kind

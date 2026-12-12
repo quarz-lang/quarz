@@ -124,6 +124,18 @@ class HttpHardeningParseTest < Test::Case
             .with(remote_address: Socket::Address.new("127.0.0.1", 9), proxies: HTTP::Proxies.of(["127.0.0.1"]), trusted: true)
     assert_equal("127.0.0.1", bad.remote_ip)
   end
+
+  # The host's client address comes before the peer and X-Forwarded-For
+  # (#1681); a request without it is as before.
+  def test_client_ip_preferred
+    req = HTTP::Server::Request.get("/", HTTP::Headers.empty.add("X-Forwarded-For", "1.2.3.4"))
+            .with(remote_address: Socket::Address.new("127.0.0.1", 9), proxies: HTTP::Proxies.of(["127.0.0.1"]), trusted: true)
+    assert_equal("1.2.3.4", req.remote_ip)
+    assert_nil(req.client_ip)
+    assert_equal("203.0.113.7", req.with(client_ip: "203.0.113.7").remote_ip)
+    assert_equal("203.0.113.7", HTTP::Server::Request.get("/").with(client_ip: "203.0.113.7").remote_ip)
+    assert_nil(HTTP::Server::Request.get("/").remote_ip)
+  end
 end
 
 class HttpHardeningServerTest < Test::Case
