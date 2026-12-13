@@ -1,0 +1,23 @@
+# A built-in giving `Self` (`dup`) where `self`'s type is the tree's
+# (quarz#1804): at a unit's top level, its main class's object; in a
+# module's method, the module's type, with or without the receiver
+# written; and on a value of a module's type.
+module M
+  def cp -> M = dup
+  def cq -> M = self.dup
+  def n -> Int = 1
+end
+class A
+  include M
+  def initialize; end
+end
+class B < A
+  override def n -> Int = 2
+end
+def f(m: M) -> Int = m.cp.n + m.cq.n
+def g(m: M) -> M = m.dup
+x = dup
+y = self.dup
+puts f(B.new)
+puts g(A.new).n
+puts x.nil?

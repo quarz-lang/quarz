@@ -1,0 +1,17 @@
+# A built-in on the implicit receiver at a unit's top level, beside a
+# class that defines the name (quarz#1804): `self` is the main class's
+# object, which no class of the program is below, so the built-in is
+# the one that runs (docs/01: the top-level object answers `Object`'s
+# methods). In a method of `A` the same calls are out of range
+# (quarz#1803).
+class A
+  def initialize; end
+  override def to_s -> String = "A!"
+  override def inspect -> String = "IA"
+  override def dup -> Self = self
+end
+x = dup
+puts to_s == "A!"
+puts inspect == "IA"
+puts x == self
+puts A.new.to_s

@@ -570,6 +570,10 @@ partial def Tables.receiverEnv (T : Tables) (rj : Json) (owner : Nat) : M (Optio
   let args ← (← arr (← field rj "args")).toList.mapM T.ty
   let base : List (Nat × Ty) := ps.zip args
   let me : List (Nat × Ty) := [(T.selfParam, ← T.ty rj)]
+  -- (A value of a module's type is an object: `Object`'s methods on it,
+  -- which have no class parameter to read, `Self` the module's type,
+  -- quarz#1804.)
+  if owner == T.objectId && (← str (← field c "kind")) == "Module" then return some me
   -- (Up the superclass chain, each class's arguments through the one
   -- below: the first class or include of the owner, as the checker's
   -- linearization finds a class's own includes before its superclass's.)
@@ -886,12 +890,14 @@ structure Where where
   (`Expr.procAssigned` of its conversion, which a second conversion is
   given: empty in the first). -/
   lamAssigned : List String := []
-  /-- The Rust type of `self` in an instance method of a program's
-  class (`Tables.selfJson`: the class the method is written in, at its
-  own parameters), for a built-in call on the implicit receiver: the
-  tree has no node for it to give a type to. `none` elsewhere: a class
-  method, a module's method, a built-in class's (an extension's), a
-  function, the top level, a field's default. -/
+  /-- The Rust type of `self`, for a built-in call on the implicit
+  receiver, which the tree has no node for to give a type to: in an
+  instance method of a program's class, the class the method is written
+  in at its own parameters (`Tables.selfJson`); in a program's module's
+  method, the module's type at its own parameters; at a unit's top
+  level, its main class's object (quarz#1804: the two as the tree types
+  an explicit `self` there). `none` elsewhere: a class method, a
+  built-in class's method (an extension's), a constant's value. -/
   selfTy : Option Json := none
 
 /-- Converting a body, with the locals so far. -/
@@ -1459,21 +1465,23 @@ def Tables.definedByRelated (T : Tables) (m : Json) (name : String) (rcid : Opti
 no program's method); `none` for a receiver of a module's type or of
 another type (a type parameter's, a class's object), and for an
 implicit one where `self`'s
-class is not known (`selfTy`: a module's method, a class method, the
-top level). -/
+class is not known (`selfTy`: a module's method, where it is of the
+module's type, and a class method). At a unit's top level `self` is
+its main class's object, which no class is below. -/
 def Tables.receiverClasses (T : Tables) (recvJ : Json) (selfTy : Option Json) : M (List (Option Nat)) := do
+  -- (A module's type: the classes that include it are not below it by
+  -- the superclass chain; any class.)
+  let classOf (tj : Json) : Option Nat :=
+    if (tj.getObjValAs? String "t").toOption == some "class" then
+      (tj.getObjValAs? Nat "id").toOption.bind fun i =>
+        match T.classes.find? (fun c => (c.getObjValAs? Nat "id").toOption == some i) with
+        | some c => if (c.getObjValAs? String "kind").toOption == some "Module" then none else some i
+        | none => none
+    else none
   match (recvJ.getObjVal? "id").toOption with
-  | none => pure [← selfTy.mapM fun sj => do nat (← field sj "id")]
+  -- (`self`'s type, where it is known: a module's in a module's method.)
+  | none => pure [selfTy.bind classOf]
   | some rid => do
-    -- (A module's type: the classes that include it are not below it
-    -- by the superclass chain; any class.)
-    let classOf (tj : Json) : Option Nat :=
-      if (tj.getObjValAs? String "t").toOption == some "class" then
-        (tj.getObjValAs? Nat "id").toOption.bind fun i =>
-          match T.classes.find? (fun c => (c.getObjValAs? Nat "id").toOption == some i) with
-          | some c => if (c.getObjValAs? String "kind").toOption == some "Module" then none else some i
-          | none => none
-      else none
     match T.nodeTypes.getObjVal? (toString (← nat rid)) with
     | .ok tj =>
       if (tj.getObjValAs? String "t").toOption == some "union" then
@@ -3378,8 +3386,16 @@ partial def callMethod (T : Tables) (id : Nat) (name : String) (implicitRecv : B
     -- And on any receiver (quarz#1803): each class of its type; a
     -- receiver of another type (a type parameter's, a class's object),
     -- or an implicit one where `self`'s class is not known (a module's
-    -- method, a class method, the top level), any class.
+    -- method, a class method), any class.
     T.dispatchesAsBuiltin m name recvJ (← read).selfTy
+    -- (`Self` in its signature, on an implicit receiver whose type is
+    -- not known (a class method, a constant's value, an extension of a
+    -- built-in class): out of range, quarz#1804. Narrower than needed
+    -- where the result is used as an `Object`: typed without a view,
+    -- `Self` any value, such a call agreed.)
+    if implicitRecv && recvEnv.isNone && (← nat (← field m "owner")) != T.kernelId &&
+        namesSelf T.selfParam (Json.arr #[← field m "params", ← field m "ret", ← field m "block"]) then
+      throw s!"a built-in {name} giving Self on self, whose type is not known"
     -- A block given to it (design §14): scoped as a block here, made a
     -- loop running it any number of times by `unblock`.
     let withBlock (env : List (Nat × Ty)) (e : Expr) : CM Expr := do
@@ -3885,6 +3901,15 @@ def method (T : Tables) (owner : Nat) (m : Json) (d : Json) : M Method := do
   if namesSelf T.selfParam (← field m "type_params") then
     throw "Self in a bound of a method's type parameter"
   let selfJ ← if classSide then pure none else T.selfJson (← nat (← field m "owner")) owner
+  -- (`self` in a program's module's method: of the module's type at its
+  -- own parameters, as the tree types an explicit `self` there, in
+  -- each copy, quarz#1804.)
+  let moduleSelf : Option Json ← do
+    let o ← nat (← field m "owner")
+    if classSide || (T.modCopies o).isNone then pure none else
+      let args ← (← arr (← field (← T.cls o) "type_params")).mapM fun p => do
+        pure (Json.mkObj [("t", "param"), ("id", ← field p "id")])
+      pure (some (Json.mkObj [("t", "class"), ("id", o), ("args", Json.arr args)]))
   let (T, m) ← match selfJ with
     | none => pure (T, m)
     | some r =>
@@ -3997,7 +4022,7 @@ def method (T : Tables) (owner : Nat) (m : Json) (d : Json) : M Method := do
   let w : Where := ⟨T.qclass (← nat (← field m "owner")) == some 1, init, some (← nat (← field m "owner")), none, none, [], bproc, [], [], true, false, false, false, false, classSide, [],
     -- (A program's class only: an extension's method of a built-in class
     -- keeps no view, as before.)
-    if T.builtins.contains (← nat (← field m "owner")) then none else selfJ⟩
+    if T.builtins.contains (← nat (← field m "owner")) then none else selfJ <|> moduleSelf⟩
   -- (An abstract method, `d` null: what the run time does when a call
   -- reaches it, raise a `NotImplementedError`.)
   let (bd, ls) ← if d == .null then do
@@ -4818,9 +4843,12 @@ def program (j : Json) : M Program := do
   for (u, i) in units.toList.zipIdx do
     if T.testBesideModule (← field u "body") then
       throw "a class test beside a value of a program's module's type"
-    let (b, ls) ← ((body T (← arr (← field u "body"))).run ⟨true, none, none, none, none, [], none, [], [], true, false, false, false, false, false, [], none⟩).run []
+    -- (`self` at a unit's top level: its main class's object, as the
+    -- tree types an explicit `self` there, quarz#1804.)
+    let mainJ := Json.mkObj [("t", "class"), ("id", ← field u "main_class"), ("args", Json.arr #[])]
+    let (b, ls) ← ((body T (← arr (← field u "body"))).run ⟨true, none, none, none, none, [], none, [], [], true, false, false, false, false, false, [], some mainJ⟩).run []
     unless b.procAssigned.isEmpty do
-      let _ ← ((body T (← arr (← field u "body"))).run ⟨true, none, none, none, none, [], none, [], [], true, false, false, false, false, false, b.procAssigned, none⟩).run []
+      let _ ← ((body T (← arr (← field u "body"))).run ⟨true, none, none, none, none, [], none, [], [], true, false, false, false, false, false, b.procAssigned, some mainJ⟩).run []
     let last := i + 1 == units.size
     -- (A `return` at a required file's top level ends that file only.)
     if !last && hasRet b then throw "a return at a required file's top level"
