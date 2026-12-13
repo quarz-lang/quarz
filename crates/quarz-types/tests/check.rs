@@ -14885,6 +14885,24 @@ fn a_task_local_key_is_made_by_new_only() {
     );
 }
 
+/// `Type` has subclasses (the prelude's `Cog`, `Meta::ClassDef`), though
+/// it is a value class: `World::has_no_subclass` says so (#1778). No
+/// program can observe it today (`extension Type` and a subclass of it
+/// are refused); the readers would take `Self` there as `Type` itself.
+#[test]
+fn type_has_subclasses() {
+    let prelude = parse(PRELUDE_SOURCE);
+    let empty = parse("");
+    let (checked, _) = check(&prelude.program, &empty.program);
+    let world = checked.expect("the prelude checks").world;
+    let ty = world.builtin.class_;
+    assert!(world.is_value_class(ty));
+    assert!(!world.has_no_subclass(ty));
+    // (The other value classes keep it.)
+    assert!(world.has_no_subclass(world.builtin.array));
+    assert!(world.has_no_subclass(world.builtin.integer));
+}
+
 /// The natives read a key's `@id` and `@default` as its first and second
 /// fields (`natives::concurrency::local_id`, `Task::Local#value`).
 #[test]
