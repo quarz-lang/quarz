@@ -316,6 +316,36 @@ that fixes it (`class IntBox < Box[Int]` with a default of type `T` in
 `Box`), where the Rust checker checks it once, in the declaring class:
 stricter, not unsound.
 
+`Self` is not a type of the model. The checker's rule for it (docs/02:
+`Self` occurs only covariantly in an overridable method's signature,
+`World::self_occurs_contravariantly`, which is `World::variance_walk`
+with `Self` as one more `out` entry) is stated beside the model, in
+SelfLemmas.lean: a signature is written with `.param n` for `Self`
+after its class's `n` parameters, and `Method.selfCovariant` is the
+model's variance check (`Ty.posOk`) with that entry covariant and the
+others free, on the parameters (negative) and the result (positive);
+it holds only of a method that takes no block and has no type
+parameters of its own.
+`Program.overrides_readSelf` proves that such a signature, read with
+`Self := A`, overrides (`Program.overrides`) the same signature read
+with `Self := B` whenever `A ≤ B`; `Program.overrides_selfCopy` is its
+use, for `o'` the class that declares the method: the copy in a class
+`o` below `o'` (`Self` the class `o`, `o'`'s parameters through the
+arguments `o` gives it) overrides the copy in `o'` as `o` sees it,
+which is the comparison `Program.wfMethod` makes between the two. (The
+copy in a class between them is compared as well: that pair is
+`overrides_readSelf` again where neither class gives the other
+arguments, and is otherwise left to `Program.check`. That
+`Program.lookup` finds the copies is the translator's doing.)
+That is the override conjunct only: a copy's other checks (its body
+with `Self` narrower, `methodPosOk`, `wfScope`) are `Program.check`'s
+on the program the translator writes. Not covered: a method that takes
+a block (the model's override rule asks for equal block signatures), a
+method with type parameters of its own, `Self` in a bound (quarz#1761),
+a field typed with `Self`, and `Self` through a superclass's or a
+module's arguments. `Program.check` reads none of these definitions:
+they decide no verdict, and the translator does not write `Self` yet.
+
 ## What an agreement means
 
 `conformance.sh` answers `agrees`, `disagrees` or `out of range` for a
