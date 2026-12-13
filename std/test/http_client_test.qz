@@ -212,6 +212,8 @@ class HttpClientTest < Test::Case
     assert_true(r.body.is_a?(HTTP::Content::Empty))
     assert_nil(r.headers["content-type"])
     assert_equal("Bearer t", r.headers["authorization"])
+    # A `\` in the query (not the path) is followed (#1793).
+    assert_equal("https://a.example/ok?q=a\\b", post.redirected(302, "/ok?q=a\\b").url.to_s)
     # A HEAD stays a HEAD.
     assert_equal("HEAD", HTTP::Client::Request.head("https://a.example/").redirected(301, "/b").method)
     # 307 and 308: the same method and body; leaving the origin drops
@@ -234,6 +236,12 @@ class HttpClientTest < Test::Case
     # A Location a WHATWG parser reads with a userinfo after a leading
     # space or control character, or a tab among its slashes.
     ["\t//u:s3c@h/", " //u:s3c@h/", "\n//u:s3c@h/", "foo:\t//u:s3c@h/", "http://u:s3c:x/y@h/"].each do |t|
+      e = assert_raise(HTTP::Client::RedirectError) { post.redirected(302, t); nil }
+      assert_false(e.message.include?("s3c"), e.message)
+    end
+    # A `\` in the path, a control character or a space (#1793): a
+    # RedirectError, the userinfo a WHATWG parser would read not shown.
+    ["/\\u:s3c@h/", "\t//u:s3c@h/", " //u:s3c@h/", "/a b"].each do |t|
       e = assert_raise(HTTP::Client::RedirectError) { post.redirected(302, t); nil }
       assert_false(e.message.include?("s3c"), e.message)
     end

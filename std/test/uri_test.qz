@@ -127,6 +127,30 @@ class URIParseTest < Test::Case
     end
   end
 
+  # A space or a control character anywhere, and a `\` in the path, are
+  # refused (#1793): a WHATWG parser skips or removes the first and reads
+  # `\` as `/`. The message quotes only the character.
+  def test_a_reference_takes_no_space_control_or_backslash_in_its_path
+    ["http://h/a b", "http://h/a\tb", "\t//u:s3c@h/", "http://ann:s3c ret@h/", " //u:s3c@h/", "http://h/x\x7f", "http://h/x?a b",
+     "http://h/x#a\nb", "ht\ttp://h/", "/a\x00b", "http://h/a\\b", "/\\u:s3c@h/", "\\\\u:s3c@h/",
+     "http:\\\\u:s3c@h/"].each do |t|
+      e = assert_raise(ArgumentError) { URI.parse(t) }
+      assert_false(e.message.include?("s3c"), e.message)
+    end
+    assert_equal("not a URI: a \" \" at index 10", assert_raise(ArgumentError) { URI.parse("http://h/a b") }.message)
+    assert_equal("not a URI: a \"\\\\\" in its path", assert_raise(ArgumentError) { URI.parse("/\\u:s3c@h/") }.message)
+    e = assert_raise(ArgumentError) { URI.parse("http://a/b").resolve("\t//u:s3c@h/") }
+    assert_false(e.message.include?("s3c"), e.message)
+    # A `\` in the query or fragment is kept; `///h` and `https:h` are
+    # RFC 3986's (an empty host, a path), checked as the resolve doc says.
+    assert_parts(["http", nil, "h", nil, "/x", "a\\b", "c\\d"], "http://h/x?a\\b#c\\d")
+    base = URI.parse("http://a/b")
+    assert_equal("", base.resolve("///h/x").host)
+    r = base.resolve("https:h")
+    assert_equal("https", r.scheme)
+    assert_nil(r.host)
+  end
+
   # A userinfo or host takes only RFC 3986's characters for it (#1784):
   # what a WHATWG parser reads as another host (`\`, a space) is refused,
   # not split differently.
@@ -189,8 +213,7 @@ class URIParseTest < Test::Case
     assert_equal("http://h/", URI.parse("http://h/").redacted)
     # Errors quoting a text that does not parse, or a URI.
     ["http://ann:s3cret@h:80x/", "http://ann:s3cret@[::1/", "http://ann:s3cret@a[b/",
-     "http://ann:s3cret@h:99999/", "http://s3cret@h:80x/", "http://ann:s3cret@b@h/",
-     "http://ann:s3c ret@h/"].each do |t|
+     "http://ann:s3cret@h:99999/", "http://s3cret@h:80x/", "http://ann:s3cret@b@h/"].each do |t|
       e = assert_raise(ArgumentError) { URI.parse(t) }
       assert_false(e.message.include?("s3cret"), e.message)
       assert_false(e.message.include?("ann"), e.message)
@@ -207,13 +230,13 @@ class URIParseTest < Test::Case
     # before its `@`; one after `\\` or no slashes, which a WHATWG parser
     # reads as an authority; the port error names no digit that may be
     # the password's (#1794).
-    ["http://ann:s3c/ret x@h/", "http://ann:s3c ret?@h/", "http://ann:s3c#ret x@h/"].each do |t|
+    ["http://ann:s3c/ret@h/", "http://ann:s3cret?@h/", "http://ann:s3c#ret@h/"].each do |t|
       e = assert_raise(ArgumentError) { URI.parse(t) }
       assert_false(e.message.include?("s3c"), e.message)
       assert_equal("not a port in \"http://***@h/\"", e.message)
     end
     assert_equal("not a port: \"80x\" in \"http://h:80x/\"", assert_raise(ArgumentError) { URI.parse("http://h:80x/") }.message)
-    ["http:\\\\ann:s3cret@h/", "http:\\/ann:s3cret@h/", "http:ann:s3cret@h/", "HTTPS:ann:s3cret@h/"].each do |t|
+    ["http:ann:s3cret@h/", "HTTPS:ann:s3cret@h/"].each do |t|
       u = URI.parse(t)
       assert_nil(u.host)
       assert_false(u.redacted.include?("s3cret"), u.redacted)
@@ -221,7 +244,10 @@ class URIParseTest < Test::Case
       r = u.resolve("x").inspect
       assert_false(r.include?("s3cret"), r)
     end
-    assert_equal("http:\\\\***@h/", URI.parse("http:\\\\ann:s3cret@h/").redacted)
+    # (`http:\\` and `http:\/` no longer parse, a `\` in a path, #1793;
+    # their error quotes only the character.)
+    assert_equal("http:\\\\***@h/", URI.hide_password("http:\\\\ann:s3cret@h/"))
+    assert_equal("http:\\/***@h/", URI.hide_password("http:\\/ann:s3cret@h/"))
     # It errs toward hiding: a path's `@` too; a scheme WHATWG does not
     # call special keeps a text without `//` as it is.
     assert_equal("http://***@x", URI.hide_password("http://h/p@x"))
@@ -232,7 +258,10 @@ class URIParseTest < Test::Case
      "foo:/\t/u:s3c@h/"].each do |t|
       shown = URI.hide_password(t)
       assert_false(shown.include?("s3c"), shown)
-      assert_false(URI.parse(t).inspect.include?("s3c"), t.inspect)
+      # (Each holds a space or a control character, which no longer
+      # parses, #1793; the error quotes only the character.)
+      e = assert_raise(ArgumentError) { URI.parse(t) }
+      assert_false(e.message.include?("s3c"), e.message)
     end
     assert_equal("ht\ttp:***@h/", URI.hide_password("ht\ttp:u:s3c@h/"))
     # A host or an IPv6 literal that may be a password's start is not
@@ -241,7 +270,7 @@ class URIParseTest < Test::Case
       e = assert_raise(ArgumentError) { URI.parse(t) }
       assert_false(e.message.include?("s3c"), e.message)
     end
-    assert_equal("not a host: \"a b\"", assert_raise(ArgumentError) { URI.parse("http://a b/") }.message)
+    assert_equal("not a host: \"a<b\"", assert_raise(ArgumentError) { URI.parse("http://a<b/") }.message)
   end
 end
 
