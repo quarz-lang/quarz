@@ -382,7 +382,7 @@ fn load(opts: &Opts) -> Option<Loaded> {
     let mut own: Vec<u32> = Vec::new();
     for (i, u) in units.iter().enumerate() {
         let file = i as u32 + 1;
-        let is_std = u.name.starts_with("<std:");
+        let is_std = u.std;
         let mine = match (&cog, own_cog) {
             (Some(_), Some(c)) => u.cog == Some(c),
             _ if opts.file.is_some() => !is_std,

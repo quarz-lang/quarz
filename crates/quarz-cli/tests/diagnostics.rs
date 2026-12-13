@@ -188,6 +188,72 @@ fn a_type_parameter_error_in_a_required_file() {
     );
 }
 
+/// A program's file named like a standard library module's unit
+/// (`<std:conf>.qz`) has none of the library's rights (#1813): its
+/// `native def` (which would bind to the library's native of that name
+/// with the type it declares) and its declaration into a library module
+/// are refused as from any other file, required, given as the main file
+/// or in a cog's `src/`, under `check` and under `run`.
+#[test]
+fn a_file_named_like_a_std_unit_has_no_std_rights() {
+    let lib = "module Base64\n  native def self.decode(text: String) -> Int\nend\nclass JSON::Mine\nend\n";
+    let refused = |err: &str, file: &str| {
+        assert!(
+            err.contains(&format!(
+                "{file}:2:10: error: `native def` is for the standard library"
+            )),
+            "{err}"
+        );
+        assert!(
+            err.contains(&format!(
+                "{file}:4:1: error: cannot declare in `JSON`: it is in the standard library"
+            )),
+            "{err}"
+        );
+        assert!(!err.contains("internal error"), "{err}");
+    };
+    let quarz = |dir: &std::path::Path, args: &[&str]| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+            .args(args)
+            .current_dir(dir)
+            .env("QUARZ_NO_CACHE", "1")
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{args:?}");
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let dir = std::env::temp_dir().join(format!("quarz-std-name-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("cog/src")).unwrap();
+    for name in ["<std:conf>", "libconf"] {
+        std::fs::write(dir.join(format!("{name}.qz")), lib).unwrap();
+        std::fs::write(
+            dir.join(format!("{name}_app.qz")),
+            format!("require_relative \"{name}\"\nx: Int = Base64.decode(\"QUJD\")\np x + 1\n"),
+        )
+        .unwrap();
+        let file = format!("{name}.qz");
+        for cmd in ["check", "run"] {
+            refused(&quarz(&dir, &[cmd, &format!("{name}_app.qz")]), &file);
+        }
+        refused(&quarz(&dir, &["check", &file]), &file);
+    }
+    std::fs::write(
+        dir.join("cog/Cog.toml"),
+        "[cog]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("cog/src/<std:conf>.qz"), lib).unwrap();
+    std::fs::write(
+        dir.join("cog/src/main.qz"),
+        "p Base64.decode(\"QUJD\") + 1\n",
+    )
+    .unwrap();
+    let err = quarz(&dir.join("cog"), &["check"]);
+    let _ = std::fs::remove_dir_all(&dir);
+    refused(&err, "src/<std:conf>.qz");
+}
+
 /// A type alias that refers to itself through an alias of a required file
 /// is an error at each alias of the cycle, in its own file (#1373), and
 /// the check ends (it overflowed the stack).

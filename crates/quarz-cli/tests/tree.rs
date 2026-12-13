@@ -109,6 +109,41 @@ fn a_narrowed_read_has_the_narrowed_type() {
     assert_eq!(f["ret"]["id"].as_u64(), Some(int));
 }
 
+/// Each unit says whether it is a standard library module's (#1813), which
+/// its name cannot: a program's file may be named `<std:...>.qz` too.
+#[test]
+fn a_unit_says_whether_it_is_the_standard_librarys() {
+    let dir = std::env::temp_dir().join(format!("quarz-tree-std-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("<std:mine>.qz"), "def mine -> Int = 1\n").unwrap();
+    std::fs::write(
+        dir.join("main.qz"),
+        "require \"json\"\nrequire_relative \"<std:mine>\"\np JSON.generate(mine)\n",
+    )
+    .unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+        .args(["check", "--tree", "main.qz"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let units: Vec<(&str, bool)> = v["units"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| (u["name"].as_str().unwrap(), u["std"].as_bool().unwrap()))
+        .collect();
+    assert_eq!(
+        units,
+        [
+            ("<std:json>", true),
+            ("<std:mine>.qz", false),
+            ("main.qz", false)
+        ]
+    );
+}
+
 #[test]
 fn a_program_that_does_not_check_has_no_tree() {
     let (ok, stdout, _) = tree("fails", "x: Int = nil\n");
