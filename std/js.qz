@@ -168,14 +168,15 @@ module JS
   end
 
   # The scope of the event being served, whose tasks [JS.wait_until]
-  # starts: bound for the handler's task and every task it spawns. The
-  # bridge's own: a program does not bind or keep it. (Quarz has no
-  # private constants. Binding it gives a program nothing it does not
-  # have: under a scope it binds, [JS.wait_until] spawns into that
-  # scope, as the scope's own `spawn` does; bound to nil in a handler,
-  # it lets [JS.serve] past its check, and the runtime still refuses a
-  # second call; bound at the top level, it only makes [JS.serve]
-  # refuse.)
+  # starts: bound for the handler's task and every task it spawns, and
+  # what [JS.in_event?] reads. The bridge's own: a program does not bind
+  # or keep it. (Quarz has no private constants. A program that binds it
+  # changes what [JS.in_event?] answers, and so what every check built on
+  # it lets through: bound to a scope outside an event, [JS.wait_until]
+  # spawns into that scope and a library's request-only I/O (the
+  # `cloudflare` cog's) runs where no request owns it; bound to nil in a
+  # handler, it lets [JS.serve] past its check, and the runtime still
+  # refuses a second call.)
   AFTER_SCOPE = Task::Local[Task::Scope?].new(nil)
 
   # Serves events with `handler`, from when the program's top level has
@@ -192,22 +193,32 @@ module JS
   # Called inside a handler, or a second time, it raises [RuntimeError].
   # A program that never calls it runs to its end once.
   def self.serve(&handler: shareable (Value) -> Value) -> Void
-    if AFTER_SCOPE.value
+    if in_event?
       raise RuntimeError.new("JS.serve inside a handler: call it once, at the top level")
     end
     serve_with { |event| run_event(handler, event) }
   end
 
+  # Whether the caller runs inside an event being served: in a handler's
+  # task, a task it spawned, or one [JS.wait_until] started. What a call
+  # that only works inside a request checks first ([JS.wait_until], and
+  # a library's I/O). False at the top level, outside a `--js` module,
+  # and in a task the top level spawned.
+  #
+  # ```
+  # JS.in_event?   # => false
+  # ```
+  def self.in_event? -> Bool = !AFTER_SCOPE.value.nil?
+
   # Starts `block` in the event's after-scope (JS's `waitUntil`): it runs
   # on after the response, and the event ends when it has. Outside an
   # event it raises [RuntimeError].
   def self.wait_until(&block: shareable () -> Void) -> Void
-    scope = AFTER_SCOPE.value
-    if scope
-      scope.spawn(&block)
-    else
+    unless in_event?
       raise RuntimeError.new("JS.wait_until outside an event: it runs after a response, inside a handler")
     end
+    scope = AFTER_SCOPE.value
+    scope.spawn(&block) if scope
   end
 
   # One event: the handler run in the after-scope, its value the

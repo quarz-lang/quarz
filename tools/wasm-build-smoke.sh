@@ -92,7 +92,7 @@ add js_unavailable wasmtime "$tests/wasm/js_unavailable.qz" "$root" "$tests/wasm
 # not serve, its top level longer than the timeout, then with it off.
 s=$tests/wasm
 add js_serve-fetch fetch "$s/js_serve.qz" "$root" "$s/js_serve.out" 0 \
-  "/hello /await /after /raise /request /promise /nested /rebind /slow,/hello /hello /left /hello"
+  "/hello /await /after /raise /request /promise /nested /rebind /in-event /slow,/hello /hello /left /hello"
 add js_serve-busy fetch "$s/js_serve.qz" "$root" "$s/js_serve-busy.out" 0 "--env QUARZ_MAX_INSTANCES=1 --env QUARZ_BUSY_WAIT=0 /slow,/hello"
 add js_serve-wait fetch "$s/js_serve.qz" "$root" "$s/js_serve-wait.out" 0 "--env QUARZ_MAX_INSTANCES=1 /slow,/hello"
 add js_serve-abort fetch "$s/js_serve.qz" "$root" "$s/js_serve-abort.out" 0 "/wait!500 /hello"

@@ -1,4 +1,5 @@
 JS.wait_until outside an event: it runs after a response, inside a handler
+top in_event? false spawned false
 JS.serve was called already: call it once, at the top level
 top level done
 200 slow

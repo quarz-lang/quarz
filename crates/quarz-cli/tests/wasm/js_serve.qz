@@ -7,8 +7,9 @@
 # a time, its state (HITS) its own: a request while another runs goes to
 # a new instance (its top level runs first), and an event that leaves a
 # task gets its instance dropped. With the smoke's settings: the pool at
-# its cap, an abort and a timeout of `/wait`, the idle memory limit. The
-# requests are the smoke's.
+# its cap, an abort and a timeout of `/wait`, the idle memory limit.
+# JS.in_event? in each kind of task (`/in-event`). The requests are the
+# smoke's.
 require "js"
 
 ID = Task::Local[String?].new(nil)
@@ -23,6 +24,9 @@ begin
 rescue RuntimeError => e
   puts e.message
 end
+# (The spawned task awaited here: one the top level leaves running makes
+# its instance take one event.)
+puts "top in_event? #{JS.in_event?} spawned #{Task.spawn { JS.in_event? }.await}"
 
 ID.with("top") do
   JS.serve do |event|
@@ -73,6 +77,16 @@ ID.with("top") do
         puts "wait cancelled"
         raise e
       end
+    when "/in-event"
+      # (In the handler's task, in a task it spawns, in an after-scope
+      # task; the top level's are printed at the top.)
+      spawned = Task.spawn { JS.in_event? }.await
+      JS.wait_until do
+        # (After the response, as `/after`'s.)
+        Task.sleep(10.milliseconds)
+        puts "after in_event? #{JS.in_event?}"
+      end
+      text("handler #{JS.in_event?} spawned #{spawned}")
     when "/slow"
       Task.sleep(20.milliseconds)
       text("slow")

@@ -1,4 +1,5 @@
 JS.wait_until outside an event: it runs after a response, inside a handler
+top in_event? false spawned false
 JS.serve was called already: call it once, at the top level
 top level done
 200 hello 1 local=nil
@@ -10,7 +11,10 @@ after ran with "r-after"
 200 promised
 200 JS.serve inside a handler: call it once, at the top level
 200 JS.serve was called already: call it once, at the top level
+200 handler true spawned true
+after in_event? true
 JS.wait_until outside an event: it runs after a response, inside a handler
+top in_event? false spawned false
 JS.serve was called already: call it once, at the top level
 top level done
 200 slow
