@@ -890,12 +890,14 @@ structure Where where
   (`Expr.procAssigned` of its conversion, which a second conversion is
   given: empty in the first). -/
   lamAssigned : List String := []
-  /-- The Rust type of `self` in an instance method of a program's
-  class (`Tables.selfJson`: the class the method is written in, at its
-  own parameters), for a built-in call on the implicit receiver: the
-  tree has no node for it to give a type to. `none` elsewhere: a class
-  method, a module's method, a built-in class's (an extension's), a
-  function, the top level, a field's default. -/
+  /-- The Rust type of `self`, for a built-in call on the implicit
+  receiver, which the tree has no node for to give a type to: in an
+  instance method of a program's class, the class the method is written
+  in at its own parameters (`Tables.selfJson`); in a program's module's
+  method, the module's type at its own parameters; at a unit's top
+  level, its main class's object (quarz#1804: the two as the tree types
+  an explicit `self` there). `none` elsewhere: a class method, a
+  built-in class's method (an extension's), a constant's value. -/
   selfTy : Option Json := none
 
 /-- Converting a body, with the locals so far. -/
@@ -1463,8 +1465,9 @@ def Tables.definedByRelated (T : Tables) (m : Json) (name : String) (rcid : Opti
 no program's method); `none` for a receiver of a module's type or of
 another type (a type parameter's, a class's object), and for an
 implicit one where `self`'s
-class is not known (`selfTy`: a module's method, a class method, the
-top level). -/
+class is not known (`selfTy`: a module's method, where it is of the
+module's type, and a class method). At a unit's top level `self` is
+its main class's object, which no class is below. -/
 def Tables.receiverClasses (T : Tables) (recvJ : Json) (selfTy : Option Json) : M (List (Option Nat)) := do
   -- (A module's type: the classes that include it are not below it by
   -- the superclass chain; any class.)
@@ -3383,11 +3386,13 @@ partial def callMethod (T : Tables) (id : Nat) (name : String) (implicitRecv : B
     -- And on any receiver (quarz#1803): each class of its type; a
     -- receiver of another type (a type parameter's, a class's object),
     -- or an implicit one where `self`'s class is not known (a module's
-    -- method, a class method, the top level), any class.
+    -- method, a class method), any class.
     T.dispatchesAsBuiltin m name recvJ (← read).selfTy
     -- (`Self` in its signature, on an implicit receiver whose type is
-    -- not known (a class method, a constant, a field's default): out of
-    -- range, quarz#1804.)
+    -- not known (a class method, a constant's value, an extension of a
+    -- built-in class): out of range, quarz#1804. Narrower than needed
+    -- where the result is used as an `Object`: typed without a view,
+    -- `Self` any value, such a call agreed.)
     if implicitRecv && recvEnv.isNone && (← nat (← field m "owner")) != T.kernelId &&
         namesSelf T.selfParam (Json.arr #[← field m "params", ← field m "ret", ← field m "block"]) then
       throw s!"a built-in {name} giving Self on self, whose type is not known"

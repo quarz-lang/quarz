@@ -376,12 +376,14 @@ there. A value of a module's type has `Object`'s methods, with `Self`
 the module's type (`Tables.receiverEnv`), so `dup` in a module's
 method, with or without the receiver written, and on a value of a
 module's type, is in range (`corpus/self_builtin_top_level_module.qz`).
-Where neither gives it (a class method, a constant's value, a field's
-default), a built-in whose signature names `Self` on the implicit
-receiver is out of range (`targets/self_builtin_class_method.qz`,
-`self_builtin_constant.qz`). With the receiver written, a built-in
-giving `Self` in a class method disagrees (quarz#1806), as it does in
-an extension of `Date` on the implicit receiver.
+Where neither gives it (a class method, a constant's value, an
+extension of a built-in class), a built-in whose signature names `Self`
+on the implicit receiver is out of range
+(`targets/self_builtin_class_method.qz`, `self_builtin_constant.qz`):
+narrower than needed where the result is used as an `Object` (typed
+without a view, `Self` any value, `def self.a -> Object = dup`
+agreed). With the receiver written, a built-in giving `Self` in a
+class method disagrees (quarz#1806).
 
 A built-in call does not dispatch (quarz#1803): the model's call of a
 native or generated method is that method's, whatever the receiver's
@@ -399,10 +401,13 @@ do: with `require "decimal"`, `o == p` on two `Object`s is out of
 range by `Decimal#==`, though the program declares no class (narrower
 than needed; the reason's words "a program's class" are loose there).
 The receiver's class is each class of the receiver node's type;
-`self`'s class in an instance method of a program's class; and any
-class where it is not known (a module's type, whose including classes
-are not below it; a type parameter's value; a class's object; `self`
-in a module's method, a class method or at the top level). A `Kernel` function is not a method of the
+`self`'s class in an instance method of a program's class; the unit's
+main class at its top level, which no class is below (quarz#1804: a
+built-in on the implicit receiver there is in range beside a class
+that defines the name, `corpus/top_level_builtin_beside_override.qz`);
+and any class where it is not known (a module's type, whose including
+classes are not below it; a type parameter's value; a class's object;
+`self` in a module's method or a class method). A `Kernel` function is not a method of the
 receiver (docs/01 §2) and is not tested. Targets:
 `native_overridden_explicit_self.qz`, `_receiver`, `_union`,
 `_implicit`, `_type_parameter`, `_exception`, `_module_type`, which
