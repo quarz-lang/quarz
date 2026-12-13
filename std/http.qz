@@ -41,6 +41,18 @@ module HTTP
 
     # The status the server answers with.
     def status -> Int = @status
+
+    # The response a server answers it with: [status], and [message] as a
+    # text body (the reason phrase when it is empty); a bare 500 for a
+    # status a server cannot send.
+    #
+    # ```
+    # HTTP::Error.new(418, "short and stout").response.status   # => 418
+    # ```
+    def response -> Server::Response
+      return Server::Response.empty(500) unless HTTP.valid_status?(@status)
+      Server::Response.text(message.empty? ? HTTP.reason(@status) : message, @status)
+    end
   end
 
   # A malformed request or body: answered `400`.
@@ -939,22 +951,72 @@ module HTTP
   class BodyWriter
     include Unshareable
 
-    var @io: IO
+    # A body written past the `max_bytes` of [Content#to_bytes].
+    class TooLarge < StandardError
+      def initialize(max_bytes: Int)
+        super("the body is over #{max_bytes} bytes")
+      end
+    end
+
+    var @io: IO?
     var @chunked: Bool
     var @timeout: Duration
     var @head: Bool
+    # In memory ([Content#to_bytes]): the bytes written, and their bound.
+    var @buffer: Bytes::Builder? = nil
+    var @max_bytes: Int = 0
+    # Whether a write went past `max_bytes`: every later one raises too,
+    # and [Content#to_bytes] raises even if the procedure rescued it.
+    var @overflowed: Bool = false
+    # Told of each write, for [Content#to_bytes]'s bound between writes.
+    var @ticks: Channel[Bool]? = nil
 
     # A writer on `io`; the server makes it for a [Content::Stream] body.
     def initialize(@io: IO, @chunked: Bool, @timeout: Duration, @head: Bool = false); end
 
+    # :nodoc:
+    # A writer into memory, for [Content#to_bytes].
+    def initialize(*, max_bytes: Int, ticks: Channel[Bool]? = nil)
+      @ticks = ticks
+      @io = nil
+      @chunked = false
+      @timeout = 0.seconds
+      @head = false
+      @buffer = Bytes::Builder.new
+      @max_bytes = max_bytes
+    end
+
+    # :nodoc:
+    # What a writer into memory was given; [TooLarge] once a write went
+    # past its bound.
+    def written -> Bytes
+      raise TooLarge.new(@max_bytes) if @overflowed
+      buffer = @buffer
+      buffer ? buffer.to_bytes : Bytes.new
+    end
+
     # Sends `data` as one chunk, within the sender's `write_timeout`; empty
-    # data sends nothing.
+    # data sends nothing. (Into memory, for [Content#to_bytes]: keeps it,
+    # or raises [TooLarge] past `max_bytes`.)
     def write(data: String) -> Void = write(data.to_bytes)
 
     # :ditto:
     def write(data: Bytes)
       return nil if @head || data.empty?
+      buffer = @buffer
+      if buffer
+        if @overflowed || buffer.size + data.size > @max_bytes
+          @overflowed = true
+          raise TooLarge.new(@max_bytes)
+        end
+        buffer << data
+        ticks = @ticks
+        # (One pending tick says as much as several.)
+        ticks.try_send(true) if ticks
+        return nil
+      end
       io = @io
+      return nil if io.nil?
       chunked = @chunked
       Task.timeout(@timeout) do
         if chunked
@@ -967,9 +1029,11 @@ module HTTP
       end
     end
 
-    # Flushes what has been written to the connection.
+    # Flushes what has been written to the connection (nothing, into
+    # memory).
     def flush
-      @io.flush
+      io = @io
+      io.flush if io
     end
 
     # Ends a chunked body (the last, empty chunk). The server calls it when
@@ -977,7 +1041,7 @@ module HTTP
     def finish
       return nil if @head
       io = @io
-      Task.timeout(@timeout) { io.write("0\r\n\r\n") } if @chunked
+      Task.timeout(@timeout) { io.write("0\r\n\r\n") } if @chunked && io
     end
   end
 
@@ -994,6 +1058,54 @@ module HTTP
     # A body the procedure writes, chunk by chunk, after the headers have
     # gone out (a server does not run it for HEAD or `304`).
     variant Stream(write: shareable (BodyWriter) -> Void)
+
+    # The body's bytes, for a host that sends a body whole (the
+    # `cloudflare` cog): a [Stream]'s procedure run into memory, in a task
+    # of its own, cancelled with [Task::Timeout] raised here when
+    # `timeout` passes without a non-empty write (from the start to the
+    # first, then from each to the next; the host bounds the whole).
+    # Stricter than [Server], which leaves the time between writes
+    # unbounded: a procedure that pauses longer (server-sent events)
+    # times out here. [BodyWriter::TooLarge] past `max_bytes`, for any
+    # body; for a Stream, also when the procedure rescued it and returned.
+    def to_bytes(*, max_bytes: Int, timeout: Duration) -> Bytes
+      bytes = case self
+              in Empty
+                Bytes.new
+              in Text(text:)
+                text.to_bytes
+              in Binary(bytes:)
+                bytes
+              in Stream(write:)
+                Content.run_stream(write, max_bytes, timeout)
+              end
+      raise BodyWriter::TooLarge.new(max_bytes) if bytes.size > max_bytes
+      bytes
+    end
+
+    # :nodoc:
+    # A Stream's procedure into memory, under [to_bytes]'s bound between
+    # writes: each write ticks `ticks`, which the procedure's end closes.
+    # (Lenient by the scheduling delay: the bound restarts when the tick is
+    # received, not when it is sent.)
+    def self.run_stream(write: shareable (BodyWriter) -> Void, max_bytes: Int, timeout: Duration) -> Bytes
+      ticks = Channel[Bool].new(capacity: 1)
+      Task.scope do |s|
+        job = s.spawn do
+          begin
+            writer = BodyWriter.new(max_bytes: max_bytes, ticks: ticks)
+            write.call(writer)
+            writer.written
+          ensure
+            ticks.close
+          end
+        end
+        loop do
+          break if Task.timeout(timeout) { ticks.receive? }.nil?
+        end
+        job.await
+      end
+    end
   end
 
 
@@ -1790,21 +1902,72 @@ module HTTP
     end
 
     private def report(e: Exception, req: Request?)
-      cb = @options.on_error
-      # The path as sent, without the query, which may carry a token.
-      # Not `req.path`: decoded, it may hold a CR, an LF or an escape,
-      # which would forge or garble the log.
+      Server.report(e, req, on_error: @options.on_error)
+    end
+
+    # What a handler's call came to ([Server.handle]): the response to
+    # send, and the exception that made it a 500, if one did (an
+    # [HTTP::Error]'s response is not a failure).
+    data Handled = (response: Response, error: Exception?)
+
+    # Calls `handler` with `req` and gives what the server sends, as it
+    # does for every request: an [HTTP::Error] raised is answered with
+    # [HTTP::Error#response]; another exception (a [StandardError], or a
+    # stack that overflowed) with a bare 500, reported ([Server.report]);
+    # a response whose status cannot be sent, or with a header a field
+    # made by hand let through (a control character, a bad name), with a
+    # bare 500, reported too. Public for a host that serves a [Handler]
+    # otherwise than [Server] does (the `cloudflare` cog): its reports
+    # name `source`.
+    def self.handle(handler: Handler, req: Request, *,
+                    on_error: (shareable (Exception, Request?) -> Void)? = nil,
+                    source: String = "HTTP::Server") -> Handled
+      error: Exception? = nil
+      res = begin
+        handler.call(req)
+      rescue Error => e
+        e.response
+      # (A handler that recursed without end ends its request only:
+      # not a `StandardError`, but nothing for the server's other
+      # connections to share. A `NoMemoryError` only if raised: the
+      # runtime aborts when an allocation fails.)
+      rescue StandardError, SystemStackError, NoMemoryError => e
+        report(e, req, on_error: on_error, source: source)
+        error = e
+        Response.empty(500)
+      end
+      unless HTTP.valid_status?(res.status)
+        report(ArgumentError.new("invalid response status #{res.status}"), req, on_error: on_error, source: source)
+        res = Response.empty(500)
+      end
+      unless HTTP.valid_headers?(res.headers)
+        report(ArgumentError.new("invalid response header (a control character or a bad name)"), req,
+               on_error: on_error, source: source)
+        res = Response.empty(500)
+      end
+      Handled.new(res, error)
+    end
+
+    # Reports `e`, raised for `req` (nil when there was none yet): to
+    # `on_error` when given, else to STDERR as `source (METHOD /path):
+    # Class: message`, the path without its query, which may carry a
+    # token. An `on_error` that raises is reported to STDERR in turn.
+    def self.report(e: Exception, req: Request?, *,
+                    on_error: (shareable (Exception, Request?) -> Void)? = nil,
+                    source: String = "HTTP::Server") -> Void
+      # (Not `req.path`: decoded, it may hold a CR, an LF or an escape,
+      # which would forge or garble the log.)
       where = req ? " (#{req.method} #{req.target.partition("?")[0]})" : ""
-      if cb
+      if on_error
         begin
-          cb.call(e, req)
+          on_error.call(e, req)
         # (As the handler's: an `on_error` that recursed without end ends
         # nothing but its report.)
         rescue StandardError, SystemStackError, NoMemoryError => e2
-          STDERR.puts "HTTP::Server: on_error raised #{e2.class.name}: #{e2.message}"
+          STDERR.puts "#{source}: on_error raised #{e2.class.name}: #{e2.message}"
         end
       else
-        STDERR.puts "HTTP::Server#{where}: #{e.class.name}: #{e.message}"
+        STDERR.puts "#{source}#{where}: #{e.class.name}: #{e.message}"
       end
     end
 
@@ -1877,7 +2040,7 @@ module HTTP
                                 opts.proxies, trusted, continue, !tls.nil?)
             end
           rescue Error => e
-            refused = error_response(e)
+            refused = e.response
             Trace.event("http.server.bad_request", BadRequestEvent.new(refused.status)) if Trace.on?
             HTTP.write_response(conn, nil, refused, false, opts.write_timeout)
             break
@@ -1928,28 +2091,10 @@ module HTTP
     # whether the connection is kept.
     private def answer(conn: IO, req: Request, span: Trace::Span) -> Bool
       opts = @options
-      failed: String? = nil
-      res = begin
-        @handler.call(req)
-      rescue Error => e
-        error_response(e)
-      # (A handler that recursed without end ends its request only:
-      # not a `StandardError`, but nothing for the server's other
-      # connections to share. A `NoMemoryError` only if raised: the
-      # runtime aborts when an allocation fails.)
-      rescue StandardError, SystemStackError, NoMemoryError => e
-        report(e, req)
-        failed = e.class.name
-        Response.empty(500)
-      end
-      unless HTTP.valid_status?(res.status)
-        report(ArgumentError.new("invalid response status #{res.status}"), req)
-        res = Response.empty(500)
-      end
-      unless HTTP.valid_headers?(res.headers)
-        report(ArgumentError.new("invalid response header (a control character or a bad name)"), req)
-        res = Response.empty(500)
-      end
+      handled = Server.handle(@handler, req, on_error: opts.on_error)
+      res = handled.response
+      error = handled.error
+      failed = error ? error.class.name : nil
       keep = req.keep_alive? && !res.headers.token?("connection", "close") && !stopping?
       if req.version == "HTTP/1.0"
         # Kept only with a Content-Length; never after a
@@ -1982,11 +2127,6 @@ module HTTP
       end
     end
 
-    private def error_response(e: Error) -> Response
-      return Response.empty(500) unless HTTP.valid_status?(e.status)
-      msg = e.message.empty? ? HTTP.reason(e.status) : e.message
-      Response.text(msg, e.status)
-    end
   end
 
   # ----- the router -----------------------------------------------------------------

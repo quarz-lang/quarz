@@ -298,3 +298,93 @@ class HttpBodyMaxClientTest < Test::Case
     end
   end
 end
+
+# A body's bytes, for a host that sends it whole (#1681).
+class HttpContentToBytesTest < Test::Case
+  def bytes_of(c: HTTP::Content, max: Int = 8) -> Bytes = c.to_bytes(max_bytes: max, timeout: 1.second)
+
+  def test_to_bytes
+    assert_equal(Bytes.new, bytes_of(HTTP::Content::Empty))
+    assert_equal(b"text", bytes_of(HTTP::Content::Text.new("text")))
+    assert_equal(Bytes[0, 255], bytes_of(HTTP::Content::Binary.new(Bytes[0, 255])))
+    stream = HTTP::Content::Stream.new(->(w: HTTP::BodyWriter) {
+      w.write("ab")
+      w.write("")
+      w.flush
+      w.write(Bytes[99])
+    })
+    assert_equal(b"abc", bytes_of(stream))
+    # Exactly the limit, then past it: any body.
+    assert_equal(b"12345678", bytes_of(HTTP::Content::Text.new("12345678")))
+    assert_equal(b"12345678", bytes_of(HTTP::Content::Binary.new(b"12345678")))
+    exact = HTTP::Content::Stream.new(->(w: HTTP::BodyWriter) { w.write("1234"); w.write("5678") })
+    assert_equal(b"12345678", bytes_of(exact))
+    assert_raise(HTTP::BodyWriter::TooLarge) { bytes_of(HTTP::Content::Text.new("123456789")); nil }
+    assert_raise(HTTP::BodyWriter::TooLarge) { bytes_of(HTTP::Content::Binary.new(b"123456789")); nil }
+    big = HTTP::Content::Stream.new(->(w: HTTP::BodyWriter) { w.write("12345"); w.write("6789") })
+    e = assert_raise(HTTP::BodyWriter::TooLarge) { bytes_of(big); nil }
+    assert_equal("the body is over 8 bytes", e.message)
+  end
+
+  def test_to_bytes_overflow_rescued
+    # A procedure that rescues the overflow and writes on: still
+    # TooLarge, never a spliced body.
+    spliced = HTTP::Content::Stream.new(->(w: HTTP::BodyWriter) {
+      w.write("12345")
+      begin
+        w.write("6789")
+      rescue HTTP::BodyWriter::TooLarge
+        nil
+      end
+      w.write("ab")
+    })
+    assert_raise(HTTP::BodyWriter::TooLarge) { bytes_of(spliced); nil }
+    quiet = HTTP::Content::Stream.new(->(w: HTTP::BodyWriter) {
+      begin
+        w.write("123456789")
+      rescue HTTP::BodyWriter::TooLarge
+        nil
+      end
+    })
+    assert_raise(HTTP::BodyWriter::TooLarge) { bytes_of(quiet); nil }
+  end
+
+  # The bound between writes (#1681): from the start to the first, then
+  # from each to the next; not the whole.
+  def test_to_bytes_timeout
+    # Before the first write; the procedure cancelled, not waited for.
+    stopped = Channel[Bool].new(capacity: 1)
+    late = HTTP::Content::Stream.new(->(w: HTTP::BodyWriter) {
+      begin
+        Task.sleep(30.seconds)
+        w.write("late")
+      ensure
+        stopped.try_send(true)
+      end
+    })
+    started = Time.monotonic
+    assert_raise(Task::Timeout) { late.to_bytes(max_bytes: 8, timeout: 50.ms); nil }
+    assert_true(Time.monotonic - started < 10.seconds)
+    assert_equal(true, stopped.try_receive)
+    # Between two writes.
+    stalled = HTTP::Content::Stream.new(->(w: HTTP::BodyWriter) { w.write("a"); Task.sleep(2.seconds); w.write("b") })
+    assert_raise(Task::Timeout) { stalled.to_bytes(max_bytes: 8, timeout: 50.ms); nil }
+    # After the last write, before the procedure returns.
+    lingering = HTTP::Content::Stream.new(->(w: HTTP::BodyWriter) { w.write("a"); Task.sleep(2.seconds) })
+    assert_raise(Task::Timeout) { lingering.to_bytes(max_bytes: 8, timeout: 50.ms); nil }
+    # Each gap within it, the whole well past it: done.
+    steady = HTTP::Content::Stream.new(->(w: HTTP::BodyWriter) {
+      6.times { |i| Task.sleep(100.ms); w.write(i.to_s) }
+    })
+    assert_equal(b"012345", steady.to_bytes(max_bytes: 8, timeout: 400.ms))
+  end
+
+  # The procedure's errors come out as they are, not as a timeout.
+  def test_to_bytes_procedure_raises
+    broken = HTTP::Content::Stream.new(->(w: HTTP::BodyWriter) { w.write("a"); raise ArgumentError.new("broke") })
+    e = assert_raise(ArgumentError) { broken.to_bytes(max_bytes: 8, timeout: 5.seconds); nil }
+    assert_equal("broke", e.message)
+    big = HTTP::Content::Stream.new(->(w: HTTP::BodyWriter) { w.write("123456789"); Task.sleep(5.seconds) })
+    assert_raise(HTTP::BodyWriter::TooLarge) { big.to_bytes(max_bytes: 8, timeout: 5.seconds); nil }
+  end
+end
