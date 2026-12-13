@@ -5527,7 +5527,12 @@ impl<'ast> Declarer<'ast> {
     /// come out (results, the parameters of a block the method takes,
     /// lower bounds), a contravariant (`in`) one only where they go in,
     /// and neither in a `var` field. `initialize`, class methods and
-    /// private methods are not checked: they see the exact type.
+    /// private methods are not checked: they see the exact type. In a
+    /// class no subclass can have (`World::has_no_subclass`), `Self` is
+    /// exactly the class applied to its own parameters, and is read so
+    /// (#1777): `-> Cell[Self]` in `data D[out T]` is `-> Cell[D[T]]`,
+    /// `T` in an invariant position. (Elsewhere `Self` is narrower than
+    /// that, and the `Self` rules refuse it where values go in.)
     fn check_variance(&mut self, id: ClassId) {
         let class = self.world.class(id);
         let params: Vec<(TypeParamId, Variance, String)> = class
@@ -5540,6 +5545,42 @@ impl<'ast> Declarer<'ast> {
             return;
         }
         let class_name = class.name.clone();
+        let own_self: HashMap<TypeParamId, Type> = if self.world.has_no_subclass(id) {
+            let args = class
+                .type_params
+                .iter()
+                .map(|p| Type::Param(p.id))
+                .collect();
+            [(SELF_PARAM, Type::Class(id, args))].into_iter().collect()
+        } else {
+            HashMap::default()
+        };
+        // (What the walk reports says so where `T` came through `Self`.)
+        let via_self = std::cell::Cell::new(false);
+        let self_note = own_self
+            .get(&SELF_PARAM)
+            .map(|t| {
+                format!(
+                    " (through `Self`, which is `{}` here)",
+                    self.world.type_name(t)
+                )
+            })
+            .unwrap_or_default();
+        let note = || {
+            if via_self.get() {
+                self_note.as_str()
+            } else {
+                ""
+            }
+        };
+        let read = |t: &Type| {
+            via_self.set(!own_self.is_empty() && t.mentions_param(SELF_PARAM));
+            if own_self.is_empty() {
+                t.clone()
+            } else {
+                t.subst(&own_self)
+            }
+        };
         // (Each with the method type parameter to take instead, where one
         // serves: for a method, by the class parameter's variance.)
         let mut found: Vec<(String, Span, Option<String>)> = Vec::new();
@@ -5551,9 +5592,9 @@ impl<'ast> Declarer<'ast> {
                 Type::Class(c, _) => self.world.class(*c).name.clone(),
                 _ => continue,
             };
-            self.world.variance_walk(t, 1, &params, &mut |p, _| {
+            self.world.variance_walk(&read(t), 1, &params, &mut |p, _| {
                 found.push((
-                    format!("`{p}` appears in the type arguments of `{owner}`"),
+                    format!("`{p}` appears in the type arguments of `{owner}`{}", note()),
                     span,
                     None,
                 ))
@@ -5567,13 +5608,14 @@ impl<'ast> Declarer<'ast> {
             } else {
                 (1, "a result position of the field")
             };
-            self.world.variance_walk(&f.ty, pol, &params, &mut |p, _| {
-                found.push((
-                    format!("`{p}` appears in {what} `@{}`", f.name),
-                    f.span,
-                    None,
-                ))
-            });
+            self.world
+                .variance_walk(&read(&f.ty), pol, &params, &mut |p, _| {
+                    found.push((
+                        format!("`{p}` appears in {what} `@{}`{}", f.name, note()),
+                        f.span,
+                        None,
+                    ))
+                });
         }
         let methods: Vec<MethodId> = class.methods.values().flatten().copied().collect();
         for mid in methods {
@@ -5602,24 +5644,26 @@ impl<'ast> Declarer<'ast> {
                     _ => None,
                 };
                 found.push((
-                    format!("`{p}` appears in {place} of `{}`", m.name),
+                    format!("`{p}` appears in {place} of `{}`{}", m.name, note()),
                     m.span,
                     hint,
                 ));
             };
             for p in &m.params {
-                self.world.variance_walk(&p.ty, -1, &params, &mut report);
+                self.world
+                    .variance_walk(&read(&p.ty), -1, &params, &mut report);
             }
             if let Some((_, t)) = &m.block {
-                self.world.variance_walk(t, -1, &params, &mut report);
+                self.world.variance_walk(&read(t), -1, &params, &mut report);
             }
-            self.world.variance_walk(&m.ret, 1, &params, &mut report);
+            self.world
+                .variance_walk(&read(&m.ret), 1, &params, &mut report);
             for tp in &m.type_params {
                 for b in &tp.bounds {
-                    self.world.variance_walk(b, -1, &params, &mut report);
+                    self.world.variance_walk(&read(b), -1, &params, &mut report);
                 }
                 if let Some(l) = &tp.lower {
-                    self.world.variance_walk(l, 1, &params, &mut report);
+                    self.world.variance_walk(&read(l), 1, &params, &mut report);
                 }
             }
         }
@@ -8468,7 +8512,9 @@ impl<'ast> Declarer<'ast> {
         // it too: one that reaches nothing compile-time-only is a run-time
         // method an `override static def` replaces (docs/14 §1). Out of
         // the rule: a method of a class that can have no subclass (a
-        // `data` type, a variant), where no override runs; and a bare
+        // `data` type, a variant), where no override runs (its own
+        // parameters' variance is still checked through `Self`:
+        // `check_variance`, #1777); and a bare
         // lower bound, `U >: Self`: met at a call against the static class
         // (`Foo`), it makes `U` `Foo` or above, which is above an
         // override's narrower `Self` too. `Self` elsewhere in a lower

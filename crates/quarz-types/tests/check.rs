@@ -7704,6 +7704,101 @@ fn self_occurs_only_covariantly_matrix() {
 }
 
 #[test]
+fn self_in_a_class_without_subclasses_is_checked_for_variance() {
+    // In a class no subclass can have, `Self` is the class applied to its
+    // own parameters, and `check_variance` reads it so (#1777): where a
+    // written `D[T]` would put `T` against its variance, `Self` does too.
+    let defs = "class Cell[T]\n  def initialize; end\nend\nclass Box[out T]\n  def initialize; end\nend\nclass FnSink[in T]\n  def initialize; end\nend\nmodule M[T]\nend\n";
+    let out_refused = [
+        "  def f -> Cell[Self] = Cell[Self].new\n",
+        "  def f -> FnSink[Self] = FnSink[Self].new\n",
+        "  def f -> (Self) -> Int = ->(s: Self) { 0 }\n",
+        "  include M[Self]\n",
+    ];
+    for body in out_refused {
+        err(
+            &format!("{defs}data D[out T](x: T)\n{body}end\n"),
+            "`T` appears in",
+        );
+    }
+    err(
+        &format!("{defs}data D[out T](x: T, slot: Cell[Cell[Self]?])\nend\n"),
+        "`T` appears in a result position of the field `@slot`",
+    );
+    let out_ok = [
+        "  def f -> Self = self\n",
+        "  def f -> Array[Self] = [self]\n",
+        "  def f -> Box[Self] = Box[Self].new\n",
+        "  def f(g: (Self) -> Int) -> Int = g.call(self)\n",
+    ];
+    for body in out_ok {
+        ok(&format!("{defs}data D[out T](x: T)\n{body}end\n"));
+    }
+    // `in`: `Self` (`D[T]`) flips once more.
+    for body in [
+        "  def f -> Cell[Self] = Cell[Self].new\n",
+        "  def f -> FnSink[Self] = FnSink[Self].new\n",
+        "  def f -> (Self) -> Int = ->(s: Self) { 0 }\n",
+    ] {
+        err(
+            &format!("{defs}data D[in T](g: (T) -> Int)\n{body}end\n"),
+            "`T` appears in",
+        );
+    }
+    for body in [
+        "  def f -> Self = self\n",
+        "  def f -> Box[Self] = Box[Self].new\n",
+        "  def f(g: (Self) -> Int) -> Int = g.call(self)\n",
+    ] {
+        ok(&format!("{defs}data D[in T](g: (T) -> Int)\n{body}end\n"));
+    }
+    // Unmarked: nothing to check, as before.
+    for body in out_refused.iter().chain(&out_ok) {
+        ok(&format!("{defs}data D[T](x: T)\n{body}end\n"));
+    }
+    // An extension's method is not the class's own: its `T` is bound per
+    // call, like a generic function's.
+    for target in ["Array[T]", "Set[T]", "Hash[K, T]", "Task[T]"] {
+        // (Refused by the result rule until #1776 exempts these classes:
+        // the variance check adds nothing to it.)
+        let errors = diagnostics(&format!(
+            "{defs}extension {target}\n  def stash -> Cell[Self]? = nil\nend\n"
+        ));
+        assert!(
+            !errors.iter().any(|e| e.contains("appears in")),
+            "{errors:?}"
+        );
+    }
+    // An enum's variant has no subclass either (#1777's review): its
+    // fields are read so. The message says where `T` came from.
+    err(
+        &format!("{defs}enum E[out T]\n  variant A(x: T, slot: Cell[Cell[Self]?])\n  variant B\nend\n"),
+        "`T` appears in a result position of the field `@slot` (through `Self`, which is `E::A[T]` here)",
+    );
+    err(
+        &format!("{defs}enum E[out T]\n  variant V(x: T, k: (Self) -> Int)\nend\n"),
+        "`T` appears in a result position of the field `@k` (through `Self`",
+    );
+    // #1777's reproducer, and its control with `D[T]` written.
+    let cell = "class Cell[T]\n  var @value: T\n  attr_accessor :value\n  def initialize(@value: T)\n  end\nend\n";
+    for me in ["Self", "D[T]"] {
+        let src = format!(
+            "{cell}data D[out T](x: T, slot: Cell[Cell[{me}]?])\n  def stash -> Cell[{me}]\n    c = Cell[{me}].new(self)\n    slot.value = c\n    c\n  end\nend\n"
+        );
+        let errors = diagnostics(&src);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("`T` appears in a result position of the field `@slot`"))
+                && errors
+                    .iter()
+                    .any(|e| e.contains("`T` appears in an invariant position of `stash`")),
+            "{me}: {errors:?}"
+        );
+    }
+}
+
+#[test]
 fn class_methods_and_self() {
     // `Self` in a class method is an instance of the receiving class.
     ok("class S\n  def self.build -> Self = new\nend\nclass C < S\n  def area -> Int = 1\nend\nputs C.build.area");
