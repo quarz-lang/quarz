@@ -2595,12 +2595,11 @@ module HTTP
     # is in an IPv4 network as its IPv4 address); a host name is not
     # resolved for it. An entry with an invalid prefix (`10.0.0.0/33`)
     # matches nothing, and one with an empty zone (`fe80::1%`) nothing at
-    # all. An entry with a zone
-    # (`fe80::%eth0/64`, RFC 4007 section 11) matches only a target with
-    # the same zone (`http://[fe80::1%25eth0]/`, RFC 6874, or
-    # `http://[fe80::1%eth0]/`), compared with case, as interface names
-    # are (the rest of an entry and of the host, without case); one
-    # without a zone matches whatever the target's zone. An entry that is the target's host as
+    # all. An entry with a zone (`fe80::%eth0/64`, RFC 4007 section 11)
+    # matches only a target with the same zone (`http://[fe80::1%25eth0]/`,
+    # RFC 6874), compared with case, as interface names are (the rest of
+    # an entry and of the host, without case); one without a zone matches
+    # whatever the target's zone. An entry that is the target's host as
     # written matches it too. curl 8.14.1 matches no entry with a zone,
     # nor any IPv6 network: here both do.
     no_proxy: Array[String]
@@ -2737,8 +2736,8 @@ module HTTP
 
     # :nodoc:
     # Whether the address or network `entry` (`addr[%zone][/len]`) holds
-    # `host`, an address literal with or without a zone (`fe80::1%25eth0`
-    # or `fe80::1%eth0`, as a URI keeps them): same zone when the entry
+    # `host`, an address literal with or without a zone (`fe80::1%25eth0`,
+    # as a URI keeps it, RFC 6874): same zone when the entry
     # has one. An entry that is the host's text matches it, whatever it
     # parses as (as before networks: `0.0.1`, `fe80::1%25eth0`).
     def self.covers?(entry: String, host: String) -> Bool
@@ -2750,7 +2749,7 @@ module HTTP
       return false if net.nil?
       # The host's zone: after its first `%`; when that is `%25`, as a
       # URL writes it (RFC 6874), percent-decoded (`%25en%30` is `en0`);
-      # a bare `%`, which `URI` keeps too, as it stands.
+      # otherwise as it stands.
       host_addr, _, host_zone = host.partition("%")
       host_zone = Proxy.url_zone(host_zone[2..]) if host_zone.start_with?("25")
       return false unless zone.empty? || zone == host_zone

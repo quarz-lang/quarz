@@ -227,6 +227,8 @@ class HttpClientTest < Test::Case
     # A Location that is not http or https with a host.
     e = assert_raise(HTTP::Client::RedirectError) { post.redirected(302, "ftp://c.example/"); nil }
     assert_true(e.message.start_with?("cannot follow Location \"ftp://c.example/\""))
+    # One URI refuses (#1784): a RedirectError too, not an ArgumentError.
+    assert_raise(HTTP::Client::RedirectError) { post.redirected(302, "https://evil.example\\@a.example/"); nil }
     # A status that is not a redirect.
     assert_raise(ArgumentError) { post.redirected(200, "/b"); nil }
   end
@@ -745,25 +747,19 @@ class HttpClientTest < Test::Case
     assert_equal(via, z.proxy_for(URI.parse("http://[fe80::1]/")).to_s)
     assert_nil(z.proxy_for(URI.parse("http://[fe80::1:5%25eth1]/")))
     assert_nil(z.proxy_for(URI.parse("http://[fe80::1:5]/")))
-    # A zone written with a bare `%`, which URI keeps as well.
-    assert_nil(z.proxy_for(URI.parse("http://[fe80::1%eth0]/")))
-    assert_equal(via, z.proxy_for(URI.parse("http://[fe80::1%eth1]/")).to_s)
-    assert_nil(z.proxy_for(URI.parse("http://[fe80::1:5%eth1]/")))
     # An empty zone matches nothing; an entry as a URL writes the host
     # matches that host as text.
     e = HTTP::Proxy.new(via, no_proxy: ["fe80::1%", "fe80::2%25eth0"])
     assert_equal(via, e.proxy_for(URI.parse("http://[fe80::1]/")).to_s)
     assert_equal(via, e.proxy_for(URI.parse("http://[fe80::1%25eth0]/")).to_s)
     assert_nil(e.proxy_for(URI.parse("http://[fe80::2%25eth0]/")))
-    assert_equal(via, e.proxy_for(URI.parse("http://[fe80::1%]/")).to_s)
-    assert_equal(via, e.proxy_for(URI.parse("http://[fe80::2%eth0]/")).to_s)
     # A URL's zone is percent-decoded.
     assert_nil(HTTP::Proxy.new(via, no_proxy: ["fe80::%en0/64"]).proxy_for(URI.parse("http://[fe80::1%25en%30]/")))
     # Zones compare with case, the address without.
     c = HTTP::Proxy.new(via, no_proxy: ["FE80::%eth0/64", "fe80::2%Eth1"])
     assert_nil(c.proxy_for(URI.parse("http://[fe80::1%25eth0]/")))
     assert_equal(via, c.proxy_for(URI.parse("http://[fe80::1%25ETH0]/")).to_s)
-    assert_equal(via, c.proxy_for(URI.parse("http://[fe80::1%Eth0]/")).to_s)
+    assert_equal(via, c.proxy_for(URI.parse("http://[fe80::1%25Eth0]/")).to_s)
     assert_nil(c.proxy_for(URI.parse("http://[FE80::2%25Eth1]/")))
     assert_equal(via, c.proxy_for(URI.parse("http://[fe80::2%25eth1]/")).to_s)
   end
