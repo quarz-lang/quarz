@@ -65,7 +65,8 @@ data URI(
   # WHATWG parser skips or removes the first, and reads `\` as `/`, so
   # it would read another URL (#1793). Another character past
   # ASCII, and a percent-encoded host, are kept as written; the rest of
-  # the path, query and fragment are taken as they are.
+  # the path, query and fragment are taken as they are. `URI.new` and
+  # `with` check none of this: a URI built from parts holds them as given.
   #
   # ```
   # URI.parse("http://[::1]:8080/").host          # => "::1"
@@ -277,12 +278,13 @@ data URI(
   # refers to. Raises [ArgumentError] when this URI is not absolute or
   # `reference` does not parse.
   #
-  # A reference checked through it is emitted as the result's [to_s],
-  # after checking the result's scheme and that its host is not empty,
-  # never as the reference itself: RFC 3986 and a WHATWG parser (a
-  # browser) read some references differently, `///h/x` (an empty host
-  # here, `h` there) and `https:h` against a base of another scheme, or
-  # none (a path here, the host `h` there) (#1793).
+  # It does not check the result's scheme or host. Code that checks a
+  # reference through it checks the result's scheme and that its host
+  # is neither nil nor empty, then emits the result's [to_s], never the
+  # reference itself: RFC 3986 and a WHATWG parser (a browser) read some
+  # references differently, `///h/x` (an empty host here, `h` there) and
+  # `https:h` (no host here; against a base of another scheme, or none,
+  # the host `h` there) (#1793).
   #
   # ```
   # base = URI.parse("http://a/b/c/d;p?q")

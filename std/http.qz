@@ -2932,7 +2932,8 @@ module HTTP
 
       # Raises [ArgumentError] for a method that is not a token or a URL
       # that is not `http` or `https` with a host (or holds whitespace or a
-      # control character).
+      # control character, or, a `String`, a `\` in its path, which
+      # [URI.parse] refuses).
       def initialize(method: String, url: String | URI, *, headers: Headers | Hash[String, String] = Headers.empty,
                      body: Content = Content::Empty)
         raise ArgumentError, "not a method: #{method.inspect}" unless method.match?(TOKEN)
@@ -2948,9 +2949,10 @@ module HTTP
       # body (a `HEAD` stays `HEAD`), after 307 or 308 the same method and
       # body; `Authorization`, `Cookie` and `Proxy-Authorization` dropped
       # when the redirect leaves the origin. Raises [RedirectError] when
-      # `location` resolves to a URL that [Request.new] refuses (not `http`
-      # or `https` with a host, or holding whitespace or a control
-      # character), or a 307 or 308 needs a [Content::Stream] body again,
+      # `location` does not parse (a `\` in its path, whitespace or a
+      # control character: [URI.parse]) or resolves to a URL that
+      # [Request.new] refuses (not `http` or `https` with a host), or a 307
+      # or 308 needs a [Content::Stream] body again,
       # and [ArgumentError] for a status that is not one of those.
       def redirected(status: Int, location: String) -> Request
         raise ArgumentError, "not a redirect status: #{status}" unless Request.redirect_status?(status)
