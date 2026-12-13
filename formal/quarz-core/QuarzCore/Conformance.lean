@@ -195,6 +195,16 @@ program's class, not a built-in one. -/
 def Tables.paramClassOk (T : Tables) (cid : Nat) : Bool :=
   (T.qclass cid).any (· ≥ 2) && !T.builtins.contains cid
 
+/-- Whether a record of the tree names `Self` (the parameter of id
+`sp`), at any depth. -/
+partial def namesSelf (sp : Nat) : Json → Bool
+  | .obj kvs =>
+    ((kvs.get? "t") == some (.str "param") &&
+      ((kvs.get? "id").bind fun i => (i.getNat?).toOption) == some sp) ||
+    kvs.toList.any fun (_, v) => namesSelf sp v
+  | .arr xs => xs.any (namesSelf sp)
+  | _ => false
+
 /-- A Rust type as atoms. A user class comes with its arguments; a class
 type parameter is `.param i` (the position in its class: the body of
 another class never names it, the checker having substituted); a
@@ -248,6 +258,9 @@ partial def Tables.tyIn (T : Tables) (env : List (Nat × Ty)) (j : Json) : M Ty 
       pure [.param i]
     | none => match T.narrowed id with
       | some bounds =>
+        -- (`Self & C`: the `C` is not the class a copy below `C` reads
+        -- `Self` as; out of range.)
+        if bounds.any (namesSelf T.selfParam) then throw "a narrowed Self type"
         -- `T & C`: the `C`.
         let cs ← bounds.toList.filterM fun b => do pure ((← str (← field b "t")) != "param")
         match cs with
@@ -286,16 +299,6 @@ partial def Tables.tyIn (T : Tables) (env : List (Nat × Ty)) (j : Json) : M Ty 
   | t => throw s!"a {t} type"
 
 def Tables.ty (T : Tables) (j : Json) : M Ty := T.tyIn [] j
-
-/-- Whether a record of the tree names `Self` (the parameter of id
-`sp`), at any depth. -/
-partial def namesSelf (sp : Nat) : Json → Bool
-  | .obj kvs =>
-    ((kvs.get? "t") == some (.str "param") &&
-      ((kvs.get? "id").bind fun i => (i.getNat?).toOption) == some sp) ||
-    kvs.toList.any fun (_, v) => namesSelf sp v
-  | .arr xs => xs.any (namesSelf sp)
-  | _ => false
 
 /-- A record of the tree with `r` written for `Self`. -/
 partial def substSelf (sp : Nat) (r : Json) : Json → Json
@@ -3695,11 +3698,20 @@ def accessor (T : Tables) (owner : Nat) (m : Json) : M (Option Method) := do
   let fieldOf (pre : String) : String := String.ofList ((synth.toList.drop pre.length).dropLast.dropLast)
   -- (`Self` in a field's type: the class itself, which no class of the
   -- program extends, `program`.)
-  let m ← match ← T.selfJson (← nat (← field m "owner")) owner with
-    | some r => pure (substSelf T.selfParam r m)
-    | none => pure m
   -- (Other generated methods, `with` and `to_h`, are built-in calls.)
   unless synth.startsWith "Field" || synth == "DataInit" do return none
+  let m ← if !namesSelf T.selfParam m then pure m else do
+    -- (As its field's type, `program`: only where no class extends the
+    -- class. The checker derives an accessor from its field, so this
+    -- is met in a forged tree alone.)
+    let o ← nat (← field m "owner")
+    if ← T.classes.anyM (fun c => do
+        pure ((← nat (← field c "id")) != o &&
+          (← (← arr (← field c "ancestors")).anyM fun a => do pure ((← nat (← field a "id")) == o)))) then
+      throw "a field typed with Self in a class with subclasses"
+    match ← T.selfJson o owner with
+    | some r => pure (substSelf T.selfParam r m)
+    | none => pure m
   let ret ← T.ty (← field m "ret")
   if synth.startsWith "FieldGet(\"" then
     pure (some ⟨owner, name, [], ret, none, [], .field (fieldOf "FieldGet(\"") ret, none, []⟩)

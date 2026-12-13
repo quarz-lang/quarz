@@ -12,7 +12,7 @@ usage: forge.py FROM TO < tree.json > forged.json
        forge.py groups add < tree.json > forged.json
        forge.py extension CLASS < tree.json > forged.json
        forge.py opid other < tree.json > forged.json
-       forge.py selfty METHOD=CLASS|@FIELD=CLASS < tree.json > forged.json
+       forge.py selfty METHOD=CLASS|@FIELD=CLASS|.FIELD=CLASS < tree.json > forged.json
 
 Every call the checker resolved to the method named FROM is made a call
 of the method named TO: the call's recorded target and the name the node
@@ -30,7 +30,8 @@ if frm == "selfty":
     # written `Self`: a signature the checker refuses where `Self` then
     # stands other than covariantly (quarz#1767), or against a class
     # parameter's variance (quarz#1777). `selfty @FIELD=CLASS`: the same
-    # in the type of every field named FIELD, and in its accessors'.
+    # in the type of every field named FIELD, and in its accessors';
+    # `selfty .FIELD=CLASS`: in its accessors' alone (the field as it is).
     name, cls = to.split("=")
     ids = [c["id"] for c in tree["classes"] if c["name"] == cls]
     if len(ids) != 1:
@@ -49,11 +50,11 @@ if frm == "selfty":
             return [swap(v) for v in x]
         return x
 
-    if name.startswith("@"):
+    if name.startswith("@") or name.startswith("."):
         f = name[1:]
         for c in tree["classes"]:
             for fl in c.get("fields", []):
-                if fl["name"] == f:
+                if fl["name"] == f and name.startswith("@"):
                     fl["type"] = swap(fl["type"])
         for m in tree["methods"]:
             if m.get("synth", "None") != "None" and f'"{f}"' in m["synth"]:

@@ -1,0 +1,25 @@
+# expect: out of range: a narrowed Self type
+# `Self` narrowed by a class test (`Self & B`) and given back as `Self`:
+# the translator writes a narrowed parameter as the class it was
+# narrowed to, which in a copy below `B` is not `Self` (the second
+# review of quarz#1791: the copy in `C` disagreed).
+class A
+  def initialize; end
+  def n -> Int = 1
+  def nx -> Self
+    s = self
+    if s.is_a?(B)
+      s
+    else
+      self
+    end
+  end
+end
+class B < A
+  override def n -> Int = 2
+  def only -> Int = 7
+end
+class C < B
+  def conly -> Int = 9
+end
+puts C.new.nx.conly

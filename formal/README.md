@@ -353,34 +353,43 @@ checker's override pairs (`overrides`), and the model's own class table.
 is written for it only in what belongs to the method being written (its
 own signature, and the records of its body's nodes: a node's type, a
 call's record, a block's result, an op-assignment's target) and in a
-field's type. `Self` anywhere else, in particular in another method's
-or a built-in's signature that a call site reads, is out of range
-(`a Self type`), as before.
+field's type. It is never read as the caller's class in a signature a
+call site reads: a program's method's `Self` there is out of range
+(`a Self type`), and a built-in's is the receiver's type where the
+translator has the receiver's view (`o.dup`, as before), out of range
+otherwise (`tap`, `then`, a block naming `Self`).
 
 - In a class no class of the program extends (a `data` type, a variant,
   any class without subclasses), `Self` is the class at its own
-  parameters, in its methods, its fields and their accessors. For a
+  parameters, in its methods, its fields and their accessors (an
+  accessor naming `Self` in a class with classes below is out of
+  range, as its field is: `forged/self_accessor_with_subclasses.qz`).
+  For a
   class with `out`/`in` parameters the model's variance check then
   reads through it, as the checker's does since quarz#1779. The
   program being whole, the model takes "no subclass" from its own class
   table, so it accepts what the checker refuses for any class a cog
   may extend: `forged/self_parameter_no_subclass.qz` (`Self` as a
   parameter's type) and `forged/self_setter_no_subclass.qz` (a setter of
-  a `Self`-typed field) agree.
+  a `Self`-typed field) agree. The same reading holds for a class
+  whose subclasses all have a method in the declaring one's place: its
+  own copy is entered by its own objects alone, so a forged
+  `-> Cell[Self]` there agrees too.
 - In a class with classes below, a method that names `Self` (in its
   signature, in a record of its body's nodes, or written as a value:
   `Self.new`) is in range only when every dispatch of it is seen to
   reach a method written with `Self` the receiver's class. Each class
   below must either have it from the declaring class, and then gets a
   copy with `Self` read as that class; or have, in front of the
-  declaring class among its ancestors, exactly one method of the name,
-  which the checker's override table (`overrides`, through any number
-  of rows) says takes its place. And nothing may enter the body
+  declaring class among its ancestors, a method of the name (the first
+  ancestor that has one must have exactly one), which the checker's
+  override table (`overrides`, through any number of rows) says takes
+  its place. And nothing may enter the body
   otherwise: no `super` reaches it, it has no overload and no
   extension's method of its name. Anything else is out of range. The
-  model's override check compares the copies
-  (`Program.overrides_selfCopy`), and each copy's body is checked
-  again. Where `Self` stands other than covariantly the copies do not
+  model's override check (`Program.overrides`, in `wfMethod`) compares
+  the copies, which `Program.overrides_selfCopy` says pass it where the
+  rule holds, and each copy's body is checked again. Where `Self` stands other than covariantly the copies do not
   pass: `forged/self_result_unmarked.qz`, `self_result_in.qz` and
   `self_result_procedure.qz` (quarz#1767 (i), (ii)) disagree.
 - Out of range in a class with classes below, each with a target or a
@@ -396,7 +405,10 @@ or a built-in's signature that a call site reads, is out of range
   (`self_block_with_subclasses.qz`: the override rule asks for equal
   block signatures); `initialize`, `==`, a generic method, a method
   with a default; a class out of range below.
-- Out of range everywhere: `Self` in a type parameter's bound
+- Out of range everywhere: `Self` narrowed by a class test
+  (`self_narrowed.qz`: a narrowed parameter is written as the class it
+  was narrowed to, which is not `Self` in a copy below it); `Self` in a
+  type parameter's bound
   (quarz#1761, the next target: `self_bound_data.qz`,
   `self_bound_1761.qz`); a block given to a method whose block names
   `Self` (`self_block_given.qz`: the call site would read the method's
