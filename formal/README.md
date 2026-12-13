@@ -316,6 +316,23 @@ that fixes it (`class IntBox < Box[Int]` with a default of type `T` in
 `Box`), where the Rust checker checks it once, in the declaring class:
 stricter, not unsound.
 
+`Self` is not a type of the model. The checker's rule for it (docs/02:
+`Self` occurs only covariantly in an overridable method's signature,
+`World::self_occurs_contravariantly`, which is `World::variance_walk`
+with `Self` as one more `out` entry) is stated beside the model, in
+SelfLemmas.lean: a signature is written with `.param n` for `Self`
+after the `n` parameters in scope, `Method.selfCovariant` is the
+model's variance check (`Ty.posOk`) with that entry covariant and the
+others free, and `Program.overrides_readSelf` proves that a signature
+it accepts, read with `Self := A`, overrides (`Program.overrides`) the
+same signature read with `Self := B` whenever `A ≤ B`. So a method the
+rule accepts may be written once per class with `Self` read as that
+class, and the copies pass the override check `run_sound` rests on. The
+theorem reads parameters and the result; a block whose types mention
+`Self` is not covered (the model's override rule asks for equal block
+signatures). `Program.check` reads none of these definitions: they
+decide no verdict, and the translator does not write `Self` yet.
+
 ## What an agreement means
 
 `conformance.sh` answers `agrees`, `disagrees` or `out of range` for a

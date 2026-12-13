@@ -8,6 +8,7 @@ import QuarzCore.Typed
 import QuarzCore.Check
 import QuarzCore.TypeLemmas
 import QuarzCore.LeLemmas
+import QuarzCore.SelfLemmas
 import QuarzCore.Invariants
 import QuarzCore.Lemmas
 import QuarzCore.ExtLemmas
