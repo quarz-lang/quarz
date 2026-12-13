@@ -6744,11 +6744,16 @@ fn a_parameter_bounded_by_a_closed_class_is_shareable_as_it() {
     for bound in ["Random", "Type[Object]"] {
         err(&shareable(bound), "must be Shareable");
     }
-    // A variant whose field is not Shareable stays refused.
+    // A variant whose field is not Shareable stays refused; its Shareable
+    // sibling is accepted, and so is a generic variant holding none of its
+    // enum's parameter.
+    let box_ = "class Box\n  var @n: Int = 0\n  def initialize; end\nend\n";
     err(
-        &format!("class Sh[T <: Shareable]\n  def initialize; end\nend\nclass Box\n  var @n: Int = 0\n  def initialize; end\nend\nenum F\n  variant A(b: Box)\nend\ndef f[T <: F::A](x: T) -> Sh[T]? = nil\n"),
+        &format!("{defs}{box_}enum F\n  variant A(b: Box)\nend\ndef f[T <: F::A](x: T) -> Sh[T]? = nil\n"),
         "must be Shareable",
     );
+    ok(&format!("{defs}{box_}enum F\n  variant A(n: Int)\n  variant B(b: Box)\nend\ndef f[T <: F::A](x: T) -> Sh[T]? = nil\n"));
+    ok(&format!("{defs}{box_}enum G[X]\n  variant A(n: Int)\n  variant B(x: X)\nend\ndef f[T <: G::A[Box]](x: T) -> Sh[T]? = nil\n"));
 }
 
 #[test]
