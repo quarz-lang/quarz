@@ -488,11 +488,28 @@ pub fn store(key: u64, checks: &Checks) {
         let _ = std::fs::create_dir_all(d);
         sweep(d);
     }
-    // Written aside and renamed, so that a reader never sees half of it.
-    let tmp = p.with_extension(format!("tmp{}", std::process::id()));
-    if std::fs::write(&tmp, bytes).is_ok() {
-        let _ = std::fs::rename(&tmp, &p);
+    write_aside(&p, &bytes);
+}
+
+/// Write `bytes` to `p` aside and rename it there, so that a reader never
+/// sees half of it; false (and nothing left aside) when either fails.
+fn write_aside(p: &std::path::Path, bytes: &[u8]) -> bool {
+    let tmp = aside(p);
+    if std::fs::write(&tmp, bytes).is_err() || std::fs::rename(&tmp, p).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return false;
     }
+    true
+}
+
+/// The file `p` is written to before it is renamed to `p`: a name of its
+/// own for each write, so that two writers (two processes, or two threads
+/// of one) never write the same file (#1805). Its extension starts with
+/// `tmp`, as `sweep` expects. (`quarz_aot::objcache` has the same helper.)
+fn aside(p: &std::path::Path) -> PathBuf {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    p.with_extension(format!("tmp{}-{n}", std::process::id()))
 }
 
 // ----- standard-library sets made at first use (#1097) -----------------------
@@ -616,13 +633,7 @@ pub fn store_set(set: &str, stamp: &str, body: &[u8]) -> bool {
     }
     let name = set_file(set, stamp);
     let p = dir.join(&name);
-    let tmp = p.with_extension(format!("tmp{}", std::process::id()));
-    if std::fs::write(&tmp, bytes).is_err() {
-        let _ = std::fs::remove_file(&tmp);
-        return false;
-    }
-    if std::fs::rename(&tmp, &p).is_err() {
-        let _ = std::fs::remove_file(&tmp);
+    if !write_aside(&p, &bytes) {
         return false;
     }
     // The set's entries under other stamps.
@@ -662,5 +673,56 @@ mod tests {
             assert_eq!(back, d);
             assert_eq!(after, 7);
         }
+    }
+
+    /// Two threads writing one entry, while another reads it: a read
+    /// gives one of the two whole, and no file is left aside (#1805: the
+    /// file aside was named after the process alone, so two threads of
+    /// one wrote the same).
+    #[test]
+    fn two_writers_of_one_entry_tear_nothing() {
+        let d = std::env::temp_dir().join(format!("quarz-cache-writers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("entry.bin");
+        let bodies = [vec![b'A'; 200_000], vec![b'B'; 300_000]];
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|s| {
+            let reader = s.spawn(|| {
+                while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    if let Ok(b) = std::fs::read(&p) {
+                        assert!(bodies.contains(&b), "a torn entry of {} bytes", b.len());
+                    }
+                }
+            });
+            let writers: Vec<_> = bodies
+                .iter()
+                .map(|b| {
+                    let p = &p;
+                    s.spawn(move || {
+                        for _ in 0..100 {
+                            assert!(super::write_aside(p, b));
+                        }
+                    })
+                })
+                .collect();
+            // (The reader stops whatever the writers did: a writer's panic
+            // is reported after it, not left to spin.)
+            let written: Vec<_> = writers.into_iter().map(|w| w.join()).collect();
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+            let read = reader.join();
+            for r in written.into_iter().chain([read]) {
+                if let Err(e) = r {
+                    std::panic::resume_unwind(e);
+                }
+            }
+        });
+        let names: Vec<_> = std::fs::read_dir(&d)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(names, ["entry.bin"]);
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
