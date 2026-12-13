@@ -167,3 +167,57 @@ pub fn diagnostics(src: &str) -> Vec<String> {
     out.extend(diags.iter().map(|(_, d)| d.render(&file)));
     out
 }
+
+/// Run `job` on each of `items` on a pool of up to four threads (a test
+/// binary's tests run beside one another), and give what each returned,
+/// in order, or every failure, sorted (so their order does not depend on
+/// the scheduling). A panic in `job` is a failure, with its message.
+#[allow(dead_code)]
+pub fn pool<T: Sync>(
+    items: &[T],
+    job: impl Fn(&T) -> Result<usize, String> + Sync,
+) -> Result<Vec<usize>, Vec<String>> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .clamp(1, 4);
+    let next = AtomicUsize::new(0);
+    let results = Mutex::new(vec![0; items.len()]);
+    let failures = Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::SeqCst);
+                let Some(item) = items.get(i) else {
+                    break;
+                };
+                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(item)))
+                    .unwrap_or_else(|p| Err(format!("panicked: {}", panic_text(&p))));
+                match outcome {
+                    Ok(n) => results.lock().unwrap()[i] = n,
+                    Err(e) => failures.lock().unwrap().push(e),
+                }
+            });
+        }
+    });
+    let mut failures = failures.into_inner().unwrap();
+    if failures.is_empty() {
+        return Ok(results.into_inner().unwrap());
+    }
+    failures.sort();
+    Err(failures)
+}
+
+/// A panic's message, as `panic!` and `assert!` give it.
+#[allow(dead_code)]
+pub fn panic_text(payload: &Box<dyn std::any::Any + Send>) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        s.to_string()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "(not a string)".to_string()
+    }
+}

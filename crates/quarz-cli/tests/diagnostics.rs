@@ -1540,15 +1540,17 @@ fn a_command_line_subclass_uses_no_standard_double_underscore_method() {
 /// The standard library's own `override` words, which a check takes on
 /// trust (`Declarer::check_override_words`, so that checking the prelude
 /// stays cheap), are validated here once for the std modules: `quarz test
-/// --std` checks every module as a unit of its own, and with
+/// --std --list` checks every module as a unit of its own, and with
 /// `QUARZ_CHECK_STD_WORDS=1` an `override` there that replaces nothing is
-/// an error (#552). The prelude's are `quarz-types`' `std_words.rs`. Step
-/// 2 adds "no word missing" to both.
+/// an error (#552). `--list` runs nothing: the modules' examples are
+/// run by `tests/std.rs` (`the_standard_librarys_examples_and_links`),
+/// and need not run here again (#1799). The prelude's are
+/// `quarz-types`' `std_words.rs`. Step 2 adds "no word missing" to both.
 #[test]
 fn the_standard_librarys_override_words_are_valid() {
-    // (From the repository's root: the examples read files there.)
+    // (From the repository's root, where `quarz test --std` is run.)
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
-        .args(["test", "--std"])
+        .args(["test", "--std", "--list"])
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
         .env("QUARZ_CHECK_STD_WORDS", "1")
         // (Checked, not taken from the cache: the cached results were made

@@ -24,14 +24,89 @@ fn fixtures_in(dir: &str) -> Vec<PathBuf> {
     paths
 }
 
+/// Fixtures run alone, after the others and on the test's own thread:
+/// they touch what is shared by the whole process (a signal's handler,
+/// the working directory), which a program running beside them on the
+/// pool would share, or bound their own time from above (`blocking.qz`'s
+/// two sleeps finishing within 0.5 s), which programs beside them would
+/// slow. `the_serial_fixtures_are_the_process_wide_ones` keeps the first
+/// kind complete.
+const SERIAL: &[&str] = &[
+    "builtins/blocking.qz",
+    "builtins/io.qz",
+    "builtins/signal.qz",
+];
+
+/// What a fixture writes to touch the whole process (a signal handler or
+/// a signal sent, the working directory, the process image), and so must
+/// be in `SERIAL`. (`ENV` is a snapshot no program writes.)
+const PROCESS_WIDE: &[&str] = &[
+    "Signal.",
+    "\"kill",
+    "Process.kill",
+    "Process.exec",
+    "Dir.chdir",
+];
+
+/// The slowest fixtures (#1799: about 80 s each in a debug build, the
+/// others well under one), started first so the pool's tail is short.
+const SLOW_FIRST: &[&str] = &[
+    "inline_yield_handlers.qz",
+    "inline_yield_handler_shapes.qz",
+    "builtins/generic_plain_pairs.qz",
+    "stack_block.qz",
+];
+
+/// A fixture's path under `tests/fixtures`, as the lists above name it.
+fn name(path: &Path) -> String {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    path.strip_prefix(&root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// `path` run, exiting with `status` and printing its `.out` file.
+fn check_fixture(path: &Path, status: i32) -> Result<usize, String> {
+    let expected = fs::read_to_string(path.with_extension("out"))
+        .map_err(|e| format!("{}: {e}", path.with_extension("out").display()))?;
+    let (code, out) = std::panic::catch_unwind(|| common::run_path(path, &[]))
+        .map_err(|p| format!("{}: {}", name(path), common::panic_text(&p)))?;
+    if code != status {
+        return Err(format!("{} exited with {code}:\n{out}", name(path)));
+    }
+    if out != expected {
+        return Err(format!(
+            "output of {}:\n--- expected\n{expected}--- got\n{out}",
+            name(path)
+        ));
+    }
+    Ok(1)
+}
+
+/// Each of `paths` checked: on a pool (#1799), the slowest first, then
+/// the `SERIAL` ones one after another; every failure reported together,
+/// sorted by the fixture's name.
+fn check_fixtures(paths: Vec<PathBuf>, status: impl Fn(&Path) -> i32 + Sync) {
+    let (serial, mut pooled): (Vec<PathBuf>, Vec<PathBuf>) = paths
+        .into_iter()
+        .partition(|p| SERIAL.contains(&name(p).as_str()));
+    pooled.sort_by_key(|p| (!SLOW_FIRST.contains(&name(p).as_str()), p.clone()));
+    let mut failures = common::pool(&pooled, |p| check_fixture(p, status(p)))
+        .err()
+        .unwrap_or_default();
+    for p in &serial {
+        if let Err(e) = check_fixture(p, status(p)) {
+            failures.push(e);
+        }
+    }
+    failures.sort();
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
 #[test]
 fn builtins_print_their_expected_output() {
-    for path in fixtures() {
-        let expected = fs::read_to_string(path.with_extension("out")).expect("expected output");
-        let (code, out) = common::run_path(&path, &[]);
-        assert_eq!(code, 0, "{} exited with {code}:\n{out}", path.display());
-        assert_eq!(out, expected, "output of {}", path.display());
-    }
+    check_fixtures(fixtures(), |_| 0);
 }
 
 /// The fixtures directly under `tests/fixtures` (language behavior outside
@@ -42,22 +117,38 @@ fn builtins_print_their_expected_output() {
 fn top_level_fixtures_print_their_expected_output() {
     let paths = fixtures_in("tests/fixtures");
     assert!(paths.len() >= 4, "{paths:?}");
-    for path in paths {
-        let expected = fs::read_to_string(path.with_extension("out"))
-            .unwrap_or_else(|e| panic!("{}: {e}", path.with_extension("out").display()));
-        let (code, out) = common::run_path(&path, &[]);
-        let status = if path.ends_with("control_flow.qz") {
-            3
-        } else {
-            0
-        };
-        assert_eq!(
-            code,
-            status,
-            "{} exited with {code}:\n{out}",
-            path.display()
-        );
-        assert_eq!(out, expected, "output of {}", path.display());
+    check_fixtures(
+        paths,
+        |p| if p.ends_with("control_flow.qz") { 3 } else { 0 },
+    );
+}
+
+/// Every fixture that touches the whole process is in `SERIAL`, and every
+/// name in `SERIAL` and `SLOW_FIRST` is a fixture.
+#[test]
+fn the_serial_fixtures_are_the_process_wide_ones() {
+    let all: Vec<PathBuf> = fixtures()
+        .into_iter()
+        .chain(fixtures_in("tests/fixtures"))
+        .collect();
+    let names: Vec<String> = all.iter().map(|p| name(p)).collect();
+    for n in SERIAL.iter().chain(SLOW_FIRST) {
+        assert!(names.iter().any(|m| m == n), "{n} is not a fixture");
+    }
+    for p in &all {
+        let src = fs::read_to_string(p).unwrap();
+        let code: String = src
+            .lines()
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .collect::<Vec<_>>()
+            .join("\n");
+        if let Some(w) = PROCESS_WIDE.iter().find(|w| code.contains(**w)) {
+            assert!(
+                SERIAL.contains(&name(p).as_str()),
+                "{} writes `{w}`, which touches the whole process: add it to SERIAL",
+                name(p)
+            );
+        }
     }
 }
 
