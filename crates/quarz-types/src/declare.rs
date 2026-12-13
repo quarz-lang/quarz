@@ -5555,7 +5555,26 @@ impl<'ast> Declarer<'ast> {
         } else {
             HashMap::default()
         };
+        // (What the walk reports says so where `T` came through `Self`.)
+        let via_self = std::cell::Cell::new(false);
+        let self_note = own_self
+            .get(&SELF_PARAM)
+            .map(|t| {
+                format!(
+                    " (through `Self`, which is `{}` here)",
+                    self.world.type_name(t)
+                )
+            })
+            .unwrap_or_default();
+        let note = || {
+            if via_self.get() {
+                self_note.as_str()
+            } else {
+                ""
+            }
+        };
         let read = |t: &Type| {
+            via_self.set(!own_self.is_empty() && t.mentions_param(SELF_PARAM));
             if own_self.is_empty() {
                 t.clone()
             } else {
@@ -5575,7 +5594,7 @@ impl<'ast> Declarer<'ast> {
             };
             self.world.variance_walk(&read(t), 1, &params, &mut |p, _| {
                 found.push((
-                    format!("`{p}` appears in the type arguments of `{owner}`"),
+                    format!("`{p}` appears in the type arguments of `{owner}`{}", note()),
                     span,
                     None,
                 ))
@@ -5592,7 +5611,7 @@ impl<'ast> Declarer<'ast> {
             self.world
                 .variance_walk(&read(&f.ty), pol, &params, &mut |p, _| {
                     found.push((
-                        format!("`{p}` appears in {what} `@{}`", f.name),
+                        format!("`{p}` appears in {what} `@{}`{}", f.name, note()),
                         f.span,
                         None,
                     ))
@@ -5625,7 +5644,7 @@ impl<'ast> Declarer<'ast> {
                     _ => None,
                 };
                 found.push((
-                    format!("`{p}` appears in {place} of `{}`", m.name),
+                    format!("`{p}` appears in {place} of `{}`{}", m.name, note()),
                     m.span,
                     hint,
                 ));

@@ -7769,6 +7769,16 @@ fn self_in_a_class_without_subclasses_is_checked_for_variance() {
             "{errors:?}"
         );
     }
+    // An enum's variant has no subclass either (#1777's review): its
+    // fields are read so. The message says where `T` came from.
+    err(
+        &format!("{defs}enum E[out T]\n  variant A(x: T, slot: Cell[Cell[Self]?])\n  variant B\nend\n"),
+        "`T` appears in a result position of the field `@slot` (through `Self`, which is `E::A[T]` here)",
+    );
+    err(
+        &format!("{defs}enum E[out T]\n  variant V(x: T, k: (Self) -> Int)\nend\n"),
+        "`T` appears in a result position of the field `@k` (through `Self`",
+    );
     // #1777's reproducer, and its control with `D[T]` written.
     let cell = "class Cell[T]\n  var @value: T\n  attr_accessor :value\n  def initialize(@value: T)\n  end\nend\n";
     for me in ["Self", "D[T]"] {
