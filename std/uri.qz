@@ -93,11 +93,11 @@ data URI(
         host = hostport[1, close - 1]
         # An IPv6 literal's characters (IPvFuture is not taken).
         unless host.match?(IPV6_LITERAL)
-          raise ArgumentError, "not an IPv6 address in brackets: #{hostport.inspect}"
+          raise ArgumentError, part_error("not an IPv6 address in brackets", hostport, text)
         end
         rest = hostport[(close + 1)..]
         unless rest.empty? || rest.start_with?(":")
-          raise ArgumentError, "not a host: #{hostport.inspect}"
+          raise ArgumentError, part_error("not a host", hostport, text)
         end
         port = parse_port(rest.empty? ? nil : rest[1..], text)
       else
@@ -109,12 +109,12 @@ data URI(
           host = hostport
         else
           # A colon in a host is an IPv6 address's, in brackets.
-          raise ArgumentError, "not a host: #{h.inspect} (an IPv6 address goes in brackets)" if h.include?(":")
+          raise ArgumentError, part_error("not a host", h, text, " (an IPv6 address goes in brackets)") if h.include?(":")
           host = h
           port = parse_port(p, text)
         end
         h2 = host || ""
-        raise ArgumentError, "not a host: #{h2.inspect}" unless h2.match?(REG_NAME)
+        raise ArgumentError, part_error("not a host", h2, text) unless h2.match?(REG_NAME)
       end
       u = userinfo
       if u && !u.match?(USERINFO)
@@ -128,9 +128,23 @@ data URI(
   def self.parse_port(digits: String?, text: String) -> Int?
     return nil if digits.nil? || digits.empty?
     unless digits.match?(/\A[0-9]{1,5}\z/) && digits.to_i <= 65_535
-      raise ArgumentError, "not a port: #{digits.inspect} in #{URI.hide_password(text).inspect}"
+      # (Not the digits when a userinfo may hold them: in
+      # `http://u:s3c/ret@h/` the "port" may be the password's start.)
+      shown = URI.hide_password(text)
+      raise ArgumentError, "not a port: #{digits.inspect} in #{shown.inspect}" if shown == text
+      raise ArgumentError, "not a port in #{shown.inspect}"
     end
     digits.to_i
+  end
+
+  # The error for a part of `text`'s authority, quoting the part, or,
+  # when a userinfo may hold it (in `http://u:s3c:x/y@h/` the host
+  # `u:s3c` may be a password's start), `text` with the userinfo hidden
+  # (#1794).
+  private def self.part_error(what: String, part: String, text: String, note: String = "") -> String
+    shown = URI.hide_password(text)
+    return "#{what}: #{part.inspect}#{note}" if shown == text
+    "#{what} in #{shown.inspect}#{note}"
   end
 
   # The reference written back (RFC 3986 §5.3): an IPv6 host in
@@ -143,14 +157,16 @@ data URI(
 
   # As [to_s], the whole user information written `***` (a password,
   # and a user name, which may be a token): for text meant for people, as
-  # [inspect] and the errors that quote a URI do.
+  # [inspect] and the errors that quote a URI do. A reference without an
+  # authority that a WHATWG parser reads as one (`http:\\u:p@h/`,
+  # `http:u:p@h`) has everything up to its last `@` written `***` too.
   #
   # ```
   # URI.parse("http://ann:s3cret@proxy:3128/").redacted   # => "http://***@proxy:3128/"
   # URI.parse("https://t0ken@example.com/repo").redacted  # => "https://***@example.com/repo"
   # URI.parse("https://example.com/").redacted            # => "https://example.com/"
   # ```
-  def redacted -> String = written(true)
+  def redacted -> String = host.nil? ? URI.hide_password(written(false)) : written(true)
 
   private def written(hide: Bool) -> String
     out = String::Builder.new
@@ -212,13 +228,27 @@ data URI(
   end
 
   # :nodoc:
-  # `text`, a URI reference that may not parse, with an authority's
-  # whole user information written `***`, as [redacted] writes it: for an
-  # error that quotes it.
+  # `text`, a URI reference that may not parse, with what may be an
+  # authority's user information written `***`, as [redacted] writes it:
+  # for an error that quotes it (#1794). It errs toward hiding: when the
+  # scheme is followed by two or more `/` or `\` (a WHATWG parser reads
+  # `\` as `/`), or by anything for a scheme WHATWG calls special
+  # (`http:u:p@h` is a userinfo there), everything from there to the
+  # text's last `@` is hidden, a path's `@` included (`http://h/p@x` is
+  # written `http://***@x`). As WHATWG does, leading spaces and control
+  # characters are skipped, and a tab or newline is skipped wherever it
+  # stands.
   def self.hide_password(text: String) -> String
-    m = text.match(/\A([^\/?#]*\/\/)([^\/?#]*)@/)
+    m = text.match(/\A[\x00-\x20]*(?:([A-Za-z][A-Za-z0-9+\-.\t\n\r]*):)?([\/\\\t\n\r]*)/)
     return text if m.nil?
-    "#{m[1] || ""}***@#{text[(m[0] || "").size..]}"
+    scheme = (m[1] || "").delete("\t\n\r")
+    slashes = (m[2] || "").delete("\t\n\r")
+    special = URI.ascii_downcase(scheme).match?(/\A(?:https?|wss?|ftp|file)\z/)
+    return text unless slashes.size >= 2 || special
+    start = (m[0] || "").size
+    at = text.rindex("@")
+    return text if at.nil? || at < start
+    "#{text[0, start]}***#{text[at..]}"
   end
 
   # :nodoc:

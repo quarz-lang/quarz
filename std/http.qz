@@ -2989,7 +2989,9 @@ module HTTP
           raise ArgumentError, "not an http or https URL with a host: #{u.redacted.inspect}"
         end
         if u.to_s.match?(/[\x00-\x20\x7f]/)
-          raise ArgumentError, "a URL with whitespace or a control character: #{u.redacted.inspect}"
+          # (Its path may hold what a WHATWG parser reads as a userinfo:
+          # `https://h/x/\t//u:p@h2/`, #1794.)
+          raise ArgumentError, "a URL with whitespace or a control character: #{URI.hide_password(u.redacted).inspect}"
         end
         u
       end
