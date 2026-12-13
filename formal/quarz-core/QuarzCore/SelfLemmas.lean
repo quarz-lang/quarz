@@ -8,9 +8,13 @@ whose signature mentions `Self` once per class that has it, with `Self`
 read as that class. Here a signature is written with `.param n` for
 `Self`, after the `n` parameters in scope, and read by substitution
 (`Method.readSelf`). The theorem: where `Self` stands only as the rule
-allows, the signature read at a type overrides (`Program.overrides`) the
-one read at a type above. So the copies of a method the rule accepts
-pass the model's override check, whose soundness is `run_sound`'s.
+allows, in a method without a block or type parameters of its own, the
+signature read at a type overrides (`Program.overrides`) the one read
+at a type above; so the copy in a class overrides the copy in the
+declaring class as `Program.wfMethod` compares them
+(`Program.overrides_selfCopy`). That is the override conjunct of
+`Program.check`, on which `run_sound` rests; a copy's other checks are
+`Program.check`'s on the program the translator writes.
 
 Nothing here decides a verdict: `Program.check` does not read these
 definitions.
@@ -46,7 +50,7 @@ gives an argument for. `n` counts the class's parameters; a method with
 its own, numbered from `n` too, is not covered either.) A parameter
 above `n` is not asked about, and reads as `Object` in both copies. -/
 def Method.selfCovariant (ct : ClassTable) (n : Nat) (mt : Method) : Bool :=
-  mt.block.isNone &&
+  mt.block.isNone && mt.tparams.isEmpty &&
   mt.params.all (fun p => p.2.selfCovariant ct n false) && mt.ret.selfCovariant ct n true
 
 /-- A signature read in class `o` with `as` for the parameters in scope
@@ -102,8 +106,8 @@ theorem Program.overrides_readSelf (P : Program) (hwf : WfClasses P.classes) (mt
   exact ⟨by simpa using params_readSelf (κ := _) hwf (hab _) as mt.params h.1,
     by simpa using Ty.subst_self (κ := _) hwf (hab _) as mt.ret true h.2⟩
 
-/-- A class at its own arguments is below its ancestor at the arguments
-it gives it, under any bounds. -/
+/-- A class at any arguments is below its ancestor at the arguments it
+gives it from them, under any bounds. -/
 theorem Ty.le_ancestor (hwf : WfClasses ct) (o o' : Nat) (xs as : List Ty)
     (h : ct.ancestorArgs o xs o' = some as) :
     ∀ κ, Ty.le ct κ [.cls o xs] [.cls o' as] = true := by
@@ -122,23 +126,29 @@ theorem Method.readSelf_inst (mt : Method) (o : Nat) (as : List Ty) (s : Ty) (σ
     simp [Ty.substArgs_eq_map]
   simp [Method.readSelf, Method.inst, hb, List.map_map, Function.comp_def, Ty.subst_comp, e]
 
-/-- **The copies of a method the rule accepts.** `mt` is a signature of
-class `o'` with `.param n` for `Self`, `n` the number of `o'`'s
-parameters; `o` is a class below `o'`, giving it the arguments `as`.
+/-- **The copies of a method the rule accepts.** `mt` is the signature
+as its declaring class `o'` writes it, with `.param n` for `Self`, `n`
+the number of `o'`'s parameters (nothing here checks that `mt` is that
+signature: it is what the theorem is about); `o` is a class below `o'`,
+giving it the arguments `as`.
 The copy in `o` (`Self` the class `o` at its own parameters, `o'`'s
 parameters read through `as`) overrides the copy in `o'` (`Self` the
 class `o'` at its own parameters) as `o` sees it: the comparison
-`Program.wfMethod` makes between a method and the one above it. -/
+`Program.wfMethod` makes between a method and the declaring class's.
+(A copy in a class between the two is compared too: where neither
+class gives the other arguments, that pair is `overrides_readSelf` with
+`Ty.le_ancestor`; otherwise it is left to `Program.check`.) -/
 theorem Program.overrides_selfCopy (P : Program) (hwf : WfClasses P.classes) (mt : Method)
     (o o' : Nat) (as : List Ty)
     (h : P.classes.ancestorArgs o (P.classes.selfArgs o) o' = some as)
-    (hl : as.length = (((P.classes[o']?).map (·.params)).getD []).length)
     (hs : mt.selfCovariant P.classes as.length = true) :
     P.overrides (mt.readSelf o as [.cls o (P.classes.selfArgs o)])
       ((mt.readSelf o' (P.classes.selfArgs o') [.cls o' (P.classes.selfArgs o')]).inst as) = true := by
+  have hl : as.length = (((P.classes[o']?).map (·.params)).getD []).length :=
+    ClassTable.ancestorArgs_length hwf o _ o' as h (by simp [ClassTable.selfArgs])
   have hb : mt.block = none := by
     simp only [Method.selfCovariant, Bool.and_eq_true] at hs
-    simpa using hs.1.1
+    simpa using hs.1.1.1
   rw [Method.readSelf_inst mt o' _ _ as hb, substArgs_selfArgs P.classes hl]
   have e : Ty.subst as [Atom.cls o' (P.classes.selfArgs o')] = [.cls o' as] := by
     simp [Ty.subst, Atom.subst, substArgs_selfArgs P.classes hl]
