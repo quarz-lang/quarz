@@ -1411,6 +1411,13 @@ def PatC.conj (x y : Option Expr × Expr) : Option Expr × Expr :=
 /-- A test (none: always true) as an expression. -/
 def PatC.testOr (t : Option Expr) : Expr := t.getD .tru
 
+/-- Whether a method is one a program's extension gives an opaque
+built-in class (quarz#1810): by its file, a unit's that is not a std
+module's. -/
+def Tables.programExtOnBuiltin (T : Tables) (m : Json) : M Bool := do
+  pure ((← field m "extension") != .null && T.builtins.contains (← nat (← field m "owner")) &&
+    (m.getObjValAs? Nat "file").toOption.any T.programFiles.contains)
+
 /-- Rust's subclass relation, by class ids. -/
 def rsub (T : Tables) (c d : Nat) : M Bool := do
   let mut x := c
@@ -2117,6 +2124,9 @@ def unionCall (T : Tables) (id : Nat) (name : String) (recvJ : Json) (recv : Opt
     | some p => .seq p chain
     | none => chain)
 
+-- (The translation's functions are one mutual block, at the compiler's
+-- default limit since quarz#1812.)
+set_option maxHeartbeats 400000 in
 mutual
 
 partial def expr (T : Tables) (e : Json) : CM Expr := do
@@ -2295,6 +2305,9 @@ partial def expr (T : Tables) (e : Json) : CM Expr := do
         if mids.eraseDups.length > 1 then throw "an op-assign on a union receiver"
       let m ← T.method (← nat (← field target "method"))
       let name ← str (← field m "name")
+      -- (As at a call, quarz#1810.)
+      if ← T.programExtOnBuiltin m then
+        throw s!"a program's extension's method {name} on a built-in class"
       -- (The record under `op_id` is this operator's: a method of its
       -- name. The model's typing of a built-in does not read the name.)
       let opName := match op with
@@ -3270,10 +3283,10 @@ partial def callMethod (T : Tables) (id : Nat) (name : String) (implicitRecv : B
     if (T.qclass o).all (· < 2) || (T.qclass o) == some arrIdx || T.excIds.contains o then
       throw s!"an extension's method {name}"
     -- (A program's extension's method on an opaque built-in class,
-    -- quarz#1810: a built-in call would stand for its body, which the
-    -- model does not have. The prelude's and a std module's are as the
-    -- class's own.)
-    if T.builtins.contains o && (m.getObjValAs? Nat "file").toOption.any T.programFiles.contains then
+    -- quarz#1810: a built-in call would stand for it, and the method
+    -- the model has of its body would never be called. The prelude's
+    -- and a std module's are as the class's own.)
+    if ← T.programExtOnBuiltin m then
       throw s!"a program's extension's method {name} on a built-in class"
     if let some rj := (recvJ.getObjVal? "id").toOption then
       if (← T.nodeTy (← nat rj)).length > 1 then throw s!"an extension's method {name} on a union"

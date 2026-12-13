@@ -410,17 +410,24 @@ type's running its fields'), nor are the other call-backs of "What a
 built-in may run of the program's" below (interpolation, `puts`,
 keys' `hash`). Those agree, as before (quarz#1811).
 
-A program's extension's method on a built-in class is out of range
-(quarz#1810): the model has an opaque class for a built-in class, its
-methods built-in calls typed by their declarations, and no body for a
-method the program adds to it. A call resolving to one is out of range
-(`targets/extension_builtin_new_name.qz`,
-`extension_generic_builtin_kernel.qz`); and so is the program, wherever
-the method is named like one of the class's chain, since the run time
-may then run it where no call names it, an interpolation's `to_s`
+A call of a program's extension's method on a built-in class is out
+of range (quarz#1810): the model has an opaque class for a built-in
+class, its methods built-in calls typed by their declarations. The
+translator makes a method of the extension's body on that class, but
+wrote its call as a built-in call, which never runs it. So a call
+resolving to one is out of range (`targets/extension_builtin_new_name.qz`,
+`extension_generic_builtin_kernel.qz`), at a compound assignment too
+(`extension_builtin_op_assign.qz`, which disagreed before); and so is
+the program, wherever the method is named like one of the class's
+chain (the tree's `ancestors`), since the run time may then run it
+where no call names it, an interpolation's `to_s`
 (`extension_builtin_native_name.qz`, `extension_builtin_interpolated.qz`).
-The prelude's and a std module's extensions are as the class's own
-methods. Each of the four targets agreed before.
+A program that only declares such a method, of a new name, agrees:
+its body is checked and nothing runs it; with a parameter default it
+disagrees (quarz#1806). The prelude's and a std module's extensions
+are as the class's own methods; which unit is a std module's is by its
+name (`<std:...>`), as in the checker. The first four targets agreed
+before.
 
 - In a class no class of the program extends (a `data` type, a variant,
   any class without subclasses), `Self` is the class at its own
