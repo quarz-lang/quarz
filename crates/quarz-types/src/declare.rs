@@ -8515,8 +8515,8 @@ impl<'ast> Declarer<'ast> {
         // method an `override static def` replaces (docs/14 §1). Out of
         // the rule: a method of a class that can have no subclass
         // (`World::has_no_subclass`, #1771, decided 2026-12-12: a `data`
-        // type, a variant, a built-in value class, a std class with a
-        // native `self.new` of its own; not an enum, whose variants are its
+        // type, a variant, a built-in value class, `Integer`, a std class
+        // with a native `self.new` of its own; not an enum, whose variants are its
         // subclasses), where `Self` is the class itself and no override
         // runs (its own parameters' variance is still checked through
         // `Self`: `check_variance`, #1777). No cog can add a subclass to

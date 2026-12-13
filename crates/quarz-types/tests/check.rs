@@ -7775,7 +7775,7 @@ fn self_in_a_class_without_subclasses_is_checked_for_variance() {
     }
     // An extension's method is not the class's own: its `T` is bound per
     // call, like a generic function's.
-    for target in ["Array[T]", "Set[T]", "Hash[K, T]", "Task[T]"] {
+    for target in ["Array[T]", "Set[T]", "Hash[K, T]", "Task[T <: Shareable]"] {
         ok(&format!(
             "{defs}extension {target}\n  def stash -> Cell[Self]? = nil\nend\n"
         ));
