@@ -7672,6 +7672,20 @@ fn self_occurs_only_covariantly_matrix() {
         "`attr_writer :peer`: the field's type has `Self`",
     );
     ok("class Foo\n  var @peer: Self? = nil\n  attr_reader :peer\n  def initialize; end\nend\n");
+    // The reader hands the field's type out: asked as a result (#1780).
+    let reader = "`attr_reader :slot`: the field's type has `Self` where the reader's result takes values in";
+    for ty in ["Cell[Self]?", "FnSink[Self]?", "((Self) -> Int)?"] {
+        for decl in ["attr_reader", "attr_accessor"] {
+            let var = if decl == "attr_accessor" { "var " } else { "" };
+            err(
+                &format!("{defs}class Foo\n  {var}@slot: {ty} = nil\n  {decl} :slot\n  def initialize; end\nend\n"),
+                reader,
+            );
+        }
+    }
+    for ty in ["Self?", "Array[Self]?", "Box[Self]?"] {
+        ok(&format!("{defs}class Foo\n  @slot: {ty} = nil\n  attr_reader :slot\n  def initialize; end\nend\n"));
+    }
     // An `@x` parameter typed from such a field takes the field's type in.
     err(
         "class Foo\n  var @peer: Self? = nil\n  def initialize; end\n  def link(@peer)\n  end\nend\n",
