@@ -18,6 +18,7 @@ class JSUnavailableTest < Test::Case
 
   def test_serving_raises
     assert_raise(NotImplementedError) { JS.serve { |event| event } }
+    assert_false(JS.in_event?)
     # (Outside an event, wherever it runs.)
     e = assert_raise(RuntimeError) { JS.wait_until { puts "never" } }
     assert_equal("JS.wait_until outside an event: it runs after a response, inside a handler", e.message)
