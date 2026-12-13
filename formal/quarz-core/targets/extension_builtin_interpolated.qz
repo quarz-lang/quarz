@@ -1,0 +1,9 @@
+# expect: out of range: an extension's method to_s named like a prelude's
+# quarz#1810: the same where no call names the method: an
+# interpolation of a `Symbol` runs the extension's `to_s` (this prints
+# `ext`).
+extension Symbol
+  def to_s -> String = "ext"
+end
+def g(x: Symbol) -> String = "#{x}"
+puts g(:a)

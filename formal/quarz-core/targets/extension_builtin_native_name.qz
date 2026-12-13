@@ -1,0 +1,9 @@
+# expect: out of range: an extension's method to_s named like a prelude's
+# quarz#1810: a program's extension gives a built-in class a method
+# named like one of its own. A call of the name resolves to it (this
+# prints `ext`), where the model had the built-in one.
+extension Symbol
+  def to_s -> String = "ext"
+end
+def g(x: Symbol) -> String = x.to_s
+puts g(:a)

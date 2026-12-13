@@ -134,6 +134,8 @@ structure Tables where
   /-- The files of the tree's units, the program's and those of the std
   modules it loads: a method of any other file is the prelude's. -/
   unitFiles : List Nat := []
+  /-- The files of the program's own units (not a std module's). -/
+  programFiles : List Nat := []
 
 def Tables.cls (T : Tables) (id : Nat) : M Json := do
   match T.classes.find? fun c => (c.getObjValAs? Nat "id").toOption == some id with
@@ -1409,6 +1411,13 @@ def PatC.conj (x y : Option Expr × Expr) : Option Expr × Expr :=
 /-- A test (none: always true) as an expression. -/
 def PatC.testOr (t : Option Expr) : Expr := t.getD .tru
 
+/-- Whether a method is one a program's extension gives an opaque
+built-in class (quarz#1810): by its file, a unit's that is not a std
+module's. -/
+def Tables.programExtOnBuiltin (T : Tables) (m : Json) : M Bool := do
+  pure ((← field m "extension") != .null && T.builtins.contains (← nat (← field m "owner")) &&
+    (m.getObjValAs? Nat "file").toOption.any T.programFiles.contains)
+
 /-- Rust's subclass relation, by class ids. -/
 def rsub (T : Tables) (c d : Nat) : M Bool := do
   let mut x := c
@@ -2115,6 +2124,9 @@ def unionCall (T : Tables) (id : Nat) (name : String) (recvJ : Json) (recv : Opt
     | some p => .seq p chain
     | none => chain)
 
+-- (The translation's functions are one mutual block, at the compiler's
+-- default limit since quarz#1812.)
+set_option maxHeartbeats 400000 in
 mutual
 
 partial def expr (T : Tables) (e : Json) : CM Expr := do
@@ -2293,6 +2305,9 @@ partial def expr (T : Tables) (e : Json) : CM Expr := do
         if mids.eraseDups.length > 1 then throw "an op-assign on a union receiver"
       let m ← T.method (← nat (← field target "method"))
       let name ← str (← field m "name")
+      -- (As at a call, quarz#1810.)
+      if ← T.programExtOnBuiltin m then
+        throw s!"a program's extension's method {name} on a built-in class"
       -- (The record under `op_id` is this operator's: a method of its
       -- name. The model's typing of a built-in does not read the name.)
       let opName := match op with
@@ -3267,6 +3282,12 @@ partial def callMethod (T : Tables) (id : Nat) (name : String) (implicitRecv : B
     let o ← nat (← field m "owner")
     if (T.qclass o).all (· < 2) || (T.qclass o) == some arrIdx || T.excIds.contains o then
       throw s!"an extension's method {name}"
+    -- (A program's extension's method on an opaque built-in class,
+    -- quarz#1810: a built-in call would stand for it, and the method
+    -- the model has of its body would never be called. The prelude's
+    -- and a std module's are as the class's own.)
+    if ← T.programExtOnBuiltin m then
+      throw s!"a program's extension's method {name} on a built-in class"
     if let some rj := (recvJ.getObjVal? "id").toOption then
       if (← T.nodeTy (← nat rj)).length > 1 then throw s!"an extension's method {name} on a union"
   -- The receiver's view of the method's owner (its parameters, `Self`).
@@ -4365,7 +4386,7 @@ def program (j : Json) : M Program := do
     (j.getObjVal? "op_targets").toOption.getD Json.null,
     (j.getObjVal? "block_results").toOption.getD Json.null, [], ← arr (← field j "extensions"), modCopies,
     (fun cid => (ownMods.find? (·.1 == cid)).bind fun (_, ms) => ms.head?.bind (copyOf · cid)),
-    builtIds, metaOf, [], [], Json.null, Json.null, #[], [], [], 0, #[], []⟩
+    builtIds, metaOf, [], [], Json.null, Json.null, #[], [], [], 0, #[], [], files⟩
   let covering ← match j.getObjVal? "covering_cases" with
     | .ok c => arr c
     | .error _ => throw "a tree without the covering cases"
@@ -4461,6 +4482,17 @@ def program (j : Json) : M Program := do
             throw s!"an extension's method {n} implementing an abstract one"
         else if (← (← arr (← field aj "method_names")).toList.anyM fun x => do pure ((← str x) == n)) then
           throw s!"an extension's method {n} named like a prelude's"
+    -- (And one on a class that is not the program's, named like a method
+    -- of that class's chain, quarz#1810: where no call names it (an
+    -- interpolation's `to_s`, a container's `inspect`), the run time
+    -- may run it in the place of the built-in one the model has.)
+    if let some tj := classes.find? fun x => (x.getObjValAs? Nat "id").toOption == some target then
+      unless files.contains (← nat (← field tj "file")) do
+        for a in ← arr (← field tj "ancestors") do
+          let some aj := classes.find? fun x => (x.getObjValAs? Nat "id").toOption == (a.getObjValAs? Nat "id").toOption
+            | continue
+          if (← (← arr (← field aj "method_names")).toList.anyM fun x => do pure ((← str x) == n)) then
+            throw s!"an extension's method {n} named like a prelude's"
   let mut overloads : List (String × List String) := []
   for m in mine do
     let n ← str (← field m "name")

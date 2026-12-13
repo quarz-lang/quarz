@@ -1,0 +1,13 @@
+# expect: out of range: a program's extension's method + on a built-in class
+# quarz#1810, at a compound assignment: `y += :b` with a program's
+# extension's `+` on `Symbol` (this prints `ext`). It disagreed before
+# (the model's method of the body, called by name on an opaque class).
+extension Symbol
+  def +(o: Symbol) -> Symbol = :ext
+end
+def g(x: Symbol) -> Symbol
+  y = x
+  y += :b
+  y
+end
+puts g(:a)

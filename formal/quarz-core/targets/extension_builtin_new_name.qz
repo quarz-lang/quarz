@@ -1,0 +1,10 @@
+# expect: out of range: a program's extension's method twice on a built-in class
+# quarz#1810: a program's extension gives a built-in class a method of
+# a new name. The translator wrote its call as a built-in call, typed
+# by the declaration alone, and agreed; the body ran (this prints
+# `aa`) without being the model's.
+extension Symbol
+  def twice -> String = "#{self}#{self}"
+end
+def g(x: Symbol) -> String = x.twice
+puts g(:a)
