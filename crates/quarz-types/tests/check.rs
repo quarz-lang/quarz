@@ -14898,7 +14898,7 @@ fn type_has_subclasses() {
     let ty = world.builtin.class_;
     assert!(world.is_value_class(ty));
     assert!(!world.has_no_subclass(ty));
-    // (The other value classes keep it.)
+    // (The other value classes, and `Integer`, keep it.)
     assert!(world.has_no_subclass(world.builtin.array));
     assert!(world.has_no_subclass(world.builtin.integer));
 }
