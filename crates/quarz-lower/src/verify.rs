@@ -1497,7 +1497,7 @@ pub fn regshare(old: &Function, new: &Function, map: &[Reg], world: &RtWorld) ->
             }
         }
     }
-    let written = maybe_written(old);
+    let written = Written::of(old);
     let mut reachable = vec![false; old.blocks.len()];
     let mut work = vec![0usize];
     while let Some(b) = work.pop() {
@@ -1519,7 +1519,7 @@ pub fn regshare(old: &Function, new: &Function, map: &[Reg], world: &RtWorld) ->
                 .filter(|r| live[bi][k][*r as usize] || handler.is_some_and(|l| l[*r as usize]))
                 .collect()
         };
-        let unwritten = |k: usize, r: Reg| !written[bi][k][r as usize];
+        let unwritten = |k: usize, r: Reg| !written.has(bi, k, r);
         for k in 0..=ob.insts.len() {
             let regs = if reachable[bi] { at(k) } else { Vec::new() };
             let mut by_number: HashMap<Reg, Vec<Reg>> = HashMap::default();
@@ -1581,52 +1581,77 @@ pub fn regshare(old: &Function, new: &Function, map: &[Reg], world: &RtWorld) ->
     out
 }
 
-/// For each point (`result[b][i]`, as `live::liveness` numbers them), the
-/// registers some path from the entry writes before it. A handler is
-/// entered with what its region may have written.
-fn maybe_written(f: &Function) -> Vec<Vec<Vec<bool>>> {
-    let n = f.nregs as usize;
-    let nblocks = f.blocks.len();
-    let mut entry = vec![vec![false; n]; nblocks];
-    let out_of = |bi: usize, entry: &[Vec<bool>]| {
-        let mut w = entry[bi].clone();
-        for inst in &f.blocks[bi].insts {
-            for r in inst.defs() {
-                w[r as usize] = true;
+/// The registers some path from the entry writes before each point of
+/// a function (a point numbered as `live::liveness` numbers them: `k`
+/// is before instruction `k` of its block, `insts.len()` before the
+/// terminator). A handler is entered with what its region may have
+/// written.
+///
+/// Kept per block, not per point (#1809: a set of every register at
+/// every point grew with the product of a function's registers and
+/// instructions): the registers written on some path into the block, as
+/// sets of `u64` words (`live::mark_moves`'s form), and the index of the
+/// block's first instruction writing each register it writes.
+struct Written {
+    entry: Vec<Vec<u64>>,
+    first_def: Vec<HashMap<Reg, usize>>,
+}
+
+impl Written {
+    /// The least solution of: a block's entry holds what each
+    /// predecessor's entry holds and what that predecessor writes (over
+    /// `live::successors`, a handler's edges included), the entry block's
+    /// nothing more.
+    fn of(f: &Function) -> Written {
+        let nblocks = f.blocks.len();
+        let words = (f.nregs as usize).div_ceil(64);
+        let mut gen = vec![vec![0u64; words]; nblocks];
+        let mut first_def: Vec<HashMap<Reg, usize>> = Vec::with_capacity(nblocks);
+        for (bi, b) in f.blocks.iter().enumerate() {
+            let mut first: HashMap<Reg, usize> = HashMap::default();
+            for (k, inst) in b.insts.iter().enumerate() {
+                for r in inst.defs() {
+                    gen[bi][r as usize / 64] |= 1 << (r % 64);
+                    first.entry(r).or_insert(k);
+                }
             }
+            first_def.push(first);
         }
-        w
-    };
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for (bi, b) in f.blocks.iter().enumerate().take(nblocks) {
-            let out = out_of(bi, &entry);
-            for s in quarz_ir::live::successors(b) {
-                for (e, o) in entry[s as usize].iter_mut().zip(&out) {
-                    if *o && !*e {
-                        *e = true;
-                        changed = true;
+        let succ: Vec<Vec<BlockId>> = f.blocks.iter().map(quarz_ir::live::successors).collect();
+        let mut entry = vec![vec![0u64; words]; nblocks];
+        // Every block once, then a block again when its entry grew.
+        let mut queued = vec![true; nblocks];
+        let mut work: Vec<usize> = (0..nblocks).rev().collect();
+        let mut out = vec![0u64; words];
+        while let Some(b) = work.pop() {
+            queued[b] = false;
+            for (w, o) in out.iter_mut().enumerate() {
+                *o = entry[b][w] | gen[b][w];
+            }
+            for &s in &succ[b] {
+                let s = s as usize;
+                let mut grew = false;
+                for (e, o) in entry[s].iter_mut().zip(&out) {
+                    if *o & !*e != 0 {
+                        *e |= *o;
+                        grew = true;
                     }
                 }
+                if grew && !queued[s] {
+                    queued[s] = true;
+                    work.push(s);
+                }
             }
         }
+        Written { entry, first_def }
     }
-    f.blocks
-        .iter()
-        .enumerate()
-        .map(|(bi, b)| {
-            let mut w = entry[bi].clone();
-            let mut points = vec![w.clone()];
-            for inst in &b.insts {
-                for r in inst.defs() {
-                    w[r as usize] = true;
-                }
-                points.push(w.clone());
-            }
-            points
-        })
-        .collect()
+
+    /// Whether some path from the entry writes `r` before point `k` of
+    /// block `b`.
+    fn has(&self, b: usize, k: usize, r: Reg) -> bool {
+        self.entry[b][r as usize / 64] & (1 << (r % 64)) != 0
+            || self.first_def[b].get(&r).is_some_and(|&d| d < k)
+    }
 }
 
 /// E15: check what copy propagation did to each function (against the
