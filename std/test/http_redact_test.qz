@@ -44,7 +44,9 @@ class HttpRedactTest < Test::Case
       assert_raise(ArgumentError) { HTTP::Proxy.new("ftp://ann:#{SECRET}@proxy.example") }.message,
       assert_raise(ArgumentError) { HTTP::Proxy.new("http://ann:#{SECRET}@proxy.example:x") }.message,
       assert_raise(ArgumentError) { HTTP::Client::Request.new("GET", "ftp://ann:#{SECRET}@example.com/") }.message,
-      assert_raise(ArgumentError) { HTTP::Client::Request.new("GET", "http://ann:#{SECRET}@example.com/a b") }.message,
+      # (A space no longer parses, #1793: the URI is built to reach
+      # Request's own check.)
+      assert_raise(ArgumentError) { HTTP::Client::Request.new("GET", URI.new("http", "ann:#{SECRET}", "example.com", nil, "/a b", nil, nil)) }.message,
       HTTP::Client::TooManyRedirects.new(302, HTTP::Headers.empty, URI.parse("http://ann:#{SECRET}@example.com/"), 3).message
     ]
     messages.each do |m|

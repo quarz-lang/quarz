@@ -58,9 +58,12 @@ data URI(
   # a host is an IPv6 address's, in brackets; an IPvFuture literal is not
   # taken), or a userinfo or host with a character outside RFC 3986's
   # sets for it (a space, `\`, `@` in the userinfo, a control character,
-  # C1's too, a `%` not followed by two hex digits). Another character
-  # past ASCII, and a percent-encoded host, are kept as written; the
-  # path, query and fragment are taken as they are.
+  # C1's too, a `%` not followed by two hex digits). A space, a control
+  # character (C0 or DEL) anywhere, and a `\` in the path, are refused
+  # too: a WHATWG parser skips or removes the first, and reads `\` as
+  # `/`, so it would read another URL (#1793). Another character past
+  # ASCII, and a percent-encoded host, are kept as written; the rest of
+  # the path, query and fragment are taken as they are.
   #
   # ```
   # URI.parse("http://[::1]:8080/").host          # => "::1"
@@ -70,6 +73,10 @@ data URI(
   # URI.parse("https://evil.example\\@example.com/") # raises ArgumentError
   # ```
   def self.parse(text: String) -> URI
+    # (Only the character is quoted: what is around it may be a password.)
+    if (i = text.index(/[\x00-\x20\x7f]/))
+      raise ArgumentError, "not a URI: a #{text[i, 1].inspect} at index #{i}"
+    end
     m = text.match(SPLIT)
     raise ArgumentError, "not a URI: #{URI.hide_password(text).inspect}" if m.nil?
     scheme = m[1] || ""
@@ -121,7 +128,9 @@ data URI(
         raise ArgumentError, "not a URI's user information: #{URI.hide_password(text).inspect}"
       end
     end
-    URI.new(scheme, userinfo, host, port, m[3] || "", m[4], m[5])
+    path = m[3] || ""
+    raise ArgumentError, "not a URI: a \"\\\\\" in its path" if path.include?("\\")
+    URI.new(scheme, userinfo, host, port, path, m[4], m[5])
   end
 
   # :nodoc:
@@ -266,11 +275,19 @@ data URI(
   # refers to. Raises [ArgumentError] when this URI is not absolute or
   # `reference` does not parse.
   #
+  # A reference checked through it is emitted as the result's [to_s],
+  # after checking the result's scheme and that its host is not empty,
+  # never as the reference itself: RFC 3986 and a WHATWG parser (a
+  # browser) read some references differently, `///h/x` (an empty host
+  # here, `h` there) and `https:h` against an `http` base (a path here,
+  # the host `h` there) (#1793).
+  #
   # ```
   # base = URI.parse("http://a/b/c/d;p?q")
   # base.resolve("../g").to_s    # => "http://a/b/g"
   # base.resolve("?y").to_s      # => "http://a/b/c/d;p?y"
   # base.resolve("//h/x").to_s   # => "http://h/x"
+  # base.resolve("///h/x").host  # => ""
   # ```
   def resolve(reference: String) -> URI
     raise ArgumentError, "not an absolute URI: #{redacted}" unless absolute?

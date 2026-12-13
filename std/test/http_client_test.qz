@@ -237,6 +237,12 @@ class HttpClientTest < Test::Case
       e = assert_raise(HTTP::Client::RedirectError) { post.redirected(302, t); nil }
       assert_false(e.message.include?("s3c"), e.message)
     end
+    # A `\` in the path, a control character or a space (#1793): a
+    # RedirectError, the userinfo a WHATWG parser would read not shown.
+    ["/\\u:s3c@h/", "\t//u:s3c@h/", " //u:s3c@h/", "/a b"].each do |t|
+      e = assert_raise(HTTP::Client::RedirectError) { post.redirected(302, t); nil }
+      assert_false(e.message.include?("s3c"), e.message)
+    end
     # One URI refuses (#1784): a RedirectError too, not an ArgumentError.
     assert_raise(HTTP::Client::RedirectError) { post.redirected(302, "https://evil.example\\@a.example/"); nil }
     # A status that is not a redirect.
