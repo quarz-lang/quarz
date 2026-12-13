@@ -7776,15 +7776,9 @@ fn self_in_a_class_without_subclasses_is_checked_for_variance() {
     // An extension's method is not the class's own: its `T` is bound per
     // call, like a generic function's.
     for target in ["Array[T]", "Set[T]", "Hash[K, T]", "Task[T]"] {
-        // (Refused by the result rule until #1776 exempts these classes:
-        // the variance check adds nothing to it.)
-        let errors = diagnostics(&format!(
+        ok(&format!(
             "{defs}extension {target}\n  def stash -> Cell[Self]? = nil\nend\n"
         ));
-        assert!(
-            !errors.iter().any(|e| e.contains("appears in")),
-            "{errors:?}"
-        );
     }
     // An enum's variant has no subclass either (#1777's review): its
     // fields are read so. The message says where `T` came from.
