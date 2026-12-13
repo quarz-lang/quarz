@@ -93,11 +93,11 @@ data URI(
         host = hostport[1, close - 1]
         # An IPv6 literal's characters (IPvFuture is not taken).
         unless host.match?(IPV6_LITERAL)
-          raise ArgumentError, URI.part_error("not an IPv6 address in brackets", hostport, text)
+          raise ArgumentError, part_error("not an IPv6 address in brackets", hostport, text)
         end
         rest = hostport[(close + 1)..]
         unless rest.empty? || rest.start_with?(":")
-          raise ArgumentError, URI.part_error("not a host", hostport, text)
+          raise ArgumentError, part_error("not a host", hostport, text)
         end
         port = parse_port(rest.empty? ? nil : rest[1..], text)
       else
@@ -109,12 +109,12 @@ data URI(
           host = hostport
         else
           # A colon in a host is an IPv6 address's, in brackets.
-          raise ArgumentError, URI.part_error("not a host", h, text, " (an IPv6 address goes in brackets)") if h.include?(":")
+          raise ArgumentError, part_error("not a host", h, text, " (an IPv6 address goes in brackets)") if h.include?(":")
           host = h
           port = parse_port(p, text)
         end
         h2 = host || ""
-        raise ArgumentError, URI.part_error("not a host", h2, text) unless h2.match?(REG_NAME)
+        raise ArgumentError, part_error("not a host", h2, text) unless h2.match?(REG_NAME)
       end
       u = userinfo
       if u && !u.match?(USERINFO)
@@ -137,12 +137,11 @@ data URI(
     digits.to_i
   end
 
-  # :nodoc:
   # The error for a part of `text`'s authority, quoting the part, or,
   # when a userinfo may hold it (in `http://u:s3c:x/y@h/` the host
   # `u:s3c` may be a password's start), `text` with the userinfo hidden
   # (#1794).
-  def self.part_error(what: String, part: String, text: String, note: String = "") -> String
+  private def self.part_error(what: String, part: String, text: String, note: String = "") -> String
     shown = URI.hide_password(text)
     return "#{what}: #{part.inspect}#{note}" if shown == text
     "#{what} in #{shown.inspect}#{note}"
