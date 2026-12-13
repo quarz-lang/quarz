@@ -127,6 +127,28 @@ class URIParseTest < Test::Case
     end
   end
 
+  # A userinfo or host takes only RFC 3986's characters for it (#1784):
+  # what a WHATWG parser reads as another host (`\`, a space) is refused,
+  # not split differently.
+  def test_the_authority_takes_rfc_3986_characters
+    ["https://evil.example\\@example.com/x", "https://a b.example/", "https://us er@h.example/",
+     "http://a@b@h/", "http://h\x01/", "http://u\x7f@h/", "http://h%zz/", "http://u%2@h/",
+     "http://h<x>/", "http://h\"/", "http://h{x}/", "http://h|x/", "http://h^x/", "http://h`x/",
+     "http://[::1\\x]/", "http://[::1 ]/", "http://[v1.a:b]/", "http://[fe80::1%eth0]/",
+     "http://[fe80::1%25]/", "http://[fe80::1%]/"].each do |t|
+      assert_raise(ArgumentError) { URI.parse(t) }
+    end
+    # Unreserved, sub-delims, percent-encoded (kept as written) and past
+    # ASCII; an empty host; an IPv6 zone (RFC 6874).
+    assert_parts(["http", nil, "%65vil.example", nil, "/", nil, nil], "http://%65vil.example/")
+    assert_parts(["http", "a-._~!$&'()*+,;=:%41", "b-._~!$&'()*+,;=", nil, "/", nil, nil],
+                 "http://a-._~!$&'()*+,;=:%41@b-._~!$&'()*+,;=/")
+    assert_parts(["http", "ü", "bücher.example", nil, "/", nil, nil], "http://ü@bücher.example/")
+    assert_parts(["file", nil, "", nil, "/x", nil, nil], "file:///x")
+    assert_parts(["http", nil, "fe80::1%25en%30", nil, "/", nil, nil], "http://[fe80::1%25en%30]/")
+    assert_parts(["http", nil, "::ffff:1.2.3.4", nil, "/", nil, nil], "http://[::ffff:1.2.3.4]/")
+  end
+
   def test_absolute_and_default_port
     assert(URI.parse("http://a/").absolute?)
     assert(!URI.parse("//a/").absolute?)
@@ -156,18 +178,19 @@ class URIParseTest < Test::Case
     assert_equal("http://***@proxy.example:3128/p?q", u.redacted)
     assert_equal("#<URI http://***@proxy.example:3128/p?q>", u.inspect)
     assert_equal("#<URI http://***@proxy.example:3128/p?q>", [u].inspect[1..-2])
-    # A user name alone (a token), a password with a `:` or an `@` in
-    # it, an empty one, none.
+    # A user name alone (a token), a password with a `:` or an encoded
+    # `@` in it, an empty one, none.
     t = URI.parse("https://s3cr3t-token@example.com/repo")
     assert_equal("#<URI https://***@example.com/repo>", t.inspect)
     assert_equal("https://s3cr3t-token@example.com/repo", t.to_s)
-    assert_equal("http://***@h/", URI.parse("http://ann:a:b@c@h/").redacted)
+    assert_equal("http://***@h/", URI.parse("http://ann:a:b%40c@h/").redacted)
     assert_equal("http://***@h/", URI.parse("http://:pw@h/").redacted)
     assert_equal("http://***@h/", URI.parse("http://@h/").redacted)
     assert_equal("http://h/", URI.parse("http://h/").redacted)
     # Errors quoting a text that does not parse, or a URI.
     ["http://ann:s3cret@h:80x/", "http://ann:s3cret@[::1/", "http://ann:s3cret@a[b/",
-     "http://ann:s3cret@h:99999/", "http://s3cret@h:80x/"].each do |t|
+     "http://ann:s3cret@h:99999/", "http://s3cret@h:80x/", "http://ann:s3cret@b@h/",
+     "http://ann:s3c ret@h/"].each do |t|
       e = assert_raise(ArgumentError) { URI.parse(t) }
       assert_false(e.message.include?("s3cret"), e.message)
       assert_false(e.message.include?("ann"), e.message)

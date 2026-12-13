@@ -38,19 +38,31 @@ data URI(
   SPLIT = /\A(?:([^:\/?#]+):)?(?:\/\/([^\/?#]*))?([^?#]*)(?:\?([^#]*))?(?:#(.*))?\z/m
   # :nodoc:
   SCHEME = /\A[A-Za-z][A-Za-z0-9+\-.]*\z/
+  # RFC 3986's sets (§3.2.1, §3.2.2): unreserved, percent-encoded and
+  # sub-delims, and `:` in a userinfo; a byte past ASCII is taken too, so
+  # an internationalized host is kept as written (#1784).
+  USERINFO = /\A(?:[A-Za-z0-9\-._~!$&'()*+,;=:]|%[0-9A-Fa-f]{2}|[^\x00-\x7F])*\z/
+  REG_NAME = /\A(?:[A-Za-z0-9\-._~!$&'()*+,;=]|%[0-9A-Fa-f]{2}|[^\x00-\x7F])*\z/
+  # An IPv6 literal's characters, with an RFC 6874 zone (`%25eth0`).
+  IPV6_LITERAL = /\A[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*(?:%25(?:[A-Za-z0-9\-._~]|%[0-9A-Fa-f]{2})+)?\z/
 
   # `text` split into its parts. Raises [ArgumentError] when it does not
   # parse: a scheme that is not a letter followed by letters, digits,
-  # `+`, `-` and `.`, a port that is not digits (up to 65535), or an IPv6
+  # `+`, `-` and `.`, a port that is not digits (up to 65535), an IPv6
   # literal's brackets unbalanced or holding something else (a colon in
-  # a host is an IPv6 address's, in brackets). Anything else is taken as
-  # it is.
+  # a host is an IPv6 address's, in brackets; an IPvFuture literal is not
+  # taken), or a userinfo or host with a character outside RFC 3986's
+  # sets for it (a space, `\`, `@` in the userinfo, a control character,
+  # a `%` not followed by two hex digits). A byte past ASCII, and a
+  # percent-encoded host, are kept as written; the path, query and
+  # fragment are taken as they are.
   #
   # ```
-  # URI.parse("http://[::1]:8080/").host     # => "::1"
-  # URI.parse("/a?b").query                  # => "b"
-  # URI.parse("mailto:a@example.com").path   # => "a@example.com"
-  # URI.parse("1http://x")                   # raises ArgumentError
+  # URI.parse("http://[::1]:8080/").host          # => "::1"
+  # URI.parse("/a?b").query                       # => "b"
+  # URI.parse("mailto:a@example.com").path        # => "a@example.com"
+  # URI.parse("1http://x")                        # raises ArgumentError
+  # URI.parse("https://evil.example\\@example.com/") # raises ArgumentError
   # ```
   def self.parse(text: String) -> URI
     m = text.match(SPLIT)
@@ -74,8 +86,8 @@ data URI(
         close = hostport.index("]")
         raise ArgumentError, "unbalanced brackets in #{URI.hide_password(text).inspect}" if close.nil?
         host = hostport[1, close - 1]
-        # An IPv6 literal (IPvFuture is not taken).
-        unless host.include?(":")
+        # An IPv6 literal's characters (IPvFuture is not taken).
+        unless host.match?(IPV6_LITERAL)
           raise ArgumentError, "not an IPv6 address in brackets: #{hostport.inspect}"
         end
         rest = hostport[(close + 1)..]
@@ -96,6 +108,12 @@ data URI(
           host = h
           port = parse_port(p, text)
         end
+        h2 = host || ""
+        raise ArgumentError, "not a host: #{h2.inspect}" unless h2.match?(REG_NAME)
+      end
+      u = userinfo
+      if u && !u.match?(USERINFO)
+        raise ArgumentError, "not a URI's user information: #{URI.hide_password(text).inspect}"
       end
     end
     URI.new(scheme, userinfo, host, port, m[3] || "", m[4], m[5])
