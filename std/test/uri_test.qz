@@ -226,6 +226,22 @@ class URIParseTest < Test::Case
     # call special keeps a text without `//` as it is.
     assert_equal("http://***@x", URI.hide_password("http://h/p@x"))
     assert_equal("urn:a:b@c", URI.parse("urn:a:b@c").redacted)
+    # Leading spaces and control characters, and tabs and newlines among
+    # the scheme and the slashes, which a WHATWG parser skips.
+    [" //u:s3c@h/", "\t//u:s3c@h/", "\n//u:s3c@h/", "/\t/u:s3c@h/", "foo:\t//u:s3c@h/",
+     "foo:/\t/u:s3c@h/"].each do |t|
+      shown = URI.hide_password(t)
+      assert_false(shown.include?("s3c"), shown)
+      assert_false(URI.parse(t).inspect.include?("s3c"), t.inspect)
+    end
+    assert_equal("ht\ttp:***@h/", URI.hide_password("ht\ttp:u:s3c@h/"))
+    # A host or an IPv6 literal that may be a password's start is not
+    # quoted either.
+    ["http://ann:s3c:ret/x@h/", "http://[u]:s3c/x@h/", "http://s3c ret/x@h/"].each do |t|
+      e = assert_raise(ArgumentError) { URI.parse(t) }
+      assert_false(e.message.include?("s3c"), e.message)
+    end
+    assert_equal("not a host: \"a b\"", assert_raise(ArgumentError) { URI.parse("http://a b/") }.message)
   end
 end
 

@@ -231,6 +231,12 @@ class HttpClientTest < Test::Case
     # password is not shown (#1794).
     e = assert_raise(ArgumentError) { HTTP::Client::Request.new("GET", "http:\\\\user:secret@host.test/"); nil }
     assert_false(e.message.include?("secret"), e.message)
+    # A Location a WHATWG parser reads with a userinfo after a leading
+    # space or control character, or a tab among its slashes.
+    ["\t//u:s3c@h/", " //u:s3c@h/", "\n//u:s3c@h/", "foo:\t//u:s3c@h/", "http://u:s3c:x/y@h/"].each do |t|
+      e = assert_raise(HTTP::Client::RedirectError) { post.redirected(302, t); nil }
+      assert_false(e.message.include?("s3c"), e.message)
+    end
     # One URI refuses (#1784): a RedirectError too, not an ArgumentError.
     assert_raise(HTTP::Client::RedirectError) { post.redirected(302, "https://evil.example\\@a.example/"); nil }
     # A status that is not a redirect.
