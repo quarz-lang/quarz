@@ -202,8 +202,10 @@ module JS
   # Whether the caller runs inside an event being served: in a handler's
   # task, a task it spawned, or one [JS.wait_until] started. What a call
   # that only works inside a request checks first ([JS.wait_until], and
-  # a library's I/O). False at the top level, outside a `--js` module,
-  # and in a task the top level spawned.
+  # a library's I/O). False at the top level, in a task the top level
+  # spawned, in a [Task.blocking] block (which starts with the defaults),
+  # and outside a `--js` module, where it does not raise. A task the
+  # handler leaves running stays in its event.
   #
   # ```
   # JS.in_event?   # => false
@@ -217,6 +219,7 @@ module JS
     unless in_event?
       raise RuntimeError.new("JS.wait_until outside an event: it runs after a response, inside a handler")
     end
+    # (Bound, as [JS.in_event?] just said: the test only unwraps it.)
     scope = AFTER_SCOPE.value
     scope.spawn(&block) if scope
   end
