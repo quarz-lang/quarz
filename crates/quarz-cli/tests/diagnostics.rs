@@ -5013,7 +5013,7 @@ fn a_std_class_with_a_native_new_is_not_inherited_from() {
     // it is never equal to another class no subclass can be.
     let (ok, err) = check(
         "self.qz",
-        "require \"socket\"\nmodule Ord\n  extension TCPServer\n    include Comparable[TCPServer]\n    def <=>(o: TCPServer) -> Int = 0\n    def r -> Range[Self]? = nil\n  end\nend\np 1\n",
+        "require \"socket\"\nmodule Ord\n  extension TCPServer\n    include Comparable[TCPServer]\n    def <=>(o: TCPServer) -> Int = 0\n    def r -> Int\n      x: Range[Self]? = nil\n      0\n    end\n  end\nend\np 1\n",
     );
     assert!(ok && !err.contains("warning"), "{err}");
     let (ok, err) = check(
