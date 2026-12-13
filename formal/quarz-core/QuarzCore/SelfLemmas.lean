@@ -18,6 +18,7 @@ definitions.
 
 import QuarzCore.LeLemmas
 import QuarzCore.Program
+import QuarzCore.Lemmas
 
 set_option linter.deprecated false
 
@@ -36,10 +37,16 @@ unmarked one is both (`Ty.posOk`). -/
 def Ty.selfCovariant (ct : ClassTable) (n : Nat) (pos : Bool) (t : Ty) : Bool :=
   t.posOk ct (selfVariances n) pos
 
-/-- The rule for a signature: parameters are negative positions, the
-result a positive one. (A block's types are not read: a signature whose
-block mentions `Self` is out of the translator's range.) -/
+/-- The rule for the signature of a method that takes no block and has
+no type parameters of its own: parameters are negative positions, the
+result a positive one. (A method that takes a block is not covered: the
+model's override rule asks for equal block signatures, and the copies'
+differ as soon as the block names `Self` or a parameter the subclass
+gives an argument for. `n` counts the class's parameters; a method with
+its own, numbered from `n` too, is not covered either.) A parameter
+above `n` is not asked about, and reads as `Object` in both copies. -/
 def Method.selfCovariant (ct : ClassTable) (n : Nat) (mt : Method) : Bool :=
+  mt.block.isNone &&
   mt.params.all (fun p => p.2.selfCovariant ct n false) && mt.ret.selfCovariant ct n true
 
 /-- A signature read in class `o` with `as` for the parameters in scope
@@ -88,23 +95,70 @@ theorem Program.overrides_readSelf (P : Program) (hwf : WfClasses P.classes) (mt
     (h : mt.selfCovariant P.classes as.length = true) :
     P.overrides (mt.readSelf o as a) (mt.readSelf o' as b) = true := by
   simp only [Method.selfCovariant, Bool.and_eq_true] at h
+  obtain ⟨⟨_, h1⟩, h2⟩ := h
+  have h : _ ∧ _ := ⟨h1, h2⟩
   simp only [Program.overrides, Method.readSelf, List.length_map, beq_self_eq_true, Bool.true_and,
     Bool.and_true, Bool.and_eq_true]
   exact ⟨by simpa using params_readSelf (κ := _) hwf (hab _) as mt.params h.1,
     by simpa using Ty.subst_self (κ := _) hwf (hab _) as mt.ret true h.2⟩
 
+/-- A class at its own arguments is below its ancestor at the arguments
+it gives it, under any bounds. -/
+theorem Ty.le_ancestor (hwf : WfClasses ct) (o o' : Nat) (xs as : List Ty)
+    (h : ct.ancestorArgs o xs o' = some as) :
+    ∀ κ, Ty.le ct κ [.cls o xs] [.cls o' as] = true := by
+  intro κ
+  rw [Ty.le_singleton]
+  exact (Atom.le_cls_iff hwf o _ o' _).mpr (.inr ⟨as, h,
+    argsLeWith_refl_of _ _ (fun a _ => by simpa [Ty.le_singleton] using Ty.le_refl (κ := κ) hwf [a])⟩)
+
+/-- A copy seen from below (`Method.inst`, as `Program.lookupAtWith`
+reads an ancestor's method) is the signature read with the arguments
+and `Self` substituted. -/
+theorem Method.readSelf_inst (mt : Method) (o : Nat) (as : List Ty) (s : Ty) (σ : List Ty)
+    (hb : mt.block = none) :
+    (mt.readSelf o as s).inst σ = mt.readSelf o (Ty.substArgs σ as) (s.subst σ) := by
+  have e : Ty.substArgs σ (as ++ [s]) = Ty.substArgs σ as ++ [s.subst σ] := by
+    simp [Ty.substArgs_eq_map]
+  simp [Method.readSelf, Method.inst, hb, List.map_map, Function.comp_def, Ty.subst_comp, e]
+
+/-- **The copies of a method the rule accepts.** `mt` is a signature of
+class `o'` with `.param n` for `Self`, `n` the number of `o'`'s
+parameters; `o` is a class below `o'`, giving it the arguments `as`.
+The copy in `o` (`Self` the class `o` at its own parameters, `o'`'s
+parameters read through `as`) overrides the copy in `o'` (`Self` the
+class `o'` at its own parameters) as `o` sees it: the comparison
+`Program.wfMethod` makes between a method and the one above it. -/
+theorem Program.overrides_selfCopy (P : Program) (hwf : WfClasses P.classes) (mt : Method)
+    (o o' : Nat) (as : List Ty)
+    (h : P.classes.ancestorArgs o (P.classes.selfArgs o) o' = some as)
+    (hl : as.length = (((P.classes[o']?).map (·.params)).getD []).length)
+    (hs : mt.selfCovariant P.classes as.length = true) :
+    P.overrides (mt.readSelf o as [.cls o (P.classes.selfArgs o)])
+      ((mt.readSelf o' (P.classes.selfArgs o') [.cls o' (P.classes.selfArgs o')]).inst as) = true := by
+  have hb : mt.block = none := by
+    simp only [Method.selfCovariant, Bool.and_eq_true] at hs
+    simpa using hs.1.1
+  rw [Method.readSelf_inst mt o' _ _ as hb, substArgs_selfArgs P.classes hl]
+  have e : Ty.subst as [Atom.cls o' (P.classes.selfArgs o')] = [.cls o' as] := by
+    simp [Ty.subst, Atom.subst, substArgs_selfArgs P.classes hl]
+  rw [e]
+  exact Program.overrides_readSelf P hwf mt o o' as (Ty.le_ancestor hwf o o' _ as h) hs
+
 /-! ### The decided cells
 
 The rule's answers on the cells of quarz#1767 and quarz#1769, with
 `Self` as `.param 0` in a class without parameters: `Cell[T]` unmarked,
-`Box[out T]`, `FnSink[in T]`. -/
+`Box[out T]`, `FnSink[in T]`, and a procedure type of one parameter as
+the translator writes it, a class `Proc1[in A, out R]`. -/
 
-/-- `Object`, `Cell[T]`, `Box[out T]`, `FnSink[in T]`. -/
+/-- `Object`, `Cell[T]`, `Box[out T]`, `FnSink[in T]`, `Proc1[in A, out R]`. -/
 def selfCells : ClassTable :=
   [⟨"Object", none, [], [], [], [], .cls⟩,
    ⟨"Cell", some 0, [], [.inv], [], [], .cls⟩,
    ⟨"Box", some 0, [], [.co], [], [], .cls⟩,
-   ⟨"FnSink", some 0, [], [.contra], [], [], .cls⟩]
+   ⟨"FnSink", some 0, [], [.contra], [], [], .cls⟩,
+   ⟨"Proc1", some 0, [], [.contra, .co], [], [], .cls⟩]
 
 -- A result: `Self`, `Self?`, `Box[Self]`, `Box[Box[Self]]`, `FnSink[FnSink[Self]]`.
 example : Ty.selfCovariant selfCells 0 true [.param 0] = true := by decide
@@ -121,7 +175,16 @@ example : Ty.selfCovariant selfCells 0 false [.cls 3 [[.param 0]]] = true := by 
 example : Ty.selfCovariant selfCells 0 false [.param 0] = false := by decide
 example : Ty.selfCovariant selfCells 0 false [.cls 2 [[.param 0]]] = false := by decide
 example : Ty.selfCovariant selfCells 0 false [.cls 1 [[.param 0]]] = false := by decide
--- A class's own parameter beside `Self` (`.param 1` here) is free.
+-- A procedure's parameters flip the position. As a result: `(Int) -> Self`
+-- and `((Self) -> Int) -> Int` accepted, `(Self) -> Int` refused; as a
+-- parameter: `(Self) -> Int` accepted, `(Int) -> Self` refused.
+example : Ty.selfCovariant selfCells 0 true [.cls 4 [[.int], [.param 0]]] = true := by decide
+example : Ty.selfCovariant selfCells 0 true [.cls 4 [[.cls 4 [[.param 0], [.int]]], [.int]]] = true := by decide
+example : Ty.selfCovariant selfCells 0 true [.cls 4 [[.param 0], [.int]]] = false := by decide
+example : Ty.selfCovariant selfCells 0 false [.cls 4 [[.param 0], [.int]]] = true := by decide
+example : Ty.selfCovariant selfCells 0 false [.cls 4 [[.int], [.param 0]]] = false := by decide
+-- With one class parameter, `Self` is `.param 1`; the class's own
+-- parameter (`.param 0`) is free here.
 example : Ty.selfCovariant selfCells 1 false [.param 0, .cls 1 [[.param 0]]] = true := by decide
 example : Ty.selfCovariant selfCells 1 false [.param 1] = false := by decide
 

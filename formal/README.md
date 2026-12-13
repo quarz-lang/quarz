@@ -321,17 +321,24 @@ stricter, not unsound.
 `World::self_occurs_contravariantly`, which is `World::variance_walk`
 with `Self` as one more `out` entry) is stated beside the model, in
 SelfLemmas.lean: a signature is written with `.param n` for `Self`
-after the `n` parameters in scope, `Method.selfCovariant` is the
+after its class's `n` parameters, and `Method.selfCovariant` is the
 model's variance check (`Ty.posOk`) with that entry covariant and the
-others free, and `Program.overrides_readSelf` proves that a signature
-it accepts, read with `Self := A`, overrides (`Program.overrides`) the
-same signature read with `Self := B` whenever `A ≤ B`. So a method the
-rule accepts may be written once per class with `Self` read as that
-class, and the copies pass the override check `run_sound` rests on. The
-theorem reads parameters and the result; a block whose types mention
-`Self` is not covered (the model's override rule asks for equal block
-signatures). `Program.check` reads none of these definitions: they
-decide no verdict, and the translator does not write `Self` yet.
+others free, on the parameters (negative) and the result (positive) of
+a method that takes no block and has no type parameters of its own.
+`Program.overrides_readSelf` proves that such a signature, read with
+`Self := A`, overrides (`Program.overrides`) the same signature read
+with `Self := B` whenever `A ≤ B`; `Program.overrides_selfCopy` is its
+use: the copy in a class `o` below `o'` (`Self` the class `o`, `o'`'s
+parameters through the arguments `o` gives it) overrides the copy in
+`o'` as `o` sees it, which is the comparison `Program.wfMethod` makes.
+That is the override conjunct only: a copy's other checks (its body
+with `Self` narrower, `methodPosOk`, `wfScope`) are `Program.check`'s
+on the program the translator writes. Not covered: a method that takes
+a block (the model's override rule asks for equal block signatures), a
+method with type parameters of its own, `Self` in a bound (quarz#1761),
+a field typed with `Self`, and `Self` through a superclass's or a
+module's arguments. `Program.check` reads none of these definitions:
+they decide no verdict, and the translator does not write `Self` yet.
 
 ## What an agreement means
 

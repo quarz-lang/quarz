@@ -8,3 +8,4 @@ import QuarzCore
 #print axioms QuarzCore.run_sound
 #print axioms QuarzCore.Program.resolve_of_no_bounds
 #print axioms QuarzCore.Program.overrides_readSelf
+#print axioms QuarzCore.Program.overrides_selfCopy
