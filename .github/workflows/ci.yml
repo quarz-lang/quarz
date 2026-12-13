@@ -188,10 +188,14 @@ jobs:
         env:
           QUARZ_TEST_SHARD: "2/2"
         run: cargo test -p quarz-cli --test build -- --nocapture match_the_vm
-      # The rest through cargo-nextest (#456), in three partitions by test
-      # (`hash:`, stable as tests are added): every test of every other
-      # binary on one scheduler, binaries side by side, then, in the
-      # first, the doc tests, which nextest does not run. Its filter
+      # The rest through cargo-nextest (#456), in three partitions by
+      # test (`count:`, round-robin over the sorted list, so every binary's
+      # tests are spread evenly; `hash:` kept a test's partition as tests
+      # were added, but put the few longest tests and most of one binary
+      # in one partition, which ran into the 30 minutes, #1789): every
+      # test of every other binary on one scheduler, binaries side by
+      # side, then, in the first, the doc tests, which nextest does not
+      # run. Its filter
       # leaves out std and build by name, so a new test file runs here
       # without being listed.
       - name: Install cargo-nextest
@@ -201,7 +205,7 @@ jobs:
         if: steps.changes.outputs.run == 'true' && startsWith(matrix.part, 'rest-')
         run: |
           cargo nextest run --workspace --exclude quarz-vm-jspi --no-fail-fast \
-            --partition "hash:${{ matrix.part == 'rest-1' && '1' || matrix.part == 'rest-2' && '2' || '3' }}/3" \
+            --partition "count:${{ matrix.part == 'rest-1' && '1' || matrix.part == 'rest-2' && '2' || '3' }}/3" \
             -E 'not (binary_id(quarz-cli::std) | binary_id(quarz-cli::build))'
       - name: Doc tests
         if: steps.changes.outputs.run == 'true' && matrix.part == 'rest-1'
