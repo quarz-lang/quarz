@@ -1,0 +1,8 @@
+# expect: out of range: a built-in dup giving Self on self, whose type is not known
+# quarz#1804: the same in a constant's value. It disagreed before.
+class A
+  def initialize; end
+  def n -> Int = 1
+end
+K0 = [1].map { |i| dup }
+puts 1

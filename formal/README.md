@@ -368,12 +368,20 @@ program's class and a default's wrapper are such methods; a lambda in a
 default, and a default of a method naming `Self` in a class with
 classes below, stay out of range). The view is computed only for a
 signature that reads it (a type parameter, `Self`); any other call is
-as it was. There is no
-view, as before, in a class method, a module's method, a method an
-extension gives a built-in class and at the top level.
-A built-in giving `Self` disagrees at the top level and in a module's
-method (quarz#1804), and in a class method and an extension of `Date`
-with or without the receiver written.
+as it was. Where the method's class does not give `self`'s type, the
+tree does (quarz#1804): at a unit's top level `self` is its main
+class's object, and in a program's module's method it is of the
+module's type, in each copy, as the tree types an explicit `self`
+there. A value of a module's type has `Object`'s methods, with `Self`
+the module's type (`Tables.receiverEnv`), so `dup` in a module's
+method, with or without the receiver written, and on a value of a
+module's type, is in range (`corpus/self_builtin_top_level_module.qz`).
+Where neither gives it (a class method, a constant's value, a field's
+default), a built-in whose signature names `Self` on the implicit
+receiver is out of range (`targets/self_builtin_class_method.qz`,
+`self_builtin_constant.qz`). With the receiver written, a built-in
+giving `Self` in a class method disagrees (quarz#1806), as it does in
+an extension of `Date` on the implicit receiver.
 
 A built-in call does not dispatch (quarz#1803): the model's call of a
 native or generated method is that method's, whatever the receiver's
@@ -399,8 +407,8 @@ receiver (docs/01 §2) and is not tested. Targets:
 `native_overridden_explicit_self.qz`, `_receiver`, `_union`,
 `_implicit`, `_type_parameter`, `_exception`, `_module_type`, which
 all agreed before,
-and `implicit_native_overridden_body.qz` with its five siblings
-(`_block`, `_lambda`, `_rescue`, `_arm`, `_default`). The test is of
+and `implicit_native_overridden_body.qz` with its six siblings
+(`_block`, `_lambda`, `_rescue`, `_arm`, `_default`, `_module`). The test is of
 the called name on the call's own receiver only. A built-in that
 itself runs a program's method is not caught by it, of another name
 (`!=` and `===` running an overridden `==`, an exception's `to_s`

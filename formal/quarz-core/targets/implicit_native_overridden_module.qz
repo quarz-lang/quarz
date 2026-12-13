@@ -1,0 +1,18 @@
+# expect: out of range: a built-in dup on self a program's class defines
+# quarz#1804 must bring in no instance of quarz#1803's shape: `dup` on
+# the implicit receiver in a module's method, where a class below an
+# including class overrides `dup` (`self` is of the module's type: any
+# class).
+module M
+  def cp -> M = dup
+  def n -> Int = 1
+end
+class A
+  include M
+  def initialize; end
+end
+class B < A
+  override def dup -> Self = self
+end
+def f(m: M) -> Int = m.cp.n
+puts f(B.new)
