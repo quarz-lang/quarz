@@ -1,8 +1,9 @@
-# expect: agrees
-# An extension of a generic built-in class calling a `Kernel` function
-# on the implicit receiver: no receiver's view is computed for a
-# built-in class's method (the first form of quarz#1796's fix asked for
-# one and answered out of range here).
+# expect: out of range: a program's extension's method pr on a built-in class
+# A program's extension's method on a built-in class, called
+# (quarz#1810): a built-in call would stand for its body, which the
+# model does not have. (Until then this agreed, and quarz#1800 kept it
+# so: its body calls a `Kernel` function on the implicit receiver, for
+# which no receiver's view is computed.)
 extension Hash[K, V]
   def pr -> Int
     puts 1

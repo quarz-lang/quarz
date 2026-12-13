@@ -370,8 +370,7 @@ classes below, stay out of range). The view is computed only for a
 signature that reads it (a type parameter, `Self`); any other call is
 as it was. There is no
 view, as before, in a class method, a module's method, a method an
-extension gives a built-in class
-(`targets/extension_generic_builtin_kernel.qz`) and at the top level.
+extension gives a built-in class and at the top level.
 A built-in giving `Self` disagrees at the top level and in a module's
 method (quarz#1804), and in a class method and an extension of `Date`
 with or without the receiver written.
@@ -410,6 +409,18 @@ running an overridden `message`) or of the same name on another value
 type's running its fields'), nor are the other call-backs of "What a
 built-in may run of the program's" below (interpolation, `puts`,
 keys' `hash`). Those agree, as before (quarz#1811).
+
+A program's extension's method on a built-in class is out of range
+(quarz#1810): the model has an opaque class for a built-in class, its
+methods built-in calls typed by their declarations, and no body for a
+method the program adds to it. A call resolving to one is out of range
+(`targets/extension_builtin_new_name.qz`,
+`extension_generic_builtin_kernel.qz`); and so is the program, wherever
+the method is named like one of the class's chain, since the run time
+may then run it where no call names it, an interpolation's `to_s`
+(`extension_builtin_native_name.qz`, `extension_builtin_interpolated.qz`).
+The prelude's and a std module's extensions are as the class's own
+methods. Each of the four targets agreed before.
 
 - In a class no class of the program extends (a `data` type, a variant,
   any class without subclasses), `Self` is the class at its own

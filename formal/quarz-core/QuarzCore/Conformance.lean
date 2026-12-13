@@ -134,6 +134,8 @@ structure Tables where
   /-- The files of the tree's units, the program's and those of the std
   modules it loads: a method of any other file is the prelude's. -/
   unitFiles : List Nat := []
+  /-- The files of the program's own units (not a std module's). -/
+  programFiles : List Nat := []
 
 def Tables.cls (T : Tables) (id : Nat) : M Json := do
   match T.classes.find? fun c => (c.getObjValAs? Nat "id").toOption == some id with
@@ -3267,6 +3269,12 @@ partial def callMethod (T : Tables) (id : Nat) (name : String) (implicitRecv : B
     let o ← nat (← field m "owner")
     if (T.qclass o).all (· < 2) || (T.qclass o) == some arrIdx || T.excIds.contains o then
       throw s!"an extension's method {name}"
+    -- (A program's extension's method on an opaque built-in class,
+    -- quarz#1810: a built-in call would stand for its body, which the
+    -- model does not have. The prelude's and a std module's are as the
+    -- class's own.)
+    if T.builtins.contains o && (m.getObjValAs? Nat "file").toOption.any T.programFiles.contains then
+      throw s!"a program's extension's method {name} on a built-in class"
     if let some rj := (recvJ.getObjVal? "id").toOption then
       if (← T.nodeTy (← nat rj)).length > 1 then throw s!"an extension's method {name} on a union"
   -- The receiver's view of the method's owner (its parameters, `Self`).
@@ -4365,7 +4373,7 @@ def program (j : Json) : M Program := do
     (j.getObjVal? "op_targets").toOption.getD Json.null,
     (j.getObjVal? "block_results").toOption.getD Json.null, [], ← arr (← field j "extensions"), modCopies,
     (fun cid => (ownMods.find? (·.1 == cid)).bind fun (_, ms) => ms.head?.bind (copyOf · cid)),
-    builtIds, metaOf, [], [], Json.null, Json.null, #[], [], [], 0, #[], []⟩
+    builtIds, metaOf, [], [], Json.null, Json.null, #[], [], [], 0, #[], [], files⟩
   let covering ← match j.getObjVal? "covering_cases" with
     | .ok c => arr c
     | .error _ => throw "a tree without the covering cases"
@@ -4461,6 +4469,17 @@ def program (j : Json) : M Program := do
             throw s!"an extension's method {n} implementing an abstract one"
         else if (← (← arr (← field aj "method_names")).toList.anyM fun x => do pure ((← str x) == n)) then
           throw s!"an extension's method {n} named like a prelude's"
+    -- (And one on a class that is not the program's, named like a method
+    -- of that class's chain, quarz#1810: where no call names it (an
+    -- interpolation's `to_s`, a container's `inspect`), the run time
+    -- may run it in the place of the built-in one the model has.)
+    if let some tj := classes.find? fun x => (x.getObjValAs? Nat "id").toOption == some target then
+      unless files.contains (← nat (← field tj "file")) do
+        for a in ← arr (← field tj "ancestors") do
+          let some aj := classes.find? fun x => (x.getObjValAs? Nat "id").toOption == (a.getObjValAs? Nat "id").toOption
+            | continue
+          if (← (← arr (← field aj "method_names")).toList.anyM fun x => do pure ((← str x) == n)) then
+            throw s!"an extension's method {n} named like a prelude's"
   let mut overloads : List (String × List String) := []
   for m in mine do
     let n ← str (← field m "name")
