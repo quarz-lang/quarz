@@ -7954,7 +7954,23 @@ impl<'ast> Declarer<'ast> {
                             self.error(format!("no field `@{name}` for the accessor"), expr.span);
                             continue;
                         };
-                        if matches!(kind, AttrKind::Reader | AttrKind::Accessor) {
+                        // `Self` in the field's type, where an override may
+                        // narrow it (`World::has_no_subclass`): the reader
+                        // hands it out, a result (at 1, #1780); the writer
+                        // takes it in (at -1, #1767). As a written method
+                        // with that signature is asked.
+                        let overridable = !self.world.has_no_subclass(id);
+                        let reader_refused = overridable
+                            && matches!(kind, AttrKind::Reader | AttrKind::Accessor)
+                            && self.world.self_occurs_contravariantly(&field.ty, 1);
+                        if reader_refused {
+                            self.error(
+                                format!("`attr_reader :{name}`: the field's type has `Self` where the reader's result takes values in: an override's result would receive values of its parent; declare the field with a type parameter instead"),
+                                expr.span,
+                            );
+                        }
+                        if matches!(kind, AttrKind::Reader | AttrKind::Accessor) && !reader_refused
+                        {
                             self.add_synthetic(
                                 id,
                                 name.clone(),
@@ -7980,12 +7996,7 @@ impl<'ast> Declarer<'ast> {
                                 );
                                 continue;
                             }
-                            // (Its writer takes the field's type: `Self` there
-                            // only as a parameter may have it, #1767, in a
-                            // class an override may extend.)
-                            let kind = self.world.class(id).kind;
-                            if !matches!(kind, ClassKind::Data | ClassKind::Variant)
-                                && self.world.self_occurs_contravariantly(&field.ty, -1)
+                            if overridable && self.world.self_occurs_contravariantly(&field.ty, -1)
                             {
                                 self.error(
                                     format!("`attr_writer :{name}`: the field's type has `Self` where the writer takes a value in: a subclass would receive values of its parent; declare the field with a type parameter instead"),
