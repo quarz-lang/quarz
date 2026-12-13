@@ -6723,6 +6723,39 @@ fn shareable_is_promised_and_inherited() {
     );
 }
 
+/// A type parameter bounded by a class no class can extend is a value of
+/// that class, Shareable when it is (#1783): the bound is read through
+/// `World::has_no_subclass`, plus an enum, whose variants share its
+/// shareability.
+#[test]
+fn a_parameter_bounded_by_a_closed_class_is_shareable_as_it() {
+    let defs = "class Sh[T <: Shareable]\n  def initialize; end\nend\nenum E\n  variant A(n: Int)\n  variant B\nend\ndata D = (n: Int)\n";
+    let shareable = |bound: &str| format!("{defs}def f[T <: {bound}](x: T) -> Sh[T]? = nil\n");
+    // A variant: newly read as closed.
+    ok(&shareable("E::A"));
+    // As before: a `data` type, an enum, a value class, and `Integer`
+    // (closed, and also promised).
+    for bound in ["D", "E", "Int", "String", "Integer"] {
+        ok(&shareable(bound));
+    }
+    // Closed but not Shareable (`Random`, with a native `self.new`, holds
+    // a generator's state), and `Type`, which has subclasses (#1778):
+    // refused as before.
+    for bound in ["Random", "Type[Object]"] {
+        err(&shareable(bound), "must be Shareable");
+    }
+    // A variant whose field is not Shareable stays refused; its Shareable
+    // sibling is accepted, and so is a generic variant holding none of its
+    // enum's parameter.
+    let box_ = "class Box\n  var @n: Int = 0\n  def initialize; end\nend\n";
+    err(
+        &format!("{defs}{box_}enum F\n  variant A(b: Box)\nend\ndef f[T <: F::A](x: T) -> Sh[T]? = nil\n"),
+        "must be Shareable",
+    );
+    ok(&format!("{defs}{box_}enum F\n  variant A(n: Int)\n  variant B(b: Box)\nend\ndef f[T <: F::A](x: T) -> Sh[T]? = nil\n"));
+    ok(&format!("{defs}{box_}enum G[X]\n  variant A(n: Int)\n  variant B(x: X)\nend\ndef f[T <: G::A[Box]](x: T) -> Sh[T]? = nil\n"));
+}
+
 #[test]
 fn task_results_are_shareable() {
     // A task's result passes to the task that awaits it.
