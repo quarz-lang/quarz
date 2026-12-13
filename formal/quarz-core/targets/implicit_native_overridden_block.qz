@@ -1,0 +1,28 @@
+# expect: out of range: a built-in dup on self a program's class defines
+# `dup` on the implicit receiver, in a block, where a subclass
+# overrides it: the run calls the override (this prints 2), and the
+# model's built-in call would not dispatch to it. quarz#1800 gives the
+# implicit receiver a view, and must not bring this into range with it
+# (the shape of quarz#1803).
+class A
+  var @k: Int = 1
+  def initialize; end
+  def set(v: Int) -> Int
+    @k = v
+    v
+  end
+  def k -> Int = @k
+  def w(&: () -> Int) -> Int = yield
+  def show -> Int = w { c = dup; 0 }
+end
+class B < A
+  override def dup -> Self
+    set(2)
+    self
+  end
+end
+def f(a: A) -> Int
+  a.show
+  a.k
+end
+puts f(B.new)

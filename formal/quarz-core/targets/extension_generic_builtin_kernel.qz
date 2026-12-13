@@ -1,0 +1,13 @@
+# expect: agrees
+# An extension of a generic built-in class calling a `Kernel` function
+# on the implicit receiver: no receiver's view is computed for a
+# built-in class's method (the first form of quarz#1796's fix asked for
+# one and answered out of range here).
+extension Hash[K, V]
+  def pr -> Int
+    puts 1
+    2
+  end
+end
+h = {"a" => 1}
+puts h.pr
