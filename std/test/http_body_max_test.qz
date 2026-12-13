@@ -298,3 +298,33 @@ class HttpBodyMaxClientTest < Test::Case
     end
   end
 end
+
+# A body's bytes, for a host that sends it whole (#1681).
+class HttpContentToBytesTest < Test::Case
+  def bytes_of(c: HTTP::Content, max: Int = 8) -> Bytes = c.to_bytes(max_bytes: max, timeout: 1.second)
+
+  def test_to_bytes
+    assert_equal(Bytes.new, bytes_of(HTTP::Content::Empty))
+    assert_equal(b"text", bytes_of(HTTP::Content::Text.new("text")))
+    assert_equal(Bytes[0, 255], bytes_of(HTTP::Content::Binary.new(Bytes[0, 255])))
+    stream = HTTP::Content::Stream.new(->(w: HTTP::BodyWriter) {
+      w.write("ab")
+      w.write("")
+      w.flush
+      w.write(Bytes[99])
+    })
+    assert_equal(b"abc", bytes_of(stream))
+    # Exactly the limit, then past it: any body.
+    assert_equal(b"12345678", bytes_of(HTTP::Content::Text.new("12345678")))
+    assert_raise(HTTP::BodyWriter::TooLarge) { bytes_of(HTTP::Content::Text.new("123456789")); nil }
+    assert_raise(HTTP::BodyWriter::TooLarge) { bytes_of(HTTP::Content::Binary.new(b"123456789")); nil }
+    big = HTTP::Content::Stream.new(->(w: HTTP::BodyWriter) { w.write("12345"); w.write("6789") })
+    e = assert_raise(HTTP::BodyWriter::TooLarge) { bytes_of(big); nil }
+    assert_equal("the body is over 8 bytes", e.message)
+  end
+
+  def test_to_bytes_timeout
+    slow = HTTP::Content::Stream.new(->(w: HTTP::BodyWriter) { Task.sleep(1.second); w.write("late") })
+    assert_raise(Task::Timeout) { slow.to_bytes(max_bytes: 8, timeout: 20.ms); nil }
+  end
+end

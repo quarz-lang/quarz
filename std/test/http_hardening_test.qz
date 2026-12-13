@@ -441,3 +441,49 @@ class HttpRequestTimeoutTest < Test::Case
     end
   end
 end
+
+# The step HTTP::Server answers each request with, public for other
+# hosts (#1681): what a handler's call comes to, and its reports.
+class HttpHandleTest < Test::Case
+  def handled(handler: HTTP::Handler, errors: Channel[String]) -> HTTP::Server::Handled
+    report: shareable (Exception, HTTP::Server::Request?) -> Void = ->(e: Exception, r: HTTP::Server::Request?) {
+      errors.send("#{e.class.name}: #{e.message} (#{r ? r.path : "-"})")
+      nil
+    }
+    HTTP::Server.handle(handler, HTTP::Server::Request.get("/x"), on_error: report)
+  end
+
+  def test_handle
+    errors = Channel[String].new(capacity: 4)
+    ok = handled(HTTP.handler { |req| HTTP::Server::Response.text(req.path) }, errors)
+    assert_equal(200, ok.response.status)
+    assert_nil(ok.error)
+    # An HTTP::Error: its response, not a failure, not reported.
+    teapot = handled(HTTP.handler { |req| raise HTTP::Error.new(418, "short and stout") }, errors)
+    assert_equal(418, teapot.response.status)
+    assert_nil(teapot.error)
+    assert_nil(errors.try_receive)
+    # Another exception: a bare 500, the error, reported.
+    failed = handled(HTTP.handler { |req| raise ArgumentError.new("broke") }, errors)
+    assert_equal(500, failed.response.status)
+    assert_true(failed.response.body.is_a?(HTTP::Content::Empty))
+    assert_true(failed.error.is_a?(ArgumentError))
+    assert_equal("ArgumentError: broke (/x)", errors.receive)
+    # A status or a header that cannot be sent: a bare 500, reported.
+    bad = handled(HTTP.handler { |req| HTTP::Server::Response.text("x", 99) }, errors)
+    assert_equal(500, bad.response.status)
+    assert_nil(bad.error)
+    assert_equal("ArgumentError: invalid response status 99 (/x)", errors.receive)
+    field = HTTP::Headers.new([HTTP::Field.new("x-bad", "a\nb")])
+    bad = handled(HTTP.handler { |req| HTTP::Server::Response.empty(200, field) }, errors)
+    assert_equal(500, bad.response.status)
+    assert_equal("ArgumentError: invalid response header (a control character or a bad name) (/x)", errors.receive)
+  end
+
+  def test_error_response
+    assert_equal(418, HTTP::Error.new(418, "short and stout").response.status)
+    assert_equal(b"short and stout", HTTP::Error.new(418, "short and stout").response.body.to_bytes(max_bytes: 100, timeout: 1.second))
+    assert_equal(b"Forbidden", HTTP::Error.new(403).response.body.to_bytes(max_bytes: 100, timeout: 1.second))
+    assert_equal(500, HTTP::Error.new(99, "x").response.status)
+  end
+end
