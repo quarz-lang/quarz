@@ -7683,7 +7683,12 @@ fn self_occurs_only_covariantly_matrix() {
             );
         }
     }
-    for ty in ["Self?", "Array[Self]?", "Box[Self]?"] {
+    // (Nested: an `out` argument keeps an invariant one's position.)
+    err(
+        &format!("{defs}class Foo\n  @slot: Box[Cell[Self]]? = nil\n  attr_reader :slot\n  def initialize; end\nend\n"),
+        reader,
+    );
+    for ty in ["Array[Self]?", "Box[Self]?", "(() -> Self)?"] {
         ok(&format!("{defs}class Foo\n  @slot: {ty} = nil\n  attr_reader :slot\n  def initialize; end\nend\n"));
     }
     // An `@x` parameter typed from such a field takes the field's type in.
