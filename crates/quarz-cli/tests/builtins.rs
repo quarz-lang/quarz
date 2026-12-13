@@ -27,14 +27,26 @@ fn fixtures_in(dir: &str) -> Vec<PathBuf> {
 /// Fixtures run alone, after the others and on the test's own thread:
 /// they touch what is shared by the whole process (a signal's handler,
 /// the working directory), which a program running beside them on the
-/// pool would share.
-/// `the_serial_fixtures_are_the_process_wide_ones` keeps the list honest.
-const SERIAL: &[&str] = &["builtins/io.qz", "builtins/signal.qz"];
+/// pool would share, or bound their own time from above (`blocking.qz`'s
+/// two sleeps finishing within 0.5 s), which programs beside them would
+/// slow. `the_serial_fixtures_are_the_process_wide_ones` keeps the first
+/// kind complete.
+const SERIAL: &[&str] = &[
+    "builtins/blocking.qz",
+    "builtins/io.qz",
+    "builtins/signal.qz",
+];
 
-/// What a fixture writes to touch the whole process (a signal handler,
-/// a signal sent, the working directory, the environment), and so must
-/// be in `SERIAL`.
-const PROCESS_WIDE: &[&str] = &["Signal.", "Process.kill", "Dir.chdir", "ENV["];
+/// What a fixture writes to touch the whole process (a signal handler or
+/// a signal sent, the working directory, the process image), and so must
+/// be in `SERIAL`. (`ENV` is a snapshot no program writes.)
+const PROCESS_WIDE: &[&str] = &[
+    "Signal.",
+    "\"kill",
+    "Process.kill",
+    "Process.exec",
+    "Dir.chdir",
+];
 
 /// The slowest fixtures (#1799: about 80 s each in a debug build, the
 /// others well under one), started first so the pool's tail is short.
