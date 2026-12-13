@@ -1,0 +1,29 @@
+# expect: out of range: a built-in to_s a program's class defines
+# quarz#1803: `x.to_s` on a receiver of a module's type, where a class
+# including the module overrides the native (this prints 2). The classes
+# that include a module are not below it by the superclass chain, so a
+# receiver of a module's type is of any class (the review of quarz#1807:
+# it agreed with the first form of the test).
+class A
+  var @k: Int = 1
+  def initialize; end
+  def set(v: Int) -> Int
+    @k = v
+    v
+  end
+  def k -> Int = @k
+end
+module M
+  def mm -> Int = 1
+end
+class B < A
+  include M
+  override def to_s -> String
+    set(2)
+    "b"
+  end
+end
+def f(x: M) -> String = x.to_s
+b = B.new
+f(b)
+puts b.k
