@@ -53,14 +53,14 @@ jobs:
       - name: Check the standard library's docs
         run: cargo run -q --bin quarz -- doc --std --check
 
-  # The tests, in six jobs run side by side (#453, #1048, #1265):
+  # The tests, in seven jobs run side by side (#453, #1048, #1265, #1789):
   # `tests/std.rs` in two, each running its half of the test files
   # interpreted and compiled (`QUARZ_TEST_SHARD`, a file's shard a function
   # of its name), the first also the documentation's examples and the
   # guide's, the second the binary's other tests; `tests/build.rs` in
   # two, the second taking only its three fixture loops, which each
   # compile their half of the fixtures (`QUARZ_TEST_SHARD`, every fixture
-  # in exactly one shard); every other test (cargo-nextest's) in two
+  # in exactly one shard); every other test (cargo-nextest's) in three
   # partitions, the doc tests in the first.
   # The jobs share one cache (`shared-key`), saved by one of them.
   #
@@ -75,7 +75,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [std-1, std-2, build-1, build-2, rest-1, rest-2]
+        part: [std-1, std-2, build-1, build-2, rest-1, rest-2, rest-3]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -188,7 +188,7 @@ jobs:
         env:
           QUARZ_TEST_SHARD: "2/2"
         run: cargo test -p quarz-cli --test build -- --nocapture match_the_vm
-      # The rest through cargo-nextest (#456), in two partitions by test
+      # The rest through cargo-nextest (#456), in three partitions by test
       # (`hash:`, stable as tests are added): every test of every other
       # binary on one scheduler, binaries side by side, then, in the
       # first, the doc tests, which nextest does not run. Its filter
@@ -201,7 +201,7 @@ jobs:
         if: steps.changes.outputs.run == 'true' && startsWith(matrix.part, 'rest-')
         run: |
           cargo nextest run --workspace --exclude quarz-vm-jspi --no-fail-fast \
-            --partition "hash:${{ matrix.part == 'rest-1' && '1' || '2' }}/2" \
+            --partition "hash:${{ matrix.part == 'rest-1' && '1' || matrix.part == 'rest-2' && '2' || '3' }}/3" \
             -E 'not (binary_id(quarz-cli::std) | binary_id(quarz-cli::build))'
       - name: Doc tests
         if: steps.changes.outputs.run == 'true' && matrix.part == 'rest-1'
