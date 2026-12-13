@@ -131,8 +131,8 @@ structure Tables where
   /-- The `case … when` without `else` the checker took as covering their
   subject (`covering_cases`, format 12: `Output::covering_cases`). -/
   covering : Array Json := #[]
-  /-- The files of the program's units: a method of one of them is the
-  program's, any other the prelude's. -/
+  /-- The files of the tree's units, the program's and those of the std
+  modules it loads: a method of any other file is the prelude's. -/
   unitFiles : List Nat := []
 
 def Tables.cls (T : Tables) (id : Nat) : M Json := do
@@ -1428,7 +1428,8 @@ itself, nor a method of a class at or above `m`'s own, which `m` stands
 in front of (`Object`'s are a class of the model's). With `own`, not
 the prelude's method of a built-in class either (`String#==` for
 `Object#==`: it has the declaration of the one it overrides, and a
-built-in call is typed by its declaration alone); a prelude module's
+built-in call is typed by its declaration alone; a std module's
+method, written in Quarz, counts as the program's do); a prelude module's
 method asks without it, as it did. -/
 def Tables.definedByRelated (T : Tables) (m : Json) (name : String) (rcid : Option Nat)
     (own : Bool := false) : M Bool := do
@@ -1446,8 +1447,9 @@ def Tables.definedByRelated (T : Tables) (m : Json) (name : String) (rcid : Opti
 
 /-- The classes a built-in call's receiver may be a value of, for
 `definedByRelated`: each class of the receiver node's type (`nil` runs
-no program's method); `none` for a receiver of another type (a type
-parameter's, a class's object), and for an implicit one where `self`'s
+no program's method); `none` for a receiver of a module's type or of
+another type (a type parameter's, a class's object), and for an
+implicit one where `self`'s
 class is not known (`selfTy`: a module's method, a class method, the
 top level). -/
 def Tables.receiverClasses (T : Tables) (recvJ : Json) (selfTy : Option Json) : M (List (Option Nat)) := do

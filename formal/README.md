@@ -387,6 +387,10 @@ below may include it). Not the built-in method itself, nor a method of
 a class at or above its own, nor the prelude's method of a built-in
 class (`String#==` for `Object#==`: it has the declaration of the one
 it overrides, and a built-in call is typed by its declaration alone).
+A method of a std module the program loads counts as the program's
+do: with `require "decimal"`, `o == p` on two `Object`s is out of
+range by `Decimal#==`, though the program declares no class (narrower
+than needed; the reason's words "a program's class" are loose there).
 The receiver's class is each class of the receiver node's type;
 `self`'s class in an instance method of a program's class; and any
 class where it is not known (a module's type, whose including classes
@@ -398,12 +402,14 @@ receiver (docs/01 §2) and is not tested. Targets:
 all agreed before,
 and `implicit_native_overridden_body.qz` with its five siblings
 (`_block`, `_lambda`, `_rescue`, `_arm`, `_default`). The test is of
-the called name only. A built-in that itself runs a program's method
-of another name is not caught by it: `!=` and `===` running an
-overridden `==`, an exception's `to_s` running an overridden
-`message`, a container's `to_s` running its elements' `inspect`, and
-the call-backs of "What a built-in may run of the program's" below
-(interpolation, `puts`, keys' `hash`). Those agree, as before.
+the called name on the call's own receiver only. A built-in that
+itself runs a program's method is not caught by it, of another name
+(`!=` and `===` running an overridden `==`, an exception's `to_s`
+running an overridden `message`) or of the same name on another value
+(an array's `inspect`, `==`, `hash` running its elements', a `data`
+type's running its fields'), nor are the other call-backs of "What a
+built-in may run of the program's" below (interpolation, `puts`,
+keys' `hash`). Those agree, as before (quarz#1811).
 
 - In a class no class of the program extends (a `data` type, a variant,
   any class without subclasses), `Self` is the class at its own
