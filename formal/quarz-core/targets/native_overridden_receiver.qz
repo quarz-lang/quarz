@@ -1,0 +1,24 @@
+# expect: out of range: a built-in to_s a program's class defines
+# quarz#1803: `a.to_s` on a receiver typed as the superclass, where a
+# subclass overrides the native. The run calls the override (this
+# prints 2); the model's built-in call would not dispatch to it.
+class A
+  var @k: Int = 1
+  def initialize; end
+  def set(v: Int) -> Int
+    @k = v
+    v
+  end
+  def k -> Int = @k
+end
+class B < A
+  override def to_s -> String
+    set(2)
+    "b"
+  end
+end
+def f(a: A) -> Int
+  s = a.to_s
+  a.k
+end
+puts f(B.new)

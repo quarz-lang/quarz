@@ -1,0 +1,10 @@
+# expect: out of range: a built-in message a program's class defines
+# quarz#1803: an exception's `message`, which a subclass of the
+# receiver's class overrides: the run prints `f`.
+class E < StandardError
+end
+class F < E
+  override def message -> String = "f"
+end
+def f(e: E) -> String = e.message
+puts f(F.new("e"))

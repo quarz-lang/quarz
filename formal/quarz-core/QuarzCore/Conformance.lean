@@ -1416,16 +1416,61 @@ def rsub (T : Tables) (c d : Nat) : M Bool := do
     | sj => x ← nat (← field sj "id")
   pure false
 
-/-- Whether a program's class related to the class `rcid` (above it or
-below) defines a method named `name`, other than the built-in method
-`m` itself (`Object`'s are a class of the model's): a built-in call of
-`m` on a value of the class does not dispatch as Quarz does. -/
-def Tables.definedByRelated (T : Tables) (m : Json) (name : String) (rcid : Nat) : M Bool := do
+/-- Whether a built-in call of the method `m`, named `name`, on a value
+of the class `rcid` (`none`: a receiver whose class is not known, any
+class) may not dispatch as Quarz does (quarz#1803): a program's class
+related to the class (above it or below) defines a method of the name,
+or a program's module does (a class below may include it). Not `m`
+itself, nor a method of a class at or above `m`'s own, which `m` stands
+in front of (`Object`'s are a class of the model's). With `own`, not
+a built-in class's method either: the model's built-in call is that
+method's (a prelude module's method asks without it, as it did). -/
+def Tables.definedByRelated (T : Tables) (m : Json) (name : String) (rcid : Option Nat)
+    (own : Bool := false) : M Bool := do
   let mid ← nat (← field m "id")
+  let mo ← nat (← field m "owner")
   T.methods.anyM fun m' => do
+    unless (← str (← field m' "name")) == name do return false
     let o ← nat (← field m' "owner")
-    if (T.qclass o).isNone || (← nat (← field m' "id")) == mid then return false
-    pure ((← str (← field m' "name")) == name && ((← rsub T o rcid) || (← rsub T rcid o)))
+    if (T.modCopies o).isSome then return true
+    if (T.qclass o).isNone || (← nat (← field m' "id")) == mid || (← rsub T mo o) then return false
+    if own && T.builtins.contains o then return false
+    match rcid with
+    | some r => pure ((← rsub T o r) || (← rsub T r o))
+    | none => pure true
+
+/-- The classes a built-in call's receiver may be a value of, for
+`definedByRelated`: each class of the receiver node's type (`nil` runs
+no program's method); `none` for a receiver of another type (a type
+parameter's, a class's object), and for an implicit one where `self`'s
+class is not known (`selfTy`: a module's method, a class method, the
+top level). -/
+def Tables.receiverClasses (T : Tables) (recvJ : Json) (selfTy : Option Json) : M (List (Option Nat)) := do
+  match (recvJ.getObjVal? "id").toOption with
+  | none => pure [← selfTy.mapM fun sj => do nat (← field sj "id")]
+  | some rid => do
+    let classOf (tj : Json) : Option Nat :=
+      if (tj.getObjValAs? String "t").toOption == some "class" then (tj.getObjValAs? Nat "id").toOption else none
+    match T.nodeTypes.getObjVal? (toString (← nat rid)) with
+    | .ok tj =>
+      if (tj.getObjValAs? String "t").toOption == some "union" then
+        pure (((tj.getObjValAs? (Array Json) "members").toOption.getD #[]).toList.filterMap fun mj =>
+          if (mj.getObjValAs? String "t").toOption == some "nil" then none else some (classOf mj))
+      else pure [classOf tj]
+    | .error _ => pure [none]
+
+/-- A built-in call of `m` is out of range where a program's method of
+the name may run instead on its receiver (`definedByRelated`, for each
+class of `receiverClasses`). -/
+def Tables.dispatchesAsBuiltin (T : Tables) (m : Json) (name : String) (recvJ : Json) (selfTy : Option Json) :
+    M Unit := do
+  -- (A `Kernel` function is not a method of the receiver: a class's
+  -- method of its name does not run in its place, docs/01 §2.)
+  if (← nat (← field m "owner")) == T.kernelId then return
+  for rc in ← T.receiverClasses recvJ selfTy do
+    if ← T.definedByRelated m name rc (own := true) then
+      throw (if recvJ == .null then s!"a built-in {name} on self a program's class defines"
+        else s!"a built-in {name} a program's class defines")
 
 /-- The implicit receiver's view of the owner of the built-in method `m`
 (quarz#1796): the one an explicit `self` gets (`receiverEnv`), of the
@@ -3274,7 +3319,7 @@ partial def callMethod (T : Tables) (id : Nat) (name : String) (implicitRecv : B
       let o ← nat (← field m' "owner")
       if (T.qclass o).isNone then return false
       pure ((← rsub T o rcid) || (← rsub T rcid o))
-    if ← T.definedByRelated m name rcid then throw s!"a module's method {name} a program's class defines"
+    if ← T.definedByRelated m name (some rcid) then throw s!"a module's method {name} a program's class defines"
     for m' in related do
       let n' ← str (← field m' "name")
       if modNames.contains n' then
@@ -3295,10 +3340,11 @@ partial def callMethod (T : Tables) (id : Nat) (name : String) (implicitRecv : B
     -- defining the name, which a subclass's object would run instead,
     -- puts it out of range, by the test a prelude module's method has
     -- above.)
-    if implicitRecv && recvEnv.isSome then
-      if let some sj := (← read).selfTy then
-        if ← T.definedByRelated m name (← nat (← field sj "id")) then
-          throw s!"a built-in {name} on self a program's class defines"
+    -- And on any receiver (quarz#1803): each class of its type; a
+    -- receiver of another type (a type parameter's, a class's object),
+    -- or an implicit one where `self`'s class is not known (a module's
+    -- method, a class method, the top level), any class.
+    T.dispatchesAsBuiltin m name recvJ (← read).selfTy
     -- A block given to it (design §14): scoped as a block here, made a
     -- loop running it any number of times by `unblock`.
     let withBlock (env : List (Nat × Ty)) (e : Expr) : CM Expr := do
