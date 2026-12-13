@@ -148,7 +148,6 @@ impl Cache {
         if std::fs::create_dir_all(shard).is_err() {
             return;
         }
-        let aside = |p: &Path| p.with_extension(format!("tmp{}", std::process::id()));
         let put = |p: &Path, data: &[u8]| {
             let tmp = aside(p);
             if std::fs::write(&tmp, data).is_err() || std::fs::rename(&tmp, p).is_err() {
@@ -254,6 +253,17 @@ pub fn bound() -> u64 {
         .unwrap_or(BOUND)
 }
 
+/// The file `p` is written to before it is renamed to `p`: a name of
+/// its own for each write, so that two writers (two processes, or two
+/// threads of one) never write the same file, nor an object and its sum
+/// the same (#1805). Its extension starts with `tmp`, as the sweep
+/// expects. (`quarz_types::cache` has the same helper.)
+fn aside(p: &Path) -> PathBuf {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    p.with_extension(format!("tmp{}-{n}", std::process::id()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -333,6 +343,108 @@ mod tests {
         assert_eq!(held, [false, false, true, true]);
         assert!(!tmp.exists());
         assert!(!c.entry(&key_of(0)).with_extension("sum").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Each write aside has a name of its own: two of one entry, two from
+    /// two threads, and an object's and its sum's (#1805: all were
+    /// `<key>.tmp{pid}`).
+    #[test]
+    fn each_write_aside_has_a_name_of_its_own() {
+        let c = Cache::new(Path::new("/nonexistent"));
+        let object = c.entry(&key_of(1));
+        let sum = object.with_extension("sum");
+        let other = std::thread::spawn({
+            let object = object.clone();
+            move || aside(&object)
+        })
+        .join()
+        .unwrap();
+        let names = [aside(&object), aside(&object), aside(&sum), other];
+        for (i, a) in names.iter().enumerate() {
+            assert!(
+                a.extension().unwrap().to_string_lossy().starts_with("tmp"),
+                "{a:?}"
+            );
+            for b in &names[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
+    }
+
+    /// Two threads storing one key with different objects, while another
+    /// fetches it: a fetch gives one of the two objects or a miss, the
+    /// object's file never holds a sum nor the sum's an object, and no
+    /// file is left aside (#1805: the object and its sum, and two writers,
+    /// were written through one name).
+    #[test]
+    fn two_writers_of_one_key_tear_nothing() {
+        let d = dir("writers");
+        let c = Cache::new(&d);
+        let k = key_of(9);
+        let objects = [vec![b'A'; 200_000], vec![b'B'; 300_000]];
+        let done = std::sync::atomic::AtomicBool::new(false);
+        // (All three start together, so the reader reads while they write.)
+        let start = std::sync::Barrier::new(3);
+        std::thread::scope(|s| {
+            let reader = s.spawn(|| {
+                let sum = c.entry(&k).with_extension("sum");
+                start.wait();
+                while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    if let Some(b) = c.fetch(&k) {
+                        assert!(objects.contains(&b), "a torn object of {} bytes", b.len());
+                    }
+                    if let Ok(b) = std::fs::read(c.entry(&k)) {
+                        assert!(
+                            b.first().is_some_and(|x| *x == b'A' || *x == b'B'),
+                            "an object file holding {:?}",
+                            &b[..b.len().min(8)]
+                        );
+                    }
+                    if let Ok(t) = std::fs::read(&sum) {
+                        assert!(
+                            !t.is_empty() && t.iter().all(u8::is_ascii_hexdigit),
+                            "a sum file holding {:?}",
+                            &t[..t.len().min(8)]
+                        );
+                    }
+                }
+            });
+            let writers: Vec<_> = objects
+                .iter()
+                .map(|o| {
+                    let (c, k, start) = (&c, &k, &start);
+                    s.spawn(move || {
+                        start.wait();
+                        for _ in 0..100 {
+                            c.store(k, o);
+                        }
+                    })
+                })
+                .collect();
+            // (The reader stops whatever the writers did: a writer's panic
+            // is reported after it, not left to spin.)
+            let written: Vec<_> = writers.into_iter().map(|w| w.join()).collect();
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+            let read = reader.join();
+            for r in written.into_iter().chain([read]) {
+                if let Err(e) = r {
+                    std::panic::resume_unwind(e);
+                }
+            }
+        });
+        // (The last object and the last sum may be two writers': a miss,
+        // as at run time. A store alone is then fetched.)
+        c.store(&k, &objects[0]);
+        assert_eq!(c.fetch(&k).as_ref(), Some(&objects[0]));
+        let shard = c.entry(&k).parent().unwrap().to_path_buf();
+        let left: Vec<_> = std::fs::read_dir(&shard)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .filter(|n| n.to_string_lossy().contains(".tmp"))
+            .collect();
+        assert!(left.is_empty(), "left aside: {left:?}");
         let _ = std::fs::remove_dir_all(&d);
     }
 
