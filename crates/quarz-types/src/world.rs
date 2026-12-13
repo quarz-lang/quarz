@@ -8764,11 +8764,13 @@ impl World {
                         if id == self.builtin.shareable {
                             return true;
                         }
-                        // (A built-in value class, `Int`, has no
-                        // subclasses either.)
+                        // A bound no class can extend (`has_no_subclass`:
+                        // a `data` type, a variant, a value class,
+                        // `Integer`, a std class with a native `self.new`),
+                        // so a `T` there is the bound itself; or an enum,
+                        // whose variants share its shareability (#1783).
                         let closed =
-                            matches!(self.class(id).kind, ClassKind::Data | ClassKind::Enum)
-                                || self.is_value_class(id);
+                            self.class(id).kind == ClassKind::Enum || self.has_no_subclass(id);
                         if self.shareable_promise(id).is_some() || closed {
                             self.shareable_assumed.push(*p);
                             let r = self.is_shareable(&Type::Class(id, args.clone()));
