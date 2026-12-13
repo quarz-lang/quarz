@@ -1,0 +1,13 @@
+# expect: disagrees
+# forge: selfty f=Foo
+# `Self` as a parameter of a procedure a method gives (quarz#1767 (i)):
+# `-> (Self) -> String`.
+class Foo
+  def initialize; end
+  def name -> String = "foo"
+  def f -> (Foo) -> String = raise "no"
+end
+class Sub < Foo
+  def only -> String = "sub"
+end
+puts Sub.new.name

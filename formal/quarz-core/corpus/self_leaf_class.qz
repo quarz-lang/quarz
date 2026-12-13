@@ -1,0 +1,20 @@
+# `Self` in a class no class extends: the class itself.
+class Counter
+  var @n: Int
+  def initialize(@n: Int)
+  end
+  def n -> Int = @n
+  def bump -> Self
+    @n = @n + 1
+    self
+  end
+  def with_me(g: (Self) -> Int) -> Int = g.call(self)
+  def pair -> Array[Self]
+    x: Self = self
+    [x, bump]
+  end
+end
+c = Counter.new(1)
+puts c.bump.bump.n
+puts c.with_me(->(k: Counter) { k.n + 1 })
+puts c.pair.size

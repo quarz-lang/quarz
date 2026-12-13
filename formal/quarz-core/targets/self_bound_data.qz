@@ -1,0 +1,8 @@
+# expect: out of range: Self in a bound of a method's type parameter
+# `Self` in a type parameter's bound, where the checker accepts it (a
+# `data` type): not in the model's range yet (quarz#1761's rule is the
+# next target, quarz#1388).
+data Pt(x: Int)
+  def same[U <: Self](o: U) -> Int = x
+end
+puts Pt.new(1).same(Pt.new(2))

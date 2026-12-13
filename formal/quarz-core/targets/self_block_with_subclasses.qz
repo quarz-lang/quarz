@@ -1,0 +1,12 @@
+# expect: out of range: a block naming Self in a class with subclasses
+# A block whose types name `Self`, of a method a subclass has from its
+# superclass: the copies' block signatures differ, and the model's
+# override rule asks for equal ones.
+class Foo
+  def initialize; end
+  def visit(&b: (Self) -> Int) -> Int = b.call(self)
+end
+class Own < Foo
+  def n -> Int = 3
+end
+puts Own.new.visit { |o| o.n }

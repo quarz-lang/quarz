@@ -1,0 +1,17 @@
+# expect: out of range: a field typed with Self in a class with subclasses
+# forge: selfty .peer=A
+# An accessor whose signature names `Self` while its field does not, in
+# a class with a subclass: the checker derives an accessor from its
+# field, so only a forged tree has it. It agreed in the second review of
+# quarz#1791 (read as the declaring class); out of range as its field is.
+class A
+  var @peer: A?
+  attr_accessor :peer
+  def initialize
+    @peer = nil
+  end
+end
+class B < A
+end
+def f(b: B) -> A? = b.peer
+puts f(B.new).nil?

@@ -1,0 +1,20 @@
+# `Self` in a `data` type: its fields, its generated methods, its own.
+data Node(value: Int, rest: Self?)
+  def sum -> Int
+    r = rest
+    if r
+      value + r.sum
+    else
+      value
+    end
+  end
+  def push(v: Int) -> Node = Node.new(v, self)
+  def me -> Self = self
+end
+n = Node.new(1, nil).push(2).push(3)
+puts n.sum
+puts n.me.value
+r = n.rest
+if r
+  puts r.value
+end

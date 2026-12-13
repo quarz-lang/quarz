@@ -1,0 +1,15 @@
+# expect: out of range: overloads of take
+# forge: selfty take=Foo
+# `Self` as a parameter's type in a class with a subclass (the checker's
+# parameter rule): `take(v: Self)` in the tree of this program. The
+# copies take another type each, which the translator's guard on
+# overloads meets before the model's override check would refuse them.
+class Foo
+  def initialize; end
+  def name -> String = "foo"
+  def take(v: Foo) -> String = raise "no"
+end
+class Sub < Foo
+  def only -> String = "sub"
+end
+puts Sub.new.name

@@ -1,0 +1,13 @@
+# expect: agrees
+# forge: selfty @peer=Foo
+# A `var` field typed `Self?` with a generated setter, in a class no
+# class extends: the checker refuses the setter for any class a cog may
+# extend, the model reads `Self` as the class, the program being whole.
+class Foo
+  var @peer: Foo?
+  attr_accessor :peer
+  def initialize
+    @peer = nil
+  end
+end
+puts Foo.new.peer.nil?

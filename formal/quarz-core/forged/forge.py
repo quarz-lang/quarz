@@ -12,6 +12,7 @@ usage: forge.py FROM TO < tree.json > forged.json
        forge.py groups add < tree.json > forged.json
        forge.py extension CLASS < tree.json > forged.json
        forge.py opid other < tree.json > forged.json
+       forge.py selfty METHOD=CLASS|@FIELD=CLASS|.FIELD=CLASS < tree.json > forged.json
 
 Every call the checker resolved to the method named FROM is made a call
 of the method named TO: the call's recorded target and the name the node
@@ -23,6 +24,51 @@ import sys
 
 frm, to = sys.argv[1], sys.argv[2]
 tree = json.load(sys.stdin)
+if frm == "selfty":
+    # `selfty METHOD=CLASS`: in the signature (parameters, block, result)
+    # of every method named METHOD, the class CLASS without arguments is
+    # written `Self`: a signature the checker refuses where `Self` then
+    # stands other than covariantly (quarz#1767), or against a class
+    # parameter's variance (quarz#1777). `selfty @FIELD=CLASS`: the same
+    # in the type of every field named FIELD, and in its accessors';
+    # `selfty .FIELD=CLASS`: in its accessors' alone (the field as it is).
+    name, cls = to.split("=")
+    ids = [c["id"] for c in tree["classes"] if c["name"] == cls]
+    if len(ids) != 1:
+        sys.exit("forge: selfty class")
+    me = {"t": "param", "id": tree["self_param"]}
+    n = 0
+
+    def swap(x):
+        global n
+        if isinstance(x, dict):
+            if x.get("t") == "class" and x.get("id") == ids[0] and not x.get("args"):
+                n += 1
+                return dict(me)
+            return {k: swap(v) for k, v in x.items()}
+        if isinstance(x, list):
+            return [swap(v) for v in x]
+        return x
+
+    if name.startswith("@") or name.startswith("."):
+        f = name[1:]
+        for c in tree["classes"]:
+            for fl in c.get("fields", []):
+                if fl["name"] == f and name.startswith("@"):
+                    fl["type"] = swap(fl["type"])
+        for m in tree["methods"]:
+            if m.get("synth", "None") != "None" and f'"{f}"' in m["synth"]:
+                m["params"] = swap(m["params"])
+                m["ret"] = swap(m["ret"])
+    else:
+        for m in tree["methods"]:
+            if m["name"] == name:
+                for k in ("params", "block", "ret"):
+                    m[k] = swap(m[k])
+    if n == 0:
+        sys.exit("forge: selfty changed nothing")
+    json.dump(tree, sys.stdout)
+    sys.exit(0)
 if frm == "table":
     # `table swap`: the methods of each table's first two entries change
     # places (a member's value runs another member's method); `table

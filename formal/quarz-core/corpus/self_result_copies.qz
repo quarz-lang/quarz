@@ -1,0 +1,37 @@
+# `Self` in results, in a class with subclasses: each method naming
+# `Self` is written once per class that has it (design §29).
+class Shape
+  @name: String
+  def initialize(@name: String)
+  end
+  def name -> String = @name
+  def me -> Self = self
+  def twice -> Self = me.me
+  def maybe(k: Bool) -> Self? = k ? self : nil
+  def both -> Array[Self] = [self, me]
+  def label -> String = me.name
+end
+class Circle < Shape
+  def area -> Int = 3
+  override def label -> String = "circle " + me.name
+end
+class Dot < Circle
+  def tiny -> Bool = true
+end
+c = Circle.new("c")
+d = Dot.new("d")
+puts c.me.area
+puts c.twice.area
+puts d.me.tiny
+puts d.twice.area
+puts d.both.size
+puts d.both[0].tiny
+m = d.maybe(true)
+if m
+  puts m.tiny
+end
+puts Shape.new("s").me.name
+puts c.label
+puts d.label
+def through(s: Shape) -> Shape = s.twice
+puts through(d).name

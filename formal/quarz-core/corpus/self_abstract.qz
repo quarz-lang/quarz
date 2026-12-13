@@ -1,0 +1,19 @@
+# An abstract method giving `Self`, implemented below.
+abstract class Animal
+  abstract def clone_me -> Self
+  def name -> String = "animal"
+  def again -> Self = clone_me
+end
+class Dog < Animal
+  def initialize; end
+  def clone_me -> Self = self
+  def bark -> String = "woof"
+end
+class Cat < Animal
+  def initialize; end
+  def clone_me -> Self = self
+  def purr -> String = "purr"
+end
+puts Dog.new.clone_me.bark
+puts Dog.new.again.bark
+puts Cat.new.again.purr

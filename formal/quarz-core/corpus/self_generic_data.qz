@@ -1,0 +1,21 @@
+# `Self` in a covariant `data` type is the type at its own parameters
+# (quarz#1777): the cells the variance check accepts.
+class Box[out T]
+  @v: T
+  def initialize(@v: T)
+  end
+  def v -> T = @v
+end
+data D[out T](x: T)
+  def me -> Self = self
+  def all -> Array[Self] = [self]
+  def boxed -> Box[Self] = Box[Self].new(self)
+  def apply(g: (Self) -> Int) -> Int = g.call(self)
+end
+d = D[Int].new(4)
+puts d.me.x + 1
+puts d.all.size
+puts d.boxed.v.x
+puts d.apply(->(k: D[Int]) { k.x * 2 })
+def wide(o: D[Object]) -> Box[D[Object]] = o.boxed
+puts wide(d).v.x

@@ -195,13 +195,26 @@ program's class, not a built-in one. -/
 def Tables.paramClassOk (T : Tables) (cid : Nat) : Bool :=
   (T.qclass cid).any (· ≥ 2) && !T.builtins.contains cid
 
+/-- Whether a record of the tree names `Self` (the parameter of id
+`sp`), at any depth. -/
+partial def namesSelf (sp : Nat) : Json → Bool
+  | .obj kvs =>
+    ((kvs.get? "t") == some (.str "param") &&
+      ((kvs.get? "id").bind fun i => (i.getNat?).toOption) == some sp) ||
+    kvs.toList.any fun (_, v) => namesSelf sp v
+  | .arr xs => xs.any (namesSelf sp)
+  | _ => false
+
 /-- A Rust type as atoms. A user class comes with its arguments; a class
 type parameter is `.param i` (the position in its class: the body of
 another class never names it, the checker having substituted); a
 parameter a class test made (`T & C`) is the class it was narrowed to
 (a larger type than the Rust checker's, so a weaker annotation: sound);
 an extension's type parameters, a method's outside its own body
-(`Tables.methodParams`), and `Self`, are out of range. -/
+(`Tables.methodParams`), and `Self`, are out of range here: `Self` is
+read only where `Tables.selfJson` wrote the class for it, in the
+signature and the body's records of the method being written (design
+§29), never in another method's signature a call site reads. -/
 partial def Tables.tyIn (T : Tables) (env : List (Nat × Ty)) (j : Json) : M Ty := do
   match ← str (← field j "t") with
   | "nothing" => pure []
@@ -245,6 +258,9 @@ partial def Tables.tyIn (T : Tables) (env : List (Nat × Ty)) (j : Json) : M Ty 
       pure [.param i]
     | none => match T.narrowed id with
       | some bounds =>
+        -- (`Self & C`: the `C` is not the class a copy below `C` reads
+        -- `Self` as; out of range.)
+        if bounds.any (namesSelf T.selfParam) then throw "a narrowed Self type"
         -- `T & C`: the `C`.
         let cs ← bounds.toList.filterM fun b => do pure ((← str (← field b "t")) != "param")
         match cs with
@@ -283,6 +299,33 @@ partial def Tables.tyIn (T : Tables) (env : List (Nat × Ty)) (j : Json) : M Ty 
   | t => throw s!"a {t} type"
 
 def Tables.ty (T : Tables) (j : Json) : M Ty := T.tyIn [] j
+
+/-- A record of the tree with `r` written for `Self`. -/
+partial def substSelf (sp : Nat) (r : Json) : Json → Json
+  | .obj kvs =>
+    if (kvs.get? "t") == some (.str "param") &&
+        ((kvs.get? "id").bind fun i => (i.getNat?).toOption) == some sp then r
+    else Json.mkObj (kvs.toList.map fun (k, v) => (k, substSelf sp r v))
+  | .arr xs => .arr (xs.map (substSelf sp r))
+  | j => j
+
+/-- What `Self` is in a method or a field written in the model's class
+`k` (design §29): the Rust type of the class `k` is the model's class
+of, at its own parameters, when that class is the Rust class `owner` (a
+program's class) or a class below it (a copy of a method naming `Self`,
+`program`). `none` for a module's copy, a metaclass or a function's
+copy, where `Self` stays out of range. -/
+def Tables.selfJson (T : Tables) (owner k : Nat) : M (Option Json) := do
+  unless k ≥ 2 && (T.qclass owner).any (· ≥ 2) do return none
+  for c in T.classes do
+    let cid ← nat (← field c "id")
+    unless T.qclass cid == some k do continue
+    unless cid == owner || (← (← arr (← field c "ancestors")).anyM fun a => do pure ((← nat (← field a "id")) == owner)) do
+      continue
+    let args ← (← arr (← field c "type_params")).mapM fun p => do
+      pure (Json.mkObj [("t", "param"), ("id", ← field p "id")])
+    return some (Json.mkObj [("t", "class"), ("id", cid), ("args", Json.arr args)])
+  pure none
 
 /-- A generic method's own type parameters (design §27): the tables with
 them in scope, numbered after the `n` parameters of the model's class
@@ -341,6 +384,14 @@ partial def nodeIds : Json → List Nat
       | none => []) ++ kvs.toList.flatMap fun (_, v) => nodeIds v
   | .arr xs => xs.toList.flatMap nodeIds
   | _ => []
+
+/-- Whether a body names `Self`: in a node's type, a call's record, a
+block's declared result or an op-assignment's target, of any of its
+nodes. -/
+def Tables.bodyNamesSelf (T : Tables) (d : Json) : Bool :=
+  (nodeIds d).any fun i =>
+    [T.nodeTypes, T.calls, T.blockResults, T.opTargets].any fun r =>
+      ((r.getObjVal? (toString i)).toOption.map (namesSelf T.selfParam)) == some true
 
 /-- The methods a record of the tree names, at any depth (`"method": id`):
 a call's target, each entry of a union call's table. -/
@@ -3645,8 +3696,22 @@ def accessor (T : Tables) (owner : Nat) (m : Json) : M (Option Method) := do
   let synth ← str (← field m "synth")
   let name ← str (← field m "name")
   let fieldOf (pre : String) : String := String.ofList ((synth.toList.drop pre.length).dropLast.dropLast)
+  -- (`Self` in a field's type: the class itself, which no class of the
+  -- program extends, `program`.)
   -- (Other generated methods, `with` and `to_h`, are built-in calls.)
   unless synth.startsWith "Field" || synth == "DataInit" do return none
+  let m ← if !namesSelf T.selfParam m then pure m else do
+    -- (As its field's type, `program`: only where no class extends the
+    -- class. The checker derives an accessor from its field, so this
+    -- is met in a forged tree alone.)
+    let o ← nat (← field m "owner")
+    if ← T.classes.anyM (fun c => do
+        pure ((← nat (← field c "id")) != o &&
+          (← (← arr (← field c "ancestors")).anyM fun a => do pure ((← nat (← field a "id")) == o)))) then
+      throw "a field typed with Self in a class with subclasses"
+    match ← T.selfJson o owner with
+    | some r => pure (substSelf T.selfParam r m)
+    | none => pure m
   let ret ← T.ty (← field m "ret")
   if synth.startsWith "FieldGet(\"" then
     pure (some ⟨owner, name, [], ret, none, [], .field (fieldOf "FieldGet(\"") ret, none, []⟩)
@@ -3682,6 +3747,27 @@ def method (T : Tables) (owner : Nat) (m : Json) (d : Json) : M Method := do
     | some c => pure c.params.length
     | none => if generic then throw "a generic method before the model's classes" else pure 0
   let T := { T with classN := nk }
+  -- (`Self`: the class this copy is written in, design §29. A class
+  -- method's is its class's instance, below.)
+  -- (`Self` in a bound, quarz#1761: not in this stage's range.)
+  if namesSelf T.selfParam (← field m "type_params") then
+    throw "Self in a bound of a method's type parameter"
+  let selfJ ← if classSide then pure none else T.selfJson (← nat (← field m "owner")) owner
+  let (T, m) ← match selfJ with
+    | none => pure (T, m)
+    | some r =>
+      -- Written for `Self` in what is this method's alone: its
+      -- signature, and the records of its body's nodes. A signature a
+      -- call site reads (another method's, a built-in's) is not.
+      let sp := T.selfParam
+      let ids := (nodeIds d).map toString
+      let sub (rec : Json) : Json := ids.foldl (fun acc i =>
+        match acc.getObjVal? i with
+        | .ok v => if namesSelf sp v then acc.setObjVal! i (substSelf sp r v) else acc
+        | .error _ => acc) rec
+      pure ({ T with nodeTypes := sub T.nodeTypes, calls := sub T.calls,
+                     blockResults := sub T.blockResults, opTargets := sub T.opTargets },
+        substSelf sp r m)
   let (T, tparams) ← T.inMethod m nk
   if generic then
     let mo ← nat (← field m "owner")
@@ -4365,7 +4451,22 @@ def program (j : Json) : M Program := do
         | v => throw s!"a {v} type parameter"
       pure (v, bound)
     let params := pbs.map (·.1)
+    -- A field typed with `Self` (design §29): the class itself where no
+    -- class of the program extends it (a `data` type, a variant, a class
+    -- without subclasses). In a class with subclasses the field's type
+    -- is another in each, which the model's one type a field cannot say:
+    -- out of range.
+    let selfFields := (← arr (← field c "fields")).any (namesSelf T.selfParam)
+    if selfFields then
+      if ← classes.anyM (fun c' => do
+          match ← field c' "superclass" with
+          | .null => pure false
+          | sj => pure ((← nat (← field sj "id")) == cid)) then
+        throw "a field typed with Self in a class with subclasses"
+    let selfJ := Json.mkObj [("t", "class"), ("id", cid), ("args", Json.arr
+      (← (← arr (← field c "type_params")).mapM fun p => do pure (Json.mkObj [("t", "param"), ("id", ← field p "id")])))]
     let fields ← (← arr (← field c "fields")).toList.mapM fun f => do
+      let f := if selfFields then substSelf T.selfParam selfJ f else f
       let name ← str (← field f "name")
       -- Its default, by its place in `field_defaults`.
       let d := fdefs.toList.findIdx? fun e =>
@@ -4375,7 +4476,6 @@ def program (j : Json) : M Program := do
     -- A `data` type (docs/01 §4): final; its generated methods below.
     let kind ← match ← str (← field c "kind") with
       | "Data" =>
-        unless params.isEmpty do throw "a generic data type"
         pure ClassKind.data
       | "Enum" =>
         unless params.isEmpty do throw "a generic enum"
@@ -4465,7 +4565,83 @@ def program (j : Json) : M Program := do
       | none => throw "a class method"
     match qclass owner with
     | some 1 => roots.flatMapM withDefaults
-    | some k => withDefaults k
+    | some k =>
+      let own ← withDefaults k
+      -- A method naming `Self` (design §29), in a class with classes
+      -- below. It is in range only when every dispatch of it is seen to
+      -- reach a method written with `Self` the receiver's class: each
+      -- class below either has it from here, and gets a copy with `Self`
+      -- read as that class, or has in front of it one method of the name
+      -- that the checker's record (`overrides`, the override table's
+      -- rows) says takes its place; and no `super` reaches it. Anything
+      -- else is out of range. The model's override check then compares
+      -- the copies (`Program.overrides_selfCopy`).
+      -- (`Self` written as a value, `Self.new`: the object's class at run
+      -- time, whatever type the tree records for the node.)
+      let selfValue := (def_.compress.splitOn "\"names\":[\"Self\"]").length > 1
+      unless namesSelf T.selfParam m || T.bodyNamesSelf def_ || selfValue do return own
+      let below ← T.classes.toList.filterM fun c => do
+        let cid ← nat (← field c "id")
+        pure (cid != owner && (← (← arr (← field c "ancestors")).anyM fun a => do pure ((← nat (← field a "id")) == owner)))
+      if below.isEmpty then return own
+      let name ← str (← field m "name")
+      let mid ← nat (← field m "id")
+      let sub := "in a class with subclasses"
+      if selfValue then throw s!"Self as a value {sub}"
+      if ["initialize", "=="].contains name then throw s!"{name} naming Self {sub}"
+      unless (← arr (← field m "type_params")).isEmpty do throw s!"a generic method naming Self {sub}"
+      if ← (← arr (← field m "params")).anyM (fun p => do pure ((← field p "default") == .bool true)) then
+        throw s!"a method naming Self with a default, {sub}"
+      -- (The model's override rule asks for equal block signatures.)
+      if namesSelf T.selfParam (← field m "block") then throw s!"a block naming Self {sub}"
+      if T.overloads.any (·.1 == name) then throw s!"an overload naming Self {sub}"
+      if T.superTargets.contains mid then throw s!"super to a method naming Self {sub}"
+      let dc := def_.compress
+      if def_ != .null && ((dc.splitOn "\"kind\":{\"Super\"").length > 1 || (dc.splitOn "\"kind\":\"Super\"").length > 1) then
+        throw s!"super in a method naming Self {sub}"
+      if ← T.methods.anyM (fun m' => do
+          pure ((← str (← field m' "name")) == name && (← field m' "extension") != .null)) then
+        throw s!"an extension's method named like one naming Self {sub}"
+      let generic (i : Nat) : Bool := match T.ct[i]? with
+        | some c => !c.params.isEmpty
+        | none => true
+      if generic k then throw "a method naming Self inherited from or by a generic class"
+      -- The methods the checker's override table puts in this one's
+      -- place, through any number of rows.
+      let rows ← match j.getObjValAs? (Array Json) "overrides" with
+        | .ok rs => pure rs
+        | .error _ => throw "a tree without the override pairs"
+      let mut takers : List Nat := [mid]
+      for _ in [0:rows.size + 1] do
+        for r in rows do
+          if (← field r "class") == .null && (← field r "extension") == .null &&
+              takers.contains (← nat (← field r "overridden")) then
+            let by_ ← nat (← field r "by")
+            unless takers.contains by_ do takers := takers ++ [by_]
+      let mut out := own
+      for c in below do
+        let cid ← nat (← field c "id")
+        let some kd := qclass cid | throw "a method naming Self inherited by a class out of range"
+        -- The class's ancestors in front of the declaring class (itself
+        -- first): the first that has a method of the name must have just
+        -- one, a taker.
+        let anc ← (← arr (← field c "ancestors")).toList.mapM fun a => do nat (← field a "id")
+        let mut taken := false
+        for a in anc.takeWhile (· != owner) do
+          let ms ← T.methods.toList.filterM fun m' => do
+            pure ((← nat (← field m' "owner")) == a && (← str (← field m' "name")) == name &&
+              (← field m' "singleton") != .bool true)
+          match ms with
+          | [] => pure ()
+          | [m'] =>
+            if takers.contains (← nat (← field m' "id")) then taken := true
+            else throw s!"a method named like one naming Self, not its override, {sub}"
+          | _ => throw s!"a method named like one naming Self, not its override, {sub}"
+          if taken then break
+        if taken then continue
+        if generic kd then throw "a method naming Self inherited from or by a generic class"
+        out := out ++ [← method T kd m def_]
+      pure out
     | none => throw "a method of a class out of range"
   -- Each constant's initializer, checked as a method of the top level's
   -- class giving the constant's type.

@@ -1,0 +1,13 @@
+# expect: out of range: an overload naming Self in a class with subclasses
+# A subclass with another method of the name (an overload): the call
+# without arguments still runs the superclass's body on the subclass's
+# object, and nothing takes its place by the checker's override table.
+class A
+  def initialize; end
+  def me -> Self = self
+  def n -> Int = 1
+end
+class B < A
+  def me(k: Int) -> Int = k
+  def only -> Int = 9
+end

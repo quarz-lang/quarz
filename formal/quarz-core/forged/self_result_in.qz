@@ -1,0 +1,22 @@
+# expect: disagrees
+# forge: selfty sink=Foo
+# `Self` in an `in` argument of a result (quarz#1767 (ii)): `-> FnSink[Self]`.
+class Cell[T]
+  var @value: T
+  def initialize(@value: T)
+  end
+  def value -> T = @value
+end
+class FnSink[in T]
+  def initialize; end
+  def put(v: T) -> Int = 0
+end
+class Foo
+  def initialize; end
+  def name -> String = "foo"
+  def sink -> FnSink[Foo] = raise "no"
+end
+class Sub < Foo
+  def only -> String = "sub"
+end
+puts Sub.new.name

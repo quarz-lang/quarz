@@ -1,0 +1,19 @@
+# expect: out of range: Self as a value in a class with subclasses
+# `Self.new` in a method an override calls by `super`: the body runs with
+# the subclass's `self` and makes the subclass's object. Read with `Self`
+# the declaring class, the model made the superclass's (a false agreement
+# the review of quarz#1791 found: the model gave 1, the run 2).
+class A
+  def initialize; end
+  def fresh -> Self = Self.new
+  def n -> Int = 1
+end
+class B < A
+  var @seen: Int = 0
+  override def fresh -> Self
+    @seen = super.n
+    self
+  end
+  def seen -> Int = @seen
+  override def n -> Int = 2
+end

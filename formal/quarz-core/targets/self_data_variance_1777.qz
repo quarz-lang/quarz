@@ -1,0 +1,30 @@
+# expect: refused
+# quarz#1777: `Self` in a covariant `data` type escaped the variance
+# check of its parameter. The checker refuses the field and the result
+# since #1779; forged/self_data_*_variance.qz are the model's side.
+class Cell[T]
+  var @value: T
+  attr_accessor :value
+  def initialize(@value: T)
+  end
+end
+data D[out T](x: T, slot: Cell[Cell[Self]?])
+  def stash -> Cell[Self]
+    c = Cell[Self].new(self)
+    slot.value = c
+    c
+  end
+  def use(f: (T) -> Int) -> Int
+    s = slot.value
+    if s
+      f.call(s.value.x)
+    else
+      0
+    end
+  end
+end
+d = D[Int].new(1, Cell[Cell[D[Int]]?].new(nil))
+def widen(o: D[Object]) -> Cell[D[Object]] = o.stash
+c = widen(d)
+c.value = D[Object].new("str", Cell[Cell[D[Object]]?].new(nil))
+p d.use(->(i: Int) { i + 1 })

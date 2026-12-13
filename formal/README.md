@@ -128,8 +128,8 @@ arguments; a call on a value of a parameter whose bound is a union of
 classes finds each class's method (the Rust checker reports the method
 undefined), and one whose bound is `Nothing` is vacuous (no value).
 
-Not in v1 (design in `/tmp`, kept by the maintainers): array, hash, find, range and pin patterns, generic `data`
-types and `enum`s, `rescue`/`ensure` in `initialize` and in defaults
+Not in v1 (design in `/tmp`, kept by the maintainers): array, hash, find, range and pin patterns, generic
+`enum`s, `rescue`/`ensure` in `initialize` and in defaults
 (fields being set: design §12) and `retry` but at the end of a clause
 of a `begin` used as a statement, `super`
 outside `initialize` (Ruby's `super` in other methods), in a block of
@@ -344,7 +344,96 @@ a block (the model's override rule asks for equal block signatures), a
 method with type parameters of its own, `Self` in a bound (quarz#1761),
 a field typed with `Self`, and `Self` through a superclass's or a
 module's arguments. `Program.check` reads none of these definitions:
-they decide no verdict, and the translator does not write `Self` yet.
+they decide no verdict.
+
+The translator writes `Self` by copies (design §29), reading only the
+tree's resolved types, where `Self` is the parameter `self_param`, the
+checker's override pairs (`overrides`), and the model's own class table.
+`Self` is not something the translator's type reader knows: the class
+is written for it only in what belongs to the method being written (its
+own signature, and the records of its body's nodes: a node's type, a
+call's record, a block's result, an op-assignment's target) and in a
+field's type. It is never read as the caller's class in a signature a
+call site reads: a program's method's `Self` there is out of range
+(`a Self type`), and a built-in's is the receiver's type where the
+translator has the receiver's view (`o.dup`, as before), out of range
+otherwise (`tap`, `then`, a block naming `Self`).
+
+- In a class no class of the program extends (a `data` type, a variant,
+  any class without subclasses), `Self` is the class at its own
+  parameters, in its methods, its fields and their accessors (an
+  accessor naming `Self` in a class with classes below is out of
+  range, as its field is: `forged/self_accessor_with_subclasses.qz`).
+  For a
+  class with `out`/`in` parameters the model's variance check then
+  reads through it, as the checker's does since quarz#1779. The
+  program being whole, the model takes "no subclass" from its own class
+  table, so it accepts what the checker refuses for any class a cog
+  may extend: `forged/self_parameter_no_subclass.qz` (`Self` as a
+  parameter's type) and `forged/self_setter_no_subclass.qz` (a setter of
+  a `Self`-typed field) agree. The same reading holds for a class
+  whose subclasses all have a method in the declaring one's place: its
+  own copy is entered by its own objects alone, so a forged
+  `-> Cell[Self]` there agrees too.
+- In a class with classes below, a method that names `Self` (in its
+  signature, in a record of its body's nodes, or written as a value:
+  `Self.new`) is in range only when every dispatch of it is seen to
+  reach a method written with `Self` the receiver's class. Each class
+  below must either have it from the declaring class, and then gets a
+  copy with `Self` read as that class; or have, in front of the
+  declaring class among its ancestors, a method of the name (the first
+  ancestor that has one must have exactly one), which the checker's
+  override table (`overrides`, through any number of rows) says takes
+  its place. And nothing may enter the body
+  otherwise: no `super` reaches it, it has no overload and no
+  extension's method of its name. Anything else is out of range. The
+  model's override check (`Program.overrides`, in `wfMethod`) compares
+  the copies, which `Program.overrides_selfCopy` says pass it where the
+  rule holds, and each copy's body is checked again. Where `Self` stands other than covariantly the copies do not
+  pass: `forged/self_result_unmarked.qz`, `self_result_in.qz` and
+  `self_result_procedure.qz` (quarz#1767 (i), (ii)) disagree.
+- Out of range in a class with classes below, each with a target or a
+  forged tree: `Self` written as a value (`self_new_under_super.qz`,
+  `self_new_in_initialize.qz`: the run-time class, whatever type the
+  tree records; the second agreed before this stage too, the model
+  giving 1 where the run gives 2); a method `super` reaches
+  (`self_result_under_super.qz`) or that calls `super`; an overload
+  (`self_overload_below.qz`, `forged/self_result_unmarked_overload.qz`,
+  `forged/self_parameter.qz`, where the translator's older guard on
+  overloads answers first); a copy from or into a generic class
+  (`self_generic_superclass.qz`); a block naming `Self`
+  (`self_block_with_subclasses.qz`: the override rule asks for equal
+  block signatures); `initialize`, `==`, a generic method, a method
+  with a default; a class out of range below.
+- Out of range everywhere: `Self` narrowed by a class test
+  (`self_narrowed.qz`: a narrowed parameter is written as the class it
+  was narrowed to, which is not `Self` in a copy below it); `Self` in a
+  type parameter's bound
+  (quarz#1761, the next target: `self_bound_data.qz`,
+  `self_bound_1761.qz`); a block given to a method whose block names
+  `Self` (`self_block_given.qz`: the call site would read the method's
+  signature); `Self` in a module's method, a class method (but
+  `-> Self`, as before), a function, a field default, a constant, a
+  default's wrapper.
+- A field typed with `Self` in a class with subclasses is out of range
+  (decided 2026-12-13, quarz#1388: its type is another in each
+  subclass, which the model's one type a field cannot say). So
+  quarz#1767 (iii) and quarz#1780, whose programs the checker refuses
+  now, are outside the model: `targets/self_setter_1767.qz`,
+  `self_reader_1780.qz`, and the accepted form
+  `self_field_with_subclasses.qz`.
+- quarz#1777 is checked on a covariant `data` type:
+  `forged/self_data_result_variance.qz` and
+  `self_data_field_variance.qz` disagree at the variance check. Its
+  variant's half (`targets/self_variant_variance_1777.qz`, refused by
+  the checker) has no model-side test: a generic enum is out of the
+  model's range (a variant has no parameters in `Program.wfClasses`),
+  and is a later stage (decided 2026-12-13).
+- What is trusted: that a body the checker typed once, with `Self`
+  abstract, may be written once per class. The model checks each copy,
+  so a copy that is not what the checker meant is a disagreement or out
+  of range; that every way into a body is one of those ruled out above
+  is the translator's reading of the language, tested by the targets.
 
 ## What an agreement means
 
@@ -602,8 +691,10 @@ in.
   most one bound, closed and of atoms taking no arguments, and their
   superclass's arguments take no arguments; methods
   a `static` statement generated (docs/14 §5: their bodies are not in
-  the tree) and `Type[T]` types are out of range; a `data` type without
-  type parameters is in range, so is an `enum` (its variants, a
+  the tree) and `Type[T]` types are out of range; a `data` type is in
+  range (with type parameters too: `==` against one does not narrow,
+  and a pattern of one is out of range), so is an `enum` without type
+  parameters (its variants, a
   variant without data written as its value); patterns become tests and
   assignments in the translator, the model having none: `C` an
   `is_a?(C)`, `C(p, ...)` and `C(k: p, ...)` (a `data` type's or a

@@ -1,0 +1,15 @@
+# expect: refused
+# quarz#1777, the variant's half: `Self` in a variant's field escaped the
+# variance check of the enum's parameter. The checker refuses the field
+# since #1779. A generic enum is out of the model's range.
+class Cell[T]
+  var @value: T
+  attr_accessor :value
+  def initialize(@value: T)
+  end
+end
+enum E[out T]
+  variant A(x: T, slot: Cell[Cell[Self]?])
+  variant B
+end
+puts 1
