@@ -5690,10 +5690,12 @@ impl<'ast> Declarer<'ast> {
     /// M[Self]`: there `Self` is the extended class itself, which no
     /// subclass narrows.)
     fn check_self_through_ancestors(&mut self, id: ClassId) {
-        let class = self.world.class(id);
-        if matches!(class.kind, ClassKind::Data | ClassKind::Variant) {
+        // (Not in a class no subclass can have: `World::has_no_subclass`,
+        // #1771.)
+        if self.world.has_no_subclass(id) {
             return;
         }
+        let class = self.world.class(id);
         let span = class.span;
         let written: Vec<Type> = class
             .superclass
@@ -8511,20 +8513,26 @@ impl<'ast> Declarer<'ast> {
         // `Self` would (#1761, decided 2026-12-12). A `static def` is under
         // it too: one that reaches nothing compile-time-only is a run-time
         // method an `override static def` replaces (docs/14 §1). Out of
-        // the rule: a method of a class that can have no subclass (a
-        // `data` type, a variant), where no override runs (its own
-        // parameters' variance is still checked through `Self`:
-        // `check_variance`, #1777); and a bare
+        // the rule: a method of a class that can have no subclass
+        // (`World::has_no_subclass`, #1771, decided 2026-12-12: a `data`
+        // type, a variant, a built-in value class, a std class with a
+        // native `self.new` of its own; not an enum, whose variants are its
+        // subclasses), where `Self` is the class itself and no override
+        // runs (its own parameters' variance is still checked through
+        // `Self`: `check_variance`, #1777). No cog can add a subclass to
+        // one: every class declaration refuses it
+        // (`refuse_native_new_superclasses`), and `native def` is the
+        // standard library's. (Read while the class's members are
+        // declared, a std class's method before its own `native def
+        // self.new` reads "may have one": refused, the safe side; an
+        // extension's method comes after.) And a bare
         // lower bound, `U >: Self`: met at a call against the static class
         // (`Foo`), it makes `U` `Foo` or above, which is above an
         // override's narrower `Self` too. `Self` elsewhere in a lower
         // bound is refused (#1761 (C)): `U >: (Self) -> String` is met as
         // `(Foo) -> String`, and an override would hand out a
         // `(Sub) -> String` as that `U`.
-        let overridable = !matches!(
-            self.world.class(owner).kind,
-            ClassKind::Data | ClassKind::Variant
-        );
+        let overridable = !self.world.has_no_subclass(owner);
         // (Over the resolved bounds, `World::self_occurs_contravariantly`
         // at 0: an alias of `Self` too, #1765.)
         if overridable {
