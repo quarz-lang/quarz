@@ -349,8 +349,31 @@ class HttpContentToBytesTest < Test::Case
     assert_raise(HTTP::BodyWriter::TooLarge) { bytes_of(quiet); nil }
   end
 
+  # The bound between writes (#1681): from the start to the first, then
+  # from each to the next; not the whole.
   def test_to_bytes_timeout
-    slow = HTTP::Content::Stream.new(->(w: HTTP::BodyWriter) { Task.sleep(1.second); w.write("late") })
-    assert_raise(Task::Timeout) { slow.to_bytes(max_bytes: 8, timeout: 20.ms); nil }
+    # Before the first write.
+    late = HTTP::Content::Stream.new(->(w: HTTP::BodyWriter) { Task.sleep(2.seconds); w.write("late") })
+    assert_raise(Task::Timeout) { late.to_bytes(max_bytes: 8, timeout: 50.ms); nil }
+    # Between two writes.
+    stalled = HTTP::Content::Stream.new(->(w: HTTP::BodyWriter) { w.write("a"); Task.sleep(2.seconds); w.write("b") })
+    assert_raise(Task::Timeout) { stalled.to_bytes(max_bytes: 8, timeout: 50.ms); nil }
+    # After the last write, before the procedure returns.
+    lingering = HTTP::Content::Stream.new(->(w: HTTP::BodyWriter) { w.write("a"); Task.sleep(2.seconds) })
+    assert_raise(Task::Timeout) { lingering.to_bytes(max_bytes: 8, timeout: 50.ms); nil }
+    # Each gap within it, the whole well past it: done.
+    steady = HTTP::Content::Stream.new(->(w: HTTP::BodyWriter) {
+      6.times { |i| Task.sleep(100.ms); w.write(i.to_s) }
+    })
+    assert_equal(b"012345", steady.to_bytes(max_bytes: 8, timeout: 400.ms))
+  end
+
+  # The procedure's errors come out as they are, not as a timeout.
+  def test_to_bytes_procedure_raises
+    broken = HTTP::Content::Stream.new(->(w: HTTP::BodyWriter) { w.write("a"); raise ArgumentError.new("broke") })
+    e = assert_raise(ArgumentError) { broken.to_bytes(max_bytes: 8, timeout: 5.seconds); nil }
+    assert_equal("broke", e.message)
+    big = HTTP::Content::Stream.new(->(w: HTTP::BodyWriter) { w.write("123456789"); Task.sleep(5.seconds) })
+    assert_raise(HTTP::BodyWriter::TooLarge) { big.to_bytes(max_bytes: 8, timeout: 5.seconds); nil }
   end
 end

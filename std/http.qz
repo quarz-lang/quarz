@@ -968,13 +968,16 @@ module HTTP
     # Whether a write went past `max_bytes`: every later one raises too,
     # and [Content#to_bytes] raises even if the procedure rescued it.
     var @overflowed: Bool = false
+    # Told of each write, for [Content#to_bytes]'s bound between writes.
+    var @ticks: Channel[Bool]? = nil
 
     # A writer on `io`; the server makes it for a [Content::Stream] body.
     def initialize(@io: IO, @chunked: Bool, @timeout: Duration, @head: Bool = false); end
 
     # :nodoc:
     # A writer into memory, for [Content#to_bytes].
-    def initialize(*, max_bytes: Int)
+    def initialize(*, max_bytes: Int, ticks: Channel[Bool]? = nil)
+      @ticks = ticks
       @io = nil
       @chunked = false
       @timeout = 0.seconds
@@ -1007,6 +1010,9 @@ module HTTP
           raise TooLarge.new(@max_bytes)
         end
         buffer << data
+        ticks = @ticks
+        # (One pending tick says as much as several.)
+        ticks.try_send(true) if ticks
         return nil
       end
       io = @io
@@ -1054,9 +1060,12 @@ module HTTP
     variant Stream(write: shareable (BodyWriter) -> Void)
 
     # The body's bytes, for a host that sends a body whole (the
-    # `cloudflare` cog): a [Stream]'s procedure run into memory, within
-    # `timeout` for the whole of it (a write into memory does not wait);
-    # [BodyWriter::TooLarge] past `max_bytes`, for any body.
+    # `cloudflare` cog): a [Stream]'s procedure run into memory, in a task
+    # of its own, cancelled with [Task::Timeout] raised here when
+    # `timeout` passes without a write (from the start to the first, then
+    # from each to the next: what bounds each chunk on a connection, as
+    # `write_timeout`; the host bounds the whole); [BodyWriter::TooLarge]
+    # past `max_bytes`, for any body.
     def to_bytes(*, max_bytes: Int, timeout: Duration) -> Bytes
       bytes = case self
               in Empty
@@ -1066,12 +1075,32 @@ module HTTP
               in Binary(bytes:)
                 bytes
               in Stream(write:)
-                writer = BodyWriter.new(max_bytes: max_bytes)
-                Task.timeout(timeout) { write.call(writer) }
-                writer.written
+                Content.run_stream(write, max_bytes, timeout)
               end
       raise BodyWriter::TooLarge.new(max_bytes) if bytes.size > max_bytes
       bytes
+    end
+
+    # :nodoc:
+    # A Stream's procedure into memory, under [to_bytes]'s bound between
+    # writes: each write ticks `ticks`, which the procedure's end closes.
+    def self.run_stream(write: shareable (BodyWriter) -> Void, max_bytes: Int, timeout: Duration) -> Bytes
+      ticks = Channel[Bool].new(capacity: 1)
+      Task.scope do |s|
+        job = s.spawn do
+          begin
+            writer = BodyWriter.new(max_bytes: max_bytes, ticks: ticks)
+            write.call(writer)
+            writer.written
+          ensure
+            ticks.close
+          end
+        end
+        loop do
+          break if Task.timeout(timeout) { ticks.receive? }.nil?
+        end
+        job.await
+      end
     end
   end
 
