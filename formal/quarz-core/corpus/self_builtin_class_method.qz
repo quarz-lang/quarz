@@ -1,0 +1,17 @@
+# A built-in giving `Self` (`dup`) in a class method (quarz#1806):
+# `self` is the class's object, as the tree types it, with or without
+# the receiver written, and `Self` its type (the model's metaclass's).
+# In a class below, the class method below is the one that runs. (The
+# checker refuses a class method that would take `Object#dup`'s place.)
+class A
+  def initialize; end
+  def self.a -> Int = self.dup.tag
+  def self.b -> Int = dup.tag
+  def self.tag -> Int = 1
+end
+class B < A
+  override def self.tag -> Int = 2
+end
+puts B.a
+puts B.b
+puts A.dup.tag

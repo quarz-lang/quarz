@@ -1,0 +1,9 @@
+# expect: out of range: a built-in dup giving Self on self, whose type is not known
+# quarz#1804: a built-in giving `Self` on the implicit receiver in a
+# program's extension of a built-in class, where the translator has no
+# type for `self`. Out of range rather than a guess; it disagreed
+# before.
+extension Date
+  def cp -> Date = dup
+end
+puts 1

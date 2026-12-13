@@ -563,6 +563,10 @@ partial def Tables.receiverEnv (T : Tables) (rj : Json) (owner : Nat) : M (Optio
     match ← T.receiverEnv arrJ owner with
     | some env => return some (env.filter (·.1 != T.selfParam) ++ [(T.selfParam, ← T.ty rj)])
     | none => return none
+  -- (A class's object is an object: `Object`'s methods on it, `Self` the
+  -- class's object's type, the model's metaclass's, quarz#1806.)
+  if (← str (← field rj "t")) == "class_object" && owner == T.objectId then
+    return some [(T.selfParam, ← T.ty rj)]
   unless (← str (← field rj "t")) == "class" do return none
   let cid ← nat (← field rj "id")
   let c ← T.cls cid
@@ -896,8 +900,10 @@ structure Where where
   in at its own parameters (`Tables.selfJson`); in a program's module's
   method, the module's type at its own parameters; at a unit's top
   level, its main class's object (quarz#1804: the two as the tree types
-  an explicit `self` there). `none` elsewhere: a class method, a
-  built-in class's method (an extension's), a constant's value. -/
+  an explicit `self` there); in a class method of a program's class
+  without parameters, the class's object (quarz#1806, the same).
+  `none` elsewhere: a built-in class's method (an extension's), a
+  constant's value. -/
   selfTy : Option Json := none
 
 /-- Converting a body, with the locals so far. -/
@@ -3389,8 +3395,8 @@ partial def callMethod (T : Tables) (id : Nat) (name : String) (implicitRecv : B
     -- method, a class method), any class.
     T.dispatchesAsBuiltin m name recvJ (← read).selfTy
     -- (`Self` in its signature, on an implicit receiver whose type is
-    -- not known (a class method, a constant's value, an extension of a
-    -- built-in class): out of range, quarz#1804. Narrower than needed
+    -- not known (a constant's value, an extension of a built-in
+    -- class): out of range, quarz#1804. Narrower than needed
     -- where the result is used as an `Object`: typed without a view,
     -- `Self` any value, such a call agreed.)
     if implicitRecv && recvEnv.isNone && (← nat (← field m "owner")) != T.kernelId &&
@@ -3904,6 +3910,14 @@ def method (T : Tables) (owner : Nat) (m : Json) (d : Json) : M Method := do
   -- (`self` in a program's module's method: of the module's type at its
   -- own parameters, as the tree types an explicit `self` there, in
   -- each copy, quarz#1804.)
+  -- (`self` in a class method of a program's class without parameters:
+  -- the class's object, as the tree types an explicit `self` there,
+  -- quarz#1806.)
+  let classSelf : Option Json ← do
+    let o ← nat (← field m "owner")
+    if classSide && (T.metaOf o).isSome && (← arr (← field (← T.cls o) "type_params")).isEmpty then
+      pure (some (Json.mkObj [("t", "class_object"), ("id", o), ("args", Json.arr #[])]))
+    else pure none
   let moduleSelf : Option Json ← do
     let o ← nat (← field m "owner")
     if classSide || (T.modCopies o).isNone then pure none else
@@ -4022,7 +4036,7 @@ def method (T : Tables) (owner : Nat) (m : Json) (d : Json) : M Method := do
   let w : Where := ⟨T.qclass (← nat (← field m "owner")) == some 1, init, some (← nat (← field m "owner")), none, none, [], bproc, [], [], true, false, false, false, false, classSide, [],
     -- (A program's class only: an extension's method of a built-in class
     -- keeps no view, as before.)
-    if T.builtins.contains (← nat (← field m "owner")) then none else selfJ <|> moduleSelf⟩
+    if T.builtins.contains (← nat (← field m "owner")) then none else selfJ <|> moduleSelf <|> classSelf⟩
   -- (An abstract method, `d` null: what the run time does when a call
   -- reaches it, raise a `NotImplementedError`.)
   let (bd, ls) ← if d == .null then do
@@ -4507,6 +4521,13 @@ def program (j : Json) : M Program := do
             throw s!"an extension's method {n} implementing an abstract one"
         else if (← (← arr (← field aj "method_names")).toList.anyM fun x => do pure ((← str x) == n)) then
           throw s!"an extension's method {n} named like a prelude's"
+    -- (One on an opaque built-in class with a parameter default,
+    -- quarz#1806: the default's method, which the model would have on
+    -- the opaque class, calls the method by its name, as no call of a
+    -- built-in class's method is written, quarz#1810.)
+    if T.builtins.contains target && (← (← arr (← field m "params")).toList.anyM fun q => do
+        pure ((← field q "default") == .bool true)) then
+      throw s!"a program's extension's method {n} on a built-in class, with a default"
     -- (And one on a class that is not the program's, named like a method
     -- of that class's chain, quarz#1810: where no call names it (an
     -- interpolation's `to_s`, a container's `inspect`), the run time

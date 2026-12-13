@@ -376,14 +376,17 @@ there. A value of a module's type has `Object`'s methods, with `Self`
 the module's type (`Tables.receiverEnv`), so `dup` in a module's
 method, with or without the receiver written, and on a value of a
 module's type, is in range (`corpus/self_builtin_top_level_module.qz`).
-Where neither gives it (a class method, a constant's value, an
-extension of a built-in class), a built-in whose signature names `Self`
-on the implicit receiver is out of range
-(`targets/self_builtin_class_method.qz`, `self_builtin_constant.qz`):
+In a class method of a program's class without parameters, `self` is
+the class's object, again as the tree types it, and a class's object
+has `Object`'s methods with `Self` its type, the model's metaclass's
+(quarz#1806: `corpus/self_builtin_class_method.qz`, with and without
+the receiver written, and `A.dup`). Where nothing gives it (a
+constant's value, an extension of a built-in class), a built-in whose
+signature names `Self` on the implicit receiver is out of range
+(`targets/self_builtin_constant.qz`, `self_builtin_extension.qz`):
 narrower than needed where the result is used as an `Object` (typed
-without a view, `Self` any value, `def self.a -> Object = dup`
-agreed). With the receiver written, a built-in giving `Self` in a
-class method disagrees (quarz#1806).
+without a view, `Self` any value, `extension Date; def cp -> Object =
+dup` agreed).
 
 A built-in call does not dispatch (quarz#1803): the model's call of a
 native or generated method is that method's, whatever the receiver's
@@ -437,7 +440,8 @@ where no call names it, an interpolation's `to_s`
 (`extension_builtin_native_name.qz`, `extension_builtin_interpolated.qz`).
 A program that only declares such a method, of a new name, agrees:
 its body is checked and nothing runs it; with a parameter default it
-disagrees (quarz#1806). The prelude's and a std module's extensions
+is out of range, called or not (quarz#1806: the default's method calls
+it by its name; `targets/extension_builtin_default.qz`). The prelude's and a std module's extensions
 are as the class's own methods; which unit is a std module's is by its
 name (`<std:...>`), as in the checker. The first four targets agreed
 before.
