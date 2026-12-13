@@ -7635,7 +7635,24 @@ fn self_occurs_only_covariantly_matrix() {
         bound,
     );
     // The result is under the rule only where an override may run: a
-    // `data` type's and a variant's methods are out, a module's in.
+    // `data` type's and a variant's methods are out, a module's in; so
+    // is a class no subclass can have (`World::has_no_subclass`, #1771:
+    // `Random`, with a native `self.new`), its bounds too. An enum's
+    // `Self` may be a variant: in. (A parameter stays under it
+    // everywhere, as before #1761.)
+    ok(&format!("{defs}extension Random\n  def f -> Cell[Self]? = nil\n  def g -> FnSink[Self]? = nil\n  def h[U <: Self](u: U) -> Int = 0\n  def k[A <: Type[Self]](a: A) -> Int = 0\nend\n"));
+    err(
+        &format!("{defs}enum E\n  variant A(n: Int)\n  def f -> Cell[Self]? = nil\nend\n"),
+        result,
+    );
+    err(
+        &format!("{defs}enum E\n  variant A(n: Int)\n  def h[U <: Self](u: U) -> Int = 0\nend\n"),
+        bound,
+    );
+    err(
+        &format!("{defs}extension Random\n  def p(v: Cell[Self]) -> Int = 0\nend\n"),
+        param,
+    );
     ok(&format!(
         "{defs}data D(n: Int)\n  def f -> Cell[Self] = Cell[Self].new\nend\n"
     ));
@@ -7758,16 +7775,10 @@ fn self_in_a_class_without_subclasses_is_checked_for_variance() {
     }
     // An extension's method is not the class's own: its `T` is bound per
     // call, like a generic function's.
-    for target in ["Array[T]", "Set[T]", "Hash[K, T]", "Task[T]"] {
-        // (Refused by the result rule until #1776 exempts these classes:
-        // the variance check adds nothing to it.)
-        let errors = diagnostics(&format!(
+    for target in ["Array[T]", "Set[T]", "Hash[K, T]", "Task[T <: Shareable]"] {
+        ok(&format!(
             "{defs}extension {target}\n  def stash -> Cell[Self]? = nil\nend\n"
         ));
-        assert!(
-            !errors.iter().any(|e| e.contains("appears in")),
-            "{errors:?}"
-        );
     }
     // An enum's variant has no subclass either (#1777's review): its
     // fields are read so. The message says where `T` came from.
@@ -12127,9 +12138,11 @@ fn a_written_type_meets_the_bounds_through_its_parameters() {
     ok("data D(n: Int)\n  include Comparable[D]\n  def <=>(o: D) -> Int = n <=> o.n\n  def r -> Range[Self]? = nil\nend");
     // A class with a native `self.new` of its own has no subclass either
     // (#1620, #1631): `Self` in it is the class itself.
+    ok("module Ord\n  extension Random\n    include Comparable[Random]\n    def <=>(o: Random) -> Int = 0\n    def r -> Range[Self]? = nil\n  end\nend");
+    // (In a body too.)
     ok("module Ord\n  extension Random\n    include Comparable[Random]\n    def <=>(o: Random) -> Int = 0\n    def r -> Int\n      x: Range[Self]? = nil\n      0\n    end\n  end\nend");
     err(
-        "class Sh[T <: Shareable]\nend\nextension Random\n  def s -> Int\n    x: Sh[Self]? = nil\n    0\n  end\nend",
+        "class Sh[T <: Shareable]\nend\nextension Random\n  def s -> Sh[Self]? = nil\nend",
         "type argument Random for `T` of `Sh` must be Shareable",
     );
     // (`Self.new` on it is refused as before: it is not built with `new`.)
