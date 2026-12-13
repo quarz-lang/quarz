@@ -8878,11 +8878,13 @@ impl World {
     /// `self.new` of its own, which `Declarer::refuse_native_new_superclasses`
     /// refuses to inherit from, #1620, #1631): there `Self` is the class
     /// itself (docs/01 §3). (Not an enum: its variants are its
-    /// subclasses.) Read once the class members are declared: before,
+    /// subclasses. Nor `Type`, a value class by its representation, which
+    /// the prelude's `Cog` and `Meta::ClassDef` subclass, #1778.) Read
+    /// once the class members are declared: before,
     /// `declares_native_new` does not see the `self.new`.
     pub fn has_no_subclass(&self, id: ClassId) -> bool {
         matches!(self.class(id).kind, ClassKind::Data | ClassKind::Variant)
-            || self.is_value_class(id)
+            || (self.is_value_class(id) && id != self.builtin.class_)
             || id == self.builtin.integer
             || self.declares_native_new(id)
     }
