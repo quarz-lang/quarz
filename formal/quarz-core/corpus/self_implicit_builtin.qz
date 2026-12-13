@@ -17,6 +17,38 @@ end
 class B < A
   override def n -> Int = 2
 end
+# In a block, a lambda, a `rescue` clause, a `case/in` arm and a
+# parameter's default, `self` is the method's too.
+class S
+  def initialize; end
+  def n -> Int = 1
+  def with_one(&: (Int) -> Int) -> Int = yield(1)
+  def blk -> Int = with_one { |i| dup.n + i }
+  def lam -> Int
+    f = -> { dup.n }
+    f.call
+  end
+  def res -> Int
+    begin
+      raise "x"
+    rescue StandardError => e
+      dup.n
+    end
+  end
+  def arm(x: Int | String) -> Int
+    case x
+    in Int then dup.n
+    in String then 0
+    end
+  end
+  def dflt(x: S = dup) -> Int = x.n
+end
 puts Box.new(3).copy.v
 puts A.new.copy.n
 puts B.new.same.n
+s = S.new
+puts s.blk
+puts s.lam
+puts s.res
+puts s.arm(1)
+puts s.dflt

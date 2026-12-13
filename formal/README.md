@@ -361,9 +361,13 @@ otherwise (`tap`, `then`, a block naming `Self`). The implicit receiver
 of a built-in call in an instance method of a program's class has the
 view an explicit `self` gets (quarz#1796), of the class the method is
 written in at its own parameters (the tree has no node for it to type):
-`def copy -> A = dup` reads as `self.dup` does
-(`corpus/self_implicit_builtin.qz`). Not in a block or a lambda, a
-module's method or a class method, which stay as they were.
+`def copy -> A = dup` reads as `self.dup` does, in a block, a lambda, a
+`rescue` clause, a `case/in` arm and a parameter's default too
+(`corpus/self_implicit_builtin.qz`). It has no view, as before, in a
+class method, a module's method, a method an extension gives a
+built-in class (`targets/extension_generic_builtin_kernel.qz`), a
+field's default and at the top level: a built-in giving `Self` there
+disagrees (quarz#1804).
 
 - In a class no class of the program extends (a `data` type, a variant,
   any class without subclasses), `Self` is the class at its own

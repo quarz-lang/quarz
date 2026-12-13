@@ -884,7 +884,9 @@ structure Where where
   /-- The Rust type of `self` in an instance method of a program's
   class (`Tables.selfJson`: the class the method is written in, at its
   own parameters), for a built-in call on the implicit receiver: the
-  tree has no node for it to give a type to. `none` elsewhere. -/
+  tree has no node for it to give a type to. `none` elsewhere: a class
+  method, a module's method, a built-in class's (an extension's), a
+  function, the top level, a field's default. -/
   selfTy : Option Json := none
 
 /-- Converting a body, with the locals so far. -/
@@ -3188,11 +3190,12 @@ partial def callMethod (T : Tables) (id : Nat) (name : String) (implicitRecv : B
   -- The receiver's view of the method's owner (its parameters, `Self`).
   let recvEnv : Option (List (Nat × Ty)) ← match (recvJ.getObjVal? "id").toOption with
     -- (The implicit receiver, `self`: the view an explicit `self` gets,
-    -- of the type `self` has in the method, quarz#1796. Not in a block
-    -- or a lambda, whose `self` may be another.)
+    -- of the type `self` has in the method, quarz#1796. In a block or
+    -- a lambda too: `self` is the method's there, a block with a
+    -- receiver of its own being out of range.)
     | none => do
       match (← read).selfTy with
-      | some sj => if (← read).inner then pure none else T.receiverEnv sj (← nat (← field m "owner"))
+      | some sj => T.receiverEnv sj (← nat (← field m "owner"))
       | none => pure none
     | some rid => do
       match T.nodeTypes.getObjVal? (toString (← nat rid)) with
@@ -3879,7 +3882,10 @@ def method (T : Tables) (owner : Nat) (m : Json) (d : Json) : M Method := do
         | .null => pure 0
         | t => pure (← T.tyClass t).1
     pure (some (params, sup))
-  let w : Where := ⟨T.qclass (← nat (← field m "owner")) == some 1, init, some (← nat (← field m "owner")), none, none, [], bproc, [], [], true, false, false, false, false, classSide, [], selfJ⟩
+  let w : Where := ⟨T.qclass (← nat (← field m "owner")) == some 1, init, some (← nat (← field m "owner")), none, none, [], bproc, [], [], true, false, false, false, false, classSide, [],
+    -- (A program's class only: an extension's method of a built-in class
+    -- keeps no view, as before.)
+    if T.builtins.contains (← nat (← field m "owner")) then none else selfJ⟩
   -- (An abstract method, `d` null: what the run time does when a call
   -- reaches it, raise a `NotImplementedError`.)
   let (bd, ls) ← if d == .null then do
@@ -3941,8 +3947,11 @@ def defaultWrappers (T : Tables) (owner : Nat) (m : Json) (d : Json) : M (List M
   let ret ← T.ty (← field m "ret")
   let dps := (← arr (← field (← field d "params") "list")).toList
   let rcls ← nat (← field m "owner")
+  -- (As `method`: a default is evaluated in the method's class.)
+  let selfJ ← if (← field m "singleton") == .bool true || T.builtins.contains rcls then pure none
+    else T.selfJson rcls owner
   let w : Where := ⟨T.qclass rcls == some 1, none, some rcls, none, none, [], none, [], [], false, false, false, false,
-    false, (← field m "singleton") == .bool true, [], none⟩
+    false, (← field m "singleton") == .bool true, [], selfJ⟩
   -- (A prefix of the parameters given, `name@d<j>`; a set, by keyword,
   -- `name@k<i_..>`.)
   let sets : List (String × List Nat) :=
