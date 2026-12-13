@@ -1416,6 +1416,29 @@ def rsub (T : Tables) (c d : Nat) : M Bool := do
     | sj => x ← nat (← field sj "id")
   pure false
 
+/-- Whether a program's class related to the class `rcid` (above it or
+below) defines a method named `name`, other than the built-in method
+`m` itself (`Object`'s are a class of the model's): a built-in call of
+`m` on a value of the class does not dispatch as Quarz does. -/
+def Tables.definedByRelated (T : Tables) (m : Json) (name : String) (rcid : Nat) : M Bool := do
+  let mid ← nat (← field m "id")
+  T.methods.anyM fun m' => do
+    let o ← nat (← field m' "owner")
+    if (T.qclass o).isNone || (← nat (← field m' "id")) == mid then return false
+    pure ((← str (← field m' "name")) == name && ((← rsub T o rcid) || (← rsub T rcid o)))
+
+/-- The implicit receiver's view of the owner of the built-in method `m`
+(quarz#1796): the one an explicit `self` gets (`receiverEnv`), of the
+type `sj` that `self` has in the method (`Where.selfTy`). Only for a
+signature that reads the view (a type parameter, `Self`): any other
+call is as it was, without one. -/
+def Tables.implicitView (T : Tables) (selfTy : Option Json) (m : Json) :
+    M (Option (List (Nat × Ty))) := do
+  let some sj := selfTy | return none
+  let sig := Json.arr #[← field m "params", ← field m "ret", ← field m "block"]
+  if (sig.compress.splitOn "\"t\":\"param\"").length ≤ 1 then return none
+  T.receiverEnv sj (← nat (← field m "owner"))
+
 /-- Whether `d` is in `c`'s linearization (a superclass, or a module it
 includes, by Rust ids). -/
 def Tables.inChain (T : Tables) (c d : Nat) : M Bool := do
@@ -3193,10 +3216,9 @@ partial def callMethod (T : Tables) (id : Nat) (name : String) (implicitRecv : B
     -- of the type `self` has in the method, quarz#1796. In a block or
     -- a lambda too: `self` is the method's there, a block with a
     -- receiver of its own being out of range.)
-    | none => do
-      match (← read).selfTy with
-      | some sj => T.receiverEnv sj (← nat (← field m "owner"))
-      | none => pure none
+    -- Only for a signature that reads the view (a type parameter, `Self`):
+    -- any other call is as it was.
+    | none => T.implicitView (← read).selfTy m
     | some rid => do
       match T.nodeTypes.getObjVal? (toString (← nat rid)) with
       | .ok rj => T.receiverEnv (← T.arrayView rj) (← nat (← field m "owner"))
@@ -3252,9 +3274,9 @@ partial def callMethod (T : Tables) (id : Nat) (name : String) (implicitRecv : B
       let o ← nat (← field m' "owner")
       if (T.qclass o).isNone then return false
       pure ((← rsub T o rcid) || (← rsub T rcid o))
+    if ← T.definedByRelated m name rcid then throw s!"a module's method {name} a program's class defines"
     for m' in related do
       let n' ← str (← field m' "name")
-      if n' == name then throw s!"a module's method {name} a program's class defines"
       if modNames.contains n' then
         let ok ← try T.matchesModule owner m' catch _ => pure false
         unless ok do throw s!"a module's method {name}: a program's {n'} of another signature than its module's"
@@ -3268,6 +3290,15 @@ partial def callMethod (T : Tables) (id : Nat) (name : String) (implicitRecv : B
     -- A built-in method: its declared types. On the implicit receiver,
     -- it takes `self` (it may read its fields), but a `Kernel`
     -- function.
+    -- (With the implicit receiver's view, quarz#1796: a built-in call
+    -- does not dispatch, so a program's class related to `self`'s
+    -- defining the name, which a subclass's object would run instead,
+    -- puts it out of range, by the test a prelude module's method has
+    -- above.)
+    if implicitRecv && recvEnv.isSome then
+      if let some sj := (← read).selfTy then
+        if ← T.definedByRelated m name (← nat (← field sj "id")) then
+          throw s!"a built-in {name} on self a program's class defines"
     -- A block given to it (design §14): scoped as a block here, made a
     -- loop running it any number of times by `unblock`.
     let withBlock (env : List (Nat × Ty)) (e : Expr) : CM Expr := do

@@ -363,11 +363,23 @@ view an explicit `self` gets (quarz#1796), of the class the method is
 written in at its own parameters (the tree has no node for it to type):
 `def copy -> A = dup` reads as `self.dup` does, in a block, a lambda, a
 `rescue` clause, a `case/in` arm and a parameter's default too
-(`corpus/self_implicit_builtin.qz`). It has no view, as before, in a
-class method, a module's method, a method an extension gives a
-built-in class (`targets/extension_generic_builtin_kernel.qz`), a
-field's default and at the top level: a built-in giving `Self` there
-disagrees (quarz#1804).
+(`corpus/self_implicit_builtin.qz`; an extension's method of a
+program's class and a default's wrapper are such methods; a lambda in a
+default, and a default of a method naming `Self` in a class with
+classes below, stay out of range). The view is computed only for a
+signature that reads it (a type parameter, `Self`); any other call is
+as it was. And with the view, a built-in call not dispatching, a
+program's class related to `self`'s (above or below) defining the
+name is out of range, by the test a prelude module's method has:
+`targets/implicit_native_overridden_body.qz` and its five siblings
+(`_block`, `_lambda`, `_rescue`, `_arm`, `_default`), so that the view
+brings no instance of quarz#1803's shape into range. There is no
+view, as before, in a class method, a module's method, a method an
+extension gives a built-in class
+(`targets/extension_generic_builtin_kernel.qz`) and at the top level.
+A built-in giving `Self` disagrees at the top level and in a module's
+method (quarz#1804), and in a class method and an extension of `Date`
+with or without the receiver written.
 
 - In a class no class of the program extends (a `data` type, a variant,
   any class without subclasses), `Self` is the class at its own
