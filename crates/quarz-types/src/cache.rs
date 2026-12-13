@@ -675,6 +675,26 @@ mod tests {
         }
     }
 
+    /// Each write aside has a name of its own, from one thread or two
+    /// (#1805: both were `<entry>.tmp{pid}`), which `sweep` still takes
+    /// for a file left aside.
+    #[test]
+    fn each_write_aside_has_a_name_of_its_own() {
+        let p = std::path::PathBuf::from("/nonexistent/0123456789abcdef.bin");
+        let q = p.clone();
+        let other = std::thread::spawn(move || super::aside(&q)).join().unwrap();
+        let names = [super::aside(&p), super::aside(&p), other];
+        for (i, a) in names.iter().enumerate() {
+            assert!(
+                a.extension().unwrap().to_string_lossy().starts_with("tmp"),
+                "{a:?}"
+            );
+            for b in &names[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
+    }
+
     /// Two threads writing one entry, while another reads it: a read
     /// gives one of the two whole, and no file is left aside (#1805: the
     /// file aside was named after the process alone, so two threads of
@@ -687,8 +707,11 @@ mod tests {
         let p = d.join("entry.bin");
         let bodies = [vec![b'A'; 200_000], vec![b'B'; 300_000]];
         let done = std::sync::atomic::AtomicBool::new(false);
+        // (All three start together, so the reader reads while they write.)
+        let start = std::sync::Barrier::new(3);
         std::thread::scope(|s| {
             let reader = s.spawn(|| {
+                start.wait();
                 while !done.load(std::sync::atomic::Ordering::Relaxed) {
                     if let Ok(b) = std::fs::read(&p) {
                         assert!(bodies.contains(&b), "a torn entry of {} bytes", b.len());
@@ -698,8 +721,9 @@ mod tests {
             let writers: Vec<_> = bodies
                 .iter()
                 .map(|b| {
-                    let p = &p;
+                    let (p, start) = (&p, &start);
                     s.spawn(move || {
+                        start.wait();
                         for _ in 0..100 {
                             assert!(super::write_aside(p, b));
                         }

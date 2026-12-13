@@ -346,6 +346,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// Each write aside has a name of its own: two of one entry, two from
+    /// two threads, and an object's and its sum's (#1805: all were
+    /// `<key>.tmp{pid}`).
+    #[test]
+    fn each_write_aside_has_a_name_of_its_own() {
+        let c = Cache::new(Path::new("/nonexistent"));
+        let object = c.entry(&key_of(1));
+        let sum = object.with_extension("sum");
+        let other = std::thread::spawn({
+            let object = object.clone();
+            move || aside(&object)
+        })
+        .join()
+        .unwrap();
+        let names = [aside(&object), aside(&object), aside(&sum), other];
+        for (i, a) in names.iter().enumerate() {
+            assert!(
+                a.extension().unwrap().to_string_lossy().starts_with("tmp"),
+                "{a:?}"
+            );
+            for b in &names[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
+    }
+
     /// Two threads storing one key with different objects, while another
     /// fetches it: a fetch gives one of the two objects or a miss, the
     /// object's file never holds a sum nor the sum's an object, and no
@@ -358,9 +384,12 @@ mod tests {
         let k = key_of(9);
         let objects = [vec![b'A'; 200_000], vec![b'B'; 300_000]];
         let done = std::sync::atomic::AtomicBool::new(false);
+        // (All three start together, so the reader reads while they write.)
+        let start = std::sync::Barrier::new(3);
         std::thread::scope(|s| {
             let reader = s.spawn(|| {
                 let sum = c.entry(&k).with_extension("sum");
+                start.wait();
                 while !done.load(std::sync::atomic::Ordering::Relaxed) {
                     if let Some(b) = c.fetch(&k) {
                         assert!(objects.contains(&b), "a torn object of {} bytes", b.len());
@@ -384,8 +413,9 @@ mod tests {
             let writers: Vec<_> = objects
                 .iter()
                 .map(|o| {
-                    let (c, k) = (&c, &k);
+                    let (c, k, start) = (&c, &k, &start);
                     s.spawn(move || {
+                        start.wait();
                         for _ in 0..100 {
                             c.store(k, o);
                         }
@@ -403,7 +433,10 @@ mod tests {
                 }
             }
         });
-        assert!(objects.contains(&c.fetch(&k).expect("the last store's object")));
+        // (The last object and the last sum may be two writers': a miss,
+        // as at run time. A store alone is then fetched.)
+        c.store(&k, &objects[0]);
+        assert_eq!(c.fetch(&k).as_ref(), Some(&objects[0]));
         let shard = c.entry(&k).parent().unwrap().to_path_buf();
         let left: Vec<_> = std::fs::read_dir(&shard)
             .unwrap()
