@@ -477,6 +477,7 @@ class HttpHandleTest < Test::Case
     field = HTTP::Headers.new([HTTP::Field.new("x-bad", "a\nb")])
     bad = handled(HTTP.handler { |req| HTTP::Server::Response.empty(200, field) }, errors)
     assert_equal(500, bad.response.status)
+    assert_nil(bad.error)
     assert_equal("ArgumentError: invalid response header (a control character or a bad name) (/x)", errors.receive)
   end
 

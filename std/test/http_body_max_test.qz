@@ -316,11 +316,37 @@ class HttpContentToBytesTest < Test::Case
     assert_equal(b"abc", bytes_of(stream))
     # Exactly the limit, then past it: any body.
     assert_equal(b"12345678", bytes_of(HTTP::Content::Text.new("12345678")))
+    assert_equal(b"12345678", bytes_of(HTTP::Content::Binary.new(b"12345678")))
+    exact = HTTP::Content::Stream.new(->(w: HTTP::BodyWriter) { w.write("1234"); w.write("5678") })
+    assert_equal(b"12345678", bytes_of(exact))
     assert_raise(HTTP::BodyWriter::TooLarge) { bytes_of(HTTP::Content::Text.new("123456789")); nil }
     assert_raise(HTTP::BodyWriter::TooLarge) { bytes_of(HTTP::Content::Binary.new(b"123456789")); nil }
     big = HTTP::Content::Stream.new(->(w: HTTP::BodyWriter) { w.write("12345"); w.write("6789") })
     e = assert_raise(HTTP::BodyWriter::TooLarge) { bytes_of(big); nil }
     assert_equal("the body is over 8 bytes", e.message)
+  end
+
+  def test_to_bytes_overflow_rescued
+    # A procedure that rescues the overflow and writes on: still
+    # TooLarge, never a spliced body.
+    spliced = HTTP::Content::Stream.new(->(w: HTTP::BodyWriter) {
+      w.write("12345")
+      begin
+        w.write("6789")
+      rescue HTTP::BodyWriter::TooLarge
+        nil
+      end
+      w.write("ab")
+    })
+    assert_raise(HTTP::BodyWriter::TooLarge) { bytes_of(spliced); nil }
+    quiet = HTTP::Content::Stream.new(->(w: HTTP::BodyWriter) {
+      begin
+        w.write("123456789")
+      rescue HTTP::BodyWriter::TooLarge
+        nil
+      end
+    })
+    assert_raise(HTTP::BodyWriter::TooLarge) { bytes_of(quiet); nil }
   end
 
   def test_to_bytes_timeout

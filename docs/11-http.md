@@ -162,7 +162,7 @@ end
 
 The server adds what the body implies: `Content-Length` for `Text`, `Binary` and `Empty`, `Transfer-Encoding: chunked` for `Stream` (to an HTTP/1.0 client, a `Stream` body is sent unframed and the connection closed), and `Date`. The framing is the server's: a handler's `Transfer-Encoding` is dropped, and its `Content-Length` kept only for a `HEAD` request or a `304` response (where it says what the `GET`/`200` would send). A `204` response carries neither and no body; a `HEAD` request and a `304` response get no body (a `Stream` procedure is not run then), and a `304` gets no `Content-Length` of its own. A handler's status must be a final one, 200 to 599: anything else is answered `500` (interim responses would desynchronize the connection). A `Stream` procedure runs on the connection's task after the headers are sent, so it may take as long as the client stays (server-sent events); `write_timeout` applies to each chunk.
 
-`Content#to_bytes(max_bytes:, timeout:)` gives a body whole, for a host that cannot send one chunk by chunk (the `cloudflare` cog, #1681): `Text` and `Binary` as their bytes, a `Stream`'s procedure run into memory, within `timeout` for the whole of it (a write into memory does not wait, so the timeout bounds what the procedure itself waits on). Past `max_bytes`, for any body, it raises `BodyWriter::TooLarge`.
+`Content#to_bytes(max_bytes:, timeout:)` gives a body whole, for a host that cannot send one chunk by chunk (the `cloudflare` cog, #1681): `Text` and `Binary` as their bytes, a `Stream`'s procedure run into memory, within `timeout` for the whole of it (a write into memory does not wait, so the timeout bounds what the procedure itself waits on). Past `max_bytes`, for any body, it raises `BodyWriter::TooLarge`, even when the procedure rescued it from a write: the writer remembers it.
 
 ## 5. The Server
 
@@ -192,8 +192,9 @@ module HTTP
     # The step 2 below takes for each request, for a host that serves a Handler otherwise (the `cloudflare` cog):
     def self.handle(handler: Handler, req: Request, *, on_error: (shareable (Exception, Request?) -> Void)? = nil,
                     source: String = "HTTP::Server") -> Handled
-    data Handled(response: Response, error: Exception?)   # error: what made it a 500, nil for an HTTP::Error's answer
-    def self.report(e: Exception, req: Request?, *, on_error: ... = nil, source: String = "HTTP::Server") -> Void
+    data Handled = (response: Response, error: Exception?)   # error: what made it a 500, nil for an HTTP::Error's answer
+    def self.report(e: Exception, req: Request?, *, on_error: (shareable (Exception, Request?) -> Void)? = nil,
+                    source: String = "HTTP::Server") -> Void
   end
 
   def self.serve(port: Int = 8080, host: String = "0.0.0.0",

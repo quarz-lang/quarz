@@ -965,6 +965,9 @@ module HTTP
     # In memory ([Content#to_bytes]): the bytes written, and their bound.
     var @buffer: Bytes::Builder? = nil
     var @max_bytes: Int = 0
+    # Whether a write went past `max_bytes`: every later one raises too,
+    # and [Content#to_bytes] raises even if the procedure rescued it.
+    var @overflowed: Bool = false
 
     # A writer on `io`; the server makes it for a [Content::Stream] body.
     def initialize(@io: IO, @chunked: Bool, @timeout: Duration, @head: Bool = false); end
@@ -981,14 +984,17 @@ module HTTP
     end
 
     # :nodoc:
-    # What a writer into memory was given.
+    # What a writer into memory was given; [TooLarge] once a write went
+    # past its bound.
     def written -> Bytes
+      raise TooLarge.new(@max_bytes) if @overflowed
       buffer = @buffer
       buffer ? buffer.to_bytes : Bytes.new
     end
 
     # Sends `data` as one chunk, within the sender's `write_timeout`; empty
-    # data sends nothing.
+    # data sends nothing. (Into memory, for [Content#to_bytes]: keeps it,
+    # or raises [TooLarge] past `max_bytes`.)
     def write(data: String) -> Void = write(data.to_bytes)
 
     # :ditto:
@@ -996,7 +1002,10 @@ module HTTP
       return nil if @head || data.empty?
       buffer = @buffer
       if buffer
-        raise TooLarge.new(@max_bytes) if buffer.size + data.size > @max_bytes
+        if @overflowed || buffer.size + data.size > @max_bytes
+          @overflowed = true
+          raise TooLarge.new(@max_bytes)
+        end
         buffer << data
         return nil
       end
@@ -1014,7 +1023,8 @@ module HTTP
       end
     end
 
-    # Flushes what has been written to the connection.
+    # Flushes what has been written to the connection (nothing, into
+    # memory).
     def flush
       io = @io
       io.flush if io
