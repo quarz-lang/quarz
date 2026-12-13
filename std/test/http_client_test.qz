@@ -212,6 +212,8 @@ class HttpClientTest < Test::Case
     assert_true(r.body.is_a?(HTTP::Content::Empty))
     assert_nil(r.headers["content-type"])
     assert_equal("Bearer t", r.headers["authorization"])
+    # A `\` in the query (not the path) is followed (#1793).
+    assert_equal("https://a.example/ok?q=a\\b", post.redirected(302, "/ok?q=a\\b").url.to_s)
     # A HEAD stays a HEAD.
     assert_equal("HEAD", HTTP::Client::Request.head("https://a.example/").redirected(301, "/b").method)
     # 307 and 308: the same method and body; leaving the origin drops

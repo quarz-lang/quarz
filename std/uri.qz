@@ -60,8 +60,10 @@ data URI(
   # sets for it (a space, `\`, `@` in the userinfo, a control character,
   # C1's too, a `%` not followed by two hex digits). A space, a control
   # character (C0 or DEL) anywhere, and a `\` in the path, are refused
-  # too: a WHATWG parser skips or removes the first, and reads `\` as
-  # `/`, so it would read another URL (#1793). Another character past
+  # too, whatever the scheme (`data:`, `mailto:`, `file:` included;
+  # RFC 3986 allows neither: percent-encode them, `%20`, `%5C`): a
+  # WHATWG parser skips or removes the first, and reads `\` as `/`, so
+  # it would read another URL (#1793). Another character past
   # ASCII, and a percent-encoded host, are kept as written; the rest of
   # the path, query and fragment are taken as they are.
   #
@@ -279,8 +281,8 @@ data URI(
   # after checking the result's scheme and that its host is not empty,
   # never as the reference itself: RFC 3986 and a WHATWG parser (a
   # browser) read some references differently, `///h/x` (an empty host
-  # here, `h` there) and `https:h` against an `http` base (a path here,
-  # the host `h` there) (#1793).
+  # here, `h` there) and `https:h` against a base of another scheme, or
+  # none (a path here, the host `h` there) (#1793).
   #
   # ```
   # base = URI.parse("http://a/b/c/d;p?q")
