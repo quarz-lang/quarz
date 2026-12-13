@@ -384,19 +384,26 @@ program's method of the name may run in its place
 a program's class related to the receiver's class, above it or below,
 defines a method of the name, or a program's module does (a class
 below may include it). Not the built-in method itself, nor a method of
-a class at or above its own, nor a built-in class's (the model's call
-is that one's). The receiver's class is each class of the receiver
-node's type; `self`'s class in an instance method of a program's
-class; and any class where it is not known (a type parameter's
-value, a class's object, `self` in a module's method, a class method
-or at the top level). A `Kernel` function is not a method of the
+a class at or above its own, nor the prelude's method of a built-in
+class (`String#==` for `Object#==`: it has the declaration of the one
+it overrides, and a built-in call is typed by its declaration alone).
+The receiver's class is each class of the receiver node's type;
+`self`'s class in an instance method of a program's class; and any
+class where it is not known (a module's type, whose including classes
+are not below it; a type parameter's value; a class's object; `self`
+in a module's method, a class method or at the top level). A `Kernel` function is not a method of the
 receiver (docs/01 §2) and is not tested. Targets:
 `native_overridden_explicit_self.qz`, `_receiver`, `_union`,
-`_implicit`, `_type_parameter`, `_exception`, which all agreed before,
+`_implicit`, `_type_parameter`, `_exception`, `_module_type`, which
+all agreed before,
 and `implicit_native_overridden_body.qz` with its five siblings
-(`_block`, `_lambda`, `_rescue`, `_arm`, `_default`). What is trusted:
-that the name is the only road by which a program's method takes a
-native's place (an override has its name).
+(`_block`, `_lambda`, `_rescue`, `_arm`, `_default`). The test is of
+the called name only. A built-in that itself runs a program's method
+of another name is not caught by it: `!=` and `===` running an
+overridden `==`, an exception's `to_s` running an overridden
+`message`, a container's `to_s` running its elements' `inspect`, and
+the call-backs of "What a built-in may run of the program's" below
+(interpolation, `puts`, keys' `hash`). Those agree, as before.
 
 - In a class no class of the program extends (a `data` type, a variant,
   any class without subclasses), `Self` is the class at its own

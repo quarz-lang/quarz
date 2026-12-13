@@ -131,6 +131,9 @@ structure Tables where
   /-- The `case … when` without `else` the checker took as covering their
   subject (`covering_cases`, format 12: `Output::covering_cases`). -/
   covering : Array Json := #[]
+  /-- The files of the program's units: a method of one of them is the
+  program's, any other the prelude's. -/
+  unitFiles : List Nat := []
 
 def Tables.cls (T : Tables) (id : Nat) : M Json := do
   match T.classes.find? fun c => (c.getObjValAs? Nat "id").toOption == some id with
@@ -1423,8 +1426,10 @@ related to the class (above it or below) defines a method of the name,
 or a program's module does (a class below may include it). Not `m`
 itself, nor a method of a class at or above `m`'s own, which `m` stands
 in front of (`Object`'s are a class of the model's). With `own`, not
-a built-in class's method either: the model's built-in call is that
-method's (a prelude module's method asks without it, as it did). -/
+the prelude's method of a built-in class either (`String#==` for
+`Object#==`: it has the declaration of the one it overrides, and a
+built-in call is typed by its declaration alone); a prelude module's
+method asks without it, as it did. -/
 def Tables.definedByRelated (T : Tables) (m : Json) (name : String) (rcid : Option Nat)
     (own : Bool := false) : M Bool := do
   let mid ← nat (← field m "id")
@@ -1434,7 +1439,7 @@ def Tables.definedByRelated (T : Tables) (m : Json) (name : String) (rcid : Opti
     let o ← nat (← field m' "owner")
     if (T.modCopies o).isSome then return true
     if (T.qclass o).isNone || (← nat (← field m' "id")) == mid || (← rsub T mo o) then return false
-    if own && T.builtins.contains o then return false
+    if own && !((m'.getObjValAs? Nat "file").toOption.any T.unitFiles.contains) then return false
     match rcid with
     | some r => pure ((← rsub T o r) || (← rsub T r o))
     | none => pure true
@@ -1449,8 +1454,15 @@ def Tables.receiverClasses (T : Tables) (recvJ : Json) (selfTy : Option Json) : 
   match (recvJ.getObjVal? "id").toOption with
   | none => pure [← selfTy.mapM fun sj => do nat (← field sj "id")]
   | some rid => do
+    -- (A module's type: the classes that include it are not below it
+    -- by the superclass chain; any class.)
     let classOf (tj : Json) : Option Nat :=
-      if (tj.getObjValAs? String "t").toOption == some "class" then (tj.getObjValAs? Nat "id").toOption else none
+      if (tj.getObjValAs? String "t").toOption == some "class" then
+        (tj.getObjValAs? Nat "id").toOption.bind fun i =>
+          match T.classes.find? (fun c => (c.getObjValAs? Nat "id").toOption == some i) with
+          | some c => if (c.getObjValAs? String "kind").toOption == some "Module" then none else some i
+          | none => none
+      else none
     match T.nodeTypes.getObjVal? (toString (← nat rid)) with
     | .ok tj =>
       if (tj.getObjValAs? String "t").toOption == some "union" then
@@ -4351,7 +4363,7 @@ def program (j : Json) : M Program := do
     (j.getObjVal? "op_targets").toOption.getD Json.null,
     (j.getObjVal? "block_results").toOption.getD Json.null, [], ← arr (← field j "extensions"), modCopies,
     (fun cid => (ownMods.find? (·.1 == cid)).bind fun (_, ms) => ms.head?.bind (copyOf · cid)),
-    builtIds, metaOf, [], [], Json.null, Json.null, #[], [], [], 0, #[]⟩
+    builtIds, metaOf, [], [], Json.null, Json.null, #[], [], [], 0, #[], []⟩
   let covering ← match j.getObjVal? "covering_cases" with
     | .ok c => arr c
     | .error _ => throw "a tree without the covering cases"
@@ -4370,6 +4382,7 @@ def program (j : Json) : M Program := do
   | .ok _ => throw "a union call with a native group"
   let unitFiles := ((j.getObjValAs? (Array Json) "units").toOption.getD #[]).toList.filterMap
     fun u => (u.getObjValAs? Nat "file").toOption
+  let T := { T with unitFiles := unitFiles }
   unless syntaxNodes j == syntaxNodes (programExprs j) do
     throw "syntax in a section of the tree the translator does not read"
   if let some why ← T.tasks T.calls unitFiles then throw why
