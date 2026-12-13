@@ -1,0 +1,23 @@
+# expect: out of range: a field typed with Self in a class with subclasses
+# A field typed with `Self` in a class the program extends: its type is
+# another in each subclass, which the model's one type a field cannot
+# say (decided 2026-12-13, quarz#1388: out of range in this stage).
+class Foo
+  var @peer: Self?
+  attr_reader :peer
+  def initialize
+    @peer = nil
+  end
+  def link -> Self
+    @peer = self
+    self
+  end
+end
+class Own < Foo
+  def hi -> String = "hi from Own"
+end
+o = Own.new.link
+q = o.peer
+if q
+  puts q.hi
+end

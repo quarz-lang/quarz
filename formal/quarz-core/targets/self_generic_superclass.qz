@@ -1,0 +1,15 @@
+# expect: out of range: a method naming Self inherited from or by a generic class
+# A method naming `Self` that a subclass has from a generic superclass:
+# its copy would be the superclass's signature read through the
+# subclass's arguments, which the translator does not write.
+class Base[T]
+  @v: T
+  def initialize(@v: T)
+  end
+  def v -> T = @v
+  def me -> Self = self
+end
+class IntBase < Base[Int]
+  def twice -> Int = v + v
+end
+puts IntBase.new(2).me.twice

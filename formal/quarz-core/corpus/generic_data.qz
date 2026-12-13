@@ -1,0 +1,18 @@
+# A `data` type with type parameters: its fields, its generated
+# methods, a covariant one read at a wider argument.
+data Pair[A, B](first: A, second: B)
+  def swap -> Pair[B, A] = Pair[B, A].new(second, first)
+end
+data Box[out T](x: T)
+  def get -> T = x
+end
+p1 = Pair[Int, String].new(1, "a")
+p2 = p1.swap
+puts p2.first
+puts p1.first + 1
+def widen(b: Box[Object]) -> Object = b.get
+b = Box[Int].new(1)
+p widen(b)
+p b == Box[Int].new(1)
+c = b.with(x: 2)
+puts c.x + 1

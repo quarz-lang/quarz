@@ -1,0 +1,20 @@
+# expect: disagrees
+# forge: selfty @slot=Marker
+# `Self` in an unmarked argument of a field, in a covariant `data` type
+# (quarz#1777): `slot: Cell[Self]?` in `data D[out T]`.
+class Cell[T]
+  var @value: T
+  def initialize(@value: T)
+  end
+  def value -> T = @value
+end
+class FnSink[in T]
+  def initialize; end
+  def put(v: T) -> Int = 0
+end
+class Marker
+  def initialize; end
+end
+data D[out T](x: T, slot: Cell[Marker]?)
+end
+puts D[Int].new(1, nil).x

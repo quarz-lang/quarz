@@ -1,0 +1,18 @@
+# `Self` in an enum's method: the enum, or the variant in the variant's copy.
+enum Light
+  variant Red
+  variant Green(n: Int)
+  def me -> Self = self
+  def score -> Int
+    case self
+    in Light::Red
+      0
+    in Light::Green(n:)
+      n
+    end
+  end
+end
+g = Light::Green.new(3)
+puts g.me.n
+l: Light = g
+puts l.me.score

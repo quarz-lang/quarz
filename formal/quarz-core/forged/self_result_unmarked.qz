@@ -1,0 +1,22 @@
+# expect: disagrees
+# forge: selfty cell=Foo
+# `Self` in an unmarked argument of a result (quarz#1767 (ii)): `-> Cell[Self]`.
+class Cell[T]
+  var @value: T
+  def initialize(@value: T)
+  end
+  def value -> T = @value
+end
+class FnSink[in T]
+  def initialize; end
+  def put(v: T) -> Int = 0
+end
+class Foo
+  def initialize; end
+  def name -> String = "foo"
+  def cell -> Cell[Foo] = raise "no"
+end
+class Sub < Foo
+  def only -> String = "sub"
+end
+puts Sub.new.name

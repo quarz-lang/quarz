@@ -1,0 +1,17 @@
+# expect: refused
+# quarz#1761: `Self` in a type parameter's bound of an overridable
+# method. The checker refuses the declaration since #1764. `Self` in a
+# bound is not in the model's range (the next target, quarz#1388).
+class Foo
+  def initialize; end
+  def self.pick[U <: Self](v: U) -> Self = v
+end
+class Own < Foo
+  def hi -> String = "hi from Own"
+  override def self.pick[U <: Self](v: U) -> Self
+    puts v.hi
+    v
+  end
+end
+def via(c: Type[Foo]) -> Foo = c.pick(Foo.new)
+p via(Own)

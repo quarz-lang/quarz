@@ -1,0 +1,11 @@
+# expect: agrees
+# forge: selfty take=Foo
+# `Self` as a parameter's type in a class no class extends: the checker
+# refuses it (its rule is for any class a cog may extend), the model
+# reads `Self` as the class, the program being whole: it agrees.
+class Foo
+  def initialize; end
+  def name -> String = "foo"
+  def take(v: Foo) -> String = v.name
+end
+puts Foo.new.take(Foo.new)

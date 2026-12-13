@@ -1,0 +1,16 @@
+# expect: refused
+# quarz#1780: `attr_reader` of a field whose type has `Self` other than
+# covariantly. The checker refuses it since #1785. The model does not
+# see this shape: a field typed with `Self` in a class with subclasses
+# is out of its range.
+class Cell[T]
+  def initialize; end
+end
+class Foo
+  @slot: Cell[Self]? = nil
+  attr_reader :slot
+  def initialize; end
+end
+class Own < Foo
+end
+puts 1

@@ -1,0 +1,21 @@
+# expect: disagrees
+# forge: selfty stash=Marker
+# `Self` in an unmarked argument of a result, in a covariant `data` type
+# (quarz#1777): `-> Cell[Self]` in `data D[out T]`.
+class Cell[T]
+  var @value: T
+  def initialize(@value: T)
+  end
+  def value -> T = @value
+end
+class FnSink[in T]
+  def initialize; end
+  def put(v: T) -> Int = 0
+end
+class Marker
+  def initialize; end
+end
+data D[out T](x: T)
+  def stash -> Cell[Marker] = raise "no"
+end
+puts D[Int].new(1).x

@@ -1,0 +1,27 @@
+# expect: refused
+# quarz#1767 (iii): a `var` field typed with `Self` and a generated
+# setter, in a class with a subclass. The checker refuses the setter
+# since #1769. The model does not see this shape: a field typed with
+# `Self` in a class with subclasses is out of its range.
+class Foo
+  var @peer: Self? = nil
+  attr_accessor :peer
+  def initialize; end
+  def greet -> String = "foo"
+end
+class Own < Foo
+  def hi -> String = "hi from Own"
+  override def greet -> String
+    p = peer
+    if p
+      p.hi
+    else
+      "none"
+    end
+  end
+end
+def via(c: Foo) -> String
+  c.peer = Foo.new
+  c.greet
+end
+puts via(Own.new)
