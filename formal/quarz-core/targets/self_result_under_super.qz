@@ -1,0 +1,12 @@
+# expect: out of range: super to a method naming Self in a class with subclasses
+# An override reaching, by `super`, a method that names `Self`: the body
+# above runs with the subclass's `self`, which no copy of it is for.
+class A
+  def initialize; end
+  def me -> Self = self
+  def n -> Int = 1
+end
+class B < A
+  override def me -> Self = super
+  override def n -> Int = 2
+end

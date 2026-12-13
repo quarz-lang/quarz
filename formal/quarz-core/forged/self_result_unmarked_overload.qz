@@ -1,0 +1,22 @@
+# expect: out of range: an overload naming Self in a class with subclasses
+# forge: selfty cell=Foo
+# `-> Cell[Self]` where the subclass has an overload of the name, so no
+# copy is written for it: the forged tree agreed in the review of
+# quarz#1791 (the declaring class's copy alone passed). Out of range now:
+# nothing takes the method's place in the subclass.
+class Cell[T]
+  var @value: T
+  def initialize(@value: T)
+  end
+  def value -> T = @value
+end
+class Foo
+  def initialize; end
+  def name -> String = "foo"
+  def cell -> Cell[Foo] = raise "no"
+end
+class Sub < Foo
+  def cell(k: Int) -> Int = k
+  def only -> String = "sub"
+end
+puts Sub.new.name

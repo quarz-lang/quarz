@@ -1,0 +1,13 @@
+# expect: out of range: a Self type
+# A block given to a method whose block's types name `Self`: the call
+# site reads the method's signature, where `Self` is not the caller's
+# class; the translator does not read it there.
+class A
+  def initialize; end
+  def n -> Int = 1
+  def visit(&b: (Self) -> Int) -> Int = b.call(self)
+end
+class C
+  def initialize; end
+  def run(a: A) -> Int = a.visit { |x| x.n }
+end

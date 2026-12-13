@@ -1,0 +1,28 @@
+# expect: out of range: Self as a value in a class with subclasses
+# `Self.new` in an `initialize` a subclass's reaches by `super`. The tree
+# records the superclass for the node; at run time the object's class is
+# made. The translator agreed on this before quarz#1791 too (model 1,
+# run 2): `Self` written as a value is the run-time class.
+class A
+  var @twin: A? = nil
+  def initialize(deep: Bool)
+    if deep
+      @twin = Self.new(false)
+    end
+  end
+  def n -> Int = 1
+  def tn -> Int
+    t = @twin
+    if t
+      t.n
+    else
+      0
+    end
+  end
+end
+class B < A
+  def initialize(deep: Bool)
+    super(deep)
+  end
+  override def n -> Int = 2
+end
