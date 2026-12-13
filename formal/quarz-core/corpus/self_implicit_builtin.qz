@@ -1,0 +1,22 @@
+# A built-in method whose result is `Self` (`dup`), called on the
+# implicit receiver (quarz#1796): `Self` is the type `self` has in the
+# method, as for an explicit `self.dup`; in a copy of a method naming
+# `Self`, the class the copy is written in.
+class Box[T]
+  def initialize(@v: T)
+  end
+  def v -> T = @v
+  def copy -> Box[T] = dup
+end
+class A
+  def initialize; end
+  def n -> Int = 1
+  def copy -> A = dup
+  def same -> Self = dup
+end
+class B < A
+  override def n -> Int = 2
+end
+puts Box.new(3).copy.v
+puts A.new.copy.n
+puts B.new.same.n

@@ -1,0 +1,8 @@
+# expect: out of range: a data field with a default
+# A `new` of a `data` type that leaves a field to its default
+# (quarz#1797): the generated `initialize` has no definition to read the
+# default from, and the translator answered `object expected`, a read of
+# the tree failing. The written reason is the one the type itself gets.
+data Opts = (name: String, label: String = "none")
+o = Opts.new("a")
+puts o.label

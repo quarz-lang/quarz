@@ -881,6 +881,11 @@ structure Where where
   (`Expr.procAssigned` of its conversion, which a second conversion is
   given: empty in the first). -/
   lamAssigned : List String := []
+  /-- The Rust type of `self` in an instance method of a program's
+  class (`Tables.selfJson`: the class the method is written in, at its
+  own parameters), for a built-in call on the implicit receiver: the
+  tree has no node for it to give a type to. `none` elsewhere. -/
+  selfTy : Option Json := none
 
 /-- Converting a body, with the locals so far. -/
 abbrev CM := ReaderT Where (StateT Locals M)
@@ -3046,6 +3051,12 @@ partial def call (T : Tables) (id : Nat) (c : Json) : CM Expr := do
       if args.length < pjs.length then
         let some dj := T.defs.find? fun d => (d.getObjValAs? Nat "method").toOption == some ii
           | throw "an initialize's definition"
+        -- (A `data` type's generated `initialize` has no definition: its
+        -- defaults are the fields', which `accessor` leaves out of range
+        -- by the same reason.)
+        if (← field dj "def") == .null then
+          if (← str (← field mi "synth")) == "DataInit" then throw "a data field with a default"
+          throw "a new leaving a parameter of an initialize without a definition"
         let dps := (← arr (← field (← field (← field dj "def") "params") "list")).toList
         for dp in dps.drop args.length do
           let dv ← field dp "default"
@@ -3176,7 +3187,13 @@ partial def callMethod (T : Tables) (id : Nat) (name : String) (implicitRecv : B
       if (← T.nodeTy (← nat rj)).length > 1 then throw s!"an extension's method {name} on a union"
   -- The receiver's view of the method's owner (its parameters, `Self`).
   let recvEnv : Option (List (Nat × Ty)) ← match (recvJ.getObjVal? "id").toOption with
-    | none => pure none
+    -- (The implicit receiver, `self`: the view an explicit `self` gets,
+    -- of the type `self` has in the method, quarz#1796. Not in a block
+    -- or a lambda, whose `self` may be another.)
+    | none => do
+      match (← read).selfTy with
+      | some sj => if (← read).inner then pure none else T.receiverEnv sj (← nat (← field m "owner"))
+      | none => pure none
     | some rid => do
       match T.nodeTypes.getObjVal? (toString (← nat rid)) with
       | .ok rj => T.receiverEnv (← T.arrayView rj) (← nat (← field m "owner"))
@@ -3862,7 +3879,7 @@ def method (T : Tables) (owner : Nat) (m : Json) (d : Json) : M Method := do
         | .null => pure 0
         | t => pure (← T.tyClass t).1
     pure (some (params, sup))
-  let w : Where := ⟨T.qclass (← nat (← field m "owner")) == some 1, init, some (← nat (← field m "owner")), none, none, [], bproc, [], [], true, false, false, false, false, classSide, []⟩
+  let w : Where := ⟨T.qclass (← nat (← field m "owner")) == some 1, init, some (← nat (← field m "owner")), none, none, [], bproc, [], [], true, false, false, false, false, classSide, [], selfJ⟩
   -- (An abstract method, `d` null: what the run time does when a call
   -- reaches it, raise a `NotImplementedError`.)
   let (bd, ls) ← if d == .null then do
@@ -3925,7 +3942,7 @@ def defaultWrappers (T : Tables) (owner : Nat) (m : Json) (d : Json) : M (List M
   let dps := (← arr (← field (← field d "params") "list")).toList
   let rcls ← nat (← field m "owner")
   let w : Where := ⟨T.qclass rcls == some 1, none, some rcls, none, none, [], none, [], [], false, false, false, false,
-    false, (← field m "singleton") == .bool true, []⟩
+    false, (← field m "singleton") == .bool true, [], none⟩
   -- (A prefix of the parameters given, `name@d<j>`; a set, by keyword,
   -- `name@k<i_..>`.)
   let sets : List (String × List Nat) :=
@@ -4657,7 +4674,7 @@ def program (j : Json) : M Program := do
     match ← field k "value" with
     | .null => throw "a constant with no initializer"
     | v =>
-      let (bd, ls) ← ((expr T v).run ⟨true, none, none, none, none, [], none, [], [], false, false, false, false, false, false, []⟩).run []
+      let (bd, ls) ← ((expr T v).run ⟨true, none, none, none, none, [], none, [], [], false, false, false, false, false, false, [], none⟩).run []
       pure (some (⟨1, "const " ++ (← str (← field k "name")), [], ty, none, ls, bd, none, []⟩ : Method))
   -- The program's files' top-level statements, those of a required file
   -- first (in the order the checker gives: dependencies first), each
@@ -4668,9 +4685,9 @@ def program (j : Json) : M Program := do
   for (u, i) in units.toList.zipIdx do
     if T.testBesideModule (← field u "body") then
       throw "a class test beside a value of a program's module's type"
-    let (b, ls) ← ((body T (← arr (← field u "body"))).run ⟨true, none, none, none, none, [], none, [], [], true, false, false, false, false, false, []⟩).run []
+    let (b, ls) ← ((body T (← arr (← field u "body"))).run ⟨true, none, none, none, none, [], none, [], [], true, false, false, false, false, false, [], none⟩).run []
     unless b.procAssigned.isEmpty do
-      let _ ← ((body T (← arr (← field u "body"))).run ⟨true, none, none, none, none, [], none, [], [], true, false, false, false, false, false, b.procAssigned⟩).run []
+      let _ ← ((body T (← arr (← field u "body"))).run ⟨true, none, none, none, none, [], none, [], [], true, false, false, false, false, false, b.procAssigned, none⟩).run []
     let last := i + 1 == units.size
     -- (A `return` at a required file's top level ends that file only.)
     if !last && hasRet b then throw "a return at a required file's top level"
@@ -4686,7 +4703,7 @@ def program (j : Json) : M Program := do
   let bounded ← user.anyM fun c => do
     (← arr (← field c "type_params")).anyM fun p => do pure !(← arr (← field p "bounds")).isEmpty
   let defaults ← fdefs.toList.mapM fun e => do
-    let (x, ls) ← ((expr T (← field e "value")).run ⟨false, none, none, none, none, [], none, [], [], false, false, false, false, false, false, []⟩).run []
+    let (x, ls) ← ((expr T (← field e "value")).run ⟨false, none, none, none, none, [], none, [], [], false, false, false, false, false, false, [], none⟩).run []
     unless ls.isEmpty do throw "a field default with locals"
     if bounded && narrows x then throw "a test in a default with a bounded parameter"
     pure x

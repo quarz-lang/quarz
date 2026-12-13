@@ -357,7 +357,13 @@ field's type. It is never read as the caller's class in a signature a
 call site reads: a program's method's `Self` there is out of range
 (`a Self type`), and a built-in's is the receiver's type where the
 translator has the receiver's view (`o.dup`, as before), out of range
-otherwise (`tap`, `then`, a block naming `Self`).
+otherwise (`tap`, `then`, a block naming `Self`). The implicit receiver
+of a built-in call in an instance method of a program's class has the
+view an explicit `self` gets (quarz#1796), of the class the method is
+written in at its own parameters (the tree has no node for it to type):
+`def copy -> A = dup` reads as `self.dup` does
+(`corpus/self_implicit_builtin.qz`). Not in a block or a lambda, a
+module's method or a class method, which stay as they were.
 
 - In a class no class of the program extends (a `data` type, a variant,
   any class without subclasses), `Self` is the class at its own
