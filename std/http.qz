@@ -1062,10 +1062,12 @@ module HTTP
     # The body's bytes, for a host that sends a body whole (the
     # `cloudflare` cog): a [Stream]'s procedure run into memory, in a task
     # of its own, cancelled with [Task::Timeout] raised here when
-    # `timeout` passes without a write (from the start to the first, then
-    # from each to the next: what bounds each chunk on a connection, as
-    # `write_timeout`; the host bounds the whole); [BodyWriter::TooLarge]
-    # past `max_bytes`, for any body.
+    # `timeout` passes without a non-empty write (from the start to the
+    # first, then from each to the next; the host bounds the whole).
+    # Stricter than [Server], which leaves the time between writes
+    # unbounded: a procedure that pauses longer (server-sent events)
+    # times out here. [BodyWriter::TooLarge] past `max_bytes`, for any
+    # body; for a Stream, also when the procedure rescued it and returned.
     def to_bytes(*, max_bytes: Int, timeout: Duration) -> Bytes
       bytes = case self
               in Empty
@@ -1084,6 +1086,8 @@ module HTTP
     # :nodoc:
     # A Stream's procedure into memory, under [to_bytes]'s bound between
     # writes: each write ticks `ticks`, which the procedure's end closes.
+    # (Lenient by the scheduling delay: the bound restarts when the tick is
+    # received, not when it is sent.)
     def self.run_stream(write: shareable (BodyWriter) -> Void, max_bytes: Int, timeout: Duration) -> Bytes
       ticks = Channel[Bool].new(capacity: 1)
       Task.scope do |s|

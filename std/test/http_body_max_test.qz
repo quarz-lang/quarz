@@ -352,9 +352,20 @@ class HttpContentToBytesTest < Test::Case
   # The bound between writes (#1681): from the start to the first, then
   # from each to the next; not the whole.
   def test_to_bytes_timeout
-    # Before the first write.
-    late = HTTP::Content::Stream.new(->(w: HTTP::BodyWriter) { Task.sleep(2.seconds); w.write("late") })
+    # Before the first write; the procedure cancelled, not waited for.
+    stopped = Channel[Bool].new(capacity: 1)
+    late = HTTP::Content::Stream.new(->(w: HTTP::BodyWriter) {
+      begin
+        Task.sleep(30.seconds)
+        w.write("late")
+      ensure
+        stopped.try_send(true)
+      end
+    })
+    started = Time.monotonic
     assert_raise(Task::Timeout) { late.to_bytes(max_bytes: 8, timeout: 50.ms); nil }
+    assert_true(Time.monotonic - started < 10.seconds)
+    assert_equal(true, stopped.try_receive)
     # Between two writes.
     stalled = HTTP::Content::Stream.new(->(w: HTTP::BodyWriter) { w.write("a"); Task.sleep(2.seconds); w.write("b") })
     assert_raise(Task::Timeout) { stalled.to_bytes(max_bytes: 8, timeout: 50.ms); nil }
