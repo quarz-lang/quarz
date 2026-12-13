@@ -135,7 +135,7 @@ class URIParseTest < Test::Case
      "http://a@b@h/", "http://h\x01/", "http://u\x7f@h/", "http://h%zz/", "http://u%2@h/",
      "http://h<x>/", "http://h\"/", "http://h{x}/", "http://h|x/", "http://h^x/", "http://h`x/",
      "http://[::1\\x]/", "http://[::1 ]/", "http://[v1.a:b]/", "http://[fe80::1%eth0]/",
-     "http://[fe80::1%25]/", "http://[fe80::1%]/"].each do |t|
+     "http://[fe80::1%25]/", "http://[fe80::1%]/", "http://h\u0085x/", "http://u\u009F@h/"].each do |t|
       assert_raise(ArgumentError) { URI.parse(t) }
     end
     # Unreserved, sub-delims, percent-encoded (kept as written) and past
