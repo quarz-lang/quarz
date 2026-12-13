@@ -13,42 +13,18 @@
 //! when everything is compiled as one program is not covered (decided on
 //! #461).
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Run `job` on each of `items` on a pool of threads, and give what each
-/// returned, in order; every failure is reported, together.
+/// `common::pool`, every failure reported together.
 fn pool<T: Sync>(items: &[T], job: impl Fn(&T) -> Result<usize, String> + Sync) -> Vec<usize> {
-    let workers = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(1)
-        .clamp(1, 4);
-    let next = AtomicUsize::new(0);
-    let results = Mutex::new(vec![0; items.len()]);
-    let failures = Mutex::new(Vec::new());
-    std::thread::scope(|s| {
-        for _ in 0..workers {
-            s.spawn(|| loop {
-                let i = next.fetch_add(1, Ordering::SeqCst);
-                let Some(item) = items.get(i) else {
-                    break;
-                };
-                match job(item) {
-                    Ok(n) => results.lock().unwrap()[i] = n,
-                    Err(e) => failures.lock().unwrap().push(e),
-                }
-            });
-        }
-    });
-    let failures = failures.into_inner().unwrap();
-    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
-    results.into_inner().unwrap()
+    common::pool(items, job).unwrap_or_else(|failures| panic!("{}", failures.join("\n\n")))
 }
 
 /// Run `quarz test ARGS` in the repository's root and give the number of
