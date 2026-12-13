@@ -203,6 +203,29 @@ class URIParseTest < Test::Case
     assert_equal("no authority", URI.hide_password("no authority"))
     assert_equal("mailto:a:b@c", URI.hide_password("mailto:a:b@c"))
     assert_equal("http://***@h/x", URI.hide_password("http://tok@h/x"))
+    # A password holding `/`, `?` or `#`, which ends the authority
+    # before its `@`; one after `\\` or no slashes, which a WHATWG parser
+    # reads as an authority; the port error names no digit that may be
+    # the password's (#1794).
+    ["http://ann:s3c/ret x@h/", "http://ann:s3c ret?@h/", "http://ann:s3c#ret x@h/"].each do |t|
+      e = assert_raise(ArgumentError) { URI.parse(t) }
+      assert_false(e.message.include?("s3c"), e.message)
+      assert_equal("not a port in \"http://***@h/\"", e.message)
+    end
+    assert_equal("not a port: \"80x\" in \"http://h:80x/\"", assert_raise(ArgumentError) { URI.parse("http://h:80x/") }.message)
+    ["http:\\\\ann:s3cret@h/", "http:\\/ann:s3cret@h/", "http:ann:s3cret@h/", "HTTPS:ann:s3cret@h/"].each do |t|
+      u = URI.parse(t)
+      assert_nil(u.host)
+      assert_false(u.redacted.include?("s3cret"), u.redacted)
+      assert_false(u.inspect.include?("s3cret"), u.inspect)
+      r = u.resolve("x").inspect
+      assert_false(r.include?("s3cret"), r)
+    end
+    assert_equal("http:\\\\***@h/", URI.parse("http:\\\\ann:s3cret@h/").redacted)
+    # It errs toward hiding: a path's `@` too; a scheme WHATWG does not
+    # call special keeps a text without `//` as it is.
+    assert_equal("http://***@x", URI.hide_password("http://h/p@x"))
+    assert_equal("urn:a:b@c", URI.parse("urn:a:b@c").redacted)
   end
 end
 

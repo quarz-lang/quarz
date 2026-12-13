@@ -227,6 +227,10 @@ class HttpClientTest < Test::Case
     # A Location that is not http or https with a host.
     e = assert_raise(HTTP::Client::RedirectError) { post.redirected(302, "ftp://c.example/"); nil }
     assert_true(e.message.start_with?("cannot follow Location \"ftp://c.example/\""))
+    # A URL without `//` whose `\\` a WHATWG parser reads as one: its
+    # password is not shown (#1794).
+    e = assert_raise(ArgumentError) { HTTP::Client::Request.new("GET", "http:\\\\user:secret@host.test/"); nil }
+    assert_false(e.message.include?("secret"), e.message)
     # One URI refuses (#1784): a RedirectError too, not an ArgumentError.
     assert_raise(HTTP::Client::RedirectError) { post.redirected(302, "https://evil.example\\@a.example/"); nil }
     # A status that is not a redirect.
