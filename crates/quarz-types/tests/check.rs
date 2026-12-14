@@ -10560,6 +10560,20 @@ fn type_bound_lookup_matrix() {
             }
         }
     }
+    // (An extension of `Object` including the receiver's module itself:
+    // a value of `KK`, or of a parameter bounded by it, may be any object
+    // while `S2` is active, so the pair stays unordered and the advice is
+    // not to pass it as a `KK`; a class including `KK` keeps its own
+    // ancestors first and is accepted, as on main.)
+    let ki = "module KK\n  def it -> String = \"KK\"\nend\nmodule M3\n  def it -> String = \"M3\"\nend\nclass CC\n  include KK\nend\nmodule S2\n  extension Object\n    include KK\n  end\nend\nmodule S3\n  extension Object\n    include M3\n  end\nend\n";
+    for sig in ["(v: KK)", "[T <: KK](v: T)", "(v: CC)"] {
+        let src = format!("{ki}def f{sig} -> String\n  using S2\n  using S3\n  v.it\nend\n");
+        if sig.contains("CC") {
+            ok(&src);
+        } else {
+            err(&src, "the value is a `KK` already, and the extension of `Object` in `S2` makes other values `KK`s too, so leave out one `using`");
+        }
+    }
     // (`Self` as a class method's parameter type: refused at the
     // declaration, so no override can take a parent's class object.)
     err(

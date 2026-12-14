@@ -10606,7 +10606,7 @@ impl Checker {
                         .cloned()
                         .unwrap_or((mid, subst)),
                     Err((a, b, ea, eb)) => {
-                        self.extension_ambiguity(name, a, b, ea, eb, expr.span);
+                        self.extension_ambiguity(&rt, name, a, b, ea, eb, expr.span);
                         return Type::Nothing;
                     }
                 };
@@ -19252,7 +19252,7 @@ impl Checker {
                 })
             });
             if let Some((x, y, (ea, eb))) = ext_pair {
-                self.extension_ambiguity(&call.name, x, y, ea, eb, expr.span);
+                self.extension_ambiguity(recv_ty, &call.name, x, y, ea, eb, expr.span);
             } else if let Some((ea, eb)) = own_pair {
                 self.own_pair_refusals += 1;
                 let (na, nb) = (self.extension_name(ea), self.extension_name(eb));
@@ -19902,8 +19902,10 @@ impl Checker {
     /// The error for a call that two active extensions' modules both answer
     /// (#577), naming the extensions and the modules: "includes" a module
     /// one of its includes is, "brings" one that comes through them.
+    #[allow(clippy::too_many_arguments)]
     fn extension_ambiguity(
         &mut self,
+        recv: &Type,
         name: &str,
         a: MethodId,
         b: MethodId,
@@ -19911,15 +19913,21 @@ impl Checker {
         eb: ExtensionId,
         span: Span,
     ) {
-        let msg = self.extension_ambiguity_message(name, a, b, ea, eb);
+        let msg = self.extension_ambiguity_message(recv, name, a, b, ea, eb);
         self.extension_ambiguities += 1;
         self.table_journal.push(TableUndo::ExtensionAmbiguity);
         self.error(msg, span);
     }
 
-    /// `extension_ambiguity`'s message.
+    /// `extension_ambiguity`'s message. Its advice, to pass the value
+    /// where one of the modules is expected, is not given when the
+    /// receiver's declared type is of one already (a value of a module
+    /// type, or a parameter it bounds): the extension that includes that
+    /// module makes other values of it too, so the pair stays unordered
+    /// (#1762).
     fn extension_ambiguity_message(
         &self,
+        recv: &Type,
         name: &str,
         a: MethodId,
         b: MethodId,
@@ -19950,9 +19958,23 @@ impl Checker {
         } else {
             format!("{na} {va} `{ma}` and {nb} {vb} `{mb}`")
         };
-        format!(
-            "the call of `{name}` is ambiguous: {who}, both active here, and each gives `{name}` (neither overrides the other); pass the value where one module's type is expected (a parameter typed `{ma}`), or leave out one `using`"
-        )
+        // (Of the module by its declared type, not through an active
+        // extension's include: under one, every value is.)
+        let module_of = |m: MethodId| Type::class(self.world.method(m).owner);
+        let already = [(a, &ma, &na), (b, &mb, &nb)]
+            .into_iter()
+            .find(|(m, _, _)| {
+                self.world
+                    .with_active(Vec::new(), || self.world.is_subtype(recv, &module_of(*m)))
+            });
+        match already {
+            Some((_, m, n)) => format!(
+                "the call of `{name}` is ambiguous: {who}, both active here, and each gives `{name}` (neither overrides the other); the value is a `{m}` already, and {n} makes other values `{m}`s too, so leave out one `using`"
+            ),
+            None => format!(
+                "the call of `{name}` is ambiguous: {who}, both active here, and each gives `{name}` (neither overrides the other); pass the value where one module's type is expected (a parameter typed `{ma}`), or leave out one `using`"
+            ),
+        }
     }
 
     /// The refusal of `&:name` where the call `x.name` its block stands
