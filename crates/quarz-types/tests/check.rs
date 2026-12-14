@@ -13398,8 +13398,14 @@ fn a_range_pattern_with_array_bounds_does_not_narrow_1839() {
     let arr = "LO = [1]\nHI = [5]\n";
     let tup = "LO = [1, \"a\"]\nHI = [5, \"z\"]\n";
     // The issue's arm, and a tuple's: refused, the subject is an `Object`.
-    err(&f(arr, "Int", "o[1] + 1", "-1"), "undefined method `[]` for Object");
-    err(&f(tup, "Int", "o[0] + 1", "-1"), "undefined method `[]` for Object");
+    err(
+        &f(arr, "Int", "o[1] + 1", "-1"),
+        "undefined method `[]` for Object",
+    );
+    err(
+        &f(tup, "Int", "o[0] + 1", "-1"),
+        "undefined method `[]` for Object",
+    );
     // Matching is unchanged.
     ok(&f(arr, "String", "\"in\"", "\"out\""));
     ok(&f(tup, "String", "\"in\"", "\"out\""));
