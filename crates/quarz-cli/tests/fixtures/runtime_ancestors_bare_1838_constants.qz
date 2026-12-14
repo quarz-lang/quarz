@@ -1,0 +1,40 @@
+# #1838: constants inside a generic subclass of a conditional
+# extension's target resolve as before (the run-time table's assumption
+# is no static view's): a top-level `LIMIT` and `Inner` in `AT`, the
+# module's in the module's methods. The output is main's (78bf7235).
+# (`AT::LIMIT` unknown: the diagnostics test
+# `a_generic_subclass_stays_out_of_a_conditional_module_statically_1838`.)
+LIMIT = 1
+module M
+  LIMIT = 2
+  class Inner
+    def self.name2 -> String = "M::Inner"
+  end
+  abstract def k -> Int
+end
+class Inner
+  def self.name2 -> String = "::Inner"
+end
+abstract class AG[T]
+  abstract def mv -> T
+  def lim -> Int = LIMIT
+  def inn -> String = Inner.name2
+end
+extension AG[T <: Int]
+  include M
+  def k -> Int = mv
+end
+class AT[T] < AG[T]
+  @x: T
+  def initialize(@x: T); end
+  def mv -> T = @x
+  def lim2 -> Int = LIMIT
+  def inn2 -> String = Inner.name2
+end
+class AS < AG[String]
+  def mv -> String = "s"
+  def lim2 -> Int = LIMIT
+end
+a = AT.new("s")
+puts a.lim, a.lim2, a.inn, a.inn2
+puts AS.new.lim2

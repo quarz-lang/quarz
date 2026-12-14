@@ -8,7 +8,9 @@
 # method with its body in the extension (`k`) and one in the module
 # (`tag`), an interpolation; the order (a superclass's method hides the
 # module's, the module's hides `Object`'s extension's) for the target and
-# a subclass alike, statically and through `Object`; `is_a?(M)` where the
+# a subclass alike, statically and through an `Object` parameter (where
+# dispatch by name takes `Object`'s for both: a conditional module is no
+# part of it, as main answers for the target); `is_a?(M)` where the
 # static type fixes the answer (`AT[Int]`: refused before #1838).
 # The class-level answers, a range test at an `Object` site, a scoped
 # extension and the class side: runtime_ancestors_bare_1838_classes.qz.
@@ -24,7 +26,6 @@ module M
   def tag -> String = "M#tag"
   def who -> String = "M#who"
   def where_ -> String = "M#where_"
-  def self.kind -> String = "M.kind"
 end
 extension Object
   def where_ -> String = "Object#where_"
@@ -110,11 +111,10 @@ puts "#{m(AT.new(9))}".size > 0
 # The order: a method in the superclass hides the module's, the module's
 # hides Object's, for the target and a subclass alike; statically, and
 # through `Object`.
-g: Object = G.new(1)
-at: Object = AT.new(1)
+def thru(o: Object) -> String = o.where_
 puts G.new(1).who + " " + AT.new(1).who
 puts G.new(1).where_ + " " + AT.new(1).where_
-puts g.where_ + " " + at.where_
+puts thru(G.new(1)) + " " + thru(AT.new(1))
 
 # `is_a?(M)` typed where the arguments fix it, and at `Object` (the
 # membership table: the class alone).
