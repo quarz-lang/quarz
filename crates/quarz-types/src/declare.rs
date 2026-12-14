@@ -7388,12 +7388,18 @@ impl<'ast> Declarer<'ast> {
                         l.span,
                     );
                 }
-                // `Self` in the bound (an alias of it too: over the
-                // resolved bounds), decided 2026-12-14 (#1766): a use's
-                // arguments are met against the bound as written, and no
-                // type they name is `Self`, so no use of the class or
-                // module could meet it.
-                let with_self = if bounds.len() == tp.bounds.len() {
+                // `Self` in the bound of a `data` type's or an enum's
+                // parameter (an alias of it too: over the resolved
+                // bounds), decided 2026-12-14 (#1766 (a)): a bound's `Self`
+                // is the `Self` of the head that passes the argument
+                // (`include M[Self]`, `class Sub < Foo[Self]`), and no head
+                // passes one to a type that has no subclass and is not
+                // included, so no use could meet it. A class's or module's
+                // is kept.
+                let closed = matches!(p.def, PendingDef::Data(_) | PendingDef::Enum(_));
+                let with_self = if !closed {
+                    None
+                } else if bounds.len() == tp.bounds.len() {
                     (bounds.iter().zip(&tp.bounds))
                         .find(|(b, _)| b.mentions_param(SELF_PARAM))
                         .map(|(_, e)| e.span)
@@ -7405,7 +7411,7 @@ impl<'ast> Declarer<'ast> {
                 };
                 if let Some(span) = with_self {
                     self.error(
-                        "`Self` cannot be in the bound of a class's or module's type parameter: the arguments of a use name no `Self`, so no use could meet it; bound the parameter by a type that does not name `Self`",
+                        "`Self` cannot be in the bound of a `data` type's or an enum's type parameter: a bound's `Self` is that of the head passing the argument, and no head passes one to a type with no subclass, so no use could meet it; bound the parameter by a type that does not name `Self`",
                         span,
                     );
                 }

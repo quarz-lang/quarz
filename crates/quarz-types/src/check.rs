@@ -18173,6 +18173,15 @@ impl Checker {
                                 )
                             }
                         }
+                        // (A bound naming `Self`: the `Self` of the head
+                        // that passes the argument, decided 2026-12-14,
+                        // #1766 (a).)
+                        _ if p.bounds.iter().any(|b| b.mentions_param(SELF_PARAM)) => {
+                            format!(
+                                " (`Self` in the bound of `{}` is the `Self` of the class or module whose head passes the argument: `class Sub < {owner}[Self]`, `include {owner}[Self]`)",
+                                p.name
+                            )
+                        }
                         _ => String::new(),
                     };
                     self.error_once(

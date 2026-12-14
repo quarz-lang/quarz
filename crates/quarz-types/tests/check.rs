@@ -10574,23 +10574,37 @@ fn type_bound_lookup_matrix() {
             err(&src, "the value is a `KK` already, and the extension of `Object` in `S2` makes other values `KK`s too, so leave out one `using`");
         }
     }
-    // #1766 (decided 2026-12-14): `Self` in a class's or module's own type
-    // parameter's bound is refused where it is written (an alias of it
-    // too); the uses of the class were refused before, each with a message
-    // not about the header.
-    let header = "`Self` cannot be in the bound of a class's or module's type parameter";
+    // #1766 (decided 2026-12-14, (a)): a bound's `Self` is the `Self` of
+    // the head that passes the argument. A `data` type or an enum has no
+    // such head: `Self` in its parameter's bound is refused where it is
+    // written (an alias of it too). A class's or module's is kept, met by
+    // `include M[Self]` and `class Sub < Foo[Self]`, and another use is
+    // refused naming the head's `Self`.
+    let header = "`Self` cannot be in the bound of a `data` type's or an enum's type parameter";
+    for decl in [
+        "data D[T <: Self] = (v: T)\n",
+        "data E[T <: Comparable[Self]] = (v: T)\n",
+        "enum En[T <: Self]\n  variant V(v: T)\nend\n",
+        "type Me = Self\ndata Al[T <: Me] = (v: T)\n",
+        "data Two[T, U <: Comparable[T] & Self] = (t: T, u: U)\n",
+    ] {
+        err(decl, header);
+    }
     for decl in [
         "class Foo[T <: Self]\n  def initialize; end\nend\n",
         "module M[T <: Comparable[Self]]\nend\n",
         "class Bar[T <: Array[Self]]\nend\n",
-        "data D[T <: Self] = (v: T)\n",
-        "enum En[T <: Self]\n  variant V(v: T)\nend\n",
-        "type Me = Self\nclass Al[T <: Me]\nend\n",
-        "class Two[T, U <: Comparable[T] & Self]\nend\n",
+        "class Ok[T <: Comparable[T]]\n  def initialize; end\nend\n",
     ] {
-        err(decl, header);
+        ok(decl);
     }
-    ok("class Ok[T <: Comparable[T]]\n  def initialize; end\nend\n");
+    // (#1832's h1 and h2: a head's `Self` meets the bound.)
+    ok("module M[T <: Self]\n  abstract def make -> T\nend\nclass Foo\n  include M[Self]\n  def initialize; end\n  def make -> Self = self\nend\np Foo.new.make\n");
+    ok("class Foo[T <: Self]\n  def initialize; end\nend\nclass Sub < Foo[Self]\nend\np Sub.new\n");
+    err(
+        "class Foo[T <: Self]\n  def initialize; end\nend\nx = Foo[Foo[Int]].new\n",
+        "type argument Foo[Int] for `T` of `Foo` must be Self (`Self` in the bound of `T` is the `Self` of the class or module whose head passes the argument: `class Sub < Foo[Self]`, `include Foo[Self]`)",
+    );
     // (`Self` as a class method's parameter type: refused at the
     // declaration, so no override can take a parent's class object.)
     err(
