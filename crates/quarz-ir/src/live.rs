@@ -119,6 +119,29 @@ impl<'f> RegLive<'f> {
         }
     }
 
+    /// The same facts, asked of `f`, a copy of the function they were
+    /// found for, which must equal it (debug builds compare their
+    /// instructions, terminators and handlers). Copy propagation hands a round's
+    /// to the QIR verifier with the round's input this way.
+    pub fn on<'g>(self, f: &'g Function) -> RegLive<'g> {
+        debug_assert!(
+            self.f.nregs == f.nregs
+                && self.f.blocks.len() == f.blocks.len()
+                && self
+                    .f
+                    .blocks
+                    .iter()
+                    .zip(&f.blocks)
+                    .all(|(a, b)| a.insts == b.insts && a.term == b.term && a.handler == b.handler),
+            "RegLive::on: another function"
+        );
+        RegLive {
+            f,
+            uses_defs: self.uses_defs,
+            live_in: self.live_in,
+        }
+    }
+
     /// Whether `r` may be read before being written from instruction `i`
     /// of block `b` on (`i` the block's length: its terminator), as
     /// `liveness(f)[b][i][r]`.

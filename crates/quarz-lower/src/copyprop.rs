@@ -26,9 +26,8 @@ use crate::sroa::{defs_at, reaching, Holds, Reaching, Site};
 pub fn propagate_copies(functions: &mut [Function]) {
     let verify = crate::verify::enabled();
     for (id, f) in functions.iter_mut().enumerate() {
-        rounds_in(f, verify, &mut |old, new, deleted, round| {
-            crate::verify::check_copyprop_round(id as u32, round, old, new, deleted)
-        });
+        let mut check = |s: Shown| crate::verify::check_copyprop_round(id as u32, s);
+        rounds_in(f, verify.then_some(&mut check as &mut Seen));
     }
 }
 
@@ -38,45 +37,43 @@ pub fn propagate_copies(functions: &mut [Function]) {
 pub fn copyprop_rounds(f: &Function) -> (Vec<(Function, Vec<Site>)>, Function) {
     let mut f = f.clone();
     let mut out = Vec::new();
-    rounds_in(&mut f, true, &mut |old, _, deleted, _| {
-        out.push((old.clone(), deleted.to_vec()))
-    });
+    rounds_in(
+        &mut f,
+        Some(&mut |s: Shown| out.push((s.old.clone(), s.deleted.to_vec()))),
+    );
     (out, f)
 }
 
-/// The rounds over `f`. With `keep`, each round that deletes something
-/// is shown (its input, `f` after it, the sites it deleted, its number);
-/// without it, no function is copied.
-fn rounds_in(
-    f: &mut Function,
-    keep: bool,
-    seen: &mut dyn FnMut(&Function, &Function, &[Site], usize),
-) {
+/// A round that deleted something, as its checker sees it: its input
+/// (a copy), the function after it, the sites it deleted (in order), its
+/// number, and what the round found on its input (its reaching
+/// definitions and liveness), handed over for this round only.
+pub(crate) struct Shown<'a> {
+    pub old: &'a Function,
+    pub new: &'a Function,
+    pub deleted: &'a [Site],
+    pub round: usize,
+    pub reach: &'a Reaching,
+    pub live: quarz_ir::live::RegLive<'a>,
+}
+
+/// What is shown each round (`Shown`).
+type Seen<'s> = dyn FnMut(Shown<'_>) + 's;
+
+/// The rounds over `f`. With `seen`, each round that deletes something
+/// is shown to it; without it, no function is copied.
+fn rounds_in(f: &mut Function, mut seen: Option<&mut Seen>) {
     // Moves chain (`Move 45 <- 41; Move 46 <- 45`); each round
     // shortens the chains by one. A later round looks only at the
     // copies of registers the previous one changed: for the others,
     // the writes and reads it judges by are as they were.
     let mut changed = None;
     for round in 0..6 {
-        match propagate_in(f, changed.as_ref(), keep) {
-            Some(r) => {
-                if let Some(old) = &r.before {
-                    seen(old, f, &r.deleted, round);
-                }
-                changed = Some(r.changed);
-            }
+        match propagate_in(f, changed.as_ref(), seen.as_deref_mut(), round) {
+            Some(regs) => changed = Some(regs),
             None => break,
         }
     }
-}
-
-/// What a round did: the registers whose writes or reads it changed
-/// (the copies removed and their sources), the sites it deleted (in
-/// order), and the function it was given, when kept.
-struct Round {
-    changed: HashSet<Reg>,
-    deleted: Vec<Site>,
-    before: Option<Function>,
 }
 
 /// Whether reading register `r` in `inst` consumes or changes it.
@@ -111,8 +108,15 @@ pub(crate) fn releases_only_src(
 }
 
 /// One round, over the copies of registers in `only` (all at first),
-/// keeping its input with `keep`; `None` when it changed nothing.
-fn propagate_in(f: &mut Function, only: Option<&HashSet<Reg>>, keep: bool) -> Option<Round> {
+/// shown to `seen` when it deleted something. The registers whose writes
+/// or reads it changed (the copies removed and their sources), or `None`
+/// when it changed nothing.
+fn propagate_in(
+    f: &mut Function,
+    only: Option<&HashSet<Reg>>,
+    seen: Option<&mut Seen>,
+    round: usize,
+) -> Option<HashSet<Reg>> {
     let moves: Vec<(Site, Reg, Reg)> = f
         .blocks
         .iter()
@@ -228,7 +232,10 @@ fn propagate_in(f: &mut Function, only: Option<&HashSet<Reg>>, keep: bool) -> Op
     if delete.is_empty() {
         return None;
     }
-    let before = keep.then(|| f.clone());
+    // (The input, unchanged so far, and what was found on it, for the
+    // checker.)
+    let before = seen.is_some().then(|| f.clone());
+    let live = before.as_ref().map(|b| live.on(b));
     for ((bi, ii), dst, src) in redirect {
         f.blocks[bi].insts[ii].map_uses(&mut |r| if r == dst { src } else { r });
     }
@@ -249,11 +256,17 @@ fn propagate_in(f: &mut Function, only: Option<&HashSet<Reg>>, keep: bool) -> Op
         }
     }
     removed.extend(sources);
-    let mut deleted: Vec<Site> = delete.into_iter().collect();
-    deleted.sort_unstable();
-    Some(Round {
-        changed: removed,
-        deleted,
-        before,
-    })
+    if let (Some(seen), Some(old), Some(live)) = (seen, &before, live) {
+        let mut deleted: Vec<Site> = delete.into_iter().collect();
+        deleted.sort_unstable();
+        seen(Shown {
+            old,
+            new: f,
+            deleted: &deleted,
+            round,
+            reach: &reach,
+            live,
+        });
+    }
+    Some(removed)
 }

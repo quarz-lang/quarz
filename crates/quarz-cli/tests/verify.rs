@@ -1210,7 +1210,7 @@ fn reported_with(old: &quarz_ir::Function, wrong: &quarz_ir::Function, fit: bool
             w.contains("is not as it was")
                 || w.contains("instructions kept")
                 || w.contains("changed")
-                || w.contains("only moves and releases are")
+                || w.contains("only copies between two registers and releases are")
         });
     }
     assert!(fits || !fit, "refused only for its structure");
@@ -1521,6 +1521,142 @@ fn a_kept_move_from_a_register_holding_another_value_is_found() {
     reported_on_the_way(&old, &wrong);
 }
 
+/// The structure each round keeps, one change at a time (quarz-lean's
+/// round one of #1823).
+#[test]
+fn a_rounds_structure_is_compared() {
+    use quarz_ir::Term;
+    let structural = |old: &quarz_ir::Function,
+                      new: &quarz_ir::Function,
+                      deleted: &[(usize, usize)],
+                      what: &str| {
+        let found = round_found(old, new, deleted);
+        assert!(found.iter().any(|w| w.contains(what)), "{what}: {found:?}");
+    };
+    let old = with_prefix(vec![Move { dst: 6, src: 5 }, IsNil { dst: 3, src: 6 }], 3);
+    let right = with_prefix(vec![IsNil { dst: 3, src: 5 }], 3);
+    assert!(round_found(&old, &right, &[(0, 4)]).is_empty());
+    // A renamed write: the copy's write renamed with its read.
+    let probe = with_prefix(vec![Move { dst: 6, src: 5 }, IsNil { dst: 6, src: 6 }], 6);
+    let wrong = with_prefix(vec![IsNil { dst: 5, src: 5 }], 6);
+    structural(
+        &probe,
+        &wrong,
+        &[(0, 4)],
+        "is not as it was but for its reads",
+    );
+    // A kept instruction's line.
+    let mut wrong = right.clone();
+    wrong.blocks[0].lines[4] = 2;
+    structural(
+        &old,
+        &wrong,
+        &[(0, 4)],
+        "is not as it was but for its reads",
+    );
+    // Fewer lines than instructions (the tail would go unpaired).
+    let mut wrong = right.clone();
+    wrong.blocks[0].lines.pop();
+    structural(&old, &wrong, &[(0, 4)], "lines are not one per instruction");
+    // The handler, the terminator's line, the terminator.
+    let mut wrong = right.clone();
+    wrong.blocks[0].handler = Some(quarz_ir::Handler {
+        block: 0,
+        kind: quarz_ir::HandlerKind::Rescue,
+    });
+    structural(
+        &old,
+        &wrong,
+        &[(0, 4)],
+        "handler or terminator line changed",
+    );
+    let mut wrong = right.clone();
+    wrong.blocks[0].term_line = 7;
+    structural(
+        &old,
+        &wrong,
+        &[(0, 4)],
+        "handler or terminator line changed",
+    );
+    let mut wrong = right.clone();
+    wrong.blocks[0].term = Term::Jump(0);
+    structural(&old, &wrong, &[(0, 4)], "the terminator is not as it was");
+    // The function's own fields.
+    let mut wrong = right.clone();
+    wrong.nregs += 1;
+    structural(
+        &old,
+        &wrong,
+        &[(0, 4)],
+        "the function's fields or its blocks changed",
+    );
+    let mut wrong = right.clone();
+    wrong.arity = 3;
+    structural(
+        &old,
+        &wrong,
+        &[(0, 4)],
+        "the function's fields or its blocks changed",
+    );
+    let mut wrong = right.clone();
+    wrong.frame_size = 9;
+    structural(
+        &old,
+        &wrong,
+        &[(0, 4)],
+        "the function's fields or its blocks changed",
+    );
+    let mut wrong = right.clone();
+    wrong.name = "g".into();
+    structural(
+        &old,
+        &wrong,
+        &[(0, 4)],
+        "the function's fields or its blocks changed",
+    );
+    // Two deleted moves into one register.
+    let old2 = with_prefix(
+        vec![
+            Move { dst: 6, src: 5 },
+            Move { dst: 6, src: 9 },
+            IsNil { dst: 3, src: 6 },
+        ],
+        3,
+    );
+    let wrong = with_prefix(vec![IsNil { dst: 3, src: 9 }], 3);
+    structural(
+        &old2,
+        &wrong,
+        &[(0, 4), (0, 5)],
+        "two deleted moves write one register",
+    );
+    // A move of a register to itself is no copy to delete.
+    let old3 = with_prefix(vec![Move { dst: 5, src: 5 }, IsNil { dst: 3, src: 5 }], 3);
+    let wrong = with_prefix(vec![IsNil { dst: 3, src: 5 }], 3);
+    structural(
+        &old3,
+        &wrong,
+        &[(0, 4)],
+        "only copies between two registers and releases are",
+    );
+}
+
+/// A release the copy's removal must drop (the source is read after it,
+/// so it may not release the source), kept instead.
+#[test]
+fn a_release_kept_where_it_must_go_is_found() {
+    let old = with_prefix(
+        vec![
+            Move { dst: 6, src: 5 },
+            Release { src: 6 },
+            IsNil { dst: 3, src: 5 },
+        ],
+        3,
+    );
+    let wrong = with_prefix(vec![Release { src: 6 }, IsNil { dst: 3, src: 5 }], 3);
+    reported_for_every_witness(&old, &wrong);
+}
+
 /// One wrong round per rule the pairs above leave out.
 #[test]
 fn each_rule_of_a_round_is_asked() {
@@ -1643,7 +1779,7 @@ fn each_rule_of_a_round_is_asked() {
     assert!(
         found
             .iter()
-            .any(|w| w.contains("only moves and releases are")),
+            .any(|w| w.contains("only copies between two registers and releases are")),
         "{found:?}"
     );
     // A release deleted with no deleted copy into its register.

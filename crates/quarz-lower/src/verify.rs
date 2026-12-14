@@ -1654,16 +1654,12 @@ impl Written {
     }
 }
 
-/// E15: check one round of copy propagation (`copyprop_round`); panic as
-/// `check` does, naming the round.
-pub fn check_copyprop_round(
-    id: u32,
-    round: usize,
-    old: &Function,
-    new: &Function,
-    deleted: &[(usize, usize)],
-) {
-    if let Some(v) = copyprop_round(old, new, deleted).first() {
+/// E15: check one round of copy propagation (`copyprop_round`), with the
+/// reaching definitions and liveness the round found on its input; panic
+/// as `check` does, naming the round.
+pub(crate) fn check_copyprop_round(id: u32, s: crate::copyprop::Shown) {
+    let (old, round) = (s.old, s.round);
+    if let Some(v) = round_with(old, s.new, s.deleted, Some((s.reach, s.live))).first() {
         let mut dump = String::new();
         quarz_ir::dump::dump_function(&mut dump, id, old);
         panic!(
@@ -1685,9 +1681,13 @@ pub fn check_copyprop_round(
 /// releases as the pass decides them, asked of `old`, the function the
 /// pass asked:
 ///
-/// - Structure: the same blocks, handlers, terminators (but for the
-///   register one reads) and number of registers; the kept instructions
-///   pair off in order, with their lines, each equal to its old one with
+/// - Structure: the function's other fields (name, kind, file, registers,
+///   frame, parameters, arity, constants, inlined origins, takes, unused,
+///   whether `self` is given)
+///   equal, and the same blocks, handlers, terminator lines and
+///   terminators (but for the register one reads), each block with a
+///   line per instruction; the kept instructions pair off in order, with
+///   their lines, each equal to its old one with
 ///   its reads renamed by one map. A changed read of `o` at `p`, now of
 ///   `n`, is a redirect `(p, o, n)`. At most one deleted move writes a
 ///   register, and no deleted move reads a register one writes (the
@@ -1710,7 +1710,14 @@ pub fn check_copyprop_round(
 /// shares `sroa::reaching`, `sroa::Holds`, `copyprop::consumes`,
 /// `copyprop::releases_only_src` and `live::RegLive` with the pass, so a
 /// bug inside one of those is not found by it; a bug in how the pass
-/// uses them, or in what it rewrites, is. `deleted` is the pass's
+/// uses them, or in what it rewrites, is. In lowering
+/// (`check_copyprop_round`) it is also given the round's own reaching
+/// definitions and liveness, found on its input (#1823: building them
+/// again cost a debug build 19% on a large program): a corruption of
+/// those after they were built goes unseen, as the pass relied on it
+/// too. They are a round's only, never another's; `RegLive::on` checks,
+/// in debug builds, that the copy they are asked of is the function they
+/// were found for. This function builds its own. `deleted` is the pass's
 /// witness, checked, not trusted: a wrong one makes the structure fail.
 /// It refuses right rewrites the pass never makes (two links of a chain
 /// in one round): the pass's own statement, not the weakest sound one.
@@ -1718,6 +1725,17 @@ pub fn copyprop_round(
     old: &Function,
     new: &Function,
     deleted: &[(usize, usize)],
+) -> Vec<Violation> {
+    round_with(old, new, deleted, None)
+}
+
+/// `copyprop_round`, with the reaching definitions and liveness of `old`
+/// given, or built.
+fn round_with(
+    old: &Function,
+    new: &Function,
+    deleted: &[(usize, usize)],
+    facts: Option<(&crate::sroa::Reaching, quarz_ir::live::RegLive)>,
 ) -> Vec<Violation> {
     let mut out = Vec::new();
     let mut report = |block: usize, inst: Option<usize>, what: String| {
@@ -1732,9 +1750,67 @@ pub fn copyprop_round(
             what,
         })
     };
-    // Structure.
-    if old.blocks.len() != new.blocks.len() || old.nregs != new.nregs {
-        report(0, None, "the blocks or the registers changed".into());
+    // Structure. (Every field named, so that a new one is compared too.)
+    let Function {
+        name,
+        kind,
+        file,
+        nregs,
+        frame_size,
+        param_kinds,
+        kw_names,
+        arity,
+        consts,
+        blocks,
+        inlined,
+        takes,
+        unused,
+        self_given,
+    } = old;
+    if (
+        name,
+        kind,
+        file,
+        nregs,
+        frame_size,
+        param_kinds,
+        kw_names,
+        arity,
+    ) != (
+        &new.name,
+        &new.kind,
+        &new.file,
+        &new.nregs,
+        &new.frame_size,
+        &new.param_kinds,
+        &new.kw_names,
+        &new.arity,
+    ) || (consts, inlined, takes, unused, self_given)
+        != (
+            &new.consts,
+            &new.inlined,
+            &new.takes,
+            &new.unused,
+            &new.self_given,
+        )
+        || blocks.len() != new.blocks.len()
+    {
+        report(
+            0,
+            None,
+            "the function's fields or its blocks changed".into(),
+        );
+        return out;
+    }
+    if let Some(bi) = (0..blocks.len()).find(|&bi| {
+        let (ob, nb) = (&blocks[bi], &new.blocks[bi]);
+        ob.lines.len() != ob.insts.len() || nb.lines.len() != nb.insts.len()
+    }) {
+        report(
+            bi,
+            None,
+            "a block's lines are not one per instruction".into(),
+        );
         return out;
     }
     let deleted_set: HashSet<(usize, usize)> = deleted.iter().copied().collect();
@@ -1748,7 +1824,10 @@ pub fn copyprop_round(
                 report(
                     bi,
                     Some(ii),
-                    format!("{} deleted: only moves and releases are", inst_name(i)),
+                    format!(
+                        "{} deleted: only copies between two registers and releases are",
+                        inst_name(i)
+                    ),
                 );
                 return out;
             }
@@ -1854,8 +1933,14 @@ pub fn copyprop_round(
         return out;
     }
     // Each deleted move, asked of `old` as the pass asked it.
-    let reach = crate::sroa::reaching(old);
-    let mut live = quarz_ir::live::RegLive::new(old);
+    let own;
+    let (reach, mut live) = match facts {
+        Some(f) => f,
+        None => {
+            own = crate::sroa::reaching(old);
+            (&own, quarz_ir::live::RegLive::new(old))
+        }
+    };
     let mut claimed: HashSet<((usize, usize), Reg, Reg)> = HashSet::default();
     let mut claimed_releases: HashSet<(usize, usize)> = HashSet::default();
     for &(site, d, s) in &moves {
@@ -1875,8 +1960,8 @@ pub fn copyprop_round(
             );
             continue;
         }
-        let src_defs = crate::sroa::defs_at(&reach, site.0, site.1, s);
-        let mut holds = crate::sroa::Holds::new(&reach, site, &[d, s]);
+        let src_defs = crate::sroa::defs_at(reach, site.0, site.1, s);
+        let mut holds = crate::sroa::Holds::new(reach, site, &[d, s]);
         let (mut reads, terms) = reach.reads_of(old, site, d);
         reads.dedup();
         let terms: Vec<(usize, usize)> = terms
@@ -1888,7 +1973,7 @@ pub fn copyprop_round(
             .map(|p| (p, false))
             .chain(terms.into_iter().map(|p| (p, true)))
         {
-            if crate::sroa::defs_at(&reach, p.0, p.1, d).len() != 1 {
+            if crate::sroa::defs_at(reach, p.0, p.1, d).len() != 1 {
                 report(
                     p.0,
                     Some(p.1),
@@ -1896,7 +1981,7 @@ pub fn copyprop_round(
                 );
                 continue;
             }
-            if crate::sroa::defs_at(&reach, p.0, p.1, s) != src_defs {
+            if crate::sroa::defs_at(reach, p.0, p.1, s) != src_defs {
                 report(
                     p.0,
                     Some(p.1),
@@ -1927,10 +2012,9 @@ pub fn copyprop_round(
             }
             let inst = &old.blocks[p.0].insts[p.1];
             let ok = if matches!(inst, Inst::Release { .. }) {
-                if crate::copyprop::releases_only_src(&reach, &mut live, s, p) {
-                    !deleted_set.contains(&p)
-                        && claimed.insert(redirect)
-                        && redirects.contains(&redirect)
+                // (A redirect is of a kept instruction: one deleted has none.)
+                if crate::copyprop::releases_only_src(reach, &mut live, s, p) {
+                    redirects.contains(&redirect) && claimed.insert(redirect)
                 } else {
                     live.live_before(p.0, p.1 + 1, s)
                         && deleted_set.contains(&p)
@@ -1938,7 +2022,6 @@ pub fn copyprop_round(
                 }
             } else {
                 !crate::copyprop::consumes(inst, d)
-                    && !deleted_set.contains(&p)
                     && redirects.contains(&redirect)
                     && claimed.insert(redirect)
             };
