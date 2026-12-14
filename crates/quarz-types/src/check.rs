@@ -304,6 +304,14 @@ pub struct Output {
     /// (`Checker::proc_pattern`, #1085), lowered as that call rather than
     /// `Inst::CaseEq`.
     pub proc_patterns: rustc_hash::FxHashSet<NodeId>,
+    /// The range tests the checker judged and passed whose range's element
+    /// type it cannot see whole at run time (`Checker::range_test`,
+    /// #1601): the `when` items, value patterns, pins and range patterns,
+    /// and the calls of `===`, `include?`, `member?`, `cover?`. Their test
+    /// is lowered as a call of `Range#cover?`, whose native compares a
+    /// value of an inexact `compares_with` row; any other test raises
+    /// for one.
+    pub range_checked: rustc_hash::FxHashSet<NodeId>,
     /// Exception classes of each `rescue` clause, keyed by its span.
     pub rescue_classes: FxHashMap<Span, Vec<ClassId>>,
     /// Integer literals typed as `Float` because of their context.
@@ -1042,6 +1050,10 @@ enum TableUndo {
     /// A pattern's `Output::proc_patterns` membership before a check
     /// changed it (#1085).
     ProcPattern(NodeId, bool),
+    /// A range test's `Output::range_checked` and
+    /// `Checker::range_unjudged` memberships before a check changed them
+    /// (#1601).
+    RangeChecked(NodeId, bool, bool),
     /// `Checker::logical_seen` of a node before a check changed it.
     Logical(NodeId, Option<LogicalSeen>),
     /// `Output::logical_calls` of a node before a check changed it.
@@ -1652,6 +1664,11 @@ pub struct Checker {
     /// then. A run reaching the outer reaches the inner through its
     /// initializer anyway.)
     consts_with_errors: Vec<ConstId>,
+    /// The range tests some check of which was not judged or not recorded
+    /// (`range_test`): a block checked once per type of what it is given
+    /// judges its tests once per check, and a test is recorded checked
+    /// only when every check of it passed (#1601).
+    range_unjudged: rustc_hash::FxHashSet<NodeId>,
     /// The field defaults whose check reported an error (its type, or an
     /// use of the object or of a field not set yet), by the class that
     /// declares the field and its name: a compile-time run that reaches
@@ -1910,6 +1927,7 @@ impl Checker {
             repl_env: None,
             in_progress: Vec::new(),
             consts_with_errors: Vec::new(),
+            range_unjudged: Default::default(),
             defaults_with_errors: Vec::new(),
             in_outer_self: None,
             outer_recheck: None,
@@ -3952,6 +3970,18 @@ impl Checker {
                         self.out.proc_patterns.insert(id);
                     } else {
                         self.out.proc_patterns.remove(&id);
+                    }
+                }
+                TableUndo::RangeChecked(id, checked, unjudged) => {
+                    if checked {
+                        self.out.range_checked.insert(id);
+                    } else {
+                        self.out.range_checked.remove(&id);
+                    }
+                    if unjudged {
+                        self.range_unjudged.insert(id);
+                    } else {
+                        self.range_unjudged.remove(&id);
                     }
                 }
                 TableUndo::SymbolVariant(id, before) => match before {
@@ -12663,6 +12693,8 @@ impl Checker {
             self.never_taken(kw, ce, ct, left, ce.span);
             return Type::union_of(taken);
         }
+        // (A range: its bound's `<=>` takes the subject, #1601.)
+        self.range_test(ce.id, kw, ct, &st, ce.span);
         // (A type parameter's class value: a test, #598.)
         self.check_testable_param(&st, ct, kw, ce.span);
         // (What the arms before have not taken: a procedure after `when
@@ -14365,6 +14397,7 @@ impl Checker {
         let reported = self.diagnostics.len();
         let t = self.check_call_with_types(expr, call, expected, false);
         self.note_refused(expr.id, reported);
+        self.range_test_call(expr, call);
         // A class method called on an abstract class written as its
         // receiver (`J.run`): refused at the end of the check if the
         // method calls `new` on its receiver (#423), which may be checked
@@ -25220,8 +25253,16 @@ impl Checker {
         ) {
             self.record_runtime_test(&rt, target, &format!("`{op}`"));
         }
+        if let Some(gap) = gap {
+            self.report_test_gap(gap, op, span);
+        }
+    }
+
+    /// `check_testable`'s refusal for `gap`, also a range test's for the
+    /// gaps it reports alike (`range_test`).
+    fn report_test_gap(&mut self, gap: TestGap, op: &str, span: Span) {
         match gap {
-            Some(TestGap::Shareable { tm, m }) => self.error(
+            TestGap::Shareable { tm, m } => self.error(
                 format!(
                     "`{op}` cannot be checked at run time against {}: whether a value of type {} is Shareable depends on what it holds, which the test does not see",
                     self.name(&tm),
@@ -25229,10 +25270,10 @@ impl Checker {
                 ),
                 span,
             ),
-            Some(TestGap::Conditional { m, c, cargs }) => {
+            TestGap::Conditional { m, c, cargs } => {
                 self.report_untestable(&format!("`{op}`"), &m, c, &cargs, span, None)
             }
-            Some(TestGap::Args { m, tm }) => self.error(
+            TestGap::Args { m, tm } => self.error(
                 format!(
                     "`{op}` cannot check at run time that a value of type {} is a {} (type arguments are not known then)",
                     self.name(&m),
@@ -25240,7 +25281,141 @@ impl Checker {
                 ),
                 span,
             ),
-            None => {}
+        }
+    }
+
+    /// `r === x`, `r.include?(x)`, `r.member?(x)`, `r.cover?(x)` resolved
+    /// to `Range`'s (`Enumerable#member?` on a range): a range test
+    /// (`range_test`), the receiver's and the argument's types as checked.
+    fn range_test_call(&mut self, expr: &Expr, call: &Call) {
+        let (Some(recv), [Arg::Positional(arg)]) = (&call.recv, call.args.as_slice()) else {
+            return;
+        };
+        if !matches!(
+            call.name.as_str(),
+            "===" | "include?" | "member?" | "cover?"
+        ) {
+            return;
+        }
+        let Some(CallTarget::Method { method }) = self.out.calls.get(&expr.id).cloned() else {
+            return;
+        };
+        let b = &self.world.builtin;
+        let owner = self.world.method(method).owner;
+        if owner != b.range && owner != b.enumerable {
+            return;
+        }
+        let (Some(rt), Some(st)) = (
+            self.out.node_types.get(&recv.id).cloned(),
+            self.out.node_types.get(&arg.id).cloned(),
+        ) else {
+            return;
+        };
+        let mut rt = self.resolve(&rt);
+        if call.safe_nav {
+            rt = Type::union_of(
+                rt.members()
+                    .into_iter()
+                    .filter(|m| !self.world.is_nil_type(m))
+                    .collect(),
+            );
+        }
+        self.range_test(expr.id, &call.name, &rt, &st, expr.span);
+    }
+
+    /// A range test (`when r`, a value pattern or pin, `in lo..hi`, and
+    /// `===`, `include?`, `member?`, `cover?` on a range) of a value of type
+    /// `subject` by a range of type `pt`, at `node` (#1601). The run time
+    /// compares the subject with the bound by the bound's `<=>` once its
+    /// class passes `RtWorld::compares_with`'s class test, which does not
+    /// see a generic class's type arguments. So the test is refused when
+    /// the subject may be of a class of an element type `Ei` without being
+    /// of `Ei` (`untestable`, the run-time test's one relation).
+    ///
+    /// Judged: a `pt` whose members are `Range[Ei]`s and types that cannot
+    /// hold a range (`nil`, a class unrelated to `Range`), each `Ei` in
+    /// turn. Any other (`Object`, a module, a type parameter, a union with
+    /// one) is not judged: the run time raises there for a value of an
+    /// inexact row. A judged test with no gap whose `Ei` some member cannot
+    /// be seen whole is recorded (`Output::range_checked`): the lowering
+    /// makes it a call of `Range#cover?`, which compares; a test whose
+    /// every `Ei` is seen whole needs nothing, every row being exact.
+    pub(crate) fn range_test(
+        &mut self,
+        node: NodeId,
+        op: &str,
+        pt: &Type,
+        subject: &Type,
+        span: Span,
+    ) {
+        let (pt, s) = (self.resolve(pt), self.resolve(subject));
+        let range = self.world.builtin.range;
+        let members = pt.members();
+        let elems: Vec<Type> = members
+            .iter()
+            .filter_map(|m| match m {
+                Type::Class(c, a) if *c == range && a.len() == 1 => Some(a[0].clone()),
+                _ => None,
+            })
+            .collect();
+        if elems.is_empty() {
+            return;
+        }
+        let any_range = self.open_class(range);
+        let judged = !Self::undecided(&s)
+            && members.iter().all(|m| {
+                matches!(m, Type::Class(c, _) if *c == range)
+                    || !self.may_be_of_class(m, &any_range)
+            });
+        let inexact = elems.iter().any(|e| {
+            e.members()
+                .iter()
+                .any(|t| crate::testable::unverifiable(&self.world, t))
+        });
+        let mut passed = judged;
+        if judged {
+            for e in &elems {
+                let Some(gap) = self.untestable(&s, e, false) else {
+                    continue;
+                };
+                passed = false;
+                match gap {
+                    TestGap::Args { m, tm } => {
+                        let class = match &tm {
+                            Type::Class(c, _) => self.world.class(*c).name.clone(),
+                            _ => self.name(&tm),
+                        };
+                        self.error(
+                            format!(
+                                "`{op}` cannot test a value of type {} against a range of {}: it may be a {class} that is not a {} (type arguments are not known at run time); narrow the value first",
+                                self.name(&m),
+                                self.name(&tm),
+                                self.name(&tm)
+                            ),
+                            span,
+                        );
+                    }
+                    gap => self.report_test_gap(gap, op, span),
+                }
+                break;
+            }
+        }
+        if !inexact {
+            return;
+        }
+        // (Recorded only when every check of it passed: a block checked
+        // once per type may judge it otherwise another time.)
+        let (was, unjudged) = (
+            self.out.range_checked.contains(&node),
+            self.range_unjudged.contains(&node),
+        );
+        self.table_journal
+            .push(TableUndo::RangeChecked(node, was, unjudged));
+        if passed && !unjudged {
+            self.out.range_checked.insert(node);
+        } else {
+            self.out.range_checked.remove(&node);
+            self.range_unjudged.insert(node);
         }
     }
 

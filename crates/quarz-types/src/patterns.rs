@@ -81,6 +81,12 @@ impl Checker {
                     let range = Type::Class(self.world.builtin.range, vec![t.clone()]);
                     self.never_taken("in", side, &range, &value_ty, pattern.span);
                 }
+                // (Its bound's `<=>` takes the subject, #1601.)
+                let range = Type::Class(self.world.builtin.range, vec![t.clone()]);
+                // (Keyed by its first bound's node: a pattern has none.)
+                if let Some(side) = lo.as_ref().or(hi.as_ref()) {
+                    self.range_test(side.id, "in", &range, &value_ty, pattern.span);
+                }
                 let t = self.numeric_widen(&t);
                 let (yes, _) = self.split_by_type(&value_ty, &t);
                 yes
