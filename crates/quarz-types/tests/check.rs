@@ -13485,6 +13485,36 @@ def bx(n: Int) -> Box[Ver] = Box.new(Ver.new(n))\n";
     );
 }
 
+/// #1839 (decided 2026-12-15): `in lo..hi` with bounds the run time reads
+/// as arrays (an array's, a tuple's) does not narrow the subject: the test
+/// compares element pairs up to the first that differs. It still matches;
+/// scalar bounds still narrow.
+#[test]
+fn a_range_pattern_with_array_bounds_does_not_narrow_1839() {
+    let f = |bounds: &str, ret: &str, arm: &str, other: &str| {
+        format!("{bounds}def f(o: Object) -> {ret}\n  case o\n  in LO..HI then {arm}\n  else {other}\n  end\nend\n")
+    };
+    let arr = "LO = [1]\nHI = [5]\n";
+    let tup = "LO = [1, \"a\"]\nHI = [5, \"z\"]\n";
+    // The issue's arm, and a tuple's: refused, the subject is an `Object`.
+    err(
+        &f(arr, "Int", "o[1] + 1", "-1"),
+        "undefined method `[]` for Object",
+    );
+    err(
+        &f(tup, "Int", "o[0] + 1", "-1"),
+        "undefined method `[]` for Object",
+    );
+    // Matching is unchanged.
+    ok(&f(arr, "String", "\"in\"", "\"out\""));
+    ok(&f(tup, "String", "\"in\"", "\"out\""));
+    // An `Array` subject keeps its own type.
+    ok("LO = [1]\nHI = [5]\ndef f(o: Array[Int]) -> Int\n  case o\n  in LO..HI then o[0]\n  else -1\n  end\nend\n");
+    // Scalar bounds narrow.
+    ok(&f("LO = 1\nHI = 5\n", "String", "(o + 1).to_s", "\"\""));
+    ok("def f(o: Object) -> String\n  case o\n  in \"a\"..\"m\" then o.upcase\n  else \"\"\n  end\nend\n");
+}
+
 #[test]
 fn an_overridden_candidate_is_left_out_of_the_list() {
     // #624: "no overload … matches" lists a method another candidate

@@ -1,0 +1,10 @@
+in [3, 4]
+in [3, "x"]
+out
+out
+in [3, "b"]
+in [3, 4.5]
+in [1, "a", :more]
+num 4
+num 4.5
+other

@@ -1,0 +1,42 @@
+# #1839 (decided 2026-12-15): a range pattern whose bounds the run time
+# reads as arrays (an array's or a tuple's) matches as before but does not
+# narrow the subject: the test compares element pairs up to the first that
+# differs, so a covered array may hold elements of other types
+# (`[3, "x"]` in `[1]..[5]`). Scalar bounds still narrow: `o + 1` in the
+# numbers' arm is checked against the number classes. The arms that would
+# read an element as the bounds' type are refused at compile time
+# (quarz-types tests/check.rs, `a_range_pattern_with_array_bounds_does_not_narrow_1839`).
+# Skipped: none of the backends differs here; the build tests run this
+# fixture compiled too.
+LO = [1]
+HI = [5]
+def f(o: Object) -> String
+  case o
+  in LO..HI then "in #{o}"
+  else "out"
+  end
+end
+puts f([3, 4])
+puts f([3, "x"])
+puts f([7])
+puts f(3)
+TLO = [1, "a"]
+THI = [5, "z"]
+def g(o: Object) -> String
+  case o
+  in TLO..THI then "in #{o}"
+  else "out"
+  end
+end
+puts g([3, "b"])
+puts g([3, 4.5])
+puts g([1, "a", :more])
+def h(o: Object) -> String
+  case o
+  in 1..5 then "num #{o + 1}"
+  else "other"
+  end
+end
+puts h(3)
+puts h(3.5)
+puts h("x")
