@@ -13155,6 +13155,197 @@ fn a_range_bound_is_typed_without_nil() {
     ok("a = 1\nb = 2\np a..b\n");
 }
 
+/// #1601, a matrix: a range test whose subject may be another
+/// instantiation of the range's element type is refused where the checker
+/// sees the range's type (`Checker::range_test`, through `untestable`).
+/// Expected verdicts derived from the rule, one program per (element,
+/// range's type, form) holding every subject, the refusals compared as a
+/// multiset of (gap member, element member).
+///
+/// Axes:
+/// - form: `===`, `include?`, `member?`, `cover?` (its parameter is the
+///   element type: only subjects of it), `when`, a pin; a value pattern
+///   is a literal, so only through a pin; a range pattern only with `data`
+///   bounds (a constant is Shareable), in its own cell below;
+/// - the range's static type: `Range[E]`, `Range[E] | Nil` (judged, B2);
+///   `Object`, `Enumerable[E]`, `Range[E] | Object` (not judged: the run
+///   time raises there); `Range[T]` in a generic method, below;
+/// - `E`: `Int`, `Ver`, a covariant class at `Object` (exact); `Box[Ver]`,
+///   `G[Int]` (`Comparable` by a conditional extension),
+///   `Array[Box[Ver]]` (inexact). A union is no `Range` element (not
+///   `Comparable` with itself), so the plan's exact-and-inexact union is
+///   skipped;
+/// - the subject: `E`, `E?`, a subclass of `E` (`VerBox`), another
+///   instantiation, a non-generic subclass of one (`WdBox`), `Object`, a
+///   module type, `E | String`, a union with another instantiation, a
+///   type parameter unbounded and bounded by `E`, an unrelated class.
+///
+/// Skipped: the subject's value and the backend (run cells:
+/// `range_tests_checked_or_raised.qz` and `tests/run.rs`); subclasses of a
+/// `data` type (none exist).
+#[test]
+fn range_test_matrix_1601() {
+    let classes = "class Ver\n  include Comparable[Ver]\n  @n: Int\n  def initialize(@n: Int); end\n  def n -> Int = @n\n  def <=>(o: Ver) -> Int = @n <=> o.n\nend\n\
+class Wd\n  include Comparable[Wd]\n  @s: String\n  def initialize(@s: String); end\n  def s -> String = @s\n  def <=>(o: Wd) -> Int = @s <=> o.s\nend\n\
+class Box[T <: Comparable[T]]\n  include Comparable[Box[T]]\n  @v: T\n  def initialize(@v: T); end\n  def v -> T = @v\n  def <=>(o: Box[T]) -> Int = @v <=> o.v\nend\n\
+class VerBox < Box[Ver]\nend\nclass WdBox < Box[Wd]\nend\nmodule Tag\nend\n\
+class G[T]\n  @v: T\n  def initialize(@v: T); end\n  def v -> T = @v\nend\n\
+extension G[T <: Int]\n  include Comparable[G[T]]\n  def <=>(o: G[T]) -> Int = (@v + 0) <=> (o.v + 0)\nend\n\
+class Cv[out T]\n  include Comparable[Cv[Object]]\n  def initialize; end\n  def <=>(o: Cv[Object]) -> Int = 0\nend\n";
+    let msg = |op: &str, m: &str, tm: &str| {
+        let class = tm.split('[').next().unwrap();
+        format!("`{op}` cannot test a value of type {m} against a range of {tm}: it may be a {class} that is not a {tm} (type arguments are not known at run time); narrow the value first")
+    };
+    // (E, the subjects with the gap member and element member a refusal
+    // names, or None where accepted.)
+    type Cell = (&'static str, Option<(&'static str, &'static str)>);
+    let boxed: Vec<Cell> = vec![
+        ("Box[Ver]", None),
+        ("Box[Ver]?", None),
+        ("VerBox", None),
+        ("Box[Wd]", Some(("Box[Wd]", "Box[Ver]"))),
+        ("WdBox", Some(("WdBox", "Box[Ver]"))),
+        ("Object", Some(("Object", "Box[Ver]"))),
+        ("Tag", Some(("Tag", "Box[Ver]"))),
+        ("Box[Ver] | String", None),
+        ("Box[Ver] | Box[Wd]", Some(("Box[Wd]", "Box[Ver]"))),
+        ("T", Some(("T", "Box[Ver]"))),
+        ("U", None),
+        ("Wd", None),
+    ];
+    let g: Vec<Cell> = vec![
+        ("G[Int]", None),
+        ("G[Int]?", None),
+        ("G[String]", Some(("G[String]", "G[Int]"))),
+        ("Object", Some(("Object", "G[Int]"))),
+        ("Tag", Some(("Tag", "G[Int]"))),
+        ("G[Int] | String", None),
+        ("G[Int] | G[String]", Some(("G[String]", "G[Int]"))),
+        ("T", Some(("T", "G[Int]"))),
+        ("U", None),
+        ("Wd", None),
+    ];
+    let arrays: Vec<Cell> = vec![
+        ("Array[Box[Ver]]", None),
+        (
+            "Array[Box[Wd]]",
+            Some(("Array[Box[Wd]]", "Array[Box[Ver]]")),
+        ),
+        ("Object", Some(("Object", "Array[Box[Ver]]"))),
+        ("T", Some(("T", "Array[Box[Ver]]"))),
+        ("U", None),
+        ("Wd", None),
+    ];
+    let exact = |e: &'static str| -> Vec<Cell> {
+        vec![
+            (e, None),
+            ("Object", None),
+            ("Tag", None),
+            ("T", None),
+            ("U", None),
+            ("Wd", None),
+        ]
+    };
+    let elements: Vec<(&str, Vec<Cell>)> = vec![
+        ("Int", exact("Int")),
+        ("Ver", exact("Ver")),
+        ("Cv[Object]", exact("Cv[Object]")),
+        ("Box[Ver]", boxed),
+        ("G[Int]", g),
+        ("Array[Box[Ver]]", arrays),
+    ];
+    let forms: [(&str, fn(&str) -> String); 5] = [
+        ("===", |x| format!("(r === {x})")),
+        ("include?", |x| format!("r.include?({x})")),
+        ("member?", |x| format!("r.member?({x})")),
+        ("when", |x| {
+            format!("(case {x}\n  when r then true\n  else false\n  end)")
+        }),
+        ("in", |x| {
+            format!("(case {x}\n  in ^r then true\n  else false\n  end)")
+        }),
+    ];
+    for (e, cells) in &elements {
+        for (rt, judged) in [
+            (format!("Range[{e}]"), true),
+            (format!("Range[{e}] | Nil"), true),
+            ("Object".to_string(), false),
+            (format!("Enumerable[{e}]"), false),
+            (format!("Range[{e}] | Object"), false),
+        ] {
+            for (op, call) in forms {
+                // (A nil range: only a pattern takes it; `Enumerable` has
+                // no `===`.)
+                if rt.ends_with("| Nil") && !matches!(op, "when" | "in") {
+                    continue;
+                }
+                if rt.starts_with("Enumerable") && op == "===" {
+                    continue;
+                }
+                // (`Object` has no `include?` or `member?`.)
+                if rt.contains("Object") && matches!(op, "include?" | "member?") {
+                    continue;
+                }
+                let mut src = classes.to_string();
+                let mut want: Vec<String> = Vec::new();
+                for (n, (subject, refused)) in cells.iter().enumerate() {
+                    src.push_str(&format!(
+                        "def f{n}[T, U <: ({e})](r: {rt}, x: {subject}) -> Bool\n  {}\nend\n",
+                        call("x")
+                    ));
+                    if let (true, Some((m, tm))) = (judged, refused) {
+                        want.push(msg(op, m, tm));
+                    }
+                }
+                let mut got: Vec<String> = diagnostics(&src)
+                    .into_iter()
+                    .filter(|d| d.contains("cannot test a value of type"))
+                    .collect();
+                let mut errs = diagnostics(&src);
+                errs.retain(|d| !d.contains("cannot test a value of type"));
+                assert!(errs.is_empty(), "{e} {rt} {op}: other errors {errs:?}");
+                got.sort();
+                want.sort();
+                assert_eq!(got, want, "{e} {rt} {op}");
+            }
+        }
+    }
+    // (`cover?` takes the element type: its subjects are of it, never
+    // refused.)
+    for (e, subject) in [
+        ("Box[Ver]", "VerBox"),
+        ("Box[Ver]", "U"),
+        ("G[Int]", "G[Int]"),
+    ] {
+        ok(&format!(
+            "{classes}def f[U <: {e}](r: Range[{e}], x: {subject}) -> Bool = r.cover?(x)\n"
+        ));
+    }
+    // (A range of a type parameter: every subject not below it is refused.)
+    let tp = "def f[T <: Comparable[T]](r: Range[T], x: Object) -> Bool = r.include?(x)\n";
+    err(&format!("{classes}{tp}"), &msg("include?", "Object", "T"));
+    ok(&format!(
+        "{classes}def f[T <: Comparable[T]](r: Range[T], x: T) -> Bool = r.include?(x)\n"
+    ));
+    // (A range pattern: its bounds are constants, so Shareable: `data`.)
+    let data = "data DVer(n: Int)\n  include Comparable[DVer]\n  def <=>(o: DVer) -> Int = n <=> o.n\nend\n\
+data DWd(s: String)\n  include Comparable[DWd]\n  def <=>(o: DWd) -> Int = s <=> o.s\nend\n\
+data DBox[T <: Comparable[T]](v: T)\n  include Comparable[DBox[T]]\n  def <=>(o: DBox[T]) -> Int = v <=> o.v\nend\n\
+LO = DBox.new(DVer.new(1))\nHI = DBox.new(DVer.new(5))\n";
+    for (subject, refused) in [
+        ("DBox[DVer]", None),
+        ("DBox[DWd]", Some("DBox[DWd]")),
+        ("Object", Some("Object")),
+        ("DBox[DVer] | String", None),
+    ] {
+        let src = format!("{data}def f(x: {subject}) -> Bool\n  case x\n  in LO..HI then true\n  else false\n  end\nend\n");
+        match refused {
+            Some(m) => err(&src, &msg("in", m, "DBox[DVer]")),
+            None => ok(&src),
+        }
+    }
+}
+
 #[test]
 fn a_range_compares_its_bounds() {
     // #559: `Range[T <: Comparable[T]]`, checked where a range is made

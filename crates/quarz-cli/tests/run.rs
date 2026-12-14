@@ -1184,32 +1184,57 @@ fn an_extensions_include_dispatches_alike_with_a_warm_cache() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// #1413's open approximation, pinned until #1601: a range test tests the
-/// value's class against `RtWorld::compares_with`, which cannot see a
-/// generic class's type arguments. Another instantiation of the bound's
-/// class passes, and the bound's `<=>` gets it: here `Box[Ver]#<=>` hands
-/// a `Wd` to `Ver#<=>`, a violated fact. When #1601 is fixed this cell
-/// flips (refused, or "not covered").
+/// #1601: a range test of another instantiation of a generic bound's
+/// class. Where the checker sees the range's type, it is refused (the
+/// subject may be a `Box` that is no `Box[Ver]`); where it does not (an
+/// `Object`), the run time raises a `TypeError` for a value of the
+/// generic class, in the range or not, rather than hand it to the
+/// bound's `<=>` (#1413 handed a `Wd` to `Ver#<=>`). Through a
+/// conditional extension's `Comparable` alike.
 #[test]
-fn a_range_test_passes_another_instantiation_of_a_generic_class_1601() {
-    let src = "class Box[T <: Comparable[T]]\n  include Comparable[Box[T]]\n  @v: T\n  def initialize(v: T)\n    @v = v\n  end\n  def v -> T = @v\n  def <=>(other: Box[T]) -> Int = @v <=> other.v\nend\n\
+fn a_range_test_of_another_instantiation_of_a_generic_class_1601() {
+    let classes = "class Box[T <: Comparable[T]]\n  include Comparable[Box[T]]\n  @v: T\n  def initialize(v: T)\n    @v = v\n  end\n  def v -> T = @v\n  def <=>(other: Box[T]) -> Int = @v <=> other.v\nend\n\
 class Ver\n  include Comparable[Ver]\n  @n: Int\n  def initialize(n: Int)\n    @n = n\n  end\n  def n -> Int = @n\n  def <=>(other: Ver) -> Int = @n <=> other.n\nend\n\
-class Wd\n  include Comparable[Wd]\n  @s: String\n  def initialize(s: String)\n    @s = s\n  end\n  def s -> String = @s\n  def <=>(other: Wd) -> Int = @s <=> other.s\nend\n\
+class Wd\n  include Comparable[Wd]\n  @s: String\n  def initialize(s: String)\n    @s = s\n  end\n  def s -> String = @s\n  def <=>(other: Wd) -> Int = @s <=> other.s\nend\n";
+    let typed = format!("{classes}r = Box[Ver].new(Ver.new(1))..Box[Ver].new(Ver.new(5))\no: Object = Box[Wd].new(Wd.new(\"x\"))\np r === o\n");
+    let (code, _, err) = run_with_env("generic_range_typed_1601", &typed, &[]);
+    assert_ne!(code, 0, "{err}");
+    assert!(
+        err.contains("`===` cannot test a value of type Box[Wd] against a range of Box[Ver]: it may be a Box that is not a Box[Ver] (type arguments are not known at run time); narrow the value first"),
+        "{err}"
+    );
+    let untyped = format!("{classes}def test(r: Object, v: Object) -> String\n  begin\n    (r === v).to_s\n  rescue TypeError => e\n    e.message\n  end\nend\n\
 r = Box[Ver].new(Ver.new(1))..Box[Ver].new(Ver.new(5))\n\
 p r === Box[Ver].new(Ver.new(3))\n\
-o: Object = Box[Wd].new(Wd.new(\"x\"))\n\
-p r === o\n";
-    let (_, out, err) = run_with_env("generic_range_1601", src, &[]);
-    assert_eq!(out, "true\n");
-    assert!(err.contains("FieldGet of Ver on a Wd"), "{err}");
+puts test(r, Box[Wd].new(Wd.new(\"x\")))\n\
+puts test(r, Box[Ver].new(Ver.new(3)))\n\
+puts test(r, Ver.new(3))\n");
+    let (code, out, err) = run_with_env("generic_range_untyped_1601", &untyped, &[]);
+    assert_eq!(code, 0, "{err}");
+    let raised = "cannot test a Box against a range of Box here: the type arguments of Box are not known at run time, and the range's type is not known at this test";
+    assert_eq!(out, format!("true\n{raised}\n{raised}\nfalse\n"), "{err}");
     // The same through a conditional extension's `Comparable` (its entry
-    // assumes the bound): a `G[String]` reaches `G[Int]`'s `<=>`.
-    let src = "class G[T]\n  @v: T\n  def initialize(@v: T)\n  end\n  def v -> T = @v\nend\n\
-extension G[T <: Int]\n  include Comparable[G[T]]\n  def <=>(other: G[T]) -> Int = (@v + 0) <=> (other.v + 0)\nend\n\
-r = G.new(1)..G.new(3)\np r.include?(G.new(2))\no: Object = G.new(\"x\")\np r === o\n";
-    let (_, out, err) = run_with_env("conditional_range_1601", src, &[]);
-    assert_eq!(out, "true\n");
-    assert!(err.contains("BinOp Int#+ on another value"), "{err}");
+    // assumes the bound): a `G[String]` must not reach `G[Int]`'s `<=>`.
+    let g = "class G[T]\n  @v: T\n  def initialize(@v: T)\n  end\n  def v -> T = @v\nend\n\
+extension G[T <: Int]\n  include Comparable[G[T]]\n  def <=>(other: G[T]) -> Int = (@v + 0) <=> (other.v + 0)\nend\n";
+    let typed = format!(
+        "{g}r = G.new(1)..G.new(3)\np r.include?(G.new(2))\no: Object = G.new(\"x\")\np r === o\n"
+    );
+    let (code, _, err) = run_with_env("conditional_range_typed_1601", &typed, &[]);
+    assert_ne!(code, 0, "{err}");
+    assert!(
+        err.contains("`===` cannot test a value of type G[String] against a range of G[Int]"),
+        "{err}"
+    );
+    let untyped = format!("{g}def test(r: Object, v: Object) -> String\n  begin\n    (r === v).to_s\n  rescue TypeError => e\n    e.message\n  end\nend\n\
+r = G.new(1)..G.new(3)\np r.include?(G.new(2))\nputs test(r, G.new(\"x\"))\n");
+    let (code, out, err) = run_with_env("conditional_range_untyped_1601", &untyped, &[]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        out,
+        "true\ncannot test a G against a range of G here: the type arguments of G are not known at run time, and the range's type is not known at this test\n",
+        "{err}"
+    );
 }
 
 /// #1413's route C6: `Test::Assertions#assert_includes` with a range
