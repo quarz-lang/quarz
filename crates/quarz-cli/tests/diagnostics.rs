@@ -6573,9 +6573,10 @@ fn cycles_hide_nothing_and_ties_with_them_are_errors() {
 /// #515: a run-time test of a module an extension with bounds brings is
 /// refused wherever the value may be of a class whose answer depends on
 /// type arguments the run time does not see: each written form, a call
-/// on a union, `!` on a union; a test that holds statically (`D[Int]`, a
-/// `B` through `C[T <: Int]`) but which the run time, seeing only the
-/// class, would answer otherwise; a subclass seen through its superclass.
+/// on a union, `!` on a union; a subclass seen through its superclass. (A
+/// test that holds statically, `D[Int]` a `B` through `C[T <: Int]`, is
+/// accepted since #1838: the run-time table carries `B` to `D`, and
+/// answers true.)
 #[test]
 fn runtime_tests_the_class_does_not_answer_are_refused() {
     let base = "module Num\n  def n -> Int = 1\n  def ! -> Bool = true\nend\nmodule N2\n  def n -> Int = 2\n  def ! -> Bool = false\nend\nclass Box[T]\n  include N2\n  @v: T\n  def initialize(@v: T); end\nend\nextension Box[T <: Int]\n  include Num\nend\n";
@@ -6618,18 +6619,46 @@ fn runtime_tests_the_class_does_not_answer_are_refused() {
             "{src}\n{out:?}"
         );
     }
-    // Statically true, which the run time would answer `false`.
+    // Statically true, and the run time answers so since #1838: `D` is a
+    // member of `B` in the bare table, as `C` is.
     let d = "module B\n  def it -> String = \"B\"\nend\nclass C[T]\n  def initialize; end\nend\nextension C[T <: Int]\n  include B\nend\nclass D[T] < C[T]\n  def initialize; end\nend\ndef f(x: D[Int]) -> Bool = x.is_a?(B)\n";
     let out = common::diagnostics(d);
-    assert!(
-        out.iter()
-            .any(|m| m
-                .contains("a value of type D[Int] is a B: the run time sees only the class `D`")),
-        "{out:?}"
-    );
+    assert!(out.is_empty(), "{out:?}");
+    // A subclass outside the bound, which the bare table now holds a
+    // member too: refused, as its target is (#1838).
+    for ty in ["D[String]", "D[String] | Int"] {
+        let src = d.replace("x: D[Int]", &format!("x: {ty}"));
+        let out = common::diagnostics(&src);
+        assert!(
+            out.iter().any(|m| m.contains(
+                "a value of type D[String] is a B: the run time sees only the class `D`"
+            )),
+            "{src}\n{out:?}"
+        );
+    }
     // (Dropped since rule B: a module type whose arguments fix the answer
     // through `extension Seq[T <: Int]; include Num`; an extension of a
     // module cannot include.)
+    // An abstract target: a value typed `AG[String]` is of a subclass,
+    // answered exactly (false) while no generic subclass was a member;
+    // refused since #1838 made `AT` one (each written form; `as?` would
+    // hand out an `M`).
+    let abs = "module M\n  def tag -> String = \"m\"\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nextension AG[T <: Int]\n  include M\nend\nclass AT[T] < AG[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\n";
+    for (form, word) in [
+        ("x.is_a?(M)", "is_a?"),
+        ("case x\n  in M then true\n  else false\n  end", "in"),
+        ("x.as?(M).nil?", "as?"),
+    ] {
+        let src = format!("{abs}def f(x: AG[String]) -> Bool\n  {form}\nend\n");
+        let out = common::diagnostics(&src);
+        assert!(
+            out.iter().any(
+                |m| m.contains(&format!("`{word}` cannot check at run time"))
+                    && m.contains("is a M: the run time sees only the class")
+            ),
+            "{src}\n{out:?}"
+        );
+    }
     // A subclass whose arguments the static type does not fix.
     let sub = "module Num\n  def n -> Int = 1\nend\nclass Base\nend\nclass Sub[T] < Base\n  @v: T\n  def initialize(@v: T); end\nend\nextension Sub[T <: Int]\n  include Num\nend\ndef f(x: Base) -> Bool = x.is_a?(Num)\n";
     let out = common::diagnostics(sub);

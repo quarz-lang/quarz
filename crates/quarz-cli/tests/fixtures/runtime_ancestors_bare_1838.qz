@@ -1,0 +1,122 @@
+# #1838 (decided 2026-12-15, tmp/plan-1838.md): a conditional extension's
+# module is carried, in the run-time table, to every class that reaches
+# the target at its own parameters: a generic subclass at any depth, a
+# generic enum's variants, a `data` target, as to the target itself; and
+# to a class that reaches it at concrete arguments meeting the bound
+# (`AI < AG[Int]`, its subclass, `ATI < AT[Int]`, `AP[U] < AG[Int]`), in
+# the order the checker sees. Uses: `Comparable` through the module, a
+# method with its body in the extension (`k`) and one in the module
+# (`tag`), an interpolation; the order (a superclass's method hides the
+# module's, the module's hides `Object`'s extension's) for the target and
+# a subclass alike, statically and through `Object`; `is_a?(M)` where the
+# static type fixes the answer (`AT[Int]`: refused before #1838).
+# The class-level answers, a range test at an `Object` site, a scoped
+# extension and the class side: runtime_ancestors_bare_1838_classes.qz.
+# The refused tests (`AT[String]`, an abstract target's `AG[String]`):
+# diagnostics `runtime_tests_the_class_does_not_answer_are_refused`.
+# Skipped: `super` into the module (refused before and after: no
+# superclass method), `rescue M` (not writable: `rescue` takes exception
+# classes).
+module M
+  include Comparable[M]
+  abstract def k -> Int
+  def <=>(o: M) -> Int = k <=> o.k
+  def tag -> String = "M#tag"
+  def who -> String = "M#who"
+  def where_ -> String = "M#where_"
+  def self.kind -> String = "M.kind"
+end
+extension Object
+  def where_ -> String = "Object#where_"
+end
+abstract class AG[T]
+  abstract def mv -> T
+  def who -> String = "AG#who"
+end
+extension AG[T <: Int]
+  include M
+  def k -> Int = mv
+end
+class G[T] < AG[T]
+  @x: T
+  def initialize(@x: T); end
+  def mv -> T = @x
+end
+class AT[T] < AG[T]
+  @x: T
+  def initialize(@x: T); end
+  def mv -> T = @x
+end
+class ATT[T] < AT[T]
+end
+class ATI < AT[Int]
+end
+class AI < AG[Int]
+  def initialize; end
+  def mv -> Int = 3
+end
+class AIS < AI
+end
+class AP[U] < AG[Int]
+  @u: U
+  def initialize(@u: U); end
+  def mv -> Int = 2
+end
+class AB[T <: Int] < AG[T]
+  @x: T
+  def initialize(@x: T); end
+  def mv -> T = @x
+end
+class AS < AG[String]
+  def initialize; end
+  def mv -> String = "s"
+end
+data DT[T] = (v: T)
+extension DT[T <: Int]
+  include M
+  def k -> Int = v
+end
+enum Opt[T]
+  variant Som(v: T)
+  variant Non
+end
+extension Opt[T <: Int]
+  include M
+  def k -> Int
+    case self
+    in Opt::Som(v:) then v
+    else 0
+    end
+  end
+end
+
+def m(x: M) -> M = x
+def show(x: M) -> String = "#{x.tag} #{x.k} #{x.who} #{x.where_}"
+
+# Comparable through M, a module method with its body in the extension
+# (`k`) and one in the module (`tag`), an interpolation.
+puts m(AT.new(1)) <= m(AT.new(4))
+puts m(ATT.new(5)) <= m(AT.new(4))
+puts m(ATI.new(2)) <= m(AI.new)
+puts m(AIS.new) <= m(AP.new("u"))
+puts m(AB.new(1)) <= m(G.new(2))
+puts m(DT.new(7)) <= m(Opt::Som.new(8))
+puts m(Opt::Non[Int].new) <= m(AT.new(0))
+puts show(G.new(1))
+puts show(AT.new(1))
+puts show(Opt::Som.new(3))
+puts "#{m(AT.new(9))}".size > 0
+
+# The order: a method in the superclass hides the module's, the module's
+# hides Object's, for the target and a subclass alike; statically, and
+# through `Object`.
+g: Object = G.new(1)
+at: Object = AT.new(1)
+puts G.new(1).who + " " + AT.new(1).who
+puts G.new(1).where_ + " " + AT.new(1).where_
+puts g.where_ + " " + at.where_
+
+# `is_a?(M)` typed where the arguments fix it, and at `Object` (the
+# membership table: the class alone).
+def at_int(x: AT[Int]) -> Bool = x.is_a?(M)
+puts at_int(AT.new(1))

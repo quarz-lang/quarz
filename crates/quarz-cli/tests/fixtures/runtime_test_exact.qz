@@ -3,7 +3,9 @@
 # exactly for every value of the static type, its arguments fixing the
 # answer: the cells below. The refused cells (a class whose arguments the
 # static type does not fix: `Object`, a superclass, `Box[String]`, a
-# statically true `D[Int]`; the written forms, a call or `!` on a union)
+# generic subclass outside the bound, `D[String]`; the written forms, a
+# call or `!` on a union; a statically true `D[Int]` is accepted since
+# #1838)
 # are diagnostics tests (`runtime_tests_the_class_does_not_answer_are_refused`),
 # a library's test broken by an application a cogs test, the REPL a repl
 # test. Axes: target a class, a generic class, an abstract class, a
