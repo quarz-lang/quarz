@@ -161,7 +161,7 @@ Not Shareable:
 - The various Builders
 - `Enumerator` (it has a position, and its receiver may be a mutable object)
 - Classes that do not include `Shareable` (whatever their fields); including it is an error for one with `var` or non-Shareable fields
-- Modules that do not include `Shareable`; a module that does can only be included by Shareable classes (an `extension` that includes it in a non-Shareable class is an error)
+- Modules that do not include `Shareable`; a module that does can only be included by Shareable classes. An `extension` that includes it holds its target to the rules of a class's own `include Shareable`, its type parameters by the extension's bounds (`extension Box[T]` with `include Sendable` is an error for `class Box[T]` holding a `@v: T`, until `extension Box[T <: Shareable]`), and every subclass of the target too, wherever it is declared (another cog, an extension under `using`): the extension makes their values values of the module, which another task may hold. A subclass is judged by its own parameters' bounds, so one whose instantiation the extension's bounds exclude (`class Holder < Box[Counter]` under `extension Box[T <: Shareable]`) is refused too (quarz#1841)
 - Procedures that capture Builders or mutable objects, procedures that assign to outer local variables
 
 Where Shareable is required:

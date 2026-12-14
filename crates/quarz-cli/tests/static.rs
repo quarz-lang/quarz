@@ -122,6 +122,40 @@ fn a_static_statement_sees_the_fields_parameters_declare() {
     );
 }
 
+/// #1833: a field a `static` statement generates is held to the promise
+/// of an extension that includes a Shareable module, in the target and in
+/// a class below it, as a class's own `include Shareable` holds it (the
+/// classes are checked again after the statements).
+#[test]
+fn a_generated_field_is_held_to_a_shareable_extension_1833() {
+    let gen = "class Gen\n  static def self.add -> Void\n    def_field(:n, Int, 0, var: true)\n  end\nend\n";
+    let m = "module M\n  include Shareable\n  def tag -> String = \"m\"\nend\n";
+    for (body_base, body_sub, what) in [
+        (
+            "",
+            "  add\n",
+            "`Base` (through its subclass `Sub`) cannot include `M`",
+        ),
+        ("  add\n", "", "`Base` cannot include `M`"),
+    ] {
+        let d = dir();
+        write(&d.0, "gen.qz", gen);
+        let app = write(
+            &d.0,
+            "app.qz",
+            &format!("require_relative \"gen\"\n{m}class Base < Gen\n{body_base}  def initialize; end\nend\nclass Sub < Base\n{body_sub}  def initialize; end\nend\nextension Base\n  include M\nend\n"),
+        );
+        let (ok, _, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &[]);
+        assert!(!ok, "accepted");
+        assert!(
+            err.contains(&format!(
+                "{what}, which is Shareable: its field `@n` is `var`"
+            )),
+            "{err}"
+        );
+    }
+}
+
 /// #704: a compile-time run takes a `data` value's field from its only
 /// holder as a run does (`FieldTake`), and gets the same value.
 #[test]

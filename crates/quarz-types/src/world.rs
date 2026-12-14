@@ -9400,6 +9400,18 @@ impl World {
     /// it holds (`None` when they could): its own type parameters count
     /// as Shareable, since a use of the class checks its type arguments.
     pub fn shareable_violation(&mut self, id: ClassId) -> Option<String> {
+        self.shareable_violation_at(id, None)
+    }
+
+    /// `shareable_violation`, with the class's type parameters judged by
+    /// `args` (#1833): an extension that includes a module promising
+    /// `Shareable` gives its target's arguments in its own parameters
+    /// (`ExtensionInfo::target_args`), so the promise holds for every
+    /// value the extension makes a value of the module, and a parameter
+    /// in a field's type must be Shareable by the extension's bounds, as
+    /// by the class's own for a class's own include. The one check of
+    /// both.
+    pub fn shareable_violation_at(&mut self, id: ClassId, args: Option<&[Type]>) -> Option<String> {
         let ids: Vec<ClassId> = self
             .ancestors_with(id, &[], &[])
             .into_iter()
@@ -9428,13 +9440,22 @@ impl World {
         // module: the module's methods see its values as the module's
         // type, which carries no arguments.)
         let marker = self.builtin.shareable;
-        let promised = match self.shareable_promise(id) {
-            Some(via) => {
-                class.kind == ClassKind::Class
-                    || (via != marker && self.class(via).kind == ClassKind::Module)
-            }
-            None => false,
-        };
+        let promised = args.is_some()
+            || match self.shareable_promise(id) {
+                Some(via) => {
+                    class.kind == ClassKind::Class
+                        || (via != marker && self.class(via).kind == ClassKind::Module)
+                }
+                None => false,
+            };
+        // (What each own parameter is judged by: the argument an
+        // extension gives it, else itself, by its bounds.)
+        let judged: HashMap<TypeParamId, Type> = (class.type_params.iter().enumerate())
+            .map(|(i, p)| {
+                let a = args.and_then(|a| a.get(i).cloned());
+                (p.id, a.unwrap_or(Type::Param(p.id)))
+            })
+            .collect();
         let own: Vec<TypeParamId> = class
             .type_params
             .iter()
@@ -9454,11 +9475,17 @@ impl World {
                     let unshareable = Type::proc_(None, Vec::new(), Box::new(Type::Nothing), false);
                     let witness: HashMap<TypeParamId, Type> =
                         [(p, unshareable)].into_iter().collect();
+                    let arg = judged.get(&p).cloned().unwrap_or(Type::Param(p));
                     if ty.mentions_param(p)
                         && !self.is_shareable(&ty.subst(&witness).subst(&erase))
-                        && !self.is_shareable(&Type::Param(p))
+                        && !self.is_shareable(&arg)
                     {
-                        let name = self.type_param_name(p);
+                        // (Named as the extension names it: each name in
+                        // its head declares a parameter, docs/01.)
+                        let name = match &arg {
+                            Type::Param(q) => self.type_param_name(*q),
+                            _ => self.type_param_name(p),
+                        };
                         return Some(format!(
                             "its parameter `{name}` may be a non-Shareable type (its field `@{}` holds one): bound it `{name} <: Shareable`",
                             f.name
@@ -9477,7 +9504,24 @@ impl World {
         }
         if self.class(id).kind == ClassKind::Enum {
             for v in self.class(id).variants.clone() {
-                if let Some(why) = self.shareable_violation(v) {
+                // (By what the enum's parameters are judged by: a variant's
+                // parameter that its superclass passes on takes the enum's
+                // argument.)
+                let vargs: Option<Vec<Type>> = args.map(|a| {
+                    let sup = match &self.class(v).superclass {
+                        Some(Type::Class(_, s)) => s.clone(),
+                        _ => Vec::new(),
+                    };
+                    (self.class(v).type_params.iter())
+                        .map(|q| {
+                            sup.iter()
+                                .position(|t| *t == Type::Param(q.id))
+                                .and_then(|j| a.get(j).cloned())
+                                .unwrap_or(Type::Param(q.id))
+                        })
+                        .collect()
+                });
+                if let Some(why) = self.shareable_violation_at(v, vargs.as_deref()) {
                     return Some(format!(
                         "its variant `{}`: {why}",
                         self.class(v).short_name()
