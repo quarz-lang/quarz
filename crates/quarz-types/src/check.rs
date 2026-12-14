@@ -3634,7 +3634,13 @@ impl Checker {
                         d.span,
                     );
                 }
-                bad |= self.errors_since(&mark);
+                // (Only the default's own errors: a constant or a method
+                // checked on demand meanwhile records its own, and the
+                // runner names it when the default reaches it.)
+                let (file, at) = (class.file, d.span);
+                bad |= self.new_errors(&mark).iter().any(|(e, diag)| {
+                    *e == file && diag.span.start >= at.start && diag.span.end <= at.end
+                });
                 if bad {
                     self.defaults_with_errors.push((cid, f.name.clone()));
                 }
