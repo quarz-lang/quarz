@@ -6727,6 +6727,64 @@ fn shareable_is_promised_and_inherited() {
 /// that class, Shareable when it is (#1783): the bound is read through
 /// `World::has_no_subclass`, plus an enum, whose variants share its
 /// shareability.
+/// #1833 (decided 2026-12-14): an extension that includes a module
+/// promising `Shareable` holds its target to it as the class's own include
+/// would, its parameters by the extension's bounds, and every class below
+/// the target too: a value of any of them is a value of the module, which
+/// a task may share. Axes: the extension (unbounded, bounded, under
+/// `using`); where the module reaches (the target, a subclass with a `var`
+/// field, a generic subclass); what the field holds (a parameter, a
+/// mutable class, nothing). Another cog's class and subclass:
+/// quarz-cli tests/cogs.rs.
+#[test]
+fn a_shareable_extension_holds_its_target_and_subclasses_1833() {
+    let p = "module M\n  include Shareable\nend\nclass Counter\n  var @n: Int = 0\n  def initialize; end\nend\nclass Box[T]\n  @v: T\n  def initialize(@v: T); end\nend\n";
+    let param = "`Box` cannot include `M`, which is Shareable: its parameter `T` may be a non-Shareable type (its field `@v` holds one): bound it `T <: Shareable`";
+    // The issue's program: a `Box[Counter]` would be an `M`.
+    err(
+        &format!("{p}extension Box[T]\n  include M\nend\nx: M = Box.new(Counter.new)\n"),
+        param,
+    );
+    // Under `using`: the promise is global at run time.
+    err(
+        &format!("{p}module Scope\n  extension Box[T]\n    include M\n  end\nend\n"),
+        param,
+    );
+    // Bounded by the extension: Shareable whatever reaches it.
+    ok(&format!(
+        "{p}extension Box[T <: Shareable]\n  include M\nend\nx: M = Box.new(1)\n"
+    ));
+    // An extension's own parameter name in the advice.
+    err(
+        &format!("{p}extension Box[U]\n  include M\nend\n"),
+        "its parameter `U` may be a non-Shareable type (its field `@v` holds one): bound it `U <: Shareable`",
+    );
+    // Without parameters: its fields, as before.
+    err(
+        &format!("{p}class Plain\n  var @c: Int = 0\n  def initialize; end\nend\nextension Plain\n  include M\nend\n"),
+        "`Plain` cannot include `M`, which is Shareable: its field `@c` is `var`",
+    );
+    // A class below the target: its values are values of the module too.
+    let base = "class Base\n  def initialize; end\nend\nextension Base\n  include M\nend\n";
+    err(
+        &format!("{p}{base}class Sub < Base\n  var @c: Counter = Counter.new\n  def initialize; end\nend\n"),
+        "`Base` (through its subclass `Sub`) cannot include `M`, which is Shareable: its field `@c` is `var`",
+    );
+    err(
+        &format!("{p}{base}class Gen[U] < Base\n  @u: U\n  def initialize(@u: U); end\nend\n"),
+        "`Base` (through its subclass `Gen`) cannot include `M`, which is Shareable: its parameter `U` may be a non-Shareable type",
+    );
+    ok(&format!(
+        "{p}{base}class Fine[U <: Shareable] < Base\n  @u: U\n  def initialize(@u: U); end\nend\n"
+    ));
+    // (The approximation, quarz#1841: a subclass whose instantiation the
+    // extension's bounds exclude is refused too.)
+    err(
+        &format!("{p}extension Box[T <: Shareable]\n  include M\nend\nclass Holder < Box[Counter]\n  def initialize\n    super(Counter.new)\n  end\nend\n"),
+        "`Box` (through its subclass `Holder`) cannot include `M`, which is Shareable: its field `@v` has the non-shareable type Counter",
+    );
+}
+
 #[test]
 fn a_parameter_bounded_by_a_closed_class_is_shareable_as_it() {
     let defs = "class Sh[T <: Shareable]\n  def initialize; end\nend\nenum E\n  variant A(n: Int)\n  variant B\nend\ndata D = (n: Int)\n";

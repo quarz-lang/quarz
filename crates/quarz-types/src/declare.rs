@@ -6152,7 +6152,19 @@ impl<'ast> Declarer<'ast> {
     }
 
     /// An extension that makes its target include a Shareable module
-    /// promises that the target is Shareable: it must be by its fields.
+    /// promises that the target is Shareable: it must be by its fields,
+    /// its parameters by the extension's bounds (#1833, decided
+    /// 2026-12-14), by the check a class's own include gets
+    /// (`World::shareable_violation_at`). The promise is global at run
+    /// time, so every class below the target is checked too, wherever it
+    /// is declared (another cog's subclass, an extension under `using`).
+    ///
+    /// An approximation for a class below the target: it is judged by its
+    /// own parameters and bounds, not by whether the arguments it gives
+    /// the target meet the extension's bounds. So it refuses more than the
+    /// exact rule, never less: `class Holder < Box[Counter]` under
+    /// `extension Box[T <: Shareable]` is refused though no `Holder` is a
+    /// value of the module. quarz#1841 makes it exact.
     fn check_shareable_extensions(&mut self) {
         for (ext, ty, span, file) in std::mem::take(&mut self.ext_includes) {
             let Type::Class(mid, _) = ty else {
@@ -6162,11 +6174,48 @@ impl<'ast> Declarer<'ast> {
                 continue;
             }
             let target = self.world.extensions[ext as usize].target;
-            if let Some(why) = self.world.shareable_violation(target) {
+            let args = self.world.extensions[ext as usize].target_args.clone();
+            // The target under the extension's bounds (its parameters by
+            // the extension's arguments), and every class below it, whose
+            // values the extension makes values of the module too (by their
+            // own bounds: the approximation above).
+            let below: Vec<ClassId> = (self.world.classes.iter())
+                .map(|c| c.id)
+                .filter(|&c| {
+                    c != target
+                        && self.world.class(c).kind != ClassKind::Module
+                        && self
+                            .world
+                            .ancestors(c, &[])
+                            .iter()
+                            .any(|(a, _)| *a == target)
+                })
+                .collect();
+            let found = std::iter::once(target).chain(below).find_map(|c| {
+                let own: Vec<Type> = if c == target {
+                    args.clone()
+                } else {
+                    (self.world.class(c).type_params.iter())
+                        .map(|p| Type::Param(p.id))
+                        .collect()
+                };
+                self.world
+                    .shareable_violation_at(c, Some(&own))
+                    .map(|why| (c, why))
+            });
+            if let Some((c, why)) = found {
                 self.file = file;
+                let what = if c == target {
+                    format!("`{}`", self.world.class(target).name)
+                } else {
+                    format!(
+                        "`{}` (through its subclass `{}`)",
+                        self.world.class(target).name,
+                        self.world.class(c).name
+                    )
+                };
                 let message = format!(
-                    "`{}` cannot include `{}`, which is Shareable: {why}",
-                    self.world.class(target).name,
+                    "{what} cannot include `{}`, which is Shareable: {why}",
                     self.world.class(mid).name
                 );
                 self.error(message, span);

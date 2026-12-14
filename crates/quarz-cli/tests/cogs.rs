@@ -3822,6 +3822,51 @@ fn an_extension_cannot_include_what_a_library_superclass_includes() {
 }
 
 #[test]
+fn a_shareable_extension_across_cogs_holds_the_class_and_its_subclasses_1833() {
+    // #1833: an extension that includes a module promising `Shareable`
+    // holds its target to it wherever the target and its subclasses are
+    // declared, as the promise is global at run time (the other columns:
+    // quarz-types `a_shareable_extension_holds_its_target_and_subclasses_1833`).
+    // An application's extension of a library's generic class.
+    let w = World::new();
+    w.write("lib/Cog.toml", "[cog]\nname = \"lib\"\n");
+    w.write(
+        "lib/src/lib.qz",
+        "class Box[T]\n  @v: T\n  def initialize(@v: T); end\nend\nclass Counter\n  var @n: Int = 0\n  def initialize; end\nend\npublic def box(c: Counter) -> Box[Counter] = Box.new(c)\n",
+    );
+    w.commit("lib", Some("v0.1.0"));
+    let dep = format!("Lib = {{ git = \"{}\", tag = \"v0.1.0\" }}\n", w.url("lib"));
+    w.app(
+        &dep,
+        "module M\n  include Shareable\nend\nextension Lib::Box[T]\n  include M\nend\nx: M = Lib.box(Lib::Counter.new)\n",
+    );
+    let err = w.fails("app", &["check"]);
+    assert!(
+        err.contains("`Lib::Box` cannot include `M`, which is Shareable: its parameter `T` may be a non-Shareable type (its field `@v` holds one): bound it `T <: Shareable`"),
+        "{err}"
+    );
+    // A library's extension, and an application's subclass with a `var`
+    // field, which the library would share as an `M`.
+    let w = World::new();
+    w.write("lib/Cog.toml", "[cog]\nname = \"lib\"\n");
+    w.write(
+        "lib/src/lib.qz",
+        "module M\n  include Shareable\n  def tag -> String = \"m\"\nend\nclass Base\n  def initialize; end\nend\nextension Base\n  include M\nend\npublic def share(b: Base) -> String = shared(b)\ndef shared(x: M) -> String = Task.spawn { x.tag }.await\n",
+    );
+    w.commit("lib", Some("v0.1.0"));
+    let dep = format!("Lib = {{ git = \"{}\", tag = \"v0.1.0\" }}\n", w.url("lib"));
+    w.app(
+        &dep,
+        "class Counter\n  var @n: Int = 0\n  def initialize; end\nend\nclass Sub < Lib::Base\n  var @c: Counter = Counter.new\n  def initialize; end\nend\nputs Lib.share(Sub.new)\n",
+    );
+    let err = w.fails("app", &["check"]);
+    assert!(
+        err.contains("`Lib::Base` (through its subclass `Sub`) cannot include `Lib::M`, which is Shareable: its field `@c` is `var`"),
+        "{err}"
+    );
+}
+
+#[test]
 fn witness_matrix_across_cogs() {
     // The cross-cog column of the #504 witness matrix (the other columns:
     // the `witness_matrix_*.qz` fixtures): a library's extensions make its
