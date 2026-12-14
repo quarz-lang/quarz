@@ -497,7 +497,7 @@ impl<'ast> Declarer<'ast> {
     }
 
     /// Record what file `file` (loaded as `name`, `<std:json>` for a
-    /// standard library module) uses of the standard library: the modules
+    /// standard library module, `std`, #1813) uses of the standard library: the modules
     /// its `require`s name, and those its text names and declares a name
     /// of (`mentioned`, `declared`: `load::std_mentions`), from which `World::group_std_modules`
     /// decides whose top-level extensions its group has active (#936).
@@ -505,10 +505,15 @@ impl<'ast> Declarer<'ast> {
         &mut self,
         file: u32,
         name: &str,
+        std: bool,
         program: &Program,
         (mentioned, declared): (Vec<&'static str>, Vec<&'static str>),
     ) {
-        if let Some(m) = name.strip_prefix("<std:").and_then(|n| n.strip_suffix('>')) {
+        if let Some(m) = name
+            .strip_prefix("<std:")
+            .and_then(|n| n.strip_suffix('>'))
+            .filter(|_| std)
+        {
             self.world.std_module_files.insert(m.to_string(), file);
         }
         self.world.std_use_version += 1;

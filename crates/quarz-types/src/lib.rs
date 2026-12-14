@@ -62,6 +62,9 @@ pub struct Unit {
     /// (`load::std_mentions`, #936): empty for a program given without
     /// its text (`Unit::script`).
     pub std_mentions: (Vec<&'static str>, Vec<&'static str>),
+    /// Whether it is a standard library module's (`LoadedUnit::std`, #1813):
+    /// what gives a unit the library's rights, never its name.
+    pub std: bool,
 }
 
 impl Unit {
@@ -76,6 +79,7 @@ impl Unit {
             requires: Vec::new(),
             tests: None,
             std_mentions: Default::default(),
+            std: false,
         }
     }
 }
@@ -92,6 +96,7 @@ impl From<LoadedUnit> for Unit {
             requires: u.requires,
             tests: u.tests,
             std_mentions,
+            std: u.std,
         }
     }
 }
@@ -391,12 +396,15 @@ impl Session {
         world.override_word_errors.clear();
         world.defer_override_words = true;
         let mut declarer = declare::Declarer::with_world(world);
-        if name.starts_with("<std:") {
+        // (A `require`, not a `require_relative`: `STD_MODULES`'s text,
+        // #1813.)
+        if !relative {
             declarer.world.std_files.insert(file);
         }
         declarer.note_std_use(
             file,
             &name,
+            !relative,
             &parsed.program,
             load::std_mentions(&text_of_unit),
         );
@@ -1245,7 +1253,7 @@ pub fn std_state(prelude: &Program, modules: &[&str]) -> (PreludeState, Vec<File
         let file = i as u32 + 1;
         declarer.world.std_files.insert(file);
         let module = &name[5..name.len() - 1];
-        declarer.note_std_use(file, name, program, load::std_module_mentions(module));
+        declarer.note_std_use(file, name, true, program, load::std_module_mentions(module));
         declarer.collect_unit(program, file);
     }
     declarer.resolve_headers();
@@ -1432,10 +1440,7 @@ pub fn check_with_extra(
     // when the command was built with it.
     // And with the standard library modules the program loads first
     // (`std_state`), when exactly those were.
-    let leading = units
-        .iter()
-        .take_while(|u| u.name.starts_with("<std:"))
-        .count();
+    let leading = units.iter().take_while(|u| u.std).count();
     let key: Vec<&str> = units[..leading]
         .iter()
         .map(|u| u.name.trim_start_matches("<std:").trim_end_matches('>'))
@@ -1481,18 +1486,19 @@ pub fn check_with_extra(
     declarer.declare_cogs(cogs, units.len() as u32);
     for (i, unit) in units.iter().enumerate().skip(std_units.len()) {
         let file = i as u32 + 1;
-        if unit.name.starts_with("<std:") {
+        if unit.std {
             declarer.world.std_files.insert(file);
         }
         let mentions = match unit
             .name
             .strip_prefix("<std:")
             .and_then(|n| n.strip_suffix('>'))
+            .filter(|_| unit.std)
         {
             Some(m) => load::std_module_mentions(m),
             None => unit.std_mentions.clone(),
         };
-        declarer.note_std_use(file, &unit.name, &unit.program, mentions);
+        declarer.note_std_use(file, &unit.name, unit.std, &unit.program, mentions);
         match unit.cog {
             Some(cog) if !cogs.is_empty() => {
                 declarer.collect_cog_unit(&unit.program, file, cog, unit.statements)
@@ -1772,6 +1778,7 @@ pub fn check_with_extra(
                             declarer.note_std_use(
                                 file,
                                 &s.source.name,
+                                false,
                                 &p.program,
                                 load::std_mentions(&s.source.text),
                             );

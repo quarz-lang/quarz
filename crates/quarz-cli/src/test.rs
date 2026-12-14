@@ -339,7 +339,7 @@ fn load_and_check(
     let mut own: Vec<u32> = Vec::new();
     if docs != Docs::None {
         for (i, u) in units.iter().enumerate() {
-            let is_std = u.name.starts_with("<std:");
+            let is_std = u.std;
             let mine = match own_cog {
                 Some(c) => u.cog == Some(c),
                 None if std_docs => std_module.is_none_or(|m| u.name == format!("<std:{m}>")),

@@ -36,7 +36,7 @@ pub fn made_at_first_use(key: &str) -> bool {
 fn leading_key(units: &[Unit]) -> String {
     units
         .iter()
-        .take_while(|u| u.name.starts_with("<std:"))
+        .take_while(|u| u.std)
         .map(|u| u.name.trim_start_matches("<std:").trim_end_matches('>'))
         .collect::<Vec<_>>()
         .join(",")
@@ -164,10 +164,7 @@ fn fits(state: &PreludeState) -> bool {
 /// Make the set: its modules (the first units) checked alone, their
 /// statements run by a runner of their own.
 fn make(prelude: &Program, units: &[Unit], files: &[SourceFile]) -> Option<Entry> {
-    let n = units
-        .iter()
-        .take_while(|u| u.name.starts_with("<std:"))
-        .count();
+    let n = units.iter().take_while(|u| u.std).count();
     let set: Vec<Unit> = units[..n]
         .iter()
         .map(|u| Unit {
@@ -179,6 +176,7 @@ fn make(prelude: &Program, units: &[Unit], files: &[SourceFile]) -> Option<Entry
             requires: u.requires.clone(),
             tests: None,
             std_mentions: u.std_mentions.clone(),
+            std: u.std,
         })
         .collect();
     let mut runner = Runner::new(files[..=n].to_vec());

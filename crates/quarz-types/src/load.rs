@@ -135,6 +135,11 @@ pub struct LoadedUnit {
     /// (`std_mentions`, scanned once when it is loaded): what loads a
     /// module without `require`, and activates its extensions (#936).
     pub std_mentions: (Vec<&'static str>, Vec<&'static str>),
+    /// Whether it is a standard library module's: its text is one of
+    /// `STD_MODULES`, loaded by the loader as such (`load_text`'s `std`).
+    /// What tells the library's units from a program's (#1813): not the
+    /// name, which a program's file may begin with `<std:` too.
+    pub std: bool,
 }
 
 /// A cog of a movement to load: where its files are and what it calls its
@@ -199,7 +204,14 @@ pub fn load_files(paths: &[PathBuf], std: &[&str]) -> (Vec<LoadedUnit>, Vec<Load
         let key = format!("<std:{name}>");
         if !loader.visited.contains(&key) {
             let text = STD_MODULES.iter().find(|(n, _)| n == name).unwrap().1;
-            loader.load_text(&key, text.to_string(), Path::new("."), key.clone(), None);
+            loader.load_text(
+                &key,
+                text.to_string(),
+                Path::new("."),
+                key.clone(),
+                None,
+                true,
+            );
         }
     }
     loader.meta = paths.first().and_then(|p| script_meta(p));
@@ -355,7 +367,14 @@ fn load_cogs(cogs: &[CogSpec], load: Load) -> (Vec<LoadedUnit>, Vec<CogDecl>, Ve
         let key = "<std:test>".to_string();
         if !loader.visited.contains(&key) {
             let text = STD_MODULES.iter().find(|(n, _)| *n == "test").unwrap().1;
-            loader.load_text(&key, text.to_string(), Path::new("."), key.clone(), None);
+            loader.load_text(
+                &key,
+                text.to_string(),
+                Path::new("."),
+                key.clone(),
+                None,
+                true,
+            );
         }
         for path in tests {
             let key = canonical(path);
@@ -364,7 +383,7 @@ fn load_cogs(cogs: &[CogSpec], load: Load) -> (Vec<LoadedUnit>, Vec<CogDecl>, Ve
             }
         }
         for u in &mut loader.units[first..] {
-            if !u.name.starts_with("<std:") {
+            if !u.std {
                 u.cog = Some(0);
                 u.tests = Some(tested);
             }
@@ -550,6 +569,7 @@ fn std_first(units: &mut [LoadedUnit]) {
             .name
             .strip_prefix("<std:")
             .and_then(|n| n.strip_suffix('>'))
+            .filter(|_| u.std)
         {
             Some(m) => STD_MODULES.iter().position(|(n, _)| *n == m).unwrap_or(0),
             None => STD_MODULES.len(),
@@ -595,7 +615,14 @@ impl Loader {
                 continue;
             }
             let text = STD_MODULES.iter().find(|(n, _)| *n == module).unwrap().1;
-            self.load_text(&key, text.to_string(), Path::new("."), key.clone(), None);
+            self.load_text(
+                &key,
+                text.to_string(),
+                Path::new("."),
+                key.clone(),
+                None,
+                true,
+            );
         }
         // (The units loaded before move after these: their `requires`
         // positions with them.)
@@ -677,6 +704,7 @@ impl Loader {
             requires: Vec::new(),
             tests: None,
             std_mentions,
+            std: false,
         });
     }
 
@@ -721,9 +749,12 @@ impl Loader {
             &dir,
             key.to_string(),
             from.map(|(f, _)| f.name.clone()),
+            false,
         );
     }
 
+    /// Load `text` as unit `name` under `key`; `std` for a standard
+    /// library module's text (from `STD_MODULES`), false for a file's.
     fn load_text(
         &mut self,
         name: &str,
@@ -731,6 +762,7 @@ impl Loader {
         dir: &Path,
         key: String,
         _from: Option<String>,
+        std: bool,
     ) {
         self.visited.insert(key.clone());
         self.in_progress.push(key.clone());
@@ -805,6 +837,7 @@ impl Loader {
             requires,
             tests: None,
             std_mentions,
+            std,
         });
     }
 
@@ -826,6 +859,7 @@ impl Loader {
             Path::new("."),
             key.clone(),
             Some(from.name.clone()),
+            true,
         );
     }
 }
