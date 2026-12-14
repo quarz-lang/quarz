@@ -6134,7 +6134,9 @@ class Range[T <: Comparable[T]]
   include Enumerable[T]
   # Whether the range covers `other`, compared with its bounds (a value
   # its bounds cannot compare with is not covered): the test of
-  # `when 1..5`.
+  # `when 1..5`. For a range of a generic class, a value that may be
+  # another instantiation of it is refused where the range's type is
+  # known, and raises [TypeError] where it is not (docs/01 §11, #1601).
   #
   # ```
   # (1..5) === 3   # => true
@@ -6178,7 +6180,7 @@ class Range[T <: Comparable[T]]
   # Whether `value` lies between the bounds, by comparison, not by
   # iteration: `(1..3).include?(2.5)` and `("a".."c").include?("bb")` hold
   # (Ruby iterates a [String] range here). A value of another type gives
-  # `false`.
+  # `false`; for a range of a generic class, as [#===] says.
   #
   # ```
   # (1...3).include?(3)    # => false
@@ -6186,7 +6188,9 @@ class Range[T <: Comparable[T]]
   # ```
   native override def include?(value: Object) -> Bool
   # Whether `value` lies between the bounds, by comparison: [#include?] for
-  # a `value` of the element type.
+  # a `value` of the element type. The test the checker vouches for: a
+  # range test it judged is made through it, and compares a value of a
+  # generic element class that [#===] would refuse (#1601).
   native def cover?(value: T) -> Bool
   # Whether the range has no value. False for an endless or beginless
   # range.

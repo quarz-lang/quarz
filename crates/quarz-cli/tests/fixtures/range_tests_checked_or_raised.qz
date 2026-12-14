@@ -1,0 +1,96 @@
+# #1601: a range test of a range whose element is a generic class. A test
+# the checker judged (the range typed `Range[E]`, or a union of ranges
+# with nil) compares, through `Range#cover?`; one it did not (the range
+# typed `Object` or `Enumerable[E]`, a pattern taken from an
+# `Array[Object]`) raises a `TypeError` for a value of the generic class,
+# in the range or not, answers for any other value, and a range of a
+# class without type arguments answers everywhere, as before.
+#
+# Axes: the form (`===`, `include?`, `member?`, `cover?`, `when`, a pin,
+# a method reference to `cover?`), the site (checked, unchecked), the
+# subject's value (in the range, outside it, another instantiation, an
+# unrelated value, nil). VM and compiled (the build tests compare).
+# Skipped: a range pattern (its bounds are Shareable constants; its
+# compile-time cells are in quarz-types' `range_test_matrix_1601`).
+class Ver
+  include Comparable[Ver]
+  @n: Int
+  def initialize(@n: Int); end
+  def n -> Int = @n
+  def <=>(o: Ver) -> Int = @n <=> o.n
+end
+class Wd
+  include Comparable[Wd]
+  @s: String
+  def initialize(@s: String); end
+  def s -> String = @s
+  def <=>(o: Wd) -> Int = @s <=> o.s
+end
+class Box[T <: Comparable[T]]
+  include Comparable[Box[T]]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+  def <=>(o: Box[T]) -> Int = @v <=> o.v
+end
+
+def checked(r: Range[Box[Ver]], x: Box[Ver]) -> String
+  w = case x
+      when r then "when"
+      else "-"
+      end
+  i = case x
+      in ^r then "in"
+      else "-"
+      end
+  c = r.:cover?
+  "#{r === x} #{r.include?(x)} #{r.member?(x)} #{r.cover?(x)} #{w} #{i} #{c.call(x)}"
+end
+
+def maybe(r: Range[Box[Ver]] | Nil, x: Box[Ver]) -> String
+  case x
+  when r then "in"
+  else "out"
+  end
+end
+
+def unchecked(r: Object, x: Object) -> String
+  begin
+    a = r === x
+    b = case x
+        when r then true
+        else false
+        end
+    "#{a} #{b}"
+  rescue TypeError => e
+    "TypeError: #{e.message}"
+  end
+end
+
+def through(en: Enumerable[Box[Ver]], x: Box[Ver]) -> String
+  begin
+    en.include?(x).to_s
+  rescue TypeError => e
+    "TypeError: #{e.message}"
+  end
+end
+
+r = Box[Ver].new(Ver.new(1))..Box[Ver].new(Ver.new(5))
+inside = Box[Ver].new(Ver.new(3))
+outside = Box[Ver].new(Ver.new(9))
+puts "checked in: #{checked(r, inside)}"
+puts "checked out: #{checked(r, outside)}"
+puts "union in: #{maybe(r, inside)}"
+puts "union nil: #{maybe(nil, inside)}"
+puts "unchecked in: #{unchecked(r, inside)}"
+puts "unchecked out: #{unchecked(r, outside)}"
+puts "unchecked other: #{unchecked(r, Box[Wd].new(Wd.new("x")))}"
+puts "unchecked unrelated: #{unchecked(r, Ver.new(3))}"
+puts "unchecked nil: #{unchecked(r, nil)}"
+puts "enumerable: #{through(r, inside)}"
+patterns: Array[Object] = [r]
+puts "pattern list: #{unchecked(patterns[0], inside)}"
+v = Ver.new(1)..Ver.new(5)
+puts "plain in: #{unchecked(v, Ver.new(2))}"
+puts "plain out: #{unchecked(v, Ver.new(7))}"
+puts "plain other: #{unchecked(v, inside)}"

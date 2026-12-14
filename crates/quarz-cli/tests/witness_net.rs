@@ -255,7 +255,12 @@ fn a_gated_send_outside_the_key_set_is_an_internal_error() {
 /// with before a `<=>` of the program: each `Comparable[T]` class with
 /// `T`'s class (a type parameter's class bound; an extension's include
 /// too, a conditional one's with its bound assumed): a module `T` itself,
-/// a union's members each, and none for a module or `Nil`.
+/// a union's members each, and none for a module or `Nil`. Each row says
+/// whether a value of its class is one the `<=>` takes whatever its type
+/// arguments (`exact`, #1601): not for a generic class's own type
+/// (`Box[T]`, a conditional extension's `Cond[T]`), nor for a type
+/// parameter's bound (`Wrap[T <: Ver]`); yes for a class without type
+/// arguments, a module, a covariant class at `Object`.
 #[test]
 fn compares_with_by_kind_of_t() {
     let module = common::lower(
@@ -271,25 +276,32 @@ fn compares_with_by_kind_of_t() {
          extension Cond[T <: Int]\n  include Comparable[Cond[T]]\n  def <=>(other: Cond[T]) -> Int = 0\nend\n\
          class UA\n  include Comparable[UA | UB]\n  def initialize; end\n  def <=>(other: UA | UB) -> Int = 0\nend\n\
          class UB\n  include Comparable[UA | UB]\n  def initialize; end\n  def <=>(other: UA | UB) -> Int = 0\nend\n\
+         class Box[T <: Comparable[T]]\n  include Comparable[Box[T]]\n  def initialize; end\n  def <=>(other: Box[T]) -> Int = 0\nend\n\
+         class Cv[out T]\n  include Comparable[Cv[Object]]\n  def initialize; end\n  def <=>(other: Cv[Object]) -> Int = 0\nend\n\
          puts 1\n",
     );
     let world = &module.world;
     let id = |n: &str| world.top[n];
     let rows = |c: quarz_ir::ClassId| world.compares_with(c).collect::<Vec<_>>();
     // (A conditional extension's include, its bound assumed, #1601.)
-    assert_eq!(rows(id("Cond")), vec![id("Cond")]);
-    assert_eq!(rows(id("Ver")), vec![id("Ver")]);
-    assert_eq!(rows(id("Sub")), vec![id("Ver")]);
-    assert_eq!(rows(id("Mine")), vec![world.builtin.int]);
-    assert_eq!(rows(id("Wrap")), vec![id("Ver")]);
-    assert_eq!(rows(id("ByMod")), vec![id("Mo")]);
-    assert_eq!(rows(id("Late")), vec![id("Late")]);
-    let mut both = vec![id("UA"), id("UB")];
+    assert_eq!(rows(id("Cond")), vec![(id("Cond"), false)]);
+    assert_eq!(rows(id("Ver")), vec![(id("Ver"), true)]);
+    assert_eq!(rows(id("Sub")), vec![(id("Ver"), true)]);
+    assert_eq!(rows(id("Mine")), vec![(world.builtin.int, true)]);
+    assert_eq!(rows(id("Wrap")), vec![(id("Ver"), false)]);
+    assert_eq!(rows(id("ByMod")), vec![(id("Mo"), true)]);
+    assert_eq!(rows(id("Late")), vec![(id("Late"), true)]);
+    assert_eq!(rows(id("Box")), vec![(id("Box"), false)]);
+    assert_eq!(rows(id("Cv")), vec![(id("Cv"), true)]);
+    let mut both = vec![(id("UA"), true), (id("UB"), true)];
     both.sort_unstable();
     assert_eq!(rows(id("UA")), both);
-    assert_eq!(rows(id("Mo")), Vec::<quarz_ir::ClassId>::new());
-    assert_eq!(rows(world.builtin.int), vec![world.builtin.int]);
-    assert_eq!(rows(world.builtin.nil), Vec::<quarz_ir::ClassId>::new());
+    assert_eq!(rows(id("Mo")), Vec::<(quarz_ir::ClassId, bool)>::new());
+    assert_eq!(rows(world.builtin.int), vec![(world.builtin.int, true)]);
+    assert_eq!(
+        rows(world.builtin.nil),
+        Vec::<(quarz_ir::ClassId, bool)>::new()
+    );
 }
 
 /// #557's shape (the witness is another module's the extension includes)
