@@ -3198,6 +3198,7 @@ impl World {
         out
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn class_ancestors(
         &self,
         id: ClassId,
