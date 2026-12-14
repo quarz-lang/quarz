@@ -872,6 +872,11 @@ pub struct World {
     /// computed from: every class's superclass (#717).
     #[serde(skip)]
     type_classes_memo: std::cell::RefCell<Option<TypeClassesMemo>>,
+    /// (Debug builds.) The guard of `type_classes_memo`: a hit is made
+    /// again and compared on its first in each method checked, as the
+    /// ancestor walks' are (#917, #1809).
+    #[serde(skip)]
+    type_classes_guarded: TypeClassesGuard,
     #[serde(skip)]
     subtype_depth: std::cell::Cell<u32>,
     /// The subtype questions being answered: one met again is answered
@@ -1231,6 +1236,44 @@ impl<K> Default for Guarded<K> {
             hits: Default::default(),
             checked: Default::default(),
             keys_hit: Default::default(),
+        }
+    }
+}
+
+/// A copy starts with nothing checked.
+impl<K> Clone for Guarded<K> {
+    fn clone(&self) -> Self {
+        Guarded::default()
+    }
+}
+
+/// `World::type_classes_guarded`; with `QUARZ_GUARD_STATS` naming a file,
+/// a debug build appends its line (`walk=type_classes`) as the ancestor
+/// walks' (`AncestorsMemo`'s drop).
+#[derive(Clone, Debug, Default)]
+struct TypeClassesGuard(Guarded<Vec<Option<ClassId>>>);
+
+impl Drop for TypeClassesGuard {
+    fn drop(&mut self) {
+        if !cfg!(debug_assertions) || self.0.hits.get() == 0 {
+            return;
+        }
+        let Some(path) = std::env::var_os("QUARZ_GUARD_STATS") else {
+            return;
+        };
+        let line = format!(
+            "walk=type_classes hits={} checked={} keys_hit={}\n",
+            self.0.hits.get(),
+            self.0.checked.get(),
+            self.0.keys_hit.get_mut().len()
+        );
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = f.write_all(line.as_bytes());
         }
     }
 }
@@ -2520,6 +2563,7 @@ impl World {
             for g in &memo.ordered_guarded {
                 g.verified.borrow_mut().clear();
             }
+            self.type_classes_guarded.0.verified.borrow_mut().clear();
             // (And the group memos' entries, checked again in this method:
             // a write after the first check that forgot to bump
             // `std_use_version` shows here, #942.)
@@ -6567,12 +6611,17 @@ impl World {
             .collect();
         if let Some((k, ks)) = self.type_classes_memo.borrow().as_ref() {
             if *k == key {
+                // (Made again and compared on its first hit in each
+                // method checked, #1809: on every hit it was most of a
+                // debug build's check of a large program.)
                 #[cfg(debug_assertions)]
-                assert_eq!(
-                    *ks,
-                    self.replaceable_type_classes_uncached(),
-                    "internal error: `replaceable_type_classes` kept a stale result (#717)"
-                );
+                if self.type_classes_guarded.0.due(&key) {
+                    assert_eq!(
+                        *ks,
+                        self.replaceable_type_classes_uncached(),
+                        "internal error: `replaceable_type_classes` kept a stale result (#717)"
+                    );
+                }
                 return ks.clone();
             }
         }
@@ -9530,6 +9579,43 @@ mod std_group_tests {
         w.file_std.insert(1, file_std(&["json"], &[], &[]));
         w.guard_new_method();
         w.group_std_modules(1);
+    }
+
+    /// The debug guard of `replaceable_type_classes`' memo (#717, #1809):
+    /// a stale entry is caught once `guard_new_method` re-arms the guard.
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "`replaceable_type_classes` kept a stale result")]
+    fn a_stale_type_classes_entry_is_caught_after_the_next_method() {
+        let w = World::default();
+        let fresh = w.replaceable_type_classes();
+        // Hit, and checked: its first in this method.
+        assert_eq!(w.replaceable_type_classes(), fresh);
+        // Made stale under the same key.
+        let key = w.type_classes_memo.borrow().as_ref().unwrap().0.clone();
+        let stale: Vec<ClassId> = fresh.iter().copied().chain([ClassId::MAX]).collect();
+        *w.type_classes_memo.borrow_mut() = Some((key, stale));
+        w.guard_new_method();
+        w.replaceable_type_classes();
+    }
+
+    /// The same guard compares a hit on its first in each method checked
+    /// only, not on every hit (#1809: that was most of a debug build's
+    /// check of a large program).
+    #[test]
+    #[cfg(debug_assertions)]
+    fn a_type_classes_hit_is_compared_once_per_method() {
+        let w = World::default();
+        w.replaceable_type_classes();
+        for _ in 0..3 {
+            w.replaceable_type_classes();
+        }
+        let g = &w.type_classes_guarded.0;
+        assert_eq!((g.hits.get(), g.checked.get()), (3, 1));
+        w.guard_new_method();
+        w.replaceable_type_classes();
+        w.replaceable_type_classes();
+        assert_eq!((g.hits.get(), g.checked.get()), (5, 2));
     }
 }
 
