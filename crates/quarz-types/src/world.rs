@@ -872,6 +872,11 @@ pub struct World {
     /// computed from: every class's superclass (#717).
     #[serde(skip)]
     type_classes_memo: std::cell::RefCell<Option<TypeClassesMemo>>,
+    /// (Debug builds.) The guard of `type_classes_memo`: a hit is made
+    /// again and compared on its first in each method checked, as the
+    /// ancestor walks' are (#917, #1809).
+    #[serde(skip)]
+    type_classes_guarded: TypeClassesGuard,
     #[serde(skip)]
     subtype_depth: std::cell::Cell<u32>,
     /// The subtype questions being answered: one met again is answered
@@ -1231,6 +1236,50 @@ impl<K> Default for Guarded<K> {
             hits: Default::default(),
             checked: Default::default(),
             keys_hit: Default::default(),
+        }
+    }
+}
+
+/// A copy starts with nothing checked.
+impl<K> Clone for Guarded<K> {
+    fn clone(&self) -> Self {
+        Guarded::default()
+    }
+}
+
+/// `World::type_classes_guarded`; with `QUARZ_GUARD_STATS` naming a file,
+/// a debug build appends its line (`walk=type_classes`) as the ancestor
+/// walks' (`AncestorsMemo`'s drop).
+/// Its second part: the class whose method `World::overrides` was last
+/// asked about while the ancestors memo was off (declaration), where
+/// no method's check re-arms the guard: a new class re-arms it (#1809).
+#[derive(Clone, Debug, Default)]
+struct TypeClassesGuard(
+    Guarded<Vec<Option<ClassId>>>,
+    std::cell::Cell<Option<ClassId>>,
+);
+
+impl Drop for TypeClassesGuard {
+    fn drop(&mut self) {
+        if !cfg!(debug_assertions) || self.0.hits.get() == 0 {
+            return;
+        }
+        let Some(path) = std::env::var_os("QUARZ_GUARD_STATS") else {
+            return;
+        };
+        let line = format!(
+            "walk=type_classes hits={} checked={} keys_hit={} stored=1\n",
+            self.0.hits.get(),
+            self.0.checked.get(),
+            self.0.keys_hit.get_mut().len()
+        );
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = f.write_all(line.as_bytes());
         }
     }
 }
@@ -2511,6 +2560,20 @@ impl World {
         again
     }
 
+    /// (Debug builds.) `overrides` is asked about a method of `owner`:
+    /// during declaration (the ancestors memo off), where no method's
+    /// check re-arms the guard of `replaceable_type_classes`, a method of
+    /// another class than the last one's does (#1809).
+    fn guard_type_classes_in(&self, owner: ClassId) {
+        if cfg!(debug_assertions) && !self.ancestors_memo.on {
+            let g = &self.type_classes_guarded;
+            if g.1.get() != Some(owner) {
+                g.1.set(Some(owner));
+                g.0.verified.borrow_mut().clear();
+            }
+        }
+    }
+
     /// A method's check begins (or ends): the debug guard checks each
     /// stored walk again on its first hit in it.
     pub fn guard_new_method(&self) {
@@ -2520,6 +2583,7 @@ impl World {
             for g in &memo.ordered_guarded {
                 g.verified.borrow_mut().clear();
             }
+            self.type_classes_guarded.0.verified.borrow_mut().clear();
             // (And the group memos' entries, checked again in this method:
             // a write after the first check that forgot to bump
             // `std_use_version` shows here, #942.)
@@ -2531,6 +2595,11 @@ impl World {
     /// headers no longer change) or forget them (`false`).
     pub fn freeze_ancestors(&mut self, on: bool) {
         self.ancestors_memo.on = on;
+        // (A new phase starts with the type-classes guard re-armed and no
+        // class asked about: a declaration whose first class is the last
+        // one's would otherwise trust what an earlier phase compared.)
+        self.type_classes_guarded.1.set(None);
+        self.type_classes_guarded.0.verified.get_mut().clear();
         self.ancestors_memo.map.get_mut().clear();
         self.ancestors_memo.ordered.get_mut().clear();
         *self.ancestors_memo.conformance.get_mut() = None;
@@ -5838,6 +5907,7 @@ impl World {
     /// (`declaration_view`, #606), whatever is active where it is asked.
     pub fn overrides(&self, m: MethodId) -> Vec<MethodId> {
         let owner = self.method(m).owner;
+        self.guard_type_classes_in(owner);
         self.with_active(self.declaration_view(owner), || self.overrides_here(m))
     }
 
@@ -6555,7 +6625,10 @@ impl World {
     /// (`ancestors(k, &[])`: its includes and the active extensions,
     /// which by the two rules never bring `Class`). A change of either
     /// rule makes the key incomplete; debug builds compute the result
-    /// again on every hit and panic on a difference.
+    /// again and panic on a difference, on a key's first hit in each
+    /// method checked (`guard_new_method`, as the ancestor walks', #917,
+    /// #1809), and during declaration (the ancestors memo off) in each
+    /// class whose methods `overrides` is asked about.
     pub(crate) fn replaceable_type_classes(&self) -> Vec<ClassId> {
         let key: Vec<Option<ClassId>> = self
             .classes
@@ -6567,12 +6640,18 @@ impl World {
             .collect();
         if let Some((k, ks)) = self.type_classes_memo.borrow().as_ref() {
             if *k == key {
+                // (Made again and compared on its first hit in each
+                // method checked, or in declaration each class
+                // `overrides` asks about, #1809: on every hit it was most
+                // of a debug build's check of a large program.)
                 #[cfg(debug_assertions)]
-                assert_eq!(
-                    *ks,
-                    self.replaceable_type_classes_uncached(),
-                    "internal error: `replaceable_type_classes` kept a stale result (#717)"
-                );
+                if self.type_classes_guarded.0.due(&key) {
+                    assert_eq!(
+                        *ks,
+                        self.replaceable_type_classes_uncached(),
+                        "internal error: `replaceable_type_classes` kept a stale result (#717)"
+                    );
+                }
                 return ks.clone();
             }
         }
@@ -9530,6 +9609,105 @@ mod std_group_tests {
         w.file_std.insert(1, file_std(&["json"], &[], &[]));
         w.guard_new_method();
         w.group_std_modules(1);
+    }
+
+    /// The debug guard of `replaceable_type_classes`' memo (#717, #1809):
+    /// a stale entry is caught once `guard_new_method` re-arms the guard.
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "`replaceable_type_classes` kept a stale result")]
+    fn a_stale_type_classes_entry_is_caught_after_the_next_method() {
+        let w = World::default();
+        let fresh = w.replaceable_type_classes();
+        // Hit, and checked: its first in this method.
+        assert_eq!(w.replaceable_type_classes(), fresh);
+        // Made stale under the same key.
+        let key = w.type_classes_memo.borrow().as_ref().unwrap().0.clone();
+        let stale: Vec<ClassId> = fresh.iter().copied().chain([ClassId::MAX]).collect();
+        *w.type_classes_memo.borrow_mut() = Some((key, stale));
+        w.guard_new_method();
+        w.replaceable_type_classes();
+    }
+
+    /// The same guard compares a hit on its first in each method checked
+    /// only, not on every hit (#1809: that was most of a debug build's
+    /// check of a large program).
+    #[test]
+    #[cfg(debug_assertions)]
+    fn a_type_classes_hit_is_compared_once_per_method() {
+        let w = World::default();
+        w.replaceable_type_classes();
+        for _ in 0..3 {
+            w.replaceable_type_classes();
+        }
+        let g = &w.type_classes_guarded.0;
+        assert_eq!((g.hits.get(), g.checked.get()), (3, 1));
+        w.guard_new_method();
+        w.replaceable_type_classes();
+        w.replaceable_type_classes();
+        assert_eq!((g.hits.get(), g.checked.get()), (5, 2));
+    }
+
+    /// During declaration (the ancestors memo off), the same guard is
+    /// re-armed by a method of another class (`overrides`, #1809): a
+    /// stale entry is caught at its first hit in the next class, not
+    /// left until the first method is checked.
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "`replaceable_type_classes` kept a stale result")]
+    fn a_stale_type_classes_entry_is_caught_in_the_next_class_declared() {
+        let w = World::default();
+        w.guard_type_classes_in(1);
+        let fresh = w.replaceable_type_classes();
+        assert_eq!(w.replaceable_type_classes(), fresh);
+        let key = w.type_classes_memo.borrow().as_ref().unwrap().0.clone();
+        let stale: Vec<ClassId> = fresh.iter().copied().chain([ClassId::MAX]).collect();
+        *w.type_classes_memo.borrow_mut() = Some((key, stale.clone()));
+        // Within the same class, not compared again.
+        w.guard_type_classes_in(1);
+        assert_eq!(w.replaceable_type_classes(), stale);
+        w.guard_type_classes_in(2);
+        w.replaceable_type_classes();
+    }
+
+    /// A new phase (`freeze_ancestors`, as a REPL unit's declaration or a
+    /// recheck starts) re-arms the guard, even when its first class is
+    /// the one the last phase asked about.
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "`replaceable_type_classes` kept a stale result")]
+    fn a_stale_type_classes_entry_is_caught_in_the_next_declaration() {
+        let mut w = World::default();
+        w.guard_type_classes_in(1);
+        let fresh = w.replaceable_type_classes();
+        assert_eq!(w.replaceable_type_classes(), fresh);
+        let key = w.type_classes_memo.borrow().as_ref().unwrap().0.clone();
+        let stale: Vec<ClassId> = fresh.iter().copied().chain([ClassId::MAX]).collect();
+        *w.type_classes_memo.borrow_mut() = Some((key, stale));
+        w.freeze_ancestors(true);
+        w.freeze_ancestors(false);
+        w.guard_type_classes_in(1);
+        w.replaceable_type_classes();
+    }
+
+    /// The same, counted: a class's hits compare once, a new class's once
+    /// more; a class asked about again in a row does not re-arm it.
+    #[test]
+    #[cfg(debug_assertions)]
+    fn a_type_classes_hit_is_compared_once_per_class_declared() {
+        let w = World::default();
+        w.guard_type_classes_in(1);
+        w.replaceable_type_classes();
+        for _ in 0..3 {
+            w.guard_type_classes_in(1);
+            w.replaceable_type_classes();
+        }
+        let g = &w.type_classes_guarded.0;
+        assert_eq!((g.hits.get(), g.checked.get()), (3, 1));
+        w.guard_type_classes_in(2);
+        w.replaceable_type_classes();
+        w.replaceable_type_classes();
+        assert_eq!((g.hits.get(), g.checked.get()), (5, 2));
     }
 }
 
