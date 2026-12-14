@@ -7388,6 +7388,27 @@ impl<'ast> Declarer<'ast> {
                         l.span,
                     );
                 }
+                // `Self` in the bound (an alias of it too: over the
+                // resolved bounds), decided 2026-12-14 (#1766): a use's
+                // arguments are met against the bound as written, and no
+                // type they name is `Self`, so no use of the class or
+                // module could meet it.
+                let with_self = if bounds.len() == tp.bounds.len() {
+                    (bounds.iter().zip(&tp.bounds))
+                        .find(|(b, _)| b.mentions_param(SELF_PARAM))
+                        .map(|(_, e)| e.span)
+                } else {
+                    bounds
+                        .iter()
+                        .any(|b| b.mentions_param(SELF_PARAM))
+                        .then_some(tp.span)
+                };
+                if let Some(span) = with_self {
+                    self.error(
+                        "`Self` cannot be in the bound of a class's or module's type parameter: the arguments of a use name no `Self`, so no use could meet it; bound the parameter by a type that does not name `Self`",
+                        span,
+                    );
+                }
                 self.world.class_mut(id).type_params[i].bounds = bounds;
             }
             let mut params = self.world.class(id).type_params.clone();

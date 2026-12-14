@@ -10574,6 +10574,23 @@ fn type_bound_lookup_matrix() {
             err(&src, "the value is a `KK` already, and the extension of `Object` in `S2` makes other values `KK`s too, so leave out one `using`");
         }
     }
+    // #1766 (decided 2026-12-14): `Self` in a class's or module's own type
+    // parameter's bound is refused where it is written (an alias of it
+    // too); the uses of the class were refused before, each with a message
+    // not about the header.
+    let header = "`Self` cannot be in the bound of a class's or module's type parameter";
+    for decl in [
+        "class Foo[T <: Self]\n  def initialize; end\nend\n",
+        "module M[T <: Comparable[Self]]\nend\n",
+        "class Bar[T <: Array[Self]]\nend\n",
+        "data D[T <: Self] = (v: T)\n",
+        "enum En[T <: Self]\n  variant V(v: T)\nend\n",
+        "type Me = Self\nclass Al[T <: Me]\nend\n",
+        "class Two[T, U <: Comparable[T] & Self]\nend\n",
+    ] {
+        err(decl, header);
+    }
+    ok("class Ok[T <: Comparable[T]]\n  def initialize; end\nend\n");
     // (`Self` as a class method's parameter type: refused at the
     // declaration, so no override can take a parent's class object.)
     err(

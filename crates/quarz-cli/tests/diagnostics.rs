@@ -5115,6 +5115,30 @@ fn a_std_class_with_a_native_new_is_not_inherited_from() {
     assert!(ok, "{err}");
 }
 
+/// #1770, working as documented (docs/02, the Self type): a `Self`
+/// written in the body of a method whose signature names no `Self` is the
+/// class, so `Range[Self]` there is `Range[E]` and meets the bound; in a
+/// method whose signature names `Self` the body's `Self` is the
+/// signature's, which may be a variant, and the bound is refused, as in a
+/// signature.
+#[test]
+fn self_in_an_enum_body_is_the_class_unless_the_signature_names_it() {
+    let e = "enum E\n  variant A(n: Int)\n  variant B(s: String)\n  include Comparable[E]\n  def <=>(o: E) -> Int = 0\n";
+    let errs = common::diagnostics(&format!(
+        "{e}  def r(other: E) -> Int\n    s: Self = other\n    x: Range[Self]? = s..self\n    0\n  end\nend\np E::A.new(1).r(E::B.new(\"x\"))\n"
+    ));
+    assert!(errs.iter().all(|d| !d.contains("error")), "{errs:?}");
+    let errs = common::diagnostics(&format!(
+        "{e}  def r(other: E) -> Self\n    x: Range[Self]? = nil\n    self\n  end\nend\np E::A.new(1).r(E::B.new(\"x\"))\n"
+    ));
+    assert!(
+        errs.iter().any(|d| d.contains(
+            "test:7:8: error: type argument Self for `T` of `Range` must be Comparable[Self]"
+        )),
+        "{errs:?}"
+    );
+}
+
 /// The refusal of a module's `new` reaching a class the runtime makes is
 /// placed at the program's extension, not in the module's file (#549).
 #[test]
