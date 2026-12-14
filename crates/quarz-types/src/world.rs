@@ -2595,6 +2595,11 @@ impl World {
     /// headers no longer change) or forget them (`false`).
     pub fn freeze_ancestors(&mut self, on: bool) {
         self.ancestors_memo.on = on;
+        // (A new phase starts with the type-classes guard re-armed and no
+        // class asked about: a declaration whose first class is the last
+        // one's would otherwise trust what an earlier phase compared.)
+        self.type_classes_guarded.1.set(None);
+        self.type_classes_guarded.0.verified.get_mut().clear();
         self.ancestors_memo.map.get_mut().clear();
         self.ancestors_memo.ordered.get_mut().clear();
         *self.ancestors_memo.conformance.get_mut() = None;
@@ -9662,6 +9667,26 @@ mod std_group_tests {
         w.guard_type_classes_in(1);
         assert_eq!(w.replaceable_type_classes(), stale);
         w.guard_type_classes_in(2);
+        w.replaceable_type_classes();
+    }
+
+    /// A new phase (`freeze_ancestors`, as a REPL unit's declaration or a
+    /// recheck starts) re-arms the guard, even when its first class is
+    /// the one the last phase asked about.
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "`replaceable_type_classes` kept a stale result")]
+    fn a_stale_type_classes_entry_is_caught_in_the_next_declaration() {
+        let mut w = World::default();
+        w.guard_type_classes_in(1);
+        let fresh = w.replaceable_type_classes();
+        assert_eq!(w.replaceable_type_classes(), fresh);
+        let key = w.type_classes_memo.borrow().as_ref().unwrap().0.clone();
+        let stale: Vec<ClassId> = fresh.iter().copied().chain([ClassId::MAX]).collect();
+        *w.type_classes_memo.borrow_mut() = Some((key, stale));
+        w.freeze_ancestors(true);
+        w.freeze_ancestors(false);
+        w.guard_type_classes_in(1);
         w.replaceable_type_classes();
     }
 
