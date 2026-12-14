@@ -1582,6 +1582,32 @@ fn each_rule_of_a_round_is_asked() {
         &in_handler(vec![Move { dst: 6, src: 5 }], 6),
         &in_handler(vec![], 5),
     );
+    // The same, the handler still reading the copy's register, which
+    // no longer holds it.
+    reported_for_every_witness(
+        &in_handler(vec![Move { dst: 6, src: 5 }], 6),
+        &in_handler(vec![], 6),
+    );
+    // At a join, `r5` has another definition (on a path not through the
+    // copy) than at the copy, nothing written since the copy on the path
+    // through it.
+    let join = |b2: Vec<Inst>, read: u32| {
+        blocks(vec![
+            (
+                prefix(),
+                Term::Branch {
+                    cond: 9,
+                    then: 1,
+                    els: 2,
+                },
+                None,
+            ),
+            (vec![Arg { dst: 5, index: 2 }], Term::Jump(3), None),
+            (b2, Term::Jump(3), None),
+            (vec![IsNil { dst: 3, src: read }], Term::Return(3), None),
+        ])
+    };
+    reported_for_every_witness(&join(vec![Move { dst: 6, src: 5 }], 6), &join(vec![], 5));
     // A release dropped while its source is dead after it (`r5` read
     // twice, so the release may not move to it).
     let old = with_prefix(
