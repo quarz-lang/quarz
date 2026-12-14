@@ -1094,6 +1094,7 @@ fn two_live_registers_sharing_are_found() {
 fn a_release_redirected_to_another_variable_is_found() {
     let (module, main, _) = regshare_sample();
     let f = &module.functions[main];
+    assert!(quarz_lower::verify::copyprop_round(f, f, &[]).is_empty());
     let (bi, ii) = find(f, |i| matches!(i, Inst::Release { .. }));
     let Inst::Release { src } = f.blocks[bi].insts[ii] else {
         unreachable!()
@@ -1101,14 +1102,11 @@ fn a_release_redirected_to_another_variable_is_found() {
     let other = (0..f.nregs).find(|r| *r != src).unwrap();
     let mut new = f.clone();
     new.blocks[bi].insts[ii] = Inst::Release { src: other };
-    let found: Vec<String> = quarz_lower::verify::copyprop(f, &new)
-        .into_iter()
-        .map(|v| v.what)
-        .collect();
+    let found = round_found(f, &new, &[]);
     assert!(
-        found
-            .iter()
-            .any(|w| w.contains(&format!("releases r{other} instead of r{src}"))),
+        found.iter().any(|w| w.contains(&format!(
+            "a read of r{src} redirected to r{other} that no deleted copy explains"
+        ))),
         "{found:?}"
     );
 }
@@ -1117,17 +1115,680 @@ fn a_release_redirected_to_another_variable_is_found() {
 fn a_release_removed_without_its_copy_is_found() {
     let (module, main, _) = regshare_sample();
     let f = &module.functions[main];
-    assert!(quarz_lower::verify::copyprop(f, f).is_empty());
     let (bi, ii) = find(f, |i| matches!(i, Inst::Release { .. }));
     let mut new = f.clone();
     new.blocks[bi].insts.remove(ii);
     new.blocks[bi].lines.remove(ii);
-    let found: Vec<String> = quarz_lower::verify::copyprop(f, &new)
+    let found = round_found(f, &new, &[(bi, ii)]);
+    assert!(
+        found
+            .iter()
+            .any(|w| w.contains("a release deleted that no deleted copy explains")),
+        "{found:?}"
+    );
+}
+
+// ----- Copy propagation, one round at a time (#1816, #1820) -----
+
+/// What `copyprop_round` reports of `new` as `old` without `deleted`.
+fn round_found(
+    old: &quarz_ir::Function,
+    new: &quarz_ir::Function,
+    deleted: &[(usize, usize)],
+) -> Vec<String> {
+    quarz_lower::verify::copyprop_round(old, new, deleted)
         .into_iter()
         .map(|v| v.what)
+        .collect()
+}
+
+/// A function of one block: `insts`, then `Return(ret)`.
+fn one_block(insts: Vec<Inst>, ret: u32) -> quarz_ir::Function {
+    blocks(vec![(insts, quarz_ir::Term::Return(ret), None)])
+}
+
+/// A function of these blocks: instructions, terminator, handler. Every
+/// instruction is on line 1, so one written with an instruction removed
+/// pairs with the original by its lines.
+fn blocks(bs: Vec<(Vec<Inst>, quarz_ir::Term, Option<quarz_ir::Handler>)>) -> quarz_ir::Function {
+    let mut f = quarz_ir::Function::new("f".into(), quarz_ir::FuncKind::TopLevel, 0);
+    f.nregs = 12;
+    f.blocks = bs
+        .into_iter()
+        .map(|(insts, term, handler)| quarz_ir::Block {
+            lines: vec![1; insts.len()],
+            insts,
+            term,
+            handler,
+            ..Default::default()
+        })
         .collect();
+    f
+}
+
+/// Every site of `f` a round may delete: its moves between two
+/// registers and its releases.
+fn deletable(f: &quarz_ir::Function) -> Vec<(usize, usize)> {
+    f.blocks
+        .iter()
+        .enumerate()
+        .flat_map(|(bi, b)| {
+            b.insts
+                .iter()
+                .enumerate()
+                .filter_map(move |(ii, i)| match i {
+                    Inst::Move { dst, src } if dst != src => Some((bi, ii)),
+                    Inst::Release { .. } => Some((bi, ii)),
+                    _ => None,
+                })
+        })
+        .collect()
+}
+
+/// `wrong` is reported as one round from `old`, whatever sites it says
+/// it deleted: no explanation is accepted. For some witness the report
+/// is not a structural one: `wrong` is `old` with sites deleted and reads
+/// renamed, refused for what it does.
+fn reported_for_every_witness(old: &quarz_ir::Function, wrong: &quarz_ir::Function) {
+    reported_with(old, wrong, true)
+}
+
+/// The same, with `fit` saying whether `wrong` must fit `old`'s
+/// structure for some witness.
+fn reported_with(old: &quarz_ir::Function, wrong: &quarz_ir::Function, fit: bool) {
+    let sites = deletable(old);
+    assert!(sites.len() < 16);
+    let mut fits = false;
+    for mask in 0u32..(1 << sites.len()) {
+        let x: Vec<(usize, usize)> = (0..sites.len())
+            .filter(|k| mask & (1 << k) != 0)
+            .map(|k| sites[k])
+            .collect();
+        let found = round_found(old, wrong, &x);
+        assert!(!found.is_empty(), "accepted with {x:?}");
+        fits |= !found.iter().any(|w| {
+            w.contains("is not as it was")
+                || w.contains("instructions kept")
+                || w.contains("changed")
+                || w.contains("only copies between two registers and releases are")
+        });
+    }
+    assert!(fits || !fit, "refused only for its structure");
+}
+
+/// The real rounds from `old`, each accepted against its input; the
+/// inputs of the rounds and the last function.
+fn real_rounds(old: &quarz_ir::Function) -> (Vec<quarz_ir::Function>, quarz_ir::Function) {
+    let (rounds, last) = quarz_lower::copyprop_rounds(old);
+    let mut inputs: Vec<quarz_ir::Function> = rounds.iter().map(|(f, _)| f.clone()).collect();
+    for (k, (input, deleted)) in rounds.iter().enumerate() {
+        let output = inputs.get(k + 1).unwrap_or(&last);
+        let found = round_found(input, output, deleted);
+        assert!(found.is_empty(), "round {}: {found:?}", k + 1);
+    }
+    inputs.push(last.clone());
+    (inputs, last)
+}
+
+/// `wrong` is reported from `old` and from every function the real
+/// rounds go through on the way (a wrong rewrite has a refused step on
+/// every chain; these are the chains the pass takes). From `old`, it is
+/// refused for what it does; from a later function, perhaps for its
+/// structure.
+fn reported_on_the_way(old: &quarz_ir::Function, wrong: &quarz_ir::Function) {
+    let (inputs, _) = real_rounds(old);
+    reported_for_every_witness(old, wrong);
+    for f in &inputs {
+        if f.blocks[0].insts != wrong.blocks[0].insts || f.blocks[0].term != wrong.blocks[0].term {
+            reported_with(f, wrong, false);
+        }
+    }
+}
+
+use Inst::{Arg, IsNil, Move, Release, SelfRef};
+
+/// `self` in r1, read besides (as the inlined call's receiver was), an
+/// argument in r5 and another in r9.
+fn prefix() -> Vec<Inst> {
+    vec![
+        SelfRef { dst: 1 },
+        IsNil { dst: 2, src: 1 },
+        Arg { dst: 5, index: 0 },
+        Arg { dst: 9, index: 1 },
+    ]
+}
+
+fn with_prefix(rest: Vec<Inst>, ret: u32) -> quarz_ir::Function {
+    let mut insts = prefix();
+    insts.extend(rest);
+    one_block(insts, ret)
+}
+
+/// The variable of an inlined `x = dup; x = self; x` (#1816): `r5` the
+/// copy `dup` made, `r1` `self`.
+fn dup_then_self(ret: u32) -> quarz_ir::Function {
+    with_prefix(
+        vec![
+            Move { dst: 6, src: 5 },
+            Move { dst: 7, src: 1 },
+            Release { src: 6 },
+            Move { dst: 6, src: 7 },
+            Move { dst: 8, src: 6 },
+            Release { src: 6 },
+        ],
+        ret,
+    )
+}
+
+/// #1816: its program lowers with the verifier on, which checks each
+/// round (the old check reported the release of `r5` as one of the
+/// wrong register).
+#[test]
+fn a_variable_assigned_dup_then_self_lowers() {
+    let module = common::lower(
+        "class A\n  def initialize; end\n  def cp -> A\n    x = dup\n    x = self\n    x\n  end\nend\nputs A.new.cp.nil?\n",
+    );
+    assert!(!module.functions.is_empty());
+}
+
+/// #1816's shape by the real rounds, each accepted: the first removes
+/// the copies into `r6` (its release going to `r5`, read nowhere else)
+/// and `r7`, leaving `Move 6 <- 1`, which a later round sees as it is.
+#[test]
+fn dup_then_self_is_accepted_round_by_round() {
+    let (inputs, _) = real_rounds(&dup_then_self(8));
+    assert!(inputs.len() >= 2, "{}", inputs.len());
+    assert_eq!(
+        inputs[1].blocks[0].insts[4..],
+        [
+            Release { src: 5 },
+            Move { dst: 6, src: 1 },
+            Move { dst: 8, src: 6 },
+            Release { src: 6 }
+        ]
+    );
+}
+
+/// Section 6 of the plan: `Move d <- s; Move s <- x; use d`, the second
+/// move dead. The first round deletes it; the second then deletes the
+/// copy, `d`'s read going to `s`, which a check against the first
+/// function would refuse (`s` is written between there).
+#[test]
+fn a_copy_freed_by_an_earlier_round_is_accepted() {
+    let (_, last) = real_rounds(&with_prefix(
+        vec![
+            Move { dst: 6, src: 5 },
+            Move { dst: 5, src: 9 },
+            IsNil { dst: 3, src: 6 },
+        ],
+        3,
+    ));
+    assert_eq!(last.blocks[0].insts[4..], [IsNil { dst: 3, src: 5 }]);
+}
+
+/// C3: `Move m <- s; Move d <- m; Move m <- 9; Release d`: whatever the
+/// rounds make of it, each is accepted.
+#[test]
+fn a_chain_whose_link_is_rewritten_is_accepted_round_by_round() {
+    real_rounds(&with_prefix(
+        vec![
+            Move { dst: 6, src: 5 },
+            Move { dst: 7, src: 6 },
+            Move { dst: 6, src: 9 },
+            Release { src: 7 },
+        ],
+        5,
+    ));
+}
+
+/// #1821's planted pair: `r5` returned, so read after the release
+/// redirected to it.
+#[test]
+fn a_release_redirected_to_a_source_read_after_is_found() {
+    let wrong = with_prefix(
+        vec![
+            Release { src: 5 },
+            Move { dst: 6, src: 1 },
+            Move { dst: 8, src: 6 },
+            Release { src: 6 },
+        ],
+        5,
+    );
+    reported_on_the_way(&dup_then_self(5), &wrong);
+}
+
+/// #1821's reader's pair: `r6` is written again before the release, so
+/// the release ends `self`'s copy, not `r5`'s.
+#[test]
+fn a_release_of_an_overwritten_copys_source_is_found() {
+    let old = with_prefix(
+        vec![
+            Move { dst: 6, src: 5 },
+            Move { dst: 7, src: 1 },
+            Move { dst: 6, src: 7 },
+            Move { dst: 8, src: 6 },
+            Release { src: 6 },
+        ],
+        8,
+    );
+    let wrong = with_prefix(
+        vec![
+            Move { dst: 6, src: 1 },
+            Move { dst: 8, src: 6 },
+            Release { src: 5 },
+        ],
+        8,
+    );
+    reported_on_the_way(&old, &wrong);
+}
+
+/// P2 of #1821's reader: the first copy released before `r6` is written
+/// again; the second release is not `r5`'s.
+#[test]
+fn a_second_release_moved_to_the_first_copys_source_is_found() {
+    let old = with_prefix(
+        vec![
+            Move { dst: 6, src: 5 },
+            Release { src: 6 },
+            Move { dst: 7, src: 1 },
+            Move { dst: 6, src: 7 },
+            Move { dst: 8, src: 6 },
+            Release { src: 6 },
+        ],
+        8,
+    );
+    let wrong = with_prefix(
+        vec![
+            Release { src: 6 },
+            Move { dst: 6, src: 1 },
+            Move { dst: 8, src: 6 },
+            Release { src: 5 },
+        ],
+        8,
+    );
+    reported_on_the_way(&old, &wrong);
+}
+
+/// P7: no move into `r6` kept, its release moved to the overwritten
+/// copy's source.
+#[test]
+fn a_release_moved_past_a_second_copy_is_found() {
+    let old = with_prefix(
+        vec![
+            Move { dst: 6, src: 5 },
+            Move { dst: 6, src: 9 },
+            Move { dst: 8, src: 6 },
+            Release { src: 6 },
+        ],
+        8,
+    );
+    let wrong = with_prefix(vec![Move { dst: 8, src: 9 }, Release { src: 5 }], 8);
+    reported_on_the_way(&old, &wrong);
+}
+
+/// C1: the source written again before the release.
+#[test]
+fn a_release_moved_to_a_source_written_since_is_found() {
+    let old = with_prefix(
+        vec![
+            Move { dst: 6, src: 5 },
+            Move { dst: 5, src: 9 },
+            Release { src: 6 },
+        ],
+        1,
+    );
+    let wrong = with_prefix(vec![Move { dst: 5, src: 9 }, Release { src: 5 }], 1);
+    reported_on_the_way(&old, &wrong);
+}
+
+/// C2: the copy's register written by another instruction before the
+/// release.
+#[test]
+fn a_release_past_another_write_of_the_copy_is_found() {
+    let old = with_prefix(
+        vec![
+            Move { dst: 6, src: 5 },
+            IsNil { dst: 6, src: 9 },
+            Release { src: 6 },
+        ],
+        1,
+    );
+    let wrong = with_prefix(vec![IsNil { dst: 6, src: 9 }, Release { src: 5 }], 1);
+    reported_on_the_way(&old, &wrong);
+}
+
+/// The double release: the copy's release moved to a source released
+/// again after it.
+#[test]
+fn a_release_moved_to_a_source_released_again_is_found() {
+    let old = with_prefix(
+        vec![
+            Move { dst: 6, src: 5 },
+            Release { src: 6 },
+            IsNil { dst: 3, src: 9 },
+            Release { src: 5 },
+        ],
+        3,
+    );
+    let wrong = with_prefix(
+        vec![
+            Release { src: 5 },
+            IsNil { dst: 3, src: 9 },
+            Release { src: 5 },
+        ],
+        3,
+    );
+    reported_on_the_way(&old, &wrong);
+}
+
+/// #1820's two rewrites: a kept move's source holding another value.
+#[test]
+fn a_kept_move_from_a_register_holding_another_value_is_found() {
+    let old = with_prefix(
+        vec![
+            Move { dst: 6, src: 5 },
+            Move { dst: 7, src: 1 },
+            Release { src: 6 },
+            Move { dst: 1, src: 9 },
+            Move { dst: 6, src: 7 },
+            Move { dst: 8, src: 6 },
+            Release { src: 6 },
+        ],
+        8,
+    );
+    // `r6` gets `r9`'s value where it had `self`'s.
+    let wrong = with_prefix(
+        vec![
+            Release { src: 5 },
+            Move { dst: 1, src: 9 },
+            Move { dst: 6, src: 1 },
+            Move { dst: 8, src: 6 },
+            Release { src: 6 },
+        ],
+        8,
+    );
+    reported_on_the_way(&old, &wrong);
+    // The other chain's source put where the second copy was.
+    let wrong = with_prefix(
+        vec![
+            Move { dst: 1, src: 9 },
+            Move { dst: 6, src: 5 },
+            Move { dst: 8, src: 6 },
+            Release { src: 6 },
+        ],
+        8,
+    );
+    reported_on_the_way(&old, &wrong);
+}
+
+/// The structure each round keeps, one change at a time (quarz-lean's
+/// round one of #1823).
+#[test]
+fn a_rounds_structure_is_compared() {
+    use quarz_ir::Term;
+    let structural = |old: &quarz_ir::Function,
+                      new: &quarz_ir::Function,
+                      deleted: &[(usize, usize)],
+                      what: &str| {
+        let found = round_found(old, new, deleted);
+        assert!(found.iter().any(|w| w.contains(what)), "{what}: {found:?}");
+    };
+    let old = with_prefix(vec![Move { dst: 6, src: 5 }, IsNil { dst: 3, src: 6 }], 3);
+    let right = with_prefix(vec![IsNil { dst: 3, src: 5 }], 3);
+    assert!(round_found(&old, &right, &[(0, 4)]).is_empty());
+    // A renamed write: the copy's write renamed with its read.
+    let probe = with_prefix(vec![Move { dst: 6, src: 5 }, IsNil { dst: 6, src: 6 }], 6);
+    let wrong = with_prefix(vec![IsNil { dst: 5, src: 5 }], 6);
+    structural(
+        &probe,
+        &wrong,
+        &[(0, 4)],
+        "is not as it was but for its reads",
+    );
+    // A kept instruction's line.
+    let mut wrong = right.clone();
+    wrong.blocks[0].lines[4] = 2;
+    structural(
+        &old,
+        &wrong,
+        &[(0, 4)],
+        "is not as it was but for its reads",
+    );
+    // Fewer lines than instructions (the tail would go unpaired).
+    let mut wrong = right.clone();
+    wrong.blocks[0].lines.pop();
+    structural(&old, &wrong, &[(0, 4)], "lines are not one per instruction");
+    // The handler, the terminator's line, the terminator.
+    let mut wrong = right.clone();
+    wrong.blocks[0].handler = Some(quarz_ir::Handler {
+        block: 0,
+        kind: quarz_ir::HandlerKind::Rescue,
+    });
+    structural(
+        &old,
+        &wrong,
+        &[(0, 4)],
+        "handler or terminator line changed",
+    );
+    let mut wrong = right.clone();
+    wrong.blocks[0].term_line = 7;
+    structural(
+        &old,
+        &wrong,
+        &[(0, 4)],
+        "handler or terminator line changed",
+    );
+    let mut wrong = right.clone();
+    wrong.blocks[0].term = Term::Jump(0);
+    structural(&old, &wrong, &[(0, 4)], "the terminator is not as it was");
+    // The function's own fields.
+    let mut wrong = right.clone();
+    wrong.nregs += 1;
+    structural(
+        &old,
+        &wrong,
+        &[(0, 4)],
+        "the function's fields or its blocks changed",
+    );
+    let mut wrong = right.clone();
+    wrong.arity = 3;
+    structural(
+        &old,
+        &wrong,
+        &[(0, 4)],
+        "the function's fields or its blocks changed",
+    );
+    let mut wrong = right.clone();
+    wrong.frame_size = 9;
+    structural(
+        &old,
+        &wrong,
+        &[(0, 4)],
+        "the function's fields or its blocks changed",
+    );
+    let mut wrong = right.clone();
+    wrong.name = "g".into();
+    structural(
+        &old,
+        &wrong,
+        &[(0, 4)],
+        "the function's fields or its blocks changed",
+    );
+    // Two deleted moves into one register.
+    let old2 = with_prefix(
+        vec![
+            Move { dst: 6, src: 5 },
+            Move { dst: 6, src: 9 },
+            IsNil { dst: 3, src: 6 },
+        ],
+        3,
+    );
+    let wrong = with_prefix(vec![IsNil { dst: 3, src: 9 }], 3);
+    structural(
+        &old2,
+        &wrong,
+        &[(0, 4), (0, 5)],
+        "two deleted moves write one register",
+    );
+    // A move of a register to itself is no copy to delete.
+    let old3 = with_prefix(vec![Move { dst: 5, src: 5 }, IsNil { dst: 3, src: 5 }], 3);
+    let wrong = with_prefix(vec![IsNil { dst: 3, src: 5 }], 3);
+    structural(
+        &old3,
+        &wrong,
+        &[(0, 4)],
+        "only copies between two registers and releases are",
+    );
+}
+
+/// A release the copy's removal must drop (the source is read after it,
+/// so it may not release the source), kept instead.
+#[test]
+fn a_release_kept_where_it_must_go_is_found() {
+    let old = with_prefix(
+        vec![
+            Move { dst: 6, src: 5 },
+            Release { src: 6 },
+            IsNil { dst: 3, src: 5 },
+        ],
+        3,
+    );
+    let wrong = with_prefix(vec![Release { src: 6 }, IsNil { dst: 3, src: 5 }], 3);
+    reported_for_every_witness(&old, &wrong);
+}
+
+/// One wrong round per rule the pairs above leave out.
+#[test]
+fn each_rule_of_a_round_is_asked() {
+    use quarz_ir::Term;
+    // A read of a deleted copy left as it was.
+    let old = with_prefix(vec![Move { dst: 6, src: 5 }, IsNil { dst: 3, src: 6 }], 3);
+    let wrong = with_prefix(vec![IsNil { dst: 3, src: 6 }], 3);
+    reported_for_every_witness(&old, &wrong);
+    // A redirected `ArrayPush` receiver (it changes what it reads).
+    let old = with_prefix(
+        vec![Move { dst: 6, src: 5 }, Inst::ArrayPush { arr: 6, src: 9 }],
+        5,
+    );
+    let wrong = with_prefix(vec![Inst::ArrayPush { arr: 5, src: 9 }], 5);
+    reported_for_every_witness(&old, &wrong);
+    // In a loop: the read at the head has the same definitions of `r5`
+    // as the copy, but `r5` is written again after the copy (sroa.rs's
+    // `Holds`).
+    let loop_of = |b1: Vec<Inst>| {
+        blocks(vec![
+            (prefix(), Term::Jump(1), None),
+            (
+                b1,
+                Term::Branch {
+                    cond: 9,
+                    then: 1,
+                    els: 2,
+                },
+                None,
+            ),
+            (vec![], Term::Return(3), None),
+        ])
+    };
+    let old = loop_of(vec![
+        IsNil { dst: 3, src: 6 },
+        Move { dst: 6, src: 5 },
+        Arg { dst: 5, index: 2 },
+    ]);
+    let wrong = loop_of(vec![IsNil { dst: 3, src: 5 }, Arg { dst: 5, index: 2 }]);
+    reported_for_every_witness(&old, &wrong);
+    // A terminator's read left as it was.
+    let old = with_prefix(vec![Move { dst: 6, src: 5 }], 6);
+    let wrong = with_prefix(vec![], 6);
+    reported_for_every_witness(&old, &wrong);
+    // A read in a handler, which may see anything.
+    let in_handler = |b0: Vec<Inst>, read: u32| {
+        let h = quarz_ir::Handler {
+            block: 1,
+            kind: quarz_ir::HandlerKind::Rescue,
+        };
+        let mut insts = prefix();
+        insts.extend(b0);
+        blocks(vec![
+            (insts, Term::Return(1), Some(h)),
+            (vec![IsNil { dst: 3, src: read }], Term::Return(3), None),
+        ])
+    };
+    reported_for_every_witness(
+        &in_handler(vec![Move { dst: 6, src: 5 }], 6),
+        &in_handler(vec![], 5),
+    );
+    // The same, the handler still reading the copy's register, which
+    // no longer holds it.
+    reported_for_every_witness(
+        &in_handler(vec![Move { dst: 6, src: 5 }], 6),
+        &in_handler(vec![], 6),
+    );
+    // At a join, `r5` has another definition (on a path not through the
+    // copy) than at the copy, nothing written since the copy on the path
+    // through it.
+    let join = |b2: Vec<Inst>, read: u32| {
+        blocks(vec![
+            (
+                prefix(),
+                Term::Branch {
+                    cond: 9,
+                    then: 1,
+                    els: 2,
+                },
+                None,
+            ),
+            (vec![Arg { dst: 5, index: 2 }], Term::Jump(3), None),
+            (b2, Term::Jump(3), None),
+            (vec![IsNil { dst: 3, src: read }], Term::Return(3), None),
+        ])
+    };
+    reported_for_every_witness(&join(vec![Move { dst: 6, src: 5 }], 6), &join(vec![], 5));
+    // A release dropped while its source is dead after it (`r5` read
+    // twice, so the release may not move to it).
+    let old = with_prefix(
+        vec![
+            IsNil { dst: 3, src: 5 },
+            Move { dst: 6, src: 5 },
+            Release { src: 6 },
+        ],
+        3,
+    );
+    let wrong = with_prefix(vec![IsNil { dst: 3, src: 5 }], 3);
+    reported_for_every_witness(&old, &wrong);
+    // Two links of a chain deleted in one round: right, but not a round.
+    let old = with_prefix(
+        vec![
+            Move { dst: 6, src: 5 },
+            Move { dst: 7, src: 6 },
+            IsNil { dst: 3, src: 7 },
+        ],
+        3,
+    );
+    let wrong = with_prefix(vec![IsNil { dst: 3, src: 5 }], 3);
+    let found = round_found(&old, &wrong, &[(0, 4), (0, 5)]);
     assert!(
-        found.iter().any(|w| w.contains("is removed, with no copy")),
+        found
+            .iter()
+            .any(|w| w.contains("which a deleted move writes")),
+        "{found:?}"
+    );
+    // A deleted instruction that is neither a move nor a release.
+    let old = with_prefix(vec![IsNil { dst: 3, src: 5 }], 5);
+    let found = round_found(&old, &with_prefix(vec![], 5), &[(0, 4)]);
+    assert!(
+        found
+            .iter()
+            .any(|w| w.contains("only copies between two registers and releases are")),
+        "{found:?}"
+    );
+    // A release deleted with no deleted copy into its register.
+    let old = with_prefix(vec![Release { src: 5 }], 9);
+    let found = round_found(&old, &with_prefix(vec![], 9), &[(0, 4)]);
+    assert!(
+        found
+            .iter()
+            .any(|w| w.contains("a release deleted that no deleted copy explains")),
         "{found:?}"
     );
 }

@@ -1654,37 +1654,94 @@ impl Written {
     }
 }
 
-/// E15: check what copy propagation did to each function (against the
-/// functions `before` it); panic as `check` does.
-pub fn check_copyprop(before: &[Function], after: &[Function]) {
-    for (id, (old, new)) in before.iter().zip(after).enumerate() {
-        let found = copyprop(old, new);
-        if let Some(v) = found.first() {
-            let mut dump = String::new();
-            quarz_ir::dump::dump_function(&mut dump, id as u32, old);
-            panic!(
-                "QIR verifier: {} after copyprop: block {} inst {} (line {}): {}\nbefore it:\n{dump}",
-                old.name,
-                v.block,
-                v.inst.unwrap_or(0),
-                v.line,
-                v.what
-            );
-        }
+/// E15: check one round of copy propagation (`copyprop_round`), with the
+/// reaching definitions and liveness the round found on its input; panic
+/// as `check` does, naming the round.
+pub(crate) fn check_copyprop_round(id: u32, s: crate::copyprop::Shown) {
+    let (old, round) = (s.old, s.round);
+    if let Some(v) = round_with(old, s.new, s.deleted, Some((s.reach, s.live))).first() {
+        let mut dump = String::new();
+        quarz_ir::dump::dump_function(&mut dump, id, old);
+        panic!(
+            "QIR verifier: {} after copyprop (round {}): block {} inst {} (line {}): {}\nbefore it:\n{dump}",
+            old.name,
+            round + 1,
+            v.block,
+            v.inst.unwrap_or(0),
+            v.line,
+            v.what
+        );
     }
 }
 
-/// What copy propagation must keep of `old`'s releases in `new`: each
-/// `Release` of a register `d` stays, goes with a copy into `d` it
-/// removed (the source still holds the value), or releases the source
-/// `s` of such a copy (a chain of them) when that copy was all that read
-/// `s`. A release redirected to another variable would end a scope
-/// whose release can be observed somewhere else.
-pub fn copyprop(old: &Function, new: &Function) -> Vec<Violation> {
+/// What one round of copy propagation (`copyprop::propagate_in`) must
+/// keep: `new` is `old` without the sites `deleted` (each a move between
+/// two registers or a `Release`) and with some reads renamed, and each
+/// deleted move `Move d <- s` explains its renamed reads and its deleted
+/// releases as the pass decides them, asked of `old`, the function the
+/// pass asked:
+///
+/// - Structure: the function's other fields (name, kind, file, registers,
+///   frame, parameters, arity, constants, inlined origins, takes, unused,
+///   whether `self` is given)
+///   equal, and the same blocks, handlers, terminator lines and
+///   terminators (but for the register one reads), each block with a
+///   line per instruction; the kept instructions pair off in order, with
+///   their lines, each equal to its old one with
+///   its reads renamed by one map. A changed read of `o` at `p`, now of
+///   `n`, is a redirect `(p, o, n)`. At most one deleted move writes a
+///   register, and no deleted move reads a register one writes (the
+///   round's discipline: a chain's later links wait).
+/// - Each deleted move: no read of `d` may see anything (a handler's),
+///   and at every read of `d` its write reaches, it is the one write of
+///   `d` reaching it, `s` has the definitions it had at the move, and the
+///   copy still holds (`sroa::Holds`); and the read is either redirected
+///   to `s` (an instruction that does not consume `d`, a terminator, or a
+///   `Release` of `d` that may release `s`: `copyprop::releases_only_src`),
+///   or it is a `Release` of `d` that may not, deleted with the copy while
+///   `s` is still live after it.
+/// - Nothing else: every redirect and every deleted `Release` is
+///   explained by exactly one deleted move.
+///
+/// A register no deleted move reaches then holds the same value in both
+/// at every point, so each kept instruction computes what it did. What
+/// the reference counts keep (a moved or deleted release) rests on the
+/// pass's own conditions, asked here as the pass asks them: the check
+/// shares `sroa::reaching`, `sroa::Holds`, `copyprop::consumes`,
+/// `copyprop::releases_only_src` and `live::RegLive` with the pass, so a
+/// bug inside one of those is not found by it; a bug in how the pass
+/// uses them, or in what it rewrites, is. In lowering
+/// (`check_copyprop_round`) it is also given the round's own reaching
+/// definitions and liveness, found on its input (#1823: building them
+/// again cost a debug build 19% on a large program): a corruption of
+/// those after they were built goes unseen, as the pass relied on it
+/// too. They are a round's only, never another's; `RegLive::on` checks,
+/// in debug builds, that the copy they are asked of is the function they
+/// were found for. This function builds its own. `deleted` is the pass's
+/// witness, checked, not trusted: a wrong one makes the structure fail.
+/// It refuses right rewrites the pass never makes (two links of a chain
+/// in one round): the pass's own statement, not the weakest sound one.
+pub fn copyprop_round(
+    old: &Function,
+    new: &Function,
+    deleted: &[(usize, usize)],
+) -> Vec<Violation> {
+    round_with(old, new, deleted, None)
+}
+
+/// `copyprop_round`, with the reaching definitions and liveness of `old`
+/// given, or built.
+fn round_with(
+    old: &Function,
+    new: &Function,
+    deleted: &[(usize, usize)],
+    facts: Option<(&crate::sroa::Reaching, quarz_ir::live::RegLive)>,
+) -> Vec<Violation> {
     let mut out = Vec::new();
     let mut report = |block: usize, inst: Option<usize>, what: String| {
         let line = inst
-            .and_then(|i| old.blocks[block].lines.get(i).copied())
+            .and_then(|i| old.blocks.get(block).and_then(|b| b.lines.get(i)))
+            .copied()
             .unwrap_or(0);
         out.push(Violation {
             block: block as BlockId,
@@ -1693,178 +1750,312 @@ pub fn copyprop(old: &Function, new: &Function) -> Vec<Violation> {
             what,
         })
     };
-    if old.blocks.len() != new.blocks.len() {
-        report(0, None, "blocks added or removed".into());
+    // Structure. (Every field named, so that a new one is compared too.)
+    let Function {
+        name,
+        kind,
+        file,
+        nregs,
+        frame_size,
+        param_kinds,
+        kw_names,
+        arity,
+        consts,
+        blocks,
+        inlined,
+        takes,
+        unused,
+        self_given,
+    } = old;
+    if (
+        name,
+        kind,
+        file,
+        nregs,
+        frame_size,
+        param_kinds,
+        kw_names,
+        arity,
+    ) != (
+        &new.name,
+        &new.kind,
+        &new.file,
+        &new.nregs,
+        &new.frame_size,
+        &new.param_kinds,
+        &new.kw_names,
+        &new.arity,
+    ) || (consts, inlined, takes, unused, self_given)
+        != (
+            &new.consts,
+            &new.inlined,
+            &new.takes,
+            &new.unused,
+            &new.self_given,
+        )
+        || blocks.len() != new.blocks.len()
+    {
+        report(
+            0,
+            None,
+            "the function's fields or its blocks changed".into(),
+        );
         return out;
     }
-    let flexible = |i: &Inst| matches!(i, Inst::Move { .. } | Inst::Release { .. });
-    // Align each block's instructions: copy propagation only removes
-    // moves and releases, and changes what instructions read. Between
-    // two other instructions, the new moves and releases are some of the
-    // old ones, in order.
-    let mut removed: HashMap<Reg, Vec<Reg>> = HashMap::default();
-    let mut deleted: HashSet<(usize, usize)> = HashSet::default();
-    // Each run's releases: (block, old indices, new sources).
-    let mut runs: Vec<(usize, Vec<usize>, Vec<Reg>)> = Vec::new();
-    for (bi, (ob, nb)) in old.blocks.iter().zip(&new.blocks).enumerate() {
-        let (mut i, mut j) = (0, 0);
-        while i < ob.insts.len() || j < nb.insts.len() {
-            let (i0, j0) = (i, j);
-            while i < ob.insts.len() && flexible(&ob.insts[i]) {
-                i += 1;
-            }
-            while j < nb.insts.len() && flexible(&nb.insts[j]) {
-                j += 1;
-            }
-            // Moves: each new one is the next old one into its register
-            // (from the same source, if one is: the first may be a dead
-            // copy removed).
-            let mut k = i0;
-            for n in &nb.insts[j0..j] {
-                let Inst::Move { dst: d, src: ns } = n else {
-                    continue;
-                };
-                let same = (k..i).find(
-                    |k| matches!(ob.insts[*k], Inst::Move { dst, src } if dst == *d && src == *ns),
+    if let Some(bi) = (0..blocks.len()).find(|&bi| {
+        let (ob, nb) = (&blocks[bi], &new.blocks[bi]);
+        ob.lines.len() != ob.insts.len() || nb.lines.len() != nb.insts.len()
+    }) {
+        report(
+            bi,
+            None,
+            "a block's lines are not one per instruction".into(),
+        );
+        return out;
+    }
+    let deleted_set: HashSet<(usize, usize)> = deleted.iter().copied().collect();
+    let mut moves: Vec<((usize, usize), Reg, Reg)> = Vec::new();
+    let mut deleted_releases: Vec<(usize, usize)> = Vec::new();
+    for &(bi, ii) in deleted {
+        match old.blocks.get(bi).and_then(|b| b.insts.get(ii)) {
+            Some(Inst::Move { dst, src }) if dst != src => moves.push(((bi, ii), *dst, *src)),
+            Some(Inst::Release { .. }) => deleted_releases.push((bi, ii)),
+            Some(i) => {
+                report(
+                    bi,
+                    Some(ii),
+                    format!(
+                        "{} deleted: only copies between two registers and releases are",
+                        inst_name(i)
+                    ),
                 );
-                let target = same.or_else(|| {
-                    (k..i).find(|k| matches!(ob.insts[*k], Inst::Move { dst, .. } if dst == *d))
-                });
-                while k < i && Some(k) != target {
-                    if let Inst::Move { dst, src } = ob.insts[k] {
-                        removed.entry(dst).or_default().push(src);
-                        deleted.insert((bi, k));
-                    }
-                    k += 1;
-                }
-                if k == i {
-                    report(bi, None, format!("a move into r{d} added"));
-                    return out;
-                }
-                k += 1;
+                return out;
             }
-            for (k, inst) in ob.insts.iter().enumerate().take(i).skip(k) {
-                if let Inst::Move { dst, src } = *inst {
-                    removed.entry(dst).or_default().push(src);
-                    deleted.insert((bi, k));
-                }
-            }
-            let old_rel: Vec<usize> = (i0..i)
-                .filter(|k| matches!(ob.insts[*k], Inst::Release { .. }))
-                .collect();
-            let new_rel: Vec<Reg> = nb.insts[j0..j]
-                .iter()
-                .filter_map(|n| match n {
-                    Inst::Release { src } => Some(*src),
-                    _ => None,
-                })
-                .collect();
-            runs.push((bi, old_rel, new_rel));
-            match (ob.insts.get(i), nb.insts.get(j)) {
-                (Some(o), Some(n)) if std::mem::discriminant(o) == std::mem::discriminant(n) => {
-                    i += 1;
-                    j += 1;
-                }
-                (None, None) => {}
-                (Some(o), _) => {
-                    report(bi, Some(i), format!("{} is not as it was", inst_name(o)));
-                    return out;
-                }
-                (None, Some(_)) => {
-                    report(bi, None, "instructions added".into());
-                    return out;
-                }
+            None => {
+                report(
+                    bi,
+                    None,
+                    format!("instruction {ii} deleted, which does not exist"),
+                );
+                return out;
             }
         }
     }
-    // Whether something besides the removed copies reads each register,
-    // before the pass and after it. Releases do not count (the pass may
-    // have removed or redirected them in an earlier round), and a read
-    // counts only when it is there on both sides: a round sees reads that
-    // an earlier one redirected away, or onto the source.
-    let reads_in = |f: &Function, skip: &dyn Fn(usize, usize) -> bool| {
-        let mut reads = vec![false; old.nregs as usize];
-        for (bi, b) in f.blocks.iter().enumerate() {
-            for (ii, i) in b.insts.iter().enumerate() {
-                if !skip(bi, ii) && !matches!(i, Inst::Release { .. }) {
-                    for r in i.uses() {
-                        if let Some(x) = reads.get_mut(r as usize) {
-                            *x = true;
-                        }
-                    }
-                }
-            }
-            if let Some(x) = b.term.uses().and_then(|r| reads.get_mut(r as usize)) {
-                *x = true;
+    // The redirects, by old site (a terminator's at its block's length).
+    let mut redirects: HashSet<((usize, usize), Reg, Reg)> = HashSet::default();
+    // A read renamed by one map: the redirects it makes, or `None`.
+    let renamed = |o_uses: &[Reg], n_uses: &[Reg]| -> Option<Vec<(Reg, Reg)>> {
+        if o_uses.len() != n_uses.len() {
+            return None;
+        }
+        let mut map: Vec<(Reg, Reg)> = Vec::new();
+        for (o, n) in o_uses.iter().zip(n_uses) {
+            match map.iter().find(|(k, _)| k == o) {
+                Some((_, v)) if v != n => return None,
+                Some(_) => {}
+                None => map.push((*o, *n)),
             }
         }
-        reads
+        Some(map)
     };
-    let before = reads_in(old, &|bi, ii| deleted.contains(&(bi, ii)));
-    let after = reads_in(new, &|_, _| false);
-    let kept_reads: Vec<bool> = before.iter().zip(&after).map(|(a, b)| *a && *b).collect();
-    // Whether `to` is the source of a chain of removed copies into `d`,
-    // nothing else reading it. (Weaker than the pass's condition: a copy
-    // of `to` it removed earlier, or a release of `to`, is not counted;
-    // nor is it checked that the copy removed is the one reaching the
-    // release.)
-    let from_source = |d: Reg, to: Reg| -> bool {
-        let mut work = vec![d];
-        let mut seen: HashSet<Reg> = HashSet::default();
-        while let Some(r) = work.pop() {
-            if !seen.insert(r) {
-                continue;
-            }
-            for &s in removed.get(&r).into_iter().flatten() {
-                if s == to && !kept_reads[s as usize] {
-                    return true;
-                }
-                work.push(s);
-            }
+    for (bi, (ob, nb)) in old.blocks.iter().zip(&new.blocks).enumerate() {
+        if ob.handler != nb.handler || ob.term_line != nb.term_line {
+            report(
+                bi,
+                None,
+                "the block's handler or terminator line changed".into(),
+            );
+            return out;
         }
-        false
-    };
-    for (bi, old_rel, new_rel) in runs {
-        let src_of = |k: usize| match old.blocks[bi].insts[k] {
-            Inst::Release { src } => src,
-            _ => unreachable!(),
-        };
-        // Each new release is the next old one it may stand for (one of
-        // the same register first); the old ones passed over were removed.
-        let mut at = 0;
-        let mut dropped: Vec<usize> = Vec::new();
-        for s in new_rel {
-            let found = old_rel[at..]
-                .iter()
-                .position(|k| src_of(*k) == s)
-                .or_else(|| {
-                    old_rel[at..]
-                        .iter()
-                        .position(|k| from_source(src_of(*k), s))
-                });
-            let Some(p) = found else {
-                let first = old_rel.get(at).copied();
-                let what = match first {
-                    Some(k) => format!("releases r{s} instead of r{}", src_of(k)),
-                    None => format!("a release of r{s} added"),
-                };
-                report(bi, first, what);
-                return out;
-            };
-            dropped.extend(&old_rel[at..at + p]);
-            at += p + 1;
+        let kept: Vec<usize> = (0..ob.insts.len())
+            .filter(|ii| !deleted_set.contains(&(bi, *ii)))
+            .collect();
+        if kept.len() != nb.insts.len() {
+            report(
+                bi,
+                None,
+                format!("{} instructions kept, {} left", kept.len(), nb.insts.len()),
+            );
+            return out;
         }
-        dropped.extend(&old_rel[at..]);
-        for k in dropped {
-            let d = src_of(k);
-            if !removed.contains_key(&d) {
+        for (ii, (n, nl)) in kept.into_iter().zip(nb.insts.iter().zip(&nb.lines)) {
+            let o = &ob.insts[ii];
+            let map = renamed(&o.uses(), &n.uses());
+            let same = map.as_ref().is_some_and(|map| {
+                let mut c = o.clone();
+                c.map_uses(&mut |r| map.iter().find(|(k, _)| *k == r).map_or(r, |(_, v)| *v));
+                c == *n
+            });
+            if !same || ob.lines[ii] != *nl {
                 report(
                     bi,
-                    Some(k),
-                    format!("the release of r{d} is removed, with no copy into it"),
+                    Some(ii),
+                    format!("{} is not as it was but for its reads", inst_name(o)),
+                );
+                return out;
+            }
+            for (o_r, n_r) in map.unwrap() {
+                if o_r != n_r {
+                    redirects.insert(((bi, ii), o_r, n_r));
+                }
+            }
+        }
+        let (ot, nt) = (ob.term.uses(), nb.term.uses());
+        let mut t = ob.term.clone();
+        if let (Some(o_r), Some(n_r)) = (ot, nt) {
+            t.map_uses(&mut |r| if r == o_r { n_r } else { r });
+        }
+        if t != nb.term {
+            report(
+                bi,
+                None,
+                "the terminator is not as it was but for its read".into(),
+            );
+            return out;
+        }
+        if let (Some(o_r), Some(n_r)) = (ot, nt) {
+            if o_r != n_r {
+                redirects.insert(((bi, ob.insts.len()), o_r, n_r));
+            }
+        }
+    }
+    let dsts: HashSet<Reg> = moves.iter().map(|m| m.1).collect();
+    if dsts.len() != moves.len() {
+        report(0, None, "two deleted moves write one register".into());
+        return out;
+    }
+    if let Some(&(site, _, src)) = moves.iter().find(|m| dsts.contains(&m.2)) {
+        report(
+            site.0,
+            Some(site.1),
+            format!("a deleted move reads r{src}, which a deleted move writes"),
+        );
+        return out;
+    }
+    // Each deleted move, asked of `old` as the pass asked it.
+    let own;
+    let (reach, mut live) = match facts {
+        Some(f) => f,
+        None => {
+            own = crate::sroa::reaching(old);
+            (&own, quarz_ir::live::RegLive::new(old))
+        }
+    };
+    let mut claimed: HashSet<((usize, usize), Reg, Reg)> = HashSet::default();
+    let mut claimed_releases: HashSet<(usize, usize)> = HashSet::default();
+    for &(site, d, s) in &moves {
+        let at = |p: (usize, usize)| {
+            format!(
+                "the copy of r{s} into r{d} (block {} inst {}) at block {} inst {}",
+                site.0, site.1, p.0, p.1
+            )
+        };
+        if reach.read_unknown(old, d) {
+            report(
+                site.0,
+                Some(site.1),
+                format!(
+                    "the copy of r{s} into r{d} is deleted, and a read of r{d} may see anything"
+                ),
+            );
+            continue;
+        }
+        let src_defs = crate::sroa::defs_at(reach, site.0, site.1, s);
+        let mut holds = crate::sroa::Holds::new(reach, site, &[d, s]);
+        let (mut reads, terms) = reach.reads_of(old, site, d);
+        reads.dedup();
+        let terms: Vec<(usize, usize)> = terms
+            .into_iter()
+            .map(|b| (b, old.blocks[b].insts.len()))
+            .collect();
+        for (p, is_term) in reads
+            .into_iter()
+            .map(|p| (p, false))
+            .chain(terms.into_iter().map(|p| (p, true)))
+        {
+            if crate::sroa::defs_at(reach, p.0, p.1, d).len() != 1 {
+                report(
+                    p.0,
+                    Some(p.1),
+                    format!("{}: another write of r{d} reaches the read", at(p)),
+                );
+                continue;
+            }
+            if crate::sroa::defs_at(reach, p.0, p.1, s) != src_defs {
+                report(
+                    p.0,
+                    Some(p.1),
+                    format!("{}: r{s} has other definitions at the read", at(p)),
+                );
+                continue;
+            }
+            if !holds.at(p.0, p.1) {
+                report(
+                    p.0,
+                    Some(p.1),
+                    format!("{}: the copy no longer holds at the read", at(p)),
+                );
+                continue;
+            }
+            let redirect = (p, d, s);
+            if is_term {
+                if redirects.contains(&redirect) {
+                    claimed.insert(redirect);
+                } else {
+                    report(
+                        p.0,
+                        None,
+                        format!("{}: the terminator's read is not redirected to r{s}", at(p)),
+                    );
+                }
+                continue;
+            }
+            let inst = &old.blocks[p.0].insts[p.1];
+            let ok = if matches!(inst, Inst::Release { .. }) {
+                // (A redirect is of a kept instruction: one deleted has none.)
+                if crate::copyprop::releases_only_src(reach, &mut live, s, p) {
+                    redirects.contains(&redirect) && claimed.insert(redirect)
+                } else {
+                    live.live_before(p.0, p.1 + 1, s)
+                        && deleted_set.contains(&p)
+                        && claimed_releases.insert(p)
+                }
+            } else {
+                !crate::copyprop::consumes(inst, d)
+                    && redirects.contains(&redirect)
+                    && claimed.insert(redirect)
+            };
+            if !ok {
+                report(
+                    p.0,
+                    Some(p.1),
+                    format!(
+                        "{}: {} is not rewritten as the copy's removal allows",
+                        at(p),
+                        inst_name(inst)
+                    ),
                 );
             }
         }
+    }
+    // Nothing else.
+    for r in redirects.iter().filter(|r| !claimed.contains(*r)) {
+        let ((bi, ii), o, n) = *r;
+        report(
+            bi,
+            Some(ii),
+            format!("a read of r{o} redirected to r{n} that no deleted copy explains"),
+        );
+    }
+    for &(bi, ii) in deleted_releases
+        .iter()
+        .filter(|p| !claimed_releases.contains(*p))
+    {
+        report(
+            bi,
+            Some(ii),
+            "a release deleted that no deleted copy explains".into(),
+        );
     }
     out
 }
