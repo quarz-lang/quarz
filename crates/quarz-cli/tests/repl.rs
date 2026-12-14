@@ -116,6 +116,53 @@ fn a_self_referential_alias_input_is_refused() {
     assert_eq!(out.last().unwrap(), "=> 2", "{out:?}");
 }
 
+/// #1601 (decided (a), 2026-12-14): a range test accepted while its
+/// element type was exact, then an input whose conditional extension
+/// makes it inexact. The test is not checked again: the rows, refreshed
+/// with the input, raise `TypeError` at the next run; a test of that
+/// range written after it is refused (#1831's second review, 3).
+#[test]
+fn a_range_test_made_inexact_by_a_later_input_raises() {
+    let (out, _) = values(&[
+        "module M",
+        "  include Comparable[M]",
+        "  def <=>(other: M) -> Int = 0",
+        "end",
+        "class K",
+        "  def initialize; end",
+        "end",
+        "extension K",
+        "  include M",
+        "end",
+        "def mk -> M = K.new",
+        "def t(r: Range[M], x: Object) -> Bool = r === x",
+        "t(mk..mk, K.new)",
+        "class Gc[T]",
+        "  def initialize; end",
+        "end",
+        "extension Gc[T <: Int]",
+        "  include M",
+        "end",
+        "begin",
+        "  t(mk..mk, K.new).to_s",
+        "rescue TypeError => e",
+        "  e.message",
+        "end",
+        "def t2(r: Range[M], x: Object) -> Bool = r === x",
+    ]);
+    let n = out.len();
+    assert_eq!(out[12], "=> true", "{out:?}");
+    assert_eq!(
+        out[n - 2],
+        "=> \"cannot test a K against a range of K here: its class does not tell whether `M#<=>` takes it\"",
+        "{out:?}"
+    );
+    assert!(
+        out[n - 1].starts_with("error:") && out[n - 1].contains("a range of M cannot be tested"),
+        "{out:?}"
+    );
+}
+
 /// #1428, decided (a): a later input whose extension lets `nil` meet a
 /// range bound an earlier input was accepted with (`may_be_nil`) is
 /// refused at that extension, naming the first such bound; the earlier
@@ -162,7 +209,10 @@ fn an_extension_letting_nil_meet_an_earlier_range_bound_is_refused() {
         let out = session(earlier, &[]);
         assert!(refused(&out), "{earlier:?}: {out:?}");
     }
-    // A range pattern's bound (3).
+    // A range pattern's bound (3): its bound is a constant, so `M` is
+    // `Shareable`, and a range of a module promising `Shareable` cannot be
+    // tested (#1601): the pattern is refused where it is written, before
+    // the extension.
     let out = session(
         &[
             "LIM = mk",
@@ -175,7 +225,13 @@ fn an_extension_letting_nil_meet_an_earlier_range_bound_is_refused() {
         ],
         &[],
     );
-    assert!(refused(&out), "{out:?}");
+    assert!(
+        out.iter().any(|l| l.starts_with("error:")
+            && l.contains(
+                "a range of M cannot be tested: whether a value of type Object is Shareable"
+            )),
+        "{out:?}"
+    );
     // Two earlier inputs (8): the first is named; both still run.
     let out = session(
         &[

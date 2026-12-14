@@ -1009,6 +1009,11 @@ pub struct World {
     /// `file_groups` and `extensions`.
     #[serde(skip)]
     group_ext_memo: std::cell::RefCell<GroupExtMemo>,
+    /// `untestable_against`'s answers, per static type (with the numbers
+    /// of classes and extensions) and module.
+    #[serde(skip)]
+    pub(crate) untestable_memo:
+        std::cell::RefCell<HashMap<(String, ClassId, bool), crate::testable::Untestable>>,
     /// (Debug builds.) The memos' entries checked against a remake
     /// (`group_memo_unchecked`), in the state they were made for.
     #[serde(skip)]
@@ -1971,7 +1976,7 @@ impl World {
     /// (whatever their type arguments): one is the other or inherits from
     /// it, or either is a module, which a class (or a subclass of the
     /// other) may include, an extension's `include` too. The class-level
-    /// relation of a run-time class test (`Checker::may_be_of_class`) and
+    /// relation of a run-time class test (`World::may_be_of_class`) and
     /// of two class values (`may_equal`, #1380). Open-world toward "may"
     /// for a module: a module no class includes with the other still
     /// answers "may".
@@ -7457,7 +7462,7 @@ impl World {
     /// `Array`'s own rule: `[Int, Int]` an `Enumerable[Int]` and a
     /// `Comparable[Array[Int]]`, `[Int, String]` no `Comparable` but of a
     /// tuple. A run-time test reads a tuple as the same `Array`
-    /// (`Checker::classes_a_value_may_hold`, `split_by_type`).
+    /// (`World::classes_a_value_may_hold`, `split_by_type`).
     pub fn tuple_reading(&self, xs: &[Type], c: ClassId, args: &[Type]) -> TupleReading {
         match args {
             [Type::Tuple(ys)] if c == self.builtin.comparable && ys.len() == xs.len() => {
@@ -7474,7 +7479,7 @@ impl World {
     /// tuple as the `Array` of its members' join (`tuple_reading` against
     /// `Array`), a procedure as a `Proc`; any other type as itself. The
     /// one reading both a test's narrowing (`Checker::split_by_type`) and
-    /// its testability (`Checker::classes_a_value_may_hold`) take.
+    /// its testability (`World::classes_a_value_may_hold`) take.
     pub fn runtime_reading(&self, t: &Type) -> Type {
         match t {
             Type::Tuple(ts) => match self.tuple_reading(ts, self.builtin.array, &[]) {
@@ -8503,6 +8508,18 @@ impl World {
         Some(wit)
     }
 
+    /// Whether a range test against a range of `t` (a class or module
+    /// type) compares a value of `t`'s class whatever the test's site
+    /// (#1601): a range test is a run-time cast of the subject to `t`
+    /// before `<=>(other: t)`, exact only where a test of a value of any
+    /// type (`Object`) against `t` tells exactly, the question
+    /// `Checker::check_testable` reports from (`untestable`: no type
+    /// arguments the run time does not see, no promise of `Shareable`, no
+    /// conditional extension's module). A type parameter is not exact.
+    pub fn compares_exactly(&self, t: &Type) -> bool {
+        self.untestable(&self.object(), t, false, &[]).is_none()
+    }
+
     /// What a run-time range test compares a value with before it sends a
     /// `<=>` of the program's (`RtWorld::compares_with`, #1413): each
     /// class (not a module) that is `Comparable[T]` at run time
@@ -8511,33 +8528,32 @@ impl World {
     /// cannot see the type arguments it is conditional on), with the
     /// classes a value of its `T` is of: `T`'s class or module (tested by
     /// run-time membership), each member of a union, a type parameter's
-    /// first bound. A class may have several rows; a value of any of them
-    /// is compared. A `T` that is none of these (a parameter with no
-    /// bound, a tuple) gives no row, and the run time's reader stops there
-    /// with an internal error. Sorted.
+    /// first bound. A class may have several rows. A `T` that is none of
+    /// these (a parameter with no bound, a tuple) gives no row, and the
+    /// run time's reader stops there with an internal error. Sorted.
     ///
-    /// An approximation for a generic class (#1601): the entry is a class,
-    /// and the run time cannot test a program class's type arguments (an
-    /// object carries its class only; `RtType::Elems` is for the built-in
-    /// collections). So it accepts more than the exact rule: a value of
-    /// another instantiation of the bound's class (`Box[Wd]` against a
-    /// `Box[Ver]` range, or a `G[String]` against a `G[Int]` range whose
-    /// `Comparable` a conditional extension gives) passes the test, and
-    /// the bound's `<=>` gets it.
-    pub fn compares_with(&self) -> Vec<(ClassId, ClassId)> {
+    /// Each row says whether it is exact (#1601): the run time tests the
+    /// value's class only (an object carries its class; `RtType::Elems` is
+    /// for the built-in collections), so a value of the row's class is one
+    /// the bound's `<=>` takes only where `compares_exactly` says a class
+    /// test tells, and the row is not a type parameter's bound (a value of
+    /// the bound's class need not be the parameter). A value of an exact
+    /// row is compared; one of an inexact row only raises a `TypeError`.
+    pub fn compares_with(&self) -> Vec<(ClassId, ClassId, bool)> {
         (self.classes.iter())
             .flat_map(|c| {
                 self.compares_with_of(c.id)
                     .into_iter()
-                    .map(move |k| (c.id, k))
+                    .map(move |(k, exact)| (c.id, k, exact))
             })
             .collect()
     }
 
     /// Class `c`'s entry of `compares_with` (for the classes a `static`
     /// statement's generation rebuilt, `Kept::sync`).
-    /// Sorted; empty for a class that is not `Comparable`.
-    pub fn compares_with_of(&self, c: ClassId) -> Vec<ClassId> {
+    /// Sorted, a class once: exact when some row of it is (the rows are
+    /// alternatives). Empty for a class that is not `Comparable`.
+    pub fn compares_with_of(&self, c: ClassId) -> Vec<(ClassId, bool)> {
         let info = self.class(c);
         if matches!(info.kind, ClassKind::Module | ClassKind::Main) {
             return Vec::new();
@@ -8550,12 +8566,18 @@ impl World {
         else {
             return Vec::new();
         };
-        let mut out = Vec::new();
+        let mut rows = Vec::new();
         if let Some(t) = args.first() {
-            self.compared_classes(info, t, &mut out);
+            self.compared_classes(info, t, true, &mut rows);
         }
-        out.sort_unstable();
-        out.dedup();
+        rows.sort_unstable();
+        let mut out: Vec<(ClassId, bool)> = Vec::new();
+        for (k, exact) in rows {
+            match out.last_mut() {
+                Some(last) if last.0 == k => last.1 |= exact,
+                _ => out.push((k, exact)),
+            }
+        }
         out
     }
 
@@ -8563,17 +8585,21 @@ impl World {
     /// (`t` in class `info`'s parameters): a class or module itself, each
     /// member of a union, a type parameter's first bound.
     ///
-    /// An approximation for a parameter with several bounds (`T <: A & B`,
-    /// #1601): only its first bound is a row, so the test accepts more
-    /// than the exact rule. A value that is an `A` but not a `B` passes,
-    /// and the bound's `<=>` gets it. The rows are alternatives, and the
-    /// run time tests no intersection, as it sees no type arguments.
-    fn compared_classes(&self, info: &ClassInfo, t: &Type, out: &mut Vec<ClassId>) {
+    /// Several bounds (`T <: A & B`): only the first is a row, an inexact
+    /// one as every row from a parameter is, so a value that is an `A`
+    /// raises (#1601). `exact`: whether `t` is no type parameter's bound.
+    fn compared_classes(
+        &self,
+        info: &ClassInfo,
+        t: &Type,
+        exact: bool,
+        out: &mut Vec<(ClassId, bool)>,
+    ) {
         match t {
-            Type::Class(k, _) => out.push(*k),
+            Type::Class(k, _) => out.push((*k, exact && self.compares_exactly(t))),
             Type::Union(ms) => {
                 for m in ms {
-                    self.compared_classes(info, m, out);
+                    self.compared_classes(info, m, exact, out);
                 }
             }
             Type::Param(p) => {
@@ -8581,7 +8607,7 @@ impl World {
                     .find(|q| q.id == *p)
                     .and_then(|q| q.bounds.first());
                 if let Some(b) = bound {
-                    self.compared_classes(info, b, out);
+                    self.compared_classes(info, b, false, out);
                 }
             }
             _ => {}

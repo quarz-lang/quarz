@@ -13068,10 +13068,12 @@ fn a_range_bound_is_typed_without_nil() {
         assert_eq!(errs.len(), 1, "{src:?}: {errs:?}");
         assert!(errs[0].contains(refused), "{src:?}: {errs:?}");
     }
-    // Ways to handle `nil` first, as the error says.
-    ok("def f[T <: Comparable[T]](a: T?, x: T) -> Bool\n  return false if a.nil?\n  (a..).include?(x)\nend\n");
-    ok("def f[T <: Comparable[T]](a: T?, x: T) -> Bool\n  if a\n    (a..x).include?(x)\n  else\n    false\n  end\nend\n");
-    ok("def f[T <: Comparable[T]](a: T?, x: T) -> Bool\n  case a\n  in nil then false\n  else (a..x).include?(x)\n  end\nend\n");
+    // Ways to handle `nil` first, as the error says. (A range of a type
+    // parameter is made, not tested: a range test of one is refused,
+    // #1601.)
+    ok("def f[T <: Comparable[T]](a: T?, x: T) -> String\n  return \"\" if a.nil?\n  (a..).to_s\nend\n");
+    ok("def f[T <: Comparable[T]](a: T?, x: T) -> String\n  if a\n    (a..x).to_s\n  else\n    \"\"\n  end\nend\n");
+    ok("def f[T <: Comparable[T]](a: T?, x: T) -> String\n  case a\n  in nil then \"\"\n  else (a..x).to_s\n  end\nend\n");
     // A range pattern's bound (#1412: `in ..HI` with `HI = nil` matched
     // everything, and the arm's narrowing was wrong).
     let pattern = "a range pattern's bound may be `nil` here";
@@ -13208,10 +13210,13 @@ fn a_range_compares_its_bounds() {
         "data P = (x: Int)\nLO = P.new(1)\nHI = P.new(3)\ndef f(x: P) -> Bool\n  case x\n  in LO..HI then true\n  else false\n  end\nend\n",
         must,
     );
-    // Comparable ones: accepted.
-    ok(&format!(
-        "{g}r = G.new(1)..G.new(3)\np r.include?(G.new(2))\n"
-    ));
+    // Comparable ones: accepted. (Made, not tested: a `G[Int]` range is
+    // refused a range test, a `G[String]` passing its class test, #1601.)
+    ok(&format!("{g}r = G.new(1)..G.new(3)\np r.to_s\n"));
+    err(
+        &format!("{g}r = G.new(1)..G.new(3)\np r.include?(G.new(2))\n"),
+        "a range of G[Int] cannot be tested: a value of its class need not be of type G[Int]",
+    );
     ok("p (\"a\"..\"c\").include?(\"b\")\n");
     // A missing bound is no value to compare: endless, beginless, a
     // nil-able bound.
@@ -13232,6 +13237,152 @@ fn a_range_compares_its_bounds() {
     err(
         "a = []\nr = a.first..a.last\n",
         "the type of the range's bounds is not yet known here",
+    );
+}
+
+/// #1601 (decided (a), G1, 2026-12-14): a range test whose range is typed
+/// with a member `Range[E]` (a type parameter's by its bounds), `E` not
+/// exact (`World::compares_exactly`) or a type parameter, is refused at
+/// compile time, whatever the subject; anything untyped is the run time's
+/// (fixtures/range_tests_rows_1601.qz).
+///
+/// Axes: E (`Int`, a class without type arguments: exact; `Box[Ver]`:
+/// type arguments; a module promising `Shareable`; a module a conditional
+/// extension brings; `Array[Box[Ver]]`; a type parameter; `Object` by
+/// narrowing); the range's static type (`Range[E]`, `Range[E]?`, a union
+/// with `Int`, a union of two ranges, a type parameter bounded by
+/// `Range[E]`, `Object`, `Enumerable[E]`, an `Array[Object]`'s element);
+/// the form (`===`, `include?`, `member?`, `cover?`, `&.`, `when`, a pin,
+/// `in lo..hi`, implicit self, a method reference). Round one's and two's
+/// holes of #1831 that a typed range reaches are cells here.
+#[test]
+fn range_test_refusal_matrix_1601() {
+    let p = "class Ver\n  include Comparable[Ver]\n  @n: Int\n  def initialize(@n: Int); end\n  def n -> Int = @n\n  def <=>(other: Ver) -> Int = @n <=> other.n\nend\n\
+class Box[T <: Comparable[T]]\n  include Comparable[Box[T]]\n  @v: T\n  def initialize(@v: T); end\n  def v -> T = @v\n  def <=>(other: Box[T]) -> Int = @v <=> other.v\nend\n\
+module ShM\n  include Comparable[ShM]\n  include Shareable\n  def <=>(other: ShM) -> Int = 0\nend\n\
+data Sh = (r: Int)\nextension Sh\n  include ShM\nend\ndef sh(n: Int) -> ShM = Sh.new(n)\n\
+module CmM\n  include Comparable[CmM]\n  def <=>(other: CmM) -> Int = 0\nend\n\
+class Cg[T]\n  def initialize; end\nend\nextension Cg[T <: Int]\n  include CmM\nend\ndef cm -> CmM = Cg[Int].new\n\
+def bx(n: Int) -> Box[Ver] = Box.new(Ver.new(n))\n";
+    let args =
+        "a value of its class need not be of type Box[Ver] (the run time tests the class, not its type arguments)";
+    let refused = |src: &str, needle: &str| err(&format!("{p}{src}"), needle);
+    let accepted = |src: &str| ok(&format!("{p}{src}"));
+    // E = Box[Ver], typed `Range[Box[Ver]]`: every form.
+    for form in [
+        "r === x",
+        "r.include?(x)",
+        "r.member?(x)",
+        "r.cover?(bx(2))",
+        "case x\n  when r then true\n  else false\n  end",
+        "case x\n  in ^r then true\n  else false\n  end",
+    ] {
+        refused(
+            &format!("def f(r: Range[Box[Ver]], x: Object) -> Bool\n  {form}\nend\n"),
+            &format!("a range of Box[Ver] cannot be tested: {args}; compare with its bounds (`lo <= x && x <= hi`)"),
+        );
+    }
+    // The range's static type: nil-able (`&.`), a union, a type parameter's
+    // bound; a literal.
+    refused(
+        "def f(r: Range[Box[Ver]]?, x: Box[Ver]) -> Bool? = r&.include?(x)\n",
+        args,
+    );
+    refused(
+        "def f(r: Range[Box[Ver]] | Int, x: Object) -> Bool = r === x\n",
+        args,
+    );
+    refused(
+        "def f(r: Range[Int] | Range[Box[Ver]], x: Object) -> Bool = r === x\n",
+        args,
+    );
+    refused(
+        "def f[R <: Range[Box[Ver]]](r: R, x: Object) -> Bool = r === x\n",
+        args,
+    );
+    refused("p((bx(1)..bx(3)) === 2)\n", args);
+    // A method reference to a range test, judged as its call is (the
+    // review of #1836): `.:` and a block made of one.
+    for r in ["r.:cover?", "r.:include?", "r.:member?", "r.:==="] {
+        refused(
+            &format!("def f(r: Range[Box[Ver]]) -> (Box[Ver]) -> Bool = {r}\n"),
+            args,
+        );
+    }
+    refused(
+        "def f(r: Range[Box[Ver]], xs: Array[Box[Ver]]) -> Bool = xs.all?(&r.:include?)\n",
+        args,
+    );
+    // Other inexact E: a module promising `Shareable`, one a conditional
+    // extension brings, an array of a generic class.
+    refused(
+        "x: Object = 1\np((sh(1)..sh(3)) === x)\n",
+        "a range of ShM cannot be tested: whether a value of type Object is Shareable depends on what it holds",
+    );
+    refused(
+        "x: Object = 1\np((cm..cm) === x)\n",
+        "a range of CmM cannot be tested:",
+    );
+    refused(
+        "x: Object = 1\np(([bx(1)]..[bx(3)]) === x)\n",
+        "a range of Array[Box[Ver]] cannot be tested",
+    );
+    // A range pattern (its bounds are constants: `ShM` is `Shareable`).
+    refused(
+        "LO = sh(1)\nHI = sh(3)\ndef f(x: Object) -> Bool\n  case x\n  in LO..HI then true\n  else false\n  end\nend\n",
+        "a range of ShM cannot be tested",
+    );
+    // A type parameter (G1): in a generic method, and in an extension of
+    // `Range` by implicit self (#1831's round two, 1).
+    let param =
+        "a range of T cannot be tested: T is a type parameter, which a run-time test does not see";
+    refused(
+        "def f[T <: Comparable[T]](r: Range[T], x: T) -> Bool = r.include?(x)\n",
+        param,
+    );
+    refused(
+        "extension Range[T]\n  def has3(x: T) -> Bool = cover?(x)\nend\n",
+        param,
+    );
+    // An extension method's result in a `when` (#1831's round one, H2).
+    refused(
+        "extension Box[T]\n  def pick(q: Int) -> Range[Box[Ver]] = bx(1)..bx(q)\nend\ndef f(b: Box[Ver], x: Object) -> Bool\n  case x\n  when b.pick(3) then true\n  else false\n  end\nend\n",
+        args,
+    );
+    // A block checked once per type: refused under the check where `r` is
+    // a `Range[Box[Ver]]` (#1831's round two, 2).
+    refused(
+        "class A\n  def initialize; end\n  def go(&blk: (Range[Box[Ver]]) -> Bool) -> Bool = blk.call(bx(1)..bx(3))\nend\nclass B\n  def initialize; end\n  def go(&blk: (Object) -> Bool) -> Bool = blk.call(1)\nend\ndef f(u: A | B, x: Object) -> Bool\n  u.go do |r|\n    case x\n    when r then true\n    else false\n    end\n  end\nend\n",
+        args,
+    );
+    // Exact E: accepted in every form.
+    accepted("def f(r: Range[Ver], x: Object) -> Bool\n  case x\n  when r then r === x\n  else r.include?(x) || r.member?(x)\n  end\nend\n");
+    accepted("def f(x: Object) -> Bool\n  case x\n  in 1..5 then (1..5) === x\n  else (\"a\"..\"c\").include?(x)\n  end\nend\n");
+    accepted("def f(r: Range[Int], x: Int) -> Bool = r.cover?(x)\n");
+    // Untyped ranges: not judged (the run time decides).
+    accepted("def f(o: Object, x: Object) -> Bool = o === x\n");
+    accepted(
+        "def f(e: Enumerable[Box[Ver]], x: Box[Ver]) -> Bool = e.include?(x) || e.member?(x)\n",
+    );
+    accepted("def f(a: Array[Object], x: Object) -> Bool = a[0] === x\n");
+    accepted("def f(o: Object, x: Object) -> Bool\n  case o\n  in Range => r then r.cover?(x)\n  else false\n  end\nend\n");
+    accepted("def f(e: Enumerable[Box[Ver]]) -> (Box[Ver]) -> Bool = e.:include?\n");
+    // A program's own extension method of one of the names: an ordinary
+    // call.
+    accepted("extension Range[T <: Comparable[T]]\n  def member?(v: Object) -> Bool = false\nend\ndef f(r: Range[Box[Ver]], x: Object) -> Bool = r.member?(x)\n");
+    accepted("extension Range[T <: Comparable[T]]\n  def member?(v: Object) -> Bool = false\nend\ndef f(r: Range[Box[Ver]] | Array[Int], x: Int) -> Bool = r.member?(x)\n");
+    // Making a range of an inexact E is not testing it.
+    accepted("def f(a: Box[Ver], b: Box[Ver]) -> Range[Box[Ver]] = a..b\n");
+    // (Pinned, the plan's §4: the two programs that would make a class
+    // comparable a second way, which the rows' argument rests on, are
+    // refused.)
+    err(
+        &format!("{p}class GB[T] < Ver\n  include Comparable[GB[T]]\n  def <=>(o: GB[T]) -> Int = 0\nend\n"),
+        "a module is included with one set of type arguments",
+    );
+    err(
+        &format!("{p}class GB[T] < Ver\n  def <=>(o: GB[T]) -> Int = 0\nend\n"),
+        "for some type arguments",
     );
 }
 

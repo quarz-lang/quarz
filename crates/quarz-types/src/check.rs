@@ -13,6 +13,7 @@ use quarz_syntax::{Diagnostic, Severity, Span};
 
 use crate::declare::{TypeScope, SELF_PARAM};
 use crate::init::{InitMark, InitScope};
+use crate::testable::TestGap;
 use crate::types::*;
 use crate::world::*;
 
@@ -1462,10 +1463,6 @@ enum DeclaredIn {
     ReplInput(u32, u32),
 }
 
-/// `Checker::untestable_against`'s answer: a class a value may be of whose
-/// membership the table does not answer exactly, with its arguments.
-type Untestable = Option<(ClassId, Vec<Type>)>;
-
 /// A run-time test against a module the checker accepted (#515), for the
 /// REPL to check again when a later input declares classes or extensions.
 #[derive(Clone, Debug)]
@@ -1555,8 +1552,6 @@ pub struct Checker {
     /// The span of the expression `check_expr` records, for a refusal in
     /// `record` (#515).
     recording_span: Span,
-    /// `untestable_against`'s answers, per static type and module.
-    untestable_memo: std::cell::RefCell<HashMap<(String, ClassId, bool), Untestable>>,
     /// `&:name` nodes some check of which had a class object for the
     /// receiver: found differently by another check, they cannot be called
     /// by name (whichever check came first).
@@ -1879,7 +1874,6 @@ impl Checker {
             safe_nav_never: HashMap::default(),
             repl_unit: None,
             recording_span: Span::empty(0),
-            untestable_memo: Default::default(),
             symbol_on_class_object: Default::default(),
             symbol_untestable: Default::default(),
             world,
@@ -10756,6 +10750,11 @@ impl Checker {
                     .calls
                     .insert(expr.id, CallTarget::Method { method: mid });
                 self.note_static_call(expr, mid);
+                // (A reference to a range test is one where it is called:
+                // judged as the call is, #1601.)
+                if Self::range_test_name(name) && Self::std_range_method(&self.world, mid) {
+                    self.range_test(&rt, expr.span);
+                }
                 Type::Proc(None, params, Box::new(ret), false, ProcKw::sorted(keywords))
             }
             Yield(args) => self.check_yield(expr, args),
@@ -12502,7 +12501,7 @@ impl Checker {
                 }
                 no.push(m);
             } else if (matches!(seen, Type::Tuple(_)) || matches!(tgt, Type::Tuple(_)))
-                && self.may_be_of_class(&m, &tgt)
+                && self.world.may_be_of_class(&m, &tgt)
                 && self.world.may_equal(&seen, &tgt)
             {
                 // A tuple member or target, by the same relation (#1372):
@@ -12663,6 +12662,8 @@ impl Checker {
             self.never_taken(kw, ce, ct, left, ce.span);
             return Type::union_of(taken);
         }
+        // (A range: its bound's `<=>` takes the subject, #1601.)
+        self.range_test(ct, ce.span);
         // (A type parameter's class value: a test, #598.)
         self.check_testable_param(&st, ct, kw, ce.span);
         // (What the arms before have not taken: a procedure after `when
@@ -14365,6 +14366,7 @@ impl Checker {
         let reported = self.diagnostics.len();
         let t = self.check_call_with_types(expr, call, expected, false);
         self.note_refused(expr.id, reported);
+        self.range_test_call(expr, call);
         // A class method called on an abstract class written as its
         // receiver (`J.run`): refused at the end of the check if the
         // method calls `new` on its receiver (#423), which may be checked
@@ -16950,7 +16952,7 @@ impl Checker {
     fn implicit_types_check(&mut self, types: &[Type], what: &str, span: Span) {
         let recv = Type::union_of(types.to_vec());
         for t in types {
-            if let Some((m, c, cargs)) = self.runtime_untestable(&recv, t) {
+            if let Some((m, c, cargs)) = self.world.runtime_untestable(&recv, t) {
                 self.report_untestable(what, &m, c, &cargs, span, None);
                 return;
             }
@@ -17155,7 +17157,7 @@ impl Checker {
         let earlier: Vec<RuntimeTest> =
             self.runtime_tests[..tests.min(self.runtime_tests.len())].to_vec();
         for t in &earlier {
-            if let Some((m, c, cargs)) = self.runtime_untestable(&t.rt, &t.target) {
+            if let Some((m, c, cargs)) = self.world.runtime_untestable(&t.rt, &t.target) {
                 self.report_untestable(
                     &t.op,
                     &m,
@@ -25154,7 +25156,7 @@ impl Checker {
             target
                 .members()
                 .iter()
-                .any(|t| self.may_be_of_class(m, t) && !self.world.is_subtype(m, t))
+                .any(|t| self.world.may_be_of_class(m, t) && !self.world.is_subtype(m, t))
         });
         if checked {
             let test = crate::testable::run_time_test(&self.world, &target);
@@ -25208,23 +25210,6 @@ impl Checker {
     }
 }
 
-/// Why a run-time test cannot tell exactly (`Checker::untestable`).
-pub(crate) enum TestGap {
-    /// Against a Shareable-promising module, a member Shareable by what it
-    /// holds.
-    Shareable { tm: Type, m: Type },
-    /// A module a conditional extension brings, at a class whose answer
-    /// the table does not give exactly (#515).
-    Conditional {
-        m: Type,
-        c: ClassId,
-        cargs: Vec<Type>,
-    },
-    /// A target whose type arguments the run time does not check, and a
-    /// member that may be of its class without being of the type.
-    Args { m: Type, tm: Type },
-}
-
 impl Checker {
     /// `x.as(T)`/`x.is_a?(T)` check at run time the class, and the
     /// elements of built-in collections and tuples. Other type arguments
@@ -25242,37 +25227,14 @@ impl Checker {
         ) {
             self.record_runtime_test(&rt, target, &format!("`{op}`"));
         }
-        match gap {
-            Some(TestGap::Shareable { tm, m }) => self.error(
-                format!(
-                    "`{op}` cannot be checked at run time against {}: whether a value of type {} is Shareable depends on what it holds, which the test does not see",
-                    self.name(&tm),
-                    self.name(&m)
-                ),
-                span,
-            ),
-            Some(TestGap::Conditional { m, c, cargs }) => {
-                self.report_untestable(&format!("`{op}`"), &m, c, &cargs, span, None)
-            }
-            Some(TestGap::Args { m, tm }) => self.error(
-                format!(
-                    "`{op}` cannot check at run time that a value of type {} is a {} (type arguments are not known then)",
-                    self.name(&m),
-                    self.name(&tm)
-                ),
-                span,
-            ),
-            None => {}
+        if let Some(gap) = gap {
+            self.report_test_gap(gap, op, span);
         }
     }
 
-    /// Whether a run-time test of a value of type `rt` against `target`
-    /// cannot tell exactly, and why: the one relation `check_testable`
-    /// reports from (#1344's evidence: it decides, and neither reports nor
-    /// records). `x.as(T)`/`x.is_a?(T)` check at run time the class, and
-    /// the elements of built-in collections and tuples; other type
-    /// arguments (`Box[Int]`, a procedure's parameters) are not checked,
-    /// so a value that may be of the class must already be of the type.
+    /// `World::untestable` for `rt` resolved, with the members of it that
+    /// are type parameters `World::is_shareable` says are Shareable (which
+    /// needs the world mutably).
     pub(crate) fn untestable(
         &mut self,
         rt: &Type,
@@ -25280,58 +25242,179 @@ impl Checker {
         class_only: bool,
     ) -> Option<TestGap> {
         let rt = self.resolve(rt);
-        // Against `Shareable` (or a module that promises it), the run-time
-        // test sees the class only: of a value Shareable by its arguments
-        // or elements (`[counter]` is an `Array`, which includes
-        // `Shareable`), it would answer yes (docs/03).
-        for tm in target.members() {
-            let Type::Class(tid, _) = &tm else { continue };
-            let tid = *tid;
-            let promising = tid == self.world.builtin.shareable
-                || (self.world.class(tid).kind == ClassKind::Module
-                    && self.world.shareable_promise(tid).is_some());
-            if !promising {
-                continue;
+        let shareable: Vec<Type> = (rt.members().into_iter())
+            .filter(|m| matches!(m, Type::Param(_)) && self.world.is_shareable(m))
+            .collect();
+        self.world.untestable(&rt, target, class_only, &shareable)
+    }
+
+    /// `check_testable`'s refusal for `gap`, also a range test's for the
+    /// gaps it reports alike (`range_test`).
+    fn report_test_gap(&mut self, gap: TestGap, op: &str, span: Span) {
+        match gap {
+            TestGap::Shareable { tm, m } => self.error(
+                format!(
+                    "`{op}` cannot be checked at run time against {}: whether a value of type {} is Shareable depends on what it holds, which the test does not see",
+                    self.name(&tm),
+                    self.name(&m)
+                ),
+                span,
+            ),
+            TestGap::Conditional { m, c, cargs } => {
+                self.report_untestable(&format!("`{op}`"), &m, c, &cargs, span, None)
             }
-            for m in rt.members() {
-                if self.world.is_subtype(&m, &tm)
-                    || !self.may_be_of_class(&m, &tm)
-                    || !self.shareable_by_args(&m)
-                {
-                    continue;
+            TestGap::Args { m, tm } => self.error(
+                format!(
+                    "`{op}` cannot check at run time that a value of type {} is a {} (type arguments are not known then)",
+                    self.name(&m),
+                    self.name(&tm)
+                ),
+                span,
+            ),
+        }
+    }
+
+    /// The names of std's range tests (`range_test_call`).
+    fn range_test_name(name: &str) -> bool {
+        matches!(name, "===" | "include?" | "member?" | "cover?")
+    }
+
+    /// Whether `id` is std's own method of a range test's name, declared
+    /// on `Range` or `Enumerable` in the library: an extension's method of
+    /// one of the names is an ordinary call (#1601).
+    fn std_range_method(w: &World, id: MethodId) -> bool {
+        let (b, m) = (&w.builtin, w.method(id));
+        let std = m.file == 0 || w.std_files.contains(&m.file);
+        (m.owner == b.range || m.owner == b.enumerable) && m.extension.is_none() && std
+    }
+
+    /// `r === x`, `r.include?(x)`, `r.member?(x)`, `r.cover?(x)` resolved
+    /// to `Range`'s (`Enumerable#member?` on a range): a range test
+    /// (`range_test`), the receiver's and the argument's types as checked.
+    fn range_test_call(&mut self, expr: &Expr, call: &Call) {
+        let [Arg::Positional(_)] = call.args.as_slice() else {
+            return;
+        };
+        if !Self::range_test_name(&call.name) {
+            return;
+        }
+        let std_own = Self::std_range_method;
+        let whole = matches!(
+            self.out.calls.get(&expr.id),
+            Some(CallTarget::Method { method }) if std_own(&self.world, *method)
+        );
+        // (Implicit `self` as `self.`: in an extension of `Range`.)
+        let rt = match &call.recv {
+            Some(recv) => self.out.node_types.get(&recv.id).cloned(),
+            None => Some(self.env.self_type.clone()),
+        };
+        let Some(rt) = rt else {
+            return;
+        };
+        let rt = self.resolve(&rt);
+        // A union whose members answer with different methods (`Range[E] |
+        // Int`, an extension's method on one): the members whose method,
+        // as the call recorded it (`Output::union_calls`), is std's own.
+        // Otherwise a receiver whose call is std's: all of it.
+        let table = self.out.union_calls.get(&expr.id);
+        let members: Vec<Type> = if whole && table.is_none() {
+            (rt.members().into_iter())
+                .filter(|m| !(call.safe_nav && self.world.is_nil_type(m)))
+                .collect()
+        } else {
+            (table.into_iter().flatten())
+                .filter(|(_, id)| std_own(&self.world, *id))
+                .map(|(m, _)| m.clone())
+                .collect()
+        };
+        if members.is_empty() {
+            return;
+        }
+        let rt = Type::union_of(members);
+        self.range_test(&rt, expr.span);
+    }
+
+    /// A range test (`when r`, a value pattern or pin, `in lo..hi`, and
+    /// std's own `===`, `include?`, `member?`, `cover?` on a range) by a
+    /// range of static type `pt` (#1601, decided (a) 2026-12-14). The run
+    /// time compares the subject with the bound by the bound's `<=>` once
+    /// its class passes a row of `RtWorld::compares_with`, and raises for
+    /// a row that is not exact (`World::compares_exactly`): a class test
+    /// does not see type arguments, a `Shareable` promise or a conditional
+    /// extension's module. This refuses, whatever the subject's type, a
+    /// test whose range is typed with an element the run time would raise
+    /// for, so that typed code gets the error at compile time. Soundness
+    /// does not rest on it: the run time decides wherever it is not
+    /// judged.
+    ///
+    /// Judged: each member `Range[E]` of `pt` (a type parameter's by its
+    /// bounds), each member of `E`. Any other member (`Object`, a module,
+    /// `nil`) is not judged. It reports and records nothing else: a node
+    /// checked several times is judged each time, and any refusal stands.
+    pub(crate) fn range_test(&mut self, pt: &Type, span: Span) {
+        let pt = self.resolve(pt);
+        let range = self.world.builtin.range;
+        let mut elems: Vec<Type> = Vec::new();
+        let mut todo = pt.members();
+        let mut seen_params = Vec::new();
+        while let Some(m) = todo.pop() {
+            match m {
+                Type::Class(c, a) if c == range && a.len() == 1 => elems.push(a[0].clone()),
+                Type::Param(p) if !seen_params.contains(&p) => {
+                    seen_params.push(p);
+                    for b in self.world.param_bounds(p) {
+                        todo.extend(b.members());
+                    }
                 }
-                return Some(TestGap::Shareable { tm: tm.clone(), m });
+                _ => {}
             }
         }
-        // A module a conditional extension brings: whether a value is one
-        // may depend on its type arguments, which the run time does not
-        // see; refused wherever the value may be of a class whose answer
-        // the table does not give exactly (#515).
-        if let Some((m, c, cargs)) = self.runtime_untestable(&rt, target) {
-            return Some(TestGap::Conditional { m, c, cargs });
-        }
-        // (`class_only`: a test that sees the class alone, a class-tested
-        // table's (#1344), whose arguments are never checked, the elements
-        // of collections and tuples included.)
-        for tm in target.members() {
-            // (A target without type arguments is what every value of its
-            // class is: a class test tells it exactly.)
-            let exact = if class_only {
-                matches!(&tm, Type::Class(_, args) if args.is_empty())
-            } else {
-                !crate::testable::unverifiable(&self.world, &tm)
-            };
-            if exact {
-                continue;
-            }
-            for m in rt.members() {
-                if self.world.is_subtype(&m, &tm) || !self.may_be_of_class(&m, &tm) {
-                    continue;
-                }
-                return Some(TestGap::Args { m, tm: tm.clone() });
+        for e in elems {
+            for t in self.resolve(&e).members() {
+                let why = match &t {
+                    // (A type parameter is not exact, decided G1 2026-12-14.)
+                    Type::Param(_) => format!(
+                        "{} is a type parameter, which a run-time test does not see",
+                        self.name(&t)
+                    ),
+                    _ if Self::undecided(&t) => continue,
+                    _ => match self.untestable(&self.world.object(), &t, false) {
+                        None => continue,
+                        Some(gap) => self.test_gap_reason(&gap),
+                    },
+                };
+                self.error(
+                    format!(
+                        "a range of {} cannot be tested: {why}; compare with its bounds (`lo <= x && x <= hi`)",
+                        self.name(&t)
+                    ),
+                    span,
+                );
+                return;
             }
         }
-        None
+    }
+
+    /// Why a run-time test against a type cannot tell (`gap`), in
+    /// `report_test_gap`'s words, for a range test's refusal.
+    fn test_gap_reason(&self, gap: &TestGap) -> String {
+        match gap {
+            TestGap::Shareable { m, .. } => format!(
+                "whether a value of type {} is Shareable depends on what it holds, which the test does not see",
+                self.name(m)
+            ),
+            TestGap::Conditional { c, cargs: _, m } => {
+                let cname = &self.world.class(*c).name;
+                format!(
+                    "the run time sees only the class `{cname}`, and whether a `{cname}` is a {} depends on its type arguments (an `extension` with bounds brings it)",
+                    self.name(m)
+                )
+            }
+            TestGap::Args { tm, .. } => format!(
+                "a value of its class need not be of type {} (the run time tests the class, not its type arguments)",
+                self.name(tm)
+            ),
+        }
     }
 
     /// For a run-time test of a value of type `rt` against `target`: a
@@ -25376,7 +25459,7 @@ impl Checker {
             if !bounds.iter().all(|b| self.world.is_subtype(&cand, b)) {
                 continue;
             }
-            if let Some((_, c, _)) = self.runtime_untestable(rt, &cand) {
+            if let Some((_, c, _)) = self.world.runtime_untestable(rt, &cand) {
                 let pname = self.world.type_name(inner);
                 let (mname, cname) = (
                     self.world.class(x).name.clone(),
@@ -25392,304 +25475,6 @@ impl Checker {
             }
         }
         false
-    }
-
-    fn runtime_untestable(&self, rt: &Type, target: &Type) -> Option<(Type, ClassId, Vec<Type>)> {
-        let b = self.world.builtin.clone();
-        for tm in target.members() {
-            match &tm {
-                // (The elements a test checks: of the static type's when every
-                // member of it is that collection, else of anything, #596.)
-                Type::Class(k, targs) if [b.array, b.set, b.hash, b.range].contains(k) => {
-                    let members = rt.members();
-                    let all_same = members
-                        .iter()
-                        .all(|m| matches!(m, Type::Class(mk, _) if mk == k));
-                    for (i, ta) in targs.iter().enumerate() {
-                        let elems: Vec<Type> = members
-                            .iter()
-                            .filter_map(|m| match m {
-                                Type::Class(_, ma) => ma.get(i).cloned(),
-                                _ => None,
-                            })
-                            .collect();
-                        let elem = if !all_same || elems.is_empty() {
-                            self.world.object()
-                        } else {
-                            Type::union_of(elems)
-                        };
-                        if let Some(found) = self.runtime_untestable(&elem, ta) {
-                            return Some(found);
-                        }
-                    }
-                }
-                Type::Tuple(ts) => {
-                    let members = rt.members();
-                    let all_same = members
-                        .iter()
-                        .all(|m| matches!(m, Type::Tuple(ms) if ms.len() == ts.len()));
-                    for (i, ta) in ts.iter().enumerate() {
-                        let elems: Vec<Type> = members
-                            .iter()
-                            .filter_map(|m| match m {
-                                Type::Tuple(ms) => ms.get(i).cloned(),
-                                _ => None,
-                            })
-                            .collect();
-                        let elem = if !all_same || elems.is_empty() {
-                            self.world.object()
-                        } else {
-                            Type::union_of(elems)
-                        };
-                        if let Some(found) = self.runtime_untestable(&elem, ta) {
-                            return Some(found);
-                        }
-                    }
-                }
-                Type::Class(mid, _) => {
-                    if let Some(found) = self.untestable_against(rt, *mid, false) {
-                        return Some((tm.clone(), found.0, found.1));
-                    }
-                }
-                Type::ClassObject(mid, _) => {
-                    if let Some(found) = self.untestable_against(rt, *mid, true) {
-                        return Some((Type::Class(*mid, vec![]), found.0, found.1));
-                    }
-                }
-                _ => {}
-            }
-        }
-        None
-    }
-
-    /// `runtime_untestable` for module `mid`: a class a value of `rt` may
-    /// be of (`class_values`: a class value of `rt`, `Type[M]`'s test),
-    /// whose membership the table does not answer exactly. Remembered per
-    /// static type and module.
-    fn untestable_against(
-        &self,
-        rt: &Type,
-        mid: ClassId,
-        class_values: bool,
-    ) -> Option<(ClassId, Vec<Type>)> {
-        if self.world.class(mid).kind != ClassKind::Module
-            || !self.world.conditionally_included(mid)
-        {
-            return None;
-        }
-        // (With the declarations' count: the REPL adds classes and
-        // extensions, which change the answer.)
-        let key = (
-            format!(
-                "{rt:?}/{}/{}",
-                self.world.classes.len(),
-                self.world.extensions.len()
-            ),
-            mid,
-            class_values,
-        );
-        if let Some(found) = self.untestable_memo.borrow().get(&key) {
-            return found.clone();
-        }
-        let mut found = None;
-        'members: for m in rt.members() {
-            let held = if class_values {
-                match &m {
-                    Type::ClassObject(k, _) => {
-                        let own: Vec<Type> = self
-                            .world
-                            .class(*k)
-                            .type_params
-                            .iter()
-                            .map(|tp| Type::Param(tp.id))
-                            .collect();
-                        self.classes_a_value_may_hold(&Type::Class(*k, own))
-                    }
-                    Type::TypeOf(t) => self.classes_a_value_may_hold(t),
-                    Type::Class(k, _) if *k == self.world.builtin.object => {
-                        self.classes_a_value_may_hold(&m)
-                    }
-                    Type::Param(_) | Type::Var(_) => self.classes_a_value_may_hold(&m),
-                    _ => Vec::new(),
-                }
-            } else {
-                self.classes_a_value_may_hold(&m)
-            };
-            // (Where the static member is the target module itself, every
-            // value is one: the test is exact where the table says yes too.
-            // No other shortcut, #596.)
-            let always = !class_values && matches!(&m, Type::Class(k, _) if *k == mid);
-            for (c, cargs) in held {
-                if always {
-                    let run = self
-                        .world
-                        .resolution(c, &[], View::Runtime)
-                        .iter()
-                        .any(|(a, _)| *a == mid);
-                    if !run {
-                        found = Some((c, cargs));
-                        break 'members;
-                    }
-                    continue;
-                }
-                // (A class value carries no arguments: its own parameters.)
-                let cargs = if class_values {
-                    self.world
-                        .class(c)
-                        .type_params
-                        .iter()
-                        .map(|tp| Type::Param(tp.id))
-                        .collect()
-                } else {
-                    cargs
-                };
-                if !self.world.runtime_test_exact(c, &cargs, mid) {
-                    found = Some((c, cargs));
-                    break 'members;
-                }
-            }
-        }
-        self.untestable_memo.borrow_mut().insert(key, found.clone());
-        found
-    }
-
-    /// The classes a value of type `t` may be of, each with the type
-    /// arguments `t` fixes (the others as the class's own parameters): the
-    /// class itself, its subclasses, the classes including a module type
-    /// (any extension's include, one with bounds included, their bounds
-    /// assumed); every class for `Object`, a type parameter or an
-    /// inference variable (#515). Not an abstract class, of which no value
-    /// is. Complete for the program checked: its classes, every cog's, are
-    /// declared before any body is checked. An approximation that
-    /// over-refuses: a class counts whatever its arguments (`AS <
-    /// AB[String]` for an `AB[Int]`), and an argument is fixed only for an
-    /// invariant parameter given a plain type (not through variance or a
-    /// union), #597 makes it exact; it never accepts more (#596).
-    fn classes_a_value_may_hold(&self, t: &Type) -> Vec<(ClassId, Vec<Type>)> {
-        let concrete = |c: &ClassInfo| {
-            !matches!(c.kind, ClassKind::Module | ClassKind::Main) && !c.is_abstract
-        };
-        let params = |c: &ClassInfo| -> Vec<Type> {
-            c.type_params.iter().map(|tp| Type::Param(tp.id)).collect()
-        };
-        let all = || {
-            self.world
-                .classes
-                .iter()
-                .filter(|c| concrete(c))
-                .map(|c| (c.id, params(c)))
-                .collect::<Vec<_>>()
-        };
-        match t {
-            Type::Union(ms) => ms
-                .iter()
-                .flat_map(|m| self.classes_a_value_may_hold(m))
-                .collect(),
-            Type::Param(_) | Type::Var(_) => all(),
-            Type::Class(k, _) if *k == self.world.builtin.object => all(),
-            Type::Class(k, ka) => {
-                let (k, ka) = (*k, ka.clone());
-                self.world
-                    .classes
-                    .iter()
-                    .filter(|c| concrete(c))
-                    .filter_map(|c| {
-                        let own = params(c);
-                        // (With bounds assumed: a class a module type comes
-                        // to only through an extension with bounds holds
-                        // values of that type too.)
-                        let anc = self.world.resolution(c.id, &own, View::Override);
-                        let (_, kargs) = anc.iter().find(|(a, _)| *a == k)?;
-                        // (The arguments `t` fixes: a parameter of `c`
-                        // standing where `t` has a type.)
-                        // (An argument fixed from the static type only for an
-                        // invariant parameter of `k` given a plain type there,
-                        // a parameter of `c` standing in it: then every value
-                        // of `c` that is of `t` has it. Else left as `c`'s own
-                        // parameter, which can only refuse more.)
-                        let kinfo = self.world.class(k);
-                        let mut fixed: HashMap<TypeParamId, Type> = HashMap::default();
-                        for (i, (x, y)) in kargs.iter().zip(&ka).enumerate() {
-                            let invariant = kinfo.type_params.get(i).is_some_and(|tp| {
-                                tp.variance == quarz_syntax::ast::Variance::Invariant
-                            });
-                            let plain = !matches!(y, Type::Union(_))
-                                && !y.mentions_any_param()
-                                && !y.has_vars();
-                            if let Type::Param(p) = x {
-                                if invariant && plain && c.type_params.iter().any(|tp| tp.id == *p)
-                                {
-                                    fixed.insert(*p, y.clone());
-                                }
-                            }
-                        }
-                        Some((c.id, own.iter().map(|a| a.subst(&fixed)).collect()))
-                    })
-                    .collect()
-            }
-            // A tuple or a procedure: as a run-time test sees it, its
-            // `Array` or a `Proc` (`World::runtime_reading`, #1358).
-            Type::Tuple(_) | Type::Proc(..) => {
-                let seen = self.world.runtime_reading(t);
-                self.classes_a_value_may_hold(&seen)
-            }
-            // A class value: told by `check_testable`'s class-object rules,
-            // no instance class here. No value at all: no class.
-            Type::ClassObject(..) | Type::TypeOf(_) | Type::Nothing | Type::Void => Vec::new(),
-        }
-    }
-
-    /// Whether a value of type `t` may be one whose Shareability depends on
-    /// its arguments or elements, which a run-time class test does not see:
-    /// a collection, a tuple, a generic `data` type or enum, or what may
-    /// hold one (`Object`, a module, a parameter not bounded Shareable).
-    fn shareable_by_args(&mut self, t: &Type) -> bool {
-        let b = self.world.builtin.clone();
-        match t {
-            Type::Class(id, args) => {
-                let class = self.world.class(*id);
-                *id == b.object
-                    || class.kind == ClassKind::Module
-                    || (!args.is_empty()
-                        && (self.world.is_value_class(*id)
-                            || matches!(
-                                class.kind,
-                                ClassKind::Data | ClassKind::Enum | ClassKind::Variant
-                            )))
-            }
-            Type::Tuple(_) => true,
-            Type::Param(_) => !self.world.is_shareable(t),
-            Type::Union(ms) => ms.clone().iter().any(|m| self.shareable_by_args(m)),
-            _ => false,
-        }
-    }
-
-    /// Whether a value of type `m` may pass the class test of `t`.
-    fn may_be_of_class(&self, m: &Type, t: &Type) -> bool {
-        let class_of = |t: &Type| match t {
-            Type::Class(id, _) => Some(*id),
-            Type::Tuple(_) => Some(self.world.builtin.array),
-            Type::Proc(..) => Some(self.world.builtin.proc_),
-            _ => None,
-        };
-        match (m, t) {
-            (Type::Param(_) | Type::Var(_), _) | (_, Type::Param(_)) => true,
-            (Type::ClassObject(..) | Type::TypeOf(_), Type::ClassObject(..) | Type::TypeOf(_)) => {
-                true
-            }
-            // `in Type`: a class value is an instance of `Type`; an
-            // `Object` or a `Type` may hold one.
-            (Type::ClassObject(..) | Type::TypeOf(_), Type::Class(id, _))
-            | (Type::Class(id, _), Type::ClassObject(..) | Type::TypeOf(_)) => {
-                // (A `Cog` is a `Type`: a class value too.)
-                *id == self.world.builtin.object
-                    || self.world.class_is_a(*id, self.world.builtin.class_)
-            }
-            _ => match (class_of(m), class_of(t)) {
-                (Some(mc), Some(tc)) => self.world.classes_may_meet(mc, tc),
-                _ => false,
-            },
-        }
     }
 
     /// Narrowings established when `value` matches `pattern`, with pattern
