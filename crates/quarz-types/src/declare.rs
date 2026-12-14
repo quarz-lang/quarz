@@ -7388,6 +7388,33 @@ impl<'ast> Declarer<'ast> {
                         l.span,
                     );
                 }
+                // `Self` in the bound of a `data` type's or an enum's
+                // parameter (an alias of it too: over the resolved
+                // bounds), decided 2026-12-14 (#1766 (a)): a bound's `Self`
+                // is the `Self` of the head that passes the argument
+                // (`include M[Self]`, `class Sub < Foo[Self]`), and no head
+                // passes one to a type that has no subclass and is not
+                // included, so no use could meet it. A class's or module's
+                // is kept.
+                let closed = matches!(p.def, PendingDef::Data(_) | PendingDef::Enum(_));
+                let with_self = if !closed {
+                    None
+                } else if bounds.len() == tp.bounds.len() {
+                    (bounds.iter().zip(&tp.bounds))
+                        .find(|(b, _)| b.mentions_param(SELF_PARAM))
+                        .map(|(_, e)| e.span)
+                } else {
+                    bounds
+                        .iter()
+                        .any(|b| b.mentions_param(SELF_PARAM))
+                        .then_some(tp.span)
+                };
+                if let Some(span) = with_self {
+                    self.error(
+                        "`Self` cannot be in the bound of a `data` type's or an enum's type parameter: a bound's `Self` is that of the head passing the argument, and no head passes one to a type with no subclass, so no use could meet it; bound the parameter by a type that does not name `Self`",
+                        span,
+                    );
+                }
                 self.world.class_mut(id).type_params[i].bounds = bounds;
             }
             let mut params = self.world.class(id).type_params.clone();
