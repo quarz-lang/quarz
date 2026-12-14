@@ -1278,6 +1278,124 @@ fn a_constant_checked_with_errors_earlier_is_not_evaluated() {
     );
 }
 
+/// A field default whose check reported an error is not evaluated by a
+/// compile-time run: `prepare` checks the defaults before the run's
+/// error mark, so the errors were not counted, and a default is not a
+/// method of `bad_methods`. Main gave "internal error: QIR fact violated:
+/// BinOp Int#+ on nil" (#1711). The statement is refused when it reaches
+/// the default: constructing the class directly, through a method, or
+/// through a subclass that inherits the default; a default whose only
+/// error is its type, or one that reads a field not set yet, likewise.
+/// One no statement reaches is reported, and the statement runs. Each
+/// case twice with one cache directory, as for constants. Then a field
+/// stored flat, whose default the walk found on no slot (#1826's review),
+/// and a class method's `new` on a subclass.
+#[test]
+fn a_field_default_checked_with_errors_is_not_evaluated() {
+    let lib = |default: &str, reach: &str| {
+        format!(
+            "def nn -> Int? = nil\nclass P\n  @x: Int = {default}\n  @y: Int = 2\n  def x -> Int = @x\nend\nclass Sub < P\nend\nclass Gen\n  def self.make -> Int = P.new.x\n  static def self.mk -> Void\n    {reach}\n  end\nend\n"
+        )
+    };
+    let refused = "error: `mk` did not run: it reaches the default of `P#@x`, which has errors (reported above)";
+    for (name, default, reach, error, want) in [
+        (
+            "direct",
+            "nn() + 1",
+            "puts P.new.x",
+            "undefined method `+` for Nil",
+            refused,
+        ),
+        (
+            "method",
+            "nn() + 1",
+            "puts Gen.make",
+            "undefined method `+` for Nil",
+            refused,
+        ),
+        (
+            "subclass",
+            "nn() + 1",
+            "puts Sub.new.x",
+            "undefined method `+` for Nil",
+            refused,
+        ),
+        (
+            "type",
+            "\"one\"",
+            "puts P.new.x",
+            "default value of type String for field `@x` of type Int",
+            refused,
+        ),
+        (
+            "unset",
+            "@y + 1",
+            "puts P.new.x",
+            "field `@y` is read before it is assigned",
+            refused,
+        ),
+        (
+            "unreached",
+            "nn() + 1",
+            "puts \"ran\"",
+            "undefined method `+` for Nil",
+            "ran\n",
+        ),
+    ] {
+        let d = dir();
+        write(&d.0, "lib.qz", &lib(default, reach));
+        let app = write(
+            &d.0,
+            "app.qz",
+            "require_relative \"lib\"\nclass Use < Gen\n  mk\nend\n",
+        );
+        let cache = d.0.join("cache");
+        let env = [("QUARZ_CACHE_DIR", cache.to_str().unwrap())];
+        let mut seen = Vec::new();
+        for run in ["cold", "warm"] {
+            let (ok, out, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &env);
+            assert!(!ok, "{name} {run}: {err}");
+            assert!(err.contains(error), "{name} {run}: {err}");
+            assert!(
+                err.contains(want) || out.contains(want),
+                "{name} {run}: {out}{err}"
+            );
+            assert!(!err.contains("internal error"), "{name} {run}: {err}");
+            seen.push(err);
+        }
+        assert_eq!(seen[0], seen[1], "{name}: the two runs differ");
+    }
+    // A field stored flat (a data value's numbers in its holder's slots)
+    // has its default on its declared field, not on a slot; and a class
+    // method's `new` builds its receiver, here a subclass.
+    for (name, lib) in [
+        (
+            "flat",
+            "def nn -> Int? = nil\ndata Pt = (a: Int, b: Int)\nclass P\n  @pt: Pt = Pt.new(a: nn() + 1, b: 2)\n  def a -> Int = @pt.a\nend\nclass Gen\n  static def self.mk -> Void\n    puts P.new.a\n  end\nend\n",
+        ),
+        (
+            "receiver",
+            "def nn -> Int? = nil\nclass P\n  @x: Int = nn() + 1\n  def x -> Int = @x\n  def self.make -> Int = new.x\nend\nclass Sub < P\nend\nclass Gen\n  static def self.mk -> Void\n    puts Sub.make\n  end\nend\n",
+        ),
+    ] {
+        let d = dir();
+        write(&d.0, "lib.qz", lib);
+        let app = write(
+            &d.0,
+            "app.qz",
+            "require_relative \"lib\"\nclass Use < Gen\n  mk\nend\n",
+        );
+        let (ok, _, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &[]);
+        assert!(!ok, "{name}: {err}");
+        assert!(err.contains("undefined method `+` for Nil"), "{name}: {err}");
+        assert!(
+            err.contains("`mk` did not run: it reaches the default of `P#@"),
+            "{name}: {err}"
+        );
+        assert!(!err.contains("internal error"), "{name}: {err}");
+    }
+}
+
 /// The refusals of a compile-time run (a native acting on the outside
 /// world, reached at run time; a method with no body yet; the time
 /// limit) raise `Meta::CompileTimeError`, a direct subclass of

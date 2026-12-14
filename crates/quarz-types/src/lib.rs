@@ -897,6 +897,10 @@ pub trait StaticHost {
     /// before this run's round too, by an earlier group (#1480). A run
     /// that reaches one is refused, as one the round checks with errors.
     fn consts_with_errors(&self) -> &[ConstId];
+    /// The field defaults whose check reported an error, by the class
+    /// that declares the field and its name (`prepare` checks them): a run
+    /// that reaches one is refused (#1711).
+    fn defaults_with_errors(&self) -> &[(ClassId, String)];
     /// The `static` statements still to run (`World::static_stmts`
     /// indices), the running one included: the lowering reaches the
     /// methods of their classes, and of the classes under them, only

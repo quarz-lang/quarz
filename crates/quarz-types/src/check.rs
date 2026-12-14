@@ -1448,6 +1448,8 @@ pub struct ReplSnapshot {
     /// (Cut back with the constants: a failed input's ids are reused by
     /// the next input's, #1710.)
     consts_with_errors: usize,
+    /// (Cut back as the constants are, #1711.)
+    defaults_with_errors: usize,
 }
 
 /// Where a declaration that makes a run-time test unanswerable is reported
@@ -1650,6 +1652,11 @@ pub struct Checker {
     /// then. A run reaching the outer reaches the inner through its
     /// initializer anyway.)
     consts_with_errors: Vec<ConstId>,
+    /// The field defaults whose check reported an error (its type, or an
+    /// use of the object or of a field not set yet), by the class that
+    /// declares the field and its name: a compile-time run that reaches
+    /// one is refused (`StaticHost::defaults_with_errors`, #1711).
+    defaults_with_errors: Vec<(ClassId, String)>,
     /// While re-checking an implicit-self call on an enclosing `self`: that
     /// call (its arguments are other calls, which fall through as any,
     /// #336).
@@ -1903,6 +1910,7 @@ impl Checker {
             repl_env: None,
             in_progress: Vec::new(),
             consts_with_errors: Vec::new(),
+            defaults_with_errors: Vec::new(),
             in_outer_self: None,
             outer_recheck: None,
             self_uses: Vec::new(),
@@ -3603,8 +3611,12 @@ impl Checker {
                 scope.in_default = true;
                 self.env.init = Some(scope);
                 self.env.init_st = Some(before.iter().cloned().collect());
+                let mark = self.error_mark();
                 let t = self.check_expr(d, Some(&f.ty));
                 let scope = self.env.init.take().unwrap();
+                // (Its uses of the object are reported later, with the
+                // class's `initialize`: they count as its errors here.)
+                let mut bad = !scope.errors.is_empty();
                 let uses = self.default_uses.entry(cid).or_default();
                 for (msg, span, _) in scope.errors {
                     if !uses.iter().any(|(m, s)| *m == msg && *s == span) {
@@ -3621,6 +3633,16 @@ impl Checker {
                         ),
                         d.span,
                     );
+                }
+                // (Only the default's own errors: a constant or a method
+                // checked on demand meanwhile records its own, and the
+                // runner names it when the default reaches it.)
+                let (file, at) = (class.file, d.span);
+                bad |= self.new_errors(&mark).iter().any(|(e, diag)| {
+                    *e == file && diag.span.start >= at.start && diag.span.end <= at.end
+                });
+                if bad {
+                    self.defaults_with_errors.push((cid, f.name.clone()));
                 }
             }
             self.finish_frame_types();
@@ -3768,6 +3790,7 @@ impl Checker {
             range_bounds: self.range_bounds.clone(),
             repl_bound_mark: self.repl_bound_mark,
             consts_with_errors: self.consts_with_errors.len(),
+            defaults_with_errors: self.defaults_with_errors.len(),
         }
     }
 
@@ -3794,6 +3817,7 @@ impl Checker {
         self.range_bounds = s.range_bounds;
         self.repl_bound_mark = s.repl_bound_mark;
         self.consts_with_errors.truncate(s.consts_with_errors);
+        self.defaults_with_errors.truncate(s.defaults_with_errors);
         self.quoted_seen.clear();
         self.quoted_conflicts.clear();
         self.safe_nav_never.clear();
@@ -25998,6 +26022,9 @@ impl crate::StaticHost for Checker {
     }
     fn consts_with_errors(&self) -> &[ConstId] {
         &self.consts_with_errors
+    }
+    fn defaults_with_errors(&self) -> &[(ClassId, String)] {
+        &self.defaults_with_errors
     }
     fn pending_statements(&self) -> Vec<usize> {
         (0..self.world.static_stmts.len())

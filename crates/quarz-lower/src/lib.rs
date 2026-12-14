@@ -1381,6 +1381,16 @@ impl Lowerer {
         dirty
     }
 
+    /// The function a field's default was lowered to: the field `name`
+    /// that `class` declares, by the index this lowering keys it with.
+    pub fn field_default_func(&self, world: &World, class: ClassId, name: &str) -> Option<FuncId> {
+        let i = world
+            .all_fields(class)
+            .iter()
+            .position(|(f, _)| f.name == name)?;
+        self.field_default_funcs.get(&(class, i)).copied()
+    }
+
     /// The classes whose kept rows were rebuilt after `epoch`, or `None`
     /// when everything was (or no tables are kept, or they have not read
     /// every event of `world`).

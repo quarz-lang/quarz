@@ -113,6 +113,10 @@ pub struct Runner {
     /// constant's initializer).
     bad_methods: std::collections::HashMap<MethodId, (usize, Vec<(u32, Diagnostic)>)>,
     bad_consts: std::collections::HashSet<u32>,
+    /// The functions of the field defaults whose check reported an error
+    /// (`StaticHost::defaults_with_errors`), each with how a message names
+    /// it: a run reaching one is refused (#1711).
+    bad_defaults: std::collections::HashMap<FuncId, String>,
     /// The interpreter's state, shared by every statement's run (the
     /// functions are append-only, so each run sees the earlier ones; the
     /// lowerer keeps them, `Lowerer::done`).
@@ -1592,6 +1596,7 @@ impl Runner {
             missing_words: Vec::new(),
             allowed_kept: Default::default(),
             bad_consts: Default::default(),
+            bad_defaults: Default::default(),
             state: None,
             world: None,
             files: Rc::new(files),
@@ -2046,14 +2051,15 @@ impl Runner {
         out
     }
 
-    /// A method (`Ok`) or constant (`Err`, named) with errors that the
-    /// statement reaches.
+    /// A method (`Ok`), or a constant or field default (`Err`, as a
+    /// message names it), with errors that the statement reaches.
     fn bad_reach(
         &self,
         root: FuncId,
         lifted: &rustc_hash::FxHashSet<FuncId>,
     ) -> Option<Result<BadReach, String>> {
-        if self.bad_methods.is_empty() && self.bad_consts.is_empty() {
+        if self.bad_methods.is_empty() && self.bad_consts.is_empty() && self.bad_defaults.is_empty()
+        {
             return None;
         }
         let world = self.world.as_ref()?;
@@ -2087,6 +2093,9 @@ impl Runner {
                 &bound,
                 &mut methods,
                 &mut |r| match r {
+                    shake::Ref::Func(g) if self.bad_defaults.contains_key(&g) => {
+                        found = Some(Err(self.bad_defaults[&g].clone()));
+                    }
                     shake::Ref::Func(g) if !lifted.contains(&g) => work.push_back((
                         g,
                         func_bound(&self.lowerer.done, f, g, &bound),
@@ -2094,7 +2103,7 @@ impl Runner {
                     )),
                     shake::Ref::Const(c) => {
                         if self.bad_consts.contains(&c) {
-                            found = Some(Err(world.consts[c as usize].name.clone()));
+                            found = Some(Err(format!("`{}`", world.consts[c as usize].name)));
                         } else if let Some(init) = world.consts.get(c as usize).and_then(|c| c.init)
                         {
                             work.push_back((init, None, origin.clone()));
@@ -2507,16 +2516,21 @@ fn reached<'a>(
                 }
             }
             // The classes it may build: their fields' defaults run, and
-            // their `deinitialize` when the object is released.
+            // their `deinitialize` when the object is released. (The
+            // defaults of the fields as declared, `ivars`, as the
+            // interpreter runs them, and of the slots: a field stored flat,
+            // a data value's numbers in its holder's slots, has its default
+            // on its `ivars` entry only, #1826.)
             for (c, rc) in world.classes.iter().enumerate() {
                 let c = c as ClassId;
                 if c != class && !(recv && world.class_is_a(c, class)) {
                     continue;
                 }
-                for f in &rc.fields {
-                    if let Some(d) = f.default {
-                        other(shake::Ref::Func(d));
-                    }
+                for d in rc.fields.iter().filter_map(|f| f.default) {
+                    other(shake::Ref::Func(d));
+                }
+                for d in rc.ivars.iter().filter_map(|v| v.default) {
+                    other(shake::Ref::Func(d));
                 }
                 for &a in &rc.ancestors {
                     if let Some(ms) = world.classes[a as usize].methods.get("deinitialize") {
@@ -2875,6 +2889,16 @@ impl Runner {
         // refuses a run reaching one, as one a round checked, #1480.)
         self.bad_consts
             .extend(host.consts_with_errors().iter().copied());
+        // (So are the field defaults checked with errors: `prepare` checks
+        // them before this run's error mark, #1711.)
+        for (class, name) in host.defaults_with_errors() {
+            let world = host.world();
+            if let Some(f) = self.lowerer.field_default_func(world, *class, name) {
+                self.bad_defaults.entry(f).or_insert_with(|| {
+                    format!("the default of `{}#@{name}`", world.class(*class).name)
+                });
+            }
+        }
         // (How the messages name the call, quoted: an `inherited` hook's
         // statement is written nowhere, so its name the hook and the class
         // it ran for, "`Base.inherited`, run for `Post`, raised ...", #421.)
@@ -2898,8 +2922,8 @@ impl Runner {
             });
         }
         // Code that failed its check does not run (docs/05 §3): neither a
-        // statement reaching a method or constant with errors, nor one
-        // whose lowering found errors elsewhere (a field default).
+        // statement reaching a method, constant or field default with
+        // errors, nor one whose lowering found errors elsewhere.
         // The blocks given to `def_method` and its kin become method bodies
         // the statement does not run: not in its reach (docs/14 §5).
         let lifted = &self.lowerer.lifted_funcs;
@@ -2938,7 +2962,7 @@ impl Runner {
                     ..
                 }) => self.by_name_message(host, &callee_name, &b, reached_bad, pulled),
                 Err(c) => format!(
-                    "{callee_name} did not run: it reaches `{c}`, which has errors (reported above)"
+                    "{callee_name} did not run: it reaches {c}, which has errors (reported above)"
                 ),
             };
             return Err(StaticFailure {
