@@ -1,0 +1,9 @@
+# expect: out of range: a program's extension's method seven on a built-in class, with a default
+# quarz#1806: a program's extension's method on an opaque built-in
+# class, with a parameter default, never called. The default's method
+# calls the method by its name on the opaque class, and the model
+# refused it: it disagreed before.
+extension Symbol
+  def seven(n: Int = 7) -> Int = n
+end
+puts 1
