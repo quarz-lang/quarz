@@ -11536,7 +11536,7 @@ fn a_generic_data_type_is_shareable_by_its_instantiated_fields() {
     err(&format!("{counter}data A[T, U] = (u: U?, v: T)\ndata Z = (a: A[Counter, Y]?)\ndata Y = (a: A[Counter, Y]?)\ny = Y.new(A[Counter, Y].new(nil, Counter.new))\ns: Shareable = y\n"), "cannot assign Y to `s` of type Shareable");
     // A generic module promising Shareable is so by its arguments: a
     // `data` type including it and `Shareable` need not bound `T`.
-    err(&format!("{counter}module M[T]\n  include Shareable\n  def share -> Task[Int]\n    me = self\n    Task.spawn {{ me.hash }}\n  end\nend\ndata D[T](v: T)\n  include Shareable\n  include M[T]\nend\n"), "`me` has the non-shareable type M[T]");
+    err(&format!("{counter}module M[T]\n  include Shareable\n  def share -> Task[Int]\n    me = self\n    Task.spawn {{ me.hash }}\n  end\nend\ndata D[T](v: T)\n  include Shareable\n  include M[T]\nend\n"), "`me` has the non-shareable type Self");
     // A class decided Shareable leaning on an instance that is not does
     // not stay so when a bound drops the instance's negative answer: `D`
     // holds a procedure, so `D2`, which holds a `D`, is not Shareable.
@@ -13225,7 +13225,7 @@ fn a_range_bound_is_typed_without_nil() {
     }
     // (The module's `self`, in the module itself.)
     err(
-        "module M[T]\n  include Comparable[M[T]]\n  def span -> String = (self..self).inspect\nend\nextension Nil\n  include M[Nil]\n  def <=>(o: M[Nil]) -> Int = 0\nend\n",
+        "module M[T]\n  include Comparable[M[T]]\n  def span -> String = span_of(self)\n  def span_of(s: M[T]) -> String = (s..s).inspect\nend\nextension Nil\n  include M[Nil]\n  def <=>(o: M[Nil]) -> Int = 0\nend\n",
         refused,
     );
     // A type parameter whose bounds admit `nil` only through an extension
@@ -15396,18 +15396,45 @@ fn object_methods_once_on_a_type_parameter_with_a_class_bound() {
 }
 
 #[test]
-fn self_in_a_body_is_the_signatures_self() {
-    // In a method whose signature mentions `Self`, `Self` written in the
-    // body is that `Self`, not the class: a subclass's receiver is one.
+fn self_in_a_body_is_the_opaque_self_whatever_the_signature() {
+    // In every method body (#1837), `self` and a `Self` written in the
+    // body are the opaque `Self`, not the class: a subclass's receiver is
+    // one. With `Self` in the signature or not; in a class, a `data` type
+    // and an extension alike.
     ok("class Node\n  def again -> Self\n    self.then { |x| -> Self\n      x\n    }\n  end\nend");
     err(
         "class Node\n  def fresh -> Self\n    n: Self = Node.new\n    n\n  end\nend",
         "cannot assign Node to `n` of type Self",
     );
+    err(
+        "class Node\n  def fresh -> Node\n    n: Self = Node.new\n    n\n  end\nend",
+        "cannot assign Node to `n` of type Self",
+    );
+    // A local inferred from `self` or `Self.new` is a `Self`.
+    err(
+        "class C\n  def initialize; end\n  def f -> C\n    c = self\n    c = C.new\n    c\n  end\nend",
+        "cannot assign C to `c` of type Self",
+    );
+    err(
+        "class C\n  def initialize; end\n  def twin -> C\n    x = Self.new\n    x = C.new\n    x\n  end\nend",
+        "cannot assign C to `x` of type Self",
+    );
+    err(
+        "data D(n: Int)\n  def f -> D\n    s: Self = D.new(1)\n    s\n  end\nend",
+        "cannot assign D to `s` of type Self",
+    );
+    err(
+        "class C\nend\nextension C\n  def f -> C\n    s: Self = C.new\n    s\n  end\nend",
+        "cannot assign C to `s` of type Self",
+    );
     // `rescue Self` there names no class known at run time.
     err(
         "class E < StandardError\n  def again -> Self\n    begin\n      self\n    rescue Self => e\n      self\n    end\n  end\nend",
         "`rescue Self` names no class here",
+    );
+    err(
+        "class E < StandardError\n  def guard -> String\n    begin\n      \"x\"\n    rescue Self => e\n      \"caught\"\n    end\n  end\nend",
+        "`rescue Self` names no class here: in a method body",
     );
     // On a class, `dup` (an instance method of `Object`) gives the class,
     // no instance; `new` gives an instance.
@@ -15424,7 +15451,7 @@ fn self_in_a_body_is_the_signatures_self() {
     ok("class C\n  def hello -> Int = 1\n  static def self.mk -> Int\n    k: Self = new\n    k.hello\n  end\nend");
     err(
         "class C\n  static def self.mk -> Int\n    k: Self = self\n    1\n  end\nend",
-        "cannot assign Meta::ClassDef[C] to `k` of type C",
+        "cannot assign Meta::ClassDef[C] to `k` of type Self",
     );
 }
 
@@ -17721,7 +17748,7 @@ fn a_conditional_extensions_bound_on_self_is_decided_per_module() {
         format!("{pre}{unsafe_}{safe}"),
     ] {
         let class_side = "undefined method `hi` for Box[Self]";
-        let instance_side = "undefined method `hi` for Box[Unsafe]";
+        let instance_side = "undefined method `hi` for Box[Self]";
         err(&src, class_side);
         err(&src, instance_side);
     }

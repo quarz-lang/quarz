@@ -370,12 +370,13 @@ classes below, stay out of range). The view is computed only for a
 signature that reads it (a type parameter, `Self`); any other call is
 as it was. Where the method's class does not give `self`'s type, the
 tree does (quarz#1804): at a unit's top level `self` is its main
-class's object, and in a program's module's method it is of the
-module's type, in each copy, as the tree types an explicit `self`
-there. A value of a module's type has `Object`'s methods, with `Self`
-the module's type (`Tables.receiverEnv`), so `dup` in a module's
-method, with or without the receiver written, and on a value of a
-module's type, is in range (`corpus/self_builtin_top_level_module.qz`).
+class's object. A value of a module's type has `Object`'s methods, with
+`Self` the module's type (`Tables.receiverEnv`), so `dup` on a value of
+a module's type is in range (`corpus/self_builtin_top_level_module.qz`).
+In a module's method, since every method body reads `self` as the
+opaque `Self` (quarz#1837), `dup` with or without the receiver written
+gives that `Self`, which the model has no type for in a body: out of
+range (`targets/self_builtin_in_module_method.qz`, quarz#1854).
 In a class method of a program's class without parameters, `self` is
 the class's object, again as the tree types it, and a class's object
 has `Object`'s methods with `Self` its type, the model's metaclass's

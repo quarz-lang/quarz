@@ -924,8 +924,9 @@ pub struct World {
     /// `T`): a value that is both, with both as bounds.
     pub(crate) narrowed_params: HashMap<TypeParamId, Vec<Type>>,
     pub(crate) narrowed_by: HashMap<(TypeParamId, Type), TypeParamId>,
-    /// While checking the body of a method whose signature mentions
-    /// `Self`: the class `Self` is bounded by (there, `Self` is that class
+    /// While checking a method body (#1837: every one but a file's
+    /// top-level methods' without `Self` in their signature): the class
+    /// `Self` is bounded by (there, `Self` is that class
     /// or a subclass, not known which).
     pub self_bound: Option<Type>,
     /// The type parameters whose shareability is being decided

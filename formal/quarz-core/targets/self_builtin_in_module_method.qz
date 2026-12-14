@@ -1,0 +1,19 @@
+# expect: out of range: a Self type
+# A built-in giving `Self` (`dup`) in a module's method, with or without
+# the receiver written: since every method body reads `self` as the
+# opaque `Self` (quarz#1837), it is typed that `Self` and upcast to the
+# module's type; the model has no opaque `Self` for a body (quarz#1854).
+module M
+  def cp -> M = dup
+  def cq -> M = self.dup
+  def n -> Int = 1
+end
+class A
+  include M
+  def initialize; end
+end
+class B < A
+  override def n -> Int = 2
+end
+def f(m: M) -> Int = m.cp.n + m.cq.n
+puts f(B.new)
