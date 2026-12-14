@@ -18,7 +18,9 @@
 # The order has this extension alone active (`World::class_side_with`):
 # a sibling extension of the same target, conditional or not, supplies
 # no witness (16, 18: each module's own; a direct call that finds both is
-# ambiguous, #577); nor does another extension of a superclass active
+# ambiguous, #577; 18's conditional module is reached through
+# `Box18[Int]`, where the bound holds: the bare `Box18` is no `Type[N18]`,
+# #1849); nor does another extension of a superclass active
 # where the extension is declared (refused, diagnostics.rs
 # `another_extensions_module_supplies_no_witness`).
 # One filter on the order: a method the requirement itself overrides
@@ -286,7 +288,7 @@ module S18
   def self.m(t: Type[M18]) -> String = t.label
   def self.n(t: Type[N18]) -> String = t.label
   def self.run -> Void
-    puts m(Box18), n(Box18)
+    puts m(Box18), n(Box18[Int])
   end
 end
 puts via1(C1)

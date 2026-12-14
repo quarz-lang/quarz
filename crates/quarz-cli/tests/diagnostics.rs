@@ -2067,7 +2067,9 @@ puts f(S), S.make.class.name
 "#,
     )
     .join("\n");
-    assert!(out.contains("13:27: error: `super` in `S.make` runs `new` in `M.make` with `S` for `self`, but `S#initialize` does not take its arguments"), "{out}");
+    // (#1849: reported at `S#initialize`, through the extension's
+    // conformance, where it was at `super`; one error, the same cause.)
+    assert!(out.contains("12:3: error: `S#initialize` does not take the arguments of `new` in `M.make`, which runs for `S` through its conformance by an extension"), "{out}");
     let out = common::diagnostics(
         r#"module M
   def self.make -> Self = new
@@ -4244,6 +4246,36 @@ puts g(P.new(1)).size
         let out = common::diagnostics(src).join("\n");
         assert!(out.contains(want), "{out}");
         assert_eq!(out.matches("error:").count(), 1, "{out}");
+    }
+}
+
+/// #1849 (decided 2026-12-15, option 1): statically a bare generic class
+/// conforms to nothing an extension with bounds brings: as a type it
+/// stands for every instantiation, the bound is taken as met for it only
+/// in the run-time table's walk (`World::bounds_met_in_walk`). Refused:
+/// `Type[G]` as a `Type[M]`, `G` inferred for `K <: M` (the issue's
+/// reproducer, a fault on main), a bare constant of the module in the
+/// class's body. Refused on main too: the class side on the bare class
+/// (`G.label`), a generic subclass bare. The accepted cells are the
+/// fixture `conditional_bare_static_1849.qz`.
+#[test]
+fn a_bare_generic_class_does_not_conform_statically_through_a_bound() {
+    let pre = "module M\n  LIMIT = 7\n  abstract def k -> Int\n  def twice -> Int = k * 2\n  def self.label -> String = \"M.label\"\nend\nclass G[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nextension G[T <: Int]\n  include M\n  def k -> Int = mv\nend\nclass GS[T] < G[T]\nend\ndef f[K <: M](k: Type[K], x: K) -> Int = x.twice\ndef lab(t: Type[M]) -> String = t.label\n";
+    for (cell, want) in [
+        ("k: Type[M] = G", "20:14: error: cannot assign Type[G] to `k` of type Type[M]"),
+        ("puts lab(G)", "20:10: error: argument `t` of lab(t: Type[M]) -> String expects Type[M] but found Type[G]"),
+        ("puts f(G, G.new(3))", "20:6: error: type argument G for `K` does not satisfy the bound M"),
+        ("puts f(G, G.new(\"s\"))", "20:6: error: type argument G for `K` does not satisfy the bound M"),
+        ("puts G.label", "20:6: error: undefined method `label` for Type[G[?0]]"),
+        ("puts lab(GS)", "20:10: error: argument `t` of lab(t: Type[M]) -> String expects Type[M] but found Type[GS]"),
+        (
+            "class H[T]\n  def initialize; end\n  def lim -> Int = LIMIT\nend\nextension H[T <: Int]\n  include M\n  def k -> Int = 1\nend",
+            "22:20: error: unknown constant `LIMIT`",
+        ),
+    ] {
+        let out = common::diagnostics(&format!("{pre}{cell}\n")).join("\n");
+        assert!(out.contains(want), "{cell}: {want}\n{out}");
+        assert_eq!(out.matches("error:").count(), 1, "{cell}\n{out}");
     }
 }
 
