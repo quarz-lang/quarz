@@ -9478,7 +9478,24 @@ impl World {
         }
         if self.class(id).kind == ClassKind::Enum {
             for v in self.class(id).variants.clone() {
-                if let Some(why) = self.shareable_violation(v) {
+                // (By what the enum's parameters are judged by: a variant's
+                // parameter that its superclass passes on takes the enum's
+                // argument.)
+                let vargs: Option<Vec<Type>> = args.map(|a| {
+                    let sup = match &self.class(v).superclass {
+                        Some(Type::Class(_, s)) => s.clone(),
+                        _ => Vec::new(),
+                    };
+                    (self.class(v).type_params.iter())
+                        .map(|q| {
+                            sup.iter()
+                                .position(|t| *t == Type::Param(q.id))
+                                .and_then(|j| a.get(j).cloned())
+                                .unwrap_or(Type::Param(q.id))
+                        })
+                        .collect()
+                });
+                if let Some(why) = self.shareable_violation_at(v, vargs.as_deref()) {
                     return Some(format!(
                         "its variant `{}`: {why}",
                         self.class(v).short_name()

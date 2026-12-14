@@ -6723,10 +6723,6 @@ fn shareable_is_promised_and_inherited() {
     );
 }
 
-/// A type parameter bounded by a class no class can extend is a value of
-/// that class, Shareable when it is (#1783): the bound is read through
-/// `World::has_no_subclass`, plus an enum, whose variants share its
-/// shareability.
 /// #1833 (decided 2026-12-14): an extension that includes a module
 /// promising `Shareable` holds its target to it as the class's own include
 /// would, its parameters by the extension's bounds, and every class below
@@ -6764,6 +6760,16 @@ fn a_shareable_extension_holds_its_target_and_subclasses_1833() {
         &format!("{p}class Plain\n  var @c: Int = 0\n  def initialize; end\nend\nextension Plain\n  include M\nend\n"),
         "`Plain` cannot include `M`, which is Shareable: its field `@c` is `var`",
     );
+    // An enum: its variants with it, by the extension's arguments (a
+    // variant is not a class below the target judged by its own bounds).
+    let e = "enum E[T]\n  variant V(x: T)\n  variant W\nend\n";
+    ok(&format!(
+        "{p}{e}extension E[T <: Shareable]\n  include M\nend\n"
+    ));
+    err(
+        &format!("{p}{e}extension E[T]\n  include M\nend\n"),
+        "`E` cannot include `M`, which is Shareable: its variant `V`: its parameter `T` may be a non-Shareable type (its field `@x` holds one): bound it `T <: Shareable`",
+    );
     // A class below the target: its values are values of the module too.
     let base = "class Base\n  def initialize; end\nend\nextension Base\n  include M\nend\n";
     err(
@@ -6785,6 +6791,10 @@ fn a_shareable_extension_holds_its_target_and_subclasses_1833() {
     );
 }
 
+/// A type parameter bounded by a class no class can extend is a value of
+/// that class, Shareable when it is (#1783): the bound is read through
+/// `World::has_no_subclass`, plus an enum, whose variants share its
+/// shareability.
 #[test]
 fn a_parameter_bounded_by_a_closed_class_is_shareable_as_it() {
     let defs = "class Sh[T <: Shareable]\n  def initialize; end\nend\nenum E\n  variant A(n: Int)\n  variant B\nend\ndata D = (n: Int)\n";

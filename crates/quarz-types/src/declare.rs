@@ -1410,6 +1410,7 @@ impl<'ast> Declarer<'ast> {
             *self.world.active_extensions.get_mut() = self.world.group_extensions(file);
             self.check_conformance(p);
             self.check_shareable_promise(p.id);
+            self.check_shareable_extensions_of(p.id);
             self.check_variance(p.id);
             self.check_self_through_ancestors(p.id);
             self.check_quoted_overrides(p.id);
@@ -1441,7 +1442,7 @@ impl<'ast> Declarer<'ast> {
         self.check_extensions_duplicates();
         self.check_extensions_deinitialize();
         self.check_extensions_override_words();
-        self.check_shareable_extensions();
+        self.check_shareable_extensions(&modules);
         self.check_quoted_extensions();
         for e in &pending_ext {
             self.file = e.file;
@@ -6156,16 +6157,21 @@ impl<'ast> Declarer<'ast> {
     /// its parameters by the extension's bounds (#1833, decided
     /// 2026-12-14), by the check a class's own include gets
     /// (`World::shareable_violation_at`). The promise is global at run
-    /// time, so every class below the target is checked too, wherever it
-    /// is declared (another cog's subclass, an extension under `using`).
+    /// time, so every class below the target is held to it too, wherever
+    /// and whenever it is declared (another cog, an extension under
+    /// `using`, a later REPL input) and after a `static` statement adds a
+    /// field: a new extension is checked here against the classes that
+    /// exist and are not `pending`; a pending or rechecked class against
+    /// every extension (`check_shareable_extensions_of`).
     ///
     /// An approximation for a class below the target: it is judged by its
     /// own parameters and bounds, not by whether the arguments it gives
     /// the target meet the extension's bounds. So it refuses more than the
     /// exact rule, never less: `class Holder < Box[Counter]` under
     /// `extension Box[T <: Shareable]` is refused though no `Holder` is a
-    /// value of the module. quarz#1841 makes it exact.
-    fn check_shareable_extensions(&mut self) {
+    /// value of the module. quarz#1841 makes it exact. (An enum's
+    /// variants are judged with the enum, by the extension's arguments.)
+    fn check_shareable_extensions(&mut self, pending: &[ClassId]) {
         for (ext, ty, span, file) in std::mem::take(&mut self.ext_includes) {
             let Type::Class(mid, _) = ty else {
                 continue;
@@ -6174,53 +6180,105 @@ impl<'ast> Declarer<'ast> {
                 continue;
             }
             let target = self.world.extensions[ext as usize].target;
-            let args = self.world.extensions[ext as usize].target_args.clone();
-            // The target under the extension's bounds (its parameters by
-            // the extension's arguments), and every class below it, whose
-            // values the extension makes values of the module too (by their
-            // own bounds: the approximation above).
-            let below: Vec<ClassId> = (self.world.classes.iter())
+            let reached: Vec<ClassId> = (self.world.classes.iter())
                 .map(|c| c.id)
-                .filter(|&c| {
-                    c != target
-                        && self.world.class(c).kind != ClassKind::Module
-                        && self
-                            .world
-                            .ancestors(c, &[])
-                            .iter()
-                            .any(|(a, _)| *a == target)
-                })
+                .filter(|&c| !pending.contains(&c) && self.under_extension(c, target))
                 .collect();
-            let found = std::iter::once(target).chain(below).find_map(|c| {
-                let own: Vec<Type> = if c == target {
-                    args.clone()
-                } else {
-                    (self.world.class(c).type_params.iter())
-                        .map(|p| Type::Param(p.id))
-                        .collect()
-                };
-                self.world
-                    .shareable_violation_at(c, Some(&own))
-                    .map(|why| (c, why))
-            });
+            let found = reached
+                .into_iter()
+                .find_map(|c| self.shareable_under_extension(ext, c).map(|why| (c, why)));
             if let Some((c, why)) = found {
-                self.file = file;
-                let what = if c == target {
-                    format!("`{}`", self.world.class(target).name)
-                } else {
-                    format!(
-                        "`{}` (through its subclass `{}`)",
-                        self.world.class(target).name,
-                        self.world.class(c).name
-                    )
-                };
-                let message = format!(
-                    "{what} cannot include `{}`, which is Shareable: {why}",
-                    self.world.class(mid).name
-                );
-                self.error(message, span);
+                self.report_shareable_extension(ext, mid, c, &why, span, file);
             }
         }
+    }
+
+    /// `check_shareable_extensions` for one class, pending or rechecked,
+    /// against every extension that includes a Shareable module and
+    /// reaches it.
+    fn check_shareable_extensions_of(&mut self, id: ClassId) {
+        for ext in 0..self.world.extensions.len() as ExtensionId {
+            let target = self.world.extensions[ext as usize].target;
+            if !self.under_extension(id, target) {
+                continue;
+            }
+            let promising = (self.world.extensions[ext as usize].includes.clone())
+                .into_iter()
+                .find_map(|ty| match ty {
+                    Type::Class(m, _) if self.world.shareable_promise(m).is_some() => Some(m),
+                    _ => None,
+                });
+            let Some(mid) = promising else {
+                continue;
+            };
+            let Some(why) = self.shareable_under_extension(ext, id) else {
+                continue;
+            };
+            // (At the include, when this check recorded it; else at the
+            // extension.)
+            let site = (self.world.include_sites.iter()).find_map(|(s, m, span, file)| {
+                (*s == IncludeSite::Extension(ext) && *m == mid).then_some((*span, *file))
+            });
+            let info = &self.world.extensions[ext as usize];
+            let (span, file) = site.unwrap_or((info.span, info.file));
+            self.report_shareable_extension(ext, mid, id, &why, span, file);
+        }
+    }
+
+    /// Whether an extension of `target` makes a value of `c` a value of
+    /// what it includes: the target, and a class below it but the target's
+    /// own variants (judged with it).
+    fn under_extension(&self, c: ClassId, target: ClassId) -> bool {
+        let class = self.world.class(c);
+        if class.kind == ClassKind::Module {
+            return false;
+        }
+        c == target
+            || (class.variant_of != Some(target)
+                && (self.world.ancestors(c, &[]).iter()).any(|(a, _)| *a == target))
+    }
+
+    /// Why `c` is not Shareable under extension `ext`: the target by the
+    /// extension's arguments, a class below it by its own parameters (the
+    /// approximation of `check_shareable_extensions`).
+    fn shareable_under_extension(&mut self, ext: ExtensionId, c: ClassId) -> Option<String> {
+        let info = &self.world.extensions[ext as usize];
+        let args: Vec<Type> = if c == info.target {
+            info.target_args.clone()
+        } else {
+            (self.world.class(c).type_params.iter())
+                .map(|p| Type::Param(p.id))
+                .collect()
+        };
+        self.world.shareable_violation_at(c, Some(&args))
+    }
+
+    fn report_shareable_extension(
+        &mut self,
+        ext: ExtensionId,
+        mid: ClassId,
+        c: ClassId,
+        why: &str,
+        span: Span,
+        file: u32,
+    ) {
+        let target = self.world.extensions[ext as usize].target;
+        let what = if c == target {
+            format!("`{}`", self.world.class(target).name)
+        } else {
+            format!(
+                "`{}` (through its subclass `{}`)",
+                self.world.class(target).name,
+                self.world.class(c).name
+            )
+        };
+        let message = format!(
+            "{what} cannot include `{}`, which is Shareable: {why}",
+            self.world.class(mid).name
+        );
+        let saved = std::mem::replace(&mut self.file, file);
+        self.error(message, span);
+        self.file = saved;
     }
 
     fn warning(&mut self, message: impl Into<String>, span: Span) {
@@ -6280,6 +6338,7 @@ impl<'ast> Declarer<'ast> {
                 self.check_conformance_of(id);
             }
             self.check_shareable_promise(id);
+            self.check_shareable_extensions_of(id);
             self.check_variance(id);
             self.check_self_through_ancestors(id);
             self.check_quoted_overrides(id);

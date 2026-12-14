@@ -413,6 +413,24 @@ fn an_inherited_hook_runs_for_a_later_input() {
     );
 }
 
+/// #1833: a class entered in a later input than an extension that
+/// includes a Shareable module is held to the extension's promise when it
+/// is below the target, as one in the same input is.
+#[test]
+fn a_later_subclass_is_held_to_an_earlier_shareable_extension_1833() {
+    let (out, _) = values(&[
+        "module M; include Shareable; def tag -> String = \"m\"; end",
+        "class Counter; var @n: Int = 0; def initialize; end; end",
+        "class Base; def initialize; end; end",
+        "extension Base; include M; end",
+        "class Sub < Base; var @c: Counter = Counter.new; def initialize; end; end",
+    ]);
+    assert!(
+        out[4].contains("`Base` (through its subclass `Sub`) cannot include `M`, which is Shareable: its field `@c` is `var`"),
+        "{out:?}"
+    );
+}
+
 /// A word over nothing entered at the prompt is refused, and one over a
 /// method the input's statement generates is accepted (#1257: an input
 /// flushes the kept "replaces nothing" errors after its statements ran).
