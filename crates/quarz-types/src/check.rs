@@ -777,7 +777,8 @@ impl Vars {
 struct Env {
     frames: Vec<Frame>,
     self_type: Type,
-    /// In a method whose signature mentions `Self`: `self` (and what
+    /// In a method body (every one but a file's top-level methods', which
+    /// only where their signature mentions `Self`, #1837): `self` (and what
     /// `Self`-returning calls on it give) has the opaque type `Self`,
     /// bounded by the class, so that only those can be returned as `Self`
     /// (`Shape.new` cannot: a subclass's caller expects its own class).
@@ -9721,8 +9722,8 @@ impl Checker {
     }
 
     /// Whether `self` is the method's own `self` with the opaque type
-    /// `Self` (an instance method whose signature mentions `Self`, outside
-    /// blocks run with another receiver).
+    /// `Self` (an instance method's, outside blocks run with another
+    /// receiver).
     fn self_is_opaque(&self) -> bool {
         // (A class method's `self`, a class, is no `Self`: its instances
         // are; nor is a class's `static def`'s, a `Meta::ClassDef`.)
@@ -13279,10 +13280,10 @@ impl Checker {
                         exc_ty = self.join(&exc_ty, &t);
                         class_ids.push(id);
                     }
-                    // (`Self` of a method whose signature mentions it: the
-                    // class or a subclass, not known which.)
+                    // (A method body's `Self`: the class or a subclass, not
+                    // known which.)
                     Some(Type::Param(SELF_PARAM)) => self.error(
-                        "`rescue Self` names no class here: in a method whose signature mentions `Self`, `Self` is the class or a subclass, not known which (name the class)",
+                        "`rescue Self` names no class here: in a method body, `Self` is the class or a subclass, not known which (name the class)",
                         c.span,
                     ),
                     Some(_) => self.error("`rescue` needs exception classes", c.span),
@@ -15920,9 +15921,9 @@ impl Checker {
                                 self.self_news
                                     .push((cid, init, m, expr.span, self.env.file));
                             }
-                            // In a class method with `Self` in its
-                            // signature, the instance is a `Self`; in a
-                            // module's, always (no value is a module's).
+                            // In a class method, the instance is a `Self`
+                            // (#1837); in a module's, always (no value is a
+                            // module's).
                             if (self.env.self_opaque || kind == ClassKind::Module)
                                 && self.own_self()
                             {
@@ -18969,8 +18970,8 @@ impl Checker {
             let saved_diags_tables = self.table_mark();
             // Instantiate.
             let mut subst = class_subst.clone();
-            // A call on `self` in a method with `Self` in its signature
-            // keeps `Self` opaque (`dup` gives a `Self`).
+            // A call on `self` in a method body keeps `Self` opaque
+            // (`dup` gives a `Self`).
             let bound_self = if implicit_self && self.self_is_opaque_for(recv_ty, &m) {
                 Type::Param(SELF_PARAM)
             } else {

@@ -15396,18 +15396,45 @@ fn object_methods_once_on_a_type_parameter_with_a_class_bound() {
 }
 
 #[test]
-fn self_in_a_body_is_the_signatures_self() {
-    // In a method whose signature mentions `Self`, `Self` written in the
-    // body is that `Self`, not the class: a subclass's receiver is one.
+fn self_in_a_body_is_the_opaque_self_whatever_the_signature() {
+    // In every method body (#1837), `self` and a `Self` written in the
+    // body are the opaque `Self`, not the class: a subclass's receiver is
+    // one. With `Self` in the signature or not; in a class, a `data` type
+    // and an extension alike.
     ok("class Node\n  def again -> Self\n    self.then { |x| -> Self\n      x\n    }\n  end\nend");
     err(
         "class Node\n  def fresh -> Self\n    n: Self = Node.new\n    n\n  end\nend",
         "cannot assign Node to `n` of type Self",
     );
+    err(
+        "class Node\n  def fresh -> Node\n    n: Self = Node.new\n    n\n  end\nend",
+        "cannot assign Node to `n` of type Self",
+    );
+    // A local inferred from `self` or `Self.new` is a `Self`.
+    err(
+        "class C\n  def initialize; end\n  def f -> C\n    c = self\n    c = C.new\n    c\n  end\nend",
+        "cannot assign C to `c` of type Self",
+    );
+    err(
+        "class C\n  def initialize; end\n  def twin -> C\n    x = Self.new\n    x = C.new\n    x\n  end\nend",
+        "cannot assign C to `x` of type Self",
+    );
+    err(
+        "data D(n: Int)\n  def f -> D\n    s: Self = D.new(1)\n    s\n  end\nend",
+        "cannot assign D to `s` of type Self",
+    );
+    err(
+        "class C\nend\nextension C\n  def f -> C\n    s: Self = C.new\n    s\n  end\nend",
+        "cannot assign C to `s` of type Self",
+    );
     // `rescue Self` there names no class known at run time.
     err(
         "class E < StandardError\n  def again -> Self\n    begin\n      self\n    rescue Self => e\n      self\n    end\n  end\nend",
         "`rescue Self` names no class here",
+    );
+    err(
+        "class E < StandardError\n  def guard -> String\n    begin\n      \"x\"\n    rescue Self => e\n      \"caught\"\n    end\n  end\nend",
+        "`rescue Self` names no class here: in a method body",
     );
     // On a class, `dup` (an instance method of `Object`) gives the class,
     // no instance; `new` gives an instance.
