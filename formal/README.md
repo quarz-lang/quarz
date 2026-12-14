@@ -380,9 +380,15 @@ In a class method of a program's class without parameters, `self` is
 the class's object, again as the tree types it, and a class's object
 has `Object`'s methods with `Self` its type, the model's metaclass's
 (quarz#1806: `corpus/self_builtin_class_method.qz`, with and without
-the receiver written, and `A.dup`). Where nothing gives it (a
-constant's value, an extension of a built-in class), a built-in whose
-signature names `Self` on the implicit receiver is out of range
+the receiver written, and `A.dup`). Not in a `static def self.`, where
+the tree types `self` as the class's definition
+(`targets/self_builtin_static_class_method.qz`), nor in a class
+method's parameter default on the implicit receiver. The checker
+refuses a class's own class method that would take `Object#dup`'s
+place; an extension's is accepted, and puts the program out of range
+as a method named like a prelude's. Where nothing gives `self`'s type
+(a constant's value, an extension of a built-in class), a built-in
+whose signature names `Self` on the implicit receiver is out of range
 (`targets/self_builtin_constant.qz`, `self_builtin_extension.qz`):
 narrower than needed where the result is used as an `Object` (typed
 without a view, `Self` any value, `extension Date; def cp -> Object =

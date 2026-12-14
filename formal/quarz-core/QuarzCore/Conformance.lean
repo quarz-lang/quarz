@@ -3915,7 +3915,10 @@ def method (T : Tables) (owner : Nat) (m : Json) (d : Json) : M Method := do
   -- quarz#1806.)
   let classSelf : Option Json ← do
     let o ← nat (← field m "owner")
-    if classSide && (T.metaOf o).isSome && (← arr (← field (← T.cls o) "type_params")).isEmpty then
+    -- (Not in a `static def self.`, where the tree types `self` as the
+    -- class's definition, `Meta::ClassDef`.)
+    if classSide && (d.getObjVal? "is_static").toOption != some (.bool true) &&
+        (T.metaOf o).isSome && (← arr (← field (← T.cls o) "type_params")).isEmpty then
       pure (some (Json.mkObj [("t", "class_object"), ("id", o), ("args", Json.arr #[])]))
     else pure none
   let moduleSelf : Option Json ← do

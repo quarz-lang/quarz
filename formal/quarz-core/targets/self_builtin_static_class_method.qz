@@ -1,0 +1,14 @@
+# expect: out of range: a built-in dup giving Self on self, whose type is not known
+# quarz#1806: in a `static def self.` the tree types `self` as the
+# class's definition (`Meta::ClassDef`), not as the class's object: no
+# view for the implicit receiver there, as before.
+class A
+  def initialize; end
+  def self.tag -> Int = 1
+  static def self.a -> Object = dup
+end
+class B < A
+  override def self.tag -> Int = 2
+end
+x = B.a
+puts 1
