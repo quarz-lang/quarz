@@ -1716,17 +1716,53 @@ pub fn copyprop(old: &Function, new: &Function) -> Vec<Violation> {
             while j < nb.insts.len() && flexible(&nb.insts[j]) {
                 j += 1;
             }
+            // Whether old register `t` holds what `ns` holds just before
+            // old instruction `c` of this run: the same register, or a copy
+            // of it through moves of the run, none of whose sources is
+            // written between its move and `c` (an earlier round of the
+            // pass may have read through such a copy, #1816).
+            let holds_same = |c: usize, t: Reg, ns: Reg| -> bool {
+                let mut x = t;
+                let mut written: HashSet<Reg> = HashSet::default();
+                for q in (i0..c).rev() {
+                    if x == ns {
+                        return true;
+                    }
+                    match ob.insts[q] {
+                        Inst::Move { dst, src } if dst == x => {
+                            if written.contains(&src) {
+                                return false;
+                            }
+                            written.insert(dst);
+                            x = src;
+                        }
+                        // (A release of `x` itself ends what it held.)
+                        Inst::Release { src } if src == x => return false,
+                        Inst::Move { dst, .. } | Inst::Release { src: dst } => {
+                            written.insert(dst);
+                        }
+                        _ => unreachable!("a run holds moves and releases only"),
+                    }
+                }
+                x == ns
+            };
             // Moves: each new one is the next old one into its register
-            // (from the same source, if one is: the first may be a dead
-            // copy removed).
+            // from the same source, or from a register holding what that
+            // source holds (an earlier round read through a copy removed
+            // later); else the next old one into its register (the first
+            // may be a dead copy removed).
             let mut k = i0;
             for n in &nb.insts[j0..j] {
                 let Inst::Move { dst: d, src: ns } = n else {
                     continue;
                 };
-                let same = (k..i).find(
-                    |k| matches!(ob.insts[*k], Inst::Move { dst, src } if dst == *d && src == *ns),
-                );
+                let same = (k..i)
+                    .find(|k| matches!(ob.insts[*k], Inst::Move { dst, src } if dst == *d && src == *ns))
+                    .or_else(|| {
+                        (k..i).find(|k| {
+                            matches!(ob.insts[*k], Inst::Move { dst, src } if dst == *d && holds_same(*k, src, *ns))
+                        })
+                    });
                 let target = same.or_else(|| {
                     (k..i).find(|k| matches!(ob.insts[*k], Inst::Move { dst, .. } if dst == *d))
                 });

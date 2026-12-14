@@ -1132,6 +1132,99 @@ fn a_release_removed_without_its_copy_is_found() {
     );
 }
 
+/// A function of one block: `insts`, then `Return(ret)`.
+fn one_block(insts: Vec<Inst>, ret: u32) -> quarz_ir::Function {
+    let mut f = quarz_ir::Function::new("f".into(), quarz_ir::FuncKind::TopLevel, 0);
+    f.nregs = 10;
+    let lines = vec![0; insts.len()];
+    f.blocks = vec![quarz_ir::Block {
+        insts,
+        lines,
+        term: quarz_ir::Term::Return(ret),
+        ..Default::default()
+    }];
+    f
+}
+
+/// The variable of an inlined `x = dup; x = self; x` before copy
+/// propagation (#1816): `r5` the copy `dup` made, `r1` `self`.
+fn dup_then_self(ret: u32) -> quarz_ir::Function {
+    use Inst::*;
+    one_block(
+        vec![
+            SelfRef { dst: 1 },
+            Arg { dst: 5, index: 0 },
+            Move { dst: 6, src: 5 },
+            Move { dst: 7, src: 1 },
+            Release { src: 6 },
+            Move { dst: 6, src: 7 },
+            Move { dst: 8, src: 6 },
+            Release { src: 6 },
+        ],
+        ret,
+    )
+}
+
+/// The same after two rounds of copy propagation: the first removes the
+/// copies into `r6` (from `r5`, its release going to `r5`, read nowhere
+/// else) and `r7`, the second sees `Move 6 <- 1`.
+fn dup_then_self_propagated(ret: u32) -> quarz_ir::Function {
+    use Inst::*;
+    one_block(
+        vec![
+            SelfRef { dst: 1 },
+            Arg { dst: 5, index: 0 },
+            Release { src: 5 },
+            Move { dst: 6, src: 1 },
+            Move { dst: 8, src: 6 },
+            Release { src: 6 },
+        ],
+        ret,
+    )
+}
+
+/// #1816: a move whose source an earlier round redirected through a copy
+/// removed later (`Move 6 <- 1`, which was `Move 6 <- 7` and `Move 7 <- 1`)
+/// is the old one into its register from that copy, not the first one
+/// into it: the release of the other copy (`r5`) is then the release of
+/// a removed copy's source, as the pass may make it.
+#[test]
+fn a_move_from_a_removed_copys_source_is_its_own() {
+    let found: Vec<String> =
+        quarz_lower::verify::copyprop(&dup_then_self(8), &dup_then_self_propagated(8))
+            .into_iter()
+            .map(|v| v.what)
+            .collect();
+    assert!(found.is_empty(), "{found:?}");
+}
+
+/// The same release, `r5` read after it (returned): the release is
+/// redirected to a register something else reads, which is reported.
+#[test]
+fn a_release_redirected_to_a_source_read_after_is_found() {
+    let found: Vec<String> =
+        quarz_lower::verify::copyprop(&dup_then_self(5), &dup_then_self_propagated(5))
+            .into_iter()
+            .map(|v| v.what)
+            .collect();
+    assert!(
+        found
+            .iter()
+            .any(|w| w.contains("releases r5 instead of r6")),
+        "{found:?}"
+    );
+}
+
+/// #1816's program lowers with the verifier on (the copy propagation of
+/// its inlined `cp` was reported as releasing the wrong register).
+#[test]
+fn a_variable_assigned_dup_then_self_lowers() {
+    let module = common::lower(
+        "class A\n  def initialize; end\n  def cp -> A\n    x = dup\n    x = self\n    x\n  end\nend\nputs A.new.cp.nil?\n",
+    );
+    assert!(!module.functions.is_empty());
+}
+
 // ----- The moved shadow (QUARZ_VERIFY=moves) -----
 
 #[test]
