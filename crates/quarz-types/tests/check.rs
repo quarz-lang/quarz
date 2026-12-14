@@ -10598,12 +10598,16 @@ fn type_bound_lookup_matrix() {
     ] {
         ok(decl);
     }
+    err(
+        "module M[T <: Self]\nend\nclass Foo\n  include M[Int]\n  def initialize; end\nend\n",
+        "type argument Int for `T` of `M` must be Self (`Self` in the bound of `T` is the `Self` of the class or module whose head passes the argument: `include M[Self]`)",
+    );
     // (#1832's h1 and h2: a head's `Self` meets the bound.)
     ok("module M[T <: Self]\n  abstract def make -> T\nend\nclass Foo\n  include M[Self]\n  def initialize; end\n  def make -> Self = self\nend\np Foo.new.make\n");
     ok("class Foo[T <: Self]\n  def initialize; end\nend\nclass Sub < Foo[Self]\nend\np Sub.new\n");
     err(
         "class Foo[T <: Self]\n  def initialize; end\nend\nx = Foo[Foo[Int]].new\n",
-        "type argument Foo[Int] for `T` of `Foo` must be Self (`Self` in the bound of `T` is the `Self` of the class or module whose head passes the argument: `class Sub < Foo[Self]`, `include Foo[Self]`)",
+        "type argument Foo[Int] for `T` of `Foo` must be Self (`Self` in the bound of `T` is the `Self` of the class or module whose head passes the argument: `class Sub < Foo[Self]`)",
     );
     // (`Self` as a class method's parameter type: refused at the
     // declaration, so no override can take a parent's class object.)

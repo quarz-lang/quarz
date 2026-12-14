@@ -11981,7 +11981,7 @@ impl Checker {
             .map(|p| p.id)
             .zip(u.args.iter().cloned())
             .collect();
-        self.meet_param_bounds(&params, &u.args, &subst, &owner, u.span);
+        self.meet_param_bounds(&params, &u.args, &subst, &owner, None, u.span);
     }
 
     // ----- conditions and narrowing ----------------------------------------------
@@ -18122,19 +18122,29 @@ impl Checker {
         // A bound may name the parameters (`T <: Addable[T]`).
         let subst = self.world.class_subst(cid, &args);
         let owner = self.world.class(cid).name.clone();
-        self.meet_param_bounds(&params, &args, &subst, &owner, span);
+        // (The head that may pass a `Self`, for a bound naming it: a
+        // module's `include`, a class's superclass, #1766 (a).)
+        let head = match self.world.class(cid).kind {
+            ClassKind::Module => Some(format!("include {owner}[Self]")),
+            ClassKind::Class => Some(format!("class Sub < {owner}[Self]")),
+            _ => None,
+        };
+        self.meet_param_bounds(&params, &args, &subst, &owner, head.as_deref(), span);
     }
 
     /// Each decided argument in `args` meets its parameter's bounds in
     /// `params` (substituted by `subst`), else the error naming `owner`
     /// (a class's, `class_bounds_hinted`; a type alias's,
-    /// `check_alias_uses`, #1530).
+    /// `check_alias_uses`, #1530). `head`: for a class or module, the
+    /// head that may pass it a `Self` (`include M[Self]`), which a bound
+    /// naming `Self` is met by (#1766 (a)).
     fn meet_param_bounds(
         &mut self,
         params: &[TypeParamInfo],
         args: &[Type],
         subst: &HashMap<TypeParamId, Type>,
         owner: &str,
+        head: Option<&str>,
         span: Span,
     ) {
         for (p, a) in params.iter().zip(args.iter()) {
@@ -18177,10 +18187,13 @@ impl Checker {
                         // that passes the argument, decided 2026-12-14,
                         // #1766 (a).)
                         _ if p.bounds.iter().any(|b| b.mentions_param(SELF_PARAM)) => {
-                            format!(
-                                " (`Self` in the bound of `{}` is the `Self` of the class or module whose head passes the argument: `class Sub < {owner}[Self]`, `include {owner}[Self]`)",
-                                p.name
-                            )
+                            match head {
+                                Some(head) => format!(
+                                    " (`Self` in the bound of `{}` is the `Self` of the class or module whose head passes the argument: `{head}`)",
+                                    p.name
+                                ),
+                                None => String::new(),
+                            }
                         }
                         _ => String::new(),
                     };
