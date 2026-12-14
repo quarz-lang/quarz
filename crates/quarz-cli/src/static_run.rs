@@ -2516,16 +2516,21 @@ fn reached<'a>(
                 }
             }
             // The classes it may build: their fields' defaults run, and
-            // their `deinitialize` when the object is released.
+            // their `deinitialize` when the object is released. (The
+            // defaults of the fields as declared, `ivars`, as the
+            // interpreter runs them, and of the slots: a field stored flat,
+            // a data value's numbers in its holder's slots, has its default
+            // on its `ivars` entry only, #1826.)
             for (c, rc) in world.classes.iter().enumerate() {
                 let c = c as ClassId;
                 if c != class && !(recv && world.class_is_a(c, class)) {
                     continue;
                 }
-                for f in &rc.fields {
-                    if let Some(d) = f.default {
-                        other(shake::Ref::Func(d));
-                    }
+                for d in rc.fields.iter().filter_map(|f| f.default) {
+                    other(shake::Ref::Func(d));
+                }
+                for d in rc.ivars.iter().filter_map(|v| v.default) {
+                    other(shake::Ref::Func(d));
                 }
                 for &a in &rc.ancestors {
                     if let Some(ms) = world.classes[a as usize].methods.get("deinitialize") {

@@ -1287,7 +1287,9 @@ fn a_constant_checked_with_errors_earlier_is_not_evaluated() {
 /// through a subclass that inherits the default; a default whose only
 /// error is its type, or one that reads a field not set yet, likewise.
 /// One no statement reaches is reported, and the statement runs. Each
-/// case twice with one cache directory, as for constants.
+/// case twice with one cache directory, as for constants. Then a field
+/// stored flat, whose default the walk found on no slot (#1826's review),
+/// and a class method's `new` on a subclass.
 #[test]
 fn a_field_default_checked_with_errors_is_not_evaluated() {
     let lib = |default: &str, reach: &str| {
@@ -1362,6 +1364,35 @@ fn a_field_default_checked_with_errors_is_not_evaluated() {
             seen.push(err);
         }
         assert_eq!(seen[0], seen[1], "{name}: the two runs differ");
+    }
+    // A field stored flat (a data value's numbers in its holder's slots)
+    // has its default on its declared field, not on a slot; and a class
+    // method's `new` builds its receiver, here a subclass.
+    for (name, lib) in [
+        (
+            "flat",
+            "def nn -> Int? = nil\ndata Pt = (a: Int, b: Int)\nclass P\n  @pt: Pt = Pt.new(a: nn() + 1, b: 2)\n  def a -> Int = @pt.a\nend\nclass Gen\n  static def self.mk -> Void\n    puts P.new.a\n  end\nend\n",
+        ),
+        (
+            "receiver",
+            "def nn -> Int? = nil\nclass P\n  @x: Int = nn() + 1\n  def x -> Int = @x\n  def self.make -> Int = new.x\nend\nclass Sub < P\nend\nclass Gen\n  static def self.mk -> Void\n    puts Sub.make\n  end\nend\n",
+        ),
+    ] {
+        let d = dir();
+        write(&d.0, "lib.qz", lib);
+        let app = write(
+            &d.0,
+            "app.qz",
+            "require_relative \"lib\"\nclass Use < Gen\n  mk\nend\n",
+        );
+        let (ok, _, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &[]);
+        assert!(!ok, "{name}: {err}");
+        assert!(err.contains("undefined method `+` for Nil"), "{name}: {err}");
+        assert!(
+            err.contains("`mk` did not run: it reaches the default of `P#@"),
+            "{name}: {err}"
+        );
+        assert!(!err.contains("internal error"), "{name}: {err}");
     }
 }
 
