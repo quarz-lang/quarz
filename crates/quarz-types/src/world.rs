@@ -790,6 +790,12 @@ pub enum View {
     Static,
     /// Every extension's include, whichever are active: membership at run
     /// time (`RtClass::ancestors`, `is_a?`, `as`, patterns, typed checks).
+    /// A conditional extension's bound is checked at the arguments given;
+    /// at none (the bare table), it is taken as met at the root and
+    /// wherever the walk reaches the target at the root's parameters
+    /// (`World::bounds_met_in_walk`, an approximation that adds members,
+    /// #1838, #1847). At the arguments of a static type it is not assumed:
+    /// `runtime_test_exact` compares the two.
     Runtime,
     /// Own includes and the modules of top-level unconditional extensions
     /// (on the classes their cog declares): dispatch by name
@@ -2318,8 +2324,9 @@ impl World {
             .filter(conditional)
             .filter(|e| {
                 let ext = &self.extensions[*e as usize];
-                out.iter()
-                    .any(|(t, targs, _)| *t == ext.target && self.extension_bounds_hold(ext, targs))
+                out.iter().any(|(t, targs, _)| {
+                    *t == ext.target && self.bounds_met_in_walk(ext, targs, own.is_empty())
+                })
             })
             .collect();
         if applying.is_empty() {
@@ -3154,7 +3161,9 @@ impl World {
     ) -> Vec<(ClassId, Vec<Type>)> {
         let mut out = Vec::new();
         let mut cache = HashMap::default();
-        self.class_ancestors(id, args, exts, &mut Vec::new(), &mut cache, &mut out);
+        // (A bare walk, `bounds_met_in_walk`: the root at no arguments.)
+        let bare = args.is_empty();
+        self.class_ancestors(id, args, exts, bare, &mut Vec::new(), &mut cache, &mut out);
         out
     }
 
@@ -3163,6 +3172,7 @@ impl World {
         id: ClassId,
         args: &[Type],
         exts: &[ExtensionId],
+        bare: bool,
         chain: &mut Vec<ClassId>,
         cache: &mut ModuleCache,
         out: &mut Vec<(ClassId, Vec<Type>)>,
@@ -3173,7 +3183,7 @@ impl World {
         }
         chain.push(id);
         let mut own = vec![(id, args.to_vec())];
-        own.extend(self.modules_of(id, args, exts, cache));
+        own.extend(self.modules_of(id, args, exts, bare, cache));
         let class = self.class(id);
         let mut sup = Vec::new();
         match class
@@ -3182,12 +3192,20 @@ impl World {
             .map(|s| s.subst(&self.class_subst(id, args)))
         {
             Some(Type::Class(sid, sargs)) => {
-                self.class_ancestors(sid, &sargs, exts, chain, cache, &mut sup)
+                self.class_ancestors(sid, &sargs, exts, bare, chain, cache, &mut sup)
             }
             Some(_) => {}
             None => {
                 if id != self.builtin.object && class.kind != ClassKind::Module {
-                    self.class_ancestors(self.builtin.object, &[], exts, chain, cache, &mut sup)
+                    self.class_ancestors(
+                        self.builtin.object,
+                        &[],
+                        exts,
+                        bare,
+                        chain,
+                        cache,
+                        &mut sup,
+                    )
                 }
             }
         }
@@ -3208,6 +3226,7 @@ impl World {
         id: ClassId,
         args: &[Type],
         exts: &[ExtensionId],
+        bare: bool,
         cache: &mut ModuleCache,
     ) -> Vec<(ClassId, Vec<Type>)> {
         let key = (id, args.to_vec());
@@ -3227,7 +3246,7 @@ impl World {
                     continue;
                 }
                 let mut brought = vec![(mid, margs.clone())];
-                brought.extend(self.modules_of(mid, &margs, exts, cache));
+                brought.extend(self.modules_of(mid, &margs, exts, bare, cache));
                 brought.retain(|(c, _)| !has(&out, *c));
                 brought.extend(out);
                 out = brought;
@@ -3235,7 +3254,7 @@ impl World {
         }
         for ext_id in exts {
             let ext = &self.extensions[*ext_id as usize];
-            if ext.target != id || !self.extension_bounds_hold(ext, args) {
+            if ext.target != id || !self.bounds_met_in_walk(ext, args, bare) {
                 continue;
             }
             let esubst = self.extension_subst(ext, args);
@@ -3248,7 +3267,7 @@ impl World {
                         continue;
                     }
                     let mut brought = vec![(mid, margs.clone())];
-                    brought.extend(self.modules_of(mid, &margs, exts, cache));
+                    brought.extend(self.modules_of(mid, &margs, exts, bare, cache));
                     brought.retain(|(c, _)| !has(&out, *c) && !mine.iter().any(|(k, _)| k == c));
                     brought.extend(mine);
                     mine = brought;
@@ -3276,6 +3295,31 @@ impl World {
     /// call (`Checker::resolve_pretyped`), never another overload. While
     /// such a call is tried again as if the types were known
     /// (`undecided_passes`), it holds where it still can.
+    /// Whether a walk takes a conditional extension's bounds as met where
+    /// it reaches the target at `args`: where they hold
+    /// (`extension_bounds_hold`), and in a bare walk (`bare`: the root
+    /// class at no arguments, as the run-time table walks it,
+    /// `runtime_ancestors`) also where `args` mention a type parameter
+    /// (#1838, decided 2026-12-15). Every parameter there is the root's
+    /// own, which the bare root's own extension takes as met (no
+    /// arguments): so a generic subclass of the target, and a generic
+    /// enum's variant, are members of the module at run time as the target
+    /// is, in the bare table's order, and the set is the one
+    /// `View::Override` gives at the class's own arguments.
+    ///
+    /// An approximation that adds members: "mentions a parameter" is not
+    /// "some instantiation meets the bound". `AX[T] < AG[Array[T]]` under
+    /// `extension AG[T <: Int]` is a member though no `AX` value is: a row
+    /// no typed call reaches, `is_a?` against the module refused for every
+    /// `AX` subject (more refused), the class-level natives answering true
+    /// (#1845). No value is typed wrongly by it (an upcast or a test that
+    /// could reach the row for a value outside the bound is refused,
+    /// `runtime_test_exact`). quarz#1847 makes it exact.
+    fn bounds_met_in_walk(&self, ext: &ExtensionInfo, args: &[Type], bare: bool) -> bool {
+        self.extension_bounds_hold(ext, args)
+            || (bare && args.iter().any(|t| t.mentions_any_param()))
+    }
+
     pub fn extension_bounds_hold(&self, ext: &ExtensionInfo, args: &[Type]) -> bool {
         if args.is_empty() || ext.type_params.iter().all(|tp| tp.bounds.is_empty()) {
             return true;
@@ -6063,7 +6107,13 @@ impl World {
     /// The ancestors of class `id` the runtime looks methods up in
     /// (`RtClass::ancestors`): as `ancestors` with no arguments, with every
     /// extension's include (`all_conformance_extensions`), the same set the
-    /// override table takes, so the two cannot disagree (#554).
+    /// override table takes, so the two cannot disagree (#554). A
+    /// conditional extension's module is in it for the target and for a
+    /// class that reaches the target at its own parameters (a generic
+    /// subclass, a generic enum's variant), in the bare walk's order
+    /// (`bounds_met_in_walk`, #1838: an approximation that adds members,
+    /// #1847); not for one that reaches it at concrete arguments that fail
+    /// the bound.
     pub fn runtime_ancestors(&self, id: ClassId) -> Vec<(ClassId, Vec<Type>)> {
         self.resolution(id, &[], View::Runtime)
     }
@@ -6442,7 +6492,7 @@ impl World {
                 }
                 let conditional = ext.type_params.iter().any(|tp| !tp.bounds.is_empty());
                 if conditional
-                    && !self.extension_bounds_hold(ext, &args)
+                    && !self.bounds_met_in_walk(ext, &args, own.is_empty())
                     && !(assume && args.iter().any(|t| t.mentions_any_param()))
                 {
                     continue;
