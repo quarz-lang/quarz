@@ -85,6 +85,19 @@ impl Checker {
                     let range = Type::Class(self.world.builtin.range, vec![t.clone()]);
                     self.never_taken("in", side, &range, &value_ty, pattern.span);
                 }
+                // (Bounds the run time reads as arrays, an array's or a
+                // tuple's: the test compares element pairs up to the first
+                // that differs, so it does not tell that the subject is of
+                // the bounds' type, and the pattern does not narrow it,
+                // #1839, decided 2026-12-15.)
+                let reads_as_array = |w: &World, m: &Type| matches!(w.runtime_reading(m), Type::Class(c, _) if c == w.builtin.array);
+                let members = match &t {
+                    Type::Union(ms) => ms.clone(),
+                    m => vec![m.clone()],
+                };
+                if members.iter().any(|m| reads_as_array(&self.world, m)) {
+                    return value_ty;
+                }
                 let t = self.numeric_widen(&t);
                 let (yes, _) = self.split_by_type(&value_ty, &t);
                 yes
