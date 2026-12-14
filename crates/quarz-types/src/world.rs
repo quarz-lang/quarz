@@ -1262,7 +1262,7 @@ impl Drop for TypeClassesGuard {
             return;
         };
         let line = format!(
-            "walk=type_classes hits={} checked={} keys_hit={}\n",
+            "walk=type_classes hits={} checked={} keys_hit={} stored=1\n",
             self.0.hits.get(),
             self.0.checked.get(),
             self.0.keys_hit.get_mut().len()
@@ -6599,7 +6599,9 @@ impl World {
     /// (`ancestors(k, &[])`: its includes and the active extensions,
     /// which by the two rules never bring `Class`). A change of either
     /// rule makes the key incomplete; debug builds compute the result
-    /// again on every hit and panic on a difference.
+    /// again and panic on a difference, on a key's first hit in each
+    /// method checked (`guard_new_method`, as the ancestor walks', #917,
+    /// #1809).
     pub(crate) fn replaceable_type_classes(&self) -> Vec<ClassId> {
         let key: Vec<Option<ClassId>> = self
             .classes
