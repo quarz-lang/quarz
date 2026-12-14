@@ -3944,10 +3944,22 @@ impl<'a> FnBuilder<'a> {
         if table.iter().all(|(_, m)| *m == table[0].1) {
             return None;
         }
+        // (A range test the checker judged: its range member's entry is
+        // `Range#cover?`, #1601.)
+        let range = self.world.builtin.range;
+        let checked = self.out.range_checked.contains(&id);
         Some(
             table
                 .iter()
-                .map(|(t, m)| (self.dispatch_type(t), *m))
+                .map(|(t, m)| {
+                    let m = match t {
+                        quarz_types::Type::Class(c, _) if checked && *c == range => {
+                            self.range_cover_method()
+                        }
+                        _ => *m,
+                    };
+                    (self.dispatch_type(t), m)
+                })
                 .collect(),
         )
     }
@@ -4669,6 +4681,16 @@ impl<'a> FnBuilder<'a> {
         target: Option<&CallTarget>,
         mut recv: Option<Reg>,
     ) -> Reg {
+        // (A range test the checker judged, on a range: `Range#cover?`,
+        // the receiver evaluated and `&.`'s `nil` taken already, #1601.)
+        if let (Some(r), Some(re), [ast::Arg::Positional(arg)]) =
+            (recv, call.recv.as_ref(), call.args.as_slice())
+        {
+            if self.out.range_checked.contains(&e.id) && self.ranges_only(re.id) {
+                let v = self.expr(arg);
+                return self.cover_call(r, v);
+            }
+        }
         match target {
             Some(CallTarget::IsA(ty)) => {
                 let src = recv.unwrap_or_else(|| self.self_reg());
@@ -5178,6 +5200,9 @@ impl<'a> FnBuilder<'a> {
     /// the checker typed as a procedure (`Output::proc_patterns`, #1085),
     /// else `Inst::CaseEq` (`Interp::case_eq`).
     fn case_eq(&mut self, id: u32, pattern: Reg, value: Reg) -> Reg {
+        if self.out.range_checked.contains(&id) {
+            return self.checked_case_eq(id, pattern, value);
+        }
         let dst = self.reg();
         if self.out.proc_patterns.contains(&id) {
             self.emit(Inst::Call {
@@ -5203,6 +5228,97 @@ impl<'a> FnBuilder<'a> {
                 value,
             });
         }
+        dst
+    }
+
+    /// `Range#cover?`: the range test that compares a value of an inexact
+    /// `compares_with` row, made where the checker judged the test
+    /// (`Output::range_checked`, #1601).
+    fn range_cover_method(&self) -> MethodId {
+        crate::rtworld::std_method(
+            self.world,
+            "Range#cover?",
+            "prelude",
+            "Range",
+            "cover?",
+            false,
+        )
+        .expect("internal error: the prelude has no `Range#cover?`")
+    }
+
+    /// Whether every member of node `id`'s type but `nil` is a range (a
+    /// type varied between checks is not).
+    fn ranges_only(&self, id: u32) -> bool {
+        let range = self.world.builtin.range;
+        self.node_type(id).is_some_and(|t| {
+            t.members()
+                .iter()
+                .filter(|m| !self.world.is_nil_type(m))
+                .all(|m| matches!(m, quarz_types::Type::Class(c, _) if *c == range))
+        })
+    }
+
+    /// `range.cover?(value)`, `range` a range.
+    fn cover_call(&mut self, range: Reg, value: Reg) -> Reg {
+        let dst = self.reg();
+        let cover = self.range_cover_method();
+        self.emit(Inst::Call {
+            dst,
+            kind: CallKind::Method(cover),
+            recv: Some(range),
+            args: vec![value],
+            splat: false,
+            kw: Vec::new(),
+            kw_splat: None,
+            block: None,
+            own_block: false,
+            moved: 0,
+            kw_moved: 0,
+            recv_classes: Some(Box::from([self.world.builtin.range])),
+            recv_class_objects: None,
+            on_self: false,
+        });
+        dst
+    }
+
+    /// A judged range test of a pattern (`case_eq`): `Range#cover?` on a
+    /// pattern that is a range, `Inst::CaseEq` on any other value of a
+    /// union, which a class test tells apart (#1601).
+    fn checked_case_eq(&mut self, id: u32, pattern: Reg, value: Reg) -> Reg {
+        if self.ranges_only(id)
+            && self
+                .node_type(id)
+                .is_some_and(|t| !t.members().iter().any(|m| self.world.is_nil_type(m)))
+        {
+            return self.cover_call(pattern, value);
+        }
+        let dst = self.reg();
+        let is_range = self.reg();
+        self.emit(Inst::ClassIsA {
+            dst: is_range,
+            src: pattern,
+            class: self.world.builtin.range,
+        });
+        let (yes, no, join) = (self.new_block(), self.new_block(), self.new_block());
+        self.term(Term::Branch {
+            cond: is_range,
+            then: yes,
+            els: no,
+        });
+        self.switch(yes);
+        let covered = self.cover_call(pattern, value);
+        self.emit(Inst::Move { dst, src: covered });
+        self.term(Term::Jump(join));
+        self.switch(no);
+        let other = self.reg();
+        self.emit(Inst::CaseEq {
+            dst: other,
+            pattern,
+            value,
+        });
+        self.emit(Inst::Move { dst, src: other });
+        self.term(Term::Jump(join));
+        self.switch(join);
         dst
     }
 
@@ -6191,6 +6307,7 @@ impl<'a> FnBuilder<'a> {
                 self.check(t, fail);
             }
             PatternKind::Range { lo, hi, exclusive } => {
+                let (lo_e, hi_e) = (lo, hi);
                 let lo = lo.as_ref().map(|x| self.expr(x));
                 let hi = hi.as_ref().map(|x| self.expr(x));
                 let range = self.reg();
@@ -6200,12 +6317,20 @@ impl<'a> FnBuilder<'a> {
                     hi,
                     exclusive: *exclusive,
                 });
-                let t = self.reg();
-                self.emit(Inst::CaseEq {
-                    dst: t,
-                    pattern: range,
-                    value: v,
-                });
+                // (Judged by the checker, keyed by its first bound: the
+                // checked test, #1601.)
+                let key = lo_e.as_ref().or(hi_e.as_ref()).map(|x| x.id);
+                let t = if key.is_some_and(|k| self.out.range_checked.contains(&k)) {
+                    self.cover_call(range, v)
+                } else {
+                    let t = self.reg();
+                    self.emit(Inst::CaseEq {
+                        dst: t,
+                        pattern: range,
+                        value: v,
+                    });
+                    t
+                };
                 self.check(t, fail);
             }
             PatternKind::Const(_) => {

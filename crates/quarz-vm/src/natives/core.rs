@@ -23,7 +23,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         _ => Err(i.err_type("Type#=== on a value that is no class")),
     });
     native!(m, "Range#===", |i, r, a| match r {
-        Value::Range(range) => Ok(Value::Bool(i.range_covers(range, a.arg(0))?)),
+        Value::Range(range) => Ok(Value::Bool(i.range_covers(range, a.arg(0), false)?)),
         _ => Err(i.err_type("Range#=== on a value that is no range")),
     });
     native!(m, "Regexp#===", |i, r, a| match r {

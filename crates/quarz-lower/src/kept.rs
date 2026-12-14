@@ -558,7 +558,10 @@ impl Kept {
             let to = from + s[from..].iter().take_while(|e| e.0 == c).count();
             s.splice(
                 from..to,
-                world.compares_with_of(c).into_iter().map(|k| (c, k)),
+                world
+                    .compares_with_of(c)
+                    .into_iter()
+                    .map(|(k, exact)| (c, k, exact)),
             );
         }
         for &c in dirty {

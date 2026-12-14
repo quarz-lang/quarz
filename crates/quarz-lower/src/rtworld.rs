@@ -1033,31 +1033,55 @@ fn classes_in(t: &Type, self_class: Option<ClassId>, out: &mut Vec<ClassId>) {
 /// other count than one (a misnamed owner included) is an internal error
 /// naming the key (#1333): the run time calls these by id, never by name.
 pub fn std_method_ids(world: &World) -> Vec<Option<MethodId>> {
-    let std = |file: u32| file == 0 || world.std_files.contains(&file);
     quarz_ir::STD_METHOD_IDS
         .iter()
         .map(|&(key, module, owner, name, block)| {
-            let file = world.std_module_file(module)?;
-            let owners: Vec<ClassId> = (world.std_classes(owner).into_iter())
-                .filter(|&c| world.class(c).file == file)
-                .collect();
-            let found: Vec<MethodId> = (owners.iter())
-                .flat_map(|&c| world.class(c).methods.get(name).into_iter().flatten().copied())
-                .filter(|&m| {
-                    let m = world.method(m);
-                    !m.singleton && m.extension.is_none() && std(m.file) && m.block.is_some() == block
-                })
-                .collect();
-            match found.as_slice() {
-                [m] => Some(*m),
-                _ => panic!(
-                    "internal error: `{key}` stands for {} method(s) `{owner}#{name}`{} of the standard library (`{module}`), not one",
-                    found.len(),
-                    if block { " taking a block" } else { "" }
-                ),
-            }
+            std_method(world, key, module, owner, name, block)
         })
         .collect()
+}
+
+/// One entry of `std_method_ids`, also the lowering's for a std method it
+/// calls by id (`Range#cover?`, #1601): the one method `owner#name` of
+/// std module `module`, taking a block or not as `block` says; `None`
+/// when the module is not loaded; any other count is an internal error
+/// naming `key`.
+pub fn std_method(
+    world: &World,
+    key: &str,
+    module: &str,
+    owner: &str,
+    name: &str,
+    block: bool,
+) -> Option<MethodId> {
+    let std = |file: u32| file == 0 || world.std_files.contains(&file);
+    let file = world.std_module_file(module)?;
+    let owners: Vec<ClassId> = (world.std_classes(owner).into_iter())
+        .filter(|&c| world.class(c).file == file)
+        .collect();
+    let found: Vec<MethodId> = (owners.iter())
+        .flat_map(|&c| {
+            world
+                .class(c)
+                .methods
+                .get(name)
+                .into_iter()
+                .flatten()
+                .copied()
+        })
+        .filter(|&m| {
+            let m = world.method(m);
+            !m.singleton && m.extension.is_none() && std(m.file) && m.block.is_some() == block
+        })
+        .collect();
+    match found.as_slice() {
+        [m] => Some(*m),
+        _ => panic!(
+            "internal error: `{key}` stands for {} method(s) `{owner}#{name}`{} of the standard library (`{module}`), not one",
+            found.len(),
+            if block { " taking a block" } else { "" }
+        ),
+    }
 }
 
 /// `quarz_ir::JSON_STD_CLASSES` resolved over the standard library's

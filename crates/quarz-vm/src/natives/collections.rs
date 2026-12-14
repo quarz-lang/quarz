@@ -988,10 +988,16 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         Ok(Value::Bool(range(i, r)?.exclusive))
     });
     native!(m, "Range#include?", |i, r, a| {
-        Ok(Value::Bool(i.range_covers(range(i, r)?, a.arg(0))?))
+        Ok(Value::Bool(i.range_covers(
+            range(i, r)?,
+            a.arg(0),
+            false,
+        )?))
     });
+    // (The one checked test: its parameter is the range's element type,
+    // and the lowering turns the tests the checker judged into it, #1601.)
     native!(m, "Range#cover?", |i, r, a| {
-        Ok(Value::Bool(i.range_covers(range(i, r)?, a.arg(0))?))
+        Ok(Value::Bool(i.range_covers(range(i, r)?, a.arg(0), true)?))
     });
     native!(m, "Range#size", |i, r, _| {
         // Declared for an `Int` range only (`extension Range[T <: Int]`):
