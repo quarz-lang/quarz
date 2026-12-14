@@ -569,6 +569,7 @@ fn std_first(units: &mut [LoadedUnit]) {
             .name
             .strip_prefix("<std:")
             .and_then(|n| n.strip_suffix('>'))
+            .filter(|_| u.std)
         {
             Some(m) => STD_MODULES.iter().position(|(n, _)| *n == m).unwrap_or(0),
             None => STD_MODULES.len(),

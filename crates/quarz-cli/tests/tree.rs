@@ -144,6 +144,34 @@ fn a_unit_says_whether_it_is_the_standard_librarys() {
     );
 }
 
+/// A program's unit named exactly as a module's (a main file `<std:json>`,
+/// given without `.qz`) comes after the standard library's units, which
+/// come first (`load::std_first`, #1813).
+#[test]
+fn the_standard_librarys_units_come_first() {
+    let dir = std::env::temp_dir().join(format!("quarz-tree-std-first-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("<std:json>"),
+        "require \"base64\"\nrequire \"json\"\np Base64.encode(\"ABC\")\np JSON.generate(1)\n",
+    )
+    .unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+        .args(["check", "--tree", "<std:json>"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let flags: Vec<bool> = v["units"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| u["std"].as_bool().unwrap())
+        .collect();
+    assert_eq!(flags, [true, true, false]);
+}
+
 #[test]
 fn a_program_that_does_not_check_has_no_tree() {
     let (ok, stdout, _) = tree("fails", "x: Int = nil\n");

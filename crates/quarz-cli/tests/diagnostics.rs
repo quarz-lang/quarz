@@ -219,12 +219,18 @@ fn a_file_named_like_a_std_unit_has_no_std_rights() {
             .env("QUARZ_NO_CACHE", "1")
             .output()
             .unwrap();
-        assert!(!out.status.success(), "{args:?}");
-        String::from_utf8_lossy(&out.stderr).into_owned()
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        if out.status.success() {
+            format!("{args:?} succeeded: {err}")
+        } else {
+            err
+        }
     };
     let dir = std::env::temp_dir().join(format!("quarz-std-name-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("cog/src")).unwrap();
+    // (Asserted after the directory is removed.)
+    let mut errs: Vec<(String, String)> = Vec::new();
     for name in ["<std:conf>", "libconf"] {
         std::fs::write(dir.join(format!("{name}.qz")), lib).unwrap();
         std::fs::write(
@@ -234,9 +240,9 @@ fn a_file_named_like_a_std_unit_has_no_std_rights() {
         .unwrap();
         let file = format!("{name}.qz");
         for cmd in ["check", "run"] {
-            refused(&quarz(&dir, &[cmd, &format!("{name}_app.qz")]), &file);
+            errs.push((quarz(&dir, &[cmd, &format!("{name}_app.qz")]), file.clone()));
         }
-        refused(&quarz(&dir, &["check", &file]), &file);
+        errs.push((quarz(&dir, &["check", &file]), file));
     }
     std::fs::write(
         dir.join("cog/Cog.toml"),
@@ -249,9 +255,14 @@ fn a_file_named_like_a_std_unit_has_no_std_rights() {
         "p Base64.decode(\"QUJD\") + 1\n",
     )
     .unwrap();
-    let err = quarz(&dir.join("cog"), &["check"]);
+    errs.push((
+        quarz(&dir.join("cog"), &["check"]),
+        "src/<std:conf>.qz".into(),
+    ));
     let _ = std::fs::remove_dir_all(&dir);
-    refused(&err, "src/<std:conf>.qz");
+    for (err, file) in &errs {
+        refused(err, file);
+    }
 }
 
 /// A type alias that refers to itself through an alias of a required file
