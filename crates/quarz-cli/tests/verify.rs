@@ -1521,6 +1521,23 @@ fn a_kept_move_from_a_register_holding_another_value_is_found() {
     reported_on_the_way(&old, &wrong);
 }
 
+/// #1824: the array an `ArrayPushWord` appends to is changed in place,
+/// as an `ArrayPush`'s is, so its copy stays: the pass makes no round of
+/// it, and a round that pushes onto the copy's source is refused.
+#[test]
+fn a_copy_an_array_push_word_appends_to_is_kept() {
+    let push = |arr| Inst::ArrayPushWord {
+        arr,
+        src: 9,
+        float: false,
+    };
+    let old = with_prefix(vec![Move { dst: 6, src: 5 }, push(6)], 6);
+    let (rounds, last) = quarz_lower::copyprop_rounds(&old);
+    assert!(rounds.is_empty(), "{} rounds", rounds.len());
+    assert_eq!(last.blocks[0].insts, old.blocks[0].insts);
+    reported_for_every_witness(&old, &with_prefix(vec![push(5)], 6));
+}
+
 /// The structure each round keeps, one change at a time (quarz-lean's
 /// round one of #1823).
 #[test]

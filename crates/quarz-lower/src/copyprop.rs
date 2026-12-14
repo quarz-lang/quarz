@@ -9,8 +9,9 @@
 //! (shared with the scalar replacement): a read of `dst` is redirected
 //! only when the move is the one definition reaching it and `src` has
 //! the same definitions there as at the move. A read that updates the
-//! register in place (`xs = xs.push(v)`, an `ArrayPush`) keeps its
-//! copy: the source must not see the change. A `Release` of the copy
+//! register in place (`xs = xs.push(v)`, an `ArrayPush` or
+//! `ArrayPushWord`: `sroa::changed_in_place`) keeps its copy: the source
+//! must not see the change. A `Release` of the copy
 //! (the end of an inlined `self`'s scope, say) goes with it when the
 //! source still holds the value after it, so that no deinitializer can
 //! run there; else the copy stays.
@@ -83,7 +84,9 @@ pub(crate) fn consumes(inst: &Inst, r: Reg) -> bool {
             recv: VarLoc::Reg(q),
             ..
         } => *q == r,
-        Inst::ArrayPush { arr, .. } => *arr == r,
+        // It changes `r` in place (an `ArrayPush`'s or `ArrayPushWord`'s
+        // array, #1824): the source must not see the change.
+        _ if crate::sroa::changed_in_place(inst) == Some(r) => true,
         // It releases what it reads: redirected, it releases the copy's
         // source (see `propagate_in`).
         Inst::Release { src } => *src == r,

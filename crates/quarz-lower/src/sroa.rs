@@ -250,15 +250,23 @@ pub(crate) fn successors(b: &Block) -> Vec<BlockId> {
 pub(crate) const UNKNOWN: Site = (usize::MAX, usize::MAX);
 
 /// What an instruction writes, for the reaching definitions: its
-/// defined registers, and the array an `ArrayPush` or `ArrayPushWord`
-/// appends to (changed in place, so a copy taken before no longer equals
-/// it).
+/// defined registers, and the one it changes in place
+/// (`changed_in_place`).
 pub(crate) fn written(inst: &Inst) -> Regs {
     let mut v = inst.defs();
-    if let Inst::ArrayPush { arr, .. } | Inst::ArrayPushWord { arr, .. } = inst {
-        v.push(*arr);
-    }
+    v.extend(changed_in_place(inst));
     v
+}
+
+/// The register whose value an instruction changes in place: the array
+/// an `ArrayPush` or `ArrayPushWord` appends to. A copy taken before no
+/// longer equals it, and it may not read the copy's source instead
+/// (`copyprop::consumes`, #1824).
+pub(crate) fn changed_in_place(inst: &Inst) -> Option<Reg> {
+    match inst {
+        Inst::ArrayPush { arr, .. } | Inst::ArrayPushWord { arr, .. } => Some(*arr),
+        _ => None,
+    }
 }
 
 pub(crate) fn reaching(f: &Function) -> Reaching {
