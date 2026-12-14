@@ -429,6 +429,18 @@ fn a_later_subclass_is_held_to_an_earlier_shareable_extension_1833() {
         out[4].contains("`Base` (through its subclass `Sub`) cannot include `M`, which is Shareable: its field `@c` is `var`"),
         "{out:?}"
     );
+    // The extension in a later input than the classes.
+    let (out, _) = values(&[
+        "module M; include Shareable; def tag -> String = \"m\"; end",
+        "class Counter; var @n: Int = 0; def initialize; end; end",
+        "class Base; def initialize; end; end",
+        "class Sub < Base; var @c: Counter = Counter.new; def initialize; end; end",
+        "extension Base; include M; end",
+    ]);
+    assert!(
+        out[4].contains("`Base` (through its subclass `Sub`) cannot include `M`, which is Shareable: its field `@c` is `var`"),
+        "{out:?}"
+    );
 }
 
 /// A word over nothing entered at the prompt is refused, and one over a

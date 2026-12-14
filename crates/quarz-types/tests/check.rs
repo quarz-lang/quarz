@@ -6783,6 +6783,37 @@ fn a_shareable_extension_holds_its_target_and_subclasses_1833() {
     ok(&format!(
         "{p}{base}class Fine[U <: Shareable] < Base\n  @u: U\n  def initialize(@u: U); end\nend\n"
     ));
+    // One cause, one error: a subclass inheriting the target's `var`
+    // field is not reported again; each Shareable module the extension
+    // includes is (as a class's own includes are).
+    let cascade = format!("{p}class Base\n  var @n: Int = 0\n  def initialize; end\nend\nclass Sub < Base\nend\nclass Sub2 < Sub\nend\nextension Base\n  include M\nend\n");
+    assert_eq!(
+        diagnostics(&cascade).len(),
+        1,
+        "{:?}",
+        diagnostics(&cascade)
+    );
+    let two = format!("{p}module N\n  include Shareable\nend\nclass Base\n  var @n: Int = 0\n  def initialize; end\nend\nextension Base\n  include M\n  include N\nend\n");
+    let d = diagnostics(&two);
+    assert!(
+        d.len() == 2 && d[0].contains("include `M`") && d[1].contains("include `N`"),
+        "{d:?}"
+    );
+    // Two extensions of one target: each holds it.
+    err(
+        &format!("{p}module N\n  include Shareable\nend\nextension Box[T <: Shareable]\n  include M\nend\nextension Box[U]\n  include N\nend\n"),
+        "`Box` cannot include `N`, which is Shareable: its parameter `U` may be a non-Shareable type",
+    );
+    // An enum under a partly bounded extension, and variants that take
+    // only some of its parameters.
+    let e2 = "enum P[A, B]\n  variant L(a: A)\n  variant R(b: B)\nend\n";
+    err(
+        &format!("{p}{e2}extension P[A <: Shareable, B]\n  include M\nend\n"),
+        "`P` cannot include `M`, which is Shareable: its variant `R`: its parameter `B` may be a non-Shareable type",
+    );
+    ok(&format!(
+        "{p}{e2}extension P[A <: Shareable, B <: Shareable]\n  include M\nend\n"
+    ));
     // (The approximation, quarz#1841: a subclass whose instantiation the
     // extension's bounds exclude is refused too.)
     err(

@@ -6195,33 +6195,56 @@ impl<'ast> Declarer<'ast> {
 
     /// `check_shareable_extensions` for one class, pending or rechecked,
     /// against every extension that includes a Shareable module and
-    /// reaches it.
+    /// reaches it, once per such module, as a class's own includes are
+    /// reported. A class below the target whose superclass is reported
+    /// under the same extension is not reported again: the cause is the
+    /// superclass's.
     fn check_shareable_extensions_of(&mut self, id: ClassId) {
-        for ext in 0..self.world.extensions.len() as ExtensionId {
+        // (The extensions that include a Shareable module first: usually
+        // none, and the ancestors are read only for them.)
+        let promising: Vec<(ExtensionId, Vec<ClassId>)> = (self.world.extensions.iter())
+            .map(|e| {
+                let mods = (e.includes.iter())
+                    .filter_map(|ty| match ty {
+                        Type::Class(m, _) if self.world.shareable_promise(*m).is_some() => Some(*m),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                (e.id, mods)
+            })
+            .filter(|(_, mods)| !mods.is_empty())
+            .collect();
+        for (ext, mods) in promising {
             let target = self.world.extensions[ext as usize].target;
             if !self.under_extension(id, target) {
                 continue;
             }
-            let promising = (self.world.extensions[ext as usize].includes.clone())
-                .into_iter()
-                .find_map(|ty| match ty {
-                    Type::Class(m, _) if self.world.shareable_promise(m).is_some() => Some(m),
-                    _ => None,
-                });
-            let Some(mid) = promising else {
-                continue;
-            };
             let Some(why) = self.shareable_under_extension(ext, id) else {
                 continue;
             };
-            // (At the include, when this check recorded it; else at the
-            // extension.)
-            let site = (self.world.include_sites.iter()).find_map(|(s, m, span, file)| {
-                (*s == IncludeSite::Extension(ext) && *m == mid).then_some((*span, *file))
-            });
-            let info = &self.world.extensions[ext as usize];
-            let (span, file) = site.unwrap_or((info.span, info.file));
-            self.report_shareable_extension(ext, mid, id, &why, span, file);
+            if id != target {
+                let sup = match &self.world.class(id).superclass {
+                    Some(Type::Class(sc, _)) => Some(*sc),
+                    _ => None,
+                };
+                if let Some(sc) = sup {
+                    if self.under_extension(sc, target)
+                        && self.shareable_under_extension(ext, sc).is_some()
+                    {
+                        continue;
+                    }
+                }
+            }
+            for mid in mods {
+                // (At the include, when this check recorded it; else at
+                // the extension.)
+                let site = (self.world.include_sites.iter()).find_map(|(s, m, span, file)| {
+                    (*s == IncludeSite::Extension(ext) && *m == mid).then_some((*span, *file))
+                });
+                let info = &self.world.extensions[ext as usize];
+                let (span, file) = site.unwrap_or((info.span, info.file));
+                self.report_shareable_extension(ext, mid, id, &why, span, file);
+            }
         }
     }
 
