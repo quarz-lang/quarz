@@ -8528,33 +8528,32 @@ impl World {
     /// cannot see the type arguments it is conditional on), with the
     /// classes a value of its `T` is of: `T`'s class or module (tested by
     /// run-time membership), each member of a union, a type parameter's
-    /// first bound. A class may have several rows; a value of any of them
-    /// is compared. A `T` that is none of these (a parameter with no
-    /// bound, a tuple) gives no row, and the run time's reader stops there
-    /// with an internal error. Sorted.
+    /// first bound. A class may have several rows. A `T` that is none of
+    /// these (a parameter with no bound, a tuple) gives no row, and the
+    /// run time's reader stops there with an internal error. Sorted.
     ///
-    /// An approximation for a generic class (#1601): the entry is a class,
-    /// and the run time cannot test a program class's type arguments (an
-    /// object carries its class only; `RtType::Elems` is for the built-in
-    /// collections). So it accepts more than the exact rule: a value of
-    /// another instantiation of the bound's class (`Box[Wd]` against a
-    /// `Box[Ver]` range, or a `G[String]` against a `G[Int]` range whose
-    /// `Comparable` a conditional extension gives) passes the test, and
-    /// the bound's `<=>` gets it.
-    pub fn compares_with(&self) -> Vec<(ClassId, ClassId)> {
+    /// Each row says whether it is exact (#1601): the run time tests the
+    /// value's class only (an object carries its class; `RtType::Elems` is
+    /// for the built-in collections), so a value of the row's class is one
+    /// the bound's `<=>` takes only where `compares_exactly` says a class
+    /// test tells, and the row is not a type parameter's bound (a value of
+    /// the bound's class need not be the parameter). A value of an exact
+    /// row is compared; one of an inexact row only raises a `TypeError`.
+    pub fn compares_with(&self) -> Vec<(ClassId, ClassId, bool)> {
         (self.classes.iter())
             .flat_map(|c| {
                 self.compares_with_of(c.id)
                     .into_iter()
-                    .map(move |k| (c.id, k))
+                    .map(move |(k, exact)| (c.id, k, exact))
             })
             .collect()
     }
 
     /// Class `c`'s entry of `compares_with` (for the classes a `static`
     /// statement's generation rebuilt, `Kept::sync`).
-    /// Sorted; empty for a class that is not `Comparable`.
-    pub fn compares_with_of(&self, c: ClassId) -> Vec<ClassId> {
+    /// Sorted, a class once: exact when some row of it is (the rows are
+    /// alternatives). Empty for a class that is not `Comparable`.
+    pub fn compares_with_of(&self, c: ClassId) -> Vec<(ClassId, bool)> {
         let info = self.class(c);
         if matches!(info.kind, ClassKind::Module | ClassKind::Main) {
             return Vec::new();
@@ -8567,12 +8566,18 @@ impl World {
         else {
             return Vec::new();
         };
-        let mut out = Vec::new();
+        let mut rows = Vec::new();
         if let Some(t) = args.first() {
-            self.compared_classes(info, t, &mut out);
+            self.compared_classes(info, t, true, &mut rows);
         }
-        out.sort_unstable();
-        out.dedup();
+        rows.sort_unstable();
+        let mut out: Vec<(ClassId, bool)> = Vec::new();
+        for (k, exact) in rows {
+            match out.last_mut() {
+                Some(last) if last.0 == k => last.1 |= exact,
+                _ => out.push((k, exact)),
+            }
+        }
         out
     }
 
@@ -8580,17 +8585,21 @@ impl World {
     /// (`t` in class `info`'s parameters): a class or module itself, each
     /// member of a union, a type parameter's first bound.
     ///
-    /// An approximation for a parameter with several bounds (`T <: A & B`,
-    /// #1601): only its first bound is a row, so the test accepts more
-    /// than the exact rule. A value that is an `A` but not a `B` passes,
-    /// and the bound's `<=>` gets it. The rows are alternatives, and the
-    /// run time tests no intersection, as it sees no type arguments.
-    fn compared_classes(&self, info: &ClassInfo, t: &Type, out: &mut Vec<ClassId>) {
+    /// Several bounds (`T <: A & B`): only the first is a row, an inexact
+    /// one as every row from a parameter is, so a value that is an `A`
+    /// raises (#1601). `exact`: whether `t` is no type parameter's bound.
+    fn compared_classes(
+        &self,
+        info: &ClassInfo,
+        t: &Type,
+        exact: bool,
+        out: &mut Vec<(ClassId, bool)>,
+    ) {
         match t {
-            Type::Class(k, _) => out.push(*k),
+            Type::Class(k, _) => out.push((*k, exact && self.compares_exactly(t))),
             Type::Union(ms) => {
                 for m in ms {
-                    self.compared_classes(info, m, out);
+                    self.compared_classes(info, m, exact, out);
                 }
             }
             Type::Param(p) => {
@@ -8598,7 +8607,7 @@ impl World {
                     .find(|q| q.id == *p)
                     .and_then(|q| q.bounds.first());
                 if let Some(b) = bound {
-                    self.compared_classes(info, b, out);
+                    self.compared_classes(info, b, false, out);
                 }
             }
             _ => {}

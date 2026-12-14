@@ -562,7 +562,10 @@ impl Checker {
         let covariant =
             (0..class.type_params.len()).all(|i| self.world.param_admits_object(cid, i));
         // The built-in immutable collections are run by natives that take
-        // any value where they take a `T` (`Hash#[]`, `Range#cover?`).
+        // any value where they take a `T`: `Array`, `Hash` and `Set` through
+        // `==` and `hash`, which take an `Object`; `Range`'s tests decided by
+        // the rows at run time, an inexact row raising (#1601), which is
+        // what makes `Object` safe for it.
         let b = &self.world.builtin;
         let builtin = [b.array, b.hash, b.set, b.range].contains(&cid);
         (covariant || builtin || self.object_args_safe(cid)).then(|| self.object_args(cid))

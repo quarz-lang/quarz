@@ -25262,18 +25262,18 @@ impl Checker {
         ) {
             return;
         }
-        let Some(CallTarget::Method { method }) = self.out.calls.get(&expr.id).cloned() else {
-            return;
-        };
         // (Std's own method, declared on `Range` or `Enumerable` in the
         // library: an extension's method of one of the names is an
-        // ordinary call, #1601's review.)
-        let b = &self.world.builtin;
-        let m = self.world.method(method);
-        let std = m.file == 0 || self.world.std_files.contains(&m.file);
-        if (m.owner != b.range && m.owner != b.enumerable) || m.extension.is_some() || !std {
-            return;
-        }
+        // ordinary call, #1601.)
+        let std_own = |w: &World, id: MethodId| {
+            let (b, m) = (&w.builtin, w.method(id));
+            let std = m.file == 0 || w.std_files.contains(&m.file);
+            (m.owner == b.range || m.owner == b.enumerable) && m.extension.is_none() && std
+        };
+        let whole = matches!(
+            self.out.calls.get(&expr.id),
+            Some(CallTarget::Method { method }) if std_own(&self.world, *method)
+        );
         // (Implicit `self` as `self.`: in an extension of `Range`.)
         let rt = match &call.recv {
             Some(recv) => self.out.node_types.get(&recv.id).cloned(),
@@ -25282,15 +25282,26 @@ impl Checker {
         let Some(rt) = rt else {
             return;
         };
-        let mut rt = self.resolve(&rt);
-        if call.safe_nav {
-            rt = Type::union_of(
-                rt.members()
-                    .into_iter()
-                    .filter(|m| !self.world.is_nil_type(m))
-                    .collect(),
-            );
+        let rt = self.resolve(&rt);
+        // A union whose members answer with different methods (`Range[E] |
+        // Int`, an extension's method on one): the members whose method,
+        // as the call recorded it (`Output::union_calls`), is std's own.
+        // Otherwise a receiver whose call is std's: all of it.
+        let table = self.out.union_calls.get(&expr.id);
+        let members: Vec<Type> = if whole && table.is_none() {
+            (rt.members().into_iter())
+                .filter(|m| !(call.safe_nav && self.world.is_nil_type(m)))
+                .collect()
+        } else {
+            (table.into_iter().flatten())
+                .filter(|(_, id)| std_own(&self.world, *id))
+                .map(|(m, _)| m.clone())
+                .collect()
+        };
+        if members.is_empty() {
+            return;
         }
+        let rt = Type::union_of(members);
         self.range_test(&rt, expr.span);
     }
 

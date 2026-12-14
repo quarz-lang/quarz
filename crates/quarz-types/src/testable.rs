@@ -202,7 +202,7 @@ impl World {
         // may depend on its type arguments, which the run time does not
         // see; refused wherever the value may be of a class whose answer
         // the table does not give exactly (#515).
-        if let Some((m, c, cargs)) = self.runtime_untestable(&rt, target) {
+        if let Some((m, c, cargs)) = self.runtime_untestable(rt, target) {
             return Some(TestGap::Conditional { m, c, cargs });
         }
         // (`class_only`: a test that sees the class alone, a class-tested

@@ -1,0 +1,23 @@
+Int === true false false false
+Int when in out out out
+Int pin in out out out
+Ver === true false false false
+Ver when in out out out
+Ver pin in out out out
+Box === TypeError TypeError false false
+Box when TypeError TypeError out out
+Box pin TypeError TypeError out out
+ShM === TypeError false false
+ShM when TypeError out out
+ShM pin TypeError out out
+CmM === TypeError TypeError false false
+CmM when TypeError TypeError out out
+CmM pin TypeError TypeError out out
+Array Box === TypeError false false false
+Array Box when TypeError out out out
+Array Box pin TypeError out out out
+Enumerable TypeError false false
+reference TypeError
+narrowed TypeError true false
+cannot test a Box against a range of Box here: its class does not tell whether `Box#<=>` takes it
+cannot test a Cg against a range of Cg here: its class does not tell whether `CmM#<=>` takes it

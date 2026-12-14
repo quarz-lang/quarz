@@ -1,0 +1,180 @@
+# #1601 (decided (a), 2026-12-14): a range test decides by the rows of
+# `RtWorld::compares_with` alone. A value of an exact row's class is
+# compared; one of an inexact row's raises `TypeError`; one of no row's is
+# not covered. Here every range is untyped where it is tested (`Object`,
+# `Enumerable[E]`, an `Array[Object]`'s element, a method reference), so
+# the checker does not judge it; the typed forms are refused at compile
+# time (quarz-types tests/check.rs, `range_test_refusal_matrix_1601`).
+#
+# Axes: the element type E (Int, a class without type arguments: exact;
+# `Box[Ver]`: type arguments; a module promising `Shareable`; a module a
+# conditional extension brings; `Array[Box[Ver]]`;
+# `Object` by narrowing); the form (`===`, `when`, a pin, a value pattern
+# of `case/in` is a `when`'s test and is not repeated, `Enumerable#include?`
+# and `member?`, `r.:cover?`, `in Range => r` then `cover?`); the subject
+# (of E's class, of another instantiation, of an unrelated class, `nil`).
+# Skipped: a type parameter's bound (a range of a class whose `Comparable`
+# is its parameter's needs the class to compare with itself too: its rows
+# are pinned in tests/witness_net.rs, `compares_with_by_kind_of_t`);
+# `in lo..hi` (its bounds are constants, typed, so judged at
+# compile time) and `&.` (a nil-able receiver is typed too).
+# VM and compiled alike.
+
+class Ver
+  include Comparable[Ver]
+  @n: Int
+  def initialize(@n: Int); end
+  def n -> Int = @n
+  def <=>(other: Ver) -> Int = @n <=> other.n
+end
+
+class Wd
+  include Comparable[Wd]
+  @s: String
+  def initialize(@s: String); end
+  def s -> String = @s
+  def <=>(other: Wd) -> Int = @s <=> other.s
+end
+
+class Box[T <: Comparable[T]]
+  include Comparable[Box[T]]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+  def <=>(other: Box[T]) -> Int = @v <=> other.v
+end
+
+# A module promising `Shareable`.
+module ShM
+  include Comparable[ShM]
+  include Shareable
+  abstract def rank -> Int
+  def <=>(other: ShM) -> Int = rank <=> other.rank
+end
+data Sh = (r: Int)
+extension Sh
+  include ShM
+  def rank -> Int = r
+end
+
+# A module a conditional extension brings.
+module CmM
+  include Comparable[CmM]
+  abstract def rank -> Int
+  def <=>(other: CmM) -> Int = rank <=> other.rank
+end
+class Cg[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+extension Cg[T <: Int]
+  include CmM
+  def rank -> Int = v
+end
+
+def t(r: Object, x: Object) -> String
+  begin
+    (r === x).to_s
+  rescue TypeError
+    "TypeError"
+  end
+end
+
+def w(r: Object, x: Object) -> String
+  begin
+    case x
+    when r then "in"
+    else "out"
+    end
+  rescue TypeError
+    "TypeError"
+  end
+end
+
+def pin(r: Object, x: Object) -> String
+  begin
+    case x
+    in ^r then "in"
+    else "out"
+    end
+  rescue TypeError
+    "TypeError"
+  end
+end
+
+def all(name: String, r: Object, xs: Array[Object])
+  puts "#{name} === #{xs.map { |x| t(r, x) }.join(" ")}"
+  puts "#{name} when #{xs.map { |x| w(r, x) }.join(" ")}"
+  puts "#{name} pin #{xs.map { |x| pin(r, x) }.join(" ")}"
+end
+
+v1 = Ver.new(1)
+v3 = Ver.new(3)
+v9 = Ver.new(9)
+wd = Wd.new("x")
+
+# Exact: Int, a class without type arguments.
+all("Int", 1..5, [3, 9, "a", nil])
+all("Ver", v1..v3, [Ver.new(2), v9, wd, nil])
+
+# Type arguments: another instantiation raises, as one of E's own does (the
+# run time cannot tell them apart).
+bv = Box.new(v1)..Box.new(v3)
+all("Box", bv, [Box.new(Ver.new(2)), Box.new(wd), wd, nil])
+
+# A module promising `Shareable`; a module a conditional extension brings.
+def sh(n: Int) -> ShM = Sh.new(n)
+s1 = sh(1)
+s3 = sh(3)
+all("ShM", s1..s3, [Sh.new(2), wd, nil])
+def cm(n: Int) -> CmM = Cg.new(n)
+c1 = cm(1)
+c3 = cm(3)
+all("CmM", c1..c3, [Cg.new(2), Cg.new("s"), wd, nil])
+
+# Arrays of them: compared element by element, the same rows.
+all("Array Box", [Box.new(v1)]..[Box.new(v3)], [[Box.new(Ver.new(2))], [wd], [1], nil])
+
+# Through `Enumerable[E]` (not judged) and a method reference.
+def en(e: Enumerable[Box[Ver]], x: Box[Ver]) -> String
+  begin
+    "#{e.include?(x)} #{e.member?(x)}"
+  rescue TypeError
+    "TypeError"
+  end
+end
+puts "Enumerable #{en(bv, Box.new(Ver.new(2)))} #{en([Box.new(v1)], Box.new(v1))}"
+def by_ref(f: (Box[Ver]) -> Bool, x: Box[Ver]) -> String
+  begin
+    f.call(x).to_s
+  rescue TypeError
+    "TypeError"
+  end
+end
+puts "reference #{by_ref(bv.:cover?, Box.new(Ver.new(2)))}"
+
+# `Object` by narrowing (round one's H1): `in Range => r` makes `r` a
+# `Range[Object]`, exact, so `cover?` is not refused; the rows raise.
+def narrowed(o: Object, x: Object) -> String
+  begin
+    case o
+    in Range => r then r.cover?(x).to_s
+    else "no range"
+    end
+  rescue TypeError
+    "TypeError"
+  end
+end
+puts "narrowed #{narrowed(bv, Box.new(wd))} #{narrowed(1..5, 3)} #{narrowed(bv, wd)}"
+
+# The message names the value's class, the bound's and the row's.
+def message(r: Object, x: Object) -> String
+  begin
+    (r === x).to_s
+  rescue TypeError => e
+    e.message
+  end
+end
+puts message(bv, Box.new(wd))
+puts message(c1..c3, Cg.new("s"))
