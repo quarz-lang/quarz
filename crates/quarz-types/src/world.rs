@@ -1976,7 +1976,7 @@ impl World {
     /// (whatever their type arguments): one is the other or inherits from
     /// it, or either is a module, which a class (or a subclass of the
     /// other) may include, an extension's `include` too. The class-level
-    /// relation of a run-time class test (`Checker::may_be_of_class`) and
+    /// relation of a run-time class test (`World::may_be_of_class`) and
     /// of two class values (`may_equal`, #1380). Open-world toward "may"
     /// for a module: a module no class includes with the other still
     /// answers "may".
@@ -7462,7 +7462,7 @@ impl World {
     /// `Array`'s own rule: `[Int, Int]` an `Enumerable[Int]` and a
     /// `Comparable[Array[Int]]`, `[Int, String]` no `Comparable` but of a
     /// tuple. A run-time test reads a tuple as the same `Array`
-    /// (`Checker::classes_a_value_may_hold`, `split_by_type`).
+    /// (`World::classes_a_value_may_hold`, `split_by_type`).
     pub fn tuple_reading(&self, xs: &[Type], c: ClassId, args: &[Type]) -> TupleReading {
         match args {
             [Type::Tuple(ys)] if c == self.builtin.comparable && ys.len() == xs.len() => {
@@ -7479,7 +7479,7 @@ impl World {
     /// tuple as the `Array` of its members' join (`tuple_reading` against
     /// `Array`), a procedure as a `Proc`; any other type as itself. The
     /// one reading both a test's narrowing (`Checker::split_by_type`) and
-    /// its testability (`Checker::classes_a_value_may_hold`) take.
+    /// its testability (`World::classes_a_value_may_hold`) take.
     pub fn runtime_reading(&self, t: &Type) -> Type {
         match t {
             Type::Tuple(ts) => match self.tuple_reading(ts, self.builtin.array, &[]) {

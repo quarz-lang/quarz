@@ -2,16 +2,19 @@
 # `RtWorld::compares_with` alone. A value of an exact row's class is
 # compared; one of an inexact row's raises `TypeError`; one of no row's is
 # not covered. Here every range is untyped where it is tested (`Object`,
-# `Enumerable[E]`, an `Array[Object]`'s element, a method reference), so
-# the checker does not judge it; the typed forms are refused at compile
-# time (quarz-types tests/check.rs, `range_test_refusal_matrix_1601`).
+# `Enumerable[E]`, an `Array[Object]`'s element, a reference through
+# `Enumerable[E]`), so the checker does not judge it; the typed forms are
+# refused at compile time (quarz-types tests/check.rs,
+# `range_test_refusal_matrix_1601`), a method reference on a typed range
+# too.
 #
 # Axes: the element type E (Int, a class without type arguments: exact;
 # `Box[Ver]`: type arguments; a module promising `Shareable`; a module a
 # conditional extension brings; `Array[Box[Ver]]`;
 # `Object` by narrowing); the form (`===`, `when`, a pin, a value pattern
 # of `case/in` is a `when`'s test and is not repeated, `Enumerable#include?`
-# and `member?`, `r.:cover?`, `in Range => r` then `cover?`); the subject
+# and `member?`, a reference `e.:include?`, an `Array[Object]`'s element
+# as a `when` item, `in Range => r` then `cover?`); the subject
 # (of E's class, of another instantiation, of an unrelated class, `nil`).
 # Skipped: a type parameter's bound (a range of a class whose `Comparable`
 # is its parameter's needs the class to compare with itself too: its rows
@@ -152,7 +155,21 @@ def by_ref(f: (Box[Ver]) -> Bool, x: Box[Ver]) -> String
     "TypeError"
   end
 end
-puts "reference #{by_ref(bv.:cover?, Box.new(Ver.new(2)))}"
+def ref_of(e: Enumerable[Box[Ver]]) -> (Box[Ver]) -> Bool = e.:include?
+puts "reference #{by_ref(ref_of(bv), Box.new(Ver.new(2)))}"
+
+# A range held in an `Array[Object]`, a `when` item there.
+def held(a: Array[Object], x: Object) -> String
+  begin
+    case x
+    when a[0] then "in"
+    else "out"
+    end
+  rescue TypeError
+    "TypeError"
+  end
+end
+puts "held #{held([bv], Box.new(wd))} #{held([1..5], 3)} #{held([bv], wd)}"
 
 # `Object` by narrowing (round one's H1): `in Range => r` makes `r` a
 # `Range[Object]`, exact, so `cover?` is not refused; the rows raise.

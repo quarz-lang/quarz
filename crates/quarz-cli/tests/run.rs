@@ -1204,7 +1204,7 @@ p r === o\n";
     assert_eq!(out, "");
     assert_eq!(
         err.matches(
-            "a range of Box[Ver] cannot be tested: a value of its class need not be a Box[Ver]"
+            "a range of Box[Ver] cannot be tested: a value of its class need not be of type Box[Ver]"
         )
         .count(),
         2,
@@ -1240,4 +1240,21 @@ o: Object = r\n\
 puts(o === \"x\")\n";
     let (code, out, err) = run_with_env("assert_includes_1413", src, &[]);
     assert_eq!((code, out.as_str()), (0, "in\nfalse\n"), "{err}");
+    // A range of a generic class: `assert_includes` takes the range as an
+    // `Enumerable`, so it is not judged at compile time; the rows raise
+    // (#1601).
+    let src = "class Ver\n  include Comparable[Ver]\n  @n: Int\n  def initialize(n: Int)\n    @n = n\n  end\n  def n -> Int = @n\n  def <=>(other: Ver) -> Int = @n <=> other.n\nend\n\
+class Box[T <: Comparable[T]]\n  include Comparable[Box[T]]\n  @v: T\n  def initialize(@v: T); end\n  def v -> T = @v\n  def <=>(other: Box[T]) -> Int = @v <=> other.v\nend\n\
+class Check\n  include Test::Assertions\n  def initialize; end\n  def add_assertion; end\nend\n\
+r = Box.new(Ver.new(1))..Box.new(Ver.new(5))\n\
+Check.new.assert_includes(r, Box.new(Ver.new(3)))\n\
+puts \"in\"\n";
+    let (code, out, err) = run_with_env("assert_includes_1601", src, &[]);
+    assert_ne!(code, 0, "{out}");
+    assert_eq!(out, "");
+    assert!(
+        err.contains("TypeError")
+            && err.contains("cannot test a Box against a range of Box here: its class does not tell whether `Box#<=>` takes it"),
+        "{err}"
+    );
 }

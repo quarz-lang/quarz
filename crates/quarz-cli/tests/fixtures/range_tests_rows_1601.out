@@ -18,6 +18,7 @@ Array Box when TypeError out out out
 Array Box pin TypeError out out out
 Enumerable TypeError false false
 reference TypeError
+held TypeError in out
 narrowed TypeError true false
 cannot test a Box against a range of Box here: its class does not tell whether `Box#<=>` takes it
 cannot test a Cg against a range of Cg here: its class does not tell whether `CmM#<=>` takes it

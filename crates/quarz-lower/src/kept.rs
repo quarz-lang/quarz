@@ -550,8 +550,9 @@ impl Kept {
                 _ => {}
             }
         }
-        // (Their `compares_with` entries: a generated `include` may make a
-        // class `Comparable`, #1413.)
+        // (Their `compares_with` entries, rebuilt as their other rows are:
+        // what a row's class and its `exact` read may have changed, #1413,
+        // #1601.)
         for &c in dirty {
             let s = &mut self.rt.compares_with;
             let from = s.partition_point(|e| e.0 < c);

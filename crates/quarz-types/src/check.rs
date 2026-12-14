@@ -1463,8 +1463,6 @@ enum DeclaredIn {
     ReplInput(u32, u32),
 }
 
-/// `Checker::untestable_against`'s answer: a class a value may be of whose
-/// membership the table does not answer exactly, with its arguments.
 /// A run-time test against a module the checker accepted (#515), for the
 /// REPL to check again when a later input declares classes or extensions.
 #[derive(Clone, Debug)]
@@ -10752,6 +10750,11 @@ impl Checker {
                     .calls
                     .insert(expr.id, CallTarget::Method { method: mid });
                 self.note_static_call(expr, mid);
+                // (A reference to a range test is one where it is called:
+                // judged as the call is, #1601.)
+                if Self::range_test_name(name) && Self::std_range_method(&self.world, mid) {
+                    self.range_test(&rt, expr.span);
+                }
                 Type::Proc(None, params, Box::new(ret), false, ProcKw::sorted(keywords))
             }
             Yield(args) => self.check_yield(expr, args),
@@ -25249,6 +25252,20 @@ impl Checker {
         }
     }
 
+    /// The names of std's range tests (`range_test_call`).
+    fn range_test_name(name: &str) -> bool {
+        matches!(name, "===" | "include?" | "member?" | "cover?")
+    }
+
+    /// Whether `id` is std's own method of a range test's name, declared
+    /// on `Range` or `Enumerable` in the library: an extension's method of
+    /// one of the names is an ordinary call (#1601).
+    fn std_range_method(w: &World, id: MethodId) -> bool {
+        let (b, m) = (&w.builtin, w.method(id));
+        let std = m.file == 0 || w.std_files.contains(&m.file);
+        (m.owner == b.range || m.owner == b.enumerable) && m.extension.is_none() && std
+    }
+
     /// `r === x`, `r.include?(x)`, `r.member?(x)`, `r.cover?(x)` resolved
     /// to `Range`'s (`Enumerable#member?` on a range): a range test
     /// (`range_test`), the receiver's and the argument's types as checked.
@@ -25256,20 +25273,10 @@ impl Checker {
         let [Arg::Positional(_)] = call.args.as_slice() else {
             return;
         };
-        if !matches!(
-            call.name.as_str(),
-            "===" | "include?" | "member?" | "cover?"
-        ) {
+        if !Self::range_test_name(&call.name) {
             return;
         }
-        // (Std's own method, declared on `Range` or `Enumerable` in the
-        // library: an extension's method of one of the names is an
-        // ordinary call, #1601.)
-        let std_own = |w: &World, id: MethodId| {
-            let (b, m) = (&w.builtin, w.method(id));
-            let std = m.file == 0 || w.std_files.contains(&m.file);
-            (m.owner == b.range || m.owner == b.enumerable) && m.extension.is_none() && std
-        };
+        let std_own = Self::std_range_method;
         let whole = matches!(
             self.out.calls.get(&expr.id),
             Some(CallTarget::Method { method }) if std_own(&self.world, *method)
@@ -25382,7 +25389,7 @@ impl Checker {
                 )
             }
             TestGap::Args { tm, .. } => format!(
-                "a value of its class need not be a {} (type arguments are not known at run time)",
+                "a value of its class need not be of type {} (the run time tests the class, not its type arguments)",
                 self.name(tm)
             ),
         }

@@ -4904,9 +4904,8 @@ impl Interp {
             );
         }
         let vc = self.class_of(v);
-        // (The rows `v` is of: exact when one of them is; else the first
-        // inexact one, named in the error.)
-        let mut inexact = None;
+        // (The rows `v` is of: exact when one of them is.)
+        let mut inexact = false;
         for (k, exact) in ks {
             if !world.class_is_a(vc, k) {
                 continue;
@@ -4914,15 +4913,17 @@ impl Interp {
             if exact {
                 return Ok(self.compare_with(bound, v).map(Some));
             }
-            inexact.get_or_insert(k);
+            inexact = true;
         }
         match inexact {
-            None => Ok(Ok(None)),
-            Some(k) => Err(self.err_type(&format!(
+            false => Ok(Ok(None)),
+            // (Named by the `<=>` that would get it: the bound's, whichever
+            // class defines it.)
+            true => Err(self.err_type(&format!(
                 "cannot test a {} against a range of {} here: its class does not tell whether `{}#<=>` takes it",
                 world.class(vc).name,
                 world.class(cid).name,
-                world.class(k).name
+                world.class(self.program.method(dynamic).owner).name
             ))),
         }
     }

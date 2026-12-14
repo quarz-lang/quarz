@@ -13180,7 +13180,7 @@ fn a_range_compares_its_bounds() {
     ok(&format!("{g}r = G.new(1)..G.new(3)\np r.to_s\n"));
     err(
         &format!("{g}r = G.new(1)..G.new(3)\np r.include?(G.new(2))\n"),
-        "a range of G[Int] cannot be tested: a value of its class need not be a G[Int]",
+        "a range of G[Int] cannot be tested: a value of its class need not be of type G[Int]",
     );
     ok("p (\"a\"..\"c\").include?(\"b\")\n");
     // A missing bound is no value to compare: endless, beginless, a
@@ -13230,7 +13230,7 @@ module CmM\n  include Comparable[CmM]\n  def <=>(other: CmM) -> Int = 0\nend\n\
 class Cg[T]\n  def initialize; end\nend\nextension Cg[T <: Int]\n  include CmM\nend\ndef cm -> CmM = Cg[Int].new\n\
 def bx(n: Int) -> Box[Ver] = Box.new(Ver.new(n))\n";
     let args =
-        "a value of its class need not be a Box[Ver] (type arguments are not known at run time)";
+        "a value of its class need not be of type Box[Ver] (the run time tests the class, not its type arguments)";
     let refused = |src: &str, needle: &str| err(&format!("{p}{src}"), needle);
     let accepted = |src: &str| ok(&format!("{p}{src}"));
     // E = Box[Ver], typed `Range[Box[Ver]]`: every form.
@@ -13266,6 +13266,18 @@ def bx(n: Int) -> Box[Ver] = Box.new(Ver.new(n))\n";
         args,
     );
     refused("p((bx(1)..bx(3)) === 2)\n", args);
+    // A method reference to a range test, judged as its call is (the
+    // review of #1836): `.:` and a block made of one.
+    for r in ["r.:cover?", "r.:include?", "r.:member?", "r.:==="] {
+        refused(
+            &format!("def f(r: Range[Box[Ver]]) -> (Box[Ver]) -> Bool = {r}\n"),
+            args,
+        );
+    }
+    refused(
+        "def f(r: Range[Box[Ver]], xs: Array[Box[Ver]]) -> Bool = xs.all?(&r.:include?)\n",
+        args,
+    );
     // Other inexact E: a module promising `Shareable`, one a conditional
     // extension brings, an array of a generic class.
     refused(
@@ -13319,7 +13331,7 @@ def bx(n: Int) -> Box[Ver] = Box.new(Ver.new(n))\n";
     );
     accepted("def f(a: Array[Object], x: Object) -> Bool = a[0] === x\n");
     accepted("def f(o: Object, x: Object) -> Bool\n  case o\n  in Range => r then r.cover?(x)\n  else false\n  end\nend\n");
-    accepted("def f(r: Range[Box[Ver]]) -> (Box[Ver]) -> Bool = r.:cover?\n");
+    accepted("def f(e: Enumerable[Box[Ver]]) -> (Box[Ver]) -> Bool = e.:include?\n");
     // A program's own extension method of one of the names: an ordinary
     // call.
     accepted("extension Range[T <: Comparable[T]]\n  def member?(v: Object) -> Bool = false\nend\ndef f(r: Range[Box[Ver]], x: Object) -> Bool = r.member?(x)\n");

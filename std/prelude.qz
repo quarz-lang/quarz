@@ -6182,11 +6182,13 @@ class Range[T <: Comparable[T]]
   #
   # ## Raises
   #
-  # [TypeError] for a value whose class does not tell whether the bounds'
-  # `<=>` takes it: a range of a generic class with another instantiation,
-  # of a type parameter's bound, of a module promising [Shareable] or
-  # brought by a conditional extension (docs/01, #1601). Where the range's
-  # type is known, such a test is refused at compile time.
+  # [TypeError] for a value of a class the bounds compare with but whose
+  # class does not tell that the bounds' `<=>` takes it, as the run time
+  # sees a value's class only: any value of the class, of the range's own
+  # instantiation too, in a range of a generic class, of a module
+  # promising [Shareable] or of one a conditional extension brings
+  # (docs/01, #1601). Where the range's type is known, such a test is
+  # refused at compile time.
   #
   # ```
   # (1...3).include?(3)    # => false
