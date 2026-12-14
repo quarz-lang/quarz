@@ -11536,7 +11536,7 @@ fn a_generic_data_type_is_shareable_by_its_instantiated_fields() {
     err(&format!("{counter}data A[T, U] = (u: U?, v: T)\ndata Z = (a: A[Counter, Y]?)\ndata Y = (a: A[Counter, Y]?)\ny = Y.new(A[Counter, Y].new(nil, Counter.new))\ns: Shareable = y\n"), "cannot assign Y to `s` of type Shareable");
     // A generic module promising Shareable is so by its arguments: a
     // `data` type including it and `Shareable` need not bound `T`.
-    err(&format!("{counter}module M[T]\n  include Shareable\n  def share -> Task[Int]\n    me = self\n    Task.spawn {{ me.hash }}\n  end\nend\ndata D[T](v: T)\n  include Shareable\n  include M[T]\nend\n"), "`me` has the non-shareable type M[T]");
+    err(&format!("{counter}module M[T]\n  include Shareable\n  def share -> Task[Int]\n    me = self\n    Task.spawn {{ me.hash }}\n  end\nend\ndata D[T](v: T)\n  include Shareable\n  include M[T]\nend\n"), "`me` has the non-shareable type Self");
     // A class decided Shareable leaning on an instance that is not does
     // not stay so when a bound drops the instance's negative answer: `D`
     // holds a procedure, so `D2`, which holds a `D`, is not Shareable.
@@ -13225,7 +13225,7 @@ fn a_range_bound_is_typed_without_nil() {
     }
     // (The module's `self`, in the module itself.)
     err(
-        "module M[T]\n  include Comparable[M[T]]\n  def span -> String = (self..self).inspect\nend\nextension Nil\n  include M[Nil]\n  def <=>(o: M[Nil]) -> Int = 0\nend\n",
+        "module M[T]\n  include Comparable[M[T]]\n  def span -> String = span_of(self)\n  def span_of(s: M[T]) -> String = (s..s).inspect\nend\nextension Nil\n  include M[Nil]\n  def <=>(o: M[Nil]) -> Int = 0\nend\n",
         refused,
     );
     // A type parameter whose bounds admit `nil` only through an extension
@@ -15424,7 +15424,7 @@ fn self_in_a_body_is_the_signatures_self() {
     ok("class C\n  def hello -> Int = 1\n  static def self.mk -> Int\n    k: Self = new\n    k.hello\n  end\nend");
     err(
         "class C\n  static def self.mk -> Int\n    k: Self = self\n    1\n  end\nend",
-        "cannot assign Meta::ClassDef[C] to `k` of type C",
+        "cannot assign Meta::ClassDef[C] to `k` of type Self",
     );
 }
 
@@ -17721,7 +17721,7 @@ fn a_conditional_extensions_bound_on_self_is_decided_per_module() {
         format!("{pre}{unsafe_}{safe}"),
     ] {
         let class_side = "undefined method `hi` for Box[Self]";
-        let instance_side = "undefined method `hi` for Box[Unsafe]";
+        let instance_side = "undefined method `hi` for Box[Self]";
         err(&src, class_side);
         err(&src, instance_side);
     }

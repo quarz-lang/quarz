@@ -5158,10 +5158,13 @@ impl Checker {
             };
         }
         params.extend(info.type_params.iter().map(|p| (p.name.clone(), p.id)));
-        // A signature with `Self`: the body sees `Self` as opaque, and a
-        // `Self` written in it (a block's `-> Self`, a local's type) is
-        // that one, the signature's, not the class.
-        let opaque = Self::mentions_self(&info);
+        // Every method body of a class, a module, a `data` type or an
+        // enum sees `self` and a written `Self` (a block's `-> Self`, a
+        // local's type) as the opaque `Self`, the class or a subclass, not
+        // known which, whatever its signature (#1837, decided 2026-12-14,
+        // as Swift does); a file's top-level methods, whose `Self` is
+        // nothing's, only where their signature names it.
+        let opaque = Self::mentions_self(&info) || class.kind != ClassKind::Main;
         // (In a class method, `Self` is its instances, as in its
         // signature, docs/02 §1.)
         // (A class's `static def self.`, whose `self` is a

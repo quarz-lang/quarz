@@ -5115,28 +5115,33 @@ fn a_std_class_with_a_native_new_is_not_inherited_from() {
     assert!(ok, "{err}");
 }
 
-/// #1770, working as documented (docs/02, the Self type): a `Self`
-/// written in the body of a method whose signature names no `Self` is the
-/// class, so `Range[Self]` there is `Range[E]` and meets the bound; in a
-/// method whose signature names `Self` the body's `Self` is the
-/// signature's, which may be a variant, and the bound is refused, as in a
-/// signature.
+/// #1837 (replacing #1770's rule): a `Self` written in any method body
+/// is the opaque one, whatever the signature, so `Range[Self]` in a body
+/// is refused as in a signature (`Self` may be a variant), and a value of
+/// the enum does not fill a local annotated `Self`; the enum's own name
+/// does both.
 #[test]
-fn self_in_an_enum_body_is_the_class_unless_the_signature_names_it() {
+fn self_in_an_enum_body_is_the_opaque_self_whatever_the_signature() {
     let e = "enum E\n  variant A(n: Int)\n  variant B(s: String)\n  include Comparable[E]\n  def <=>(o: E) -> Int = 0\n";
     let errs = common::diagnostics(&format!(
-        "{e}  def r(other: E) -> Int\n    s: Self = other\n    x: Range[Self]? = s..self\n    0\n  end\nend\np E::A.new(1).r(E::B.new(\"x\"))\n"
+        "{e}  def r(other: E) -> Int\n    s: E = other\n    x: Range[E]? = s..self\n    0\n  end\nend\np E::A.new(1).r(E::B.new(\"x\"))\n"
     ));
     assert!(errs.iter().all(|d| !d.contains("error")), "{errs:?}");
-    let errs = common::diagnostics(&format!(
-        "{e}  def r(other: E) -> Self\n    x: Range[Self]? = nil\n    self\n  end\nend\np E::A.new(1).r(E::B.new(\"x\"))\n"
-    ));
-    assert!(
-        errs.iter().any(|d| d.contains(
-            "test:7:8: error: type argument Self for `T` of `Range` must be Comparable[Self]"
-        )),
-        "{errs:?}"
-    );
+    for ret in ["Int", "Self"] {
+        let errs = common::diagnostics(&format!(
+            "{e}  def r(other: E) -> {ret}\n    s: Self = other\n    x: Range[Self]? = nil\n    {}\n  end\nend\np E::A.new(1).r(E::B.new(\"x\"))\n",
+            if ret == "Int" { "0" } else { "self" }
+        ));
+        for want in [
+            "test:7:15: error: cannot assign E to `s` of type Self",
+            "test:8:8: error: type argument Self for `T` of `Range` must be Comparable[Self]",
+        ] {
+            assert!(
+                errs.iter().any(|d| d.contains(want)),
+                "{ret}: {want}\n{errs:?}"
+            );
+        }
+    }
 }
 
 /// The refusal of a module's `new` reaching a class the runtime makes is

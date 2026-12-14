@@ -1,6 +1,7 @@
 # `Self` written in a type inside a method body (a block's `-> Self`, an
-# annotated local, a lambda's parameter) is the `Self` the method's own
-# signature means, the receiver's class at run time.
+# annotated local, a lambda's parameter) is the opaque `Self`, the
+# receiver's class at run time, in every method whatever its signature
+# (#1837): a value of the class itself is written with the class's name.
 class Node
   def again -> Self
     self.then { |x| -> Self
@@ -15,10 +16,10 @@ class Node
     f = ->(x: Self) { x }
     f.call(self)
   end
-  # A signature without `Self`: `Self` in the body is the class.
+  # A signature without `Self`: `Self` in the body is the opaque one too.
   def plain -> Node
-    n: Self = Node.new
-    n
+    me: Self = self
+    me
   end
   # In a class method, `Self` is its instances, with `Self` in the
   # signature or not.
@@ -27,7 +28,7 @@ class Node
     s
   end
   def self.made -> Node
-    s: Self = Node.new
+    s: Node = Node.new
     s
   end
 end
