@@ -4815,7 +4815,7 @@ impl Interp {
     /// range's own bounds (`covered_order`), never by its own `<=>`; a
     /// value the bounds cannot compare with is not covered.
     ///
-    /// `checked`: whether the checker judged this test (`Range#cover?`,
+    /// `checked`: whether the checker judged this test (`Range#__cover_checked`,
     /// to which the lowering turns the tests of `Output::range_checked`,
     /// and which the checker types itself), so a value of an inexact
     /// `compares_with` row is of the range's element type. Elsewhere such
@@ -4928,7 +4928,7 @@ impl Interp {
             None => Ok(Ok(None)),
             Some(_) if checked => Ok(self.compare_with(bound, v).map(Some)),
             Some(k) => Err(self.err_type(&format!(
-                "cannot test a {} against a range of {} here: the type arguments of {} are not known at run time, and the range's type is not known at this test",
+                "cannot test a {} against a range of {} here: its class does not tell whether `{}#<=>` takes it, and the range's type is not known at this test (test it where the range is typed)",
                 world.class(vc).name,
                 world.class(cid).name,
                 world.class(k).name

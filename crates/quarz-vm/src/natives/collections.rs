@@ -994,9 +994,17 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
             false,
         )?))
     });
-    // (The one checked test: its parameter is the range's element type,
-    // and the lowering turns the tests the checker judged into it, #1601.)
     native!(m, "Range#cover?", |i, r, a| {
+        Ok(Value::Bool(i.range_covers(
+            range(i, r)?,
+            a.arg(0),
+            false,
+        )?))
+    });
+    // (The one checked test: no program can name it (a library `__`
+    // method, docs/01 §3); the lowering turns the range tests the checker
+    // judged into it, #1601.)
+    native!(m, "Range#__cover_checked", |i, r, a| {
         Ok(Value::Bool(i.range_covers(range(i, r)?, a.arg(0), true)?))
     });
     native!(m, "Range#size", |i, r, _| {

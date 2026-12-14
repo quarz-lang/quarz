@@ -1211,7 +1211,7 @@ puts test(r, Box[Ver].new(Ver.new(3)))\n\
 puts test(r, Ver.new(3))\n");
     let (code, out, err) = run_with_env("generic_range_untyped_1601", &untyped, &[]);
     assert_eq!(code, 0, "{err}");
-    let raised = "cannot test a Box against a range of Box here: the type arguments of Box are not known at run time, and the range's type is not known at this test";
+    let raised = "cannot test a Box against a range of Box here: its class does not tell whether `Box#<=>` takes it, and the range's type is not known at this test (test it where the range is typed)";
     assert_eq!(out, format!("true\n{raised}\n{raised}\nfalse\n"), "{err}");
     // The same through a conditional extension's `Comparable` (its entry
     // assumes the bound): a `G[String]` must not reach `G[Int]`'s `<=>`.
@@ -1232,8 +1232,40 @@ r = G.new(1)..G.new(3)\np r.include?(G.new(2))\nputs test(r, G.new(\"x\"))\n");
     assert_eq!(code, 0, "{err}");
     assert_eq!(
         out,
-        "true\ncannot test a G against a range of G here: the type arguments of G are not known at run time, and the range's type is not known at this test\n",
+        "true\ncannot test a G against a range of G here: its class does not tell whether `G#<=>` takes it, and the range's type is not known at this test (test it where the range is typed)\n",
         "{err}"
+    );
+}
+
+/// #1601: the checked range test, `Range#__cover_checked`, is the
+/// lowering's alone: no file of the library calls it (a library `__`
+/// method may be called from the library, docs/01 §3), so its only
+/// callers are the tests the checker judged. Its declaration in the
+/// prelude is the one mention.
+#[test]
+fn the_checked_range_test_has_no_caller_in_the_library_1601() {
+    let std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    let mut mentions = Vec::new();
+    let mut dirs = vec![std];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|e| e == "qz") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                for (n, line) in text.lines().enumerate() {
+                    if line.contains("__cover_checked") {
+                        mentions.push(format!("{}:{}: {}", path.display(), n + 1, line.trim()));
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(mentions.len(), 1, "{mentions:#?}");
+    assert!(
+        mentions[0].ends_with("native def __cover_checked(value: T) -> Bool"),
+        "{mentions:#?}"
     );
 }
 
@@ -1252,4 +1284,37 @@ o: Object = r\n\
 puts(o === \"x\")\n";
     let (code, out, err) = run_with_env("assert_includes_1413", src, &[]);
     assert_eq!((code, out.as_str()), (0, "in\nfalse\n"), "{err}");
+}
+
+/// #1601 (decided (a), 2026-12-14): `assert_covers` and `refute_covers`
+/// take a range of a class with type arguments, checked where they are
+/// called; `assert_includes` on such a range goes through an
+/// `Enumerable`, where the test cannot be checked, and raises.
+#[test]
+fn assert_covers_takes_a_range_of_a_generic_class_1601() {
+    let head = "class Ver\n  include Comparable[Ver]\n  @n: Int\n  def initialize(@n: Int); end\n  def n -> Int = @n\n  def <=>(o: Ver) -> Int = @n <=> o.n\nend\n\
+class Box[T <: Comparable[T]]\n  include Comparable[Box[T]]\n  @v: T\n  def initialize(@v: T); end\n  def v -> T = @v\n  def <=>(o: Box[T]) -> Int = @v <=> o.v\nend\n\
+class Check\n  include Test::Assertions\n  def initialize; end\n  def add_assertion; end\nend\n\
+r = Box.new(Ver.new(1))..Box.new(Ver.new(5))\n";
+    let src = format!(
+        "{head}Check.new.assert_covers(r, Box.new(Ver.new(3)))\n\
+Check.new.refute_covers(r, Box.new(Ver.new(9)))\n\
+puts \"covered\"\n\
+begin\n  Check.new.assert_covers(r, Box.new(Ver.new(9)))\nrescue Test::AssertionFailed => e\n  puts \"failed\"\nend\n\
+begin\n  Check.new.assert_includes(r, Box.new(Ver.new(3)))\nrescue TypeError => e\n  puts e.message\nend\n"
+    );
+    let (code, out, err) = run_with_env("assert_covers_1601", &src, &[]);
+    assert_eq!(
+        (code, out.as_str()),
+        (
+            0,
+            "covered\nfailed\ncannot test a Box against a range of Box here: its class does not tell whether `Box#<=>` takes it, and the range's type is not known at this test (test it where the range is typed)\n"
+        ),
+        "{err}"
+    );
+    // Another instantiation of the element is refused where it is called.
+    let src = format!("{head}Check.new.assert_covers(r, Box.new(\"x\"))\n");
+    let (code, _, err) = run_with_env("assert_covers_wrong_1601", &src, &[]);
+    assert_ne!(code, 0, "{err}");
+    assert!(err.contains("error:"), "{err}");
 }

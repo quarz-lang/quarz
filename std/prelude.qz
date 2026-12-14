@@ -6188,10 +6188,12 @@ class Range[T <: Comparable[T]]
   # ```
   native override def include?(value: Object) -> Bool
   # Whether `value` lies between the bounds, by comparison: [#include?] for
-  # a `value` of the element type. The test the checker vouches for: a
-  # range test it judged is made through it, and compares a value of a
-  # generic element class that [#===] would refuse (#1601).
+  # a `value` of the element type. For a range of a generic class, as
+  # [#===] says.
   native def cover?(value: T) -> Bool
+  # Lowering calls it for a range test the checker judged (#1601): it
+  # compares a value of a generic element class that [#===] raises for.
+  native def __cover_checked(value: T) -> Bool
   # Whether the range has no value. False for an endless or beginless
   # range.
   #

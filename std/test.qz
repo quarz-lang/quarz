@@ -113,17 +113,38 @@ module Test
       check(!actual.match?(pattern), message) { "<#{pattern.inspect}> was expected to not match\n<#{actual.inspect}>." }
     end
 
-    # Passes when `collection` includes `element` (`include?`).
+    # Passes when `collection` includes `element` (`include?`). For a
+    # range of a class with type arguments (`Range[Box[Int]]`), whose
+    # `include?` through an `Enumerable` raises a `TypeError` (the type
+    # arguments are not known at run time), use `assert_covers`.
     def assert_includes[T](collection: Enumerable[T], element: T, message: String? = nil)
       check(collection.include?(element), message) do
         "<#{collection.to_a.inspect}> was expected to include\n<#{element.inspect}>."
       end
     end
 
-    # Passes when `collection` does not include `element`.
+    # Passes when `collection` does not include `element`. For a range
+    # of a class with type arguments, use `refute_covers`.
     def refute_includes[T](collection: Enumerable[T], element: T, message: String? = nil)
       check(!collection.include?(element), message) do
         "<#{collection.to_a.inspect}> was expected to not include\n<#{element.inspect}>."
+      end
+    end
+
+    # Passes when `range` covers `element` (`Range#cover?`), compared
+    # with its bounds: for any range, a range of a class with type
+    # arguments included, whose element type is checked where the
+    # assertion is called.
+    def assert_covers[T <: Comparable[T]](range: Range[T], element: T, message: String? = nil)
+      check(range.cover?(element), message) do
+        "<#{range.inspect}> was expected to cover\n<#{element.inspect}>."
+      end
+    end
+
+    # Passes when `range` does not cover `element` (`Range#cover?`).
+    def refute_covers[T <: Comparable[T]](range: Range[T], element: T, message: String? = nil)
+      check(!range.cover?(element), message) do
+        "<#{range.inspect}> was expected to not cover\n<#{element.inspect}>."
       end
     end
 

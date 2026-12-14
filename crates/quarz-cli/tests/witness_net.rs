@@ -278,6 +278,10 @@ fn compares_with_by_kind_of_t() {
          class UB\n  include Comparable[UA | UB]\n  def initialize; end\n  def <=>(other: UA | UB) -> Int = 0\nend\n\
          class Box[T <: Comparable[T]]\n  include Comparable[Box[T]]\n  def initialize; end\n  def <=>(other: Box[T]) -> Int = 0\nend\n\
          class Cv[out T]\n  include Comparable[Cv[Object]]\n  def initialize; end\n  def <=>(other: Cv[Object]) -> Int = 0\nend\n\
+         module ShMo\n  include Shareable\nend\n\
+         class ByShMo\n  include Comparable[ShMo]\n  def initialize; end\n  def <=>(other: ShMo) -> Int = 0\nend\n\
+         module CMo\nend\nclass Held[T]\n  def initialize; end\nend\nextension Held[T <: Int]\n  include CMo\nend\n\
+         class ByCMo\n  include Comparable[CMo]\n  def initialize; end\n  def <=>(other: CMo) -> Int = 0\nend\n\
          puts 1\n",
     );
     let world = &module.world;
@@ -293,6 +297,12 @@ fn compares_with_by_kind_of_t() {
     assert_eq!(rows(id("Late")), vec![(id("Late"), true)]);
     assert_eq!(rows(id("Box")), vec![(id("Box"), false)]);
     assert_eq!(rows(id("Cv")), vec![(id("Cv"), true)]);
+    // (#1831's first review: a row is exact only where a test of an
+    // `Object` against its type tells, `World::compares_exactly`: not for
+    // a module that promises `Shareable`, nor one a conditional extension
+    // brings.)
+    assert_eq!(rows(id("ByShMo")), vec![(id("ShMo"), false)]);
+    assert_eq!(rows(id("ByCMo")), vec![(id("CMo"), false)]);
     let mut both = vec![(id("UA"), true), (id("UB"), true)];
     both.sort_unstable();
     assert_eq!(rows(id("UA")), both);

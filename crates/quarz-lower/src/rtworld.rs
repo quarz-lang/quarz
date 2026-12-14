@@ -1042,7 +1042,7 @@ pub fn std_method_ids(world: &World) -> Vec<Option<MethodId>> {
 }
 
 /// One entry of `std_method_ids`, also the lowering's for a std method it
-/// calls by id (`Range#cover?`, #1601): the one method `owner#name` of
+/// calls by id (`Range#__cover_checked`, #1601): the one method `owner#name` of
 /// std module `module`, taking a block or not as `block` says; `None`
 /// when the module is not loaded; any other count is an internal error
 /// naming `key`.

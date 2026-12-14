@@ -1,14 +1,15 @@
-checked in: true true true true when in true
-checked out: false false false false - - false
+checked in: true true true true when in
+checked out: false false false false - -
+reference: TypeError: cannot test a Box against a range of Box here: its class does not tell whether `Box#<=>` takes it, and the range's type is not known at this test (test it where the range is typed)
 union in: in
 union nil: out
-unchecked in: TypeError: cannot test a Box against a range of Box here: the type arguments of Box are not known at run time, and the range's type is not known at this test
-unchecked out: TypeError: cannot test a Box against a range of Box here: the type arguments of Box are not known at run time, and the range's type is not known at this test
-unchecked other: TypeError: cannot test a Box against a range of Box here: the type arguments of Box are not known at run time, and the range's type is not known at this test
+unchecked in: TypeError: cannot test a Box against a range of Box here: its class does not tell whether `Box#<=>` takes it, and the range's type is not known at this test (test it where the range is typed)
+unchecked out: TypeError: cannot test a Box against a range of Box here: its class does not tell whether `Box#<=>` takes it, and the range's type is not known at this test (test it where the range is typed)
+unchecked other: TypeError: cannot test a Box against a range of Box here: its class does not tell whether `Box#<=>` takes it, and the range's type is not known at this test (test it where the range is typed)
 unchecked unrelated: false false
 unchecked nil: false false
-enumerable: TypeError: cannot test a Box against a range of Box here: the type arguments of Box are not known at run time, and the range's type is not known at this test
-pattern list: TypeError: cannot test a Box against a range of Box here: the type arguments of Box are not known at run time, and the range's type is not known at this test
+enumerable: TypeError: cannot test a Box against a range of Box here: its class does not tell whether `Box#<=>` takes it, and the range's type is not known at this test (test it where the range is typed)
+pattern list: TypeError: cannot test a Box against a range of Box here: its class does not tell whether `Box#<=>` takes it, and the range's type is not known at this test (test it where the range is typed)
 plain in: true true
 plain out: false false
 plain other: false false

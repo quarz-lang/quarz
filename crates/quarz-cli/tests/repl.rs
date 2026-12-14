@@ -162,11 +162,13 @@ fn an_extension_letting_nil_meet_an_earlier_range_bound_is_refused() {
         let out = session(earlier, &[]);
         assert!(refused(&out), "{earlier:?}: {out:?}");
     }
-    // A range pattern's bound (3).
+    // A range pattern's bound (3). (The subject typed `M`: an `Object`'s
+    // test against a range of `M`, which promises `Shareable`, is refused,
+    // #1601.)
     let out = session(
         &[
             "LIM = mk",
-            "def h(x: Object) -> String",
+            "def h(x: M) -> String",
             "  case x",
             "  in ..LIM then \"a\"",
             "  else \"b\"",

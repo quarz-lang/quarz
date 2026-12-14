@@ -1,17 +1,19 @@
 # #1601: a range test of a range whose element is a generic class. A test
 # the checker judged (the range typed `Range[E]`, or a union of ranges
-# with nil) compares, through `Range#cover?`; one it did not (the range
-# typed `Object` or `Enumerable[E]`, a pattern taken from an
-# `Array[Object]`) raises a `TypeError` for a value of the generic class,
-# in the range or not, answers for any other value, and a range of a
-# class without type arguments answers everywhere, as before.
+# with nil) compares, through `Range#__cover_checked`; one it did not
+# (the range typed `Object` or `Enumerable[E]`, a pattern taken from an
+# `Array[Object]`, a reference to `cover?`) raises a `TypeError` for a
+# value of the generic class, in the range or not, answers for any other
+# value, and a range of a class without type arguments answers
+# everywhere, as before.
 #
 # Axes: the form (`===`, `include?`, `member?`, `cover?`, `when`, a pin,
 # a method reference to `cover?`), the site (checked, unchecked), the
 # subject's value (in the range, outside it, another instantiation, an
 # unrelated value, nil). VM and compiled (the build tests compare).
-# Skipped: a range pattern (its bounds are Shareable constants; its
-# compile-time cells are in quarz-types' `range_test_matrix_1601`).
+# A range pattern (its bounds Shareable constants, so `data`) is in
+# `range_tests_review_1601.qz`; its compile-time cells in quarz-types'
+# `range_test_matrix_1601`.
 class Ver
   include Comparable[Ver]
   @n: Int
@@ -43,8 +45,17 @@ def checked(r: Range[Box[Ver]], x: Box[Ver]) -> String
       in ^r then "in"
       else "-"
       end
+  "#{r === x} #{r.include?(x)} #{r.member?(x)} #{r.cover?(x)} #{w} #{i}"
+end
+
+# (A reference to `cover?` is no test the checker judged: unchecked.)
+def referred(r: Range[Box[Ver]], x: Box[Ver]) -> String
   c = r.:cover?
-  "#{r === x} #{r.include?(x)} #{r.member?(x)} #{r.cover?(x)} #{w} #{i} #{c.call(x)}"
+  begin
+    c.call(x).to_s
+  rescue TypeError => e
+    "TypeError: #{e.message}"
+  end
 end
 
 def maybe(r: Range[Box[Ver]] | Nil, x: Box[Ver]) -> String
@@ -80,6 +91,7 @@ inside = Box[Ver].new(Ver.new(3))
 outside = Box[Ver].new(Ver.new(9))
 puts "checked in: #{checked(r, inside)}"
 puts "checked out: #{checked(r, outside)}"
+puts "reference: #{referred(r, inside)}"
 puts "union in: #{maybe(r, inside)}"
 puts "union nil: #{maybe(nil, inside)}"
 puts "unchecked in: #{unchecked(r, inside)}"

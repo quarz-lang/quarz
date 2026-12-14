@@ -1,0 +1,194 @@
+# #1601, the cells of #1831's first review, each wrong before its fix:
+# what the checked test (`Range#__cover_checked`, reached only from a
+# test the checker judged) and the unchecked one (raising for a value of
+# an inexact `compares_with` row) do at the sites the review found.
+#
+# - H1: a range narrowed from `Object` by a class pattern is a
+#   `Range[Object]`: `cover?`, `when` and a reference to `cover?` on it
+#   are unchecked, and raise for a `Box` (they compared any value);
+# - H2: a `when` item that is itself a call (`r.pick(q)`) is a test of
+#   the item, not a rewritten call (it faulted, or raised "expected a
+#   Range");
+# - W3: an extension's method of one of the names is the program's, and
+#   runs (`range_tests_review_1601_own_method.qz`: it replaces
+#   `member?` for every range);
+# - F4: a union receiver with an array (`include?`, `member?`): its range
+#   is tested by the checked test (it raised);
+# - F5: implicit `self` in an extension of `Range` is judged as `self.`;
+# - H3: a module that promises `Shareable`, or that a conditional
+#   extension brings, is an inexact row: unchecked, `TypeError`; checked,
+#   an answer (an unchecked test passed the value on to `<=>`);
+# - a recorded range pattern (its bounds `data` constants) answers.
+# VM and compiled (the build tests compare). Skipped: the `TypeError`'s
+# text (in `range_tests_checked_or_raised.qz`).
+class Ver
+  include Comparable[Ver]
+  @n: Int
+  def initialize(@n: Int); end
+  def n -> Int = @n
+  def <=>(o: Ver) -> Int = @n <=> o.n
+end
+class Wd
+  include Comparable[Wd]
+  @s: String
+  def initialize(@s: String); end
+  def s -> String = @s
+  def <=>(o: Wd) -> Int = @s <=> o.s
+end
+class Box[T <: Comparable[T]]
+  include Comparable[Box[T]]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+  def <=>(o: Box[T]) -> Int = @v <=> o.v
+end
+
+def rr -> Range[Box[Ver]] = Box[Ver].new(Ver.new(1))..Box[Ver].new(Ver.new(5))
+def bv -> Box[Ver] = Box[Ver].new(Ver.new(3))
+def bw -> Box[Wd] = Box[Wd].new(Wd.new("x"))
+
+def raising(&blk: () -> String) -> String
+  begin
+    blk.call
+  rescue TypeError
+    "TypeError"
+  end
+end
+
+# H1
+def narrowed(o: Object, v: Object) -> String
+  raising do
+    case o
+    in Range => r
+      "#{r.cover?(v)}"
+    else
+      "no"
+    end
+  end
+end
+def narrowed_when(o: Object, v: Object) -> String
+  raising do
+    case o
+    when Range then "#{o.cover?(v)}"
+    else "no"
+    end
+  end
+end
+def narrowed_ref(o: Object, v: Object) -> String
+  raising do
+    case o
+    in Range => r
+      c = r.:cover?
+      "#{c.call(v)}"
+    else
+      "no"
+    end
+  end
+end
+puts "H1 pattern: #{narrowed(rr, bv)} #{narrowed(rr, bw)} #{narrowed(Ver.new(1)..Ver.new(5), Ver.new(2))}"
+puts "H1 when: #{narrowed_when(rr, bw)}"
+puts "H1 reference: #{narrowed_ref(rr, bw)}"
+c = rr.:cover?
+puts "reference: #{raising { c.call(bv).to_s }} #{(1..3).:cover?.call(2)}"
+
+# H2
+extension Range[T <: Comparable[T]]
+  def pick(x: Object) -> Range[T] = self
+  def has(x: T) -> Bool = include?(x)
+  def has_self(x: T) -> Bool = self.include?(x)
+end
+def picked(r: Range[Box[Ver]], q: Object, x: Box[Ver]) -> String
+  case x
+  when r.pick(q) then "in"
+  else "out"
+  end
+end
+puts "H2: #{picked(rr, bv, bv)} #{picked(rr, bw, bv)} #{picked(rr, bw, Box[Ver].new(Ver.new(9)))}"
+
+# F5
+puts "F5: #{rr.has(bv)} #{rr.has_self(bv)} #{rr.has(Box[Ver].new(Ver.new(9)))}"
+
+# F4
+def either(r: Range[Box[Ver]] | Array[Box[Ver]], x: Box[Ver]) -> String
+  "#{r.include?(x)} #{r.member?(x)}"
+end
+b = bv
+puts "F4: #{either(rr, b)} #{either(rr, Box[Ver].new(Ver.new(9)))} #{either([b], b)} #{either([bv], b)}"
+
+def unchecked(r: Object, x: Object) -> String
+  raising do
+    case x
+    when r then "in"
+    else "out"
+    end
+  end
+end
+
+# H3, a module that promises `Shareable` (a `Hash` holding a counter is
+# one by an extension, #1833)
+class Counter
+  var @n: Int = 0
+end
+module Sh
+  include Comparable[Sh]
+  include Shareable
+  def <=>(other: Sh) -> Int = 0
+end
+data K = ()
+extension K
+  include Sh
+end
+extension Hash[K2, V]
+  include Sh
+end
+def mk_sh -> Sh = K.new
+def sh_checked(r: Range[Sh], x: Sh) -> String
+  case x
+  when r then "in"
+  else "out"
+  end
+end
+puts "H3 Shareable: #{sh_checked(..mk_sh, K.new)} #{unchecked(..mk_sh, K.new)} #{unchecked(..mk_sh, {1 => Counter.new})} #{unchecked(..mk_sh, 1)}"
+
+# H3, a module a conditional extension brings
+module Cm
+  include Comparable[Cm]
+  def <=>(other: Cm) -> Int = num <=> other.num
+  def num -> Int = 0
+end
+class Cell[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+extension Cell[T <: Int]
+  include Cm
+  def num -> Int = v + 1
+end
+def mk_cm(n: Int) -> Cm = Cell.new(n)
+def cm_checked(r: Range[Cm], x: Cm) -> String
+  case x
+  when r then "in"
+  else "out"
+  end
+end
+puts "H3 conditional: #{cm_checked(mk_cm(1)..mk_cm(5), mk_cm(3))} #{cm_checked(mk_cm(1)..mk_cm(5), mk_cm(9))} #{unchecked(mk_cm(1)..mk_cm(5), Cell.new(2))} #{unchecked(mk_cm(1)..mk_cm(5), Cell.new("s"))}"
+
+# A recorded range pattern
+data DVer(n: Int)
+  include Comparable[DVer]
+  def <=>(o: DVer) -> Int = n <=> o.n
+end
+data DBox[T <: Comparable[T]](v: T)
+  include Comparable[DBox[T]]
+  def <=>(o: DBox[T]) -> Int = v <=> o.v
+end
+LO = DBox.new(DVer.new(1))
+HI = DBox.new(DVer.new(5))
+def in_pattern(x: DBox[DVer] | String) -> String
+  case x
+  in LO..HI then "in"
+  else "out"
+  end
+end
+puts "pattern: #{in_pattern(DBox.new(DVer.new(3)))} #{in_pattern(DBox.new(DVer.new(9)))} #{in_pattern("s")} #{unchecked(LO..HI, DBox.new(DVer.new(3)))} #{unchecked(LO..HI, 1)}"

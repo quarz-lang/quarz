@@ -78,6 +78,8 @@ module Test
     def refute_match(pattern: Regexp, actual: String, message: String? = nil) -> Void
     def assert_includes[T](collection: Enumerable[T], element: T, message: String? = nil) -> Void
     def refute_includes[T](collection: Enumerable[T], element: T, message: String? = nil) -> Void
+    def assert_covers[T <: Comparable[T]](range: Range[T], element: T, message: String? = nil) -> Void   # Range#cover?
+    def refute_covers[T <: Comparable[T]](range: Range[T], element: T, message: String? = nil) -> Void
     def assert_empty(collection: Enumerable[Object], message: String? = nil) -> Void
     def refute_empty(collection: Enumerable[Object], message: String? = nil) -> Void
     def assert_empty(text: String, message: String? = nil) -> Void

@@ -85,7 +85,14 @@ impl Checker {
                 let range = Type::Class(self.world.builtin.range, vec![t.clone()]);
                 // (Keyed by its first bound's node: a pattern has none.)
                 if let Some(side) = lo.as_ref().or(hi.as_ref()) {
-                    self.range_test(side.id, "in", &range, &value_ty, pattern.span);
+                    self.range_test(
+                        side.id,
+                        crate::check::RangeSite::Pattern,
+                        "in",
+                        &range,
+                        &value_ty,
+                        pattern.span,
+                    );
                 }
                 let t = self.numeric_widen(&t);
                 let (yes, _) = self.split_by_type(&value_ty, &t);

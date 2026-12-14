@@ -1,0 +1,10 @@
+H1 pattern: TypeError TypeError true
+H1 when: TypeError
+H1 reference: TypeError
+reference: TypeError true
+H2: in in out
+F5: true true false
+F4: true true false false true true false false
+H3 Shareable: in TypeError TypeError out
+H3 conditional: in out TypeError TypeError
+pattern: in out out TypeError out

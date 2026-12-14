@@ -6,7 +6,9 @@ use quarz_ir::*;
 use quarz_syntax::ast::{self, Arg, Block as AstBlock, Expr, ExprKind, LValue, ParamKind, StrPart};
 use quarz_syntax::token::OpAssign;
 use quarz_syntax::Span;
-use quarz_types::{CallTarget, ConstTarget, Forward, Output, SelfOwner, Type, VarRef, World};
+use quarz_types::{
+    CallTarget, ConstTarget, Forward, Output, RangeSite, SelfOwner, Type, VarRef, World,
+};
 
 use crate::capture::captured_slots;
 use crate::iter::{self, Kind, Shape, Source};
@@ -3718,7 +3720,7 @@ impl<'a> FnBuilder<'a> {
         // table, or one entry for overloads of one native, or refuses it,
         // #1450. `union_conflicts` is written for a call only where that
         // refusal is reported.)
-        let table = self.table_of(id).cloned();
+        let table = (self.table_of(id).cloned()).map(|t| self.range_checked_table(id, t));
         // (#1576: a conversion the checker found on a local whose builder
         // never leaves it; where it lands, if as one call on that register.)
         // The receiver is a copy of the local (`load_var`'s `Move`): the
@@ -3944,22 +3946,9 @@ impl<'a> FnBuilder<'a> {
         if table.iter().all(|(_, m)| *m == table[0].1) {
             return None;
         }
-        // (A range test the checker judged: its range member's entry is
-        // `Range#cover?`, #1601.)
-        let range = self.world.builtin.range;
-        let checked = self.out.range_checked.contains(&id);
         Some(
-            table
-                .iter()
-                .map(|(t, m)| {
-                    let m = match t {
-                        quarz_types::Type::Class(c, _) if checked && *c == range => {
-                            self.range_cover_method()
-                        }
-                        _ => *m,
-                    };
-                    (self.dispatch_type(t), m)
-                })
+            (self.range_checked_table(id, table.clone()).iter())
+                .map(|(t, m)| (self.dispatch_type(t), *m))
                 .collect(),
         )
     }
@@ -4681,14 +4670,31 @@ impl<'a> FnBuilder<'a> {
         target: Option<&CallTarget>,
         mut recv: Option<Reg>,
     ) -> Reg {
-        // (A range test the checker judged, on a range: `Range#cover?`,
-        // the receiver evaluated and `&.`'s `nil` taken already, #1601.)
-        if let (Some(r), Some(re), [ast::Arg::Positional(arg)]) =
-            (recv, call.recv.as_ref(), call.args.as_slice())
+        // (A range test the checker judged, on a range: the checked test,
+        // the receiver evaluated and `&.`'s `nil` taken already; an
+        // implicit `self`, in an extension of `Range`, is one, #1601.)
+        if let (Some(CallTarget::Method { method }), [ast::Arg::Positional(arg)]) =
+            (target, call.args.as_slice())
         {
-            if self.out.range_checked.contains(&e.id) && self.ranges_only(re.id) {
-                let v = self.expr(arg);
-                return self.cover_call(r, v);
+            let on_range = match call.recv.as_ref() {
+                Some(re) => self.ranges_only(re.id),
+                None => true,
+            };
+            if self.out.range_checked(e.id, RangeSite::Call) && self.std_range_test(*method) {
+                if on_range {
+                    let r = recv.unwrap_or_else(|| self.self_reg());
+                    let v = self.expr(arg);
+                    return self.cover_call(r, v);
+                }
+                // (A union receiver whose members all resolve to the one
+                // method (`Range[E] | Array[E]`'s `member?`, both
+                // `Enumerable#member?`): no table to rewrite, so the
+                // range is told apart here; a varied table is rewritten by
+                // `emit_call`, `range_checked_table`.)
+                if let (Some(r), false) = (recv, self.several_methods(e.id)) {
+                    let v = self.expr(arg);
+                    return self.range_or_call(r, v, *method);
+                }
             }
         }
         match target {
@@ -5200,7 +5206,7 @@ impl<'a> FnBuilder<'a> {
     /// the checker typed as a procedure (`Output::proc_patterns`, #1085),
     /// else `Inst::CaseEq` (`Interp::case_eq`).
     fn case_eq(&mut self, id: u32, pattern: Reg, value: Reg) -> Reg {
-        if self.out.range_checked.contains(&id) {
+        if self.out.range_checked(id, RangeSite::Item) {
             return self.checked_case_eq(id, pattern, value);
         }
         let dst = self.reg();
@@ -5231,19 +5237,59 @@ impl<'a> FnBuilder<'a> {
         dst
     }
 
-    /// `Range#cover?`: the range test that compares a value of an inexact
-    /// `compares_with` row, made where the checker judged the test
-    /// (`Output::range_checked`, #1601).
+    /// `Range#__cover_checked`: the range test that compares a value of an
+    /// inexact `compares_with` row, made where the checker judged the test
+    /// (`Output::range_checked`, #1601). A library `__` method, which no
+    /// program can name (docs/01 §3): taken as the prelude declares it, on
+    /// `Range` itself (`rtworld::std_method`: not an extension's, not a
+    /// subclass's).
     fn range_cover_method(&self) -> MethodId {
         crate::rtworld::std_method(
             self.world,
-            "Range#cover?",
+            "Range#__cover_checked",
             "prelude",
             "Range",
-            "cover?",
+            "__cover_checked",
             false,
         )
-        .expect("internal error: the prelude has no `Range#cover?`")
+        .expect("internal error: the prelude has no `Range#__cover_checked`")
+    }
+
+    /// Whether `m` is one of the range tests the checker judges at a call
+    /// (`Checker::range_test_call`): std's own `===`, `include?`,
+    /// `member?` or `cover?` of `Range` or `Enumerable`, not an
+    /// extension's. The lowering rewrites only such a method (#1601).
+    fn std_range_test(&self, m: MethodId) -> bool {
+        let b = &self.world.builtin;
+        let info = self.world.method(m);
+        let std = info.file == 0 || self.world.std_files.contains(&info.file);
+        (info.owner == b.range || info.owner == b.enumerable)
+            && info.extension.is_none()
+            && std
+            && matches!(
+                info.name.as_str(),
+                "===" | "include?" | "member?" | "cover?"
+            )
+    }
+
+    /// A call's table (`table_of`) with, where the checker judged the call
+    /// a range test (`Output::range_checked`, #1601), each range member's
+    /// entry the checked test: a union receiver (`Range[E] | Array[E]`)
+    /// calls it on its range.
+    fn range_checked_table(
+        &self,
+        id: u32,
+        mut table: Vec<(Type, MethodId)>,
+    ) -> Vec<(Type, MethodId)> {
+        if self.out.range_checked(id, RangeSite::Call) {
+            let range = self.world.builtin.range;
+            for (t, m) in &mut table {
+                if matches!(t, Type::Class(c, _) if *c == range) && self.std_range_test(*m) {
+                    *m = self.range_cover_method();
+                }
+            }
+        }
+        table
     }
 
     /// Whether every member of node `id`'s type but `nil` is a range (a
@@ -5281,7 +5327,52 @@ impl<'a> FnBuilder<'a> {
         dst
     }
 
-    /// A judged range test of a pattern (`case_eq`): `Range#cover?` on a
+    /// A judged range test at a call on a union receiver with one method
+    /// (`call_value`): the checked test on a range, `method` on any other
+    /// value (#1601).
+    fn range_or_call(&mut self, recv: Reg, value: Reg, method: MethodId) -> Reg {
+        let dst = self.reg();
+        let is_range = self.reg();
+        self.emit(Inst::ClassIsA {
+            dst: is_range,
+            src: recv,
+            class: self.world.builtin.range,
+        });
+        let (yes, no, join) = (self.new_block(), self.new_block(), self.new_block());
+        self.term(Term::Branch {
+            cond: is_range,
+            then: yes,
+            els: no,
+        });
+        self.switch(yes);
+        let covered = self.cover_call(recv, value);
+        self.emit(Inst::Move { dst, src: covered });
+        self.term(Term::Jump(join));
+        self.switch(no);
+        let other = self.reg();
+        self.emit(Inst::Call {
+            dst: other,
+            kind: CallKind::Method(method),
+            recv: Some(recv),
+            args: vec![value],
+            splat: false,
+            kw: Vec::new(),
+            kw_splat: None,
+            block: None,
+            own_block: false,
+            moved: 0,
+            kw_moved: 0,
+            recv_classes: None,
+            recv_class_objects: None,
+            on_self: false,
+        });
+        self.emit(Inst::Move { dst, src: other });
+        self.term(Term::Jump(join));
+        self.switch(join);
+        dst
+    }
+
+    /// A judged range test of a pattern (`case_eq`): the checked test on a
     /// pattern that is a range, `Inst::CaseEq` on any other value of a
     /// union, which a class test tells apart (#1601).
     fn checked_case_eq(&mut self, id: u32, pattern: Reg, value: Reg) -> Reg {
@@ -6320,7 +6411,7 @@ impl<'a> FnBuilder<'a> {
                 // (Judged by the checker, keyed by its first bound: the
                 // checked test, #1601.)
                 let key = lo_e.as_ref().or(hi_e.as_ref()).map(|x| x.id);
-                let t = if key.is_some_and(|k| self.out.range_checked.contains(&k)) {
+                let t = if key.is_some_and(|k| self.out.range_checked(k, RangeSite::Pattern)) {
                     self.cover_call(range, v)
                 } else {
                     let t = self.reg();

@@ -1009,6 +1009,11 @@ pub struct World {
     /// `file_groups` and `extensions`.
     #[serde(skip)]
     group_ext_memo: std::cell::RefCell<GroupExtMemo>,
+    /// `untestable_against`'s answers, per static type (with the numbers
+    /// of classes and extensions) and module.
+    #[serde(skip)]
+    pub(crate) untestable_memo:
+        std::cell::RefCell<HashMap<(String, ClassId, bool), crate::testable::Untestable>>,
     /// (Debug builds.) The memos' entries checked against a remake
     /// (`group_memo_unchecked`), in the state they were made for.
     #[serde(skip)]
@@ -8517,13 +8522,29 @@ impl World {
     /// with an internal error. Sorted.
     ///
     /// Each row says whether a value of its class is one the `<=>` takes
-    /// whatever its type arguments (`exact`, #1601): the member's type
-    /// can be seen whole at run time (`!testable::unverifiable`, the
-    /// function `Checker::untestable` asks), and it is not a type
-    /// parameter's bound (a value of the bound's class need not be the
-    /// parameter). The run time compares a value of an inexact row only
+    /// (`exact`, #1601): a range test is a run-time cast of the subject to
+    /// the member's type before `<=>(other: E)`, so the row is exact only
+    /// where a test of a value of any type (`Object`) against that type
+    /// tells exactly (`World::untestable` reports no gap: no type
+    /// arguments the run time does not see, no promise of `Shareable`, no
+    /// conditional extension's module), and it is not a type parameter's
+    /// bound (a value of the bound's class need not be the parameter). The run time compares a value of an inexact row only
     /// at a test the checker judged (`Output::range_checked`); elsewhere it
     /// raises.
+    /// Whether a range test against a range of `t` (a class or module
+    /// type) compares a value of `t`'s class whatever the test's site
+    /// (#1601's review): a range test is a run-time cast of the subject to
+    /// `t` before `<=>(other: t)`, exact only where a test of a value of
+    /// any type (`Object`) against `t` tells exactly, the question
+    /// `Checker::check_testable` reports from (`untestable`: no type
+    /// arguments the run time does not see, no promise of `Shareable`, no
+    /// conditional extension's module). The rows of `compares_with` and
+    /// the checker's record of a range test (`Checker::range_test`) ask
+    /// it.
+    pub fn compares_exactly(&self, t: &Type) -> bool {
+        self.untestable(&self.object(), t, false, &[]).is_none()
+    }
+
     pub fn compares_with(&self) -> Vec<(ClassId, ClassId, bool)> {
         (self.classes.iter())
             .flat_map(|c| {
@@ -8582,7 +8603,7 @@ impl World {
         out: &mut Vec<(ClassId, bool)>,
     ) {
         match t {
-            Type::Class(k, _) => out.push((*k, exact && !crate::testable::unverifiable(self, t))),
+            Type::Class(k, _) => out.push((*k, exact && self.compares_exactly(t))),
             Type::Union(ms) => {
                 for m in ms {
                     self.compared_classes(info, m, exact, out);

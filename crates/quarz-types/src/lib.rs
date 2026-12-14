@@ -27,7 +27,7 @@ use quarz_syntax::{parse_with_bases, Diagnostic, SourceFile};
 
 pub use check::{
     BlockPass, CallRecord, CallTarget, ConstTarget, ErrorMark, Forward, Forwarded, Output,
-    SelfOwner, VarRef,
+    RangeSite, SelfOwner, VarRef,
 };
 pub use declare::CogDecl;
 pub use load::{

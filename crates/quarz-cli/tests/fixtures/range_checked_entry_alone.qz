@@ -1,0 +1,24 @@
+# #1601: a range test the checker judged is the only use of a range's
+# methods (`include?`, rewritten as `Range#__cover_checked`, which no
+# program names): the compiled program keeps that native
+# (`quarz_ir::shake` reaches it through the lowering's call). VM and
+# compiled.
+class Ver
+  include Comparable[Ver]
+  @n: Int
+  def initialize(@n: Int); end
+  def n -> Int = @n
+  def <=>(o: Ver) -> Int = @n <=> o.n
+end
+class Box[T <: Comparable[T]]
+  include Comparable[Box[T]]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+  def <=>(o: Box[T]) -> Int = @v <=> o.v
+end
+def t(r: Range[Box[Ver]], x: Box[Ver]) -> Bool = r.include?(x)
+lo = Box[Ver].new(Ver.new(1))
+hi = Box[Ver].new(Ver.new(5))
+puts t(lo..hi, Box[Ver].new(Ver.new(3)))
+puts t(lo..hi, Box[Ver].new(Ver.new(9)))

@@ -13254,7 +13254,8 @@ class Cv[out T]\n  include Comparable[Cv[Object]]\n  def initialize; end\n  def 
         ("G[Int]", g),
         ("Array[Box[Ver]]", arrays),
     ];
-    let forms: [(&str, fn(&str) -> String); 5] = [
+    type Form = (&'static str, fn(&str) -> String);
+    let forms: [Form; 5] = [
         ("===", |x| format!("(r === {x})")),
         ("include?", |x| format!("r.include?({x})")),
         ("member?", |x| format!("r.member?({x})")),
@@ -13323,10 +13324,55 @@ class Cv[out T]\n  include Comparable[Cv[Object]]\n  def initialize; end\n  def 
     }
     // (A range of a type parameter: every subject not below it is refused.)
     let tp = "def f[T <: Comparable[T]](r: Range[T], x: Object) -> Bool = r.include?(x)\n";
-    err(&format!("{classes}{tp}"), &msg("include?", "Object", "T"));
+    err(
+        &format!("{classes}{tp}"),
+        "`include?` cannot test a value of type Object against a range of T: T is a type parameter, which a run-time test does not see; narrow the value first",
+    );
     ok(&format!(
         "{classes}def f[T <: Comparable[T]](r: Range[T], x: T) -> Bool = r.include?(x)\n"
     ));
+    // (#1831's first review. A module that promises `Shareable`, or that a
+    // conditional extension brings: a test of an `Object` against a range
+    // of it is a run-time cast with the gap `in` has, refused with
+    // `check_testable`'s text; of a value of the module, accepted.)
+    let sh = "module Sh\n  include Comparable[Sh]\n  include Shareable\n  def <=>(o: Sh) -> Int = 0\nend\ndata K = ()\nextension K\n  include Sh\nend\n";
+    err(
+        &format!("{classes}{sh}def f(r: Range[Sh], x: Object) -> Bool = r.include?(x)\n"),
+        "`include?` cannot be checked at run time against Sh: whether a value of type Object is Shareable depends on what it holds",
+    );
+    ok(&format!(
+        "{classes}{sh}def f(r: Range[Sh], x: Sh) -> Bool = r.include?(x)\n"
+    ));
+    let cm = "module Cm\n  include Comparable[Cm]\n  def <=>(o: Cm) -> Int = 0\nend\nclass Cell[T]\n  def initialize; end\nend\nextension Cell[T <: Int]\n  include Cm\nend\n";
+    err(
+        &format!("{classes}{cm}def f(r: Range[Cm], x: Object) -> Bool = r.include?(x)\n"),
+        "`include?` cannot check at run time that a value of type Cell[T] is a Cm: the run time sees only the class `Cell`",
+    );
+    ok(&format!(
+        "{classes}{cm}def f(r: Range[Cm], x: Cm) -> Bool = r.include?(x)\n"
+    ));
+    // (Implicit `self` in an extension of `Range` is judged as `self.`;
+    // a program's method of one of the names is not judged.)
+    let ext =
+        "extension Range[T <: Comparable[T]]\n  def has(x: Object) -> Bool = include?(x)\nend\n";
+    err(
+        &format!("{classes}{ext}"),
+        "`include?` cannot test a value of type Object against a range of T: T is a type parameter, which a run-time test does not see",
+    );
+    ok(&format!(
+        "{classes}extension Range[T <: Comparable[T]]\n  def member?(v: Object) -> Bool = false\nend\ndef f(r: Range[Box[Ver]], x: Object) -> Bool = r.member?(x)\n"
+    ));
+    // (Pinned, plan §7: the two programs that would break the rule's
+    // argument, a subclass of a member of `E` comparable a second way,
+    // are refused; a later relaxation must show here.)
+    err(
+        &format!("{classes}class GB[T] < Ver\n  include Comparable[GB[T]]\n  def <=>(o: GB[T]) -> Int = 0\nend\n"),
+        "a module is included with one set of type arguments",
+    );
+    err(
+        &format!("{classes}class GB[T] < Ver\n  def <=>(o: GB[T]) -> Int = 0\nend\n"),
+        "for some type arguments",
+    );
     // (A range pattern: its bounds are constants, so Shareable: `data`.)
     let data = "data DVer(n: Int)\n  include Comparable[DVer]\n  def <=>(o: DVer) -> Int = n <=> o.n\nend\n\
 data DWd(s: String)\n  include Comparable[DWd]\n  def <=>(o: DWd) -> Int = s <=> o.s\nend\n\
