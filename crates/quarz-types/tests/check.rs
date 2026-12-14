@@ -10514,6 +10514,52 @@ fn type_bound_lookup_matrix() {
             "the call of `it` is ambiguous",
         );
     }
+    // #1762, a matrix: two active extensions answering `it`, on each
+    // kind of receiver, with both `using`s or one. The receivers: a class,
+    // a generic class, a module, a parameter bounded by a module, a
+    // class's class object, a module's, a parameter's (`Type[T]`). The
+    // extensions:
+    // - of `Object`, each including a module with `it` (#577). Every
+    //   receiver's lookup has `Object`'s methods (a module's value and a
+    //   module's class object read them as main did not, #1762): both
+    //   active, the call is ambiguous everywhere; one, it is that one's.
+    // - of the module `KK` itself, each defining `it` (an extension of a
+    //   module includes nothing): only a value of `KK` (the module type, a
+    //   parameter bounded by it) has `it`, ambiguous with both; the class
+    //   objects and the other classes have none. Unchanged by #1762.
+    // Not an axis: an extension of `Module` or `Class` (no such target).
+    let mx = "module M2\n  def it -> String = \"M2\"\nend\nmodule M3\n  def it -> String = \"M3\"\nend\nmodule KK\nend\nclass CC\nend\nclass GG[T]\nend\n";
+    let receivers = [
+        ("(v: CC)", "CC"),
+        ("(v: GG[Int])", "GG[Int]"),
+        ("(v: KK)", ""),
+        ("[T <: KK](v: T)", ""),
+        ("(v: Type[CC])", "Type[CC]"),
+        ("(v: Type[KK])", "Type[KK]"),
+        ("[T <: KK](v: Type[T])", "Type[T]"),
+    ];
+    let ambiguous = "the call of `it` is ambiguous";
+    for (target, body2, body3) in [
+        ("Object", "include M2", "include M3"),
+        (
+            "KK",
+            "def it -> String = \"S2\"",
+            "def it -> String = \"S3\"",
+        ),
+    ] {
+        let exts = format!("module S2\n  extension {target}\n    {body2}\n  end\nend\nmodule S3\n  extension {target}\n    {body3}\n  end\nend\n");
+        for (sig, of) in receivers {
+            let has = target == "Object" || of.is_empty();
+            for usings in ["  using S2\n  using S3\n", "  using S2\n"] {
+                let src = format!("{mx}{exts}def f{sig} -> String\n{usings}  v.it\nend\n");
+                match (has, usings.contains("S3")) {
+                    (true, true) => err(&src, ambiguous),
+                    (true, false) => ok(&src),
+                    (false, _) => err(&src, &format!("undefined method `it` for {of}")),
+                }
+            }
+        }
+    }
     // (`Self` as a class method's parameter type: refused at the
     // declaration, so no override can take a parent's class object.)
     err(

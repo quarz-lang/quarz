@@ -19839,12 +19839,28 @@ impl Checker {
     /// (`World::resolution_sources`), on both sides.
     fn extension_sources(&self, recv: &Type) -> Vec<(ClassId, ExtensionId)> {
         match recv {
-            Type::Class(id, args) | Type::ClassObject(id, args) => self
-                .world
-                .resolution_sources(*id, args)
-                .into_iter()
-                .filter_map(|(k, _, e)| e.map(|e| (k, e)))
-                .collect(),
+            Type::Class(id, args) | Type::ClassObject(id, args) => {
+                let mut out: Vec<(ClassId, ExtensionId)> = self
+                    .world
+                    .resolution_sources(*id, args)
+                    .into_iter()
+                    .filter_map(|(k, _, e)| e.map(|e| (k, e)))
+                    .collect();
+                // (A module's value, or a module's class object: also
+                // `Object`'s, as its lookup adds `Object`'s methods (a
+                // value of a module type is an object too), #1762.)
+                let object = self.world.builtin.object;
+                if self.world.class(*id).kind == ClassKind::Module && *id != object {
+                    for (k, _, e) in self.world.resolution_sources(object, &[]) {
+                        if let Some(e) = e {
+                            if !out.contains(&(k, e)) {
+                                out.push((k, e));
+                            }
+                        }
+                    }
+                }
+                out
+            }
             // (A class object of a type parameter, `Type[T]`: its bounds'.)
             Type::TypeOf(t) => self.extension_sources(t),
             // (A type parameter's: as its lookup reads it, the class object's
