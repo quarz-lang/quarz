@@ -14,7 +14,6 @@ Date true false false false
 Array true false false true
 Array Ver true false false
 numbers true true false false
-conditional true false false false
 Integer true true true true false
 Integer in small small big
 module true false true false in in out

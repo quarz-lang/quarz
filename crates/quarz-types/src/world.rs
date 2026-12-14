@@ -1009,6 +1009,11 @@ pub struct World {
     /// `file_groups` and `extensions`.
     #[serde(skip)]
     group_ext_memo: std::cell::RefCell<GroupExtMemo>,
+    /// `untestable_against`'s answers, per static type (with the numbers
+    /// of classes and extensions) and module.
+    #[serde(skip)]
+    pub(crate) untestable_memo:
+        std::cell::RefCell<HashMap<(String, ClassId, bool), crate::testable::Untestable>>,
     /// (Debug builds.) The memos' entries checked against a remake
     /// (`group_memo_unchecked`), in the state they were made for.
     #[serde(skip)]
@@ -8501,6 +8506,18 @@ impl World {
             }
         }
         Some(wit)
+    }
+
+    /// Whether a range test against a range of `t` (a class or module
+    /// type) compares a value of `t`'s class whatever the test's site
+    /// (#1601): a range test is a run-time cast of the subject to `t`
+    /// before `<=>(other: t)`, exact only where a test of a value of any
+    /// type (`Object`) against `t` tells exactly, the question
+    /// `Checker::check_testable` reports from (`untestable`: no type
+    /// arguments the run time does not see, no promise of `Shareable`, no
+    /// conditional extension's module). A type parameter is not exact.
+    pub fn compares_exactly(&self, t: &Type) -> bool {
+        self.untestable(&self.object(), t, false, &[]).is_none()
     }
 
     /// What a run-time range test compares a value with before it sends a

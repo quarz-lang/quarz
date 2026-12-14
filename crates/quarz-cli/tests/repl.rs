@@ -162,7 +162,10 @@ fn an_extension_letting_nil_meet_an_earlier_range_bound_is_refused() {
         let out = session(earlier, &[]);
         assert!(refused(&out), "{earlier:?}: {out:?}");
     }
-    // A range pattern's bound (3).
+    // A range pattern's bound (3): its bound is a constant, so `M` is
+    // `Shareable`, and a range of a module promising `Shareable` cannot be
+    // tested (#1601): the pattern is refused where it is written, before
+    // the extension.
     let out = session(
         &[
             "LIM = mk",
@@ -175,7 +178,13 @@ fn an_extension_letting_nil_meet_an_earlier_range_bound_is_refused() {
         ],
         &[],
     );
-    assert!(refused(&out), "{out:?}");
+    assert!(
+        out.iter().any(|l| l.starts_with("error:")
+            && l.contains(
+                "a range of M cannot be tested: whether a value of type Object is Shareable"
+            )),
+        "{out:?}"
+    );
     // Two earlier inputs (8): the first is named; both still run.
     let out = session(
         &[

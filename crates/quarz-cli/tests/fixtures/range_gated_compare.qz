@@ -17,13 +17,12 @@ extension G[T <: Int]
   include Comparable[G[T]]
   def <=>(other: G[T]) -> Int = @v <=> other.v
 end
+# (A range test of a `G[Int]` range is refused, #1601: a `G[String]`
+# passes its class test. The bounds are compared by `clamp`'s native and
+# `between?` instead.)
 r = G.new(1)..G.new(3)
-puts r.include?(G.new(2)), r.include?(G.new(5)), r.cover?(G.new(3)), r.cover?(G.new(0))
-puts (G.new(1)...G.new(3)).include?(G.new(3))
-case G.new(2)
-when G.new(1)..G.new(3) then puts "when: in"
-else puts "when: out"
-end
+puts G.new(2).between?(G.new(1), G.new(3)), G.new(5).between?(G.new(1), G.new(3))
+puts G.new(5).clamp(r).v, G.new(0).clamp(r).v, G.new(2).clamp(r).v
 
 # A scoped extension's conformance, where it is active: the range made
 # there carries values whose `<=>` is the extension's witness.

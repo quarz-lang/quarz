@@ -1184,12 +1184,12 @@ fn an_extensions_include_dispatches_alike_with_a_warm_cache() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// #1413's open approximation, pinned until #1601: a range test tests the
-/// value's class against `RtWorld::compares_with`, which cannot see a
-/// generic class's type arguments. Another instantiation of the bound's
-/// class passes, and the bound's `<=>` gets it: here `Box[Ver]#<=>` hands
-/// a `Wd` to `Ver#<=>`, a violated fact. When #1601 is fixed this cell
-/// flips (refused, or "not covered").
+/// #1413's approximation, fixed by #1601: a range test tests the value's
+/// class against `RtWorld::compares_with`, which cannot see a generic
+/// class's type arguments, so another instantiation of the bound's class
+/// would pass and the bound's `<=>` get it (`Box[Ver]#<=>` handing a `Wd`
+/// to `Ver#<=>`). A range typed with such an element is refused a range
+/// test at compile time.
 #[test]
 fn a_range_test_passes_another_instantiation_of_a_generic_class_1601() {
     let src = "class Box[T <: Comparable[T]]\n  include Comparable[Box[T]]\n  @v: T\n  def initialize(v: T)\n    @v = v\n  end\n  def v -> T = @v\n  def <=>(other: Box[T]) -> Int = @v <=> other.v\nend\n\
@@ -1199,17 +1199,30 @@ r = Box[Ver].new(Ver.new(1))..Box[Ver].new(Ver.new(5))\n\
 p r === Box[Ver].new(Ver.new(3))\n\
 o: Object = Box[Wd].new(Wd.new(\"x\"))\n\
 p r === o\n";
-    let (_, out, err) = run_with_env("generic_range_1601", src, &[]);
-    assert_eq!(out, "true\n");
-    assert!(err.contains("FieldGet of Ver on a Wd"), "{err}");
+    let (code, out, err) = run_with_env("generic_range_1601", src, &[]);
+    assert_ne!(code, 0, "{out}");
+    assert_eq!(out, "");
+    assert_eq!(
+        err.matches(
+            "a range of Box[Ver] cannot be tested: a value of its class need not be a Box[Ver]"
+        )
+        .count(),
+        2,
+        "{err}"
+    );
     // The same through a conditional extension's `Comparable` (its entry
-    // assumes the bound): a `G[String]` reaches `G[Int]`'s `<=>`.
+    // assumes the bound): a `G[String]` would reach `G[Int]`'s `<=>`.
     let src = "class G[T]\n  @v: T\n  def initialize(@v: T)\n  end\n  def v -> T = @v\nend\n\
 extension G[T <: Int]\n  include Comparable[G[T]]\n  def <=>(other: G[T]) -> Int = (@v + 0) <=> (other.v + 0)\nend\n\
 r = G.new(1)..G.new(3)\np r.include?(G.new(2))\no: Object = G.new(\"x\")\np r === o\n";
-    let (_, out, err) = run_with_env("conditional_range_1601", src, &[]);
-    assert_eq!(out, "true\n");
-    assert!(err.contains("BinOp Int#+ on another value"), "{err}");
+    let (code, out, err) = run_with_env("conditional_range_1601", src, &[]);
+    assert_ne!(code, 0, "{out}");
+    assert_eq!(out, "");
+    assert_eq!(
+        err.matches("a range of G[Int] cannot be tested").count(),
+        2,
+        "{err}"
+    );
 }
 
 /// #1413's route C6: `Test::Assertions#assert_includes` with a range

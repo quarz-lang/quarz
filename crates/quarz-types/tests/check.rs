@@ -13033,10 +13033,12 @@ fn a_range_bound_is_typed_without_nil() {
         assert_eq!(errs.len(), 1, "{src:?}: {errs:?}");
         assert!(errs[0].contains(refused), "{src:?}: {errs:?}");
     }
-    // Ways to handle `nil` first, as the error says.
-    ok("def f[T <: Comparable[T]](a: T?, x: T) -> Bool\n  return false if a.nil?\n  (a..).include?(x)\nend\n");
-    ok("def f[T <: Comparable[T]](a: T?, x: T) -> Bool\n  if a\n    (a..x).include?(x)\n  else\n    false\n  end\nend\n");
-    ok("def f[T <: Comparable[T]](a: T?, x: T) -> Bool\n  case a\n  in nil then false\n  else (a..x).include?(x)\n  end\nend\n");
+    // Ways to handle `nil` first, as the error says. (A range of a type
+    // parameter is made, not tested: a range test of one is refused,
+    // #1601.)
+    ok("def f[T <: Comparable[T]](a: T?, x: T) -> String\n  return \"\" if a.nil?\n  (a..).to_s\nend\n");
+    ok("def f[T <: Comparable[T]](a: T?, x: T) -> String\n  if a\n    (a..x).to_s\n  else\n    \"\"\n  end\nend\n");
+    ok("def f[T <: Comparable[T]](a: T?, x: T) -> String\n  case a\n  in nil then \"\"\n  else (a..x).to_s\n  end\nend\n");
     // A range pattern's bound (#1412: `in ..HI` with `HI = nil` matched
     // everything, and the arm's narrowing was wrong).
     let pattern = "a range pattern's bound may be `nil` here";
@@ -13173,10 +13175,13 @@ fn a_range_compares_its_bounds() {
         "data P = (x: Int)\nLO = P.new(1)\nHI = P.new(3)\ndef f(x: P) -> Bool\n  case x\n  in LO..HI then true\n  else false\n  end\nend\n",
         must,
     );
-    // Comparable ones: accepted.
-    ok(&format!(
-        "{g}r = G.new(1)..G.new(3)\np r.include?(G.new(2))\n"
-    ));
+    // Comparable ones: accepted. (Made, not tested: a `G[Int]` range is
+    // refused a range test, a `G[String]` passing its class test, #1601.)
+    ok(&format!("{g}r = G.new(1)..G.new(3)\np r.to_s\n"));
+    err(
+        &format!("{g}r = G.new(1)..G.new(3)\np r.include?(G.new(2))\n"),
+        "a range of G[Int] cannot be tested: a value of its class need not be a G[Int]",
+    );
     ok("p (\"a\"..\"c\").include?(\"b\")\n");
     // A missing bound is no value to compare: endless, beginless, a
     // nil-able bound.

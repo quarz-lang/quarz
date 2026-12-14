@@ -12,8 +12,9 @@
 # Axes: the route (C1 `include?`, C2 `===`, C3/C4 `Enumerable#include?`/
 # `member?` on a range, C5 `Object#===`, C7 `when`, C8 `in`; C6
 # `assert_includes` is in tests/run.rs, as std's `Test` needs its `static`
-# statements, which this harness does not run); the bound (a user class, a
-# generic class `Comparable` by a conditional extension, a class
+# statements, which this harness does not run); the bound (a user class (a
+# generic class `Comparable` by a conditional extension is refused a
+# range test, #1601: tests/run.rs), a class
 # `Comparable` with a module it includes (`Comparable[Ranked]`: any value of
 # the module is taken), a class `Comparable` with a union (any member's
 # value is taken), a built-in number
@@ -39,20 +40,6 @@ class Mine
   include Comparable[Int]
   def initialize; end
   override def <=>(other: Int) -> Int = -1
-end
-
-# `Comparable` only by a conditional extension: its entry counts the
-# extension's include with the bound assumed.
-class G[T]
-  @v: T
-  def initialize(@v: T)
-  end
-  def v -> T = @v
-end
-
-extension G[T <: Int]
-  include Comparable[G[T]]
-  def <=>(other: G[T]) -> Int = @v <=> other.v
 end
 
 module Ranked
@@ -165,9 +152,6 @@ vr = [Ver.new(1)]..[Ver.new(5)]
 vp: Object = vr
 puts "Array Ver #{vr === [Ver.new(3)]} #{vp === ["x"]} #{vp === [Ver.new(9)]}"
 puts "numbers #{(1..5).include?(3.5)} #{(1.0..2.0) === 1} #{("a".."c") === :b} #{(1..5) === Mine.new}"
-gr = G.new(1)..G.new(3)
-gp: Object = gr
-puts "conditional #{gr.include?(G.new(2))} #{gr === G.new(5)} #{gp === x} #{gp === v3}"
 big: Object = 5.to_integer
 ir = 1.to_integer..10.to_integer
 puts "Integer #{(1..10) === big} #{(1.5..10.5) === big} #{ir === 5} #{ir === 5.5} #{ir === x}"

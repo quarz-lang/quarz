@@ -72,6 +72,10 @@ impl Checker {
                     return value_ty;
                 }
                 self.check_range_bound(&t, pattern.span);
+                // (A range test: its bound's `<=>` takes the subject, judged
+                // whatever the subject is, #1601.)
+                let range = Type::Class(self.world.builtin.range, vec![t.clone()]);
+                self.range_test(&range, pattern.span);
                 if Self::undecided(&value_ty) {
                     return value_ty;
                 }
