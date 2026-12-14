@@ -17,6 +17,7 @@ mod capture;
 pub use capture::call_sites;
 mod cha;
 mod copyprop;
+pub use copyprop::copyprop_rounds;
 mod demote;
 mod devirt;
 mod func;
@@ -2069,11 +2070,8 @@ pub fn lower_checked_with(mut lw: Lowerer, checked: &Checked, files: &[SourceFil
     check(&functions, verify::Stage::Demote);
     sroa::scalar_replace(&mut functions, &delta.world.methods, &delta.world.classes);
     check(&functions, verify::Stage::Sroa);
-    let before = verify::enabled().then(|| functions.clone());
+    // (Each round checked against its input, `verify::copyprop_round`.)
     copyprop::propagate_copies(&mut functions);
-    if let Some(before) = before {
-        verify::check_copyprop(&before, &functions);
-    }
     check(&functions, verify::Stage::Copyprop);
     release::drop_unobserved(&mut functions, &delta.world.methods, &delta.world.builtin);
     check(&functions, verify::Stage::Release);

@@ -19,26 +19,68 @@ use rustc_hash::FxHashSet as HashSet;
 
 use quarz_ir::*;
 
-use crate::sroa::{defs_at, reaching, Holds, Site};
+use crate::sroa::{defs_at, reaching, Holds, Reaching, Site};
 
+/// With the QIR verifier on (`verify::enabled`), each round is checked
+/// against the function it was given (`verify::check_copyprop_round`).
 pub fn propagate_copies(functions: &mut [Function]) {
-    for f in functions.iter_mut() {
-        // Moves chain (`Move 45 <- 41; Move 46 <- 45`); each round
-        // shortens the chains by one. A later round looks only at the
-        // copies of registers the previous one changed: for the others,
-        // the writes and reads it judges by are as they were.
-        let mut changed = None;
-        for _ in 0..6 {
-            match propagate_in(f, changed.as_ref()) {
-                Some(regs) => changed = Some(regs),
-                None => break,
+    let verify = crate::verify::enabled();
+    for (id, f) in functions.iter_mut().enumerate() {
+        rounds_in(f, verify, &mut |old, new, deleted, round| {
+            crate::verify::check_copyprop_round(id as u32, round, old, new, deleted)
+        });
+    }
+}
+
+/// The rounds `propagate_copies` makes of `f`, for tests: each round's
+/// input and the sites of it the round deleted, and the function after
+/// the last.
+pub fn copyprop_rounds(f: &Function) -> (Vec<(Function, Vec<Site>)>, Function) {
+    let mut f = f.clone();
+    let mut out = Vec::new();
+    rounds_in(&mut f, true, &mut |old, _, deleted, _| {
+        out.push((old.clone(), deleted.to_vec()))
+    });
+    (out, f)
+}
+
+/// The rounds over `f`. With `keep`, each round that deletes something
+/// is shown (its input, `f` after it, the sites it deleted, its number);
+/// without it, no function is copied.
+fn rounds_in(
+    f: &mut Function,
+    keep: bool,
+    seen: &mut dyn FnMut(&Function, &Function, &[Site], usize),
+) {
+    // Moves chain (`Move 45 <- 41; Move 46 <- 45`); each round
+    // shortens the chains by one. A later round looks only at the
+    // copies of registers the previous one changed: for the others,
+    // the writes and reads it judges by are as they were.
+    let mut changed = None;
+    for round in 0..6 {
+        match propagate_in(f, changed.as_ref(), keep) {
+            Some(r) => {
+                if let Some(old) = &r.before {
+                    seen(old, f, &r.deleted, round);
+                }
+                changed = Some(r.changed);
             }
+            None => break,
         }
     }
 }
 
+/// What a round did: the registers whose writes or reads it changed
+/// (the copies removed and their sources), the sites it deleted (in
+/// order), and the function it was given, when kept.
+struct Round {
+    changed: HashSet<Reg>,
+    deleted: Vec<Site>,
+    before: Option<Function>,
+}
+
 /// Whether reading register `r` in `inst` consumes or changes it.
-fn consumes(inst: &Inst, r: Reg) -> bool {
+pub(crate) fn consumes(inst: &Inst, r: Reg) -> bool {
     match inst {
         Inst::OwnedCall {
             recv: VarLoc::Reg(q),
@@ -52,10 +94,25 @@ fn consumes(inst: &Inst, r: Reg) -> bool {
     }
 }
 
-/// One round, over the copies of registers in `only` (all at first).
-/// The registers whose writes or reads it changed (the copies removed
-/// and their sources), or `None` when it changed nothing.
-fn propagate_in(f: &mut Function, only: Option<&HashSet<Reg>>) -> Option<HashSet<Reg>> {
+/// Whether a `Release` of a copy of `src` at `at` may release `src`
+/// instead: the copy is all that reads `src` (the variable a loop
+/// element goes into, say), and nothing reads `src` after it (in a loop
+/// around both, the copy is made again from it). Asked by the pass and
+/// by the verifier (`verify::copyprop_round`).
+pub(crate) fn releases_only_src(
+    reach: &Reaching,
+    live: &mut quarz_ir::live::RegLive,
+    src: Reg,
+    at: Site,
+) -> bool {
+    reach.uses[src as usize].len() == 1
+        && reach.term_uses[src as usize].is_empty()
+        && !live.live_before(at.0, at.1 + 1, src)
+}
+
+/// One round, over the copies of registers in `only` (all at first),
+/// keeping its input with `keep`; `None` when it changed nothing.
+fn propagate_in(f: &mut Function, only: Option<&HashSet<Reg>>, keep: bool) -> Option<Round> {
     let moves: Vec<(Site, Reg, Reg)> = f
         .blocks
         .iter()
@@ -75,7 +132,6 @@ fn propagate_in(f: &mut Function, only: Option<&HashSet<Reg>>) -> Option<HashSet
         return None;
     }
     let reach = reaching(f);
-    let (uses, term_uses) = (&reach.uses, &reach.term_uses);
     let mut delete: HashSet<Site> = HashSet::default();
     // (site, dst, src): redirect the reads of `dst` at `site` to `src`.
     let mut redirect: Vec<(Site, Reg, Reg)> = Vec::new();
@@ -110,15 +166,11 @@ fn propagate_in(f: &mut Function, only: Option<&HashSet<Reg>>) -> Option<HashSet
         for (ubi, uii) in dst_reads {
             let here = defs_at(&reach, ubi, uii, dst);
             let inst = &f.blocks[ubi].insts[uii];
-            // A `Release` of the copy may release the source instead when
-            // the copy is all that reads the source (the variable a loop
-            // element goes into, say) and nothing reads the source after
-            // it: in a loop around both, the copy is made again from it.
+            // A `Release` of the copy may release the source instead
+            // (`releases_only_src`).
             let is_release = matches!(inst, Inst::Release { .. });
-            let releases_only_src = is_release
-                && uses[src as usize].len() == 1
-                && term_uses[src as usize].is_empty()
-                && !live.live_before(ubi, uii + 1, src);
+            let releases_only_src =
+                is_release && releases_only_src(&reach, &mut live, src, (ubi, uii));
             if here.len() != 1
                 || (consumes(inst, dst) && !is_release)
                 || defs_at(&reach, ubi, uii, src) != src_defs
@@ -176,6 +228,7 @@ fn propagate_in(f: &mut Function, only: Option<&HashSet<Reg>>) -> Option<HashSet
     if delete.is_empty() {
         return None;
     }
+    let before = keep.then(|| f.clone());
     for ((bi, ii), dst, src) in redirect {
         f.blocks[bi].insts[ii].map_uses(&mut |r| if r == dst { src } else { r });
     }
@@ -196,5 +249,11 @@ fn propagate_in(f: &mut Function, only: Option<&HashSet<Reg>>) -> Option<HashSet
         }
     }
     removed.extend(sources);
-    Some(removed)
+    let mut deleted: Vec<Site> = delete.into_iter().collect();
+    deleted.sort_unstable();
+    Some(Round {
+        changed: removed,
+        deleted,
+        before,
+    })
 }
