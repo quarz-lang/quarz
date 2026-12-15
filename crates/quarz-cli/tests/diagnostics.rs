@@ -4325,6 +4325,23 @@ fn an_extension_method_with_bounds_is_not_found_on_a_bare_receiver() {
         assert!(out.contains(want), "{cell}: {want}\n{out}");
         assert_eq!(out.matches("error:").count(), 1, "{cell}\n{out}");
     }
+    // No type is given to write where the class has another parameter or
+    // the bound mentions one (the user's choice).
+    let whole = [
+        (
+            "class P[A, B]\n  @b: B\n  def initialize(@b: B); end\n  def b -> B = @b\nend\nextension P[X, Y <: Int]\n  def k -> Int = b * 2\nend\ndef id[K](k: Type[K], x: K) -> K = x\nputs id(P, P.new(\"t\")).k\n",
+            "10:6: error: `k` requires Y to be Int, and the receiver's type `P` gives no argument for Y: a class written without arguments stands for every instantiation; give it its arguments\n",
+        ),
+        (
+            "module Outer\n  class N[T]\n    @x: T\n    def initialize(@x: T); end\n    def mv -> T = @x\n  end\nend\nextension Outer::N[T <: Comparable[T]]\n  def k -> Bool = mv < mv\nend\ndef id[K](k: Type[K], x: K) -> K = x\nputs id(Outer::N, Outer::N.new(3)).k\n",
+            "12:6: error: `k` requires T to be Comparable[T], and the receiver's type `Outer::N` gives no argument for T: a class written without arguments stands for every instantiation; give it its arguments\n",
+        ),
+    ];
+    for (src, want) in whole {
+        let out = common::diagnostics(src).join("\n") + "\n";
+        assert!(out.contains(want), "{src}: {want}\n{out}");
+        assert_eq!(out.matches("error:").count(), 1, "{src}\n{out}");
+    }
 }
 
 #[test]

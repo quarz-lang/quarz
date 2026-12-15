@@ -1790,10 +1790,15 @@ struct RequirementFault {
     /// The bound at the instantiation.
     bound: Type,
     /// Where the receiver's type gives no argument for the parameter (a
-    /// generic class written without arguments, #1856): the target with
-    /// the bound in the parameter's place, as the type to write
-    /// (`G[Int]`).
-    missing: Option<String>,
+    /// generic class written without arguments, #1856).
+    missing: Option<BareReceiver>,
+}
+
+/// A bare receiver of a `RequirementFault` (#1856): the class's name, and
+/// the type to write where one is determined (`G[Int]`).
+struct BareReceiver {
+    class: String,
+    example: Option<String>,
 }
 
 impl Checker {
@@ -20577,20 +20582,30 @@ impl Checker {
         };
         let ext = self.world.extensions[ext as usize].clone();
         let mut faults = Vec::new();
+        // (Whether the bounds hold for the class written without
+        // arguments: where they follow from the class's own, for every
+        // value of it, the one function the module side reads too,
+        // #1855. Asked once, for the first parameter with no argument.)
+        let mut bare_holds: Option<bool> = None;
         for tp in &ext.type_params {
             let Some(t) = subst.get(&tp.id).cloned() else {
                 // (No argument for a bounded parameter: the receiver's
                 // type is the class written without arguments, which
-                // stands for every instantiation, so the bound is not
-                // shown to hold, as #1849 reads a bare class, #1856.)
+                // stands for every instantiation, so the bound holds only
+                // where it follows from the class's own, as #1849 reads a
+                // bare class, #1856.)
                 if let Some(declared) = tp.bounds.first() {
-                    faults.push(RequirementFault {
-                        param: tp.name.clone(),
-                        declared: declared.clone(),
-                        found: Type::Nothing,
-                        bound: declared.clone(),
-                        missing: Some(self.bare_receiver_example(&ext, tp.id, declared)),
-                    });
+                    let holds = *bare_holds
+                        .get_or_insert_with(|| self.world.extension_bounds_hold(&ext, &[]));
+                    if !holds {
+                        faults.push(RequirementFault {
+                            param: tp.name.clone(),
+                            declared: declared.clone(),
+                            found: Type::Nothing,
+                            bound: declared.clone(),
+                            missing: Some(self.bare_receiver_example(&ext, tp.id, declared)),
+                        });
+                    }
                 }
                 continue;
             };
@@ -20615,30 +20630,42 @@ impl Checker {
         faults
     }
 
-    /// The type to write where a bare receiver gives no argument for
-    /// extension `ext`'s parameter `p` bounded by `bound`: the target with
-    /// the bound in that parameter's place and the class's own parameter
-    /// names elsewhere (`G[Int]`, `P[Int, B]`).
-    fn bare_receiver_example(&self, ext: &ExtensionInfo, p: TypeParamId, bound: &Type) -> String {
+    /// What to tell a bare receiver that gives no argument for extension
+    /// `ext`'s parameter `p` bounded by `bound`: the class's name, and a
+    /// type to write where one is determined, the target with the bound
+    /// in `p`'s place (`G[Int]`); none where the class has another
+    /// parameter or the bound mentions one (`Comparable[T]`), which only
+    /// the user can choose.
+    fn bare_receiver_example(
+        &self,
+        ext: &ExtensionInfo,
+        p: TypeParamId,
+        bound: &Type,
+    ) -> BareReceiver {
         let class = self.world.class(ext.target);
-        let args: Vec<String> = (class.type_params.iter().enumerate())
-            .map(|(i, own)| match ext.target_args.get(i) {
-                Some(Type::Param(q)) if *q == p => self.world.type_name(bound),
-                _ => own.name.clone(),
-            })
-            .collect();
-        format!("{}[{}]", class.name, args.join(", "))
+        let only_p = class.type_params.len() == 1
+            && matches!(ext.target_args.first(), Some(Type::Param(q)) if *q == p);
+        let example = (only_p && !bound.mentions_any_param())
+            .then(|| format!("{}[{}]", class.name, self.world.type_name(bound)));
+        BareReceiver {
+            class: class.name.clone(),
+            example,
+        }
     }
 
     /// "`m` requires T to be B (found F)", for one of
     /// `extension_requirement_faults`.
     fn requirement_text(&self, name: &str, fault: &RequirementFault) -> String {
-        if let Some(example) = &fault.missing {
-            let class = example.split('[').next().unwrap_or(example);
+        if let Some(bare) = &fault.missing {
+            let example = match &bare.example {
+                Some(t) => format!(" (as `{t}`)"),
+                None => String::new(),
+            };
             return format!(
-                "`{name}` requires {} to be {}, and the receiver's type `{class}` gives no argument for {}: a class written without arguments stands for every instantiation; give it its arguments (as `{example}`)",
+                "`{name}` requires {} to be {}, and the receiver's type `{}` gives no argument for {}: a class written without arguments stands for every instantiation; give it its arguments{example}",
                 fault.param,
                 self.world.type_name(&fault.declared),
+                bare.class,
                 fault.param
             );
         }
