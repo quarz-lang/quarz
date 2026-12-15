@@ -6702,6 +6702,22 @@ fn a_conditional_extension_holds_the_classes_it_reaches_1838() {
         ("module M\n  def hello(n: Int) -> String = \"M#hello\"\nend\nmodule M2\n  include M\nend\nclass G[T]\n  include M\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nextension G[T <: Int]\n  include M2\n  def hello(s: String) -> String = \"ext #{mv + 1}\"\nend\n", "`G` already conforms to `M` through its own `include`: a conditional extension cannot include it again (`M2` brings it)"),
         ("module X\n  abstract def name -> String\n  def greet -> String = \"hi #{name}\"\nend\nmodule M2\n  include X\n  def name -> String = \"M2\"\nend\nabstract class G[T]\n  include X\n  abstract def mv -> T\nend\nextension G[T <: Int]\n  include M2\nend\nclass GS[T] < G[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\n", "`GS` must implement `name` (abstract in `X`)"),
     ];
+    // After round two: a reached class's membership answers `<=` and
+    // `in M` where the type's arguments are inside the bounds; it is not
+    // a type a test can narrow to from outside them.
+    let whole: Vec<(&str, &str)> = whole
+        .into_iter()
+        .chain([
+            (
+                "module N\n  def hi -> String = \"N#hi\"\nend\nmodule M\n  include N\n  abstract def k -> Int\n  override def hi -> String = \"M#hi #{k + 1}\"\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nextension AG[T <: Int]\n  include M\n  def k -> Int = mv\nend\nclass AT[T] < AG[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\ndef f(x: Object) -> String\n  case x\n  in M then x.hi\n  else \"other\"\n  end\nend\n",
+                "`in` cannot check at run time that a value of type AT[T] is a M",
+            ),
+            (
+                "module N\n  def hi -> String = \"N#hi\"\nend\nmodule M\n  include N\n  abstract def k -> Int\n  override def hi -> String = \"M#hi #{k + 1}\"\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nextension AG[T <: Int]\n  include M\n  def k -> Int = mv\nend\nclass AT[T] < AG[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\ndef h[K <: M](c: Type[K]) -> Int = 1\nc: Type[Object] = AT[String]\nif c <= M\n  puts h(c)\nend\n",
+                "type argument AT[String] for `K` does not satisfy the bound M",
+            ),
+        ])
+        .collect();
     // Two includes of the extension bringing the same module: one error.
     let whole: Vec<(&str, &str)> = whole
         .into_iter()

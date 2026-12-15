@@ -15,6 +15,10 @@
 #   class's own: its own `N#hi` runs);
 # - the target's own include where the extension declares no method of
 #   the module (T2): the class's own module runs.
+# - after round two: `case` with `in M` on `AT[Int] | String`, `in AT`
+#   then `in M` on an `M`; a class object compared with the module (`<=`
+#   answers from the run-time table, `true` for `AT[String]` too, which
+#   types nothing: `c` is not narrowed, the diagnostics test);
 # Skipped: another cog and two files (tests/cogs.rs and the diagnostics
 # test), the REPL (tests/repl.rs).
 module N
@@ -95,3 +99,20 @@ extension TG[T <: Int]
 end
 def h(x: P) -> String = x.hello
 puts h(TG.new(1)), h(TG.new("s"))
+
+# `case` and class objects (after round two).
+def cs(x: AT[Int] | String) -> String
+  case x
+  in M then x.hi
+  in String then "s"
+  end
+end
+def cm(x: M) -> String
+  case x
+  in AT then "at #{x.k}"
+  in M then "m"
+  end
+end
+def le[K](c: Type[K]) -> Bool = c <= M
+puts cs(AT.new(1)), cs("t"), cm(AT.new(3))
+puts le(AT[String]), le(AT[Int]), le(AS)
