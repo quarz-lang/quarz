@@ -20,9 +20,15 @@ end
 n: Span[Int]? = nil
 n ||= Span.new
 puts "or-assign #{n.v}"
-k: Span[Int]? = Span[Int].new
+k: Span[Int] | Int = 1
 k &&= Span.new
-puts "and-assign #{k.nil?}"
+puts "and-assign #{k.is_a?(Int)}"
+a: Span[Int]? = nil
+[1].each do |i|
+  a = nil
+  a ||= Span.new
+end
+puts "block #{a.nil?}"
 puts "field #{Hold.new.s.nil?}"
 m: () -> Span[Int] = -> { Span.new }
 puts "lambda #{m.call.v}"

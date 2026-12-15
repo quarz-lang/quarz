@@ -12639,14 +12639,16 @@ fn a_construction_takes_the_expected_types_arguments_for_its_bounds() {
     // target's declared type, as `=`'s is, not as its narrowed value; a
     // lambda's last expression as its result, declared or expected, as a
     // block's body is. A local, an immutable field in `initialize`, a
-    // block's captured local; a lambda bound to a typed local and passed
-    // as an argument.
+    // block's captured local narrowed to `Nil` in the block; a lambda
+    // bound to a typed local and passed as an argument. (Each refused on
+    // main; `&&=` on a value already narrowed to the class, and a
+    // captured local the block widens, were accepted already.)
     let sp = "class Span[T <: Shareable]\n  @v: Int = 0\nend\n";
     for cell in [
         "n: Span[Int]? = nil\nn ||= Span.new",
-        "n: Span[Int]? = Span[Int].new\nn &&= Span.new",
+        "n: Span[Int] | Int = 1\nn &&= Span.new",
         "class Hold\n  @s: Span[Int]?\n  def initialize\n    @s = nil\n    @s ||= Span.new\n  end\nend",
-        "a: Span[Int]? = nil\n[1].each { |i| a ||= Span.new }",
+        "a: Span[Int]? = nil\n[1].each do |i|\n  a = nil\n  a ||= Span.new\nend",
         "m: () -> Span[Int] = -> { Span.new }",
         "def g2(f: () -> Span[Int]) -> Int = 1\np g2(-> { Span.new })",
         "m: (Int) -> (Span[Int] | Nil) = ->(i: Int) { i > 0 ? Span.new : nil }",
