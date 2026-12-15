@@ -4295,6 +4295,40 @@ fn a_bare_generic_class_does_not_conform_statically_through_a_bound() {
     }
 }
 
+/// #1862 (decided 2026-12-15, O1): a value typed as a generic class
+/// written without arguments (`g = id(G, G.new("s"))`) is no instantiation
+/// (`World::bare_args_compatible`): the five forms that faulted at run time
+/// (an argument, an array's element pushed and read, an array assigned, a
+/// list's element, a block's result), the seven of #1859's review (an
+/// annotated local, a result, a lambda's parameter, a field, the
+/// instantiation written for `K`, a bounded parameter, a type argument
+/// meeting a bound), and the class object written bare for an
+/// instantiation's. One error each, at the place the value goes. The
+/// accepted cells are fixture `bare_class_instantiation_1862.qz`.
+#[test]
+fn a_value_typed_as_a_bare_class_is_no_instantiation_1862() {
+    let pre = "class G[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\ndef id[K](k: Type[K], x: K) -> K = x\ndef only[K](k: Type[K]) -> Array[K] = []\ndef first[K](k: Type[K], xs: Array[K]) -> K = xs[0]\ndef mk[K](k: Type[K], &b: () -> K) -> K = b.call\ndef hi(x: G[Int]) -> Int = x.mv * 2\ng = id(G, G.new(\"s\"))\n";
+    for (cell, want) in [
+        ("puts hi(g)\n", "12:9: error: argument `x` of hi(x: G[Int]) -> Int expects G[Int] but found G"),
+        ("xs = only(G)\nxs = xs.push(G.new(\"s\"))\nputs hi(xs[0])\n", "14:9: error: argument `x` of hi(x: G[Int]) -> Int expects G[Int] but found G"),
+        ("xs = only(G)\nxs = xs.push(G.new(\"s\"))\nys: Array[G[Int]] = xs\nputs ys[0].mv\n", "14:21: error: cannot assign Array[G] to `ys` of type Array[G[Int]]"),
+        ("puts hi(first(G, [G.new(\"s\")]))\n", "12:9: error: argument `x` of hi(x: G[Int]) -> Int expects G[Int] but found G"),
+        ("puts hi(mk(G) { G.new(\"s\") })\n", "12:9: error: argument `x` of hi(x: G[Int]) -> Int expects G[Int] but found G"),
+        ("h: G[Int] = g\nputs h.mv\n", "12:13: error: cannot assign G to `h` of type G[Int]"),
+        ("def r -> G[Int] = id(G, G.new(\"s\"))\n", "12:19: error: method `r` returns G[Int] but its body has type G"),
+        ("f = ->(x: G[Int]) { x.mv * 2 }\nputs f.call(g)\n", "13:13: error: expected G[Int] but found G"),
+        ("class Hold\n  @h: G[Int]\n  def initialize(@h: G[Int]); end\nend\nHold.new(g)\n", "16:10: error: argument `h` of initialize(h: G[Int]) -> Void expects G[Int] but found G"),
+        ("puts id(G[Int], g).mv * 2\n", "12:17: error: argument `x` of id(k: Type[K], x: K) -> K expects G[Int] but found G"),
+        ("def hb[U <: Int](x: G[U]) -> Int = x.mv * 2\nputs hb(g)\n", "13:9: error: argument `x` of hb(x: G[U]) -> Int expects G[?2] but found G"),
+        ("def nd[Y <: G[Int]](y: Y) -> Int = 1\nputs nd(g)\n", "13:6: error: type argument G for `Y` does not satisfy the bound G[Int]"),
+        ("def ty(t: Type[G[Int]]) -> String = t.name\nputs ty(G)\n", "13:9: error: argument `t` of ty(t: Type[G[Int]]) -> String expects Type[G[Int]] but found Type[G]"),
+    ] {
+        let out = common::diagnostics(&format!("{pre}{cell}")).join("\n");
+        assert!(out.contains(want), "{cell}: {want}\n{out}");
+        assert_eq!(out.matches("error:").count(), 1, "{cell}\n{out}");
+    }
+}
+
 /// #1856 (decided 2026-12-15, option 1): a method of an extension with
 /// bounds is not found on a value whose type gives no argument for a
 /// bounded parameter: the class written without arguments stands for every

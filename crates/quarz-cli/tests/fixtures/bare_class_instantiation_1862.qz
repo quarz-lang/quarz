@@ -1,0 +1,50 @@
+# #1862 (decided 2026-12-15, O1): a generic class written without
+# arguments, as a type parameter inferred from a class object, stands for
+# some instantiation. An instantiation is one of it; it is none of the
+# instantiations (the refused cells: tests/diagnostics.rs
+# `a_value_typed_as_a_bare_class_is_no_instantiation_1862`). Accepted
+# here, each with what runs derived from the rules: the bare value and
+# `only(G)` themselves, `G[Int]` as `K` = `G`, the payload-free variant at
+# every argument (its own rule) and narrowed by a pattern, a class object
+# written with its arguments, and the instantiation written for `K`.
+# Skipped: a written `Type[G]` (refused as an annotation; reached through
+# inference only, quarz-types `what_leaves_a_class_methods_call_meets_the_class_bounds`).
+class G[T]
+  @x: T
+  def initialize(@x: T); end
+  def mv -> T = @x
+end
+enum Opt[T]
+  variant Some(v: T)
+  variant None
+  def or(d: T) -> T
+    case self
+    in Some(v:) then v
+    else d
+    end
+  end
+end
+def id[K](k: Type[K], x: K) -> K = x
+def only[K](k: Type[K]) -> Array[K] = []
+def ty(t: Type[G[Int]]) -> String = t.name
+def hi(x: G[Int]) -> Int = x.mv * 2
+g = id(G, G.new("s"))
+puts g.class.name
+puts id(G, G.new(3)).class.name
+xs = only(G)
+xs = xs.push(G.new(1))
+puts xs.size
+o: Opt[Int] = Opt::None
+p o.or(3)
+s: Opt[String] = Opt::None
+p s.or("d")
+def g3(n: Int) -> Int
+  q: Opt[Int] = Opt::None
+  case q
+  in Opt::Some(v) then v + 1
+  in Opt::None then n
+  end
+end
+puts g3(4)
+puts ty(G[Int])
+puts hi(id(G[Int], G.new(5)))

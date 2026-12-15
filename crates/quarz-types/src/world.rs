@@ -7594,9 +7594,24 @@ impl World {
         )
     }
 
+    /// Class arguments of different lengths, one side a generic class
+    /// written without arguments (#1862, decided 2026-12-15, O1): an
+    /// instantiation is a subtype of the bare class (`G[A] <: G`), which
+    /// stands for "some `G`"; the bare class is a subtype of no
+    /// instantiation, since a value typed bare `G` (a type parameter
+    /// inferred from `Type[K]` given `G`) may hold any `G`. The first half
+    /// stays: a pattern's variant narrowing, a variant receiver's binding,
+    /// a written `Type[Span]`, and `id(G, G.new(1))` itself rest on it
+    /// (the count on #1862). The payload-free variant's own rule is
+    /// `variant_as_enum`, before this. `Checker::coerce` asks the same.
+    pub fn bare_args_compatible(sub_args: &[Type], sup_args: &[Type]) -> bool {
+        debug_assert!(sub_args.len() != sup_args.len());
+        sup_args.is_empty()
+    }
+
     fn args_compatible(&self, class: ClassId, sub_args: &[Type], sup_args: &[Type]) -> bool {
         if sub_args.len() != sup_args.len() {
-            return sub_args.is_empty() || sup_args.is_empty();
+            return Self::bare_args_compatible(sub_args, sup_args);
         }
         let params = &self.class(class).type_params;
         sub_args
