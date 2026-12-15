@@ -2407,7 +2407,12 @@ impl<'ast> Declarer<'ast> {
     ///   unconditional extension of such a class. (A conditional one is
     ///   that extension's own check; the target's side and above it are
     ///   the target's.) A class whose superclass is reported under the
-    ///   same extension is not reported again.
+    ///   same extension is not reported again. Where the extension is
+    ///   appended (a scoped one, a library's extension of another cog's
+    ///   class: not in `World::walked_extensions`), its modules come after
+    ///   the class's own includes, which stand in front of them, and only
+    ///   an appended unconditional extension's conformance counts (#1864,
+    ///   decided 2026-12-15, option 1; `reinclude_fault_in`).
     ///
     /// The run-time table is global, so the check runs from both sides
     /// (as `check_shareable_extensions`): here for the classes declared
@@ -2439,7 +2444,9 @@ impl<'ast> Declarer<'ast> {
         let below: Vec<ClassId> = (self.world.classes.iter())
             .map(|c| c.id)
             .filter(|&c| {
-                c != target && !self.pending_ids.contains(&c) && self.reaches_below(ext, c)
+                c != target
+                    && !self.pending_ids.contains(&c)
+                    && self.world.reached_by_assumption(ext, c)
             })
             .collect();
         for c in below {
@@ -2462,7 +2469,7 @@ impl<'ast> Declarer<'ast> {
             .map(|e| (e.id, e.includes.clone()))
             .collect();
         for (ext, includes) in exts {
-            if !self.reaches_below(ext, id) {
+            if !self.world.reached_by_assumption(ext, id) {
                 continue;
             }
             for t in includes.iter().rev() {
@@ -2508,7 +2515,7 @@ impl<'ast> Declarer<'ast> {
             let classes: Vec<ClassId> = (self.world.classes.iter())
                 .map(|c| c.id)
                 .filter(|&c| !self.pending_ids.contains(&c))
-                .filter(|&c| c == target || self.reaches_below(ext, c))
+                .filter(|&c| c == target || self.world.reached_by_assumption(ext, c))
                 .filter(|&c| {
                     let chain = self.world.superclass_chain(c);
                     changed.iter().any(|t| chain.contains(t))
@@ -2541,21 +2548,6 @@ impl<'ast> Declarer<'ast> {
         });
         let info = &self.world.extensions[ext as usize];
         site.unwrap_or((info.span, info.file))
-    }
-
-    /// Whether conditional extension `ext` reaches class `c` below its
-    /// target for the check (`World::reached_by_assumption`), as a
-    /// top-level one (`World::walked_extensions`): a scoped one, or a
-    /// library's extension of another cog's class, is not checked below
-    /// its target. That is #1340's existing exemption of such extensions
-    /// (`walked_extensions`), not widened here, and an approximation that
-    /// accepts more: their modules are appended after the class's own, so
-    /// the class's own include comes first, but where the class's other
-    /// conformance is appended too and the extension declares the method,
-    /// the extension's runs for a value outside its bounds (#1864, on main
-    /// alike).
-    fn reaches_below(&self, ext: ExtensionId, c: ClassId) -> bool {
-        !self.world.walked_extensions(&[ext]).is_empty() && self.world.reached_by_assumption(ext, c)
     }
 
     /// The conformance of the target of conditional extension `ext` that
@@ -2624,13 +2616,14 @@ impl<'ast> Declarer<'ast> {
         let between: Vec<ClassId> = (self.world.superclass_chain(c).into_iter())
             .take_while(|&k| k != target)
             .collect();
-        let found = self.reinclude_fault_in(ext, c, module, margs, &between)?;
+        let walked = !self.world.walked_extensions(&[ext]).is_empty();
+        let found = self.reinclude_fault_in(ext, c, module, margs, &between, walked)?;
         // (Reported at the superclass when it faults the same way.)
         if let Some(Type::Class(sc, _)) = &self.world.class(c).superclass {
             if *sc != target
                 && self.world.reached_by_assumption(ext, *sc)
                 && self
-                    .reinclude_fault_in(ext, *sc, module, margs, &between[1..])
+                    .reinclude_fault_in(ext, *sc, module, margs, &between[1..], walked)
                     .is_some()
             {
                 return None;
@@ -2639,6 +2632,17 @@ impl<'ast> Declarer<'ast> {
         Some(found)
     }
 
+    /// `reinclude_fault_below` for class `c`, with `between` the classes
+    /// from `c` up to the target (exclusive) and `walked` whether `ext` is
+    /// a top-level extension of the class's program
+    /// (`World::walked_extensions`). For a walked extension every other
+    /// conformance counts (#1838 (a)). For an appended one (a scoped
+    /// extension, a library's extension of another cog's class) only an
+    /// appended unconditional extension's does: the class's own includes
+    /// and its walked extensions' modules come before an appended
+    /// extension's in the class's row and stand in front of it, while
+    /// another appended extension's module comes among them (#1864,
+    /// decided 2026-12-15, option 1).
     fn reinclude_fault_in(
         &self,
         ext: ExtensionId,
@@ -2646,12 +2650,14 @@ impl<'ast> Declarer<'ast> {
         module: ClassId,
         margs: &[Type],
         between: &[ClassId],
+        walked: bool,
     ) -> Option<Conformance> {
         let elsewhere = |w: &World, src: Option<(ExtensionId, usize)>, m: ClassId| {
             if Self::is_marker(w, m) {
                 return false;
             }
             match src {
+                None if !walked => false,
                 None => between.iter().any(|&k| {
                     w.class(k).includes.iter().any(|t| {
                         matches!(t, Type::Class(i, _) if *i == m || w.ancestor_ids(*i).contains(&m))
@@ -2662,6 +2668,7 @@ impl<'ast> Declarer<'ast> {
                     k != ext
                         && between.contains(&info.target)
                         && w.extension_bounds_hold(info, &w.own_args(info.target))
+                        && (walked || w.walked_extensions(&[k]).is_empty())
                 }
             }
         };

@@ -565,6 +565,36 @@ fn a_later_subclass_is_held_to_an_earlier_conditional_extension_1838() {
     }
 }
 
+/// #1864 (decided 2026-12-15, option 1): scoped extensions entered in
+/// separate inputs, the conditional one first and the unconditional one
+/// of a class it reaches below its target after it (the third side), or
+/// the other way round: refused at the later input, as in one input
+/// (diagnostics `an_appended_conditional_extension_holds_the_classes_it_reaches_1864`).
+#[test]
+fn a_later_appended_extension_is_held_to_an_earlier_conditional_one_1864() {
+    let head = [
+        "module N; def hi -> String = \"N#hi\"; end",
+        "module M; include N; abstract def k -> Int; override def hi -> String = \"M#hi\"; end",
+        "abstract class AG[T]; abstract def mv -> T; end",
+        "class AT[T] < AG[T]; @x: T; def initialize(@x: T); end; def mv -> T = @x; end",
+    ];
+    let cond = "module S1; extension AG[T <: Int]; include M; def k -> Int = mv; end; end";
+    let plain = "module S2; extension AT[T]; include N; end; end";
+    let want = "`AT` already conforms to `N` through `extension AT` in `S2`: `extension AG` in `S1` cannot bring it (`M` brings it), as it reaches `AT` below its target";
+    for (first, second, at) in [
+        (cond, plain, "<repl>:1:37: error: "),
+        (plain, cond, "<repl>:1:22: error: "),
+    ] {
+        let mut inputs = head.to_vec();
+        inputs.push(first);
+        inputs.push(second);
+        let (out, _) = values(&inputs);
+        assert!(!out[4].contains("error"), "{out:?}");
+        assert!(out[5].contains(&format!("{at}{want}")), "{out:?}");
+        assert_eq!(out[5].matches(": error: ").count(), 1, "{out:?}");
+    }
+}
+
 /// A word over nothing entered at the prompt is refused, and one over a
 /// method the input's statement generates is accepted (#1257: an input
 /// flushes the kept "replaces nothing" errors after its statements ran).

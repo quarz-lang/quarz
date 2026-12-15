@@ -6822,6 +6822,37 @@ fn a_conditional_extension_holds_the_classes_it_reaches_1838() {
     }
 }
 
+/// #1864 (decided 2026-12-15, option 1): an appended conditional extension
+/// (here scoped; a library's extension of another cog's class is tests/cogs.rs
+/// `an_appended_conditional_extension_holds_the_classes_it_reaches_across_cogs_1864`)
+/// is held, below its target, to an appended unconditional extension's
+/// conformance: both in one scope module (the issue's reproducer, which
+/// faults on main), in two, of a class between, through a module that
+/// includes the other's; whatever the extension declares (only a
+/// requirement of its module, only another method, a class method), a
+/// generic enum's variant (main prints the extension's method for a
+/// `String` payload), and a class-side call through `Type[K]`. One error
+/// each, at the conditional extension. The accepted cells are the fixture
+/// `conditional_appended_extension_1864.qz`.
+#[test]
+fn an_appended_conditional_extension_holds_the_classes_it_reaches_1864() {
+    for (src, want) in [
+        ("module N\n  def hi -> String = \"N#hi\"\nend\nmodule M\n  include N\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nclass AT[T] < AG[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nmodule Scope\n  extension AG[T <: Int]\n    include M\n    def hi -> String = \"ext#hi #{mv + 1}\"\n  end\n  extension AT[T]\n    include N\n  end\nend\nusing Scope\ndef n(x: N) -> String = x.hi\nputs n(AT.new(1))\nputs n(AT.new(\"s\"))\n", "`AT` already conforms to `N` through `extension AT` in `Scope`: `extension AG` in `Scope` cannot bring it (`M` brings it), as it reaches `AT` below its target"),
+        ("module N\n  def hi -> String = \"N#hi\"\nend\nmodule M\n  include N\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nclass AT[T] < AG[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nmodule S1\n  extension AG[T <: Int]\n    include M\n    def hi -> String = \"ext#hi #{mv + 1}\"\n  end\nend\nmodule S2\n  extension AT[T]\n    include N\n  end\nend\nusing S2\ndef n(x: N) -> String = x.hi\nputs n(AT.new(1))\nputs n(AT.new(\"s\"))\n", "`AT` already conforms to `N` through `extension AT` in `S2`: `extension AG` in `S1` cannot bring it (`M` brings it), as it reaches `AT` below its target"),
+        ("module N\n  def hi -> String = \"N#hi\"\nend\nmodule M\n  include N\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nabstract class AM[T] < AG[T]\nend\nclass AT[T] < AM[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nmodule Scope\n  extension AG[T <: Int]\n    include M\n    def hi -> String = \"ext#hi #{mv + 1}\"\n  end\n  extension AM[T]\n    include N\n  end\nend\nusing Scope\ndef n(x: N) -> String = x.hi\nputs n(AT.new(1))\nputs n(AT.new(\"s\"))\n", "`AM` already conforms to `N` through `extension AM` in `Scope`: `extension AG` in `Scope` cannot bring it (`M` brings it), as it reaches `AM` below its target"),
+        ("module N\n  def hi -> String = \"N#hi\"\nend\nmodule M\n  include N\nend\nmodule N2\n  include N\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nclass AT[T] < AG[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nmodule Scope\n  extension AG[T <: Int]\n    include M\n    def hi -> String = \"ext#hi #{mv + 1}\"\n  end\n  extension AT[T]\n    include N2\n  end\nend\nusing Scope\ndef n(x: N) -> String = x.hi\nputs n(AT.new(1))\nputs n(AT.new(\"s\"))\n", "`AT` already conforms to `N` through `extension AT` in `Scope`: `extension AG` in `Scope` cannot bring it (`M` brings it), as it reaches `AT` below its target"),
+        ("module N\n  def hi -> String = \"N#hi\"\nend\nmodule M\n  include N\n  abstract def v -> Int\n  override def hi -> String = \"M#hi #{v}\"\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nclass AT[T] < AG[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nmodule Scope\n  extension AG[T <: Int]\n    include M\n    def v -> Int = mv + 1\n  end\n  extension AT[T]\n    include N\n  end\nend\nusing Scope\ndef n(x: N) -> String = x.hi\nputs n(AT.new(1))\nputs n(AT.new(\"s\"))\ndef m(x: M) -> String = x.hi\nputs m(AT.new(1))\n", "`AT` already conforms to `N` through `extension AT` in `Scope`: `extension AG` in `Scope` cannot bring it (`M` brings it), as it reaches `AT` below its target"),
+        ("module N\n  def hi -> String = \"N#hi\"\nend\nmodule M\n  include N\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nclass AT[T] < AG[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nmodule Scope\n  extension AG[T <: Int]\n    include M\n    def other -> String = \"ext#other #{mv + 1}\"\n  end\n  extension AT[T]\n    include N\n  end\nend\nusing Scope\ndef n(x: N) -> String = x.hi\nputs n(AT.new(1))\nputs n(AT.new(\"s\"))\n", "`AT` already conforms to `N` through `extension AT` in `Scope`: `extension AG` in `Scope` cannot bring it (`M` brings it), as it reaches `AT` below its target"),
+        ("module N\n  def self.tag -> String = \"N.tag\"\n  def hi -> String = \"N#hi\"\nend\nmodule M\n  include N\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nclass AT[T] < AG[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nmodule Scope\n  extension AG[T <: Int]\n    include M\n    def self.tag -> String = \"ext.tag\"\n  end\n  extension AT[T]\n    include N\n  end\nend\nusing Scope\ndef n(x: N) -> String = x.hi\nputs n(AT.new(1))\nputs n(AT.new(\"s\"))\nputs AT.tag\n", "`AT` already conforms to `N` through `extension AT` in `Scope`: `extension AG` in `Scope` cannot bring it (`M` brings it), as it reaches `AT` below its target"),
+        ("module N\n  def hi -> String = \"N#hi\"\nend\nmodule M\n  include N\nend\nenum Opt[T]\n  variant Som(v: T)\n  variant Non\nend\nmodule Scope\n  extension Opt[T <: Int]\n    include M\n    def hi -> String = \"ext#hi\"\n  end\n  extension Opt::Som[T]\n    include N\n  end\nend\nusing Scope\ndef n(x: N) -> String = x.hi\nputs n(Opt::Som.new(1))\nputs n(Opt::Som.new(\"s\"))\n", "`Opt::Som` already conforms to `N` through `extension Opt::Som` in `Scope`: `extension Opt` in `Scope` cannot bring it (`M` brings it), as it reaches `Opt::Som` below its target"),
+        ("module N\n  def self.tag -> String = \"N.tag\"\n  def hi -> String = \"N#hi\"\nend\nmodule M\n  include N\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nclass AT[T] < AG[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nmodule Scope\n  extension AG[T <: Int]\n    include M\n    def self.tag -> String = \"ext.tag\"\n  end\n  extension AT[T]\n    include N\n  end\nend\nusing Scope\ndef tag_of[K <: N](c: Type[K]) -> String = c.tag\nputs tag_of(AT[Int])\nputs tag_of(AT[String])\n", "`AT` already conforms to `N` through `extension AT` in `Scope`: `extension AG` in `Scope` cannot bring it (`M` brings it), as it reaches `AT` below its target"),
+    ] {
+        let out = common::diagnostics(src).join("\n");
+        assert!(out.contains(want), "{src}\n{out}");
+        assert_eq!(out.matches("error:").count(), 1, "{src}\n{out}");
+    }
+}
+
 /// #515: a run-time test of a module an extension with bounds brings is
 /// refused wherever the value may be of a class whose answer depends on
 /// type arguments the run time does not see: each written form, a call
