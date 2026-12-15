@@ -1,0 +1,162 @@
+# The type-parameter lookup's matrix (tmp/plan-param-lookup.md, section 6),
+# extended by each of its pull requests; expected output from the rules,
+# not from a run. Pull request 1 (rule L, points 2 and 3; #1651, #1829):
+# a parameter's methods are its bounds' (declared, narrowed, through a
+# parameter bound), each method once at the substitution of the bound
+# whose instantiation of the owner is below the others', ordered as every
+# value's class orders their owners (declared bounds as narrowed ones),
+# then `Object`'s.
+# Classes: `P[out T]` <- `Q[out T]` <- `R < Q[Int]`, `R` includes `M`
+# (which includes `M0`) and `N`. Each section has its own extensions, in
+# a module of its own, `using`-ed in the body of the method that calls.
+# Skipped here: the interpolation `"#{v}"` (rule I, pull request 2); a
+# `Self` bound (rule S, done by #1852: pull request 3's cells); a tuple or
+# procedure bound (pull request 4); `Type[Foo]` and `Int?` bounds (pinned
+# as today, in type_bound_lookup.qz). The refused cells (R1: two
+# extensions' own methods whose owners neither is below the other, on a
+# declared and a narrowed pair): quarz-types tests/check.rs
+# `a_parameters_lookup_reads_every_bound_in_one_order`.
+# Compiled by `--test build`.
+class P[out T]
+  def initialize; end
+end
+class Q[out T] < P[T]
+  def initialize; end
+end
+module M0
+end
+module M
+  include M0
+end
+module N
+end
+class R < Q[Int]
+  include M
+  include N
+  def initialize; end
+end
+
+# (a) A class bound, its extension: `Qext`.
+module SA
+  extension Q[T]
+    def to_s -> String = "Qext"
+  end
+end
+def fa[A <: Q[Int]](v: A) -> String
+  using SA
+  v.to_s
+end
+# (b) `Q[Int] & M`, the extension of `Q` only: `Qext`.
+def fb[A <: Q[Int] & M](v: A) -> String
+  using SA
+  v.to_s
+end
+puts "a #{fa(R.new)}", "b #{fb(R.new)}"
+
+# (c) `Q[Int] & M`, an extension of `M` only (#1829): `M`'s comes before
+# `Object`'s, which `Q`'s ancestors give: `Mext`, and its other method.
+module SC
+  extension M
+    def to_s -> String = "Mext"
+    def other -> String = "Mo"
+  end
+end
+def fc[A <: Q[Int] & M](v: A) -> String
+  using SC
+  "#{v.to_s} #{v.other}"
+end
+# (d) `M & N`, the extension of `N` only: `Next`.
+module SD
+  extension N
+    def to_s -> String = "Next"
+  end
+end
+def fd[A <: M & N](v: A) -> String
+  using SD
+  v.to_s
+end
+# (e) A chain `B <: A`, `A <: Q[Int] & M`: as `Q[Int] & M`, `Mext`.
+def fe[A <: Q[Int] & M, B <: A](v: B) -> String
+  using SC
+  v.to_s
+end
+puts "c #{fc(R.new)}", "d #{fd(R.new)}", "e #{fe[R, R](R.new)}"
+
+# (f) Narrowed: `A <: Q[Object]` by `is_a?(R)`, a conditional extension
+# met at `R`'s `Q[Int]` (#1651): `R`'s substitution, the more specific.
+module SF
+  extension Q[T <: Int]
+    def plus -> Int = 41
+  end
+end
+def ff[A <: Q[Object]](v: A) -> String
+  using SF
+  if v.is_a?(R)
+    "#{v.plus + 1}"
+  else
+    "no"
+  end
+end
+# (g) Narrowed: `A <: Q[Int]` by `is_a?(M)`, the extension of `M` only:
+# `Mext`.
+def fg[A <: Q[Int]](v: A) -> String
+  using SC
+  if v.is_a?(M)
+    v.to_s
+  else
+    "no"
+  end
+end
+puts "f #{ff(R.new)}", "g #{fg(R.new)}"
+
+# (h) Two extensions of unrelated owners whose methods differ in their
+# parameters: the more specific one, as for any receiver (no R1 tie).
+module SH
+  extension M
+    def hi(x: Int) -> String = "Mint"
+  end
+  extension N
+    def hi(x: Object) -> String = "Nobj"
+  end
+end
+def fh[A <: M & N](v: A) -> String
+  using SH
+  "#{v.hi(1)} #{v.hi("s")}"
+end
+# (i) An extension of `Object` and one of `M`: `M` is below `Object`, so
+# `M`'s, as on `R` itself.
+module SI
+  extension Object
+    def tag -> String = "Otag"
+  end
+  extension M
+    def tag -> String = "Mtag"
+  end
+end
+def fi[A <: M & N](v: A) -> String
+  using SI
+  "#{v.tag} #{R.new.tag}"
+end
+puts "h #{fh(R.new)}", "i #{fi(R.new)}"
+
+# (j) Call forms on `Q[Int] & M` with (c)'s extension: `&:`, `&.` on
+# `A?`, and `Object`'s `==`, always found.
+def fj[A <: Q[Int] & M](v: A, w: A?) -> String
+  using SC
+  "#{[v].map(&:other).join} #{w&.other} #{v == v}"
+end
+puts "j #{fj(R.new, R.new)}"
+
+# (k) An extension not active where the call is: the value's own `to_s`.
+module SK
+  extension N
+    def nk -> String = "Nk"
+  end
+end
+class R2 < Q[Int]
+  include N
+  def initialize; end
+  override def to_s -> String = "R2own"
+end
+def fk[A <: Q[Int] & N](v: A) -> String = v.to_s
+puts "k #{fk(R2.new)}"

@@ -7409,35 +7409,54 @@ impl World {
         }
     }
 
-    /// The instance side of type parameter `p`'s lookup: its class
-    /// bounds', down the closure of its parameter bounds (a narrowed `T`
-    /// has `T`'s methods too), then `Object`'s. Never a class object's
-    /// class side: that is `lookup_methods`' for a parameter read
-    /// `As(...)` alone, so that a parameter reached through a bound (a
-    /// narrowed one, `A & Type[Own]`) is not read as one again (#1691's
-    /// review, the two holes).
+    /// The instance side of type parameter `p`'s lookup (plan
+    /// param-lookup, rule L): the methods of the bounds of its closure
+    /// (`param_instance_bounds`: declared, narrowed, through a bound that
+    /// is a parameter), each method once; ordered by `most_derived_first`,
+    /// declared bounds as narrowed ones; then `Object`'s. Where several
+    /// bounds give one method, the substitution of the bound whose
+    /// instantiation of the method's owner is a subtype of the others' (a
+    /// narrowed `R < Q[Int]` over the declared `Q[Object]`, #1651); with
+    /// none below the rest, the first. A union bound (`Int?`, an alias
+    /// of `Int | String`) gives no method: an approximation toward
+    /// refusing (a method every member has is not found; plan
+    /// param-lookup, R3). Never a class object's class side:
+    /// that is `lookup_methods`' for a parameter read `As(...)` alone, so
+    /// that a parameter reached through a bound (a narrowed one, `A &
+    /// Type[Own]`) is not read as one again (#1691's review, the two
+    /// holes).
     fn lookup_param_instance(
         &self,
         p: TypeParamId,
         name: &str,
     ) -> Vec<(MethodId, HashMap<TypeParamId, Type>)> {
-        let mut out: Vec<(MethodId, HashMap<TypeParamId, Type>)> = Vec::new();
-        // (Each method once: a narrowed `T`'s class and `T` itself, or two
-        // bounds, share ancestors.)
+        // (Each method once, with the owner's instantiation it was found
+        // at: a narrowed `T`'s class and `T` itself, or two bounds, share
+        // ancestors.)
+        let mut at: Vec<(MethodId, HashMap<TypeParamId, Type>, Type)> = Vec::new();
         for b in self.param_instance_bounds(p) {
             if let Type::Class(bid, bargs) = &b {
                 let mut found = Vec::new();
-                self.lookup_instance_methods(*bid, bargs, name, &mut found);
-                for f in found {
-                    if !out.iter().any(|(m, _)| *m == f.0) {
-                        out.push(f);
+                self.lookup_instance_methods_at(*bid, bargs, name, &mut found);
+                for (m, subst, inst) in found {
+                    match at.iter_mut().find(|(k, _, _)| *k == m) {
+                        None => at.push((m, subst, inst)),
+                        Some(seen) => {
+                            if self.is_subtype(&inst, &seen.2) && !self.is_subtype(&seen.2, &inst) {
+                                (seen.1, seen.2) = (subst, inst);
+                            }
+                        }
                     }
                 }
             }
         }
-        if !out.is_empty() && self.narrowed_params.contains_key(&p) {
-            return self.most_derived_first(p, out);
-        }
+        let found: Vec<(MethodId, HashMap<TypeParamId, Type>)> =
+            at.into_iter().map(|(m, s, _)| (m, s)).collect();
+        let mut out = if found.is_empty() {
+            found
+        } else {
+            self.most_derived_first(p, found)
+        };
         // A value of any type is an object: `Object`'s methods, but once
         // (a class bound's ancestors have them already, and the same
         // method twice made a call ambiguous).
@@ -7451,8 +7470,9 @@ impl World {
         out
     }
 
-    /// A narrowed `T & C`'s methods, gathered from its bounds, ordered as
-    /// the class of every value that passes the test orders their owners
+    /// A type parameter's methods, gathered from its bounds (declared or
+    /// narrowed: `T & C`), ordered as the class of every value of it
+    /// orders their owners
     /// (overrides before what they override): a class before its
     /// ancestors, a module before a class that does not include it (a
     /// value's class includes the module below that class); owners neither
@@ -8034,6 +8054,21 @@ impl World {
         name: &str,
         out: &mut Vec<(MethodId, HashMap<TypeParamId, Type>)>,
     ) {
+        let mut at = Vec::new();
+        self.lookup_instance_methods_at(id, args, name, &mut at);
+        out.extend(at.into_iter().map(|(m, s, _)| (m, s)));
+    }
+
+    /// `lookup_instance_methods`, each method with the instantiation of
+    /// the ancestor it was found at (`R < Q[Int]`'s `Q[Int]` for a method
+    /// of `Q` or of an extension of it).
+    fn lookup_instance_methods_at(
+        &self,
+        id: ClassId,
+        args: &[Type],
+        name: &str,
+        out: &mut Vec<(MethodId, HashMap<TypeParamId, Type>, Type)>,
+    ) {
         let exts = self.active_extension_ids();
         for (anc, anc_args) in self.ancestors(id, args) {
             // Extensions on this ancestor take precedence over its own
@@ -8046,14 +8081,14 @@ impl World {
                 if let Some(ids) = ext.methods.get(name) {
                     let esubst = self.extension_subst(ext, &anc_args);
                     for m in ids.iter().filter(|m| !self.method(**m).singleton) {
-                        out.push((*m, esubst.clone()));
+                        out.push((*m, esubst.clone(), Type::Class(anc, anc_args.clone())));
                     }
                 }
             }
             if let Some(ids) = self.class(anc).methods.get(name) {
                 let subst = self.class_subst(anc, &anc_args);
                 for m in ids {
-                    out.push((*m, subst.clone()));
+                    out.push((*m, subst.clone(), Type::Class(anc, anc_args.clone())));
                 }
             }
         }

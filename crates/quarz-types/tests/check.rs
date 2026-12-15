@@ -10803,6 +10803,63 @@ fn type_bound_lookup_matrix() {
     }
 }
 
+#[test]
+fn a_parameters_lookup_reads_every_bound_in_one_order() {
+    // Rule L, points 2 and 3, of tmp/plan-param-lookup.md (#1651, #1829;
+    // R1 (a) decided 2026-12-14): on a type parameter, two extensions' own
+    // methods whose owners neither is a subtype of the other, as specific
+    // as each other, are ambiguous, for declared and narrowed bounds alike:
+    // the value's class may order the owners either way, and an
+    // extension's method is chosen statically. The accepted cells and the
+    // outputs: fixtures/param_lookup_matrix.qz.
+    let pre = "class P[out T]\n  def initialize; end\nend\nclass Q[out T] < P[T]\n  def initialize; end\nend\nmodule M\nend\nmodule N\nend\nclass R < Q[Int]\n  include M\n  include N\n  def initialize; end\nend\n";
+    let qm = "extension Q[T]\n  def to_s -> String = \"Qext\"\nend\nextension M\n  def to_s -> String = \"Mext\"\nend\n";
+    let mn = "extension M\n  def to_s -> String = \"Mext\"\nend\nextension N\n  def to_s -> String = \"Next\"\nend\n";
+    let ambiguous = |who: &str, bounds: &str| {
+        format!("the call of `to_s` is ambiguous: {who}, both active here, each define it with the same parameters; {bounds} put neither before the other: call it on a value typed as one of them")
+    };
+    // Declared bounds: `M & N`, `Q[Int] & M`.
+    err(
+        &format!("{pre}{mn}def f[A <: M & N](v: A) -> String = v.to_s"),
+        &ambiguous(
+            "the top-level extension of `M` and the top-level extension of `N`",
+            "`A`'s bounds `M` and `N`",
+        ),
+    );
+    err(
+        &format!("{pre}{qm}def f[A <: Q[Int] & M](v: A) -> String = v.to_s"),
+        &ambiguous(
+            "the top-level extension of `M` and the top-level extension of `Q`",
+            "`A`'s bounds `M` and `Q[Int]`",
+        ),
+    );
+    // The same pair by narrowing (`Mext` on main, where the declared
+    // `Q[Int] & M` gave `Qext`).
+    err(
+        &format!("{pre}{qm}def f[A <: Q[Int]](v: A) -> String\n  if v.is_a?(M)\n    v.to_s\n  else\n    \"no\"\n  end\nend"),
+        &ambiguous(
+            "the top-level extension of `M` and the top-level extension of `Q`",
+            "`A`'s narrowed bounds `M` and `Q[Int]`",
+        ),
+    );
+    // Both scoped: the `using` hint, then the bounds.
+    let errors = diagnostics(&format!("{pre}module S1\n  extension M\n    def to_s -> String = \"Mext\"\n  end\nend\nmodule S2\n  extension N\n    def to_s -> String = \"Next\"\n  end\nend\nusing S1\nusing S2\ndef f[A <: M & N](v: A) -> String = v.to_s"));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].contains("both active here, each define it with the same parameters; leave out one `using`; `A`'s bounds `M` and `N` put neither before the other"),
+        "{errors:?}"
+    );
+    // Accepted: one extension; plain methods of both modules (dispatched
+    // on the value's class); an extension of a module and one of
+    // `Object`, which every module is below; unequal parameters, the more
+    // specific; the class itself as receiver (its own order).
+    ok(&format!("{pre}extension M\n  def to_s -> String = \"Mext\"\nend\ndef f[A <: M & N](v: A) -> String = v.to_s"));
+    ok(&format!("{pre}module M2\n  def hi -> String = \"M2\"\nend\nmodule N2\n  def hi -> String = \"N2\"\nend\ndef f[A <: M2 & N2](v: A) -> String = v.hi"));
+    ok(&format!("{pre}extension Object\n  def tag -> String = \"O\"\nend\nextension M\n  def tag -> String = \"M\"\nend\ndef f[A <: M & N](v: A) -> String = v.tag"));
+    ok(&format!("{pre}extension M\n  def hi(x: Int) -> String = \"Mint\"\nend\nextension N\n  def hi(x: Object) -> String = \"Nobj\"\nend\ndef f[A <: M & N](v: A) -> String = v.hi(1)"));
+    ok(&format!("{pre}{mn}p R.new.to_s"));
+}
+
 /// #1674: one rule for the three run-time tables, `entries_clash`, matrix
 /// `bare_call_tables`. Each shape is checked as a call's table (`v.tj`),
 /// an interpolation's `to_s` (`"#{v}"`) and `!`'s (`!v`), in both orders
