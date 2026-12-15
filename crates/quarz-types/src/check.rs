@@ -5839,7 +5839,7 @@ impl Checker {
                     return false;
                 }
                 if anc_args.len() != eargs.len() {
-                    return anc_args.is_empty() || eargs.is_empty();
+                    return World::bare_args_compatible(&anc_args, eargs);
                 }
                 let params = self.world.class(*eid).type_params.clone();
                 for (i, (x, y)) in anc_args.iter().zip(eargs.iter()).enumerate() {

@@ -800,7 +800,7 @@ fn a_call_on_a_class_value_reaches_its_class_side() {
         ),
         (
             other.clone(),
-            "class K < Box[Int]\n  eq_box(Box)\nend\n",
+            "class K < Box[Int]\n  eq_box(Box[Int])\nend\n",
             String::new(),
             None,
         ),
@@ -895,6 +895,19 @@ fn a_call_on_a_class_value_reaches_its_class_side() {
             }
         }
     }
+    // The class written without arguments is not a `Type[Box[Int]]`: it
+    // stands for some `Box` (#1862).
+    let app = write(
+        &d.0,
+        "bare_box.qz",
+        "require_relative \"lib\"\nclass K < Box[Int]\n  eq_box(Box)\nend\n",
+    );
+    let (ok, _, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &[]);
+    assert!(!ok);
+    assert!(
+        err.contains("argument `t` of eq_box(t: Type[Box[Int]]) -> Void expects Type[Box[Int]] but found Type[Box]"),
+        "{err}"
+    );
     // A run that dispatches to a method of a class whose statements are
     // still to run is refused when it runs: the native does not run.
     let app = write(
