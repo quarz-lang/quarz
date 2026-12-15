@@ -499,6 +499,72 @@ fn a_later_subclass_is_held_to_an_earlier_shareable_extension_1833() {
     );
 }
 
+/// #1838 (a): a class entered in a later input than a conditional
+/// extension that reaches it below its target is held to the extension's
+/// include, and the extension entered after the class is held to it, as
+/// in one input.
+#[test]
+fn a_later_subclass_is_held_to_an_earlier_conditional_extension_1838() {
+    let head = [
+        "module N; def hi -> String = \"N#hi\"; end",
+        "module M; include N; abstract def k -> Int; override def hi -> String = \"M#hi\"; end",
+        "abstract class AG[T]; abstract def mv -> T; end",
+    ];
+    let ext = "extension AG[T <: Int]; include M; def k -> Int = mv; end";
+    let sub =
+        "class AT[T] < AG[T]; include N; @x: T; def initialize(@x: T); end; def mv -> T = @x; end";
+    let want = "`AT` already conforms to `N` through its own `include`: a top-level `extension AG` cannot bring it (`M` brings it), as it reaches `AT` below its target";
+    for (first, second) in [(ext, sub), (sub, ext)] {
+        let mut inputs = head.to_vec();
+        inputs.push(first);
+        inputs.push(second);
+        let (out, _) = values(&inputs);
+        assert!(out[4].contains(want), "{out:?}");
+    }
+    // The third side: the class and the conditional extension first, then
+    // an unconditional extension that gives the class, a class between,
+    // or (#1865) a class above the target the module, refused at that
+    // extension; nothing of the extension's then runs for a value outside
+    // its bounds.
+    let plain = "class AT[T] < AG[T]; @x: T; def initialize(@x: T); end; def mv -> T = @x; end";
+    let between = [
+        "abstract class AB[T] < AG[T]; end",
+        "class AT[T] < AB[T]; @x: T; def initialize(@x: T); end; def mv -> T = @x; end",
+    ];
+    let cases: [(Vec<&str>, &str, &str); 3] = [
+        (
+            vec![plain],
+            "extension AT[T]; include N; end",
+            "`AT` already conforms to `N` through a top-level `extension AT`: a top-level `extension AG` cannot bring it (`M` brings it), as it reaches `AT` below its target",
+        ),
+        (
+            between.to_vec(),
+            "extension AB[T]; include N; end",
+            "`AB` already conforms to `N` through a top-level `extension AB`: a top-level `extension AG` cannot bring it (`M` brings it), as it reaches `AB` below its target",
+        ),
+        (
+            vec![],
+            "extension A0; include N; end",
+            "`AG` already conforms to `N` through a top-level `extension A0`: a conditional extension cannot include it again (`M` brings it)",
+        ),
+    ];
+    for (classes, later, want) in cases {
+        let mut inputs = vec![head[0], head[1]];
+        let above = "class A0; end";
+        let target = "abstract class AG[T] < A0; abstract def mv -> T; end";
+        let concrete = "class AG[T] < A0; @x: T; def initialize(@x: T); end; def mv -> T = @x; end";
+        inputs.push(above);
+        inputs.push(if classes.is_empty() { concrete } else { target });
+        inputs.extend(classes.iter().copied());
+        inputs.push(ext);
+        let at = inputs.len();
+        inputs.push(later);
+        let (out, _) = values(&inputs);
+        assert!(out[at].contains(want), "{later}: {out:?}");
+        assert_eq!(out[at].matches(": error: ").count(), 1, "{later}: {out:?}");
+    }
+}
+
 /// A word over nothing entered at the prompt is refused, and one over a
 /// method the input's statement generates is accepted (#1257: an input
 /// flushes the kept "replaces nothing" errors after its statements ran).

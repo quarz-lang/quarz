@@ -6623,12 +6623,123 @@ fn cycles_hide_nothing_and_ties_with_them_are_errors() {
     );
 }
 
+/// #1838: the run-time table's assumption (a conditional extension's
+/// bound taken as met where a generic subclass reaches the target at its
+/// own parameters) is that table's alone: statically, a generic subclass,
+/// a variant, a scoped extension's subclass and the approximation's class
+/// are no members of the module at bare arguments (a `K <: M` bound, a
+/// class-level bound, `Type[M]`, an `M` local), constants resolve as
+/// before, and the approximation's class is refused at `is_a?` (`H[T] <
+/// AG2[T, String]`, a member of the table though no `H` is an `M`,
+/// quarz#1847). The programs of quarz-lean's review of #1848.
+#[test]
+fn a_generic_subclass_stays_out_of_a_conditional_module_statically_1838() {
+    let cases: [(&str, &str); 11] = [
+        ("module M\n  abstract def k -> Int\n  def twice -> Int = k * 2\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nextension AG[T <: Int]\n  include M\n  def k -> Int = mv\nend\nclass AT[T] < AG[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\ndef f[K <: M](k: Type[K], x: K) -> Int = x.twice\nputs f(AT, AT.new(\"s\"))\n", "type argument AT for `K` does not satisfy the bound M"),
+        ("module M\n  abstract def k -> Int\n  def twice -> Int = k * 2\nend\nenum Opt[T]\n  variant Som(v: T)\n  variant Non\nend\nextension Opt[T <: Int]\n  include M\n  def k -> Int\n    case self\n    in Opt::Som(v: a) then a\n    else 0\n    end\n  end\nend\ndef f[K <: M](k: Type[K], x: K) -> Int = x.twice\nputs f(Opt::Som, Opt::Som.new(\"s\"))\n", "type argument Opt::Som for `K` does not satisfy the bound M"),
+        ("module M\n  abstract def k -> Int\n  def twice -> Int = k * 2\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nextension AG[T <: Int]\n  include M\n  def k -> Int = mv\nend\nclass AT[T] < AG[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nclass Holder[K <: M]\n  @v: K\n  def initialize(k: Type[K], @v: K); end\n  def go -> Int = @v.twice\nend\nputs Holder.new(AT, AT.new(\"s\")).go\nks: Array[Type[M]] = [AT]\ndef mk[K <: M](k: Type[K]) -> Array[K] = []\nxs = mk(AT) + [AT.new(\"s\")]\nputs xs.map { |e| e.twice }.sum\n", "type argument AT for `K` of `Holder` must be M"),
+        ("module M\n  abstract def k -> Int\n  def twice -> Int = k * 2\nend\nclass Box[T]\n  @v: T\n  def initialize(@v: T); end\n  def v -> T = @v\nend\nclass Sub[T] < Box[T]\nend\nmodule Scope\n  extension Box[T <: Int]\n    include M\n    def k -> Int = v\n  end\nend\nusing Scope\ndef f[K <: M](k: Type[K], x: K) -> Int = x.twice\nputs f(Sub, Sub.new(\"s\"))\n", "type argument Sub for `K` does not satisfy the bound M"),
+        ("module M\n  abstract def k -> Int\n  def twice -> Int = k * 2\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nextension AG[T <: Int]\n  include M\n  def k -> Int = mv\nend\nclass AX[T] < AG[Array[T]]\n  @x: Array[T]\n  def initialize(@x: Array[T]); end\n  def mv -> Array[T] = @x\nend\nputs AX <= M\ndef f[K <: M](k: Type[K], x: K) -> Int = x.twice\nputs f(AX, AX.new([1]))\n", "type argument AX for `K` does not satisfy the bound M"),
+        ("module M\n  include Comparable[M]\n  abstract def k -> Int\n  def <=>(o: M) -> Int = k <=> o.k\n  def hello -> String = \"hello #{k}\"\nend\nclass G[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nextension G[T <: Int]\n  include M\n  def k -> Int = mv\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nextension AG[T <: Int]\n  include M\n  def k -> Int = mv\nend\nclass AT[T] < AG[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nclass AI < AG[Int]\n  def mv -> Int = 3\nend\nclass AS < AG[String]\n  def mv -> String = \"s\"\nend\nk: Type[M] = AT\nputs k\n", "cannot assign Type[AT] to `k` of type Type[M]"),
+        ("module M\n  include Comparable[M]\n  abstract def k -> Int\n  def <=>(o: M) -> Int = k <=> o.k\n  def hello -> String = \"hello #{k}\"\nend\nclass G[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nextension G[T <: Int]\n  include M\n  def k -> Int = mv\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nextension AG[T <: Int]\n  include M\n  def k -> Int = mv\nend\nclass AT[T] < AG[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nclass AI < AG[Int]\n  def mv -> Int = 3\nend\nclass AS < AG[String]\n  def mv -> String = \"s\"\nend\ndef g(k: Type[M]) -> String = k.to_s\nputs g(AT)\n", "argument `k` of g(k: Type[M]) -> String expects Type[M] but found Type[AT]"),
+        ("module M\n  include Comparable[M]\n  abstract def k -> Int\n  def <=>(o: M) -> Int = k <=> o.k\n  def hello -> String = \"hello #{k}\"\nend\nclass G[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nextension G[T <: Int]\n  include M\n  def k -> Int = mv\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nextension AG[T <: Int]\n  include M\n  def k -> Int = mv\nend\nclass AT[T] < AG[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nclass AI < AG[Int]\n  def mv -> Int = 3\nend\nclass AS < AG[String]\n  def mv -> String = \"s\"\nend\nxs: Array[Type[M]] = [AT, AI]\nputs xs.size\n", "array elements have type Type[AT] | Type[AI] but Type[M] was expected"),
+        ("module M\n  abstract def k -> Int\n  def twice -> Int = k * 2\nend\nenum Opt[T]\n  variant Som(v: T)\n  variant Non\nend\nextension Opt[T <: Int]\n  include M\n  def k -> Int\n    case self\n    in Opt::Som(v: a) then a\n    else 0\n    end\n  end\nend\nx: M = Opt::Non\nputs x.twice\n", "cannot assign Opt::Non to `x` of type M"),
+        ("module M\n  LIMIT = 2\n  abstract def k -> Int\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nextension AG[T <: Int]\n  include M\n  def k -> Int = mv\nend\nclass AT[T] < AG[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\n  def lim2 -> Int = LIMIT\nend\nputs AT.new(\"s\").lim2\nputs AT::LIMIT\nputs AG::LIMIT\n", "unknown constant `LIMIT`"),
+        ("module M\n  abstract def k -> Int\n  def hello -> String = \"hello #{k}\"\nend\nabstract class AG2[A, B]\n  abstract def a -> A\n  abstract def b -> B\nend\nextension AG2[A <: Int, B <: Int]\n  include M\n  def k -> Int = a + b\nend\nclass H[T] < AG2[T, String]\n  @x: T\n  def initialize(@x: T); end\n  def a -> T = @x\n  def b -> String = \"b\"\nend\nx: H[Int] = H.new(4)\nputs x.is_a?(M)\n", "`is_a?` cannot check at run time that a value of type H[Int] is a M"),
+    ];
+    for (src, want) in cases {
+        let out = common::diagnostics(src);
+        assert!(out.iter().any(|d| d.contains(want)), "{src}\n{out:?}");
+    }
+}
+
+/// #1838 (a), decided 2026-12-15: a conditional extension's include is
+/// held to every class the run-time table makes a member of what it
+/// brings by assuming its bounds (`World::reached_by_assumption`): a
+/// generic subclass at its own parameters, a class between, a subclass of
+/// it, a generic enum's variant, the approximation's class (`AX[T] <
+/// AG[Array[T]]`). Such a class may have no other conformance to a module
+/// the include brings: its own `include` (of the module, of one the
+/// extension's module includes, of one that includes it) or its own
+/// unconditional extension, on either side; each pair in both orders of
+/// declaration, one error each. A class's own conditional extension is
+/// that extension's error (#1340), reported once. The target's own
+/// include counts where the extension declares a method of the module's
+/// name and side (T2, #1850): its own method, an abstract one the class
+/// implements, a class method, another signature. An abstract method of
+/// the module whose only implementation is a brought module's, for a
+/// concrete subclass of an abstract target: refused as not implemented
+/// (main too). The accepted cells are the fixture
+/// `conditional_reached_classes_1838.qz`; two files and another cog are
+/// tests/cogs.rs `a_conditional_extension_holds_the_classes_it_reaches_across_cogs_1838`.
+#[test]
+fn a_conditional_extension_holds_the_classes_it_reaches_1838() {
+    let pre = "module N\n  def hi -> String = \"N#hi\"\nend\nmodule N2\n  include N\nend\nmodule M\n  include N\n  abstract def k -> Int\n  override def hi -> String = \"M#hi #{k + 1}\"\nend\nmodule MM\n  include M\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\n";
+    let ext = "extension AG[T <: Int]\n  include M\n  def k -> Int = mv\nend\n";
+    let cells: [(&str, &str); 7] = [
+        ("class AT[T] < AG[T]\n  include N\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\n", "`AT` already conforms to `N` through its own `include`: a top-level `extension AG` cannot bring it (`M` brings it), as it reaches `AT` below its target"),
+        ("class AT[T] < AG[T]\n  include N2\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\n", "`AT` already conforms to `N` through its own `include`: a top-level `extension AG` cannot bring it (`M` brings it), as it reaches `AT` below its target"),
+        ("class AT[T] < AG[T]\n  include MM\n  def k -> Int = 0\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\n", "`AT` already conforms to `M` through its own `include`: a top-level `extension AG` cannot bring it, as it reaches `AT` below its target"),
+        ("class AT[T] < AG[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nextension AT[T]\n  include N\nend\n", "`AT` already conforms to `N` through a top-level `extension AT`: a top-level `extension AG` cannot bring it (`M` brings it), as it reaches `AT` below its target"),
+        ("class AB[T] < AG[T]\n  include N\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nclass AT[T] < AB[T]\n  def initialize(x: T); super(x); end\nend\n", "`AB` already conforms to `N` through its own `include`: a top-level `extension AG` cannot bring it (`M` brings it), as it reaches `AB` below its target"),
+        ("class AT[T] < AG[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nclass AU[T] < AT[T]\n  include N\n  def initialize(x: T); super(x); end\nend\n", "`AU` already conforms to `N` through its own `include`: a top-level `extension AG` cannot bring it (`M` brings it), as it reaches `AU` below its target"),
+        ("class AX[T] < AG[Array[T]]\n  include N\n  @x: Array[T]\n  def initialize(@x: Array[T]); end\n  def mv -> Array[T] = @x\nend\n", "`AX` already conforms to `N` through its own `include`: a top-level `extension AG` cannot bring it (`M` brings it), as it reaches `AX` below its target"),
+    ];
+    for (class, want) in cells {
+        for src in [format!("{pre}{ext}{class}"), format!("{pre}{class}{ext}")] {
+            let out = common::diagnostics(&src).join("\n");
+            assert!(out.contains(want), "{src}\n{out}");
+            assert_eq!(out.matches("error:").count(), 1, "{src}\n{out}");
+        }
+    }
+    let whole: [(&str, &str); 8] = [
+        ("module N\n  def hi -> String = \"N#hi\"\nend\nmodule M\n  include N\n  abstract def k -> Int\n  override def hi -> String = \"M#hi #{k + 1}\"\nend\nenum Opt[T]\n  variant Som(v: T)\n  variant Non\nend\nextension Opt[T <: Int]\n  include M\n  def k -> Int = 1\nend\nextension Opt::Som[T]\n  include N\nend\n", "`Opt::Som` already conforms to `N` through a top-level `extension Opt::Som`: a top-level `extension Opt` cannot bring it (`M` brings it), as it reaches `Opt::Som` below its target"),
+        ("module N\n  def self.tag -> String = \"N.tag\"\n  def hi -> String = \"N#hi\"\nend\nmodule M\n  include N\n  abstract def k -> Int\n  override def self.tag -> String = \"M.tag\"\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nextension AG[T <: Int]\n  include M\n  def k -> Int = mv\nend\nclass AT[T] < AG[T]\n  include N\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\n", "`AT` already conforms to `N` through its own `include`: a top-level `extension AG` cannot bring it (`M` brings it), as it reaches `AT` below its target"),
+        ("module N\n  def hi -> String = \"N#hi\"\nend\nmodule M\n  include N\n  abstract def k -> Int\n  override def hi -> String = \"M#hi #{k + 1}\"\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nextension AG[T <: Int]\n  include M\n  def k -> Int = mv\nend\nclass AT[T] < AG[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\ndef n(x: N) -> String = x.hi\nextension AT[T <: String]\n  include N\nend\n", "`AT` already conforms to `N` through a top-level `extension AG`: a conditional extension cannot include it again"),
+        ("module M\n  def hello -> String = \"M#hello\"\nend\nmodule M2\n  include M\nend\nclass G[T]\n  include M\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nextension G[T <: Int]\n  include M2\n  def hello -> String = \"ext #{mv + 1}\"\nend\n", "`G` already conforms to `M` through its own `include`: a conditional extension cannot include it again (`M2` brings it)"),
+        ("module M\n  abstract def k -> Int\n  def hello -> String = \"M#hello #{k}\"\nend\nmodule M2\n  include M\nend\nclass G[T]\n  include M\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\n  def k -> Int = 0\nend\nextension G[T <: Int]\n  include M2\n  def k -> Int = mv + 1\nend\n", "`G` already conforms to `M` through its own `include`: a conditional extension cannot include it again (`M2` brings it)"),
+        ("module M\n  def self.tag -> String = \"M.tag\"\n  def hello -> String = \"M#hello\"\nend\nmodule M2\n  include M\nend\nclass G[T]\n  include M\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nextension G[T <: Int]\n  include M2\n  def self.tag -> String = \"ext.tag\"\nend\n", "`G` already conforms to `M` through its own `include`: a conditional extension cannot include it again (`M2` brings it)"),
+        ("module M\n  def hello(n: Int) -> String = \"M#hello\"\nend\nmodule M2\n  include M\nend\nclass G[T]\n  include M\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nextension G[T <: Int]\n  include M2\n  def hello(s: String) -> String = \"ext #{mv + 1}\"\nend\n", "`G` already conforms to `M` through its own `include`: a conditional extension cannot include it again (`M2` brings it)"),
+        ("module X\n  abstract def name -> String\n  def greet -> String = \"hi #{name}\"\nend\nmodule M2\n  include X\n  def name -> String = \"M2\"\nend\nabstract class G[T]\n  include X\n  abstract def mv -> T\nend\nextension G[T <: Int]\n  include M2\nend\nclass GS[T] < G[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\n", "`GS` must implement `name` (abstract in `X`)"),
+    ];
+    // After round two: a reached class's membership answers `<=` and
+    // `in M` where the type's arguments are inside the bounds; it is not
+    // a type a test can narrow to from outside them.
+    let whole: Vec<(&str, &str)> = whole
+        .into_iter()
+        .chain([
+            (
+                "module N\n  def hi -> String = \"N#hi\"\nend\nmodule M\n  include N\n  abstract def k -> Int\n  override def hi -> String = \"M#hi #{k + 1}\"\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nextension AG[T <: Int]\n  include M\n  def k -> Int = mv\nend\nclass AT[T] < AG[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\ndef f(x: Object) -> String\n  case x\n  in M then x.hi\n  else \"other\"\n  end\nend\n",
+                "`in` cannot check at run time that a value of type AT[T] is a M",
+            ),
+            (
+                "module N\n  def hi -> String = \"N#hi\"\nend\nmodule M\n  include N\n  abstract def k -> Int\n  override def hi -> String = \"M#hi #{k + 1}\"\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nextension AG[T <: Int]\n  include M\n  def k -> Int = mv\nend\nclass AT[T] < AG[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\ndef h[K <: M](c: Type[K]) -> Int = 1\nc: Type[Object] = AT[String]\nif c <= M\n  puts h(c)\nend\n",
+                "type argument AT[String] for `K` does not satisfy the bound M",
+            ),
+        ])
+        .collect();
+    // Two includes of the extension bringing the same module: one error.
+    let whole: Vec<(&str, &str)> = whole
+        .into_iter()
+        .chain([(
+            "module N\n  def hi -> String = \"N#hi\"\nend\nmodule M\n  include N\n  abstract def k -> Int\n  override def hi -> String = \"M#hi #{k + 1}\"\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nmodule MB\n  include N\n  def other -> Int = 1\nend\nextension AG[T <: Int]\n  include M\n  include MB\n  def k -> Int = mv\nend\nclass AT[T] < AG[T]\n  include N\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\n",
+            "`AT` already conforms to `N` through its own `include`: a top-level `extension AG` cannot bring it (`MB` brings it), as it reaches `AT` below its target",
+        )])
+        .collect();
+    for (src, want) in whole {
+        let out = common::diagnostics(src).join("\n");
+        assert!(out.contains(want), "{src}\n{out}");
+        assert_eq!(out.matches("error:").count(), 1, "{src}\n{out}");
+    }
+}
+
 /// #515: a run-time test of a module an extension with bounds brings is
 /// refused wherever the value may be of a class whose answer depends on
 /// type arguments the run time does not see: each written form, a call
-/// on a union, `!` on a union; a test that holds statically (`D[Int]`, a
-/// `B` through `C[T <: Int]`) but which the run time, seeing only the
-/// class, would answer otherwise; a subclass seen through its superclass.
+/// on a union, `!` on a union; a subclass seen through its superclass. (A
+/// test that holds statically, `D[Int]` a `B` through `C[T <: Int]`, is
+/// accepted since #1838: the run-time table carries `B` to `D`, and
+/// answers true.)
 #[test]
 fn runtime_tests_the_class_does_not_answer_are_refused() {
     let base = "module Num\n  def n -> Int = 1\n  def ! -> Bool = true\nend\nmodule N2\n  def n -> Int = 2\n  def ! -> Bool = false\nend\nclass Box[T]\n  include N2\n  @v: T\n  def initialize(@v: T); end\nend\nextension Box[T <: Int]\n  include Num\nend\n";
@@ -6671,18 +6782,46 @@ fn runtime_tests_the_class_does_not_answer_are_refused() {
             "{src}\n{out:?}"
         );
     }
-    // Statically true, which the run time would answer `false`.
+    // Statically true, and the run time answers so since #1838: `D` is a
+    // member of `B` in the bare table, as `C` is.
     let d = "module B\n  def it -> String = \"B\"\nend\nclass C[T]\n  def initialize; end\nend\nextension C[T <: Int]\n  include B\nend\nclass D[T] < C[T]\n  def initialize; end\nend\ndef f(x: D[Int]) -> Bool = x.is_a?(B)\n";
     let out = common::diagnostics(d);
-    assert!(
-        out.iter()
-            .any(|m| m
-                .contains("a value of type D[Int] is a B: the run time sees only the class `D`")),
-        "{out:?}"
-    );
+    assert!(out.is_empty(), "{out:?}");
+    // A subclass outside the bound, which the bare table now holds a
+    // member too: refused, as its target is (#1838).
+    for ty in ["D[String]", "D[String] | Int"] {
+        let src = d.replace("x: D[Int]", &format!("x: {ty}"));
+        let out = common::diagnostics(&src);
+        assert!(
+            out.iter().any(|m| m.contains(
+                "a value of type D[String] is a B: the run time sees only the class `D`"
+            )),
+            "{src}\n{out:?}"
+        );
+    }
     // (Dropped since rule B: a module type whose arguments fix the answer
     // through `extension Seq[T <: Int]; include Num`; an extension of a
     // module cannot include.)
+    // An abstract target: a value typed `AG[String]` is of a subclass,
+    // answered exactly (false) while no generic subclass was a member;
+    // refused since #1838 made `AT` one (each written form; `as?` would
+    // hand out an `M`).
+    let abs = "module M\n  def tag -> String = \"m\"\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nextension AG[T <: Int]\n  include M\nend\nclass AT[T] < AG[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\n";
+    for (form, word) in [
+        ("x.is_a?(M)", "is_a?"),
+        ("case x\n  in M then true\n  else false\n  end", "in"),
+        ("x.as?(M).nil?", "as?"),
+    ] {
+        let src = format!("{abs}def f(x: AG[String]) -> Bool\n  {form}\nend\n");
+        let out = common::diagnostics(&src);
+        assert!(
+            out.iter().any(
+                |m| m.contains(&format!("`{word}` cannot check at run time"))
+                    && m.contains("is a M: the run time sees only the class")
+            ),
+            "{src}\n{out:?}"
+        );
+    }
     // A subclass whose arguments the static type does not fix.
     let sub = "module Num\n  def n -> Int = 1\nend\nclass Base\nend\nclass Sub[T] < Base\n  @v: T\n  def initialize(@v: T); end\nend\nextension Sub[T <: Int]\n  include Num\nend\ndef f(x: Base) -> Bool = x.is_a?(Num)\n";
     let out = common::diagnostics(sub);

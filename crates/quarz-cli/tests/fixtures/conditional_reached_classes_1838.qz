@@ -1,0 +1,118 @@
+# #1838 (a), decided 2026-12-15: a conditional extension's include is
+# checked against the other conformances of every class it reaches in the
+# run-time table (`World::reached_by_assumption`); the refused cells are
+# tests/diagnostics.rs
+# `a_conditional_extension_holds_the_classes_it_reaches_1838`. Accepted
+# here, each with what runs derived from the rules:
+# - classes it does not reach: `AS < AG[String]` (no member) and a class
+#   not below the target, each with its own `include N`; `AI < AG[Int]`
+#   (every value inside the bounds: the module's override, `M#hi`);
+# - a generic subclass with no conformance of its own, at arguments
+#   inside the bounds: `M#hi` through the run-time table (main ran
+#   `N#hi`, its row lacking `M`, #1838);
+# - a marker module (no methods) the class includes itself;
+# - a scoped conditional extension (its modules appended after the
+#   class's own: its own `N#hi` runs);
+# - the target's own include where the extension declares no method of
+#   the module (T2): the class's own module runs.
+# - after round two: `case` with `in M` on `AT[Int] | String`, `in AT`
+#   then `in M` on an `M`; a class object compared with the module (`<=`
+#   answers from the run-time table, `true` for `AT[String]` too, which
+#   types nothing: `c` is not narrowed, the diagnostics test);
+# Skipped: another cog and two files (tests/cogs.rs and the diagnostics
+# test), the REPL (tests/repl.rs).
+module N
+  def hi -> String = "N#hi"
+end
+module Z
+end
+module M
+  include N
+  include Z
+  abstract def k -> Int
+  override def hi -> String = "M#hi #{k + 1}"
+end
+abstract class AG[T]
+  abstract def mv -> T
+end
+extension AG[T <: Int]
+  include M
+  def k -> Int = mv
+end
+class AS < AG[String]
+  include N
+  def initialize; end
+  def mv -> String = "s"
+end
+class AI < AG[Int]
+  def initialize; end
+  def mv -> Int = 3
+end
+class Other
+  include N
+  def initialize; end
+end
+class AT[T] < AG[T]
+  include Z
+  @x: T
+  def initialize(@x: T); end
+  def mv -> T = @x
+end
+def n(x: N) -> String = x.hi
+puts n(AS.new), n(AI.new), n(Other.new), n(AT.new(1))
+
+# Scoped.
+class SB[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+module Scope
+  extension SB[T <: Int]
+    include M
+    def k -> Int = v
+  end
+end
+class SU[T] < SB[T]
+  include N
+  def initialize(x: T); super(x); end
+end
+puts n(SU.new(1)), n(SU.new("s"))
+
+# T2: the target's own include, the extension declaring only `k2`.
+module P
+  def hello -> String = "P#hello"
+end
+module P2
+  include P
+  override def hello -> String = "P2#hello"
+end
+class TG[T]
+  include P
+  @x: T
+  def initialize(@x: T); end
+  def mv -> T = @x
+end
+extension TG[T <: Int]
+  include P2
+  def k2 -> Int = mv
+end
+def h(x: P) -> String = x.hello
+puts h(TG.new(1)), h(TG.new("s"))
+
+# `case` and class objects (after round two).
+def cs(x: AT[Int] | String) -> String
+  case x
+  in M then x.hi
+  in String then "s"
+  end
+end
+def cm(x: M) -> String
+  case x
+  in AT then "at #{x.k}"
+  in M then "m"
+  end
+end
+def le[K](c: Type[K]) -> Bool = c <= M
+puts cs(AT.new(1)), cs("t"), cm(AT.new(3))
+puts le(AT[String]), le(AT[Int]), le(AS)
