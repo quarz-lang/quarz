@@ -1,0 +1,36 @@
+# #1849 (#1855's review): an interpolation of `M | G` where `G` is an `M`
+# only through a scoped extension not active here. The table's entries are
+# tested by class at run time, so whether they clash is asked of the
+# run-time table (`World::class_is_a_at_run_time`), which holds `M` for
+# `G` wherever the extension is declared: `G` is tested before `M`, and a
+# `G` runs its own `to_s` whatever its static type in the union, as it
+# does with the extension at the top level. (Refused before #1855, as
+# "cannot tell at run time which `to_s`".)
+module M
+  abstract def k -> Int
+end
+extension M
+  def to_s -> String = "M.to_s #{k}"
+end
+class G
+  def initialize; end
+  override def to_s -> String = "G.to_s"
+end
+class H
+  include M
+  def initialize; end
+  def k -> Int = 1
+end
+module Scope
+  extension G
+    include M
+    def k -> Int = 2
+  end
+  def self.mk -> M = G.new
+end
+def call(x: M | G) -> String = "#{x}"
+puts call(G.new), call(H.new), call(Scope.mk)
+m: M = Scope.mk
+puts "#{m}", m.to_s
+g = G.new
+puts "#{g}"

@@ -4252,8 +4252,10 @@ puts g(P.new(1)).size
 /// stands for every instantiation, the bound is taken as met for it only
 /// in the run-time table's walk (`World::bounds_met_in_walk`). Refused:
 /// `Type[G]` as a `Type[M]`, `G` inferred for `K <: M` (the issue's
-/// reproducer, a fault on main), a bare constant of the module in the
-/// class's body. Refused on main too: the class side on the bare class
+/// reproducer, a fault on main), a bare constant or class of the module
+/// in the class's body, `G::LIMIT`; an extension whose bounds the class's
+/// own do not give (two parameters, one unbounded) or do not show
+/// (#1857). Refused on main too: the class side on the bare class
 /// (`G.label`), a generic subclass bare. The accepted cells are the
 /// fixture `conditional_bare_static_1849.qz`.
 #[test]
@@ -4269,6 +4271,22 @@ fn a_bare_generic_class_does_not_conform_statically_through_a_bound() {
         (
             "class H[T]\n  def initialize; end\n  def lim -> Int = LIMIT\nend\nextension H[T <: Int]\n  include M\n  def k -> Int = 1\nend",
             "22:20: error: unknown constant `LIMIT`",
+        ),
+        ("puts G::LIMIT", "20:6: error: unknown constant `LIMIT` in `G`"),
+        (
+            "module MI\n  class Inner\n  end\nend\nclass HI[T]\n  def initialize; end\n  def mk -> Object = Inner.new\nend\nextension HI[T <: Int]\n  include MI\nend",
+            "26:22: error: unknown constant `Inner`",
+        ),
+        // (A bound every value meets that `extension_bounds_hold` does not
+        // show from the class's own: counted as conditional, #1857.)
+        (
+            "class R[T <: Int]\n  @x: T\n  def initialize(@x: T); end\nend\nextension R[T <: Comparable[T]]\n  include M\n  def k -> Int = 1\nend\nputs f(R, R.new(3))",
+            "28:6: error: type argument R for `K` does not satisfy the bound M",
+        ),
+        // (Two parameters, one bound the class's own does not give.)
+        (
+            "class P[A <: Int, B]\n  @a: A\n  @b: B\n  def initialize(@a: A, @b: B); end\n  def a -> A = @a\nend\nextension P[A <: Int, B <: Int]\n  include M\n  def k -> Int = a\nend\nputs f(P, P.new(1, \"s\"))",
+            "30:6: error: type argument P for `K` does not satisfy the bound M",
         ),
     ] {
         let out = common::diagnostics(&format!("{pre}{cell}\n")).join("\n");

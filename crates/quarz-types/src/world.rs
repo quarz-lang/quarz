@@ -3352,10 +3352,15 @@ impl World {
     /// point of a walk (a subclass's instantiation of it along the
     /// superclass chain, #516): every bound holds for its argument. With
     /// no arguments (a bare class) it applies only where its bounds hold
-    /// for the class's own parameters (`own_args`: they follow from the
-    /// class's own bounds, so for every value of it, and the extension is
+    /// at the class's own parameters (`own_args`), as this function
+    /// judges them there (for every value of the class: the extension is
     /// not conditional); a conditional one does not (#1849): only the
     /// run-time table's bare walk takes it as met (`bounds_met_in_walk`).
+    /// An approximation toward refusing: a bound every value meets but
+    /// that does not follow here from the parameter's own bounds
+    /// (`class R[T <: Int]` with `extension R[T <: Comparable[T]]`)
+    /// counts as conditional, so the bare class is refused as `Type[M]`;
+    /// nothing is accepted that the exact rule refuses (#1857).
     ///
     /// A bound against an argument not inferred yet (at any depth, or a
     /// bound naming one) is undecided (#519's decision (i), 2026-11-14):
