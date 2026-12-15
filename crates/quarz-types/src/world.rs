@@ -3351,9 +3351,11 @@ impl World {
     /// to its target with `args`, the arguments the class has at this
     /// point of a walk (a subclass's instantiation of it along the
     /// superclass chain, #516): every bound holds for its argument. With
-    /// no arguments (a bare class) a bounded extension does not apply
-    /// (#1849): only the run-time table's bare walk takes it as met
-    /// (`bounds_met_in_walk`).
+    /// no arguments (a bare class) it applies only where its bounds hold
+    /// for the class's own parameters (`own_args`: they follow from the
+    /// class's own bounds, so for every value of it, and the extension is
+    /// not conditional); a conditional one does not (#1849): only the
+    /// run-time table's bare walk takes it as met (`bounds_met_in_walk`).
     ///
     /// A bound against an argument not inferred yet (at any depth, or a
     /// bound naming one) is undecided (#519's decision (i), 2026-11-14):
@@ -3370,7 +3372,11 @@ impl World {
             return true;
         }
         if args.is_empty() {
-            return false;
+            // (The bare class: the bounds asked of its own parameters,
+            // which hold where they follow from the class's own bounds,
+            // for every value of it.)
+            let own = self.own_args(ext.target);
+            return !own.is_empty() && self.extension_bounds_hold(ext, &own);
         }
         let subst = self.extension_subst(ext, args);
         ext.type_params.iter().all(|tp| match subst.get(&tp.id) {

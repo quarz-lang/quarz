@@ -2067,9 +2067,7 @@ puts f(S), S.make.class.name
 "#,
     )
     .join("\n");
-    // (#1849: reported at `S#initialize`, through the extension's
-    // conformance, where it was at `super`; one error, the same cause.)
-    assert!(out.contains("12:3: error: `S#initialize` does not take the arguments of `new` in `M.make`, which runs for `S` through its conformance by an extension"), "{out}");
+    assert!(out.contains("13:27: error: `super` in `S.make` runs `new` in `M.make` with `S` for `self`, but `S#initialize` does not take its arguments"), "{out}");
     let out = common::diagnostics(
         r#"module M
   def self.make -> Self = new

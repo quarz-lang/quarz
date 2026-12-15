@@ -6679,7 +6679,11 @@ impl Checker {
         let an_extension = ext(n) || ext(m);
         let is_mod = |k: ClassId| self.world.class(k).kind == ClassKind::Module;
         if is_mod(d) || is_mod(c) {
-            let unrelated = !self.world.class_is_a(d, c) && !self.world.class_is_a(c, d);
+            // (By class, as the table's run-time tests are: the run-time
+            // view, which takes a conditional extension's module for the
+            // bare class, #1849.)
+            let unrelated = !self.world.class_is_a_at_run_time(d, c)
+                && !self.world.class_is_a_at_run_time(c, d);
             if unrelated && (an_extension || kind == TableKind::Interp) {
                 return true;
             }
@@ -7390,8 +7394,10 @@ impl Checker {
 
     /// Order entries so that a subclass comes before its superclasses
     /// (tested in order, the first that matches is the most specific).
+    /// (By the run-time table the tests read, `runtime_ancestors`: a
+    /// conditional extension's module counts for the bare class, #1849.)
     fn subclasses_first<T>(&self, entries: &mut [T], class: impl Fn(&T) -> ClassId) {
-        entries.sort_by_key(|e| std::cmp::Reverse(self.world.ancestors(class(e), &[]).len()));
+        entries.sort_by_key(|e| std::cmp::Reverse(self.world.runtime_ancestors(class(e)).len()));
     }
 
     /// The `to_s` an interpolation of a value of type `m`, of class `cid`,

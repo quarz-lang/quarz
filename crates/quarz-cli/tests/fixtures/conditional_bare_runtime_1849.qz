@@ -1,0 +1,131 @@
+# #1849: what stays as on main beside it. (1) An extension whose bounds
+# hold for every value of the class (they follow from the class's own
+# bounds, or bound by `Object`) is not conditional: the bare class
+# conforms through it. (2) A conditional extension's class-side witness
+# order (`World::class_side_with`) and a subclass's class method over the
+# module's, through `Type[M]`. (3) A `case` over `G[Int] | String`
+# covered by `M` where the extension brings `M` for `G[Int]`. (4) An
+# interpolation of `N | H[String]` (the run-time tests, by class, of the
+# run-time table): `H`'s own `to_s`. Skipped: another cog (the decision
+# is per class, not per cog).
+module M
+  abstract def k -> Int
+  def twice -> Int = k * 2
+  def self.label -> String = "M.label"
+end
+def lab(t: Type[M]) -> String = t.label
+def f[K <: M](k: Type[K], x: K) -> Int = x.twice
+
+# (1)
+class Bounded[T <: Int]
+  @x: T
+  def initialize(@x: T); end
+  def mv -> T = @x
+end
+extension Bounded[T <: Int]
+  include M
+  def k -> Int = mv
+end
+class Plain[T]
+  @x: T
+  def initialize(@x: T); end
+end
+extension Plain[T <: Object]
+  include M
+  def k -> Int = 5
+end
+puts lab(Bounded), f(Bounded, Bounded.new(3))
+puts lab(Plain), f(Plain, Plain.new("s"))
+
+# (2)
+module R
+  def self.label -> String = "R default"
+end
+module P
+  def self.label -> String = "P.label"
+end
+module RA
+  abstract def self.label -> String
+end
+class W[T]
+  def initialize; end
+end
+extension W[T <: Int]
+  include R
+  include P
+  include RA
+end
+def via(t: Type[R]) -> String = t.label
+def viap(t: Type[P]) -> String = t.label
+def viara(t: Type[RA]) -> String = t.label
+class WI < W[Int]
+end
+puts via(W[Int]), viap(W[Int]), viara(W[Int]), W[Int].label
+puts via(WI), viap(WI), viara(WI), WI.label
+module Mk
+  def self.make -> Self = new
+end
+class F[T]
+  def initialize; end
+end
+extension F[T <: Int]
+  include Mk
+end
+class S < F[Int]
+  def self.make -> Self
+    puts "S.make"
+    super
+  end
+end
+def mk(t: Type[Mk]) -> String = t.make.class.name
+puts mk(S), mk(F[Int])
+
+# (3)
+class G[T]
+  @x: T
+  def initialize(@x: T); end
+  def mv -> T = @x
+  override def to_s -> String = "G.to_s"
+end
+extension G[T <: Int]
+  include M
+  def k -> Int = mv
+end
+def t(x: G[Int] | String) -> Int
+  case x
+  in M => m
+    m.twice
+  in String => s
+    s.size
+  end
+end
+puts t(G.new(3)), t("abc")
+
+# (4)
+module A1
+end
+module A2
+end
+module A3
+end
+module N
+  include A1
+  include A2
+  include A3
+  abstract def k -> Int
+end
+extension N
+  def to_s -> String = "N.to_s"
+end
+class H[T]
+  @x: T
+  def initialize(@x: T); end
+  def mv -> T = @x
+  override def to_s -> String = "H.to_s"
+end
+extension H[T <: Int]
+  include N
+  def k -> Int = mv
+end
+def show(x: N | H[String]) -> String = "#{x}"
+puts show(H.new("s")), show(H.new(3))
