@@ -6,7 +6,9 @@
 # here, each with what runs derived from the rules: the bare value and
 # `only(G)` themselves, `G[Int]` as `K` = `G`, the payload-free variant at
 # every argument (its own rule) and narrowed by a pattern, a class object
-# written with its arguments, and the instantiation written for `K`.
+# written with its arguments, and the instantiation written for `K`; a
+# bare value given to overloads for `G[Int]`, `G[String]` and `Object`
+# takes `Object`'s, the only one it is a subtype of (ambiguous on main).
 # Skipped: a written `Type[G]` (refused as an annotation; reached through
 # inference only, quarz-types `what_leaves_a_class_methods_call_meets_the_class_bounds`).
 class G[T]
@@ -48,3 +50,8 @@ end
 puts g3(4)
 puts ty(G[Int])
 puts hi(id(G[Int], G.new(5)))
+def ov(x: G[Int]) -> String = "int #{x.mv + 1}"
+def ov(x: G[String]) -> String = "str #{x.mv.size}"
+def ov(x: Object) -> String = "obj"
+puts ov(g)
+puts ov(id(G, G.new(1)))

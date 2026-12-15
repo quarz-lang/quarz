@@ -4303,8 +4303,11 @@ fn a_bare_generic_class_does_not_conform_statically_through_a_bound() {
 /// annotated local, a result, a lambda's parameter, a field, the
 /// instantiation written for `K`, a bounded parameter, a type argument
 /// meeting a bound), and the class object written bare for an
-/// instantiation's. One error each, at the place the value goes. The
-/// accepted cells are fixture `bare_class_instantiation_1862.qz`.
+/// instantiation's, std's `Array` too. Following from the rule: a bare
+/// class no longer meets `K <: Comparable[K]` (main compared an `S[Int]`
+/// with an `S[String]`), nor is a bare value comparable with itself. One
+/// error each, at the place the value goes. The accepted cells are
+/// fixture `bare_class_instantiation_1862.qz`.
 #[test]
 fn a_value_typed_as_a_bare_class_is_no_instantiation_1862() {
     let pre = "class G[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\ndef id[K](k: Type[K], x: K) -> K = x\ndef only[K](k: Type[K]) -> Array[K] = []\ndef first[K](k: Type[K], xs: Array[K]) -> K = xs[0]\ndef mk[K](k: Type[K], &b: () -> K) -> K = b.call\ndef hi(x: G[Int]) -> Int = x.mv * 2\ng = id(G, G.new(\"s\"))\n";
@@ -4322,6 +4325,9 @@ fn a_value_typed_as_a_bare_class_is_no_instantiation_1862() {
         ("def hb[U <: Int](x: G[U]) -> Int = x.mv * 2\nputs hb(g)\n", "13:9: error: argument `x` of hb(x: G[U]) -> Int expects G[?2] but found G"),
         ("def nd[Y <: G[Int]](y: Y) -> Int = 1\nputs nd(g)\n", "13:6: error: type argument G for `Y` does not satisfy the bound G[Int]"),
         ("def ty(t: Type[G[Int]]) -> String = t.name\nputs ty(G)\n", "13:9: error: argument `t` of ty(t: Type[G[Int]]) -> String expects Type[G[Int]] but found Type[G]"),
+        ("def fa(t: Type[Array[Int]]) -> String = t.name\nputs fa(Array)\n", "13:9: error: argument `t` of fa(t: Type[Array[Int]]) -> String expects Type[Array[Int]] but found Type[Array]"),
+        ("class S[T]\n  include Comparable[S[T]]\n  @x: T\n  def initialize(@x: T); end\n  def x -> T = @x\n  def <=>(o: S[T]) -> Int = o.x.hash - 1\nend\ndef mx[K <: Comparable[K]](k: Type[K], a: K, b: K) -> Bool = a < b\nputs mx(S, S.new(1), S.new(\"s\"))\n", "20:6: error: type argument S for `K` does not satisfy the bound Comparable[S]"),
+        ("class S[T]\n  include Comparable[S[T]]\n  @x: T\n  def initialize(@x: T); end\n  def x -> T = @x\n  def <=>(o: S[T]) -> Int = o.x.hash - 1\nend\na = id(S, S.new(\"s\"))\nputs a < a\n", "20:10: error: argument `other` of <(other: T) -> Bool expects S[T] but found S"),
     ] {
         let out = common::diagnostics(&format!("{pre}{cell}")).join("\n");
         assert!(out.contains(want), "{cell}: {want}\n{out}");
