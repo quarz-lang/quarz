@@ -12,17 +12,17 @@
 # Skipped here: the interpolation `"#{v}"` (rule I, pull request 2); a
 # `Self` bound (rule S, done by #1852: pull request 3's cells); a tuple or
 # procedure bound (pull request 4); `Type[Foo]` and `Int?` bounds (pinned
-# as today, in type_bound_lookup.qz). The refused cells (R1: two
-# extensions' own methods whose owners neither is below the other, on a
-# declared and a narrowed pair): quarz-types tests/check.rs
+# as today, in type_bound_lookup.qz). The refused cells (R1, narrowed
+# 2026-12-16: two extensions' own methods whose owners the lookup's own
+# order leaves unordered, on a declared and a narrowed pair, `self` in a
+# module including both): quarz-types tests/check.rs
 # `a_parameters_lookup_reads_every_bound_in_one_order`. Not here yet
 # (#1876's review; pull request 2's matrix takes them with rule I): a
 # single module bound; a parameter narrowed twice; `B <: A` with one
 # bound; a generic class at two arguments through two bounds; the forms
 # `v[i]`, `!v` and a union `A | String`; an extension of a superclass or
 # of an included module; an extension beside an override in the value's
-# class; one class bound that includes both tied modules (R1's reach is
-# with the maintainer).
+# class.
 # Compiled by `--test build`.
 class P[out T]
   def initialize; end
@@ -167,3 +167,64 @@ class R2 < Q[Int]
 end
 def fk[A <: Q[Int] & N](v: A) -> String = v.to_s
 puts "k #{fk(R2.new)}"
+
+# (l) `Q[Int] & M` with an extension of each: `M` is a module the class
+# bound does not include, so every value's class puts it before `Q`:
+# `Mext` (R1 as narrowed 2026-12-16), as `R.new.to_s` is.
+def fl[A <: Q[Int] & M](v: A) -> String
+  using SA
+  using SC
+  "#{v.to_s} #{R.new.to_s}"
+end
+puts "l #{fl(R.new)}"
+
+# (m) Two modules' extensions, a class bound that includes both: the
+# class orders them (`R` includes `N` last: `N`'s first), as `R.new.nm`;
+# declared, narrowed to `R`, and `self` in a class including both.
+module SM
+  extension M
+    def nm -> String = "Mnm"
+  end
+  extension N
+    def nm -> String = "Nnm"
+  end
+end
+def fm[A <: R](v: A) -> String
+  using SM
+  v.nm
+end
+def fm2[A <: M & N](v: A) -> String
+  using SM
+  if v.is_a?(R)
+    "#{v.nm} #{R.new.nm}"
+  else
+    "no"
+  end
+end
+class R3
+  include N
+  include M
+  def initialize; end
+  def me -> String
+    using SM
+    self.nm
+  end
+end
+puts "m #{fm(R.new)} #{fm2(R.new)} #{R3.new.me}"
+
+# (n) A module including both with its own method: before both in every
+# class that includes it.
+module K2
+  include M
+  include N
+  def nm -> String = "K2nm"
+end
+class R4
+  include K2
+  def initialize; end
+end
+def fn[A <: K2](v: A) -> String
+  using SM
+  v.nm
+end
+puts "n #{fn(R4.new)}"

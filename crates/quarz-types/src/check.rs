@@ -10671,18 +10671,15 @@ impl Checker {
                 // (R1: by name there is no argument to choose with, so two
                 // tied extensions' methods on a type parameter are
                 // ambiguous whatever their parameters, #1876's review.)
-                let tied = cands.iter().find(|(r, _)| {
-                    *r != mid
-                        && self.param_extension_tie(
-                            self.world.method(mid),
-                            self.world.method(*r),
-                            &rt,
-                        )
-                });
-                if let Some((r, _)) = tied {
+                let open: Vec<(usize, MethodId)> = cands
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (m, _))| (i, *m))
+                    .collect();
+                if let Some((x, y)) = self.param_tied_pair(&open, &rt, |_, _| true) {
                     let ext = |m: MethodId| self.world.method(m).extension;
-                    if let (Some(ea), Some(eb)) = (ext(mid), ext(*r)) {
-                        let bounds = self.param_tie_bounds(&rt, mid, *r).unwrap_or_default();
+                    if let (Some(ea), Some(eb)) = (ext(x), ext(y)) {
+                        let bounds = self.param_tie_bounds(&rt, x, y).unwrap_or_default();
                         self.error(
                             format!(
                                 "`.:{name}` is ambiguous: {} and {}, both active here, each define it{bounds}",
@@ -19929,28 +19926,24 @@ impl Checker {
         // R1's tie is not transitive through `beats`' last rule (a plain
         // method between two tied extensions' would win or lose by the
         // written order of the bounds): two tied extensions' methods
-        // that no candidate outranks make the call ambiguous, whatever
-        // else is found (#1876's review).
+        // that no candidate outranks make the call ambiguous, unless one
+        // the lookup's order puts before both is as good (#1876's
+        // review).
         if matches!(recv, Type::Param(_)) {
-            let open: Vec<&&(usize, MethodId, bool)> = level
+            let open: Vec<(usize, MethodId)> = level
                 .iter()
                 .filter(|x| {
                     !level.iter().any(|y| {
                         self.outranks((y.0, y.1), (x.0, x.1), cands, block_arity) == Some(true)
                     })
                 })
+                .map(|x| (x.0, x.1))
                 .collect();
-            for (i, x) in open.iter().enumerate() {
-                for y in &open[i + 1..] {
-                    let (a, b) = (self.world.method(x.1), self.world.method(y.1));
-                    if self
-                        .outranks((x.0, x.1), (y.0, y.1), cands, block_arity)
-                        .is_none()
-                        && self.param_extension_tie(a, b, recv)
-                    {
-                        return (x.1, vec![y.1]);
-                    }
-                }
+            let equal = |x: (usize, MethodId), y: (usize, MethodId)| {
+                self.outranks(x, y, cands, block_arity).is_none()
+            };
+            if let Some((x, y)) = self.param_tied_pair(&open, recv, equal) {
+                return (x, vec![y]);
             }
         }
         // A tie whose methods one of them overrides all the others goes to
@@ -19977,10 +19970,11 @@ impl Checker {
     /// target (`ext_src`, `World::resolution_sources`), which tie: the
     /// override table decides, else the call is ambiguous (#577); and
     /// on a type parameter, between two extensions' own methods whose
-    /// owners neither is a subtype of the other (`World::class_is_a`): the
-    /// value's class may order them either way and an extension's method
-    /// is not dispatched, so no order of the bounds picks one rightly
-    /// (plan param-lookup, R1 (a), decided 2026-12-14).
+    /// owners the lookup's own order leaves unordered
+    /// (`param_extension_tie`): the value's class may order them either
+    /// way and an extension's method is not dispatched, so no order of
+    /// the bounds picks one rightly (plan param-lookup, R1 (a), decided
+    /// 2026-12-14, narrowed 2026-12-16).
     #[allow(clippy::too_many_arguments)]
     fn beats(
         &self,
@@ -20088,31 +20082,78 @@ impl Checker {
         } else {
             ""
         };
+        let who = self.name(&self.world.erase_narrowed(recv));
+        // (One bound giving both, a module including the two: its
+        // modules, which it does not order.)
+        if ba == bb {
+            return Some(format!(
+                "; `{who}`'s {narrowed}bound `{}` includes `{}` and `{}` and puts neither before the other: call it on a value typed as one of them",
+                self.name(ba),
+                self.world.class(ma.owner).name,
+                self.world.class(mb.owner).name
+            ));
+        }
         Some(format!(
-            "; `{}`'s {narrowed}bounds `{}` and `{}` put neither before the other: call it on a value typed as one of them",
-            self.name(&self.world.erase_narrowed(recv)),
+            "; `{who}`'s {narrowed}bounds `{}` and `{}` put neither before the other: call it on a value typed as one of them",
             self.name(ba),
             self.name(bb)
         ))
     }
 
     /// Whether `a` and `b`, as specific as each other for a call on
-    /// `recv`, tie as R1 has it: `recv` a type parameter read as an
-    /// instance (not `As(...)` a class object), both methods of two
-    /// extensions, and neither owner a subtype of the other
-    /// (`World::class_is_a`, the class level of `World::is_subtype`: a
-    /// module is below `Object`).
+    /// `recv`, tie as R1 has it (decided 2026-12-16 on #1651): `recv` a
+    /// type parameter read as an instance (not `As(...)` a class
+    /// object), both methods of two extensions, and owners the lookup's
+    /// own order leaves unordered (`World::param_owner_order`: two
+    /// modules no class bound includes, neither including the other).
     fn param_extension_tie(&self, a: &MethodInfo, b: &MethodInfo, recv: &Type) -> bool {
-        matches!(recv, Type::Param(_))
-            && !matches!(
-                self.world.class_object_reading(recv),
-                ClassObjectReading::As(_)
-            )
-            && a.extension.is_some()
+        let Type::Param(p) = recv else {
+            return false;
+        };
+        !matches!(
+            self.world.class_object_reading(recv),
+            ClassObjectReading::As(_)
+        ) && a.extension.is_some()
             && b.extension.is_some()
             && a.extension != b.extension
-            && !self.world.class_is_a(a.owner, b.owner)
-            && !self.world.class_is_a(b.owner, a.owner)
+            && self.world.param_owner_order(*p, a.owner, b.owner).is_none()
+    }
+
+    /// Among `open` (candidates of one call on type parameter `recv`,
+    /// with their indexes), two that tie as R1 has it
+    /// (`param_extension_tie`) and are `equal` by the call's own rules,
+    /// unless a third `equal` to them comes before both in the lookup's
+    /// order (`World::param_owner_order`): every value runs that one (a
+    /// module bound that includes the two and defines the method
+    /// itself).
+    fn param_tied_pair(
+        &self,
+        open: &[(usize, MethodId)],
+        recv: &Type,
+        equal: impl Fn((usize, MethodId), (usize, MethodId)) -> bool,
+    ) -> Option<(MethodId, MethodId)> {
+        let Type::Param(p) = recv else {
+            return None;
+        };
+        for (i, x) in open.iter().enumerate() {
+            for y in &open[i + 1..] {
+                let (a, b) = (self.world.method(x.1), self.world.method(y.1));
+                if !equal(*x, *y) || !self.param_extension_tie(a, b, recv) {
+                    continue;
+                }
+                let first = |o: ClassId, t: ClassId| {
+                    self.world.param_owner_order(*p, o, t) == Some(std::cmp::Ordering::Less)
+                };
+                let before_both = open.iter().any(|z| {
+                    let c = self.world.method(z.1);
+                    first(c.owner, a.owner) && first(c.owner, b.owner) && equal(*z, *x)
+                });
+                if !before_both {
+                    return Some((x.1, y.1));
+                }
+            }
+        }
+        None
     }
 
     /// The modules of `recv`'s static order that an active scoped or
