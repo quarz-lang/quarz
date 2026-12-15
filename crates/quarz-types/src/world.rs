@@ -3335,16 +3335,67 @@ impl World {
     /// Whether a walk takes a conditional extension's bounds as met where
     /// it reaches the target at `args`: where they hold
     /// (`extension_bounds_hold`), and in the run-time table's bare walk
-    /// (`bare`: `View::Runtime` at no arguments, `runtime_ancestors`, the
-    /// one walk that passes it) also for the bare class, at no arguments:
-    /// some value of it may be a member, so its row holds the module
-    /// (#1849, decided 2026-12-15). No static view takes it: a bare
-    /// generic class as a type stands for every instantiation, so
-    /// `Type[G]` is no `Type[M]`, a type parameter bounded by `M` is not
-    /// inferred as `G`, and the module's constants are not seen from the
-    /// class's body.
+    /// (`bare`: `View::Runtime` at no arguments, `runtime_ancestors`, and
+    /// the class-side witness order, `class_side_with`) also where the
+    /// bare walk assumes them (`bare_walk_assumes`): some value of the
+    /// class may be a member, so its row holds the module (#1849, #1838,
+    /// decided 2026-12-15). No static view takes it: a bare generic class
+    /// as a type stands for every instantiation, so `Type[G]` is no
+    /// `Type[M]`, a type parameter bounded by `M` is not inferred as `G`,
+    /// and the module's constants are not seen from the class's body; a
+    /// subclass is seen as before.
     fn bounds_met_in_walk(&self, ext: &ExtensionInfo, args: &[Type], bare: bool) -> bool {
-        self.extension_bounds_hold(ext, args) || (bare && args.is_empty())
+        self.extension_bounds_hold(ext, args) || (bare && Self::bare_walk_assumes(args))
+    }
+
+    /// Where the run-time table's bare walk takes a conditional
+    /// extension's bounds as met although they do not hold: the target
+    /// reached with no arguments (the bare class, #1849), or with
+    /// arguments that mention a type parameter (#1838: every parameter
+    /// there is the walked class's own, whose values the bare row
+    /// stands for), so a generic subclass of the target, and a generic
+    /// enum's variant, are members of the module at run time as the target
+    /// is. `bounds_met_in_walk`'s second clause, and what
+    /// `reached_by_assumption` asks of a class.
+    ///
+    /// An approximation that adds members: "mentions a parameter" is not
+    /// "some instantiation meets the bound". `AX[T] < AG[Array[T]]` under
+    /// `extension AG[T <: Int]` is a member though no `AX` value is: a row
+    /// no typed call reaches, `is_a?` against the module refused for every
+    /// `AX` subject (more refused), the class-level natives answering true
+    /// (#1845). No value is typed by it: the checker's views do not take
+    /// it, and a test that could reach the row for a value outside the
+    /// bound is refused (`runtime_test_exact`). quarz#1847 makes it exact.
+    fn bare_walk_assumes(args: &[Type]) -> bool {
+        args.is_empty() || args.iter().any(|t| t.mentions_any_param())
+    }
+
+    /// Whether the run-time table makes class `c` a member of what
+    /// conditional extension `ext` includes by `bare_walk_assumes` alone:
+    /// `c`'s chain reaches the target at arguments (in `c`'s own
+    /// parameters, `ancestors_with_no_extensions`) where the extension's
+    /// bounds do not hold and the bare walk assumes them. The target
+    /// itself when the extension is conditional; a generic subclass at its
+    /// own parameters; not `AS < AG[String]` (no member) nor `AI <
+    /// AG[Int]` (every value inside the bounds). The classes whose
+    /// declarations #1838's check holds to the extension
+    /// (`Declarer::check_conditional_reinclude`).
+    pub fn reached_by_assumption(&self, ext: ExtensionId, c: ClassId) -> bool {
+        let info = &self.extensions[ext as usize];
+        if self.class(c).kind == ClassKind::Module {
+            return false;
+        }
+        let args = if c == info.target {
+            self.own_args(c)
+        } else {
+            match (self.ancestors_with_no_extensions(c).into_iter())
+                .find(|(k, _)| *k == info.target)
+            {
+                Some((_, args)) => args,
+                None => return false,
+            }
+        };
+        !self.extension_bounds_hold(info, &args) && Self::bare_walk_assumes(&args)
     }
 
     /// Whether a conditional extension (`extension Box[T <: Int]`) applies
@@ -6434,7 +6485,7 @@ impl World {
     /// it holds (membership).
     /// Of `exts`, the top-level ones (conditional ones too), whose modules
     /// keep their place in `ordered_under`'s walk.
-    fn walked_extensions(&self, exts: &[ExtensionId]) -> Vec<ExtensionId> {
+    pub(crate) fn walked_extensions(&self, exts: &[ExtensionId]) -> Vec<ExtensionId> {
         let mut top: Vec<ExtensionId> = exts
             .iter()
             .copied()

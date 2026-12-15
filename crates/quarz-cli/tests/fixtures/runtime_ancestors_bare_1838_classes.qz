@@ -1,0 +1,96 @@
+# #1838: the run-time table by the class alone (`Type#<=`): a generic
+# subclass of the target (`AT`) and one reached at concrete arguments
+# meeting the bound (`AI`) are members; one reached at concrete arguments
+# failing it (`AS < AG[String]`) is not; `AX[T] < AG[Array[T]]` is, by
+# the approximation of #1838 (its arguments mention a parameter, though
+# no instantiation meets `T <: Int`; quarz#1847 makes it exact). A range
+# test at an `Object` site with an `AT` subject meets an inexact row and
+# raises (it answered a wrong `out`), as an `AI` does (#1601). A scoped
+# extension's module, under `using`, reaches a generic subclass. The class
+# side through `Type[P]` finds the witness for a generic subclass (it was
+# "a class no check saw").
+module M
+  include Comparable[M]
+  abstract def k -> Int
+  def <=>(o: M) -> Int = k <=> o.k
+end
+abstract class AG[T]
+  abstract def mv -> T
+end
+extension AG[T <: Int]
+  include M
+  def k -> Int = mv
+end
+class AT[T] < AG[T]
+  @x: T
+  def initialize(@x: T); end
+  def mv -> T = @x
+end
+class AS < AG[String]
+  def initialize; end
+  def mv -> String = "s"
+end
+class AX[T] < AG[Array[T]]
+  @x: Array[T]
+  def initialize(@x: Array[T]); end
+  def mv -> Array[T] = @x
+end
+class AI < AG[Int]
+  def initialize; end
+  def mv -> Int = 3
+end
+
+# A class's membership, by the class alone (`Type#<=`).
+puts AT <= M
+puts AS <= M
+puts AX <= M
+puts AI <= M
+
+# A range test at an `Object` site: an `AT` subject meets an inexact row.
+def covers(r: Object, x: Object) -> String
+  begin
+    case x
+    when r then "in"
+    else "out"
+    end
+  rescue TypeError
+    "TypeError"
+  end
+end
+def as_m(x: M) -> M = x
+puts covers(as_m(AI.new)..as_m(AT.new(5)), AT.new(4))
+puts covers(as_m(AI.new)..as_m(AI.new), AI.new)
+
+# A scoped extension, under `using`: its module carried to a generic
+# subclass as a top-level one's is.
+class Box[T]
+  @v: T
+  def initialize(@v: T); end
+  def v -> T = @v
+end
+class Sub[T] < Box[T]
+end
+module Scope
+  extension Box[T <: Int]
+    include Comparable[Box[T]]
+    def <=>(o: Box[T]) -> Int = v <=> o.v
+  end
+end
+using Scope
+puts Sub.new(1) < Sub.new(2)
+puts Sub.new(3) <= Box.new(2)
+module P
+  abstract def self.ptag -> String
+end
+class GT[T]
+  def initialize; end
+end
+extension GT[T <: Int]
+  include P
+  def self.ptag -> String = "GT.ptag"
+end
+class ST[T] < GT[T]
+end
+def f(k: Type[P]) -> String = k.ptag  # the class side, through `Type[P]`
+puts f(GT[Int])
+puts f(ST[Int])

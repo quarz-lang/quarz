@@ -499,6 +499,30 @@ fn a_later_subclass_is_held_to_an_earlier_shareable_extension_1833() {
     );
 }
 
+/// #1838 (a): a class entered in a later input than a conditional
+/// extension that reaches it below its target is held to the extension's
+/// include, and the extension entered after the class is held to it, as
+/// in one input.
+#[test]
+fn a_later_subclass_is_held_to_an_earlier_conditional_extension_1838() {
+    let head = [
+        "module N; def hi -> String = \"N#hi\"; end",
+        "module M; include N; abstract def k -> Int; override def hi -> String = \"M#hi\"; end",
+        "abstract class AG[T]; abstract def mv -> T; end",
+    ];
+    let ext = "extension AG[T <: Int]; include M; def k -> Int = mv; end";
+    let sub =
+        "class AT[T] < AG[T]; include N; @x: T; def initialize(@x: T); end; def mv -> T = @x; end";
+    let want = "`AT` already conforms to `N` through its own `include`: a top-level `extension AG` cannot bring it (`M` brings it), as it reaches `AT` below its target";
+    for (first, second) in [(ext, sub), (sub, ext)] {
+        let mut inputs = head.to_vec();
+        inputs.push(first);
+        inputs.push(second);
+        let (out, _) = values(&inputs);
+        assert!(out[4].contains(want), "{out:?}");
+    }
+}
+
 /// A word over nothing entered at the prompt is refused, and one over a
 /// method the input's statement generates is accepted (#1257: an input
 /// flushes the kept "replaces nothing" errors after its statements ran).
