@@ -1,0 +1,32 @@
+# #1627 step one (decided 2026-12-14): the right side of `||=`/`&&=` is
+# expected as the target's declared type, as `=`'s is (not its narrowed
+# value), and a lambda's last expression as its result, as a block's body
+# is: a bounded generic construction there takes its arguments from it.
+# Compiled by `--test build`. The refused and unchanged cells:
+# quarz-types tests/check.rs
+# `a_construction_takes_the_expected_types_arguments_for_its_bounds`.
+class Span[T <: Shareable]
+  @v: Int = 0
+  def v -> Int = @v
+end
+class Hold
+  @s: Span[Int]?
+  def initialize
+    @s = nil
+    @s ||= Span.new
+  end
+  def s -> Span[Int]? = @s
+end
+n: Span[Int]? = nil
+n ||= Span.new
+puts "or-assign #{n.v}"
+k: Span[Int]? = Span[Int].new
+k &&= Span.new
+puts "and-assign #{k.nil?}"
+puts "field #{Hold.new.s.nil?}"
+m: () -> Span[Int] = -> { Span.new }
+puts "lambda #{m.call.v}"
+def g2(f: () -> Span[Int]) -> Int = f.call.v + 1
+puts "argument #{g2(-> { Span.new })}"
+c: (Int) -> (Span[Int] | Nil) = ->(i: Int) { i > 0 ? Span.new : nil }
+puts "branches #{c.call(1).nil?} #{c.call(0).nil?}"

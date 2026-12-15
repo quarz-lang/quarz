@@ -12634,6 +12634,50 @@ fn a_construction_takes_the_expected_types_arguments_for_its_bounds() {
             "def g(x: {param}) -> Int = x.size\ndef g(x: Float) -> Int = 2\np g({arg})"
         ));
     }
+    // `||=`/`&&=` and a lambda's result (#1627 step one, decided
+    // 2026-12-14): the right side of `||=`/`&&=` is expected as the
+    // target's declared type, as `=`'s is, not as its narrowed value; a
+    // lambda's last expression as its result, declared or expected, as a
+    // block's body is. A local, an immutable field in `initialize`, a
+    // block's captured local; a lambda bound to a typed local and passed
+    // as an argument.
+    let sp = "class Span[T <: Shareable]\n  @v: Int = 0\nend\n";
+    for cell in [
+        "n: Span[Int]? = nil\nn ||= Span.new",
+        "n: Span[Int]? = Span[Int].new\nn &&= Span.new",
+        "class Hold\n  @s: Span[Int]?\n  def initialize\n    @s = nil\n    @s ||= Span.new\n  end\nend",
+        "a: Span[Int]? = nil\n[1].each { |i| a ||= Span.new }",
+        "m: () -> Span[Int] = -> { Span.new }",
+        "def g2(f: () -> Span[Int]) -> Int = 1\np g2(-> { Span.new })",
+        "m: (Int) -> (Span[Int] | Nil) = ->(i: Int) { i > 0 ? Span.new : nil }",
+    ] {
+        ok(&format!("{sp}{cell}"));
+    }
+    // Where the expected type does not decide it, as before: an untyped
+    // local or lambda, two members of the class (`take_expected_arguments`
+    // takes a single one), a result the lambda declares otherwise.
+    for cell in [
+        "n = nil\nn ||= Span.new",
+        "f = -> { Span.new }",
+        "u: Span[Int] | Span[String] | Nil = nil\nu ||= Span.new",
+        "m: () -> (Span[Int] | Span[String]) = -> { Span.new }",
+    ] {
+        err(
+            &format!("{sp}{cell}"),
+            "the type argument for `T` of `Span` is not yet known here",
+        );
+    }
+    // The expected type seeds no argument the value decides: an
+    // unbounded class keeps its own (`Box[Int]`, not `Box[Object]`).
+    let bx = "class Box[T]\n  @v: T\n  def initialize(@v: T); end\nend\n";
+    err(
+        &format!("{bx}b: Box[Object]? = nil\nb ||= Box.new(1)"),
+        "cannot assign Box[Int] to `b` of type Box[Object]?",
+    );
+    err(
+        &format!("{bx}m: () -> Box[Object] = -> {{ Box.new(1) }}"),
+        "lambda returns Box[Int] but Box[Object] was expected",
+    );
     // What a change to arguments must not do (#1488's review): an
     // unbounded construction typed after a later argument's assignment,
     // and `U >: T` methods widening from a construction.
