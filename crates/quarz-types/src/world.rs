@@ -7420,7 +7420,7 @@ impl World {
     /// none below the rest, the first. A union bound (`Int?`, an alias
     /// of `Int | String`) gives no method: an approximation toward
     /// refusing (a method every member has is not found; plan
-    /// param-lookup, R3). Never a class object's class side:
+    /// param-lookup, R3; #1877 makes it exact). Never a class object's class side:
     /// that is `lookup_methods`' for a parameter read `As(...)` alone, so
     /// that a parameter reached through a bound (a narrowed one, `A &
     /// Type[Own]`) is not read as one again (#1691's review, the two
