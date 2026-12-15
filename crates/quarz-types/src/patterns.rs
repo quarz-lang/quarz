@@ -766,11 +766,18 @@ impl Checker {
                 // (What the run-time class test sees of it, as its
                 // narrowing reads it, `split_by_type`: a tuple as an
                 // `Array`, a procedure as a `Proc`, #1370.)
-                let Type::Class(mid, _) = self.world.runtime_reading(member) else {
+                let Type::Class(mid, margs) = self.world.runtime_reading(member) else {
                     return false;
                 };
                 let mid = &mid;
-                if !self.world.class_is_a(*mid, *cid) {
+                // (At the member's arguments: `G[Int]` is an `M` where a
+                // conditional extension brings `M` for `T <: Int`, which
+                // the bare class is not, #1849.)
+                if !self.world.class_is_a(*mid, *cid)
+                    && !(self.world.ancestors(*mid, &margs))
+                        .iter()
+                        .any(|(k, _)| k == cid)
+                {
                     return false;
                 }
                 match &pattern.kind {

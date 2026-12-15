@@ -1,0 +1,46 @@
+# #1849 (decided 2026-12-15, option 1): a conditional extension's bound is
+# taken as met for the bare class only in the run-time table's walk
+# (`World::bounds_met_in_walk`); statically a bare generic class as a type
+# stands for every instantiation and conforms to nothing a bounded
+# extension brings. Accepted cells, each a class object or value whose
+# arguments meet the bound: the target at arguments, a concrete subclass,
+# a generic subclass at arguments; `Type[...] <: Type[M]`, an inferred
+# type argument, class-side lookup, a constant of the module (named, from
+# the bare class's body; bare, where the bound holds). The refused cells
+# (the bare class as `Type[M]`, inferred as `K <: M`, a bare constant in
+# its body) are tests/diagnostics.rs
+# `a_bare_generic_class_does_not_conform_statically_through_a_bound`.
+module M
+  LIMIT = 7
+  abstract def k -> Int
+  def twice -> Int = k * 2
+  def self.label -> String = "M.label"
+end
+class G[T]
+  @x: T
+  def initialize(@x: T); end
+  def mv -> T = @x
+  def lim -> Int = M::LIMIT
+end
+extension G[T <: Int]
+  include M
+  def k -> Int = mv
+end
+class GI < G[Int]
+  def lim2 -> Int = LIMIT
+end
+class GS[T] < G[T]
+end
+def f[K <: M](k: Type[K], x: K) -> Int = x.twice
+def lab(t: Type[M]) -> String = t.label
+k: Type[M] = G[Int]
+puts lab(k)
+puts lab(G[Int]), G[Int].label
+puts f(G[Int], G.new(3))
+puts lab(GI), GI.label
+puts f(GI, GI.new(5))
+puts lab(GS[Int])
+puts f(GS[Int], GS.new(4))
+x: M = G.new(3)
+puts x.twice
+puts G.new("s").lim, GI.new(1).lim2

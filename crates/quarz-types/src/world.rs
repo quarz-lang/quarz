@@ -790,6 +790,12 @@ pub enum View {
     Static,
     /// Every extension's include, whichever are active: membership at run
     /// time (`RtClass::ancestors`, `is_a?`, `as`, patterns, typed checks).
+    /// A conditional extension's bound is checked at the arguments given;
+    /// at none (the bare table: some value of the class may be a member),
+    /// it is taken as met for the bare class (`World::bounds_met_in_walk`,
+    /// #1849): this view's alone, no static view's. At the arguments of a
+    /// static type it is not assumed: `runtime_test_exact` compares the
+    /// two.
     Runtime,
     /// Own includes and the modules of top-level unconditional extensions
     /// (on the classes their cog declares): dispatch by name
@@ -1174,14 +1180,16 @@ pub struct FileStd {
     pub declared: Vec<String>,
 }
 
-/// A walk's key: the class, its arguments, the view's extensions, and
-/// the extensions active where its bounds' `is_subtype` walks (#917).
-type AncestorsKey = (ClassId, Vec<Type>, Vec<ExtensionId>, Vec<ExtensionId>);
+/// A walk's key: the class, its arguments, the view's extensions, the
+/// extensions active where its bounds' `is_subtype` walks (#917), and
+/// whether it is the run-time table's bare walk (`bounds_met_in_walk`).
+type AncestorsKey = (ClassId, Vec<Type>, Vec<ExtensionId>, Vec<ExtensionId>, bool);
 type AncestorList = std::rc::Rc<Vec<(ClassId, Vec<Type>)>>;
 /// An ordered walk's key (`ordered_sources`, #685): the class, its
 /// arguments, the view's extensions, `assume`, `lexical`, and the
 /// extensions active where its bounds' `is_subtype` walks, as
-/// `AncestorsKey`'s fourth part.
+/// `AncestorsKey`'s fourth part, and whether it is the run-time table's
+/// bare walk, as its fifth.
 type OrderedKey = (
     ClassId,
     Vec<Type>,
@@ -1189,6 +1197,7 @@ type OrderedKey = (
     bool,
     bool,
     Vec<ExtensionId>,
+    bool,
 );
 type OrderedList = std::rc::Rc<Vec<(ClassId, Vec<Type>, Option<ExtensionId>)>>;
 
@@ -2239,12 +2248,16 @@ impl World {
             View::Override => f(Resolved::Pairs(&self.override_resolution(id, args))),
             // (Membership's order: the top-level extensions' modules in the
             // walk, the scoped ones' after it: `find_override` walks it.)
+            // (At no arguments, the run-time table: the one walk that takes
+            // a conditional extension's bound as met for the bare class,
+            // `bounds_met_in_walk`.)
             View::Runtime => f(Resolved::Sourced(&self.ordered_kept(
                 id,
                 args,
                 &self.all_conformance_extensions(),
                 false,
                 false,
+                args.is_empty(),
             ))),
             // (The checker's order is the same with the extensions active
             // where it asks: a call resolves to what runs, `using` or not.)
@@ -2254,6 +2267,7 @@ impl World {
                 &self.conformance_extensions(),
                 false,
                 true,
+                false,
             ))),
             View::Lookup | View::Declared => f(Resolved::Pairs(&self.ancestors_under(
                 id,
@@ -2379,11 +2393,30 @@ impl World {
         args: &[Type],
         exts: Vec<ExtensionId>,
     ) -> Vec<(ClassId, Vec<Type>)> {
+        self.ancestors_under_as(id, args, exts, false)
+    }
+
+    /// `ancestors_under`, as the run-time table's bare walk when `bare`
+    /// (`bounds_met_in_walk`): only the `View::Runtime` walk at no
+    /// arguments passes it.
+    fn ancestors_under_as(
+        &self,
+        id: ClassId,
+        args: &[Type],
+        exts: Vec<ExtensionId>,
+        bare: bool,
+    ) -> Vec<(ClassId, Vec<Type>)> {
         if !self.ancestors_memo.on {
-            return self.ancestors_with(id, args, &exts);
+            return self.ancestors_with(id, args, &exts, bare);
         }
         let undecided = args.iter().any(|t| t.has_vars());
-        let key = (id, args.to_vec(), exts, self.memo_conformance_extensions());
+        let key = (
+            id,
+            args.to_vec(),
+            exts,
+            self.memo_conformance_extensions(),
+            bare,
+        );
         let hit = self.ancestors_memo.map.borrow().get(&key).cloned();
         if let Some(found) = hit {
             if cfg!(debug_assertions) {
@@ -2392,7 +2425,7 @@ impl World {
             return found.as_ref().clone();
         }
         let before = self.walk_reads();
-        let found = self.ancestors_with(id, args, &key.2);
+        let found = self.ancestors_with(id, args, &key.2, bare);
         if !self.may_remember(undecided, before) {
             return found;
         }
@@ -2438,7 +2471,7 @@ impl World {
         assume: bool,
         lexical: bool,
     ) -> Vec<(ClassId, Vec<Type>, Option<ExtensionId>)> {
-        self.ordered_kept(c, own, exts, assume, lexical)
+        self.ordered_kept(c, own, exts, assume, lexical, false)
             .as_ref()
             .clone()
     }
@@ -2453,9 +2486,12 @@ impl World {
         exts: &[ExtensionId],
         assume: bool,
         lexical: bool,
+        bare: bool,
     ) -> OrderedList {
         if !self.ancestors_memo.on {
-            return std::rc::Rc::new(self.ordered_sources_walk(c, own, exts, assume, lexical));
+            return std::rc::Rc::new(
+                self.ordered_sources_walk(c, own, exts, assume, lexical, bare),
+            );
         }
         let undecided = own.iter().any(|t| t.has_vars());
         let key = (
@@ -2465,6 +2501,7 @@ impl World {
             assume,
             lexical,
             self.memo_conformance_extensions(),
+            bare,
         );
         let hit = self.ancestors_memo.ordered.borrow().get(&key).cloned();
         if let Some(found) = hit {
@@ -2474,7 +2511,7 @@ impl World {
             return found;
         }
         let before = self.walk_reads();
-        let found = self.ordered_sources_walk(c, own, exts, assume, lexical);
+        let found = self.ordered_sources_walk(c, own, exts, assume, lexical, bare);
         let found = std::rc::Rc::new(found);
         if !self.may_remember(undecided, before) {
             return found;
@@ -2511,7 +2548,7 @@ impl World {
         if !self.ancestors_memo.guarded.due(key) {
             return;
         }
-        let again = self.made_again(|| self.ancestors_with(key.0, &key.1, &key.2));
+        let again = self.made_again(|| self.ancestors_with(key.0, &key.1, &key.2, key.4));
         assert!(
             again == **found,
             "the ancestors memo answered otherwise than a walk made again (#917): {} {:?} under {:?} with {:?} active: kept {:?}, made again {:?}",
@@ -2527,11 +2564,12 @@ impl World {
     /// `guard_hit` for an ordered walk (#685): made again by
     /// `ordered_sources_walk` itself, not through the memo.
     fn guard_ordered_hit(&self, key: &OrderedKey, found: &OrderedList) {
-        let (c, own, exts, assume, lexical, active) = key;
+        let (c, own, exts, assume, lexical, active, bare) = key;
         if !self.ancestors_memo.ordered_guarded[ordered_view(*assume, *lexical)].due(key) {
             return;
         }
-        let again = self.made_again(|| self.ordered_sources_walk(*c, own, exts, *assume, *lexical));
+        let again =
+            self.made_again(|| self.ordered_sources_walk(*c, own, exts, *assume, *lexical, *bare));
         assert!(
             again == **found,
             "the ancestors memo answered otherwise than a walk made again (#685): {} {:?}, the {} view under {:?} with {:?} active: kept {:?}, made again {:?}",
@@ -2730,9 +2768,30 @@ impl World {
     /// witness is the first that fits in this order with one filter, a
     /// method the requirement itself overrides being none (#680,
     /// `Declarer::check_extension_class_side`).
+    ///
+    /// The target is walked bare, and `ext`'s includes are in the order
+    /// whatever its bounds: the order its witnesses are looked for in,
+    /// recorded for the class and shipped (the class-side witness
+    /// record), as the run-time table's bare walk takes them
+    /// (`bounds_met_in_walk`, #1849). `View::Static`'s walk with the
+    /// `bare` flag: the one reader outside `with_resolution` that sets
+    /// it.
     pub fn class_side_with(&self, ext: ExtensionId) -> Vec<(ClassId, Vec<Type>)> {
         let target = self.extensions[ext as usize].target;
-        self.with_active(vec![ext], || self.resolution(target, &[], View::Static))
+        self.with_active(vec![ext], || {
+            (self
+                .ordered_kept(
+                    target,
+                    &[],
+                    &self.conformance_extensions(),
+                    false,
+                    true,
+                    true,
+                )
+                .iter())
+            .map(|(c, a, _)| (*c, a.clone()))
+            .collect()
+        })
     }
 
     /// What class `c` includes itself on its class side, along its chain
@@ -3152,18 +3211,21 @@ impl World {
         id: ClassId,
         args: &[Type],
         exts: &[ExtensionId],
+        bare: bool,
     ) -> Vec<(ClassId, Vec<Type>)> {
         let mut out = Vec::new();
         let mut cache = HashMap::default();
-        self.class_ancestors(id, args, exts, &mut Vec::new(), &mut cache, &mut out);
+        self.class_ancestors(id, args, exts, bare, &mut Vec::new(), &mut cache, &mut out);
         out
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn class_ancestors(
         &self,
         id: ClassId,
         args: &[Type],
         exts: &[ExtensionId],
+        bare: bool,
         chain: &mut Vec<ClassId>,
         cache: &mut ModuleCache,
         out: &mut Vec<(ClassId, Vec<Type>)>,
@@ -3174,7 +3236,7 @@ impl World {
         }
         chain.push(id);
         let mut own = vec![(id, args.to_vec())];
-        own.extend(self.modules_of(id, args, exts, cache));
+        own.extend(self.modules_of(id, args, exts, bare, cache));
         let class = self.class(id);
         let mut sup = Vec::new();
         match class
@@ -3183,12 +3245,20 @@ impl World {
             .map(|s| s.subst(&self.class_subst(id, args)))
         {
             Some(Type::Class(sid, sargs)) => {
-                self.class_ancestors(sid, &sargs, exts, chain, cache, &mut sup)
+                self.class_ancestors(sid, &sargs, exts, bare, chain, cache, &mut sup)
             }
             Some(_) => {}
             None => {
                 if id != self.builtin.object && class.kind != ClassKind::Module {
-                    self.class_ancestors(self.builtin.object, &[], exts, chain, cache, &mut sup)
+                    self.class_ancestors(
+                        self.builtin.object,
+                        &[],
+                        exts,
+                        bare,
+                        chain,
+                        cache,
+                        &mut sup,
+                    )
                 }
             }
         }
@@ -3209,6 +3279,7 @@ impl World {
         id: ClassId,
         args: &[Type],
         exts: &[ExtensionId],
+        bare: bool,
         cache: &mut ModuleCache,
     ) -> Vec<(ClassId, Vec<Type>)> {
         let key = (id, args.to_vec());
@@ -3228,7 +3299,7 @@ impl World {
                     continue;
                 }
                 let mut brought = vec![(mid, margs.clone())];
-                brought.extend(self.modules_of(mid, &margs, exts, cache));
+                brought.extend(self.modules_of(mid, &margs, exts, bare, cache));
                 brought.retain(|(c, _)| !has(&out, *c));
                 brought.extend(out);
                 out = brought;
@@ -3236,7 +3307,7 @@ impl World {
         }
         for ext_id in exts {
             let ext = &self.extensions[*ext_id as usize];
-            if ext.target != id || !self.extension_bounds_hold(ext, args) {
+            if ext.target != id || !self.bounds_met_in_walk(ext, args, bare) {
                 continue;
             }
             let esubst = self.extension_subst(ext, args);
@@ -3249,7 +3320,7 @@ impl World {
                         continue;
                     }
                     let mut brought = vec![(mid, margs.clone())];
-                    brought.extend(self.modules_of(mid, &margs, exts, cache));
+                    brought.extend(self.modules_of(mid, &margs, exts, bare, cache));
                     brought.retain(|(c, _)| !has(&out, *c) && !mine.iter().any(|(k, _)| k == c));
                     brought.extend(mine);
                     mine = brought;
@@ -3261,11 +3332,35 @@ impl World {
         out
     }
 
+    /// Whether a walk takes a conditional extension's bounds as met where
+    /// it reaches the target at `args`: where they hold
+    /// (`extension_bounds_hold`), and in the run-time table's bare walk
+    /// (`bare`: `View::Runtime` at no arguments, `runtime_ancestors`, the
+    /// one walk that passes it) also for the bare class, at no arguments:
+    /// some value of it may be a member, so its row holds the module
+    /// (#1849, decided 2026-12-15). No static view takes it: a bare
+    /// generic class as a type stands for every instantiation, so
+    /// `Type[G]` is no `Type[M]`, a type parameter bounded by `M` is not
+    /// inferred as `G`, and the module's constants are not seen from the
+    /// class's body.
+    fn bounds_met_in_walk(&self, ext: &ExtensionInfo, args: &[Type], bare: bool) -> bool {
+        self.extension_bounds_hold(ext, args) || (bare && args.is_empty())
+    }
+
     /// Whether a conditional extension (`extension Box[T <: Int]`) applies
     /// to its target with `args`, the arguments the class has at this
     /// point of a walk (a subclass's instantiation of it along the
     /// superclass chain, #516): every bound holds for its argument. With
-    /// no arguments (a bare class), it applies.
+    /// no arguments (a bare class) it applies only where its bounds hold
+    /// at the class's own parameters (`own_args`), as this function
+    /// judges them there (for every value of the class: the extension is
+    /// not conditional); a conditional one does not (#1849): only the
+    /// run-time table's bare walk takes it as met (`bounds_met_in_walk`).
+    /// An approximation toward refusing: a bound every value meets but
+    /// that does not follow here from the parameter's own bounds
+    /// (`class R[T <: Int]` with `extension R[T <: Comparable[T]]`)
+    /// counts as conditional, so the bare class is refused as `Type[M]`;
+    /// nothing is accepted that the exact rule refuses (#1857).
     ///
     /// A bound against an argument not inferred yet (at any depth, or a
     /// bound naming one) is undecided (#519's decision (i), 2026-11-14):
@@ -3278,8 +3373,15 @@ impl World {
     /// such a call is tried again as if the types were known
     /// (`undecided_passes`), it holds where it still can.
     pub fn extension_bounds_hold(&self, ext: &ExtensionInfo, args: &[Type]) -> bool {
-        if args.is_empty() || ext.type_params.iter().all(|tp| tp.bounds.is_empty()) {
+        if ext.type_params.iter().all(|tp| tp.bounds.is_empty()) {
             return true;
+        }
+        if args.is_empty() {
+            // (The bare class: the bounds asked of its own parameters,
+            // which hold where they follow from the class's own bounds,
+            // for every value of it.)
+            let own = self.own_args(ext.target);
+            return !own.is_empty() && self.extension_bounds_hold(ext, &own);
         }
         let subst = self.extension_subst(ext, args);
         ext.type_params.iter().all(|tp| match subst.get(&tp.id) {
@@ -6064,7 +6166,10 @@ impl World {
     /// The ancestors of class `id` the runtime looks methods up in
     /// (`RtClass::ancestors`): as `ancestors` with no arguments, with every
     /// extension's include (`all_conformance_extensions`), the same set the
-    /// override table takes, so the two cannot disagree (#554).
+    /// override table takes, so the two cannot disagree (#554). A
+    /// conditional extension's module is in the target's row (the bare
+    /// class: some value of it may be a member, `bounds_met_in_walk`,
+    /// #1849); a subclass's by the arguments it gives the target.
     pub fn runtime_ancestors(&self, id: ClassId) -> Vec<(ClassId, Vec<Type>)> {
         self.resolution(id, &[], View::Runtime)
     }
@@ -6392,6 +6497,7 @@ impl World {
         exts: &[ExtensionId],
         assume: bool,
         lexical: bool,
+        bare: bool,
     ) -> Vec<(ClassId, Vec<Type>, Option<ExtensionId>)> {
         // (The order is dispatch's, `View::Lookup`'s: the class's own
         // includes and the top-level unconditional extensions' modules; a
@@ -6404,7 +6510,7 @@ impl World {
         // extension, for the conditional modules `assume` adds.)
         let top = self.walked_extensions(exts);
         let rest: Vec<ExtensionId> = exts.to_vec();
-        let mut out = self.ancestors_under(c, own, top);
+        let mut out = self.ancestors_under_as(c, own, top, bare);
         let mut src: Vec<Option<ExtensionId>> = vec![None; out.len()];
         // (Then the modules of the other extensions, scoped or conditional,
         // which a class's own methods and includes override and which
@@ -6443,7 +6549,7 @@ impl World {
                 }
                 let conditional = ext.type_params.iter().any(|tp| !tp.bounds.is_empty());
                 if conditional
-                    && !self.extension_bounds_hold(ext, &args)
+                    && !self.bounds_met_in_walk(ext, &args, bare)
                     && !(assume && args.iter().any(|t| t.mentions_any_param()))
                 {
                     continue;
@@ -9382,7 +9488,7 @@ impl World {
             return Some(marker);
         }
         let ids: Vec<ClassId> = self
-            .ancestors_with(id, &[], &[])
+            .ancestors_with(id, &[], &[], false)
             .into_iter()
             .map(|(c, _)| c)
             .collect();
@@ -9414,7 +9520,7 @@ impl World {
     /// both.
     pub fn shareable_violation_at(&mut self, id: ClassId, args: Option<&[Type]>) -> Option<String> {
         let ids: Vec<ClassId> = self
-            .ancestors_with(id, &[], &[])
+            .ancestors_with(id, &[], &[], false)
             .into_iter()
             .map(|(c, _)| c)
             .collect();

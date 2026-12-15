@@ -1,0 +1,6 @@
+G.to_s
+M.to_s 1
+G.to_s
+M.to_s 2
+M.to_s 2
+G.to_s

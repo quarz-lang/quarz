@@ -4247,6 +4247,54 @@ puts g(P.new(1)).size
     }
 }
 
+/// #1849 (decided 2026-12-15, option 1): statically a bare generic class
+/// conforms to nothing an extension with bounds brings: as a type it
+/// stands for every instantiation, the bound is taken as met for it only
+/// in the run-time table's walk (`World::bounds_met_in_walk`). Refused:
+/// `Type[G]` as a `Type[M]`, `G` inferred for `K <: M` (the issue's
+/// reproducer, a fault on main), a bare constant or class of the module
+/// in the class's body, `G::LIMIT`; an extension whose bounds the class's
+/// own do not give (two parameters, one unbounded) or do not show
+/// (#1857). Refused on main too: the class side on the bare class
+/// (`G.label`), a generic subclass bare. The accepted cells are the
+/// fixture `conditional_bare_static_1849.qz`.
+#[test]
+fn a_bare_generic_class_does_not_conform_statically_through_a_bound() {
+    let pre = "module M\n  LIMIT = 7\n  abstract def k -> Int\n  def twice -> Int = k * 2\n  def self.label -> String = \"M.label\"\nend\nclass G[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nextension G[T <: Int]\n  include M\n  def k -> Int = mv\nend\nclass GS[T] < G[T]\nend\ndef f[K <: M](k: Type[K], x: K) -> Int = x.twice\ndef lab(t: Type[M]) -> String = t.label\n";
+    for (cell, want) in [
+        ("k: Type[M] = G", "20:14: error: cannot assign Type[G] to `k` of type Type[M]"),
+        ("puts lab(G)", "20:10: error: argument `t` of lab(t: Type[M]) -> String expects Type[M] but found Type[G]"),
+        ("puts f(G, G.new(3))", "20:6: error: type argument G for `K` does not satisfy the bound M"),
+        ("puts f(G, G.new(\"s\"))", "20:6: error: type argument G for `K` does not satisfy the bound M"),
+        ("puts G.label", "20:6: error: undefined method `label` for Type[G[?0]]"),
+        ("puts lab(GS)", "20:10: error: argument `t` of lab(t: Type[M]) -> String expects Type[M] but found Type[GS]"),
+        (
+            "class H[T]\n  def initialize; end\n  def lim -> Int = LIMIT\nend\nextension H[T <: Int]\n  include M\n  def k -> Int = 1\nend",
+            "22:20: error: unknown constant `LIMIT`",
+        ),
+        ("puts G::LIMIT", "20:6: error: unknown constant `LIMIT` in `G`"),
+        (
+            "module MI\n  class Inner\n  end\nend\nclass HI[T]\n  def initialize; end\n  def mk -> Object = Inner.new\nend\nextension HI[T <: Int]\n  include MI\nend",
+            "26:22: error: unknown constant `Inner`",
+        ),
+        // (A bound every value meets that `extension_bounds_hold` does not
+        // show from the class's own: counted as conditional, #1857.)
+        (
+            "class R[T <: Int]\n  @x: T\n  def initialize(@x: T); end\nend\nextension R[T <: Comparable[T]]\n  include M\n  def k -> Int = 1\nend\nputs f(R, R.new(3))",
+            "28:6: error: type argument R for `K` does not satisfy the bound M",
+        ),
+        // (Two parameters, one bound the class's own does not give.)
+        (
+            "class P[A <: Int, B]\n  @a: A\n  @b: B\n  def initialize(@a: A, @b: B); end\n  def a -> A = @a\nend\nextension P[A <: Int, B <: Int]\n  include M\n  def k -> Int = a\nend\nputs f(P, P.new(1, \"s\"))",
+            "30:6: error: type argument P for `K` does not satisfy the bound M",
+        ),
+    ] {
+        let out = common::diagnostics(&format!("{pre}{cell}\n")).join("\n");
+        assert!(out.contains(want), "{cell}: {want}\n{out}");
+        assert_eq!(out.matches("error:").count(), 1, "{cell}\n{out}");
+    }
+}
+
 #[test]
 fn a_conditional_extensions_bound_is_tested_along_the_superclass_chain() {
     // #516: `extension Box[T <: Int]` makes `Box[Int]` and a subclass of

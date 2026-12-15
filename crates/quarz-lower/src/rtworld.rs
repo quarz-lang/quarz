@@ -700,7 +700,12 @@ fn declared_rest(
         if let Some(cog) = world.native_cog(c.file) {
             let k = native_cog_index(world, cog) as usize;
             if let Some(nc) = rt.native_cogs.get_mut(k) {
-                let shareable = world.class_is_a(id as ClassId, world.builtin.shareable);
+                // (Whether some value of the class may be `Shareable`,
+                // which the library's own mark must then assert: the
+                // run-time view, which takes a conditional extension's
+                // include for the bare class, #1849.)
+                let shareable =
+                    world.class_is_a_at_run_time(id as ClassId, world.builtin.shareable);
                 nc.classes.push((id as ClassId, c.name.clone(), shareable));
             }
         }
