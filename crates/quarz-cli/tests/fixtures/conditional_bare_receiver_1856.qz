@@ -1,0 +1,68 @@
+# #1856 (decided 2026-12-15, option 1): accepted cells beside the refused
+# ones of tests/diagnostics.rs
+# `an_extension_method_with_bounds_is_not_found_on_a_bare_receiver`. A
+# value whose type gives the bounded parameter its argument reaches the
+# extension's method and a module's method it brings: `K` inferred from
+# `Type[G[Int]]`, through a lambda, a variant of the enum held at its
+# arguments; the class side on a bare class object (its arguments
+# inferred from the call's) and through `Type[K]`. A bare receiver where
+# the bounds follow from the class's own (`R[T <: Int]` under `T <: Int`,
+# any class under `T <: Object`): the extension holds for every value of
+# it (docs/01 §7, `World::extension_bounds_hold`), its methods and those
+# of the modules it brings. (Bounds that follow but which the check
+# cannot show, #1857, stay refused, on the module side alike.)
+module M
+  def twice -> Int = 2
+end
+class G[T]
+  @x: T
+  def initialize(@x: T); end
+  def mv -> T = @x
+end
+extension G[T <: Int]
+  include M
+  def k -> Int = mv
+  def self.cm(x: T) -> Int = x + 1
+end
+enum E[T]
+  variant Some(v: T)
+  variant None
+end
+extension E[T <: Int]
+  def ek -> Int = 1
+end
+def id[K](k: Type[K], x: K) -> K = x
+def ap[K](k: Type[K], x: K, f: (K) -> Int) -> Int = f.call(x)
+def idk[K](k: Type[K]) -> Type[K] = k
+puts id(G[Int], G.new(3)).k + 1
+puts id(G[Int], G.new(3)).twice
+puts ap(G[Int], G.new(5), ->(g) { g.k })
+puts [id(G[Int], G.new(6))].map(&:k).first
+f = id(G[Int], G.new(7)).:k
+puts f.call
+x: E[Int] = E::None
+puts x.ek
+puts G.cm(1), idk(G).cm(2)
+
+# Bounds that follow from the class's own.
+class R[T <: Int]
+  @x: T
+  def initialize(@x: T); end
+  def mv -> T = @x
+end
+extension R[T <: Int]
+  include M
+  def rk -> Int = mv * 2
+end
+class O[T]
+  @x: T
+  def initialize(@x: T); end
+end
+extension O[T <: Object]
+  include M
+  def ok -> Int = 9
+end
+puts id(R, R.new(3)).rk, id(O, O.new(3)).ok
+puts id(R, R.new(3)).twice, id(O, O.new(3)).twice
+z: M = id(R, R.new(4))
+puts z.twice
