@@ -173,9 +173,9 @@ fn a_block_typed_by_a_rejected_overload_first_copies_nothing() {
                 on = l.contains("\"H#run\"") || l.contains("\"block in H#run\"");
             }
             if on {
-                // (Ids: `fn N`, `Method(N)`, `func: N`.)
+                // (Ids: `fn N`, `Method(N)`, `func: N`, `method: N`.)
                 let mut norm = l.to_string();
-                for mark in ["fn ", "Method(", "func: "] {
+                for mark in ["fn ", "Method(", "func: ", "method: "] {
                     let mut out = String::new();
                     let mut rest = norm.as_str();
                     while let Some(at) = rest.find(mark) {
