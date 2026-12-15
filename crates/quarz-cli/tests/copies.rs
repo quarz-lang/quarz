@@ -135,6 +135,75 @@ fn fields_updated_by_natives_running_program_code_copy_once_each() {
 /// element the collection still holds copies once when the block updates
 /// it, a fresh value made per call (a line, a match) none, and
 /// `Hash#each`'s `[k, v]` once when a `|pair|` block updates it.
+/// #1858: a block given to an overloaded call, whose rejected candidate
+/// typed it first with other types, moves its local at its last read on
+/// every call: the rejected typing's variables leave no release behind.
+#[test]
+fn a_block_typed_by_a_rejected_overload_first_copies_nothing() {
+    check("rejected_overload_block.qz", 0);
+    // And the QIR of the call and its block is the program's without the
+    // rejected overload (but for the ids the extra method shifts).
+    let src = std::fs::read_to_string(program("rejected_overload_block.qz")).unwrap();
+    let without: String = src
+        .lines()
+        .filter(|l| !l.contains("def k(n: Int, x: Array[Obs]"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    assert_ne!(src, without);
+    let dir = std::env::temp_dir().join(format!("quarz-1858-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let bodies = |name: &str, text: &str| -> String {
+        let path = dir.join(name);
+        std::fs::write(&path, text).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_quarz"))
+            .args(["ir", path.to_str().unwrap()])
+            .env("QUARZ_NO_CACHE", "1")
+            .output()
+            .expect("quarz ir");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let dump = String::from_utf8(out.stdout).unwrap();
+        let mut kept = String::new();
+        let mut on = false;
+        for l in dump.lines() {
+            if l.starts_with("fn ") {
+                on = l.contains("\"H#run\"") || l.contains("\"block in H#run\"");
+            }
+            if on {
+                // (Ids: `fn N`, `Method(N)`, `func: N`, `method: N`.)
+                let mut norm = l.to_string();
+                for mark in ["fn ", "Method(", "func: ", "method: "] {
+                    let mut out = String::new();
+                    let mut rest = norm.as_str();
+                    while let Some(at) = rest.find(mark) {
+                        let after = &rest[at + mark.len()..];
+                        let n = after.len()
+                            - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+                        out.push_str(&rest[..at + mark.len()]);
+                        if n > 0 {
+                            out.push('#');
+                        }
+                        rest = &after[n..];
+                    }
+                    out.push_str(rest);
+                    norm = out;
+                }
+                kept.push_str(&norm);
+                kept.push('\n');
+            }
+        }
+        assert!(kept.contains("block in H#run"), "{dump}");
+        kept
+    };
+    let with = bodies("with.qz", &src);
+    let alone = bodies("without.qz", &without);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(with, alone);
+}
+
 #[test]
 fn a_kept_block_caller_copies_no_more_than_before() {
     check("kept_block_args.qz", 1100);

@@ -1,0 +1,26 @@
+# #1858: a block given to an overloaded call is typed once per candidate.
+# The rejected candidate (`Array[Obs]`, which accepts `[]` before its block
+# is typed) typed `e` as an `Obs` and `zs` as an `Array[Obs]`; its records
+# marked their slots for release in the kept block, and the `push` on `zs`
+# at its last read lost its move: a copy per call of the block.
+class Obs
+  @n: Int
+  def initialize(@n: Int); end
+  def deinitialize; puts "bye"; end
+end
+class H
+  def k(n: Int, x: Array[Obs], &b: (Obs) -> Int) -> Int = 0
+  def k(n: Int, x: Array[Int], &b: (Int) -> Int) -> Int
+    s = 0
+    i = 0
+    while i < n
+      s += b.call(i)
+      i += 1
+    end
+    s
+  end
+  def run(n: Int) -> Int
+    k(n, []) { |e| zs := [e, e, e, e]; zs.push(1).size + e }
+  end
+end
+puts H.new.run(1000)
