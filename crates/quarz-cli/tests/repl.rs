@@ -625,6 +625,37 @@ fn a_later_scoped_include_meets_a_conditional_extensions_bound_at_run_time_1873(
     }
 }
 
+/// A conditional extension's own method dispatches only for the classes
+/// the extension applies to, whichever input brings the class, the
+/// extension or the class's other conformance (#1870): `AS < AG[String]`,
+/// given `N` by a scoped extension (after the target in its row), answers
+/// `N`'s method through `N`; `AI < AG[Int]` the extension's.
+#[test]
+fn a_later_input_keeps_a_conditional_extensions_method_to_its_classes_1870() {
+    let head = [
+        "module N; def hi -> String = \"N#hi\"; end",
+        "module M; include N; end",
+        "abstract class AG[T]; abstract def mv -> T; end",
+        "def n(x: N) -> String = x.hi",
+    ];
+    let cond = "extension AG[T <: Int]; include M; def hi -> String = \"ext#hi #{mv + 1}\"; end";
+    let classes = "class AS < AG[String]; def mv -> String = \"s\"; end; class AI < AG[Int]; def mv -> Int = 1; end";
+    let plain = "module S2; extension AS; include N; end; end; using S2";
+    for order in [
+        [cond, classes, plain],
+        [classes, cond, plain],
+        [classes, plain, cond],
+    ] {
+        let mut inputs = head.to_vec();
+        inputs.extend(order);
+        inputs.push("n(AS.new)");
+        inputs.push("n(AI.new)");
+        let (out, _) = values(&inputs);
+        assert_eq!(out[7], "=> \"N#hi\"", "{order:?}: {out:?}");
+        assert_eq!(out[8], "=> \"ext#hi 2\"", "{order:?}: {out:?}");
+    }
+}
+
 /// A word over nothing entered at the prompt is refused, and one over a
 /// method the input's statement generates is accepted (#1257: an input
 /// flushes the kept "replaces nothing" errors after its statements ran).

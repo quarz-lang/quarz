@@ -2414,7 +2414,10 @@ impl<'ast> Declarer<'ast> {
     /// so its row would hold the extension's witness for values outside
     /// the bounds too. The classes reached are the target and those below
     /// it that `World::reached_by_assumption` names (a generic subclass at
-    /// its own parameters; not `AS < AG[String]` nor `AI < AG[Int]`).
+    /// its own parameters; not `AI < AG[Int]`, every value inside the
+    /// bounds, nor `AS < AG[String]`, which the extension does not apply
+    /// to: neither its row's modules nor its dispatch candidates hold the
+    /// extension's, `RtWorld::find_override`, #1870).
     ///
     /// - For the target (#1340, decided 2026-12-02): a superclass's include
     ///   (`Bx0`'s, for `Bx < Bx0`) or an ancestor's extension, conditional

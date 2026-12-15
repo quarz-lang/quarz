@@ -3399,33 +3399,73 @@ impl World {
         args.is_empty() || args.iter().any(|t| t.mentions_any_param())
     }
 
+    /// The arguments at which the walk that makes class `c`'s run-time
+    /// table (`runtime_ancestors`) meets extension `ext`'s target, and
+    /// whether that walk took the extension's bounds as met there
+    /// (`bounds_met_in_walk`, as the bare walk judges them). `None` where
+    /// the walk does not meet the target (`c` is not below it, or is a
+    /// module). `chain` is `runtime_ancestors(c)`, given by the caller
+    /// that asks about several extensions of one class.
+    fn walk_meets(
+        &self,
+        ext: &ExtensionInfo,
+        chain: &[(ClassId, Vec<Type>)],
+    ) -> Option<(Vec<Type>, bool)> {
+        let (_, args) = chain.iter().find(|(k, _)| *k == ext.target)?;
+        // (Judged as the walk judges, with every extension active,
+        // `in_run_time_view`, #1873: an extension's include meeting the
+        // bound counts whatever is active where this is asked.)
+        let met = self.in_run_time_view(|| self.bounds_met_in_walk(ext, args, true));
+        Some((args.clone(), met))
+    }
+
+    /// The conditional extensions that apply to class `c` at run time,
+    /// sorted: those whose target the walk that makes `c`'s run-time
+    /// table (`runtime_ancestors`) met at arguments where it took their
+    /// bounds as met (`bounds_met_in_walk`: they hold, or the bare walk
+    /// assumes them). Their own methods are the only conditional
+    /// extensions' that dispatch for `c` (`RtClass::applied`, read by
+    /// `RtWorld::find_override`, #1870); an unconditional extension
+    /// applies to every class below its target. The judgement is the
+    /// walk's own, at the arguments it reached the target with, so the
+    /// table and the candidates cannot disagree; an extension that
+    /// includes nothing is judged the same way (its target is in the
+    /// chain whether or not it brings a module).
+    pub fn applied_conditional_extensions(&self, c: ClassId) -> Vec<ExtensionId> {
+        if self.class(c).kind == ClassKind::Module {
+            return Vec::new();
+        }
+        let chain = self.runtime_ancestors(c);
+        (0..self.extensions.len() as ExtensionId)
+            .filter(|&e| {
+                let info = &self.extensions[e as usize];
+                info.type_params.iter().any(|tp| !tp.bounds.is_empty())
+                    && self.walk_meets(info, &chain).is_some_and(|(_, met)| met)
+            })
+            .collect()
+    }
+
     /// Whether the run-time table makes class `c` a member of what
     /// conditional extension `ext` includes by `bare_walk_assumes` alone:
-    /// `c`'s chain reaches the target at arguments (in `c`'s own
-    /// parameters, `ancestors_with_no_extensions`) where the extension's
-    /// bounds do not hold and the bare walk assumes them. The target
-    /// itself when the extension is conditional; a generic subclass at its
-    /// own parameters; not `AS < AG[String]` (no member) nor `AI <
-    /// AG[Int]` (every value inside the bounds). The classes whose
-    /// declarations #1838's check holds to the extension
+    /// the extension applies to `c` (`applied_conditional_extensions`'s
+    /// judgement, at the arguments the table's walk reaches the target
+    /// with) and its bounds do not hold there. The target itself when the
+    /// extension is conditional; a generic subclass at its own
+    /// parameters; not `AS < AG[String]` (the extension does not apply)
+    /// nor `AI < AG[Int]` (every value inside the bounds). The classes
+    /// whose declarations #1838's check holds to the extension
     /// (`Declarer::check_conditional_reinclude`).
     pub fn reached_by_assumption(&self, ext: ExtensionId, c: ClassId) -> bool {
-        let info = &self.extensions[ext as usize];
         if self.class(c).kind == ClassKind::Module {
             return false;
         }
-        let args = if c == info.target {
-            self.own_args(c)
-        } else {
-            match (self.ancestors_with_no_extensions(c).into_iter())
-                .find(|(k, _)| *k == info.target)
-            {
-                Some((_, args)) => args,
-                None => return false,
-            }
-        };
-        !self.in_run_time_view(|| self.extension_bounds_hold(info, &args))
-            && Self::bare_walk_assumes(&args)
+        let info = &self.extensions[ext as usize];
+        // (The bounds judged as the run-time walk judges them, with every
+        // extension active, #1873.)
+        self.walk_meets(info, &self.runtime_ancestors(c))
+            .is_some_and(|(args, met)| {
+                met && !self.in_run_time_view(|| self.extension_bounds_hold(info, &args))
+            })
     }
 
     /// Whether a conditional extension (`extension Box[T <: Int]`) applies

@@ -1,0 +1,329 @@
+# #1870 (decided 2026-12-15): a conditional extension's own methods are
+# dispatch candidates at its target only for a class the extension applies
+# to (`World::applied_conditional_extensions`, shipped as
+# `RtClass::applied`, read by `RtWorld::find_override`): one whose run-time
+# walk met the target at arguments where the bounds hold or the bare walk
+# assumes them. Every section has `extension AG[T <: Int]` (its own names)
+# with an own `hi`; a call owned by `N` (or `M`, which includes it) on a
+# class the extension does not apply to runs the module's method, where the
+# owner sits after the target in the class's row; a class it applies to
+# keeps the extension's method. Expected from the rule:
+# (A) `AS < AG[String]` given `N` by a scoped extension: `N#hi`; `AI <
+#     AG[Int]` and `AT[T] < AG[T]` (the bounds hold; assumed): the
+#     extension's;
+# (B) `AS` given the extension's module `M` itself by a scoped extension:
+#     `N#hi` (the row holds `M`, the extension still does not apply);
+# (C) a top-level extension of `AS` bringing `N`: `N#hi` through `N`, and
+#     the static call `AS.new.hi` too; the static calls on `AI`, `AT` the
+#     extension's;
+# (D) the other shapes of a class below the target at arguments that fail
+#     the bounds: a generic `AS[U] < AG[String]`, `AU < AT[String]` below a
+#     generic subclass, `AW[T] < AM[T, String]` with `AM[T, U] < AG[U]`,
+#     `AX < AG[Int | String]`: `N#hi` each;
+# (E) through a module `K` that includes `N`: `N#hi`;
+# (F) an extension's method that does not use the bound (`"ext"`): `AS`
+#     answers `N#hi` (before #1870 `ext`: the behaviour change), `AI`
+#     `ext`;
+# (G) a bound through `Comparable[T]`: `AO < AG[Object]` `N#hi`, `AI <
+#     AG[Int]` the extension's; a bound of the class's own beside the
+#     extension's (`R[T <: Int]`, `extension R[T <: Comparable[T]]`,
+#     #1857): `RS < R[Int]` and `RT[T <: Int] < R[T]` the extension's;
+# (H) an abstract requirement of `N` the class witnesses itself (by its
+#     scoped extension): `N#hi2` reads the class's own `k` for `AS` (0),
+#     the conditional extension's for `AI` (2).
+# Compiled by `--test build`. Not here: the REPL
+# (tests/repl.rs `a_later_input_keeps_a_conditional_extensions_method_to_its_classes_1870`),
+# other cogs (tests/cogs.rs
+# `a_library_conditional_extensions_method_is_a_candidate_only_where_it_applies_1870`);
+# a value typed `Object` then narrowed to `N` (refused: `check_testable`,
+# a conditional extension brings `N`); an enum's variant (reached by
+# assumption, rows unchanged:
+# conditional_appended_extension_1864.qz (F)); the class side
+# (`class_override_rows`, another function, unchanged by #1870).
+
+# (A)
+module NA
+  def hi -> String = "NA#hi"
+end
+module MA
+  include NA
+end
+abstract class AGA[T]
+  abstract def mv -> T
+end
+class ATA[T] < AGA[T]
+  @x: T
+  def initialize(@x: T); end
+  def mv -> T = @x
+end
+class ASA < AGA[String]
+  def mv -> String = "s"
+end
+class AIA < AGA[Int]
+  def mv -> Int = 1
+end
+extension AGA[T <: Int]
+  include MA
+  def hi -> String = "extA#hi #{mv + 1}"
+end
+module ScopeA
+  extension ASA
+    include NA
+  end
+end
+using ScopeA
+def na(x: NA) -> String = x.hi
+def ma(x: MA) -> String = x.hi
+puts "A #{na(AIA.new)} #{ma(AIA.new)} #{na(ATA.new(1))} #{ma(ATA.new(1))} #{na(ASA.new)}"
+
+# (B)
+module NB
+  def hi -> String = "NB#hi"
+end
+module MB
+  include NB
+end
+abstract class AGB[T]
+  abstract def mv -> T
+end
+class ASB < AGB[String]
+  def mv -> String = "s"
+end
+class AIB < AGB[Int]
+  def mv -> Int = 1
+end
+extension AGB[T <: Int]
+  include MB
+  def hi -> String = "extB#hi #{mv + 1}"
+end
+module ScopeB
+  extension ASB
+    include MB
+  end
+end
+using ScopeB
+def nb(x: NB) -> String = x.hi
+def mb(x: MB) -> String = x.hi
+puts "B #{mb(AIB.new)} #{mb(ASB.new)} #{nb(ASB.new)}"
+
+# (C)
+module NC
+  def hi -> String = "NC#hi"
+end
+module MC
+  include NC
+end
+abstract class AGC[T]
+  abstract def mv -> T
+end
+class ATC[T] < AGC[T]
+  @x: T
+  def initialize(@x: T); end
+  def mv -> T = @x
+end
+class ASC < AGC[String]
+  def mv -> String = "s"
+end
+class AIC < AGC[Int]
+  def mv -> Int = 1
+end
+extension AGC[T <: Int]
+  include MC
+  def hi -> String = "extC#hi #{mv + 1}"
+end
+extension ASC
+  include NC
+end
+def nc(x: NC) -> String = x.hi
+puts "C #{AIC.new.hi} #{ATC.new(1).hi} #{nc(AIC.new)} #{nc(ATC.new(1))} #{nc(ASC.new)} #{ASC.new.hi}"
+
+# (D)
+module ND
+  def hi -> String = "ND#hi"
+end
+module MD
+  include ND
+end
+abstract class AGD[T]
+  abstract def mv -> T
+end
+class ATD[T] < AGD[T]
+  @x: T
+  def initialize(@x: T); end
+  def mv -> T = @x
+end
+class AGS[U] < AGD[String]
+  def mv -> String = "s"
+end
+class AUD < ATD[String]
+end
+abstract class AMD[T, U] < AGD[U]
+end
+class AWD[T] < AMD[T, String]
+  def mv -> String = "s"
+end
+class AXD < AGD[Int | String]
+  def mv -> Int | String = "s"
+end
+extension AGD[T <: Int]
+  include MD
+  def hi -> String = "extD#hi #{mv + 1}"
+end
+module ScopeD
+  extension AGS[U]
+    include ND
+  end
+  extension AUD
+    include ND
+  end
+  extension AWD[T]
+    include ND
+  end
+  extension AXD
+    include ND
+  end
+end
+using ScopeD
+def nd(x: ND) -> String = x.hi
+puts "D #{nd(AGS[Int].new)} #{nd(AUD.new("s"))} #{nd(AWD[Int].new)} #{nd(AXD.new)} #{nd(ATD.new(1))}"
+
+# (E)
+module NE
+  def hi -> String = "NE#hi"
+end
+module ME
+  include NE
+end
+module KE
+  include NE
+end
+abstract class AGE[T]
+  abstract def mv -> T
+end
+class ASE < AGE[String]
+  def mv -> String = "s"
+end
+class AIE < AGE[Int]
+  def mv -> Int = 1
+end
+extension AGE[T <: Int]
+  include ME
+  def hi -> String = "extE#hi #{mv + 1}"
+end
+module ScopeE
+  extension ASE
+    include KE
+  end
+end
+using ScopeE
+def ne(x: NE) -> String = x.hi
+def ke(x: KE) -> String = x.hi
+puts "E #{ne(AIE.new)} #{ne(ASE.new)} #{ke(ASE.new)}"
+
+# (F)
+module NF
+  def hi -> String = "NF#hi"
+end
+module MF
+  include NF
+end
+abstract class AGF[T]
+  abstract def mv -> T
+end
+class ASF < AGF[String]
+  def mv -> String = "s"
+end
+class AIF < AGF[Int]
+  def mv -> Int = 1
+end
+extension AGF[T <: Int]
+  include MF
+  def hi -> String = "ext"
+end
+module ScopeF
+  extension ASF
+    include NF
+  end
+end
+using ScopeF
+def nf(x: NF) -> String = x.hi
+puts "F #{nf(AIF.new)} #{nf(ASF.new)}"
+
+# (G)
+module NG
+  def hi -> String = "NG#hi"
+end
+module MG
+  include NG
+end
+abstract class AGG[T]
+  abstract def mv -> T
+end
+class AOG < AGG[Object]
+  def mv -> Object = Object.new
+end
+class AIG < AGG[Int]
+  def mv -> Int = 1
+end
+extension AGG[T <: Comparable[T]]
+  include MG
+  def hi -> String = "extG#hi"
+end
+class RG[T <: Int]
+  def initialize; end
+end
+class RSG < RG[Int]
+end
+class RTG[T <: Int] < RG[T]
+end
+module NG2
+  def hi2 -> String = "NG2#hi2"
+end
+module MG2
+  include NG2
+end
+extension RG[T <: Comparable[T]]
+  include MG2
+  def hi2 -> String = "extG#hi2"
+end
+module ScopeG
+  extension AOG
+    include NG
+  end
+end
+using ScopeG
+def ng(x: NG) -> String = x.hi
+def ng2(x: NG2) -> String = x.hi2
+puts "G #{ng(AIG.new)} #{ng(AOG.new)} #{ng2(RSG.new)} #{ng2(RTG[Int].new)}"
+
+# (H)
+module NH
+  abstract def k -> Int
+  def hi2 -> String = "NH#hi2 #{k}"
+end
+module MH
+  include NH
+end
+abstract class AGH[T]
+  abstract def mv -> T
+end
+class ASH < AGH[String]
+  def mv -> String = "s"
+end
+class AIH < AGH[Int]
+  def mv -> Int = 1
+end
+extension AGH[T <: Int]
+  include MH
+  def k -> Int = mv + 1
+end
+module ScopeH
+  extension ASH
+    include NH
+    def k -> Int = 0
+  end
+end
+using ScopeH
+def nh(x: NH) -> String = x.hi2
+puts "H #{nh(AIH.new)} #{nh(ASH.new)}"
+

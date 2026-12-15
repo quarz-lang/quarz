@@ -1993,6 +1993,15 @@ pub struct RtClass {
     pub name: String,
     pub kind: RtClassKind,
     pub superclass: Option<ClassId>,
+    /// The conditional extensions (`RtExtension::conditional`) that
+    /// apply to the class, as indices into `RtWorld::extensions`, sorted:
+    /// those whose target the walk that makes `ancestors` met at
+    /// arguments where it took their bounds as met
+    /// (`World::applied_conditional_extensions`, #1870). Only these
+    /// extensions' own methods are `find_override`'s candidates for the
+    /// class; an unconditional extension applies to every class below
+    /// its target and has no entry.
+    pub applied: Vec<u32>,
     /// Membership: every class and module the class's values are (its
     /// superclasses, its own includes, and every extension's include,
     /// scoped and conditional ones too: `World::runtime_ancestors`), in
@@ -2322,8 +2331,13 @@ pub struct RtExtension {
     /// checker resolves statically.
     pub always_active: bool,
     /// The modules the extension makes its target conform to: their
-    /// methods dispatch to the extension's wherever the value goes.
+    /// methods dispatch to the extension's wherever the value goes, for
+    /// a class the extension applies to (`RtWorld::extension_applies`).
     pub includes: Vec<ClassId>,
+    /// Whether a type parameter of the extension has a bound
+    /// (`extension Box[T <: Int]`): it applies only to the classes whose
+    /// `RtClass::applied` lists it.
+    pub conditional: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -2792,13 +2806,25 @@ impl RtWorld {
     /// method declared by `owner`: always for an extension active
     /// everywhere, and for the methods of a module the extension makes
     /// its target conform to (a value typed as that module may have come
-    /// from anywhere, so its conformance must hold everywhere).
+    /// from anywhere, so its conformance must hold everywhere). For which
+    /// classes: `extension_applies`, which `find_override` asks beside it
+    /// (#1870).
     pub fn extension_dispatches(&self, ext: &RtExtension, owner: ClassId) -> bool {
         ext.always_active
             || ext
                 .includes
                 .iter()
                 .any(|m| *m == owner || self.classes[*m as usize].ancestors.contains(&owner))
+    }
+
+    /// Whether extension `ext` (an index into `extensions`) applies to
+    /// class `cid`: an unconditional one always (`cid` is below its
+    /// target wherever it is asked), a conditional one where the lowering
+    /// listed it in `cid`'s `RtClass::applied` (#1870). Read, never
+    /// recomputed.
+    pub fn extension_applies(&self, ext: usize, cid: ClassId) -> bool {
+        !self.extensions[ext].conditional
+            || self.class(cid).applied.binary_search(&(ext as u32)).is_ok()
     }
 
     /// What a dynamic call of `mid` runs on a `Value::Object` receiver of
@@ -2847,7 +2873,9 @@ impl RtWorld {
     /// the include pairs). For an abstract class's requirement on a dynamic
     /// call (`Interp::override_for`), that is its implementation for the
     /// class, which comes before it (#687); a module's requirement is the
-    /// witness rows' (#536 step 3).
+    /// witness rows' (#536 step 3). An extension's own methods are
+    /// candidates at its target only for a class the extension applies to
+    /// (`extension_applies`, #1870).
     pub fn find_override<'m>(
         &self,
         method: &dyn Fn(MethodId) -> &'m RtMethod,
@@ -2868,8 +2896,15 @@ impl RtWorld {
                 continue;
             }
             let mut candidates: Vec<MethodId> = Vec::new();
-            for ext in &self.extensions {
-                if ext.target == anc && self.extension_dispatches(ext, m.owner) {
+            for (i, ext) in self.extensions.iter().enumerate() {
+                // (An extension's own methods are candidates only for a
+                // class it applies to: not `AS < AG[String]` under
+                // `extension AG[T <: Int]`, whose values the module the
+                // call is owned by may reach another way, #1870.)
+                if ext.target == anc
+                    && self.extension_applies(i, cid)
+                    && self.extension_dispatches(ext, m.owner)
+                {
                     if let Some(ids) = ext.methods.get(&m.name) {
                         // (Of `m`'s side: an extension keeps both sides'
                         // methods in one table, #590.)
