@@ -2410,9 +2410,11 @@ impl<'ast> Declarer<'ast> {
     ///   same extension is not reported again. Where the extension is
     ///   appended (a scoped one, a library's extension of another cog's
     ///   class: not in `World::walked_extensions`), its modules come after
-    ///   the class's own includes, which stand in front of them, and only
-    ///   an appended unconditional extension's conformance counts (#1864,
-    ///   decided 2026-12-15, option 1; `reinclude_fault_in`).
+    ///   the class's own includes and top-level extensions' modules, which
+    ///   stand in front of them, and only an appended unconditional
+    ///   extension's conformance counts, where those do not hold the
+    ///   module already (#1864, decided 2026-12-15, option 1;
+    ///   `reinclude_fault_in`).
     ///
     /// The run-time table is global, so the check runs from both sides
     /// (as `check_shareable_extensions`): here for the classes declared
@@ -2638,11 +2640,13 @@ impl<'ast> Declarer<'ast> {
     /// (`World::walked_extensions`). For a walked extension every other
     /// conformance counts (#1838 (a)). For an appended one (a scoped
     /// extension, a library's extension of another cog's class) only an
-    /// appended unconditional extension's does: the class's own includes
-    /// and its walked extensions' modules come before an appended
+    /// appended unconditional extension's does, and only where the walked
+    /// part of the class's row does not hold the module already: the
+    /// class's own includes, those of the classes between, and their
+    /// top-level unconditional extensions' modules come before an appended
     /// extension's in the class's row and stand in front of it, while
     /// another appended extension's module comes among them (#1864,
-    /// decided 2026-12-15, option 1).
+    /// decided 2026-12-15, option 1; the walked part, after its review).
     fn reinclude_fault_in(
         &self,
         ext: ExtensionId,
@@ -2652,23 +2656,48 @@ impl<'ast> Declarer<'ast> {
         between: &[ClassId],
         walked: bool,
     ) -> Option<Conformance> {
+        // The walked rule's two arms: an include of `c` or of a class
+        // between, and an unconditional extension of such a class.
+        let included = |w: &World, m: ClassId| {
+            between.iter().any(|&k| {
+                w.class(k).includes.iter().any(|t| {
+                    matches!(t, Type::Class(i, _) if *i == m || w.ancestor_ids(*i).contains(&m))
+                })
+            })
+        };
+        let extended = |w: &World, k: ExtensionId| {
+            let info = &w.extensions[k as usize];
+            k != ext
+                && between.contains(&info.target)
+                && w.extension_bounds_hold(info, &w.own_args(info.target))
+        };
+        // (For an appended `ext`: whether the walked part of `c`'s row,
+        // the includes and the top-level extensions' modules, holds `m`
+        // already, in front of every appended module.)
+        let conformances = if walked {
+            Vec::new()
+        } else {
+            self.world.conformances(c)
+        };
+        let walked_holds = |w: &World, m: ClassId| {
+            included(w, m)
+                || conformances.iter().any(|(src, cm, _)| {
+                    *cm == m
+                        && src.is_some_and(|(k, _)| {
+                            extended(w, k) && !w.walked_extensions(&[k]).is_empty()
+                        })
+                })
+        };
         let elsewhere = |w: &World, src: Option<(ExtensionId, usize)>, m: ClassId| {
             if Self::is_marker(w, m) {
                 return false;
             }
             match src {
                 None if !walked => false,
-                None => between.iter().any(|&k| {
-                    w.class(k).includes.iter().any(|t| {
-                        matches!(t, Type::Class(i, _) if *i == m || w.ancestor_ids(*i).contains(&m))
-                    })
-                }),
+                None => included(w, m),
+                Some((k, _)) if walked => extended(w, k),
                 Some((k, _)) => {
-                    let info = &w.extensions[k as usize];
-                    k != ext
-                        && between.contains(&info.target)
-                        && w.extension_bounds_hold(info, &w.own_args(info.target))
-                        && (walked || w.walked_extensions(&[k]).is_empty())
+                    extended(w, k) && w.walked_extensions(&[k]).is_empty() && !walked_holds(w, m)
                 }
             }
         };

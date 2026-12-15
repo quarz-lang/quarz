@@ -9,7 +9,11 @@
 # include beside a scoped one of the subclass, (D) a superclass's include
 # with a top-level conditional extension, (E) both scoped, the conditional
 # one bringing no module, (F) a generic enum's variant under a top-level
-# extension, (G) a class-side call through `Type[K]`. Compiled by
+# extension, (G) a class-side call through `Type[K]`; the class already
+# holding `N` in the walked part of its row beside a scoped unconditional
+# extension that brings it again: (H) a top-level extension of a class
+# between, (I) its own include, the scoped one bringing `N` through `N2`
+# (#1867's review). Compiled by
 # `--test build`. The refused cells: tests/diagnostics.rs
 # `an_appended_conditional_extension_holds_the_classes_it_reaches_1864`;
 # across cogs: tests/cogs.rs
@@ -191,3 +195,74 @@ using ScopeG
 def tag_of_g[K <: NG](c: Type[K]) -> String = c.tag
 puts tag_of_g(ATG[Int])
 puts tag_of_g(ATG[String])
+
+module NH
+  def hi -> String = "NH#hi"
+end
+module MH
+  include NH
+end
+abstract class AGH[T]
+  abstract def mv -> T
+end
+abstract class AMH[T] < AGH[T]
+end
+class ATH[T] < AMH[T]
+  @x: T
+  def initialize(@x: T); end
+  def mv -> T = @x
+end
+module S1H
+  extension AGH[T <: Int]
+    include MH
+    def hi -> String = "ext#hi #{mv + 1}"
+  end
+end
+extension AMH[T]
+  include NH
+end
+module S2H
+  extension ATH[T]
+    include NH
+  end
+end
+using S1H
+using S2H
+def n_h(x: NH) -> String = x.hi
+puts n_h(ATH.new(1))
+puts n_h(ATH.new("s"))
+
+module NI
+  def hi -> String = "NI#hi"
+end
+module MI
+  include NI
+end
+abstract class AGI[T]
+  abstract def mv -> T
+end
+class ATI[T] < AGI[T]
+  include NI
+  @x: T
+  def initialize(@x: T); end
+  def mv -> T = @x
+end
+module S1I
+  extension AGI[T <: Int]
+    include MI
+    def hi -> String = "ext#hi #{mv + 1}"
+  end
+end
+module N2I
+  include NI
+end
+module S2I
+  extension ATI[T]
+    include N2I
+  end
+end
+using S1I
+using S2I
+def n_i(x: NI) -> String = x.hi
+puts n_i(ATI.new(1))
+puts n_i(ATI.new("s"))
