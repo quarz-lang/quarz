@@ -3923,6 +3923,67 @@ fn a_conditional_extension_holds_the_classes_it_reaches_across_cogs_1838() {
     for _ in 0..2 {
         assert_eq!(w.ok("app", &["run"]), "N#hi\nN#hi\nN#hi\n");
     }
+    // The error is at the application's declaration, whichever side it
+    // is, the library's a note (#1838's plan 10.4): the application's
+    // conditional extension of a library's target with a library's
+    // subclass, and the application's unconditional extension of a
+    // library's subclass that the library's conditional extension reaches.
+    let lib_sub = "class AT[T] < AG[T]\n  include N\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\n";
+    let app_ext = "extension Lib::AG[T <: Int]\n  include Lib::M\n  def k -> Int = mv\nend\nputs Lib.hi(Lib::AT.new(\"s\"))\n";
+    let lib_ext_sub = "extension AG[T <: Int]\n  include M\n  def k -> Int = mv\nend\nclass AT[T] < AG[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\n";
+    let app_plain =
+        "extension Lib::AT[T]\n  include Lib::N\nend\nputs Lib.hi(Lib::AT.new(\"s\"))\n";
+    for (label, lib_rest, app, want) in [
+        (
+            "the application's conditional extension",
+            lib_sub,
+            app_ext,
+            "app/src/main.qz:2:11: error: `Lib::AT` already conforms to `Lib::N` through its own `include`: a top-level `extension Lib::AG` cannot bring it",
+        ),
+        (
+            "the application's unconditional extension",
+            lib_ext_sub,
+            app_plain,
+            "app/src/main.qz:2:11: error: `Lib::AT` already conforms to `Lib::N` through a top-level `extension Lib::AT`: `extension Lib::AG` in `Lib` cannot bring it",
+        ),
+    ] {
+        let w = World::new();
+        w.write("lib/Cog.toml", "[cog]\nname = \"lib\"\n");
+        w.write("lib/src/lib.qz", &format!("{lib}{lib_rest}"));
+        w.commit("lib", Some("v0.1.0"));
+        let dep = format!("Lib = {{ git = \"{}\", tag = \"v0.1.0\" }}\n", w.url("lib"));
+        w.app(&dep, app);
+        for _ in 0..2 {
+            let out = w.quarz("app", &["check"]);
+            assert!(!out.ok, "{label}: {}", out.stdout);
+            assert!(out.stderr.contains(want), "{label}: {}", out.stderr);
+            assert_eq!(out.stderr.matches(": error: ").count(), 1, "{label}: {}", out.stderr);
+        }
+    }
+    // Above the target (#1865): the library's conditional extension, the
+    // application's unconditional extension of the target's superclass.
+    let w = World::new();
+    w.write("lib/Cog.toml", "[cog]\nname = \"lib\"\n");
+    w.write(
+        "lib/src/lib.qz",
+        "module N\n  def hi -> String = \"N#hi\"\nend\nmodule M\n  include N\n  abstract def k -> Int\n  override def hi -> String = \"M#hi #{k + 1}\"\nend\nclass A0\nend\nclass AG[T] < A0\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nextension AG[T <: Int]\n  include M\n  def k -> Int = mv\nend\npublic def hi(x: N) -> String = x.hi\n",
+    );
+    w.commit("lib", Some("v0.1.0"));
+    let dep = format!("Lib = {{ git = \"{}\", tag = \"v0.1.0\" }}\n", w.url("lib"));
+    w.app(
+        &dep,
+        "extension Lib::A0\n  include Lib::N\nend\nputs Lib.hi(Lib::AG.new(\"s\"))\n",
+    );
+    for _ in 0..2 {
+        let out = w.quarz("app", &["check"]);
+        assert!(!out.ok, "above the target: {}", out.stdout);
+        assert!(
+            out.stderr.contains("app/src/main.qz:2:11: error: `Lib::AG` already conforms to `Lib::N` through a top-level `extension Lib::A0`: a conditional extension cannot include it again"),
+            "above the target: {}",
+            out.stderr
+        );
+        assert_eq!(out.stderr.matches(": error: ").count(), 1, "{}", out.stderr);
+    }
     // Two files of the application, the subclass's sorting first.
     let w = World::new();
     w.app("", "module N\n  def hi -> String = \"N#hi\"\nend\nmodule M\n  include N\n  abstract def k -> Int\n  override def hi -> String = \"M#hi #{k + 1}\"\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\n");

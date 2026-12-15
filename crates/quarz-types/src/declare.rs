@@ -128,6 +128,13 @@ pub struct Declarer<'ast> {
     /// check of the classes below its target leaves them to their own
     /// check (`check_conditional_extensions_of`), #1838.
     pending_ids: Vec<ClassId>,
+    /// The extensions of the pass being declared, the same way (#1838).
+    pending_ext_ids: Vec<ExtensionId>,
+    /// The (conditional extension, class, module) triples
+    /// `report_reinclude` reported: one error per cause, whichever side
+    /// of the check finds it, and once where two of the extension's
+    /// includes bring the same module.
+    reinclude_reported: HashSet<(ExtensionId, ClassId, ClassId)>,
     /// The (extension, requirement) pairs R0 refused ("nothing here
     /// implements"): a class under the target does not report the same
     /// requirement again (`check_conformance_of`). Diagnostic only; a pair
@@ -290,6 +297,8 @@ impl<'ast> Declarer<'ast> {
             frame_checked: HashSet::default(),
             conformance_checked: Vec::new(),
             pending_ids: Vec::new(),
+            pending_ext_ids: Vec::new(),
+            reinclude_reported: HashSet::default(),
             r0_refused: HashSet::default(),
             r0_near: HashSet::default(),
             class_near_left: Vec::new(),
@@ -1403,10 +1412,15 @@ impl<'ast> Declarer<'ast> {
         // complete here, with no extension active but its own.
         let active = std::mem::take(self.world.active_extensions.get_mut());
         self.pending_ids = ids.clone();
+        self.pending_ext_ids = pending_ext.iter().map(|e| e.id).collect();
         for e in &pending_ext {
             self.file = e.file;
             self.check_extension_conformance(e);
         }
+        // (The third side: a conformance this pass's extensions add to a
+        // class declared before, which the conditional extensions declared
+        // before reach, #1838 (a), #1865.)
+        self.check_conditional_extensions_over(&pending_ext);
         *self.world.active_extensions.get_mut() = active;
         for p in &pending {
             self.file = self.pending_file(p);
@@ -2417,8 +2431,9 @@ impl<'ast> Declarer<'ast> {
             return true;
         }
         let mut ok = true;
+        let site = (span, self.file);
         if let Some(found) = self.reinclude_fault(ext, target, module, margs) {
-            self.report_reinclude(ext, target, module, margs, found, span);
+            self.report_reinclude(ext, target, module, margs, found, site);
             ok = false;
         }
         let below: Vec<ClassId> = (self.world.classes.iter())
@@ -2429,7 +2444,7 @@ impl<'ast> Declarer<'ast> {
             .collect();
         for c in below {
             if let Some(found) = self.reinclude_fault_below(ext, c, module, margs) {
-                self.report_reinclude(ext, c, module, margs, found, span);
+                self.report_reinclude(ext, c, module, margs, found, site);
                 ok = false;
             }
         }
@@ -2455,27 +2470,90 @@ impl<'ast> Declarer<'ast> {
                     continue;
                 };
                 if let Some(found) = self.reinclude_fault_below(ext, id, *module, margs) {
-                    let site = (self.world.include_sites.iter()).find_map(|(s, m, span, file)| {
-                        (*s == IncludeSite::Extension(ext) && m == module).then_some((*span, *file))
-                    });
-                    let info = &self.world.extensions[ext as usize];
-                    let (span, file) = site.unwrap_or((info.span, info.file));
-                    let saved = self.file;
-                    self.file = file;
-                    self.report_reinclude(ext, id, *module, margs, found, span);
-                    self.file = saved;
+                    let site = self.include_site(ext, *module);
+                    self.report_reinclude(ext, id, *module, margs, found, site);
                 }
             }
         }
     }
 
+    /// `check_conditional_reinclude` for the conditional extensions
+    /// declared before this pass, over the classes declared before it,
+    /// where an extension of this pass (`pending`) adds a conformance to
+    /// one of them or to a class above it: the third side of the check,
+    /// for the declaration that arrives last being neither the
+    /// conditional extension nor the class (a later REPL input, #1838
+    /// (a); above the target, the target's own check, #1865). The
+    /// extensions of the pass and its classes have their own sides
+    /// (`check_extension_conformance`, `check_conditional_extensions_of`),
+    /// which see this pass's conformances.
+    fn check_conditional_extensions_over(&mut self, pending: &[PendingExtension<'ast>]) {
+        let changed: Vec<ClassId> = (pending.iter())
+            .map(|e| &self.world.extensions[e.id as usize])
+            .filter(|e| !e.includes.is_empty())
+            .map(|e| e.target)
+            .collect();
+        if changed.is_empty() {
+            return;
+        }
+        let conditional: Vec<(ExtensionId, Vec<Type>)> = (self.world.extensions.iter())
+            .filter(|e| !e.includes.is_empty() && !self.pending_ext_ids.contains(&e.id))
+            .map(|e| (e.id, e.includes.clone()))
+            .collect();
+        for (ext, includes) in conditional {
+            let target = self.world.extensions[ext as usize].target;
+            if !self.world.reached_by_assumption(ext, target) {
+                continue;
+            }
+            let classes: Vec<ClassId> = (self.world.classes.iter())
+                .map(|c| c.id)
+                .filter(|&c| !self.pending_ids.contains(&c))
+                .filter(|&c| c == target || self.reaches_below(ext, c))
+                .filter(|&c| {
+                    let chain = self.world.superclass_chain(c);
+                    changed.iter().any(|t| chain.contains(t))
+                })
+                .collect();
+            for c in classes {
+                for t in includes.iter().rev() {
+                    let Type::Class(module, margs) = t else {
+                        continue;
+                    };
+                    let found = if c == target {
+                        self.reinclude_fault(ext, c, *module, margs)
+                    } else {
+                        self.reinclude_fault_below(ext, c, *module, margs)
+                    };
+                    if let Some(found) = found {
+                        let site = self.include_site(ext, *module);
+                        self.report_reinclude(ext, c, *module, margs, found, site);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Where extension `ext` includes `module`, for an error or a note:
+    /// the include's place, else the extension's.
+    fn include_site(&self, ext: ExtensionId, module: ClassId) -> (Span, u32) {
+        let site = (self.world.include_sites.iter()).find_map(|(s, m, span, file)| {
+            (*s == IncludeSite::Extension(ext) && *m == module).then_some((*span, *file))
+        });
+        let info = &self.world.extensions[ext as usize];
+        site.unwrap_or((info.span, info.file))
+    }
+
     /// Whether conditional extension `ext` reaches class `c` below its
     /// target for the check (`World::reached_by_assumption`), as a
-    /// top-level one (`World::walked_extensions`). A scoped one's modules
-    /// are appended after everything the class has itself, in the bare
-    /// table as in every walk, so its own include and its own
-    /// extensions' come first and nothing of the extension's runs in their
-    /// place (#1838's plan 10.5, cell q11).
+    /// top-level one (`World::walked_extensions`): a scoped one, or a
+    /// library's extension of another cog's class, is not checked below
+    /// its target. That is #1340's existing exemption of such extensions
+    /// (`walked_extensions`), not widened here, and an approximation that
+    /// accepts more: their modules are appended after the class's own, so
+    /// the class's own include comes first, but where the class's other
+    /// conformance is appended too and the extension declares the method,
+    /// the extension's runs for a value outside its bounds (#1864, on main
+    /// alike).
     fn reaches_below(&self, ext: ExtensionId, c: ClassId) -> bool {
         !self.world.walked_extensions(&[ext]).is_empty() && self.world.reached_by_assumption(ext, c)
     }
@@ -2609,7 +2687,16 @@ impl<'ast> Declarer<'ast> {
 
     /// The error of `check_conditional_reinclude` for class `c` (the
     /// target or a class below it), which conforms to the module through
-    /// `found`, at `span` of the current file.
+    /// `found`; `site` is where `ext` includes `module`. Once per
+    /// (extension, class, module) found.
+    ///
+    /// Placed by who can change what (#1838's plan 10.4): of the
+    /// conditional extension's include, the other conformance's source
+    /// (an extension's include, or the class whose `include` it is) and
+    /// the class, the first that this pass declares in the program's own
+    /// files (the declaration that arrived last); else the first in the
+    /// program's own files; else the extension's include. The others are
+    /// a note.
     fn report_reinclude(
         &mut self,
         ext: ExtensionId,
@@ -2617,16 +2704,30 @@ impl<'ast> Declarer<'ast> {
         module: ClassId,
         margs: &[Type],
         found: Conformance,
-        span: Span,
+        site: (Span, u32),
     ) {
+        if !self.reinclude_reported.insert((ext, c, found.1)) {
+            return;
+        }
         let (src, m, args) = found;
         let target = self.world.extensions[ext as usize].target;
         let cname = self.world.class(c).name.clone();
         let mname = self.world.type_name(&Type::Class(m, args));
         let note;
+        // (The other conformance's source: where it is, and whether this
+        // pass declares it.)
+        let src_place: (Span, u32, bool);
         let by = match src {
             Some((k, _)) => {
                 note = self.extension_note(k);
+                let (sp, f) = (self.world.include_sites.iter())
+                    .find_map(|(s, i, sp, f)| {
+                        (*s == IncludeSite::Extension(k)
+                            && (*i == m || self.world.ancestor_ids(*i).contains(&m)))
+                        .then_some((*sp, *f))
+                    })
+                    .unwrap_or((note.2, note.1));
+                src_place = (sp, f, self.pending_ext_ids.contains(&k));
                 self.world.extension_label(k)
             }
             None => {
@@ -2640,6 +2741,7 @@ impl<'ast> Declarer<'ast> {
                     .unwrap_or(c);
                 let name = self.world.class(whose).name.clone();
                 note = self.class_note(whose, format!("`{name}` is declared here"));
+                src_place = (note.2, note.1, self.pending_ids.contains(&whose));
                 if whose == c {
                     "its own `include`".to_string()
                 } else {
@@ -2656,11 +2758,24 @@ impl<'ast> Declarer<'ast> {
         let runs = format!(
             ", since a value of `{cname}` outside its bounds would run its methods through `{mname}` (docs/01 §7)"
         );
+        let app = |w: &World, f: u32| w.file_groups.get(&f) == Some(&UnitGroup::App);
+        let info = self.world.class(c);
+        let places = [
+            (site.0, site.1, self.pending_ext_ids.contains(&ext)),
+            src_place,
+            (info.span, info.file, self.pending_ids.contains(&c)),
+        ];
+        let chosen = (0..3)
+            .find(|&i| places[i].2 && app(&self.world, places[i].1))
+            .or_else(|| (0..3).find(|&i| app(&self.world, places[i].1)))
+            .unwrap_or(0);
         // (The advice where the class is the program's own, in the
         // extension's group, not the standard library's or another cog's.)
         let group = |f: u32| self.world.file_groups.get(&f).cloned();
         let ext_file = self.world.extensions[ext as usize].file;
-        let advice = if group(self.world.class(c).file) == group(ext_file)
+        // (Only where the error is at the conditional extension.)
+        let advice = if chosen == 0
+            && group(self.world.class(c).file) == group(ext_file)
             && self.world.class(c).file != 0
         {
             format!("; define the methods in `{cname}`'s body instead")
@@ -2677,22 +2792,21 @@ impl<'ast> Declarer<'ast> {
                 "`{cname}` already conforms to `{mname}` through {by}: {label} cannot bring it{through}, as it reaches `{cname}` below its target{runs}"
             )
         };
-        // (Placed by who can change what, #1838's plan 10.4: at the
-        // extension's include where the extension is in the class's group;
-        // at the class, noting the extension, where the extension is the
-        // standard library's or another cog's.)
-        let class_file = self.world.class(c).file;
-        if group(class_file) != group(ext_file) && class_file != 0 {
-            let at = self.world.class(c).span;
-            let info = &self.world.extensions[ext as usize];
-            let note = ("the extension is here".to_string(), info.file, info.span);
-            let saved = self.file;
-            self.file = class_file;
-            self.error_noting(message, at, note);
-            self.file = saved;
-            return;
-        }
-        self.error_noting(message, span, note);
+        let (at, file, _) = places[chosen];
+        let note = if chosen == 0 {
+            note
+        } else {
+            let what = if c == target {
+                "the conditional extension is here"
+            } else {
+                "the extension is here"
+            };
+            (what.to_string(), site.1, site.0)
+        };
+        let saved = self.file;
+        self.file = file;
+        self.error_noting(message, at, note);
+        self.file = saved;
     }
 
     /// An extension that includes a module completes the conformance itself

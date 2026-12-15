@@ -6702,6 +6702,14 @@ fn a_conditional_extension_holds_the_classes_it_reaches_1838() {
         ("module M\n  def hello(n: Int) -> String = \"M#hello\"\nend\nmodule M2\n  include M\nend\nclass G[T]\n  include M\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nextension G[T <: Int]\n  include M2\n  def hello(s: String) -> String = \"ext #{mv + 1}\"\nend\n", "`G` already conforms to `M` through its own `include`: a conditional extension cannot include it again (`M2` brings it)"),
         ("module X\n  abstract def name -> String\n  def greet -> String = \"hi #{name}\"\nend\nmodule M2\n  include X\n  def name -> String = \"M2\"\nend\nabstract class G[T]\n  include X\n  abstract def mv -> T\nend\nextension G[T <: Int]\n  include M2\nend\nclass GS[T] < G[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\n", "`GS` must implement `name` (abstract in `X`)"),
     ];
+    // Two includes of the extension bringing the same module: one error.
+    let whole: Vec<(&str, &str)> = whole
+        .into_iter()
+        .chain([(
+            "module N\n  def hi -> String = \"N#hi\"\nend\nmodule M\n  include N\n  abstract def k -> Int\n  override def hi -> String = \"M#hi #{k + 1}\"\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nmodule MB\n  include N\n  def other -> Int = 1\nend\nextension AG[T <: Int]\n  include M\n  include MB\n  def k -> Int = mv\nend\nclass AT[T] < AG[T]\n  include N\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\n",
+            "`AT` already conforms to `N` through its own `include`: a top-level `extension AG` cannot bring it (`MB` brings it), as it reaches `AT` below its target",
+        )])
+        .collect();
     for (src, want) in whole {
         let out = common::diagnostics(src).join("\n");
         assert!(out.contains(want), "{src}\n{out}");
