@@ -1,0 +1,268 @@
+# #1864 (decided 2026-12-15, option 1): an appended conditional extension
+# (scoped, or a library's extension of another cog's class) is held below
+# its target to an appended unconditional extension's conformance only.
+# Accepted here, each section with its own names, where the other
+# conformance stands in front of the appended extension's module in the
+# class's row, so a value outside the bounds dispatches through `N` to
+# `N`'s method: (A) a top-level extension of the subclass, (B) the
+# subclass's own include, (C) a top-level conditional extension without an
+# include beside a scoped one of the subclass, (D) a superclass's include
+# with a top-level conditional extension, (E) both scoped, the conditional
+# one bringing no module, (F) a generic enum's variant under a top-level
+# extension, (G) a class-side call through `Type[K]`; the class already
+# holding `N` in the walked part of its row beside a scoped unconditional
+# extension that brings it again: (H) a top-level extension of a class
+# between, (I) its own include, the scoped one bringing `N` through `N2`
+# (#1867's review). Compiled by
+# `--test build`. The refused cells: tests/diagnostics.rs
+# `an_appended_conditional_extension_holds_the_classes_it_reaches_1864`;
+# across cogs: tests/cogs.rs
+# `an_appended_conditional_extension_holds_the_classes_it_reaches_across_cogs_1864`;
+# the REPL: tests/repl.rs
+# `a_later_appended_extension_is_held_to_an_earlier_conditional_one_1864`.
+module NA
+  def hi -> String = "NA#hi"
+end
+module MA
+  include NA
+end
+abstract class AGA[T]
+  abstract def mv -> T
+end
+class ATA[T] < AGA[T]
+  @x: T
+  def initialize(@x: T); end
+  def mv -> T = @x
+end
+module ScopeA
+  extension AGA[T <: Int]
+    include MA
+    def hi -> String = "ext#hi #{mv + 1}"
+  end
+end
+extension ATA[T]
+  include NA
+end
+using ScopeA
+def n_a(x: NA) -> String = x.hi
+puts n_a(ATA.new(1))
+puts n_a(ATA.new("s"))
+
+module NB
+  def hi -> String = "NB#hi"
+end
+module MB
+  include NB
+end
+abstract class AGB[T]
+  abstract def mv -> T
+end
+class ATB[T] < AGB[T]
+  include NB
+  @x: T
+  def initialize(@x: T); end
+  def mv -> T = @x
+end
+module ScopeB
+  extension AGB[T <: Int]
+    include MB
+    def hi -> String = "ext#hi #{mv + 1}"
+  end
+end
+using ScopeB
+def n_b(x: NB) -> String = x.hi
+puts n_b(ATB.new(1))
+puts n_b(ATB.new("s"))
+
+module NC
+  def hi -> String = "NC#hi"
+end
+abstract class AGC[T]
+  abstract def mv -> T
+end
+class ATC[T] < AGC[T]
+  @x: T
+  def initialize(@x: T); end
+  def mv -> T = @x
+end
+extension AGC[T <: Int]
+  def hi -> String = "ext#hi #{mv + 1}"
+end
+module ScopeC
+  extension ATC[T]
+    include NC
+  end
+end
+using ScopeC
+def n_c(x: NC) -> String = x.hi
+puts n_c(ATC.new(1))
+puts n_c(ATC.new("s"))
+
+module ND
+  def hi -> String = "ND#hi"
+end
+abstract class APD
+  include ND
+end
+abstract class AGD[T] < APD
+  abstract def mv -> T
+end
+class ATD[T] < AGD[T]
+  @x: T
+  def initialize(@x: T); end
+  def mv -> T = @x
+end
+extension AGD[T <: Int]
+  def hi -> String = "ext#hi #{mv + 1}"
+end
+def n_d(x: ND) -> String = x.hi
+puts n_d(ATD.new(1))
+puts n_d(ATD.new("s"))
+
+module NE
+  def hi -> String = "NE#hi"
+end
+abstract class AGE[T]
+  abstract def mv -> T
+end
+class ATE[T] < AGE[T]
+  @x: T
+  def initialize(@x: T); end
+  def mv -> T = @x
+end
+module ScopeE
+  extension AGE[T <: Int]
+    def hi -> String = "ext#hi #{mv + 1}"
+  end
+  extension ATE[T]
+    include NE
+  end
+end
+using ScopeE
+def n_e(x: NE) -> String = x.hi
+puts n_e(ATE.new(1))
+puts n_e(ATE.new("s"))
+
+module NF
+  def hi -> String = "NF#hi"
+end
+module MF
+  include NF
+end
+enum OptF[T]
+  variant Som(v: T)
+  variant Non
+end
+module ScopeF
+  extension OptF[T <: Int]
+    include MF
+    def hi -> String = "ext#hi"
+  end
+end
+extension OptF::Som[T]
+  include NF
+end
+using ScopeF
+def n_f(x: NF) -> String = x.hi
+puts n_f(OptF::Som.new(1))
+puts n_f(OptF::Som.new("s"))
+
+module NG
+  def self.tag -> String = "NG.tag"
+  def hi -> String = "NG#hi"
+end
+module MG
+  include NG
+end
+abstract class AGG[T]
+  abstract def mv -> T
+end
+class ATG[T] < AGG[T]
+  @x: T
+  def initialize(@x: T); end
+  def mv -> T = @x
+end
+module ScopeG
+  extension AGG[T <: Int]
+    include MG
+    def self.tag -> String = "ext.tag"
+  end
+end
+extension ATG[T]
+  include NG
+end
+using ScopeG
+def tag_of_g[K <: NG](c: Type[K]) -> String = c.tag
+puts tag_of_g(ATG[Int])
+puts tag_of_g(ATG[String])
+
+module NH
+  def hi -> String = "NH#hi"
+end
+module MH
+  include NH
+end
+abstract class AGH[T]
+  abstract def mv -> T
+end
+abstract class AMH[T] < AGH[T]
+end
+class ATH[T] < AMH[T]
+  @x: T
+  def initialize(@x: T); end
+  def mv -> T = @x
+end
+module S1H
+  extension AGH[T <: Int]
+    include MH
+    def hi -> String = "ext#hi #{mv + 1}"
+  end
+end
+extension AMH[T]
+  include NH
+end
+module S2H
+  extension ATH[T]
+    include NH
+  end
+end
+using S1H
+using S2H
+def n_h(x: NH) -> String = x.hi
+puts n_h(ATH.new(1))
+puts n_h(ATH.new("s"))
+
+module NI
+  def hi -> String = "NI#hi"
+end
+module MI
+  include NI
+end
+abstract class AGI[T]
+  abstract def mv -> T
+end
+class ATI[T] < AGI[T]
+  include NI
+  @x: T
+  def initialize(@x: T); end
+  def mv -> T = @x
+end
+module S1I
+  extension AGI[T <: Int]
+    include MI
+    def hi -> String = "ext#hi #{mv + 1}"
+  end
+end
+module N2I
+  include NI
+end
+module S2I
+  extension ATI[T]
+    include N2I
+  end
+end
+using S1I
+using S2I
+def n_i(x: NI) -> String = x.hi
+puts n_i(ATI.new(1))
+puts n_i(ATI.new("s"))

@@ -4004,6 +4004,69 @@ fn a_conditional_extension_holds_the_classes_it_reaches_across_cogs_1838() {
 }
 
 #[test]
+fn an_appended_conditional_extension_holds_the_classes_it_reaches_across_cogs_1864() {
+    // #1864 (decided 2026-12-15, option 1): a library's extension of
+    // another cog's class is appended, as a scoped one is (the other
+    // columns: diagnostics
+    // `an_appended_conditional_extension_holds_the_classes_it_reaches_1864`),
+    // and held below its target to an appended unconditional extension's
+    // conformance: in the same library (the error at the conditional
+    // extension, the other a note) and in a third cog (the note there).
+    // Both fault on main, on the VM and compiled. Cold and warm alike.
+    let lib = "module N\n  def hi -> String = \"N#hi\"\nend\nmodule M\n  include N\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\npublic def hi(x: N) -> String = x.hi\npublic def mhi(x: M) -> String = x.hi\nclass AT[T] < AG[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\n";
+    let want = "error: `Lib::AT` already conforms to `Lib::N` through `extension Lib::AT` in ";
+    let tail = ": `extension Lib::AG` in `Ext` cannot bring it (`Lib::M` brings it), as it reaches `Lib::AT` below its target";
+    for (label, ext, third, owner, note) in [
+        (
+            "the same library",
+            "extension Lib::AG[T <: Int]\n  include Lib::M\n  def hi -> String = \"ext#hi #{mv + 1}\"\nend\nextension Lib::AT[T]\n  include Lib::N\nend\n",
+            None,
+            "`Ext`",
+            "ext.qz:5:1: note: the other extension is here",
+        ),
+        (
+            "a third cog",
+            "extension Lib::AG[T <: Int]\n  include Lib::M\n  def hi -> String = \"ext#hi #{mv + 1}\"\nend\n",
+            Some("extension Lib::AT[T]\n  include Lib::N\nend\n"),
+            "`Third`",
+            "third.qz:1:1: note: the other extension is here",
+        ),
+    ] {
+        let w = World::new();
+        w.write("lib/Cog.toml", "[cog]\nname = \"lib\"\n");
+        w.write("lib/src/lib.qz", lib);
+        w.commit("lib", Some("v0.1.0"));
+        let dep = format!("Lib = {{ git = \"{}\", tag = \"v0.1.0\" }}\n", w.url("lib"));
+        let mut deps = dep.clone();
+        let mut app = String::from("using Ext\n");
+        for (name, src) in [("ext", Some(ext)), ("third", third)] {
+            let Some(src) = src else { continue };
+            w.write(
+                &format!("{name}/Cog.toml"),
+                &format!("[cog]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n[dependencies]\n{dep}"),
+            );
+            w.write(&format!("{name}/src/{name}.qz"), src);
+            w.commit(name, Some("v0.1.0"));
+            let cap = if name == "ext" { "Ext" } else { "Third" };
+            deps.push_str(&format!("{cap} = {{ git = \"{}\", tag = \"v0.1.0\" }}\n", w.url(name)));
+            if name == "third" {
+                app.push_str("using Third\n");
+            }
+        }
+        app.push_str("puts Lib.hi(Lib::AT.new(1))\nputs Lib.hi(Lib::AT.new(\"s\"))\n");
+        w.app(&deps, &app);
+        for _ in 0..2 {
+            let out = w.quarz("app", &["check"]);
+            assert!(!out.ok, "{label}: {}", out.stdout);
+            let err = out.stderr;
+            assert!(err.contains(&format!("ext.qz:2:11: {want}{owner}{tail}")), "{label}: {err}");
+            assert!(err.contains(note), "{label}: {err}");
+            assert_eq!(err.matches(": error: ").count(), 1, "{label}: {err}");
+        }
+    }
+}
+
+#[test]
 fn witness_matrix_across_cogs() {
     // The cross-cog column of the #504 witness matrix (the other columns:
     // the `witness_matrix_*.qz` fixtures): a library's extensions make its
