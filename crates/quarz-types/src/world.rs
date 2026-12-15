@@ -2768,9 +2768,30 @@ impl World {
     /// witness is the first that fits in this order with one filter, a
     /// method the requirement itself overrides being none (#680,
     /// `Declarer::check_extension_class_side`).
+    ///
+    /// The target is walked bare, and `ext`'s includes are in the order
+    /// whatever its bounds: the order its witnesses are looked for in,
+    /// recorded for the class and shipped (the class-side witness
+    /// record), as the run-time table's bare walk takes them
+    /// (`bounds_met_in_walk`, #1849). `View::Static`'s walk with the
+    /// `bare` flag: the one reader outside `with_resolution` that sets
+    /// it.
     pub fn class_side_with(&self, ext: ExtensionId) -> Vec<(ClassId, Vec<Type>)> {
         let target = self.extensions[ext as usize].target;
-        self.with_active(vec![ext], || self.resolution(target, &[], View::Static))
+        self.with_active(vec![ext], || {
+            (self
+                .ordered_kept(
+                    target,
+                    &[],
+                    &self.conformance_extensions(),
+                    false,
+                    true,
+                    true,
+                )
+                .iter())
+            .map(|(c, a, _)| (*c, a.clone()))
+            .collect()
+        })
     }
 
     /// What class `c` includes itself on its class side, along its chain
