@@ -13847,6 +13847,21 @@ impl Checker {
         let init_kept = (matches!(op, OpAssign::OrOr | OpAssign::AndAnd)
             && self.env.init.is_some())
         .then(|| self.env.init_st.clone());
+        // (`x ||= v`, `x &&= v`: `v` is expected as the target's declared
+        // type, as `x = v`'s is, not as the current value's narrowed one:
+        // after `n: Span[Int]? = nil`, `n ||= Span.new` takes `Span[Int]`,
+        // #1627. A reader's result for an attribute or an index.)
+        let written = match target {
+            LValue::Local { name, .. } => self.lookup_var(name).map(|(depth, slot)| {
+                let n = self.env.frames.len();
+                self.env.frames[n - 1 - depth].vars[slot].declared.clone()
+            }),
+            LValue::IVar(name) => (self.env.class_id)
+                .and_then(|cid| self.find_field_here(cid, name))
+                .map(|(f, subst)| f.ty.subst(&subst)),
+            _ => None,
+        }
+        .unwrap_or_else(|| current.clone());
         let result = match op {
             OpAssign::OrOr | OpAssign::AndAnd
                 if self.has_logical_method(&current, op.as_str().trim_end_matches('=')) =>
@@ -13861,7 +13876,7 @@ impl Checker {
                 // before and after v (#1552), as for `x || v`.
                 let truthy = self.truthy_part(&current);
                 let before = self.safe_nav_begin(!truthy.is_nothing());
-                let vt = self.check_expr(value, Some(&current));
+                let vt = self.check_expr(value, Some(&written));
                 self.safe_nav_end(before);
                 self.join(&truthy, &vt)
             }
@@ -13872,7 +13887,7 @@ impl Checker {
                 let unknown = (self.resolve(&current).members().iter())
                     .any(|m| matches!(m, Type::Var(_) | Type::Param(_)));
                 let before = self.safe_nav_begin(!falsy.is_nothing() || unknown);
-                let vt = self.check_expr(value, Some(&current));
+                let vt = self.check_expr(value, Some(&written));
                 self.safe_nav_end(before);
                 self.join(&falsy, &vt)
             }
@@ -23571,14 +23586,11 @@ impl Checker {
         }
         let void = self.infer.resolve(&ret_var) == Type::Void;
         self.next_body_void = void;
-        let bt = self.check_body(
-            &block.body,
-            if declared.is_some() && !void {
-                Some(&ret_var)
-            } else {
-                None
-            },
-        );
+        // (The body's last expression is expected as the lambda's result,
+        // declared, expected or inferred, as a block's body is: `m: () ->
+        // Span[Int] = -> { Span.new }` takes `Span[Int]`, as `-> { return
+        // Span.new }` does, #1627.)
+        let bt = self.check_body(&block.body, if void { None } else { Some(&ret_var) });
         self.mark_discarded(block.body.last(), void);
         if !void && !bt.is_nothing() && !self.coerce(&bt, &ret_var) {
             self.error(
