@@ -4295,6 +4295,38 @@ fn a_bare_generic_class_does_not_conform_statically_through_a_bound() {
     }
 }
 
+/// #1856 (decided 2026-12-15, option 1): a method of an extension with
+/// bounds is not found on a value whose type gives no argument for a
+/// bounded parameter: the class written without arguments stands for every
+/// instantiation, so the bound is not shown to hold (as #1849 reads it for
+/// the modules the extension includes). The bare instance type comes from
+/// a type parameter inferred as the bare class (`K` from `Type[K]` given
+/// `G`, directly or through a lambda's parameter) and from a payload-free
+/// variant of a generic enum (`E::None`, refused on main too, its argument
+/// being the enum's parameter). A call, `&:k` and `.:k` alike; a module's
+/// method the extension brings (#1849, as on main); the class side (a bare
+/// class object takes inference variables for its arguments, decided by
+/// the call's: as on main). The accepted cells are the fixture
+/// `conditional_bare_receiver_1856.qz`.
+#[test]
+fn an_extension_method_with_bounds_is_not_found_on_a_bare_receiver() {
+    let pre = "module M\n  def twice -> Int = 2\nend\nclass G[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nextension G[T <: Int]\n  include M\n  def k -> Int = mv\n  def self.cm(x: T) -> Int = x + 1\nend\nenum E[T]\n  variant Some(v: T)\n  variant None\nend\nextension E[T <: Int]\n  def ek -> Int = 1\nend\ndef id[K](k: Type[K], x: K) -> K = x\ndef ap[K](k: Type[K], x: K, f: (K) -> Int) -> Int = f.call(x)\ndef idk[K](k: Type[K]) -> Type[K] = k\n";
+    for (cell, want) in [
+        ("puts id(G, G.new(\"s\")).k + 1", "24:6: error: `k` requires T to be Int, and the receiver's type `G` gives no argument for T: a class written without arguments stands for every instantiation; give it its arguments (as `G[Int]`)"),
+        ("puts id(G, G.new(3)).k", "24:6: error: `k` requires T to be Int, and the receiver's type `G` gives no argument for T: a class written without arguments stands for every instantiation; give it its arguments (as `G[Int]`)"),
+        ("puts ap(G, G.new(\"s\"), ->(g) { g.k })", "24:32: error: `k` requires T to be Int, and the receiver's type `G` gives no argument for T: a class written without arguments stands for every instantiation; give it its arguments (as `G[Int]`)"),
+        ("puts [id(G, G.new(3))].map(&:k)", "`k` requires T to be Int, and the receiver's type `G` gives no argument for T: a class written without arguments stands for every instantiation; give it its arguments (as `G[Int]`) (in `&:k`)"),
+        ("f = id(G, G.new(3)).:k", "24:5: error: `k` requires T to be Int, and the receiver's type `G` gives no argument for T: a class written without arguments stands for every instantiation; give it its arguments (as `G[Int]`) (in `.:k`)"),
+        ("puts id(G, G.new(\"s\")).twice", "24:6: error: undefined method `twice` for G"),
+        ("n = E::None\nputs n.ek", "25:6: error: `ek` requires T to be Int (found T)"),
+        ("puts idk(G).cm(\"s\")", "24:6: error: `cm` requires T to be Int (found String)"),
+    ] {
+        let out = common::diagnostics(&format!("{pre}{cell}\n")).join("\n");
+        assert!(out.contains(want), "{cell}: {want}\n{out}");
+        assert_eq!(out.matches("error:").count(), 1, "{cell}\n{out}");
+    }
+}
+
 #[test]
 fn a_conditional_extensions_bound_is_tested_along_the_superclass_chain() {
     // #516: `extension Box[T <: Int]` makes `Box[Int]` and a subclass of

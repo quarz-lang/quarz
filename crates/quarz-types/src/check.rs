@@ -1789,6 +1789,11 @@ struct RequirementFault {
     found: Type,
     /// The bound at the instantiation.
     bound: Type,
+    /// Where the receiver's type gives no argument for the parameter (a
+    /// generic class written without arguments, #1856): the target with
+    /// the bound in the parameter's place, as the type to write
+    /// (`G[Int]`).
+    missing: Option<String>,
 }
 
 impl Checker {
@@ -19166,13 +19171,18 @@ impl Checker {
                     // Bounds of the extension's parameters.
                     for fault in self.extension_requirement_faults(&m, &subst) {
                         ok = false;
-                        bound_why.push(self.bound_failure(
-                            &fault.param,
-                            &fault.declared,
-                            &fault.found,
-                            &fault.bound,
-                            "",
-                        ));
+                        let why = if fault.missing.is_some() {
+                            self.requirement_text(&m.name, &fault)
+                        } else {
+                            self.bound_failure(
+                                &fault.param,
+                                &fault.declared,
+                                &fault.found,
+                                &fault.bound,
+                                "",
+                            )
+                        };
+                        bound_why.push(why);
                         if single {
                             let text = self.requirement_text(&m.name, &fault);
                             self.error(text, expr.span);
@@ -20569,6 +20579,19 @@ impl Checker {
         let mut faults = Vec::new();
         for tp in &ext.type_params {
             let Some(t) = subst.get(&tp.id).cloned() else {
+                // (No argument for a bounded parameter: the receiver's
+                // type is the class written without arguments, which
+                // stands for every instantiation, so the bound is not
+                // shown to hold, as #1849 reads a bare class, #1856.)
+                if let Some(declared) = tp.bounds.first() {
+                    faults.push(RequirementFault {
+                        param: tp.name.clone(),
+                        declared: declared.clone(),
+                        found: Type::Nothing,
+                        bound: declared.clone(),
+                        missing: Some(self.bare_receiver_example(&ext, tp.id, declared)),
+                    });
+                }
                 continue;
             };
             let found = if tp.bounds.is_empty() {
@@ -20584,6 +20607,7 @@ impl Checker {
                         declared: declared.clone(),
                         found: found.clone(),
                         bound,
+                        missing: None,
                     });
                 }
             }
@@ -20591,9 +20615,33 @@ impl Checker {
         faults
     }
 
+    /// The type to write where a bare receiver gives no argument for
+    /// extension `ext`'s parameter `p` bounded by `bound`: the target with
+    /// the bound in that parameter's place and the class's own parameter
+    /// names elsewhere (`G[Int]`, `P[Int, B]`).
+    fn bare_receiver_example(&self, ext: &ExtensionInfo, p: TypeParamId, bound: &Type) -> String {
+        let class = self.world.class(ext.target);
+        let args: Vec<String> = (class.type_params.iter().enumerate())
+            .map(|(i, own)| match ext.target_args.get(i) {
+                Some(Type::Param(q)) if *q == p => self.world.type_name(bound),
+                _ => own.name.clone(),
+            })
+            .collect();
+        format!("{}[{}]", class.name, args.join(", "))
+    }
+
     /// "`m` requires T to be B (found F)", for one of
     /// `extension_requirement_faults`.
     fn requirement_text(&self, name: &str, fault: &RequirementFault) -> String {
+        if let Some(example) = &fault.missing {
+            let class = example.split('[').next().unwrap_or(example);
+            return format!(
+                "`{name}` requires {} to be {}, and the receiver's type `{class}` gives no argument for {}: a class written without arguments stands for every instantiation; give it its arguments (as `{example}`)",
+                fault.param,
+                self.world.type_name(&fault.declared),
+                fault.param
+            );
+        }
         // (An argument not decided at all, a bare variable: the bound as
         // written, and no `?N`; refused as a call on it is, #1535. One
         // decided in part keeps its shape, which may never fit:
