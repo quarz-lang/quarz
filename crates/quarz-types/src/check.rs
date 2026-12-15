@@ -996,7 +996,18 @@ pub type SelfNew = (ClassId, Option<MethodId>, MethodId, Span, u32);
 
 /// The first overload's result and the marks to undo its checks, kept
 /// while the others are tried (`resolve_pretyped`).
-type KeptFirst = (Type, Vec<Option<Type>>, usize, (usize, usize));
+type KeptFirst = (Type, Vec<Option<Type>>, usize, TableMark);
+
+/// Where the records a check thrown away must take back stand
+/// (`Checker::table_mark`, `discard_tables`): the call tables' journal,
+/// the ambiguous calls, and the variables of the block frames checked
+/// (`Checker::frame_vars`, #1858).
+#[derive(Clone, Copy, Debug)]
+struct TableMark {
+    journal: usize,
+    ambiguous: usize,
+    frame_vars: usize,
+}
 
 /// What one check of a call in a block checked once per type found for
 /// its receiver's type (`Checker::table_members`): a method, or the call
@@ -3845,10 +3856,14 @@ impl Checker {
             .push(TableUndo::Union(id, before, conflict));
     }
 
-    /// Where the call tables and the ambiguous calls stand, for
-    /// `discard_tables`.
-    fn table_mark(&self) -> (usize, usize) {
-        (self.table_journal.len(), self.ambiguous.len())
+    /// Where the call tables, the ambiguous calls and the block frames'
+    /// variables stand, for `discard_tables`.
+    fn table_mark(&self) -> TableMark {
+        TableMark {
+            journal: self.table_journal.len(),
+            ambiguous: self.ambiguous.len(),
+            frame_vars: self.frame_vars.len(),
+        }
     }
 
     /// Record call `id` as refused (`Output::refused_calls`) when its
@@ -3876,8 +3891,13 @@ impl Checker {
     }
 
     /// Undo what the checks since `mark` recorded in the call tables.
-    fn discard_tables(&mut self, mark: (usize, usize)) {
-        while self.table_journal.len() > mark.0 {
+    fn discard_tables(&mut self, mark: TableMark) {
+        // (The variables of the block frames the check thrown away typed:
+        // its types would mark their slots for release in the block that
+        // is kept, #1858. A lazily checked body notes its own in a list of
+        // its own, which it consumes.)
+        self.frame_vars.truncate(mark.frame_vars);
+        while self.table_journal.len() > mark.journal {
             match self.table_journal.pop().unwrap() {
                 TableUndo::Refused(id) => {
                     self.out.refused_calls.remove(&id);
@@ -4079,7 +4099,7 @@ impl Checker {
                 }
             }
         }
-        self.ambiguous.truncate(mark.1);
+        self.ambiguous.truncate(mark.ambiguous);
     }
 
     /// Throw away the diagnostics from `n` on, except those of method
@@ -15003,7 +15023,7 @@ impl Checker {
         // extension's bound met by binding `Array[?]`'s element: the
         // binding is undone with the trial, `Probe::decided`.)
         let decided = self.infer.decided_since(&infer);
-        let ambiguities = self.table_journal[mark.0..]
+        let ambiguities = self.table_journal[mark.journal..]
             .iter()
             .filter(|u| matches!(u, TableUndo::ExtensionAmbiguity))
             .count();
@@ -19214,12 +19234,15 @@ impl Checker {
                     }
                     // An integer literal given another type than its
                     // default (`1` as a `Float`) puts it a level down.
-                    let converted = self.table_journal[saved_diags_tables.0..].iter().any(|u| {
-                        matches!(
-                            u,
-                            TableUndo::Literal(_, _, true) | TableUndo::SymbolVariant(..)
-                        )
-                    });
+                    let converted =
+                        self.table_journal[saved_diags_tables.journal..]
+                            .iter()
+                            .any(|u| {
+                                matches!(
+                                    u,
+                                    TableUndo::Literal(_, _, true) | TableUndo::SymbolVariant(..)
+                                )
+                            });
                     fits.push((index, *mid, converted));
                     if index == 0 {
                         kept = Some((ret, saved_infer, saved_diags, saved_diags_tables));
