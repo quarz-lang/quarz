@@ -15,7 +15,14 @@
 # as today, in type_bound_lookup.qz). The refused cells (R1: two
 # extensions' own methods whose owners neither is below the other, on a
 # declared and a narrowed pair): quarz-types tests/check.rs
-# `a_parameters_lookup_reads_every_bound_in_one_order`.
+# `a_parameters_lookup_reads_every_bound_in_one_order`. Not here yet
+# (#1876's review; pull request 2's matrix takes them with rule I): a
+# single module bound; a parameter narrowed twice; `B <: A` with one
+# bound; a generic class at two arguments through two bounds; the forms
+# `v[i]`, `!v` and a union `A | String`; an extension of a superclass or
+# of an included module; an extension beside an override in the value's
+# class; one class bound that includes both tied modules (R1's reach is
+# with the maintainer).
 # Compiled by `--test build`.
 class P[out T]
   def initialize; end

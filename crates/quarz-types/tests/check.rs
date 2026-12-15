@@ -10849,6 +10849,29 @@ fn a_parameters_lookup_reads_every_bound_in_one_order() {
         errors[0].contains("both active here, each define it with the same parameters; leave out one `using`; `A`'s bounds `M` and `N` put neither before the other"),
         "{errors:?}"
     );
+    // A plain method between the two does not order them, in any written
+    // order (`beats` is pairwise, #1876's review).
+    for bounds in ["M & K & N", "N & K & M", "K & M & N", "M & N & K"] {
+        err(
+            &format!("{pre}module K\n  override def to_s -> String = \"K\"\nend\n{mn}def f[A <: {bounds}](v: A) -> String = v.to_s"),
+            "the call of `to_s` is ambiguous: the top-level extension of",
+        );
+    }
+    // `!=` where `==` ties: `==`'s error, not `Object#!=`.
+    err(
+        &format!("{pre}extension M\n  def ==(o: Object) -> Bool = true\nend\nextension N\n  def ==(o: Object) -> Bool = false\nend\ndef f[A <: M & N](v: A, w: A) -> Bool = v != w"),
+        "the call of `==` is ambiguous",
+    );
+    // `.:`: no arguments to choose with.
+    err(
+        &format!("{pre}{mn}def f[A <: M & N](v: A) -> String = v.:to_s.call"),
+        "`.:to_s` is ambiguous: the top-level extension of `M` and the top-level extension of `N`, both active here, each define it; `A`'s bounds `M` and `N` put neither before the other",
+    );
+    // Equally specific, not equal: the text says so.
+    err(
+        &format!("{pre}extension M\n  def gen[T](x: T) -> String = \"M\"\nend\nextension N\n  def gen(x: Object) -> String = \"N\"\nend\ndef f[A <: M & N](v: A) -> String = v.gen(1)"),
+        "both active here, each define it, neither more specific than the other; `A`'s bounds",
+    );
     // Accepted: one extension; plain methods of both modules (dispatched
     // on the value's class); an extension of a module and one of
     // `Object`, which every module is below; unequal parameters, the more

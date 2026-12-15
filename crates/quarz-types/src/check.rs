@@ -10668,6 +10668,32 @@ impl Checker {
                         return Type::Nothing;
                     }
                 };
+                // (R1: by name there is no argument to choose with, so two
+                // tied extensions' methods on a type parameter are
+                // ambiguous whatever their parameters, #1876's review.)
+                let tied = cands.iter().find(|(r, _)| {
+                    *r != mid
+                        && self.param_extension_tie(
+                            self.world.method(mid),
+                            self.world.method(*r),
+                            &rt,
+                        )
+                });
+                if let Some((r, _)) = tied {
+                    let ext = |m: MethodId| self.world.method(m).extension;
+                    if let (Some(ea), Some(eb)) = (ext(mid), ext(*r)) {
+                        let bounds = self.param_tie_bounds(&rt, mid, *r).unwrap_or_default();
+                        self.error(
+                            format!(
+                                "`.:{name}` is ambiguous: {} and {}, both active here, each define it{bounds}",
+                                self.extension_name(ea),
+                                self.extension_name(eb)
+                            ),
+                            expr.span,
+                        );
+                        return Type::Nothing;
+                    }
+                }
                 self.refuse_std_private(mid, expr.span);
                 // (A conditional extension's method: its requirement, as
                 // a call's and `&:m`'s, #1535.)
@@ -14841,8 +14867,22 @@ impl Checker {
         let mut negate = false;
         let mut own_ne = None;
         for m in &members {
-            let eq = self.probe_method(m, "==", &at);
+            let probe = self.probe_call(m, "==", std::slice::from_ref(&at), false, expr.span);
+            let eq = probe.found;
             let ne = self.probe_method(m, "!=", &at);
+            // An `==` the call cannot choose (two extensions' tie, R1)
+            // leaves `!=` as undecided as it: refused with `==`'s error,
+            // not run as `Object#!=` (#1876's review).
+            if eq.is_none()
+                && !probe.errors.is_empty()
+                && !ne.is_some_and(|k| {
+                    let ki = self.world.method(k);
+                    ki.extension.is_some() || !ki.is_native
+                })
+            {
+                self.report_probe(&probe);
+                return result;
+            }
             let ext =
                 |k: Option<MethodId>, w: &World| k.is_some_and(|k| w.method(k).extension.is_some());
             if ext(eq, &self.world) && !ext(ne, &self.world) {
@@ -19418,9 +19458,19 @@ impl Checker {
                 if let Some(b) = self.param_tie_bounds(recv_ty, xa, xb) {
                     hint.push_str(&b);
                 }
+                // (Equally specific is not equal: a generic `gen[T](x: T)`
+                // beside `gen(x: Object)`, #1876's review.)
+                let same = if self
+                    .world
+                    .same_signature(self.world.method(xa), self.world.method(xb))
+                {
+                    "each define it with the same parameters"
+                } else {
+                    "each define it, neither more specific than the other"
+                };
                 self.error(
                     format!(
-                        "the call of `{}` is ambiguous: {who}, both active here, each define it with the same parameters{hint}",
+                        "the call of `{}` is ambiguous: {who}, both active here, {same}{hint}",
                         call.name
                     ),
                     expr.span,
@@ -19876,6 +19926,33 @@ impl Checker {
             })
             .map(|x| x.1)
             .collect();
+        // R1's tie is not transitive through `beats`' last rule (a plain
+        // method between two tied extensions' would win or lose by the
+        // written order of the bounds): two tied extensions' methods
+        // that no candidate outranks make the call ambiguous, whatever
+        // else is found (#1876's review).
+        if matches!(recv, Type::Param(_)) {
+            let open: Vec<&&(usize, MethodId, bool)> = level
+                .iter()
+                .filter(|x| {
+                    !level.iter().any(|y| {
+                        self.outranks((y.0, y.1), (x.0, x.1), cands, block_arity) == Some(true)
+                    })
+                })
+                .collect();
+            for (i, x) in open.iter().enumerate() {
+                for y in &open[i + 1..] {
+                    let (a, b) = (self.world.method(x.1), self.world.method(y.1));
+                    if self
+                        .outranks((x.0, x.1), (y.0, y.1), cands, block_arity)
+                        .is_none()
+                        && self.param_extension_tie(a, b, recv)
+                    {
+                        return (x.1, vec![y.1]);
+                    }
+                }
+            }
+        }
         // A tie whose methods one of them overrides all the others goes to
         // that one, as dispatch would run it (docs/01 §9, #436).
         if top.len() > 1 {
@@ -19914,38 +19991,10 @@ impl Checker {
         ext_src: &[(ClassId, ExtensionId)],
         recv: &Type,
     ) -> bool {
+        if let Some(d) = self.outranks(x, y, cands, block_arity) {
+            return d;
+        }
         let (a, b) = (self.world.method(x.1), self.world.method(y.1));
-        let (sa, sb) = (&cands[x.0].1, &cands[y.0].1);
-        let (ab, ba) = (
-            self.as_specific(a, sa, b, sb),
-            self.as_specific(b, sb, a, sa),
-        );
-        if ab != ba {
-            return ab;
-        }
-        if !ab {
-            return false;
-        }
-        // The block's arity: the same as the call's first, then the
-        // fewest above it (`{ "0" }` takes `(String)` over `(String,
-        // MatchData)`). A block with no parameters so takes a receiver
-        // block (`T.() -> R`) over one given an argument (`(T) -> R`), a
-        // `Quoted` one's procedure type as a plain one's (#901).
-        let rank = |m: &MethodInfo| {
-            let block = m.block.as_ref().map(|(_, t)| t);
-            let proc = block.map(|t| self.world.quoted_procedure(t).unwrap_or(t));
-            match (proc, block_arity) {
-                (Some(Type::Proc(_, ps, _, _, _)), Some(n)) if ps.len() == n => Some(0),
-                (Some(Type::Proc(_, ps, _, _, _)), Some(n)) if ps.len() > n => Some(ps.len()),
-                _ => None,
-            }
-        };
-        match (rank(a), rank(b)) {
-            (Some(x), Some(y)) if x != y => return x < y,
-            (Some(_), None) => return true,
-            (None, Some(_)) => return false,
-            _ => {}
-        }
         if a.owner == b.owner && a.extension.is_some() != b.extension.is_some() {
             return a.extension.is_some();
         }
@@ -19965,6 +20014,53 @@ impl Checker {
             return false;
         }
         a.owner != b.owner && !(main(a.owner) && main(b.owner)) && x.0 < y.0
+    }
+
+    /// `beats`' first two rules, which decide by the candidates
+    /// themselves and not by where they were found: `Some(true)` when
+    /// `x` is more specific than `y`, or as specific with a block rank
+    /// nearer the call's; `Some(false)` the other way round, and when
+    /// neither is as specific as the other; `None` when they are equal
+    /// on both.
+    fn outranks(
+        &self,
+        x: (usize, MethodId),
+        y: (usize, MethodId),
+        cands: &[(MethodId, HashMap<TypeParamId, Type>)],
+        block_arity: Option<usize>,
+    ) -> Option<bool> {
+        let (a, b) = (self.world.method(x.1), self.world.method(y.1));
+        let (sa, sb) = (&cands[x.0].1, &cands[y.0].1);
+        let (ab, ba) = (
+            self.as_specific(a, sa, b, sb),
+            self.as_specific(b, sb, a, sa),
+        );
+        if ab != ba {
+            return Some(ab);
+        }
+        if !ab {
+            return Some(false);
+        }
+        // The block's arity: the same as the call's first, then the
+        // fewest above it (`{ "0" }` takes `(String)` over `(String,
+        // MatchData)`). A block with no parameters so takes a receiver
+        // block (`T.() -> R`) over one given an argument (`(T) -> R`), a
+        // `Quoted` one's procedure type as a plain one's (#901).
+        let rank = |m: &MethodInfo| {
+            let block = m.block.as_ref().map(|(_, t)| t);
+            let proc = block.map(|t| self.world.quoted_procedure(t).unwrap_or(t));
+            match (proc, block_arity) {
+                (Some(Type::Proc(_, ps, _, _, _)), Some(n)) if ps.len() == n => Some(0),
+                (Some(Type::Proc(_, ps, _, _, _)), Some(n)) if ps.len() > n => Some(ps.len()),
+                _ => None,
+            }
+        };
+        match (rank(a), rank(b)) {
+            (Some(x), Some(y)) if x != y => Some(x < y),
+            (Some(_), None) => Some(true),
+            (None, Some(_)) => Some(false),
+            _ => None,
+        }
     }
 
     /// For two methods that tie on type parameter `recv` as R1 has it
