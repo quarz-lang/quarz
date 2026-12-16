@@ -2803,18 +2803,14 @@ impl RtWorld {
     }
 
     /// Whether the methods of `ext` take part in the dispatch of a
-    /// method declared by `owner`: always for an extension active
-    /// everywhere, and for the methods of a module the extension makes
-    /// its target conform to (a value typed as that module may have come
-    /// from anywhere, so its conformance must hold everywhere). For which
-    /// classes: `extension_applies`, which `find_override` asks beside it
-    /// (#1870).
+    /// method declared by `owner` (`extension_dispatches_in`, the
+    /// extension's fields as shipped).
     pub fn extension_dispatches(&self, ext: &RtExtension, owner: ClassId) -> bool {
-        ext.always_active
-            || ext
-                .includes
-                .iter()
-                .any(|m| *m == owner || self.classes[*m as usize].ancestors.contains(&owner))
+        let t = RtTables {
+            world: self,
+            method: &|id| &self.methods[id as usize],
+        };
+        extension_dispatches_in(&t, ext.always_active, &ext.includes, owner)
     }
 
     /// Whether extension `ext` (an index into `extensions`) applies to
@@ -2868,81 +2864,22 @@ impl RtWorld {
     }
 
     /// A method of `cid` (or of an ancestor before the owner of `mid`)
-    /// that overrides `mid`: same name, and the same signature when the
-    /// name is overloaded (the override table, `RtMethod::overrides`, and
-    /// the include pairs). For an abstract class's requirement on a dynamic
-    /// call (`Interp::override_for`), that is its implementation for the
-    /// class, which comes before it (#687); a module's requirement is the
-    /// witness rows' (#536 step 3). An extension's own methods are
-    /// candidates at its target only for a class the extension applies to
-    /// (`extension_applies`, #1870).
+    /// that overrides `mid` (`find_override_in` over the shipped tables,
+    /// `RtTables`).
     pub fn find_override<'m>(
         &self,
         method: &dyn Fn(MethodId) -> &'m RtMethod,
         cid: ClassId,
         mid: MethodId,
     ) -> Option<MethodId> {
-        let m = method(mid);
-        for anc in &self.class(cid).ancestors {
-            let anc = *anc;
-            // (An abstract method stands in for none: what overrides it
-            // comes before it.)
-            if anc == m.owner && !m.is_abstract {
-                return None;
-            }
-            // A file's top-level `def`s are functions, not overrides of
-            // `Object`'s methods (docs/01 §1).
-            if self.class(anc).kind == RtClassKind::Main {
-                continue;
-            }
-            let mut candidates: Vec<MethodId> = Vec::new();
-            for (i, ext) in self.extensions.iter().enumerate() {
-                // (An extension's own methods are candidates only for a
-                // class it applies to: not `AS < AG[String]` under
-                // `extension AG[T <: Int]`, whose values the module the
-                // call is owned by may reach another way, #1870.)
-                if ext.target == anc
-                    && self.extension_applies(i, cid)
-                    && self.extension_dispatches(ext, m.owner)
-                {
-                    if let Some(ids) = ext.methods.get(&m.name) {
-                        // (Of `m`'s side: an extension keeps both sides'
-                        // methods in one table, #590.)
-                        candidates
-                            .extend(ids.iter().filter(|i| method(**i).singleton == m.singleton));
-                    }
-                }
-            }
-            if let Some(ids) = self.class(anc).methods.get(&m.name) {
-                candidates.extend(ids);
-            }
-            // (An abstract one stands in for none, the method's own too;
-            // whether one replaces `mid` is the override table's answer
-            // alone, #536.)
-            candidates.retain(|c| !method(*c).is_abstract);
-            if candidates.is_empty() {
-                continue;
-            }
-            // A module's method over it where a class of the receiver's
-            // includes the module (`World::include_overrides`).
-            let ancestors = &self.class(cid).ancestors;
-            if let Some(o) = candidates.iter().find(|c| {
-                self.include_overrides
-                    .iter()
-                    .any(|(k, o, by)| *o == mid && by == *c && ancestors.contains(k))
-            }) {
-                return Some(*o);
-            }
-            // What the override table says replaces it (`RtMethod::overrides`,
-            // `World::overrides`): any other is an overload, so keep looking.
-            if let Some(o) = candidates
-                .iter()
-                .find(|c| method(**c).overrides.contains(&mid))
-            {
-                return Some(*o);
-            }
-        }
-        None
+        find_override_in(
+            &RtTables {
+                world: self,
+                method,
+            },
+            cid,
+            mid,
+        )
     }
 
     /// The classes and modules class `cid`'s `Comparable` compares with,
@@ -3074,6 +3011,24 @@ impl RtWorld {
         cid: ClassId,
         abs: MethodId,
     ) -> Option<MethodId> {
+        self.record_entry(method, cid, abs).map(|w| {
+            if method(w).is_extension || method(w).is_abstract {
+                w
+            } else {
+                self.find_override(method, cid, w).unwrap_or(w)
+            }
+        })
+    }
+
+    /// The record's entry (`witness_record`) for class `cid`'s abstract
+    /// method `abs`, as recorded: what `recorded_witness` resolves. A key
+    /// the record lacks is an internal error.
+    pub fn record_entry<'m>(
+        &self,
+        method: &dyn Fn(MethodId) -> &'m RtMethod,
+        cid: ClassId,
+        abs: MethodId,
+    ) -> Option<MethodId> {
         let Ok(i) = self
             .witness_record
             .binary_search_by_key(&(cid, abs), |(c, m, _)| (*c, *m))
@@ -3084,13 +3039,7 @@ impl RtWorld {
                 method(abs).name
             )
         };
-        self.witness_record[i].2.map(|w| {
-            if method(w).is_extension || method(w).is_abstract {
-                w
-            } else {
-                self.find_override(method, cid, w).unwrap_or(w)
-            }
-        })
+        self.witness_record[i].2
     }
 
     /// The row of `override_rows` for (`cid`, `mid`).
@@ -3404,3 +3353,201 @@ pub mod by_name;
 pub mod dump;
 pub mod live;
 pub mod shake;
+
+/// What dispatch's walk (`find_override_in`) reads of a world: the
+/// tables `RtWorld` ships (`RtTables`), or the checker's `World` they
+/// are filled from (`quarz_types::DispatchWorld`), so that the runtime
+/// and the checker ask one walk (#1890).
+pub trait DispatchTables {
+    /// Class `c`'s row, the order dispatch walks (`RtClass::ancestors`).
+    fn row(&self, c: ClassId) -> std::borrow::Cow<'_, [ClassId]>;
+    /// Whether `c` is a file's top level (`RtClassKind::Main`).
+    fn is_main(&self, c: ClassId) -> bool;
+    /// `c`'s own methods named `name` (`RtClass::methods`).
+    fn methods_named(&self, c: ClassId, name: &str) -> &[MethodId];
+    /// Method `m`'s name, owner, whether it is abstract and whether it
+    /// is a class method.
+    fn method_name(&self, m: MethodId) -> &str;
+    fn method_owner(&self, m: MethodId) -> ClassId;
+    fn method_is_abstract(&self, m: MethodId) -> bool;
+    fn method_singleton(&self, m: MethodId) -> bool;
+    /// Whether the override table pairs `by` with `mid`
+    /// (`RtMethod::overrides`).
+    fn overrides(&self, by: MethodId, mid: MethodId) -> bool;
+    /// Whether an include pair puts `by` over `mid` for a class of `row`
+    /// (`RtWorld::include_overrides`).
+    fn include_paired(&self, row: &[ClassId], mid: MethodId, by: MethodId) -> bool;
+    /// The extensions, in the shipped order (`RtWorld::extensions`), by
+    /// index: target, active everywhere, the modules it includes, its
+    /// methods named `name`.
+    fn extension_count(&self) -> usize;
+    fn extension_target(&self, e: usize) -> ClassId;
+    fn extension_always_active(&self, e: usize) -> bool;
+    fn extension_includes(&self, e: usize) -> std::borrow::Cow<'_, [ClassId]>;
+    fn extension_methods_named(&self, e: usize, name: &str) -> &[MethodId];
+    /// Whether extension `e` applies to class `c`: an unconditional one
+    /// always, a conditional one where `RtClass::applied` lists it
+    /// (`RtWorld::extension_applies`, #1870).
+    fn extension_applies(&self, e: usize, c: ClassId) -> bool;
+}
+
+/// `RtWorld`'s tables for `find_override_in`, its methods read through
+/// `method` (the interpreter's table, or the world's own).
+pub struct RtTables<'a, 'm> {
+    pub world: &'a RtWorld,
+    pub method: &'a dyn Fn(MethodId) -> &'m RtMethod,
+}
+
+impl<'m> DispatchTables for RtTables<'_, 'm> {
+    fn row(&self, c: ClassId) -> std::borrow::Cow<'_, [ClassId]> {
+        std::borrow::Cow::Borrowed(&self.world.class(c).ancestors)
+    }
+    fn is_main(&self, c: ClassId) -> bool {
+        self.world.class(c).kind == RtClassKind::Main
+    }
+    fn methods_named(&self, c: ClassId, name: &str) -> &[MethodId] {
+        self.world
+            .class(c)
+            .methods
+            .get(name)
+            .map_or(&[], |v| v.as_slice())
+    }
+    fn method_name(&self, m: MethodId) -> &str {
+        &(self.method)(m).name
+    }
+    fn method_owner(&self, m: MethodId) -> ClassId {
+        (self.method)(m).owner
+    }
+    fn method_is_abstract(&self, m: MethodId) -> bool {
+        (self.method)(m).is_abstract
+    }
+    fn method_singleton(&self, m: MethodId) -> bool {
+        (self.method)(m).singleton
+    }
+    fn overrides(&self, by: MethodId, mid: MethodId) -> bool {
+        (self.method)(by).overrides.contains(&mid)
+    }
+    fn include_paired(&self, row: &[ClassId], mid: MethodId, by: MethodId) -> bool {
+        self.world
+            .include_overrides
+            .iter()
+            .any(|(k, o, b)| *o == mid && *b == by && row.contains(k))
+    }
+    fn extension_count(&self) -> usize {
+        self.world.extensions.len()
+    }
+    fn extension_target(&self, e: usize) -> ClassId {
+        self.world.extensions[e].target
+    }
+    fn extension_always_active(&self, e: usize) -> bool {
+        self.world.extensions[e].always_active
+    }
+    fn extension_includes(&self, e: usize) -> std::borrow::Cow<'_, [ClassId]> {
+        std::borrow::Cow::Borrowed(&self.world.extensions[e].includes)
+    }
+    fn extension_methods_named(&self, e: usize, name: &str) -> &[MethodId] {
+        self.world.extensions[e]
+            .methods
+            .get(name)
+            .map_or(&[], |v| v.as_slice())
+    }
+    fn extension_applies(&self, e: usize, c: ClassId) -> bool {
+        self.world.extension_applies(e, c)
+    }
+}
+
+/// Whether the methods of an extension (active everywhere or not, the
+/// modules it includes) take part in the dispatch of a method declared
+/// by `owner`: always for an extension active everywhere, and for the
+/// methods of a module the extension makes its target conform to (a
+/// value typed as that module may have come from anywhere, so its
+/// conformance must hold everywhere).
+pub fn extension_dispatches_in<T: DispatchTables + ?Sized>(
+    t: &T,
+    always_active: bool,
+    includes: &[ClassId],
+    owner: ClassId,
+) -> bool {
+    always_active
+        || includes
+            .iter()
+            .any(|m| *m == owner || t.row(*m).contains(&owner))
+}
+
+/// A method of `cid` (or of an ancestor before the owner of `mid`) that
+/// overrides `mid`: same name, and the same signature when the name is
+/// overloaded (the override table, `RtMethod::overrides`, and the include
+/// pairs). For an abstract class's requirement on a dynamic call
+/// (`Interp::override_for`), that is its implementation for the class,
+/// which comes before it (#687); a module's requirement is the witness
+/// rows' (#536 step 3). An extension's own methods are candidates at its
+/// target only for a class the extension applies to (`extension_applies`,
+/// #1870). The one walk: the runtime asks it of the shipped
+/// tables (`RtWorld::find_override`), the checker of the world they are
+/// filled from (#1890).
+pub fn find_override_in<T: DispatchTables + ?Sized>(
+    t: &T,
+    cid: ClassId,
+    mid: MethodId,
+) -> Option<MethodId> {
+    let name = t.method_name(mid);
+    let owner = t.method_owner(mid);
+    let is_abstract = t.method_is_abstract(mid);
+    let singleton = t.method_singleton(mid);
+    let row = t.row(cid);
+    for &anc in row.iter() {
+        // (An abstract method stands in for none: what overrides it
+        // comes before it.)
+        if anc == owner && !is_abstract {
+            return None;
+        }
+        // A file's top-level `def`s are functions, not overrides of
+        // `Object`'s methods (docs/01 §1).
+        if t.is_main(anc) {
+            continue;
+        }
+        let mut candidates: Vec<MethodId> = Vec::new();
+        for e in 0..t.extension_count() {
+            // (An extension's own methods are candidates only for a class
+            // it applies to: not `AS < AG[String]` under `extension AG[T
+            // <: Int]`, whose values the module the call is owned by may
+            // reach another way, #1870.)
+            if t.extension_target(e) == anc
+                && t.extension_applies(e, cid)
+                && extension_dispatches_in(
+                    t,
+                    t.extension_always_active(e),
+                    &t.extension_includes(e),
+                    owner,
+                )
+            {
+                // (Of `mid`'s side: an extension keeps both sides'
+                // methods in one table, #590.)
+                candidates.extend(
+                    t.extension_methods_named(e, name)
+                        .iter()
+                        .filter(|i| t.method_singleton(**i) == singleton),
+                );
+            }
+        }
+        candidates.extend(t.methods_named(anc, name));
+        // (An abstract one stands in for none, the method's own too;
+        // whether one replaces `mid` is the override table's answer
+        // alone, #536.)
+        candidates.retain(|c| !t.method_is_abstract(*c));
+        if candidates.is_empty() {
+            continue;
+        }
+        // A module's method over it where a class of the receiver's
+        // includes the module (`World::include_overrides`).
+        if let Some(o) = candidates.iter().find(|c| t.include_paired(&row, mid, **c)) {
+            return Some(*o);
+        }
+        // What the override table says replaces it (`RtMethod::overrides`,
+        // `World::overrides`): any other is an overload, so keep looking.
+        if let Some(o) = candidates.iter().find(|c| t.overrides(**c, mid)) {
+            return Some(*o);
+        }
+    }
+    None
+}
