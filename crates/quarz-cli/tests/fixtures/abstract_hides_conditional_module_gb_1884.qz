@@ -1,0 +1,25 @@
+# #1884: an abstract declaration hides a module method by the order the
+# runtime dispatches by; accepted, VM and compiled: a generic subclass 
+# implementing `k` itself, under a conditional extension's module: `G#k` 
+# runs.
+# The refused cells: diagnostics.rs
+# `a_requirement_hidden_through_a_conditional_extension_1884`.
+module M
+  def k -> Object = "M#k"
+end
+abstract class AG[T]
+end
+extension AG[T <: Int]
+  include M
+end
+abstract class AF2[T] < AG[T]
+  def initialize; end
+  abstract def k -> Object
+end
+class G[T] < AF2[T]
+  def initialize; end
+  override def k -> Object = "G#k"
+end
+def via(x: AF2[Int]) -> String = "#{x.k}"
+puts via(G[Int].new)
+puts via(G[Int].new)

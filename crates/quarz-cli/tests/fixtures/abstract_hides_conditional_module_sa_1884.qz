@@ -1,0 +1,26 @@
+# #1884: an abstract declaration hides a module method by the order the
+# runtime dispatches by; accepted, VM and compiled: `M` given to the 
+# superclass by a scoped unconditional extension, appended after the walk, 
+# so `C`'s own include stands in front of the abstract `k`: `M#k` runs.
+# The refused cells: diagnostics.rs
+# `a_requirement_hidden_through_a_conditional_extension_1884`.
+module M
+  def k -> Object = "M#k"
+end
+abstract class P
+end
+module S
+  extension P
+    include M
+  end
+end
+abstract class AF < P
+  def initialize; end
+  abstract def k -> Object
+end
+class C < AF
+  include M
+  def initialize; end
+end
+def viaaf(x: AF) -> String = "#{x.k}"
+puts viaaf(C.new)

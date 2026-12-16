@@ -6885,10 +6885,12 @@ impl<'ast> Declarer<'ast> {
             // (An abstract class's requirement implemented only above its
             // declaration: the requirement, its class, the hidden method.)
             let mut hidden: Vec<(String, ClassId, MethodId)> = Vec::new();
-            // (The class's dispatch by name, the order `own_witness` walks.)
-            let lookup: Vec<ClassId> = self
+            // (The class's order at run time, what dispatch walks
+            // (`RtClass::ancestors`), for an abstract declaration hiding
+            // what is above it, #1884.)
+            let runtime: Vec<ClassId> = self
                 .world
-                .resolution(id, &own_args, View::Lookup)
+                .runtime_ancestors(id)
                 .into_iter()
                 .map(|(k, _)| k)
                 .collect();
@@ -7004,13 +7006,20 @@ impl<'ast> Declarer<'ast> {
                             // in the class's dispatch by name and implements
                             // nothing. (A module's requirement may be
                             // implemented further up: dispatch through the
-                            // module does not stop at it.)
+                            // module does not stop at it.) The positions are
+                            // the run-time order's, since hiding is a
+                            // statement about dispatch: a class's own
+                            // `include M` of a module a conditional
+                            // extension already puts above the abstract
+                            // class is a no-op there, though the static
+                            // lookup, which chose `j` (`own_witness`), puts
+                            // it in front (#1884).
                             Some(j)
                                 if self.world.class(*anc).kind != ClassKind::Module
-                                    && lookup
+                                    && runtime
                                         .iter()
                                         .position(|k| *k == self.world.method(j).owner)
-                                        > lookup.iter().position(|k| k == anc) =>
+                                        > runtime.iter().position(|k| k == anc) =>
                             {
                                 hidden.push((m.name.clone(), *anc, j));
                             }
