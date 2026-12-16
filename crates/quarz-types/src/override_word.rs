@@ -20,11 +20,23 @@ impl World {
     /// The methods of `m`'s name and side that `m`'s owner inherits:
     /// those of the ancestry the override table takes
     /// (`World::own_ancestors`, the modules extensions include too), each
-    /// with its owner's arguments there.
+    /// with its owner's arguments there. Where the word replaces nothing
+    /// in the declaration view only (`declaration_word_overrides`, #1873),
+    /// the ancestry of that view: what the refusal is about.
     pub fn inherited_of_name(&self, m: MethodId) -> Vec<Inherited> {
         let info = self.method(m);
         let mut inherited = Vec::new();
-        for (anc, args) in &self.own_ancestors(info.owner) {
+        let ancs = if info.is_override
+            && !self.word_overrides(m).is_empty()
+            && self.declaration_word_overrides(m).is_empty()
+        {
+            self.with_active(self.declaration_view(info.owner), || {
+                self.override_resolution(info.owner, &self.own_args(info.owner))
+            })
+        } else {
+            self.own_ancestors(info.owner)
+        };
+        for (anc, args) in &ancs {
             if *anc == info.owner {
                 continue;
             }

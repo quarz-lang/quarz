@@ -1,0 +1,53 @@
+# #1873 (#1881's review, F1), the class side: a class method over the
+# module's requirement, the bound met through another extension's include.
+module Showy
+  def show -> String = "showy"
+end
+module M
+  abstract def self.tag -> String
+  def self.twice -> String = "#{tag}#{tag}"
+end
+abstract class AG[T]
+  abstract def mv -> T
+end
+extension AG[T <: Showy]
+  include M
+  def self.tag -> String = "ext.tag"
+end
+class Foo
+  def initialize; end
+end
+extension Foo
+  include Showy
+end
+class AF < AG[Foo]
+  def initialize; end
+  def mv -> Foo = Foo.new
+  def self.tag -> String = "AF.tag"
+end
+class AI < AG[Int]
+  def initialize; end
+  def mv -> Int = 1
+end
+def t(x: Type[Object]) -> String
+  if x.is_a?(Type[M])
+    "M: #{x.tag} #{x.twice}"
+  else
+    "not M"
+  end
+end
+def u(x: Object) -> String
+  c = x.class
+  if c.is_a?(Type[M])
+    "M: #{c.tag}"
+  else
+    "not M"
+  end
+end
+puts t(AF), t(AI), t(Foo)
+puts u(AF.new), u(AI.new)
+def inside -> String
+  k: Type[M] = AF
+  "#{k.tag} #{k.twice} #{AF.tag}"
+end
+puts inside

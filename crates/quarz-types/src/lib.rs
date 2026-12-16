@@ -832,13 +832,17 @@ fn flush_override_word_errors(world: &mut World, diagnostics: &mut Vec<FileDiagn
         let holds = |pairs: Vec<crate::world::IncludeOverride>| {
             pairs.iter().any(|io| io.by == by && io.overridden == o)
         };
-        if holds(world.include_overrides_of(id)) || holds(world.class_include_overrides_of(id)) {
+        // (Either view's pairs, as the declaration checks take them, #1873.)
+        if holds(world.include_overrides_checked(id, crate::world::Side::Instance))
+            || holds(world.include_overrides_checked(id, crate::world::Side::Class))
+        {
             diagnostics.push((file, error));
         }
     }
     let kept = std::mem::take(&mut world.override_word_errors);
     for (m, (file, error)) in kept {
-        if world.word_overrides(m).is_empty() {
+        // (Either view replacing nothing, #1873.)
+        if world.word_overrides(m).is_empty() || world.declaration_word_overrides(m).is_empty() {
             // (Its message again, as the statements left the world: one
             // may have generated an overload of the name meanwhile.)
             diagnostics.push((file, world.replaces_nothing_error(m, error.span)));
