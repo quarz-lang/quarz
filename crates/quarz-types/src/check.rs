@@ -18086,6 +18086,20 @@ impl Checker {
         }
     }
 
+    /// The class of `r`, a call's result before it was unified with the
+    /// expected type, when that unification decided one of its bounded
+    /// type arguments (#1627): where `take_expected_arguments`' rule
+    /// applies to a class method's result as it does to `new`'s.
+    fn bounded_result_decided(&self, r: &Type) -> Option<ClassId> {
+        let Type::Class(cid, args) = r else {
+            return None;
+        };
+        let class = self.world.class(*cid);
+        (class.type_params.iter().zip(args))
+            .any(|(p, a)| !p.bounds.is_empty() && a.has_vars() && self.infer.resolve(a) != *a)
+            .then_some(*cid)
+    }
+
     /// Check the bounds of a class's type parameters against the arguments
     /// of an instance type (`Channel[T <: Shareable]`).
     /// `Range[T <: Comparable[T]]`'s bound where a range is made (`a..b`)
@@ -18773,7 +18787,7 @@ impl Checker {
             // per trial of every enclosing call. (An argument of it that
             // is itself a bounded construction is typed here with no
             // expected type, as on main: refused where only the trial's
-            // type would decide it, never accepted more; #1627.)
+            // type would decide it, never accepted more; #1885.)
             ExprKind::Call(c) if self.bounded_construction(e) => {
                 for a in &c.args {
                     match a {
@@ -20738,7 +20752,10 @@ impl Checker {
     }
 
     /// Whether `e` is `C.new(...)` written without type arguments, `C` a
-    /// generic class with a bounded type parameter (#1487, decided (a)):
+    /// generic class with a bounded type parameter (#1487, decided (a)),
+    /// or a call of another class method on such a `C` without a block
+    /// (`Span.mk2`, #1627 step two, decided 2026-12-16; its result follows
+    /// `new`'s rule, `take_expected_arguments`):
     /// an argument checked in each overload trial with the parameter's
     /// type, not pre-typed bare, where its undecided arguments would
     /// fail the bound. Only the call is checked per trial: its own
@@ -20747,7 +20764,7 @@ impl Checker {
     /// (`lookup_path`). An approximation in one direction: a bounded
     /// construction that is a direct argument of another one is typed
     /// without the outer trial's type, so it is refused where that type
-    /// alone would decide its arguments, never accepted more (#1627).
+    /// alone would decide its arguments, never accepted more (#1885).
     fn bounded_construction(&self, e: &Expr) -> bool {
         let ExprKind::Call(call) = &e.kind else {
             return false;
@@ -20759,7 +20776,9 @@ impl Checker {
         else {
             return false;
         };
-        if call.name != "new" {
+        // (Another class method with a block is pre-typed as before: its
+        // block would be checked again in every trial.)
+        if call.name != "new" && call.block.is_some() {
             return false;
         }
         let Ok(member) = self.lookup_path(self.env.scope.namespace, path) else {
@@ -21221,6 +21240,19 @@ impl Checker {
                 let saved = self.infer.save();
                 if !self.coerce(&r, e) {
                     self.infer.restore(saved);
+                } else if m.singleton {
+                    // A class method's result of a bounded generic class
+                    // whose bounded argument the expected type decided:
+                    // `new`'s rule instead (#1627, decided 2026-12-16), the
+                    // expected type's one member of the class, none taken
+                    // from two or more (`Span[Int] | Span[String]`, where
+                    // the first written would win) nor from a supertype's
+                    // instantiation (`b: Base[Int] = Sub.mk`); the bounds
+                    // then refuse the undecided argument, as for `new`.
+                    if let Some(cid) = self.bounded_result_decided(&r) {
+                        self.infer.restore(saved);
+                        self.take_expected_arguments(&r, cid, Some(e));
+                    }
                 }
             }
         }

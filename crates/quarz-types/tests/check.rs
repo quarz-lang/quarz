@@ -12804,6 +12804,51 @@ fn a_construction_takes_the_expected_types_arguments_for_its_bounds() {
 }
 
 #[test]
+fn a_class_methods_bounded_result_follows_news_rule_1627() {
+    // #1627 step two (decided 2026-12-16): a class method's result of a
+    // bounded generic class takes the expected type's arguments by
+    // `new`'s rule (`take_expected_arguments`): the one member of the
+    // class, none from two or more (main took the first written) nor from
+    // a supertype's instantiation; then refused as `new` is. As an
+    // argument it is checked in each overload trial, as `C.new` is (#1487).
+    let span =
+        "class Span[T <: Comparable[T]]\n  @v: Int = 0\n  def self.mk2 -> Span[T] = new\nend\n";
+    let unknown = "the type argument for `T` of `Span` is not yet known here, but it must be Comparable[T]: write it (as `Span[Int].mk2`)";
+    for src in [
+        format!("{span}n: Span[Int] | Span[String] | Nil = nil\nn = Span.mk2\n"),
+        format!("{span}n: Span[String] | Span[Int] | Nil = nil\nn = Span.mk2\n"),
+    ] {
+        let errors = diagnostics(&src);
+        assert!(
+            errors.iter().any(|e| e.contains(unknown)),
+            "{src}: {errors:?}"
+        );
+        assert_eq!(errors.len(), 1, "{src}: {errors:?}");
+    }
+    let sub = "class Base[T]\nend\nclass Sub[T <: Comparable[T]] < Base[T]\n  def self.mk -> Sub[T] = new\nend\nb: Base[Int] = Sub.mk\n";
+    let errors = diagnostics(sub);
+    assert!(
+        errors.iter().any(|e| e
+            .contains("the type argument for `T` of `Sub` is not yet known here")
+            && e.contains("`Sub[Int].mk`")),
+        "{errors:?}"
+    );
+    // Accepted: one member, an argument (an overload chosen by it), a
+    // class method with arguments, one that does not return the class.
+    for src in [
+        format!("{span}n: Span[Int]? = nil\nn = Span.mk2\nx: Span[Int] = Span.mk2\n"),
+        format!("{span}def g(s: Span[Int]) -> Int = 1\ng(Span.mk2)\n"),
+        format!("{span}def g(s: Span[Int]) -> Int = 1\ndef g(s: Span[String]) -> Int = 2\ndef h(n: Int) -> Int = n\ng(Span[String].mk2)\nh(Span.count)\n").replace("  def self.mk2", "  def self.count -> Int = 3\n  def self.mk2"),
+    ] {
+        let errors = diagnostics(&src);
+        assert!(errors.is_empty(), "{src}: {errors:?}");
+    }
+    // An unbounded class is unchanged: the first member, as on main.
+    let errors = diagnostics("class Box[T]\n  def self.mk -> Box[T] = new\nend\nn: Box[Int] | Box[String] | Nil = nil\nn = Box.mk\n");
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
 fn a_class_without_initialize_is_made_under_its_bounds() {
     // #1491: a class with no `initialize` checks its bounds where it is
     // made, as one with an `initialize` does: an undecided `Shareable`
