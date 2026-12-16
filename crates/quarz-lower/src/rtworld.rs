@@ -737,7 +737,7 @@ fn declared_rest(
 /// builds the rows again, with no `World` to compare with): each instance
 /// method of the class's row, a module's non-abstract one as
 /// `witness_rows_of` asks it, and for a module's abstract one the
-/// record's witness as `recorded_witness` resolves it (an extension's own
+/// record's entry as `recorded_witness` resolves it (an extension's own
 /// method among them, #1870's candidates). A difference is an internal
 /// error: the adapters read something other than what the lowering
 /// ships. Run in debug builds and under `QUARZ_VERIFY`.
@@ -760,10 +760,10 @@ fn check_dispatch_walk(world: &World, rt: &RtWorld) {
                     continue;
                 }
                 // (A module's abstract method: the walk is asked for the
-                // record's witness, `recorded_witness`; none, or an
-                // extension's or abstract one, is taken as is.)
+                // record's entry, as `recorded_witness` resolves it; none,
+                // or an extension's or abstract one, is taken as is.)
                 let mid = if m.is_abstract && rt.in_witness_rows(&method, cid, key) {
-                    match rt.recorded_witness(&method, cid, key) {
+                    match rt.record_entry(&method, cid, key) {
                         Some(w) if !method(w).is_extension && !method(w).is_abstract => w,
                         _ => continue,
                     }

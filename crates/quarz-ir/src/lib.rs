@@ -3011,6 +3011,24 @@ impl RtWorld {
         cid: ClassId,
         abs: MethodId,
     ) -> Option<MethodId> {
+        self.record_entry(method, cid, abs).map(|w| {
+            if method(w).is_extension || method(w).is_abstract {
+                w
+            } else {
+                self.find_override(method, cid, w).unwrap_or(w)
+            }
+        })
+    }
+
+    /// The record's entry (`witness_record`) for class `cid`'s abstract
+    /// method `abs`, as recorded: what `recorded_witness` resolves. A key
+    /// the record lacks is an internal error.
+    pub fn record_entry<'m>(
+        &self,
+        method: &dyn Fn(MethodId) -> &'m RtMethod,
+        cid: ClassId,
+        abs: MethodId,
+    ) -> Option<MethodId> {
         let Ok(i) = self
             .witness_record
             .binary_search_by_key(&(cid, abs), |(c, m, _)| (*c, *m))
@@ -3021,13 +3039,7 @@ impl RtWorld {
                 method(abs).name
             )
         };
-        self.witness_record[i].2.map(|w| {
-            if method(w).is_extension || method(w).is_abstract {
-                w
-            } else {
-                self.find_override(method, cid, w).unwrap_or(w)
-            }
-        })
+        self.witness_record[i].2
     }
 
     /// The row of `override_rows` for (`cid`, `mid`).
