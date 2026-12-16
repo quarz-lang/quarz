@@ -6885,9 +6885,9 @@ impl<'ast> Declarer<'ast> {
             // (An abstract class's requirement implemented only above its
             // declaration: the requirement, its class, the hidden method.)
             let mut hidden: Vec<(String, ClassId, MethodId)> = Vec::new();
-            // (The class's order at run time, what dispatch walks
-            // (`RtClass::ancestors`), for an abstract declaration hiding
-            // what is above it, #1884.)
+            // (The row dispatch takes at run time, `runtime_ancestors` as
+            // `RtClass::ancestors` ships it, for an abstract declaration
+            // hiding what is above it, #1884.)
             let runtime: Vec<ClassId> = self
                 .world
                 .runtime_ancestors(id)
@@ -6918,7 +6918,7 @@ impl<'ast> Declarer<'ast> {
                                     None => (None, None),
                                 }
                             } else {
-                                (self.world.own_witness(id, *mid), None)
+                                (self.world.own_witness(id, *mid, View::Lookup), None)
                             };
                         // The class's own conformance, witnessed by `j`,
                         // with an active extension's method of the shape
@@ -6961,6 +6961,29 @@ impl<'ast> Declarer<'ast> {
                             ));
                             continue;
                         }
+                        // (Whether the abstract declaration of a class `anc`
+                        // hides what implements it, judged at run time: the
+                        // first implementation the row dispatch takes reaches
+                        // (`own_witness` in `View::Runtime`), after `anc`
+                        // there, or none at all, #1884. The witness and its
+                        // position come from one order.)
+                        let hiding: Option<Option<MethodId>> = match witness {
+                            Some(j)
+                                if self.world.class(*anc).kind != ClassKind::Module
+                                    && by_conformance.is_none()
+                                    && self.world.method(j).extension.is_none() =>
+                            {
+                                match self.world.own_witness(id, *mid, View::Runtime) {
+                                    None => Some(None),
+                                    Some(w) => (runtime
+                                        .iter()
+                                        .position(|k| *k == self.world.method(w).owner)
+                                        > runtime.iter().position(|k| k == anc))
+                                    .then_some(Some(w)),
+                                }
+                            }
+                            _ => None,
+                        };
                         match witness {
                             // An extension's method (active where the class
                             // is declared) of the name would have been taken
@@ -7006,23 +7029,19 @@ impl<'ast> Declarer<'ast> {
                             // in the class's dispatch by name and implements
                             // nothing. (A module's requirement may be
                             // implemented further up: dispatch through the
-                            // module does not stop at it.) The positions are
-                            // the run-time order's, since hiding is a
+                            // module does not stop at it.) Judged in the row
+                            // dispatch takes (`hiding`), since hiding is a
                             // statement about dispatch: a class's own
                             // `include M` of a module a conditional
                             // extension already puts above the abstract
                             // class is a no-op there, though the static
-                            // lookup, which chose `j` (`own_witness`), puts
-                            // it in front (#1884).
-                            Some(j)
-                                if self.world.class(*anc).kind != ClassKind::Module
-                                    && runtime
-                                        .iter()
-                                        .position(|k| *k == self.world.method(j).owner)
-                                        > runtime.iter().position(|k| k == anc) =>
-                            {
-                                hidden.push((m.name.clone(), *anc, j));
-                            }
+                            // lookup puts it in front (#1884). Nothing
+                            // reached at run time is a missing
+                            // implementation, with no hidden method to name.
+                            Some(_) if hiding.is_some() => match hiding.flatten() {
+                                Some(w) => hidden.push((m.name.clone(), *anc, w)),
+                                None => missing.push((m.name.clone(), *anc)),
+                            },
                             // The class's own conformance: a witness the
                             // override table does not pair with the
                             // requirement (a concrete method further up, or

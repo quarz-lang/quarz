@@ -5585,7 +5585,10 @@ fn a_requirement_hidden_through_a_conditional_extension_1884() {
     // C"): refused with the text of `M` reaching the superclass by its own
     // include (e6) or an unconditional extension (e7), which are
     // unchanged; e8 adds a sibling `D` without the include, refused as on
-    // main; f2 (no include, `P`'s requirement) unchanged.
+    // main; f2 (no include, `P`'s requirement) unchanged. The witness and
+    // its position are both the row's (`own_witness` in `View::Runtime`):
+    // a module the row reaches first, in front of `AF`, implements `k`
+    // (the fixtures `abstract_hides_conditional_module_*_1884`).
     let hidden = "`C` must implement `k` (abstract in `AF`): the module `M`'s `k`, which comes after it, is hidden by the abstract declaration; define it in `C` or in a module it includes";
     for (src, wants, count) in [
         (
@@ -5690,6 +5693,92 @@ puts viap(G[Int].new)
                 "`G` must implement `k` (abstract in `P`)",
             ],
             2,
+        ),
+        // `M` reached through a module `C` includes (`M2`).
+        (
+            r##"module M
+  def k -> Object = "M#k"
+end
+module M2
+  include M
+end
+abstract class AG[T]
+end
+extension AG[T <: Int]
+  include M
+end
+abstract class AF < AG[Int]
+  def initialize; end
+  abstract def k -> Object
+end
+class C < AF
+  include M2
+  def initialize; end
+end
+def viaaf(x: AF) -> String = "#{x.k}"
+puts viaaf(C.new)
+"##,
+            vec![hidden],
+            1,
+        ),
+        // The include on an abstract class between (`B < AF`).
+        (
+            r##"module M
+  def k -> Object = "M#k"
+end
+abstract class AG[T]
+end
+extension AG[T <: Int]
+  include M
+end
+abstract class AF < AG[Int]
+  def initialize; end
+  abstract def k -> Object
+end
+abstract class B < AF
+  include M
+end
+class C < B
+  def initialize; end
+end
+class C2 < B
+  def initialize; end
+  override def k -> Object = "C2#k"
+end
+def viaaf(x: AF) -> String = "#{x.k}"
+puts viaaf(C.new), viaaf(C2.new)
+"##,
+            vec![hidden],
+            1,
+        ),
+        // Both `X` and `M` above `AF`: the module the row reaches first is named.
+        (
+            r##"module M
+  def k -> Object = "M#k"
+end
+module X
+  def k -> Object = "X#k"
+end
+abstract class AG[T]
+end
+extension AG[T <: Int]
+  include X
+  include M
+end
+abstract class AF < AG[Int]
+  def initialize; end
+  abstract def k -> Object
+end
+class C < AF
+  include M
+  include X
+  def initialize; end
+end
+def viaaf(x: AF) -> String = "#{x.k}"
+puts viaaf(C.new), C.new.k
+"##,
+            vec![hidden],
+            1,
         ),
     ] {
         let out = common::diagnostics(src).join("\n");
