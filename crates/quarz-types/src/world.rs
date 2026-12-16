@@ -3075,8 +3075,9 @@ impl World {
     /// requirement, which the run time calls (`recorded_witness`); and,
     /// for a requirement the run time answers by dispatch's walk (an
     /// abstract class's), only the wording of the error when the walk
-    /// finds nothing (`Declarer::passed_over_text`), never the verdict,
-    /// which is the walk's (#1890).
+    /// finds nothing (`Declarer::passed_over_text`), and rule A's
+    /// refusal, read before the walk (more refusals, as on main); never
+    /// an acceptance, which is the walk's (#1890).
     pub fn own_witness(&self, c: ClassId, r: MethodId) -> Option<MethodId> {
         let m = self.method(r).owner;
         let lookup = self.resolution(c, &self.own_args(c), View::Lookup);
@@ -3092,6 +3093,31 @@ impl World {
             .map(|io| io.by)
             .collect();
         self.own_witness_in(&lookup, r, &self.class_subst(m, &margs), &paired)
+    }
+
+    /// `own_witness`'s method among those after `after` in `c`'s run-time
+    /// order (`View::Runtime`): for the wording only, the method an
+    /// abstract declaration at `after` hides (#1888's text).
+    pub fn own_witness_after(&self, c: ClassId, r: MethodId, after: ClassId) -> Option<MethodId> {
+        let m = self.method(r).owner;
+        let order = self.resolution(c, &self.own_args(c), View::Runtime);
+        let margs = order
+            .iter()
+            .find(|(k, _)| *k == m)
+            .map(|(_, a)| a.clone())
+            .unwrap_or_default();
+        let paired: Vec<MethodId> = self
+            .include_overrides_of(c)
+            .into_iter()
+            .filter(|io| io.overridden == r)
+            .map(|io| io.by)
+            .collect();
+        let rest: Vec<(ClassId, Vec<Type>)> = order
+            .into_iter()
+            .skip_while(|(k, _)| *k != after)
+            .skip(1)
+            .collect();
+        self.own_witness_in(&rest, r, &self.class_subst(m, &margs), &paired)
     }
 
     /// `own_witness` in `lookup`, `c`'s dispatch by name, with `rsubst`,

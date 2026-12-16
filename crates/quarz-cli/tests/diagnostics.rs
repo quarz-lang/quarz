@@ -6042,10 +6042,65 @@ puts a9.f(1)
 "##;
     let out = common::diagnostics(src).join("\n");
     assert!(
-        out.contains("`C9` must implement `f` (abstract in `A9`): `A9#f(Object)` is another overload, not an override of `f(Int)`; write `override def f(x: Int)`"),
+        out.contains("`C9` must implement `f` (abstract in `A9`): `A9#f(x: Object)` is another overload, not an override of `f(x: Int)`; write `override def f(x: Int)`"),
         "{src}\n{out}"
     );
     assert_eq!(out.matches("error:").count(), 1, "{src}\n{out}");
+    // An overload with a keyword beside the requirement: the same, its
+    // parameters shown (main ran it, `A#f kw`).
+    let src = r##"abstract class A
+  def initialize; end
+  abstract def f(x: Int) -> String
+  def f(x: Int, *, y: Int = 0) -> String = "A#f kw"
+end
+class C < A
+end
+puts C.new.f(1, y: 2)
+"##;
+    let out = common::diagnostics(src).join("\n");
+    assert!(
+        out.contains("`C` must implement `f` (abstract in `A`): `A#f(x: Int, *, y: Int = ...)` is another overload, not an override of `f(x: Int)`; write `override def f(x: Int)`"),
+        "{src}\n{out}"
+    );
+    assert_eq!(out.matches("error:").count(), 1, "{src}\n{out}");
+    // The hidden method named is one of the requirement's signature (main's
+    // `Base#k`), not `N#k(String)`, which implements nothing.
+    let src = r##"module N
+  def k(x: String) -> String = "N#k(String)"
+end
+class Base
+  def initialize; end
+  def k -> String = "Base#k"
+end
+abstract class AF < Base
+  include N
+  override abstract def k -> String
+end
+class C < AF
+end
+def via(a: AF) -> String = a.k
+puts via(C.new)
+"##;
+    let out = common::diagnostics(src).join("\n");
+    assert!(
+        out.contains("`C` must implement `k` (abstract in `AF`): `Base#k`, a superclass's, is hidden by the abstract declaration"),
+        "{src}\n{out}"
+    );
+    assert_eq!(out.matches("error:").count(), 1, "{src}\n{out}");
+    // A walk answering by an always-active extension's method (the
+    // prelude's `extension Enumerable[T <: Int]`'s `sum`), whether or not
+    // its bound holds for the class: rule A's refusal, as on main.
+    for (elem, value) in [("Int", "1"), ("String", "\"a\"")] {
+        let src = format!(
+            "abstract class AF\n  def initialize; end\n  abstract def sum -> Int\nend\nclass C < AF\n  include Enumerable[{elem}]\n  def each(&: ({elem}) -> Void) -> Void\n    yield {value}\n  end\nend\ndef via(x: AF) -> Int = x.sum\nputs via(C.new)\n"
+        );
+        let out = common::diagnostics(&src).join("\n");
+        assert!(
+            out.contains("`C` has `AF#sum` from its superclass `AF`, so it is implemented in `C` (its own methods, includes or superclasses), not by a top-level `extension Enumerable`'s method"),
+            "{src}\n{out}"
+        );
+        assert_eq!(out.matches("error:").count(), 1, "{src}\n{out}");
+    }
 }
 
 #[test]

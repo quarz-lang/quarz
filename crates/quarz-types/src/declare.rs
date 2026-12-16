@@ -7034,17 +7034,21 @@ impl<'ast> Declarer<'ast> {
                             let found = tables.find_override(id, *mid);
                             world.dispatch_asked.borrow_mut().push((id, *mid, found));
                             match found {
+                                // (An extension's method the walk takes
+                                // (an always-active extension's, paired
+                                // over the requirement, whose bound may not
+                                // even hold for the class) is no
+                                // implementation of the class's own side:
+                                // rule A's refusal, as on main.)
+                                Some(w) if world.method(w).extension.is_some() => {
+                                    let e = world.method(w).extension.unwrap();
+                                    by_extension.push((
+                                        m.name.clone(),
+                                        *anc,
+                                        world.extension_label(e),
+                                    ));
+                                }
                                 Some(w) => {
-                                    // (An extension's method is a candidate
-                                    // for a class's requirement only when it
-                                    // is always active and paired: none
-                                    // such, so far.)
-                                    assert!(
-                                        world.method(w).extension.is_none(),
-                                        "internal error: dispatch's walk implements `{}`'s `{}` by an extension's method (#1890)",
-                                        class.name,
-                                        m.name
-                                    );
                                     if !world.overrides(w).contains(mid) {
                                         inherited_impls.push((w, *mid, *anc));
                                     }
@@ -7131,7 +7135,11 @@ impl<'ast> Declarer<'ast> {
             // the name stands in the class's lookup (`own_witness`): the
             // verdict is the walk's; the positions below only choose the
             // sentence (#1890).
-            passed.sort();
+            // (By name, as the other errors here are said.)
+            passed.sort_by(|x, y| {
+                let n = |m: MethodId| &self.world.method(m).name;
+                (n(x.0), x).cmp(&(n(y.0), y))
+            });
             passed.dedup();
             for (abs, anc, j) in passed {
                 let text = self.passed_over_text(id, &class.name, &typed, abs, anc, j);
@@ -7689,27 +7697,15 @@ impl<'ast> Declarer<'ast> {
         let pos = |k: ClassId| row.iter().position(|a| *a == k);
         let head = format!("`{cname}` must implement `{name}` (abstract in `{an}`)");
         if pos(jm.owner) > pos(anc) {
-            // (The method named is the first the row reaches after `anc`,
-            // as #1884's text names it.)
-            let after = row.iter().skip_while(|k| **k != anc).skip(1);
-            let first = after
-                .flat_map(|k| {
-                    self.world
-                        .class(*k)
-                        .methods
-                        .get(&name)
-                        .into_iter()
-                        .flatten()
-                })
-                .find(|m| {
-                    let m = self.world.method(**m);
-                    !m.is_abstract && !m.singleton && m.extension.is_none()
-                });
+            // (The method named is the one of the requirement's signature
+            // the run-time order reaches first after `anc`, as #1888's and
+            // #1884's texts name it.)
+            let first = self.world.own_witness_after(class, abs, anc);
             let jo = first.map_or(jo, |m| {
-                self.world.class(self.world.method(*m).owner).name.clone()
+                self.world.class(self.world.method(m).owner).name.clone()
             });
             let module = first.map_or(module, |m| {
-                self.world.class(self.world.method(*m).owner).kind == ClassKind::Module
+                self.world.class(self.world.method(m).owner).kind == ClassKind::Module
             });
             let how = if module {
                 format!("the module `{jo}`'s `{name}`, which comes after it")
@@ -7738,7 +7734,9 @@ impl<'ast> Declarer<'ast> {
         let (at, jt) = (positional(&am, &asub), positional(&jm, &jsub));
         if at != jt || !module {
             return format!(
-                "{head}: `{jo}#{name}({jt})` is another overload, not an override of `{name}({at})`; write `override def {}`",
+                "{head}: `{jo}#{}` is another overload, not an override of `{}`; write `override def {}`",
+                self.params_text(&jm, &|t: &Type| t.subst(&jsub)),
+                self.params_text(&am, &|t: &Type| t.subst(&asub)),
                 self.params_text(&am, &|t: &Type| t.subst(&asub))
             );
         }

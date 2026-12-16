@@ -1077,8 +1077,10 @@ pub fn shake(module: &mut Module) -> usize {
         for &(c, mid, before) in &walked {
             let after = w.find_override(&method, c, mid);
             // (A difference is shake's: it dropped what dispatch runs, or
-            // a table the walk reads; only a method it keeps is compared.)
-            if before.is_none_or(|b| methods[b as usize]) && after != before {
+            // a table the walk reads. So is a walk that still answers by a
+            // method shake dropped, for a class that may have values and a
+            // method it keeps.)
+            if after != before || before.is_some_and(|b| !methods[b as usize]) {
                 panic!(
                     "internal error: shake changed dispatch's walk for `{}`'s `{}`: {before:?} before, {after:?} after (#1890)",
                     w.class(c).name,
