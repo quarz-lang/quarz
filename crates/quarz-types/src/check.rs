@@ -20794,14 +20794,10 @@ impl Checker {
         // arguments, is pre-typed as before: its body would be checked
         // again in every trial of every enclosing call, a cost exponential
         // in the nesting, #1886's review.)
-        let lambda = |e: &Expr| matches!(e.kind, ExprKind::Lambda(_));
+        // (At any depth of the literals `pretype_shape` leaves to the
+        // trial, round two of the review: `Span.arr([-> { ... }])`.)
         if call.name != "new"
-            && (call.block.is_some()
-                || call.args.iter().any(|a| match a {
-                    Arg::Positional(x) | Arg::Splat(x) | Arg::DoubleSplat(x) => lambda(x),
-                    Arg::Keyword { value, .. } => lambda(value),
-                    Arg::BlockPass(_) | Arg::Forward { .. } => true,
-                }))
+            && (call.block.is_some() || call.args.iter().any(Self::arg_holds_lambda))
         {
             return false;
         }
@@ -20812,6 +20808,35 @@ impl Checker {
             return false;
         };
         (self.world.class(cid).type_params.iter()).any(|tp| !tp.bounds.is_empty())
+    }
+
+    /// Whether argument `a` is a lambda or a block pass, or an array,
+    /// hash or range literal holding one at any depth: what
+    /// `pretype_shape` leaves to each trial (`bounded_construction`).
+    fn arg_holds_lambda(a: &Arg) -> bool {
+        match a {
+            Arg::Positional(x) | Arg::Splat(x) | Arg::DoubleSplat(x) => Self::holds_lambda(x),
+            Arg::Keyword { value, .. } => Self::holds_lambda(value),
+            Arg::BlockPass(_) | Arg::Forward { .. } => true,
+        }
+    }
+
+    fn holds_lambda(e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Lambda(_) => true,
+            ExprKind::Array(items) => items.iter().any(Self::arg_holds_lambda),
+            ExprKind::Hash(entries) => entries.iter().any(|h| match h {
+                HashEntry::Pair { key, value } => {
+                    Self::holds_lambda(key) || Self::holds_lambda(value)
+                }
+                HashEntry::DoubleSplat(x) => Self::holds_lambda(x),
+            }),
+            ExprKind::Range { lo, hi, .. } => [lo, hi]
+                .into_iter()
+                .flatten()
+                .any(|x| Self::holds_lambda(x)),
+            _ => false,
+        }
     }
 
     fn needs_expectation(e: &Expr) -> bool {
