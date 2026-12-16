@@ -12804,6 +12804,114 @@ fn a_construction_takes_the_expected_types_arguments_for_its_bounds() {
 }
 
 #[test]
+fn a_class_methods_bounded_result_follows_news_rule_1627() {
+    // #1627 step two (decided 2026-12-16): a class method's result of a
+    // bounded generic class takes the expected type's arguments by
+    // `new`'s rule (`take_expected_arguments`): the one member of the
+    // class, none from two or more (main took the first written) nor from
+    // a supertype's instantiation; then refused as `new` is. As an
+    // argument it is checked in each overload trial, as `C.new` is (#1487).
+    let span =
+        "class Span[T <: Comparable[T]]\n  @v: Int = 0\n  def self.mk2 -> Span[T] = new\nend\n";
+    let unknown = "the type argument for `T` of `Span` is not yet known here, but it must be Comparable[T]: write it (as `Span[Int].mk2`)";
+    for src in [
+        format!("{span}n: Span[Int] | Span[String] | Nil = nil\nn = Span.mk2\n"),
+        format!("{span}n: Span[String] | Span[Int] | Nil = nil\nn = Span.mk2\n"),
+    ] {
+        let errors = diagnostics(&src);
+        assert!(
+            errors.iter().any(|e| e.contains(unknown)),
+            "{src}: {errors:?}"
+        );
+        assert_eq!(errors.len(), 1, "{src}: {errors:?}");
+    }
+    let sub = "class Base[T]\nend\nclass Sub[T <: Comparable[T]] < Base[T]\n  def self.mk -> Sub[T] = new\nend\nb: Base[Int] = Sub.mk\n";
+    let errors = diagnostics(sub);
+    assert!(
+        errors.iter().any(|e| e
+            .contains("the type argument for `T` of `Sub` is not yet known here")
+            && e.contains("`Sub[Int].mk`")),
+        "{errors:?}"
+    );
+    // Accepted: one member, an argument (an overload chosen by it), a
+    // class method with arguments, one that does not return the class.
+    for src in [
+        format!("{span}n: Span[Int]? = nil\nn = Span.mk2\nx: Span[Int] = Span.mk2\n"),
+        format!("{span}def g(s: Span[Int]) -> Int = 1\ng(Span.mk2)\n"),
+        format!("{span}def g(s: Span[Int]) -> Int = 1\ndef g(s: Span[String]) -> Int = 2\ndef h(n: Int) -> Int = n\ng(Span[String].mk2)\nh(Span.count)\n").replace("  def self.mk2", "  def self.count -> Int = 3\n  def self.mk2"),
+    ] {
+        let errors = diagnostics(&src);
+        assert!(errors.is_empty(), "{src}: {errors:?}");
+    }
+    // An overload chosen by the other argument, the class method checked
+    // per trial at each one's parameter (main refuses it).
+    let errors = diagnostics(&format!(
+        "{span}def g(s: Span[Int], t: Int) -> String = \"int\"\ndef g(s: Span[String], t: String) -> String = \"string\"\ng(Span.mk2, \"a\")\ng(Span.mk2, 1)\n"
+    ));
+    assert!(errors.is_empty(), "{errors:?}");
+    // A class method given a lambda is pre-typed, not checked per trial:
+    // ten levels of `f(Span.bl(&-> ... ))` under a three-way overload
+    // (#1886's review: 55 s before, its body checked in every trial of
+    // every enclosing call).
+    let errors = diagnostics(
+        r##"class Span[T <: Comparable[T]]
+  @v: Int = 0
+  def self.mk2 -> Span[T] = new
+  def self.opt -> Span[T]? = new
+  def self.arr -> Array[Span[T]] = [new]
+  def self.me -> Self = new
+  def self.cnt -> Int = 3
+  def self.bl(&: (T) -> Void) -> Span[T] = new
+  def show -> String = "span"
+end
+def f(s: Span[Int]) -> Int = 1
+def f(s: String) -> Int = 2
+def f(s: Float) -> Int = 3
+f(Span.bl(&-> (v9: Int) { f(Span.bl(&-> (v8: Int) { f(Span.bl(&-> (v7: Int) { f(Span.bl(&-> (v6: Int) { f(Span.bl(&-> (v5: Int) { f(Span.bl(&-> (v4: Int) { f(Span.bl(&-> (v3: Int) { f(Span.bl(&-> (v2: Int) { f(Span.bl(&-> (v1: Int) { f(Span.bl(&-> (v0: Int) { nil; nil })); nil })); nil })); nil })); nil })); nil })); nil })); nil })); nil })); nil }))
+p 1
+"##,
+    );
+    assert!(errors.is_empty(), "{errors:?}");
+    // Also with the lambda inside an array literal argument (round two:
+    // eight levels of `f(Span.arr([-> { ... }]))` ran past a minute).
+    let errors = diagnostics(
+        r##"class Span[T <: Comparable[T]]
+  @v: Int = 0
+  def self.mk2 -> Span[T] = new
+  def self.of(x: Object) -> Span[T] = new
+  def self.wrap(x: Int) -> Span[T] = new
+  def self.arr(x: Array[() -> Int]) -> Span[T] = new
+  def self.hs(x: Hash[Symbol, () -> Int]) -> Span[T] = new
+  def self.s(x: String) -> Span[T] = new
+  def self.kw(x: Array[() -> Int]) -> Span[T] = new
+  def initialize(x: Object = nil)
+  end
+end
+class Sq[T <: Comparable[T]]
+  def initialize(g: () -> Int)
+  end
+end
+def f(s: Span[Int]) -> Int = 1
+def f(s: String) -> Int = 2
+def f(s: Float) -> Int = 3
+def k(g: () -> Int) -> Int = g.call
+def kk(n: Int) -> Int = n
+f(Span.arr([-> { f(Span.arr([-> { f(Span.arr([-> { f(Span.arr([-> { f(Span.arr([-> { f(Span.arr([-> { f(Span.arr([-> { f(Span.arr([-> { 1; 1 }])); 1 }])); 1 }])); 1 }])); 1 }])); 1 }])); 1 }])); 1 }]))
+p 1
+"##,
+    );
+    // (Pre-typed: refused as on main where only the trial's type would
+    // decide `T`.)
+    assert!(
+        !errors.is_empty() && errors.iter().all(|e| e.contains("is not yet known here")),
+        "{errors:?}"
+    );
+    // An unbounded class is unchanged: the first member, as on main.
+    let errors = diagnostics("class Box[T]\n  def self.mk -> Box[T] = new\nend\nn: Box[Int] | Box[String] | Nil = nil\nn = Box.mk\n");
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
 fn a_class_without_initialize_is_made_under_its_bounds() {
     // #1491: a class with no `initialize` checks its bounds where it is
     // made, as one with an `initialize` does: an undecided `Shareable`

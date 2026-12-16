@@ -1,0 +1,28 @@
+# #1627 step two (decided 2026-12-16): a class method's result of a bounded
+# generic class takes the expected type's arguments by `new`'s rule, and as
+# an argument it is checked in each overload trial, as `C.new` is (#1487).
+# Compiled by `--test build`. The refused cells: quarz-types tests/check.rs
+# `a_class_methods_bounded_result_follows_news_rule_1627`.
+class Span[T <: Comparable[T]]
+  @v: Int = 0
+  def self.mk2 -> Span[T] = new
+  def self.of(x: T) -> Span[T] = new
+  def self.count -> Int = 3
+  def self.wrap(s: Span[T]) -> Span[T] = s
+end
+def g(s: Span[Int]) -> String = "int"
+def g(s: Span[String]) -> String = "string"
+def h(s: Span[Int], n: Int) -> Int = n
+def k(n: Int) -> Int = n
+p h(Span.mk2, 1)
+p g(Span.of(1))
+p g(Span.of("a"))
+p k(Span.count)
+p [1].map { |i| h(Span.mk2, i) }
+n: Span[Int]? = nil
+n = Span.mk2
+p n.nil?
+def g2(s: Span[Int], t: Int) -> String = "int"
+def g2(s: Span[String], t: String) -> String = "string"
+p g2(Span.mk2, "a")
+p g2(Span.mk2, 1)

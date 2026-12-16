@@ -18086,6 +18086,34 @@ impl Checker {
         }
     }
 
+    /// Whether `r`, class method `m`'s result, is an instance of `m`'s
+    /// owner or of a class below it (`Span.mk2`, an inherited `-> Self`):
+    /// a class method of the bounded class, which #1627's rule speaks of,
+    /// not a module's method with a bounded type parameter of its own.
+    fn returns_own_class(&self, m: &MethodInfo, r: &Type) -> bool {
+        let Type::Class(cid, _) = r else {
+            return false;
+        };
+        let owner = m.owner;
+        *cid == owner
+            || self.world.class(*cid).variant_of == Some(owner)
+            || self.world.ancestor_ids(*cid).contains(&owner)
+    }
+
+    /// The class of `r`, a call's result before it was unified with the
+    /// expected type, when that unification decided one of its bounded
+    /// type arguments (#1627): where `take_expected_arguments`' rule
+    /// applies to a class method's result as it does to `new`'s.
+    fn bounded_result_decided(&self, r: &Type) -> Option<ClassId> {
+        let Type::Class(cid, args) = r else {
+            return None;
+        };
+        let class = self.world.class(*cid);
+        (class.type_params.iter().zip(args))
+            .any(|(p, a)| !p.bounds.is_empty() && a.has_vars() && self.infer.resolve(a) != *a)
+            .then_some(*cid)
+    }
+
     /// Check the bounds of a class's type parameters against the arguments
     /// of an instance type (`Channel[T <: Shareable]`).
     /// `Range[T <: Comparable[T]]`'s bound where a range is made (`a..b`)
@@ -18773,7 +18801,7 @@ impl Checker {
             // per trial of every enclosing call. (An argument of it that
             // is itself a bounded construction is typed here with no
             // expected type, as on main: refused where only the trial's
-            // type would decide it, never accepted more; #1627.)
+            // type would decide it, never accepted more; #1885.)
             ExprKind::Call(c) if self.bounded_construction(e) => {
                 for a in &c.args {
                     match a {
@@ -20738,7 +20766,10 @@ impl Checker {
     }
 
     /// Whether `e` is `C.new(...)` written without type arguments, `C` a
-    /// generic class with a bounded type parameter (#1487, decided (a)):
+    /// generic class with a bounded type parameter (#1487, decided (a)),
+    /// or a call of another class method on such a `C` without a block
+    /// (`Span.mk2`, #1627 step two, decided 2026-12-16; its result follows
+    /// `new`'s rule, `take_expected_arguments`):
     /// an argument checked in each overload trial with the parameter's
     /// type, not pre-typed bare, where its undecided arguments would
     /// fail the bound. Only the call is checked per trial: its own
@@ -20747,7 +20778,7 @@ impl Checker {
     /// (`lookup_path`). An approximation in one direction: a bounded
     /// construction that is a direct argument of another one is typed
     /// without the outer trial's type, so it is refused where that type
-    /// alone would decide its arguments, never accepted more (#1627).
+    /// alone would decide its arguments, never accepted more (#1885).
     fn bounded_construction(&self, e: &Expr) -> bool {
         let ExprKind::Call(call) = &e.kind else {
             return false;
@@ -20759,7 +20790,15 @@ impl Checker {
         else {
             return false;
         };
-        if call.name != "new" {
+        // (Another class method with a block, or a lambda among its
+        // arguments, is pre-typed as before: its body would be checked
+        // again in every trial of every enclosing call, a cost exponential
+        // in the nesting, #1886's review.)
+        // (At any depth of the literals `pretype_shape` leaves to the
+        // trial, round two of the review: `Span.arr([-> { ... }])`.)
+        if call.name != "new"
+            && (call.block.is_some() || call.args.iter().any(Self::arg_holds_lambda))
+        {
             return false;
         }
         let Ok(member) = self.lookup_path(self.env.scope.namespace, path) else {
@@ -20769,6 +20808,35 @@ impl Checker {
             return false;
         };
         (self.world.class(cid).type_params.iter()).any(|tp| !tp.bounds.is_empty())
+    }
+
+    /// Whether argument `a` is a lambda or a block pass, or an array,
+    /// hash or range literal holding one at any depth: what
+    /// `pretype_shape` leaves to each trial (`bounded_construction`).
+    fn arg_holds_lambda(a: &Arg) -> bool {
+        match a {
+            Arg::Positional(x) | Arg::Splat(x) | Arg::DoubleSplat(x) => Self::holds_lambda(x),
+            Arg::Keyword { value, .. } => Self::holds_lambda(value),
+            Arg::BlockPass(_) | Arg::Forward { .. } => true,
+        }
+    }
+
+    fn holds_lambda(e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Lambda(_) => true,
+            ExprKind::Array(items) => items.iter().any(Self::arg_holds_lambda),
+            ExprKind::Hash(entries) => entries.iter().any(|h| match h {
+                HashEntry::Pair { key, value } => {
+                    Self::holds_lambda(key) || Self::holds_lambda(value)
+                }
+                HashEntry::DoubleSplat(x) => Self::holds_lambda(x),
+            }),
+            ExprKind::Range { lo, hi, .. } => [lo, hi]
+                .into_iter()
+                .flatten()
+                .any(|x| Self::holds_lambda(x)),
+            _ => false,
+        }
     }
 
     fn needs_expectation(e: &Expr) -> bool {
@@ -21221,6 +21289,19 @@ impl Checker {
                 let saved = self.infer.save();
                 if !self.coerce(&r, e) {
                     self.infer.restore(saved);
+                } else if m.singleton && self.returns_own_class(m, &r) {
+                    // A class method's result of a bounded generic class
+                    // whose bounded argument the expected type decided:
+                    // `new`'s rule instead (#1627, decided 2026-12-16), the
+                    // expected type's one member of the class, none taken
+                    // from two or more (`Span[Int] | Span[String]`, where
+                    // the first written would win) nor from a supertype's
+                    // instantiation (`b: Base[Int] = Sub.mk`); the bounds
+                    // then refuse the undecided argument, as for `new`.
+                    if let Some(cid) = self.bounded_result_decided(&r) {
+                        self.infer.restore(saved);
+                        self.take_expected_arguments(&r, cid, Some(e));
+                    }
                 }
             }
         }
