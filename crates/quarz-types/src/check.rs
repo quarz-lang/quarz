@@ -1711,6 +1711,12 @@ pub struct Checker {
     /// of the same parameters (#585), ever: only a difference across one
     /// check is read (`probe_call`), so a trial does not undo it.
     own_pair_refusals: usize,
+    /// The calls refused as ambiguous, by node: two active extensions'
+    /// modules (`extension_ambiguity`) or own methods (#585, R1). Read by
+    /// `check_for` of its own `each` call's node across one check, so
+    /// that an ambiguity elsewhere (the body, a probe that reports
+    /// nothing) is not taken for `each`'s (#1879's review).
+    ambiguous_calls: HashSet<NodeId>,
     self_news: Vec<SelfNew>,
     /// The generated methods building their receiver's class
     /// (`StaticHost::generated_new`): class generated into, the class
@@ -1942,6 +1948,7 @@ impl Checker {
             last_winner: None,
             extension_ambiguities: 0,
             own_pair_refusals: 0,
+            ambiguous_calls: HashSet::default(),
             self_news: Vec::new(),
             generated_news: Vec::new(),
             repl_ctor_marks: (0, 0, 0, 0),
@@ -10233,19 +10240,14 @@ impl Checker {
             let env = self.env.clone();
             let reported = self.diagnostics.len();
             let reported_tables = self.table_mark();
-            let ambiguities = self.extension_ambiguities;
-            let own_pairs = self.own_pair_refusals;
-            self.check_expr(&f.each, None);
+            let ambiguous = self.each_ambiguous(f);
             let failed = self.diagnostics[reported..]
                 .iter()
                 .any(|(_, d)| d.is_error());
             // (An ambiguous `each`, #577, two extensions' own methods on
             // one receiver or tied on a type parameter (#1879): its error,
             // not the fallback's.)
-            if !failed
-                || self.extension_ambiguities > ambiguities
-                || self.own_pair_refusals > own_pairs
-            {
+            if !failed || ambiguous {
                 self.out.for_loops.insert(expr.id);
                 return self.world.nil();
             }
@@ -10259,9 +10261,9 @@ impl Checker {
             return self.check_expr(&f.comprehension, expected);
         }
         // Where the value is used, the comprehension; if it fails, whether
-        // `each` is ambiguous, whose error is then the one kept (#1879: an
-        // undefined `map` said nothing of the tie). The trial of `each` is
-        // undone otherwise.
+        // `each` itself is ambiguous, whose errors are then kept in place
+        // of the comprehension's (#1879: an undefined `map` said nothing
+        // of the tie). The trial of `each` is undone otherwise.
         let reported = self.diagnostics.len();
         let t = self.check_expr(&f.comprehension, expected);
         if !self.diagnostics[reported..]
@@ -10274,10 +10276,7 @@ impl Checker {
         let env = self.env.clone();
         let after = self.diagnostics.len();
         let tables = self.table_mark();
-        let ambiguities = self.extension_ambiguities;
-        let own_pairs = self.own_pair_refusals;
-        self.check_expr(&f.each, None);
-        if self.extension_ambiguities > ambiguities || self.own_pair_refusals > own_pairs {
+        if self.each_ambiguous(f) {
             // (`each`'s errors in place of the comprehension's, put back
             // as a probe's are, `report_probe`.)
             let each_errors = self.diagnostics[after..].to_vec();
@@ -10290,6 +10289,16 @@ impl Checker {
         self.infer.restore(infer);
         self.env = env;
         t
+    }
+
+    /// Checks a `for`'s `each` call and says whether that call itself was
+    /// refused as ambiguous (`ambiguous_calls`): not a refusal in its body
+    /// or receiver, nor a probe's that reported nothing.
+    fn each_ambiguous(&mut self, f: &ForExpr) -> bool {
+        let id = f.each.id;
+        self.ambiguous_calls.remove(&id);
+        self.check_expr(&f.each, None);
+        self.ambiguous_calls.contains(&id)
     }
 
     fn check_expr_inner(&mut self, expr: &Expr, expected: Option<&Type>) -> Type {
@@ -19447,8 +19456,10 @@ impl Checker {
                 })
             });
             if let Some((x, y, (ea, eb))) = ext_pair {
+                self.ambiguous_calls.insert(expr.id);
                 self.extension_ambiguity(recv_ty, &call.name, x, y, ea, eb, expr.span);
             } else if let Some((ea, eb, xa, xb)) = own_pair {
+                self.ambiguous_calls.insert(expr.id);
                 self.own_pair_refusals += 1;
                 let (na, nb) = (self.extension_name(ea), self.extension_name(eb));
                 // (A standard module's beside the program's, named, since

@@ -10941,6 +10941,19 @@ fn a_for_over_an_ambiguous_each_reports_each() {
             "{body}: {errors:?}"
         );
     }
+    // Only `each`'s own call counts: a tied `==` probed for a `!=` in the
+    // body (nothing reported, the extension's `!=` taken) neither drops
+    // the comprehension's error nor keeps `each`'s for a loop the
+    // comprehension accepts (#1882's review).
+    let probed = "module M\nend\nmodule N\nend\nclass R\n  include M\n  include N\n  def initialize; end\nend\nextension M\n  def ==(o: Object) -> Bool = true\n  def !=(o: Object) -> Bool = false\nend\nextension N\n  def ==(o: Object) -> Bool = false\nend\n";
+    let errors = diagnostics(&format!(
+        "{probed}def f[A <: M & N](v: A, w: A, xs: Array[Int]) -> Array[String]\n  for x in xs\n    v != w\n    x\n  end\nend"
+    ));
+    assert!(errors.iter().any(|e| e.contains("`map`")), "{errors:?}");
+    let errors = diagnostics(&format!(
+        "{probed}def f[A <: M & N](v: A, w: A)\n  for x in [1, 2]\n    next 5 if v != w\n    p x\n  end\nend"
+    ));
+    assert!(errors.is_empty(), "{errors:?}");
 }
 
 /// #1674: one rule for the three run-time tables, `entries_clash`, matrix
