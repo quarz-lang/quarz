@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 pub mod cache;
 pub mod check;
 pub mod declare;
+pub mod dispatch;
 pub mod init;
 pub mod json_decode;
 pub mod load;

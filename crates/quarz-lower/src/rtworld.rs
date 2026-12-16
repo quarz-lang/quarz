@@ -344,25 +344,7 @@ pub fn class_row(world: &World, out: &types::Output, id: ClassId) -> RtClass {
             Some(Type::Class(id, _)) => Some(*id),
             _ => None,
         },
-        ancestors: {
-            // (Every extension's include, whichever are active
-            // where the lowering runs, #554.)
-            let mut a: Vec<ClassId> = world
-                .runtime_ancestors(c.id)
-                .into_iter()
-                .map(|(id, _)| id)
-                .collect();
-            // A non-generic `data` type or enum Shareable by its
-            // fields is a `Shareable` at run time too (docs/03).
-            let marker = world.builtin.shareable;
-            if c.type_params.is_empty()
-                && !a.contains(&marker)
-                && world.derived_shareable(c.id, &[])
-            {
-                a.push(marker);
-            }
-            a
-        },
+        ancestors: world.shipped_row(c.id),
         // (Dispatch by name: without the modules of scoped and
         // conditional extensions, docs/01 §7; the marker as above.)
         lookup: {
@@ -559,12 +541,7 @@ pub fn method_row(world: &World, id: MethodId, overrides: &[MethodId]) -> RtMeth
 /// the always-active ones (the prelude's) first, then the others, each in
 /// declaration order. What `RtClass::applied` indexes.
 fn extension_order(world: &World) -> Vec<types::ExtensionId> {
-    let ids = 0..world.extensions.len() as types::ExtensionId;
-    let always = |e: &types::ExtensionId| world.extensions[*e as usize].always_active;
-    ids.clone()
-        .filter(always)
-        .chain(ids.filter(|e| !always(e)))
-        .collect()
+    world.shipped_extension_order()
 }
 
 /// The rest of `declared_with` over the class and method rows: the
@@ -743,7 +720,58 @@ fn declared_rest(
         }
         None => rt.build_witness_rows(),
     }
+    // (About 0.035 s a program in a debug build; `QUARZ_VERIFY=0` turns
+    // it off there, as the facts.)
+    let verify = std::env::var_os("QUARZ_VERIFY");
+    if verify.as_ref().map_or(cfg!(debug_assertions), |v| v != "0") {
+        check_dispatch_walk(world, &rt);
+    }
     rt
+}
+
+/// The oracle of #1890's move: dispatch's walk (`find_override_in`) gives
+/// the same answer over the `World` (`DispatchWorld`, what the checker
+/// asks) as over the tables shipped from it (`RtTables`, what the runtime
+/// asks), for every class with values and every instance method of its
+/// row that the walk is asked for at run time (not a module's method a
+/// witness row answers, `in_witness_rows`). A difference is an internal
+/// error: the adapters read something other than what the lowering
+/// ships. Run in debug builds and under `QUARZ_VERIFY`.
+fn check_dispatch_walk(world: &World, rt: &RtWorld) {
+    let method = |id: quarz_ir::MethodId| &rt.methods[id as usize];
+    let shipped = quarz_ir::RtTables {
+        world: rt,
+        method: &method,
+    };
+    let declared = quarz_types::dispatch::DispatchWorld::new(world);
+    for (cid, c) in rt.classes.iter().enumerate() {
+        let cid = cid as ClassId;
+        if matches!(c.kind, RtClassKind::Module | RtClassKind::Main) {
+            continue;
+        }
+        for &anc in &c.ancestors {
+            for &mid in rt.class(anc).methods.values().flatten() {
+                let m = method(mid);
+                if m.owner != anc
+                    || m.singleton
+                    || m.is_extension
+                    || rt.in_witness_rows(&method, cid, mid)
+                {
+                    continue;
+                }
+                let a = quarz_ir::find_override_in(&shipped, cid, mid);
+                let b = declared.find_override(cid, mid);
+                assert!(
+                    a == b,
+                    "internal error: dispatch's walk for `{}`'s `{}` gives {:?} over the shipped tables, {:?} over the world (#1890)",
+                    c.name,
+                    m.name,
+                    a.map(|x| method(x).name.clone() + " of " + &rt.class(method(x).owner).name),
+                    b.map(|x| method(x).name.clone() + " of " + &rt.class(method(x).owner).name),
+                );
+            }
+        }
+    }
 }
 
 /// `class_override_rows` for every class (the prelude's snapshot keeps

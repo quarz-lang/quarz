@@ -6433,6 +6433,41 @@ impl World {
         self.resolution(id, &[], View::Runtime)
     }
 
+    /// The extensions in the order `RtWorld::extensions` ships them (the
+    /// ones active everywhere first, which take part in dispatch by
+    /// name), the order `RtClass::applied` and `DispatchWorld` index.
+    pub fn shipped_extension_order(&self) -> Vec<ExtensionId> {
+        let ids = 0..self.extensions.len() as ExtensionId;
+        let always = |e: &ExtensionId| self.extensions[*e as usize].always_active;
+        ids.clone()
+            .filter(always)
+            .chain(ids.filter(|e| !always(e)))
+            .collect()
+    }
+
+    /// Class `id`'s row as `RtClass::ancestors` ships it, the order
+    /// dispatch walks: `runtime_ancestors` (every extension's include,
+    /// whichever are active where the lowering runs, #554), and a
+    /// non-generic `data` type or enum Shareable by its fields is a
+    /// `Shareable` at run time too (docs/03). Read by the lowering
+    /// (`rtworld::class_row`) and by the checker's dispatch walk
+    /// (`DispatchWorld`), so the two cannot drift (#1890).
+    pub fn shipped_row(&self, id: ClassId) -> Vec<ClassId> {
+        let mut a: Vec<ClassId> = self
+            .runtime_ancestors(id)
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
+        let marker = self.builtin.shareable;
+        if self.class(id).type_params.is_empty()
+            && !a.contains(&marker)
+            && self.derived_shareable(id, &[])
+        {
+            a.push(marker);
+        }
+        a
+    }
+
     /// The modules of class `c`'s ancestry whose methods may override the
     /// class's or its ancestors' (docs/01 §7): those its own includes bring
     /// (a superclass's too) and those an unconditional extension at the top
