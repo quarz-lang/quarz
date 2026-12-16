@@ -5808,6 +5808,102 @@ puts viaaf(C.new)
     )
     .join("\n");
     assert!(out.contains(hidden), "{out}");
+    // A class #1838's check refuses for the include (b1), or one below
+    // such a class (b4), or one whose extension includes the module again
+    // (q9): that error alone, as on main, no "hidden" one beside it.
+    let out = common::diagnostics(
+        r##"module M
+  def k -> Object = "M#k"
+end
+abstract class AG[T]
+end
+extension AG[T <: Int]
+  include M
+end
+abstract class AF[T] < AG[T]
+  def initialize; end
+  abstract def k -> Object
+end
+class G[T] < AF[T]
+  include M
+  def initialize; end
+end
+def via(x: AF[String]) -> String = "#{x.k}"
+def viai(x: AF[Int]) -> String = "#{x.k}"
+puts via(G[String].new), viai(G[Int].new), G[Int].new.k, G[String].new.k
+"##,
+    )
+    .join("\n");
+    assert!(
+        out.contains("`G` already conforms to `M` through its own `include`"),
+        "{out}"
+    );
+    assert_eq!(out.matches("error:").count(), 1, "{out}");
+    let out = common::diagnostics(
+        r##"module M
+  def k -> Object = "M#k"
+end
+abstract class AG[T]
+end
+extension AG[T <: Int]
+  include M
+end
+
+abstract class AF[T] < AG[T]
+  def initialize; end
+  abstract def k -> Object
+end
+abstract class B[T] < AF[T]
+  include M
+end
+class G[T] < B[T]
+  def initialize; end
+end
+def via(x: AF[String]) -> String = "#{x.k}"
+def viai(x: AF[Int]) -> String = "#{x.k}"
+puts via(G[String].new), viai(G[Int].new)
+"##,
+    )
+    .join("\n");
+    assert!(
+        out.contains("`B` already conforms to `M` through its own `include`"),
+        "{out}"
+    );
+    assert_eq!(out.matches("error:").count(), 1, "{out}");
+    let out = common::diagnostics(
+        r##"module M
+  def k -> Object = "M#k"
+end
+abstract class AG[T]
+end
+
+extension AG[T <: Int]
+  include M
+end
+abstract class AF < AG[Int]
+  def initialize; end
+  abstract def k -> Object
+end
+module S
+  class C < AF
+    include M
+    def initialize; end
+  end
+  extension C
+    include M
+  end
+  def self.mk -> AF = C.new
+end
+def viaaf(x: AF) -> String = "#{x.k}"
+puts viaaf(S.mk)
+"##,
+    )
+    .join("\n");
+    assert!(
+        out.contains("`S::C` already includes `M` (through its own `include`)"),
+        "{out}"
+    );
+    assert_eq!(out.matches("error:").count(), 1, "{out}");
 }
 
 #[test]

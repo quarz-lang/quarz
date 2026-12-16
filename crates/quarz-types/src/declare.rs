@@ -140,6 +140,15 @@ pub struct Declarer<'ast> {
     /// requirement again (`check_conformance_of`). Diagnostic only; a pair
     /// missing from it means a duplicate error, never a lost one.
     r0_refused: HashSet<(ExtensionId, MethodId)>,
+    /// The classes of this pass refused for including a module again:
+    /// #1838's check (`report_reinclude`, or `conditional_reinclude_faults_of`
+    /// asked before the class's conformance, taken back when no error
+    /// follows) and an extension's include (`check_not_included_already`).
+    /// That error stands for the include, and an abstract declaration
+    /// hiding the module's methods says nothing more, for the class or one
+    /// below it (#1884). Cleared at each pass and recheck: an entry is
+    /// there only beside an error of the same pass.
+    reinclude_refused: HashSet<ClassId>,
     /// Of those, the extension's own methods of the requirement's name
     /// that take its calls by shape but not by type in their parameters
     /// (another overload): R0's error names them, and the extensions'
@@ -300,6 +309,7 @@ impl<'ast> Declarer<'ast> {
             pending_ext_ids: Vec::new(),
             reinclude_reported: HashSet::default(),
             r0_refused: HashSet::default(),
+            reinclude_refused: HashSet::default(),
             r0_near: HashSet::default(),
             class_near_left: Vec::new(),
             class_near_said: HashSet::default(),
@@ -1412,6 +1422,7 @@ impl<'ast> Declarer<'ast> {
         // complete here, with no extension active but its own.
         let active = std::mem::take(self.world.active_extensions.get_mut());
         self.pending_ids = ids.clone();
+        self.reinclude_refused.clear();
         self.pending_ext_ids = pending_ext.iter().map(|e| e.id).collect();
         for e in &pending_ext {
             self.file = e.file;
@@ -1429,6 +1440,10 @@ impl<'ast> Declarer<'ast> {
             let file = self.world.class(p.id).file;
             *self.world.active_extensions.get_mut() = self.world.group_extensions(file);
             let reported = self.diagnostics.len();
+            // (#1838's check below will refuse the class: the `hidden` arm
+            // leaves the include to it, `reinclude_refused`.)
+            let reinclude = !self.conditional_reinclude_faults_of(p.id).is_empty()
+                && self.reinclude_refused.insert(p.id);
             self.check_conformance(p);
             self.check_shareable_promise(p.id);
             self.check_shareable_extensions_of(p.id);
@@ -1436,6 +1451,14 @@ impl<'ast> Declarer<'ast> {
             // module it includes is then its error, one per cause.)
             if !(self.diagnostics[reported..].iter()).any(|(_, d)| d.is_error()) {
                 self.check_conditional_extensions_of(p.id);
+            }
+            // (No error came after all, #1838's being reported already:
+            // the class's conformance again, with nothing left unsaid.)
+            if reinclude && !(self.diagnostics[reported..].iter()).any(|(_, d)| d.is_error()) {
+                self.reinclude_refused.remove(&p.id);
+                if !self.world.conformance_deferred.contains(&p.id) {
+                    self.check_conformance_of(p.id);
+                }
             }
             self.check_variance(p.id);
             self.check_self_through_ancestors(p.id);
@@ -2164,6 +2187,7 @@ impl<'ast> Declarer<'ast> {
         } else {
             format!("`{}`'s `include`", self.world.class(by).name)
         };
+        self.reinclude_refused.insert(target);
         self.error(
             format!(
                 "`{cname}` already includes `{mname}` (through {whose}): an extension cannot include it again; override its methods in `{cname}` itself"
@@ -2466,6 +2490,21 @@ impl<'ast> Declarer<'ast> {
     /// class's side of the check, so that the pair is refused whichever
     /// is declared last, in another file or another cog (#1838 (a)).
     fn check_conditional_extensions_of(&mut self, id: ClassId) {
+        for (ext, module, margs, found, site) in self.conditional_reinclude_faults_of(id) {
+            self.report_reinclude(ext, id, module, &margs, found, site);
+        }
+    }
+
+    /// What `check_conditional_extensions_of` reports for class `id`, each
+    /// fault with the extension, the module, its arguments and the
+    /// include's site: asked by it, and before the class's conformance
+    /// (`reinclude_refused`).
+    #[allow(clippy::type_complexity)]
+    fn conditional_reinclude_faults_of(
+        &self,
+        id: ClassId,
+    ) -> Vec<(ExtensionId, ClassId, Vec<Type>, Conformance, (Span, u32))> {
+        let mut out = Vec::new();
         let exts: Vec<(ExtensionId, Vec<Type>)> = (self.world.extensions.iter())
             .filter(|e| e.target != id && !e.includes.is_empty())
             .map(|e| (e.id, e.includes.clone()))
@@ -2479,11 +2518,17 @@ impl<'ast> Declarer<'ast> {
                     continue;
                 };
                 if let Some(found) = self.reinclude_fault_below(ext, id, *module, margs) {
-                    let site = self.include_site(ext, *module);
-                    self.report_reinclude(ext, id, *module, margs, found, site);
+                    out.push((
+                        ext,
+                        *module,
+                        margs.clone(),
+                        found,
+                        self.include_site(ext, *module),
+                    ));
                 }
             }
         }
+        out
     }
 
     /// `check_conditional_reinclude` for the conditional extensions
@@ -2745,6 +2790,7 @@ impl<'ast> Declarer<'ast> {
         if !self.reinclude_reported.insert((ext, c, found.1)) {
             return;
         }
+        self.reinclude_refused.insert(c);
         let (src, m, args) = found;
         let target = self.world.extensions[ext as usize].target;
         let cname = self.world.class(c).name.clone();
@@ -6699,6 +6745,7 @@ impl<'ast> Declarer<'ast> {
     /// with its descendants and the classes that include it, since what
     /// they inherit changed.
     pub fn recheck_classes(&mut self, classes: &[ClassId]) {
+        self.reinclude_refused.clear();
         let mut todo: Vec<ClassId> = Vec::new();
         for &c in classes {
             if !todo.contains(&c) {
@@ -6833,6 +6880,7 @@ impl<'ast> Declarer<'ast> {
     /// for a `==` without a `hash` or the other way round (the statements
     /// may have generated either).
     pub fn recheck_conformance(&mut self, classes: &[ClassId]) {
+        self.reinclude_refused.clear();
         for &id in classes {
             let class = self.world.class(id);
             self.file = class.file;
@@ -6894,6 +6942,11 @@ impl<'ast> Declarer<'ast> {
                 .into_iter()
                 .map(|(k, _)| k)
                 .collect();
+            // (A class #1838's check refuses, or one below it: that error
+            // stands for the include, and the `hidden` arm says nothing,
+            // `reinclude_refused`.)
+            let reincluded = (self.world.superclass_chain(id).iter())
+                .any(|c| self.reinclude_refused.contains(c));
             // (The witness record's entries for the class, once.)
             let record = self.world.witnesses_of(id);
             for anc in &ancestors {
@@ -6971,7 +7024,8 @@ impl<'ast> Declarer<'ast> {
                             Some(j)
                                 if self.world.class(*anc).kind != ClassKind::Module
                                     && by_conformance.is_none()
-                                    && self.world.method(j).extension.is_none() =>
+                                    && self.world.method(j).extension.is_none()
+                                    && !reincluded =>
                             {
                                 match self.world.own_witness(id, *mid, View::Runtime) {
                                     None => Some(None),
