@@ -1001,6 +1001,34 @@ pub fn shake(module: &mut Module) -> usize {
     let (funcs, methods, names) = (s.funcs, s.methods, s.names);
     #[cfg(debug_assertions)]
     let live = s.live;
+    // (Dispatch's walk for every class that may have values and every
+    // instance method of its row shake keeps, before the pruning: the same
+    // after it, or shake changed what a dynamic call runs, #1890. The
+    // checker judged the unshaken world.)
+    #[cfg(debug_assertions)]
+    let walked: Vec<(ClassId, MethodId, Option<MethodId>)> = {
+        let w = &module.world;
+        let method = |id: MethodId| &w.methods[id as usize];
+        let mut out = Vec::new();
+        for (c, class) in w.classes.iter().enumerate() {
+            if !live[c] || matches!(class.kind, RtClassKind::Module | RtClassKind::Main) {
+                continue;
+            }
+            for &anc in &class.ancestors {
+                for &mid in w.class(anc).methods.values().flatten() {
+                    let m = method(mid);
+                    if m.owner == anc && !m.singleton && !m.is_extension && methods[mid as usize] {
+                        out.push((
+                            c as ClassId,
+                            mid,
+                            w.find_override(&method, c as ClassId, mid),
+                        ));
+                    }
+                }
+            }
+        }
+        out
+    };
 
     let mut dropped = 0;
     for (i, f) in module.functions.iter_mut().enumerate() {
@@ -1042,6 +1070,23 @@ pub fn shake(module: &mut Module) -> usize {
     // again, so that they are what the runtime's walks over this world give
     // and name no method dropped here.)
     module.world.build_witness_rows();
+    #[cfg(debug_assertions)]
+    {
+        let w = &module.world;
+        let method = |id: MethodId| &w.methods[id as usize];
+        for &(c, mid, before) in &walked {
+            let after = w.find_override(&method, c, mid);
+            // (A difference is shake's: it dropped what dispatch runs, or
+            // a table the walk reads; only a method it keeps is compared.)
+            if before.is_none_or(|b| methods[b as usize]) && after != before {
+                panic!(
+                    "internal error: shake changed dispatch's walk for `{}`'s `{}`: {before:?} before, {after:?} after (#1890)",
+                    w.class(c).name,
+                    w.methods[mid as usize].name
+                );
+            }
+        }
+    }
     // (The rows read the witness record, #536 step 3's S2: for a class
     // that may have instances and a requirement shake keeps (its name is
     // called), the witness the record names is kept too, or a row that a

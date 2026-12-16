@@ -1,0 +1,152 @@
+# #1890, #1892: an abstract class's requirement is implemented exactly when
+# dispatch's walk (`find_override_in`) finds a method for it: along the
+# class's run-time row, a method an include pair puts over the requirement
+# or one the override table pairs with it. The accepted cells, each called
+# through the abstract class (VM and compiled):
+#   own method; own include; a superclass's include between; a module
+#   through a module; a generic abstract class at a concrete argument and
+#   at the class's parameter; an override taking a wider argument (k3);
+#   a scoped conditional extension of a class below the abstract one,
+#   beside the class's own include (another cog's extension behaves so:
+#   tests/cogs.rs); a module's requirement whose static witness is not
+#   what runs (w1: `X#k` for a call through `Q`, `M` and the class); the
+#   class side, which keeps `class_method_target` (k1, k4).
+# The refused cells: diagnostics.rs `a_requirement_is_implemented_by_what_
+# dispatch_runs_1890` (#1890's shape with and without a call through the
+# abstract class, #1892's overload) and `a_requirement_hidden_through_a_
+# conditional_extension_1884`; across cogs, tests/cogs.rs `an_applications_
+# extension_is_held_to_a_librarys_abstract_requirement_1890` (x1). Skipped:
+# an extension of the class itself or of a superclass as the implementation
+# (rule A refuses it, diagnostics `rule_a`); an inference variable as the
+# argument (a class's requirement has none at declaration).
+abstract class AF
+  def initialize; end
+  abstract def k -> String
+end
+def via(x: AF) -> String = x.k
+
+class C1 < AF
+  def k -> String = "C1#k"
+end
+puts via(C1.new)
+
+module M2
+  def k -> String = "M2#k"
+end
+class C2 < AF
+  include M2
+end
+puts via(C2.new)
+
+module M3
+  def k -> String = "M3#k"
+end
+abstract class B3 < AF
+  include M3
+end
+class C3 < B3
+end
+puts via(C3.new)
+
+module M4
+  def k -> String = "M4#k"
+end
+module N4
+  include M4
+end
+class C4 < AF
+  include N4
+end
+puts via(C4.new)
+
+abstract class AFG[T]
+  def initialize; end
+  abstract def k(x: T) -> String
+end
+class CG < AFG[Int]
+  def k(x: Int) -> String = "CG#k #{x}"
+end
+class CH[T] < AFG[T]
+  def k(x: T) -> String = "CH#k #{x}"
+end
+def viag(x: AFG[Int]) -> String = x.k(1)
+puts viag(CG.new), viag(CH[Int].new)
+
+abstract class A6
+  def initialize; end
+  abstract def f(x: Int) -> String
+end
+class C6 < A6
+  def f(x: Object) -> String = "C6#f(Object)"
+end
+def via6(a: A6) -> String = a.f(1)
+puts via6(C6.new)
+
+module M7
+  def k -> String = "M7#k"
+end
+abstract class AG7[T <: Int] < AF
+end
+module S7
+  extension AG7[T <: Int]
+    include M7
+  end
+end
+using S7
+class C7 < AG7[Int]
+  include M7
+end
+puts via(C7.new)
+
+module Q8
+  abstract def k -> Object
+end
+module M8
+  def k -> Object = "M8#k"
+end
+module X8
+  def k -> Object = "X8#k"
+end
+abstract class AG8[T]
+end
+extension AG8[T <: Int]
+  include M8
+end
+class C8 < AG8[Int]
+  include Q8
+  include X8
+  include M8
+  def initialize; end
+end
+def viaq(q: Q8) -> String = "#{q.k}"
+def viam(m: M8) -> String = "#{m.k}"
+puts viaq(C8.new), viam(C8.new), C8.new.k
+
+abstract class A9
+  def initialize; end
+  abstract def self.f(x: Int) -> String
+end
+class B9 < A9
+  def self.f(x: Object) -> String = "B9.f(Object)"
+end
+def via9(t: Type[A9]) -> String = t.f(1)
+puts via9(B9)
+
+module M10
+  def self.tag -> String = "M10.tag"
+end
+abstract class AF10
+  def initialize; end
+  abstract def self.tag -> String
+end
+abstract class AG10[T <: Int] < AF10
+end
+extension AG10[T <: Int]
+  include M10
+end
+class C10 < AG10[Int]
+  include M10
+  def initialize; end
+end
+def via10(t: Type[AF10]) -> String = t.tag
+puts via10(C10)

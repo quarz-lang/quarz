@@ -725,8 +725,44 @@ fn declared_rest(
     let verify = std::env::var_os("QUARZ_VERIFY");
     if verify.as_ref().map_or(cfg!(debug_assertions), |v| v != "0") {
         check_dispatch_walk(world, &rt);
+        check_declared_answers(world, &rt);
     }
     rt
+}
+
+/// The answers the abstract-method check took from dispatch's walk while
+/// the classes were declared (`World::dispatch_asked`, #1890), asked again
+/// of the finished tables: the walk at declaration must be the walk the
+/// run time takes. The latest answer for a key counts (a later pass checks
+/// a class again when an extension changes its row). A difference is an
+/// internal error: the check judged a world other than the one shipped
+/// (a class not checked again after a later declaration changed its
+/// row). A warm run's list holds only what was checked again.
+fn check_declared_answers(world: &World, rt: &RtWorld) {
+    let method = |id: quarz_ir::MethodId| &rt.methods[id as usize];
+    let shipped = quarz_ir::RtTables {
+        world: rt,
+        method: &method,
+    };
+    let asked = std::mem::take(&mut *world.dispatch_asked.borrow_mut());
+    let mut latest: HashMap<(ClassId, MethodId), Option<MethodId>> = HashMap::default();
+    for (c, m, found) in asked {
+        latest.insert((c, m), found);
+    }
+    for ((c, m), found) in latest {
+        let now = quarz_ir::find_override_in(&shipped, c, m);
+        let show = |x: Option<MethodId>| {
+            x.map(|x| method(x).name.clone() + " of " + &rt.class(method(x).owner).name)
+        };
+        assert!(
+            now == found,
+            "internal error: the abstract-method check took {:?} for `{}`'s `{}`, dispatch's walk over the shipped tables gives {:?} (#1890)",
+            show(found),
+            rt.class(c).name,
+            method(m).name,
+            show(now),
+        );
+    }
 }
 
 /// The oracle of #1890's move: dispatch's walk (`find_override_in`) gives

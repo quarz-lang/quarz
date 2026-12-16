@@ -128,9 +128,10 @@ end
 puts C8.new.f("s", true)
 
 # An extension's method over its target's own abstract: the target is
-# passed over to the superclass's body. (`A9#f(Object)` implements the
-# requirement for `C9`: `Base9#f` above the abstract declaration would be
-# hidden by it, #687's option 1.)
+# passed over to the superclass's body. (Since #1892 `C9` implements the
+# requirement itself: `A9#f(Object)` is another overload, not an override
+# of `f(Int)`, and `Base9#f` above the abstract declaration is hidden by
+# it, #687's option 1. The call runs `C9#f`.)
 class Base9
   def f(x: Int) -> String = "Base9:#{x}"
 end
@@ -141,6 +142,7 @@ abstract class A9 < Base9
 end
 class C9 < A9
   def initialize; end
+  override def f(x: Int) -> String = "C9:#{x}"
 end
 extension A9
   def f(x: Int) -> String = "ext/" + super(x)
@@ -150,8 +152,8 @@ puts a9.f(1)
 
 # Another extension of the target active where this one is declared
 # (`using Y` in `X`): `X`'s `super` reaches its method (#585), whose own
-# `super` passes A10 over to Base10. (`A10#f(Object)` implements the
-# requirement for `C10`, as for `C9`.)
+# `super` passes A10 over to Base10. (`C10#f` implements the requirement,
+# as for `C9`, and the call runs it.)
 class Base10
   def f(x: Int) -> String = "Base10:#{x}"
 end
@@ -162,6 +164,7 @@ abstract class A10 < Base10
 end
 class C10 < A10
   def initialize; end
+  override def f(x: Int) -> String = "C10:#{x}"
 end
 module Y10
   extension A10

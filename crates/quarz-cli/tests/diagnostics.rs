@@ -5585,10 +5585,11 @@ fn a_requirement_hidden_through_a_conditional_extension_1884() {
     // C"): refused with the text of `M` reaching the superclass by its own
     // include (e6) or an unconditional extension (e7), which are
     // unchanged; e8 adds a sibling `D` without the include, refused as on
-    // main; f2 (no include, `P`'s requirement) unchanged. The witness and
-    // its position are both the row's (`own_witness` in `View::Runtime`):
-    // a module the row reaches first, in front of `AF`, implements `k`
-    // (the fixtures `abstract_hides_conditional_module_*_1884`).
+    // main; f2 (no include, `P`'s requirement) unchanged. The verdict is
+    // dispatch's walk (`find_override_in`, #1890): a module the row
+    // reaches first, in front of `AF`, implements `k` (the fixtures
+    // `abstract_hides_conditional_module_*_1884`); the text names the
+    // first method the row reaches after `AF`.
     let hidden = "`C` must implement `k` (abstract in `AF`): the module `M`'s `k`, which comes after it, is hidden by the abstract declaration; define it in `C` or in a module it includes";
     for (src, wants, count) in [
         (
@@ -5985,6 +5986,66 @@ puts S.go(S.mk)
     .join("\n");
     assert!(out.contains("`S::C` must implement `k` (abstract in `S::AF`): the module `M`'s `k`, which comes after it, is hidden by the abstract declaration"), "{out}");
     assert_eq!(out.matches("error:").count(), 1, "{out}");
+}
+
+/// #1890, #1892: an abstract class's requirement is implemented exactly
+/// when dispatch's walk (`find_override_in`) finds a method for it, the
+/// one the run time calls. A module in front that a class's own include
+/// brings while a conditional extension below `AF` (its target `AG`)
+/// already gives the class the module, so the include is a no-op at run
+/// time (#1890; main faulted: "abstract method `k` called on C"), with a
+/// call through `AF` and without one (d7); an overload taking the calls
+/// by type (#1892; main faulted alike). The texts name what the reader
+/// can act on: the extension, or the override to write.
+#[test]
+fn a_requirement_is_implemented_by_what_dispatch_runs_1890() {
+    let module_text = "`C` must implement `k` (abstract in `AF`): `M#k` does not take its place, since `C` is a `M` through a top-level `extension AG`, whose `include` takes no part in dynamic dispatch; define `k` in `C`";
+    let below = r##"module M
+  def k -> Object = "M#k"
+end
+abstract class AF
+  def initialize; end
+  abstract def k -> Object
+end
+abstract class AG[T <: Int] < AF
+end
+extension AG[T <: Int]
+  include M
+end
+class C < AG[Int]
+  include M
+  def initialize; end
+end
+"##;
+    for tail in [
+        "def viaaf(x: AF) -> String = \"#{x.k}\"\nputs viaaf(C.new)\n",
+        "puts C.new.k\n",
+    ] {
+        let src = format!("{below}{tail}");
+        let out = common::diagnostics(&src).join("\n");
+        assert!(out.contains(module_text), "{src}\n{out}");
+        assert_eq!(out.matches("error:").count(), 1, "{src}\n{out}");
+    }
+    let src = r##"class Base9
+  def f(x: Int) -> String = "Base9:#{x}"
+end
+abstract class A9 < Base9
+  abstract override def f(x: Int) -> String
+  def f(x: String) -> String = "A9:" + x
+  override def f(x: Object) -> String = "A9obj"
+end
+class C9 < A9
+  def initialize; end
+end
+a9: A9 = C9.new
+puts a9.f(1)
+"##;
+    let out = common::diagnostics(src).join("\n");
+    assert!(
+        out.contains("`C9` must implement `f` (abstract in `A9`): `A9#f(Object)` is another overload, not an override of `f(Int)`; write `override def f(x: Int)`"),
+        "{src}\n{out}"
+    );
+    assert_eq!(out.matches("error:").count(), 1, "{src}\n{out}");
 }
 
 #[test]

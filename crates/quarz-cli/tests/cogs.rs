@@ -4108,6 +4108,51 @@ fn a_conditional_extension_holds_the_classes_it_reaches_across_cogs_1838() {
 }
 
 #[test]
+fn an_applications_extension_is_held_to_a_librarys_abstract_requirement_1890() {
+    // #1890: an abstract class's requirement is implemented by what
+    // dispatch's walk runs, and the walk is global. x1: an application's
+    // conditional extension of a library's `AG`, above the abstract `AF`,
+    // gives `C` the module its own include brings, so that include is a
+    // no-op at run time and `C` implements nothing: refused at the
+    // library's class, naming the application's extension (where the
+    // error belongs is #1883). With `AG` below `AF` (#1890's shape), the
+    // application's extension's module comes after the class's own (an
+    // extension of another cog's class, as a scoped one's, #1838's test
+    // above), so `C`'s own `M#k` runs: accepted. Cold and warm alike.
+    let app = "extension Lib::AG[T <: Int]\n  include Lib::M\nend\nputs Lib.viaaf(Lib::C.new)\n";
+    for (lib, want) in [
+        (
+            "module M\n  def k -> Object = \"M#k\"\nend\nabstract class AG[T]\nend\nabstract class AF < AG[Int]\n  def initialize; end\n  abstract def k -> Object\nend\nclass C < AF\n  include M\n  def initialize; end\nend\npublic def viaaf(x: AF) -> String = \"#{x.k}\"\n",
+            Some("`Lib::C` must implement `k` (abstract in `Lib::AF`): `Lib::M#k` does not take its place, since `Lib::C` is a `Lib::M` through a top-level `extension Lib::AG`, whose `include` takes no part in dynamic dispatch; define `k` in `Lib::C`"),
+        ),
+        (
+            "module M\n  def k -> Object = \"M#k\"\nend\nabstract class AF\n  def initialize; end\n  abstract def k -> Object\nend\nabstract class AG[T] < AF\nend\nclass C < AG[Int]\n  include M\n  def initialize; end\nend\npublic def viaaf(x: AF) -> String = \"#{x.k}\"\n",
+            None,
+        ),
+    ] {
+        let w = World::new();
+        w.write("lib/Cog.toml", "[cog]\nname = \"lib\"\n");
+        w.write("lib/src/lib.qz", lib);
+        w.commit("lib", Some("v0.1.0"));
+        // (The library alone is sound: `M#k` implements `k`.)
+        assert!(w.quarz("lib", &["check"]).ok);
+        let dep = format!("Lib = {{ git = \"{}\", tag = \"v0.1.0\" }}\n", w.url("lib"));
+        w.app(&dep, app);
+        for _ in 0..2 {
+            match want {
+                Some(want) => {
+                    let out = w.quarz("app", &["run"]);
+                    assert!(!out.ok, "{lib}: {}", out.stdout);
+                    assert!(out.stderr.contains(want), "{lib}\n{}", out.stderr);
+                    assert_eq!(out.stderr.matches("error:").count(), 1, "{}", out.stderr);
+                }
+                None => assert_eq!(w.ok("app", &["run"]), "M#k\n"),
+            }
+        }
+    }
+}
+
+#[test]
 fn an_appended_conditional_extension_holds_the_classes_it_reaches_across_cogs_1864() {
     // #1864 (decided 2026-12-15, option 1): a library's extension of
     // another cog's class is appended, as a scoped one is (the other
