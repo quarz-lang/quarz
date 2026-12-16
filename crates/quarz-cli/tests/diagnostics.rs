@@ -5904,6 +5904,87 @@ puts viaaf(S.mk)
         "{out}"
     );
     assert_eq!(out.matches("error:").count(), 1, "{out}");
+    // #1873 (#1881): with the run-time table built in the run-time view,
+    // a scoped extension's include meeting the bound (e4s) and the same
+    // classes inside a module (n2) are refused as e9 is.
+    let out = common::diagnostics(
+        r##"module Showy
+  def show -> String = "showy"
+end
+module M
+  def k -> Object = "M#k"
+end
+abstract class AG[T]
+  abstract def mv -> T
+end
+extension AG[T <: Showy]
+  include M
+end
+class Foo
+  def initialize; end
+end
+module S
+  extension Foo
+    include Showy
+  end
+end
+abstract class AF < AG[Foo]
+  def initialize; end
+  def mv -> Foo = Foo.new
+  abstract def k -> Object
+end
+class C < AF
+  include M
+  def initialize; end
+end
+class E < C
+  def initialize; end
+  override def k -> Object = "E#k"
+end
+def viaaf(x: AF) -> String = "#{x.k}"
+def viam(x: M) -> String = "#{x.k}"
+puts viaaf(C.new), viam(C.new), viaaf(E.new), viam(E.new), C.new.k, E.new.k
+"##,
+    )
+    .join("\n");
+    assert!(out.contains("`C` must implement `k` (abstract in `AF`): the module `M`'s `k`, which comes after it, is hidden by the abstract declaration"), "{out}");
+    assert_eq!(out.matches("error:").count(), 1, "{out}");
+    let out = common::diagnostics(
+        r##"module Showy
+  def show -> String = "showy"
+end
+module M
+  def k -> Object = "M#k"
+end
+abstract class AG[T]
+end
+extension AG[T <: Showy]
+  include M
+end
+class Foo
+  def initialize; end
+end
+module S
+  extension Foo
+    include Showy
+  end
+  abstract class AF < AG[Foo]
+    def initialize; end
+    abstract def k -> Object
+  end
+  class C < AF
+    include M
+    def initialize; end
+  end
+  def self.mk -> AF = C.new
+  def self.go(x: AF) -> String = "#{x.k}"
+end
+puts S.go(S.mk)
+"##,
+    )
+    .join("\n");
+    assert!(out.contains("`S::C` must implement `k` (abstract in `S::AF`): the module `M`'s `k`, which comes after it, is hidden by the abstract declaration"), "{out}");
+    assert_eq!(out.matches("error:").count(), 1, "{out}");
 }
 
 #[test]
