@@ -7134,7 +7134,7 @@ impl<'ast> Declarer<'ast> {
             passed.sort();
             passed.dedup();
             for (abs, anc, j) in passed {
-                let text = self.passed_over_text(id, &class.name, &ancestors, &typed, abs, anc, j);
+                let text = self.passed_over_text(id, &class.name, &typed, abs, anc, j);
                 self.error(text, class.span);
             }
             by_extension.sort();
@@ -7661,8 +7661,8 @@ impl<'ast> Declarer<'ast> {
     /// The error for class `class` (named `cname`) whose requirement `abs`
     /// (abstract in `anc`) dispatch's walk finds nothing for, while the
     /// lookup by name finds `j`. Wording only, the verdict being the
-    /// walk's: `j` above the abstract declaration in the class's lookup
-    /// order (`ancestors`) is hidden by it; in front of it, of the
+    /// walk's: `j` above the abstract declaration in the row dispatch
+    /// walks is hidden by it; in front of it, of the
     /// requirement's signature, it is a module's method that a conditional
     /// extension gives the class (an `include` that takes no part in
     /// dispatch, #1884, #1890), named when one can be; of another
@@ -7672,7 +7672,6 @@ impl<'ast> Declarer<'ast> {
         &self,
         class: ClassId,
         cname: &str,
-        ancestors: &[ClassId],
         typed: &[(ClassId, Vec<Type>)],
         abs: MethodId,
         anc: ClassId,
@@ -7684,12 +7683,14 @@ impl<'ast> Declarer<'ast> {
         let an = self.world.class(anc).name.clone();
         let jo = self.world.class(jm.owner).name.clone();
         let module = self.world.class(jm.owner).kind == ClassKind::Module;
-        let pos = |k: ClassId| ancestors.iter().position(|a| *a == k);
+        // (Above or in front of the abstract declaration in the row
+        // dispatch walks, `World::shipped_row`.)
+        let row = self.world.shipped_row(class);
+        let pos = |k: ClassId| row.iter().position(|a| *a == k);
         let head = format!("`{cname}` must implement `{name}` (abstract in `{an}`)");
         if pos(jm.owner) > pos(anc) {
-            // (The method named is the first the run-time row reaches
-            // after `anc`, as #1884's text names it.)
-            let row = self.world.shipped_row(class);
+            // (The method named is the first the row reaches after `anc`,
+            // as #1884's text names it.)
             let after = row.iter().skip_while(|k| **k != anc).skip(1);
             let first = after
                 .flat_map(|k| {
@@ -7743,7 +7744,6 @@ impl<'ast> Declarer<'ast> {
         }
         // (The conditional extension whose `include` gives the class the
         // module: one applying to it, its target in the class's row.)
-        let row = self.world.shipped_row(class);
         let brings = (self.world.extensions.iter()).find(|e| {
             e.is_conditional()
                 && row.contains(&e.target)

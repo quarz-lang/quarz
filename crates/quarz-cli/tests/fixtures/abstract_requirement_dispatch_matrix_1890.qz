@@ -7,15 +7,15 @@
 #   through a module; a generic abstract class at a concrete argument and
 #   at the class's parameter; an override taking a wider argument (k3);
 #   a scoped conditional extension of a class below the abstract one,
-#   beside the class's own include (another cog's extension behaves so:
-#   tests/cogs.rs); a module's requirement whose static witness is not
-#   what runs (w1: `X#k` for a call through `Q`, `M` and the class); the
+#   beside the class's own include; a module's requirement whose static
+#   witness is not what runs (w1: `X#k` for a call through `Q`, `M` and the class); the
 #   class side, which keeps `class_method_target` (k1, k4).
 # The refused cells: diagnostics.rs `a_requirement_is_implemented_by_what_
 # dispatch_runs_1890` (#1890's shape with and without a call through the
 # abstract class, #1892's overload) and `a_requirement_hidden_through_a_
 # conditional_extension_1884`; across cogs, tests/cogs.rs `an_applications_
-# extension_is_held_to_a_librarys_abstract_requirement_1890` (x1). Skipped:
+# extension_is_held_to_a_librarys_abstract_requirement_1890` (x1, and
+# #1890's shape, with its accepted twin of an unbounded `AG[T]`). Skipped:
 # an extension of the class itself or of a superclass as the implementation
 # (rule A refuses it, diagnostics `rule_a`); an inference variable as the
 # argument (a class's requirement has none at declaration).
