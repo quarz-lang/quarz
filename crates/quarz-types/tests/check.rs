@@ -12843,6 +12843,35 @@ fn a_class_methods_bounded_result_follows_news_rule_1627() {
         let errors = diagnostics(&src);
         assert!(errors.is_empty(), "{src}: {errors:?}");
     }
+    // An overload chosen by the other argument, the class method checked
+    // per trial at each one's parameter (main refuses it).
+    let errors = diagnostics(&format!(
+        "{span}def g(s: Span[Int], t: Int) -> String = \"int\"\ndef g(s: Span[String], t: String) -> String = \"string\"\ng(Span.mk2, \"a\")\ng(Span.mk2, 1)\n"
+    ));
+    assert!(errors.is_empty(), "{errors:?}");
+    // A class method given a lambda is pre-typed, not checked per trial:
+    // ten levels of `f(Span.bl(&-> ... ))` under a three-way overload
+    // (#1886's review: 55 s before, its body checked in every trial of
+    // every enclosing call).
+    let errors = diagnostics(
+        r##"class Span[T <: Comparable[T]]
+  @v: Int = 0
+  def self.mk2 -> Span[T] = new
+  def self.opt -> Span[T]? = new
+  def self.arr -> Array[Span[T]] = [new]
+  def self.me -> Self = new
+  def self.cnt -> Int = 3
+  def self.bl(&: (T) -> Void) -> Span[T] = new
+  def show -> String = "span"
+end
+def f(s: Span[Int]) -> Int = 1
+def f(s: String) -> Int = 2
+def f(s: Float) -> Int = 3
+f(Span.bl(&-> (v9: Int) { f(Span.bl(&-> (v8: Int) { f(Span.bl(&-> (v7: Int) { f(Span.bl(&-> (v6: Int) { f(Span.bl(&-> (v5: Int) { f(Span.bl(&-> (v4: Int) { f(Span.bl(&-> (v3: Int) { f(Span.bl(&-> (v2: Int) { f(Span.bl(&-> (v1: Int) { f(Span.bl(&-> (v0: Int) { nil; nil })); nil })); nil })); nil })); nil })); nil })); nil })); nil })); nil })); nil }))
+p 1
+"##,
+    );
+    assert!(errors.is_empty(), "{errors:?}");
     // An unbounded class is unchanged: the first member, as on main.
     let errors = diagnostics("class Box[T]\n  def self.mk -> Box[T] = new\nend\nn: Box[Int] | Box[String] | Nil = nil\nn = Box.mk\n");
     assert!(errors.is_empty(), "{errors:?}");

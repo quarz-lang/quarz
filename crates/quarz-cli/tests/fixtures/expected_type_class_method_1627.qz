@@ -22,3 +22,7 @@ p [1].map { |i| h(Span.mk2, i) }
 n: Span[Int]? = nil
 n = Span.mk2
 p n.nil?
+def g2(s: Span[Int], t: Int) -> String = "int"
+def g2(s: Span[String], t: String) -> String = "string"
+p g2(Span.mk2, "a")
+p g2(Span.mk2, 1)

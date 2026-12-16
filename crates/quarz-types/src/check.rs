@@ -18086,6 +18086,20 @@ impl Checker {
         }
     }
 
+    /// Whether `r`, class method `m`'s result, is an instance of `m`'s
+    /// owner or of a class below it (`Span.mk2`, an inherited `-> Self`):
+    /// a class method of the bounded class, which #1627's rule speaks of,
+    /// not a module's method with a bounded type parameter of its own.
+    fn returns_own_class(&self, m: &MethodInfo, r: &Type) -> bool {
+        let Type::Class(cid, _) = r else {
+            return false;
+        };
+        let owner = m.owner;
+        *cid == owner
+            || self.world.class(*cid).variant_of == Some(owner)
+            || self.world.ancestor_ids(*cid).contains(&owner)
+    }
+
     /// The class of `r`, a call's result before it was unified with the
     /// expected type, when that unification decided one of its bounded
     /// type arguments (#1627): where `take_expected_arguments`' rule
@@ -20776,9 +20790,19 @@ impl Checker {
         else {
             return false;
         };
-        // (Another class method with a block is pre-typed as before: its
-        // block would be checked again in every trial.)
-        if call.name != "new" && call.block.is_some() {
+        // (Another class method with a block, or a lambda among its
+        // arguments, is pre-typed as before: its body would be checked
+        // again in every trial of every enclosing call, a cost exponential
+        // in the nesting, #1886's review.)
+        let lambda = |e: &Expr| matches!(e.kind, ExprKind::Lambda(_));
+        if call.name != "new"
+            && (call.block.is_some()
+                || call.args.iter().any(|a| match a {
+                    Arg::Positional(x) | Arg::Splat(x) | Arg::DoubleSplat(x) => lambda(x),
+                    Arg::Keyword { value, .. } => lambda(value),
+                    Arg::BlockPass(_) | Arg::Forward { .. } => true,
+                }))
+        {
             return false;
         }
         let Ok(member) = self.lookup_path(self.env.scope.namespace, path) else {
@@ -21240,7 +21264,7 @@ impl Checker {
                 let saved = self.infer.save();
                 if !self.coerce(&r, e) {
                     self.infer.restore(saved);
-                } else if m.singleton {
+                } else if m.singleton && self.returns_own_class(m, &r) {
                     // A class method's result of a bounded generic class
                     // whose bounded argument the expected type decided:
                     // `new`'s rule instead (#1627, decided 2026-12-16), the
