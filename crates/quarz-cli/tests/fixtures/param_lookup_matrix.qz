@@ -228,3 +228,36 @@ def fn[A <: K2](v: A) -> String
   v.nm
 end
 puts "n #{fn(R4.new)}"
+
+# (o) A plain method of one module and an extension's of another, the two
+# unordered: the written order of the bounds decides (#1878, decided
+# 2026-12-16: as today), whatever the value's class orders.
+module M5
+  def foo5 -> String = "M5plain"
+end
+module N5
+end
+class R5
+  include M5
+  include N5
+  def initialize; end
+end
+class RN5
+  include N5
+  include M5
+  def initialize; end
+end
+module SO
+  extension N5
+    def foo5 -> String = "N5ext"
+  end
+end
+def fo1[A <: M5 & N5](v: A) -> String
+  using SO
+  v.foo5
+end
+def fo2[A <: N5 & M5](v: A) -> String
+  using SO
+  v.foo5
+end
+puts "o #{fo1(R5.new)} #{fo1(RN5.new)} #{fo2(R5.new)} #{fo2(RN5.new)}"
