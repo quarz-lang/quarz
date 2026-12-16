@@ -4774,6 +4774,7 @@ mod tests {
     fn class(name: &str, fields: &[&str]) -> quarz_ir::RtClass {
         quarz_ir::RtClass {
             name: name.to_string(),
+            applied: Vec::new(),
             kind: quarz_ir::RtClassKind::Class,
             superclass: None,
             ancestors: Vec::new(),

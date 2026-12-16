@@ -4171,6 +4171,60 @@ fn an_appended_conditional_extension_holds_the_classes_it_reaches_across_cogs_18
 }
 
 #[test]
+fn a_library_conditional_extensions_method_is_a_candidate_only_where_it_applies_1870() {
+    // #1870 (decided 2026-12-15): a library's conditional extension's own
+    // method dispatches only for the classes it applies to (the other
+    // columns: conditional_extension_candidates_1870.qz, and tests/repl.rs
+    // `a_later_input_keeps_a_conditional_extensions_method_to_its_classes_1870`).
+    // `AS < AG[String]` given `N` in the application, in a third cog, or
+    // the application's own such class: `N`'s method through `N`; `AI <
+    // AG[Int]` the extension's. Each faults on main, on the VM and
+    // compiled. Cold and warm alike.
+    let lib = "module N\n  def hi -> String = \"N#hi\"\nend\nmodule M\n  include N\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nclass AS < AG[String]\n  def mv -> String = \"s\"\nend\nclass AI < AG[Int]\n  def mv -> Int = 1\nend\nextension AG[T <: Int]\n  include M\n  def hi -> String = \"ext#hi #{mv + 1}\"\nend\npublic def hi(x: N) -> String = x.hi\npublic def ai_hi -> String = hi(AI.new)\n";
+    let scoped = "module Su\n  extension Lib::AS\n    include Lib::N\n  end\nend\nusing Su\n";
+    let calls = "puts Lib.hi(Lib::AS.new), Lib.ai_hi\n";
+    let own = "class AS2 < Lib::AG[String]\n  def mv -> String = \"s\"\nend\nmodule Su\n  extension AS2\n    include Lib::N\n  end\nend\nusing Su\nputs Lib.hi(AS2.new), Lib.ai_hi\n";
+    for (label, third, app) in [
+        ("the application", None, format!("{scoped}{calls}")),
+        (
+            "a third cog",
+            Some("extension Lib::AS\n  include Lib::N\nend\n"),
+            format!("using Third\n{calls}"),
+        ),
+        ("the application's class", None, own.to_string()),
+    ] {
+        let w = World::new();
+        w.write("lib/Cog.toml", "[cog]\nname = \"lib\"\n");
+        w.write("lib/src/lib.qz", lib);
+        w.commit("lib", Some("v0.1.0"));
+        let dep = format!("Lib = {{ git = \"{}\", tag = \"v0.1.0\" }}\n", w.url("lib"));
+        let mut deps = dep.clone();
+        if let Some(src) = third {
+            w.write(
+                "third/Cog.toml",
+                &format!("[cog]\nname = \"third\"\nversion = \"0.1.0\"\n\n[dependencies]\n{dep}"),
+            );
+            w.write("third/src/third.qz", src);
+            w.commit("third", Some("v0.1.0"));
+            deps.push_str(&format!(
+                "Third = {{ git = \"{}\", tag = \"v0.1.0\" }}\n",
+                w.url("third")
+            ));
+        }
+        w.app(&deps, &app);
+        let expected = "N#hi\next#hi 2\n";
+        for _ in 0..2 {
+            assert_eq!(w.ok("app", &["run"]), expected, "{label}");
+        }
+        w.ok("app", &["build", "-o", "app.bin"]);
+        let run = std::process::Command::new(w.path("app/app.bin"))
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&run.stdout), expected, "{label}");
+    }
+}
+
+#[test]
 fn witness_matrix_across_cogs() {
     // The cross-cog column of the #504 witness matrix (the other columns:
     // the `witness_matrix_*.qz` fixtures): a library's extensions make its

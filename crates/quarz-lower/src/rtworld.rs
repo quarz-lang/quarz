@@ -320,7 +320,17 @@ pub fn class_row(world: &World, out: &types::Output, id: ClassId) -> RtClass {
             _ => None,
         })
         .collect();
+    // (The conditional extensions that apply to the class, by their
+    // place in `RtWorld::extensions`, #1870.)
+    let order = extension_order(world);
+    let mut applied: Vec<u32> = world
+        .applied_conditional_extensions(id)
+        .into_iter()
+        .map(|e| order.iter().position(|x| *x == e).unwrap() as u32)
+        .collect();
+    applied.sort_unstable();
     RtClass {
+        applied,
         name: c.name.clone(),
         kind: match c.kind {
             ClassKind::Class => RtClassKind::Class,
@@ -545,6 +555,18 @@ pub fn method_row(world: &World, id: MethodId, overrides: &[MethodId]) -> RtMeth
     row
 }
 
+/// The order of `RtWorld::extensions`, as the checker's extension ids:
+/// the always-active ones (the prelude's) first, then the others, each in
+/// declaration order. What `RtClass::applied` indexes.
+fn extension_order(world: &World) -> Vec<types::ExtensionId> {
+    let ids = 0..world.extensions.len() as types::ExtensionId;
+    let always = |e: &types::ExtensionId| world.extensions[*e as usize].always_active;
+    ids.clone()
+        .filter(always)
+        .chain(ids.filter(|e| !always(e)))
+        .collect()
+}
+
 /// The rest of `declared_with` over the class and method rows: the
 /// extensions, the top-level names, the built-in ids, the file mains, the
 /// include pairs and the rows over them (`class_override_rows`,
@@ -563,33 +585,29 @@ fn declared_rest(
     // take part in dispatch by name and come first; any other only
     // through the modules it makes its target conform to (a module method
     // implemented for a class by an extension is found through it).
-    let mut extensions: Vec<RtExtension> = Vec::new();
-    for always in [true, false] {
-        for e in world
-            .extensions
-            .iter()
-            .filter(|e| e.always_active == always)
-        {
-            extensions.push(RtExtension {
-                target: e.target,
-                module: e.module,
-                methods: e
-                    .methods
-                    .iter()
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect(),
-                always_active: e.always_active,
-                includes: e
-                    .includes
-                    .iter()
-                    .filter_map(|t| match t {
-                        Type::Class(id, _) => Some(*id),
-                        _ => None,
-                    })
-                    .collect(),
-            });
-        }
-    }
+    let extensions: Vec<RtExtension> = extension_order(world)
+        .into_iter()
+        .map(|e| &world.extensions[e as usize])
+        .map(|e| RtExtension {
+            target: e.target,
+            module: e.module,
+            methods: e
+                .methods
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+            always_active: e.always_active,
+            includes: e
+                .includes
+                .iter()
+                .filter_map(|t| match t {
+                    Type::Class(id, _) => Some(*id),
+                    _ => None,
+                })
+                .collect(),
+            conditional: e.type_params.iter().any(|tp| !tp.bounds.is_empty()),
+        })
+        .collect();
     let top: quarz_ir::HashMap<String, ClassId> = world
         .top
         .iter()

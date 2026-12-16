@@ -1,0 +1,32 @@
+# #1870 with a variant target (#1874, decided 2026-12-16): where the
+# conditional extension's bounded parameter stands at an `in` or `out`
+# parameter of its target, the extension is taken as applying to every
+# class below the target, as main did: its own `hi` stays a candidate for
+# `AO < AG[Object]` too, whose row lacks `M` (`obj(AO.new)` is false).
+# An approximation that accepts more; #1874 decides the exact rule.
+module N
+  def hi -> String = "N#hi"
+end
+module M
+  include N
+end
+abstract class AG[in T]
+  abstract def eat(x: T) -> String
+end
+class AO < AG[Object]
+  def eat(x: Object) -> String = "ate #{x}"
+end
+class AI < AG[Int]
+  def eat(x: Int) -> String = "ate int #{x + 1}"
+end
+extension AG[T <: Int]
+  include M
+  def hi -> String = "ext#hi"
+end
+def m(x: M) -> String = "#{x.hi}"
+def n(x: N) -> String = x.hi
+def via(x: AG[Int]) -> String = "#{x.hi} | #{m(x)} | #{n(x)}"
+def obj(o: Object) -> Bool = o.is_a?(M)
+puts via(AI.new)
+puts via(AO.new)
+puts obj(AI.new), obj(AO.new)
