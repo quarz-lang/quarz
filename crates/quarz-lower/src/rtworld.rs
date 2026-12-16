@@ -582,7 +582,7 @@ fn declared_rest(
                     _ => None,
                 })
                 .collect(),
-            conditional: e.type_params.iter().any(|tp| !tp.bounds.is_empty()),
+            conditional: e.is_conditional(),
         })
         .collect();
     let top: quarz_ir::HashMap<String, ClassId> = world
@@ -732,9 +732,13 @@ fn declared_rest(
 /// The oracle of #1890's move: dispatch's walk (`find_override_in`) gives
 /// the same answer over the `World` (`DispatchWorld`, what the checker
 /// asks) as over the tables shipped from it (`RtTables`, what the runtime
-/// asks), for every class with values and every instance method of its
-/// row that the walk is asked for at run time (not a module's method a
-/// witness row answers, `in_witness_rows`). A difference is an internal
+/// asks), for every class with values and every question the lowering's
+/// tables put to the walk, before `shake` (which prunes the tables and
+/// builds the rows again, with no `World` to compare with): each instance
+/// method of the class's row, a module's non-abstract one as
+/// `witness_rows_of` asks it, and for a module's abstract one the
+/// record's witness as `recorded_witness` resolves it (an extension's own
+/// method among them, #1870's candidates). A difference is an internal
 /// error: the adapters read something other than what the lowering
 /// ships. Run in debug builds and under `QUARZ_VERIFY`.
 fn check_dispatch_walk(world: &World, rt: &RtWorld) {
@@ -750,15 +754,23 @@ fn check_dispatch_walk(world: &World, rt: &RtWorld) {
             continue;
         }
         for &anc in &c.ancestors {
-            for &mid in rt.class(anc).methods.values().flatten() {
-                let m = method(mid);
-                if m.owner != anc
-                    || m.singleton
-                    || m.is_extension
-                    || rt.in_witness_rows(&method, cid, mid)
-                {
+            for &key in rt.class(anc).methods.values().flatten() {
+                let m = method(key);
+                if m.owner != anc || m.singleton || m.is_extension {
                     continue;
                 }
+                // (A module's abstract method: the walk is asked for the
+                // record's witness, `recorded_witness`; none, or an
+                // extension's or abstract one, is taken as is.)
+                let mid = if m.is_abstract && rt.in_witness_rows(&method, cid, key) {
+                    match rt.recorded_witness(&method, cid, key) {
+                        Some(w) if !method(w).is_extension && !method(w).is_abstract => w,
+                        _ => continue,
+                    }
+                } else {
+                    key
+                };
+                let m = method(mid);
                 let a = quarz_ir::find_override_in(&shipped, cid, mid);
                 let b = declared.find_override(cid, mid);
                 assert!(

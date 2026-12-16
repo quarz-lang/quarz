@@ -456,6 +456,15 @@ pub struct ExtensionInfo {
     pub file: u32,
 }
 
+impl ExtensionInfo {
+    /// Whether the extension is conditional: one of its type parameters
+    /// has a bound (`extension G[T <: Int]`). What
+    /// `RtExtension::conditional` ships, and every reader asks.
+    pub fn is_conditional(&self) -> bool {
+        self.type_params.iter().any(|tp| !tp.bounds.is_empty())
+    }
+}
+
 /// What a tuple is against a class (`World::tuple_reading`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum TupleReading {
@@ -2327,12 +2336,7 @@ impl World {
         // scoped one's, lexical only: its source is that extension, #577;
         // one the class's own includes or a top-level unconditional
         // extension bring keeps none, ordered as the class's own, #523.)
-        let conditional = |e: &ExtensionId| {
-            self.extensions[*e as usize]
-                .type_params
-                .iter()
-                .any(|tp| !tp.bounds.is_empty())
-        };
+        let conditional = |e: &ExtensionId| self.extensions[*e as usize].is_conditional();
         if !top.iter().any(conditional) {
             return;
         }
@@ -2708,7 +2712,7 @@ impl World {
                     .any(|(a, _)| *a == m)
         };
         self.extensions.iter().any(|e| {
-            e.type_params.iter().any(|tp| !tp.bounds.is_empty())
+            e.is_conditional()
                 && e.includes.iter().any(|inc| match inc {
                     Type::Class(k, ka) => brings(*k, ka),
                     _ => false,
@@ -3439,7 +3443,7 @@ impl World {
         (0..self.extensions.len() as ExtensionId)
             .filter(|&e| {
                 let info = &self.extensions[e as usize];
-                info.type_params.iter().any(|tp| !tp.bounds.is_empty())
+                info.is_conditional()
                     && self
                         .walk_meets(info, &chain)
                         .is_some_and(|(_, met)| met || self.bounded_param_is_variant(info))
@@ -3517,7 +3521,7 @@ impl World {
     /// such a call is tried again as if the types were known
     /// (`undecided_passes`), it holds where it still can.
     pub fn extension_bounds_hold(&self, ext: &ExtensionInfo, args: &[Type]) -> bool {
-        if ext.type_params.iter().all(|tp| tp.bounds.is_empty()) {
+        if !ext.is_conditional() {
             return true;
         }
         if args.is_empty() {
@@ -6511,7 +6515,7 @@ impl World {
                                 && self.encloses(ns, e.target)
                         }
                     }
-                    && e.type_params.iter().all(|tp| tp.bounds.is_empty())
+                    && !e.is_conditional()
             })
             .map(|e| e.id)
             .collect()
@@ -6733,12 +6737,7 @@ impl World {
         // (The unconditional ones first, their modules with the class's own
         // includes, in front of a conditional one's, whatever the order of
         // declaration; each kind in its own order, #523; #588.)
-        top.sort_by_key(|e| {
-            self.extensions[*e as usize]
-                .type_params
-                .iter()
-                .any(|tp| !tp.bounds.is_empty())
-        });
+        top.sort_by_key(|e| self.extensions[*e as usize].is_conditional());
         top
     }
 
@@ -6833,7 +6832,7 @@ impl World {
                 if ext.target != a {
                     continue;
                 }
-                let conditional = ext.type_params.iter().any(|tp| !tp.bounds.is_empty());
+                let conditional = ext.is_conditional();
                 if conditional
                     && !self.bounds_met_in_walk(ext, &args, bare)
                     && !(assume && args.iter().any(|t| t.mentions_any_param()))

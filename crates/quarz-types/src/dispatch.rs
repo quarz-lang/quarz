@@ -17,7 +17,10 @@ use crate::world::{ClassKind, World};
 ///
 /// - the row: `World::shipped_row` (`rtworld::class_row`);
 /// - the override table: `World::overrides`, one entry of
-///   `override_table` (`rtworld::method_row`);
+///   `override_table` (`rtworld::method_row`): the same function under
+///   the owner's declaration view, which the REPL's kept tables fill by
+///   `overrides` and `QUARZ_VERIFY_STATIC_TABLES` compares with a fresh
+///   `override_table` (`quarz_lower::kept`);
 /// - the include pairs: `World::include_overrides_of` of each class of
 ///   the row (`World::include_overrides`, flat over the classes);
 /// - the extensions: `World::extensions` in `shipped_extension_order`,
@@ -27,8 +30,11 @@ use crate::world::{ClassKind, World};
 ///
 /// Where the lowering does not copy: the prelude's rows, pairs and
 /// override entries come from a snapshot (#551), made by these same
-/// functions. The answers are kept per class and method, the world being
-/// complete while one is asked.
+/// functions. The answers are kept per class and method: sound while the
+/// adapter holds `&World` (no declaration in between) and every function
+/// it calls fixes its own view (#1881). A checker reading it during
+/// declaration makes one per question, or per pass with no declaration
+/// in between, never kept across a `&mut World`.
 pub struct DispatchWorld<'a> {
     world: &'a World,
     /// The extensions' indices in the shipped order.
@@ -142,8 +148,7 @@ impl DispatchTables for DispatchWorld<'_> {
     }
     fn extension_applies(&self, e: usize, c: ClassId) -> bool {
         let info = &self.world.extensions[self.order[e]];
-        // (`RtExtension::conditional`, as `rtworld::declared_rest` sets it.)
-        if info.type_params.iter().all(|tp| tp.bounds.is_empty()) {
+        if !info.is_conditional() {
             return true;
         }
         let mut applied = self.applied.borrow_mut();
