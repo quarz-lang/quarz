@@ -7418,8 +7418,11 @@ impl World {
     /// declared bounds as narrowed ones; then `Object`'s. Where several
     /// bounds give one method, the substitution of the bound whose
     /// instantiation of the method's owner is a subtype of the others' (a
-    /// narrowed `R < Q[Int]` over the declared `Q[Object]`, #1651); with
-    /// none below the rest, the first. A union bound (`Int?`, an alias
+    /// narrowed `R < Q[Int]` over the declared `Q[Object]`, #1651): kept
+    /// as a running minimum in the closure's order, each one strictly
+    /// below the kept one replacing it, so where none is below the rest
+    /// the result depends on that order (sound either way: a class has
+    /// one instantiation of a module, #1876's review). A union bound (`Int?`, an alias
     /// of `Int | String`) gives no method: an approximation toward
     /// refusing (a method every member has is not found; plan
     /// param-lookup, R3; #1877 makes it exact). Never a class object's class side:
