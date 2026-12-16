@@ -1,0 +1,6 @@
+M: AF.tag AF.tagAF.tag
+not M
+not M
+M: AF.tag
+not M
+AF.tag AF.tagAF.tag AF.tag

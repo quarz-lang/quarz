@@ -5904,6 +5904,87 @@ puts viaaf(S.mk)
         "{out}"
     );
     assert_eq!(out.matches("error:").count(), 1, "{out}");
+    // #1873 (#1881): with the run-time table built in the run-time view,
+    // a scoped extension's include meeting the bound (e4s) and the same
+    // classes inside a module (n2) are refused as e9 is.
+    let out = common::diagnostics(
+        r##"module Showy
+  def show -> String = "showy"
+end
+module M
+  def k -> Object = "M#k"
+end
+abstract class AG[T]
+  abstract def mv -> T
+end
+extension AG[T <: Showy]
+  include M
+end
+class Foo
+  def initialize; end
+end
+module S
+  extension Foo
+    include Showy
+  end
+end
+abstract class AF < AG[Foo]
+  def initialize; end
+  def mv -> Foo = Foo.new
+  abstract def k -> Object
+end
+class C < AF
+  include M
+  def initialize; end
+end
+class E < C
+  def initialize; end
+  override def k -> Object = "E#k"
+end
+def viaaf(x: AF) -> String = "#{x.k}"
+def viam(x: M) -> String = "#{x.k}"
+puts viaaf(C.new), viam(C.new), viaaf(E.new), viam(E.new), C.new.k, E.new.k
+"##,
+    )
+    .join("\n");
+    assert!(out.contains("`C` must implement `k` (abstract in `AF`): the module `M`'s `k`, which comes after it, is hidden by the abstract declaration"), "{out}");
+    assert_eq!(out.matches("error:").count(), 1, "{out}");
+    let out = common::diagnostics(
+        r##"module Showy
+  def show -> String = "showy"
+end
+module M
+  def k -> Object = "M#k"
+end
+abstract class AG[T]
+end
+extension AG[T <: Showy]
+  include M
+end
+class Foo
+  def initialize; end
+end
+module S
+  extension Foo
+    include Showy
+  end
+  abstract class AF < AG[Foo]
+    def initialize; end
+    abstract def k -> Object
+  end
+  class C < AF
+    include M
+    def initialize; end
+  end
+  def self.mk -> AF = C.new
+  def self.go(x: AF) -> String = "#{x.k}"
+end
+puts S.go(S.mk)
+"##,
+    )
+    .join("\n");
+    assert!(out.contains("`S::C` must implement `k` (abstract in `S::AF`): the module `M`'s `k`, which comes after it, is hidden by the abstract declaration"), "{out}");
+    assert_eq!(out.matches("error:").count(), 1, "{out}");
 }
 
 #[test]
@@ -7182,6 +7263,214 @@ fn an_appended_conditional_extension_holds_the_classes_it_reaches_1864() {
         let out = common::diagnostics(src).join("\n");
         assert!(out.contains(want), "{src}\n{out}");
         assert_eq!(out.matches("error:").count(), 1, "{src}\n{out}");
+    }
+}
+
+/// #1873 (#1881's review, F2 and F3): a class's include pairs and its
+/// `override` word are checked in both views, the class's declaration view
+/// (what a call written there runs) and the run-time one (the table, which
+/// a scoped extension anywhere may change), refusing if either does. With
+/// a scoped `extension Foo; include Showy` making `AF < AG[Foo]` an `M` at
+/// run time, `class C < AF; include M` keeps main's two refusals (x09), and
+/// `override def k` in `AF` main's third (x07); `AF#get` against the
+/// conditional module's `get`, which only the run-time view pairs, is
+/// refused (v07), on the class side too (z03).
+#[test]
+fn a_classs_include_pairs_are_checked_in_both_views_1873() {
+    let x09 = r##"module Showy
+  def show -> String = "showy"
+end
+module M
+  def k -> Object = "a string from M#k"
+end
+abstract class AG[T]
+  abstract def mv -> T
+end
+extension AG[T <: Showy]
+  include M
+end
+class Foo
+  def initialize; end
+end
+module S
+  extension Foo
+    include Showy
+  end
+end
+class AF < AG[Foo]
+  def initialize; end
+  def mv -> Foo = Foo.new
+  def k -> Int = 7
+end
+class C < AF
+  include M
+  def initialize; end
+end
+def viaaf(x: AF) -> Int = x.k + 1
+def viac(x: C) -> String = "#{x.k}"
+def viam(x: Object) -> String
+  case x
+  in M then "m #{x.k}"
+  else "other"
+  end
+end
+def inside(x: C) -> Int
+  using S
+  x.k + 1
+end
+class E < C
+  def initialize; end
+end
+puts viaaf(C.new), viac(C.new), viam(C.new), inside(C.new), viac(E.new), inside(E.new)
+"##;
+    let x07 = r##"module Showy
+  def show -> String = "showy"
+end
+module M
+  def k -> Object = "a string from M#k"
+end
+abstract class AG[T]
+  abstract def mv -> T
+end
+extension AG[T <: Showy]
+  include M
+end
+class Foo
+  def initialize; end
+end
+module S
+  extension Foo
+    include Showy
+  end
+end
+class AF < AG[Foo]
+  def initialize; end
+  def mv -> Foo = Foo.new
+  override def k -> Int = 7
+end
+class C < AF
+  include M
+  def initialize; end
+end
+def viaaf(x: AF) -> Int = x.k + 1
+puts viaaf(AF.new)
+puts viaaf(C.new)
+"##;
+    let v07 = r##"module Showy
+  def show -> String = "showy"
+end
+module Getter
+  abstract def get -> Int
+end
+abstract class AG[T]
+  abstract def mv -> T
+end
+extension AG[T <: Showy]
+  include Getter
+  def get -> Int = 1
+end
+class Foo
+  def initialize; end
+end
+module S
+  extension Foo
+    include Showy
+  end
+end
+class AF < AG[Foo]
+  def initialize; end
+  def mv -> Foo = Foo.new
+  def get -> String = "str"
+end
+def a(x: AG[Foo]) -> Int
+  using S
+  b: Getter = x
+  b.get + 1
+end
+def o(x: Object) -> String
+  case x
+  in Getter then "getter #{x.get + 1}"
+  else "other"
+  end
+end
+puts a(AF.new)
+puts o(AF.new)
+"##;
+    let z03 = r##"module Showy
+  def show -> String = "showy"
+end
+module M
+  abstract def self.tag -> String
+  def self.twice -> String = "#{tag}#{tag}"
+end
+abstract class AG[T]
+  abstract def mv -> T
+end
+extension AG[T <: Showy]
+  include M
+  def self.tag -> String = "ext.tag"
+end
+class Foo
+  def initialize; end
+end
+module S
+  extension Foo
+    include Showy
+  end
+end
+class AF < AG[Foo]
+  def initialize; end
+  def mv -> Foo = Foo.new
+  def self.tag -> Int = 7
+end
+class AI < AG[Int]
+  def initialize; end
+  def mv -> Int = 1
+end
+def t(x: Type[Object]) -> String
+  case x
+  in Type[M] then "M: #{x.tag} #{x.twice}"
+  else "not M"
+  end
+end
+def u(x: Object) -> String
+  c = x.class
+  if c.is_a?(Type[M])
+    "M: #{c.tag}"
+  else
+    "not M"
+  end
+end
+puts t(AF), t(AI), t(Foo)
+puts u(AF.new), u(AI.new)
+def inside -> String
+  using S
+  k: Type[M] = AF
+  "#{k.tag} #{k.twice}"
+end
+puts inside
+"##;
+    let ret =
+        "`k` returns Object but `AF#k`, which it overrides in `C`, which includes `M`, returns Int";
+    let body = "`include M` makes `M#k` replace `AF#k`, which has a body: a module's method does not replace a superclass's";
+    let word = "`override def k`, but `AF` inherits no method `k` to replace";
+    for (src, wants) in [
+        (x09, vec![ret, body]),
+        (x07, vec![ret, body, word]),
+        (
+            v07,
+            vec!["`get` returns String but `Getter#get`, which it overrides, returns Int"],
+        ),
+        (
+            z03,
+            vec!["`tag` returns Int but `M.tag`, which it overrides, returns String"],
+        ),
+    ] {
+        let out = common::diagnostics(src).join("\n");
+        for want in &wants {
+            assert!(out.contains(want), "{src}\n{out}");
+        }
+        assert_eq!(out.matches("error:").count(), wants.len(), "{src}\n{out}");
     }
 }
 

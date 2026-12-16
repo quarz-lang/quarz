@@ -2714,7 +2714,7 @@ impl<'ast> Declarer<'ast> {
             let info = &w.extensions[k as usize];
             k != ext
                 && between.contains(&info.target)
-                && w.extension_bounds_hold(info, &w.own_args(info.target))
+                && w.in_run_time_view(|| w.extension_bounds_hold(info, &w.own_args(info.target)))
         };
         // (For an appended `ext`: whether the walked part of `c`'s row,
         // the includes and the top-level extensions' modules, holds `m`
@@ -3191,7 +3191,7 @@ impl<'ast> Declarer<'ast> {
             .collect();
         let by_include: Vec<MethodId> = self
             .world
-            .include_overrides_of(target)
+            .include_overrides_checked(target, Side::Instance)
             .into_iter()
             .map(|io| io.by)
             .collect();
@@ -4425,7 +4425,8 @@ impl<'ast> Declarer<'ast> {
                 // (Reported with the other extensions' methods,
                 // `check_extensions_override_words`.)
                 continue;
-            } else if !replaced.is_empty() {
+            } else if !replaced.is_empty() && !self.world.declaration_word_overrides(m).is_empty() {
+                // (Something to replace in both views, #1873.)
                 continue;
             } else {
                 replaces_nothing = true;
@@ -4438,7 +4439,7 @@ impl<'ast> Declarer<'ast> {
             } else {
                 Diagnostic::error(message, span)
             };
-            if replaced.is_empty()
+            if (replaced.is_empty() || replaces_nothing)
                 && !main
                 && mi.name != "initialize"
                 && self.world.defer_override_words
@@ -4495,9 +4496,9 @@ impl<'ast> Declarer<'ast> {
         // (The class-relative part of the override table, once: #536.)
         let include_pairs: Vec<(MethodId, MethodId)> = self
             .world
-            .include_overrides_of(id)
+            .include_overrides_checked(id, Side::Instance)
             .into_iter()
-            .chain(self.world.class_include_overrides_of(id))
+            .chain(self.world.include_overrides_checked(id, Side::Class))
             .map(|e| (e.by, e.overridden))
             .collect();
         let args: Vec<Type> = class
@@ -4750,7 +4751,7 @@ impl<'ast> Declarer<'ast> {
                 // (`Enumerable#first` in `Set`, `Object#hash` for `Int`):
                 // the class-relative part of the table.
                 let includes = if instances {
-                    self.world.include_overrides_of(c.id)
+                    self.world.include_overrides_checked(c.id, Side::Instance)
                 } else {
                     Vec::new()
                 };
@@ -5130,7 +5131,7 @@ impl<'ast> Declarer<'ast> {
     /// a pair checked for another class does not stand for this one's
     /// (#688, the user's decision of 2026-11-14).
     fn check_include_overrides(&mut self, id: ClassId) {
-        for io in self.world.include_overrides_of(id) {
+        for io in self.world.include_overrides_checked(id, Side::Instance) {
             self.check_include_pair(id, io);
         }
     }
@@ -5369,7 +5370,7 @@ impl<'ast> Declarer<'ast> {
             .map(|p| Type::Param(p.id))
             .collect();
         let own = Type::Class(id, own_args);
-        for eo in self.world.class_include_overrides_of(id) {
+        for eo in self.world.include_overrides_checked(id, Side::Class) {
             let (o, by) = (eo.overridden, eo.by);
             self.check_module_over_superclass(id, by, o, eo.module);
             if self.override_pairs.contains(&(by, o)) {

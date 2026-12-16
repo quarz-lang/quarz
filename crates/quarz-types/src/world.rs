@@ -729,7 +729,7 @@ pub struct ClassWitness {
 /// Which side's include pairs `World::include_overrides_on` builds (#732):
 /// the instance methods' or the class methods'.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Side {
+pub(crate) enum Side {
     Instance,
     Class,
 }
@@ -778,6 +778,19 @@ pub struct IncludeOverride {
     pub by_subst: HashMap<TypeParamId, Type>,
     /// The module whose include brings `by`.
     pub module: ClassId,
+}
+
+/// The view a class's include pairs are asked in (#1873): the same walk
+/// (`World::include_overrides_on`) under one of two sets of active
+/// extensions.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PairView {
+    /// Every extension (`World::in_run_time_view`): the run-time table,
+    /// global, whatever is active where a call is written.
+    RunTime,
+    /// The class's declaration view (`World::declaration_view`, #606):
+    /// the static order a call written there runs.
+    Declaration,
 }
 
 /// Which extensions' conformances a resolution order takes
@@ -2245,20 +2258,24 @@ impl World {
         f: impl FnOnce(Resolved<'_>) -> R,
     ) -> R {
         match view {
-            View::Override => f(Resolved::Pairs(&self.override_resolution(id, args))),
+            View::Override => {
+                let pairs = self.in_run_time_view(|| self.override_resolution(id, args));
+                f(Resolved::Pairs(&pairs))
+            }
             // (Membership's order: the top-level extensions' modules in the
             // walk, the scoped ones' after it: `find_override` walks it.)
             // (At no arguments, the run-time table: the one walk that takes
             // a conditional extension's bound as met for the bare class,
             // `bounds_met_in_walk`.)
-            View::Runtime => f(Resolved::Sourced(&self.ordered_kept(
-                id,
-                args,
-                &self.all_conformance_extensions(),
-                false,
-                false,
-                args.is_empty(),
-            ))),
+            // (Its questions, a conditional extension's bounds among them,
+            // in the run-time view: `in_run_time_view`, #1873.)
+            View::Runtime => {
+                let exts = self.all_conformance_extensions();
+                let rows =
+                    |w: &Self| w.ordered_kept(id, args, &exts, false, false, args.is_empty());
+                let kept = self.in_run_time_view(|| rows(self));
+                f(Resolved::Sourced(&kept))
+            }
             // (The checker's order is the same with the extensions active
             // where it asks: a call resolves to what runs, `using` or not.)
             View::Static => f(Resolved::Sourced(&self.ordered_kept(
@@ -3407,7 +3424,8 @@ impl World {
                 None => return false,
             }
         };
-        !self.extension_bounds_hold(info, &args) && Self::bare_walk_assumes(&args)
+        !self.in_run_time_view(|| self.extension_bounds_hold(info, &args))
+            && Self::bare_walk_assumes(&args)
     }
 
     /// Whether a conditional extension (`extension Box[T <: Int]`) applies
@@ -3638,9 +3656,57 @@ impl World {
     /// (`Interp::find_override`). Asked under the class's declaration view
     /// (`declaration_view`, #606).
     pub fn include_overrides_of(&self, id: ClassId) -> Vec<IncludeOverride> {
-        self.with_active(self.declaration_view(id), || {
-            self.include_overrides_on(id, Side::Instance, None)
+        self.include_overrides_in(id, Side::Instance, PairView::RunTime)
+    }
+
+    /// The include pairs of class `id` on one side asked in `view`: the
+    /// whole walk (the order, its sources, what the superclass brings, the
+    /// bounds and signatures) under that view's active set, one
+    /// `with_active`.
+    pub(crate) fn include_overrides_in(
+        &self,
+        id: ClassId,
+        side: Side,
+        view: PairView,
+    ) -> Vec<IncludeOverride> {
+        self.with_active(self.pair_set(id, view), || {
+            self.include_overrides_on(id, side, None)
         })
+    }
+
+    /// The active set of `view` for class `id`.
+    fn pair_set(&self, id: ClassId, view: PairView) -> Vec<ExtensionId> {
+        match view {
+            PairView::RunTime => self.extensions.iter().map(|e| e.id).collect(),
+            PairView::Declaration => self.declaration_view(id),
+        }
+    }
+
+    /// The include pairs a declaration check holds class `id` to on one
+    /// side: those of both views (`PairView`), each (overridden, by) once,
+    /// the declaration view's first (#1873). Both, because the run-time
+    /// table is global (a scoped extension anywhere may put a module in
+    /// the class's row) while the static order is what a call written
+    /// where the class is declared runs: a pair either view makes must
+    /// meet the rules. An approximation that accepts more: a call site
+    /// whose active set is neither (a `using` of one of two scoped
+    /// extensions) has a third static order no pass checks, as main
+    /// checked only the declaration view.
+    pub(crate) fn include_overrides_checked(
+        &self,
+        id: ClassId,
+        side: Side,
+    ) -> Vec<IncludeOverride> {
+        let mut out = self.include_overrides_in(id, side, PairView::Declaration);
+        for io in self.include_overrides_in(id, side, PairView::RunTime) {
+            if !out
+                .iter()
+                .any(|o| o.overridden == io.overridden && o.by == io.by)
+            {
+                out.push(io);
+            }
+        }
+        out
     }
 
     /// The include pairs of class `id` on one side (#732): the methods of
@@ -3711,8 +3777,11 @@ impl World {
         // side's dispatch order (the top-level unconditional extensions'
         // modules with the own includes, #681).
         let own = self.own_args(id);
+        // (The instance side's order is `View::Override`'s walk under the
+        // pass's active set, `PairView`: not `own_ancestors`, which pins
+        // the run-time view.)
         let order = if instance {
-            self.own_ancestors(id)
+            self.override_resolution(id, &own)
         } else {
             self.resolution(id, &own, View::Lookup)
         };
@@ -3721,6 +3790,7 @@ impl World {
         // same walk as `own_ancestors`'.)
         let sources: Vec<Option<ExtensionId>> = match (&partial, instance) {
             (Some(_), true) => {
+                // (Under the pass's set, as `order`.)
                 let walked =
                     self.ordered_sources(id, &own, &self.all_conformance_extensions(), true, false);
                 // (The same walk as `order`'s: a misalignment would take
@@ -3966,9 +4036,7 @@ impl World {
     /// includes, that declares `by`). Asked under the class's declaration
     /// view (`declaration_view`, #606).
     pub fn class_include_overrides_of(&self, id: ClassId) -> Vec<IncludeOverride> {
-        self.with_active(self.declaration_view(id), || {
-            self.include_overrides_on(id, Side::Class, None)
-        })
+        self.include_overrides_in(id, Side::Class, PairView::RunTime)
     }
 
     /// `class_is_a` in the run-time view (`View::Runtime`: every
@@ -4457,6 +4525,20 @@ impl World {
         out.sort();
         out.dedup();
         out
+    }
+
+    /// `f` asked in the run-time view: with every extension active,
+    /// whatever is active where it is asked (#1873, decided 2026-12-16).
+    /// The run-time tables (`View::Runtime`'s membership, `View::Override`'s
+    /// order) and the declaration checks that speak for them judge a
+    /// conditional extension's bounds here, so that a bound met through
+    /// another extension's include (a scoped one's too) is met for the
+    /// table whoever asks first: the lowering after a cold check, a warm
+    /// run, an application lowering a library's class. The checks that
+    /// type a call where it is written stay in the static view
+    /// (`credit_conditional`, a call's requirement on a bare class).
+    pub fn in_run_time_view<R>(&self, f: impl FnOnce() -> R) -> R {
+        self.with_active(self.extensions.iter().map(|e| e.id).collect(), f)
     }
 
     /// `f` evaluated with `set` as the active extensions (`active_extensions`),
@@ -5517,16 +5599,34 @@ impl World {
     /// ancestors', `overridden_methods_in_with`) that do not hold with the
     /// class's type parameters as they are but would for some of their
     /// arguments: each an error at the include that brings it. Asked
-    /// under the class's declaration view, as the table is.
+    /// in both views, as the include pairs a declaration check holds the
+    /// class to (`include_overrides_checked`, #1873), each pair once.
     pub fn partial_replacements(&self, id: ClassId) -> Vec<PartialReplace> {
-        self.with_active(self.declaration_view(id), || {
+        let mut out = self.partial_replacements_in(id, PairView::Declaration);
+        for p in self.partial_replacements_in(id, PairView::RunTime) {
+            if !out
+                .iter()
+                .any(|o| o.by == p.by && o.replaced == p.replaced && o.module == p.module)
+            {
+                out.push(p);
+            }
+        }
+        out
+    }
+
+    /// `partial_replacements` in one view (`PairView`), the whole walk
+    /// under its active set.
+    fn partial_replacements_in(&self, id: ClassId, view: PairView) -> Vec<PartialReplace> {
+        self.with_active(self.pair_set(id, view), || {
             let mut out = Vec::new();
             self.include_overrides_on(id, Side::Instance, Some(&mut out));
             self.include_overrides_on(id, Side::Class, Some(&mut out));
             let own = self.own_args(id);
+            // (The override view's walk and its order, both under the
+            // pass's set.)
             let walked =
                 self.ordered_sources(id, &own, &self.all_conformance_extensions(), true, false);
-            let ancs = self.own_ancestors(id);
+            let ancs = self.override_resolution(id, &own);
             // (The same walk as `ancs`': a misalignment would take another
             // extension's bound.)
             debug_assert!(
@@ -6000,7 +6100,9 @@ impl World {
                     .map(|t| t.subst(sigma))
                     .collect();
                 args.iter().any(|t| t.mentions_any_param())
-                    || self.extension_bounds_hold(&self.extensions[e as usize], &args)
+                    || self.in_run_time_view(|| {
+                        self.extension_bounds_hold(&self.extensions[e as usize], &args)
+                    })
             })
     }
 
@@ -6202,6 +6304,33 @@ impl World {
         replaced
     }
 
+    /// `word_overrides` in the declaration view of `m`'s owner
+    /// (`PairView::Declaration`): `overrides_here` with the order walked
+    /// under that view (`override_resolution`), not pinned to the run-time
+    /// one as `own_ancestors` is. A written `override` must replace
+    /// something in both views (#1873): the run-time table may hold a
+    /// module only a scoped extension's include brings to the class,
+    /// which a call written where the class is declared does not reach,
+    /// so the word is refused there as on main.
+    pub fn declaration_word_overrides(&self, m: MethodId) -> Vec<MethodId> {
+        let owner = self.method(m).owner;
+        let mut out = self.with_active(self.pair_set(owner, PairView::Declaration), || {
+            let ancs = self.override_resolution(owner, &self.own_args(owner));
+            self.dispatched_of(self.overrides_with(
+                m,
+                &ancs,
+                &self.type_classes(),
+                &self.extension_methods_by_target(),
+            ))
+        });
+        for o in self.object_overrides(m) {
+            if !out.contains(&o) {
+                out.push(o);
+            }
+        }
+        out
+    }
+
     /// `overrides` under the extensions active now.
     fn overrides_here(&self, m: MethodId) -> Vec<MethodId> {
         let ancs = self.own_ancestors(self.method(m).owner);
@@ -6222,7 +6351,11 @@ impl World {
     }
 
     /// `View::Override` of class `id` with `args`.
-    fn override_resolution(&self, id: ClassId, args: &[Type]) -> Vec<(ClassId, Vec<Type>)> {
+    pub(crate) fn override_resolution(
+        &self,
+        id: ClassId,
+        args: &[Type],
+    ) -> Vec<(ClassId, Vec<Type>)> {
         self.override_under(id, args, &self.all_conformance_extensions())
     }
 
@@ -6470,15 +6603,6 @@ impl World {
             .collect()
     }
 
-    /// `own_ancestors` with `all_conformance_extensions` found once.
-    pub fn own_ancestors_under(
-        &self,
-        c: ClassId,
-        exts: &[ExtensionId],
-    ) -> Vec<(ClassId, Vec<Type>)> {
-        self.override_under(c, &self.own_args(c), exts)
-    }
-
     /// `View::Override`'s walk with `exts` found once: the runtime view, then
     /// the conditional extensions' modules with their bound assumed.
     fn override_under(
@@ -6523,9 +6647,10 @@ impl World {
     /// The classes and modules in the walked part of `id`'s run-time and
     /// override order (`ordered_under` before the appended modules): what
     /// is already there at a superclass, or in a module's own ancestry,
-    /// for the include tables. Independent of the extensions active where
-    /// the checker is (a table built in the checker's process and one
-    /// decoded from the cache are the same).
+    /// for the include tables. Asked under the active set of the pass
+    /// that reads it (`PairView`, #1873): the run-time one for the table,
+    /// so that a table built in the checker's process and one decoded from
+    /// the cache are the same.
     fn walked_ids(&self, id: ClassId) -> Vec<ClassId> {
         let top = self.walked_extensions(&self.all_conformance_extensions());
         self.ancestors_under(id, &self.own_args(id), top)
@@ -6753,15 +6878,15 @@ impl World {
     pub fn override_table_from(&self, first: MethodId) -> Vec<Vec<MethodId>> {
         let types = self.type_classes();
         let exts = self.extension_methods_by_target();
-        // (Each owner's ancestors once.)
-        let conf = self.all_conformance_extensions();
+        // (Each owner's ancestors once, `own_ancestors`: the order
+        // `overrides` takes, in the run-time view, #1873.)
         let mut ancs: HashMap<ClassId, Vec<(ClassId, Vec<Type>)>> = HashMap::default();
         (first..self.methods.len() as MethodId)
             .map(|m| {
                 let owner = self.method(m).owner;
                 let a = ancs
                     .entry(owner)
-                    .or_insert_with(|| self.own_ancestors_under(owner, &conf));
+                    .or_insert_with(|| self.own_ancestors(owner));
                 // (Under the owner's declaration view, as `overrides`.)
                 self.with_active(self.declaration_view(owner), || {
                     self.overrides_with(m, a, &types, &exts)
@@ -8778,7 +8903,7 @@ impl World {
             let args = (self.ancestors(c, &self.own_args(c)).into_iter())
                 .find(|(k, _)| *k == e.target)
                 .map(|(_, a)| a)?;
-            if !self.extension_bounds_hold(e, &args) {
+            if !self.in_run_time_view(|| self.extension_bounds_hold(e, &args)) {
                 return None;
             }
         }

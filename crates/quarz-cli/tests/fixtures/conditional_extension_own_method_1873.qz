@@ -1,0 +1,40 @@
+# #1873 (#1881's review, F1): a class's own method over the module a
+# conditional extension includes, the bound met through another extension's
+# include: the own method runs, the override table in one view, cold, warm
+# and compiled.
+module Showy
+  def show -> String = "showy"
+end
+module M
+  def k -> String = "M#k"
+  def viak -> String = "viak #{k}"
+end
+abstract class AG[T]
+  abstract def mv -> T
+end
+extension AG[T <: Showy]
+  include M
+end
+class Foo
+  def initialize; end
+end
+extension Foo
+  include Showy
+end
+class AF < AG[Foo]
+  def initialize; end
+  def mv -> Foo = Foo.new
+  def k -> String = "AF#k"
+end
+def m(x: M) -> String = "#{x.k} / #{x.viak}"
+def g(x: Object) -> String
+  case x
+  in M then "m #{x.k} / #{x.viak}"
+  else "other"
+  end
+end
+def s(x: AG[Foo]) -> String = "#{x.k} / #{x.viak}"
+puts m(AF.new)
+puts g(AF.new)
+puts s(AF.new)
+puts AF.new.k
