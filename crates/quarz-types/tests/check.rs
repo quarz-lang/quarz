@@ -10803,6 +10803,104 @@ fn type_bound_lookup_matrix() {
     }
 }
 
+#[test]
+fn a_parameters_lookup_reads_every_bound_in_one_order() {
+    // Rule L, points 2 and 3, of tmp/plan-param-lookup.md (#1651, #1829;
+    // R1 (a) decided 2026-12-14, narrowed 2026-12-16): on a type
+    // parameter, two extensions' own methods as specific as each other,
+    // whose owners the lookup's own order leaves unordered (two modules
+    // no class bound includes), are ambiguous, for declared and narrowed
+    // bounds alike: the value's class may order the owners either way,
+    // and an extension's method is chosen statically. The accepted cells
+    // and the outputs: fixtures/param_lookup_matrix.qz.
+    let pre = "class P[out T]\n  def initialize; end\nend\nclass Q[out T] < P[T]\n  def initialize; end\nend\nmodule M\nend\nmodule N\nend\nclass R < Q[Int]\n  include M\n  include N\n  def initialize; end\nend\n";
+    let qm = "extension Q[T]\n  def to_s -> String = \"Qext\"\nend\nextension M\n  def to_s -> String = \"Mext\"\nend\n";
+    let mn = "extension M\n  def to_s -> String = \"Mext\"\nend\nextension N\n  def to_s -> String = \"Next\"\nend\n";
+    let ambiguous = |who: &str, bounds: &str| {
+        format!("the call of `to_s` is ambiguous: {who}, both active here, each define it with the same parameters; {bounds} put neither before the other: call it on a value typed as one of them")
+    };
+    // Declared bounds: `M & N`.
+    err(
+        &format!("{pre}{mn}def f[A <: M & N](v: A) -> String = v.to_s"),
+        &ambiguous(
+            "the top-level extension of `M` and the top-level extension of `N`",
+            "`A`'s bounds `M` and `N`",
+        ),
+    );
+    // The same pair by narrowing.
+    err(
+        &format!("{pre}{mn}def f[A <: M](v: A) -> String\n  if v.is_a?(N)\n    v.to_s\n  else\n    \"no\"\n  end\nend"),
+        &ambiguous(
+            "the top-level extension of `M` and the top-level extension of `N`",
+            "`A`'s narrowed bounds `M` and `N`",
+        ),
+    );
+    // `self` in a module that includes both: no class orders them.
+    err(
+        &format!(
+            "{pre}{mn}module K\n  include M\n  include N\n  def me -> String = self.to_s\nend"
+        ),
+        "; `Self`'s bound `K` includes `N` and `M` and puts neither before the other: call it on a value typed as one of them",
+    );
+    // Both scoped: the `using` hint, then the bounds.
+    let errors = diagnostics(&format!("{pre}module S1\n  extension M\n    def to_s -> String = \"Mext\"\n  end\nend\nmodule S2\n  extension N\n    def to_s -> String = \"Next\"\n  end\nend\nusing S1\nusing S2\ndef f[A <: M & N](v: A) -> String = v.to_s"));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].contains("both active here, each define it with the same parameters; leave out one `using`; `A`'s bounds `M` and `N` put neither before the other"),
+        "{errors:?}"
+    );
+    // A plain method between the two does not order them, in any written
+    // order (`beats` is pairwise, #1876's review).
+    for bounds in ["M & K & N", "N & K & M", "K & M & N", "M & N & K"] {
+        err(
+            &format!("{pre}module K\n  override def to_s -> String = \"K\"\nend\n{mn}def f[A <: {bounds}](v: A) -> String = v.to_s"),
+            "the call of `to_s` is ambiguous: the top-level extension of",
+        );
+    }
+    // `!=` where `==` ties: `==`'s error, not `Object#!=`.
+    err(
+        &format!("{pre}extension M\n  def ==(o: Object) -> Bool = true\nend\nextension N\n  def ==(o: Object) -> Bool = false\nend\ndef f[A <: M & N](v: A, w: A) -> Bool = v != w"),
+        "the call of `==` is ambiguous",
+    );
+    // `.:`: no arguments to choose with.
+    err(
+        &format!("{pre}{mn}def f[A <: M & N](v: A) -> String = v.:to_s.call"),
+        "`.:to_s` is ambiguous: the top-level extension of `M` and the top-level extension of `N`, both active here, each define it; `A`'s bounds `M` and `N` put neither before the other",
+    );
+    // Equally specific, not equal: the text says so.
+    err(
+        &format!("{pre}extension M\n  def gen[T](x: T) -> String = \"M\"\nend\nextension N\n  def gen(x: Object) -> String = \"N\"\nend\ndef f[A <: M & N](v: A) -> String = v.gen(1)"),
+        "both active here, each define it, neither more specific than the other; `A`'s bounds",
+    );
+    // Ordered by the lookup's order, so accepted (the value's method, as
+    // on the class itself): `Q[Int] & M` (a module the class bound does
+    // not include comes first: `Mext`), declared and narrowed; a class
+    // bound including both (`[A <: R]`, narrowed to `R`, `self` in `R`,
+    // and a `data` type including both); a class's own override below
+    // both; a module including both with its own method, before both.
+    ok(&format!(
+        "{pre}{qm}def f[A <: Q[Int] & M](v: A) -> String = v.to_s"
+    ));
+    ok(&format!("{pre}{qm}def f[A <: Q[Int]](v: A) -> String\n  if v.is_a?(M)\n    v.to_s\n  else\n    \"no\"\n  end\nend"));
+    ok(&format!("{pre}{mn}def f[A <: R](v: A) -> String = v.to_s"));
+    ok(&format!("{pre}{mn}def f[A <: M & N](v: A) -> String\n  if v.is_a?(R)\n    v.to_s\n  else\n    \"no\"\n  end\nend"));
+    ok(&format!("{pre}{mn}class R2\n  include M\n  include N\n  def initialize; end\n  def me -> String = self.to_s\n  def eq(o: Object) -> Bool = self != o\nend"));
+    ok(&format!(
+        "{pre}{mn}data D(x: Int)\n  include M\n  include N\n  def me -> String = self.to_s\nend"
+    ));
+    ok(&format!("{pre}{mn}class RO\n  include M\n  include N\n  def initialize; end\n  override def to_s -> String = \"RO\"\n  def me -> String = self.to_s\nend\ndef f[A <: RO](v: A) -> String = v.to_s"));
+    ok(&format!("{pre}{mn}module K\n  include M\n  include N\n  override def to_s -> String = \"K\"\n  def me -> String = self.to_s\nend\ndef f[A <: K](v: A) -> String = \"#{{v.to_s}} #{{v.:to_s.call}}\""));
+    // Accepted: one extension; plain methods of both modules (dispatched
+    // on the value's class); an extension of a module and one of
+    // `Object`, which every module is below; unequal parameters, the more
+    // specific; the class itself as receiver (its own order).
+    ok(&format!("{pre}extension M\n  def to_s -> String = \"Mext\"\nend\ndef f[A <: M & N](v: A) -> String = v.to_s"));
+    ok(&format!("{pre}module M2\n  def hi -> String = \"M2\"\nend\nmodule N2\n  def hi -> String = \"N2\"\nend\ndef f[A <: M2 & N2](v: A) -> String = v.hi"));
+    ok(&format!("{pre}extension Object\n  def tag -> String = \"O\"\nend\nextension M\n  def tag -> String = \"M\"\nend\ndef f[A <: M & N](v: A) -> String = v.tag"));
+    ok(&format!("{pre}extension M\n  def hi(x: Int) -> String = \"Mint\"\nend\nextension N\n  def hi(x: Object) -> String = \"Nobj\"\nend\ndef f[A <: M & N](v: A) -> String = v.hi(1)"));
+    ok(&format!("{pre}{mn}p R.new.to_s"));
+}
+
 /// #1674: one rule for the three run-time tables, `entries_clash`, matrix
 /// `bare_call_tables`. Each shape is checked as a call's table (`v.tj`),
 /// an interpolation's `to_s` (`"#{v}"`) and `!`'s (`!v`), in both orders

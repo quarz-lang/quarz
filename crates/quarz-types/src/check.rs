@@ -10668,6 +10668,29 @@ impl Checker {
                         return Type::Nothing;
                     }
                 };
+                // (R1: by name there is no argument to choose with, so two
+                // tied extensions' methods on a type parameter are
+                // ambiguous whatever their parameters, #1876's review.)
+                let open: Vec<(usize, MethodId)> = cands
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (m, _))| (i, *m))
+                    .collect();
+                if let Some((x, y)) = self.param_tied_pair(&open, &rt, |_, _| true) {
+                    let ext = |m: MethodId| self.world.method(m).extension;
+                    if let (Some(ea), Some(eb)) = (ext(x), ext(y)) {
+                        let bounds = self.param_tie_bounds(&rt, x, y).unwrap_or_default();
+                        self.error(
+                            format!(
+                                "`.:{name}` is ambiguous: {} and {}, both active here, each define it{bounds}",
+                                self.extension_name(ea),
+                                self.extension_name(eb)
+                            ),
+                            expr.span,
+                        );
+                        return Type::Nothing;
+                    }
+                }
                 self.refuse_std_private(mid, expr.span);
                 // (A conditional extension's method: its requirement, as
                 // a call's and `&:m`'s, #1535.)
@@ -14841,8 +14864,22 @@ impl Checker {
         let mut negate = false;
         let mut own_ne = None;
         for m in &members {
-            let eq = self.probe_method(m, "==", &at);
+            let probe = self.probe_call(m, "==", std::slice::from_ref(&at), false, expr.span);
+            let eq = probe.found;
             let ne = self.probe_method(m, "!=", &at);
+            // An `==` the call cannot choose (two extensions' tie, R1)
+            // leaves `!=` as undecided as it: refused with `==`'s error,
+            // not run as `Object#!=` (#1876's review).
+            if eq.is_none()
+                && !probe.errors.is_empty()
+                && !ne.is_some_and(|k| {
+                    let ki = self.world.method(k);
+                    ki.extension.is_some() || !ki.is_native
+                })
+            {
+                self.report_probe(&probe);
+                return result;
+            }
             let ext =
                 |k: Option<MethodId>, w: &World| k.is_some_and(|k| w.method(k).extension.is_some());
             if ext(eq, &self.world) && !ext(ne, &self.world) {
@@ -18959,7 +18996,14 @@ impl Checker {
             if !single
                 && !inferring
                 && fits.iter().any(|f| {
-                    !f.2 && self.beats((f.0, f.1), (index, *mid), &cands, block_arity, &ext_src)
+                    !f.2 && self.beats(
+                        (f.0, f.1),
+                        (index, *mid),
+                        &cands,
+                        block_arity,
+                        &ext_src,
+                        recv_ty,
+                    )
                 })
             {
                 continue;
@@ -19359,12 +19403,12 @@ impl Checker {
                     (ex != ey
                         && self.as_specific(a, &sa, b, &sb)
                         && self.as_specific(b, &sb, a, &sa))
-                    .then_some((ex, ey))
+                    .then_some((ex, ey, *x, *y))
                 })
             });
             if let Some((x, y, (ea, eb))) = ext_pair {
                 self.extension_ambiguity(recv_ty, &call.name, x, y, ea, eb, expr.span);
-            } else if let Some((ea, eb)) = own_pair {
+            } else if let Some((ea, eb, xa, xb)) = own_pair {
                 self.own_pair_refusals += 1;
                 let (na, nb) = (self.extension_name(ea), self.extension_name(eb));
                 // (A standard module's beside the program's, named, since
@@ -19401,14 +19445,29 @@ impl Checker {
                     format!("{na} and {nb}")
                 };
                 let scoped = |e: ExtensionId| self.world.extensions[e as usize].module.is_some();
-                let hint = if scoped(ea) && scoped(eb) {
-                    "; leave out one `using`"
+                let mut hint = if scoped(ea) && scoped(eb) {
+                    "; leave out one `using`".to_string()
                 } else {
-                    ""
+                    String::new()
+                };
+                // (On a type parameter, R1: the bounds that give the two,
+                // which order neither.)
+                if let Some(b) = self.param_tie_bounds(recv_ty, xa, xb) {
+                    hint.push_str(&b);
+                }
+                // (Equally specific is not equal: a generic `gen[T](x: T)`
+                // beside `gen(x: Object)`, #1876's review.)
+                let same = if self
+                    .world
+                    .same_signature(self.world.method(xa), self.world.method(xb))
+                {
+                    "each define it with the same parameters"
+                } else {
+                    "each define it, neither more specific than the other"
                 };
                 self.error(
                     format!(
-                        "the call of `{}` is ambiguous: {who}, both active here, each define it with the same parameters{hint}",
+                        "the call of `{}` is ambiguous: {who}, both active here, {same}{hint}",
                         call.name
                     ),
                     expr.span,
@@ -19860,10 +19919,33 @@ impl Checker {
             .filter(|x| {
                 !level
                     .iter()
-                    .any(|y| self.beats((y.0, y.1), (x.0, x.1), cands, block_arity, ext_src))
+                    .any(|y| self.beats((y.0, y.1), (x.0, x.1), cands, block_arity, ext_src, recv))
             })
             .map(|x| x.1)
             .collect();
+        // R1's tie is not transitive through `beats`' last rule (a plain
+        // method between two tied extensions' would win or lose by the
+        // written order of the bounds): two tied extensions' methods
+        // that no candidate outranks make the call ambiguous, unless one
+        // the lookup's order puts before both is as good (#1876's
+        // review).
+        if matches!(recv, Type::Param(_)) {
+            let open: Vec<(usize, MethodId)> = level
+                .iter()
+                .filter(|x| {
+                    !level.iter().any(|y| {
+                        self.outranks((y.0, y.1), (x.0, x.1), cands, block_arity) == Some(true)
+                    })
+                })
+                .map(|x| (x.0, x.1))
+                .collect();
+            let equal = |x: (usize, MethodId), y: (usize, MethodId)| {
+                self.outranks(x, y, cands, block_arity).is_none()
+            };
+            if let Some((x, y)) = self.param_tied_pair(&open, recv, equal) {
+                return (x, vec![y]);
+            }
+        }
         // A tie whose methods one of them overrides all the others goes to
         // that one, as dispatch would run it (docs/01 §9, #436).
         if top.len() > 1 {
@@ -19886,7 +19968,14 @@ impl Checker {
     /// it comes first from another owner (an override, a subclass's) —
     /// except between the modules of two active extensions of the same
     /// target (`ext_src`, `World::resolution_sources`), which tie: the
-    /// override table decides, else the call is ambiguous (#577).
+    /// override table decides, else the call is ambiguous (#577); and
+    /// on a type parameter, between two extensions' own methods whose
+    /// owners the lookup's own order leaves unordered
+    /// (`param_extension_tie`): the value's class may order them either
+    /// way and an extension's method is not dispatched, so no order of
+    /// the bounds picks one rightly (plan param-lookup, R1 (a), decided
+    /// 2026-12-14, narrowed 2026-12-16).
+    #[allow(clippy::too_many_arguments)]
     fn beats(
         &self,
         x: (usize, MethodId),
@@ -19894,7 +19983,46 @@ impl Checker {
         cands: &[(MethodId, HashMap<TypeParamId, Type>)],
         block_arity: Option<usize>,
         ext_src: &[(ClassId, ExtensionId)],
+        recv: &Type,
     ) -> bool {
+        if let Some(d) = self.outranks(x, y, cands, block_arity) {
+            return d;
+        }
+        let (a, b) = (self.world.method(x.1), self.world.method(y.1));
+        if a.owner == b.owner && a.extension.is_some() != b.extension.is_some() {
+            return a.extension.is_some();
+        }
+        // (Two files' top-level `def`s are one set: neither comes first.)
+        let main = |c: ClassId| self.world.class(c).kind == ClassKind::Main;
+        // (Two active extensions' modules: no order; a body over an
+        // abstract declaration, a requirement and not an implementation,
+        // #522; two declarations, the first, either being no body.)
+        if self.extension_rivals(x.1, y.1, ext_src).is_some() {
+            return match (a.is_abstract, b.is_abstract) {
+                (false, true) => true,
+                (true, true) => x.0 < y.0,
+                _ => false,
+            };
+        }
+        if self.param_extension_tie(a, b, recv) {
+            return false;
+        }
+        a.owner != b.owner && !(main(a.owner) && main(b.owner)) && x.0 < y.0
+    }
+
+    /// `beats`' first two rules, which decide by the candidates
+    /// themselves and not by where they were found: `Some(true)` when
+    /// `x` is more specific than `y`, or as specific with a block rank
+    /// nearer the call's; `Some(false)` the other way round, and when
+    /// neither is as specific as the other; `None` when they are equal
+    /// on both.
+    fn outranks(
+        &self,
+        x: (usize, MethodId),
+        y: (usize, MethodId),
+        cands: &[(MethodId, HashMap<TypeParamId, Type>)],
+        block_arity: Option<usize>,
+    ) -> Option<bool> {
         let (a, b) = (self.world.method(x.1), self.world.method(y.1));
         let (sa, sb) = (&cands[x.0].1, &cands[y.0].1);
         let (ab, ba) = (
@@ -19902,10 +20030,10 @@ impl Checker {
             self.as_specific(b, sb, a, sa),
         );
         if ab != ba {
-            return ab;
+            return Some(ab);
         }
         if !ab {
-            return false;
+            return Some(false);
         }
         // The block's arity: the same as the call's first, then the
         // fewest above it (`{ "0" }` takes `(String)` over `(String,
@@ -19922,27 +20050,110 @@ impl Checker {
             }
         };
         match (rank(a), rank(b)) {
-            (Some(x), Some(y)) if x != y => return x < y,
-            (Some(_), None) => return true,
-            (None, Some(_)) => return false,
-            _ => {}
+            (Some(x), Some(y)) if x != y => Some(x < y),
+            (Some(_), None) => Some(true),
+            (None, Some(_)) => Some(false),
+            _ => None,
         }
-        if a.owner == b.owner && a.extension.is_some() != b.extension.is_some() {
-            return a.extension.is_some();
+    }
+
+    /// For two methods that tie on type parameter `recv` as R1 has it
+    /// (`param_extension_tie`): the suffix that names the bounds giving
+    /// them, `; \`A\`'s bounds \`Q[Int]\` and \`M\` put neither before
+    /// the other: call it on a value typed as one of them` (its narrowed
+    /// bounds after a class test).
+    fn param_tie_bounds(&self, recv: &Type, a: MethodId, b: MethodId) -> Option<String> {
+        let Type::Param(p) = recv else {
+            return None;
+        };
+        let (ma, mb) = (self.world.method(a), self.world.method(b));
+        if !self.param_extension_tie(ma, mb, recv) {
+            return None;
         }
-        // (Two files' top-level `def`s are one set: neither comes first.)
-        let main = |c: ClassId| self.world.class(c).kind == ClassKind::Main;
-        // (Two active extensions' modules: no order; a body over an
-        // abstract declaration, a requirement and not an implementation,
-        // #522; two declarations, the first, either being no body.)
-        if self.extension_rivals(x.1, y.1, ext_src).is_some() {
-            return match (a.is_abstract, b.is_abstract) {
-                (false, true) => true,
-                (true, true) => x.0 < y.0,
-                _ => false,
-            };
+        let bounds = self.world.param_instance_bounds(*p);
+        let through = |owner: ClassId| {
+            bounds
+                .iter()
+                .find(|t| matches!(t, Type::Class(c, _) if self.world.class_is_a(*c, owner)))
+        };
+        let (ba, bb) = (through(ma.owner)?, through(mb.owner)?);
+        let narrowed = if self.world.narrowed_params.contains_key(p) {
+            "narrowed "
+        } else {
+            ""
+        };
+        let who = self.name(&self.world.erase_narrowed(recv));
+        // (One bound giving both, a module including the two: its
+        // modules, which it does not order.)
+        if ba == bb {
+            return Some(format!(
+                "; `{who}`'s {narrowed}bound `{}` includes `{}` and `{}` and puts neither before the other: call it on a value typed as one of them",
+                self.name(ba),
+                self.world.class(ma.owner).name,
+                self.world.class(mb.owner).name
+            ));
         }
-        a.owner != b.owner && !(main(a.owner) && main(b.owner)) && x.0 < y.0
+        Some(format!(
+            "; `{who}`'s {narrowed}bounds `{}` and `{}` put neither before the other: call it on a value typed as one of them",
+            self.name(ba),
+            self.name(bb)
+        ))
+    }
+
+    /// Whether `a` and `b`, as specific as each other for a call on
+    /// `recv`, tie as R1 has it (decided 2026-12-16 on #1651): `recv` a
+    /// type parameter read as an instance (not `As(...)` a class
+    /// object), both methods of two extensions, and owners the lookup's
+    /// own order leaves unordered (`World::param_owner_order`: two
+    /// modules no class bound includes, neither including the other).
+    fn param_extension_tie(&self, a: &MethodInfo, b: &MethodInfo, recv: &Type) -> bool {
+        let Type::Param(p) = recv else {
+            return false;
+        };
+        !matches!(
+            self.world.class_object_reading(recv),
+            ClassObjectReading::As(_)
+        ) && a.extension.is_some()
+            && b.extension.is_some()
+            && a.extension != b.extension
+            && self.world.param_owner_order(*p, a.owner, b.owner).is_none()
+    }
+
+    /// Among `open` (candidates of one call on type parameter `recv`,
+    /// with their indexes), two that tie as R1 has it
+    /// (`param_extension_tie`) and are `equal` by the call's own rules,
+    /// unless a third `equal` to them comes before both in the lookup's
+    /// order (`World::param_owner_order`): every value runs that one (a
+    /// module bound that includes the two and defines the method
+    /// itself).
+    fn param_tied_pair(
+        &self,
+        open: &[(usize, MethodId)],
+        recv: &Type,
+        equal: impl Fn((usize, MethodId), (usize, MethodId)) -> bool,
+    ) -> Option<(MethodId, MethodId)> {
+        let Type::Param(p) = recv else {
+            return None;
+        };
+        for (i, x) in open.iter().enumerate() {
+            for y in &open[i + 1..] {
+                let (a, b) = (self.world.method(x.1), self.world.method(y.1));
+                if !equal(*x, *y) || !self.param_extension_tie(a, b, recv) {
+                    continue;
+                }
+                let first = |o: ClassId, t: ClassId| {
+                    self.world.param_owner_order(*p, o, t) == Some(std::cmp::Ordering::Less)
+                };
+                let before_both = open.iter().any(|z| {
+                    let c = self.world.method(z.1);
+                    first(c.owner, a.owner) && first(c.owner, b.owner) && equal(*z, *x)
+                });
+                if !before_both {
+                    return Some((x.1, y.1));
+                }
+            }
+        }
+        None
     }
 
     /// The modules of `recv`'s static order that an active scoped or
