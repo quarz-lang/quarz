@@ -2714,7 +2714,7 @@ impl<'ast> Declarer<'ast> {
             let info = &w.extensions[k as usize];
             k != ext
                 && between.contains(&info.target)
-                && w.extension_bounds_hold(info, &w.own_args(info.target))
+                && w.in_run_time_view(|| w.extension_bounds_hold(info, &w.own_args(info.target)))
         };
         // (For an appended `ext`: whether the walked part of `c`'s row,
         // the includes and the top-level extensions' modules, holds `m`

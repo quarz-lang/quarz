@@ -2245,20 +2245,24 @@ impl World {
         f: impl FnOnce(Resolved<'_>) -> R,
     ) -> R {
         match view {
-            View::Override => f(Resolved::Pairs(&self.override_resolution(id, args))),
+            View::Override => {
+                let pairs = self.in_run_time_view(|| self.override_resolution(id, args));
+                f(Resolved::Pairs(&pairs))
+            }
             // (Membership's order: the top-level extensions' modules in the
             // walk, the scoped ones' after it: `find_override` walks it.)
             // (At no arguments, the run-time table: the one walk that takes
             // a conditional extension's bound as met for the bare class,
             // `bounds_met_in_walk`.)
-            View::Runtime => f(Resolved::Sourced(&self.ordered_kept(
-                id,
-                args,
-                &self.all_conformance_extensions(),
-                false,
-                false,
-                args.is_empty(),
-            ))),
+            // (Its questions, a conditional extension's bounds among them,
+            // in the run-time view: `in_run_time_view`, #1873.)
+            View::Runtime => {
+                let exts = self.all_conformance_extensions();
+                let rows =
+                    |w: &Self| w.ordered_kept(id, args, &exts, false, false, args.is_empty());
+                let kept = self.in_run_time_view(|| rows(self));
+                f(Resolved::Sourced(&kept))
+            }
             // (The checker's order is the same with the extensions active
             // where it asks: a call resolves to what runs, `using` or not.)
             View::Static => f(Resolved::Sourced(&self.ordered_kept(
@@ -3407,7 +3411,8 @@ impl World {
                 None => return false,
             }
         };
-        !self.extension_bounds_hold(info, &args) && Self::bare_walk_assumes(&args)
+        !self.in_run_time_view(|| self.extension_bounds_hold(info, &args))
+            && Self::bare_walk_assumes(&args)
     }
 
     /// Whether a conditional extension (`extension Box[T <: Int]`) applies
@@ -3721,8 +3726,10 @@ impl World {
         // same walk as `own_ancestors`'.)
         let sources: Vec<Option<ExtensionId>> = match (&partial, instance) {
             (Some(_), true) => {
-                let walked =
-                    self.ordered_sources(id, &own, &self.all_conformance_extensions(), true, false);
+                // (In the run-time view, as `own_ancestors` asks it, #1873.)
+                let walked = self.in_run_time_view(|| {
+                    self.ordered_sources(id, &own, &self.all_conformance_extensions(), true, false)
+                });
                 // (The same walk as `order`'s: a misalignment would take
                 // another extension's bound.)
                 debug_assert!(
@@ -4457,6 +4464,20 @@ impl World {
         out.sort();
         out.dedup();
         out
+    }
+
+    /// `f` asked in the run-time view: with every extension active,
+    /// whatever is active where it is asked (#1873, decided 2026-12-16).
+    /// The run-time tables (`View::Runtime`'s membership, `View::Override`'s
+    /// order) and the declaration checks that speak for them judge a
+    /// conditional extension's bounds here, so that a bound met through
+    /// another extension's include (a scoped one's too) is met for the
+    /// table whoever asks first: the lowering after a cold check, a warm
+    /// run, an application lowering a library's class. The checks that
+    /// type a call where it is written stay in the static view
+    /// (`credit_conditional`, a call's requirement on a bare class).
+    pub fn in_run_time_view<R>(&self, f: impl FnOnce() -> R) -> R {
+        self.with_active(self.extensions.iter().map(|e| e.id).collect(), f)
     }
 
     /// `f` evaluated with `set` as the active extensions (`active_extensions`),
@@ -5524,8 +5545,11 @@ impl World {
             self.include_overrides_on(id, Side::Instance, Some(&mut out));
             self.include_overrides_on(id, Side::Class, Some(&mut out));
             let own = self.own_args(id);
-            let walked =
-                self.ordered_sources(id, &own, &self.all_conformance_extensions(), true, false);
+            // (The override view's walk, in the run-time view as
+            // `own_ancestors`' is, #1873.)
+            let walked = self.in_run_time_view(|| {
+                self.ordered_sources(id, &own, &self.all_conformance_extensions(), true, false)
+            });
             let ancs = self.own_ancestors(id);
             // (The same walk as `ancs`': a misalignment would take another
             // extension's bound.)
@@ -6000,7 +6024,9 @@ impl World {
                     .map(|t| t.subst(sigma))
                     .collect();
                 args.iter().any(|t| t.mentions_any_param())
-                    || self.extension_bounds_hold(&self.extensions[e as usize], &args)
+                    || self.in_run_time_view(|| {
+                        self.extension_bounds_hold(&self.extensions[e as usize], &args)
+                    })
             })
     }
 
@@ -8778,7 +8804,7 @@ impl World {
             let args = (self.ancestors(c, &self.own_args(c)).into_iter())
                 .find(|(k, _)| *k == e.target)
                 .map(|(_, a)| a)?;
-            if !self.extension_bounds_hold(e, &args) {
+            if !self.in_run_time_view(|| self.extension_bounds_hold(e, &args)) {
                 return None;
             }
         }

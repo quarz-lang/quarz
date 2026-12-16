@@ -160,7 +160,10 @@ fn check_row(d: &mut Declarer, c: ClassId, req: MethodId, by: MethodId) -> Verdi
                 Bound::None
             } else if targs.iter().any(|t| t.has_params()) {
                 Bound::Unknown
-            } else if d.world.extension_bounds_hold(&ext, &targs) {
+            } else if d
+                .world
+                .in_run_time_view(|| d.world.extension_bounds_hold(&ext, &targs))
+            {
                 Bound::Holds
             } else {
                 Bound::Fails

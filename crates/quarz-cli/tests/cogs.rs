@@ -788,6 +788,50 @@ fn a_negative_judgment_sees_a_dependency_cogs_extension() {
 /// checker's file id, not the span's unit number), so `check` leaves it to
 /// `run`, which lowers the whole program and reports it.
 #[test]
+fn a_library_conditional_extensions_bound_is_judged_with_every_include_1873() {
+    // #1873 (decided 2026-12-16, option 1): the run-time table judges a
+    // conditional extension's bound with every extension's include
+    // counted, whoever lowers the class. `AF < AG[Foo]`, the library's
+    // `extension AG[T <: Showy]; include M`, `Foo` a `Showy` through an
+    // extension of `Foo` in the library or in the application: an `AF` is
+    // an `M` for the application too (main: `false` when the application
+    // lowers it), run twice (cold, warm) and built. The other columns:
+    // fixtures/conditional_extension_runtime_view_1873.qz.
+    let head = "module Showy\n  def show -> String = \"showy\"\nend\nclass Foo\n  def initialize; end\nend\n";
+    let tail = "module M\n  def hi -> String = \"M#hi\"\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nclass AF < AG[Foo]\n  def initialize; end\n  def mv -> Foo = Foo.new\nend\nextension AG[T <: Showy]\n  include M\n  def hi -> String = \"ext#hi #{mv.show}\"\nend\npublic def isit(o: Object) -> Bool = o.is_a?(M)\n";
+    let ext_foo = "extension Foo\n  include Showy\nend\n";
+    let calls = "puts Lib.isit(Lib::AF.new), Lib.isit(Lib::Foo.new)\n";
+    for (label, lib, app) in [
+        (
+            "the library's extension",
+            format!("{head}{ext_foo}{tail}"),
+            calls.to_string(),
+        ),
+        (
+            "the application's extension",
+            format!("{head}{tail}"),
+            format!("extension Lib::Foo\n  include Lib::Showy\nend\n{calls}"),
+        ),
+    ] {
+        let w = World::new();
+        w.write("lib/Cog.toml", "[cog]\nname = \"lib\"\n");
+        w.write("lib/src/lib.qz", &lib);
+        w.commit("lib", Some("v0.1.0"));
+        let dep = format!("Lib = {{ git = \"{}\", tag = \"v0.1.0\" }}\n", w.url("lib"));
+        w.app(&dep, &app);
+        let expected = "true\nfalse\n";
+        for _ in 0..2 {
+            assert_eq!(w.ok("app", &["run"]), expected, "{label}");
+        }
+        w.ok("app", &["build", "-o", "app.bin"]);
+        let run = std::process::Command::new(w.path("app/app.bin"))
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&run.stdout), expected, "{label}");
+    }
+}
+
+#[test]
 fn a_builders_last_conversion_is_told_to_drain_in_an_application() {
     let w = World::new();
     w.write(

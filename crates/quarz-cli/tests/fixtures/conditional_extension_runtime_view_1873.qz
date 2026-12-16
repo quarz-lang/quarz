@@ -1,0 +1,75 @@
+# #1873 (decided 2026-12-16, option 1): the run-time table judges a
+# conditional extension's bounds with every extension's include counted,
+# whatever is active where it is asked, so one answer cold and warm (this
+# fixture runs twice under `cargo test`: the cache's first run, then the
+# warm one), on the VM and compiled. Expected output from the rule.
+# Cells: (a) a bound met through another conditional extension's include
+# (`Box[U <: Int]` a `Showy`), and its negative (`Box[String]`); (b) a
+# bound met through a scoped extension's include: a member at run time
+# everywhere, `using` or not, the checker typing it as `M` only under
+# the `using`; (c) a `case` over `Object` reading the row.
+# Skipped here (quarz-cli tests): another cog (`cogs.rs`), the REPL
+# (`repl.rs`).
+module Showy
+  def show -> String = "showy"
+end
+module M
+  abstract def k -> String
+end
+abstract class AG[T]
+  abstract def mv -> T
+end
+extension AG[T <: Showy]
+  include M
+  def k -> String = "ext#k #{mv.show}"
+end
+def isit(o: Object) -> Bool = o.is_a?(M)
+
+# (a) Through another conditional extension, and its negative.
+class Box[U]
+  @v: U
+  def initialize(@v: U); end
+  def v -> U = @v
+end
+extension Box[U <: Int]
+  include Showy
+  def show -> String = "box #{v + 1}"
+end
+class AB < AG[Box[Int]]
+  def initialize; end
+  def mv -> Box[Int] = Box.new(1)
+end
+class AS < AG[Box[String]]
+  def initialize; end
+  def mv -> Box[String] = Box.new("s")
+end
+def m(x: M) -> String = x.k
+puts "a #{m(AB.new)} #{isit(AB.new)} #{isit(AS.new)}"
+
+# (b) Through a scoped extension's include.
+class Foo
+  def initialize; end
+end
+module S
+  extension Foo
+    include Showy
+  end
+end
+class AF < AG[Foo]
+  def initialize; end
+  def mv -> Foo = Foo.new
+end
+def inside -> String
+  using S
+  "#{m(AF.new)} #{isit(AF.new)}"
+end
+puts "b #{isit(AF.new)} #{inside}"
+
+# (c) A `case` over `Object` reading the row.
+def g(x: Object) -> String
+  case x
+  in M then "m"
+  else "other"
+  end
+end
+puts "c #{g(AB.new)} #{g(AS.new)} #{g(AF.new)} #{g(Foo.new)}"

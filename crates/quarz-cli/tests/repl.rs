@@ -595,6 +595,36 @@ fn a_later_appended_extension_is_held_to_an_earlier_conditional_one_1864() {
     }
 }
 
+/// #1873 (decided 2026-12-16): the run-time table judges a conditional
+/// extension's bound with every extension's include counted, so an `AF <
+/// AG[Foo]` whose `Foo` is a `Showy` only through a scoped extension given
+/// in a later input is an `M` at run time, whichever input comes first
+/// and whether or not the later input uses the scope (main: `false`).
+#[test]
+fn a_later_scoped_include_meets_a_conditional_extensions_bound_at_run_time_1873() {
+    let head = [
+        "module Showy; def show -> String = \"showy\"; end",
+        "class Foo; def initialize; end; end",
+        "module M; def hi -> String = \"M#hi\"; end",
+        "abstract class AG[T]; abstract def mv -> T; end",
+    ];
+    let cond = "extension AG[T <: Showy]; include M; def hi -> String = \"ext#hi #{mv.show}\"; end";
+    let class = "class AF < AG[Foo]; def initialize; end; def mv -> Foo = Foo.new; end";
+    let scoped = "module S; extension Foo; include Showy; end; end";
+    for order in [
+        [cond, class, scoped],
+        [class, scoped, cond],
+        [scoped, cond, class],
+    ] {
+        let mut inputs = head.to_vec();
+        inputs.extend(order);
+        inputs.push("x: Object = AF.new");
+        inputs.push("x.is_a?(M)");
+        let (out, _) = values(&inputs);
+        assert_eq!(out[8], "=> true", "{order:?}: {out:?}");
+    }
+}
+
 /// A word over nothing entered at the prompt is refused, and one over a
 /// method the input's statement generates is accepted (#1257: an input
 /// flushes the kept "replaces nothing" errors after its statements ran).

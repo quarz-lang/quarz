@@ -2773,7 +2773,9 @@ impl Checker {
         });
         module_bound
             || targs.iter().any(|t| t.has_params())
-            || self.world.extension_bounds_hold(e, &targs)
+            || self
+                .world
+                .in_run_time_view(|| self.world.extension_bounds_hold(e, &targs))
     }
 
     /// What a call of class method `mid` on the class object `sid` runs:
