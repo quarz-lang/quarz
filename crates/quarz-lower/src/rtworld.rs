@@ -736,11 +736,13 @@ fn declared_rest(
 /// tables put to the walk, before `shake` (which prunes the tables and
 /// builds the rows again, with no `World` to compare with): each instance
 /// method of the class's row, a module's non-abstract one as
-/// `witness_rows_of` asks it, and for a module's abstract one the
-/// record's entry as `recorded_witness` resolves it (an extension's own
-/// method among them, #1870's candidates). A difference is an internal
-/// error: the adapters read something other than what the lowering
-/// ships. Run in debug builds and under `QUARZ_VERIFY`.
+/// `witness_rows_of` asks it (an extension's own method among the
+/// candidates, #1870). A module's abstract one needs no question of its
+/// own: `recorded_witness` asks the walk on the record's entry, a method
+/// whose owner is in the row (asserted here), so already a key. A
+/// difference is an internal error: the adapters read something other
+/// than what the lowering ships. Run in debug builds and under
+/// `QUARZ_VERIFY`.
 fn check_dispatch_walk(world: &World, rt: &RtWorld) {
     let method = |id: quarz_ir::MethodId| &rt.methods[id as usize];
     let shipped = quarz_ir::RtTables {
@@ -760,24 +762,33 @@ fn check_dispatch_walk(world: &World, rt: &RtWorld) {
                     continue;
                 }
                 // (A module's abstract method: the walk is asked for the
-                // record's entry, as `recorded_witness` resolves it; none,
-                // or an extension's or abstract one, is taken as is.)
-                let mid = if m.is_abstract && rt.in_witness_rows(&method, cid, key) {
-                    match rt.record_entry(&method, cid, key) {
-                        Some(w) if !method(w).is_extension && !method(w).is_abstract => w,
-                        _ => continue,
+                // record's entry, which `recorded_witness` resolves unless
+                // it is none, an extension's or an abstract one; its owner
+                // is in the row, so it is a key of this loop too.)
+                if m.is_abstract && rt.in_witness_rows(&method, cid, key) {
+                    let entry = rt.record_entry(&method, cid, key);
+                    if let Some(w) =
+                        entry.filter(|w| !method(*w).is_extension && !method(*w).is_abstract)
+                    {
+                        assert!(
+                            c.ancestors.contains(&method(w).owner),
+                            "internal error: the record's entry for `{}`'s `{}` is `{}` of `{}`, outside its row (#1890)",
+                            c.name,
+                            m.name,
+                            method(w).name,
+                            rt.class(method(w).owner).name,
+                        );
                     }
-                } else {
-                    key
-                };
-                let m = method(mid);
-                let a = quarz_ir::find_override_in(&shipped, cid, mid);
-                let b = declared.find_override(cid, mid);
+                    continue;
+                }
+                let a = quarz_ir::find_override_in(&shipped, cid, key);
+                let b = declared.find_override(cid, key);
                 assert!(
                     a == b,
-                    "internal error: dispatch's walk for `{}`'s `{}` gives {:?} over the shipped tables, {:?} over the world (#1890)",
+                    "internal error: dispatch's walk for `{}`'s `{}` of `{}` gives {:?} over the shipped tables, {:?} over the world (#1890)",
                     c.name,
                     m.name,
+                    rt.class(anc).name,
                     a.map(|x| method(x).name.clone() + " of " + &rt.class(method(x).owner).name),
                     b.map(|x| method(x).name.clone() + " of " + &rt.class(method(x).owner).name),
                 );
