@@ -10234,12 +10234,18 @@ impl Checker {
             let reported = self.diagnostics.len();
             let reported_tables = self.table_mark();
             let ambiguities = self.extension_ambiguities;
+            let own_pairs = self.own_pair_refusals;
             self.check_expr(&f.each, None);
             let failed = self.diagnostics[reported..]
                 .iter()
                 .any(|(_, d)| d.is_error());
-            // (An ambiguous `each`, #577: its error, not the fallback's.)
-            if !failed || self.extension_ambiguities > ambiguities {
+            // (An ambiguous `each`, #577, two extensions' own methods on
+            // one receiver or tied on a type parameter (#1879): its error,
+            // not the fallback's.)
+            if !failed
+                || self.extension_ambiguities > ambiguities
+                || self.own_pair_refusals > own_pairs
+            {
                 self.out.for_loops.insert(expr.id);
                 return self.world.nil();
             }
@@ -10249,7 +10255,41 @@ impl Checker {
             self.env = env;
         }
         self.out.for_loops.remove(&expr.id);
-        self.check_expr(&f.comprehension, expected)
+        if unused {
+            return self.check_expr(&f.comprehension, expected);
+        }
+        // Where the value is used, the comprehension; if it fails, whether
+        // `each` is ambiguous, whose error is then the one kept (#1879: an
+        // undefined `map` said nothing of the tie). The trial of `each` is
+        // undone otherwise.
+        let reported = self.diagnostics.len();
+        let t = self.check_expr(&f.comprehension, expected);
+        if !self.diagnostics[reported..]
+            .iter()
+            .any(|(_, d)| d.is_error())
+        {
+            return t;
+        }
+        let infer = self.infer.save();
+        let env = self.env.clone();
+        let after = self.diagnostics.len();
+        let tables = self.table_mark();
+        let ambiguities = self.extension_ambiguities;
+        let own_pairs = self.own_pair_refusals;
+        self.check_expr(&f.each, None);
+        if self.extension_ambiguities > ambiguities || self.own_pair_refusals > own_pairs {
+            // (`each`'s errors in place of the comprehension's, put back
+            // as a probe's are, `report_probe`.)
+            let each_errors = self.diagnostics[after..].to_vec();
+            self.truncate_diagnostics(reported);
+            self.diagnostics.extend(each_errors);
+            return Type::Nothing;
+        }
+        self.truncate_diagnostics(after);
+        self.discard_tables(tables);
+        self.infer.restore(infer);
+        self.env = env;
+        t
     }
 
     fn check_expr_inner(&mut self, expr: &Expr, expected: Option<&Type>) -> Type {

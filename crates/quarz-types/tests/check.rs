@@ -10901,6 +10901,48 @@ fn a_parameters_lookup_reads_every_bound_in_one_order() {
     ok(&format!("{pre}{mn}p R.new.to_s"));
 }
 
+#[test]
+fn a_for_over_an_ambiguous_each_reports_each() {
+    // #1879: a `for` over a receiver whose `each` the call cannot choose
+    // reports `each`'s ambiguity, as `v.each { ... }` written there does,
+    // where its value is not used and where it is (the comprehension's
+    // undefined `map` said nothing of it): two extensions tied on a type
+    // parameter (R1), and two scoped extensions of one class (#577).
+    let pre = "module M\nend\nmodule N\nend\nclass R\n  include M\n  include N\n  def initialize; end\nend\nextension M\n  def each(&b: (Int) -> Void)\n    b.call(1)\n  end\nend\nextension N\n  def each(&b: (Int) -> Void)\n    b.call(2)\n  end\nend\n";
+    let tied = "the call of `each` is ambiguous: the top-level extension of `M` and the top-level extension of `N`";
+    for body in [
+        "def f[A <: M & N](v: A)\n  for x in v\n    puts x\n  end\nend",
+        "def f[A <: M & N](v: A) -> Array[Int]\n  for x in v\n    x + 1\n  end\nend",
+    ] {
+        let errors = diagnostics(&format!("{pre}{body}"));
+        assert!(
+            errors.iter().any(|e| e.contains(tied)),
+            "{body}: {errors:?}"
+        );
+        assert!(
+            !errors.iter().any(|e| e.contains("`map`")),
+            "{body}: {errors:?}"
+        );
+    }
+    let scoped = "class C\n  def initialize; end\nend\nmodule S1\n  extension C\n    def each(&b: (Int) -> Void)\n      b.call(1)\n    end\n  end\nend\nmodule S2\n  extension C\n    def each(&b: (Int) -> Void)\n      b.call(2)\n    end\n  end\nend\nusing S1\nusing S2\n";
+    for body in [
+        "for x in C.new\n  puts x\nend",
+        "def f -> Array[Int]\n  for x in C.new\n    x + 1\n  end\nend",
+    ] {
+        let errors = diagnostics(&format!("{scoped}{body}"));
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("`each`") && e.contains("ambiguous")),
+            "{body}: {errors:?}"
+        );
+        assert!(
+            !errors.iter().any(|e| e.contains("`map`")),
+            "{body}: {errors:?}"
+        );
+    }
+}
+
 /// #1674: one rule for the three run-time tables, `entries_clash`, matrix
 /// `bare_call_tables`. Each shape is checked as a call's table (`v.tj`),
 /// an interpolation's `to_s` (`"#{v}"`) and `!`'s (`!v`), in both orders
