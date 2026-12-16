@@ -3440,9 +3440,32 @@ impl World {
             .filter(|&e| {
                 let info = &self.extensions[e as usize];
                 info.type_params.iter().any(|tp| !tp.bounds.is_empty())
-                    && self.walk_meets(info, &chain).is_some_and(|(_, met)| met)
+                    && self
+                        .walk_meets(info, &chain)
+                        .is_some_and(|(_, met)| met || self.bounded_param_is_variant(info))
             })
             .collect()
+    }
+
+    /// Whether a bounded type parameter of extension `info` stands at a
+    /// variant parameter of its target (`extension AG[T <: Int]` over
+    /// `abstract class AG[in T]`, or `out`):
+    /// `applied_conditional_extensions` then takes the extension as
+    /// applying to every class below its target, as main did for every
+    /// conditional extension. An approximation that accepts more,
+    /// approved by the maintainer (2026-12-16, on #1874): a class reaching
+    /// the target at an argument outside the bound (`AO < AG[Object]`)
+    /// keeps the extension's own methods as candidates, though its row
+    /// may lack the extension's module; #1874 decides the exact rule.
+    fn bounded_param_is_variant(&self, info: &ExtensionInfo) -> bool {
+        let params = &self.class(info.target).type_params;
+        (info.target_args.iter().enumerate()).any(|(i, arg)| {
+            params
+                .get(i)
+                .is_some_and(|p| p.variance != Variance::Invariant)
+                && (info.type_params.iter())
+                    .any(|tp| !tp.bounds.is_empty() && arg.mentions_param(tp.id))
+        })
     }
 
     /// Whether the run-time table makes class `c` a member of what
