@@ -1,0 +1,32 @@
+# #1884: an abstract declaration hides a module method by the order the
+# runtime dispatches by; accepted, VM and compiled: two orders that 
+# differ and hide nothing: `C`'s own `include M` below `AF`'s own `include 
+# N`, `M` also above through a conditional extension: `N#k` runs.
+# The refused cells: diagnostics.rs
+# `a_requirement_hidden_through_a_conditional_extension_1884`.
+module M
+  def k -> String = "M#k"
+end
+module N
+  def k -> String = "N#k"
+end
+abstract class P
+  abstract def k -> String
+end
+abstract class AG[T] < P
+end
+extension AG[T <: Int]
+  include M
+end
+abstract class AF < AG[Int]
+  include N
+  def initialize; end
+end
+class C < AF
+  include M
+  def initialize; end
+end
+def viap(x: P) -> String = x.k
+def viam(x: M) -> String = x.k
+def vian(x: N) -> String = x.k
+puts viap(C.new), viam(C.new), vian(C.new), C.new.k

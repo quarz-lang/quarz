@@ -1,0 +1,31 @@
+# #1884: an abstract declaration hides a module method by the order the
+# runtime dispatches by; accepted, VM and compiled: a generic `G[T] < 
+# AF2[T]` with its own `include X`, and `H[T]` with its own `k`; the row at 
+# no arguments assumes the conditional `M`: `G, X, AF2, AG, M`.
+# The refused cells: diagnostics.rs
+# `a_requirement_hidden_through_a_conditional_extension_1884`.
+module M
+  def k -> Object = "M#k"
+end
+module X
+  def k -> Object = "X#k"
+end
+abstract class AG[T]
+end
+extension AG[T <: Int]
+  include M
+end
+abstract class AF2[T] < AG[T]
+  def initialize; end
+  abstract def k -> Object
+end
+class G[T] < AF2[T]
+  include X
+  def initialize; end
+end
+class H[T] < AF2[T]
+  def initialize; end
+  def k -> Object = "G#k"
+end
+def viaaf(x: AF2[Int]) -> String = "#{x.k}"
+puts viaaf(G[Int].new), G[String].new.k, viaaf(H[Int].new), H[String].new.k

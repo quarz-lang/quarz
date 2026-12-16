@@ -5575,6 +5575,338 @@ fn a_requirement_hidden_by_re_abstraction() {
 }
 
 #[test]
+fn a_requirement_hidden_through_a_conditional_extension_1884() {
+    // #1884: whether an abstract declaration hides the module method a
+    // class's own include brings is judged in the order the runtime
+    // dispatches by (`runtime_ancestors`), not the static lookup. With `M`
+    // already above `AF` through `extension AG[T <: Int]; include M`, `C`'s
+    // `include M` is a no-op at run time and `AF`'s abstract `k` is found
+    // first (main accepted e9 and faulted: "abstract method `k` called on
+    // C"): refused with the text of `M` reaching the superclass by its own
+    // include (e6) or an unconditional extension (e7), which are
+    // unchanged; e8 adds a sibling `D` without the include, refused as on
+    // main; f2 (no include, `P`'s requirement) unchanged. The witness and
+    // its position are both the row's (`own_witness` in `View::Runtime`):
+    // a module the row reaches first, in front of `AF`, implements `k`
+    // (the fixtures `abstract_hides_conditional_module_*_1884`).
+    let hidden = "`C` must implement `k` (abstract in `AF`): the module `M`'s `k`, which comes after it, is hidden by the abstract declaration; define it in `C` or in a module it includes";
+    for (src, wants, count) in [
+        (
+            r##"module M
+  def k -> Object = "M#k"
+end
+abstract class AG[T]
+end
+extension AG[T <: Int]
+  include M
+end
+abstract class AF < AG[Int]
+  def initialize; end
+  abstract def k -> Object
+end
+class C < AF
+  include M
+  def initialize; end
+end
+def viaaf(x: AF) -> String = "#{x.k}"
+puts viaaf(C.new)
+"##,
+            vec![hidden],
+            1,
+        ),
+        (
+            r##"module M
+  def k -> Object = "M#k"
+end
+abstract class AG[T]
+end
+extension AG[T <: Int]
+  include M
+end
+abstract class AF < AG[Int]
+  def initialize; end
+  abstract def k -> Object
+end
+class C < AF
+  include M
+  def initialize; end
+end
+class D < AF
+  def initialize; end
+end
+def viaaf(x: AF) -> String = "#{x.k}"
+puts viaaf(C.new)
+"##,
+            vec![hidden, "`D` must implement `k` (abstract in `AF`)"],
+            2,
+        ),
+        (
+            r##"module M
+  def k -> Object = "M#k"
+end
+abstract class P
+end
+extension P
+  include M
+end
+abstract class AF < P
+  def initialize; end
+  abstract def k -> Object
+end
+class C < AF
+  include M
+  def initialize; end
+end
+def viaaf(x: AF) -> String = "#{x.k}"
+puts viaaf(C.new)
+"##,
+            vec![hidden],
+            1,
+        ),
+        (
+            r##"module M
+  def k -> String = "M#k"
+end
+abstract class P
+  abstract def k -> String
+end
+abstract class AG[T] < P
+end
+extension AG[T <: Int]
+  include M
+end
+abstract class AF < AG[Int]
+  def initialize; end
+end
+class C < AF
+  def initialize; end
+end
+class G[T] < AG[T]
+  def initialize; end
+end
+def viap(x: P) -> String = x.k
+puts viap(C.new)
+puts viap(G[Int].new)
+"##,
+            vec![
+                "`C` must implement `k` (abstract in `P`)",
+                "`G` must implement `k` (abstract in `P`)",
+            ],
+            2,
+        ),
+        // `M` reached through a module `C` includes (`M2`).
+        (
+            r##"module M
+  def k -> Object = "M#k"
+end
+module M2
+  include M
+end
+abstract class AG[T]
+end
+extension AG[T <: Int]
+  include M
+end
+abstract class AF < AG[Int]
+  def initialize; end
+  abstract def k -> Object
+end
+class C < AF
+  include M2
+  def initialize; end
+end
+def viaaf(x: AF) -> String = "#{x.k}"
+puts viaaf(C.new)
+"##,
+            vec![hidden],
+            1,
+        ),
+        // The include on an abstract class between (`B < AF`).
+        (
+            r##"module M
+  def k -> Object = "M#k"
+end
+abstract class AG[T]
+end
+extension AG[T <: Int]
+  include M
+end
+abstract class AF < AG[Int]
+  def initialize; end
+  abstract def k -> Object
+end
+abstract class B < AF
+  include M
+end
+class C < B
+  def initialize; end
+end
+class C2 < B
+  def initialize; end
+  override def k -> Object = "C2#k"
+end
+def viaaf(x: AF) -> String = "#{x.k}"
+puts viaaf(C.new), viaaf(C2.new)
+"##,
+            vec![hidden],
+            1,
+        ),
+        // Both `X` and `M` above `AF`: the module the row reaches first is named.
+        (
+            r##"module M
+  def k -> Object = "M#k"
+end
+module X
+  def k -> Object = "X#k"
+end
+abstract class AG[T]
+end
+extension AG[T <: Int]
+  include X
+  include M
+end
+abstract class AF < AG[Int]
+  def initialize; end
+  abstract def k -> Object
+end
+class C < AF
+  include M
+  include X
+  def initialize; end
+end
+def viaaf(x: AF) -> String = "#{x.k}"
+puts viaaf(C.new), C.new.k
+"##,
+            vec![hidden],
+            1,
+        ),
+    ] {
+        let out = common::diagnostics(src).join("\n");
+        for want in &wants {
+            assert!(out.contains(want), "{src}\n{out}");
+        }
+        assert_eq!(out.matches("error:").count(), count, "{src}\n{out}");
+    }
+    let out = common::diagnostics(
+        r##"module M
+  def k -> Object = "M#k"
+end
+abstract class P
+  include M
+end
+abstract class AF < P
+  def initialize; end
+  abstract def k -> Object
+end
+class C < AF
+  include M
+  def initialize; end
+end
+def viaaf(x: AF) -> String = "#{x.k}"
+puts viaaf(C.new)
+"##,
+    )
+    .join("\n");
+    assert!(out.contains(hidden), "{out}");
+    // A class #1838's check refuses for the include (b1), or one below
+    // such a class (b4), or one whose extension includes the module again
+    // (q9): that error alone, as on main, no "hidden" one beside it.
+    let out = common::diagnostics(
+        r##"module M
+  def k -> Object = "M#k"
+end
+abstract class AG[T]
+end
+extension AG[T <: Int]
+  include M
+end
+abstract class AF[T] < AG[T]
+  def initialize; end
+  abstract def k -> Object
+end
+class G[T] < AF[T]
+  include M
+  def initialize; end
+end
+def via(x: AF[String]) -> String = "#{x.k}"
+def viai(x: AF[Int]) -> String = "#{x.k}"
+puts via(G[String].new), viai(G[Int].new), G[Int].new.k, G[String].new.k
+"##,
+    )
+    .join("\n");
+    assert!(
+        out.contains("`G` already conforms to `M` through its own `include`"),
+        "{out}"
+    );
+    assert_eq!(out.matches("error:").count(), 1, "{out}");
+    let out = common::diagnostics(
+        r##"module M
+  def k -> Object = "M#k"
+end
+abstract class AG[T]
+end
+extension AG[T <: Int]
+  include M
+end
+
+abstract class AF[T] < AG[T]
+  def initialize; end
+  abstract def k -> Object
+end
+abstract class B[T] < AF[T]
+  include M
+end
+class G[T] < B[T]
+  def initialize; end
+end
+def via(x: AF[String]) -> String = "#{x.k}"
+def viai(x: AF[Int]) -> String = "#{x.k}"
+puts via(G[String].new), viai(G[Int].new)
+"##,
+    )
+    .join("\n");
+    assert!(
+        out.contains("`B` already conforms to `M` through its own `include`"),
+        "{out}"
+    );
+    assert_eq!(out.matches("error:").count(), 1, "{out}");
+    let out = common::diagnostics(
+        r##"module M
+  def k -> Object = "M#k"
+end
+abstract class AG[T]
+end
+
+extension AG[T <: Int]
+  include M
+end
+abstract class AF < AG[Int]
+  def initialize; end
+  abstract def k -> Object
+end
+module S
+  class C < AF
+    include M
+    def initialize; end
+  end
+  extension C
+    include M
+  end
+  def self.mk -> AF = C.new
+end
+def viaaf(x: AF) -> String = "#{x.k}"
+puts viaaf(S.mk)
+"##,
+    )
+    .join("\n");
+    assert!(
+        out.contains("`S::C` already includes `M` (through its own `include`)"),
+        "{out}"
+    );
+    assert_eq!(out.matches("error:").count(), 1, "{out}");
+}
+
+#[test]
 fn an_include_pair_is_checked_in_each_classs_frame() {
     // #688 (the user's decision of 2026-11-14): the frame check of an
     // include pair is made for each class, never stood for by another

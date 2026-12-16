@@ -3034,7 +3034,7 @@ impl World {
     /// module, or of an abstract superclass) for class `c`'s own conformance
     /// to its owner (the witness
     /// record's rule 3, which the declarer records, #536 step 3): the first
-    /// method in `c`'s dispatch by name (`View::Lookup`) that the override
+    /// method in `view`'s order of `c` that the override
     /// table pairs with `r` (`overrides`, or `c`'s own include pairs,
     /// `include_overrides_of`), or that takes `r`'s calls by type (a
     /// method's own type parameters standing for `r`'s), its result
@@ -3042,9 +3042,21 @@ impl World {
     /// (a concrete method further up: `B2#m` for `C2 < B2; include
     /// M2[Int]`). None: nothing implements it (a method taking the calls
     /// by arity only is no witness, the decision of 2026-11-14 on #536).
-    pub fn own_witness(&self, c: ClassId, r: MethodId) -> Option<MethodId> {
+    /// `view` is the order walked: the dispatch by name (`View::Lookup`,
+    /// at the class's own arguments) for the record; or the row dispatch
+    /// takes at run time (`View::Runtime` at no arguments, the one
+    /// `runtime_ancestors` ships, a conditional extension's bound assumed
+    /// for the bare class) for whether an abstract declaration hides the
+    /// implementation (#1884). The pairing (`overrides`, the include
+    /// pairs) is asked as it is whichever order is walked.
+    pub fn own_witness(&self, c: ClassId, r: MethodId, view: View) -> Option<MethodId> {
         let m = self.method(r).owner;
-        let lookup = self.resolution(c, &self.own_args(c), View::Lookup);
+        let args = if view == View::Runtime {
+            Vec::new()
+        } else {
+            self.own_args(c)
+        };
+        let lookup = self.resolution(c, &args, view);
         let margs = lookup
             .iter()
             .find(|(k, _)| *k == m)
