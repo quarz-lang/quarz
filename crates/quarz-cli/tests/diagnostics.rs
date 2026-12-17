@@ -6073,6 +6073,177 @@ puts S.go(S.mk)
     assert_eq!(out.matches("error:").count(), 1, "{out}");
 }
 
+/// A concrete class implements every abstract class method an abstract
+/// superclass leaves to it (#1898): implemented exactly when what a call
+/// on the class object runs (`class_method_target`, the run time's own
+/// answer) is a method, as on the instance side (#1890). Refused, with
+/// the plain text (each faulted on main): nothing implements it; an
+/// overload beside the requirement (#1892's rule); re-abstraction over a
+/// superclass's class method (#687's); a scoped extension's module, which
+/// the walk does not take. Refused by rule A, as on the instance side
+/// (`taken_extension`): an extension's own class method, of the class
+/// (faulted on main), of the class beside a class between's (one program,
+/// two answers on main), or of the abstract class (ran on main).
+/// Accepted: the class's own, a module it includes, a class in between,
+/// and an unconditional extension's module the walk takes.
+#[test]
+fn an_abstract_class_method_is_required_of_a_concrete_subclass_1898() {
+    for (src, want) in [
+        (
+            r##"abstract class A
+  def initialize; end
+  abstract def self.f(x: Int) -> String
+end
+class B < A
+end
+def via(t: Type[A]) -> String = t.f(1)
+puts via(B)
+"##,
+            "`B` must implement `self.f` (abstract in `A`)",
+        ),
+        (
+            r##"abstract class A
+  def initialize; end
+  abstract def self.f(x: Int) -> String
+  def self.f(x: Object) -> String = "A.f(Object)"
+end
+class B < A
+end
+def via(t: Type[A]) -> String = t.f(1)
+puts via(B)
+"##,
+            "`B` must implement `self.f` (abstract in `A`)",
+        ),
+        (
+            r##"class Base
+  def initialize; end
+  def self.tag -> String = "Base.tag"
+end
+abstract class AF < Base
+  override abstract def self.tag -> String
+end
+class C < AF
+end
+def via(t: Type[AF]) -> String = t.tag
+puts via(C)
+"##,
+            "`C` must implement `self.tag` (abstract in `AF`)",
+        ),
+        (
+            r##"abstract class AF
+  def initialize; end
+  abstract def self.tag -> String
+end
+class C < AF
+end
+extension C
+  def self.tag -> String = "ext C.tag"
+end
+def via(t: Type[AF]) -> String = t.tag
+puts via(C)
+"##,
+            "`C` has `AF.tag` from its superclass `AF`, so it is implemented in `C` (its own class methods, includes or superclasses), not by a top-level `extension C`'s class method",
+        ),
+        (
+            r##"abstract class AF
+  def initialize; end
+  abstract def self.tag -> String
+end
+class C < AF
+  def initialize; end
+end
+module M
+  def self.tag -> String = "M.tag"
+end
+module S
+  extension C
+    include M
+  end
+end
+using S
+def via(t: Type[AF]) -> String = t.tag
+puts via(C)
+"##,
+            "`C` must implement `self.tag` (abstract in `AF`)",
+        ),
+        (r##"abstract class A
+  def initialize; end
+  abstract def self.tag -> String
+end
+class Mid < A
+  def self.tag -> String = "Mid.tag"
+end
+class C < Mid
+end
+extension C
+  def self.tag -> String = "ext C.tag"
+end
+def via(t: Type[A]) -> String = t.tag
+def g[T <: A](t: Type[T]) -> String = t.tag
+puts C.tag, via(C), g(C)
+"##, "`C` has `A.tag` from its superclass `A`, so it is implemented in `C` (its own class methods, includes or superclasses), not by a top-level `extension C`'s class method"),
+        (r##"module M
+  def self.f(x: Int) -> String = "M.f"
+end
+abstract class A
+  def initialize; end
+  abstract def self.f(x: Int) -> String
+end
+extension A
+  def self.f(x: Int) -> String = "ext A.f"
+end
+class B < A
+end
+puts B.f(1)
+"##, "`B` has `A.f` from its superclass `A`, so it is implemented in `B` (its own class methods, includes or superclasses), not by a top-level `extension A`'s class method"),
+    ] {
+        let out = common::diagnostics(src).join("\n");
+        assert!(out.contains(want), "{src}\n{out}");
+        assert_eq!(out.matches("error:").count(), 1, "{src}\n{out}");
+    }
+    for src in [
+        r##"module M
+  def self.tag -> String = "M.tag"
+end
+abstract class AF
+  def initialize; end
+  abstract def self.tag -> String
+end
+class C < AF
+  def self.tag -> String = "C.tag"
+end
+class D < AF
+  include M
+end
+abstract class Mid < AF
+  def self.tag -> String = "Mid.tag"
+end
+class E < Mid
+end
+def via(t: Type[AF]) -> String = t.tag
+puts via(C), via(D), via(E)
+"##,
+        r##"module M
+  def self.tag -> String = "M.tag"
+end
+abstract class AF
+  def initialize; end
+  abstract def self.tag -> String
+end
+class C < AF
+end
+extension C
+  include M
+end
+def via(t: Type[AF]) -> String = t.tag
+puts via(C)
+"##,
+    ] {
+        let out = common::diagnostics(src).join("\n");
+        assert!(!out.contains("error:"), "{src}\n{out}");
+    }
+}
+
 /// #1890, #1892: an abstract class's requirement is implemented exactly
 /// when dispatch's walk (`find_override_in`) finds a method for it, the
 /// one the run time calls. A module in front that a class's own include
@@ -6082,6 +6253,7 @@ puts S.go(S.mk)
 /// call through `AF` and without one (d7); an overload taking the calls
 /// by type (#1892; main faulted alike). The texts name what the reader
 /// can act on: the extension, or the override to write.
+
 #[test]
 fn a_requirement_is_implemented_by_what_dispatch_runs_1890() {
     let module_text = "`C` must implement `k` (abstract in `AF`): `M#k` does not take its place, since `C` is a `M` through a top-level `extension AG`, whose `include` takes no part in dynamic dispatch; define `k` in `C`";

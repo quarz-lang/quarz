@@ -7280,6 +7280,89 @@ impl<'ast> Declarer<'ast> {
                     }
                 }
             }
+            // A concrete class implements every abstract class method an
+            // abstract superclass leaves to it (#1898): implemented exactly
+            // when what a call on the class object runs
+            // (`class_method_target`, the answer the run time ships in
+            // `class_override_rows`) is a method other than the
+            // requirement, as on the instance side (#1890). The two cannot
+            // differ: the class object's order (`class_dispatch_order`) is
+            // `View::Lookup`'s, which no active extension changes, and only
+            // the top-level unconditional extensions' modules, global at
+            // run time, are in it. Whether the method found takes the
+            // requirement's calls by type is the override checks' (an
+            // override of it is one: `check_override_returns` and the
+            // others, through `report_override_fault`).
+            let mut missing_in_class: Vec<(String, ClassId)> = Vec::new();
+            let mut super_by_extension: Vec<(String, ClassId, String)> = Vec::new();
+            if !class.is_abstract {
+                for anc in self.world.superclass_chain(id) {
+                    let a = self.world.class(anc);
+                    if a.kind == ClassKind::Module || !a.is_abstract {
+                        continue;
+                    }
+                    for &abs in a.singleton_methods.values().flatten() {
+                        let m = self.world.method(abs);
+                        if m.owner != anc || !m.is_abstract {
+                            continue;
+                        }
+                        let runs =
+                            self.world
+                                .class_method_target(&|k| self.world.overrides(k), id, abs);
+                        let found = !self.world.method(runs).is_abstract;
+                        // Rule A, as on the instance side and the module
+                        // arm above (`taken_extension`): an active
+                        // extension's class method of the shape on an
+                        // ancestor before what runs (or anywhere, where
+                        // nothing does) implements nothing. (What runs is
+                        // never an extension's method here: for a class's
+                        // own class method `class_method_target` walks the
+                        // class object's dispatch order, classes and
+                        // modules; an extension's witness answers only for
+                        // a module's method. Kept as the module arm has it.)
+                        let before =
+                            (found && self.world.method(runs).extension.is_none()).then_some(runs);
+                        let rule_a = if found && before.is_none() {
+                            None
+                        } else {
+                            self.taken_extension(&dispatch, abs, before)
+                        };
+                        if let Some(e) = rule_a {
+                            super_by_extension.push((
+                                m.name.clone(),
+                                anc,
+                                self.world.extension_label(e),
+                            ));
+                        } else if !found {
+                            missing_in_class.push((m.name.clone(), anc));
+                        }
+                    }
+                }
+            }
+            super_by_extension.sort();
+            super_by_extension.dedup();
+            for (name, owner, ext) in super_by_extension {
+                let owner = self.world.class(owner).name.clone();
+                self.error(
+                    format!(
+                        "`{}` has `{owner}.{name}` from its superclass `{owner}`, so it is implemented in `{}` (its own class methods, includes or superclasses), not by {ext}'s class method",
+                        class.name, class.name
+                    ),
+                    class.span,
+                );
+            }
+            missing_in_class.sort();
+            missing_in_class.dedup();
+            for (name, owner) in missing_in_class {
+                self.error(
+                    format!(
+                        "`{}` must implement `self.{name}` (abstract in `{}`)",
+                        class.name,
+                        self.world.class(owner).name
+                    ),
+                    class.span,
+                );
+            }
             missing.sort();
             missing.dedup();
             for (name, owner) in missing {
