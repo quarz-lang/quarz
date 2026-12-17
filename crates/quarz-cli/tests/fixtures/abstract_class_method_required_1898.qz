@@ -1,0 +1,34 @@
+# #1898: a concrete class implements every abstract class method an
+# abstract superclass leaves to it, exactly when what a call on the class
+# object runs (`class_method_target`) is a method. The accepted cells,
+# each called through the abstract class's `Type` (VM and compiled): the
+# class's own; a module it includes; a class in between; a module an
+# unconditional extension of the class includes (the walk takes it;
+# rule A on the class side is #1898's open variant). The refused cells:
+# diagnostics `an_abstract_class_method_is_required_of_a_concrete_subclass_1898`.
+module M
+  def self.tag -> String = "M.tag"
+end
+abstract class AF
+  def initialize; end
+  abstract def self.tag -> String
+end
+class C < AF
+  def self.tag -> String = "C.tag"
+end
+class D < AF
+  include M
+end
+abstract class Mid < AF
+  def self.tag -> String = "Mid.tag"
+end
+class E < Mid
+end
+class X < AF
+end
+extension X
+  include M
+end
+def via(t: Type[AF]) -> String = t.tag
+puts via(C), via(D), via(E), via(X)
+puts C.tag, D.tag, E.tag, X.tag

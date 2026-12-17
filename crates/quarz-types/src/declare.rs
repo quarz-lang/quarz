@@ -7280,6 +7280,45 @@ impl<'ast> Declarer<'ast> {
                     }
                 }
             }
+            // A concrete class implements every abstract class method an
+            // abstract superclass leaves to it (#1898): implemented exactly
+            // when what a call on the class object runs
+            // (`class_method_target`, the answer the run time ships in
+            // `class_override_rows`) is a method other than the
+            // requirement, as on the instance side (#1890).
+            let mut missing_in_class: Vec<(String, ClassId)> = Vec::new();
+            if !class.is_abstract {
+                for anc in self.world.superclass_chain(id) {
+                    let a = self.world.class(anc);
+                    if a.kind == ClassKind::Module || !a.is_abstract {
+                        continue;
+                    }
+                    for &abs in a.singleton_methods.values().flatten() {
+                        let m = self.world.method(abs);
+                        if m.owner != anc || !m.is_abstract {
+                            continue;
+                        }
+                        let runs =
+                            self.world
+                                .class_method_target(&|k| self.world.overrides(k), id, abs);
+                        if self.world.method(runs).is_abstract {
+                            missing_in_class.push((m.name.clone(), anc));
+                        }
+                    }
+                }
+            }
+            missing_in_class.sort();
+            missing_in_class.dedup();
+            for (name, owner) in missing_in_class {
+                self.error(
+                    format!(
+                        "`{}` must implement `self.{name}` (abstract in `{}`)",
+                        class.name,
+                        self.world.class(owner).name
+                    ),
+                    class.span,
+                );
+            }
             missing.sort();
             missing.dedup();
             for (name, owner) in missing {
