@@ -2890,6 +2890,57 @@ end
 /// stand for every value of the class at run time. An unconditional
 /// re-include stays (#517, the test above), and a conditional extension
 /// that is the only source is the fixture `inherited_conditional_witness`.
+/// An `include` in an extension whose type parameters have bounds is not
+/// supported in 0.1.0 and refused outside the prelude (#1899), with the
+/// tests' switch off (`QUARZ_UNSUPPORTED_BOUNDED_INCLUDE`, on for every
+/// other test): once per extension, at its first include, top-level and
+/// scoped alike, and where the class's own parameter has the bound already
+/// (#1897's shape). A bounded extension's methods, an unbounded
+/// extension's includes, and the prelude's own bounded include stay.
+#[test]
+fn a_bounded_extensions_include_is_refused_outside_the_prelude_1899() {
+    let text = |ext: &str, m: &str| {
+        format!("`{ext}` cannot include `{m}`: an `include` in an extension whose type parameters have bounds is not supported yet (#1899); the extension may define methods, and an extension without bounds may include modules")
+    };
+    let off = |src: &str| {
+        quarz_types::with_bounded_include(false, || common::diagnostics(src)).join("\n")
+    };
+    let head =
+        "module M\n  def hi -> String = \"hi\"\nend\nmodule N\n  def ho -> String = \"ho\"\nend\n";
+    for (label, src, at, ext) in [
+        (
+            "top-level, two includes, one error",
+            format!("{head}class G[T]\nend\nextension G[T <: Int]\n  include M\n  include Comparable[G[T]]\nend\nputs 1\n"),
+            "10:11",
+            "extension G[T <: Int]",
+        ),
+        (
+            "scoped",
+            format!("{head}class G[T, U]\nend\nmodule S\n  extension G[T <: Int, U]\n    include N\n  end\nend\nputs 1\n"),
+            "11:13",
+            "extension G[T <: Int, U]",
+        ),
+        (
+            "the class's own bound written again",
+            format!("{head}class Box[T <: Int]\nend\nextension Box[T <: Int]\n  include M\nend\nputs 1\n"),
+            "10:11",
+            "extension Box[T <: Int]",
+        ),
+    ] {
+        let out = off(&src);
+        let m = if label == "scoped" { "N" } else { "M" };
+        assert!(out.contains(&format!("test:{at}: error: {}", text(ext, m))), "{label}\n{out}");
+        assert_eq!(out.matches("error:").count(), 1, "{label}\n{out}");
+    }
+    // Accepted with the switch off: a bounded extension's own methods, an
+    // unbounded extension's include over a bounded class (its methods see
+    // the class's bound through the module's parameter), and the prelude's
+    // `extension Array[T <: Comparable[T]]; include Comparable[Array[T]]`.
+    let src = format!("{head}module Num[U]\n  abstract def get -> U\nend\nclass Box[T <: Int]\n  @v: T\n  def initialize(@v: T); end\n  def get -> T = @v\nend\nextension Box[T]\n  include Num[T]\n  include M\nend\nextension Box[T <: Int]\n  def plus1 -> Int = get + 1\nend\ndef s[U <: Int](x: Num[U]) -> Int = x.get + 1\nputs s(Box.new(3)), Box.new(1).plus1, Box.new(1).hi, [[2], [1]].sort.to_s, [[1]] <= [[2]]\n");
+    let out = off(&src);
+    assert!(!out.contains("error:"), "{out}");
+}
+
 #[test]
 fn a_conditional_extension_cannot_reinclude_an_inherited_conformance() {
     let out = common::diagnostics(

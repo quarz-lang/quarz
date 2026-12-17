@@ -290,6 +290,7 @@ impl<'ast> Declarer<'ast> {
     /// looked up again only when the world is empty.
     pub fn with_world(mut world: World) -> Declarer<'ast> {
         world.freeze_ancestors(false);
+        world.unsupported_bounded_include = crate::bounded_include_allowed();
         let builtins_resolved = !world.classes.is_empty();
         Declarer {
             builtins_resolved,
@@ -8505,6 +8506,7 @@ impl<'ast> Declarer<'ast> {
         scope.self_type = Some(Type::Class(tid, targs.clone()));
         self.world.extensions[e.id as usize].target = tid;
         self.world.extensions[e.id as usize].target_args = targs;
+        let mut refused_include = false;
         for expr in &e.def.body {
             if let ExprKind::Mixin {
                 kind: MixinKind::Include,
@@ -8526,6 +8528,39 @@ impl<'ast> Declarer<'ast> {
                                 );
                                 continue;
                             }
+                        }
+                        // An extension whose type parameters have bounds
+                        // cannot include, outside the prelude (#1899, the
+                        // maintainer's decision of 2026-12-17: not supported
+                        // in 0.1.0). Syntactic: a bound written on the
+                        // extension's parameter, whether or not the class's
+                        // own parameter has it already. `always_active` is
+                        // set exactly while the prelude's file is declared
+                        // (`collect_prelude`), so it tells the prelude's own
+                        // extension apart by its file. Said once for the
+                        // extension, at its first include; none of its
+                        // includes is kept, so no later check speaks of
+                        // them.
+                        let info = &self.world.extensions[e.id as usize];
+                        if info.is_conditional()
+                            && !info.always_active
+                            && !self.world.unsupported_bounded_include
+                        {
+                            if !refused_include {
+                                refused_include = true;
+                                let written = self.extension_written(e.id);
+                                let module = match &ty {
+                                    Type::Class(m, _) => self.world.class(*m).name.clone(),
+                                    other => self.world.type_name(other),
+                                };
+                                self.error(
+                                    format!(
+                                        "`{written}` cannot include `{module}`: an `include` in an extension whose type parameters have bounds is not supported yet (#1899); the extension may define methods, and an extension without bounds may include modules"
+                                    ),
+                                    t.span,
+                                );
+                            }
+                            continue;
                         }
                         // An extension of a module cannot include (rule B,
                         // the user's decision of 2026-11-13): refused here,
@@ -8561,6 +8596,30 @@ impl<'ast> Declarer<'ast> {
                     }
                 }
             }
+        }
+    }
+
+    /// `extension Target[T <: B, U]` as written: the target's name, and
+    /// the extension's parameters with their bounds, for a message.
+    fn extension_written(&self, id: ExtensionId) -> String {
+        let info = &self.world.extensions[id as usize];
+        let params: Vec<String> = (info.type_params.iter())
+            .map(|tp| {
+                let name = self.world.type_param_name(tp.id);
+                if tp.bounds.is_empty() {
+                    name
+                } else {
+                    let bounds: Vec<String> =
+                        tp.bounds.iter().map(|b| self.world.type_name(b)).collect();
+                    format!("{name} <: {}", bounds.join(" & "))
+                }
+            })
+            .collect();
+        let target = self.world.class(info.target).name.clone();
+        if params.is_empty() {
+            format!("extension {target}")
+        } else {
+            format!("extension {target}[{}]", params.join(", "))
         }
     }
 

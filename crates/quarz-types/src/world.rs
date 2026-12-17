@@ -844,6 +844,15 @@ pub enum IncludeSite {
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct World {
+    /// Whether an `include` in an extension whose type parameters have
+    /// bounds is accepted outside the prelude (#1899): only where the
+    /// tests turn on the unsupported form (`crate::bounded_include_allowed`).
+    /// Set by `Declarer::with_world` on every world it declares into,
+    /// never kept: not in the file cache nor the prelude's snapshot, so a
+    /// world declared with it on is never read back with it off (the
+    /// cache's key holds it, `cache::key`).
+    #[serde(skip)]
+    pub unsupported_bounded_include: bool,
     /// Every (class, requirement, answer) the abstract-method check took
     /// from dispatch's walk (`Declarer::check_conformance_of`, #1890), for
     /// the lowering's oracle to ask again of the finished tables

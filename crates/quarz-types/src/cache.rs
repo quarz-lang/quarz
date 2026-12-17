@@ -385,11 +385,18 @@ fn path(key: u64) -> Option<PathBuf> {
     Some(dir()?.join("checks").join(format!("{key:016x}.bin")))
 }
 
-/// The key of a file's checks: the build, the file's syntax, and every
-/// file's interface in this program.
+/// The key of a file's checks: the build, the file's syntax, every
+/// file's interface in this program, and whether #1899's unsupported form
+/// is accepted (`bounded_include_allowed`), so that checks made with it
+/// on are never read back with it off.
 pub fn key(program: &quarz_syntax::ast::Program, interfaces: u64) -> Option<u64> {
     let build = build()?;
-    Some(hash(&(build, program, interfaces)))
+    Some(hash(&(
+        build,
+        program,
+        interfaces,
+        crate::bounded_include_allowed(),
+    )))
 }
 
 /// How many files' checks `load` found (hits) and did not (misses) in

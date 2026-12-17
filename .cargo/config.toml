@@ -16,6 +16,13 @@ QUARZ_VERIFY = "moves"
 # compared with the tables built from nothing after every round (#717,
 # crates/quarz-lower/src/kept.rs): a difference is an internal error.
 QUARZ_VERIFY_STATIC_TABLES = "1"
+# An `include` in an extension whose type parameters have bounds is not
+# supported in 0.1.0 and refused outside the prelude (#1899); the tests keep
+# its machinery working with this switch, which `cargo run` gets too (a
+# program using the form runs under `cargo run` but is refused by an
+# installed `quarz`). Not a feature, and not documented. The refusal's own
+# tests set it to 0.
+QUARZ_UNSUPPORTED_BOUNDED_INCLUDE = "1"
 # clang compiles the tests' programs at -O0 (the default, and what users
 # get, is 2): the tests compile a few hundred programs and the optimizer
 # was most of their time. CI sets 2, so a bug only the optimizer shows is

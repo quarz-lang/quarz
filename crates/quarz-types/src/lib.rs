@@ -37,6 +37,37 @@ pub use load::{
 pub use types::*;
 pub use world::*;
 
+thread_local! {
+    /// This thread's choice of `bounded_include_allowed`, when made
+    /// (`with_bounded_include`).
+    static BOUNDED_INCLUDE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Whether the unsupported form of #1899 (an `include` in an extension
+/// whose type parameters have bounds, outside the prelude) is accepted:
+/// this thread's choice (`with_bounded_include`), else
+/// `QUARZ_UNSUPPORTED_BOUNDED_INCLUDE` set to exactly `1`, read once per
+/// process. For the tests, which keep the machinery working
+/// (`.cargo/config.toml`); not a feature, and not documented.
+pub fn bounded_include_allowed() -> bool {
+    static FROM_ENV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    BOUNDED_INCLUDE.with(|c| c.get()).unwrap_or_else(|| {
+        *FROM_ENV.get_or_init(|| {
+            std::env::var_os("QUARZ_UNSUPPORTED_BOUNDED_INCLUDE").is_some_and(|v| v == "1")
+        })
+    })
+}
+
+/// Run `f` with `bounded_include_allowed` answering `on` on this thread:
+/// for an in-process test, which shares its process (and its
+/// environment) with tests running in parallel.
+pub fn with_bounded_include<R>(on: bool, f: impl FnOnce() -> R) -> R {
+    let before = BOUNDED_INCLUDE.with(|c| c.replace(Some(on)));
+    let out = f();
+    BOUNDED_INCLUDE.with(|c| c.set(before));
+    out
+}
+
 /// The source of the standard prelude, embedded at build time.
 pub const PRELUDE_SOURCE: &str = include_str!("../../../std/prelude.qz");
 
