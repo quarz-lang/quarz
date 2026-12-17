@@ -426,8 +426,8 @@ impl Repl {
     }
 
     fn render(&self, diags: &[FileDiagnostic], input: &SourceFile) -> Vec<String> {
-        // (A place in file 1 outside this input is in an earlier one: its
-        // own text, as `EARLIER - k` for `inputs[k]`, #1905.)
+        // (A note's place in file 1 outside this input is in an earlier
+        // one: its own text, as `EARLIER - k` for `inputs[k]`, #1905.)
         const EARLIER: u32 = u32::MAX;
         let within = |f: &SourceFile, span: Span| {
             span.start >= f.base && span.start <= f.base + f.text.len() as u32
@@ -461,8 +461,10 @@ impl Repl {
                 for n in &mut d.notes {
                     n.file = place(n.file, n.span);
                 }
-                let at = place(*index, d.span);
-                d.render_with(file_at(at).unwrap_or(input), &file_at)
+                // (The diagnostic itself stays on the input it refuses: one
+                // about an earlier input's declaration is shown at this
+                // input's start, #552's test.)
+                d.render_with(file_at(*index).unwrap_or(input), &file_at)
             })
             .collect()
     }
