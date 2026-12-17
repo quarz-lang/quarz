@@ -7285,8 +7285,16 @@ impl<'ast> Declarer<'ast> {
             // when what a call on the class object runs
             // (`class_method_target`, the answer the run time ships in
             // `class_override_rows`) is a method other than the
-            // requirement, as on the instance side (#1890).
+            // requirement, as on the instance side (#1890). The two cannot
+            // differ: the class object's order (`class_dispatch_order`) is
+            // `View::Lookup`'s, which no active extension changes, and only
+            // the top-level unconditional extensions' modules, global at
+            // run time, are in it. Whether the method found takes the
+            // requirement's calls by type is the override checks' (an
+            // override of it is one: `check_override_returns` and the
+            // others, through `report_override_fault`).
             let mut missing_in_class: Vec<(String, ClassId)> = Vec::new();
+            let mut super_by_extension: Vec<(String, ClassId, String)> = Vec::new();
             if !class.is_abstract {
                 for anc in self.world.superclass_chain(id) {
                     let a = self.world.class(anc);
@@ -7301,11 +7309,42 @@ impl<'ast> Declarer<'ast> {
                         let runs =
                             self.world
                                 .class_method_target(&|k| self.world.overrides(k), id, abs);
-                        if self.world.method(runs).is_abstract {
+                        let found = !self.world.method(runs).is_abstract;
+                        // Rule A, as on the instance side and the module
+                        // arm above (`taken_extension`): an active
+                        // extension's class method of the shape on an
+                        // ancestor before what runs (or anywhere, where
+                        // nothing does) implements nothing.
+                        let before =
+                            (found && self.world.method(runs).extension.is_none()).then_some(runs);
+                        let rule_a = if found && before.is_none() {
+                            None
+                        } else {
+                            self.taken_extension(&dispatch, abs, before)
+                        };
+                        if let Some(e) = rule_a {
+                            super_by_extension.push((
+                                m.name.clone(),
+                                anc,
+                                self.world.extension_label(e),
+                            ));
+                        } else if !found {
                             missing_in_class.push((m.name.clone(), anc));
                         }
                     }
                 }
+            }
+            super_by_extension.sort();
+            super_by_extension.dedup();
+            for (name, owner, ext) in super_by_extension {
+                let owner = self.world.class(owner).name.clone();
+                self.error(
+                    format!(
+                        "`{}` has `{owner}.{name}` from its superclass `{owner}`, so it is implemented in `{}` (its own class methods, includes or superclasses), not by {ext}'s class method",
+                        class.name, class.name
+                    ),
+                    class.span,
+                );
             }
             missing_in_class.sort();
             missing_in_class.dedup();

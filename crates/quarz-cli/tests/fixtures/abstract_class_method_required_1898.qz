@@ -3,8 +3,12 @@
 # object runs (`class_method_target`) is a method. The accepted cells,
 # each called through the abstract class's `Type` (VM and compiled): the
 # class's own; a module it includes; a class in between; a module an
-# unconditional extension of the class includes (the walk takes it;
-# rule A on the class side is #1898's open variant). The refused cells:
+# unconditional extension of the class includes (the walk takes it, as
+# on the instance side). Axes: target an abstract class; path the class's
+# own, its own include, a class between, a top-level extension's include;
+# no type arguments; VM and compiled. Skipped: a generic abstract class,
+# an enum's variants, another cog (probed in #1903's review, not pinned).
+# The refused cells:
 # diagnostics `an_abstract_class_method_is_required_of_a_concrete_subclass_1898`.
 module M
   def self.tag -> String = "M.tag"
