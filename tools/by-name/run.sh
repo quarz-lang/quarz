@@ -44,7 +44,9 @@ OUT=$(cd "$OUT" && pwd)
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 rm -f "$OUT"/*.jsonl "$OUT"/*.status "$OUT"/*.outcomes "$OUT"/parts.expected
-export QUARZ_NO_CACHE=1 QUARZ_THREADS=1
+# (The corpus keeps the unsupported form of #1899, as the tests do,
+# .cargo/config.toml.)
+export QUARZ_NO_CACHE=1 QUARZ_THREADS=1 QUARZ_UNSUPPORTED_BOUNDED_INCLUDE=1
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 

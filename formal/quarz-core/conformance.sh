@@ -8,6 +8,9 @@ set -u
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 quarz=${QUARZ:-$root/target/debug/quarz}
+# The fixtures keep the unsupported form of #1899 (an include in a bounded
+# extension) as the tests have it (.cargo/config.toml).
+export QUARZ_UNSUPPORTED_BOUNDED_INCLUDE=1
 conf=$here/.lake/build/bin/conformance
 agree=0 out=0 bad=0 forged=0 refused=0
 err=$(mktemp)

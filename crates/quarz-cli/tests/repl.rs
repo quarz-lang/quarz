@@ -630,6 +630,29 @@ fn a_later_scoped_include_meets_a_conditional_extensions_bound_at_run_time_1873(
 /// extension or the class's other conformance (#1870): `AS < AG[String]`,
 /// given `N` by a scoped extension (after the target in its row), answers
 /// `N`'s method through `N`; `AI < AG[Int]` the extension's.
+/// In the REPL too, with the tests' switch off, an `include` in a bounded
+/// extension is refused (#1899) and the input discarded whole: the next
+/// input writes the extension without the bound, and its module serves the
+/// class.
+#[test]
+fn a_bounded_extensions_include_is_refused_at_the_prompt_1899() {
+    let (out, _) = quarz_types::with_bounded_include(false, || {
+        values(&[
+            "module M; def hi -> String = \"hi\"; end",
+            "class G[T]; def initialize; end; end",
+            "extension G[T <: Int]; include M; end",
+            "extension G[T]; include M; end",
+            "G[Int].new.hi",
+        ])
+    });
+    assert!(
+        out[2].starts_with("error: <repl>:1:32: error: `extension G[T <: Int]` cannot include `M`: an `include` in an extension whose type parameters have bounds is not supported yet (#1899)"),
+        "{out:?}"
+    );
+    assert_eq!(out[3], "", "{out:?}");
+    assert_eq!(out[4], "=> \"hi\"", "{out:?}");
+}
+
 #[test]
 fn a_later_input_keeps_a_conditional_extensions_method_to_its_classes_1870() {
     let head = [

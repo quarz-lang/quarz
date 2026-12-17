@@ -4107,6 +4107,59 @@ fn a_conditional_extension_holds_the_classes_it_reaches_across_cogs_1838() {
     }
 }
 
+/// An `include` in a bounded extension is refused in a library cog's
+/// file and in an application's extension of a library's class (#1899),
+/// with the tests' switch set to 0 for the run, as an installed `quarz`
+/// has it.
+#[test]
+fn a_bounded_extensions_include_is_refused_in_cogs_1899() {
+    let off = [("QUARZ_UNSUPPORTED_BOUNDED_INCLUDE", "0")];
+    let want = "an `include` in an extension whose type parameters have bounds is not supported yet (#1899)";
+    // In the library.
+    let w = World::new();
+    w.write("lib/Cog.toml", "[cog]\nname = \"lib\"\n");
+    w.write(
+        "lib/src/lib.qz",
+        "module M\n  def hi -> String = \"hi\"\nend\nclass G[T]\nend\nextension G[T <: Int]\n  include M\nend\n",
+    );
+    let out = w.quarz_env("lib", &["check"], &off);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(
+        out.stderr
+            .contains("lib.qz:7:11: error: `extension Lib::G[T <: Int]` cannot include `Lib::M`"),
+        "{}",
+        out.stderr
+    );
+    assert!(out.stderr.contains(want), "{}", out.stderr);
+    // In the application, of the library's class.
+    let w = World::new();
+    w.write("lib/Cog.toml", "[cog]\nname = \"lib\"\n");
+    w.write(
+        "lib/src/lib.qz",
+        "module M\n  def hi -> String = \"hi\"\nend\nclass G[T]\n  def initialize; end\nend\n",
+    );
+    w.commit("lib", Some("v0.1.0"));
+    let dep = format!("Lib = {{ git = \"{}\", tag = \"v0.1.0\" }}\n", w.url("lib"));
+    w.app(
+        &dep,
+        "extension Lib::G[T <: Int]\n  include Lib::M\nend\nputs Lib::G[Int].new.hi\n",
+    );
+    for _ in 0..2 {
+        let out = w.quarz_env("app", &["run"], &off);
+        assert!(!out.ok, "{}", out.stdout);
+        assert!(
+            out.stderr
+                .contains("`extension Lib::G[T <: Int]` cannot include `Lib::M`"),
+            "{}",
+            out.stderr
+        );
+        assert_eq!(out.stderr.matches("error:").count(), 1, "{}", out.stderr);
+    }
+    // The same run with the switch on (as for every other test) is
+    // accepted: the cache keeps the two apart.
+    assert_eq!(w.ok("app", &["run"]), "hi\n");
+}
+
 #[test]
 fn an_applications_extension_is_held_to_a_librarys_abstract_requirement_1890() {
     // #1890: an abstract class's requirement is implemented by what
