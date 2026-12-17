@@ -8,7 +8,7 @@ use std::rc::Rc;
 use quarz_ir::Unit;
 use quarz_lower::{Lowerer, UnitInput};
 use quarz_syntax::ast::ExprKind;
-use quarz_syntax::{parse_repl, Diagnostic, SourceFile};
+use quarz_syntax::{parse_repl, Diagnostic, SourceFile, Span};
 use quarz_types::{CheckedUnit, FileDiagnostic, Session, PRELUDE_SOURCE};
 
 use crate::static_run::Runner;
@@ -33,6 +33,11 @@ pub struct Repl {
     /// The sources of the files a failed input loaded, gone from the
     /// session with it, for its diagnostics.
     failed_sources: Vec<(u32, SourceFile)>,
+    /// The text of every input parsed so far, each with its base: all are
+    /// file 1 (`<repl>`), told apart by their spans' offsets, so a
+    /// diagnostic or note about an earlier input's declaration is shown
+    /// with that input's text (#1905).
+    inputs: Vec<SourceFile>,
 }
 
 /// What happened to one line of input.
@@ -118,6 +123,7 @@ impl Repl {
             files,
             last: None,
             failed_sources: Vec::new(),
+            inputs: Vec::new(),
         })
     }
 
@@ -177,6 +183,7 @@ impl Repl {
             return Outcome::Errors(parsed.diagnostics.iter().map(|d| d.render(&file)).collect());
         }
         self.buffer.clear();
+        self.inputs.push(file.clone());
         // The input keeps its base: what it requires is parsed after it.
         self.session.reserve_input();
         // The input's own declarations (its requires' too) from here on,
@@ -419,9 +426,27 @@ impl Repl {
     }
 
     fn render(&self, diags: &[FileDiagnostic], input: &SourceFile) -> Vec<String> {
+        // (A place in file 1 outside this input is in an earlier one: its
+        // own text, as `EARLIER - k` for `inputs[k]`, #1905.)
+        const EARLIER: u32 = u32::MAX;
+        let within = |f: &SourceFile, span: Span| {
+            span.start >= f.base && span.start <= f.base + f.text.len() as u32
+        };
+        let place = |index: u32, span: Span| -> u32 {
+            if index != 1 || within(input, span) {
+                return index;
+            }
+            match self.inputs.iter().rposition(|f| within(f, span)) {
+                Some(k) => EARLIER - k as u32,
+                None => index,
+            }
+        };
         let file_at = |index: u32| match index {
             0 => Some(&self.prelude_file),
             1 => Some(input),
+            other if other > EARLIER - self.inputs.len() as u32 => {
+                self.inputs.get((EARLIER - other) as usize)
+            }
             other => self.session.source(other).or_else(|| {
                 self.failed_sources
                     .iter()
@@ -431,7 +456,14 @@ impl Repl {
         };
         diags
             .iter()
-            .map(|(index, d)| d.render_with(file_at(*index).unwrap_or(input), &file_at))
+            .map(|(index, d)| {
+                let mut d = d.clone();
+                for n in &mut d.notes {
+                    n.file = place(n.file, n.span);
+                }
+                let at = place(*index, d.span);
+                d.render_with(file_at(at).unwrap_or(input), &file_at)
+            })
             .collect()
     }
 }

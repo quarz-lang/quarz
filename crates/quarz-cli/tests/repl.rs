@@ -634,6 +634,35 @@ fn a_later_scoped_include_meets_a_conditional_extensions_bound_at_run_time_1873(
 /// extension is refused (#1899) and the input discarded whole: the next
 /// input writes the extension without the bound, and its module serves the
 /// class.
+/// A note about an earlier input's declaration shows that input's line,
+/// not the current input's (#1905): every input is `<repl>`, told apart
+/// by its spans' offsets.
+#[test]
+fn a_note_about_an_earlier_input_shows_that_inputs_line_1905() {
+    let buffer = Arc::new(Mutex::new(Vec::new()));
+    let mut repl = Repl::new(Box::new(Shared(buffer))).unwrap();
+    let mut errors = Vec::new();
+    for line in [
+        "class Base; def f -> String = \"x\"; end",
+        "1 + 1",
+        "class C < Base; override def f -> Int = 1; end",
+    ] {
+        if let Outcome::Errors(errs) = repl.feed_line(line) {
+            errors.push(errs.join(""));
+        }
+    }
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let want =
+        "<repl>:1:26: error: `f` returns Int but `Base#f`, which it overrides, returns String
+  class C < Base; override def f -> Int = 1; end
+                           ^^^^^^^^^^^^^^^^
+<repl>:1:13: note: the overridden method is here
+  class Base; def f -> String = \"x\"; end
+              ^^^^^^^^^^^^^^^^^^^^^
+";
+    assert_eq!(errors[0], want);
+}
+
 #[test]
 fn a_bounded_extensions_include_is_refused_at_the_prompt_1899() {
     let (out, _) = quarz_types::with_bounded_include(false, || {
