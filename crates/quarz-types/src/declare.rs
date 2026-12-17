@@ -1462,7 +1462,84 @@ impl<'ast> Declarer<'ast> {
             self.file = e.file;
             self.check_extension_static(e);
         }
+        // (Last, and only where the pass is not refused already: the
+        // checks above judge a new extension against the classes declared
+        // before from its side, and one cause gets one error.)
+        if !self.diagnostics.iter().any(|(_, d)| d.is_error()) {
+            self.recheck_earlier_classes(&pending_ext, &ids);
+        }
         self.check_class_near_misses_said();
+    }
+
+    /// A class an earlier declaration pass declared, checked again
+    /// (`check_class_declared` with no pending declaration) when an
+    /// extension this pass declares changes its run-time row, as the class
+    /// would be checked in one file with the extension: dispatch's walk
+    /// over the new row may find nothing for a concrete class's abstract
+    /// requirement where it found a method (#1895), the row may make new
+    /// include pairs (#1902), and so on for every check of a declared
+    /// class that reads its row. An earlier pass is a REPL input or a file
+    /// it required (`Session::require`); a class of this pass was checked
+    /// with the extension declared and needs nothing more. A module target
+    /// reaches the classes whose row holds the module. The row is
+    /// `World::shipped_row` (`runtime_ancestors`, complete for every
+    /// declared class once this pass's headers are resolved).
+    ///
+    /// A class of the prelude or of the standard library is not checked
+    /// again: a program's own pass comes after theirs (their states are
+    /// declared first, cached or not), so a one-file program never checks
+    /// them again either, and the safety net over the rows
+    /// (`witness_net::errors`) judges what an extension makes of them, in
+    /// the REPL as in a file. A dependency cog's class is declared in the
+    /// application's pass, and checked there with the application's
+    /// extensions (#1896's `Lib::C`); the REPL takes no cogs.
+    ///
+    /// An error said at the class is moved to the extension that changed
+    /// the row, with a note at the class (the class's own text may be an
+    /// earlier input's); one said at the extension stays.
+    fn recheck_earlier_classes(&mut self, pending_ext: &[PendingExtension<'ast>], ids: &[ClassId]) {
+        if pending_ext.is_empty() {
+            return;
+        }
+        let targets: Vec<(ClassId, u32, Span)> = (pending_ext.iter())
+            .map(|e| {
+                (
+                    self.world.extensions[e.id as usize].target,
+                    e.file,
+                    e.def.target.span,
+                )
+            })
+            .collect();
+        let pass_files: Vec<u32> = targets.iter().map(|(_, f, _)| *f).collect();
+        for c in 0..self.world.classes.len() as ClassId {
+            let file = self.world.class(c).file;
+            if ids.contains(&c) || file == 0 || self.world.std_files.contains(&file) {
+                continue;
+            }
+            let row = self.world.shipped_row(c);
+            let Some(&(_, efile, espan)) = targets.iter().find(|(t, _, _)| row.contains(t)) else {
+                continue;
+            };
+            let at = self.world.class(c).span;
+            self.file = file;
+            *self.world.active_extensions.get_mut() = self.world.group_extensions(file);
+            let mark = self.diagnostics.len();
+            self.check_class_declared(c, None);
+            self.world.active_extensions.get_mut().clear();
+            let name = self.world.class(c).name.clone();
+            for (f, d) in &mut self.diagnostics[mark..] {
+                if pass_files.contains(f) {
+                    continue;
+                }
+                d.notes.push(quarz_syntax::Note {
+                    message: format!("`{name}` is declared here"),
+                    file: *f,
+                    span: at,
+                });
+                *f = efile;
+                d.span = espan;
+            }
+        }
     }
 
     /// A generic module with `static def self.` macros (docs/14 §2) is
@@ -7387,9 +7464,9 @@ impl<'ast> Declarer<'ast> {
     /// asks of each of its classes but `check_static_mixins`, which reads
     /// the class's body): from the pass with `p`, or again for a class an
     /// earlier pass declared (`p` `None`: a later REPL unit's extension
-    /// reached it, #1895), which leaves out what the first run said once
-    /// (the `==`/`hash` warning, the empty module's) and takes its own
-    /// includes from the world (`check_conformance_again`). The caller
+    /// reached it, #1895), which says only errors (the warnings were said
+    /// with the class's own pass) and takes its own includes from the
+    /// world (`check_conformance_again`). The caller
     /// sets the file and the active extensions.
     fn check_class_declared(&mut self, id: ClassId, p: Option<&PendingClass<'ast>>) {
         let reported = self.diagnostics.len();
@@ -7434,6 +7511,16 @@ impl<'ast> Declarer<'ast> {
             self.check_eq_with_hash(id);
         }
         self.check_duplicate_methods(id);
+        // (Checked again, only what refuses is said: a warning was said
+        // with the class's own pass, `check_override_returns`'s on a
+        // file's functions among them.)
+        if p.is_none() {
+            let mut at = 0;
+            self.diagnostics.retain(|(_, d)| {
+                at += 1;
+                at <= reported || d.is_error()
+            });
+        }
     }
 
     /// `check_conformance` for a class an earlier pass declared (#1895):
@@ -10566,4 +10653,76 @@ fn dispatch_pair_sites(
         out.push((i, d, sites));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What `recheck_earlier_classes` runs again (`check_class_declared`
+    /// with no pending declaration, #1895) says nothing and changes nothing
+    /// where the class was accepted: over every accepted fixture, declared
+    /// in one pass after the prelude's, each of the fixture's classes
+    /// checked again leaves the diagnostics as they were and the world's
+    /// encoding byte for byte.
+    #[test]
+    fn checking_a_declared_class_again_changes_nothing() {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../quarz-cli/tests/fixtures");
+        let prelude = quarz_syntax::parse(crate::PRELUDE_SOURCE);
+        let encode =
+            |w: &World| bincode::serde::encode_to_vec(w, bincode::config::standard()).unwrap();
+        let mut entries: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        entries.sort();
+        let (mut files, mut classes) = (0, 0);
+        for path in entries {
+            if path.extension().is_none_or(|e| e != "qz") || !path.with_extension("out").exists() {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            let parsed = quarz_syntax::parse(&text);
+            if !parsed.diagnostics.is_empty() {
+                continue;
+            }
+            let mut d = Declarer::new();
+            d.collect_prelude(&prelude.program);
+            d.resolve_headers();
+            d.collect_unit(&parsed.program, 1);
+            d.resolve_headers();
+            if d.diagnostics.iter().any(|(_, x)| x.is_error()) {
+                continue;
+            }
+            files += 1;
+            for c in 0..d.world.classes.len() as ClassId {
+                if d.world.class(c).file != 1 {
+                    continue;
+                }
+                classes += 1;
+                let (said, before) = (d.diagnostics.len(), encode(&d.world));
+                d.file = 1;
+                *d.world.active_extensions.get_mut() = d.world.group_extensions(1);
+                d.check_class_declared(c, None);
+                d.world.active_extensions.get_mut().clear();
+                let name = d.world.class(c).name.clone();
+                assert_eq!(
+                    d.diagnostics.len(),
+                    said,
+                    "{path:?} {name}: {:?}",
+                    &d.diagnostics[said..]
+                );
+                assert!(
+                    encode(&d.world) == before,
+                    "{path:?} {name}: the world changed"
+                );
+            }
+        }
+        assert!(
+            files > 100 && classes > 500,
+            "{files} files, {classes} classes"
+        );
+    }
 }

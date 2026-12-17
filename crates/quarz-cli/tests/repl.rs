@@ -708,6 +708,181 @@ fn a_later_input_keeps_a_conditional_extensions_method_to_its_classes_1870() {
     }
 }
 
+/// A later input's extension that changes an earlier input's class row is
+/// followed by a new check of that class's abstract requirements, as the
+/// class would be checked in one file (#1895): the input is refused, the
+/// error at the earlier class, and the call through the abstract class is
+/// never run (it faulted: "abstract method `k` called on C, which no check
+/// saw implemented"). With a conditional extension's target above the
+/// abstract class (x1) and below it (#1890's shape), and an unconditional
+/// extension of a plain class above it; a class the extension changes
+/// nothing for is not reported.
+#[test]
+fn a_later_inputs_extension_rechecks_an_earlier_classs_requirements_1895() {
+    let m = "module M; def k -> Object = \"M#k\"; end";
+    let tail = ["def viaaf(x: AF) -> String = \"#{x.k}\"", "viaaf(C.new)"];
+    for (shape, want) in [
+        (
+            [
+                "abstract class AG[T]; end",
+                "abstract class AF < AG[Int]; def initialize; end; abstract def k -> Object; end",
+                "class C < AF; include M; def initialize; end; end",
+            ],
+            "`C` must implement `k` (abstract in `AF`): the module `M`'s `k`, which comes after it, is hidden by the abstract declaration; define it in `C` or in a module it includes",
+        ),
+        (
+            [
+                "abstract class AF; def initialize; end; abstract def k -> Object; end",
+                "abstract class AG[T <: Int] < AF; end",
+                "class C < AG[Int]; include M; def initialize; end; end",
+            ],
+            "`C` must implement `k` (abstract in `AF`): `M#k` does not take its place, since `C` is a `M` through a top-level `extension AG`, whose `include` takes no part in dynamic dispatch; define `k` in `C`",
+        ),
+        // (An unconditional extension of a plain class above the abstract
+        // one: ordinary code.)
+        (
+            [
+                "abstract class AG; end",
+                "abstract class AF < AG; def initialize; end; abstract def k -> Object; end",
+                "class C < AF; include M; def initialize; end; end",
+            ],
+            "`C` must implement `k` (abstract in `AF`): the module `M`'s `k`, which comes after it, is hidden by the abstract declaration; define it in `C` or in a module it includes",
+        ),
+    ] {
+        let mut inputs = vec![m];
+        inputs.extend(shape);
+        inputs.push(if shape[0] == "abstract class AG; end" {
+            "extension AG; include M; end"
+        } else {
+            "extension AG[T <: Int]; include M; end"
+        });
+        inputs.extend(tail);
+        let (out, _) = values(&inputs);
+        assert!(out[4].starts_with("error: ") && out[4].contains(want), "{out:?}");
+        // (The input is discarded: `C` keeps its earlier row, and its own
+        // `M#k` runs.)
+        assert_eq!(out[6], "=> \"M#k\"", "{out:?}");
+    }
+    // An extension of an unrelated class: nothing said again.
+    let (out, _) = values(&[
+        m,
+        "abstract class AF; def initialize; end; abstract def k -> Object; end",
+        "class C < AF; include M; def initialize; end; end",
+        "class U[T]; end",
+        "extension U[T <: Int]; include M; end",
+        "C.new.k",
+    ]);
+    assert_eq!(out[4], "", "{out:?}");
+    assert_eq!(out[5], "=> \"M#k\"", "{out:?}");
+}
+
+/// #1895 through files: a pass is the unit, not the input. An extension in
+/// a file a later input requires (`require_relative`) rechecks the earlier
+/// input's class (r1), and the session goes on (`1 + 1`, then a sound
+/// extension); a file required at the prompt then the same input's
+/// extension (r3); a required file whose extension is sound (r4's `w`)
+/// and then one that is not; later inputs after a refused one (r5); a
+/// required file whose extension reaches the classes of a file it
+/// requires (declared first, in a pass of its own): one error.
+#[test]
+fn a_later_passs_extension_rechecks_an_earlier_passs_class_1895() {
+    let dir = std::env::temp_dir().join(format!("quarz-repl-1895-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let w = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    w("ext.qz", "extension AG; include M; end\n");
+    w("good.qz", "extension AG; def w -> Int = 9; end\n");
+    w("lib.qz", "module M2; def k -> Object = \"M2#k\"; end\nabstract class AG2; def initialize; end; end\nabstract class AF2 < AG2; abstract def k -> Object; end\nclass C2 < AF2; include M2; end\n");
+    w(
+        "top.qz",
+        "require_relative \"cls3\"\nextension AG3; include M3; end\n",
+    );
+    w("cls3.qz", "module M3; def k -> Object = \"M3#k\"; end\nabstract class AG3; def initialize; end; end\nabstract class AF3 < AG3; abstract def k -> Object; end\nclass C3 < AF3; include M3; end\n");
+    let req = |name: &str| format!("require_relative \"{}\"", dir.join(name).display());
+    let hidden = |c: &str, a: &str, m: &str| {
+        format!("`{c}` must implement `k` (abstract in `{a}`): the module `{m}`'s `k`, which comes after it, is hidden by the abstract declaration")
+    };
+    let classes = [
+        "module M; def k -> Object = \"M#k\"; end",
+        "abstract class AG; def initialize; end; end",
+        "abstract class AF < AG; abstract def k -> Object; end",
+        "class C < AF; include M; end",
+        "def via(x: AF) -> String = \"#{x.k}\"",
+    ];
+    // r1: the required file's extension; the session goes on.
+    let mut inputs: Vec<String> = classes.iter().map(|s| s.to_string()).collect();
+    inputs.extend([
+        req("ext"),
+        "via(C.new)".into(),
+        "1 + 1".into(),
+        req("good"),
+        "C.new.w".into(),
+    ]);
+    let refs: Vec<&str> = inputs.iter().map(|s| s.as_str()).collect();
+    let (out, _) = values(&refs);
+    assert!(
+        out[5].starts_with("error: ") && out[5].contains(&hidden("C", "AF", "M")),
+        "{out:?}"
+    );
+    assert_eq!(&out[6..], ["=> \"M#k\"", "=> 2", "", "=> 9"], "{out:?}");
+    // r3, r5: the file's classes, then the input's own extension.
+    let (out, _) = values(&[
+        &format!("{}; extension AG2; include M2; end", req("lib")),
+        "x = 1",
+        "def via2(x: AF2) -> String = \"#{x.k}\"",
+        "extension AF2; def z -> Int = 7; end",
+        "x",
+    ]);
+    assert!(
+        out[0].starts_with("error: ") && out[0].contains(&hidden("C2", "AF2", "M2")),
+        "{out:?}"
+    );
+    assert_eq!(out[1], "=> 1", "{out:?}");
+    assert_eq!(out[4], "=> 1", "{out:?}");
+    // A required file requiring the extension's: one error.
+    let (out, _) = values(&[&req("top"), "1"]);
+    assert!(out[0].contains(&hidden("C3", "AF3", "M3")), "{out:?}");
+    assert_eq!(out[0].matches(": error: ").count(), 1, "{out:?}");
+    assert_eq!(out[1], "=> 1", "{out:?}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// #1902: a later input's extension that makes an include pair for an
+/// earlier input's class is checked as the class would be in one file:
+/// a module's method over a superclass's with a body (#1533), and the
+/// pair's types, on the instance side (d6, d7: through `Base` and the
+/// module) and the class side (d5); the input is refused.
+#[test]
+fn a_later_inputs_extension_checks_an_earlier_classs_include_pairs_1902() {
+    let refused = |inputs: &[&str], want: &str| {
+        let (out, _) = values(inputs);
+        let at = inputs
+            .iter()
+            .position(|i| i.starts_with("extension"))
+            .unwrap();
+        assert!(
+            out[at].starts_with("error: ") && out[at].contains(want),
+            "{out:?}"
+        );
+        out
+    };
+    // d3: the bodies' pair, same types.
+    let out = refused(
+        &["module M; def f -> String = \"M#f\"; end", "class Base; def f -> String = \"Base#f\"; end", "class C < Base; end", "extension C; include M; end", "C.new.f"],
+        "`include M` makes `M#f` replace `Base#f`, which has a body: a module's method does not replace a superclass's",
+    );
+    assert_eq!(out[4], "=> \"Base#f\"", "{out:?}");
+    // d6: the types differ too.
+    refused(
+        &["module M; def f -> Int = 42; end", "class Base; def f -> String = \"Base#f\"; end", "class C < Base; end", "extension C; include M; end"],
+        "`f` returns Int but `Base#f`, which it overrides in `C`, which includes `M`, returns String",
+    );
+    // d5: the class side.
+    refused(
+        &["module M; def self.f -> Int = 42; end", "class Base; def self.f -> String = \"Base.f\"; end", "class C < Base; end", "extension C; include M; end"],
+        "`f` returns Int but `Base.f`, which it overrides in `C`, which includes `M`, returns String",
+    );
+}
+
 /// A word over nothing entered at the prompt is refused, and one over a
 /// method the input's statement generates is accepted (#1257: an input
 /// flushes the kept "replaces nothing" errors after its statements ran).
