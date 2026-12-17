@@ -1,0 +1,5 @@
+plain inside: 3 3
+plain none: -1 -1
+F inside: K2 K2 2
+F witness: N#max K4 0
+F none: N#max N#max 0

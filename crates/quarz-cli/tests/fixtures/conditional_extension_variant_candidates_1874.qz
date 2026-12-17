@@ -1,0 +1,90 @@
+# #1874's 0.1.0 part: a conditional extension's own methods are candidates
+# for dispatch on a class exactly where its bounds hold at the arguments
+# the class gives the target (`applied_conditional_extensions`), also when
+# the bounded parameter is variant. The prelude's `Enumerable[out T]`
+# extensions are the only ones whose own methods dispatch by name
+# (`always_active`); a program's extension's own methods are chosen
+# statically. Each class includes `N` (a module with methods of the
+# extensions' names) and then `Enumerable[X]`.
+#
+# Axes: bound plain (`T <: Int`: `sum`) and F-bound (`T <: Comparable[T]`:
+# `max`, `sort`); the class's argument inside the bound, outside it with a
+# supertype witness (F only: `SubK < K`, `K` including `Comparable[K]`),
+# outside it with none; the call through `N` (dynamic dispatch) and
+# written on the class's own type (static); VM and compiled.
+# Expected by the rule: inside, the extension's method both ways; outside
+# with none, `N`'s both ways (main ran the extension's through `N` and
+# faulted); with a witness, `N`'s through `N` and the extension's through
+# `Enumerable[K]`: the approximation's two answers (exact under #1909).
+# Skipped: an invariant or `in` target parameter (no prelude extension
+# has one; a program's extension's own methods do not dispatch by name),
+# a scoped extension, another cog.
+module N
+  def sum -> Int = -1
+  def max -> Object? = "N#max"
+  def sort -> Array[Object] = []
+end
+class K
+  include Comparable[K]
+  @n: Int
+  def initialize(@n: Int); end
+  def n -> Int = @n
+  def <=>(o: K) -> Int = @n <=> o.n
+  override def to_s -> String = "K#{@n}"
+end
+class SubK < K
+end
+class CI
+  include N
+  include Enumerable[Int]
+  def initialize; end
+  def each(&: (Int) -> Void) -> Void
+    yield 1
+    yield 2
+  end
+end
+class CS
+  include N
+  include Enumerable[String]
+  def initialize; end
+  def each(&: (String) -> Void) -> Void
+    yield "a"
+    yield "b"
+  end
+end
+class CK
+  include N
+  include Enumerable[K]
+  def initialize; end
+  def each(&: (K) -> Void) -> Void
+    yield K.new(1)
+    yield K.new(2)
+  end
+end
+class CSub
+  include N
+  include Enumerable[SubK]
+  def initialize; end
+  def each(&: (SubK) -> Void) -> Void
+    yield SubK.new(3)
+    yield SubK.new(4)
+  end
+end
+class CO
+  include N
+  include Enumerable[Object]
+  def initialize; end
+  def each(&: (Object) -> Void) -> Void
+    yield Object.new
+    yield Object.new
+  end
+end
+def sum_n(x: N) -> Int = x.sum
+def max_n(x: N) -> String = x.max.to_s
+def sort_n(x: N) -> Int = x.sort.size
+def max_k(x: Enumerable[K]) -> String = x.max.to_s
+puts "plain inside: #{sum_n(CI.new)} #{CI.new.sum}"
+puts "plain none: #{sum_n(CS.new)} #{CS.new.sum}"
+puts "F inside: #{max_n(CK.new)} #{max_k(CK.new)} #{sort_n(CK.new)}"
+puts "F witness: #{max_n(CSub.new)} #{max_k(CSub.new)} #{sort_n(CSub.new)}"
+puts "F none: #{max_n(CO.new)} #{CO.new.max} #{sort_n(CO.new)}"

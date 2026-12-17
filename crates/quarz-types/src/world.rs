@@ -3472,6 +3472,31 @@ impl World {
     /// table and the candidates cannot disagree; an extension that
     /// includes nothing is judged the same way (its target is in the
     /// chain whether or not it brings a module).
+    ///
+    /// An approximation where a bounded parameter of the extension stands
+    /// at a variant parameter of the target (#1874; the maintainer's
+    /// decision of 2026-12-17 for 0.1.0): the bounds are judged at the
+    /// arguments the class gives the target (`D`), while a value of the
+    /// class may be typed at other arguments variance allows. Exact at an
+    /// invariant parameter, and at an `out` one whose bound names no
+    /// parameter of the extension (the prelude's `extension
+    /// Enumerable[T <: Int]; def sum`: an `A :> D` meets it only if `D`
+    /// does). Fewer than exact otherwise: at an `in` parameter the exact
+    /// rule makes every class below the target a member (`Nothing` meets
+    /// every bound), and at an `out` one with an F-bound (`T <:
+    /// Comparable[T]`, the prelude's `max`, `min`, `sort`) a class whose
+    /// `D` fails it may meet it at a supertype (`Enumerable[SubK]`,
+    /// `SubK < K`, `K` including `Comparable[K]`). Such a class runs, by
+    /// dynamic dispatch, the module's or its own method, never the
+    /// extension's, which so never gets a receiver outside its bounds; a
+    /// call written where the static type meets the bound still chooses
+    /// the extension's method statically, so the two can differ (a value
+    /// typed `AG[Int]` holding an `AS < AG[Object]` under `abstract class
+    /// AG[in T]`). Only the candidates carry it: an `include` in an
+    /// extension with bounds is not supported outside the prelude (#1899),
+    /// whose one (`extension Array[T <: Comparable[T]]`) is over a class
+    /// that cannot be subclassed, so the row stays exact. #1909 makes it exact
+    /// (`variant_witness`, plan in the issue).
     pub fn applied_conditional_extensions(&self, c: ClassId) -> Vec<ExtensionId> {
         if self.class(c).kind == ClassKind::Module {
             return Vec::new();
@@ -3480,33 +3505,9 @@ impl World {
         (0..self.extensions.len() as ExtensionId)
             .filter(|&e| {
                 let info = &self.extensions[e as usize];
-                info.is_conditional()
-                    && self
-                        .walk_meets(info, &chain)
-                        .is_some_and(|(_, met)| met || self.bounded_param_is_variant(info))
+                info.is_conditional() && self.walk_meets(info, &chain).is_some_and(|(_, met)| met)
             })
             .collect()
-    }
-
-    /// Whether a bounded type parameter of extension `info` stands at a
-    /// variant parameter of its target (`extension AG[T <: Int]` over
-    /// `abstract class AG[in T]`, or `out`):
-    /// `applied_conditional_extensions` then takes the extension as
-    /// applying to every class below its target, as main did for every
-    /// conditional extension. An approximation that accepts more,
-    /// approved by the maintainer (2026-12-16, on #1874): a class reaching
-    /// the target at an argument outside the bound (`AO < AG[Object]`)
-    /// keeps the extension's own methods as candidates, though its row
-    /// may lack the extension's module; #1874 decides the exact rule.
-    fn bounded_param_is_variant(&self, info: &ExtensionInfo) -> bool {
-        let params = &self.class(info.target).type_params;
-        (info.target_args.iter().enumerate()).any(|(i, arg)| {
-            params
-                .get(i)
-                .is_some_and(|p| p.variance != Variance::Invariant)
-                && (info.type_params.iter())
-                    .any(|tp| !tp.bounds.is_empty() && arg.mentions_param(tp.id))
-        })
     }
 
     /// Whether the run-time table makes class `c` a member of what
