@@ -16090,6 +16090,32 @@ fn a_type_parameter_is_no_expression() {
     ok("class Sub[T]\n  def id(x: T) -> T = x\nend\n");
 }
 
+/// An extension's target written through a type alias is held to what the
+/// direct spelling has by syntax (#1904): the target's arguments are the
+/// extension's own type parameters, each once. An alias of an
+/// instantiation applied to every instantiation (`Box.new("s").plus1`
+/// faulted; one whose methods use nothing of `T` ran for every `Box`), and
+/// so did one nesting a parameter. An alias with the class's parameters,
+/// swapped ones, or of a class without parameters is accepted.
+#[test]
+fn an_extensions_target_through_an_alias_takes_the_extensions_own_parameters_1904() {
+    let boxed = "class Box[T]\n  @v: T\n  def initialize(@v: T); end\n  def get -> T = @v\nend\n";
+    for (src, want) in [
+        (format!("{boxed}type IB = Box[Int]\nextension IB\n  def plus1 -> Int = get + 1\nend\n"), "`IB` is `Box[Int]`: an extension's target takes the extension's own type parameters as its arguments (`extension Box[T]`); an extension for one instantiation is not supported"),
+        (format!("{boxed}type IB = Box[Int]\nextension IB\n  def tag -> Int = 1\nend\n"), "`IB` is `Box[Int]`: an extension's target takes the extension's own type parameters as its arguments (`extension Box[T]`); an extension for one instantiation is not supported"),
+        (format!("{boxed}module M\n  def hi -> String = \"M#hi\"\nend\ntype IB = Box[Int]\nextension IB\n  include M\nend\n"), "`IB` is `Box[Int]`: an extension's target takes the extension's own type parameters as its arguments (`extension Box[T]`); an extension for one instantiation is not supported"),
+        (format!("{boxed}type AB[U] = Box[Array[U]]\nextension AB[T]\n  def n -> Int = get.size\nend\n"), "`AB` is `Box[Array[T]]`: an extension's target takes the extension's own type parameters as its arguments (`extension Box[T]`); an extension for one instantiation is not supported"),
+        (format!("{boxed}type BB[U] = Box[U]\nclass P[A, B]\nend\ntype PP[X] = P[X, X]\nextension PP[T]\n  def k -> Int = 1\nend\n"), "`PP` is `P[T, T]`"),
+    ] {
+        err(&src, want);
+    }
+    ok(&format!(
+        "{boxed}type IB[U] = Box[U]\nextension IB[T]\n  def g -> T = get\nend\n"
+    ));
+    ok("class P[A, B]\nend\ntype Q[X, Y] = P[Y, X]\nextension Q[T, U]\n  def k -> Int = 1\nend\n");
+    ok("class Foo\nend\ntype F = Foo\nextension F\n  def k -> Int = 1\nend\n");
+}
+
 #[test]
 fn a_type_parameter_cannot_have_a_builtin_types_name() {
     // `extension Array[Int]`, `class Box[Int]` meant a type argument.
