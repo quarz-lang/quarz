@@ -1488,9 +1488,11 @@ impl<'ast> Declarer<'ast> {
     /// A class of the prelude or of the standard library is not checked
     /// again: a program's own pass comes after theirs (their states are
     /// declared first, cached or not), so a one-file program never checks
-    /// them again either, and the safety net over the rows
-    /// (`witness_net::errors`) judges what an extension makes of them, in
-    /// the REPL as in a file. A dependency cog's class is declared in the
+    /// them again either: the safety net over the rows
+    /// (`witness_net::errors`) judges a requirement an extension's include
+    /// leaves them, in the REPL as in a file, and an include pair a
+    /// program's extension makes on one of them is checked by neither, in
+    /// one file as here (#1914). A dependency cog's class is declared in the
     /// application's pass, and checked there with the application's
     /// extensions (#1896's `Lib::C`); the REPL takes no cogs.
     ///
@@ -1516,10 +1518,34 @@ impl<'ast> Declarer<'ast> {
             if ids.contains(&c) || file == 0 || self.world.std_files.contains(&file) {
                 continue;
             }
+            // The extension whose target is nearest the class in its row
+            // (an `extension Object` beside an `extension AF` is not the
+            // one an error about `AF`'s subclass names; the first of a
+            // tie): what dispatch reaches first from the class.
             let row = self.world.shipped_row(c);
-            let Some(&(_, efile, espan)) = targets.iter().find(|(t, _, _)| row.contains(t)) else {
+            let mut reaching: Vec<(usize, &(ClassId, u32, Span))> = (targets.iter())
+                .filter_map(|t| Some((row.iter().position(|r| *r == t.0)?, t)))
+                .collect();
+            reaching.sort_by_key(|(i, _)| *i);
+            let Some(&(_, &(_, efile, espan))) = reaching.first() else {
                 continue;
             };
+            // (The others reaching the class are named in a note each: which
+            // of them makes the verdict is not computed, #1900.)
+            let others: Vec<(u32, Span, String)> = reaching[1..]
+                .iter()
+                .map(|(_, &(t, f, sp))| {
+                    (
+                        f,
+                        sp,
+                        format!(
+                            "the extension of `{}` here changes the row of `{}` too",
+                            self.world.class(t).name,
+                            self.world.class(c).name
+                        ),
+                    )
+                })
+                .collect();
             let at = self.world.class(c).span;
             self.file = file;
             *self.world.active_extensions.get_mut() = self.world.group_extensions(file);
@@ -1536,6 +1562,13 @@ impl<'ast> Declarer<'ast> {
                     file: *f,
                     span: at,
                 });
+                for (of, osp, msg) in &others {
+                    d.notes.push(quarz_syntax::Note {
+                        message: msg.clone(),
+                        file: *of,
+                        span: *osp,
+                    });
+                }
                 *f = efile;
                 d.span = espan;
             }

@@ -838,11 +838,51 @@ fn a_later_passs_extension_rechecks_an_earlier_passs_class_1895() {
     );
     assert_eq!(out[1], "=> 1", "{out:?}");
     assert_eq!(out[4], "=> 1", "{out:?}");
-    // A required file requiring the extension's: one error.
+    // A required file requiring the extension's: one error, and the note
+    // at the class keeps its place though `cls3.qz` is rolled back with
+    // the unit (round two's p12).
     let (out, _) = values(&[&req("top"), "1"]);
     assert!(out[0].contains(&hidden("C3", "AF3", "M3")), "{out:?}");
     assert_eq!(out[0].matches(": error: ").count(), 1, "{out:?}");
     assert_eq!(out[1], "=> 1", "{out:?}");
+    let full = |inputs: &[String]| -> Vec<String> {
+        let mut repl = Repl::new(Box::new(Shared(Arc::new(Mutex::new(Vec::new()))))).unwrap();
+        let mut errors = Vec::new();
+        for i in inputs {
+            if let Outcome::Errors(errs) = repl.feed_line(i) {
+                errors.push(errs.join(""));
+            }
+        }
+        errors
+    };
+    let errors = full(&[req("top")]);
+    let note = format!(
+        "{}:4:1: note: `C3` is declared here\n  class C3 < AF3",
+        dir.join("cls3.qz").display()
+    );
+    assert!(errors[0].contains(&note), "{errors:?}");
+    // Of two extensions reaching the class, the error is at the one
+    // nearest it in its row, `AF`, not `Object` before it; a note names
+    // the other (round two's p53).
+    w(
+        "two.qz",
+        "extension Object; def zz -> Int = 1; end; extension AF; include M; end\n",
+    );
+    let mut inputs: Vec<String> = classes.iter().map(|s| s.to_string()).collect();
+    inputs.push(req("two"));
+    let errors = full(&inputs);
+    let two = dir.join("two.qz").display().to_string();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].starts_with(&format!("{two}:1:53: error: {}", hidden("C", "AF", "M"))),
+        "{errors:?}"
+    );
+    assert!(
+        errors[0].contains(&format!(
+            "{two}:1:11: note: the extension of `Object` here changes the row of `C` too"
+        )),
+        "{errors:?}"
+    );
     std::fs::remove_dir_all(&dir).ok();
 }
 
