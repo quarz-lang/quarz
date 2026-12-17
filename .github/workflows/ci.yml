@@ -64,8 +64,8 @@ jobs:
   # partitions, the doc tests in the first.
   # The jobs share one cache (`shared-key`), saved by one of them.
   #
-  # A pull request that changes only documentation (`docs/**`, `*.md`,
-  # tools/ci-docs-only.sh) runs none of a job's steps after the decision,
+  # A pull request that changes only documentation (`docs/**`, `*.md`, as
+  # tools/ci-docs-only.sh decides) runs none of a job's steps after the decision,
   # here and in `wasm` and `formal`, and the job passes:
   # its check is still reported under its name, which a skipped job
   # (`if:` on the job) would not keep for a matrix.

@@ -13,7 +13,13 @@ if [ "${GITHUB_EVENT_NAME:-}" != pull_request ]; then
   echo "run=true" >> "$GITHUB_OUTPUT"
   exit 0
 fi
-code=$(git diff --name-only --no-renames HEAD^1 HEAD | awk '
+# (`git diff` on its own first: in a pipeline its failure would be lost,
+# and an empty list would skip the job.)
+files=$(git diff --name-only --no-renames HEAD^1 HEAD) || {
+  echo "run=true" >> "$GITHUB_OUTPUT"
+  exit 0
+}
+code=$(printf '%s\n' "$files" | awk '
   /^docs\// { next }
   /\.md$/ && !/^(crates|std|examples)\// { next }
   { print }')
