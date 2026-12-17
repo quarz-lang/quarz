@@ -2926,9 +2926,19 @@ fn a_bounded_extensions_include_is_refused_outside_the_prelude_1899() {
             "10:11",
             "extension Box[T <: Int]",
         ),
+        (
+            "a module's arguments as written",
+            format!("{head}class Box[T]\nend\nextension Box[T <: Int]\n  include Comparable[Box[T]]\nend\nputs 1\n"),
+            "10:11",
+            "extension Box[T <: Int]",
+        ),
     ] {
         let out = off(&src);
-        let m = if label == "scoped" { "N" } else { "M" };
+        let m = match label {
+            "scoped" => "N",
+            "a module's arguments as written" => "Comparable[Box[T]]",
+            _ => "M",
+        };
         assert!(out.contains(&format!("test:{at}: error: {}", text(ext, m))), "{label}\n{out}");
         assert_eq!(out.matches("error:").count(), 1, "{label}\n{out}");
     }
@@ -2939,6 +2949,30 @@ fn a_bounded_extensions_include_is_refused_outside_the_prelude_1899() {
     let src = format!("{head}module Num[U]\n  abstract def get -> U\nend\nclass Box[T <: Int]\n  @v: T\n  def initialize(@v: T); end\n  def get -> T = @v\nend\nextension Box[T]\n  include Num[T]\n  include M\nend\nextension Box[T <: Int]\n  def plus1 -> Int = get + 1\nend\ndef s[U <: Int](x: Num[U]) -> Int = x.get + 1\nputs s(Box.new(3)), Box.new(1).plus1, Box.new(1).hi, [[2], [1]].sort.to_s, [[1]] <= [[2]]\n");
     let out = off(&src);
     assert!(!out.contains("error:"), "{out}");
+    // A bounded extension of a module keeps rule B's error, as on main.
+    let out = off(&format!(
+        "{head}extension Enumerable[T <: Int]\n  include M\nend\nputs 1\n"
+    ));
+    assert!(
+        out.contains(
+            "test:7:11: error: an extension of the module `Enumerable` cannot include `M`"
+        ),
+        "{out}"
+    );
+    assert_eq!(out.matches("error:").count(), 1, "{out}");
+    // The Shareable error at an extension's include advises the class's
+    // own bound, not the refused form; at the class's own include, as
+    // before.
+    let (box_, sendable) = ("class Counter\n  var @n: Int\n  def initialize(@n: Int); end\nend\nclass Box[T]\n  @v: T\n  def initialize(@v: T); end\nend\n", "module Sendable\n  include Shareable\nend\n");
+    let out = off(&format!(
+        "{sendable}{box_}extension Box[T]\n  include Sendable\nend\nputs 1\n"
+    ));
+    assert!(out.contains("(its field `@v` holds one): give the class's own parameter the bound (`T <: Shareable`) and include the module in the class (an `include` in an extension with bounds is not supported yet, #1899)"), "{out}");
+    let out = off(&format!("{sendable}class Box[T]\n  include Sendable\n  @v: T\n  def initialize(@v: T); end\nend\nputs 1\n"));
+    assert!(
+        out.contains("(its field `@v` holds one): bound it `T <: Shareable`"),
+        "{out}"
+    );
 }
 
 #[test]
