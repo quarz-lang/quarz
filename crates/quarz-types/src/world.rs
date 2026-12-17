@@ -10022,6 +10022,16 @@ impl World {
                             Type::Param(q) => self.type_param_name(*q),
                             _ => self.type_param_name(p),
                         };
+                        // (An extension's parameter cannot take the bound
+                        // and keep the include outside the prelude, #1899:
+                        // the advice is then the class's own parameter.)
+                        if args.is_some() && !self.unsupported_bounded_include {
+                            let own_name = self.type_param_name(p);
+                            return Some(format!(
+                                "its parameter `{name}` may be a non-Shareable type (its field `@{}` holds one): give the class's own parameter the bound (`{own_name} <: Shareable`) and include the module in the class (an `include` in an extension with bounds is not supported yet, #1899)",
+                                f.name
+                            ));
+                        }
                         return Some(format!(
                             "its parameter `{name}` may be a non-Shareable type (its field `@{}` holds one): bound it `{name} <: Shareable`",
                             f.name

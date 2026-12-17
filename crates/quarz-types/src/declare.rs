@@ -8529,39 +8529,6 @@ impl<'ast> Declarer<'ast> {
                                 continue;
                             }
                         }
-                        // An extension whose type parameters have bounds
-                        // cannot include, outside the prelude (#1899, the
-                        // maintainer's decision of 2026-12-17: not supported
-                        // in 0.1.0). Syntactic: a bound written on the
-                        // extension's parameter, whether or not the class's
-                        // own parameter has it already. `always_active` is
-                        // set exactly while the prelude's file is declared
-                        // (`collect_prelude`), so it tells the prelude's own
-                        // extension apart by its file. Said once for the
-                        // extension, at its first include; none of its
-                        // includes is kept, so no later check speaks of
-                        // them.
-                        let info = &self.world.extensions[e.id as usize];
-                        if info.is_conditional()
-                            && !info.always_active
-                            && !self.world.unsupported_bounded_include
-                        {
-                            if !refused_include {
-                                refused_include = true;
-                                let written = self.extension_written(e.id);
-                                let module = match &ty {
-                                    Type::Class(m, _) => self.world.class(*m).name.clone(),
-                                    other => self.world.type_name(other),
-                                };
-                                self.error(
-                                    format!(
-                                        "`{written}` cannot include `{module}`: an `include` in an extension whose type parameters have bounds is not supported yet (#1899); the extension may define methods, and an extension without bounds may include modules"
-                                    ),
-                                    t.span,
-                                );
-                            }
-                            continue;
-                        }
                         // An extension of a module cannot include (rule B,
                         // the user's decision of 2026-11-13): refused here,
                         // and the module is kept out of the extension's
@@ -8578,6 +8545,39 @@ impl<'ast> Declarer<'ast> {
                                         "an extension of the module `{tname}` cannot include `{mname}`: include it in `{tname}` itself, or in the classes (or extend them)"
                                     ),
                                     e.def.target.span,
+                                );
+                            }
+                            continue;
+                        }
+                        // An extension whose type parameters have bounds
+                        // cannot include, outside the prelude (#1899, the
+                        // maintainer's decision of 2026-12-17: not supported
+                        // in 0.1.0). Syntactic: a bound written on the
+                        // extension's parameter, whether or not the class's
+                        // own parameter has it already. `always_active` is
+                        // set exactly while the prelude's file is declared
+                        // (`collect_prelude`), so it tells the prelude's own
+                        // extension apart by its file. Said once for the
+                        // extension, at its first include; none of its
+                        // includes is kept, so no later check speaks of the
+                        // extension's includes (a class's own include is
+                        // then checked as if the extension were not
+                        // there). After rule B: a module target keeps its
+                        // own error.
+                        let info = &self.world.extensions[e.id as usize];
+                        if info.is_conditional()
+                            && !info.always_active
+                            && !self.world.unsupported_bounded_include
+                        {
+                            if !refused_include {
+                                refused_include = true;
+                                let written = self.extension_written(e.id);
+                                let module = self.world.type_name(&ty);
+                                self.error(
+                                    format!(
+                                        "`{written}` cannot include `{module}`: an `include` in an extension whose type parameters have bounds is not supported yet (#1899); the extension may define methods, and an extension without bounds may include modules"
+                                    ),
+                                    t.span,
                                 );
                             }
                             continue;
