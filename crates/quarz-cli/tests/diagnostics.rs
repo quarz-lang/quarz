@@ -6270,7 +6270,7 @@ fn a_class_side_requirement_names_the_overload_standing_there() {
         format!("class Base\n  def initialize; end\n  {m}\nend\nabstract class A < Base\n  abstract override def self.f(x: Int) -> String\nend\nclass C < A\n  {own}\nend\n")
     };
     let cases = [
-        (base("def self.f(x: Int) -> String = \"b\"", "def self.g -> Int = 1"), "`C` must implement `self.f` (abstract in `A`): `Base.f`, a superclass's, is hidden by the abstract declaration; define it in `C` or in a module it includes"),
+        (base("def self.f(x: String) -> String = x\n  def self.f(x: Int) -> String = \"b\"", "def self.g -> Int = 1"), "`C` must implement `self.f` (abstract in `A`): `Base.f`, a superclass's, is hidden by the abstract declaration; define it in `C` or in a module it includes"),
         ("abstract class A\n  abstract def self.f(x: Int) -> String\nend\nclass C < A\n  def self.f(x: String) -> String = x\nend\n".to_string(), "`C` must implement `self.f` (abstract in `A`): `C.f(x: String)` is another overload, not an override of `self.f(x: Int)`; write `override def self.f(x: Int)`"),
     ];
     for (src, want) in cases {
