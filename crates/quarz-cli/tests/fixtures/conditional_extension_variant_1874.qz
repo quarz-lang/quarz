@@ -1,9 +1,14 @@
-# #1870 with a variant target (#1874, decided 2026-12-16): where the
-# conditional extension's bounded parameter stands at an `in` or `out`
-# parameter of its target, the extension is taken as applying to every
-# class below the target, as main did: its own `hi` stays a candidate for
-# `AO < AG[Object]` too, whose row lacks `M` (`obj(AO.new)` is false).
-# An approximation that accepts more; #1874 decides the exact rule.
+# #1870 with a variant target (#1874; the 0.1.0 rule decided
+# 2026-12-17): where the conditional extension's bounded parameter stands
+# at an `in` or `out` parameter of its target, its own methods are
+# candidates for a class where its bounds hold at the arguments the class
+# gives the target (`applied_conditional_extensions`), not for every class
+# below it. `AO < AG[Object]` is no candidate (its row lacks `M`:
+# `obj(AO.new)` is false), so a call on it through `M` or `N` runs `N#hi`,
+# while the call written on `AG[Int]` chooses the extension's `hi`
+# statically: the approximation's two answers under `in T`, no fault
+# (#1909 makes `AO` a member). The extension's `include` needs #1899's test
+# switch (set for the tests in .cargo/config.toml).
 module N
   def hi -> String = "N#hi"
 end
