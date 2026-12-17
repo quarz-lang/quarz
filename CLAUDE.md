@@ -51,9 +51,9 @@ What holds whatever the activity:
   MSRV check. The full `cargo test` is CI's, which must be green before a
   pull request leaves draft; what a change runs locally depends on its
   case (`local-checks`: one std module's own tests; the checker's
-  binaries for a small checker fix; otherwise every test binary of the
-  crates it touches and of the areas it reaches), and the pull request
-  says which case it was.
+  binaries for a small checker fix; otherwise the binaries of the areas
+  it reaches, named one by one, never every binary of a crate), and the
+  pull request says which case it was and which binaries ran.
 - Every pull request opens as a draft, and its diff is reviewed by an
   agent other than its author before it leaves draft, against
   `.claude/review-checklist.md`; once it is ready, every change is

@@ -48,18 +48,32 @@ a CI failure. The pull request says which case it was.
    tests, touching no other crate) runs locally the area's binaries
    (`cargo test -p quarz-cli --test diagnostics` and
    `cargo test -p quarz-types`), clippy, rustfmt and the MSRV check.
-   - When the text of an existing diagnostic changes, the other
-     `quarz-cli` binaries run too, and the old text is grepped for:
-     their fixtures and expected outputs quote diagnostics.
+   - When the text of an existing diagnostic changes, the old text is
+     grepped for in the tests, the fixtures and their expected outputs,
+     and the binaries whose files quote it run too.
 3. **Any other change that alters a path existing programs run** (an
    edited function or match arm in a shared file, `value.rs`, the
-   checker, lowering or the IR passes) runs locally every test binary of
-   the crates it touches and of the areas it reaches (section 3), not
-   only the tests it edited, with clippy, rustfmt and the MSRV check.
-   CI's test steps must take what main's take on a runner of the same
-   speed (compare the `Build` step's duration).
-   - A rule changed in the middle of a pull request reruns every binary
-     of the touched crates, not only the edited tests.
+   checker, lowering or the IR passes) runs locally `cargo build`, the
+   test binaries of the areas it reaches (section 3), each named in the
+   pull request, clippy, rustfmt and the MSRV check; a checker change
+   also runs `tools/check-diff.sh` (section 4), once for each head that
+   changes behaviour.
+   - Not every binary of the crates it touches: the others are CI's,
+     whose jobs run side by side (the whole suite in about twenty
+     minutes, where `--test build` alone takes over an hour locally).
+     Push the draft first, so that CI runs beside the local checks, and
+     reproduce a red job locally with that one binary.
+   - `--test build` and `--test std` run locally only when they are the
+     change's own area (codegen, the runtime compiled programs call, a
+     std module).
+   - A cog's own tests run only when a public signature or behaviour
+     the cogs use changes, and never beside another run of them.
+   - A rule changed in the middle of a pull request reruns the same
+     binaries, not only the edited tests.
+   - The pull request says "local: <the binaries>; the rest by CI run
+     N", never "the full gate". CI's test steps must take what main's
+     take on a runner of the same speed (compare the `Build` step's
+     duration).
 
 CI's `Test (std-1)` job also runs quarz.dev's guide examples
 (`scripts/check_guide.qz`) with the branch's `quarz` and reports failing
