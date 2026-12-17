@@ -7762,6 +7762,9 @@ impl<'ast> Declarer<'ast> {
                 "{head}: `{jo}#{name}` does not take its place, since `{cname}` is a `{jo}` through {}, whose `include` takes no part in dynamic dispatch; define `{name}` in `{cname}`",
                 self.world.extension_label(e.id)
             ),
+            // (A fallback: no known program reaches it; the tests, the
+            // corpus and #1896's review's generated programs all name an
+            // extension.)
             None => format!("{head}: `{jo}#{name}` does not take its place; define `{name}` in `{cname}`"),
         }
     }

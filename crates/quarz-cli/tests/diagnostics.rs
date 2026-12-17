@@ -6089,7 +6089,9 @@ puts via(C.new)
     assert_eq!(out.matches("error:").count(), 1, "{src}\n{out}");
     // A walk answering by an always-active extension's method (the
     // prelude's `extension Enumerable[T <: Int]`'s `sum`), whether or not
-    // its bound holds for the class: rule A's refusal, as on main.
+    // its bound holds for the class: rule A's refusal, as on main. (#1874's
+    // rule makes that extension no candidate for `Enumerable[String]`,
+    // which then gets a plain "must implement".)
     for (elem, value) in [("Int", "1"), ("String", "\"a\"")] {
         let src = format!(
             "abstract class AF\n  def initialize; end\n  abstract def sum -> Int\nend\nclass C < AF\n  include Enumerable[{elem}]\n  def each(&: ({elem}) -> Void) -> Void\n    yield {value}\n  end\nend\ndef via(x: AF) -> Int = x.sum\nputs via(C.new)\n"
