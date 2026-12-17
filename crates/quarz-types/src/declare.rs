@@ -1440,44 +1440,7 @@ impl<'ast> Declarer<'ast> {
             // there (they may implement a module's methods for it).
             let file = self.world.class(p.id).file;
             *self.world.active_extensions.get_mut() = self.world.group_extensions(file);
-            let reported = self.diagnostics.len();
-            // (#1838's check below will refuse the class: the abstract-
-            // method check leaves a method passed over to it,
-            // `reinclude_refused`.)
-            let reinclude = !self.conditional_reinclude_faults_of(p.id).is_empty()
-                && self.reinclude_refused.insert(p.id);
-            self.check_conformance(p);
-            self.check_shareable_promise(p.id);
-            self.check_shareable_extensions_of(p.id);
-            // (Not where the class's own conformance was just refused: the
-            // module it includes is then its error, one per cause.)
-            if !(self.diagnostics[reported..].iter()).any(|(_, d)| d.is_error()) {
-                self.check_conditional_extensions_of(p.id);
-            }
-            // (No error came after all, #1838's being reported already:
-            // the class's conformance again, with nothing left unsaid.)
-            if reinclude && !(self.diagnostics[reported..].iter()).any(|(_, d)| d.is_error()) {
-                self.reinclude_refused.remove(&p.id);
-                if !self.world.conformance_deferred.contains(&p.id) {
-                    self.check_conformance_of(p.id);
-                }
-            }
-            self.check_variance(p.id);
-            self.check_self_through_ancestors(p.id);
-            self.check_quoted_overrides(p.id);
-            self.check_override_returns(p.id);
-            self.check_partial_includes(p.id);
-            self.check_include_overrides(p.id);
-            self.check_class_include_overrides(p.id);
-            self.check_class_side_overrides(p.id);
-            self.check_native_class(p.id);
-            self.check_copied_deinitialize(p.id);
-            // (A class whose conformance waits for the statements is
-            // warned once they ran: they may generate the other one.)
-            if !self.world.conformance_deferred.contains(&p.id) {
-                self.check_eq_with_hash(p.id);
-            }
-            self.check_duplicate_methods(p.id);
+            self.check_class_declared(p.id, Some(p));
             self.check_static_mixins(p);
             self.world.active_extensions.get_mut().clear();
         }
@@ -7417,6 +7380,84 @@ impl<'ast> Declarer<'ast> {
                 }
             }
         }
+    }
+
+    /// The checks of a declared class that read what its ancestors, its
+    /// rows and its include pairs are (everything the declaration pass
+    /// asks of each of its classes but `check_static_mixins`, which reads
+    /// the class's body): from the pass with `p`, or again for a class an
+    /// earlier pass declared (`p` `None`: a later REPL unit's extension
+    /// reached it, #1895), which leaves out what the first run said once
+    /// (the `==`/`hash` warning, the empty module's) and takes its own
+    /// includes from the world (`check_conformance_again`). The caller
+    /// sets the file and the active extensions.
+    fn check_class_declared(&mut self, id: ClassId, p: Option<&PendingClass<'ast>>) {
+        let reported = self.diagnostics.len();
+        // (#1838's check below will refuse the class: the abstract-
+        // method check leaves a method passed over to it,
+        // `reinclude_refused`.)
+        let reinclude = !self.conditional_reinclude_faults_of(id).is_empty()
+            && self.reinclude_refused.insert(id);
+        match p {
+            Some(p) => self.check_conformance(p),
+            None => self.check_conformance_again(id),
+        }
+        self.check_shareable_promise(id);
+        self.check_shareable_extensions_of(id);
+        // (Not where the class's own conformance was just refused: the
+        // module it includes is then its error, one per cause.)
+        if !(self.diagnostics[reported..].iter()).any(|(_, d)| d.is_error()) {
+            self.check_conditional_extensions_of(id);
+        }
+        // (No error came after all, #1838's being reported already:
+        // the class's conformance again, with nothing left unsaid.)
+        if reinclude && !(self.diagnostics[reported..].iter()).any(|(_, d)| d.is_error()) {
+            self.reinclude_refused.remove(&id);
+            if !self.world.conformance_deferred.contains(&id) {
+                self.check_conformance_of(id);
+            }
+        }
+        self.check_variance(id);
+        self.check_self_through_ancestors(id);
+        self.check_quoted_overrides(id);
+        self.check_override_returns(id);
+        self.check_partial_includes(id);
+        self.check_include_overrides(id);
+        self.check_class_include_overrides(id);
+        self.check_class_side_overrides(id);
+        self.check_native_class(id);
+        self.check_copied_deinitialize(id);
+        // (A class whose conformance waits for the statements is
+        // warned once they ran: they may generate the other one. A class
+        // checked again has had the warning.)
+        if p.is_some() && !self.world.conformance_deferred.contains(&id) {
+            self.check_eq_with_hash(id);
+        }
+        self.check_duplicate_methods(id);
+    }
+
+    /// `check_conformance` for a class an earlier pass declared (#1895):
+    /// its own includes as the world keeps them (`World::include_sites`
+    /// for the spans, `ClassInfo::includes` for the arguments), its
+    /// conformance unless it waits for statements, and `check_reinclude`.
+    fn check_conformance_again(&mut self, id: ClassId) {
+        let sites: Vec<(ClassId, Span)> = (self.world.include_sites.iter())
+            .filter(|(at, _, _, _)| matches!(at, IncludeSite::Class(c) if *c == id))
+            .map(|(_, m, span, _)| (*m, *span))
+            .collect();
+        let included: Vec<(ClassId, Vec<Type>, Span)> = (self.world.class(id).includes.iter())
+            .filter_map(|t| match t {
+                Type::Class(m, args) => {
+                    let span = sites.iter().find(|(k, _)| k == m)?.1;
+                    Some((*m, args.clone(), span))
+                }
+                _ => None,
+            })
+            .collect();
+        if !self.world.conformance_deferred.contains(&id) {
+            self.check_conformance_of(id);
+        }
+        self.check_reinclude(id, &included);
     }
 
     /// A generic module is included with one set of type arguments (docs/02
