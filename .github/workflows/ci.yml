@@ -64,8 +64,9 @@ jobs:
   # partitions, the doc tests in the first.
   # The jobs share one cache (`shared-key`), saved by one of them.
   #
-  # A pull request that changes only documentation (`docs/**`, `*.md`)
-  # runs none of a job's steps after the decision, and the job passes:
+  # A pull request that changes only documentation (`docs/**`, `*.md`, as
+  # tools/ci-docs-only.sh decides) runs none of a job's steps after the decision,
+  # here and in `wasm` and `formal`, and the job passes:
   # its check is still reported under its name, which a skipped job
   # (`if:` on the job) would not keep for a matrix.
   test:
@@ -85,27 +86,7 @@ jobs:
           fetch-depth: 2
       - name: Decide whether the change needs the tests
         id: changes
-        run: |
-          if [ "${{ github.event_name }}" != pull_request ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # Documentation: a file under `docs/`, or a `.md` outside
-          # `crates/`, `std/` and `examples/` (the top-level ones,
-          # `bench/`, `formal/`, `.claude/`); a `.md` under those three may
-          # be a test's input (`tests/doc_cmd/app/README.md`). Any other
-          # file needs the tests. `--no-renames` lists a renamed file by
-          # both of its paths, so a move out of `docs/` into code counts.
-          code=$(git diff --name-only --no-renames HEAD^1 HEAD | awk '
-            /^docs\// { next }
-            /\.md$/ && !/^(crates|std|examples)\// { next }
-            { print }')
-          if [ -n "$code" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "Only documentation changed: the tests are not run."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          fi
+        run: tools/ci-docs-only.sh
       - uses: dtolnay/rust-toolchain@stable
         if: steps.changes.outputs.run == 'true'
       - uses: Swatinem/rust-cache@v2
@@ -249,20 +230,30 @@ jobs:
       WASMTIME_SHA256: "662d75719d9619feb70f4b365592c195dc9f62adf9707d4c7f10b0feac938192"
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          # The merge commit and its first parent (tools/ci-docs-only.sh).
+          fetch-depth: 2
+      - name: Decide whether the change needs the job
+        id: changes
+        run: tools/ci-docs-only.sh
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.changes.outputs.run == 'true'
         with:
           targets: wasm32-wasip1
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        if: steps.changes.outputs.run == 'true'
         with:
           key: wasm32-wasip1
       - uses: actions/cache@v6
+        if: steps.changes.outputs.run == 'true'
         id: wasm-tools
         with:
           path: ~/.wasm-tools
           key: wasm-tools-${{ env.WASI_SDK }}-${{ env.BINARYEN }}-${{ env.WASMTIME }}
       - name: Download the wasm tools
-        if: steps.wasm-tools.outputs.cache-hit != 'true'
+        if: steps.changes.outputs.run == 'true' && steps.wasm-tools.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -284,11 +275,13 @@ jobs:
             "$WASMTIME_SHA256" "$t"/wasmtime
           rm -rf "$dl"
       - name: Put the wasm tools on the path
+        if: steps.changes.outputs.run == 'true'
         run: |
           echo "WASI_SDK_PATH=$HOME/.wasm-tools/wasi-sdk" >> "$GITHUB_ENV"
           echo "$HOME/.wasm-tools/binaryen/bin" >> "$GITHUB_PATH"
           echo "$HOME/.wasm-tools/wasmtime" >> "$GITHUB_PATH"
       - name: Clippy
+        if: steps.changes.outputs.run == 'true'
         # (quarz-cli's integration tests are native only: its library and
         # binary are linted for wasm.)
         run: |
@@ -299,17 +292,22 @@ jobs:
           # others.)
           cargo clippy -p quarz-vm-jspi --all-targets --features crypto,test-hooks --target wasm32-wasip1 -- -D warnings
       - name: Harness
+        if: steps.changes.outputs.run == 'true'
         run: cargo run --release -p quarz-wasm-harness --target wasm32-wasip1
       - name: Build quarz
+        if: steps.changes.outputs.run == 'true'
         run: cargo build --release -p quarz-cli --no-default-features --features crypto --target wasm32-wasip1
       - name: Programs
+        if: steps.changes.outputs.run == 'true'
         run: tools/wasm-smoke.sh target/wasm32-wasip1/release/quarz.wasm
       - uses: actions/setup-node@v7
+        if: steps.changes.outputs.run == 'true'
         with:
           # (JSPI, which `--js` modules switch tasks with, is on by
           # default from Node 25, #1682.)
           node-version: "26"
       - name: Compiled programs
+        if: steps.changes.outputs.run == 'true'
         # (`quarz build --target wasm32-wasip1`, #1680: the host's `quarz`
         # and the two runtimes built for the target, each in a cargo
         # invocation of its own: Asyncify's for wasmtime, JSPI's for
@@ -336,16 +334,28 @@ jobs:
         working-directory: formal/quarz-core
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          # The merge commit and its first parent (tools/ci-docs-only.sh).
+          fetch-depth: 2
+      - name: Decide whether the change needs the job
+        id: changes
+        working-directory: .
+        run: tools/ci-docs-only.sh
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.changes.outputs.run == 'true'
       - uses: Swatinem/rust-cache@v2
+        if: steps.changes.outputs.run == 'true'
       # The toolchain `lean-toolchain` names, from the GitHub release, run
       # directly from its `bin/` (#459: no elan, whose own download from
       # GitHub's releases failed the job with 504s; elan's source,
       # releases.lean-lang.org, is not reachable from the runners).
       - name: Lean version
+        if: steps.changes.outputs.run == 'true'
         id: lean
         run: echo "version=$(sed 's|^leanprover/lean4:||' lean-toolchain)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v6
+        if: steps.changes.outputs.run == 'true'
         id: lean-toolchain
         with:
           path: ~/.lean-toolchain
@@ -353,7 +363,7 @@ jobs:
       # On a miss: retried through transient errors, and once more after
       # a minute.
       - name: Download the Lean toolchain
-        if: steps.lean-toolchain.outputs.cache-hit != 'true'
+        if: steps.changes.outputs.run == 'true' && steps.lean-toolchain.outputs.cache-hit != 'true'
         shell: bash
         run: |
           v="${{ steps.lean.outputs.version }}"
@@ -365,21 +375,28 @@ jobs:
           }
           get || { sleep 60; get; }
       - name: Put the Lean toolchain on the path
+        if: steps.changes.outputs.run == 'true'
         run: |
           echo "$HOME/.lean-toolchain/bin" >> "$GITHUB_PATH"
           "$HOME/.lean-toolchain/bin/lean" --version
       - uses: actions/cache@v6
+        if: steps.changes.outputs.run == 'true'
         with:
           path: formal/quarz-core/.lake
           key: lake-${{ hashFiles('formal/quarz-core/lean-toolchain', 'formal/quarz-core/lake-manifest.json') }}
       - name: Build
+        if: steps.changes.outputs.run == 'true'
         run: lake build
       - name: No sorry
+        if: steps.changes.outputs.run == 'true'
         run: "! lake env lean Axioms.lean | grep sorryAx"
       - name: Random programs
+        if: steps.changes.outputs.run == 'true'
         run: lake exe fuzz 20000
       - name: Build quarz
+        if: steps.changes.outputs.run == 'true'
         run: cargo build -p quarz-cli
         working-directory: .
       - name: Conformance
+        if: steps.changes.outputs.run == 'true'
         run: ./conformance.sh
