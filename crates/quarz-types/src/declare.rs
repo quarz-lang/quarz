@@ -7314,7 +7314,12 @@ impl<'ast> Declarer<'ast> {
                         // arm above (`taken_extension`): an active
                         // extension's class method of the shape on an
                         // ancestor before what runs (or anywhere, where
-                        // nothing does) implements nothing.
+                        // nothing does) implements nothing. (What runs is
+                        // never an extension's method here: for a class's
+                        // own class method `class_method_target` walks the
+                        // class object's dispatch order, classes and
+                        // modules; an extension's witness answers only for
+                        // a module's method. Kept as the module arm has it.)
                         let before =
                             (found && self.world.method(runs).extension.is_none()).then_some(runs);
                         let rule_a = if found && before.is_none() {
