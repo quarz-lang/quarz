@@ -8586,6 +8586,48 @@ impl<'ast> Declarer<'ast> {
             );
             return;
         };
+        // The target's arguments are the extension's own type parameters,
+        // each at most once (#1904): what `extension Box[T]` has by syntax,
+        // its brackets declaring the parameters, and what everything that
+        // reads `ExtensionInfo::target_args` assumes (the substitution of
+        // the target's parameters by the extension's, `extension_subst`;
+        // the run-time walk's bounds at the class's arguments,
+        // `walk_meets`; the lowering's extension rows). Written through a
+        // type alias the target can name an instantiation (`type IB =
+        // Box[Int]; extension IB`, which then applied to every `Box`) or
+        // nest a parameter (`type AB[U] = Box[Array[U]]`): refused, as the
+        // direct spelling cannot express it. Swapped parameters
+        // (`type Q[X, Y] = P[Y, X]`) keep the invariant.
+        let own: Vec<TypeParamId> = (self.world.extensions[e.id as usize].type_params.iter())
+            .map(|p| p.id)
+            .collect();
+        let mut seen: Vec<TypeParamId> = Vec::new();
+        let by_params = targs.iter().all(|a| match a {
+            Type::Param(p) if own.contains(p) && !seen.contains(p) => {
+                seen.push(*p);
+                true
+            }
+            _ => false,
+        });
+        if !by_params {
+            let written = match &e.def.target.kind {
+                TypeExprKind::Named { path, .. } => path.to_string(),
+                _ => self.world.class(tid).name.clone(),
+            };
+            let name = self.world.class(tid).name.clone();
+            let params: Vec<String> = (self.world.class(tid).type_params.iter())
+                .map(|p| p.name.clone())
+                .collect();
+            self.error(
+                format!(
+                    "`{written}` is `{}`: an extension's target takes the extension's own type parameters as its arguments (`extension {name}[{}]`); an extension for one instantiation is not supported",
+                    self.world.type_name(&Type::Class(tid, targs.clone())),
+                    params.join(", ")
+                ),
+                e.def.target.span,
+            );
+            return;
+        }
         scope.self_type = Some(Type::Class(tid, targs.clone()));
         self.world.extensions[e.id as usize].target = tid;
         self.world.extensions[e.id as usize].target_args = targs;
