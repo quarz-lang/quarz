@@ -5520,7 +5520,7 @@ fn a_class_method_of_another_parameter_type_is_no_implementation() {
     .join("\n");
     assert!(
         out.contains(
-            "error: `S` has `R.label` from the module `R` it includes itself, so it is implemented in `S` (its own class methods, includes or superclasses), not by a top-level `extension B`'s method"
+            "error: `S` has `R.label` from the module `R` it includes itself, so it is implemented in `S` (its own class methods, includes or superclasses), not by a top-level `extension B`'s class method"
         ),
         "{out}"
     );
@@ -5536,7 +5536,7 @@ fn a_class_method_of_another_parameter_type_is_no_implementation() {
     .join("\n");
     assert!(
         out.contains(
-            "error: `S` has `R.label` from the module `R` it includes itself, so it is implemented in `S` (its own class methods, includes or superclasses), not by a top-level `extension S`'s method"
+            "error: `S` has `R.label` from the module `R` it includes itself, so it is implemented in `S` (its own class methods, includes or superclasses), not by a top-level `extension S`'s class method"
         ),
         "{out}"
     );
@@ -6241,6 +6241,28 @@ puts via(C)
     ] {
         let out = common::diagnostics(src).join("\n");
         assert!(!out.contains("error:"), "{src}\n{out}");
+    }
+}
+
+/// A class-side requirement with another overload of the name standing
+/// says so, as the instance side does (`passed_over_text`, #1892): what
+/// to write to implement it.
+#[test]
+fn a_class_side_requirement_names_the_overload_standing_there() {
+    for (other, shown) in [
+        ("def self.f(x: String) -> Int = 1", "A.f(x: String)"),
+        (
+            "def self.f(x: Int, *, y: Int = 2) -> Int = 1",
+            "A.f(x: Int, *, y: Int = ...)",
+        ),
+    ] {
+        let src = format!("abstract class A\n  abstract def self.f(x: Int) -> Int\n  {other}\nend\nclass B < A\nend\nputs B.f(1)\n");
+        let out = common::diagnostics(&src).join("\n");
+        assert!(
+            out.contains(&format!("`B` must implement `self.f` (abstract in `A`): `{shown}` is another overload, not an override of `self.f(x: Int)`; write `override def self.f(x: Int)`")),
+            "{src}\n{out}"
+        );
+        assert_eq!(out.matches("error:").count(), 1, "{src}\n{out}");
     }
 }
 

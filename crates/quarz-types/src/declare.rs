@@ -7366,7 +7366,7 @@ impl<'ast> Declarer<'ast> {
             // requirement's calls by type is the override checks' (an
             // override of it is one: `check_override_returns` and the
             // others, through `report_override_fault`).
-            let mut missing_in_class: Vec<(String, ClassId)> = Vec::new();
+            let mut missing_in_class: Vec<(String, ClassId, MethodId)> = Vec::new();
             let mut super_by_extension: Vec<(String, ClassId, String)> = Vec::new();
             if !class.is_abstract {
                 for anc in self.world.superclass_chain(id) {
@@ -7407,7 +7407,7 @@ impl<'ast> Declarer<'ast> {
                                 self.world.extension_label(e),
                             ));
                         } else if !found {
-                            missing_in_class.push((m.name.clone(), anc));
+                            missing_in_class.push((m.name.clone(), anc, abs));
                         }
                     }
                 }
@@ -7426,15 +7426,35 @@ impl<'ast> Declarer<'ast> {
             }
             missing_in_class.sort();
             missing_in_class.dedup();
-            for (name, owner) in missing_in_class {
-                self.error(
-                    format!(
-                        "`{}` must implement `self.{name}` (abstract in `{}`)",
-                        class.name,
-                        self.world.class(owner).name
-                    ),
-                    class.span,
+            for (name, owner, abs) in missing_in_class {
+                let mut text = format!(
+                    "`{}` must implement `self.{name}` (abstract in `{}`)",
+                    class.name,
+                    self.world.class(owner).name
                 );
+                // (A class method of the name that stands there of another
+                // signature is an overload, as on the instance side,
+                // `passed_over_text`: named, the first in the superclass
+                // chain from the class.)
+                let overload = (self.world.superclass_chain(id).into_iter()).find_map(|k| {
+                    (self.world.class(k).singleton_methods.get(&name)?.iter())
+                        .find(|&&o| {
+                            o != abs
+                                && !self.world.method(o).is_abstract
+                                && self.world.method(o).owner == k
+                        })
+                        .copied()
+                });
+                if let Some(o) = overload {
+                    let id_sub = |t: &Type| t.clone();
+                    let want = self.params_text(self.world.method(abs), &id_sub);
+                    text = format!(
+                        "{text}: `{}.{}` is another overload, not an override of `self.{want}`; write `override def self.{want}`",
+                        self.world.class(self.world.method(o).owner).name,
+                        self.params_text(self.world.method(o), &id_sub)
+                    );
+                }
+                self.error(text, class.span);
             }
             missing.sort();
             missing.dedup();
@@ -7454,7 +7474,7 @@ impl<'ast> Declarer<'ast> {
                 let owner = self.world.class(owner).name.clone();
                 self.error(
                     format!(
-                        "`{}` has `{owner}.{name}` from the module `{owner}` it includes itself, so it is implemented in `{}` (its own class methods, includes or superclasses), not by {ext}'s method",
+                        "`{}` has `{owner}.{name}` from the module `{owner}` it includes itself, so it is implemented in `{}` (its own class methods, includes or superclasses), not by {ext}'s class method",
                         class.name, class.name
                     ),
                     class.span,
