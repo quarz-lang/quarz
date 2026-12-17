@@ -9,7 +9,7 @@ description: Which checks a change to Quarz runs locally before a commit or a pu
 
 ```sh
 cargo build                     # before cargo test: the AOT tests link target/debug/libquarz_vm.a
-cargo test                      # the full suite: CI's; locally only to reproduce a CI failure
+cargo test                      # the full suite: CI's; locally, the binaries section 2 names
 cargo clippy --all-targets -- -D warnings
 cargo fmt --all -- --check
 cargo +<rust-version> check --workspace --all-targets   # the MSRV in Cargo.toml
@@ -24,8 +24,13 @@ Long commands and waits (tests, builds, CI): the `long-jobs` skill.
 ## 2. Which case a change is
 
 The full `cargo test` is CI's in every case; CI must be green before the
-pull request leaves draft. The full suite runs locally only to reproduce
-a CI failure. The pull request says which case it was.
+pull request leaves draft. A red CI job is reproduced locally with the
+binary that failed, not with the suite. The pull request says which case
+it was.
+
+In every case, when the text of an existing diagnostic changes, the old
+text is grepped for in the tests, the fixtures and their expected
+outputs, and the binaries whose files quote it run too.
 
 1. **A change confined to one standard-library module** (`std/<name>.qz`,
    its own natives file, Cargo and the std module list, plus what a
@@ -47,19 +52,36 @@ a CI failure. The pull request says which case it was.
    diagnostic** (a new or tightened check in `quarz-types`, with its
    tests, touching no other crate) runs locally the area's binaries
    (`cargo test -p quarz-cli --test diagnostics` and
-   `cargo test -p quarz-types`), clippy, rustfmt and the MSRV check.
-   - When the text of an existing diagnostic changes, the other
-     `quarz-cli` binaries run too, and the old text is grepped for:
-     their fixtures and expected outputs quote diagnostics.
+   `cargo test -p quarz-types`), `tools/check-diff.sh` (section 4),
+   clippy, rustfmt and the MSRV check.
 3. **Any other change that alters a path existing programs run** (an
    edited function or match arm in a shared file, `value.rs`, the
-   checker, lowering or the IR passes) runs locally every test binary of
-   the crates it touches and of the areas it reaches (section 3), not
-   only the tests it edited, with clippy, rustfmt and the MSRV check.
-   CI's test steps must take what main's take on a runner of the same
-   speed (compare the `Build` step's duration).
-   - A rule changed in the middle of a pull request reruns every binary
-     of the touched crates, not only the edited tests.
+   checker, lowering or the IR passes) runs locally `cargo build`, the
+   test binaries of its areas, each named in the pull request, clippy,
+   rustfmt and the MSRV check. Its areas are the rows of section 3's
+   table that the changed files belong to, and a row whose tests the
+   change was written to affect: not every row a program could pass
+   through, which for the checker or the lowering is all of them; a checker change
+   also runs `tools/check-diff.sh` (section 4), once for each head that
+   changes behaviour.
+   - Not every binary of `quarz-cli`: the others are CI's,
+     whose jobs run side by side (the whole suite in about twenty
+     minutes, where `--test build` alone takes over an hour locally).
+     Push the draft first, so that CI runs beside the local checks, and
+     reproduce a red job locally with that one binary.
+   - `--test build` and `--test std` run locally only for a change to
+     `quarz-aot` or to the runtime compiled programs call (`quarz-vm`,
+     `value.rs` included); a std module's change is case 1, with that
+     module's tests alone. For any other change they are CI's.
+   - A cog's own tests run only when a public signature or behaviour
+     the cogs use changes, and never beside another run of them.
+   - A rule changed in the middle of a pull request reruns the same
+     binaries, not only the edited tests, with those of an area the new
+     rule adds.
+   - The pull request says `local: <the binaries>; the rest by CI run
+     <N>`, never "the full gate". CI's test steps must take what main's
+     take on a runner of the same speed (compare the `Build` step's
+     duration).
 
 CI's `Test (std-1)` job also runs quarz.dev's guide examples
 (`scripts/check_guide.qz`) with the branch's `quarz` and reports failing
@@ -75,7 +97,7 @@ request updating it, opened beside this one.
 | codegen and the runtime compiled programs call | `--test build` |
 | fixtures on the VM | `--test builtins` |
 | the checker | `--test diagnostics` and `cargo test -p quarz-types` (its `tests/check.rs`) |
-| lowering and the IR passes | `--test copies` and `--test verify`, with `std` and `build` |
+| lowering and the IR passes | `--test copies` and `--test verify` (`std` and `build` by CI) |
 | scheduling | `--test threads` |
 | the REPL | `--test repl` |
 
@@ -140,7 +162,7 @@ request updating it, opened beside this one.
   `tests/threads.rs` runs `tests/threads/*.qz` with four workers:
   programs there must print the same whatever the scheduling.
 - `QUARZ_AOT_OPT=0` for `cargo test` and `cargo run` (clang's level for
-  compiled programs, 0 to 3; the default is 2), the final local run
+  compiled programs, 0 to 3; the default is 2), a local run
   before a pull request goes ready included. CI runs with 2, and a
   compiled-code bug that shows only under optimization is CI's to find:
   run the failing binary with `QUARZ_AOT_OPT=2` (`cargo test --test
@@ -150,8 +172,8 @@ request updating it, opened beside this one.
   `target/quarz-cache` for `cargo test`; `QUARZ_NO_CACHE=1` turns it
   off. A change to what the checker records, or to the key
   (`cache::interface`, `cache::cogs`), must give the same output with
-  the cache off, on the first run and on the second: run the tests
-  twice, the second with a warm `target/quarz-cache`, and `rm -rf` it
+  the cache off, on the first run and on the second: run the area's
+  binaries twice, the second with a warm `target/quarz-cache`, and `rm -rf` it
   after a change to the encoding without a new build id.
 - `quarz build` keeps the objects clang makes under the same directory
   (`target/quarz-cache/objects` for `cargo test`), keyed by each
