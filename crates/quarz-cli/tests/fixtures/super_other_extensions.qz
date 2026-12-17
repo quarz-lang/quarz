@@ -28,7 +28,8 @@ end
 puts Z.go
 
 # The issue's reproducer, with A9's abstract `f(Int)` (passed over to
-# Base9, #522) and without it (A7's `f(Object)` takes the call).
+# Base9, #522; `C9#f` implements it: `A9#f(Object)` is another overload,
+# #1892) and without it (A7's `f(Object)` takes the call).
 class Base9
   def f(x: Int) -> String = "Base9:#{x}"
 end
@@ -38,6 +39,7 @@ abstract class A9 < Base9
 end
 class C9 < A9
   def initialize; end
+  override def f(x: Int) -> String = "C9:#{x}"
 end
 module Y9
   extension A9

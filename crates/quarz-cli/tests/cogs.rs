@@ -4108,6 +4108,79 @@ fn a_conditional_extension_holds_the_classes_it_reaches_across_cogs_1838() {
 }
 
 #[test]
+fn an_applications_extension_is_held_to_a_librarys_abstract_requirement_1890() {
+    // #1890: an abstract class's requirement is implemented by what
+    // dispatch's walk runs, and the walk is global, so an application's
+    // conditional extension of a library's `AG` is held to it at the
+    // library's class (where the error belongs is #1883). Cold, warm,
+    // uncached and compiled alike; the library checks clean alone.
+    // - x1, `AG` above the abstract `AF`: the extension's `M` sits at
+    //   `AG`, after `AF` in `C`'s row, and `C`'s own `include M` adds
+    //   nothing to it: #1888's text, as on main.
+    // - #1890's shape, `AG[T <: Int]` below `AF`: the row is
+    //   `C < AG < M < AF`, but `C`'s own include makes no pair over
+    //   `AF#k` (what `AG` brings is the superclass's, the extension's
+    //   bound following from `AG`'s own), and a conditional extension's
+    //   include pairs nothing (#1897): refused, naming the extension. One file
+    //   gives the same (diagnostics
+    //   `a_requirement_is_implemented_by_what_dispatch_runs_1890`).
+    // - The same with `AG[T]` unbounded: the extension is conditional
+    //   for `AG`, `C`'s own include pairs `M#k` over `AF#k`, and `M#k`
+    //   runs: accepted, as in one file.
+    let app = "extension Lib::AG[T <: Int]\n  include Lib::M\nend\nputs Lib.viaaf(Lib::C.new)\n";
+    let below = |bound: &str| {
+        format!("module M\n  def k -> Object = \"M#k\"\nend\nabstract class AF\n  def initialize; end\n  abstract def k -> Object\nend\nabstract class AG[T{bound}] < AF\nend\nclass C < AG[Int]\n  include M\n  def initialize; end\nend\npublic def viaaf(x: AF) -> String = \"#{{x.k}}\"\n")
+    };
+    for (lib, want) in [
+        (
+            "module M\n  def k -> Object = \"M#k\"\nend\nabstract class AG[T]\nend\nabstract class AF < AG[Int]\n  def initialize; end\n  abstract def k -> Object\nend\nclass C < AF\n  include M\n  def initialize; end\nend\npublic def viaaf(x: AF) -> String = \"#{x.k}\"\n".to_string(),
+            Some("`Lib::C` must implement `k` (abstract in `Lib::AF`): the module `Lib::M`'s `k`, which comes after it, is hidden by the abstract declaration; define it in `Lib::C` or in a module it includes"),
+        ),
+        (
+            below(" <: Int"),
+            Some("`Lib::C` must implement `k` (abstract in `Lib::AF`): `Lib::M#k` does not take its place, since `Lib::C` is a `Lib::M` through a top-level `extension Lib::AG`, whose `include` takes no part in dynamic dispatch; define `k` in `Lib::C`"),
+        ),
+        (below(""), None),
+    ] {
+        let w = World::new();
+        w.write("lib/Cog.toml", "[cog]\nname = \"lib\"\n");
+        w.write("lib/src/lib.qz", &lib);
+        w.commit("lib", Some("v0.1.0"));
+        // (The library alone is sound: `M#k` implements `k`.)
+        assert!(w.quarz("lib", &["check"]).ok);
+        let dep = format!("Lib = {{ git = \"{}\", tag = \"v0.1.0\" }}\n", w.url("lib"));
+        w.app(&dep, app);
+        let exe = w.path("app/app-bin");
+        let exe = exe.to_str().unwrap();
+        // (Cold, warm, uncached, compiled.)
+        for (args, env) in [
+            (&["run"][..], &[][..]),
+            (&["run"][..], &[][..]),
+            (&["run"][..], &[("QUARZ_NO_CACHE", "1")][..]),
+            (&["build", "-o", exe][..], &[][..]),
+        ] {
+            let out = w.quarz_env("app", args, env);
+            match want {
+                Some(want) => {
+                    assert!(!out.ok, "{lib}: {}", out.stdout);
+                    assert!(out.stderr.contains(want), "{lib}\n{}", out.stderr);
+                    assert_eq!(out.stderr.matches("error:").count(), 1, "{}", out.stderr);
+                }
+                None if args[0] == "run" => {
+                    assert!(out.ok, "{}", out.stderr);
+                    assert_eq!(out.stdout, "M#k\n");
+                }
+                None => {
+                    assert!(out.ok, "{}", out.stderr);
+                    let ran = Command::new(exe).env("QUARZ_THREADS", "1").output().unwrap();
+                    assert_eq!(String::from_utf8_lossy(&ran.stdout), "M#k\n");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn an_appended_conditional_extension_holds_the_classes_it_reaches_across_cogs_1864() {
     // #1864 (decided 2026-12-15, option 1): a library's extension of
     // another cog's class is appended, as a scoped one is (the other

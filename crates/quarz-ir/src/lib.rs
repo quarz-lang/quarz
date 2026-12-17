@@ -2904,17 +2904,14 @@ impl RtWorld {
         cid: ClassId,
         mid: MethodId,
     ) -> bool {
-        let c = self.class(cid);
-        let m = method(mid);
-        !matches!(c.kind, RtClassKind::Module | RtClassKind::Main)
-            && !m.singleton
-            && self.class(m.owner).kind == RtClassKind::Module
-            && c.ancestors.contains(&m.owner)
-            && self
-                .class(m.owner)
-                .methods
-                .get(&m.name)
-                .is_some_and(|ids| ids.contains(&mid))
+        in_witness_rows_in(
+            &RtTables {
+                world: self,
+                method,
+            },
+            cid,
+            mid,
+        )
     }
 
     /// Fill `override_rows` and `witness_rows` over every key
@@ -3363,6 +3360,8 @@ pub trait DispatchTables {
     fn row(&self, c: ClassId) -> std::borrow::Cow<'_, [ClassId]>;
     /// Whether `c` is a file's top level (`RtClassKind::Main`).
     fn is_main(&self, c: ClassId) -> bool;
+    /// Whether `c` is a module (`RtClassKind::Module`).
+    fn is_module(&self, c: ClassId) -> bool;
     /// `c`'s own methods named `name` (`RtClass::methods`).
     fn methods_named(&self, c: ClassId, name: &str) -> &[MethodId];
     /// Method `m`'s name, owner, whether it is abstract and whether it
@@ -3404,6 +3403,9 @@ impl<'m> DispatchTables for RtTables<'_, 'm> {
     }
     fn is_main(&self, c: ClassId) -> bool {
         self.world.class(c).kind == RtClassKind::Main
+    }
+    fn is_module(&self, c: ClassId) -> bool {
+        self.world.class(c).kind == RtClassKind::Module
     }
     fn methods_named(&self, c: ClassId, name: &str) -> &[MethodId] {
         self.world
@@ -3454,6 +3456,23 @@ impl<'m> DispatchTables for RtTables<'_, 'm> {
     fn extension_applies(&self, e: usize, c: ClassId) -> bool {
         self.world.extension_applies(e, c)
     }
+}
+
+/// `RtWorld::in_witness_rows` over any tables: (class `cid`, method `mid`)
+/// is a key of the witness rows, `cid` a class whose values exist (not a
+/// module, not a file's top level), `mid` an instance method a module of
+/// `cid`'s row declares. The split `dispatch_target` makes: such a key is
+/// answered by the record's witness, any other by `find_override_in`.
+/// The checker asks it over the `World` (`quarz_types::dispatch`), so the
+/// split has one definition (#1890).
+pub fn in_witness_rows_in<T: DispatchTables + ?Sized>(t: &T, cid: ClassId, mid: MethodId) -> bool {
+    let owner = t.method_owner(mid);
+    !t.is_module(cid)
+        && !t.is_main(cid)
+        && !t.method_singleton(mid)
+        && t.is_module(owner)
+        && t.row(cid).contains(&owner)
+        && t.methods_named(owner, t.method_name(mid)).contains(&mid)
 }
 
 /// Whether the methods of an extension (active everywhere or not, the

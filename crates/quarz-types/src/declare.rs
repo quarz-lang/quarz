@@ -1440,8 +1440,9 @@ impl<'ast> Declarer<'ast> {
             let file = self.world.class(p.id).file;
             *self.world.active_extensions.get_mut() = self.world.group_extensions(file);
             let reported = self.diagnostics.len();
-            // (#1838's check below will refuse the class: the `hidden` arm
-            // leaves the include to it, `reinclude_refused`.)
+            // (#1838's check below will refuse the class: the abstract-
+            // method check leaves a method passed over to it,
+            // `reinclude_refused`.)
             let reinclude = !self.conditional_reinclude_faults_of(p.id).is_empty()
                 && self.reinclude_refused.insert(p.id);
             self.check_conformance(p);
@@ -6934,21 +6935,18 @@ impl<'ast> Declarer<'ast> {
                 .map(|(k, _)| k)
                 .collect();
             let mut by_extension: Vec<(String, ClassId, String)> = Vec::new();
-            // (An abstract class's requirement implemented only above its
-            // declaration: the requirement, its class, the hidden method.)
-            let mut hidden: Vec<(String, ClassId, MethodId)> = Vec::new();
-            // (The row dispatch takes at run time, `runtime_ancestors` as
-            // `RtClass::ancestors` ships it, for an abstract declaration
-            // hiding what is above it, #1884.)
-            let runtime: Vec<ClassId> = self
-                .world
-                .runtime_ancestors(id)
-                .into_iter()
-                .map(|(k, _)| k)
-                .collect();
+            // (A requirement dispatch's walk finds nothing for, while the
+            // lookup by name finds a method: the requirement, its owner,
+            // the method passed over. Read only to word the error.)
+            let mut passed: Vec<(MethodId, ClassId, MethodId)> = Vec::new();
+            // (Dispatch's tables over the world as it stands, for this
+            // class only: never kept across a declaration, #1890.)
+            let world = &self.world;
+            let tables = crate::dispatch::DispatchWorld::new(world);
             // (A class #1838's check refuses, or one below it: that error
-            // stands for the include, and the `hidden` arm says nothing,
-            // `reinclude_refused`.)
+            // stands for the include, and a method passed over is not said
+            // again, `reinclude_refused`; a requirement nothing of the name
+            // answers is.)
             let reincluded = (self.world.superclass_chain(id).iter())
                 .any(|c| self.reinclude_refused.contains(c));
             // (The witness record's entries for the class, once.)
@@ -6968,15 +6966,18 @@ impl<'ast> Declarer<'ast> {
                         // abstract superclass's. None: nothing implements
                         // it (a method taking the calls by arity only is no
                         // witness, the decision of 2026-11-14 on #536).
-                        let (witness, by_conformance) =
-                            if self.world.class(*anc).kind == ClassKind::Module {
-                                match record.iter().find(|(_, r, _, _)| r == mid) {
-                                    Some((_, _, w, src)) => (*w, *src),
-                                    None => (None, None),
-                                }
-                            } else {
-                                (self.world.own_witness(id, *mid, View::Lookup), None)
-                            };
+                        // (Which table the run time answers the requirement
+                        // by: `dispatch_target`'s split, asked of the same
+                        // predicate, #1890.)
+                        let by_record = tables.in_witness_rows(id, *mid);
+                        let (witness, by_conformance) = if by_record {
+                            match record.iter().find(|(_, r, _, _)| r == mid) {
+                                Some((_, _, w, src)) => (*w, *src),
+                                None => (None, None),
+                            }
+                        } else {
+                            (self.world.own_witness(id, *mid), None)
+                        };
                         // The class's own conformance, witnessed by `j`,
                         // with an active extension's method of the shape
                         // on an ancestor strictly before `j`'s owner:
@@ -7018,30 +7019,58 @@ impl<'ast> Declarer<'ast> {
                             ));
                             continue;
                         }
-                        // (Whether the abstract declaration of a class `anc`
-                        // hides what implements it, judged at run time: the
-                        // first implementation the row dispatch takes reaches
-                        // (`own_witness` in `View::Runtime`), after `anc`
-                        // there, or none at all, #1884. The witness and its
-                        // position come from one order.)
-                        let hiding: Option<Option<MethodId>> = match witness {
-                            Some(j)
-                                if self.world.class(*anc).kind != ClassKind::Module
-                                    && by_conformance.is_none()
-                                    && self.world.method(j).extension.is_none()
-                                    && !reincluded =>
-                            {
-                                match self.world.own_witness(id, *mid, View::Runtime) {
-                                    None => Some(None),
-                                    Some(w) => (runtime
-                                        .iter()
-                                        .position(|k| *k == self.world.method(w).owner)
-                                        > runtime.iter().position(|k| k == anc))
-                                    .then_some(Some(w)),
+                        // A requirement the run time answers by the walk
+                        // (`find_override_in`; an abstract class's, or a
+                        // module's outside the row): implemented when the
+                        // walk finds a method for it, and only then. The
+                        // walk takes a method the override table pairs with
+                        // the requirement (checked at the override) or one
+                        // an include pair puts over it (checked here, in the
+                        // class's frame); nothing unpaired is an
+                        // implementation any more, neither a method only
+                        // standing in front (#1890, #1884) nor an overload
+                        // taking the calls by type (#1892).
+                        if !by_record {
+                            let found = tables.find_override(id, *mid);
+                            world.dispatch_asked.borrow_mut().push((id, *mid, found));
+                            match found {
+                                // (An extension's method the walk takes
+                                // (an always-active extension's, paired
+                                // over the requirement, whose bound may not
+                                // even hold for the class) is no
+                                // implementation of the class's own side:
+                                // rule A's refusal, as on main.)
+                                Some(w) if world.method(w).extension.is_some() => {
+                                    let e = world.method(w).extension.unwrap();
+                                    by_extension.push((
+                                        m.name.clone(),
+                                        *anc,
+                                        world.extension_label(e),
+                                    ));
                                 }
+                                Some(w) => {
+                                    if !world.overrides(w).contains(mid) {
+                                        inherited_impls.push((w, *mid, *anc));
+                                    }
+                                }
+                                None => match witness {
+                                    None if own_side.contains(anc) => {
+                                        match self.taken_extension(&ancestors, *mid, None) {
+                                            Some(e) => by_extension.push((
+                                                m.name.clone(),
+                                                *anc,
+                                                self.world.extension_label(e),
+                                            )),
+                                            None => missing.push((m.name.clone(), *anc)),
+                                        }
+                                    }
+                                    None => missing.push((m.name.clone(), *anc)),
+                                    Some(_) if reincluded => {}
+                                    Some(j) => passed.push((*mid, *anc, j)),
+                                },
                             }
-                            _ => None,
-                        };
+                            continue;
+                        }
                         match witness {
                             // An extension's method (active where the class
                             // is declared) of the name would have been taken
@@ -7078,32 +7107,11 @@ impl<'ast> Declarer<'ast> {
                             // a method of the target's side or of the
                             // extension's modules: R0 checked it by type.
                             Some(_) if by_conformance.is_some() => {}
-                            // An abstract class's `abstract def` hides what
-                            // is above it (#687's option 1, re-abstraction,
-                            // the maintainer's decision of 2026-11-14): a
-                            // superclass's method, or one of a module the
-                            // abstract class (or a class above it)
-                            // includes, comes after the abstract declaration
-                            // in the class's dispatch by name and implements
-                            // nothing. (A module's requirement may be
-                            // implemented further up: dispatch through the
-                            // module does not stop at it.) Judged in the row
-                            // dispatch takes (`hiding`), since hiding is a
-                            // statement about dispatch: a class's own
-                            // `include M` of a module a conditional
-                            // extension already puts above the abstract
-                            // class is a no-op there, though the static
-                            // lookup puts it in front (#1884). Nothing
-                            // reached at run time is a missing
-                            // implementation, with no hidden method to name.
-                            Some(_) if hiding.is_some() => match hiding.flatten() {
-                                Some(w) => hidden.push((m.name.clone(), *anc, w)),
-                                None => missing.push((m.name.clone(), *anc)),
-                            },
-                            // The class's own conformance: a witness the
-                            // override table does not pair with the
-                            // requirement (a concrete method further up, or
-                            // one taking the calls by type) is checked here,
+                            // A module's requirement the record answers, its
+                            // witness one the override table does not pair
+                            // with it (a concrete method further up, or one
+                            // taking the calls by type, which the record
+                            // ships and the run time calls): checked here,
                             // in the class's frame.
                             Some(j) => {
                                 let further = ancestors
@@ -7123,24 +7131,19 @@ impl<'ast> Declarer<'ast> {
             // (its own methods, own includes, superclasses); an extension's
             // method never is its implementation (rule A, the user's
             // decision of 2026-11-13).
-            hidden.sort();
-            hidden.dedup();
-            for (name, anc, j) in hidden {
-                let an = self.world.class(anc).name.clone();
-                let jm = self.world.method(j);
-                let jo = self.world.class(jm.owner).name.clone();
-                let how = if self.world.class(jm.owner).kind == ClassKind::Module {
-                    format!("the module `{jo}`'s `{name}`, which comes after it")
-                } else {
-                    format!("`{jo}#{name}`, a superclass's")
-                };
-                self.error(
-                    format!(
-                        "`{}` must implement `{name}` (abstract in `{an}`): {how}, is hidden by the abstract declaration; define it in `{}` or in a module it includes",
-                        class.name, class.name
-                    ),
-                    class.span,
-                );
+            // A requirement the walk finds nothing for, while a method of
+            // the name stands in the class's lookup (`own_witness`): the
+            // verdict is the walk's; the positions below only choose the
+            // sentence (#1890).
+            // (By name, as the other errors here are said.)
+            passed.sort_by(|x, y| {
+                let n = |m: MethodId| &self.world.method(m).name;
+                (n(x.0), x).cmp(&(n(y.0), y))
+            });
+            passed.dedup();
+            for (abs, anc, j) in passed {
+                let text = self.passed_over_text(id, &class.name, &typed, abs, anc, j);
+                self.error(text, class.span);
             }
             by_extension.sort();
             by_extension.dedup();
@@ -7660,6 +7663,109 @@ impl<'ast> Declarer<'ast> {
                 }
                 found = true;
             }
+        }
+    }
+
+    /// The error for class `class` (named `cname`) whose requirement `abs`
+    /// (abstract in `anc`) dispatch's walk finds nothing for, while the
+    /// lookup by name finds `j`. Wording only, the verdict being the
+    /// walk's: `j` above the abstract declaration in the row dispatch
+    /// walks is hidden by it; in front of it, of the
+    /// requirement's signature, it is a module's method that a conditional
+    /// extension gives the class (an `include` that takes no part in
+    /// dispatch, #1884, #1890), named when one can be; of another
+    /// signature, an overload (#1892).
+    #[allow(clippy::too_many_arguments)]
+    fn passed_over_text(
+        &self,
+        class: ClassId,
+        cname: &str,
+        typed: &[(ClassId, Vec<Type>)],
+        abs: MethodId,
+        anc: ClassId,
+        j: MethodId,
+    ) -> String {
+        let am = self.world.method(abs).clone();
+        let jm = self.world.method(j).clone();
+        let name = am.name.clone();
+        let an = self.world.class(anc).name.clone();
+        let jo = self.world.class(jm.owner).name.clone();
+        let module = self.world.class(jm.owner).kind == ClassKind::Module;
+        // (Above or in front of the abstract declaration in the row
+        // dispatch walks, `World::shipped_row`.)
+        let row = self.world.shipped_row(class);
+        let pos = |k: ClassId| row.iter().position(|a| *a == k);
+        let head = format!("`{cname}` must implement `{name}` (abstract in `{an}`)");
+        if pos(jm.owner) > pos(anc) {
+            // (The method named is the one of the requirement's signature
+            // the run-time order reaches first after `anc`, as #1888's and
+            // #1884's texts name it.)
+            let first = self.world.own_witness_after(class, abs, anc);
+            let jo = first.map_or(jo, |m| {
+                self.world.class(self.world.method(m).owner).name.clone()
+            });
+            let module = first.map_or(module, |m| {
+                self.world.class(self.world.method(m).owner).kind == ClassKind::Module
+            });
+            let how = if module {
+                format!("the module `{jo}`'s `{name}`, which comes after it")
+            } else {
+                format!("`{jo}#{name}`, a superclass's")
+            };
+            return format!(
+                "{head}: {how}, is hidden by the abstract declaration; define it in `{cname}` or in a module it includes"
+            );
+        }
+        // (Each seen from the class: its owner's arguments there.)
+        let seen = |owner: ClassId| {
+            let args = (typed.iter().find(|(c, _)| *c == owner))
+                .map(|(_, a)| a.clone())
+                .unwrap_or_default();
+            self.world.class_subst(owner, &args)
+        };
+        let (asub, jsub) = (seen(anc), seen(jm.owner));
+        let positional = |m: &MethodInfo, sub: &HashMap<TypeParamId, Type>| {
+            (m.params.iter())
+                .filter(|p| p.kind == ParamKind::Positional)
+                .map(|p| self.world.type_name(&p.ty.subst(sub)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let (at, jt) = (positional(&am, &asub), positional(&jm, &jsub));
+        if at != jt || !module {
+            return format!(
+                "{head}: `{jo}#{}` is another overload, not an override of `{}`; write `override def {}`",
+                self.params_text(&jm, &|t: &Type| t.subst(&jsub)),
+                self.params_text(&am, &|t: &Type| t.subst(&asub)),
+                self.params_text(&am, &|t: &Type| t.subst(&asub))
+            );
+        }
+        // (The conditional extension whose `include` gives the class the
+        // module: one applying to it, its target in the class's row.)
+        let brings = (self.world.extensions.iter()).find(|e| {
+            e.is_conditional()
+                && row.contains(&e.target)
+                && self
+                    .world
+                    .applied_conditional_extensions(class)
+                    .contains(&e.id)
+                && e.includes.iter().any(|t| match t {
+                    Type::Class(k, _) => {
+                        *k == jm.owner
+                            || (self.world.ancestors(*k, &[]).iter()).any(|(a, _)| *a == jm.owner)
+                    }
+                    _ => false,
+                })
+        });
+        match brings {
+            Some(e) => format!(
+                "{head}: `{jo}#{name}` does not take its place, since `{cname}` is a `{jo}` through {}, whose `include` takes no part in dynamic dispatch; define `{name}` in `{cname}`",
+                self.world.extension_label(e.id)
+            ),
+            // (A fallback: no known program reaches it; the tests, the
+            // corpus and #1896's review's generated programs all name an
+            // extension.)
+            None => format!("{head}: `{jo}#{name}` does not take its place; define `{name}` in `{cname}`"),
         }
     }
 

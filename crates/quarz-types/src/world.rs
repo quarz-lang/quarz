@@ -844,6 +844,13 @@ pub enum IncludeSite {
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct World {
+    /// Every (class, requirement, answer) the abstract-method check took
+    /// from dispatch's walk (`Declarer::check_conformance_of`, #1890), for
+    /// the lowering's oracle to ask again of the finished tables
+    /// (`quarz_lower::rtworld`). Not kept in the file cache: a warm run's
+    /// list holds only the files checked again.
+    #[serde(skip)]
+    pub dispatch_asked: std::cell::RefCell<Vec<(ClassId, MethodId, Option<MethodId>)>>,
     /// A type not yet known passes the Shareable checks: set only while
     /// an overloaded call is tried again as if it were known
     /// (`Checker::resolve_pretyped`).
@@ -3063,21 +3070,17 @@ impl World {
     /// (a concrete method further up: `B2#m` for `C2 < B2; include
     /// M2[Int]`). None: nothing implements it (a method taking the calls
     /// by arity only is no witness, the decision of 2026-11-14 on #536).
-    /// `view` is the order walked: the dispatch by name (`View::Lookup`,
-    /// at the class's own arguments) for the record; or the row dispatch
-    /// takes at run time (`View::Runtime` at no arguments, the one
-    /// `runtime_ancestors` ships, a conditional extension's bound assumed
-    /// for the bare class) for whether an abstract declaration hides the
-    /// implementation (#1884). The pairing (`overrides`, the include
-    /// pairs) is asked as it is whichever order is walked.
-    pub fn own_witness(&self, c: ClassId, r: MethodId, view: View) -> Option<MethodId> {
+    /// Walked in the dispatch by name (`View::Lookup`, at the class's own
+    /// arguments). Two uses: the record's witness for a module's
+    /// requirement, which the run time calls (`recorded_witness`); and,
+    /// for a requirement the run time answers by dispatch's walk (an
+    /// abstract class's), only the wording of the error when the walk
+    /// finds nothing (`Declarer::passed_over_text`), and rule A's
+    /// refusal, read before the walk (more refusals, as on main); never
+    /// an acceptance, which is the walk's (#1890).
+    pub fn own_witness(&self, c: ClassId, r: MethodId) -> Option<MethodId> {
         let m = self.method(r).owner;
-        let args = if view == View::Runtime {
-            Vec::new()
-        } else {
-            self.own_args(c)
-        };
-        let lookup = self.resolution(c, &args, view);
+        let lookup = self.resolution(c, &self.own_args(c), View::Lookup);
         let margs = lookup
             .iter()
             .find(|(k, _)| *k == m)
@@ -3090,6 +3093,31 @@ impl World {
             .map(|io| io.by)
             .collect();
         self.own_witness_in(&lookup, r, &self.class_subst(m, &margs), &paired)
+    }
+
+    /// `own_witness`'s method among those after `after` in `c`'s run-time
+    /// order (`View::Runtime`): for the wording only, the method an
+    /// abstract declaration at `after` hides (#1888's text).
+    pub fn own_witness_after(&self, c: ClassId, r: MethodId, after: ClassId) -> Option<MethodId> {
+        let m = self.method(r).owner;
+        let order = self.resolution(c, &self.own_args(c), View::Runtime);
+        let margs = order
+            .iter()
+            .find(|(k, _)| *k == m)
+            .map(|(_, a)| a.clone())
+            .unwrap_or_default();
+        let paired: Vec<MethodId> = self
+            .include_overrides_of(c)
+            .into_iter()
+            .filter(|io| io.overridden == r)
+            .map(|io| io.by)
+            .collect();
+        let rest: Vec<(ClassId, Vec<Type>)> = order
+            .into_iter()
+            .skip_while(|(k, _)| *k != after)
+            .skip(1)
+            .collect();
+        self.own_witness_in(&rest, r, &self.class_subst(m, &margs), &paired)
     }
 
     /// `own_witness` in `lookup`, `c`'s dispatch by name, with `rsubst`,

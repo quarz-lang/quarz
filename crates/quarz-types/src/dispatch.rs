@@ -78,6 +78,14 @@ impl<'a> DispatchWorld<'a> {
     pub fn find_override(&self, cid: ClassId, mid: MethodId) -> Option<MethodId> {
         quarz_ir::find_override_in(self, cid, mid)
     }
+
+    /// Whether the run time answers a call of `mid` on class `cid` by the
+    /// witness record (a module's method of the class's row) rather than
+    /// by the walk: `dispatch_target`'s split
+    /// (`quarz_ir::in_witness_rows_in`).
+    pub fn in_witness_rows(&self, cid: ClassId, mid: MethodId) -> bool {
+        quarz_ir::in_witness_rows_in(self, cid, mid)
+    }
 }
 
 impl DispatchTables for DispatchWorld<'_> {
@@ -91,6 +99,9 @@ impl DispatchTables for DispatchWorld<'_> {
     }
     fn is_main(&self, c: ClassId) -> bool {
         self.world.class(c).kind == ClassKind::Main
+    }
+    fn is_module(&self, c: ClassId) -> bool {
+        self.world.class(c).kind == ClassKind::Module
     }
     fn methods_named(&self, c: ClassId, name: &str) -> &[MethodId] {
         self.world
