@@ -16146,6 +16146,14 @@ fn a_type_parameter_cannot_have_a_builtin_types_name() {
         "class P[A, B]\nend\nmodule Mo\nend\nextension P[T, Mo]\n  def g -> Int = 1\nend\n",
         "`Mo` cannot be a type parameter name: it is a module (an extension's brackets declare type parameters, `extension P[T, U]`",
     );
+    err(
+        "class Box[T]\nend\ntype IB = Box[Int]\nextension Box[IB]\n  def g -> Int = 1\nend\n",
+        "`IB` cannot be a type parameter name: it is a type alias (an extension's brackets declare type parameters, `extension Box[T]`",
+    );
+    err(
+        "class Box[T]\nend\nmodule Mm\n  type Num = Int\n  extension Box[Num]\n    def g -> Int = 1\n  end\nend\n",
+        "`Num` cannot be a type parameter name: it is a type alias",
+    );
     ok("class Box[T]\nend\nmodule N\n  class Foo\n  end\nend\nextension Box[Foo]\n  def g -> Int = 1\nend\n");
     // A type the program declares is hidden, as any outer name (seen
     // from where the parameter is declared).

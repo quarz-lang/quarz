@@ -9925,8 +9925,8 @@ impl<'ast> Declarer<'ast> {
         let names: Vec<&str> = tps.iter().map(|p| p.name.as_str()).collect();
         tps.iter()
             .map(|tp| {
-                // An extension's parameter may not have the name of a class
-                // or module visible there either (#1911, the maintainer's
+                // An extension's parameter may not have the name of a class,
+                // module or alias visible there either (#1911, the maintainer's
                 // decision of 2026-12-17): `extension Box[Foo]` meant
                 // `Box[Foo]`, and declared a parameter `Foo` applying to
                 // every `Box`.
@@ -9985,9 +9985,9 @@ impl<'ast> Declarer<'ast> {
             .collect()
     }
 
-    /// "class" or "module" when `name`, seen from `scope`, is a class or
-    /// module of the program or a cog (a built-in one is
-    /// `is_builtin_type_name`'s), for an extension's parameter (#1911).
+    /// "class", "module" or "type alias" when `name`, seen from `scope`,
+    /// is a class, module or alias of the program or a cog (a built-in one
+    /// is `is_builtin_type_name`'s), for an extension's parameter (#1911).
     fn visible_class_kind(&self, name: &str, scope: Option<ClassId>) -> Option<&'static str> {
         if self.is_builtin_type_name(name, scope) {
             return None;
@@ -9997,6 +9997,7 @@ impl<'ast> Declarer<'ast> {
                 ClassKind::Module => "module",
                 _ => "class",
             }),
+            Some(Member::Alias(_)) => Some("type alias"),
             _ => None,
         }
     }
