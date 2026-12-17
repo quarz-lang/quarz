@@ -16,9 +16,16 @@
 # with none, `N`'s both ways (main ran the extension's through `N` and
 # faulted); with a witness, `N`'s through `N` and the extension's through
 # `Enumerable[K]`: the approximation's two answers (exact under #1909).
-# Skipped: an invariant or `in` target parameter (no prelude extension
-# has one; a program's extension's own methods do not dispatch by name),
-# a scoped extension, another cog.
+# Also a subclass of the plain inside class (the walk at the superclass's
+# arguments). Skipped: an `in` target parameter (no prelude extension has
+# one; a program's bounded extension's own methods do not dispatch by
+# name, though with #1899's test switch one that includes a module of the
+# name would); the `Float` and `Integer` sums (their classes' `sum`
+# returns another type than `N`'s); a scoped extension, another cog. The
+# prelude's other bounded extensions are at invariant parameters, so
+# exact: `Array::Builder[T <: Comparable[T]]`, `Range[T <: Int]`,
+# `Result[T, E <: Exception]`, and `Array[T <: Comparable[T]]` (over
+# `Array[out T]`, but an include over a class that cannot be subclassed).
 module N
   def sum -> Int = -1
   def max -> Object? = "N#max"
@@ -42,6 +49,8 @@ class CI
     yield 1
     yield 2
   end
+end
+class CI2 < CI
 end
 class CS
   include N
@@ -84,6 +93,7 @@ def max_n(x: N) -> String = x.max.to_s
 def sort_n(x: N) -> Int = x.sort.size
 def max_k(x: Enumerable[K]) -> String = x.max.to_s
 puts "plain inside: #{sum_n(CI.new)} #{CI.new.sum}"
+puts "plain subclass: #{sum_n(CI2.new)} #{CI2.new.sum}"
 puts "plain none: #{sum_n(CS.new)} #{CS.new.sum}"
 puts "F inside: #{max_n(CK.new)} #{max_k(CK.new)} #{sort_n(CK.new)}"
 puts "F witness: #{max_n(CSub.new)} #{max_k(CSub.new)} #{sort_n(CSub.new)}"
