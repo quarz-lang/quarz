@@ -10086,8 +10086,41 @@ impl<'ast> Declarer<'ast> {
         let names: Vec<&str> = tps.iter().map(|p| p.name.as_str()).collect();
         tps.iter()
             .map(|tp| {
+                // An extension's parameter may not have the name of a class,
+                // module or alias visible there either (#1911, the maintainer's
+                // decision of 2026-12-17): `extension Box[Foo]` meant
+                // `Box[Foo]`, and declared a parameter `Foo` applying to
+                // every `Box`.
+                // (Not the prelude's or the standard library's own
+                // extensions, declared with a program in one pass by the
+                // checker's tests.)
+                let std_file = self.file == 0 || self.world.std_files.contains(&self.file);
+                let visible = (extension.is_some() && !std_file)
+                    .then(|| self.visible_class_kind(&tp.name, scope))
+                    .flatten();
                 if let Some(msg) = quarz_syntax::reserved_type_name(&tp.name) {
                     self.error(msg, tp.span);
+                } else if let (Some(kind), Some(target)) = (visible, extension) {
+                    let fresh = ["T", "U", "V", "W", "S", "R"]
+                        .into_iter()
+                        .find(|c| {
+                            !names.contains(c)
+                                && !self.is_builtin_type_name(c, scope)
+                                && self.visible_class_kind(c, scope).is_none()
+                        })
+                        .unwrap_or("T");
+                    let meant: Vec<&str> = names
+                        .iter()
+                        .map(|n| if *n == tp.name { fresh } else { n })
+                        .collect();
+                    self.error(
+                        format!(
+                            "`{}` cannot be a type parameter name: it is a {kind} (an extension's brackets declare type parameters, `extension {target}[{}]`; an extension for one instantiation is not supported)",
+                            tp.name,
+                            meant.join(", ")
+                        ),
+                        tp.span,
+                    );
                 } else if self.is_builtin_type_name(&tp.name, scope) {
                     // A fresh name to suggest.
                     let fresh = ["T", "U", "V", "W", "S", "R"]
@@ -10114,6 +10147,23 @@ impl<'ast> Declarer<'ast> {
                 self.world.new_type_param(&tp.name, tp.variance)
             })
             .collect()
+    }
+
+    /// "class", "module" or "type alias" when `name`, seen from `scope`,
+    /// is a class, module or alias of the program or a cog (a built-in one
+    /// is `is_builtin_type_name`'s), for an extension's parameter (#1911).
+    fn visible_class_kind(&self, name: &str, scope: Option<ClassId>) -> Option<&'static str> {
+        if self.is_builtin_type_name(name, scope) {
+            return None;
+        }
+        match self.world.resolve_member(scope, name).found() {
+            Some(Member::Class(c)) => Some(match self.world.class(c).kind {
+                ClassKind::Module => "module",
+                _ => "class",
+            }),
+            Some(Member::Alias(_)) => Some("type alias"),
+            _ => None,
+        }
     }
 
     /// Whether `name`, seen from `scope`, is a type of the prelude or the
