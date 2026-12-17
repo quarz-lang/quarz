@@ -16135,6 +16135,18 @@ fn a_type_parameter_cannot_have_a_builtin_types_name() {
         "def f[T, String](x: String) -> String = x",
         "`String` cannot be a type parameter name: it is a built-in type (name it `U`)",
     );
+    // An extension's parameter with the name of a class or module the
+    // program declares, visible there, meant an instantiation too (#1911);
+    // a class's own parameter may hide it.
+    err(
+        "class Box[T]\nend\nclass Foo\nend\nextension Box[Foo]\n  def g -> Int = 1\nend\n",
+        "`Foo` cannot be a type parameter name: it is a class (an extension's brackets declare type parameters, `extension Box[T]`; an extension for one instantiation is not supported)",
+    );
+    err(
+        "class P[A, B]\nend\nmodule Mo\nend\nextension P[T, Mo]\n  def g -> Int = 1\nend\n",
+        "`Mo` cannot be a type parameter name: it is a module (an extension's brackets declare type parameters, `extension P[T, U]`",
+    );
+    ok("class Box[T]\nend\nmodule N\n  class Foo\n  end\nend\nextension Box[Foo]\n  def g -> Int = 1\nend\n");
     // A type the program declares is hidden, as any outer name (seen
     // from where the parameter is declared).
     ok("module Lib\n  class Time\n  end\n  class Q[Time]\n  end\nend");
