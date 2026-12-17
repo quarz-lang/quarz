@@ -332,9 +332,18 @@ impl Repl {
         let funcs = self.lowerer.next_func_id();
         let result = self.with_runner(f);
         if let Err(diags) = &result {
-            self.failed_sources = diags
-                .iter()
-                .filter_map(|(i, _)| Some((*i, self.session.source(*i)?.clone())))
+            // (Its notes' files too: an earlier pass's class rechecked
+            // may be in a file this input required, rolled back with it.)
+            let mut files: Vec<u32> = Vec::new();
+            for (i, d) in diags {
+                for f in std::iter::once(*i).chain(d.notes.iter().map(|n| n.file)) {
+                    if !files.contains(&f) {
+                        files.push(f);
+                    }
+                }
+            }
+            self.failed_sources = (files.into_iter())
+                .filter_map(|i| Some((i, self.session.source(i)?.clone())))
                 .collect();
             self.session.rollback(checkpoint);
             self.lowerer.forget(methods, consts, classes, funcs);
