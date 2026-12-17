@@ -9930,8 +9930,11 @@ impl<'ast> Declarer<'ast> {
                 // decision of 2026-12-17): `extension Box[Foo]` meant
                 // `Box[Foo]`, and declared a parameter `Foo` applying to
                 // every `Box`.
-                let visible = extension
-                    .is_some()
+                // (Not the prelude's or the standard library's own
+                // extensions, declared with a program in one pass by the
+                // checker's tests.)
+                let std_file = self.file == 0 || self.world.std_files.contains(&self.file);
+                let visible = (extension.is_some() && !std_file)
                     .then(|| self.visible_class_kind(&tp.name, scope))
                     .flatten();
                 if let Some(msg) = quarz_syntax::reserved_type_name(&tp.name) {

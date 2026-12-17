@@ -16164,7 +16164,13 @@ fn a_type_parameter_cannot_have_a_builtin_types_name() {
         "module Lib\n  class Time\n  end\n  class Box\n  end\nend\nextension Lib::Box\n  def foo[Time](x: Time) -> Time = x\nend",
         "`Time` cannot be a type parameter name",
     );
-    ok("class T\nend\nmodule E\n  extension Array[T]\n    def second -> T? = self[1]?\n  end\nend\nclass Box[T]\nend\ndef id[T](x: T) -> T = x");
+    // A class's and a method's parameters may hide a program's class; an
+    // extension's may not (#1911).
+    ok("class T\nend\nclass Box[T]\nend\ndef id[T](x: T) -> T = x");
+    err(
+        "class T\nend\nmodule E\n  extension Array[T]\n    def second -> T? = self[1]?\n  end\nend",
+        "`T` cannot be a type parameter name: it is a class (an extension's brackets declare type parameters, `extension Array[U]`",
+    );
 }
 
 #[test]
