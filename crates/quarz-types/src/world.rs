@@ -475,6 +475,17 @@ pub enum TupleReading {
     AsArray(Type),
 }
 
+/// The unit that declares a file (`World::declaring_unit`): the
+/// standard library (the prelude and its modules), the application (a
+/// script and the files it requires, the REPL's inputs), or one
+/// dependency cog, by index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DeclaringUnit {
+    Std,
+    App,
+    Cog(u32),
+}
+
 /// The files a file belongs with (`World::file_groups`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum UnitGroup {
@@ -1472,19 +1483,39 @@ impl World {
     /// method to the cog's entry by it (`RtMethod::ext`), and the
     /// compile-time runs refuse the method by it.
     pub fn native_cog(&self, file: u32) -> Option<u32> {
-        if file == 0 || self.std_files.contains(&file) {
-            return None;
-        }
-        let cog = match self.file_groups.get(&file)? {
-            UnitGroup::Cog(i) => *i,
+        // (A file of no group is not a movement's: the REPL's, a
+        // script's.)
+        self.file_groups.get(&file)?;
+        let cog = match self.declaring_unit(file) {
+            DeclaringUnit::Cog(i) => i,
             // (The application is cog 0 of a movement.)
-            UnitGroup::App => 0,
-            UnitGroup::Std(_) => return None,
+            DeclaringUnit::App => 0,
+            DeclaringUnit::Std => return None,
         };
         self.cogs
             .get(cog as usize)
             .filter(|c| c.native)
             .map(|_| cog)
+    }
+
+    /// The unit that declares file `file` (`DeclaringUnit`): the one
+    /// function that tells them apart. File 0 (the prelude, and the root
+    /// modules made for cogs, which no extension targets and no pair is
+    /// keyed at) and the standard library's files are `Std`; a file of no
+    /// group (the REPL's, a script's) or of the application's is `App`; a
+    /// cog's file is that cog's. A program's extension makes include pairs
+    /// by it (`overriding_modules`, #1914), the checker checks a pair only
+    /// where it can be made, and a native's cog is found by it
+    /// (`native_cog`).
+    pub fn declaring_unit(&self, file: u32) -> DeclaringUnit {
+        if file == 0 || self.std_files.contains(&file) {
+            return DeclaringUnit::Std;
+        }
+        match self.file_groups.get(&file) {
+            None | Some(UnitGroup::App) => DeclaringUnit::App,
+            Some(UnitGroup::Cog(i)) => DeclaringUnit::Cog(*i),
+            Some(UnitGroup::Std(_)) => DeclaringUnit::Std,
+        }
     }
 
     pub fn new() -> World {
@@ -3860,7 +3891,10 @@ impl World {
             .extensions
             .iter()
             .any(|e| e.target == id && !e.includes.is_empty());
-        if c.includes.is_empty() && !ext_includes {
+        // (Nor one below another unit's class whose extension by its own
+        // unit includes modules: those override first here, #1914.)
+        let first_here = self.first_overriding_here(id);
+        if c.includes.is_empty() && !ext_includes && first_here.is_empty() {
             return out;
         }
         // (What the superclass brings, in the side's view: the instance
@@ -3924,10 +3958,13 @@ impl World {
             .iter()
             .flat_map(|(k, _)| table(*k).keys().map(|n| n.as_str()))
             .collect();
+        // (Not one the superclass brings, which pairs there; but one that
+        // overrides first here, through an extension of another unit's
+        // class above, #1914.)
         let overriding = self.overriding_modules(id);
         let is_overriding = |k: ClassId| {
             self.class(k).kind == ClassKind::Module
-                && !inherited.contains(&k)
+                && (!inherited.contains(&k) || first_here.contains(&k))
                 && overriding.contains(&k)
         };
         let candidates = |xpos: usize, x: ClassId| -> Vec<(ClassId, Vec<Type>)> {
@@ -6517,8 +6554,19 @@ impl World {
     /// scoped (module-body) or conditional extension's module is
     /// overridden by the class's own methods and includes, and overrides
     /// none of them (#504's rule, (e)).
+    ///
+    /// A top-level extension's modules override for `c` only where the unit
+    /// that declares the extension declares its target or `c`
+    /// (`declaring_unit`, #1914, the maintainer's decisions of 2026-12-17
+    /// and 2026-12-18): a program's or a cog's extension of a class of
+    /// another unit (`extension StandardError; include M` in the
+    /// application) makes no pair on that unit's classes (`StandardError`,
+    /// `ArgumentError`), and makes the pair on its own unit's classes below
+    /// the target (the application's `MyErr < StandardError`), as docs/01
+    /// §7 has it. Rows are not changed: the module is in every row below
+    /// the target, for conformance and for a call typed by the module.
     pub fn overriding_modules(&self, c: ClassId) -> Vec<ClassId> {
-        let top = self.top_level_conformance_extensions();
+        let top = self.overriding_extensions_for(c);
         let own: Vec<Type> = self
             .class(c)
             .type_params
@@ -6532,26 +6580,50 @@ impl World {
             .collect()
     }
 
+    /// The modules that override for `id` and not for its superclass
+    /// because an extension of another unit's class above it, by `id`'s
+    /// unit, overrides from `id` on (`overriding_extensions_for`): `id` is
+    /// the topmost class of the extension's unit below its target, where
+    /// its pairs are keyed (#1914). Empty for every other class.
+    pub(crate) fn first_overriding_here(&self, id: ClassId) -> Vec<ClassId> {
+        let Some(Type::Class(sup, _)) = &self.class(id).superclass else {
+            return Vec::new();
+        };
+        let unit = |k: ClassId| self.declaring_unit(self.class(k).file);
+        if unit(*sup) == unit(id) {
+            return Vec::new();
+        }
+        let above = self.ancestor_ids(*sup);
+        let any = (self.top_level_conformance_extensions().into_iter()).any(|e| {
+            let x = &self.extensions[e as usize];
+            let eu = self.declaring_unit(x.file);
+            eu == unit(id) && eu != unit(x.target) && above.contains(&x.target)
+        });
+        if !any {
+            return Vec::new();
+        }
+        let theirs = self.overriding_modules(*sup);
+        (self.overriding_modules(id).into_iter())
+            .filter(|k| !theirs.contains(k))
+            .collect()
+    }
+
     /// The unconditional extensions at the top level of a cog or the
-    /// application with includes: those
-    /// whose modules override the class's or its ancestors' methods
-    /// (docs/01 §7).
+    /// application with includes: those whose modules may override the
+    /// class's or its ancestors' methods (docs/01 §7), for the classes
+    /// `overriding_extensions_for` keeps them for, and whose modules a
+    /// lookup by name finds (`View::Lookup`).
     pub(crate) fn top_level_conformance_extensions(&self) -> Vec<ExtensionId> {
         self.extensions
             .iter()
             .filter(|e| {
                 // (At the top level of the application, no namespace; or
                 // of a library cog, its root module, which holds its files'
-                // top level, as `ExtensionInfo::group` has it, and then
-                // only on a class the cog declares: a cog cannot
-                // monkey-patch its users' or std's classes, docs/10.)
+                // top level, as `ExtensionInfo::group` has it.)
                 !e.includes.is_empty()
                     && match e.module {
                         None => true,
-                        Some(ns) => {
-                            self.cogs.iter().any(|c| c.root == Some(ns))
-                                && self.encloses(ns, e.target)
-                        }
+                        Some(ns) => self.cogs.iter().any(|c| c.root == Some(ns)),
                     }
                     && !e.is_conditional()
             })
@@ -6559,17 +6631,21 @@ impl World {
             .collect()
     }
 
-    /// Whether namespace `ns` holds class `c`, at any depth (`c`'s
-    /// `parent` chain reaches it).
-    fn encloses(&self, ns: ClassId, c: ClassId) -> bool {
-        let mut at = self.class(c).parent;
-        while let Some(p) = at {
-            if p == ns {
-                return true;
-            }
-            at = self.class(p).parent;
-        }
-        false
+    /// Of `top_level_conformance_extensions`, those whose modules override
+    /// for class `c`: the unit that declares the extension declares its
+    /// target or `c` (`declaring_unit`, #1914). A library never overrides
+    /// a class from outside it: not the standard library's, a
+    /// dependency's, nor its users'.
+    pub(crate) fn overriding_extensions_for(&self, c: ClassId) -> Vec<ExtensionId> {
+        let of_class = |k: ClassId| self.declaring_unit(self.class(k).file);
+        let unit = of_class(c);
+        (self.top_level_conformance_extensions().into_iter())
+            .filter(|&e| {
+                let x = &self.extensions[e as usize];
+                let eu = self.declaring_unit(x.file);
+                eu == unit || eu == of_class(x.target)
+            })
+            .collect()
     }
 
     /// The ancestors of class `id` a lookup by name may find methods in
@@ -6767,9 +6843,11 @@ impl World {
             .copied()
             .filter(|e| {
                 let ext = &self.extensions[*e as usize];
-                ext.module.is_none_or(|ns| {
-                    self.cogs.iter().any(|c| c.root == Some(ns)) && self.encloses(ns, ext.target)
-                })
+                // (A cog's extension of another unit's class too: which
+                // classes its modules override for is
+                // `overriding_extensions_for`'s, #1914.)
+                ext.module
+                    .is_none_or(|ns| self.cogs.iter().any(|c| c.root == Some(ns)))
             })
             .collect();
         // (The unconditional ones first, their modules with the class's own

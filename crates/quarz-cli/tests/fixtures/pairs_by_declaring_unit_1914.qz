@@ -1,0 +1,41 @@
+# #1914 (the maintainer's decisions of 2026-12-17 and 2026-12-18): a
+# top-level extension's modules make include pairs for a class only where
+# the extension's unit declares its target or the class. The program's
+# `extension StandardError; include M` makes no pair on the standard
+# library's classes: a call typed by `Exception` runs `Exception#message`
+# on `StandardError`, `ArgumentError` and `RuntimeError`, a call through
+# `M` runs `M#message` (main ran `M#message` for both).
+# Unchanged cells: a new method of the module (`tag`), and a requirement
+# met further up (`N#full_message`, abstract, met by
+# `Exception#full_message`).
+# The program's own subclass below the target (`MyErr`) is in
+# pairs_by_declaring_unit_mine_1914.qz (no pair conflict) and in the
+# diagnostics tests (the pair refused, #1533 and the result type).
+# Skipped cells: the class side (no standard library exception class
+# has a class method with a body a module could replace), `Object`'s
+# methods through `override def to_s` (every exception class has its own
+# `to_s`), a dependency cog's class (cogs.rs, two cogs), the REPL
+# (repl.rs).
+module M
+  def message -> String = "M#message"
+  def tag -> String = "M#tag"
+end
+module N
+  abstract def full_message -> String
+  def ntag -> String = "N#tag"
+end
+extension StandardError
+  include M
+  include N
+end
+def via(e: Exception) -> String = e.message
+def vm(m: M) -> String = m.message
+def vn(n: N) -> String = n.full_message
+def tag(m: M) -> String = m.tag
+def ntag(n: N) -> String = n.ntag
+def row(e: StandardError) -> String
+  "#{via(e)} | #{vm(e)} | #{vn(e)} | #{tag(e)} | #{ntag(e)}"
+end
+puts row(StandardError.new("std"))
+puts row(ArgumentError.new("arg"))
+puts row(RuntimeError.new("run"))

@@ -781,6 +781,74 @@ fn a_negative_judgment_sees_a_dependency_cogs_extension() {
 }
 
 #[test]
+fn an_extension_pairs_only_on_its_own_units_classes_1914() {
+    // #1914 (the maintainer's decisions of 2026-12-17 and 2026-12-18): a
+    // top-level extension's modules make include pairs for a class only
+    // where the extension's unit declares its target or the class, every
+    // unit alike. Expected output derived from that rule:
+    // - the application's `extension Lib::C; include M`: no pair on the
+    //   library's `C` and `D < C`; a call typed by `Lib::Base` runs
+    //   `Base#hi` there, a call through `M` runs `M#hi` (compiled too);
+    //   the application's own `Mine < Lib::C` has the pair, refused at
+    //   the later of the two (#1533);
+    // - the library's own `extension StandardError; include LM`: no pair
+    //   on `ArgumentError`; its own `LErr < StandardError` has it,
+    //   refused, where main made none.
+    let lib_c = "class Base\n  def initialize; end\n  def hi -> String = \"Base#hi\"\nend\nclass C < Base\nend\nclass D < C\nend\n";
+    let app_m = "module M\n  def hi -> String = \"M#hi\"\nend\nextension Lib::C\n  include M\nend\ndef vb(b: Lib::Base) -> String = b.hi\ndef vm(m: M) -> String = m.hi\n";
+    let w = World::new();
+    w.write("lib/Cog.toml", "[cog]\nname = \"lib\"\n");
+    w.write("lib/src/lib.qz", lib_c);
+    w.commit("lib", Some("v0.1.0"));
+    let dep = format!("Lib = {{ git = \"{}\", tag = \"v0.1.0\" }}\n", w.url("lib"));
+    w.app(
+        &dep,
+        &format!("{app_m}puts vb(Lib::C.new), vm(Lib::C.new), vb(Lib::D.new), vm(Lib::D.new)\n"),
+    );
+    let expected = "Base#hi\nM#hi\nBase#hi\nM#hi\n";
+    assert_eq!(w.ok("app", &["run"]), expected);
+    w.ok("app", &["build", "-o", "app.bin"]);
+    let run = std::process::Command::new(w.path("app/app.bin"))
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&run.stdout), expected);
+    w.app(
+        &dep,
+        &format!("{app_m}class Mine < Lib::C\nend\nputs vb(Mine.new)\n"),
+    );
+    let err = w.fails("app", &["check"]);
+    assert!(
+        err.contains(
+            "main.qz:9:1: error: `include M` makes `M#hi` replace `Lib::Base#hi`, which has a body"
+        ),
+        "{err}"
+    );
+    assert_eq!(err.matches(": error:").count(), 1, "{err}");
+    // The library's own extension of a standard library class.
+    let lib_e = "module LM\n  def message -> String = \"LM\"\nend\nextension StandardError\n  include LM\nend\npublic def via(e: Exception) -> String = e.message\n";
+    for (label, extra, ok) in [
+        ("no class below", "", true),
+        ("its own LErr", "class LErr < StandardError\nend\n", false),
+    ] {
+        let w = World::new();
+        w.write("lib/Cog.toml", "[cog]\nname = \"lib\"\n");
+        w.write("lib/src/lib.qz", &format!("{lib_e}{extra}"));
+        w.commit("lib", Some("v0.1.0"));
+        let dep = format!("Lib = {{ git = \"{}\", tag = \"v0.1.0\" }}\n", w.url("lib"));
+        w.app(&dep, "puts Lib.via(ArgumentError.new(\"arg\"))\n");
+        if ok {
+            assert_eq!(w.ok("app", &["run"]), "arg\n", "{label}");
+        } else {
+            let err = w.fails("app", &["check"]);
+            assert!(
+                err.contains("lib.qz:8:1: error: `include Lib::LM` makes `Lib::LM#message` replace `Exception#message`, which has a body"),
+                "{label}: {err}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_library_conditional_extensions_bound_is_judged_with_every_include_1873() {
     // #1873 (decided 2026-12-16, option 1): the run-time table judges a
     // conditional extension's bound with every extension's include

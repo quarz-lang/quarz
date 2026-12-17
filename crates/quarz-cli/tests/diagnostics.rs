@@ -5561,12 +5561,47 @@ fn a_class_method_of_another_parameter_type_is_no_implementation() {
 
 #[test]
 fn a_std_classs_own_include_is_not_checked_against_an_extension_of_object() {
-    // #1533 (ア), decided 2026-12-08: std's and dependency cogs' classes
-    // are out of (b)'s scope; their own includes are not checked again
-    // against the program's extensions. `Int`'s `Comparable#between?`
-    // stands over `Mq#between?`, which `extension Object` brings, as on
-    // main (round two's q02).
+    // A program's extension makes no pair on a standard library class
+    // (#1914; #1533 (ア) skipped the check, the pair is now not made).
+    // `Int`'s `Comparable#between?` stands over `Mq#between?`, which
+    // `extension Object` brings, as on main (round two's q02).
     common::expect("module Mq\n  def between?(min: Int, max: Int) -> Bool = false\nend\nextension Object\n  include Mq\nend\ndef o(v: Object) -> Bool = v.between?(1, 9)\nputs o(5)\nputs o(\"s\")\nputs 5.between?(1, 9)\n", "true\nfalse\ntrue\n");
+}
+
+/// #1914: the program's extension of a standard library class makes its
+/// pairs on the program's own subclasses (the topmost, `MyErr`), held to
+/// #1533 and to the result type as `extension MyErr; include M` is; the
+/// #1533 error is said at the later of the class and the `include`, with
+/// a note at the other. The standard library's classes get no pair
+/// (#1914's own program: no fault).
+#[test]
+fn an_extension_of_a_standard_class_pairs_on_the_programs_own_subclasses_1914() {
+    let m = "module M\n  def message -> Int = 42\nend\n";
+    let ext = "extension StandardError\n  include M\nend\n";
+    let cls = "class MyErr < StandardError\nend\nclass Sub < MyErr\nend\n";
+    let type_err = "`message` returns Int but `Exception#message`, which it overrides in `MyErr`, which includes `M`, returns String";
+    let over = "`include M` makes `M#message` replace `Exception#message`, which has a body: a module's method does not replace a superclass's; define `message` in `MyErr`";
+    // The class after the extension: at the class, a note at the include.
+    let out = common::diagnostics(&format!("{m}{ext}{cls}")).join("\n");
+    assert!(out.contains(type_err), "{out}");
+    assert!(out.contains(&format!("test:7:1: error: {over}")), "{out}");
+    assert!(
+        out.contains("note: the `include` that brings the module is here"),
+        "{out}"
+    );
+    assert_eq!(out.matches("error:").count(), 2, "{out}");
+    // The extension after the class: at the include, a note at the class.
+    let out = common::diagnostics(&format!("{m}{cls}{ext}")).join("\n");
+    assert!(out.contains(type_err), "{out}");
+    assert!(out.contains(&format!("test:9:11: error: {over}")), "{out}");
+    assert!(out.contains("note: `MyErr` is declared here"), "{out}");
+    assert_eq!(out.matches("error:").count(), 2, "{out}");
+    // Without a class of the program's below, no pair: #1914's program
+    // runs the inherited method by its name (main faulted).
+    common::expect(
+        &format!("{m}{ext}def via(e: Exception) -> String = e.message\ndef vm(m: M) -> Int = m.message\nputs via(ArgumentError.new(\"arg\"))\nputs vm(ArgumentError.new(\"arg\"))\n"),
+        "arg\n42\n",
+    );
 }
 
 #[test]

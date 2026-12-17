@@ -663,6 +663,28 @@ fn a_note_about_an_earlier_input_shows_that_inputs_line_1905() {
     assert_eq!(errors[0], want);
 }
 
+/// #1914: a later input's extension of a standard library class makes
+/// its pair on an earlier input's class below it (`MyErr`), checked again
+/// there (#1900) and refused; no pair on the standard library's classes.
+#[test]
+fn a_later_inputs_extension_of_a_standard_class_pairs_on_an_earlier_class_1914() {
+    let (out, _) = values(&[
+        "module M; def message -> Int = 42; end",
+        "class MyErr < StandardError; end",
+        "extension StandardError; include M; end",
+        "MyErr.new(\"x\").message",
+        "ArgumentError.new(\"a\").message",
+    ]);
+    assert!(
+        out[2].starts_with("error: ")
+            && out[2].contains(
+                "`message` returns Int but `Exception#message`, which it overrides in `MyErr`"
+            ),
+        "{out:?}"
+    );
+    assert_eq!(&out[3..], ["=> \"x\"", "=> \"a\""], "{out:?}");
+}
+
 #[test]
 fn a_bounded_extensions_include_is_refused_at_the_prompt_1899() {
     let (out, _) = quarz_types::with_bounded_include(false, || {
