@@ -6245,37 +6245,52 @@ puts via(C)
 }
 
 /// A class-side requirement with another overload of the name standing
-/// says so, as the instance side does (`passed_over_text`, #1892): what
-/// to write to implement it.
+/// that takes its place says so, as the instance side does
+/// (`passed_over_text`, #1892; the test is `World::takes_place_of`, the
+/// instance side's): what to write to implement it. One of the name that
+/// does not take its place is not named, as on the instance side.
 #[test]
 fn a_class_side_requirement_names_the_overload_standing_there() {
-    for (other, shown) in [
-        ("def self.f(x: String) -> Int = 1", "A.f(x: String)"),
+    let head = "`B` must implement `self.f` (abstract in `A`)";
+    for (other, want) in [
+        // (Another parameter type: not named, as `f(x: String)` on the
+        // instance side.)
+        ("def self.f(x: String) -> Int = 1", head.to_string()),
+        ("def self.f(x: Int, y: Int) -> Int = 1", head.to_string()),
         (
             "def self.f(x: Int, *, y: Int = 2) -> Int = 1",
-            "A.f(x: Int, *, y: Int = ...)",
+            format!("{head}: `A.f(x: Int, *, y: Int = ...)` is another overload, not an override of `self.f(x: Int)`; write `override def self.f(x: Int)`"),
         ),
     ] {
         let src = format!("abstract class A\n  abstract def self.f(x: Int) -> Int\n  {other}\nend\nclass B < A\nend\nputs B.f(1)\n");
         let out = common::diagnostics(&src).join("\n");
-        assert!(
-            out.contains(&format!("`B` must implement `self.f` (abstract in `A`): `{shown}` is another overload, not an override of `self.f(x: Int)`; write `override def self.f(x: Int)`")),
-            "{src}\n{out}"
-        );
+        let line = out.lines().find(|l| l.contains("must implement")).unwrap_or("");
+        assert!(line.ends_with(&want), "{src}\n{out}");
         assert_eq!(out.matches("error:").count(), 1, "{src}\n{out}");
-    } // The class's own overload (k3); one with the requirement's
-      // signature above it, hidden by the re-abstraction, not an overload
-      // (k1); one of another signature above it, not named (k2).
-    let base = |m: &str, own: &str| {
-        format!("class Base\n  def initialize; end\n  {m}\nend\nabstract class A < Base\n  abstract override def self.f(x: Int) -> String\nend\nclass C < A\n  {own}\nend\n")
+    }
+    // The class's own method of another type (k3: not named; one that
+    // takes the requirement's place implements it, what a call on the
+    // class object runs); one with the requirement's signature above it, hidden by the re-abstraction, not an overload (k1), also
+    // with its keywords in another order (#1632's equality); one of
+    // another signature above it, not named (k2); two abstract overloads
+    // of one name, one error.
+    let base = |m: &str, abs: &str, own: &str| {
+        format!("class Base\n  def initialize; end\n  {m}\nend\nabstract class A < Base\n  abstract override def self.{abs}\nend\nclass C < A\n  {own}\nend\n")
     };
+    let hidden = "`C` must implement `self.f` (abstract in `A`): `Base.f`, a superclass's, is hidden by the abstract declaration; define it in `C` or in a module it includes";
     let cases = [
-        (base("def self.f(x: String) -> String = x\n  def self.f(x: Int) -> String = \"b\"", "def self.g -> Int = 1"), "`C` must implement `self.f` (abstract in `A`): `Base.f`, a superclass's, is hidden by the abstract declaration; define it in `C` or in a module it includes"),
-        ("abstract class A\n  abstract def self.f(x: Int) -> String\nend\nclass C < A\n  def self.f(x: String) -> String = x\nend\n".to_string(), "`C` must implement `self.f` (abstract in `A`): `C.f(x: String)` is another overload, not an override of `self.f(x: Int)`; write `override def self.f(x: Int)`"),
+        (base("def self.f(x: String) -> String = x\n  def self.f(x: Int) -> String = \"b\"", "f(x: Int) -> String", "def self.g -> Int = 1"), hidden),
+        (base("def self.f(*, a: Int, b: Int) -> Int = a", "f(*, b: Int, a: Int) -> Int", "def self.g -> Int = 1"), hidden),
+        ("abstract class A\n  abstract def self.f(x: Int) -> String\nend\nclass C < A\n  def self.f(x: String) -> String = x\nend\n".to_string(), "`C` must implement `self.f` (abstract in `A`)"),
+        ("abstract class A\n  abstract def self.f(x: Int) -> String\n  abstract def self.f(x: String) -> String\nend\nclass C < A\nend\n".to_string(), "`C` must implement `self.f` (abstract in `A`)"),
     ];
     for (src, want) in cases {
         let out = common::diagnostics(&src).join("\n");
-        assert!(out.contains(want), "{src}\n{out}");
+        let line = out
+            .lines()
+            .find(|l| l.contains("must implement"))
+            .unwrap_or("");
+        assert!(line.ends_with(want), "{src}\n{out}");
         assert_eq!(out.matches("error:").count(), 1, "{src}\n{out}");
     }
 }

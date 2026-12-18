@@ -7425,7 +7425,9 @@ impl<'ast> Declarer<'ast> {
                 );
             }
             missing_in_class.sort();
-            missing_in_class.dedup();
+            // (One error per name and owner, as before the text named
+            // what stands: the first of two abstract overloads.)
+            missing_in_class.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
             for (name, owner, abs) in missing_in_class {
                 let mut text = format!(
                     "`{}` must implement `self.{name}` (abstract in `{}`)",
@@ -7434,12 +7436,14 @@ impl<'ast> Declarer<'ast> {
                 );
                 // What stands in the requirement's place, said as the
                 // instance side says it (`passed_over_text`): a class method
-                // of the name from the class up to the requirement's owner
-                // (the owner's own included) of another signature is an
-                // overload (the first from the class); one above the owner
-                // of the requirement's signature (looked for by it) is
-                // hidden by the abstract declaration. (Class methods
-                // cannot mention the class's type parameters: the
+                // of the name that takes the requirement's place
+                // (`World::takes_place_of`, the instance side's witness
+                // test) from the class up to the requirement's owner (the
+                // owner's own included) is an overload (the first from the
+                // class); one above the owner is hidden by the abstract
+                // declaration. A method of the name that does not take its
+                // place is not named, as on the instance side. (Class
+                // methods cannot mention the class's type parameters: the
                 // parameters are shown as declared. A module's class method
                 // the class includes is not named, a known limit.)
                 let id_sub = |t: &Type| t.clone();
@@ -7449,7 +7453,8 @@ impl<'ast> Declarer<'ast> {
                     .iter()
                     .position(|k| *k == owner)
                     .unwrap_or(chain.len());
-                let standing = |k: ClassId, same: bool| {
+                let none = HashMap::default();
+                let standing = |k: ClassId| {
                     (self
                         .world
                         .class(k)
@@ -7462,14 +7467,18 @@ impl<'ast> Declarer<'ast> {
                         o != abs
                             && !self.world.method(o).is_abstract
                             && self.world.method(o).owner == k
-                            && (!same || self.params_text(self.world.method(o), &id_sub) == want)
+                            && self.world.takes_place_of(
+                                self.world.method(o),
+                                &none,
+                                self.world.method(abs),
+                                &none,
+                            )
                     })
                 };
                 let overload = chain[..(at + 1).min(chain.len())]
                     .iter()
-                    .find_map(|&k| standing(k, false));
-                let hidden =
-                    (chain.get(at + 1..).into_iter().flatten()).find_map(|&k| standing(k, true));
+                    .find_map(|&k| standing(k));
+                let hidden = (chain.get(at + 1..).into_iter().flatten()).find_map(|&k| standing(k));
                 if let Some(o) = overload {
                     text = format!(
                         "{text}: `{}.{}` is another overload, not an override of `self.{want}`; write `override def self.{want}`",
