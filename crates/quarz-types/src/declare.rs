@@ -7426,9 +7426,10 @@ impl<'ast> Declarer<'ast> {
             }
             missing_in_class.sort();
             // (One error per name and owner, as before the text named
-            // what stands: of two abstract overloads, the first that has a
-            // method standing in its place, else the first.)
-            let mut texts: Vec<((String, ClassId), String, bool)> = Vec::new();
+            // what stands: of two abstract overloads, the one an overload
+            // stands for, else one a hidden method stands for, else the
+            // first: the same text in any order of the declarations.)
+            let mut texts: Vec<((String, ClassId), String, u8)> = Vec::new();
             for (name, owner, abs) in missing_in_class {
                 let mut text = format!(
                     "`{}` must implement `self.{name}` (abstract in `{}`)",
@@ -7506,17 +7507,23 @@ impl<'ast> Declarer<'ast> {
                         class.name
                     );
                 }
-                let named = overload.is_some() || hidden.is_some();
-                texts.push(((name, owner), text, named));
+                let rank = if overload.is_some() {
+                    2
+                } else {
+                    u8::from(hidden.is_some())
+                };
+                texts.push(((name, owner), text, rank));
             }
             let mut said: HashSet<(String, ClassId)> = HashSet::default();
             for (key, _, _) in texts.clone() {
                 if !said.insert(key.clone()) {
                     continue;
                 }
-                let of_key = texts.iter().filter(|(k, _, _)| *k == key);
-                let (_, text, _) = (of_key.clone().find(|(_, _, named)| *named))
-                    .or_else(|| of_key.clone().next())
+                // (`max_by_key` keeps the last of equals: reversed, the
+                // first declared.)
+                let (_, text, _) = (texts.iter().rev())
+                    .filter(|(k, _, _)| *k == key)
+                    .max_by_key(|(_, _, rank)| *rank)
                     .expect("a text per name and owner");
                 self.error(text.clone(), class.span);
             }
