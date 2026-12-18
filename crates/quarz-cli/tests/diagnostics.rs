@@ -4465,7 +4465,13 @@ fn a_type_parameter_typing_a_value_is_not_decided_as_a_bare_class_1868() {
         ("V.new(G, 1)", "33:7", "G", made, "G[...]"),
         ("id(G, 1)", "33:4", "G", x, "G[...]"),
     ] {
-        let want = format!("{at}: error: `K` cannot be `{class}` here, a generic class written without its type arguments, since {why}: write them (as `{ex}`)");
+        // (`GM` is a generic module.)
+        let what = if class == "GM" {
+            "a generic module"
+        } else {
+            "a generic class"
+        };
+        let want = format!("{at}: error: `K` cannot be `{class}` here, {what} written without its type arguments, since {why}: write them (as `{ex}`)");
         let out = common::diagnostics(&format!("{pre}{cell}\n")).join("\n");
         assert!(out.contains(&want), "{cell}: {want}\n{out}");
         assert_eq!(out.matches("error:").count(), 1, "{cell}\n{out}");
@@ -4477,7 +4483,8 @@ fn a_type_parameter_typing_a_value_is_not_decided_as_a_bare_class_1868() {
 /// class: through a class's parameter (a `W` made by `new`, a class
 /// method's receiver, a method reference), an array of class objects whose
 /// element decides the variable later (`push!`, an assignment), a bound
-/// (`U <: K`), a class object's arguments (`Type[W[K]]`). Each was
+/// (`U <: K`, `U <: Array[K]`), a lower bound handing `K`'s variable to
+/// `U` (`U >: K`, hole 1), a class object's arguments (`Type[W[K]]`). Each was
 /// accepted, and ran `G[String]`'s value as a `G[Int]`'s, with the rule
 /// checked after the call (#1920's round one). Refused at the class
 /// object (the push or the assignment that decides it), its error first.
@@ -4495,17 +4502,40 @@ fn no_path_binds_a_value_variable_to_a_bare_class_1868() {
         (format!("w = W.of(G)\n{use_w}"), "27:10", kept.to_string()),
         (format!("f = W.:of\nw = f.call(G)\n{use_w}"), "28:12", format!("expected Type[?0] but found Type[G]: {kept}")),
         (format!("w = mk5w(G)\n{use_w}"), "27:10", result("U")),
+        // (Hole 1, decided 2026-12-18 (a): a lower bound hands `K`'s
+        // variable to `U`; an upper bound decides `U` through the binder.)
+        (format!("def mkl[K, U >: K](k: Type[K]) -> W[U] = W[U].new\nw = mkl(G)\n{use_w}"), "28:9", "`K` cannot be `G` here, a generic class written without its type arguments, since `K` is in `U`'s lower bound, and `U` is in the type of the result: write them (as `G[...]`)".to_string()),
+        ("def mka[K, U <: Array[K]](k: Type[K]) -> W[U] = W[U].new\nw = mka(G)\na = G.new(1)\nw.add([a])\nw.add([G.new(\"s\")])\nputs hi(a)\n".to_string(), "28:9", "`U` cannot be `Array[G]` here, which holds `G`, a generic class written without its type arguments, since `U` is in the type of the result: write them (as `G[...]`)".to_string()),
         (format!("w = wc(G).make\n{use_w}"), "27:8", result("K")),
         (
             "ts = []\nv = mkv(ts)\nts.push!(G)\na = G.new(1)\nv = v.push(a)\nv = v.push(G.new(\"s\"))\nv[0].x = v[1].mv\nputs hi(a)\n".to_string(),
             "29:1",
-            format!("`.push!` would assign Array[Type[?1] | Type[G]] to `ts` of type Array[Type[?1]]: {}", result("K")),
+            format!("`.push!` cannot assign to `ts`: {}", result("K")),
         ),
         (
             format!("ts = []\nw = hold(ts)\nts = ts.push(G)\n{use_w}"),
             "29:6",
-            format!("cannot assign Array[Type[?1] | Type[G]] to `ts` of type Array[Type[?1]]: {}", result("K")),
+            format!("cannot assign to `ts`: {}", result("K")),
         ),
+    ] {
+        let out = common::diagnostics(&format!("{pre}{cell}"));
+        let first = out.first().map(String::as_str).unwrap_or("");
+        let want = format!("{at}: error: {want}");
+        assert!(first.contains(&want), "{cell}\n{want}\n{out:?}");
+    }
+    // What the refusal says, wherever the coerce that met it is (round
+    // one's messages): a keyword splat, a lambda's result, a block's
+    // result in an overload list, a class-only variable another call made
+    // a value one (with the caret at the class object), an assignment.
+    let why = |k: &str, w: &str| {
+        format!("`{k}` cannot be `G` here, a generic class written without its type arguments, since {w}: write them (as `G[...]`)")
+    };
+    for (cell, at, want) in [
+        ("def mko[K](k: Type[K]? = nil, **opts: K) -> W[K] = W[K].new\nw = mko(G)\n".to_string(), "28:9", why("K", "`K` is in the type of `opts`")),
+        ("def mkf[K](f: () -> Type[K]) -> W[K] = W[K].new\nw = mkf(-> { G })\n".to_string(), "28:9", format!("lambda returns Type[G]: {}", why("K", "`K` is in the type of the result"))),
+        ("def hold2[K](ts: Array[Type[K]]) -> Array[Type[K]] = ts\nts = []\nt2 = hold2(ts)\nts = ts.push(G)\nu = t2.map { |c| c.cast?(G.new(\"s\")) }\n".to_string(), "31:5", "no overload of `map` on Array[Type[G]] matches ({ block }):\n    map(&: (T) -> U) -> Array[U]: block returns G?: `U` cannot be `G?` here, which holds `G`, a generic class written without its type arguments, since `U` is in the type of the block: write them (as `G[...]`)".to_string()),
+        ("def hold3[K](ts: Array[Type[K]]) -> Type[K] = ts[0]\ndef bagof[J](t: Type[J]) -> W[J] = W[J].new\nts = []\nt = hold3(ts)\nw = bagof(t)\nts = ts.push(G)\n".to_string(), "32:6", "cannot assign to `ts`: `K` of `hold3` cannot be `G` here, a generic class written without its type arguments, since it stands for `J` of `bagof` here, and `J` is in the type of the result: write them (as `G[...]`)".to_string()),
+        ("def hold4[K](ts: Array[Type[K]]) -> Type[K] = ts[0]\ndef bagof[J](t: Type[J]) -> W[J] = W[J].new\ndef same[A](x: Type[A], y: Type[A]) -> Int = 1\nts = []\nt = hold4(ts)\nw = bagof(t)\nsame(t, G)\n".to_string(), "33:9", "`K` of `hold4` cannot be `G` here, a generic class written without its type arguments, since it stands for `J` of `bagof` here, and `J` is in the type of the result: write them (as `G[...]`)".to_string()),
     ] {
         let out = common::diagnostics(&format!("{pre}{cell}"));
         let first = out.first().map(String::as_str).unwrap_or("");
