@@ -7366,7 +7366,7 @@ impl<'ast> Declarer<'ast> {
             // requirement's calls by type is the override checks' (an
             // override of it is one: `check_override_returns` and the
             // others, through `report_override_fault`).
-            let mut missing_in_class: Vec<(String, ClassId)> = Vec::new();
+            let mut missing_in_class: Vec<(String, ClassId, MethodId)> = Vec::new();
             let mut super_by_extension: Vec<(String, ClassId, String)> = Vec::new();
             if !class.is_abstract {
                 for anc in self.world.superclass_chain(id) {
@@ -7407,7 +7407,7 @@ impl<'ast> Declarer<'ast> {
                                 self.world.extension_label(e),
                             ));
                         } else if !found {
-                            missing_in_class.push((m.name.clone(), anc));
+                            missing_in_class.push((m.name.clone(), anc, abs));
                         }
                     }
                 }
@@ -7425,16 +7425,107 @@ impl<'ast> Declarer<'ast> {
                 );
             }
             missing_in_class.sort();
-            missing_in_class.dedup();
-            for (name, owner) in missing_in_class {
-                self.error(
-                    format!(
-                        "`{}` must implement `self.{name}` (abstract in `{}`)",
-                        class.name,
-                        self.world.class(owner).name
-                    ),
-                    class.span,
+            // (One error per name and owner, as before the text named
+            // what stands: of two abstract overloads, the one an overload
+            // stands for, else one a hidden method stands for, else the
+            // first: the same text in any order of the declarations.)
+            let mut texts: Vec<((String, ClassId), String, u8)> = Vec::new();
+            for (name, owner, abs) in missing_in_class {
+                let mut text = format!(
+                    "`{}` must implement `self.{name}` (abstract in `{}`)",
+                    class.name,
+                    self.world.class(owner).name
                 );
+                // What stands in the requirement's place, said as the
+                // instance side says it (`passed_over_text`): a class method
+                // of the name that takes the requirement's place
+                // (`World::takes_place_of`, the instance side's witness
+                // test) from the class up to the requirement's owner (the
+                // owner's own included) is an overload (the first from the
+                // class); one above the owner is hidden by the abstract
+                // declaration. A method of the name that does not take its
+                // place is not named, as on the instance side. (Class
+                // methods cannot mention the class's type parameters: the
+                // parameters are shown as declared. A module's class method
+                // the class includes is not named, a known limit.)
+                let id_sub = |t: &Type| t.clone();
+                let want = self.params_text(self.world.method(abs), &id_sub);
+                let chain = self.world.superclass_chain(id);
+                let at = chain
+                    .iter()
+                    .position(|k| *k == owner)
+                    .unwrap_or(chain.len());
+                let none = HashMap::default();
+                // (A method's own type parameters stand for the
+                // requirement's, in order, as `World::own_witness_in` maps
+                // them on the instance side.)
+                let renamed = |o: MethodId| {
+                    let (om, am) = (self.world.method(o), self.world.method(abs));
+                    let mut sub: HashMap<TypeParamId, Type> = HashMap::default();
+                    if om.type_params.len() == am.type_params.len() {
+                        for (p, q) in om.type_params.iter().zip(&am.type_params) {
+                            sub.insert(p.id, Type::Param(q.id));
+                        }
+                    }
+                    sub
+                };
+                let standing = |k: ClassId| {
+                    (self
+                        .world
+                        .class(k)
+                        .singleton_methods
+                        .get(&name)
+                        .into_iter()
+                        .flatten())
+                    .copied()
+                    .find(|&o| {
+                        o != abs
+                            && !self.world.method(o).is_abstract
+                            && self.world.method(o).owner == k
+                            && self.world.takes_place_of(
+                                self.world.method(o),
+                                &renamed(o),
+                                self.world.method(abs),
+                                &none,
+                            )
+                    })
+                };
+                let overload = chain[..(at + 1).min(chain.len())]
+                    .iter()
+                    .find_map(|&k| standing(k));
+                let hidden = (chain.get(at + 1..).into_iter().flatten()).find_map(|&k| standing(k));
+                if let Some(o) = overload {
+                    text = format!(
+                        "{text}: `{}.{}` is another overload, not an override of `self.{want}`; write `override def self.{want}`",
+                        self.world.class(self.world.method(o).owner).name,
+                        self.params_text(self.world.method(o), &id_sub)
+                    );
+                } else if let Some(o) = hidden {
+                    text = format!(
+                        "{text}: `{}.{name}`, a superclass's, is hidden by the abstract declaration; define it in `{}` or in a module it includes",
+                        self.world.class(self.world.method(o).owner).name,
+                        class.name
+                    );
+                }
+                let rank = if overload.is_some() {
+                    2
+                } else {
+                    u8::from(hidden.is_some())
+                };
+                texts.push(((name, owner), text, rank));
+            }
+            let mut said: HashSet<(String, ClassId)> = HashSet::default();
+            for (key, _, _) in texts.clone() {
+                if !said.insert(key.clone()) {
+                    continue;
+                }
+                // (`max_by_key` keeps the last of equals: reversed, the
+                // first declared.)
+                let (_, text, _) = (texts.iter().rev())
+                    .filter(|(k, _, _)| *k == key)
+                    .max_by_key(|(_, _, rank)| *rank)
+                    .expect("a text per name and owner");
+                self.error(text.clone(), class.span);
             }
             missing.sort();
             missing.dedup();
@@ -7454,7 +7545,7 @@ impl<'ast> Declarer<'ast> {
                 let owner = self.world.class(owner).name.clone();
                 self.error(
                     format!(
-                        "`{}` has `{owner}.{name}` from the module `{owner}` it includes itself, so it is implemented in `{}` (its own class methods, includes or superclasses), not by {ext}'s method",
+                        "`{}` has `{owner}.{name}` from the module `{owner}` it includes itself, so it is implemented in `{}` (its own class methods, includes or superclasses), not by {ext}'s class method",
                         class.name, class.name
                     ),
                     class.span,
