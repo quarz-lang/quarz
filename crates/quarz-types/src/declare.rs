@@ -7426,8 +7426,9 @@ impl<'ast> Declarer<'ast> {
             }
             missing_in_class.sort();
             // (One error per name and owner, as before the text named
-            // what stands: the first of two abstract overloads.)
-            missing_in_class.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
+            // what stands: of two abstract overloads, the first that has a
+            // method standing in its place, else the first.)
+            let mut texts: Vec<((String, ClassId), String, bool)> = Vec::new();
             for (name, owner, abs) in missing_in_class {
                 let mut text = format!(
                     "`{}` must implement `self.{name}` (abstract in `{}`)",
@@ -7454,6 +7455,19 @@ impl<'ast> Declarer<'ast> {
                     .position(|k| *k == owner)
                     .unwrap_or(chain.len());
                 let none = HashMap::default();
+                // (A method's own type parameters stand for the
+                // requirement's, in order, as `World::own_witness_in` maps
+                // them on the instance side.)
+                let renamed = |o: MethodId| {
+                    let (om, am) = (self.world.method(o), self.world.method(abs));
+                    let mut sub: HashMap<TypeParamId, Type> = HashMap::default();
+                    if om.type_params.len() == am.type_params.len() {
+                        for (p, q) in om.type_params.iter().zip(&am.type_params) {
+                            sub.insert(p.id, Type::Param(q.id));
+                        }
+                    }
+                    sub
+                };
                 let standing = |k: ClassId| {
                     (self
                         .world
@@ -7469,7 +7483,7 @@ impl<'ast> Declarer<'ast> {
                             && self.world.method(o).owner == k
                             && self.world.takes_place_of(
                                 self.world.method(o),
-                                &none,
+                                &renamed(o),
                                 self.world.method(abs),
                                 &none,
                             )
@@ -7492,7 +7506,19 @@ impl<'ast> Declarer<'ast> {
                         class.name
                     );
                 }
-                self.error(text, class.span);
+                let named = overload.is_some() || hidden.is_some();
+                texts.push(((name, owner), text, named));
+            }
+            let mut said: HashSet<(String, ClassId)> = HashSet::default();
+            for (key, _, _) in texts.clone() {
+                if !said.insert(key.clone()) {
+                    continue;
+                }
+                let of_key = texts.iter().filter(|(k, _, _)| *k == key);
+                let (_, text, _) = (of_key.clone().find(|(_, _, named)| *named))
+                    .or_else(|| of_key.clone().next())
+                    .expect("a text per name and owner");
+                self.error(text.clone(), class.span);
             }
             missing.sort();
             missing.dedup();
