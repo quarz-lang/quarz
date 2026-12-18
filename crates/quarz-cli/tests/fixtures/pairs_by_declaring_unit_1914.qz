@@ -11,11 +11,13 @@
 # The program's own subclass below the target (`MyErr`) is in
 # pairs_by_declaring_unit_mine_1914.qz (no pair conflict) and in the
 # diagnostics tests (the pair refused, #1533 and the result type).
-# Skipped cells: the class side (no standard library exception class
-# has a class method with a body a module could replace), `Object`'s
-# methods through `override def to_s` (every exception class has its own
-# `to_s`), a dependency cog's class (cogs.rs, two cogs), the REPL
-# (repl.rs).
+# A call typed by the class itself (`a.message` with `a: ArgumentError`)
+# runs the inherited method too, where the extension is visible; so does
+# the class side: `K`'s `self.name` does not replace `Type#name` for the
+# standard library's classes (`tn`, `ArgumentError.name`).
+# Skipped cells: `Object`'s methods through `override def to_s` (as
+# `message`, the inherited method's owner `Object`), a dependency cog's
+# class (cogs.rs, two cogs), the REPL (repl.rs).
 module M
   def message -> String = "M#message"
   def tag -> String = "M#tag"
@@ -24,9 +26,13 @@ module N
   abstract def full_message -> String
   def ntag -> String = "N#tag"
 end
+module K
+  override def self.name -> String = "K.name"
+end
 extension StandardError
   include M
   include N
+  include K
 end
 def via(e: Exception) -> String = e.message
 def vm(m: M) -> String = m.message
@@ -39,3 +45,6 @@ end
 puts row(StandardError.new("std"))
 puts row(ArgumentError.new("arg"))
 puts row(RuntimeError.new("run"))
+def tn(t: Type[Object]) -> String = t.name
+a = ArgumentError.new("typed")
+puts a.message, tn(ArgumentError), tn(StandardError), ArgumentError.name

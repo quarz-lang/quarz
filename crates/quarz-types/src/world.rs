@@ -2342,11 +2342,14 @@ impl World {
                 true,
                 false,
             ))),
-            View::Lookup | View::Declared => f(Resolved::Pairs(&self.ancestors_under(
+            // (Lookup's set is the class's own: the top-level extensions
+            // whose modules override for it, #1914.)
+            View::Lookup => f(Resolved::Pairs(&self.ancestors_under(
                 id,
                 args,
-                self.view_extensions(view),
+                self.overriding_extensions_for(id),
             ))),
+            View::Declared => f(Resolved::Pairs(&self.ancestors_under(id, args, Vec::new()))),
         }
     }
 
@@ -2378,7 +2381,7 @@ impl World {
         exts: &[ExtensionId],
         out: &mut [(ClassId, Vec<Type>, Option<ExtensionId>)],
     ) {
-        let top = self.walked_extensions(exts);
+        let top = self.walked_extensions(c, exts);
         // (A module only a top-level conditional extension brings is, as a
         // scoped one's, lexical only: its source is that extension, #577;
         // one the class's own includes or a top-level unconditional
@@ -2440,6 +2443,8 @@ impl World {
         match view {
             View::Static => self.conformance_extensions(),
             View::Runtime | View::Override => self.all_conformance_extensions(),
+            // (Lookup's set is per class, `overriding_extensions_for`: this
+            // is every class's union.)
             View::Lookup => self.top_level_conformance_extensions(),
             View::Declared => Vec::new(),
         }
@@ -3958,13 +3963,14 @@ impl World {
             .iter()
             .flat_map(|(k, _)| table(*k).keys().map(|n| n.as_str()))
             .collect();
-        // (Not one the superclass brings, which pairs there; but one that
+        // (Not one the superclass brings, which pairs there. One that
         // overrides first here, through an extension of another unit's
-        // class above, #1914.)
+        // class above (#1914), is not in the superclass's walk, where it is
+        // appended: `walked_extensions`.)
         let overriding = self.overriding_modules(id);
         let is_overriding = |k: ClassId| {
             self.class(k).kind == ClassKind::Module
-                && (!inherited.contains(&k) || first_here.contains(&k))
+                && !inherited.contains(&k)
                 && overriding.contains(&k)
         };
         let candidates = |xpos: usize, x: ClassId| -> Vec<(ClassId, Vec<Type>)> {
@@ -6633,19 +6639,36 @@ impl World {
 
     /// Of `top_level_conformance_extensions`, those whose modules override
     /// for class `c`: the unit that declares the extension declares its
-    /// target or `c` (`declaring_unit`, #1914). A library never overrides
-    /// a class from outside it: not the standard library's, a
-    /// dependency's, nor its users'.
+    /// target, or `c` or a class between `c` and the target, from which
+    /// `c` inherits the pairs (`declaring_unit`, #1914). A library never
+    /// overrides a class from outside it and outside its own subclasses:
+    /// not the standard library's, a dependency's, nor its users' own.
     pub(crate) fn overriding_extensions_for(&self, c: ClassId) -> Vec<ExtensionId> {
         let of_class = |k: ClassId| self.declaring_unit(self.class(k).file);
-        let unit = of_class(c);
+        let chain = self.superclass_chain(c);
         (self.top_level_conformance_extensions().into_iter())
             .filter(|&e| {
                 let x = &self.extensions[e as usize];
                 let eu = self.declaring_unit(x.file);
-                eu == unit || eu == of_class(x.target)
+                eu == of_class(x.target)
+                    || (chain.iter())
+                        .take_while(|&&k| k != x.target)
+                        .any(|&k| of_class(k) == eu)
             })
             .collect()
+    }
+
+    /// Whether namespace `ns` holds class `c`, at any depth (`c`'s
+    /// `parent` chain reaches it).
+    fn encloses(&self, ns: ClassId, c: ClassId) -> bool {
+        let mut at = self.class(c).parent;
+        while let Some(p) = at {
+            if p == ns {
+                return true;
+            }
+            at = self.class(p).parent;
+        }
+        false
     }
 
     /// The ancestors of class `id` a lookup by name may find methods in
@@ -6835,19 +6858,30 @@ impl World {
     /// `assume`: a conditional extension's bound taken as met where the
     /// arguments mention a parameter (the override table), else only where
     /// it holds (membership).
-    /// Of `exts`, the top-level ones (conditional ones too), whose modules
-    /// keep their place in `ordered_under`'s walk.
-    pub(crate) fn walked_extensions(&self, exts: &[ExtensionId]) -> Vec<ExtensionId> {
+    /// Of `exts`, the top-level ones whose modules keep their place in
+    /// class `c`'s walk (`ordered_under`): an unconditional one whose
+    /// modules override for `c` (`overriding_extensions_for`, #1914: a
+    /// program's or a library's extension of another unit's class keeps
+    /// its place only for its own unit's classes below the target, and is
+    /// appended, as a scoped one's, for the others), and a conditional one
+    /// of the application, or of a library's own class (a library's
+    /// conditional extension of another cog's class is appended, #1864).
+    /// Every reader of the order (dispatch by name, the override table,
+    /// the static view) takes it from here, so what a name runs at a class
+    /// and what the pairs say are one answer.
+    pub(crate) fn walked_extensions(&self, c: ClassId, exts: &[ExtensionId]) -> Vec<ExtensionId> {
+        let overriding = self.overriding_extensions_for(c);
         let mut top: Vec<ExtensionId> = exts
             .iter()
             .copied()
             .filter(|e| {
                 let ext = &self.extensions[*e as usize];
-                // (A cog's extension of another unit's class too: which
-                // classes its modules override for is
-                // `overriding_extensions_for`'s, #1914.)
-                ext.module
-                    .is_none_or(|ns| self.cogs.iter().any(|c| c.root == Some(ns)))
+                if !ext.is_conditional() {
+                    return overriding.contains(e);
+                }
+                ext.module.is_none_or(|ns| {
+                    self.cogs.iter().any(|c| c.root == Some(ns)) && self.encloses(ns, ext.target)
+                })
             })
             .collect();
         // (The unconditional ones first, their modules with the class's own
@@ -6865,7 +6899,7 @@ impl World {
     /// so that a table built in the checker's process and one decoded from
     /// the cache are the same.
     fn walked_ids(&self, id: ClassId) -> Vec<ClassId> {
-        let top = self.walked_extensions(&self.all_conformance_extensions());
+        let top = self.walked_extensions(id, &self.all_conformance_extensions());
         self.ancestors_under(id, &self.own_args(id), top)
             .into_iter()
             .map(|(c, _)| c)
@@ -6909,8 +6943,15 @@ impl World {
         // place, so a call resolves statically as it runs, (e); the scoped
         // ones' modules are appended. The appending loop goes over every
         // extension, for the conditional modules `assume` adds.)
-        let top = self.walked_extensions(exts);
+        let top = self.walked_extensions(c, exts);
         let rest: Vec<ExtensionId> = exts.to_vec();
+        // (A top-level unconditional extension whose modules do not
+        // override for `c` (another unit's class, #1914) is appended at the
+        // end in every view, the static one too: a call typed by such a
+        // class runs what it inherits, wherever the extension is visible.)
+        let unplaced: Vec<ExtensionId> = (self.top_level_conformance_extensions().into_iter())
+            .filter(|e| !top.contains(e))
+            .collect();
         let mut out = self.ancestors_under_as(c, own, top, bare);
         let mut src: Vec<Option<ExtensionId>> = vec![None; out.len()];
         // (Then the modules of the other extensions, scoped or conditional,
@@ -6937,7 +6978,7 @@ impl World {
             if lexical
                 && rest
                     .iter()
-                    .any(|e| self.extensions[*e as usize].target == a)
+                    .any(|e| self.extensions[*e as usize].target == a && !unplaced.contains(e))
             {
                 while ext_end < out.len() && self.class(out[ext_end].0).kind == ClassKind::Module {
                     ext_end += 1;
@@ -6957,6 +6998,7 @@ impl World {
                 }
                 let esubst = self.extension_subst(ext, &args);
                 let ext_start = ext_end;
+                let lexical = lexical && !unplaced.contains(e);
                 for inc in &ext.includes {
                     if let Type::Class(mid, margs) = inc.subst(&esubst) {
                         let mut brought = vec![(mid, margs.clone())];
@@ -8286,12 +8328,39 @@ impl World {
                 // (`E < G[Int]`: `G.mk(x: T)` takes an `Int` on `E`) and
                 // its extensions'.
                 let ancs = self.ancestors(*id, args);
+                // (The modules only a top-level extension of another unit's
+                // class brings, which override nothing for `id`
+                // (`walked_extensions`, #1914): their class methods after
+                // `Type`'s, so that `ArgumentError.name` is `Type#name` as
+                // on any class object typed otherwise.)
+                let unplaced: Vec<ExtensionId> = {
+                    let mine = self.overriding_extensions_for(*id);
+                    (self.top_level_conformance_extensions().into_iter())
+                        .filter(|e| !mine.contains(e))
+                        .collect()
+                };
+                let late: Vec<ClassId> = if unplaced.is_empty() {
+                    Vec::new()
+                } else {
+                    (self.resolution_sources(*id, args).into_iter())
+                        .filter(|(_, _, src)| src.is_some_and(|e| unplaced.contains(&e)))
+                        .map(|(k, _, _)| k)
+                        .collect()
+                };
+                let mut after_type: Vec<(MethodId, HashMap<TypeParamId, Type>)> = Vec::new();
                 // The class side (docs/01 §6): each class's own class
                 // methods, then those of the modules it includes, the last
                 // first (each with what it includes), then the
                 // superclass's.
                 for (cid, cargs) in self.ancestors(*id, args) {
                     let class = self.class(cid);
+                    if late.contains(&cid) {
+                        if let Some(ids) = class.singleton_methods.get(name) {
+                            let msubst = self.class_subst(cid, &cargs);
+                            after_type.extend(ids.iter().map(|m| (*m, msubst.clone())));
+                        }
+                        continue;
+                    }
                     // (An included module's, or the module's own when the
                     // receiver is one; an extension's class methods of a
                     // module are the module's own, not its includers'.)
@@ -8359,6 +8428,7 @@ impl World {
                 // Class objects are objects too: `Type[T]`'s methods.
                 let instance = Type::Class(*id, args.clone());
                 self.lookup_instance_methods(self.builtin.class_, &[instance], name, &mut out);
+                out.extend(after_type);
             }
             Type::TypeOf(t) => {
                 // For `T <: Bound`, the bound's class methods (`Self` being

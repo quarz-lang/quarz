@@ -1,3 +1,7 @@
 mine:my | MyErr: my | M#tag | N#tag
 mine:sub | Sub: sub | M#tag | N#tag
 arg | ArgumentError: arg | M#tag | N#tag
+K.name
+K.name
+ArgumentError
+K.name

@@ -100,14 +100,16 @@ fn a_refused_row_is_an_error_at_the_extension() {
 const T2C: &str = "module M\n  abstract def get -> Int\nend\nclass Base[T]\n  @v: T\n  def initialize(@v: T); end\n  def get -> T = @v\nend\nclass A < Base[Int]\n  def initialize; super(1); end\nend\nclass B < Base[String]\n  def initialize; super(\"s\"); end\nend\nextension A\n  include M\nend\nextension B\n  include M\nend\ndef via(m: M) -> Int = m.get + 1\nputs via(A.new)\nputs via(B.new)\n";
 
 /// #642: two modules that extensions of a std class include, one's method
-/// over the other's, in one extension and in two.
+/// over the other's, in one extension and in two. Since #1914 a program's
+/// extension makes no include pair on a standard library class: `M#m`
+/// does not replace `N#m` for `Int`, so `N`'s conformance runs `N#m` and
+/// the row is sound (the net refused the pair main made).
 #[test]
 fn modules_an_extension_of_a_std_class_includes_are_checked() {
     for src in [S8, S6] {
-        refused(
-            src,
-            &["error: `Int`'s conformance to `N` runs `M#m` for `N#m`, which does not take its place for `Int`"],
-        );
+        let (code, err) = check(src);
+        assert_eq!(code, Some(0), "{err}");
+        common::expect(src, "N!\n");
     }
 }
 const S8: &str = "# std class: one extension, two includes (the last include first)\nmodule M\n  def m -> Int = 1\nend\nmodule N\n  def m -> String = \"N\"\n  def nn -> String = m + \"!\"\nend\nextension Int\n  include N\n  include M\nend\ndef via(v: N) -> String = v.nn\nputs via(5)\n";
@@ -373,29 +375,20 @@ const LIB_645: &str = "module M\n  def m -> Int = 1\nend\nmodule N\n  def m -> S
 
 /// #645: a compile-time run (`static(call)`, a `static` statement) reaching
 /// a row the safety net refuses does not run: the net checks each
-/// compile-time round's rows first. The row's error is reported once, at
-/// the extension (the final net after the check does not report it again:
-/// the check failed), and the run's own error (a `TypeError` before) is
-/// not reached.
+/// compile-time round's rows first. Its reproducer, two modules over
+/// `Int` from the program's extension, makes no include pair since #1914
+/// (a program's extension makes none on a standard library class): the
+/// row is sound, so both runs run and the check passes. (The net's
+/// error stage keeps its code; no program left reaches it here.)
 #[test]
 fn a_compile_time_run_reaching_a_refused_row_does_not_run() {
-    let net = "`Int`'s conformance to `N` runs `M#m` for `N#m`";
-    for (main, at) in [
-        (
-            "require_relative \"lib\"\nputs static(nn5)\n",
-            "main.qz:2:13: error: `nn5` did not run",
-        ),
-        (
-            "require_relative \"lib\"\nclass App < Mac\n  go\nend\nputs 1\n",
-            "main.qz:3:3: error: `go` did not run",
-        ),
+    for main in [
+        "require_relative \"lib\"\nputs static(nn5)\n",
+        "require_relative \"lib\"\nclass App < Mac\n  go\nend\nputs 1\n",
     ] {
         let (code, err) = check_two(LIB_645, main);
-        assert_eq!(code, Some(1), "{err}");
-        assert_eq!(err.matches(net).count(), 1, "{err}");
-        assert!(err.contains("lib.qz:8:1: error: "), "{err}");
-        assert!(err.contains(at), "{err}");
-        assert!(!err.contains("TypeError"), "{err}");
+        assert_eq!(code, Some(0), "{err}");
+        assert!(!err.contains("did not run"), "{err}");
     }
 }
 

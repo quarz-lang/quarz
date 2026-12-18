@@ -2741,7 +2741,7 @@ impl<'ast> Declarer<'ast> {
         let between: Vec<ClassId> = (self.world.superclass_chain(c).into_iter())
             .take_while(|&k| k != target)
             .collect();
-        let walked = !self.world.walked_extensions(&[ext]).is_empty();
+        let walked = !self.world.walked_extensions(c, &[ext]).is_empty();
         let found = self.reinclude_fault_in(ext, c, module, margs, &between, walked)?;
         // (Reported at the superclass when it faults the same way.)
         if let Some(Type::Class(sc, _)) = &self.world.class(c).superclass {
@@ -2807,7 +2807,7 @@ impl<'ast> Declarer<'ast> {
                 || conformances.iter().any(|(src, cm, _)| {
                     *cm == m
                         && src.is_some_and(|(k, _)| {
-                            extended(w, k) && !w.walked_extensions(&[k]).is_empty()
+                            extended(w, k) && !w.walked_extensions(c, &[k]).is_empty()
                         })
                 })
         };
@@ -2820,7 +2820,7 @@ impl<'ast> Declarer<'ast> {
                 None => included(w, m),
                 Some((k, _)) if walked => extended(w, k),
                 Some((k, _)) => {
-                    extended(w, k) && w.walked_extensions(&[k]).is_empty() && !walked_holds(w, m)
+                    extended(w, k) && w.walked_extensions(c, &[k]).is_empty() && !walked_holds(w, m)
                 }
             }
         };
@@ -5326,8 +5326,12 @@ impl<'ast> Declarer<'ast> {
         // pair, with a note at the other.)
         let cspan = self.world.class(id).span;
         let cfile = self.world.class(id).file;
-        let away = !(self.world.include_sites.iter()).any(|(at, m, sp, _)| {
+        // (The class and the extension are of one unit,
+        // `first_overriding_here`. Spans are offsets in the session's
+        // source map, so across files "later" is the later loaded.)
+        let away = !(self.world.include_sites.iter()).any(|(at, m, sp, f)| {
             *sp == span
+                && *f == file
                 && brings(&self.world, *m)
                 && match at {
                     IncludeSite::Class(c) => *c == id,
@@ -5439,12 +5443,21 @@ impl<'ast> Declarer<'ast> {
         };
         // (A prelude method has its own place, the class whose include
         // brings it, `override_span`, and its own wording.)
+        // (Of the two extensions, the one away from `by`'s file; the
+        // application's first, which the user can change, not a fetched
+        // dependency's, #1917.)
         let by_file = self.world.method(by).file;
-        let away = made_by(module)
-            .or_else(|| made_by(self.world.method(o).owner))
+        let away: Vec<(u32, Span)> = [made_by(module), made_by(self.world.method(o).owner)]
+            .into_iter()
+            .flatten()
             .map(|e| &self.world.extensions[e as usize])
             .filter(|e| by_file != 0 && e.file != by_file)
-            .map(|e| (e.file, e.span));
+            .map(|e| (e.file, e.span))
+            .collect();
+        let away = (away.iter())
+            .find(|(f, _)| self.world.declaring_unit(*f) == DeclaringUnit::App)
+            .or(away.first())
+            .copied();
         let Some((file, span)) = away else {
             return self.check_override_pair(by, o, subst, mine_subst, within);
         };

@@ -7,6 +7,9 @@
 # the standard library's alike. A module method replacing an inherited
 # body on `MyErr` is refused (diagnostics.rs,
 # `an_extension_of_a_standard_class_pairs_on_the_programs_own_subclasses_1914`).
+# The class side alike: `K`'s `self.name` replaces `Type#name` for
+# `MyErr` and `Sub`, as `extension MyErr; include K` does, and not for
+# `ArgumentError`.
 # Skipped cells as in pairs_by_declaring_unit_1914.qz.
 module M
   def tag -> String = "M#tag"
@@ -15,9 +18,13 @@ module N
   abstract def full_message -> String
   def ntag -> String = "N#tag"
 end
+module K
+  override def self.name -> String = "K.name"
+end
 extension StandardError
   include M
   include N
+  include K
 end
 class MyErr < StandardError
   override def message -> String = "mine:" + super
@@ -34,3 +41,5 @@ end
 puts row(MyErr.new("my"))
 puts row(Sub.new("sub"))
 puts row(ArgumentError.new("arg"))
+def tn(t: Type[Object]) -> String = t.name
+puts tn(MyErr), tn(Sub), tn(ArgumentError), MyErr.name

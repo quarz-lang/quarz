@@ -1,3 +1,7 @@
 std | M#message | StandardError: std | M#tag | N#tag
 arg | M#message | ArgumentError: arg | M#tag | N#tag
 run | M#message | RuntimeError: run | M#tag | N#tag
+typed
+ArgumentError
+StandardError
+ArgumentError

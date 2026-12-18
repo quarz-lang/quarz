@@ -6944,13 +6944,16 @@ fn a_std_include_over_an_extensions_module_is_checked() {
             .any(|d| d.contains("`first` returns T? but `OM#first`, which it overrides")),
         "{out:?}"
     );
-    // A std ancestor implementing the module's abstract method.
+    // A std ancestor implementing the module's abstract method. Since
+    // #1914 the program's extension of `Int` keeps no place in `Int`'s
+    // order (it is appended after `Object`), so no include pair replaces
+    // `OM#hash`; the conformance's own check refuses the witness.
     let out = common::diagnostics(
         "module OM\n  abstract def hash -> String\nend\nextension Int\n  include OM\nend\n",
     );
     assert!(
         out.iter()
-            .any(|d| d.contains("`hash` returns Int but `OM#hash`, which it overrides")),
+            .any(|d| d.contains("nothing here implements `hash` (`Object#hash() -> Int` does not take the place of `OM#hash() -> String`")),
         "{out:?}"
     );
 }

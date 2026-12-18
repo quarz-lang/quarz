@@ -825,7 +825,11 @@ fn an_extension_pairs_only_on_its_own_units_classes_1914() {
     );
     assert_eq!(err.matches(": error:").count(), 1, "{err}");
     // The library's own extension of a standard library class.
-    let lib_e = "module LM\n  def message -> String = \"LM\"\nend\nextension StandardError\n  include LM\nend\npublic def via(e: Exception) -> String = e.message\n";
+    // (The maintainer's (a) of 2026-12-18: ordered as the application's
+    // own; no pair on `ArgumentError`, VM and compiled: a call typed by
+    // `Exception` or by the class runs `Exception#message`, through `LM`
+    // `LM#message`, and `LM`'s new method `m` is there.)
+    let lib_e = "module LM\n  def message -> String = \"LM\"\n  def m -> String = \"LM#m\"\nend\nextension StandardError\n  include LM\nend\npublic def via(e: Exception) -> String = e.message\ndef up(e: StandardError) -> LM = e\npublic def vm(e: StandardError) -> String = up(e).message\npublic def lm(e: StandardError) -> String = up(e).m\npublic def typed(e: ArgumentError) -> String = e.message\n";
     for (label, extra, ok) in [
         ("no class below", "", true),
         ("its own LErr", "class LErr < StandardError\nend\n", false),
@@ -835,17 +839,52 @@ fn an_extension_pairs_only_on_its_own_units_classes_1914() {
         w.write("lib/src/lib.qz", &format!("{lib_e}{extra}"));
         w.commit("lib", Some("v0.1.0"));
         let dep = format!("Lib = {{ git = \"{}\", tag = \"v0.1.0\" }}\n", w.url("lib"));
-        w.app(&dep, "puts Lib.via(ArgumentError.new(\"arg\"))\n");
+        w.app(
+            &dep,
+            "a = ArgumentError.new(\"arg\")\nputs Lib.via(a), Lib.vm(a), Lib.lm(a), Lib.typed(a), a.message\n",
+        );
         if ok {
-            assert_eq!(w.ok("app", &["run"]), "arg\n", "{label}");
+            let expected = "arg\nLM\nLM#m\narg\narg\n";
+            assert_eq!(w.ok("app", &["run"]), expected, "{label}");
+            w.ok("app", &["build", "-o", "app.bin"]);
+            let run = std::process::Command::new(w.path("app/app.bin"))
+                .output()
+                .unwrap();
+            assert_eq!(String::from_utf8_lossy(&run.stdout), expected, "{label}");
         } else {
             let err = w.fails("app", &["check"]);
             assert!(
-                err.contains("lib.qz:8:1: error: `include Lib::LM` makes `Lib::LM#message` replace `Exception#message`, which has a body"),
+                err.contains("lib.qz:13:1: error: `include Lib::LM` makes `Lib::LM#message` replace `Exception#message`, which has a body"),
                 "{label}: {err}"
             );
         }
     }
+    // A pair between a library's extension's module and the application's
+    // (#1917's F6): said at the application's extension, which the user
+    // can change, with a note at the overridden method; not in the
+    // fetched library's source.
+    let w = World::new();
+    w.write("lib/Cog.toml", "[cog]\nname = \"lib\"\n");
+    w.write(
+        "lib/src/lib.qz",
+        "module LM\n  def tag -> String = \"LM#tag\"\nend\nextension StandardError\n  include LM\nend\nclass LErr < StandardError\nend\n",
+    );
+    w.commit("lib", Some("v0.1.0"));
+    let dep = format!("Lib = {{ git = \"{}\", tag = \"v0.1.0\" }}\n", w.url("lib"));
+    w.app(
+        &dep,
+        "module M\n  def tag -> Int = 5\nend\nextension StandardError\n  include M\nend\ndef mtag(e: M) -> Int = e.tag\nputs mtag(Lib::LErr.new(\"x\")) + 1\n",
+    );
+    let err = w.fails("app", &["check"]);
+    assert!(
+        err.contains("main.qz:4:1: error: `Lib::LM#tag` returns String but `M#tag`, which it overrides in `Lib::LErr`"),
+        "{err}"
+    );
+    assert!(
+        !err.lines()
+            .any(|l| l.contains("lib.qz:") && l.contains(": error:")),
+        "{err}"
+    );
 }
 
 #[test]
@@ -1927,9 +1966,10 @@ fn a_module_method_implements_a_librarys_generic_requirement() {
 #[test]
 fn an_include_pair_an_applications_extension_makes_is_reported_there() {
     // #683: an application's extension of a library's class includes two
-    // of the library's modules, one's method overriding the other's with
-    // another result. The library checks on its own; the error is at the
-    // application's extension, which makes the pair, naming the method.
+    // of the library's modules, one's method over the other's with
+    // another result. Since #1914 that extension makes no pair on the
+    // library's class (accepted, `N#m` running for `N`); the same pair
+    // made in the file that declares the class is still refused.
     let w = World::new();
     w.write(
         "mlib/Cog.toml",
@@ -1949,18 +1989,16 @@ fn an_include_pair_an_applications_extension_makes_is_reported_there() {
         &dep,
         "extension Mlib::K\n  include Mlib::N\n  include Mlib::M\nend\nputs 1\n",
     );
-    let err = w.fails("app", &["check"]);
-    assert!(
-        err.contains("src/main.qz:1:1: error: `Mlib::M#m` returns Int but `Mlib::N#m`, which it overrides in `Mlib::K`, which includes `Mlib::M`, returns String"),
-        "{err}"
+    // Since #1914 the application's extension of the library's `K` makes
+    // no include pair on it (a library's class, another unit): `M#m` does
+    // not replace `N#m` for a `K`, so nothing is checked and `nn` runs
+    // `N#m`.
+    assert_eq!(w.ok("app", &["run"]).trim_end(), "1",);
+    w.app(
+        &dep,
+        "extension Mlib::K\n  include Mlib::N\n  include Mlib::M\nend\ndef via(n: Mlib::N) -> String = n.nn\nputs via(Mlib::K.new)\n",
     );
-    // (Reported at the application; the library's declaration is named
-    // by a note only, #1354.)
-    assert!(
-        !err.lines()
-            .any(|l| l.contains("m.qz:") && l.contains(": error:")),
-        "{err}"
-    );
+    assert_eq!(w.ok("app", &["run"]), "N!\n");
     // The same pair made in the file that declares the methods is
     // reported at the overriding method, as before.
     w.app(

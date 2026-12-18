@@ -2539,9 +2539,14 @@ fn an_input_that_makes_a_refused_row_is_refused() {
         "extension Int; include N; end",
         "5.nn",
     ]);
+    // Since #1914 the program's extension makes no include pair on `Int`:
+    // `M#m` does not replace `N#m` there, the row is sound and the input
+    // is accepted; the second extension's `include N` is refused by the
+    // checker (a class conforms to a module once).
+    assert_eq!(&out[..3], ["", "", ""], "{out:?}");
     assert!(
-        out[2].starts_with("error: ")
-            && out[2].contains("`Int`'s conformance to `N` runs `M#m` for `N#m`"),
+        out[3].starts_with("error: ")
+            && out[3].contains("`Int` already conforms to `N` through another extension"),
         "{out:?}"
     );
     assert_eq!(out[4], "=> \"N!\"", "{out:?}");
@@ -2600,10 +2605,8 @@ fn a_compile_time_run_reaching_a_refused_row_does_not_run() {
         "static(two) + 1",
     ]);
     std::fs::remove_dir_all(&dir).ok();
-    assert!(
-        out[1].starts_with("error: ")
-            && out[1].contains("`Int`'s conformance to `N` runs `M#m` for `N#m`"),
-        "{out:?}"
-    );
+    // Since #1914 the program's extension makes no include pair on `Int`,
+    // so the row is sound and the run runs (`N#m` for `N`).
+    assert_eq!(out[1], "=> \"N!\"", "{out:?}");
     assert_eq!(out[2], "=> 3", "{out:?}");
 }
