@@ -1,0 +1,73 @@
+# #1868 (decided 2026-12-16): a call does not decide a type parameter as a
+# type mentioning a generic class written without its arguments outside
+# `Type[...]` where the parameter types a value (a parameter's type, the
+# block's, the result; a class's parameter at `new`). The refused cells
+# are tests/diagnostics.rs
+# `a_type_parameter_typing_a_value_is_not_decided_as_a_bare_class_1868`
+# (bare: a class, a subclass, a generic module, an enum, a payload
+# variant's class; the class object written, in a variable, returned as a
+# `Type[K]`; `K` in a parameter, a container, a block's parameter or
+# result, the result, a result's container, a class's parameter at `new`;
+# a value failing against the bare `K`, one error). Accepted here, each
+# with what runs derived from the rule: `K` only in `Type[K]` (a name, a
+# hash of class objects, a returned class object, an array of them, the
+# bare module), `K` only as a bound (`U <: K`, decided by the value), a
+# class object written with its arguments, a non-generic class, a class
+# method on the bare class object (its arguments its call's), a
+# payload-free variant, and overloads whose generic candidate is refused
+# for it (the one left is taken: `Object`'s; main took the generic one).
+# Skipped: `.:` and `&:`, which decide no method's parameter from a class
+# object (the reference's are decided where it is called), and the REPL
+# (the same check, input by input).
+class G[T]
+  @x: T
+  def initialize(@x: T); end
+  def mv -> T = @x
+  def self.empty -> Array[T] = []
+end
+class D[T] < G[T]
+end
+module GM[T]
+  def gm -> Int = 1
+end
+class P
+  def initialize; end
+end
+enum E[T]
+  variant Some(v: T)
+  variant None
+  def or(d: T) -> T
+    case self
+    in Some(v:) then v
+    else d
+    end
+  end
+end
+def id[K](k: Type[K], x: K) -> K = x
+def only[K](k: Type[K]) -> Array[K] = []
+def nm[K](k: Type[K]) -> String = k.name
+def tk[K](k: Type[K], h: Hash[String, Type[K]]) -> Int = h.size
+def cls[K](k: Type[K]) -> Type[K] = k
+def cast[K, U <: K](k: Type[K], x: U) -> U = x
+def hi(x: G[Int]) -> Int = x.mv * 2
+puts nm(G), nm(GM), nm(E)
+puts tk(G, {"a" => G, "b" => G})
+puts cls(G).name
+a = [G, D]
+puts a.size
+puts cast(G, G.new("s")).mv
+puts hi(cast(G, D.new(3)))
+puts id(G[Int], G.new(4)).mv + 1
+xs = only(G[Int])
+xs = xs.push(G.new(5))
+puts hi(xs[0])
+puts id(P, P.new).class
+ys = G.empty
+ys = ys.push(1)
+puts ys.size
+o: E[Int] = E::None
+puts o.or(7)
+def ov(k: Type[G[Int]], x: Object) -> String = "inst"
+def ov[K](k: Type[K], x: K) -> String = "generic"
+def ov(k: Object, x: Object) -> String = "obj"
+puts ov(G, G.new("s"))

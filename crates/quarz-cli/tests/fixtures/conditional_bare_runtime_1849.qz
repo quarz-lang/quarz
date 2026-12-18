@@ -1,7 +1,8 @@
 # #1849: what stays as on main beside it. (1) An extension whose bounds
 # hold for every value of the class (they follow from the class's own
 # bounds, or bound by `Object`) is not conditional: the bare class
-# conforms through it. (2) A conditional extension's class-side witness
+# conforms through it (as `f`'s `K`, which types no value: the value is
+# a `U <: K`, since a `K` typing one is not decided bare, #1868). (2) A conditional extension's class-side witness
 # order (`World::class_side_with`) and a subclass's class method over the
 # module's, through `Type[M]`. (3) A `case` over `G[Int] | String`
 # covered by `M` where the extension brings `M` for `G[Int]`. (4) An
@@ -14,7 +15,7 @@ module M
   def self.label -> String = "M.label"
 end
 def lab(t: Type[M]) -> String = t.label
-def f[K <: M](k: Type[K], x: K) -> Int = x.twice
+def f[K <: M, U <: K](k: Type[K], x: U) -> Int = x.twice
 
 # (1)
 class Bounded[T <: Int]

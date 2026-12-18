@@ -277,6 +277,25 @@ impl Type {
         }
     }
 
+    /// Whether the type parameter `id` occurs in the type outside
+    /// `Type[...]`: where it types a value (#1868). A class object's
+    /// arguments (`Type[K]`) are not entered.
+    pub fn mentions_param_as_value(&self, id: TypeParamId) -> bool {
+        match self {
+            Type::Param(p) => *p == id,
+            Type::Var(_) | Type::Nothing | Type::Void => false,
+            Type::ClassObject(..) | Type::TypeOf(_) => false,
+            Type::Class(_, args) => args.iter().any(|a| a.mentions_param_as_value(id)),
+            Type::Union(ms) | Type::Tuple(ms) => ms.iter().any(|m| m.mentions_param_as_value(id)),
+            Type::Proc(rc, ps, r, _, kws) => {
+                rc.as_ref().is_some_and(|t| t.mentions_param_as_value(id))
+                    || ps.iter().any(|p| p.mentions_param_as_value(id))
+                    || r.mentions_param_as_value(id)
+                    || kws.iter().any(|k| k.ty.mentions_param_as_value(id))
+            }
+        }
+    }
+
     /// Whether the type parameter `id` occurs in the type.
     pub fn mentions_param(&self, id: TypeParamId) -> bool {
         match self {

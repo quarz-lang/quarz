@@ -4337,7 +4337,9 @@ puts g(P.new(1)).size
 /// stands for every instantiation, the bound is taken as met for it only
 /// in the run-time table's walk (`World::bounds_met_in_walk`). Refused:
 /// `Type[G]` as a `Type[M]`, `G` inferred for `K <: M` (the issue's
-/// reproducer, a fault on main), a bare constant or class of the module
+/// reproducer, a fault on main; `K` only in `Type[K]`, since where `K`
+/// types a value the bare decision is refused first, #1868, the cell
+/// `fv`), a bare constant or class of the module
 /// in the class's body, `G::LIMIT`; an extension whose bounds the class's
 /// own do not give (two parameters, one unbounded) or do not show
 /// (#1857). Refused on main too: the class side on the bare class
@@ -4345,12 +4347,12 @@ puts g(P.new(1)).size
 /// fixture `conditional_bare_static_1849.qz`.
 #[test]
 fn a_bare_generic_class_does_not_conform_statically_through_a_bound() {
-    let pre = "module M\n  LIMIT = 7\n  abstract def k -> Int\n  def twice -> Int = k * 2\n  def self.label -> String = \"M.label\"\nend\nclass G[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nextension G[T <: Int]\n  include M\n  def k -> Int = mv\nend\nclass GS[T] < G[T]\nend\ndef f[K <: M](k: Type[K], x: K) -> Int = x.twice\ndef lab(t: Type[M]) -> String = t.label\n";
+    let pre = "module M\n  LIMIT = 7\n  abstract def k -> Int\n  def twice -> Int = k * 2\n  def self.label -> String = \"M.label\"\nend\nclass G[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nextension G[T <: Int]\n  include M\n  def k -> Int = mv\nend\nclass GS[T] < G[T]\nend\ndef f[K <: M](k: Type[K]) -> String = k.label\ndef lab(t: Type[M]) -> String = t.label\n";
     for (cell, want) in [
         ("k: Type[M] = G", "20:14: error: cannot assign Type[G] to `k` of type Type[M]"),
         ("puts lab(G)", "20:10: error: argument `t` of lab(t: Type[M]) -> String expects Type[M] but found Type[G]"),
-        ("puts f(G, G.new(3))", "20:6: error: type argument G for `K` does not satisfy the bound M"),
-        ("puts f(G, G.new(\"s\"))", "20:6: error: type argument G for `K` does not satisfy the bound M"),
+        ("puts f(G)", "20:6: error: type argument G for `K` does not satisfy the bound M"),
+        ("def fv[K <: M](k: Type[K], x: K) -> Int = x.twice\nputs fv(G, G.new(3))", "21:9: error: `K` cannot be `G` here, a generic class written without its type arguments, since `K` is the type of `x`: write them (as `G[Int]`)"),
         ("puts G.label", "20:6: error: undefined method `label` for Type[G[?0]]"),
         ("puts lab(GS)", "20:10: error: argument `t` of lab(t: Type[M]) -> String expects Type[M] but found Type[GS]"),
         (
@@ -4365,12 +4367,12 @@ fn a_bare_generic_class_does_not_conform_statically_through_a_bound() {
         // (A bound every value meets that `extension_bounds_hold` does not
         // show from the class's own: counted as conditional, #1857.)
         (
-            "class R[T <: Int]\n  @x: T\n  def initialize(@x: T); end\nend\nextension R[T <: Comparable[T]]\n  include M\n  def k -> Int = 1\nend\nputs f(R, R.new(3))",
+            "class R[T <: Int]\n  @x: T\n  def initialize(@x: T); end\nend\nextension R[T <: Comparable[T]]\n  include M\n  def k -> Int = 1\nend\nputs f(R)",
             "28:6: error: type argument R for `K` does not satisfy the bound M",
         ),
         // (Two parameters, one bound the class's own does not give.)
         (
-            "class P[A <: Int, B]\n  @a: A\n  @b: B\n  def initialize(@a: A, @b: B); end\n  def a -> A = @a\nend\nextension P[A <: Int, B <: Int]\n  include M\n  def k -> Int = a\nend\nputs f(P, P.new(1, \"s\"))",
+            "class P[A <: Int, B]\n  @a: A\n  @b: B\n  def initialize(@a: A, @b: B); end\n  def a -> A = @a\nend\nextension P[A <: Int, B <: Int]\n  include M\n  def k -> Int = a\nend\nputs f(P)",
             "30:6: error: type argument P for `K` does not satisfy the bound M",
         ),
     ] {
@@ -4380,42 +4382,92 @@ fn a_bare_generic_class_does_not_conform_statically_through_a_bound() {
     }
 }
 
-/// #1862 (decided 2026-12-15, O1): a value typed as a generic class
-/// written without arguments (`g = id(G, G.new("s"))`) is no instantiation
-/// (`World::bare_args_compatible`): the five forms that faulted at run time
-/// (an argument, an array's element pushed and read, an array assigned, a
-/// list's element, a block's result), the seven of #1859's review (an
-/// annotated local, a result, a lambda's parameter, a field, the
-/// instantiation written for `K`, a bounded parameter, a type argument
-/// meeting a bound), and the class object written bare for an
-/// instantiation's, std's `Array` too. Following from the rule: a bare
-/// class no longer meets `K <: Comparable[K]` (main compared an `S[Int]`
-/// with an `S[String]`), nor is a bare value comparable with itself. One
-/// error each, at the place the value goes. The accepted cells are
-/// fixture `bare_class_instantiation_1862.qz`.
+/// #1862 (decided 2026-12-15, O1): a class object written bare is no
+/// instantiation's (`World::bare_args_compatible`), std's `Array` too.
+/// The values typed as a bare class that #1862 refused at their uses
+/// are not made since #1868 (decided 2026-12-16): the call that would
+/// decide a type parameter typing a value as the bare class is refused
+/// at its class-object argument, with the arguments to write: a value
+/// argument, a result, a container's element, a block's result, and
+/// `K <: Comparable[K]` (where main compared an `S[Int]` with an
+/// `S[String]`). One error each. The accepted cells are fixture
+/// `bare_class_instantiation_1862.qz`; #1868's own matrix is
+/// `bare_value_type_1868.qz` and `a_type_parameter_typing_a_value_is_not_decided_as_a_bare_class_1868`.
 #[test]
 fn a_value_typed_as_a_bare_class_is_no_instantiation_1862() {
-    let pre = "class G[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\ndef id[K](k: Type[K], x: K) -> K = x\ndef only[K](k: Type[K]) -> Array[K] = []\ndef first[K](k: Type[K], xs: Array[K]) -> K = xs[0]\ndef mk[K](k: Type[K], &b: () -> K) -> K = b.call\ndef hi(x: G[Int]) -> Int = x.mv * 2\ng = id(G, G.new(\"s\"))\n";
+    let pre = "class G[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\ndef id[K](k: Type[K], x: K) -> K = x\ndef only[K](k: Type[K]) -> Array[K] = []\ndef first[K](k: Type[K], xs: Array[K]) -> K = xs[0]\ndef mk[K](k: Type[K], &b: () -> K) -> K = b.call\ndef hi(x: G[Int]) -> Int = x.mv * 2\n";
+    let bare = |k: &str, why: &str, ex: &str| {
+        format!("error: `{k}` cannot be `{ex}` here, a generic class written without its type arguments, since {why}")
+    };
     for (cell, want) in [
-        ("puts hi(g)\n", "12:9: error: argument `x` of hi(x: G[Int]) -> Int expects G[Int] but found G"),
-        ("xs = only(G)\nxs = xs.push(G.new(\"s\"))\nputs hi(xs[0])\n", "14:9: error: argument `x` of hi(x: G[Int]) -> Int expects G[Int] but found G"),
-        ("xs = only(G)\nxs = xs.push(G.new(\"s\"))\nys: Array[G[Int]] = xs\nputs ys[0].mv\n", "14:21: error: cannot assign Array[G] to `ys` of type Array[G[Int]]"),
-        ("puts hi(first(G, [G.new(\"s\")]))\n", "12:9: error: argument `x` of hi(x: G[Int]) -> Int expects G[Int] but found G"),
-        ("puts hi(mk(G) { G.new(\"s\") })\n", "12:9: error: argument `x` of hi(x: G[Int]) -> Int expects G[Int] but found G"),
-        ("h: G[Int] = g\nputs h.mv\n", "12:13: error: cannot assign G to `h` of type G[Int]"),
-        ("def r -> G[Int] = id(G, G.new(\"s\"))\n", "12:19: error: method `r` returns G[Int] but its body has type G"),
-        ("f = ->(x: G[Int]) { x.mv * 2 }\nputs f.call(g)\n", "13:13: error: expected G[Int] but found G"),
-        ("class Hold\n  @h: G[Int]\n  def initialize(@h: G[Int]); end\nend\nHold.new(g)\n", "16:10: error: argument `h` of initialize(h: G[Int]) -> Void expects G[Int] but found G"),
-        ("puts id(G[Int], g).mv * 2\n", "12:17: error: argument `x` of id(k: Type[K], x: K) -> K expects G[Int] but found G"),
-        ("def hb[U <: Int](x: G[U]) -> Int = x.mv * 2\nputs hb(g)\n", "13:9: error: argument `x` of hb(x: G[U]) -> Int expects G[?2] but found G"),
-        ("def nd[Y <: G[Int]](y: Y) -> Int = 1\nputs nd(g)\n", "13:6: error: type argument G for `Y` does not satisfy the bound G[Int]"),
-        ("def ty(t: Type[G[Int]]) -> String = t.name\nputs ty(G)\n", "13:9: error: argument `t` of ty(t: Type[G[Int]]) -> String expects Type[G[Int]] but found Type[G]"),
-        ("def fa(t: Type[Array[Int]]) -> String = t.name\nputs fa(Array)\n", "13:9: error: argument `t` of fa(t: Type[Array[Int]]) -> String expects Type[Array[Int]] but found Type[Array]"),
-        ("class S[T]\n  include Comparable[S[T]]\n  @x: T\n  def initialize(@x: T); end\n  def x -> T = @x\n  def <=>(o: S[T]) -> Int = o.x.hash - 1\nend\ndef mx[K <: Comparable[K]](k: Type[K], a: K, b: K) -> Bool = a < b\nputs mx(S, S.new(1), S.new(\"s\"))\n", "20:6: error: type argument S for `K` does not satisfy the bound Comparable[S]"),
-        ("class S[T]\n  include Comparable[S[T]]\n  @x: T\n  def initialize(@x: T); end\n  def x -> T = @x\n  def <=>(o: S[T]) -> Int = o.x.hash - 1\nend\na = id(S, S.new(\"s\"))\nputs a < a\n", "20:10: error: argument `other` of <(other: T) -> Bool expects S[T] but found S"),
+        ("puts hi(id(G, G.new(\"s\")))\n", format!("11:12: {}: write them (as `G[String]`)", bare("K", "`K` is the type of `x`", "G"))),
+        ("xs = only(G)\n", format!("11:11: {}: write them (as `G[...]`)", bare("K", "`K` is in the type of the result", "G"))),
+        ("puts hi(first(G, [G.new(\"s\")]))\n", format!("11:15: {}: write them (as `G[...]`)", bare("K", "`K` is in the type of `xs`", "G"))),
+        ("puts hi(mk(G) { G.new(\"s\") })\n", format!("11:12: {}: write them (as `G[...]`)", bare("K", "`K` is in the type of the block", "G"))),
+        ("def r -> G[Int] = id(G, G.new(\"s\"))\n", format!("11:22: {}: write them (as `G[String]`)", bare("K", "`K` is the type of `x`", "G"))),
+        ("def ty(t: Type[G[Int]]) -> String = t.name\nputs ty(G)\n", "12:9: error: argument `t` of ty(t: Type[G[Int]]) -> String expects Type[G[Int]] but found Type[G]".to_string()),
+        ("def fa(t: Type[Array[Int]]) -> String = t.name\nputs fa(Array)\n", "12:9: error: argument `t` of fa(t: Type[Array[Int]]) -> String expects Type[Array[Int]] but found Type[Array]".to_string()),
+        ("class S[T]\n  include Comparable[S[T]]\n  @x: T\n  def initialize(@x: T); end\n  def x -> T = @x\n  def <=>(o: S[T]) -> Int = o.x.hash - 1\nend\ndef mx[K <: Comparable[K]](k: Type[K], a: K, b: K) -> Bool = a < b\nputs mx(S, S.new(1), S.new(\"s\"))\n", format!("19:9: {}: write them (as `S[Int]`)", bare("K", "`K` is the type of `a`", "S"))),
     ] {
         let out = common::diagnostics(&format!("{pre}{cell}")).join("\n");
-        assert!(out.contains(want), "{cell}: {want}\n{out}");
+        assert!(out.contains(&want), "{cell}: {want}\n{out}");
+        assert_eq!(out.matches("error:").count(), 1, "{cell}\n{out}");
+    }
+}
+
+/// #1868 (decided 2026-12-16): a call does not decide a type parameter
+/// as a type mentioning a generic class written without its arguments
+/// outside `Type[...]` where the parameter types a value: it occurs
+/// outside `Type[...]` in a parameter's type, the block's or the result,
+/// or is the class's parameter at `new` (a bound is not such a place).
+/// Refused at the class-object argument, one error, with the arguments a
+/// value typed exactly `K` has, else `G[...]`: a class, a subclass, a
+/// generic module, an enum, a payload variant's class; the class object
+/// written, in a variable, returned as a `Type[K]`; `K` in a parameter, a
+/// container, a block's parameter or result, the result, a result's
+/// container, a class's parameter at `new`; a value failing against the
+/// bare `K` (`id(G, 1)`: this error, not the argument's). The accepted
+/// cells are the fixture `bare_value_type_1868.qz`.
+#[test]
+fn a_type_parameter_typing_a_value_is_not_decided_as_a_bare_class_1868() {
+    let pre = "class G[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nclass Sub[T] < G[T]\nend\nmodule GM[T]\n  def gm -> Int = 1\nend\nclass C\n  include GM[Int]\n  def initialize; end\nend\nenum E[T]\n  variant Some(v: T)\n  variant None\nend\ndef id[K](k: Type[K], x: K) -> K = x\ndef all[K](k: Type[K], a: Array[K]) -> Int = a.size\ndef each[K](k: Type[K], x: K, &b: (K) -> Int) -> Int = b.call(x)\ndef mk[K](k: Type[K], &b: () -> K) -> Int = 1\ndef none[K](k: Type[K]) -> K? = nil\ndef only[K](k: Type[K]) -> Array[K] = []\ndef cls[K](k: Type[K]) -> Type[K] = k\nclass W[K]\n  def initialize(k: Type[K]); end\nend\nclass V[K]\n  def initialize(k: Type[K], @v: K); end\n  @v: K\nend\n";
+    let x = "`K` is the type of `x`";
+    let block = "`K` is in the type of the block";
+    let result = "`K` is in the type of the result";
+    let made = "`K` is the parameter of the class made";
+    for (cell, at, class, why, ex) in [
+        ("id(G, G.new(1))", "33:4", "G", x, "G[Int]"),
+        ("id(Sub, Sub.new(1))", "33:4", "Sub", x, "Sub[Int]"),
+        ("id(GM, C.new)", "33:4", "GM", x, "GM[...]"),
+        ("id(E, E::Some.new(1))", "33:4", "E", x, "E[...]"),
+        (
+            "id(E::Some, E::Some.new(1))",
+            "33:4",
+            "E::Some",
+            x,
+            "E::Some[Int]",
+        ),
+        ("c = G\nid(c, G.new(1))", "34:4", "G", x, "G[Int]"),
+        ("id(cls(G), G.new(1))", "33:4", "G", x, "G[Int]"),
+        (
+            "all(G, [G.new(1)])",
+            "33:5",
+            "G",
+            "`K` is in the type of `a`",
+            "G[...]",
+        ),
+        ("each(G, G.new(1)) { |g| 1 }", "33:6", "G", x, "G[Int]"),
+        ("mk(G) { G.new(1) }", "33:4", "G", block, "G[...]"),
+        ("none(G)", "33:6", "G", result, "G[...]"),
+        ("only(G)", "33:6", "G", result, "G[...]"),
+        ("W.new(G)", "33:7", "G", made, "G[...]"),
+        ("V.new(G, G.new(2))", "33:7", "G", made, "G[Int]"),
+        ("V.new(G, 1)", "33:7", "G", made, "G[...]"),
+        ("id(G, 1)", "33:4", "G", x, "G[...]"),
+    ] {
+        let want = format!("{at}: error: `K` cannot be `{class}` here, a generic class written without its type arguments, since {why}: write them (as `{ex}`)");
+        let out = common::diagnostics(&format!("{pre}{cell}\n")).join("\n");
+        assert!(out.contains(&want), "{cell}: {want}\n{out}");
         assert_eq!(out.matches("error:").count(), 1, "{cell}\n{out}");
     }
 }
@@ -4424,48 +4476,75 @@ fn a_value_typed_as_a_bare_class_is_no_instantiation_1862() {
 /// bounds is not found on a value whose type gives no argument for a
 /// bounded parameter: the class written without arguments stands for every
 /// instantiation, so the bound is not shown to hold (as #1849 reads it for
-/// the modules the extension includes). The bare instance type comes from
-/// a type parameter inferred as the bare class (`K` from `Type[K]` given
-/// `G`, directly or through a lambda's parameter) and from a payload-free
-/// variant of a generic enum (`E::None`, refused on main too, its argument
-/// being the enum's parameter). A call, `&:k` and `.:k` alike; a module's
-/// method the extension brings (#1849, as on main); the class side (a bare
-/// class object takes inference variables for its arguments, decided by
-/// the call's: as on main). The accepted cells are the fixture
-/// `conditional_bare_receiver_1856.qz`.
+/// the modules the extension includes). Since #1868 (decided 2026-12-16)
+/// a call does not make such a value of a class (`id(G, G.new(3))` is
+/// refused at `G`, one error); a lambda's parameter typed by the refused
+/// call's `K` still reaches the bare receiver, after that error (the
+/// maintainer kept #1859's class half for it): a call, `.:k`, a module's
+/// method the extension brings. A payload-free variant of a generic enum
+/// (`E::None`, refused on main too, its argument being the enum's
+/// parameter); the class side (a bare class object takes inference
+/// variables for its arguments, decided by the call's: as on main). The
+/// accepted cells are the fixture `conditional_bare_receiver_1856.qz`.
 #[test]
 fn an_extension_method_with_bounds_is_not_found_on_a_bare_receiver() {
     let pre = "module M\n  def twice -> Int = 2\nend\nclass G[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nextension G[T <: Int]\n  include M\n  def k -> Int = mv\n  def self.cm(x: T) -> Int = x + 1\nend\nenum E[T]\n  variant Some(v: T)\n  variant None\nend\nextension E[T <: Int]\n  def ek -> Int = 1\nend\ndef id[K](k: Type[K], x: K) -> K = x\ndef ap[K](k: Type[K], x: K, f: (K) -> Int) -> Int = f.call(x)\ndef idk[K](k: Type[K]) -> Type[K] = k\n";
-    for (cell, want) in [
-        ("puts id(G, G.new(\"s\")).k + 1", "24:6: error: `k` requires T to be Int, and the receiver's type `G` gives no argument for T: a class written without arguments stands for every instantiation; give it its arguments (as `G[Int]`)"),
-        ("puts id(G, G.new(3)).k", "24:6: error: `k` requires T to be Int, and the receiver's type `G` gives no argument for T: a class written without arguments stands for every instantiation; give it its arguments (as `G[Int]`)"),
-        ("puts ap(G, G.new(\"s\"), ->(g) { g.k })", "24:32: error: `k` requires T to be Int, and the receiver's type `G` gives no argument for T: a class written without arguments stands for every instantiation; give it its arguments (as `G[Int]`)"),
-        ("puts [id(G, G.new(3))].map(&:k)", "`k` requires T to be Int, and the receiver's type `G` gives no argument for T: a class written without arguments stands for every instantiation; give it its arguments (as `G[Int]`) (in `&:k`)"),
-        ("f = id(G, G.new(3)).:k", "24:5: error: `k` requires T to be Int, and the receiver's type `G` gives no argument for T: a class written without arguments stands for every instantiation; give it its arguments (as `G[Int]`) (in `.:k`)"),
-        ("puts id(G, G.new(\"s\")).twice", "24:6: error: undefined method `twice` for G"),
-        ("n = E::None\nputs n.ek", "25:6: error: `ek` requires T to be Int (found T)"),
-        ("puts idk(G).cm(\"s\")", "24:6: error: `cm` requires T to be Int (found String)"),
+    let bare = |ex: &str| {
+        format!("`K` cannot be `G` here, a generic class written without its type arguments, since `K` is the type of `x`: write them (as `{ex}`)")
+    };
+    let gk = "`k` requires T to be Int, and the receiver's type `G` gives no argument for T: a class written without arguments stands for every instantiation; give it its arguments (as `G[Int]`)";
+    let gs = "24:9: error: BS";
+    let gi = "24:9: error: BI";
+    for (cell, wants) in [
+        ("puts id(G, G.new(\"s\")).k + 1", vec![gs]),
+        ("puts id(G, G.new(3)).k", vec![gi]),
+        (
+            "puts ap(G, G.new(\"s\"), ->(g) { g.k })",
+            vec![gs, "24:32: error: GK"],
+        ),
+        (
+            "puts ap(G, G.new(3), ->(g) { f = g.:k\n  f.call })",
+            vec![gi, "24:34: error: GK (in `.:k`)"],
+        ),
+        (
+            "puts ap(G, G.new(3), ->(g) { g.twice })",
+            vec![gi, "24:30: error: undefined method `twice` for G"],
+        ),
+        (
+            "n = E::None\nputs n.ek",
+            vec!["25:6: error: `ek` requires T to be Int (found T)"],
+        ),
+        (
+            "puts idk(G).cm(\"s\")",
+            vec!["24:6: error: `cm` requires T to be Int (found String)"],
+        ),
     ] {
         let out = common::diagnostics(&format!("{pre}{cell}\n")).join("\n");
-        assert!(out.contains(want), "{cell}: {want}\n{out}");
-        assert_eq!(out.matches("error:").count(), 1, "{cell}\n{out}");
+        for want in &wants {
+            let want = want
+                .replace("BS", &bare("G[String]"))
+                .replace("BI", &bare("G[Int]"))
+                .replace("GK", gk);
+            assert!(out.contains(&want), "{cell}: {want}\n{out}");
+        }
+        assert_eq!(out.matches("error:").count(), wants.len(), "{cell}\n{out}");
     }
     // No type is given to write where the class has another parameter or
     // the bound mentions one (the user's choice).
     let whole = [
         (
-            "class P[A, B]\n  @b: B\n  def initialize(@b: B); end\n  def b -> B = @b\nend\nextension P[X, Y <: Int]\n  def k -> Int = b * 2\nend\ndef id[K](k: Type[K], x: K) -> K = x\nputs id(P, P.new(\"t\")).k\n",
-            "10:6: error: `k` requires Y to be Int, and the receiver's type `P` gives no argument for Y: a class written without arguments stands for every instantiation; give it its arguments\n",
+            "class P[A, B]\n  @b: B\n  def initialize(@b: B); end\n  def b -> B = @b\nend\nextension P[X, Y <: Int]\n  def k -> Int = b * 2\nend\ndef ap[K](k: Type[K], x: K, f: (K) -> Int) -> Int = f.call(x)\nputs ap(P, P.new(\"t\"), ->(g) { g.k })\n",
+            "10:32: error: `k` requires Y to be Int, and the receiver's type `P` gives no argument for Y: a class written without arguments stands for every instantiation; give it its arguments\n",
         ),
         (
-            "module Outer\n  class N[T]\n    @x: T\n    def initialize(@x: T); end\n    def mv -> T = @x\n  end\nend\nextension Outer::N[T <: Comparable[T]]\n  def k -> Bool = mv < mv\nend\ndef id[K](k: Type[K], x: K) -> K = x\nputs id(Outer::N, Outer::N.new(3)).k\n",
-            "12:6: error: `k` requires T to be Comparable[T], and the receiver's type `Outer::N` gives no argument for T: a class written without arguments stands for every instantiation; give it its arguments\n",
+            "module Outer\n  class N[T]\n    @x: T\n    def initialize(@x: T); end\n    def mv -> T = @x\n  end\nend\nextension Outer::N[T <: Comparable[T]]\n  def k -> Bool = mv < mv\nend\ndef ap[K](k: Type[K], x: K, f: (K) -> Bool) -> Bool = f.call(x)\nputs ap(Outer::N, Outer::N.new(3), ->(g) { g.k })\n",
+            "12:44: error: `k` requires T to be Comparable[T], and the receiver's type `Outer::N` gives no argument for T: a class written without arguments stands for every instantiation; give it its arguments\n",
         ),
     ];
     for (src, want) in whole {
         let out = common::diagnostics(src).join("\n") + "\n";
         assert!(out.contains(want), "{src}: {want}\n{out}");
-        assert_eq!(out.matches("error:").count(), 1, "{src}\n{out}");
+        assert_eq!(out.matches("error:").count(), 2, "{src}\n{out}");
     }
 }
 
@@ -7569,19 +7648,21 @@ fn cycles_hide_nothing_and_ties_with_them_are_errors() {
 /// bound taken as met where a generic subclass reaches the target at its
 /// own parameters) is that table's alone: statically, a generic subclass,
 /// a variant, a scoped extension's subclass and the approximation's class
-/// are no members of the module at bare arguments (a `K <: M` bound, a
-/// class-level bound, `Type[M]`, an `M` local), constants resolve as
+/// are no members of the module at bare arguments (a `K <: M` bound on a
+/// `K` only in `Type[K]`, where #1868 lets it be bare; `Type[M]`, an `M`
+/// local; a class-level bound is not reached, the bare class at `new`
+/// being refused first, #1868), constants resolve as
 /// before, and the approximation's class is refused at `is_a?` (`H[T] <
 /// AG2[T, String]`, a member of the table though no `H` is an `M`,
 /// quarz#1847). The programs of quarz-lean's review of #1848.
 #[test]
 fn a_generic_subclass_stays_out_of_a_conditional_module_statically_1838() {
     let cases: [(&str, &str); 11] = [
-        ("module M\n  abstract def k -> Int\n  def twice -> Int = k * 2\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nextension AG[T <: Int]\n  include M\n  def k -> Int = mv\nend\nclass AT[T] < AG[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\ndef f[K <: M](k: Type[K], x: K) -> Int = x.twice\nputs f(AT, AT.new(\"s\"))\n", "type argument AT for `K` does not satisfy the bound M"),
-        ("module M\n  abstract def k -> Int\n  def twice -> Int = k * 2\nend\nenum Opt[T]\n  variant Som(v: T)\n  variant Non\nend\nextension Opt[T <: Int]\n  include M\n  def k -> Int\n    case self\n    in Opt::Som(v: a) then a\n    else 0\n    end\n  end\nend\ndef f[K <: M](k: Type[K], x: K) -> Int = x.twice\nputs f(Opt::Som, Opt::Som.new(\"s\"))\n", "type argument Opt::Som for `K` does not satisfy the bound M"),
-        ("module M\n  abstract def k -> Int\n  def twice -> Int = k * 2\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nextension AG[T <: Int]\n  include M\n  def k -> Int = mv\nend\nclass AT[T] < AG[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nclass Holder[K <: M]\n  @v: K\n  def initialize(k: Type[K], @v: K); end\n  def go -> Int = @v.twice\nend\nputs Holder.new(AT, AT.new(\"s\")).go\nks: Array[Type[M]] = [AT]\ndef mk[K <: M](k: Type[K]) -> Array[K] = []\nxs = mk(AT) + [AT.new(\"s\")]\nputs xs.map { |e| e.twice }.sum\n", "type argument AT for `K` of `Holder` must be M"),
-        ("module M\n  abstract def k -> Int\n  def twice -> Int = k * 2\nend\nclass Box[T]\n  @v: T\n  def initialize(@v: T); end\n  def v -> T = @v\nend\nclass Sub[T] < Box[T]\nend\nmodule Scope\n  extension Box[T <: Int]\n    include M\n    def k -> Int = v\n  end\nend\nusing Scope\ndef f[K <: M](k: Type[K], x: K) -> Int = x.twice\nputs f(Sub, Sub.new(\"s\"))\n", "type argument Sub for `K` does not satisfy the bound M"),
-        ("module M\n  abstract def k -> Int\n  def twice -> Int = k * 2\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nextension AG[T <: Int]\n  include M\n  def k -> Int = mv\nend\nclass AX[T] < AG[Array[T]]\n  @x: Array[T]\n  def initialize(@x: Array[T]); end\n  def mv -> Array[T] = @x\nend\nputs AX <= M\ndef f[K <: M](k: Type[K], x: K) -> Int = x.twice\nputs f(AX, AX.new([1]))\n", "type argument AX for `K` does not satisfy the bound M"),
+        ("module M\n  abstract def k -> Int\n  def twice -> Int = k * 2\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nextension AG[T <: Int]\n  include M\n  def k -> Int = mv\nend\nclass AT[T] < AG[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\ndef f[K <: M](k: Type[K]) -> String = k.name\nputs f(AT)\n", "type argument AT for `K` does not satisfy the bound M"),
+        ("module M\n  abstract def k -> Int\n  def twice -> Int = k * 2\nend\nenum Opt[T]\n  variant Som(v: T)\n  variant Non\nend\nextension Opt[T <: Int]\n  include M\n  def k -> Int\n    case self\n    in Opt::Som(v: a) then a\n    else 0\n    end\n  end\nend\ndef f[K <: M](k: Type[K]) -> String = k.name\nputs f(Opt::Som)\n", "type argument Opt::Som for `K` does not satisfy the bound M"),
+        ("module M\n  abstract def k -> Int\n  def twice -> Int = k * 2\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nextension AG[T <: Int]\n  include M\n  def k -> Int = mv\nend\nclass AT[T] < AG[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nclass Holder[K <: M]\n  @v: K\n  def initialize(k: Type[K], @v: K); end\n  def go -> Int = @v.twice\nend\nputs Holder.new(AT, AT.new(\"s\")).go\nks: Array[Type[M]] = [AT]\ndef mk[K <: M](k: Type[K]) -> Array[K] = []\nxs = mk(AT) + [AT.new(\"s\")]\nputs xs.map { |e| e.twice }.sum\n", "`K` cannot be `AT` here, a generic class written without its type arguments, since `K` is the parameter of the class made: write them (as `AT[String]`)"),
+        ("module M\n  abstract def k -> Int\n  def twice -> Int = k * 2\nend\nclass Box[T]\n  @v: T\n  def initialize(@v: T); end\n  def v -> T = @v\nend\nclass Sub[T] < Box[T]\nend\nmodule Scope\n  extension Box[T <: Int]\n    include M\n    def k -> Int = v\n  end\nend\nusing Scope\ndef f[K <: M](k: Type[K]) -> String = k.name\nputs f(Sub)\n", "type argument Sub for `K` does not satisfy the bound M"),
+        ("module M\n  abstract def k -> Int\n  def twice -> Int = k * 2\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nextension AG[T <: Int]\n  include M\n  def k -> Int = mv\nend\nclass AX[T] < AG[Array[T]]\n  @x: Array[T]\n  def initialize(@x: Array[T]); end\n  def mv -> Array[T] = @x\nend\nputs AX <= M\ndef f[K <: M](k: Type[K]) -> String = k.name\nputs f(AX)\n", "type argument AX for `K` does not satisfy the bound M"),
         ("module M\n  include Comparable[M]\n  abstract def k -> Int\n  def <=>(o: M) -> Int = k <=> o.k\n  def hello -> String = \"hello #{k}\"\nend\nclass G[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nextension G[T <: Int]\n  include M\n  def k -> Int = mv\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nextension AG[T <: Int]\n  include M\n  def k -> Int = mv\nend\nclass AT[T] < AG[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nclass AI < AG[Int]\n  def mv -> Int = 3\nend\nclass AS < AG[String]\n  def mv -> String = \"s\"\nend\nk: Type[M] = AT\nputs k\n", "cannot assign Type[AT] to `k` of type Type[M]"),
         ("module M\n  include Comparable[M]\n  abstract def k -> Int\n  def <=>(o: M) -> Int = k <=> o.k\n  def hello -> String = \"hello #{k}\"\nend\nclass G[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nextension G[T <: Int]\n  include M\n  def k -> Int = mv\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nextension AG[T <: Int]\n  include M\n  def k -> Int = mv\nend\nclass AT[T] < AG[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nclass AI < AG[Int]\n  def mv -> Int = 3\nend\nclass AS < AG[String]\n  def mv -> String = \"s\"\nend\ndef g(k: Type[M]) -> String = k.to_s\nputs g(AT)\n", "argument `k` of g(k: Type[M]) -> String expects Type[M] but found Type[AT]"),
         ("module M\n  include Comparable[M]\n  abstract def k -> Int\n  def <=>(o: M) -> Int = k <=> o.k\n  def hello -> String = \"hello #{k}\"\nend\nclass G[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nextension G[T <: Int]\n  include M\n  def k -> Int = mv\nend\nabstract class AG[T]\n  abstract def mv -> T\nend\nextension AG[T <: Int]\n  include M\n  def k -> Int = mv\nend\nclass AT[T] < AG[T]\n  @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nclass AI < AG[Int]\n  def mv -> Int = 3\nend\nclass AS < AG[String]\n  def mv -> String = \"s\"\nend\nxs: Array[Type[M]] = [AT, AI]\nputs xs.size\n", "array elements have type Type[AT] | Type[AI] but Type[M] was expected"),

@@ -5,11 +5,12 @@
 # extension's method and a module's method it brings: `K` inferred from
 # `Type[G[Int]]`, through a lambda, a variant of the enum held at its
 # arguments; the class side on a bare class object (its arguments
-# inferred from the call's) and through `Type[K]`. A bare receiver where
-# the bounds follow from the class's own (`R[T <: Int]` under `T <: Int`,
-# any class under `T <: Object`): the extension holds for every value of
-# it (docs/01 §7, `World::extension_bounds_hold`), its methods and those
-# of the modules it brings. (Bounds that follow but which the check
+# inferred from the call's) and through `Type[K]`. A bare receiver (a
+# payload-free variant read bare: since #1868 no call makes a value of a
+# class bare) where the bounds follow from the enum's own (`R[T <: Int]`
+# under `T <: Int`, any enum under `T <: Object`): the extension holds
+# for every value of it (docs/01 §7, `World::extension_bounds_hold`), its
+# methods and those of the modules it brings. (Bounds that follow but which the check
 # cannot show, #1857, stay refused, on the module side alike.)
 module M
   def twice -> Int = 2
@@ -44,25 +45,25 @@ x: E[Int] = E::None
 puts x.ek
 puts G.cm(1), idk(G).cm(2)
 
-# Bounds that follow from the class's own.
-class R[T <: Int]
-  @x: T
-  def initialize(@x: T); end
-  def mv -> T = @x
+# Bounds that follow from the enum's own, on a payload-free variant read
+# bare (the bare receiver a call does not make of a class since #1868).
+enum R[T <: Int]
+  variant Some(v: T)
+  variant None
 end
 extension R[T <: Int]
   include M
-  def rk -> Int = mv * 2
+  def rk -> Int = 6
 end
-class O[T]
-  @x: T
-  def initialize(@x: T); end
+enum O[T]
+  variant Some(v: T)
+  variant None
 end
 extension O[T <: Object]
   include M
   def ok -> Int = 9
 end
-puts id(R, R.new(3)).rk, id(O, O.new(3)).ok
-puts id(R, R.new(3)).twice, id(O, O.new(3)).twice
-z: M = id(R, R.new(4))
+puts R::None.rk, O::None.ok
+puts R::None.twice, O::None.twice
+z: M = R::None
 puts z.twice
