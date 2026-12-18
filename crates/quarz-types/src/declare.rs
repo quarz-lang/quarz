@@ -2147,6 +2147,12 @@ impl<'ast> Declarer<'ast> {
                         // class's arguments for it: `Base[Int]`'s `T`.
                         // Checked for each conformance, not once per pair.)
                         let owner = self.world.method(i).owner;
+                        // (A pair judged at an application's extension of
+                        // another unit's class is said there, once, #1914:
+                        // the class side as the instance side.)
+                        if owner != target && self.judged_at_extension(target, owner, m).is_some() {
+                            continue;
+                        }
                         // (`in_target`: the target's own ancestry, this
                         // include's modules and every module this
                         // extension's includes bring, in the target's own
@@ -5274,15 +5280,17 @@ impl<'ast> Declarer<'ast> {
         if mine.is_empty() {
             return;
         }
-        // (A pair needs two methods of one name with this pass's
-        // extension on one side: a module it brings (or that module's
-        // ancestor) and a method of another class or module (an earlier
-        // extension's module too; an abstract one, whose pair is
-        // type-checked), one replacing the other in
-        // a class at or below the extension's target. Only the classes
-        // that inherit such a method from an ancestor, for some extension,
-        // are walked: `extension Object; include M` walks the classes that
-        // inherit a method named as one of `M`'s, not every class.)
+        // (A pair, or a #602 partial pair, needs two methods of one name
+        // with this pass's extension on one side: a module it brings (or
+        // that module's ancestor) and a method of another class or module
+        // (the class's own, an earlier extension's module, an abstract
+        // one, whose pair is type-checked), in a class at or below the
+        // extension's target. Only the classes whose row holds such a
+        // method, for some extension, are walked: `extension Object;
+        // include M` walks the classes with a method named as one of
+        // `M`'s, not every class. The filter skips no pair nor partial
+        // pair: a class's own method counts, decided on #1914,
+        // 2026-12-18.)
         let mut classes: Vec<ClassId> = Vec::new();
         for &e in &mine {
             let info = &self.world.extensions[e as usize];
@@ -5302,8 +5310,11 @@ impl<'ast> Declarer<'ast> {
                         .collect::<Vec<_>>()
                 })
                 .collect();
+            // (A module this extension brings is another definer too when
+            // it is inherited without it, `inherited_at`: a redundant
+            // include on the target.)
             let defines: HashSet<ClassId> = (self.world.classes.iter())
-                .filter(|c| !brought.contains(&c.id))
+                .filter(|c| !brought.contains(&c.id) || self.inherited_at(e, c.id))
                 .filter(|c| {
                     let world = &self.world;
                     let own =
@@ -5330,7 +5341,7 @@ impl<'ast> Declarer<'ast> {
                 // (The run-time row: the modules extensions bring are in
                 // it, `World::shipped_row`.)
                 let row = self.world.shipped_row(c);
-                if row.iter().any(|a| *a != c && defines.contains(a)) {
+                if row.iter().any(|a| defines.contains(a)) {
                     classes.push(c);
                 }
             }
@@ -5391,9 +5402,12 @@ impl<'ast> Declarer<'ast> {
     /// pairs over `module` (`pair_makers`), every one must be such an
     /// extension (`elsewhere_in`): one the class's own include or another
     /// unit's extension makes is that unit's doing (#1922's round one,
-    /// B1); the first is said, whatever the order of the declarations. A
-    /// pair over a module that an extension of the same class makes is the
-    /// witness net's, as on main (#683).
+    /// B1); the first is said, whatever the order of the declarations.
+    /// Only the replacing module's bringers decide (decided on #1914,
+    /// 2026-12-18): of the replaced method, `owner`'s, only whether it is
+    /// inherited is asked (`inherited_at`), whoever else brings it (a
+    /// redundant include on the target too); a pair over a method that
+    /// is not inherited is the witness net's, as on main (#683).
     fn judged_by(
         &self,
         conf: &[Conformance],
@@ -5409,11 +5423,22 @@ impl<'ast> Declarer<'ast> {
             return None;
         }
         let e = (*makers.first()?)?;
-        let target = |x: ExtensionId| self.world.extensions[x as usize].target;
-        let net = owner.is_some_and(|k| {
-            (pair_makers(conf, top, k).into_iter().flatten()).any(|x| target(x) == target(e))
-        });
-        (!net).then_some(e)
+        owner.is_none_or(|k| self.inherited_at(e, k)).then_some(e)
+    }
+
+    /// Whether the methods of class or module `k` are inherited at
+    /// extension `e`'s target (decided on #1914, 2026-12-18): present in
+    /// its row without `e`, i.e. a class, a module of the target's own
+    /// ancestry (its includes), or one in the run-time row of its
+    /// superclass (`World::shipped_row`: a superclass's extension's
+    /// modules too). A module only extensions of the target itself bring
+    /// is not.
+    fn inherited_at(&self, e: ExtensionId, k: ClassId) -> bool {
+        let target = self.world.extensions[e as usize].target;
+        self.world.class(k).kind != ClassKind::Module
+            || self.world.ancestor_ids(target).contains(&k)
+            || matches!(&self.world.class(target).superclass,
+                Some(Type::Class(s, _)) if self.world.shipped_row(*s).contains(&k))
     }
 
     /// The extension a pair of class `c` (`module`'s method over `o`) is
@@ -5709,10 +5734,14 @@ impl<'ast> Declarer<'ast> {
         within: Option<String>,
     ) -> bool {
         let conf = self.world.conformances(id);
-        let top = self.world.top_level_conformance_extensions();
-        // (The first source that makes pairs over `k`: an extension, or
-        // the class's own include.)
-        let made_by = |k: ClassId| pair_makers(&conf, &top, k).first().copied().flatten();
+        // (Only where the error is said: the first extension that brings
+        // `k`, a scoped one too, as on main; who judges the pair is
+        // `judged_by`'s, #1922's round three.)
+        let made_by = |k: ClassId| {
+            conf.iter()
+                .find(|(_, x, _)| *x == k)
+                .and_then(|(src, _, _)| src.map(|(e, _)| e))
+        };
         // (A prelude method has its own place, the class whose include
         // brings it, `override_span`, and its own wording.)
         let by_file = self.world.method(by).file;

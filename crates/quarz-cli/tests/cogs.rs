@@ -1465,7 +1465,10 @@ fn namespaces_are_added_to_not_reopened() {
 /// subclass's own method stands (no pair), and one meeting an abstract
 /// requirement are accepted and run (`build` too); a mistyped one meeting
 /// it is refused by the pair's type check at the same `include` (main
-/// said it in the cog's file). The
+/// said it in the cog's file). Round three's cells: a partial pair
+/// against the class's own method, a redundant include of the replaced
+/// method's module, a scoped extension's pair said in the application.
+/// The
 /// standard library's cells are tests/diagnostics.rs
 /// `an_extension_of_a_class_declared_elsewhere_replaces_no_body_1914`.
 #[test]
@@ -1477,7 +1480,7 @@ fn an_extension_of_a_cogs_class_replaces_no_body_1914() {
     );
     w.write(
         "dep/src/dep.qz",
-        "class Base\n  def initialize; end\n  def m -> String = \"Base\"\nend\nclass C < Base\nend\nclass C2\n  def initialize; end\nend\nclass D2 < C2\n  def m -> String = \"D2\"\nend\nabstract class AB\n  abstract def m -> String\nend\nabstract class AC < AB\nend\nmodule LN\n  def m -> String = \"LN\"\nend\nclass C3 < Base\n  include LN\nend\npublic def use(b: Base) -> String = b.m\n",
+        "class Base\n  def initialize; end\n  def m -> String = \"Base\"\nend\nclass C < Base\nend\nclass C2\n  def initialize; end\nend\nclass D2 < C2\n  def m -> String = \"D2\"\nend\nabstract class AB\n  abstract def m -> String\nend\nabstract class AC < AB\nend\nmodule LN\n  def m -> String = \"LN\"\nend\nclass C3 < Base\n  include LN\nend\nclass G[T]\n  def initialize(@v: T); end\n  def get(d: T) -> T = @v\nend\nmodule LK\n  def k -> String = \"LK\"\nend\nclass B2\n  def initialize; end\nend\nextension B2\n  include LK\nend\nclass C5 < B2\nend\npublic def use(b: Base) -> String = b.m\n",
     );
     w.commit("dep", Some("v0.1.0"));
     let deps = format!("Dep = {{ git = \"{}\", tag = \"v0.1.0\" }}\n", w.url("dep"));
@@ -1491,6 +1494,24 @@ fn an_extension_of_a_cogs_class_replaces_no_body_1914() {
         let err = w.fails("app", &["check"]);
         assert!(err.contains(want), "{target}: {want}\n{err}");
         assert_eq!(err.matches(": error:").count(), 1, "{target}\n{err}");
+    }
+    // Round three: #602's partial pair against the class's own method; a
+    // redundant include of the replaced method's module (`LK`, which the
+    // cog's extension of `B2` brings) on the target, in another extension
+    // before or after, or in the same one; a scoped extension's pair said
+    // in the application (main's place).
+    let lk = "the cog `dep`: an extension does not replace a method of a class declared elsewhere";
+    for (main, want) in [
+        ("module M\n  def get(d: Int) -> Int = 99\nend\nextension Dep::G[T]\n  include M\nend\nputs 0\n".to_string(), "main.qz:5:11: error: `include M` makes `Dep::G#get(d: T) -> T` replace `M#get(d: Int) -> Int` only for some type arguments of `Dep::G`".to_string()),
+        ("module A\n  def k -> String = \"A\"\nend\nextension Dep::C5\n  include Dep::LK\nend\nextension Dep::C5\n  include A\nend\nputs 0\n".to_string(), format!("main.qz:8:11: error: `include A` makes `A#k` replace `Dep::LK#k`, which has a body, in `Dep::C5`, a class of {lk}")),
+        ("module A\n  def k -> String = \"A\"\nend\nextension Dep::C5\n  include A\nend\nextension Dep::C5\n  include Dep::LK\nend\nputs 0\n".to_string(), format!("main.qz:5:11: error: `include A` makes `A#k` replace `Dep::LK#k`, which has a body, in `Dep::C5`, a class of {lk}")),
+        ("module A\n  def k -> String = \"A\"\nend\nextension Dep::C5\n  include Dep::LK\n  include A\nend\nputs 0\n".to_string(), format!("main.qz:6:11: error: `include A` makes `A#k` replace `Dep::LK#k`, which has a body, in `Dep::C5`, a class of {lk}")),
+        ("module Sc\n  module M\n    def m -> Int = 1\n  end\n  extension Dep::C3\n    include M\n  end\nend\nputs 0\n".to_string(), "main.qz:5:3: error: `Dep::LN#m` returns String but `Sc::M#m`, which it overrides in `Dep::C3`, which includes `Dep::LN`, returns Int".to_string()),
+    ] {
+        w.app(&deps, &main);
+        let err = w.fails("app", &["check"]);
+        assert!(err.contains(&want), "{main}\n{want}\n{err}");
+        assert_eq!(err.matches(": error:").count(), 1, "{main}\n{err}");
     }
     // Accepted, and what runs.
     for (main, want) in [

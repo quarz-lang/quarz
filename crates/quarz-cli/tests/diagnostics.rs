@@ -5577,7 +5577,9 @@ fn a_std_classs_own_include_is_not_checked_against_an_extension_of_object() {
 /// the one error), through a module the included one includes, a
 /// replaced method of `Exception`'s own (`==`), a target above the
 /// application's own subclass, a generic target's partial pair (#602), a
-/// module an extension of a superclass brings. Accepted as on main: a new name, `Object`'s
+/// module an extension of a superclass brings, the same with a redundant
+/// include of that module on the target, a partial pair against the
+/// class's own method, the class side mistyped. Accepted as on main: a new name, `Object`'s
 /// `===` with `override`, the class side over `Type#name` with `override`
 /// (as #1533 has it for a program's class), a scoped extension, the
 /// class's own method below the module (no pair). Run: fixture
@@ -5603,6 +5605,17 @@ fn an_extension_of_a_class_declared_elsewhere_replaces_no_body_1914() {
         // top-level one: it makes no pair, and does not hide this one.)
         ("module M\n  def message -> String = \"M\"\nend\nmodule Scope\n  extension StandardError\n    include M\n  end\nend\nextension ArgumentError\n  include M\nend\n", "10:11", refused("ArgumentError", "M#message", "Exception#message")),
         ("module M\n  def message -> String = \"M\"\nend\nextension ArgumentError\n  include M\nend\nmodule Scope\n  extension StandardError\n    include M\n  end\nend\n", "5:11", refused("ArgumentError", "M#message", "Exception#message")),
+        // (#602's partial pair against the class's own method: the walk
+        // skips no class whose own method is the other one, round three.)
+        ("module M\n  def key?(key: Int) -> Bool = key == 99\nend\nextension Hash[K, V]\n  include M\nend\n", "5:11", "`include M` makes `Hash#key?(key: K) -> Bool` replace `M#key?(key: Int) -> Bool` only for some type arguments of `Hash`".to_string()),
+        // (A redundant include of the replaced method's module on the
+        // target does not make it less inherited: only the replacing
+        // module's bringers decide, round three.)
+        ("module K\n  def foo -> String = \"K\"\nend\nmodule M\n  def foo -> String = \"M\"\nend\nextension Exception\n  include K\nend\nextension StandardError\n  include K\nend\nextension StandardError\n  include M\nend\n", "14:11", refused("StandardError", "M#foo", "K#foo")),
+        ("module K\n  def foo -> String = \"K\"\nend\nmodule M\n  def foo -> String = \"M\"\nend\nextension Exception\n  include K\nend\nextension StandardError\n  include K\n  include M\nend\n", "12:11", refused("StandardError", "M#foo", "K#foo")),
+        // (The class side, mistyped: this error, not the conformance's
+        // type check besides.)
+        ("module K\n  def self.mk -> String = \"K\"\nend\nmodule M\n  def self.mk -> Object = 7\nend\nextension Exception\n  include K\nend\nextension ArgumentError\n  include K\n  include M\nend\n", "12:11", refused("ArgumentError", "M.mk", "K.mk")),
     ] {
         let out = common::diagnostics(src).join("\n");
         let want = format!("{at}: error: {want}");
