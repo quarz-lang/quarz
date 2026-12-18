@@ -278,13 +278,21 @@ impl Type {
     }
 
     /// Whether the type parameter `id` occurs in the type outside
-    /// `Type[...]`: where it types a value (#1868). A class object's
-    /// arguments (`Type[K]`) are not entered.
+    /// `Type[...]`: where it types a value (#1868). A class object's own
+    /// class is not entered (`Type[K]`), its arguments are: the class
+    /// object `W[K]` makes `W[K]`s, so `Type[W[K]]` types a value of `K`
+    /// (plan-1868 11.2).
     pub fn mentions_param_as_value(&self, id: TypeParamId) -> bool {
         match self {
             Type::Param(p) => *p == id,
             Type::Var(_) | Type::Nothing | Type::Void => false,
-            Type::ClassObject(..) | Type::TypeOf(_) => false,
+            Type::ClassObject(_, args) => args.iter().any(|a| a.mentions_param_as_value(id)),
+            Type::TypeOf(t) => match &**t {
+                Type::Class(_, args) | Type::ClassObject(_, args) => {
+                    args.iter().any(|a| a.mentions_param_as_value(id))
+                }
+                _ => false,
+            },
             Type::Class(_, args) => args.iter().any(|a| a.mentions_param_as_value(id)),
             Type::Union(ms) | Type::Tuple(ms) => ms.iter().any(|m| m.mentions_param_as_value(id)),
             Type::Proc(rc, ps, r, _, kws) => {

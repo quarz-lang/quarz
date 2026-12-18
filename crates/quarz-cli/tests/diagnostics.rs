@@ -4472,16 +4472,57 @@ fn a_type_parameter_typing_a_value_is_not_decided_as_a_bare_class_1868() {
     }
 }
 
+/// #1868, plan-1868 section 11 (decided 2026-12-18): the rule is kept where
+/// a variable is bound, so no path binds a value variable to a bare generic
+/// class: through a class's parameter (a `W` made by `new`, a class
+/// method's receiver, a method reference), an array of class objects whose
+/// element decides the variable later (`push!`, an assignment), a bound
+/// (`U <: K`), a class object's arguments (`Type[W[K]]`). Each was
+/// accepted, and ran `G[String]`'s value as a `G[Int]`'s, with the rule
+/// checked after the call (#1920's round one). Refused at the class
+/// object (the push or the assignment that decides it), its error first.
+#[test]
+fn no_path_binds_a_value_variable_to_a_bare_class_1868() {
+    let pre = "class G[T]\n  var @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\n  def x=(v: T) -> Void\n    @x = v\n  end\nend\ndef hi(x: G[Int]) -> Int = x.mv * 2\nclass W[K]\n  var @items: Array[K]\n  def initialize\n    @items = []\n  end\n  def self.of(k: Type[K]) -> W[K] = W[K].new\n  def self.make -> W[K] = W[K].new\n  def set(k: Type[K]) -> Void; end\n  def add(x: K) -> Void\n    @items = @items.push(x)\n  end\n  def all -> Array[K] = @items\nend\ndef mkv[K](ts: Array[Type[K]]) -> Array[K] = []\ndef hold[K](ts: Array[Type[K]]) -> W[K] = W[K].new\ndef mk5w[K, U <: K](k: Type[K]) -> W[U] = W[U].new\ndef wc[K](k: Type[K]) -> Type[W[K]] = W[K]\n";
+    let use_w =
+        "a = G.new(1)\nw.add(a)\nw.add(G.new(\"s\"))\nxs = w.all\nxs[0].x = xs[1].mv\nputs hi(a)\n";
+    let kept = "`W`'s `K` cannot be `G` here, a generic class written without its type arguments, since it types the `W`'s values: write them (as `G[...]`)";
+    let result = |k: &str| {
+        format!("`{k}` cannot be `G` here, a generic class written without its type arguments, since `{k}` is in the type of the result: write them (as `G[...]`)")
+    };
+    for (cell, at, want) in [
+        (format!("w = W.new\nw.set(G)\n{use_w}"), "28:7", kept.to_string()),
+        (format!("w = W.of(G)\n{use_w}"), "27:10", kept.to_string()),
+        (format!("f = W.:of\nw = f.call(G)\n{use_w}"), "28:12", format!("expected Type[?0] but found Type[G]: {kept}")),
+        (format!("w = mk5w(G)\n{use_w}"), "27:10", result("U")),
+        (format!("w = wc(G).make\n{use_w}"), "27:8", result("K")),
+        (
+            "ts = []\nv = mkv(ts)\nts.push!(G)\na = G.new(1)\nv = v.push(a)\nv = v.push(G.new(\"s\"))\nv[0].x = v[1].mv\nputs hi(a)\n".to_string(),
+            "29:1",
+            format!("`.push!` would assign Array[Type[?1] | Type[G]] to `ts` of type Array[Type[?1]]: {}", result("K")),
+        ),
+        (
+            format!("ts = []\nw = hold(ts)\nts = ts.push(G)\n{use_w}"),
+            "29:6",
+            format!("cannot assign Array[Type[?1] | Type[G]] to `ts` of type Array[Type[?1]]: {}", result("K")),
+        ),
+    ] {
+        let out = common::diagnostics(&format!("{pre}{cell}"));
+        let first = out.first().map(String::as_str).unwrap_or("");
+        let want = format!("{at}: error: {want}");
+        assert!(first.contains(&want), "{cell}\n{want}\n{out:?}");
+    }
+}
+
 /// #1856 (decided 2026-12-15, option 1): a method of an extension with
 /// bounds is not found on a value whose type gives no argument for a
 /// bounded parameter: the class written without arguments stands for every
 /// instantiation, so the bound is not shown to hold (as #1849 reads it for
 /// the modules the extension includes). Since #1868 (decided 2026-12-16)
 /// a call does not make such a value of a class (`id(G, G.new(3))` is
-/// refused at `G`, one error); a lambda's parameter typed by the refused
-/// call's `K` still reaches the bare receiver, after that error (the
-/// maintainer kept #1859's class half for it): a call, `.:k`, a module's
-/// method the extension brings. A payload-free variant of a generic enum
+/// refused at `G`, one error); the binding refused, a lambda's parameter
+/// typed by the call's `K` has the type the value argument gave it
+/// (`G[String]`, plan-1868 11.2), where #1920 gave it the bare `G`. A payload-free variant of a generic enum
 /// (`E::None`, refused on main too, its argument being the enum's
 /// parameter); the class side (a bare class object takes inference
 /// variables for its arguments, decided by the call's: as on main). The
@@ -4500,16 +4541,13 @@ fn an_extension_method_with_bounds_is_not_found_on_a_bare_receiver() {
         ("puts id(G, G.new(3)).k", vec![gi]),
         (
             "puts ap(G, G.new(\"s\"), ->(g) { g.k })",
-            vec![gs, "24:32: error: GK"],
+            vec![gs, "24:32: error: `k` requires T to be Int (found String)"],
         ),
         (
             "puts ap(G, G.new(3), ->(g) { f = g.:k\n  f.call })",
-            vec![gi, "24:34: error: GK (in `.:k`)"],
+            vec![gi],
         ),
-        (
-            "puts ap(G, G.new(3), ->(g) { g.twice })",
-            vec![gi, "24:30: error: undefined method `twice` for G"],
-        ),
+        ("puts ap(G, G.new(3), ->(g) { g.twice })", vec![gi]),
         (
             "n = E::None\nputs n.ek",
             vec!["25:6: error: `ek` requires T to be Int (found T)"],
@@ -4529,22 +4567,29 @@ fn an_extension_method_with_bounds_is_not_found_on_a_bare_receiver() {
         }
         assert_eq!(out.matches("error:").count(), wants.len(), "{cell}\n{out}");
     }
-    // No type is given to write where the class has another parameter or
-    // the bound mentions one (the user's choice).
+    // No type is given to write where the class has another parameter
+    // (the user's choice). These reached the bare receiver through the
+    // lambda's parameter under #1920; the binding refused, the parameter
+    // has the value argument's type (`P[?, String]`, `Outer::N[Int]`).
     let whole = [
         (
             "class P[A, B]\n  @b: B\n  def initialize(@b: B); end\n  def b -> B = @b\nend\nextension P[X, Y <: Int]\n  def k -> Int = b * 2\nend\ndef ap[K](k: Type[K], x: K, f: (K) -> Int) -> Int = f.call(x)\nputs ap(P, P.new(\"t\"), ->(g) { g.k })\n",
-            "10:32: error: `k` requires Y to be Int, and the receiver's type `P` gives no argument for Y: a class written without arguments stands for every instantiation; give it its arguments\n",
+            vec![
+                "10:9: error: `K` cannot be `P` here, a generic class written without its type arguments, since `K` is the type of `x`: write them (as `P[...]`)\n",
+                "10:32: error: `k` requires Y to be Int (found String)\n",
+            ],
         ),
         (
             "module Outer\n  class N[T]\n    @x: T\n    def initialize(@x: T); end\n    def mv -> T = @x\n  end\nend\nextension Outer::N[T <: Comparable[T]]\n  def k -> Bool = mv < mv\nend\ndef ap[K](k: Type[K], x: K, f: (K) -> Bool) -> Bool = f.call(x)\nputs ap(Outer::N, Outer::N.new(3), ->(g) { g.k })\n",
-            "12:44: error: `k` requires T to be Comparable[T], and the receiver's type `Outer::N` gives no argument for T: a class written without arguments stands for every instantiation; give it its arguments\n",
+            vec!["12:9: error: `K` cannot be `Outer::N` here, a generic class written without its type arguments, since `K` is the type of `x`: write them (as `Outer::N[Int]`)\n"],
         ),
     ];
-    for (src, want) in whole {
+    for (src, wants) in whole {
         let out = common::diagnostics(src).join("\n") + "\n";
-        assert!(out.contains(want), "{src}: {want}\n{out}");
-        assert_eq!(out.matches("error:").count(), 2, "{src}\n{out}");
+        for want in &wants {
+            assert!(out.contains(want), "{src}: {want}\n{out}");
+        }
+        assert_eq!(out.matches("error:").count(), wants.len(), "{src}\n{out}");
     }
 }
 

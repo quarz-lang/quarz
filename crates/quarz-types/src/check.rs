@@ -996,7 +996,7 @@ pub type SelfNew = (ClassId, Option<MethodId>, MethodId, Span, u32);
 
 /// The first overload's result and the marks to undo its checks, kept
 /// while the others are tried (`resolve_pretyped`).
-type KeptFirst = (Type, Vec<Option<Type>>, usize, TableMark);
+type KeptFirst = (Type, InferSaved, usize, TableMark);
 
 /// Where the records a check thrown away must take back stand
 /// (`Checker::table_mark`, `discard_tables`): the call tables' journal,
@@ -1363,12 +1363,68 @@ struct BlockCtx {
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 struct InferTable {
     bindings: Vec<Option<Type>>,
+    /// Per variable, whether it stands only inside `Type[...]` (#1868, plan
+    /// 11.2): a method's type parameter that types no value. Every other
+    /// variable is a value variable, which is not bound to a generic class
+    /// written without its type arguments (`Checker::bind_var`).
+    class_only: Vec<bool>,
+    /// Per variable, the type parameter it was made for, if any: what the
+    /// refusal's text names.
+    origin: Vec<Option<VarOrigin>>,
+    /// The last binding `bind_var` refused, for the mismatch's text
+    /// (`Checker::bare_note`); taken where a coerce begins.
+    #[serde(skip)]
+    refused: std::cell::Cell<Option<BareRefusal>>,
 }
+
+/// The type parameter an inference variable was made for (#1868).
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+enum VarOrigin {
+    /// A method's, at a call.
+    Method(MethodId, TypeParamId),
+    /// A class's, at a construction or on a class object (the class
+    /// method's receiver, a kept reference).
+    Class(ClassId, TypeParamId),
+}
+
+/// A binding `bind_var` refused: a value variable to a type holding a
+/// generic class written without its type arguments.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct BareRefusal {
+    var: InferVar,
+    bare: ClassId,
+}
+
+/// A saved table: the bindings and the class-only flags (`save`).
+#[derive(Clone, Debug)]
+struct InferSaved(Vec<Option<Type>>, Vec<bool>);
 
 impl InferTable {
     fn fresh(&mut self) -> Type {
         self.bindings.push(None);
+        self.class_only.resize(self.bindings.len(), false);
+        self.origin.resize(self.bindings.len(), None);
         Type::Var(self.bindings.len() as InferVar - 1)
+    }
+
+    /// A variable made for type parameter `origin`, class-only or a value
+    /// one (#1868).
+    fn fresh_for(&mut self, origin: VarOrigin, class_only: bool) -> Type {
+        let t = self.fresh();
+        let v = self.bindings.len() - 1;
+        self.class_only[v] = class_only;
+        self.origin[v] = Some(origin);
+        t
+    }
+
+    fn is_class_only(&self, v: InferVar) -> bool {
+        self.class_only.get(v as usize).copied().unwrap_or(false)
+    }
+
+    fn set_class_only(&mut self, v: InferVar, on: bool) {
+        if let Some(f) = self.class_only.get_mut(v as usize) {
+            *f = on;
+        }
     }
 
     fn resolve(&self, t: &Type) -> Type {
@@ -1419,8 +1475,8 @@ impl InferTable {
         true
     }
 
-    fn save(&self) -> Vec<Option<Type>> {
-        self.bindings.clone()
+    fn save(&self) -> InferSaved {
+        InferSaved(self.bindings.clone(), self.class_only.clone())
     }
 
     /// Whether a variable that was not decided at `saved` (`save`) is
@@ -1428,12 +1484,18 @@ impl InferTable {
     /// yet (`Array[?]`'s element for `extension Array[T <: Int]`), whose
     /// binding the trial's undo drops. The variables made since are the
     /// trial's own, and not counted.
-    fn decided_since(&self, saved: &[Option<Type>]) -> bool {
-        (self.bindings.iter().zip(saved)).any(|(now, was)| was.is_none() && now.is_some())
+    fn decided_since(&self, saved: &InferSaved) -> bool {
+        (self.bindings.iter().zip(&saved.0)).any(|(now, was)| was.is_none() && now.is_some())
     }
 
-    fn restore(&mut self, saved: Vec<Option<Type>>) {
-        self.bindings = saved;
+    /// Back to `saved`: its bindings and flags (a variable a failed trial
+    /// marked a value is class-only again), and no refusal recorded.
+    fn restore(&mut self, saved: InferSaved) {
+        self.bindings = saved.0;
+        self.class_only = saved.1;
+        self.class_only.resize(self.bindings.len(), false);
+        self.origin.resize(self.bindings.len(), None);
+        self.refused.set(None);
     }
 }
 
@@ -1701,6 +1763,10 @@ pub struct Checker {
     /// Checking a type argument against its method's bound
     /// (`decide_literals_for` decides nothing there).
     checking_bound: bool,
+    /// Set where a call's argument or bound was refused by #1868's rule
+    /// (`bind_var`), its error said: a construction so refused is typed
+    /// `Nothing`, its class's bounds not checked a second time.
+    bare_refused_call: bool,
     /// The method an overloaded call chose, by the call's node
     /// (`resolve_pretyped`).
     last_winner: Option<(NodeId, MethodId)>,
@@ -1939,6 +2005,7 @@ impl Checker {
             coerce_open: Vec::new(),
             literal_vars: HashSet::default(),
             checking_bound: false,
+            bare_refused_call: false,
             last_winner: None,
             extension_ambiguities: 0,
             own_pair_refusals: 0,
@@ -5652,9 +5719,11 @@ impl Checker {
     /// #519) is kept for `bound_note`.
     fn coerce_noting(&mut self, actual: &Type, expected: &Type) -> bool {
         self.world.undecided_bound.take();
+        self.infer.refused.set(None);
         let ok = self.coerce(actual, expected);
         if ok {
             self.world.undecided_bound.take();
+            self.infer.refused.set(None);
         }
         ok
     }
@@ -5736,6 +5805,9 @@ impl Checker {
     /// extension's bound was not known yet there (#519's decision (i)):
     /// which bound, and to write the type argument.
     fn bound_note(&self) -> String {
+        if let Some(r) = self.infer.refused.take() {
+            return format!(": {}", self.bare_text(r, None));
+        }
         self.world
             .undecided_bound
             .take()
@@ -5770,8 +5842,8 @@ impl Checker {
             return true;
         }
         match (&a, &e) {
-            (_, Type::Var(v)) => self.infer.bind(*v, self.world.erase_narrowed(&a)),
-            (Type::Var(v), _) => self.infer.bind(*v, self.world.erase_narrowed(&e)),
+            (_, Type::Var(v)) => self.bind_var(*v, self.world.erase_narrowed(&a)),
+            (Type::Var(v), _) => self.bind_var(*v, self.world.erase_narrowed(&e)),
             (_, Type::Class(id, _)) if *id == self.world.builtin.object => true,
             (Type::Union(ms), _) => {
                 let ms = ms.clone();
@@ -6011,8 +6083,8 @@ impl Checker {
             return true;
         }
         match (&rx, &ry) {
-            (Type::Var(v), _) => self.infer.bind(*v, self.world.erase_narrowed(&ry)),
-            (_, Type::Var(v)) => self.infer.bind(*v, self.world.erase_narrowed(&rx)),
+            (Type::Var(v), _) => self.bind_var(*v, self.world.erase_narrowed(&ry)),
+            (_, Type::Var(v)) => self.bind_var(*v, self.world.erase_narrowed(&rx)),
             (Type::Class(a, aa), Type::Class(b, ba)) if a == b && aa.len() == ba.len() => {
                 let (aa, ba) = (aa.clone(), ba.clone());
                 aa.iter().zip(ba.iter()).all(|(p, q)| self.unify(p, q))
@@ -8181,7 +8253,7 @@ impl Checker {
         }
         for v in found {
             if self.literal_vars.contains(&v) {
-                self.infer.bind(v, Type::Nothing);
+                self.bind_var(v, Type::Nothing);
             }
         }
     }
@@ -8193,11 +8265,11 @@ impl Checker {
                 match t {
                     Type::Var(w) if self.literal_vars.contains(w) && w != v => {
                         // Two empty literals: one type, decided together.
-                        self.infer.bind(*v, t.clone());
+                        self.bind_var(*v, t.clone());
                     }
                     t if !t.has_vars() => {
                         let t = self.world.erase_narrowed(t);
-                        self.infer.bind(*v, t);
+                        self.bind_var(*v, t);
                     }
                     _ => {}
                 }
@@ -8636,7 +8708,7 @@ impl Checker {
                     let rest = self.world.erase_narrowed(&Type::union_of(rest));
                     for v in vars {
                         if let Type::Var(v) = v {
-                            self.infer.bind(v, rest.clone());
+                            self.bind_var(v, rest.clone());
                         }
                     }
                 }
@@ -11663,7 +11735,7 @@ impl Checker {
         let mut found = Vec::new();
         vars(t, &mut found);
         for v in found {
-            self.infer.bind(v, Type::Nothing);
+            self.bind_var(v, Type::Nothing);
         }
     }
 
@@ -16704,13 +16776,14 @@ impl Checker {
                     let n = self.env.frames.len();
                     self.env.frames[n - 1 - depth].vars[slot].declared.clone()
                 };
-                if !self.coerce(&vt, &declared) {
+                if !self.coerce_noting(&vt, &declared) {
                     self.error(
                         format!(
-                            "`.{}` would assign {} to `{name}` of type {}",
+                            "`.{}` would assign {} to `{name}` of type {}{}",
                             call.name,
                             self.name(&vt),
-                            self.name(&declared)
+                            self.name(&declared),
+                            self.bound_note()
                         ),
                         expr.span,
                     );
@@ -16746,13 +16819,14 @@ impl Checker {
                     );
                 }
                 let fty = field.ty.subst(&subst);
-                if !self.coerce(&vt, &fty) {
+                if !self.coerce_noting(&vt, &fty) {
                     self.error(
                         format!(
-                            "`.{}` would assign {} to `@{name}` of type {}",
+                            "`.{}` would assign {} to `@{name}` of type {}{}",
                             call.name,
                             self.name(&vt),
-                            self.name(&fty)
+                            self.name(&fty),
+                            self.bound_note()
                         ),
                         expr.span,
                     );
@@ -17975,14 +18049,14 @@ impl Checker {
                 class
                     .type_params
                     .iter()
-                    .map(|_| self.infer.fresh())
+                    .map(|tp| self.infer.fresh_for(VarOrigin::Class(cid, tp.id), false))
                     .collect()
             }
         } else {
             class
                 .type_params
                 .iter()
-                .map(|_| self.infer.fresh())
+                .map(|tp| self.infer.fresh_for(VarOrigin::Class(cid, tp.id), false))
                 .collect()
         };
         // Arguments written at the call (`Acc[Other].new`, `Span[U].new`)
@@ -18022,7 +18096,9 @@ impl Checker {
         // Resolve against initialize's overloads but return the instance.
         let saved_len = self.out.calls.len();
         let _ = saved_len;
+        let refused_before = std::mem::take(&mut self.bare_refused_call);
         let _ = self.resolve_overloads_as(expr, call, &instance, cands, true, None, true);
+        let refused = std::mem::replace(&mut self.bare_refused_call, refused_before);
         let init = match self.out.calls.get(&expr.id) {
             Some(CallTarget::Method { method }) => Some(*method),
             _ => None,
@@ -18040,25 +18116,11 @@ impl Checker {
         self.out
             .calls
             .insert(expr.id, CallTarget::Constructor { class: cid, init });
+        // (Refused by #1868's rule: that error is the call's.)
+        if refused {
+            return Type::Nothing;
+        }
         if !written {
-            // (A class's parameter at `new` always types a value, #1868;
-            // where `initialize` failed, its error is the call's.)
-            let params = if init.is_some() {
-                &class.type_params[..]
-            } else {
-                &[]
-            };
-            let init_m = init.map(|m| self.world.method(m).clone());
-            for (tp, t) in params.iter().zip(&targs) {
-                if let Some(text) = self.bare_decision(init_m.as_ref(), true, tp, t, call) {
-                    // (At the class-object argument where one decides it.)
-                    let at = (init_m.as_ref())
-                        .and_then(|m| self.bare_class_argument(call, m, tp.id))
-                        .unwrap_or(expr.span);
-                    self.error(text, at);
-                    return Type::Nothing;
-                }
-            }
             self.take_expected_arguments(&instance, cid, expected);
             self.check_class_bounds(&instance, expr.span);
         }
@@ -18381,8 +18443,12 @@ impl Checker {
             Type::ClassObject(cid, args)
                 if args.is_empty() && !self.world.class(cid).type_params.is_empty() =>
             {
-                let n = self.world.class(cid).type_params.len();
-                let fresh: Vec<Type> = (0..n).map(|_| self.infer.fresh()).collect();
+                let tps: Vec<TypeParamId> = (self.world.class(cid).type_params.iter())
+                    .map(|tp| tp.id)
+                    .collect();
+                let fresh: Vec<Type> = (tps.into_iter())
+                    .map(|tp| self.infer.fresh_for(VarOrigin::Class(cid, tp), false))
+                    .collect();
                 Type::ClassObject(cid, fresh)
             }
             t => t,
@@ -19155,7 +19221,14 @@ impl Checker {
                     let scope = self.env.scope.clone();
                     self.resolve_type_expr(te, &scope).unwrap_or(Type::Nothing)
                 } else {
-                    self.infer.fresh()
+                    // (Class-only where the parameter types no value, in
+                    // the parameters, the block or the result; a bound is
+                    // not such a place, decided 2026-12-16, #1868.)
+                    let value = (m.params.iter()).any(|p| p.ty.mentions_param_as_value(tp.id))
+                        || (m.block.as_ref())
+                            .is_some_and(|(_, b)| b.mentions_param_as_value(tp.id))
+                        || m.ret.mentions_param_as_value(tp.id);
+                    self.infer.fresh_for(VarOrigin::Method(m.id, tp.id), !value)
                 };
                 method_vars.push((tp.clone(), t.clone()));
                 subst.insert(tp.id, t);
@@ -19215,17 +19288,6 @@ impl Checker {
                         } else {
                             self.settle_vars(t)
                         };
-                        // (No value typed by a bare generic class, #1868.)
-                        if let Some(text) = self.bare_decision(Some(&m), false, tp, &rt, call) {
-                            ok = false;
-                            bare_refused = true;
-                            bound_why.push(text.clone());
-                            let at = self
-                                .bare_class_argument(call, &m, tp.id)
-                                .unwrap_or(expr.span);
-                            self.error(text, at);
-                            continue;
-                        }
                         if let Some(lower) = &tp.lower {
                             let lower = self.infer.resolve(&lower.subst(&subst));
                             if !self.coerce(&lower, &rt) {
@@ -19275,6 +19337,24 @@ impl Checker {
                             self.checking_bound = true;
                             let fits = self.coerce_noting(&rt, &b);
                             self.checking_bound = false;
+                            // (The bound bound a value variable to a bare
+                            // generic class, S4 of plan-1868: that is the
+                            // error, at the class object that decided it.)
+                            if let (false, Some(r)) = (fits, self.infer.refused.take()) {
+                                ok = false;
+                                bare_refused = true;
+                                self.bare_refused_call = true;
+                                let text = self.bare_text(r, Some((&m, call)));
+                                bound_why.push(text.clone());
+                                let decider = (method_vars.iter()).find(|(_, v)| {
+                                    matches!(self.infer.resolve(v), Type::Class(c, a) if c == r.bare && a.is_empty())
+                                });
+                                let at = decider
+                                    .and_then(|(k, _)| self.bare_class_argument(call, &m, k.id))
+                                    .unwrap_or(expr.span);
+                                self.error(text, at);
+                                break;
+                            }
                             if !fits {
                                 ok = false;
                                 let note = self.bound_note();
@@ -20939,6 +21019,94 @@ impl Checker {
         }
     }
 
+    /// Whether class `c` has type parameters and holds values of them: a
+    /// generic class written without its arguments is not a value's type
+    /// (#1868; a payload-free variant, read as a constant, holds none,
+    /// #1863).
+    fn is_bare_generic(&self, c: ClassId) -> bool {
+        let class = self.world.class(c);
+        !class.type_params.is_empty()
+            && !(class.kind == ClassKind::Variant && class.fields.is_empty())
+    }
+
+    /// `InferTable::bind`, the one place a variable is bound (plan-1868
+    /// 11.2, decided 2026-12-18): a value variable is not bound to a type
+    /// holding a generic class written without its type arguments
+    /// (`bare_in_value`); the binding is refused (recorded for the
+    /// mismatch's text, `bare_note`) and the coerce that asked fails. A
+    /// class-only variable (one inside `Type[...]` only) may be a bare
+    /// class itself, not a type whose arguments hold one. Binding a value
+    /// variable makes the variables its type holds as values value ones;
+    /// two unbound variables aliased stay class-only only if both were.
+    fn bind_var(&mut self, v: InferVar, t: Type) -> bool {
+        let rt = self.infer.resolve(&t);
+        if let Type::Var(w) = rt {
+            if w != v {
+                let both = self.infer.is_class_only(v) && self.infer.is_class_only(w);
+                self.infer.set_class_only(w, both);
+            }
+            return self.infer.bind(v, t);
+        }
+        let parts = if !self.infer.is_class_only(v) {
+            vec![rt]
+        } else {
+            match rt {
+                Type::Class(c, args) if args.is_empty() && self.is_bare_generic(c) => Vec::new(),
+                Type::Class(_, args) => args,
+                rt => vec![rt],
+            }
+        };
+        for p in &parts {
+            if let Some(bare) = self.bare_in_value(p) {
+                self.infer.refused.set(Some(BareRefusal { var: v, bare }));
+                return false;
+            }
+        }
+        if !self.infer.bind(v, t) {
+            return false;
+        }
+        for p in &parts {
+            self.mark_values(p);
+        }
+        true
+    }
+
+    /// The unbound variables `t` holds as values (the walk of
+    /// `bare_in_value`) become value variables (`bind_var`).
+    fn mark_values(&mut self, t: &Type) {
+        match self.infer.resolve(t) {
+            Type::Var(w) => self.infer.set_class_only(w, false),
+            Type::Class(_, args) | Type::ClassObject(_, args) => {
+                for a in &args {
+                    self.mark_values(a);
+                }
+            }
+            Type::TypeOf(t) => {
+                if let Type::Class(_, args) | Type::ClassObject(_, args) = self.infer.resolve(&t) {
+                    for a in &args {
+                        self.mark_values(a);
+                    }
+                }
+            }
+            Type::Union(ms) | Type::Tuple(ms) => {
+                for m in &ms {
+                    self.mark_values(m);
+                }
+            }
+            Type::Proc(rc, ps, r, _, kws) => {
+                let all: Vec<Type> = (rc.iter().map(|t| (**t).clone()))
+                    .chain(ps.iter().cloned())
+                    .chain(std::iter::once((*r).clone()))
+                    .chain(kws.iter().map(|k| k.ty.clone()))
+                    .collect();
+                for a in &all {
+                    self.mark_values(a);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// The generic class written without its type arguments that `t`
     /// mentions outside `Type[...]`, if any (#1868): a class, module, enum
     /// or variant class with type parameters, given none. A payload-free
@@ -20947,15 +21115,20 @@ impl Checker {
     fn bare_in_value(&self, t: &Type) -> Option<ClassId> {
         match self.infer.resolve(t) {
             Type::Class(c, args) => {
-                let class = self.world.class(c);
-                if args.is_empty()
-                    && !class.type_params.is_empty()
-                    && !(class.kind == ClassKind::Variant && class.fields.is_empty())
-                {
+                if args.is_empty() && self.is_bare_generic(c) {
                     return Some(c);
                 }
                 args.iter().find_map(|a| self.bare_in_value(a))
             }
+            // (A class object's arguments: `Type[W[G]]` makes `W[G]`s,
+            // plan-1868 11.2.)
+            Type::ClassObject(_, args) => args.iter().find_map(|a| self.bare_in_value(a)),
+            Type::TypeOf(t) => match self.infer.resolve(&t) {
+                Type::Class(_, args) | Type::ClassObject(_, args) => {
+                    args.iter().find_map(|a| self.bare_in_value(a))
+                }
+                _ => None,
+            },
             Type::Union(ms) | Type::Tuple(ms) => ms.iter().find_map(|m| self.bare_in_value(m)),
             Type::Proc(rc, ps, r, _, kws) => rc
                 .iter()
@@ -20968,80 +21141,89 @@ impl Checker {
         }
     }
 
-    /// #1868's rule, the one function for a method's type parameter and a
-    /// class's at construction (decided 2026-12-16, the maintainer): a
-    /// call does not decide `tp` as a type that mentions a generic class
-    /// written without its arguments outside `Type[...]` where `tp` types
-    /// a value: it occurs outside `Type[...]` in `m`'s parameters, block
-    /// or result (a bound is not such a place), or it is the class's
-    /// parameter at `new` (`at_new`; `m` is then the `initialize` taken,
-    /// if any). The error's text, or `None`. Its suggestion names the
-    /// class with the arguments a value argument typed exactly `tp` has
-    /// (`G[String]`), else `G[...]`.
-    fn bare_decision(
-        &self,
-        m: Option<&MethodInfo>,
-        at_new: bool,
-        tp: &TypeParamInfo,
-        decided: &Type,
-        call: &Call,
-    ) -> Option<String> {
-        let c = self.bare_in_value(decided)?;
-        let why = match m {
-            _ if at_new => format!("`{}` is the parameter of the class made", tp.name),
-            None => return None,
-            Some(m) => {
-                let param = (m.params.iter()).find(|p| p.ty.mentions_param_as_value(tp.id));
-                let block = m
-                    .block
-                    .as_ref()
-                    .is_some_and(|(_, b)| b.mentions_param_as_value(tp.id));
-                match param {
-                    Some(p) if p.ty == Type::Param(tp.id) => {
-                        format!("`{}` is the type of `{}`", tp.name, p.name)
-                    }
-                    Some(p) => format!("`{}` is in the type of `{}`", tp.name, p.name),
-                    None if block => format!("`{}` is in the type of the block", tp.name),
-                    None if m.ret.mentions_param_as_value(tp.id) => {
-                        format!("`{}` is in the type of the result", tp.name)
-                    }
-                    None => return None,
-                }
-            }
-        };
-        let name = self.world.class(c).name.clone();
-        // (The arguments a value argument typed exactly `tp` has.)
-        let example = m
-            .into_iter()
-            .flat_map(|m| {
-                let positional = (call.args.iter()).filter_map(|a| match a {
-                    Arg::Positional(e) => Some(e),
-                    _ => None,
-                });
-                m.params
-                    .iter()
-                    .filter(|p| p.kind == ParamKind::Positional)
-                    .zip(positional)
-                    .filter(|(p, _)| p.ty == Type::Param(tp.id))
-                    .map(|(_, e)| e.id)
-                    .collect::<Vec<_>>()
-            })
-            .find_map(
-                |id| match self.out.node_types.get(&id).map(|t| self.infer.resolve(t)) {
+    /// The text of a binding `bind_var` refused (#1868, plan 11.4): what
+    /// the variable was made for, the bare class, and why it types a value
+    /// there. `at`, the call where it was refused, gives the suggestion:
+    /// the class with the arguments a value argument already checked and
+    /// typed exactly the parameter has (`G[String]`), else `G[...]`.
+    fn bare_text(&self, r: BareRefusal, at: Option<(&MethodInfo, &Call)>) -> String {
+        let name = self.world.class(r.bare).name.clone();
+        let origin = self.infer.origin.get(r.var as usize).copied().flatten();
+        let example = |tp: TypeParamId| {
+            at.into_iter()
+                .flat_map(|(m, call)| {
+                    let positional = (call.args.iter()).filter_map(|a| match a {
+                        Arg::Positional(e) => Some(e),
+                        _ => None,
+                    });
+                    m.params
+                        .iter()
+                        .filter(|p| p.kind == ParamKind::Positional)
+                        .zip(positional)
+                        .filter(|(p, _)| p.ty == Type::Param(tp))
+                        .map(|(_, e)| e.id)
+                        .collect::<Vec<_>>()
+                })
+                .find_map(|id| match self.out.node_types.get(&id).map(|t| self.infer.resolve(t)) {
                     Some(t)
                         if !t.has_vars()
-                            && matches!(&t, Type::Class(k, args) if *k == c && !args.is_empty()) =>
+                            && matches!(&t, Type::Class(k, args) if *k == r.bare && !args.is_empty()) =>
                     {
                         Some(self.world.type_name(&t))
                     }
                     _ => None,
-                },
-            )
-            .unwrap_or_else(|| format!("{name}[...]"));
-        Some(format!(
-            "`{}` cannot be `{name}` here, a generic class written without its type arguments, since {why}: write them (as `{example}`)",
-            tp.name
-        ))
+                })
+                .unwrap_or_else(|| format!("{name}[...]"))
+        };
+        match origin {
+            Some(VarOrigin::Method(mid, tp)) => {
+                let m = self.world.method(mid);
+                let tname = (m.type_params.iter())
+                    .find(|p| p.id == tp)
+                    .map_or_else(String::new, |p| p.name.clone());
+                let param = (m.params.iter()).find(|p| p.ty.mentions_param_as_value(tp));
+                let block = (m.block.as_ref()).is_some_and(|(_, b)| b.mentions_param_as_value(tp));
+                let why = match param {
+                    Some(p) if p.ty == Type::Param(tp) => format!("`{tname}` is the type of `{}`", p.name),
+                    Some(p) => format!("`{tname}` is in the type of `{}`", p.name),
+                    None if block => format!("`{tname}` is in the type of the block"),
+                    None if m.ret.mentions_param_as_value(tp) => {
+                        format!("`{tname}` is in the type of the result")
+                    }
+                    // (A parameter met through a bound, S4.)
+                    None => format!("`{tname}` types a value of the call"),
+                };
+                format!(
+                    "`{tname}` cannot be `{name}` here, a generic class written without its type arguments, since {why}: write them (as `{}`)",
+                    example(tp)
+                )
+            }
+            // (At a construction, `initialize`'s parameters typed by the
+            // class's give the example; elsewhere, a value made earlier or a
+            // class method's receiver, the class is named.)
+            Some(VarOrigin::Class(cid, tp)) => {
+                let class = self.world.class(cid);
+                let tname = (class.type_params.iter())
+                    .find(|p| p.id == tp)
+                    .map_or_else(String::new, |p| p.name.clone());
+                let construction =
+                    at.is_some_and(|(m, _)| m.owner == cid && m.name == "initialize");
+                if construction {
+                    format!(
+                        "`{tname}` cannot be `{name}` here, a generic class written without its type arguments, since `{tname}` is the parameter of the class made: write them (as `{}`)",
+                        example(tp)
+                    )
+                } else {
+                    format!(
+                        "`{}`'s `{tname}` cannot be `{name}` here, a generic class written without its type arguments, since it types the `{}`'s values: write them (as `{name}[...]`)",
+                        class.name, class.name
+                    )
+                }
+            }
+            None => format!(
+                "`{name}` is a generic class written without its type arguments, and would be the type of a value here: write them (as `{name}[...]`)"
+            ),
+        }
     }
 
     /// The bounds of a conditional extension's parameters that `m`, one
@@ -21390,7 +21572,11 @@ impl Checker {
             );
             (!class_value, *pi)
         });
-        for pi in &order {
+        // (A refusal by #1868's rule is said once the other arguments are
+        // checked: one typed by the parameter gives the arguments to
+        // suggest, `G[String]`; an error of theirs then is not said.)
+        let mut refused: Option<(BareRefusal, Span)> = None;
+        'args: for pi in &order {
             let matched = &bound[pi];
             for ma in matched {
                 let expected_ty = ma.param_ty.clone();
@@ -21405,6 +21591,7 @@ impl Checker {
                 };
                 let actual = match symbol {
                     Ok(Some(t)) => t,
+                    Err(_) if refused.is_some() => break 'args,
                     Err(why) => {
                         let msg = format!(
                             "argument `{}` of {}: {why}",
@@ -21423,31 +21610,16 @@ impl Checker {
                 };
                 let ok = self.coerce_noting(&actual, &expected_ty);
                 if !ok {
-                    // (Where a class object made a type parameter of this
-                    // parameter a bare generic, that is the error: its fix
-                    // is to write the arguments, #1868.)
-                    // (At `new`, the class's parameters, which always
-                    // count.)
-                    let class_params = if m.name == "initialize" {
-                        self.world.class(m.owner).type_params.clone()
-                    } else {
-                        Vec::new()
-                    };
-                    let bare = (m.type_params.iter().map(|tp| (tp, false)))
-                        .chain(class_params.iter().map(|tp| (tp, true)))
-                        .find_map(|(tp, at_new)| {
-                            let decided = subst.get(&tp.id)?;
-                            p.ty.mentions_param_as_value(tp.id)
-                                .then(|| self.bare_decision(Some(m), at_new, tp, decided, call))
-                                .flatten()
-                                .map(|text| (text, tp.id))
-                        });
-                    if let Some((msg, tp)) = bare {
-                        if report {
-                            let at = self.bare_class_argument(call, m, tp).unwrap_or(ma.arg.span);
-                            self.error(msg.clone(), at);
-                        }
-                        return Err(msg);
+                    // (Where the argument would have bound a value variable
+                    // to a bare generic class, that is the error, at this
+                    // argument, the class object: its fix is to write the
+                    // arguments, #1868.)
+                    if let Some(r) = self.infer.refused.take() {
+                        refused.get_or_insert((r, ma.arg.span));
+                        continue;
+                    }
+                    if refused.is_some() {
+                        break 'args;
                     }
                     let msg = format!(
                         "argument `{}` of {} expects {} but found {}{}",
@@ -21463,6 +21635,14 @@ impl Checker {
                     return Err(msg);
                 }
             }
+        }
+        if let Some((r, at)) = refused {
+            let msg = self.bare_text(r, Some((m, call)));
+            if report {
+                self.error(msg.clone(), at);
+                self.bare_refused_call = true;
+            }
+            return Err(msg);
         }
         // The return type, unified with the expected type first so that it
         // can drive inference inside the block (`Array.build { |out| ... }`
