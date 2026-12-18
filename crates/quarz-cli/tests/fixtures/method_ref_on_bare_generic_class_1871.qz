@@ -1,0 +1,36 @@
+# #1871 (decided 2026-12-16, option 1): `.:` and `&:` on a generic class
+# written without arguments make fresh inference variables, as the call
+# does: `[G].map(&:mk)` is `Array[G[?]]` decided by `put("s")`, `G.:of`
+# is `(?) -> G[?]` decided by its first call, `G.:mk.call` a `G[?]`; with
+# arguments written, as before. Skipped cells: a union of class objects
+# (refused in the block form alike), a bounded parameter (checked at the
+# reference, crates/quarz-types/tests/check.rs).
+class G[T]
+  def initialize(var @v: Array[T] = [])
+  end
+  def self.mk -> Self = new
+  def self.of(x: T) -> G[T] = new([x])
+  def self.two -> Array[Self] = [new, new]
+  def put(x: T) -> Void
+    @v = @v.push(x)
+  end
+  def first -> T = @v[0]
+  def size -> Int = @v.size
+end
+a = [G].map(&:mk)
+a[0].put("s")
+puts a[0].first
+f = G.:of
+g = f.call("s")
+puts g.first
+k = G.:mk
+m = k.call
+m.put("t")
+puts m.first
+t = [G].map(&:two)
+t[0][0].put(3)
+puts t[0][0].first + 1
+i = [G[Int]].map(&:mk)
+i[0].put(4)
+puts i[0].first + 1
+puts G[Int].:of.call(5).first + 1

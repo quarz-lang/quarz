@@ -10651,6 +10651,10 @@ impl Checker {
             MethodRef { recv, name } => {
                 let rt = self.check_expr(recv, None);
                 let rt = self.resolve(&rt);
+                // (A bare generic class object gets fresh variables, as the
+                // call `G.of(x)` gives it: a reference and a call are typed
+                // alike, #1871.)
+                let rt = self.fresh_receiver(rt, name);
                 let cands = self.world.lookup_methods(&rt, name);
                 let Some((mid, subst)) = cands.first().cloned() else {
                     self.error(
@@ -21452,6 +21456,10 @@ impl Checker {
                             return Err(format!("`&:{name}` needs a block with one parameter"));
                         }
                         let recv = self.infer.resolve(&params[0]);
+                        // (A bare generic class object, alone or a member,
+                        // gets fresh variables, as the block form's call
+                        // `c.mk` gives it, #1871.)
+                        let recv = self.fresh_receiver(recv, name);
                         // (A member whose `x.name` is refused for two active
                         // extensions giving the method, #577 and #585: the
                         // call's error, by its name, #1688. Its other
