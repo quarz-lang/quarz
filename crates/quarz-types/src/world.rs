@@ -6602,6 +6602,26 @@ impl World {
             .collect()
     }
 
+    /// Whether module `m` is brought by a top-level unconditional
+    /// extension of another unit's class, so that it is appended, not
+    /// looked up by name, on that unit's classes below the target
+    /// (`walked_extensions`, #1917). `false` for a class.
+    pub(crate) fn appended_somewhere(&self, m: ClassId) -> bool {
+        if self.class(m).kind != ClassKind::Module {
+            return false;
+        }
+        let unit = |f: u32| self.declaring_unit(f);
+        self.top_level_conformance_extensions()
+            .into_iter()
+            .any(|e| {
+                let x = &self.extensions[e as usize];
+                unit(x.file) != unit(self.class(x.target).file)
+                && x.includes.iter().any(|t| {
+                    matches!(t, Type::Class(i, _) if *i == m || self.ancestor_ids(*i).contains(&m))
+                })
+            })
+    }
+
     /// The modules whose methods run for class `c`'s instances by name
     /// where nothing before them answers: `overriding_modules(c)` and the
     /// modules of every top-level unconditional extension of an ancestor,
