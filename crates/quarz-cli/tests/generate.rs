@@ -1654,7 +1654,11 @@ data Point = (x: Int, y: Int)
     let (ok, _, err) = quarz(&d.0, &["check", app.to_str().unwrap()], &[]);
     assert!(!ok);
     for expected in [
-        "app.qz:4:3: error: `def_field(:tags)`: `Array` takes type arguments, which a `Type` value does not carry",
+        // (The bare `Array` for `U`, which types `default`, is refused
+        // by the checker before the generator runs, #1868.)
+        "lib.qz:5:5: error: no overload of `def_field`",
+        "`U` cannot be `Array` here, a generic class written without its type arguments, since `U` is the type of `default`; `def_field` takes the class object as a value, which carries no type arguments: give it a class without type parameters",
+        "app.qz:4:3: error: `generic` did not run: it may reach `Model.generic` (lib.qz:4), which has errors",
         "app.qz:5:3: error: `def_field(:id)`: `A` already has a field `@id`",
         "app.qz:6:3: error: `writer_only` raised ArgumentError: writer: needs var: true, an assignable field",
         "app.qz:7:3: error: `def_field(:id2)`: `A` already has a method `id2`",
