@@ -7051,12 +7051,11 @@ impl Checker {
                         if self.param_entry_class(*p, *mm) != *c {
                             continue;
                         }
-                        // (At the bound `param_entry_class` keyed it by,
-                        // through a parameter bound too, #1657.)
-                        let bounds = match self.world.param_bound(*p) {
-                            Some(b) => vec![b],
-                            None => self.world.param_bounds(*p),
-                        };
+                        // (At the bound of its closure, `param_instance_bounds`,
+                        // that has the class `param_entry_class` keyed it by:
+                        // declared, narrowed, through a parameter bound,
+                        // plan param-lookup, rule T, #1657.)
+                        let bounds = self.world.param_instance_bounds(*p);
                         let at = bounds.into_iter().find_map(|b| match b {
                             Type::Class(bc, bargs) => {
                                 (self.world.ancestors(bc, &bargs).into_iter())
@@ -7574,14 +7573,24 @@ impl Checker {
         let to_s = probe
             .found
             .filter(|_| !Self::gives_up_deciding(probe.decided, true));
-        let found = to_s.filter(|k| {
+        Some((to_s, self.interp_found(to_s, cid, class_side)))
+    }
+
+    /// Of the `to_s` an interpolation of a value of class `cid` resolved,
+    /// what it calls directly (`interp_to_s_on`'s `found`).
+    fn interp_found(
+        &self,
+        to_s: Option<MethodId>,
+        cid: ClassId,
+        class_side: bool,
+    ) -> Option<MethodId> {
+        to_s.filter(|k| {
             let mi = self.world.method(*k);
             mi.extension.is_some()
                 || (!class_side
                     && mi.owner != self.world.builtin.object
                     && !self.world.lookup_ancestors(cid).contains(&mi.owner))
-        });
-        Some((to_s, found))
+        })
     }
 
     /// Record what an interpolation calls (`Output::interp_to_s`): for a
@@ -11430,25 +11439,11 @@ impl Checker {
                 let mut members: Vec<(Type, MethodId)> = Vec::new();
                 // Each class the value may be of (`Foo?`, a union).
                 for written in t.members() {
-                    // (A type parameter at its bound, `param_bound`, the
-                    // class its table entry is keyed by, so that the `to_s`
-                    // found is the one `v.to_s` finds, #1642.
-                    // Approximation, running another `to_s` than a call
-                    // would: one with several bounds stays an `Object`'s,
-                    // its value's own `to_s` running where `v.to_s` finds
-                    // an extension's of a bound's class, #1657.)
-                    let read = match &written {
-                        Type::Param(p) => self
-                            .world
-                            .param_bound(*p)
-                            .unwrap_or_else(|| written.clone()),
-                        _ => written.clone(),
-                    };
                     // (A tuple or a procedure as the class a run-time test
                     // sees, `World::runtime_reading`: recorded as any class
                     // member, so the lowered table and the rule's are one,
                     // #1407's review.)
-                    let m = self.world.runtime_reading(&read);
+                    let m = self.world.runtime_reading(&written);
                     // Each member gives one entry of the record, at the
                     // class its test sees, with the `to_s` the interpolation
                     // calls directly (`None`: the value's own), and the
@@ -11481,23 +11476,29 @@ impl Checker {
                         };
                         (class, found, found.or(to_s).or(object_to_s))
                     } else if let Type::Param(p) = &written {
-                        // (A type parameter no class test reads at a class,
-                        // unbounded or of several bounds: its `to_s` looked
-                        // up as the call `v.to_s` looks it up, on `Object`,
-                        // through `interp_to_s_on`, as
-                        // every member's; keyed as a call's table keys it,
-                        // `param_entry_class`, so that `entries_clash`'s
-                        // (ii) and (iii) see it, #1662. Last and `None`, it adds no test.)
+                        // (A type parameter: the `to_s` the call `v.to_s`
+                        // resolves, through its bounds' one lookup
+                        // (`World::lookup_param_instance`, plan
+                        // param-lookup, rule I, #1657), keyed as a call's
+                        // table keys it, `param_entry_class`, so that
+                        // `entries_clash`'s (ii) and (iii) see it, #1662;
+                        // called directly where the run time's lookup at
+                        // that class would not find it, as a class
+                        // member's. `"#{self}"` in a class body is one,
+                        // `Self`, #1852: as `self.to_s`, a private one
+                        // found.)
                         let object_id = self.world.builtin.object;
-                        let Some((to_s, found)) =
-                            self.interp_to_s_on(&object, object_id, true, false, e.span)
+                        let Some((to_s, _)) =
+                            self.interp_to_s_on(&written, object_id, true, on_self, e.span)
                         else {
                             continue;
                         };
-                        let Some(runs) = to_s else {
+                        let Some(runs) = to_s.or(object_to_s) else {
                             continue;
                         };
-                        (self.param_entry_class(*p, runs), found, Some(runs))
+                        let key = self.param_entry_class(*p, runs);
+                        let found = self.interp_found(to_s, key, false);
+                        (key, found, found.or(to_s).or(object_to_s))
                     } else {
                         if let Some(o) = object_to_s {
                             members.push((written.clone(), o));
@@ -17428,8 +17429,8 @@ impl Checker {
                 members.push(tm);
             }
         }
-        // One entry per class, a type parameter tested by its method's
-        // owner (#1746: a call's keys it at `param_entry_class`); two that
+        // One entry per class, a type parameter keyed as a call's table
+        // keys it (`param_entry_class`, #1746, #1657); two that
         // no class test chooses between (`entries_clash`, #1674: (i) one
         // class answered by two `!`, (ii) a module beside an unrelated
         // member or `Object`, (iii) `Class` beside a strict ancestor of
@@ -17443,10 +17444,12 @@ impl Checker {
             // a call's table reads it, #1691's review.)
             let read = self.world.class_object_reading(t).or(t);
             let t = &read;
-            let c = match self.world.test_class(t) {
-                Some(c) => c,
-                None if matches!(t, Type::Param(_)) => self.world.method(m).owner,
-                None => continue,
+            let c = match (t, self.world.test_class(t)) {
+                (_, Some(c)) => c,
+                // (Keyed as a call's table keys it, plan param-lookup,
+                // rule T.)
+                (Type::Param(p), None) => self.param_entry_class(*p, m),
+                (_, None) => continue,
             };
             let clash = entries
                 .iter()

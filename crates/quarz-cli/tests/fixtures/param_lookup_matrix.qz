@@ -9,20 +9,22 @@
 # Classes: `P[out T]` <- `Q[out T]` <- `R < Q[Int]`, `R` includes `M`
 # (which includes `M0`) and `N`. Each section has its own extensions, in
 # a module of its own, `using`-ed in the body of the method that calls.
-# Skipped here: the interpolation `"#{v}"` (rule I, pull request 2); a
-# `Self` bound (rule S, done by #1852: pull request 3's cells); a tuple or
+# Skipped here: a `Self` bound (rule S, done by #1852: pull request 3's cells); a tuple or
 # procedure bound (pull request 4); `Type[Foo]` and `Int?` bounds (pinned
 # as today, in type_bound_lookup.qz). The refused cells (R1, narrowed
 # 2026-12-16: two extensions' own methods whose owners the lookup's own
 # order leaves unordered, on a declared and a narrowed pair, `self` in a
 # module including both): quarz-types tests/check.rs
-# `a_parameters_lookup_reads_every_bound_in_one_order`. Not here yet
-# (#1876's review; pull request 2's matrix takes them with rule I): a
-# single module bound; a parameter narrowed twice; `B <: A` with one
-# bound; a generic class at two arguments through two bounds; the forms
-# `v[i]`, `!v` and a union `A | String`; an extension of a superclass or
-# of an included module; an extension beside an override in the value's
-# class.
+# `a_parameters_lookup_reads_every_bound_in_one_order`. Pull request
+# 2's cells, (p) to (u), take #1876's review's list: a single module
+# bound, a parameter narrowed twice, `B <: A` with one bound, the forms
+# `v[i]`, `!v` and a union `A | String`, an extension of a superclass or
+# of an included module, one beside an override in the value's class.
+# Still skipped: a generic class at two arguments through two bounds
+# (#1651's, pull request 1's (f), whose `to_s` is not at stake); the
+# union refused where the parameter's `to_s` is a module's extension's
+# (quarz-cli tests/diagnostics.rs,
+# `an_interpolation_runs_the_to_s_the_call_resolves_1657`).
 # Compiled by `--test build`.
 class P[out T]
   def initialize; end
@@ -261,3 +263,163 @@ def fo2[A <: N5 & M5](v: A) -> String
   v.foo5
 end
 puts "o #{fo1(R5.new)} #{fo1(RN5.new)} #{fo2(R5.new)} #{fo2(RN5.new)}"
+
+# Pull request 2 (rule I, #1657): an interpolation runs the `to_s` the
+# call `v.to_s` resolves, through the same lookup, keyed as a call's
+# table keys a parameter member (`param_entry_class`). Each cell prints
+# `v.to_s` and `"#{v}"`: equal in every row.
+# (p) A class bound, `Q[Int] & M` (the issue), `M` alone, `M & N`.
+def pa[A <: Q[Int]](v: A) -> String
+  using SA
+  "#{v.to_s}=#{v}"
+end
+def pb[A <: Q[Int] & M](v: A) -> String
+  using SA
+  "#{v.to_s}=#{v}"
+end
+def pc[A <: Q[Int] & M](v: A) -> String
+  using SC
+  "#{v.to_s}=#{v}"
+end
+def pd[A <: M](v: A) -> String
+  using SC
+  "#{v.to_s}=#{v}"
+end
+def pe[A <: M & N](v: A) -> String
+  using SD
+  "#{v.to_s}=#{v}"
+end
+puts "p #{pa(R.new)} #{pb(R.new)} #{pc(R.new)} #{pd(R.new)} #{pe(R.new)}"
+
+# (q) Chains: `B <: A` with `A` of one bound and of several.
+def qa[A <: Q[Int], B <: A](v: B) -> String
+  using SA
+  "#{v.to_s}=#{v}"
+end
+def qb[A <: Q[Int] & M, B <: A](v: B) -> String
+  using SC
+  "#{v.to_s}=#{v}"
+end
+puts "q #{qa[R, R](R.new)} #{qb[R, R](R.new)}"
+
+# (r) Narrowed: an unbounded `A` by a class (`R`, whose superclass `Q`
+# the extension extends), by a module, and twice (`M`, then `N`).
+def ra[A](v: A) -> String
+  using SA
+  if v.is_a?(R)
+    "#{v.to_s}=#{v}"
+  else
+    "no"
+  end
+end
+def rb[A <: Q[Int]](v: A) -> String
+  using SC
+  if v.is_a?(M)
+    "#{v.to_s}=#{v}"
+  else
+    "no"
+  end
+end
+def rc[A](v: A) -> String
+  using SD
+  if v.is_a?(M)
+    if v.is_a?(N)
+      "#{v.to_s}=#{v}"
+    else
+      "no"
+    end
+  else
+    "no"
+  end
+end
+puts "r #{ra(R.new)} #{rb(R.new)} #{rc(R.new)}"
+
+# (s) Where the extension is: of a bound's superclass (`P`), of a module
+# a bound includes (`M0`), and a conditional one, met (`Q[Int]`) and not
+# (`Q[Object]`: the value's own). (With `P`'s and `M0`'s both active,
+# `M0`'s would be found first: a module the class bound does not include
+# precedes it in every value's class, as in (l).)
+module SS
+  extension P[T]
+    def to_s -> String = "Ps"
+  end
+end
+module SS0
+  extension M0
+    def to_s -> String = "M0s"
+  end
+end
+module ST
+  extension Q[T <: Int]
+    def to_s -> String = "Qint"
+  end
+end
+def sa[A <: Q[Int] & M](v: A) -> String
+  using SS
+  "#{v.to_s}=#{v}"
+end
+def sb[A <: M](v: A) -> String
+  using SS0
+  "#{v.to_s}=#{v}"
+end
+def sc[A <: Q[Int] & M](v: A) -> String
+  using ST
+  "#{v.to_s}=#{v}"
+end
+def sd[A <: Q[Object] & M](v: A) -> String
+  using ST
+  "#{v.to_s}=#{v}"
+end
+puts "s #{sa(R.new)} #{sb(R.new)} #{sc(R.new)} #{sd(R.new)}"
+
+# (t) A value whose class overrides `to_s`: without an active extension,
+# its override (dispatched); with `Q`'s, the extension's (chosen
+# statically, never dispatched); not active (`SK`): its own.
+def ta[A <: Q[Int] & N](v: A) -> String = "#{v.to_s}=#{v}"
+def tb[A <: Q[Int] & N](v: A) -> String
+  using SA
+  "#{v.to_s}=#{v}"
+end
+def tc[A <: Q[Int] & N](v: A) -> String
+  using SK
+  "#{v.to_s}=#{v}"
+end
+puts "t #{ta(R2.new)} #{tb(R2.new)} #{tc(R2.new)}"
+
+# (u) Other forms on `Q[Int] & M`: `[v].map(&:to_s)`, `v&.to_s` on `A?`,
+# `v[i]`, `!v` with `M`'s extension; a union `A | String`, in a call and
+# an interpolation (the parameter keyed at the owner of its `to_s`, `Q`,
+# unrelated to `String`: no clash).
+module SU
+  extension M
+    def to_s -> String = "Mu"
+    def [](i: Int) -> String = "M#{i}"
+    def ! -> Bool = true
+  end
+end
+def ua[A <: Q[Int] & M](v: A, w: A?) -> String
+  using SU
+  "#{[v].map(&:to_s).join}=#{w&.to_s} #{v[2]} #{!v}"
+end
+def ub[A <: Q[Int] & M](v: A | String) -> String
+  using SA
+  "#{v.to_s}=#{v}"
+end
+puts "u #{ua(R.new, R.new)} #{ub(R.new)} #{ub[R]("s")}"
+
+# (v) `"#{self}"` in a class body, whose `self` is `Self` (#1852): as
+# `self.to_s`, an extension's private `to_s` found (#1929's review).
+class R6 < Q[Int]
+  include M
+  def initialize; end
+  def me -> String
+    using SV
+    "#{to_s}=#{self}"
+  end
+end
+module SV
+  extension R6
+    private def to_s -> String = "R6priv"
+  end
+end
+puts "v #{R6.new.me}"
