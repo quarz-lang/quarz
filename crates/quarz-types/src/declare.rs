@@ -1462,6 +1462,7 @@ impl<'ast> Declarer<'ast> {
             self.file = e.file;
             self.check_extension_static(e);
         }
+        self.check_extensions_elsewhere(&pending_ext);
         // (Last, and only where the pass is not refused already: the
         // checks above judge a new extension against the classes declared
         // before from its side, and one cause gets one error.)
@@ -1490,9 +1491,10 @@ impl<'ast> Declarer<'ast> {
     /// declared first, cached or not), so a one-file program never checks
     /// them again either: the safety net over the rows
     /// (`witness_net::errors`) judges a requirement an extension's include
-    /// leaves them, in the REPL as in a file, and an include pair a
-    /// program's extension makes on one of them is checked by neither, in
-    /// one file as here (#1914). A dependency cog's class is declared in the
+    /// leaves them, in the REPL as in a file, and an include pair an
+    /// application's extension makes on one of them is judged at that
+    /// extension, for every such extension of the program, an earlier
+    /// input's too (`check_extensions_elsewhere`, #1914). A dependency cog's class is declared in the
     /// application's pass, and checked there with the application's
     /// extensions (#1896's `Lib::C`); the REPL takes no cogs.
     ///
@@ -1515,7 +1517,7 @@ impl<'ast> Declarer<'ast> {
         let pass_files: Vec<u32> = targets.iter().map(|(_, f, _)| *f).collect();
         for c in 0..self.world.classes.len() as ClassId {
             let file = self.world.class(c).file;
-            if ids.contains(&c) || file == 0 || self.world.std_files.contains(&file) {
+            if ids.contains(&c) || self.world.declaring_unit(file) == DeclaringUnit::Std {
                 continue;
             }
             // The extension whose target is nearest the class in its row
@@ -2145,6 +2147,12 @@ impl<'ast> Declarer<'ast> {
                         // class's arguments for it: `Base[Int]`'s `T`.
                         // Checked for each conformance, not once per pair.)
                         let owner = self.world.method(i).owner;
+                        // (A pair judged at an application's extension of
+                        // another unit's class is said there, once, #1914:
+                        // the class side as the instance side.)
+                        if owner != target && self.judged_at_extension(target, owner, m).is_some() {
+                            continue;
+                        }
                         // (`in_target`: the target's own ancestry, this
                         // include's modules and every module this
                         // extension's includes bring, in the target's own
@@ -4042,9 +4050,28 @@ impl<'ast> Declarer<'ast> {
     /// methods for every instantiation or for none. A pair no include of
     /// the class brings, the class's own method against one a superclass
     /// brings (its own, or a module's it includes), is an error at that
-    /// method's declaration, by the same test (#990).
-    fn check_partial_includes(&mut self, id: ClassId) {
-        let pairs = self.world.partial_replacements(id);
+    /// method's declaration, by the same test (#990). `elsewhere`: only
+    /// the pairs an application's extension of another unit's class makes
+    /// (#1914, judged at that extension, `check_extensions_elsewhere`);
+    /// otherwise all but those, where `id` is another unit's.
+    fn check_partial_includes(&mut self, id: ClassId, elsewhere: bool) {
+        let other_unit = self.world.declaring_unit(self.world.class(id).file) != DeclaringUnit::App;
+        let conf = if other_unit {
+            self.world.conformances(id)
+        } else {
+            Vec::new()
+        };
+        let top = self.world.top_level_conformance_extensions();
+        let pairs: Vec<_> = (self.world.partial_replacements(id).into_iter())
+            .filter(|p| {
+                let judged = other_unit
+                    && match p.extension {
+                        Some(e) => self.elsewhere_in(e, &top),
+                        None => self.judged_by(&conf, &top, p.module, None).is_some(),
+                    };
+                judged == elsewhere
+            })
+            .collect();
         if pairs.is_empty() {
             return;
         }
@@ -4070,9 +4097,28 @@ impl<'ast> Declarer<'ast> {
                         .then(|| (ty.clone(), *span, *file))
                 })
             };
-            let site = match p.extension {
-                Some(e) => of_extension(&|x| x == e),
-                None => self
+            // (An application's extension of another unit's class: its own
+            // `include`, as `World::include_sites` keeps it, #1914.)
+            let judged_at = elsewhere
+                .then(|| {
+                    p.extension
+                        .or_else(|| self.judged_by(&conf, &top, p.module, None))
+                })
+                .flatten();
+            let site = match (judged_at, p.extension) {
+                (Some(e), _) => {
+                    (self.world.include_sites.iter()).find_map(|(at, m, span, file)| {
+                        (*at == IncludeSite::Extension(e) && brings(m)).then(|| {
+                            let args = (self.world.extensions[e as usize].includes.iter())
+                                .find(|t| matches!(t, Type::Class(k, _) if k == m))
+                                .cloned()
+                                .unwrap_or(Type::Class(*m, Vec::new()));
+                            (args, *span, *file)
+                        })
+                    })
+                }
+                (None, Some(e)) => of_extension(&|x| x == e),
+                (None, None) => self
                     .class_includes
                     .get(&id)
                     .and_then(|v| {
@@ -4715,6 +4761,12 @@ impl<'ast> Declarer<'ast> {
                         // module's class method is checked again where the
                         // module's requirements are, `check_implementation`:
                         // once.)
+                        // (A pair an application's extension of another
+                        // unit's class makes is judged at that extension,
+                        // #1914.)
+                        if x != id && self.judged_at_extension(id, x, o).is_some() {
+                            continue;
+                        }
                         let within = if x == id {
                             if m.singleton && !self.override_pairs.insert((mid, o)) {
                                 continue;
@@ -5204,6 +5256,254 @@ impl<'ast> Declarer<'ast> {
         );
     }
 
+    /// #1914 (decided 2026-12-18, option 2 narrowed): an application's
+    /// top-level unconditional extension of a class another unit declares
+    /// (the standard library's, a dependency cog's; `elsewhere_extension`),
+    /// which #1533's check skips (only the program's own classes are
+    /// checked there), is judged at the extension's `include`. Where this
+    /// pass declares one, its target and each class of another unit below
+    /// it are judged, for every such extension (an earlier REPL input's
+    /// too: the file's answer in either order): their include pairs
+    /// (`World::include_overrides_checked`, both sides) whose module only
+    /// such extensions make pairs over (`judged_by`) go through #1533's rule
+    /// (`check_module_over_superclass`, its `elsewhere` caller), and a pair
+    /// it does not refuse (a module method meeting an abstract
+    /// requirement) is type-checked there; the partial pairs on a generic
+    /// target, #602's (`check_partial_includes`), too. A scoped or conditional extension makes
+    /// no pair; a cog's makes none on another unit's class
+    /// (`top_level_conformance_extensions`).
+    fn check_extensions_elsewhere(&mut self, pending_ext: &[PendingExtension<'ast>]) {
+        let mine: Vec<ExtensionId> = (pending_ext.iter())
+            .map(|pe| pe.id)
+            .filter(|&e| self.elsewhere_extension(e))
+            .collect();
+        if mine.is_empty() {
+            return;
+        }
+        // (A pair, or a #602 partial pair, needs two methods of one name
+        // with this pass's extension on one side: a module it brings (or
+        // that module's ancestor) and a method of another class or module
+        // (the class's own, an earlier extension's module, an abstract
+        // one, whose pair is type-checked), in a class at or below the
+        // extension's target. Only the classes whose row holds such a
+        // method, for some extension, are walked: `extension Object;
+        // include M` walks the classes with a method named as one of
+        // `M`'s, not every class. The filter skips no pair nor partial
+        // pair: a class's own method counts, decided on #1914,
+        // 2026-12-18.)
+        let mut classes: Vec<ClassId> = Vec::new();
+        for &e in &mine {
+            let info = &self.world.extensions[e as usize];
+            let (target, eunit) = (info.target, self.world.declaring_unit(info.file));
+            let mut brought: HashSet<ClassId> = HashSet::default();
+            for t in &info.includes {
+                if let Type::Class(m, _) = t {
+                    brought.insert(*m);
+                    brought.extend(self.world.ancestor_ids(*m));
+                }
+            }
+            let names: HashSet<(String, bool)> = (brought.iter())
+                .flat_map(|&m| {
+                    let c = self.world.class(m);
+                    (c.methods.keys().map(|n| (n.clone(), false)))
+                        .chain(c.singleton_methods.keys().map(|n| (n.clone(), true)))
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            // (A module this extension brings is another definer too when
+            // it is inherited without it, `inherited_at`: a redundant
+            // include on the target.)
+            let defines: HashSet<ClassId> = (self.world.classes.iter())
+                .filter(|c| !brought.contains(&c.id) || self.inherited_at(e, c.id))
+                .filter(|c| {
+                    let world = &self.world;
+                    let own =
+                        |ids: &Vec<MethodId>| ids.iter().any(|&m| world.method(m).owner == c.id);
+                    (c.methods.iter())
+                        .any(|(n, ids)| names.contains(&(n.clone(), false)) && own(ids))
+                        || (c.singleton_methods.iter())
+                            .any(|(n, ids)| names.contains(&(n.clone(), true)) && own(ids))
+                })
+                .map(|c| c.id)
+                .collect();
+            if defines.is_empty() {
+                continue;
+            }
+            for c in 0..self.world.classes.len() as ClassId {
+                if classes.contains(&c) {
+                    continue;
+                }
+                let unit = self.world.declaring_unit(self.world.class(c).file);
+                if !(c == target || (unit != eunit && self.world.ancestor_ids(c).contains(&target)))
+                {
+                    continue;
+                }
+                // (The run-time row: the modules extensions bring are in
+                // it, `World::shipped_row`.)
+                let row = self.world.shipped_row(c);
+                if row.iter().any(|a| defines.contains(a)) {
+                    classes.push(c);
+                }
+            }
+        }
+        classes.sort_unstable();
+        let top = self.world.top_level_conformance_extensions();
+        for c in classes {
+            let conf = self.world.conformances(c);
+            for side in [Side::Instance, Side::Class] {
+                for io in self.world.include_overrides_checked(c, side) {
+                    let (o, by) = (io.overridden, io.by);
+                    let owner = self.world.method(o).owner;
+                    let Some(e) = self.judged_by(&conf, &top, io.module, Some(owner)) else {
+                        continue;
+                    };
+                    if self.world.method(by).is_abstract {
+                        continue;
+                    }
+                    // (A pair another check refused already, an application's
+                    // subclass's, is not said again.)
+                    if self.check_module_over_superclass(c, by, o, io.module, Some(e))
+                        || self.refused_pairs.contains(&(by, o))
+                        || self.override_pairs.contains(&(by, o))
+                        || !self.frame_checked.insert((c, by, o))
+                    {
+                        continue;
+                    }
+                    self.check_pair_at_extension(c, io, e);
+                }
+            }
+            self.check_partial_includes(c, true);
+        }
+    }
+
+    /// Whether extension `e` is the application's top-level unconditional
+    /// extension of a class another unit declares (#1914): one whose
+    /// include pairs are judged at it (`check_extensions_elsewhere`).
+    fn elsewhere_extension(&self, e: ExtensionId) -> bool {
+        self.elsewhere_in(e, &self.world.top_level_conformance_extensions())
+    }
+
+    /// `elsewhere_extension`, with `top` the top-level conformance
+    /// extensions (`World::top_level_conformance_extensions`).
+    fn elsewhere_in(&self, e: ExtensionId, top: &[ExtensionId]) -> bool {
+        let info = &self.world.extensions[e as usize];
+        let unit = self.world.declaring_unit(info.file);
+        unit == DeclaringUnit::App
+            && self
+                .world
+                .declaring_unit(self.world.class(info.target).file)
+                != unit
+            && top.contains(&e)
+    }
+
+    /// The application's extension a pair over `module`'s method (and, for
+    /// a pair, over a method of `owner`) is judged at, in a class whose
+    /// conformances are `conf` (#1914), if any. Of the sources that make
+    /// pairs over `module` (`pair_makers`), every one must be such an
+    /// extension (`elsewhere_in`): one the class's own include or another
+    /// unit's extension makes is that unit's doing (#1922's round one,
+    /// B1); the first is said, whatever the order of the declarations.
+    /// Only the replacing module's bringers decide (decided on #1914,
+    /// 2026-12-18): of the replaced method, `owner`'s, only whether it is
+    /// inherited is asked (`inherited_at`), whoever else brings it (a
+    /// redundant include on the target too); a pair over a method that
+    /// is not inherited is the witness net's, as on main (#683).
+    fn judged_by(
+        &self,
+        conf: &[Conformance],
+        top: &[ExtensionId],
+        module: ClassId,
+        owner: Option<ClassId>,
+    ) -> Option<ExtensionId> {
+        let makers = pair_makers(conf, top, module);
+        if !makers
+            .iter()
+            .all(|m| m.is_some_and(|e| self.elsewhere_in(e, top)))
+        {
+            return None;
+        }
+        let e = (*makers.first()?)?;
+        owner.is_none_or(|k| self.inherited_at(e, k)).then_some(e)
+    }
+
+    /// Whether the methods of class or module `k` are inherited at
+    /// extension `e`'s target (decided on #1914, 2026-12-18): present in
+    /// its row without `e`, i.e. a class, a module of the target's own
+    /// ancestry (its includes), or one in the run-time row of its
+    /// superclass (`World::shipped_row`: a superclass's extension's
+    /// modules too). A module only extensions of the target itself bring
+    /// is not.
+    fn inherited_at(&self, e: ExtensionId, k: ClassId) -> bool {
+        let target = self.world.extensions[e as usize].target;
+        self.world.class(k).kind != ClassKind::Module
+            || self.world.ancestor_ids(target).contains(&k)
+            || matches!(&self.world.class(target).superclass,
+                Some(Type::Class(s, _)) if self.world.shipped_row(*s).contains(&k))
+    }
+
+    /// The extension a pair of class `c` (`module`'s method over `o`) is
+    /// judged at, `c` being another unit's (#1914, `judged_by`). Such a pair is not checked in `c`'s own
+    /// pass, which runs too where the prelude or the cog is checked with
+    /// the program: one error, at the `include` the user wrote.
+    fn judged_at_extension(&self, c: ClassId, module: ClassId, o: MethodId) -> Option<ExtensionId> {
+        if self.world.declaring_unit(self.world.class(c).file) == DeclaringUnit::App {
+            return None;
+        }
+        let conf = self.world.conformances(c);
+        let top = self.world.top_level_conformance_extensions();
+        self.judged_by(&conf, &top, module, Some(self.world.method(o).owner))
+    }
+
+    /// The type check of include pair `io` of class `c`, which another
+    /// unit declares, made by the application's extension `e`: said at
+    /// `e`'s `include` that brings the module (#1914), not in the class's
+    /// file.
+    fn check_pair_at_extension(&mut self, c: ClassId, io: IncludeOverride, e: ExtensionId) {
+        let (o, by) = (io.overridden, io.by);
+        let brings =
+            |w: &World, m: ClassId| m == io.module || w.ancestor_ids(m).contains(&io.module);
+        let Some((span, file)) = (self.world.include_sites.iter())
+            .find(|(at, m, ..)| *at == IncludeSite::Extension(e) && brings(&self.world, *m))
+            .map(|(_, _, span, file)| (*span, *file))
+        else {
+            panic!(
+                "internal error: an extension of `{}` makes a pair of `{}` through no `include` written for it (#1914)",
+                self.world.class(c).name,
+                self.world.method(by).name
+            );
+        };
+        let own_args: Vec<Type> = (self.world.class(c).type_params.iter())
+            .map(|p| Type::Param(p.id))
+            .collect();
+        let own = Type::Class(c, own_args);
+        let mut subst = io.overridden_subst;
+        subst.insert(SELF_PARAM, own.clone());
+        let mut mine_subst = io.by_subst;
+        mine_subst.insert(SELF_PARAM, own);
+        let within = Some(self.world.class(c).name.clone());
+        let saved = (
+            self.file,
+            self.override_span,
+            self.override_span_always,
+            self.override_named,
+        );
+        self.file = file;
+        self.override_span = Some(span);
+        self.override_span_always = true;
+        self.override_named = true;
+        let ok = self.check_override_pair(by, o, &subst, &mine_subst, within);
+        (
+            self.file,
+            self.override_span,
+            self.override_span_always,
+            self.override_named,
+        ) = saved;
+        if !ok {
+            self.override_pairs.insert((by, o));
+            self.refused_pairs.insert((by, o));
+        }
+    }
+
     /// `check_override_pair` for the overrides class `id`'s includes make
     /// (`World::include_overrides_of`), each checked once in `id`'s frame:
     /// a pair checked for another class does not stand for this one's
@@ -5232,23 +5532,31 @@ impl<'ast> Declarer<'ast> {
     /// is not checked again against the program's extensions, by its
     /// file's group (`World::file_groups`), wherever the check runs (with
     /// the prelude's precompiled state or without).
+    ///
+    /// `elsewhere`: the application's top-level unconditional extension
+    /// whose include brings the module to a class another unit declares
+    /// (the standard library's, a dependency cog's), judged at that
+    /// extension's `include` (#1914, decided 2026-12-18): the same rule,
+    /// one error per extension, module method and replaced method, and
+    /// none of the class's own file. Whether an error was given.
     fn check_module_over_superclass(
         &mut self,
         id: ClassId,
         by: MethodId,
         o: MethodId,
         module: ClassId,
-    ) {
+        elsewhere: Option<ExtensionId>,
+    ) -> bool {
         let file = self.world.class(id).file;
-        if file == 0
-            || self.world.std_files.contains(&file)
-            || !matches!(
-                self.world.file_groups.get(&file),
-                None | Some(UnitGroup::App)
-            )
-        {
-            return;
+        if elsewhere.is_none() && self.world.declaring_unit(file) != DeclaringUnit::App {
+            return false;
         }
+        // (One error per extension, module method and replaced method,
+        // whichever class below the target shows it.)
+        let said = match elsewhere {
+            Some(e) => (self.world.extensions[e as usize].target, by, o),
+            None => (id, by, o),
+        };
         let om = self.world.method(o);
         let owner = om.owner;
         // (The replaced method's owner among the superclass's: a class of
@@ -5267,9 +5575,9 @@ impl<'ast> Declarer<'ast> {
         if om.is_abstract
             || owner == self.world.builtin.object
             || !of_superclass
-            || self.world.module_over_said.contains(&(id, by, o))
+            || self.world.module_over_said.contains(&said)
         {
-            return;
+            return false;
         }
         // (A class between that re-abstracts the method, `abstract override
         // def`, hides the body, #687 option 1: the module meets that
@@ -5293,7 +5601,7 @@ impl<'ast> Declarer<'ast> {
             })
         });
         if reabstracted {
-            return;
+            return false;
         }
         // The `include` that brings the module, as written
         // (`World::include_sites`, kept for a check after a `static`
@@ -5302,9 +5610,13 @@ impl<'ast> Declarer<'ast> {
         // `overriding_modules`). A pair with neither is an internal error.
         let brings = |w: &World, m: ClassId| m == module || w.ancestor_ids(m).contains(&module);
         let exts = self.world.top_level_conformance_extensions();
-        let site = |w: &World, at: IncludeSite| match at {
-            IncludeSite::Class(c) => c == id,
-            IncludeSite::Extension(e) => w.extensions[e as usize].target == id && exts.contains(&e),
+        let site = |w: &World, at: IncludeSite| match (at, elsewhere) {
+            (IncludeSite::Extension(e), Some(x)) => e == x,
+            (_, Some(_)) => false,
+            (IncludeSite::Class(c), None) => c == id,
+            (IncludeSite::Extension(e), None) => {
+                w.extensions[e as usize].target == id && exts.contains(&e)
+            }
         };
         let own = (self.world.include_sites.iter())
             .filter(|(at, m, ..)| site(&self.world, *at) && brings(&self.world, *m))
@@ -5318,7 +5630,7 @@ impl<'ast> Declarer<'ast> {
                 self.world.class(module).name
             );
         };
-        self.world.module_over_said.insert((id, by, o));
+        self.world.module_over_said.insert(said);
         let (bm, om) = (self.world.method(by), self.world.method(o));
         let sep = if bm.singleton { "." } else { "#" };
         let wname = self.world.class(written).name.clone();
@@ -5327,32 +5639,54 @@ impl<'ast> Declarer<'ast> {
         } else {
             format!(" (through `{wname}`)")
         };
-        let text = format!(
-            "`include {wname}` makes `{}{sep}{}`{through} replace `{}{sep}{}`, which has a body: a module's method does not replace a superclass's; define `{}` in `{}` (it may call `super`), or rename it (#1533)",
-            self.world.class(bm.owner).name,
-            bm.name,
-            self.world.class(om.owner).name,
-            om.name,
-            bm.name,
-            self.world.class(id).name,
-        );
+        let text = if elsewhere.is_some() {
+            let whose = match self.world.declaring_unit(self.world.class(id).file) {
+                DeclaringUnit::Cog(i) => match self.world.cogs.get(i as usize) {
+                    Some(c) => format!("of the cog `{}`", c.name),
+                    None => "of a dependency cog".to_string(),
+                },
+                _ => "of the standard library".to_string(),
+            };
+            format!(
+                "`include {wname}` makes `{}{sep}{}`{through} replace `{}{sep}{}`, which has a body, in `{}`, a class {whose}: an extension does not replace a method of a class declared elsewhere; rename it, or define a function taking the value",
+                self.world.class(bm.owner).name,
+                bm.name,
+                self.world.class(om.owner).name,
+                om.name,
+                self.world.class(id).name,
+            )
+        } else {
+            format!(
+                "`include {wname}` makes `{}{sep}{}`{through} replace `{}{sep}{}`, which has a body: a module's method does not replace a superclass's; define `{}` in `{}` (it may call `super`), or rename it (#1533)",
+                self.world.class(bm.owner).name,
+                bm.name,
+                self.world.class(om.owner).name,
+                om.name,
+                bm.name,
+                self.world.class(id).name,
+            )
+        };
         // (Until the statements ran, the error waits: one may generate the
         // class's own method, which takes the pair away; the flush asks
         // the include pairs again, `World::module_over_errors`.)
         if self.world.defer_override_words {
             let error = quarz_syntax::Diagnostic::error(text, span);
             self.world.module_over_errors.push((id, by, o, file, error));
-            return;
+            return true;
         }
         let saved = std::mem::replace(&mut self.file, file);
         self.error(text, span);
         self.file = saved;
+        true
     }
 
     /// One include pair of class `id`, in its frame.
     fn check_include_pair(&mut self, id: ClassId, io: IncludeOverride) {
         let (o, by) = (io.overridden, io.by);
-        self.check_module_over_superclass(id, by, o, io.module);
+        self.check_module_over_superclass(id, by, o, io.module, None);
+        if self.judged_at_extension(id, io.module, o).is_some() {
+            return;
+        }
         if self.refused_pairs.contains(&(by, o)) || !self.frame_checked.insert((id, by, o)) {
             return;
         }
@@ -5400,6 +5734,9 @@ impl<'ast> Declarer<'ast> {
         within: Option<String>,
     ) -> bool {
         let conf = self.world.conformances(id);
+        // (Only where the error is said: the first extension that brings
+        // `k`, a scoped one too, as on main; who judges the pair is
+        // `judged_by`'s, #1922's round three.)
         let made_by = |k: ClassId| {
             conf.iter()
                 .find(|(_, x, _)| *x == k)
@@ -5450,8 +5787,10 @@ impl<'ast> Declarer<'ast> {
         let own = Type::Class(id, own_args);
         for eo in self.world.include_overrides_checked(id, Side::Class) {
             let (o, by) = (eo.overridden, eo.by);
-            self.check_module_over_superclass(id, by, o, eo.module);
-            if self.override_pairs.contains(&(by, o)) {
+            self.check_module_over_superclass(id, by, o, eo.module, None);
+            if self.override_pairs.contains(&(by, o))
+                || self.judged_at_extension(id, eo.module, o).is_some()
+            {
                 continue;
             }
             // (`Self` as in `check_class_side_overrides`.)
@@ -6872,7 +7211,7 @@ impl<'ast> Declarer<'ast> {
             self.check_self_through_ancestors(id);
             self.check_quoted_overrides(id);
             self.check_override_returns(id);
-            self.check_partial_includes(id);
+            self.check_partial_includes(id, false);
             self.check_include_overrides(id);
             self.check_class_include_overrides(id);
             self.check_class_side_overrides(id);
@@ -7622,7 +7961,7 @@ impl<'ast> Declarer<'ast> {
         self.check_self_through_ancestors(id);
         self.check_quoted_overrides(id);
         self.check_override_returns(id);
-        self.check_partial_includes(id);
+        self.check_partial_includes(id, false);
         self.check_include_overrides(id);
         self.check_class_include_overrides(id);
         self.check_class_side_overrides(id);
@@ -10827,6 +11166,25 @@ fn dispatch_pair_sites(
         out.push((i, d, sites));
     }
     out
+}
+
+/// The sources that make include pairs over module `k` in a class whose
+/// conformances are `conf` (`World::conformances`), in their order: `None`
+/// for the class's own include (or a superclass's), `Some(e)` for one of
+/// `top`, the top-level unconditional extensions
+/// (`World::top_level_conformance_extensions`). A scoped or conditional
+/// extension, or a cog's of a class it does not enclose, brings the module
+/// without making a pair, and is not one (#1914). The one reading of
+/// `conformances` for who makes a pair (`check_override_pair_made`,
+/// `Declarer::judged_by`).
+fn pair_makers(conf: &[Conformance], top: &[ExtensionId], k: ClassId) -> Vec<Option<ExtensionId>> {
+    (conf.iter())
+        .filter(|(_, x, _)| *x == k)
+        .filter_map(|(src, _, _)| match src {
+            None => Some(None),
+            Some((e, _)) => top.contains(e).then_some(Some(*e)),
+        })
+        .collect()
 }
 
 #[cfg(test)]

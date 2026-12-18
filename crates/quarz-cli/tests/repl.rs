@@ -923,6 +923,76 @@ fn a_later_inputs_extension_checks_an_earlier_classs_include_pairs_1902() {
     );
 }
 
+/// #1914: an input's extension of a standard-library class whose include
+/// would make a module's method replace an inherited one with a body is
+/// refused and rolled back, whether the class was used before or after:
+/// the session goes on with the inherited method.
+#[test]
+fn an_inputs_extension_of_a_std_class_replaces_no_body_1914() {
+    let want = "`include M` makes `M#message` replace `Exception#message`, which has a body, in `ArgumentError`, a class of the standard library";
+    for inputs in [
+        [
+            "module M; def message -> Int = 42; end",
+            "ArgumentError.new(\"x\").message",
+            "extension ArgumentError; include M; end",
+            "ArgumentError.new(\"y\").message",
+        ],
+        [
+            "module M; def message -> Int = 42; end",
+            "extension ArgumentError; include M; end",
+            "ArgumentError.new(\"x\").message",
+            "ArgumentError.new(\"y\").message",
+        ],
+    ] {
+        let (out, _) = values(&inputs);
+        let at = inputs
+            .iter()
+            .position(|i| i.starts_with("extension"))
+            .unwrap();
+        assert!(
+            out[at].starts_with("error: ") && out[at].contains(want),
+            "{out:?}"
+        );
+        assert_eq!(out[3], "=> \"y\"", "{out:?}");
+    }
+    // A later input's extension of a superclass brings the method an
+    // earlier one's module replaces: refused as in one file, in either
+    // order.
+    let want = "`include M` makes `M#foo` replace `K#foo`, which has a body, in `StandardError`";
+    let m = [
+        "module M; def foo -> String = \"M\"; end",
+        "extension StandardError; include M; end",
+    ];
+    let k = [
+        "module K; def foo -> String = \"K\"; end",
+        "extension Exception; include K; end",
+    ];
+    for inputs in [[m[0], m[1], k[0], k[1]], [k[0], k[1], m[0], m[1]]] {
+        let (out, _) = values(&inputs);
+        assert!(
+            out[3].starts_with("error: ") && out[3].contains(want),
+            "{out:?}"
+        );
+    }
+    // Where the include is an earlier input's, the error shows it in a
+    // note, with that input's text (#1913's mapping).
+    let mut repl = Repl::new(Box::new(Shared(Arc::new(Mutex::new(Vec::new()))))).unwrap();
+    for line in [m[0], m[1], k[0]] {
+        assert!(
+            !matches!(repl.feed_line(line), Outcome::Errors(_)),
+            "{line}"
+        );
+    }
+    let Outcome::Errors(errs) = repl.feed_line(k[1]) else {
+        panic!("not refused: {}", k[1]);
+    };
+    let all = errs.join("");
+    assert!(
+        all.contains("note: here, in an earlier input\n  extension StandardError; include M; end"),
+        "{all}"
+    );
+}
+
 /// A word over nothing entered at the prompt is refused, and one over a
 /// method the input's statement generates is accepted (#1257: an input
 /// flushes the kept "replaces nothing" errors after its statements ran).

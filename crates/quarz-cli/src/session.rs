@@ -8,7 +8,7 @@ use std::rc::Rc;
 use quarz_ir::Unit;
 use quarz_lower::{Lowerer, UnitInput};
 use quarz_syntax::ast::ExprKind;
-use quarz_syntax::{parse_repl, Diagnostic, SourceFile, Span};
+use quarz_syntax::{parse_repl, Diagnostic, Note, SourceFile, Span};
 use quarz_types::{CheckedUnit, FileDiagnostic, Session, PRELUDE_SOURCE};
 
 use crate::static_run::Runner;
@@ -472,7 +472,21 @@ impl Repl {
                 }
                 // (The diagnostic itself stays on the input it refuses: one
                 // about an earlier input's declaration is shown at this
-                // input's start, #552's test.)
+                // input's start, #552's test. Its own place, in an earlier
+                // input, is a note there, with that input's text: the
+                // `include` an extension of a class declared elsewhere is
+                // judged at, #1914.)
+                let at = place(*index, d.span);
+                if at != *index {
+                    d.notes.insert(
+                        0,
+                        Note {
+                            message: "here, in an earlier input".to_string(),
+                            file: at,
+                            span: d.span,
+                        },
+                    );
+                }
                 d.render_with(file_at(*index).unwrap_or(input), &file_at)
             })
             .collect()

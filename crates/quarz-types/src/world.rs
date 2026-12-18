@@ -475,6 +475,17 @@ pub enum TupleReading {
     AsArray(Type),
 }
 
+/// The unit that declares a file (`World::declaring_unit`): the
+/// standard library (the prelude and its modules), the application (a
+/// script and the files it requires, the REPL's inputs), or one
+/// dependency cog, by index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DeclaringUnit {
+    Std,
+    App,
+    Cog(u32),
+}
+
 /// The files a file belongs with (`World::file_groups`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum UnitGroup {
@@ -1485,6 +1496,24 @@ impl World {
             .get(cog as usize)
             .filter(|c| c.native)
             .map(|_| cog)
+    }
+
+    /// The unit that declares file `file` (`DeclaringUnit`): the one
+    /// function that tells them apart. File 0 (the prelude, and the root
+    /// modules made for cogs) and the standard library's files are `Std`;
+    /// a file of no group (the REPL's, a script's) or of the application's
+    /// is `App`; a cog's file is that cog's. #1533's check judges only the
+    /// application's classes by it, and an application's extension of
+    /// another unit's class is judged at the extension (#1914).
+    pub fn declaring_unit(&self, file: u32) -> DeclaringUnit {
+        if file == 0 || self.std_files.contains(&file) {
+            return DeclaringUnit::Std;
+        }
+        match self.file_groups.get(&file) {
+            None | Some(UnitGroup::App) => DeclaringUnit::App,
+            Some(UnitGroup::Cog(i)) => DeclaringUnit::Cog(*i),
+            Some(UnitGroup::Std(_)) => DeclaringUnit::Std,
+        }
     }
 
     pub fn new() -> World {
