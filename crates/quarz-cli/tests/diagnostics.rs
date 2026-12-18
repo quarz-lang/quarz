@@ -5576,7 +5576,8 @@ fn a_std_classs_own_include_is_not_checked_against_an_extension_of_object() {
 /// refused at the include, one error: the issue's program (mistyped too:
 /// the one error), through a module the included one includes, a
 /// replaced method of `Exception`'s own (`==`), a target above the
-/// application's own subclass. Accepted as on main: a new name, `Object`'s
+/// application's own subclass, a generic target's partial pair (#602), a
+/// module an extension of a superclass brings. Accepted as on main: a new name, `Object`'s
 /// `===` with `override`, the class side over `Type#name` with `override`
 /// (as #1533 has it for a program's class), a scoped extension, the
 /// class's own method below the module (no pair). Run: fixture
@@ -5592,6 +5593,12 @@ fn an_extension_of_a_class_declared_elsewhere_replaces_no_body_1914() {
         ("module M\n  def message -> String = \"M\"\nend\nextension StandardError\n  include M\nend\nclass MyErr < StandardError\nend\nputs MyErr.new(\"x\").message\n", "5:11", refused("StandardError", "M#message", "Exception#message")),
         ("module N\n  def full_message -> String = \"N\"\nend\nmodule M\n  include N\nend\nextension StandardError\n  include M\nend\n", "8:11", "`include M` makes `N#full_message` (through `M`) replace `Exception#full_message`, which has a body, in `StandardError`, a class of the standard library".to_string()),
         ("module M\n  override def ==(o: Object) -> Bool = true\nend\nextension StandardError\n  include M\nend\n", "5:11", refused("StandardError", "M#==", "Exception#==")),
+        // (A generic target: #602's partial pair, as with the prelude's
+        // precompiled state, tests/cogs.rs.)
+        ("module M\n  def unwrap_or(d: Int) -> Int = d + 99\nend\nextension Result::Ok[T, E]\n  include M\nend\n", "5:11", "`include M` makes `M#unwrap_or(d: Int) -> Int` replace `Result#unwrap_or(default: T) -> T` only for some type arguments of `Result::Ok`".to_string()),
+        // (Over a module an extension of a superclass brings: an inherited
+        // body.)
+        ("module M; def foo -> String = \"M\"; end\nextension StandardError; include M; end\nmodule K; def foo -> String = \"K\"; end\nextension Exception; include K; end\n", "2:34", refused("StandardError", "M#foo", "K#foo")),
     ] {
         let out = common::diagnostics(src).join("\n");
         let want = format!("{at}: error: {want}");

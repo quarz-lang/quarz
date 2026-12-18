@@ -1477,7 +1477,7 @@ fn an_extension_of_a_cogs_class_replaces_no_body_1914() {
     );
     w.write(
         "dep/src/dep.qz",
-        "class Base\n  def initialize; end\n  def m -> String = \"Base\"\nend\nclass C < Base\nend\nclass C2\n  def initialize; end\nend\nclass D2 < C2\n  def m -> String = \"D2\"\nend\nabstract class AB\n  abstract def m -> String\nend\nabstract class AC < AB\nend\n",
+        "class Base\n  def initialize; end\n  def m -> String = \"Base\"\nend\nclass C < Base\nend\nclass C2\n  def initialize; end\nend\nclass D2 < C2\n  def m -> String = \"D2\"\nend\nabstract class AB\n  abstract def m -> String\nend\nabstract class AC < AB\nend\nmodule LN\n  def m -> String = \"LN\"\nend\nclass C3 < Base\n  include LN\nend\npublic def use(b: Base) -> String = b.m\n",
     );
     w.commit("dep", Some("v0.1.0"));
     let deps = format!("Dep = {{ git = \"{}\", tag = \"v0.1.0\" }}\n", w.url("dep"));
@@ -1497,6 +1497,9 @@ fn an_extension_of_a_cogs_class_replaces_no_body_1914() {
         ("module M\n  def other -> String = \"M\"\nend\nextension Dep::C\n  include M\nend\nputs Dep::C.new.other, Dep::C.new.m\n", "M\nBase\n"),
         ("module M\n  def m -> String = \"M\"\nend\nextension Dep::C2\n  include M\nend\nputs Dep::D2.new.m, Dep::C2.new.m\n", "D2\nM\n"),
         ("module M\n  def m -> String = \"M\"\nend\nextension Dep::AC\n  include M\nend\nclass X < Dep::AC\n  def initialize; end\nend\nputs X.new.m\n", "M\n"),
+        // (The cog's own include brings the module the extension's brings
+        // again: the cog's pair, not the extension's.)
+        ("module M\n  include Dep::LN\n  def other -> Int = 1\nend\nextension Dep::C3\n  include M\nend\nputs Dep.use(Dep::C3.new), Dep::C3.new.other\n", "LN\n1\n"),
     ] {
         w.app(&deps, main);
         assert_eq!(w.ok("app", &["run"]), want, "{main}");
@@ -1505,6 +1508,18 @@ fn an_extension_of_a_cogs_class_replaces_no_body_1914() {
         let out = Command::new(&exe).env("QUARZ_THREADS", "1").output().unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout), want, "{main} (build)");
     }
+    // A standard-library class, with the prelude's precompiled state (an
+    // application's check): a generic target's partial pair (#602), and
+    // the extension in a second file of the application.
+    w.app(&deps, "module M\n  def unwrap_or(d: Int) -> Int = d + 99\nend\nextension Result::Ok[T, E]\n  include M\nend\nputs 0\n");
+    let err = w.fails("app", &["check"]);
+    assert!(err.contains("main.qz:5:11: error: `include M` makes `M#unwrap_or(d: Int) -> Int` replace `Result#unwrap_or(default: T) -> T` only for some type arguments of `Result::Ok`"), "{err}");
+    assert_eq!(err.matches(": error:").count(), 1, "{err}");
+    w.write("app/src/ext.qz", "module M\n  def message -> String = \"M\"\nend\nextension StandardError\n  include M\nend\n");
+    w.app(&deps, "puts ArgumentError.new(\"x\").message\n");
+    let err = w.fails("app", &["check"]);
+    assert!(err.contains("ext.qz:5:11: error: `include M` makes `M#message` replace `Exception#message`, which has a body, in `StandardError`, a class of the standard library"), "{err}");
+    assert_eq!(err.matches(": error:").count(), 1, "{err}");
 }
 
 #[test]

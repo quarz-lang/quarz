@@ -955,6 +955,25 @@ fn an_inputs_extension_of_a_std_class_replaces_no_body_1914() {
         );
         assert_eq!(out[3], "=> \"y\"", "{out:?}");
     }
+    // A later input's extension of a superclass brings the method an
+    // earlier one's module replaces: refused as in one file, in either
+    // order.
+    let want = "`include M` makes `M#foo` replace `K#foo`, which has a body, in `StandardError`";
+    let m = [
+        "module M; def foo -> String = \"M\"; end",
+        "extension StandardError; include M; end",
+    ];
+    let k = [
+        "module K; def foo -> String = \"K\"; end",
+        "extension Exception; include K; end",
+    ];
+    for inputs in [[m[0], m[1], k[0], k[1]], [k[0], k[1], m[0], m[1]]] {
+        let (out, _) = values(&inputs);
+        assert!(
+            out[3].starts_with("error: ") && out[3].contains(want),
+            "{out:?}"
+        );
+    }
 }
 
 /// A word over nothing entered at the prompt is refused, and one over a
