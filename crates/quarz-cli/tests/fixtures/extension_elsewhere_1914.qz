@@ -1,0 +1,56 @@
+# #1914 (decided 2026-12-18, option 2 narrowed): what the application's
+# extension of a standard-library class may include and what runs, the
+# refused cells being tests/diagnostics.rs
+# `an_extension_of_a_class_declared_elsewhere_replaces_no_body_1914`
+# (a cog's class: tests/cogs.rs
+# `an_extension_of_a_cogs_class_replaces_no_body_1914`). Accepted, each
+# with what runs derived from the rule (main's order and pairs): a module
+# method of a new name, reached from a class below the target too;
+# `Object`'s `===` replaced with `override` (#1533's (b-3)); the class
+# side over `Type#name` with `override`, as for a program's class; a
+# module method below the class's own (`Exception#message` stands); a
+# scoped extension's module where it is used (no pair; its method is
+# found statically there). Skipped: a conditional extension (no pair; an
+# `include` with bounds is not supported, #1899), a generic target (#602's
+# partial pairs), a second file.
+module Loud
+  def shout -> String = "loud"
+end
+extension StandardError
+  include Loud
+end
+module Eq3
+  override def ===(o: Object) -> Bool = true
+end
+extension StandardError
+  include Eq3
+end
+module Named
+  override def self.name -> String = "Named"
+end
+extension IndexError
+  include Named
+end
+module Msg
+  def message -> String = "Msg"
+end
+extension Exception
+  include Msg
+end
+module Sc
+  module Hi
+    def hi -> String = "hi"
+  end
+  extension KeyError
+    include Hi
+  end
+  def self.go -> String = KeyError.new("k").hi
+end
+class MyErr < StandardError
+end
+puts ArgumentError.new("a").shout
+puts MyErr.new("b").shout
+puts ArgumentError.new("a") === 3
+puts IndexError.name
+puts ArgumentError.new("c").message
+puts Sc.go

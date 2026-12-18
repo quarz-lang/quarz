@@ -923,6 +923,40 @@ fn a_later_inputs_extension_checks_an_earlier_classs_include_pairs_1902() {
     );
 }
 
+/// #1914: an input's extension of a standard-library class whose include
+/// would make a module's method replace an inherited one with a body is
+/// refused and rolled back, whether the class was used before or after:
+/// the session goes on with the inherited method.
+#[test]
+fn an_inputs_extension_of_a_std_class_replaces_no_body_1914() {
+    let want = "`include M` makes `M#message` replace `Exception#message`, which has a body, in `ArgumentError`, a class of the standard library";
+    for inputs in [
+        [
+            "module M; def message -> Int = 42; end",
+            "ArgumentError.new(\"x\").message",
+            "extension ArgumentError; include M; end",
+            "ArgumentError.new(\"y\").message",
+        ],
+        [
+            "module M; def message -> Int = 42; end",
+            "extension ArgumentError; include M; end",
+            "ArgumentError.new(\"x\").message",
+            "ArgumentError.new(\"y\").message",
+        ],
+    ] {
+        let (out, _) = values(&inputs);
+        let at = inputs
+            .iter()
+            .position(|i| i.starts_with("extension"))
+            .unwrap();
+        assert!(
+            out[at].starts_with("error: ") && out[at].contains(want),
+            "{out:?}"
+        );
+        assert_eq!(out[3], "=> \"y\"", "{out:?}");
+    }
+}
+
 /// A word over nothing entered at the prompt is refused, and one over a
 /// method the input's statement generates is accepted (#1257: an input
 /// flushes the kept "replaces nothing" errors after its statements ran).

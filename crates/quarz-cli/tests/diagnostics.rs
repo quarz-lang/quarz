@@ -5569,6 +5569,47 @@ fn a_std_classs_own_include_is_not_checked_against_an_extension_of_object() {
     common::expect("module Mq\n  def between?(min: Int, max: Int) -> Bool = false\nend\nextension Object\n  include Mq\nend\ndef o(v: Object) -> Bool = v.between?(1, 9)\nputs o(5)\nputs o(\"s\")\nputs 5.between?(1, 9)\n", "true\nfalse\ntrue\n");
 }
 
+/// #1914 (decided 2026-12-18, option 2 narrowed): the application's
+/// top-level unconditional extension of a standard-library class whose
+/// include makes a module's method replace an inherited method with a
+/// body there (#1533's rule, its (b-3) exception for `Object`'s kept) is
+/// refused at the include, one error: the issue's program (mistyped too:
+/// the one error), through a module the included one includes, a
+/// replaced method of `Exception`'s own (`==`), a target above the
+/// application's own subclass. Accepted as on main: a new name, `Object`'s
+/// `===` with `override`, the class side over `Type#name` with `override`
+/// (as #1533 has it for a program's class), a scoped extension, the
+/// class's own method below the module (no pair). Run: fixture
+/// `extension_elsewhere_1914.qz`; a cog's class: tests/cogs.rs
+/// `an_extension_of_a_cogs_class_replaces_no_body_1914`.
+#[test]
+fn an_extension_of_a_class_declared_elsewhere_replaces_no_body_1914() {
+    let refused = |cls: &str, by: &str, o: &str| {
+        format!("`include M` makes `{by}` replace `{o}`, which has a body, in `{cls}`, a class of the standard library: an extension does not replace a method of a class declared elsewhere; rename it, or define a function taking the value")
+    };
+    for (src, at, want) in [
+        ("module M; def message -> Int = 42; end\nextension ArgumentError; include M; end\ndef f(e: Exception) -> String = e.message\nputs f(ArgumentError.new(\"x\")).size\n", "2:34", refused("ArgumentError", "M#message", "Exception#message")),
+        ("module M\n  def message -> String = \"M\"\nend\nextension StandardError\n  include M\nend\nclass MyErr < StandardError\nend\nputs MyErr.new(\"x\").message\n", "5:11", refused("StandardError", "M#message", "Exception#message")),
+        ("module N\n  def full_message -> String = \"N\"\nend\nmodule M\n  include N\nend\nextension StandardError\n  include M\nend\n", "8:11", "`include M` makes `N#full_message` (through `M`) replace `Exception#full_message`, which has a body, in `StandardError`, a class of the standard library".to_string()),
+        ("module M\n  override def ==(o: Object) -> Bool = true\nend\nextension StandardError\n  include M\nend\n", "5:11", refused("StandardError", "M#==", "Exception#==")),
+    ] {
+        let out = common::diagnostics(src).join("\n");
+        let want = format!("{at}: error: {want}");
+        assert!(out.contains(&want), "{src}: {want}\n{out}");
+        assert_eq!(out.matches("error:").count(), 1, "{src}\n{out}");
+    }
+    for src in [
+        "module M\n  def shout -> String = \"S\"\nend\nextension StandardError\n  include M\nend\nputs ArgumentError.new(\"x\").shout\n",
+        "module M\n  override def ===(o: Object) -> Bool = true\nend\nextension StandardError\n  include M\nend\nputs ArgumentError.new(\"a\") === 3\n",
+        "module M\n  override def self.name -> String = \"M\"\nend\nextension StandardError\n  include M\nend\nputs ArgumentError.name\n",
+        "module M\n  def message -> String = \"M\"\nend\nmodule Sc\n  extension StandardError\n    include M\n  end\nend\n",
+        "module M\n  def message -> String = \"M\"\nend\nextension Exception\n  include M\nend\nputs ArgumentError.new(\"x\").message\n",
+    ] {
+        let out = common::diagnostics(src).join("\n");
+        assert!(!out.contains("error:"), "{src}\n{out}");
+    }
+}
+
 #[test]
 fn the_class_sides_include_pairs_reach_a_superclasss_modules() {
     // #733's piece 4 (approved 2026-11-16): the class side's include pairs

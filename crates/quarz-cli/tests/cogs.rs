@@ -1457,6 +1457,56 @@ fn namespaces_are_added_to_not_reopened() {
     assert_eq!(w.ok("app", &["run"]), "3\n");
 }
 
+/// #1914 (decided 2026-12-18, option 2 narrowed): an application's
+/// top-level extension of a dependency cog's class whose include makes a
+/// module's method replace an inherited method with a body there is
+/// refused at the application's `include` (#1533's rule, judged at the
+/// extension). A module method of a new name, one below which the
+/// subclass's own method stands (no pair), and one meeting an abstract
+/// requirement are accepted and run (`build` too); a mistyped one meeting
+/// it is refused by the pair's type check at the same `include` (main
+/// said it in the cog's file). The
+/// standard library's cells are tests/diagnostics.rs
+/// `an_extension_of_a_class_declared_elsewhere_replaces_no_body_1914`.
+#[test]
+fn an_extension_of_a_cogs_class_replaces_no_body_1914() {
+    let w = World::new();
+    w.write(
+        "dep/Cog.toml",
+        "[cog]\nname = \"dep\"\nversion = \"0.1.0\"\n",
+    );
+    w.write(
+        "dep/src/dep.qz",
+        "class Base\n  def initialize; end\n  def m -> String = \"Base\"\nend\nclass C < Base\nend\nclass C2\n  def initialize; end\nend\nclass D2 < C2\n  def m -> String = \"D2\"\nend\nabstract class AB\n  abstract def m -> String\nend\nabstract class AC < AB\nend\n",
+    );
+    w.commit("dep", Some("v0.1.0"));
+    let deps = format!("Dep = {{ git = \"{}\", tag = \"v0.1.0\" }}\n", w.url("dep"));
+    let module = |ty: &str, body: &str| format!("module M\n  def m -> {ty} = {body}\nend\n");
+    // Refused at the include.
+    for (target, ty, body, want) in [
+        ("C", "String", "\"M\"", "main.qz:5:11: error: `include M` makes `M#m` replace `Dep::Base#m`, which has a body, in `Dep::C`, a class of the cog `dep`: an extension does not replace a method of a class declared elsewhere; rename it, or define a function taking the value"),
+        ("AC", "Int", "1", "main.qz:5:11: error: `M#m` returns Int but `Dep::AB#m`, which it overrides in `Dep::AC`, which includes `M`, returns String"),
+    ] {
+        w.app(&deps, &format!("{}extension Dep::{target}\n  include M\nend\nputs 0\n", module(ty, body)));
+        let err = w.fails("app", &["check"]);
+        assert!(err.contains(want), "{target}: {want}\n{err}");
+        assert_eq!(err.matches(": error:").count(), 1, "{target}\n{err}");
+    }
+    // Accepted, and what runs.
+    for (main, want) in [
+        ("module M\n  def other -> String = \"M\"\nend\nextension Dep::C\n  include M\nend\nputs Dep::C.new.other, Dep::C.new.m\n", "M\nBase\n"),
+        ("module M\n  def m -> String = \"M\"\nend\nextension Dep::C2\n  include M\nend\nputs Dep::D2.new.m, Dep::C2.new.m\n", "D2\nM\n"),
+        ("module M\n  def m -> String = \"M\"\nend\nextension Dep::AC\n  include M\nend\nclass X < Dep::AC\n  def initialize; end\nend\nputs X.new.m\n", "M\n"),
+    ] {
+        w.app(&deps, main);
+        assert_eq!(w.ok("app", &["run"]), want, "{main}");
+        let exe = w.path("app/app-bin");
+        w.ok("app", &["build", "-o", exe.to_str().unwrap()]);
+        let out = Command::new(&exe).env("QUARZ_THREADS", "1").output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), want, "{main} (build)");
+    }
+}
+
 #[test]
 fn top_level_extensions_stay_in_their_cog() {
     let w = World::new();
