@@ -12996,6 +12996,31 @@ fn an_undecided_bounded_argument_is_refused_where_it_is_made() {
 }
 
 #[test]
+fn a_reference_on_a_bare_generic_class_is_typed_as_the_call_1871() {
+    // #1871 (decided 2026-12-16, option 1): `.:` and `&:` on a generic
+    // class written without arguments make fresh variables, as the call
+    // does: the reference's type has no raw `T`, decided by its use.
+    let g = "class G[T]\n  def initialize(var @v: Array[T] = [])\n  end\n  def self.mk -> Self = new\n  def self.of(x: T) -> G[T] = new([x])\n  def put(x: T) -> Void\n    @v = @v.push(x)\n  end\n  def first -> T = @v[0]\nend\n";
+    ok(&format!(
+        "{g}a = [G].map(&:mk)\na[0].put(\"s\")\nx: String = a[0].first"
+    ));
+    ok(&format!(
+        "{g}f = G.:of\ng = f.call(\"s\")\nx: String = g.first"
+    ));
+    ok(&format!("{g}k = G.:mk\nm = k.call\nm.put(\"s\")"));
+    // Decided by its first use, as `g = G.mk` is.
+    err(
+        &format!("{g}f = G.:of\nf.call(\"s\")\nf.call(1)"),
+        "expected String but found Int",
+    );
+    // With arguments written, as before.
+    err(
+        &format!("{g}f = G[Int].:of\nf.call(\"s\")"),
+        "expected Int but found String",
+    );
+}
+
+#[test]
 fn a_class_objects_instantiation_is_checked_at_every_site() {
     // #1535: one function checks a class-side method's instantiation on a
     // class object, called at every site that resolves one; a bare
@@ -13007,9 +13032,16 @@ fn a_class_objects_instantiation_is_checked_at_every_site() {
     // `Object`'s and `Type`'s own methods keep the class object bare: no
     // undecided argument leaves with it.
     ok(&format!("{span}Span.tap {{ |k| p 1 }}\np Span.then {{ 3 }}\np Span.dup == Span\np Span.instance_exec {{ 1 }}\np Task.dup.to_s\nk = Span\np k.dup\np [Span.dup].map(&:mk).size"));
+    // (A reference on the bare class object gets fresh variables as the
+    // call does, #1871: its instantiation is checked at the reference, as
+    // the call's is at the call, where `T`'s bound needs it decided.)
     err(
         &format!("{span}f = Span.dup.:of\np f.(NC.new)"),
-        "expected T but found NC",
+        "the type argument for `T` of `Span` is not yet known here, but it must be Comparable[T]: write it (as `Span[Int].of`)",
+    );
+    err(
+        &format!("{span}f = Span[NC].:of"),
+        "type argument NC for `T` of `Span` must be Comparable[NC]",
     );
     err(
         &format!("{span}p Span.tap {{ |x| x }}.mk.cmp(NC.new, NC.new)"),
