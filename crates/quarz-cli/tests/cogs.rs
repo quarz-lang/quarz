@@ -1515,6 +1515,18 @@ fn an_extension_of_a_cogs_class_replaces_no_body_1914() {
     let err = w.fails("app", &["check"]);
     assert!(err.contains("main.qz:5:11: error: `include M` makes `M#unwrap_or(d: Int) -> Int` replace `Result#unwrap_or(default: T) -> T` only for some type arguments of `Result::Ok`"), "{err}");
     assert_eq!(err.matches(": error:").count(), 1, "{err}");
+    // A scoped extension bringing the module too, before or after the
+    // top-level one (it makes no pair, and does not hide this one), with
+    // the precompiled state.
+    for main in [
+        "module M\n  def message -> String = \"M\"\nend\nmodule Scope\n  extension StandardError\n    include M\n  end\nend\nextension ArgumentError\n  include M\nend\nputs 0\n",
+        "module M\n  def message -> String = \"M\"\nend\nextension ArgumentError\n  include M\nend\nmodule Scope\n  extension StandardError\n    include M\n  end\nend\nputs 0\n",
+    ] {
+        w.app(&deps, main);
+        let err = w.fails("app", &["check"]);
+        assert!(err.contains("error: `include M` makes `M#message` replace `Exception#message`, which has a body, in `ArgumentError`, a class of the standard library"), "{main}\n{err}");
+        assert_eq!(err.matches(": error:").count(), 1, "{main}\n{err}");
+    }
     w.write("app/src/ext.qz", "module M\n  def message -> String = \"M\"\nend\nextension StandardError\n  include M\nend\n");
     w.app(&deps, "puts ArgumentError.new(\"x\").message\n");
     let err = w.fails("app", &["check"]);

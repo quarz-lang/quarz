@@ -974,6 +974,23 @@ fn an_inputs_extension_of_a_std_class_replaces_no_body_1914() {
             "{out:?}"
         );
     }
+    // Where the include is an earlier input's, the error shows it in a
+    // note, with that input's text (#1913's mapping).
+    let mut repl = Repl::new(Box::new(Shared(Arc::new(Mutex::new(Vec::new()))))).unwrap();
+    for line in [m[0], m[1], k[0]] {
+        assert!(
+            !matches!(repl.feed_line(line), Outcome::Errors(_)),
+            "{line}"
+        );
+    }
+    let Outcome::Errors(errs) = repl.feed_line(k[1]) else {
+        panic!("not refused: {}", k[1]);
+    };
+    let all = errs.join("");
+    assert!(
+        all.contains("note: here, in an earlier input\n  extension StandardError; include M; end"),
+        "{all}"
+    );
 }
 
 /// A word over nothing entered at the prompt is refused, and one over a

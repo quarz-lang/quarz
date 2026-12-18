@@ -5599,6 +5599,10 @@ fn an_extension_of_a_class_declared_elsewhere_replaces_no_body_1914() {
         // (Over a module an extension of a superclass brings: an inherited
         // body.)
         ("module M; def foo -> String = \"M\"; end\nextension StandardError; include M; end\nmodule K; def foo -> String = \"K\"; end\nextension Exception; include K; end\n", "2:34", refused("StandardError", "M#foo", "K#foo")),
+        // (A scoped extension bringing the module too, before or after the
+        // top-level one: it makes no pair, and does not hide this one.)
+        ("module M\n  def message -> String = \"M\"\nend\nmodule Scope\n  extension StandardError\n    include M\n  end\nend\nextension ArgumentError\n  include M\nend\n", "10:11", refused("ArgumentError", "M#message", "Exception#message")),
+        ("module M\n  def message -> String = \"M\"\nend\nextension ArgumentError\n  include M\nend\nmodule Scope\n  extension StandardError\n    include M\n  end\nend\n", "5:11", refused("ArgumentError", "M#message", "Exception#message")),
     ] {
         let out = common::diagnostics(src).join("\n");
         let want = format!("{at}: error: {want}");
