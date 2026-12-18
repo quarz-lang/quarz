@@ -4719,7 +4719,7 @@ impl<'ast> Declarer<'ast> {
                         // (A pair an application's extension of another
                         // unit's class makes is judged at that extension,
                         // #1914.)
-                        if x != id && self.judged_at_extension(id, x).is_some() {
+                        if x != id && self.judged_at_extension(id, x, o).is_some() {
                             continue;
                         }
                         let within = if x == id {
@@ -5258,7 +5258,10 @@ impl<'ast> Declarer<'ast> {
                             continue;
                         }
                         let (o, by) = (io.overridden, io.by);
+                        // (A pair between extensions' modules is main's,
+                        // #683.)
                         if self.check_module_over_superclass(c, by, o, io.module, Some(e))
+                            || self.app_extension_brings(self.world.method(o).owner)
                             || self.refused_pairs.contains(&(by, o))
                             || !self.frame_checked.insert((c, by, o))
                         {
@@ -5272,12 +5275,14 @@ impl<'ast> Declarer<'ast> {
     }
 
     /// The application's top-level unconditional extension, of a class of
-    /// another unit at or above class `c`, that brings `module` to `c`:
-    /// such a pair is judged at that extension
-    /// (`check_extensions_elsewhere`), not in `c`'s own pass, which runs
-    /// too where the prelude or the cog is checked with the program
-    /// (#1914: one error, at the `include` the user wrote).
-    fn judged_at_extension(&self, c: ClassId, module: ClassId) -> Option<ExtensionId> {
+    /// another unit at or above class `c`, that brings `module` to `c`
+    /// over `o`, a method of the class's own ancestry (not of a module an
+    /// application's extension brings: a pair between extensions' modules
+    /// is checked as on main, #683, `app_extension_brings`): such a pair is judged at that
+    /// extension (`check_extensions_elsewhere`), not in `c`'s own pass,
+    /// which runs too where the prelude or the cog is checked with the
+    /// program (#1914: one error, at the `include` the user wrote).
+    fn judged_at_extension(&self, c: ClassId, module: ClassId, o: MethodId) -> Option<ExtensionId> {
         let unit = self.world.declaring_unit(self.world.class(c).file);
         if unit == DeclaringUnit::App {
             return None;
@@ -5286,6 +5291,12 @@ impl<'ast> Declarer<'ast> {
         (self.world.top_level_conformance_extensions().into_iter()).find(|&e| {
             let info = &self.world.extensions[e as usize];
             let eunit = self.world.declaring_unit(info.file);
+            let brings = |k: ClassId| {
+                info.includes.iter().any(|t| {
+                    matches!(t, Type::Class(m, _)
+                        if *m == k || self.world.ancestor_ids(*m).contains(&k))
+                })
+            };
             eunit != unit
                 && eunit == DeclaringUnit::App
                 && (info.target == c || ancestors.contains(&info.target))
@@ -5293,9 +5304,22 @@ impl<'ast> Declarer<'ast> {
                     .world
                     .declaring_unit(self.world.class(info.target).file)
                     != eunit
+                && brings(module)
+                && !self.app_extension_brings(self.world.method(o).owner)
+        })
+    }
+
+    /// Whether a top-level unconditional extension of the application
+    /// includes `owner` (directly or through another module): a pair over
+    /// such a module's method is between extensions' modules, checked as
+    /// on main (#683, the witness net), not by #1914's caller.
+    fn app_extension_brings(&self, owner: ClassId) -> bool {
+        (self.world.top_level_conformance_extensions().into_iter()).any(|e| {
+            let info = &self.world.extensions[e as usize];
+            self.world.declaring_unit(info.file) == DeclaringUnit::App
                 && info.includes.iter().any(|t| {
                     matches!(t, Type::Class(m, _)
-                        if *m == module || self.world.ancestor_ids(*m).contains(&module))
+                        if *m == owner || self.world.ancestor_ids(*m).contains(&owner))
                 })
         })
     }
@@ -5530,7 +5554,7 @@ impl<'ast> Declarer<'ast> {
     fn check_include_pair(&mut self, id: ClassId, io: IncludeOverride) {
         let (o, by) = (io.overridden, io.by);
         self.check_module_over_superclass(id, by, o, io.module, None);
-        if self.judged_at_extension(id, io.module).is_some() {
+        if self.judged_at_extension(id, io.module, o).is_some() {
             return;
         }
         if self.refused_pairs.contains(&(by, o)) || !self.frame_checked.insert((id, by, o)) {
@@ -5632,7 +5656,7 @@ impl<'ast> Declarer<'ast> {
             let (o, by) = (eo.overridden, eo.by);
             self.check_module_over_superclass(id, by, o, eo.module, None);
             if self.override_pairs.contains(&(by, o))
-                || self.judged_at_extension(id, eo.module).is_some()
+                || self.judged_at_extension(id, eo.module, o).is_some()
             {
                 continue;
             }
