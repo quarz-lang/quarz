@@ -13,3 +13,10 @@ l Mext Mext
 m Nnm Nnm Nnm Mnm
 n K2nm
 o M5plain M5plain N5ext N5ext
+p Qext=Qext Qext=Qext Mext=Mext Mext=Mext Next=Next
+q Qext=Qext Mext=Mext
+r Qext=Qext Mext=Mext Next=Next
+s Ps=Ps M0s=M0s Qint=Qint #<R>=#<R>
+t R2own=R2own Qext=Qext R2own=R2own
+u Mu=Mu M2 true Qext=Qext s=s
+v R6priv=R6priv

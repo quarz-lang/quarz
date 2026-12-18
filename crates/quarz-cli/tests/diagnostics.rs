@@ -7725,6 +7725,24 @@ fn an_interpolation_between_two_extensions_to_s_is_refused_as_the_call() {
     assert!(ambiguous(18) && ambiguous(19) && ambiguous(20), "{out:?}");
 }
 
+/// #1657 (plan param-lookup, rule I): an interpolation of a type
+/// parameter runs the `to_s` the call `v.to_s` resolves, so an `A | String`
+/// whose `A` finds a module's extension's `to_s` is refused as that call
+/// is (a module beside an unrelated member, `entries_clash` (ii)), where
+/// it ran the value's own; alone, `"#{v}"` on `A` is accepted.
+#[test]
+fn an_interpolation_runs_the_to_s_the_call_resolves_1657() {
+    let pre = "class Q[out T]\n  def initialize; end\nend\nmodule M\nend\nclass R < Q[Int]\n  include M\n  def initialize; end\nend\nmodule SC\n  extension M\n    def to_s -> String = \"Mext\"\n  end\nend\n";
+    let out = common::diagnostics(&format!("{pre}def m[A <: Q[Int] & M](v: A | String) -> String\n  using SC\n  \"#{{v}}\"\nend\nputs m[R](R.new)\n"));
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert!(
+        out[0].contains(":17:6: error: cannot tell at run time which `to_s` the interpolation calls for M and String (give the value one type first)"),
+        "{out:?}"
+    );
+    let out = common::diagnostics(&format!("{pre}def m[A <: Q[Int] & M](v: A) -> String\n  using SC\n  \"#{{v}}\"\nend\nputs m[R](R.new)\n"));
+    assert!(out.is_empty(), "{out:?}");
+}
+
 /// #1728, (ii): `&:name` on a union whose undecided member has no method
 /// of the name but a bounded extension's keeps it, deciding the member's
 /// type as the call does: a later decision to another type is refused

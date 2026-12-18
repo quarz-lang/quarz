@@ -8686,8 +8686,9 @@ impl World {
     }
 
     /// The type a type parameter `p` is read at where its class is asked
-    /// for (a union call's table, an interpolation's `to_s`, its class
-    /// side, `class_object_reading`): its single bound, when a run-time
+    /// for (the key of a union call's, an interpolation's or `!`'s table
+    /// entry, `Checker::param_entry_class`; its class side,
+    /// `class_object_reading`): its single bound, when a run-time
     /// test can tell that bound's class (`test_class`). `None` otherwise:
     /// no bound, or several, here or down a chain of single parameter
     /// bounds (approximations, #1645, #1657, #1753).
