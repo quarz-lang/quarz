@@ -7468,10 +7468,14 @@ impl Checker {
             .filter(|_| !Self::gives_up_deciding(probe.decided, true));
         let found = to_s.filter(|k| {
             let mi = self.world.method(*k);
+            // (For a value typed by a module, the module's `to_s` is what
+            // `v.to_s` runs through it, whatever a class's lookup by name
+            // finds: one reader, #1917.)
             mi.extension.is_some()
                 || (!class_side
                     && mi.owner != self.world.builtin.object
-                    && !self.world.lookup_ancestors(cid).contains(&mi.owner))
+                    && (self.world.class(cid).kind == ClassKind::Module
+                        || !self.world.lookup_ancestors(cid).contains(&mi.owner)))
         });
         Some((to_s, found))
     }

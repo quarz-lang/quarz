@@ -5604,6 +5604,38 @@ fn an_extension_of_a_standard_class_pairs_on_the_programs_own_subclasses_1914() 
     );
 }
 
+/// #1917's round two (the maintainer keeps #1533's refusal until they
+/// decide): under the program's `extension StandardError; include M`,
+/// whose `M#x` runs for a `StandardError`, the program's `Mid <
+/// StandardError` with its own `include K` (`K#x`) is refused, and a
+/// class below with its own include too; two modules of the one
+/// extension order each other on `MyErr` as the class's own includes do.
+#[test]
+fn an_own_include_over_an_extensions_module_of_a_standard_class_is_refused_1914() {
+    let head = "module M\n  def x -> Int = 1\nend\nmodule K\n  def x -> Int = 2\nend\nextension StandardError\n  include M\nend\n";
+    let want = "error: `include K` makes `K#x` replace `M#x`, which has a body";
+    for (cls, at) in [
+        (
+            "class Mid < StandardError\n  include K\nend\n",
+            "test:11:11:",
+        ),
+        (
+            "class Mid < StandardError\nend\nclass Leaf < Mid\n  include K\nend\n",
+            "test:13:11:",
+        ),
+    ] {
+        let out = common::diagnostics(&format!("{head}{cls}"));
+        assert!(
+            out.iter().any(|d| d.contains(at) && d.contains(want)),
+            "{out:?}"
+        );
+    }
+    common::expect(
+        "module M\n  def m -> String = \"M\"\nend\nmodule N\n  def m -> String = \"N\"\nend\nextension StandardError\n  include N\n  include M\nend\nclass MyErr < StandardError\nend\ndef vn(e: N) -> String = e.m\nputs vn(MyErr.new(\"y\")), vn(ArgumentError.new(\"a\"))\n",
+        "M\nN\n",
+    );
+}
+
 #[test]
 fn the_class_sides_include_pairs_reach_a_superclasss_modules() {
     // #733's piece 4 (approved 2026-11-16): the class side's include pairs

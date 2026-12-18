@@ -1,0 +1,41 @@
+# #1914, #1917's round two: where a program's extension of a standard
+# library class makes no pair (`ArgumentError`), its modules come after
+# everything else, the last include first (docs/01 §7, as a scoped
+# extension's): a call typed by the class finds `M` before `N`; through
+# `N` it runs `N`'s own method, on both sides (`Type[N]`); on the
+# program's own `MyErr` the pairs hold (`M` over `N`). An interpolation
+# of a value typed by a module runs what `to_s` through the module runs;
+# typed by the class, the class's own `to_s`.
+# Skipped cells: a dependency cog (cogs.rs), the REPL (repl.rs).
+module M
+  def m -> String = "M"
+  def self.k -> String = "M.k"
+end
+module N
+  def m -> String = "N"
+  def self.k -> String = "N.k"
+end
+extension StandardError
+  include N
+  include M
+end
+class MyErr < StandardError
+end
+module T
+  override def to_s -> String = "T.to_s"
+end
+extension RuntimeError
+  include T
+end
+def vs(e: StandardError) -> String = e.m
+def vn(e: N) -> String = e.m
+def vm(e: M) -> String = e.m
+def tm(t: Type[M]) -> String = t.k
+def tn(t: Type[N]) -> String = t.k
+puts "#{vs(ArgumentError.new("a"))} #{vn(ArgumentError.new("a"))} #{vm(ArgumentError.new("a"))} #{tm(ArgumentError)} #{tn(ArgumentError)}"
+puts "#{vs(MyErr.new("y"))} #{vn(MyErr.new("y"))} #{vm(MyErr.new("y"))} #{tm(MyErr)} #{tn(MyErr)}"
+def it(v: T) -> String = "#{v}"
+def vt(v: T) -> String = v.to_s
+def io(v: Object) -> String = "#{v}"
+r = RuntimeError.new("r")
+puts it(r), vt(r), "#{r}", io(r)

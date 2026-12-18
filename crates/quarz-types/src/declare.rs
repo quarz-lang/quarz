@@ -2069,8 +2069,19 @@ impl<'ast> Declarer<'ast> {
                 // calls but not the requirement's place by type (another
                 // result) is not passed over: it is the witness and is
                 // refused as an override below (#669's decision (f2)).
+                // (An extension of another unit's class makes no pair there
+                // (#1914, `World::overriding_extensions_for`): a module's
+                // class method with a body is its own witness unless the
+                // extension defines one, as through the module on the
+                // instance side, #1917.)
                 let overridden = self.world.overrides(m);
+                let foreign = !info.is_abstract
+                    && self.world.top_level_conformance_extensions().contains(&ext)
+                    && !self.world.overriding_extensions_for(target).contains(&ext);
                 let by = own.iter().copied().find(|&i| fits(self, i)).or_else(|| {
+                    if foreign {
+                        return Some(m);
+                    }
                     order.iter().copied().find_map(|c| {
                         if c == anc {
                             return (!info.is_abstract).then_some(m);
@@ -5248,14 +5259,30 @@ impl<'ast> Declarer<'ast> {
         let om = self.world.method(o);
         let owner = om.owner;
         // (The replaced method's owner among the superclass's: a class of
-        // its chain, or one of the modules whose methods override in it,
-        // `World::overriding_modules`: its chain's includes and top-level
+        // its chain, or one of the modules whose methods run in it,
+        // `World::running_modules`: its chain's includes and top-level
         // unconditional extensions' modules, not a scoped or conditional
         // extension's, which override nothing, #504 (e). A module the
         // class itself includes is not the superclass's.)
         let of_superclass = match &self.world.class(id).superclass {
+            // (A top-level extension's module appended for the superclass,
+            // another unit's class, runs for its instances too: #1917,
+            // `World::running_modules`.)
+            // (Not one appended for the class itself, which its own
+            // includes stand in front of as a scoped extension's; nor,
+            // where the extension's modules override first here, another
+            // module of the same arrival, which orders them as the class's
+            // own includes would, #1917.)
             Some(Type::Class(s, _)) if self.world.class(owner).kind == ClassKind::Module => {
-                self.world.overriding_modules(*s).contains(&owner)
+                let first_here = self.world.first_overriding_here(id);
+                let own_include = (self.world.class(id).includes.iter()).any(|t| {
+                    matches!(t, Type::Class(i, _) if *i == module || self.world.ancestor_ids(*i).contains(&module))
+                });
+                self.world.running_modules(*s).contains(&owner)
+                    && self.world.overriding_modules(id).contains(&owner)
+                    && !(first_here.contains(&owner)
+                        && first_here.contains(&module)
+                        && !own_include)
             }
             Some(Type::Class(s, _)) => self.world.ancestor_ids(*s).contains(&owner),
             _ => false,

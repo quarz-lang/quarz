@@ -1065,6 +1065,11 @@ pub struct World {
     /// `file_groups` and `extensions`.
     #[serde(skip)]
     group_ext_memo: std::cell::RefCell<GroupExtMemo>,
+    /// `top_level_conformance_extensions` and `overriding_extensions_for`
+    /// by class, made once per state (`OverridingMemo`): asked by every
+    /// walk (`walked_extensions`), #1917.
+    #[serde(skip)]
+    overriding_memo: std::cell::RefCell<OverridingMemo>,
     /// `untestable_against`'s answers, per static type (with the numbers
     /// of classes and extensions) and module.
     #[serde(skip)]
@@ -1214,6 +1219,17 @@ pub enum StaticEvent {
 /// `World::group_ext_memo`: the state it was made for (`std_use_version`,
 /// the numbers of files and extensions) and each group's extensions.
 type GroupExtMemo = (u64, usize, usize, HashMap<UnitGroup, Vec<ExtensionId>>);
+
+/// `World::overriding_memo`: the state it was made for (`std_use_version`,
+/// the numbers of files, classes, extensions and of the extensions'
+/// includes), the top-level conformance extensions, and each class's
+/// overriding ones.
+type OverridingMemo = (
+    (u64, usize, usize, usize, usize),
+    Option<Vec<ExtensionId>>,
+    HashMap<ClassId, Vec<ExtensionId>>,
+    HashSet<ClassId>,
+);
 
 /// `World::group_memo_checked`: the state, and the (group, memo) pairs
 /// checked in it.
@@ -6586,6 +6602,20 @@ impl World {
             .collect()
     }
 
+    /// The modules whose methods run for class `c`'s instances by name
+    /// where nothing before them answers: `overriding_modules(c)` and the
+    /// modules of every top-level unconditional extension of an ancestor,
+    /// those appended for `c` too (#1914); not a scoped or conditional
+    /// extension's. What #1533 calls a module of the superclass's.
+    pub(crate) fn running_modules(&self, c: ClassId) -> Vec<ClassId> {
+        let own = self.own_args(c);
+        self.ancestors_under(c, &own, self.top_level_conformance_extensions())
+            .into_iter()
+            .map(|(a, _)| a)
+            .filter(|a| self.class(*a).kind == ClassKind::Module)
+            .collect()
+    }
+
     /// The modules that override for `id` and not for its superclass
     /// because an extension of another unit's class above it, by `id`'s
     /// unit, overrides from `id` on (`overriding_extensions_for`): `id` is
@@ -6620,6 +6650,41 @@ impl World {
     /// `overriding_extensions_for` keeps them for, and whose modules a
     /// lookup by name finds (`View::Lookup`).
     pub(crate) fn top_level_conformance_extensions(&self) -> Vec<ExtensionId> {
+        let state = self.overriding_state();
+        {
+            let memo = self.overriding_memo.borrow();
+            if memo.0 == state {
+                if let Some(found) = &memo.1 {
+                    return found.clone();
+                }
+            }
+        }
+        let out = self.top_level_conformance_extensions_of();
+        let mut memo = self.overriding_memo.borrow_mut();
+        if memo.0 != state {
+            *memo = (state, None, HashMap::default(), HashSet::default());
+        }
+        memo.1 = Some(out.clone());
+        out
+    }
+
+    /// The state `overriding_memo` is valid for: what its answers read
+    /// that may grow (files, classes, extensions and their includes) and
+    /// `std_use_version`. A class's superclass and file are set when its
+    /// declaration is collected, before any walk; a debug build checks
+    /// each entry against a remake once per state.
+    fn overriding_state(&self) -> (u64, usize, usize, usize, usize) {
+        (
+            self.std_use_version,
+            self.file_groups.len(),
+            self.classes.len(),
+            self.extensions.len(),
+            self.extensions.iter().map(|e| e.includes.len()).sum(),
+        )
+    }
+
+    /// `top_level_conformance_extensions`, made.
+    fn top_level_conformance_extensions_of(&self) -> Vec<ExtensionId> {
         self.extensions
             .iter()
             .filter(|e| {
@@ -6644,6 +6709,37 @@ impl World {
     /// overrides a class from outside it and outside its own subclasses:
     /// not the standard library's, a dependency's, nor its users' own.
     pub(crate) fn overriding_extensions_for(&self, c: ClassId) -> Vec<ExtensionId> {
+        let state = self.overriding_state();
+        {
+            let memo = self.overriding_memo.borrow();
+            if memo.0 == state {
+                if let Some(found) = memo.2.get(&c) {
+                    let found = found.clone();
+                    let unchecked = cfg!(debug_assertions) && !memo.3.contains(&c);
+                    drop(memo);
+                    if unchecked {
+                        self.overriding_memo.borrow_mut().3.insert(c);
+                        assert_eq!(
+                            found,
+                            self.overriding_extensions_for_of(c),
+                            "internal error: `overriding_memo` is stale for class {c}"
+                        );
+                    }
+                    return found;
+                }
+            }
+        }
+        let out = self.overriding_extensions_for_of(c);
+        let mut memo = self.overriding_memo.borrow_mut();
+        if memo.0 != state {
+            *memo = (state, None, HashMap::default(), HashSet::default());
+        }
+        memo.2.insert(c, out.clone());
+        out
+    }
+
+    /// `overriding_extensions_for`, made.
+    fn overriding_extensions_for_of(&self, c: ClassId) -> Vec<ExtensionId> {
         let of_class = |k: ClassId| self.declaring_unit(self.class(k).file);
         let chain = self.superclass_chain(c);
         (self.top_level_conformance_extensions().into_iter())
@@ -6999,7 +7095,15 @@ impl World {
                 let esubst = self.extension_subst(ext, &args);
                 let ext_start = ext_end;
                 let lexical = lexical && !unplaced.contains(e);
-                for inc in &ext.includes {
+                // (An unplaced extension's modules keep the order its walk
+                // gives them, the last include first (docs/01 §7), as a
+                // scoped one's do where it is active, #1917.)
+                let includes: Vec<&Type> = if unplaced.contains(e) {
+                    ext.includes.iter().rev().collect()
+                } else {
+                    ext.includes.iter().collect()
+                };
+                for inc in includes {
                     if let Type::Class(mid, margs) = inc.subst(&esubst) {
                         let mut brought = vec![(mid, margs.clone())];
                         brought.extend(
