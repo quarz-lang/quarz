@@ -96,10 +96,27 @@ fn share_in(f: &mut Function, methods: &[RtMethod]) -> Option<Vec<Reg>> {
         }
     };
     let nblocks = f.blocks.len();
+    // (A cleanup region's clear, `ClearRegsUnless`, is where what the
+    // copy's counted registers hold is released on the exceptional path,
+    // as a scope's `Release` reads it on the normal one: here it reads
+    // them, so no register takes their numbers while they hold it, #1247.
+    // A plain `ClearRegs` reads nothing: what it clears was released by
+    // a `Release` or is a temporary of the statement it ends.)
     let ud: Vec<Vec<(Regs, Regs)>> = f
         .blocks
         .iter()
-        .map(|b| b.insts.iter().map(|i| (i.uses(), i.defs())).collect())
+        .map(|b| {
+            b.insts
+                .iter()
+                .map(|i| {
+                    let mut uses = i.uses();
+                    if let Inst::ClearRegsUnless { from, to, .. } = i {
+                        uses.extend((*from..*to).filter(|r| heap[*r as usize]));
+                    }
+                    (uses, i.defs())
+                })
+                .collect()
+        })
         .collect();
     // Liveness at block entry (as in `live::mark_moves`), register by
     // register: from the blocks that read it before writing it, back
@@ -232,8 +249,10 @@ fn share_in(f: &mut Function, methods: &[RtMethod]) -> Option<Vec<Reg>> {
                 for r in defs {
                     live.unset(*r);
                 }
-                if let Some(fr) = flow {
-                    live.set(fr);
+                // (The flow it tests, and for a cleanup what it releases:
+                // `ud`'s uses.)
+                if flow.is_some() {
+                    live.extend(uses);
                 }
                 if let Some(h) = handler {
                     live.extend(h);
