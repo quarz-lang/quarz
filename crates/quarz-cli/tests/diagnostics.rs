@@ -5058,6 +5058,30 @@ fn an_undecided_argument_names_only_the_extension_of_its_bound_1529() {
         out.join("\n").contains("f(x: R) -> Int: `R <: Shareable`: `Array[Array[?1]]` is not yet known to be Shareable\n"),
         "{out:?}"
     );
+    // The same at a coerce's failure (decided by quarz-manager on #1936):
+    // an assignment, an argument, an element and an overload's line drop
+    // the unrelated note; a `Comparable[Array[Int]]` target keeps it.
+    let out = common::diagnostics(
+        "y = [[]]\nx: Shareable = y\ndef g(x: Shareable) -> Int = 0\nz = [[]]\np g(z)\nw = [[]]\nxs: Array[Shareable] = [w]\ndef f[R <: Shareable](x: R) -> Int = 0\ndef f(x: Int) -> Int = 1\np f([[]])\nv = []\nc: Comparable[Array[Int]] = v\n",
+    );
+    let unknown = "(the type is not yet known here, and it must be Shareable: annotate it, as `a: Array[Int] = []`)";
+    assert_eq!(out.len(), 5, "{out:?}");
+    assert!(
+        out[0].contains(&format!(
+            "2:16: error: cannot assign Array[Array[?0]] to `x` of type Shareable {unknown}"
+        )),
+        "{out:?}"
+    );
+    assert!(out[1].contains(&format!("5:5: error: argument `x` of g(x: Shareable) -> Int expects Shareable but found Array[Array[?1]] {unknown}")), "{out:?}");
+    assert!(out[2].contains(&format!("7:24: error: array elements have type Array[Array[?3]] but Shareable was expected {unknown}")), "{out:?}");
+    assert!(
+        out[3].contains(
+            "    argument `x` of f(x: Int) -> Int expects Int but found Array[Array[?4]]\n"
+        ),
+        "{out:?}"
+    );
+    assert!(out[..4].iter().all(|d| !d.contains("extension")), "{out:?}");
+    assert!(out[4].contains("12:29: error: cannot assign Array[?5] to `c` of type Comparable[Array[Int]]: `Array[T]`'s extension applies only where `T <: Comparable[?5]`"), "{out:?}");
 }
 
 #[test]

@@ -5494,13 +5494,14 @@ impl Checker {
                         } else {
                             format!("the field `{owner}` declares)")
                         };
+                        let note = self.bound_note(&fty);
                         self.error(
                             format!(
                                 "cannot assign {} to `@{}` of type {} ({declared}{}",
                                 self.name(&pty),
                                 p.name,
                                 self.name(&fty),
-                                self.bound_note(),
+                                note,
                             ),
                             p.span,
                         );
@@ -5846,27 +5847,18 @@ impl Checker {
         self.infer.refused.take().map(|r| self.bare_text(&r, None))
     }
 
-    fn bound_note(&self) -> String {
-        if let Some(r) = self.infer.refused.take() {
-            return format!(": {}", self.bare_text(&r, None));
-        }
-        self.world
-            .undecided_bound
-            .take()
-            .map(|(b, _, _)| format!(": {b}"))
-            .unwrap_or_default()
-    }
-
-    /// `bound_note` for a type argument that failed the bound `b`: an
-    /// extension's condition not known yet explains the failure only where
-    /// that extension is what would meet `b`: one of its `include`s, at
+    /// Why a value failed to coerce to `b` (an expected type, or a type
+    /// argument's bound), said after the message: #1868's rule, or a
+    /// conditional extension's condition not known yet. That condition
+    /// explains the failure only where that extension is what would meet
+    /// `b`: one of its `include`s, at
     /// the arguments it was judged at, coerces to `b` (`extension
     /// Array[T <: Comparable[T]]`'s `Comparable[Array[T]]` for a bound
     /// `Comparable[Array[Int]]`, or a union holding it). Any other such
     /// condition met on the way (the same extension, for a `Shareable` or
     /// a `Comparable[Int]` bound) is dropped, and the argument is said to
     /// be not yet known (#1529, decided 2026-12-16).
-    fn bound_note_for(&mut self, b: &Type) -> String {
+    fn bound_note(&mut self, b: &Type) -> String {
         if let Some(r) = self.infer.refused.take() {
             return format!(": {}", self.bare_text(&r, None));
         }
@@ -5887,7 +5879,7 @@ impl Checker {
 
     /// Whether `actual` coerces to `expected`, with everything the coerce
     /// binds or records undone either way (a question asked for a
-    /// diagnostic's wording only, `bound_note_for`).
+    /// diagnostic's wording only, `bound_note`).
     fn coerces_undone(&mut self, actual: &Type, expected: &Type) -> bool {
         let saved = self.infer.save();
         let refusals = self.world.undecided_refusals.get();
@@ -8252,7 +8244,7 @@ impl Checker {
                             "cannot assign {} to `{name}` of type {}{}{}",
                             self.name(&vt),
                             self.name(&declared),
-                            self.bound_note(),
+                            self.bound_note(&declared),
                             self.symbol_hint(Some(value), &declared),
                         ),
                     };
@@ -11690,12 +11682,13 @@ impl Checker {
                     };
                     let t = self.check_expr(e, Some(et));
                     if !self.coerce_noting(&t, et) {
+                        let note = self.bound_note(et);
                         self.error(
                             format!(
                                 "expected {} but found {}{}",
                                 self.name(et),
                                 self.name(&t),
-                                self.bound_note()
+                                note
                             ),
                             e.span,
                         );
@@ -11800,12 +11793,13 @@ impl Checker {
             } else {
                 ""
             };
+            let note = self.bound_note(et);
             self.error(
                 format!(
                     "array elements have type {} but {} was expected{}{hint}",
                     self.name(&elem),
                     self.name(et),
-                    self.bound_note(),
+                    note,
                 ),
                 span,
             );
@@ -13753,7 +13747,7 @@ impl Checker {
                                 "cannot assign {} to `{name}` of type {}{}{}",
                                 self.name(&vt),
                                 self.name(&declared),
-                                self.bound_note(),
+                                self.bound_note(&declared),
                                 self.symbol_hint(Some(value), &declared),
                             ),
                         };
@@ -13825,12 +13819,13 @@ impl Checker {
                 let fty = field.ty.subst(&subst);
                 let vt = self.check_expr(value, Some(&fty));
                 if !self.coerce_noting(&vt, &fty) {
+                    let note = self.bound_note(&fty);
                     self.error(
                         format!(
                             "cannot assign {} to `@{name}` of type {}{}{}",
                             self.name(&vt),
                             self.name(&fty),
-                            self.bound_note(),
+                            note,
                             self.symbol_hint(Some(value), &fty),
                         ),
                         value.span,
@@ -14183,7 +14178,7 @@ impl Checker {
                             "cannot assign {} to `{name}` of type {}{}",
                             self.name(&result),
                             self.name(&declared),
-                            self.bound_note(),
+                            self.bound_note(&declared),
                         ),
                     };
                     self.error(message, expr.span);
@@ -14196,12 +14191,13 @@ impl Checker {
                     if let Some((f, subst)) = self.find_field_here(cid, name) {
                         let fty = f.ty.subst(&subst);
                         if !self.coerce_noting(&result, &fty) {
+                            let note = self.bound_note(&fty);
                             self.error(
                                 format!(
                                     "cannot assign {} to `@{name}` of type {}{}",
                                     self.name(&result),
                                     self.name(&fty),
-                                    self.bound_note(),
+                                    note,
                                 ),
                                 expr.span,
                             );
@@ -14427,7 +14423,7 @@ impl Checker {
                                 "cannot assign {} to `{name}` of type {}{}",
                                 self.name(ty),
                                 self.name(&declared),
-                                self.bound_note(),
+                                self.bound_note(&declared),
                             ),
                         };
                         self.error(message, *vspan);
@@ -14461,12 +14457,13 @@ impl Checker {
                             self.error(format!("field `@{name}` is immutable"), span);
                         }
                         if !self.coerce_noting(ty, &fty) {
+                            let note = self.bound_note(&fty);
                             self.error(
                                 format!(
                                     "cannot assign {} to `@{name}` of type {}{}",
                                     self.name(ty),
                                     self.name(&fty),
-                                    self.bound_note(),
+                                    note,
                                 ),
                                 span,
                             );
@@ -16943,7 +16940,7 @@ impl Checker {
                             call.name,
                             self.name(&vt),
                             self.name(&declared),
-                            self.bound_note()
+                            self.bound_note(&declared)
                         ),
                     };
                     self.error(message, expr.span);
@@ -16989,7 +16986,7 @@ impl Checker {
                             call.name,
                             self.name(&vt),
                             self.name(&fty),
-                            self.bound_note()
+                            self.bound_note(&fty)
                         ),
                     };
                     self.error(message, expr.span);
@@ -19523,7 +19520,7 @@ impl Checker {
                             }
                             if !fits {
                                 ok = false;
-                                let note = self.bound_note_for(&b);
+                                let note = self.bound_note(&b);
                                 let mut why =
                                     self.bound_failure(&tp.name, declared, &rt, &b, &note);
                                 // (Integer literals met a `Float` bound: `U`
@@ -21960,7 +21957,7 @@ impl Checker {
                         self.world.method_signature(m),
                         self.name(&expected_ty),
                         self.name(&actual),
-                        self.bound_note(),
+                        self.bound_note(&expected_ty),
                     );
                     if report {
                         self.error(msg.clone(), ma.arg.span);
@@ -25251,7 +25248,7 @@ impl Checker {
                         "expected {} but found {}{}",
                         self.name(p),
                         self.name(&t),
-                        self.bound_note()
+                        self.bound_note(p)
                     )
                 };
                 self.error(message, e.span);

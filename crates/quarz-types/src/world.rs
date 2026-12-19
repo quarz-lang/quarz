@@ -884,7 +884,7 @@ pub struct World {
     /// because a type argument is not inferred yet (`extension_bounds_hold`,
     /// #519), said in a diagnostic, with the extension whose condition it
     /// is and the arguments it was judged at (the bound it can explain,
-    /// `Checker::bound_note_for`, #1529).
+    /// `Checker::bound_note`, #1529).
     #[serde(skip)]
     pub undecided_bound: std::cell::RefCell<Option<(String, ExtensionId, Vec<Type>)>>,
     /// The same, kept for an overloaded call's choice
