@@ -1,0 +1,24 @@
+# #1754: a generic result inferred as a subclass's class object is one of
+# its superclass's where that is expected, as the class object written is:
+# a declaration, an argument, through a variable, and with a bound; and a
+# static def's `self`, a `Meta::ClassDef[Foo]`, through a call, as the
+# `Type[Foo]` it is (#1934's review).
+class Foo
+  static def self.m -> String
+    t: Type[Foo] = h(self)
+    u := k(h(Foo), self)
+    "#{t} #{u}"
+  end
+end
+class Own < Foo
+end
+def h[A](v: A) -> A = v
+def k[A](a: A, b: A) -> A = a
+def hb[A <: Type[Foo]](v: A) -> A = v
+def want(x: Type[Foo]) -> String = "#{x}"
+q: Type[Foo] = h(Own)
+x = Own
+q2: Type[Foo] = h(x)
+q3: Type[Foo] = hb(Own)
+puts q, q2, q3, want(h(Own))
+puts Foo.m, Own.m
