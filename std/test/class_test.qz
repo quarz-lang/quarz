@@ -192,7 +192,7 @@ class TypeCastTest < Test::Case
     assert_equal("ClsBox.cast?: ClsBox #{tp}", refused { ClsBox[Int].cast?(ClsBox.new(1)) })
     assert_equal("ClsBox.cast: ClsBox #{tp}", refused { ClsBox[Int].cast(ClsBox.new(1)) })
     assert_equal("Array.cast?: Array #{tp}", refused { Array[Int].cast?(["a"]) })
-    assert_equal("ClsMaybe::Some.cast?: ClsMaybe::Some #{tp}", refused { ClsMaybe::Some.cast?(ClsMaybe::Some.new(1)) })
+    assert_equal("ClsMaybe::Some.cast?: ClsMaybe::Some #{tp}", refused { ClsMaybe::Some[Int].cast?(ClsMaybe::Some.new(1)) })
     assert_equal("Type.cast?: Type #{tp}", refused { Int.class.cast?(Int) })
     # A module, for now (quarz-lang/quarz#945).
     assert_equal("ClsGreeter.cast?: ClsGreeter is a module, which a test by class does not decide for every value (for now, quarz-lang/quarz#945)", refused { ClsGreeter.cast?(ClsP.new) })

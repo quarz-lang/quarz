@@ -16543,9 +16543,65 @@ impl Checker {
                     self.check_args_blindly(call);
                     return Type::Nothing;
                 }
-                self.resolve_overloads(expr, call, recv_ty, cands, implicit_self, expected)
+                let t = self.resolve_overloads(expr, call, recv_ty, cands, implicit_self, expected);
+                self.refuse_bare_class_object_result(expr, recv_ty, &t);
+                t
             }
         }
+    }
+
+    /// #1868's rule where a call's type arguments are its receiver's, not
+    /// decided by the call (#1925, decided 2026-12-19, option 1): a method
+    /// of `Type` called on a class object typed by a generic class written
+    /// without its arguments (`Type[G]`: `t = G`, `[G, DI]`), whose result
+    /// holds that bare class outside `Type[...]` (`bare_in_value`, the
+    /// binding's test: `cast` and `cast?` give a `T`), is refused. Its
+    /// value would be typed by the bare `G`, its members by `G`'s own `T`,
+    /// and a `G[String]` held in a `Type[G]` would run as a `G[Int]`.
+    fn refuse_bare_class_object_result(&mut self, expr: &Expr, recv_ty: &Type, t: &Type) {
+        let Type::ClassObject(c, args) = self.infer.resolve(recv_ty) else {
+            return;
+        };
+        if !args.is_empty() || !self.is_bare_generic(c) {
+            return;
+        }
+        let Some(CallTarget::Method { method }) = self.out.calls.get(&expr.id).cloned() else {
+            return;
+        };
+        let m = self.world.method(method);
+        if m.owner != self.world.builtin.class_ || self.bare_in_value(t).is_none() {
+            return;
+        }
+        let name = self.world.class(c).name.clone();
+        let what = if self.world.class(c).kind == ClassKind::Module {
+            "a generic module"
+        } else {
+            "a generic class"
+        };
+        // (`G` itself, or a type holding it: `G?`, as `bare_text` says.)
+        let shown = self.name(t);
+        let article = |n: &str| {
+            if n.starts_with(['A', 'E', 'I', 'O', 'U']) {
+                "an"
+            } else {
+                "a"
+            }
+        };
+        let gives = if shown == name {
+            format!("{} `{name}`, {what}", article(&name))
+        } else {
+            format!(
+                "{} `{shown}`, which holds `{name}`, {what}",
+                article(&shown)
+            )
+        };
+        self.error(
+            format!(
+                "`{}` on a `Type[{name}]` value would give {gives} written without its type arguments: give the class object its arguments (as `{name}[...]`), or test the value's class instead (`is_a?`, a pattern)",
+                m.name
+            ),
+            expr.span,
+        );
     }
 
     /// Whether a call of the shape of `call` (its number of positional

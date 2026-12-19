@@ -4551,7 +4551,7 @@ fn no_path_binds_a_value_variable_to_a_bare_class_1868() {
     for (cell, at, want) in [
         ("def mko[K](k: Type[K]? = nil, **opts: K) -> W[K] = W[K].new\nw = mko(G)\n".to_string(), "28:9", why("K", "`K` is in the type of `opts`")),
         ("def mkf[K](f: () -> Type[K]) -> W[K] = W[K].new\nw = mkf(-> { G })\n".to_string(), "28:9", format!("lambda returns Type[G]: {}", why("K", "`K` is in the type of the result"))),
-        ("def hold2[K](ts: Array[Type[K]]) -> Array[Type[K]] = ts\nts = []\nt2 = hold2(ts)\nts = ts.push(G)\nu = t2.map { |c| c.cast?(G.new(\"s\")) }\n".to_string(), "31:5", "no overload of `map` on Array[Type[G]] matches ({ block }):\n    map(&: (T) -> U) -> Array[U]: block returns G?: `U` cannot be `G?` here, which holds `G`, a generic class written without its type arguments, since `U` is in the type of the block: write them (as `G[...]`)".to_string()),
+        ("def hold2[K](ts: Array[Type[K]]) -> Array[Type[K]] = ts\nts = []\nt2 = hold2(ts)\nts = ts.push(G)\nu = t2.map { |c| c.cast?(G.new(\"s\")) }\n".to_string(), "31:5", "no overload of `map` on Array[Type[G]] matches ({ block }):\n    map(&: (T) -> U) -> Array[U]: `cast?` on a `Type[G]` value would give a `G?`, which holds `G`, a generic class written without its type arguments: give the class object its arguments (as `G[...]`), or test the value's class instead (`is_a?`, a pattern)".to_string()),
         ("def hold3[K](ts: Array[Type[K]]) -> Type[K] = ts[0]\ndef bagof[J](t: Type[J]) -> W[J] = W[J].new\nts = []\nt = hold3(ts)\nw = bagof(t)\nts = ts.push(G)\n".to_string(), "32:6", "cannot assign to `ts`: `K` of `hold3` cannot be `G` here, a generic class written without its type arguments, since it stands for `J` of `bagof` here, and `J` is in the type of the result: write them (as `G[...]`)".to_string()),
         ("def hold4[K](ts: Array[Type[K]]) -> Type[K] = ts[0]\ndef bagof[J](t: Type[J]) -> W[J] = W[J].new\ndef same[A](x: Type[A], y: Type[A]) -> Int = 1\nts = []\nt = hold4(ts)\nw = bagof(t)\nsame(t, G)\n".to_string(), "33:9", "`K` of `hold4` cannot be `G` here, a generic class written without its type arguments, since it stands for `J` of `bagof` here, and `J` is in the type of the result: write them (as `G[...]`)".to_string()),
     ] {
@@ -4582,6 +4582,82 @@ fn a_lower_bound_decided_by_a_literal_is_not_widened() {
         let out = common::diagnostics(&format!("{pre}{cell}"));
         let first = out.first().map(String::as_str).unwrap_or("");
         assert!(first.contains(want), "{cell}\n{want}\n{out:?}");
+    }
+}
+
+/// #1925 (decided 2026-12-19, option 1): `cast` and `cast?` on a class
+/// object typed by a generic class written without its arguments
+/// (`Type[G]`, which only the class object `G` as a value gives) are
+/// refused: their `T` is the receiver's, and the value would be typed by
+/// the bare `G` (#1868's rule, `bare_in_value`). The receiver written
+/// (`G.cast?`, which raised `ArgumentError` at run time before), from a
+/// variable, an array literal, a generic function's `Type[K]`, `&.`, a
+/// union with another class object, a generic module; both methods. The
+/// accepted cells run in `fixtures/bare_class_object_cast_1925.qz`.
+#[test]
+fn cast_on_a_bare_class_object_is_refused_1925() {
+    let pre = "class G[T]\n  var @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nclass DI < G[Int]\nend\nclass Foo\n  def initialize; end\nend\nmodule M[T]\nend\nclass MI\n  include M[Int]\n  def initialize; end\nend\ndef nar[K](k: Type[K], a: Type[K]) -> Array[Type[K]] = [k, a]\n";
+    let gives = |m: &str, t: &str, c: &str, what: &str| {
+        let held = if t == c {
+            format!(
+                "{} `{c}`, {what}",
+                if c.starts_with(['A', 'E', 'I', 'O', 'U']) {
+                    "an"
+                } else {
+                    "a"
+                }
+            )
+        } else {
+            format!("a `{t}`, which holds `{c}`, {what}")
+        };
+        format!("`{m}` on a `Type[{c}]` value would give {held} written without its type arguments: give the class object its arguments (as `{c}[...]`), or test the value's class instead (`is_a?`, a pattern)")
+    };
+    for (cell, at, want) in [
+        (
+            "x = G.cast?(DI.new(1))\n",
+            "test:18:5",
+            gives("cast?", "G?", "G", "a generic class"),
+        ),
+        (
+            "t = G\nx = t.cast(DI.new(1))\n",
+            "test:19:5",
+            gives("cast", "G", "G", "a generic class"),
+        ),
+        (
+            "ts = [G, DI]\nx = ts[1].cast(DI.new(1))\n",
+            "test:19:5",
+            gives("cast", "G", "G", "a generic class"),
+        ),
+        (
+            "ts = [G, DI]\nx = ts[1].cast?(DI.new(1))\n",
+            "test:19:5",
+            gives("cast?", "G?", "G", "a generic class"),
+        ),
+        (
+            "ts = nar(G, DI)\nx = ts[1].cast(DI.new(1))\n",
+            "test:19:5",
+            gives("cast", "G", "G", "a generic class"),
+        ),
+        (
+            "ts = [G, DI]\no = ts.size > 5 ? ts[0] : nil\nx = o&.cast(DI.new(1))\n",
+            "test:20:5",
+            gives("cast", "G", "G", "a generic class"),
+        ),
+        (
+            "ts = [G, DI]\nu = ts.size > 1 ? ts[0] : Foo\nx = u.cast(DI.new(1))\n",
+            "test:20:5",
+            gives("cast", "G", "G", "a generic class"),
+        ),
+        (
+            "ms = [M, MI]\nx = ms[1].cast(MI.new)\n",
+            "test:19:5",
+            gives("cast", "M", "M", "a generic module"),
+        ),
+    ] {
+        let out = common::diagnostics(&format!("{pre}{cell}"));
+        let first = out.first().map(String::as_str).unwrap_or("");
+        let want = format!("{at}: error: {want}");
+        assert!(first.contains(&want), "{cell}\n{want}\n{out:?}");
     }
 }
 
