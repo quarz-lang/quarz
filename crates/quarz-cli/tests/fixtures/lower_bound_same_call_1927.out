@@ -1,0 +1,13 @@
+value, same: Foo
+value, subclass: Own
+value, superclass: Foo
+value, unrelated: Bar
+value, literal: 1
+class, unrelated: Bar
+class, literal: 1
+class, subclass: Own
+optional class, unrelated: Bar
+optional class, literal: 1
+after U's, literal: 1
+type arguments: 1
+receiver's parameter: [1, "a"]

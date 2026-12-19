@@ -1,0 +1,67 @@
+# A lower bound that is another type parameter of the same method, which
+# an argument of the same call decides (`U >: K`): `U` is `K` joined with
+# the type `U`'s argument gives it (docs/02 §1), as where the bound is
+# known before the call (`[1].push("a")`), #1927. Each row names how `K`
+# is given and what `U`'s argument is. The result is assigned to a
+# variable typed by that join (main refused every row but the first two,
+# the subclass under its class, and the two unchanged ones), and its
+# element printed.
+# Skipped cells: `K` decided by a literal typed against its parameter, by
+# a rest argument, or itself lower-bounded (refused, as before, #1952:
+# tests/diagnostics.rs,
+# `a_lower_bound_decided_by_a_literal_is_not_widened`).
+class Foo
+  def initialize; end
+  override def to_s -> String = "Foo"
+end
+class Own < Foo
+  def initialize; end
+  override def to_s -> String = "Own"
+end
+class Bar
+  def initialize; end
+  override def to_s -> String = "Bar"
+end
+
+def by_value[K, U >: K](k: K, d: U) -> Array[U] = [d]
+def by_class[K, U >: K](k: Type[K], d: U) -> Array[U] = [d]
+def by_optional_class[K, U >: K](k: Type[K]?, d: U) -> Array[U] = [d]
+def u_first[K, U >: K](d: U, k: K) -> Array[U] = [d]
+
+# K given as a value.
+r1: Array[Foo] = by_value(Foo.new, Foo.new)
+puts "value, same: #{r1[0]}"
+r2: Array[Foo] = by_value(Foo.new, Own.new)
+puts "value, subclass: #{r2[0]}"
+r3: Array[Foo] = by_value(Own.new, Foo.new)
+puts "value, superclass: #{r3[0]}"
+r4: Array[Foo | Bar] = by_value(Foo.new, Bar.new)
+puts "value, unrelated: #{r4[0]}"
+r5: Array[Foo | Int] = by_value(Foo.new, 1)
+puts "value, literal: #{r5[0]}"
+
+# K given as a class object.
+r6: Array[Foo | Bar] = by_class(Foo, Bar.new)
+puts "class, unrelated: #{r6[0]}"
+r7: Array[Foo | Int] = by_class(Foo, 1)
+puts "class, literal: #{r7[0]}"
+r8: Array[Foo] = by_class(Foo, Own.new)
+puts "class, subclass: #{r8[0]}"
+
+# K given as an optional class object.
+r9: Array[Foo | Bar] = by_optional_class(Foo, Bar.new)
+puts "optional class, unrelated: #{r9[0]}"
+r10: Array[Foo | Int] = by_optional_class(Foo, 1)
+puts "optional class, literal: #{r10[0]}"
+
+# K's argument after U's, in declaration order.
+r11: Array[Foo | Int] = u_first(1, Foo.new)
+puts "after U's, literal: #{r11[0]}"
+
+# K given as a type argument: unchanged.
+r12: Array[Foo | Int] = by_value[Foo, Foo | Int](Foo.new, 1)
+puts "type arguments: #{r12[0]}"
+
+# A bound known before the call: unchanged.
+r13: Array[Int | String] = [1].push("a")
+puts "receiver's parameter: #{r13}"
