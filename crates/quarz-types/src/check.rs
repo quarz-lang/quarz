@@ -5997,8 +5997,9 @@ impl Checker {
             (Type::ClassObject(..) | Type::TypeOf(_), Type::Class(eid, eargs))
                 if *eid == self.world.builtin.class_ =>
             {
-                match (actual.instance_of(), eargs.first()) {
-                    (Some(a), Some(e)) => self.coerce(&a, e),
+                // (Off the resolved type, as below, #1754.)
+                match (a.instance_of(), eargs.first()) {
+                    (Some(x), Some(y)) => self.coerce(&x, y),
                     _ => true,
                 }
             }
@@ -6010,12 +6011,14 @@ impl Checker {
                 true
             }
             // `Meta::ClassDef[X]` to `Type[Y]`: `X` to `Y`; a `Cog` as a
-            // `Type[Object]` (`World::type_instance`, #744).
+            // `Type[Object]` (`World::type_instance`, #744). (Off the resolved
+            // types: an inference variable bound to a `Cog` has no instance
+            // type of its own, #1754's review.)
             (Type::Class(..), Type::ClassObject(..) | Type::TypeOf(_))
-                if self.world.type_instance(actual).is_some() =>
+                if self.world.type_instance(&a).is_some() =>
             {
-                match (self.world.type_instance(actual), expected.instance_of()) {
-                    (Some(a), Some(e)) => self.coerce(&a, &e),
+                match (self.world.type_instance(&a), e.instance_of()) {
+                    (Some(x), Some(y)) => self.coerce(&x, &y),
                     _ => false,
                 }
             }

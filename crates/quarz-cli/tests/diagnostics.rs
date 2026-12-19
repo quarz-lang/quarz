@@ -4382,6 +4382,24 @@ fn a_bare_generic_class_does_not_conform_statically_through_a_bound() {
     }
 }
 
+/// #1754: a call's result that is an inference variable bound to a class
+/// object's type, a `Cog` or a subclass's class object, is coerced as the
+/// type it is bound to: `Type[Own]` is a `Type[Foo]`, a `Cog` a
+/// `Type[Object]` (the fixture `class_object_inferred_result_1754` runs
+/// the first); the converse stays refused.
+#[test]
+fn a_variable_bound_to_a_class_objects_type_coerces_as_it_1754() {
+    let pre = "class Foo\nend\nclass Own < Foo\nend\ndef h[A](v: A) -> A = v\n";
+    let ok = common::diagnostics(&format!("{pre}def f(c: Cog) -> Type[Object]\n  q: Type[Object] = h(c)\n  q\nend\nq: Type[Foo] = h(Own)\n"));
+    assert!(ok.is_empty(), "{ok:?}");
+    let out = common::diagnostics(&format!("{pre}q: Type[Own] = h(Foo)\n"));
+    assert!(
+        out.iter()
+            .any(|d| d.contains(":6:16: error: cannot assign Type[Foo] to `q` of type Type[Own]")),
+        "{out:?}"
+    );
+}
+
 /// #1862 (decided 2026-12-15, O1): a class object written bare is no
 /// instantiation's (`World::bare_args_compatible`), std's `Array` too.
 /// The values typed as a bare class that #1862 refused at their uses
