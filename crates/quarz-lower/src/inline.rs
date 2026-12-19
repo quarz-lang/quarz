@@ -135,7 +135,10 @@ fn inline_pass(functions: &mut [Function], tables: &Tables, release: bool) {
     // (Where the inliner releases, a copy that could raise while holding
     // an observable value would release it after its caller's handler
     // ran, not before as the call does (docs/03 §4): such a callee stays
-    // a call, #1247.)
+    // a call, #1247. A receiver or argument temporary the callee never
+    // holds in such a register is not looked at: it stays in the
+    // caller's register, released after the handler, a known exception
+    // decided on #1247, to be taken back with #1943.)
     let keeps_order = |f: &Function| !release || !needs_handler(f, tables, None);
     let eligible: Vec<bool> = orig
         .iter()
@@ -629,13 +632,6 @@ fn inline_into(
     release: bool,
 ) {
     let methods = tables.methods;
-    // What the caller's registers may hold, for the arguments a copy
-    // would take (registers made later, by copies, count as observable).
-    let caller_obs = if release {
-        observable_regs(g, tables, None)
-    } else {
-        Vec::new()
-    };
     let blocks = std::mem::take(&mut g.blocks);
     // The blocks reading each register: a literal block's register read
     // after its call must be written first in the call's block, or be
@@ -695,20 +691,6 @@ fn inline_into(
                 continue;
             };
             let f = &orig[s.fid as usize];
-            // (An argument or receiver the call would move into the callee
-            // is the callee's to release, before the caller's handler runs
-            // (docs/03 §4, #1943): a copy that may raise while the caller's
-            // register still holds one stays a call, #1247.)
-            if release
-                && may_raise_any(f)
-                && s.recv
-                    .iter()
-                    .chain(s.args.iter().flatten())
-                    .any(|r| caller_obs.get(*r as usize).copied().unwrap_or(true))
-            {
-                keep(&mut cur, &mut made, inst);
-                continue;
-            }
             // A literal block, made here and read by this call alone, which
             // can be copied at the callee's `yield`s (the module's doc).
             let literal = match s.block {
