@@ -19401,9 +19401,7 @@ impl Checker {
                 };
                 if call.type_args.is_empty() {
                     let lower = self.infer.resolve(&lower.subst(&subst));
-                    let own: Vec<(TypeParamId, Type)> =
-                        method_vars.iter().map(|(p, t)| (p.id, t.clone())).collect();
-                    let t = self.widen_from_args(call, &m, tp.id, lower, pre, &own, &subst);
+                    let t = self.widen_from_args(call, &m, tp.id, lower, pre, &subst);
                     // (`U` takes `T`'s variables, its own made for
                     // nothing: where `U` types a value, so do they,
                     // `bind_var`'s merge, #1868 hole 1.)
@@ -20979,7 +20977,6 @@ impl Checker {
         param: TypeParamId,
         lower: Type,
         pre: &HashMap<NodeId, Type>,
-        own: &[(TypeParamId, Type)],
         subst: &HashMap<TypeParamId, Type>,
     ) -> Type {
         // (A bound that is another parameter of this call, still
@@ -20987,10 +20984,12 @@ impl Checker {
         // known before the call, #1927; otherwise the variable.)
         let lower = match &lower {
             Type::Var(v) => {
-                let k = own
-                    .iter()
-                    .find(|(_, t)| matches!(self.infer.resolve(t), Type::Var(w) if w == *v));
-                match k.map(|(k, _)| *k) {
+                let k = m.type_params.iter().find(|tp| {
+                    subst
+                        .get(&tp.id)
+                        .is_some_and(|t| matches!(self.infer.resolve(t), Type::Var(w) if w == *v))
+                });
+                match k.map(|tp| tp.id) {
                     Some(k) => match self.decide_before_call(call, m, subst, k, pre) {
                         Some(t) => t,
                         None => return lower,
@@ -21117,9 +21116,11 @@ impl Checker {
     /// which `widen_from_args` would otherwise meet still undecided.
     /// `None` where it cannot tell: an argument before that one whose
     /// type is not known yet (a literal typed against its parameter, a
-    /// block), a splat or a forwarded `...`, or no argument binding it.
-    /// An approximation toward refusing (#1927): `U` is then left as the
-    /// variable, as before. And where what it decides differs from what
+    /// block), a splat or a forwarded `...`, an argument for a rest
+    /// parameter or a keyword naming no parameter, a `param` with a lower
+    /// bound of its own (a join, not the first argument's type), or no
+    /// argument binding it. An approximation toward refusing, made exact
+    /// by #1952: `U` is then left as the variable, as before #1927. And where what it decides differs from what
     /// the call then binds, the call's check of `U >: K` against the
     /// final binding refuses it (`type argument ... is not a supertype
     /// of ...`), so it never accepts more than the rule.
@@ -21131,6 +21132,13 @@ impl Checker {
         param: TypeParamId,
         pre: &HashMap<NodeId, Type>,
     ) -> Option<Type> {
+        // (Its own lower bound makes it a join: not decided here.)
+        if m.type_params
+            .iter()
+            .any(|tp| tp.id == param && tp.lower.is_some())
+        {
+            return None;
+        }
         let positional: Vec<usize> = (m.params.iter().enumerate())
             .filter(|(_, p)| p.kind == ParamKind::Positional)
             .map(|(i, _)| i)
