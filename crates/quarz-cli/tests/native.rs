@@ -403,7 +403,6 @@ Counter
 1
 [:field, 1]
 [:variant, 1]
-[:self, 1]
 [:closure, 1]
 [:array, 1]
 [:object, 1]

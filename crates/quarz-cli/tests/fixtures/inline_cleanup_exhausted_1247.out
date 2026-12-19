@@ -1,0 +1,10 @@
+a stack exhaustion
+  rescued
+  deinit frame
+  after
+  more
+a stack exhaustion (call)
+  rescued
+  deinit frame
+  after
+  more

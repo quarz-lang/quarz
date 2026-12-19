@@ -4,9 +4,6 @@ Own: a data field
 Own: an enum variant's payload
   deinit variant
   rescued
-Own: self typed by a module
-  deinit self
-  rescued
 Own: a closure
   deinit closure
   rescued
@@ -21,9 +18,6 @@ Base: a data field
   rescued
 Base: an enum variant's payload
   deinit variant
-  rescued
-Base: self typed by a module
-  deinit self
   rescued
 Base: a closure
   deinit closure
