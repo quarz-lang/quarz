@@ -33,7 +33,8 @@ fn transparent(inst: &Inst, methods: &[RtMethod], builtin: &RtBuiltin) -> bool {
         | Inst::ClassIs { .. }
         | Inst::ClassIsA { .. }
         | Inst::Len { .. }
-        | Inst::ClearRegs { .. } => true,
+        | Inst::ClearRegs { .. }
+        | Inst::ClearRegsUnless { .. } => true,
         // Arithmetic and comparisons the runtime does itself.
         Inst::BinOp { method: m, .. } => methods
             .get(*m as usize)

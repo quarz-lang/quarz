@@ -83,7 +83,7 @@
 //! registers at its return (`release`), it releases them on its
 //! exceptional edge too, as the callee's activation would be taken apart
 //! before the caller's handler runs (docs/03 §4): a copy that needs it
-//! (`needs_region`) gets a handler block `CatchAny r; ClearRegs <its
+//! (`needs_region`) gets a handler block `CatchAny r; ClearRegsUnless <its
 //! range>; Resume r` of kind `Ensure`, which its blocks take where they
 //! took the call site's handler, and which goes on to the call site's.
 //! A block body copied at a `yield` gets one of its own, clearing its own
@@ -220,11 +220,15 @@ fn needs_region(f: &Function, methods: &[RtMethod]) -> bool {
 }
 
 /// A cleanup handler block (the module's doc): catches any flow in `r`,
-/// releases `from..to`, and goes on to `handler`.
+/// releases `from..to` (but for a stack exhaustion, whose releases wait:
+/// `ClearRegsUnless`), and goes on to `handler`.
 fn cleanup_block(r: Reg, from: Reg, to: Reg, handler: Option<Handler>, line: u32) -> Block {
     Block {
         handler,
-        insts: vec![Inst::CatchAny { dst: r }, Inst::ClearRegs { from, to }],
+        insts: vec![
+            Inst::CatchAny { dst: r },
+            Inst::ClearRegsUnless { from, to, flow: r },
+        ],
         lines: vec![line, line],
         term: Term::Resume(r),
         term_line: line,
@@ -1719,6 +1723,11 @@ pub(crate) fn rewrite_with(
         Inst::ClearRegs { from, to } => Inst::ClearRegs {
             from: r(from),
             to: r(to),
+        },
+        Inst::ClearRegsUnless { from, to, flow } => Inst::ClearRegsUnless {
+            from: r(from),
+            to: r(to),
+            flow: r(flow),
         },
         Inst::ArrayPush { arr, src } => Inst::ArrayPush {
             arr: r(arr),
