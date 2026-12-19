@@ -1,9 +1,11 @@
-# #1247 (S): a copy's cleanup region is emitted where one of its
-# registers may hold a value whose release the program sees. Each row
-# inlines a callee that raises while it holds an object that runs a
-# `deinitialize`, held in one shape, and the caller rescues: the copy
-# releases it before the caller's handler runs, as a call does
-# (docs/03 §4), so each row prints its `deinit` line before `rescued`.
+# #1247 (S): the inliner keeps a call where a copy could raise while one
+# of its registers may hold a value whose release the program sees
+# (`quarz_lower::observable`). Each row calls a small callee that raises
+# while it holds an object that runs a `deinitialize`, held in one shape,
+# and the caller rescues: the object is released before the caller's
+# handler runs, as a call does (docs/03 §4), so each row prints its
+# `deinit` line before `rescued`. A shape the table missed would be
+# copied, and its object released after the handler.
 #
 # Axes: the shape the object is held in (a data field, an enum
 # variant's payload returned as the enum, `self` typed by a module

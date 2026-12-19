@@ -1,14 +1,15 @@
-# #1247: an inlined copy releases its locals before its caller's handler
-# runs, in a call's order (docs/03 §4): the block's locals, the callee's
-# handlers and `ensure`, the callee's locals, then the caller's handler;
-# an inner copy before the copy it was inlined into. Each row that the
-# inliner copies is also run as a real call (`*_call`: a callee holding
-# its block by `blk.call`, or one too large to copy) where the shape
-# allows, and the two print the same.
+# #1247: a small callee (one the inliner could copy) releases its locals
+# before its caller's handler runs, in a call's order (docs/03 §4): the
+# block's locals, the callee's handlers and `ensure`, the callee's
+# locals, then the caller's handler; an inner callee before the one that
+# called it. The inliner keeps a call wherever a copy could raise while
+# holding such a local, so each row gives that order whether it is
+# copied or not. Rows are also run as a real call (`*_call`: a callee
+# holding its block by `blk.call`, or one too large to copy) where the
+# shape allows, and the two print the same.
 #
 # Cells skipped: `next` (a block's `next` is its `Return`, the normal
-# path); a block's `return` in a caller that is a block (the copy keeps a
-# `ReturnOut`, whose way out is the same handler chain); another cog.
+# path); a block's `return` in a caller that is a block; another cog.
 class Tmp
   @name: String
   def initialize(@name: String); end

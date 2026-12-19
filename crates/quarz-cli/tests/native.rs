@@ -283,7 +283,7 @@ pub unsafe extern "C" fn {init}(api: *const Api) -> *const Module {{
 /// keyword-only defaults filled in, an exception raised by class, a panic
 /// as `NativePanic`, a lent array not changed, a class that needs its
 /// `initialize` refused, another call's handle refused, a native object
-/// released before the handler of an inlined copy that raised (#1247).
+/// a small callee held released before its caller's handler (#1247).
 #[test]
 fn a_cogs_native_methods_run() {
     let dir = fixture("run", &[]);
