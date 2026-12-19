@@ -13237,8 +13237,10 @@ fn what_leaves_a_class_methods_call_meets_the_class_bounds() {
         span("  def self.of(a: T) -> Int = new.cmp(a, a)\n")
     ));
     assert_eq!(errors.len(), 1, "{errors:?}");
+    // (Inside a block with a receiver, #1955's refusal comes first,
+    // decided 2026-12-19, option 1.)
     assert!(
-        errors[0].contains("type argument NC for `T` of `Span` must be Comparable[NC]"),
+        errors[0].contains("cannot call `of` on a `Type[Span]` value"),
         "{errors:?}"
     );
     // The receiver's decided arguments, though nothing of the class leaves
