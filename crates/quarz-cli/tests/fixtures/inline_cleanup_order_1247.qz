@@ -1,0 +1,233 @@
+# #1247: a small callee (one the inliner could copy) releases its locals
+# before its caller's handler runs, in a call's order (docs/03 §4): the
+# block's locals, the callee's handlers and `ensure`, the callee's
+# locals, then the caller's handler; an inner callee before the one that
+# called it. The inliner keeps a call wherever a copy could raise while
+# holding such a local, so each row gives that order whether it is
+# copied or not. Rows are also run as a real call (`*_call`: a callee
+# holding its block by `blk.call`, or one too large to copy) where the
+# shape allows, and the two print the same.
+#
+# Cells skipped: `next` (a block's `next` is its `Return`, the normal
+# path); a block's `return` in a caller that is a block; another cog.
+class Tmp
+  @name: String
+  def initialize(@name: String); end
+  def name -> String = @name
+  def deinitialize -> Void
+    puts "  deinit #{@name}"
+  end
+end
+
+class Plain
+  def one(n: Int) -> Int
+    t = Tmp.new("one")
+    raise ArgumentError, "x" if n > 0
+    n
+  end
+  def two(n: Int) -> Int
+    a = Tmp.new("a")
+    b = Tmp.new("b")
+    raise ArgumentError, "x" if n > 0
+    n
+  end
+  def temp(n: Int) -> Int
+    Tmp.new("temp").name.size + (n > 0 ? raise(ArgumentError, "x") : 0)
+  end
+  # Pass two: `outer` inlines `mid`, which inlined `inner` in pass one.
+  def inner(n: Int) -> Int
+    c = Tmp.new("inner")
+    raise ArgumentError, "x" if n > 0
+    n
+  end
+  def mid(n: Int) -> Int
+    b = Tmp.new("mid")
+    inner(n)
+  end
+  def outer(n: Int) -> Int
+    a = Tmp.new("outer")
+    mid(n)
+  end
+end
+
+class Yields
+  def with(&blk: () -> Int) -> Int
+    t = Tmp.new("callee")
+    yield
+  end
+  def with_call(&blk: () -> Int) -> Int
+    t = Tmp.new("callee")
+    blk.call
+  end
+  def guarded(&blk: () -> Int) -> Int
+    t = Tmp.new("callee")
+    begin
+      yield
+    ensure
+      puts "  callee ensure"
+    end
+  end
+  def guarded_call(&blk: () -> Int) -> Int
+    t = Tmp.new("callee")
+    begin
+      blk.call
+    ensure
+      puts "  callee ensure"
+    end
+  end
+  def rescuing(&blk: () -> Int) -> Int
+    t = Tmp.new("callee")
+    begin
+      yield
+    rescue ArgumentError
+      puts "  callee rescued"
+      -1
+    end
+  end
+end
+
+class D
+  def g(n: Int) -> Int
+    a = Tmp.new("D")
+    raise ArgumentError, "x" if n > 0
+    n
+  end
+end
+class D2 < D
+  override def g(n: Int) -> Int
+    a = Tmp.new("D2")
+    raise ArgumentError, "x" if n > 0
+    n
+  end
+end
+
+def plain_rows
+  w = Plain.new
+  puts "one"
+  begin
+    w.one(1)
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "two"
+  begin
+    w.two(1)
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "temp"
+  begin
+    w.temp(1)
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "nested"
+  begin
+    w.outer(1)
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "no raise"
+  p w.one(0)
+end
+
+def yield_rows
+  w = Yields.new
+  puts "block raises"
+  begin
+    w.with do
+      k = Tmp.new("block")
+      raise ArgumentError, "x"
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "block raises (call)"
+  begin
+    w.with_call do
+      k = Tmp.new("block")
+      raise ArgumentError, "x"
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "under the callee's ensure"
+  begin
+    w.guarded do
+      k = Tmp.new("block")
+      raise ArgumentError, "x"
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "under the callee's ensure (call)"
+  begin
+    w.guarded_call do
+      k = Tmp.new("block")
+      raise ArgumentError, "x"
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "the callee rescues"
+  p(w.rescuing do
+    k = Tmp.new("block")
+    raise ArgumentError, "x"
+  end)
+  puts "break"
+  r = w.with do
+    k = Tmp.new("block")
+    break 7
+  end
+  p r
+end
+
+def returns_from_block(w: Yields) -> Int
+  w.with do
+    k = Tmp.new("block")
+    return 5
+  end
+  0
+end
+
+def caller_ensure(w: Plain) -> Int
+  begin
+    w.one(1)
+  ensure
+    puts "  caller ensure"
+  end
+end
+
+def guarded_site(x: D) -> Int
+  begin
+    x.g(1)
+  rescue ArgumentError
+    puts "  rescued"
+    -1
+  end
+end
+
+plain_rows
+yield_rows
+puts "return from the block"
+p returns_from_block(Yields.new)
+puts "the caller's ensure"
+begin
+  caller_ensure(Plain.new)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "a guarded site"
+guarded_site(D.new)
+guarded_site(D2.new)
+puts "in a loop"
+w = Plain.new
+i = 0
+while i < 3
+  begin
+    w.one(1)
+  rescue ArgumentError
+    puts "  rescued #{i}"
+  end
+  i += 1
+end

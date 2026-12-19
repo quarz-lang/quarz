@@ -1,0 +1,30 @@
+Own: a data field
+  deinit field
+  rescued
+Own: an enum variant's payload
+  deinit variant
+  rescued
+Own: a closure
+  deinit closure
+  rescued
+Own: an Array
+  deinit array
+  rescued
+Own: a result typed Object
+  deinit object
+  rescued
+Base: a data field
+  deinit field
+  rescued
+Base: an enum variant's payload
+  deinit variant
+  rescued
+Base: a closure
+  deinit closure
+  rescued
+Base: an Array
+  deinit array
+  rescued
+Base: a result typed Object
+  deinit object
+  rescued

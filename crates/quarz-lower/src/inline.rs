@@ -83,6 +83,8 @@ use rustc_hash::FxHashMap as HashMap;
 
 use quarz_ir::*;
 
+use crate::observable::Observable;
+
 /// The largest body (in instructions) worth inlining.
 const MAX_INSTS: usize = 40;
 /// The largest block inlined at a `yield`, the most `yield`s of a callee
@@ -97,31 +99,57 @@ const MAX_WITH_BLOCKS: usize = 100;
 pub fn inline_calls(
     functions: &mut [Function],
     methods: &[RtMethod],
-    native_objects: bool,
+    classes: &[RtClass],
+    observable: &Observable,
     passes: usize,
 ) {
-    // In a program with a `deinitialize`, or with a cog's `native class`
-    // (`native_objects`: its objects' data is dropped by the cog's code,
-    // docs/15), what an inlined callee's registers hold is released at
-    // its return, as its activation would be (elsewhere that changes
-    // nothing the program can see, and the clear would keep `sroa` from
-    // replacing the callee's objects). A cog's native methods alone make
-    // only the runtime's values, whose release no program sees.
-    let release = native_objects
-        || methods
-            .iter()
-            .any(|m| m.name == "deinitialize" && m.func.is_some());
+    // In a program with a base class of `observable` (a `deinitialize`,
+    // or a cog's `native class`, whose objects' data the cog's code
+    // drops, docs/15), what an inlined callee's registers hold is
+    // released at its return, as its activation would be. Elsewhere that
+    // changes nothing the program can see but a std handle's release (a
+    // known gap, #1940), and the clear would keep `sroa` from replacing
+    // the callee's objects. A cog's native methods alone make only the
+    // runtime's values.
+    let release = observable.any_base;
+    let tables = Tables {
+        methods,
+        classes,
+        observable: &observable.classes,
+    };
     for _ in 0..passes {
-        inline_pass(functions, methods, release);
+        inline_pass(functions, &tables, release);
     }
 }
 
-fn inline_pass(functions: &mut [Function], methods: &[RtMethod], release: bool) {
+/// What `observable_regs` reads: the program's methods and classes, and
+/// the observable classes (`crate::observable`).
+struct Tables<'a> {
+    methods: &'a [RtMethod],
+    classes: &'a [RtClass],
+    observable: &'a [bool],
+}
+
+fn inline_pass(functions: &mut [Function], tables: &Tables, release: bool) {
     let orig: Vec<Function> = functions.to_vec();
-    let eligible: Vec<bool> = orig.iter().map(eligible_callee).collect();
-    let yields: Vec<bool> = orig.iter().map(yield_callee).collect();
+    // (Where the inliner releases, a copy that could raise while holding
+    // an observable value would release it after its caller's handler
+    // ran, not before as the call does (docs/03 §4): such a callee stays
+    // a call, #1247. A copy's receiver and arguments are not looked at:
+    // they stay in the caller's registers, and a temporary moved in is
+    // released after the handler, a known exception decided on #1247,
+    // to be taken back with #1943.)
+    let keeps_order = |f: &Function| !release || !needs_handler(f, tables);
+    let eligible: Vec<bool> = orig
+        .iter()
+        .map(|f| eligible_callee(f) && keeps_order(f))
+        .collect();
+    let yields: Vec<bool> = orig
+        .iter()
+        .map(|f| yield_callee(f) && keeps_order(f))
+        .collect();
     for g in functions.iter_mut() {
-        inline_into(g, &orig, &eligible, &yields, methods, release);
+        inline_into(g, &orig, &eligible, &yields, tables, release);
     }
 }
 
@@ -321,6 +349,128 @@ fn forward_of(f: &Function, params: &[Reg]) -> Option<(usize, usize)> {
     found
 }
 
+/// Whether a copy of `f` could raise while one of its registers holds an
+/// observable value (`observable_regs`), so that releasing it at the
+/// caller's end would come after the caller's handler. An approximation
+/// that refuses more copies than needed (the raise may come before any
+/// such register is written, and `observable_regs` is one), which costs
+/// inlining, never the order of releases (#1247). A callee that yields,
+/// or takes its block (`&blk`), is always refused in a program with a
+/// base class: a `yield`'s result and the block are observable.
+fn needs_handler(f: &Function, t: &Tables) -> bool {
+    observable_regs(f, t).iter().any(|o| *o) && may_raise_any(f)
+}
+
+/// Whether an instruction or terminator of `f` may raise
+/// (`verify::may_raise`).
+fn may_raise_any(f: &Function) -> bool {
+    f.blocks.iter().any(|b| {
+        matches!(b.term, Term::Raise(_)) || b.insts.iter().any(|i| crate::verify::may_raise(f, i))
+    })
+}
+
+/// The registers of a copy of `f` that may hold a value whose release
+/// the program sees, the copy's to release: one of an observable class
+/// (`crate::observable`), or one nothing here types. An approximation in
+/// that direction (#1247): an unknown counts as observable, and a
+/// register is marked for every value it may ever hold. A register
+/// defined by
+/// - a construction, a call bound to a method (its declared result,
+///   erased: `Object`, a type parameter's, is observable whenever any
+///   class is), or a field read of a known class (the field's classes,
+///   observable when unknown) takes that class's entry;
+/// - a parameter or `self`, which in a copy are the caller's registers'
+///   values, released by the caller (decided on #1247, (α); a
+///   temporary moved in is #1943's exception), a constant (never a
+///   value's last reference), a class object (the same), arithmetic
+///   (`BinOp`: Int/Float only), comparisons, type tests, lengths,
+///   interpolation and symbols (scalars) is not;
+/// - `Move`/`Take` takes its source's (to a fixpoint);
+/// - anything else is.
+fn observable_regs(f: &Function, t: &Tables) -> Vec<bool> {
+    let obs = |c: ClassId| t.observable.get(c as usize).copied().unwrap_or(true);
+    let method = |m: MethodId| t.methods.get(m as usize);
+    let result = |m: MethodId| method(m).is_none_or(|m| obs(m.result));
+    let mut out = vec![false; f.nregs as usize];
+    let mut moves: Vec<(Reg, Reg)> = Vec::new();
+    for blk in &f.blocks {
+        for inst in &blk.insts {
+            let (dst, o) = match inst {
+                Inst::Move { dst, src } | Inst::Take { dst, src } => {
+                    moves.push((*dst, *src));
+                    continue;
+                }
+                Inst::Arg { dst, .. }
+                | Inst::SelfRef { dst }
+                | Inst::LoadConst { dst, .. }
+                | Inst::ClassRef { dst, .. }
+                | Inst::BinOp { dst, .. }
+                | Inst::HasArg { dst, .. }
+                | Inst::Not { dst, .. }
+                | Inst::IsNil { dst, .. }
+                | Inst::IsArray { dst, .. }
+                | Inst::IsHash { dst, .. }
+                | Inst::IsObject { dst, .. }
+                | Inst::Len { dst, .. }
+                | Inst::ClassIsA { dst, .. }
+                | Inst::ClassIs { dst, .. }
+                | Inst::IsA { dst, .. }
+                | Inst::Equal { dst, .. }
+                | Inst::CaseEq { dst, .. }
+                | Inst::Interpolate { dst, .. }
+                | Inst::ToSym { dst, .. }
+                | Inst::ArrayGetWord { dst, .. }
+                | Inst::BytesIndex { dst, .. } => (*dst, false),
+                Inst::Call { dst, kind, .. } => (
+                    *dst,
+                    match kind {
+                        CallKind::Construct { class, .. } => obs(*class),
+                        CallKind::Method(m) | CallKind::Function(m) | CallKind::Super(m) => {
+                            result(*m)
+                        }
+                        _ => true,
+                    },
+                ),
+                Inst::OwnedCall { dst, method: m, .. } => (*dst, result(*m)),
+                Inst::FieldGet {
+                    dst, index, class, ..
+                }
+                | Inst::FieldTake {
+                    dst, index, class, ..
+                } => (
+                    *dst,
+                    t.classes
+                        .get(*class as usize)
+                        .and_then(|c| c.fields.get(*index as usize))
+                        .is_none_or(|fd| {
+                            fd.classes.is_empty() || fd.classes.iter().any(|c| obs(*c))
+                        }),
+                ),
+                other => {
+                    for d in other.defs() {
+                        out[d as usize] = true;
+                    }
+                    continue;
+                }
+            };
+            if o {
+                out[dst as usize] = true;
+            }
+        }
+    }
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (dst, src) in &moves {
+            if out[*src as usize] && !out[*dst as usize] {
+                out[*dst as usize] = true;
+                changed = true;
+            }
+        }
+    }
+    out
+}
+
 /// Whether block `b` can be copied at each `yield` of callee `f`
 /// (method `callee`): the module's doc.
 fn block_inlinable(b: &Function, f: &Function, callee: MethodId) -> bool {
@@ -448,9 +598,10 @@ fn inline_into(
     orig: &[Function],
     eligible: &[bool],
     yields: &[bool],
-    methods: &[RtMethod],
+    tables: &Tables,
     release: bool,
 ) {
+    let methods = tables.methods;
     let blocks = std::mem::take(&mut g.blocks);
     // The blocks reading each register: a literal block's register read
     // after its call must be written first in the call's block, or be

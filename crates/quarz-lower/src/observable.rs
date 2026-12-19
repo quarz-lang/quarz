@@ -1,0 +1,118 @@
+//! Which classes' values a program may see released (#1247): the classes
+//! a release of whose last reference runs code the program can observe,
+//! directly or through what such a value holds. In a program with one
+//! of the base classes below, the inliner releases a copy's registers at
+//! its return, and leaves as a call any callee that could raise while a
+//! register of its copy holds such a value: the copy has no exceptional
+//! path of its own to release it on before the caller's handler (docs/03
+//! §4). (A copy's receiver and arguments are the caller's registers'
+//! values and not looked at: a temporary moved in is #1943's.)
+//!
+//! A class `c` is observable when some class `d` that is a `c` at run time
+//! (`World::class_is_a_at_run_time`, so `Object` and a module are
+//! whenever any class is):
+//! - has a `deinitialize` (`may_deinitialize`), or
+//! - is a cog's `native class`, whose objects' data the cog's code drops
+//!   (docs/15): these two are the base facts;
+//! - is built by the runtime (`RtClass::built_by_runtime`) and is not a
+//!   scalar: an IO, `Proc` (a closure may capture anything: `erase` gives
+//!   `Proc` for every procedure type), `Array`, `Hash` and the other
+//!   collections, whose elements may be anything; or
+//! - has a field whose classes (`RtField::classes`) are not known (a type
+//!   parameter, a procedure, a class object: user generics land here) or
+//!   hold an observable class.
+//!
+//! The least fixpoint, from false: a class reaching itself through its
+//! fields is observable only if something along the way is.
+//!
+//! An approximation that says "observable" more often than the exact
+//! rule (every class with a collection field, every subclass's base fact
+//! counted for `Object`): a callee kept a call costs inlining, never the
+//! order of releases. The exact rule would need per-register types in
+//! QIR. In the REPL the table is the input's: a copy made in an earlier
+//! input keeps the table of that input, so a later input's subclass with
+//! a `deinitialize` finds copies the table would now refuse (as
+//! `mark_usable` finds the `initialize`s lowered before it unmarked).
+//!
+//! Std handles (`File`, IO) count only where a base class exists: a
+//! program without one releases no copy's registers at its return, and a
+//! handle an inlined copy holds is released at its caller's end (#1940).
+
+use quarz_ir::{ClassId, RtWorld};
+use quarz_types::World;
+
+/// The classes whose instances run a `deinitialize` of their own lookup
+/// (`World::deinitializer`).
+fn deinitializing(world: &World) -> impl Iterator<Item = ClassId> + '_ {
+    (0..world.classes.len() as ClassId).filter(|d| world.deinitializer(*d).is_some())
+}
+
+/// Whether a value of class `class` may run a `deinitialize` when
+/// released: some class that is a `class` at run time has one. The first
+/// clause of `observable_classes`; `FnBuilder::mark_usable` reads it.
+pub(crate) fn may_deinitialize(world: &World, class: ClassId) -> bool {
+    deinitializing(world).any(|d| world.class_is_a_at_run_time(d, class))
+}
+
+/// The table of the module's doc, by `ClassId`, and whether the program
+/// has a base class at all (`any_base`: the inliner releases a copy's
+/// registers only then; without one the table is all false).
+pub struct Observable {
+    pub classes: Vec<bool>,
+    pub any_base: bool,
+}
+
+pub fn observable_classes(world: &World, rt: &RtWorld) -> Observable {
+    let n = rt.classes.len();
+    let mut base = vec![false; n];
+    for d in deinitializing(world) {
+        if let Some(b) = base.get_mut(d as usize) {
+            *b = true;
+        }
+    }
+    for cog in &rt.native_cogs {
+        for (d, _, _) in &cog.classes {
+            if let Some(b) = base.get_mut(*d as usize) {
+                *b = true;
+            }
+        }
+    }
+    let any_base = base.iter().any(|b| *b);
+    let mut classes = vec![false; n];
+    if !any_base {
+        return Observable { classes, any_base };
+    }
+    let b = &rt.builtin;
+    let scalars = [
+        b.int, b.float, b.bool_, b.nil, b.string, b.symbol, b.integer,
+    ];
+    // `holds[d]`: one of the clauses holds of `d` itself; then every
+    // class `d` is at run time is observable.
+    let mut holds = vec![false; n];
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for d in 0..n {
+            if holds[d] {
+                continue;
+            }
+            let c = &rt.classes[d];
+            let own = base[d]
+                || (c.built_by_runtime && !scalars.contains(&(d as ClassId)))
+                || c.fields.iter().any(|f| {
+                    f.classes.is_empty() || f.classes.iter().any(|k| classes[*k as usize])
+                });
+            if !own {
+                continue;
+            }
+            holds[d] = true;
+            changed = true;
+            for (sup, o) in classes.iter_mut().enumerate() {
+                if !*o && world.class_is_a_at_run_time(d as ClassId, sup as ClassId) {
+                    *o = true;
+                }
+            }
+        }
+    }
+    Observable { classes, any_base }
+}

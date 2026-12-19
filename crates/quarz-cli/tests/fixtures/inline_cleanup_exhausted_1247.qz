@@ -1,0 +1,60 @@
+# #1247: a stack exhaustion through a small callee holding a local that
+# runs a `deinitialize` releases it as a call's frame does: its
+# `deinitialize` waits for the next point past the exhaustion (docs/03
+# §4), the end of the handler's first statement, not run at the depth
+# the stack ran out at. The inliner keeps such a callee a call. Beside
+# it, the same with a callee too large to copy.
+#
+# Cells skipped: an argument, receiver or yield-argument temporary held
+# across the exhaustion (#1943's order compiled).
+class Tmp
+  @name: String
+  def initialize(@name: String); end
+  def deinitialize -> Void
+    puts "  deinit #{@name}" if @name.size < 10
+  end
+end
+
+def deep(n: Int) -> Int
+  t = Tmp.new("deep-level-#{n}")
+  deep(n + 1) + 1
+end
+
+class S
+  def small(n: Int) -> Int
+    t = Tmp.new("frame")
+    deep(n) + 1
+  end
+  def big(n: Int) -> Int
+    t = Tmp.new("frame")
+    x = n + 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 10 + 11 + 12 + 13 + 14 + 15
+    y = x * 2 + 3 * 4 + 5 * 6 + 7 * 8 + 9 * 10 + 11 * 12 + 13 * 14 + 15 * 16
+    z = y - x - 1 - 2 - 3 - 4 - 5 - 6 - 7 - 8 - 9 - 10 - 11 - 12 - 13
+    deep(n) + 1 + z * 0
+  end
+end
+
+def exhausted(s: S)
+  begin
+    s.small(0)
+  rescue SystemStackError
+    puts "  rescued"
+  end
+  puts "  after"
+  puts "  more"
+end
+
+def exhausted_call(s: S)
+  begin
+    s.big(0)
+  rescue SystemStackError
+    puts "  rescued"
+  end
+  puts "  after"
+  puts "  more"
+end
+
+puts "a stack exhaustion"
+exhausted(S.new)
+puts "a stack exhaustion (call)"
+exhausted_call(S.new)
