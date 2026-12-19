@@ -7055,15 +7055,20 @@ impl Checker {
                         // that has the class `param_entry_class` keyed it by:
                         // declared, narrowed, through a parameter bound,
                         // plan param-lookup, rule T, #1657.)
+                        // (A tuple or procedure bound as its class, as the
+                        // lookup reads it, `runtime_reading`, #1669.)
                         let bounds = self.world.param_instance_bounds(*p);
-                        let at = bounds.into_iter().find_map(|b| match b {
-                            Type::Class(bc, bargs) => {
-                                (self.world.ancestors(bc, &bargs).into_iter())
-                                    .find(|(a, _)| a == c)
-                                    .map(|(a, args)| Type::Class(a, args))
-                            }
-                            _ => None,
-                        });
+                        let at =
+                            bounds
+                                .into_iter()
+                                .find_map(|b| match self.world.runtime_reading(&b) {
+                                    Type::Class(bc, bargs) => {
+                                        (self.world.ancestors(bc, &bargs).into_iter())
+                                            .find(|(a, _)| a == c)
+                                            .map(|(a, args)| Type::Class(a, args))
+                                    }
+                                    _ => None,
+                                });
                         match at {
                             Some(inst) => keyed.push((mt.clone(), inst)),
                             None => {
@@ -7524,6 +7529,25 @@ impl Checker {
         if let Some(CallTarget::Method { method }) = self.out.calls.get(&id) {
             let m = *method;
             self.note_union_table(id, vec![(rt.clone(), m)], span);
+        }
+    }
+
+    /// The procedure type whose call `call`, `.()`, `[]` and `===` on a
+    /// value of type `t` make: `t` itself, a procedure type; or, for a type
+    /// parameter whose bound closure is that
+    /// one procedure type and nothing else (`bound_closure`: a class
+    /// object's bound counts as another), that type as written (#1669,
+    /// decided (a): every value of the parameter is such a procedure). Two
+    /// procedure bounds, or one beside another bound: `None`, `call`,
+    /// `.()` and `[]` undefined (no `Proc` methods) and `===` `Object`'s.
+    fn proc_call_bound(&self, t: &Type) -> Option<Type> {
+        match t {
+            Type::Proc(..) => Some(t.clone()),
+            Type::Param(p) => match self.world.bound_closure(*p).as_slice() {
+                [b @ Type::Proc(..)] => Some(b.clone()),
+                _ => None,
+            },
+            _ => None,
         }
     }
 
@@ -13059,18 +13083,22 @@ impl Checker {
     /// `p.call(subject)`, decided here and lowered as that call
     /// (`Output::proc_patterns`; docs/01 §11, #1085). A type that may be
     /// a procedure or not (a union with a procedure member) is refused:
-    /// whether `when` calls it is decided when compiling. A procedure
-    /// reaching `===` any other way (a pattern typed `Object`, a type
-    /// parameter) is compared with `==`, never called.
+    /// whether `when` calls it is decided when compiling. A type parameter
+    /// whose bound closure is one procedure type is that procedure
+    /// (`proc_call_bound`, as for `f === x`, #1669, decided (a)); a
+    /// procedure reaching `===` any other way (a pattern typed `Object`, a
+    /// type parameter with another bound) is compared with `==`, never
+    /// called.
     /// Every check of the pattern writes its decision, either way, and
     /// journals it (`TableUndo::ProcPattern`): a discarded trial (an
     /// overload tried for a block around it, `forwarding_resolves`) is
     /// undone, and of the checks kept the last decides, as for
     /// `Output::calls`.
     pub(crate) fn proc_pattern(&mut self, pattern: &Expr, ty: &Type, subject: &Type, kw: &str) {
-        let called = match self.resolve(ty) {
-            p @ Type::Proc(..) => self.proc_case_eq_fits(&p, subject, kw, pattern.span),
-            _ => false,
+        let proc_ty = self.proc_call_bound(&self.resolve(ty));
+        let called = match &proc_ty {
+            Some(p) => self.proc_case_eq_fits(p, subject, kw, pattern.span),
+            None => false,
         };
         let was = self.out.proc_patterns.contains(&pattern.id);
         self.table_journal
@@ -13079,14 +13107,14 @@ impl Checker {
             self.out.proc_patterns.insert(pattern.id);
             // (A member of the pattern's per-check record: a check of it
             // that finds a class's `===` instead is refused, #1482.)
-            let pt = self.resolve(ty);
+            let pt = proc_ty.unwrap_or_else(|| self.resolve(ty));
             self.note_proc_member(pattern.id, "===", &pt, pattern.span);
         } else {
             self.out.proc_patterns.remove(&pattern.id);
             // (And one that is not a procedure: the `===` its type
             // answers with, beside a procedure check of the pattern.)
             let rt = self.resolve(ty);
-            if !self.env.blocks.is_empty() && !matches!(rt, Type::Proc(..)) {
+            if !self.env.blocks.is_empty() && self.proc_call_bound(&rt).is_none() {
                 let m = self.world.lookup_methods(&rt, "===").into_iter().next();
                 if let Some((m, _)) = m {
                     self.note_method_member(pattern.id, "===", &rt, m, pattern.span);
@@ -13097,7 +13125,7 @@ impl Checker {
             if let Some(p) = ms
                 .iter()
                 .map(|m| self.resolve(m))
-                .find(|m| matches!(m, Type::Proc(..)))
+                .find(|m| self.proc_call_bound(m).is_some())
             {
                 let (t, p) = (self.name(ty), self.name(&p));
                 self.error(
@@ -13110,12 +13138,14 @@ impl Checker {
         }
     }
 
-    /// Whether `t` is a procedure type or a union with one.
+    /// Whether `t` is a procedure type, or a type parameter whose bound
+    /// closure is one (`proc_call_bound`), or a union with one.
     pub(crate) fn may_be_proc(&self, t: &Type) -> bool {
         match self.resolve(t) {
-            Type::Proc(..) => true,
-            Type::Union(ms) => ms.iter().any(|m| matches!(self.resolve(m), Type::Proc(..))),
-            _ => false,
+            Type::Union(ms) => ms
+                .iter()
+                .any(|m| self.proc_call_bound(&self.resolve(m)).is_some()),
+            t => self.proc_call_bound(&t).is_some(),
         }
     }
 
@@ -15560,7 +15590,12 @@ impl Checker {
         {
             return self.check_instance_exec_kw(expr, call, recv_ty, expected);
         }
-        if name == "[]" && !matches!(self.resolve(recv_ty), Type::Proc(..) | Type::Union(_)) {
+        // (A procedure's `f[x, k: v]` is its call, keywords included: a
+        // parameter's too, `proc_call_bound`, #1669.)
+        if name == "[]"
+            && !matches!(self.resolve(recv_ty), Type::Union(_))
+            && self.proc_call_bound(&self.resolve(recv_ty)).is_none()
+        {
             if let Some(Arg::Keyword { value, .. }) =
                 call.args.iter().find(|a| matches!(a, Arg::Keyword { .. }))
             {
@@ -15613,6 +15648,19 @@ impl Checker {
             &as_object
         } else {
             recv_ty
+        };
+        // (A type parameter whose instance closure is one procedure type:
+        // `call`, `.()`, `[]` and `===` call the procedure, checked against
+        // that type as written, #1669 (decided (a)).)
+        let proc_bound;
+        let recv_ty = match self.proc_call_bound(recv_ty) {
+            Some(t)
+                if matches!(name, "call" | "[]" | "===") && matches!(recv_ty, Type::Param(_)) =>
+            {
+                proc_bound = t;
+                &proc_bound
+            }
+            _ => recv_ty,
         };
         match recv_ty {
             Type::Union(members) => {
@@ -15849,7 +15897,12 @@ impl Checker {
                 // two, so the call would run one way for every member
                 // (#1437). Refused when the members do not all agree.
                 if matches!(name, "call" | "[]" | "===") {
-                    let is_proc = |m: &Type| matches!(self.resolve(m), Type::Proc(None, ..));
+                    let is_proc = |m: &Type| {
+                        matches!(
+                            self.proc_call_bound(&self.resolve(m)),
+                            Some(Type::Proc(None, ..))
+                        )
+                    };
                     // (A member without the method is reported as such.)
                     let with_method = |i: usize| targets.get(i).copied().flatten().is_some();
                     if let (Some(p), Some(o)) = (
