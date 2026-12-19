@@ -5,8 +5,8 @@
 //! its return, and leaves as a call any callee that could raise while a
 //! register of its copy holds such a value: the copy has no exceptional
 //! path of its own to release it on before the caller's handler (docs/03
-//! §4). (A receiver or argument temporary the callee never holds is not
-//! looked at: #1943.)
+//! §4). (A copy's receiver and arguments are the caller's registers'
+//! values and not looked at: a temporary moved in is #1943's.)
 //!
 //! A class `c` is observable when some class `d` that is a `c` at run time
 //! (`World::class_is_a_at_run_time`, so `Object` and a module are

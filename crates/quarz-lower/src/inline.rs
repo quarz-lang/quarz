@@ -135,11 +135,11 @@ fn inline_pass(functions: &mut [Function], tables: &Tables, release: bool) {
     // (Where the inliner releases, a copy that could raise while holding
     // an observable value would release it after its caller's handler
     // ran, not before as the call does (docs/03 §4): such a callee stays
-    // a call, #1247. A receiver or argument temporary the callee never
-    // holds in such a register is not looked at: it stays in the
-    // caller's register, released after the handler, a known exception
-    // decided on #1247, to be taken back with #1943.)
-    let keeps_order = |f: &Function| !release || !needs_handler(f, tables, None);
+    // a call, #1247. A copy's receiver and arguments are not looked at:
+    // they stay in the caller's registers, and a temporary moved in is
+    // released after the handler, a known exception decided on #1247,
+    // to be taken back with #1943.)
+    let keeps_order = |f: &Function| !release || !needs_handler(f, tables);
     let eligible: Vec<bool> = orig
         .iter()
         .map(|f| eligible_callee(f) && keeps_order(f))
@@ -350,14 +350,15 @@ fn forward_of(f: &Function, params: &[Reg]) -> Option<(usize, usize)> {
 }
 
 /// Whether a copy of `f` could raise while one of its registers holds an
-/// observable value (`observable_regs`; `args`, for a block body, gives
-/// its parameters'), so that releasing it at the caller's end would come
-/// after the caller's handler. An approximation that refuses more copies
-/// than needed (the raise may come before any such register is written,
-/// and `observable_regs` is one), which costs inlining, never the order
-/// of releases (#1247).
-fn needs_handler(f: &Function, t: &Tables, args: Option<&[bool]>) -> bool {
-    observable_regs(f, t, args).iter().any(|o| *o) && may_raise_any(f)
+/// observable value (`observable_regs`), so that releasing it at the
+/// caller's end would come after the caller's handler. An approximation
+/// that refuses more copies than needed (the raise may come before any
+/// such register is written, and `observable_regs` is one), which costs
+/// inlining, never the order of releases (#1247). A callee that yields,
+/// or takes its block (`&blk`), is always refused in a program with a
+/// base class: a `yield`'s result and the block are observable.
+fn needs_handler(f: &Function, t: &Tables) -> bool {
+    observable_regs(f, t).iter().any(|o| *o) && may_raise_any(f)
 }
 
 /// Whether an instruction or terminator of `f` may raise
@@ -368,39 +369,25 @@ fn may_raise_any(f: &Function) -> bool {
     })
 }
 
-/// `needs_handler` of block `b` copied at the `yield`s of callee `f`: its
-/// parameter `i` is observable where some `yield` passes an observable
-/// register there.
-fn block_needs_handler(b: &Function, f: &Function, t: &Tables) -> bool {
-    let in_f = observable_regs(f, t, None);
-    let mut args = vec![false; b.param_kinds.len()];
-    for y in yield_calls(f) {
-        if let Inst::Call { args: ys, .. } = y {
-            for (a, r) in args.iter_mut().zip(ys) {
-                *a |= in_f[*r as usize];
-            }
-        }
-    }
-    needs_handler(b, t, Some(&args))
-}
-
-/// The registers of `f` that may hold a value whose release the program
-/// sees: one of an observable class (`crate::observable`), or one
-/// nothing here types. An approximation in that direction (#1247): an
-/// unknown counts as observable, and a register is marked for every
-/// value it may ever hold. A register defined by
+/// The registers of a copy of `f` that may hold a value whose release
+/// the program sees, the copy's to release: one of an observable class
+/// (`crate::observable`), or one nothing here types. An approximation in
+/// that direction (#1247): an unknown counts as observable, and a
+/// register is marked for every value it may ever hold. A register
+/// defined by
 /// - a construction, a call bound to a method (its declared result,
 ///   erased: `Object`, a type parameter's, is observable whenever any
-///   class is), a parameter (its declared class; a block's, `args`),
-///   `self` in a method (its owner), or a field read of a known class
-///   (the field's classes, observable when unknown) takes that class's
-///   entry;
-/// - a constant (never a value's last reference), a class object (the
-///   same), arithmetic (`BinOp`: Int/Float only), comparisons, type
-///   tests, lengths, interpolation and symbols (scalars) is not;
+///   class is), or a field read of a known class (the field's classes,
+///   observable when unknown) takes that class's entry;
+/// - a parameter or `self`, which in a copy are the caller's registers'
+///   values, released by the caller (decided on #1247, (α); a
+///   temporary moved in is #1943's exception), a constant (never a
+///   value's last reference), a class object (the same), arithmetic
+///   (`BinOp`: Int/Float only), comparisons, type tests, lengths,
+///   interpolation and symbols (scalars) is not;
 /// - `Move`/`Take` takes its source's (to a fixpoint);
 /// - anything else is.
-fn observable_regs(f: &Function, t: &Tables, args: Option<&[bool]>) -> Vec<bool> {
+fn observable_regs(f: &Function, t: &Tables) -> Vec<bool> {
     let obs = |c: ClassId| t.observable.get(c as usize).copied().unwrap_or(true);
     let method = |m: MethodId| t.methods.get(m as usize);
     let result = |m: MethodId| method(m).is_none_or(|m| obs(m.result));
@@ -413,7 +400,9 @@ fn observable_regs(f: &Function, t: &Tables, args: Option<&[bool]>) -> Vec<bool>
                     moves.push((*dst, *src));
                     continue;
                 }
-                Inst::LoadConst { dst, .. }
+                Inst::Arg { dst, .. }
+                | Inst::SelfRef { dst }
+                | Inst::LoadConst { dst, .. }
                 | Inst::ClassRef { dst, .. }
                 | Inst::BinOp { dst, .. }
                 | Inst::HasArg { dst, .. }
@@ -443,25 +432,6 @@ fn observable_regs(f: &Function, t: &Tables, args: Option<&[bool]>) -> Vec<bool>
                     },
                 ),
                 Inst::OwnedCall { dst, method: m, .. } => (*dst, result(*m)),
-                Inst::Arg { dst, index } => (
-                    *dst,
-                    match (f.kind, args) {
-                        (FuncKind::Method(m), _) => method(m)
-                            .and_then(|m| m.param_classes.get(*index as usize))
-                            .is_none_or(|c| obs(*c)),
-                        (FuncKind::Block, Some(a)) => {
-                            a.get(*index as usize).copied().unwrap_or(true)
-                        }
-                        _ => true,
-                    },
-                ),
-                Inst::SelfRef { dst } => (
-                    *dst,
-                    match f.kind {
-                        FuncKind::Method(m) => method(m).is_none_or(|m| obs(m.owner)),
-                        _ => true,
-                    },
-                ),
                 Inst::FieldGet {
                     dst, index, class, ..
                 }
@@ -705,7 +675,6 @@ fn inline_into(
                             &read_in,
                             bi,
                         ) && block_inlinable(&orig[bf as usize], f, s.mid)
-                            && (!release || !block_needs_handler(&orig[bf as usize], f, tables))
                             && (!returns_out(&orig[bf as usize])
                                 || caller_is_block
                                 || (caller_is_method && handler.is_none()))
