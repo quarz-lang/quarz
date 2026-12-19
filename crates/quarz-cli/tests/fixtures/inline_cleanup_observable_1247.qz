@@ -1,0 +1,254 @@
+# #1247 (S): a copy's cleanup region is emitted where one of its
+# registers may hold a value whose release the program sees. Each row
+# inlines a callee that raises while it holds an object that runs a
+# `deinitialize`, held in one shape, and the caller rescues: the copy
+# releases it before the caller's handler runs, as a call does
+# (docs/03 §4), so each row prints its `deinit` line before `rescued`.
+#
+# Axes: the shape the object is held in (a data field, an enum
+# variant's payload returned as the enum, `self` typed by a module
+# included through an unconditional extension, a closure capturing it,
+# an `Array`, a result typed `Object`) by the base fact (the class's own
+# `deinitialize`, `Own`; a subclass's, `Base`/`Sub`, the object typed
+# `Base` everywhere), on the VM and compiled (the build tests).
+#
+# Cells skipped here: the third base fact, a cog's `native class`, is
+# in `tests/native/demo/src/main.qz` (its drop count read in the
+# handler). Helpers whose result must stay a call (`*_of`, `clo_*`) are
+# never copied: a user `rescue`, or a closure's frame.
+class Own
+  @name: String
+  def initialize(@name: String); end
+  def deinitialize -> Void
+    puts "  deinit #{@name}"
+  end
+  def name -> String = @name
+end
+
+class Base
+  @name: String
+  def initialize(@name: String); end
+  def name -> String = @name
+end
+class Sub < Base
+  def deinitialize -> Void
+    puts "  deinit #{name}"
+  end
+end
+
+def mk(name: String) -> Base = Sub.new(name)
+
+data HoldOwn = (item: Own)
+
+enum SlotOwn
+  variant Full(v: Own)
+  variant Empty
+end
+
+def slot_of_own(t: Own) -> SlotOwn
+  begin
+    SlotOwn::Full.new(t)
+  rescue ArgumentError
+    SlotOwn::Empty
+  end
+end
+
+def obj_of_own(t: Own) -> Object
+  begin
+    t
+  rescue ArgumentError
+    nil
+  end
+end
+
+def clo_own(t: Own) -> () -> Int
+  -> { t.name.size }
+end
+
+module RiskyOwn
+  def risky(n: Int) -> Int
+    raise ArgumentError, "x" if n > 0
+    n
+  end
+end
+
+extension Own
+  include RiskyOwn
+end
+
+class RowsOwn
+  def field(n: Int) -> Int
+    h = HoldOwn.new(Own.new("field"))
+    raise ArgumentError, "x" if n > 0
+    n
+  end
+  def variant(n: Int) -> Int
+    s = slot_of_own(Own.new("variant"))
+    raise ArgumentError, "x" if n > 0
+    n
+  end
+  def closure(n: Int) -> Int
+    f = clo_own(Own.new("closure"))
+    raise ArgumentError, "x" if n > 0
+    f.call
+  end
+  def array(n: Int) -> Int
+    a = [Own.new("array")]
+    raise ArgumentError, "x" if n > 0
+    a.size
+  end
+  def object(n: Int) -> Int
+    o = obj_of_own(Own.new("object"))
+    raise ArgumentError, "x" if n > 0
+    n
+  end
+end
+
+def run_own
+  w = RowsOwn.new
+  puts "Own: a data field"
+  begin
+    w.field(1)
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "Own: an enum variant's payload"
+  begin
+    w.variant(1)
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "Own: self typed by a module"
+  begin
+    Own.new("self").risky(1)
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "Own: a closure"
+  begin
+    w.closure(1)
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "Own: an Array"
+  begin
+    w.array(1)
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "Own: a result typed Object"
+  begin
+    w.object(1)
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+data HoldBase = (item: Base)
+
+enum SlotBase
+  variant Full(v: Base)
+  variant Empty
+end
+
+def slot_of_base(t: Base) -> SlotBase
+  begin
+    SlotBase::Full.new(t)
+  rescue ArgumentError
+    SlotBase::Empty
+  end
+end
+
+def obj_of_base(t: Base) -> Object
+  begin
+    t
+  rescue ArgumentError
+    nil
+  end
+end
+
+def clo_base(t: Base) -> () -> Int
+  -> { t.name.size }
+end
+
+module RiskyBase
+  def risky(n: Int) -> Int
+    raise ArgumentError, "x" if n > 0
+    n
+  end
+end
+
+extension Base
+  include RiskyBase
+end
+
+class RowsBase
+  def field(n: Int) -> Int
+    h = HoldBase.new(mk("field"))
+    raise ArgumentError, "x" if n > 0
+    n
+  end
+  def variant(n: Int) -> Int
+    s = slot_of_base(mk("variant"))
+    raise ArgumentError, "x" if n > 0
+    n
+  end
+  def closure(n: Int) -> Int
+    f = clo_base(mk("closure"))
+    raise ArgumentError, "x" if n > 0
+    f.call
+  end
+  def array(n: Int) -> Int
+    a = [mk("array")]
+    raise ArgumentError, "x" if n > 0
+    a.size
+  end
+  def object(n: Int) -> Int
+    o = obj_of_base(mk("object"))
+    raise ArgumentError, "x" if n > 0
+    n
+  end
+end
+
+def run_base
+  w = RowsBase.new
+  puts "Base: a data field"
+  begin
+    w.field(1)
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "Base: an enum variant's payload"
+  begin
+    w.variant(1)
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "Base: self typed by a module"
+  begin
+    mk("self").risky(1)
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "Base: a closure"
+  begin
+    w.closure(1)
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "Base: an Array"
+  begin
+    w.array(1)
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "Base: a result typed Object"
+  begin
+    w.object(1)
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+run_own
+run_base
