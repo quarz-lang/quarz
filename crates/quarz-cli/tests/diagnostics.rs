@@ -4705,6 +4705,48 @@ fn a_cast_on_a_receiver_decided_later_is_refused_1925() {
     assert!(ok.is_empty(), "{ok:?}");
 }
 
+/// #1955 (decided 2026-12-19, option (a)): on a class object typed by a
+/// generic class without its arguments (`Type[H]`) that is not the class
+/// written, a class-side method whose signature names the class's
+/// arguments is refused: the value may be a subclass that fixed them
+/// (`HI < H[Int]`), whose method would take a `String` as its `T`. Each
+/// route: a call, `.:make`, a `Self` result, a block parameter, a
+/// `Type[H[T]]` result, an extension's method, a ternary join, `t = H`
+/// (sound, but the same type), a symbol procedure. The accepted cells
+/// (members naming no argument, the class written) run in
+/// `fixtures/class_side_bare_receiver_1955.qz`.
+#[test]
+fn a_class_method_naming_its_arguments_is_refused_on_a_class_value_1955() {
+    let pre = "class H[T]\n  var @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\n  def self.make(v: T) -> H[T] = new(v)\n  def self.build(v: T) -> Self = new(v)\n  def self.each_of(v: T, &: (H[T]) -> Void) -> Void\n    yield new(v)\n  end\n  def self.me -> Type[H[T]] = self\n  def self.empty -> Array[T] = []\n  def self.label -> String = \"H\"\nend\nclass HI < H[Int]\nend\nextension H[T]\n  def self.mk(v: Object) -> H[T] = cast(v)\nend\nts = [H, HI]\n";
+    let why = |m: &str| {
+        format!("error: cannot call `{m}` on a `Type[H]` value: its signature depends on `H`'s type arguments, and the value may be a subclass that fixed them; call it on the class written (`H.{m}`, `H[...].{m}`)")
+    };
+    for (cell, at, m) in [
+        ("x = ts[1].make(\"s\")\n", "test:20:5", "make"),
+        ("f = ts[1].:make\n", "test:20:5", "make"),
+        ("x = ts[1].build(\"s\")\n", "test:20:5", "build"),
+        (
+            "ts[1].each_of(\"s\") { |h| puts h.mv }\n",
+            "test:20:1",
+            "each_of",
+        ),
+        ("t = ts[1].me\n", "test:20:5", "me"),
+        ("x = ts[1].mk(HI.new(1))\n", "test:20:5", "mk"),
+        (
+            "c = ts.size > 5\nu = c ? HI : H\nx = u.make(\"s\")\n",
+            "test:22:5",
+            "make",
+        ),
+        ("t = H\nx = t.make(\"s\")\n", "test:21:5", "make"),
+        ("x = ts.map(&:empty)\n", "test:20:13", "empty"),
+    ] {
+        let out = common::diagnostics(&format!("{pre}{cell}"));
+        let first = out.first().map(String::as_str).unwrap_or("");
+        let want = format!("{at}: {}", why(m));
+        assert!(first.contains(&want), "{cell}\n{want}\n{out:?}");
+    }
+}
+
 /// #1856 (decided 2026-12-15, option 1): a method of an extension with
 /// bounds is not found on a value whose type gives no argument for a
 /// bounded parameter: the class written without arguments stands for every
