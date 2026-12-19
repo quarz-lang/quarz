@@ -931,7 +931,7 @@ checksum = "007d8adb5ddab6f8e3f491ac63566a7d5002cc7ed73901f72057943fa71ae1ae"
 
 [[package]]
 name = "quarz-aot"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "libc",
  "object",
@@ -943,7 +943,7 @@ dependencies = [
 
 [[package]]
 name = "quarz-cli"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "pulldown-cmark",
  "quarz-aot",
@@ -963,7 +963,7 @@ dependencies = [
 
 [[package]]
 name = "quarz-cog"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "serde",
  "sha2",
@@ -984,7 +984,7 @@ version = "1.0.0"
 
 [[package]]
 name = "quarz-ir"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bincode",
  "rustc-hash",
@@ -994,7 +994,7 @@ dependencies = [
 
 [[package]]
 name = "quarz-lower"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bincode",
  "quarz-ir",
@@ -1006,7 +1006,7 @@ dependencies = [
 
 [[package]]
 name = "quarz-syntax"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "memchr",
  "serde",
@@ -1014,7 +1014,7 @@ dependencies = [
 
 [[package]]
 name = "quarz-types"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bincode",
  "quarz-ir",
@@ -1025,7 +1025,7 @@ dependencies = [
 
 [[package]]
 name = "quarz-vm"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -1071,14 +1071,14 @@ dependencies = [
 
 [[package]]
 name = "quarz-vm-jspi"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "quarz-vm",
 ]
 
 [[package]]
 name = "quarz-wasm-harness"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "quarz-vm",
 ]
