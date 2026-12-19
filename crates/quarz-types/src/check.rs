@@ -5494,13 +5494,14 @@ impl Checker {
                         } else {
                             format!("the field `{owner}` declares)")
                         };
+                        let note = self.bound_note(&fty);
                         self.error(
                             format!(
                                 "cannot assign {} to `@{}` of type {} ({declared}{}",
                                 self.name(&pty),
                                 p.name,
                                 self.name(&fty),
-                                self.bound_note(),
+                                note,
                             ),
                             p.span,
                         );
@@ -5790,7 +5791,15 @@ impl Checker {
                 }
                 _ => String::new(),
             };
-            format!("`{shown}` is not Shareable{why}")
+            // (Its type arguments not yet decided, and it may still be
+            // one once they are: not known to be one yet, rather than not
+            // one, #1529.)
+            let rt_now = self.resolve(rt);
+            if rt_now.has_vars() && why.is_empty() && self.world.may_be_subtype(&rt_now, b) {
+                format!("`{shown}` is not yet known to be Shareable")
+            } else {
+                format!("`{shown}` is not Shareable{why}")
+            }
         } else {
             let article = if bound.starts_with(['A', 'E', 'I', 'O', 'U']) {
                 "an"
@@ -5840,15 +5849,52 @@ impl Checker {
         self.infer.refused.take().map(|r| self.bare_text(&r, None))
     }
 
-    fn bound_note(&self) -> String {
+    /// Why a value failed to coerce to `b` (an expected type, or a type
+    /// argument's bound), said after the message: #1868's rule, or a
+    /// conditional extension's condition not known yet. That condition
+    /// explains the failure only where that extension is what would meet
+    /// `b`: one of its `include`s, at
+    /// the arguments it was judged at, coerces to `b` (`extension
+    /// Array[T <: Comparable[T]]`'s `Comparable[Array[T]]` for a bound
+    /// `Comparable[Array[Int]]`, or a union holding it). Any other such
+    /// condition met on the way (the same extension, for a `Shareable` or
+    /// a `Comparable[Int]` bound) is dropped, and the argument is said to
+    /// be not yet known (#1529, decided 2026-12-16).
+    fn bound_note(&mut self, b: &Type) -> String {
         if let Some(r) = self.infer.refused.take() {
             return format!(": {}", self.bare_text(&r, None));
         }
-        self.world
-            .undecided_bound
-            .take()
-            .map(|b| format!(": {b}"))
-            .unwrap_or_default()
+        let Some((said, ext, args)) = self.world.undecided_bound.take() else {
+            return String::new();
+        };
+        let info = &self.world.extensions[ext as usize];
+        let subst = self.world.extension_subst(info, &args);
+        let includes: Vec<Type> = info.includes.iter().map(|m| m.subst(&subst)).collect();
+        let b = self.resolve(b);
+        let meets = includes.iter().any(|m| self.coerces_undone(m, &b));
+        if meets {
+            format!(": {said}")
+        } else {
+            String::new()
+        }
+    }
+
+    /// Whether `actual` coerces to `expected`, with everything the coerce
+    /// binds or records undone either way (a question asked for a
+    /// diagnostic's wording only, `bound_note`).
+    fn coerces_undone(&mut self, actual: &Type, expected: &Type) -> bool {
+        let saved = self.infer.save();
+        let refusals = self.world.undecided_refusals.get();
+        let bound_refusals = self.world.undecided_bound_refusals.get();
+        let seen = self.world.undecided_bound_seen.borrow().clone();
+        let ok = self.coerce(actual, expected);
+        self.infer.restore(saved);
+        self.infer.refused.take();
+        self.world.undecided_refusals.set(refusals);
+        self.world.undecided_bound_refusals.set(bound_refusals);
+        self.world.undecided_bound.take();
+        *self.world.undecided_bound_seen.borrow_mut() = seen;
+        ok
     }
 
     fn coerce(&mut self, actual: &Type, expected: &Type) -> bool {
@@ -8200,7 +8246,7 @@ impl Checker {
                             "cannot assign {} to `{name}` of type {}{}{}",
                             self.name(&vt),
                             self.name(&declared),
-                            self.bound_note(),
+                            self.bound_note(&declared),
                             self.symbol_hint(Some(value), &declared),
                         ),
                     };
@@ -11638,12 +11684,13 @@ impl Checker {
                     };
                     let t = self.check_expr(e, Some(et));
                     if !self.coerce_noting(&t, et) {
+                        let note = self.bound_note(et);
                         self.error(
                             format!(
                                 "expected {} but found {}{}",
                                 self.name(et),
                                 self.name(&t),
-                                self.bound_note()
+                                note
                             ),
                             e.span,
                         );
@@ -11748,12 +11795,13 @@ impl Checker {
             } else {
                 ""
             };
+            let note = self.bound_note(et);
             self.error(
                 format!(
                     "array elements have type {} but {} was expected{}{hint}",
                     self.name(&elem),
                     self.name(et),
-                    self.bound_note(),
+                    note,
                 ),
                 span,
             );
@@ -13701,7 +13749,7 @@ impl Checker {
                                 "cannot assign {} to `{name}` of type {}{}{}",
                                 self.name(&vt),
                                 self.name(&declared),
-                                self.bound_note(),
+                                self.bound_note(&declared),
                                 self.symbol_hint(Some(value), &declared),
                             ),
                         };
@@ -13773,12 +13821,13 @@ impl Checker {
                 let fty = field.ty.subst(&subst);
                 let vt = self.check_expr(value, Some(&fty));
                 if !self.coerce_noting(&vt, &fty) {
+                    let note = self.bound_note(&fty);
                     self.error(
                         format!(
                             "cannot assign {} to `@{name}` of type {}{}{}",
                             self.name(&vt),
                             self.name(&fty),
-                            self.bound_note(),
+                            note,
                             self.symbol_hint(Some(value), &fty),
                         ),
                         value.span,
@@ -14131,7 +14180,7 @@ impl Checker {
                             "cannot assign {} to `{name}` of type {}{}",
                             self.name(&result),
                             self.name(&declared),
-                            self.bound_note(),
+                            self.bound_note(&declared),
                         ),
                     };
                     self.error(message, expr.span);
@@ -14144,12 +14193,13 @@ impl Checker {
                     if let Some((f, subst)) = self.find_field_here(cid, name) {
                         let fty = f.ty.subst(&subst);
                         if !self.coerce_noting(&result, &fty) {
+                            let note = self.bound_note(&fty);
                             self.error(
                                 format!(
                                     "cannot assign {} to `@{name}` of type {}{}",
                                     self.name(&result),
                                     self.name(&fty),
-                                    self.bound_note(),
+                                    note,
                                 ),
                                 expr.span,
                             );
@@ -14375,7 +14425,7 @@ impl Checker {
                                 "cannot assign {} to `{name}` of type {}{}",
                                 self.name(ty),
                                 self.name(&declared),
-                                self.bound_note(),
+                                self.bound_note(&declared),
                             ),
                         };
                         self.error(message, *vspan);
@@ -14409,12 +14459,13 @@ impl Checker {
                             self.error(format!("field `@{name}` is immutable"), span);
                         }
                         if !self.coerce_noting(ty, &fty) {
+                            let note = self.bound_note(&fty);
                             self.error(
                                 format!(
                                     "cannot assign {} to `@{name}` of type {}{}",
                                     self.name(ty),
                                     self.name(&fty),
-                                    self.bound_note(),
+                                    note,
                                 ),
                                 span,
                             );
@@ -16891,7 +16942,7 @@ impl Checker {
                             call.name,
                             self.name(&vt),
                             self.name(&declared),
-                            self.bound_note()
+                            self.bound_note(&declared)
                         ),
                     };
                     self.error(message, expr.span);
@@ -16937,7 +16988,7 @@ impl Checker {
                             call.name,
                             self.name(&vt),
                             self.name(&fty),
-                            self.bound_note()
+                            self.bound_note(&fty)
                         ),
                     };
                     self.error(message, expr.span);
@@ -19471,7 +19522,7 @@ impl Checker {
                             }
                             if !fits {
                                 ok = false;
-                                let note = self.bound_note();
+                                let note = self.bound_note(&b);
                                 let mut why =
                                     self.bound_failure(&tp.name, declared, &rt, &b, &note);
                                 // (Integer literals met a `Float` bound: `U`
@@ -19509,10 +19560,28 @@ impl Checker {
                                     } else {
                                         format!("it must be {}", self.name(&rb))
                                     };
-                                    format!(
-                                        "the type argument for `{}` is not yet known here, but {bound}: annotate what decides it",
-                                        tp.name
-                                    )
+                                    // (Its class known, its arguments not: say
+                                    // so, `Array[?1]`, #1529.)
+                                    match self.resolve(&rt) {
+                                        Type::Class(c, _) => {
+                                            let class = self.world.class(c).name.clone();
+                                            let article = if class
+                                                .starts_with(['A', 'E', 'I', 'O', 'U'])
+                                            {
+                                                "an"
+                                            } else {
+                                                "a"
+                                            };
+                                            format!(
+                                                "the type argument for `{}` is {article} `{class}` not yet fully known here, but {bound}: annotate what decides it",
+                                                tp.name
+                                            )
+                                        }
+                                        _ => format!(
+                                            "the type argument for `{}` is not yet known here, but {bound}: annotate what decides it",
+                                            tp.name
+                                        ),
+                                    }
                                 } else {
                                     format!(
                                         "type argument {} for `{}` does not satisfy the bound {}{}",
@@ -21890,7 +21959,7 @@ impl Checker {
                         self.world.method_signature(m),
                         self.name(&expected_ty),
                         self.name(&actual),
-                        self.bound_note(),
+                        self.bound_note(&expected_ty),
                     );
                     if report {
                         self.error(msg.clone(), ma.arg.span);
@@ -25181,7 +25250,7 @@ impl Checker {
                         "expected {} but found {}{}",
                         self.name(p),
                         self.name(&t),
-                        self.bound_note()
+                        self.bound_note(p)
                     )
                 };
                 self.error(message, e.span);

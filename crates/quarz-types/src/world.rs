@@ -882,9 +882,11 @@ pub struct World {
     pub undecided_refusals: std::cell::Cell<u64>,
     /// The last conditional extension bound a check could not decide
     /// because a type argument is not inferred yet (`extension_bounds_hold`,
-    /// #519), said in a diagnostic.
+    /// #519), said in a diagnostic, with the extension whose condition it
+    /// is and the arguments it was judged at (the bound it can explain,
+    /// `Checker::bound_note`, #1529).
     #[serde(skip)]
-    pub undecided_bound: std::cell::RefCell<Option<String>>,
+    pub undecided_bound: std::cell::RefCell<Option<(String, ExtensionId, Vec<Type>)>>,
     /// The same, kept for an overloaded call's choice
     /// (`Checker::resolve_pretyped`), which clears it.
     #[serde(skip)]
@@ -3623,7 +3625,7 @@ impl World {
                     self.class(ext.target).name
                 );
                 *self.undecided_bound_seen.borrow_mut() = Some(said.clone());
-                *self.undecided_bound.borrow_mut() = Some(said);
+                *self.undecided_bound.borrow_mut() = Some((said, ext.id, args.to_vec()));
                 false
             }),
         })
@@ -3639,7 +3641,7 @@ impl World {
     /// position can only if a fill fits. (An approximation in the
     /// accepting direction, used only to tell a bound that can never hold
     /// from one not known yet, which `extension_bounds_hold` refuses, #519.)
-    fn may_be_subtype(&self, t: &Type, b: &Type) -> bool {
+    pub(crate) fn may_be_subtype(&self, t: &Type, b: &Type) -> bool {
         if !t.has_vars() && !b.has_vars() {
             return self.is_subtype(t, b);
         }
