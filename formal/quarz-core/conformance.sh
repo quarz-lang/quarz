@@ -8,6 +8,9 @@ set -u
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 quarz=${QUARZ:-$root/target/debug/quarz}
+# (Made absolute when given as a relative path: a section below checks
+# from a temporary directory. A bare name is looked up on PATH there too.)
+case $quarz in /*) ;; */*) quarz=$(cd "$(dirname "$quarz")" && pwd)/${quarz##*/} ;; esac
 # The fixtures keep the unsupported form of #1899 (an include in a bounded
 # extension) as the tests have it (.cargo/config.toml).
 export QUARZ_UNSUPPORTED_BOUNDED_INCLUDE=1
