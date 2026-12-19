@@ -7715,7 +7715,8 @@ impl World {
     /// The instance side of type parameter `p`'s lookup (plan
     /// param-lookup, rule L): the methods of the bounds of its closure
     /// (`param_instance_bounds`: declared, narrowed, through a bound that
-    /// is a parameter), each method once; ordered by `most_derived_first`,
+    /// is a parameter; a tuple or procedure bound read as its class,
+    /// `runtime_reading`, #1669), each method once; ordered by `most_derived_first`,
     /// declared bounds as narrowed ones; then `Object`'s. Where several
     /// bounds give one method, the substitution of the bound whose
     /// instantiation of the method's owner is a subtype of the others' (a
@@ -7740,8 +7741,12 @@ impl World {
         // at: a narrowed `T`'s class and `T` itself, or two bounds, share
         // ancestors.)
         let mut at: Vec<(MethodId, HashMap<TypeParamId, Type>, Type)> = Vec::new();
+        // (Each bound as a run-time test reads it, `runtime_reading`: a
+        // tuple as the `Array` of its members' join, a procedure as a
+        // `Proc`, as a receiver of that type is looked up (plan
+        // param-lookup, rule L, point 1; R2 decided (a), #1669).)
         for b in self.param_instance_bounds(p) {
-            if let Type::Class(bid, bargs) = &b {
+            if let Type::Class(bid, bargs) = &self.runtime_reading(&b) {
                 let mut found = Vec::new();
                 self.lookup_instance_methods_at(*bid, bargs, name, &mut found);
                 for (m, subst, inst) in found {

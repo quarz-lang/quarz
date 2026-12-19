@@ -7055,15 +7055,20 @@ impl Checker {
                         // that has the class `param_entry_class` keyed it by:
                         // declared, narrowed, through a parameter bound,
                         // plan param-lookup, rule T, #1657.)
+                        // (A tuple or procedure bound as its class, as the
+                        // lookup reads it, `runtime_reading`, #1669.)
                         let bounds = self.world.param_instance_bounds(*p);
-                        let at = bounds.into_iter().find_map(|b| match b {
-                            Type::Class(bc, bargs) => {
-                                (self.world.ancestors(bc, &bargs).into_iter())
-                                    .find(|(a, _)| a == c)
-                                    .map(|(a, args)| Type::Class(a, args))
-                            }
-                            _ => None,
-                        });
+                        let at =
+                            bounds
+                                .into_iter()
+                                .find_map(|b| match self.world.runtime_reading(&b) {
+                                    Type::Class(bc, bargs) => {
+                                        (self.world.ancestors(bc, &bargs).into_iter())
+                                            .find(|(a, _)| a == c)
+                                            .map(|(a, args)| Type::Class(a, args))
+                                    }
+                                    _ => None,
+                                });
                         match at {
                             Some(inst) => keyed.push((mt.clone(), inst)),
                             None => {
@@ -7524,6 +7529,25 @@ impl Checker {
         if let Some(CallTarget::Method { method }) = self.out.calls.get(&id) {
             let m = *method;
             self.note_union_table(id, vec![(rt.clone(), m)], span);
+        }
+    }
+
+    /// The procedure type whose call `call`, `.()`, `[]` and `===` on a
+    /// value of type `t` make: `t` itself, a procedure type; or, for a type
+    /// parameter whose bound closure is that
+    /// one procedure type and nothing else (`bound_closure`: a class
+    /// object's bound counts as another), that type as written (#1669,
+    /// decided (a): every value of the parameter is such a procedure). Two
+    /// procedure bounds, or one beside another bound: `None`, the four
+    /// staying `Proc`'s methods (none of them).
+    fn proc_call_bound(&self, t: &Type) -> Option<Type> {
+        match t {
+            Type::Proc(..) => Some(t.clone()),
+            Type::Param(p) => match self.world.bound_closure(*p).as_slice() {
+                [b @ Type::Proc(..)] => Some(b.clone()),
+                _ => None,
+            },
+            _ => None,
         }
     }
 
@@ -15614,6 +15638,19 @@ impl Checker {
         } else {
             recv_ty
         };
+        // (A type parameter whose instance closure is one procedure type:
+        // `call`, `.()`, `[]` and `===` call the procedure, checked against
+        // that type as written, #1669 (decided (a)).)
+        let proc_bound;
+        let recv_ty = match self.proc_call_bound(recv_ty) {
+            Some(t)
+                if matches!(name, "call" | "[]" | "===") && matches!(recv_ty, Type::Param(_)) =>
+            {
+                proc_bound = t;
+                &proc_bound
+            }
+            _ => recv_ty,
+        };
         match recv_ty {
             Type::Union(members) => {
                 // Each member must accept the call; the result is the join.
@@ -15849,7 +15886,12 @@ impl Checker {
                 // two, so the call would run one way for every member
                 // (#1437). Refused when the members do not all agree.
                 if matches!(name, "call" | "[]" | "===") {
-                    let is_proc = |m: &Type| matches!(self.resolve(m), Type::Proc(None, ..));
+                    let is_proc = |m: &Type| {
+                        matches!(
+                            self.proc_call_bound(&self.resolve(m)),
+                            Some(Type::Proc(None, ..))
+                        )
+                    };
                     // (A member without the method is reported as such.)
                     let with_method = |i: usize| targets.get(i).copied().flatten().is_some();
                     if let (Some(p), Some(o)) = (

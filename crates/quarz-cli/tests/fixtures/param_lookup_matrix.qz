@@ -9,8 +9,8 @@
 # Classes: `P[out T]` <- `Q[out T]` <- `R < Q[Int]`, `R` includes `M`
 # (which includes `M0`) and `N`. Each section has its own extensions, in
 # a module of its own, `using`-ed in the body of the method that calls.
-# Skipped here: a `Self` bound (rule S, done by #1852: pull request 3's cells); a tuple or
-# procedure bound (pull request 4); `Type[Foo]` and `Int?` bounds (pinned
+# Skipped here: a `Self` bound (rule S, done by #1852: pull request 3's
+# cells); `Type[Foo]` and `Int?` bounds (pinned
 # as today, in type_bound_lookup.qz). The refused cells (R1, narrowed
 # 2026-12-16: two extensions' own methods whose owners the lookup's own
 # order leaves unordered, on a declared and a narrowed pair, `self` in a
@@ -423,3 +423,55 @@ module SV
   end
 end
 puts "v #{R6.new.me}"
+
+# Pull request 4 (rule L, point 1; R2 decided (a), #1669): a tuple bound
+# gives the methods of its `Array` (of the members' join), as a receiver
+# of the tuple type has them, read as the class: `v[0]` is an
+# `Int | String`.
+# (w) `Array`'s own (`size`, `[]`, `first`), an extension's, its `to_s`
+# by call and by interpolation, through a chain `B <: A`, and the union
+# `A | String` in a call (one entry per class: `Array`, `String`).
+module SW
+  extension Array[T]
+    def twice -> Int = size * 2
+    def to_s -> String = "arr#{size}"
+  end
+end
+def wa[A <: [Int, String]](v: A) -> String
+  using SW
+  z: Int | String = v[0]
+  "#{v.size} #{z} #{v.first} #{v.twice} #{v.to_s}=#{v}"
+end
+def wb[A <: [Int, String], B <: A](v: B) -> String
+  using SW
+  "#{v.twice} #{v.to_s}=#{v}"
+end
+def wc[A <: [Int, String]](v: A | String) -> String
+  using SW
+  "#{v.size} #{v.to_s}=#{v}"
+end
+wx: [Int, String] = [1, "a"]
+wy: [Int, String] | String = "abc"
+puts "w #{wa(wx)} #{wb(wx)} #{wc(wx)} #{wc(wy)}"
+
+# (x) A procedure bound (#1669, decided (a)): with the closure one
+# procedure type, `call`, `.()`, `[]` and `===` call the procedure,
+# checked against that type as written, through a chain `G <: F` too and
+# in a union with the procedure type itself; other methods are `Proc`'s
+# (`arity`) and its extensions'. Two procedure bounds, or one beside
+# another bound, leave the four undefined, and a union with a class
+# whose own `call` is a method is refused: quarz-cli
+# tests/diagnostics.rs, `a_procedure_bound_calls_the_procedure_1669`.
+module SX2
+  extension Proc
+    def tag -> String = "Ptag"
+  end
+end
+def xa[F <: (Int) -> Int](f: F) -> String
+  using SX2
+  "#{f.call(1)} #{f.(2)} #{f[3]} #{f.arity} #{f.tag}"
+end
+def xb[F <: (Int) -> Bool](f: F) -> Bool = f === 4
+def xc[F <: (Int) -> Int, G <: F](g: G) -> Int = g.call(5)
+def xd[F <: (Int) -> Int](f: F | (Int) -> Int) -> Int = f.call(6)
+puts "x #{xa(->(i: Int) { i + 10 })} #{xb(->(i: Int) { i > 3 })} #{xc(->(i: Int) { i * 2 })} #{xd(->(i: Int) { i - 1 })}"

@@ -7743,6 +7743,25 @@ fn an_interpolation_runs_the_to_s_the_call_resolves_1657() {
     assert!(out.is_empty(), "{out:?}");
 }
 
+/// #1669 (decided (a)): `call`, `.()`, `[]` and `===` on a type parameter
+/// call the procedure only where its bound closure is one procedure type
+/// (the matrix fixture `param_lookup_matrix`, (x)): two procedure bounds,
+/// or one beside a module, leave them `Proc`'s (none), and a union with a
+/// class whose own `call` is a method is refused as a procedure type's
+/// union is (#1437).
+#[test]
+fn a_procedure_bound_calls_the_procedure_1669() {
+    for (src, want) in [
+        ("def two[F <: ((Int) -> Int) & ((String) -> Int)](f: F) -> Int = f.call(1)\n", "1:65: error: undefined method `call` for F"),
+        ("module M\nend\ndef beside[F <: ((Int) -> Int) & M](f: F) -> Int = f.call(1)\n", "3:52: error: undefined method `call` for F"),
+        ("class Foo\n  def initialize; end\n  def call(i: Int) -> Int = 99\nend\ndef un[F <: (Int) -> Int](f: F | Foo) -> Int = f.call(1)\nputs un(Foo.new)\n", "5:48: error: `call` is a procedure call for F and a method for Foo"),
+        ("def wrong[F <: (Int) -> Int](f: F) -> Int = f.call(\"s\")\n", "1:52: error: expected Int but found String"),
+    ] {
+        let out = common::diagnostics(src);
+        assert!(out.iter().any(|d| d.contains(want)), "{src}\n{want}\n{out:?}");
+    }
+}
+
 /// #1728, (ii): `&:name` on a union whose undecided member has no method
 /// of the name but a bounded extension's keeps it, deciding the member's
 /// type as the call does: a later decision to another type is refused
