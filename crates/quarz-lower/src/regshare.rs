@@ -209,7 +209,13 @@ fn share_in(f: &mut Function, methods: &[RtMethod]) -> Option<Vec<Reg>> {
         }
         let handler = blk.handler.map(|h| &live_in[h.block as usize]);
         for (ii, (inst, (uses, defs))) in blk.insts.iter().zip(&ud[bi]).enumerate().rev() {
-            if let Inst::ClearRegs { .. } = inst {
+            if let Inst::ClearRegs { .. } | Inst::ClearRegsUnless { .. } = inst {
+                // (A cleanup's clear reads the caught flow, #1247: it may
+                // share with none of what it clears.)
+                let flow = match inst {
+                    Inst::ClearRegsUnless { flow, .. } => Some(*flow),
+                    _ => None,
+                };
                 let keep: Vec<Reg> = defs
                     .iter()
                     .copied()
@@ -219,9 +225,15 @@ fn share_in(f: &mut Function, methods: &[RtMethod]) -> Option<Vec<Reg>> {
                     for &l in &live.list {
                         edge(*d, l);
                     }
+                    if let Some(fr) = flow {
+                        edge(*d, fr);
+                    }
                 }
                 for r in defs {
                     live.unset(*r);
+                }
+                if let Some(fr) = flow {
+                    live.set(fr);
                 }
                 if let Some(h) = handler {
                     live.extend(h);
@@ -335,7 +347,11 @@ fn share_in(f: &mut Function, methods: &[RtMethod]) -> Option<Vec<Reg>> {
         let lines = std::mem::take(&mut blk.lines);
         for (ii, (inst, line)) in insts.into_iter().zip(lines).enumerate() {
             match &inst {
-                Inst::ClearRegs { .. } => {
+                Inst::ClearRegs { .. } | Inst::ClearRegsUnless { .. } => {
+                    let flow = match &inst {
+                        Inst::ClearRegsUnless { flow, .. } => Some(map(*flow)),
+                        _ => None,
+                    };
                     // The new numbers of what is still cleared, as runs.
                     let mut regs: Vec<Reg> = cleared[bi][ii].iter().map(|r| map(*r)).collect();
                     regs.sort_unstable();
@@ -348,9 +364,16 @@ fn share_in(f: &mut Function, methods: &[RtMethod]) -> Option<Vec<Reg>> {
                             i += 1;
                             end += 1;
                         }
-                        blk.insts.push(Inst::ClearRegs {
-                            from: start,
-                            to: end,
+                        blk.insts.push(match flow {
+                            Some(flow) => Inst::ClearRegsUnless {
+                                from: start,
+                                to: end,
+                                flow,
+                            },
+                            None => Inst::ClearRegs {
+                                from: start,
+                                to: end,
+                            },
                         });
                         blk.lines.push(line);
                         i += 1;

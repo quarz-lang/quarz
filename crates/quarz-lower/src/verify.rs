@@ -373,12 +373,12 @@ impl Checker<'_> {
                         self.report(bi, Some(ii), format!("r{r} past the {nregs} registers"));
                     }
                 }
-                if let Inst::ClearRegs { from, to } = inst {
-                    if from > to || *to > nregs {
+                if let Some(c) = inst.cleared() {
+                    if c.start > c.end || c.end > nregs {
                         self.report(
                             bi,
                             Some(ii),
-                            format!("ClearRegs {from}..{to} of {nregs} registers"),
+                            format!("ClearRegs {}..{} of {nregs} registers", c.start, c.end),
                         );
                     }
                 }
@@ -393,6 +393,13 @@ impl Checker<'_> {
                     }
                     Inst::CatchAny { .. } if handler_of[bi] != Some(HandlerKind::Ensure) => {
                         self.report(bi, Some(ii), "CatchAny outside an ensure handler".into())
+                    }
+                    Inst::ClearRegsUnless { .. } if handler_of[bi] != Some(HandlerKind::Ensure) => {
+                        self.report(
+                            bi,
+                            Some(ii),
+                            "ClearRegsUnless outside an ensure handler".into(),
+                        )
                     }
                     Inst::Take { .. } if stage < Stage::Moves => {
                         self.report_early(bi, ii, "Take before mark_moves".into())
@@ -760,14 +767,29 @@ impl Checker<'_> {
             return;
         }
         let defs = Defs::new(f);
+        let caught_at = |bi: usize, ii: usize, r: Reg| {
+            defs.at(bi, ii, r).iter().all(|site| {
+                site.is_some_and(|(sb, si)| matches!(f.blocks[sb].insts[si], Inst::CatchAny { .. }))
+            })
+        };
+        // (And a cleanup's clear reads the flow it tests where a
+        // `CatchAny` caught it, #1247.)
+        for (bi, b) in f.blocks.iter().enumerate() {
+            for (ii, inst) in b.insts.iter().enumerate() {
+                if let Inst::ClearRegsUnless { flow, .. } = *inst {
+                    if !caught_at(bi, ii, flow) {
+                        self.report(
+                            bi,
+                            Some(ii),
+                            format!("ClearRegsUnless tests r{flow}, not what a CatchAny caught"),
+                        );
+                    }
+                }
+            }
+        }
         for (bi, b) in f.blocks.iter().enumerate() {
             if let Term::Resume(r) = b.term {
-                let caught = defs.at(bi, b.insts.len(), r).iter().all(|site| {
-                    site.is_some_and(|(sb, si)| {
-                        matches!(f.blocks[sb].insts[si], Inst::CatchAny { .. })
-                    })
-                });
-                if !caught {
+                if !caught_at(bi, b.insts.len(), r) {
                     self.report(
                         bi,
                         None,
@@ -1061,7 +1083,9 @@ impl Checker<'_> {
                         }
                         Vec::new()
                     }
-                    Inst::Release { .. } | Inst::ClearRegs { .. } => Vec::new(),
+                    Inst::Release { .. }
+                    | Inst::ClearRegs { .. }
+                    | Inst::ClearRegsUnless { .. } => Vec::new(),
                     _ => inst.defs().to_vec(),
                 };
                 for r in written {
@@ -1259,6 +1283,7 @@ pub(crate) fn may_raise(f: &Function, inst: &Inst) -> bool {
             | Inst::Take { .. }
             | Inst::Release { .. }
             | Inst::ClearRegs { .. }
+            | Inst::ClearRegsUnless { .. }
             | Inst::SelfRef { .. }
             | Inst::Arg { .. }
             | Inst::HasArg { .. }
@@ -1366,13 +1391,13 @@ pub fn regshare(old: &Function, new: &Function, map: &[Reg], world: &RtWorld) ->
         let mut i = 0;
         while i < ob.insts.len() {
             let inst = &ob.insts[i];
-            if let Inst::ClearRegs { .. } = inst {
+            if inst.cleared().is_some() {
                 // A run of clears renumbered into a run of clears.
                 // (Moves between them that sharing dropped do not end it.)
                 let start = i;
                 while i < ob.insts.len()
                     && match ob.insts[i] {
-                        Inst::ClearRegs { .. } => true,
+                        Inst::ClearRegs { .. } | Inst::ClearRegsUnless { .. } => true,
                         Inst::Move { dst, src } | Inst::Take { dst, src } => m(dst) == m(src),
                         _ => false,
                     }
@@ -1381,20 +1406,17 @@ pub fn regshare(old: &Function, new: &Function, map: &[Reg], world: &RtWorld) ->
                 }
                 let mut cleared: Vec<Reg> = Vec::new();
                 while j < nb.insts.len() {
-                    let Inst::ClearRegs { from, to } = nb.insts[j] else {
+                    let Some(c) = nb.insts[j].cleared() else {
                         break;
                     };
-                    cleared.extend(from..to);
+                    cleared.extend(c);
                     j += 1;
                 }
                 // Nor more: a number cleared is not one an old register
                 // live after the run has, unless the run cleared it.
                 let old_cleared: Vec<Reg> = ob.insts[start..i]
                     .iter()
-                    .flat_map(|inst| match inst {
-                        Inst::ClearRegs { from, to } => *from..*to,
-                        _ => 0..0,
-                    })
+                    .flat_map(|inst| inst.cleared().unwrap_or(0..0))
                     .collect();
                 for r in 0..old.nregs {
                     if live[bi][i][r as usize]
@@ -1405,10 +1427,10 @@ pub fn regshare(old: &Function, new: &Function, map: &[Reg], world: &RtWorld) ->
                     }
                 }
                 for k in start..i {
-                    let Inst::ClearRegs { from, to } = ob.insts[k] else {
+                    let Some(c) = ob.insts[k].cleared() else {
                         continue;
                     };
-                    for r in from..to {
+                    for r in c {
                         let kept = live[bi][k + 1][r as usize] || heap[r as usize];
                         if kept && !cleared.contains(&m(r)) {
                             report(bi, format!("no longer clears r{r} (now r{})", m(r)));
@@ -1546,7 +1568,7 @@ pub fn regshare(old: &Function, new: &Function, map: &[Reg], world: &RtWorld) ->
             let after = at(k + 1);
             let writes: Vec<Reg> = match inst {
                 // A clear writes only what it keeps.
-                Inst::ClearRegs { from, to } => (*from..*to)
+                Inst::ClearRegs { .. } | Inst::ClearRegsUnless { .. } => (inst.cleared().unwrap())
                     .filter(|r| live[bi][k + 1][*r as usize] || heap[*r as usize])
                     .collect(),
                 _ => inst.defs().to_vec(),

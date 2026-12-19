@@ -42,9 +42,10 @@ fn mark_in(f: &mut Function) {
     for blk in &f.blocks {
         for inst in &blk.insts {
             let consumed = match inst {
-                Inst::ArrayGetReg { .. } | Inst::Release { .. } | Inst::ClearRegs { .. } => {
-                    Vec::new()
-                }
+                Inst::ArrayGetReg { .. }
+                | Inst::Release { .. }
+                | Inst::ClearRegs { .. }
+                | Inst::ClearRegsUnless { .. } => Vec::new(),
                 Inst::OwnedCall {
                     recv: VarLoc::Reg(r),
                     ..
@@ -54,9 +55,10 @@ fn mark_in(f: &mut Function) {
                 _ => Vec::new(),
             };
             let written = match inst {
-                Inst::ArrayGetReg { .. } | Inst::Release { .. } | Inst::ClearRegs { .. } => {
-                    Regs::new()
-                }
+                Inst::ArrayGetReg { .. }
+                | Inst::Release { .. }
+                | Inst::ClearRegs { .. }
+                | Inst::ClearRegsUnless { .. } => Regs::new(),
                 _ => inst.defs(),
             };
             for r in consumed.iter().chain(&written) {

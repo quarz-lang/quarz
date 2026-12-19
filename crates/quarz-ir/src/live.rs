@@ -770,6 +770,7 @@ pub fn heap_possible_in(
                 | Inst::ArrayPush { .. }
                 | Inst::ArrayPushWord { .. }
                 | Inst::ClearRegs { .. }
+                | Inst::ClearRegsUnless { .. }
                 | Inst::Release { .. }
                 | Inst::Rescuing { .. }
                 | Inst::MarkUsable { .. }
