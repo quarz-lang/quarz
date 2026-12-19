@@ -4590,7 +4590,8 @@ fn a_lower_bound_decided_by_a_literal_is_not_widened() {
 /// (`Type[G]`, which only the class object `G` as a value gives) are
 /// refused: their `T` is the receiver's, and the value would be typed by
 /// the bare `G` (#1868's rule, `bare_in_value`). The receiver written
-/// (`G.cast?`, which raised `ArgumentError` at run time before), a
+/// (`G.cast?`, which raised `ArgumentError` at run time before; a
+/// variant with a payload, `E::Some.cast?`), a
 /// method reference (`ts[1].:cast`, `G.:cast?`, one given as a block),
 /// from a variable, an array literal, a generic function's `Type[K]`, `&.`, a
 /// union with another class object, a generic module; both methods. The
@@ -4607,6 +4608,11 @@ fn cast_on_a_bare_class_object_is_refused_1925() {
         format!("`{m}` on a `Type[{c}]` value would give {held} written without its type arguments: give the class object its arguments (as `{c}[...]`), or test the value's class instead (`is_a?`, a pattern)")
     };
     for (cell, at, want) in [
+        (
+            "enum E[T]\n  variant Some(v: T)\n  variant None\nend\nx = E::Some.cast?(1)\n",
+            "test:22:5",
+            gives("cast?", "E::Some?", "E::Some", "a generic class"),
+        ),
         (
             "ts = [G, DI]\nc = ts[1].:cast\n",
             "test:19:5",
@@ -4668,6 +4674,35 @@ fn cast_on_a_bare_class_object_is_refused_1925() {
         let want = format!("{at}: error: {want}");
         assert!(first.contains(&want), "{cell}\n{want}\n{out:?}");
     }
+}
+
+/// #1954's round two (decided 2026-12-19, option 1): `cast` on a receiver
+/// whose argument is not decided at the call (`Type[?K]`, `hold`'s `K`)
+/// and is bound to the bare class later (`ts.push(G)`). The result's
+/// variable is made a value variable at the call (`mark_values`), so the
+/// later binding is refused (`bind_var`), by a call, `.:cast` and `&.`
+/// with `cast?`. Where another argument decides it first (`push(G)` then
+/// `push(DI)`, widened to a union), the assignment's mismatch is the
+/// error. A receiver decided later as a class with its arguments stays.
+#[test]
+fn a_cast_on_a_receiver_decided_later_is_refused_1925() {
+    let pre = "class G[T]\n  var @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\nend\nclass DI < G[Int]\n  def initialize(@x: Int); end\nend\nclass DS < G[String]\n  def initialize(@x: String); end\nend\ndef hold[K](ts: Array[Type[K]]) -> Type[K] = ts[ts.size - 1]\ndef hold_opt[K](ts: Array[Type[K]], i: Int) -> Type[K]? = ts.size > i ? ts[i] : nil\nts = []\n";
+    let union =
+        "test:17:6: error: cannot assign Array[Type[DI] | Type[G]] to `ts` of type Array[Type[DI]]";
+    for (cell, want) in [
+        ("t = hold(ts)\ny = t.cast(DS.new(\"s\"))\nts = ts.push(G).push(DI)\n", union),
+        ("t = hold(ts)\nc = t.:cast\nts = ts.push(G).push(DI)\n", union),
+        ("t = hold_opt(ts, 1)\ng = t&.cast?(DS.new(\"s\"))\nts = ts.push(G).push(DI)\n", union),
+        ("t = hold(ts)\ny = t.cast(DS.new(\"s\"))\nts = ts.push(G)\n", "test:17:6: error: cannot assign to `ts`: `K` of `hold` cannot be `G` here, a generic class written without its type arguments, since it stands for `Type`'s `T` here, which types its values: write them (as `G[...]`)"),
+    ] {
+        let out = common::diagnostics(&format!("{pre}{cell}"));
+        let first = out.first().map(String::as_str).unwrap_or("");
+        assert!(first.contains(want), "{cell}\n{want}\n{out:?}");
+    }
+    let ok = common::diagnostics(&format!(
+        "{pre}t = hold(ts)\ny = t.cast?(DI.new(3))\nts = ts.push(DI)\n"
+    ));
+    assert!(ok.is_empty(), "{ok:?}");
 }
 
 /// #1856 (decided 2026-12-15, option 1): a method of an extension with
