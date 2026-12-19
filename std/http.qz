@@ -2810,7 +2810,7 @@ module HTTP
     end
 
     # Sent when a request names no `User-Agent`.
-    USER_AGENT = "quarz-http/0.0.1"
+    USER_AGENT = "quarz-http/0.1.0"
 
     # What went wrong with a request (not [HTTP::Error], whose status is
     # for a server to answer with).
