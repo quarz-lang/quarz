@@ -2096,3 +2096,120 @@ pub fn renumber(f: &Function, map: &[Reg]) -> Function {
     }
     g
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use quarz_ir::*;
+
+    /// A function of three blocks: b0 raises under `b0_handler`; b1 is
+    /// that handler (`handler_insts`, then `Resume(flow)`); b2 returns.
+    fn cleanup_fn(b0_handler: HandlerKind, handler_insts: Vec<Inst>, flow: Reg) -> Function {
+        let block = |insts: Vec<Inst>, term: Term, handler: Option<Handler>| Block {
+            lines: vec![0; insts.len()],
+            insts,
+            term,
+            term_line: 0,
+            handler,
+        };
+        Function {
+            name: "f".into(),
+            kind: FuncKind::Block,
+            file: 0,
+            nregs: 4,
+            frame_size: 0,
+            param_kinds: Vec::new(),
+            kw_names: Vec::new(),
+            arity: 0,
+            consts: vec![Constant::Nil],
+            blocks: vec![
+                block(
+                    vec![Inst::LoadConst { dst: 0, idx: 0 }],
+                    Term::Raise(0),
+                    Some(Handler {
+                        block: 1,
+                        kind: b0_handler,
+                    }),
+                ),
+                block(handler_insts, Term::Resume(flow), None),
+                block(Vec::new(), Term::Return(0), None),
+            ],
+            inlined: Vec::new(),
+            takes: Vec::new(),
+            unused: Default::default(),
+            self_given: false,
+        }
+    }
+
+    fn whats(f: &Function) -> Vec<String> {
+        verify(f, &RtWorld::default(), 1, Stage::Inline)
+            .into_iter()
+            .map(|v| v.what)
+            .collect()
+    }
+
+    /// #1247: an inlined copy's cleanup, `CatchAny r; ClearRegsUnless
+    /// {.., flow: r}; Resume r` in an `Ensure` handler, is accepted.
+    #[test]
+    fn a_cleanup_region_is_accepted() {
+        let f = cleanup_fn(
+            HandlerKind::Ensure,
+            vec![
+                Inst::CatchAny { dst: 3 },
+                Inst::ClearRegsUnless {
+                    from: 0,
+                    to: 3,
+                    flow: 3,
+                },
+            ],
+            3,
+        );
+        assert_eq!(whats(&f), Vec::<String>::new());
+    }
+
+    /// Its clear tests what the `CatchAny` caught, and nothing else.
+    #[test]
+    fn a_cleanup_testing_another_register_is_refused() {
+        let f = cleanup_fn(
+            HandlerKind::Ensure,
+            vec![
+                Inst::CatchAny { dst: 3 },
+                Inst::ClearRegsUnless {
+                    from: 0,
+                    to: 2,
+                    flow: 2,
+                },
+            ],
+            3,
+        );
+        let w = whats(&f);
+        assert!(
+            w.iter()
+                .any(|v| v == "ClearRegsUnless tests r2, not what a CatchAny caught"),
+            "{w:?}"
+        );
+    }
+
+    /// Only an `Ensure` handler receives every flow its clear must see.
+    #[test]
+    fn a_cleanup_outside_an_ensure_handler_is_refused() {
+        let f = cleanup_fn(
+            HandlerKind::Rescue,
+            vec![
+                Inst::CatchException { dst: 3 },
+                Inst::ClearRegsUnless {
+                    from: 0,
+                    to: 3,
+                    flow: 3,
+                },
+            ],
+            3,
+        );
+        let w = whats(&f);
+        assert!(
+            w.iter()
+                .any(|v| v == "ClearRegsUnless outside an ensure handler"),
+            "{w:?}"
+        );
+    }
+}
