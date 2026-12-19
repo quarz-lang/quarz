@@ -1,10 +1,12 @@
 # #1871 (decided 2026-12-16, option 1): `.:` and `&:` on a generic class
 # written without arguments make fresh inference variables, as the call
-# does: `[G].map(&:mk)` is `Array[G[?]]` decided by `put("s")`, `G.:of`
-# is `(?) -> G[?]` decided by its first call, `G.:mk.call` a `G[?]`; with
-# arguments written, as before. Skipped cells: a union of class objects
-# (refused in the block form alike), a bounded parameter (checked at the
-# reference, crates/quarz-types/tests/check.rs).
+# does: `G.:of` is `(?) -> G[?]` decided by its first call, `G.:mk.call`
+# a `G[?]`; with arguments written, as before. Skipped cells: a union of
+# class objects (refused in the block form alike), a bounded parameter
+# (checked at the reference, crates/quarz-types/tests/check.rs), and
+# `[G].map(&:mk)`, `[G].map(&:two)`: an element of `[G]` is a class
+# value, whose class methods naming `T` or `Self` are refused since #1955
+# (tests/diagnostics.rs).
 class G[T]
   def initialize(var @v: Array[T] = [])
   end
@@ -17,9 +19,6 @@ class G[T]
   def first -> T = @v[0]
   def size -> Int = @v.size
 end
-a = [G].map(&:mk)
-a[0].put("s")
-puts a[0].first
 f = G.:of
 g = f.call("s")
 puts g.first
@@ -27,9 +26,6 @@ k = G.:mk
 m = k.call
 m.put("t")
 puts m.first
-t = [G].map(&:two)
-t[0][0].put(3)
-puts t[0][0].first + 1
 i = [G[Int]].map(&:mk)
 i[0].put(4)
 puts i[0].first + 1

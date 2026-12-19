@@ -4705,6 +4705,81 @@ fn a_cast_on_a_receiver_decided_later_is_refused_1925() {
     assert!(ok.is_empty(), "{ok:?}");
 }
 
+/// #1955 (decided 2026-12-19, option (a)): on a class object typed by a
+/// generic class without its arguments (`Type[H]`) that is not the class
+/// written, a class-side method whose signature names the class's
+/// arguments is refused: the value may be a subclass that fixed them
+/// (`HI < H[Int]`), whose method would take a `String` as its `T`. Each
+/// route: a call, `.:make`, a `Self` result, a block parameter, a
+/// `Type[H[T]]` result, an extension's method, a ternary join, `t = H`
+/// (sound, but the same type), a symbol procedure, a `!` call, a
+/// `Type[K]` given back; and inside a block with a receiver at any depth
+/// (decided 2026-12-19, option 1), `self` and an implicit receiver, the
+/// class written included (`H.instance_exec { make(x) }`), a generic
+/// `K.() -> R` block or lambda, `self.:make`, an operator on `self`. `new`
+/// there is main's (`union_self_receiver.qz`). The accepted cells
+/// (members naming no argument, the class written) run in
+/// `fixtures/class_side_bare_receiver_1955.qz`.
+#[test]
+fn a_class_method_naming_its_arguments_is_refused_on_a_class_value_1955() {
+    let pre = "class H[T]\n  var @x: T\n  def initialize(@x: T); end\n  def mv -> T = @x\n  def self.make(v: T) -> H[T] = new(v)\n  def self.build(v: T) -> Self = new(v)\n  def self.each_of(v: T, &: (H[T]) -> Void) -> Void\n    yield new(v)\n  end\n  def self.me -> Type[H[T]] = self\n  def self.empty -> Array[T] = []\n  def self.label -> String = \"H\"\nend\nclass HI < H[Int]\nend\nextension H[T]\n  def self.mk(v: Object) -> H[T] = cast(v)\nend\nts = [H, HI]\n";
+    let why = |m: &str| {
+        format!("error: cannot call `{m}` on a `Type[H]` value: its signature depends on `H`'s type arguments, and the value may be a subclass that fixed them; call it on the class written (`H.{m}`, `H[...].{m}`)")
+    };
+    for (cell, at, m) in [
+        ("x = ts[1].make(\"s\")\n", "test:20:5", "make"),
+        ("f = ts[1].:make\n", "test:20:5", "make"),
+        ("x = ts[1].build(\"s\")\n", "test:20:5", "build"),
+        (
+            "ts[1].each_of(\"s\") { |h| puts h.mv }\n",
+            "test:20:1",
+            "each_of",
+        ),
+        ("t = ts[1].me\n", "test:20:5", "me"),
+        ("x = ts[1].mk(HI.new(1))\n", "test:20:5", "mk"),
+        (
+            "c = ts.size > 5\nu = c ? HI : H\nx = u.make(\"s\")\n",
+            "test:22:5",
+            "make",
+        ),
+        ("t = H\nx = t.make(\"s\")\n", "test:21:5", "make"),
+        ("x = ts.map(&:empty)\n", "test:20:13", "empty"),
+        // (A block with a receiver, #1956's reviews: implicit, `self.`,
+        // `self.:`, on a class value and on the class written, nested,
+        // in a lambda, a generic block or lambda given a class value.)
+        ("x = ts[1].instance_exec { make(\"s\") }\n", "test:20:27", "make"),
+        ("x = ts[1].instance_exec { self.make(\"s\") }\n", "test:20:27", "make"),
+        ("f = ts[1].instance_exec { self.:make }\n", "test:20:27", "make"),
+        ("x = H.instance_exec { make(\"s\") }\n", "test:20:23", "make"),
+        ("x = H.instance_exec { self.make(\"s\") }\n", "test:20:23", "make"),
+        ("f = H.instance_exec { self.:make }\n", "test:20:23", "make"),
+        ("x = H.instance_exec { 1.instance_exec { make(\"s\") } }\n", "test:20:41", "make"),
+        ("x = ts[1].instance_exec { [1].map { |i| make(\"s\") } }\n", "test:20:41", "make"),
+        ("x = H.instance_exec { -> { make(\"s\") }.call }\n", "test:20:28", "make"),
+        ("extension Object\n  def run_b[K, R](k: K, &b: K.() -> R) -> R = k.instance_exec(&b)\nend\nx = H.run_b(ts[1]) { make(\"s\") }\n", "test:23:22", "make"),
+        ("extension Object\n  def run_l[K, R](k: K, f: K.() -> R) -> R = k.instance_exec(&f)\nend\nx = H.run_l(ts[1], -> { make(\"s\") })\n", "test:23:25", "make"),
+        ("extension Object\n  def run_b[K, R](k: K, &b: K.() -> R) -> R = k.instance_exec(&b)\nend\nf = H.run_b(ts[1]) { self.:make }\n", "test:23:22", "make"),
+        // (An operator on `self`.)
+        ("extension H[T]\n  def self.+(v: T) -> H[T] = make(v)\nend\nx = H.instance_exec { self + \"s\" }\n", "test:23:23", "+"),
+        ("extension H[T]\n  def self.! -> Array[T] = []\nend\nx = H.instance_exec { !self }\n", "test:23:23", "!"),
+        // (`k.at!(x)`, which is `k = k.at(x)`.)
+        ("extension H[T]\n  def self.at(v: T) -> Type[H[T]] = self\nend\nk = ts[1]\nk.at!(\"s\")\n", "test:24:1", "at"),
+        // (A `Type[K]` a call gives back.)
+        ("def idk[K](k: Type[K]) -> Type[K] = k\nx = idk(H).make(\"s\")\n", "test:21:5", "make"),
+    ] {
+        let out = common::diagnostics(&format!("{pre}{cell}"));
+        let first = out.first().map(String::as_str).unwrap_or("");
+        let want = format!("{at}: {}", why(m));
+        assert!(first.contains(&want), "{cell}\n{want}\n{out:?}");
+    }
+    // `new` in a block with a receiver: main's answer (it builds `self`'s
+    // static class, #335, #337), not this rule's.
+    let out = common::diagnostics(&format!(
+        "{pre}x = H.instance_exec {{ new(\"s\") }}\ny = ts[1].instance_exec {{ new(\"s\") }}\n"
+    ));
+    assert!(out.is_empty(), "{out:?}");
+}
+
 /// #1856 (decided 2026-12-15, option 1): a method of an extension with
 /// bounds is not found on a value whose type gives no argument for a
 /// bounded parameter: the class written without arguments stands for every

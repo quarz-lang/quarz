@@ -1,0 +1,44 @@
+# Accepted cells of #1955's rule (decided 2026-12-19, option (a)): on a
+# class object typed `Type[H]` that is not the class written, the members
+# naming none of `H`'s arguments stay (`name`, `===`, a class method not
+# naming `T`, by a call, a reference and a symbol procedure); and on the
+# class written (`H`, `HI`, `H[String]`, a class method's `self`), every
+# class method does; in a block with a receiver, `self` is not the class
+# written (decided 2026-12-19, option 1).
+# The refused cells (each route) are in tests/diagnostics.rs,
+# `a_class_method_naming_its_arguments_is_refused_on_a_class_value_1955`.
+# Run on the VM and compiled.
+class H[T]
+  var @x: T
+  def initialize(@x: T); end
+  def mv -> T = @x
+  def self.make(v: T) -> H[T] = new(v)
+  def self.label -> String = "H"
+  def self.count -> Int = 2
+  def self.twice(v: T) -> H[T] = make(v)
+end
+class HI < H[Int]
+  def initialize(@x: Int); end
+end
+class HS < H[String]
+  def initialize(@x: String); end
+end
+
+# A class value: the members naming no argument.
+ts = [H, HI, HS]
+puts ts[1].name
+puts ts[1] === HI.new(1)
+puts ts[1].label
+puts ts.map(&:label).join(",")
+puts ts[2].count + 1
+l = ts[0].:label
+puts l.call
+
+# The class written: its arguments decided by the class.
+puts H.make(3).mv + 1
+puts HI.make(5).mv * 2
+puts H[String].make("ab").mv.size
+f = HS.:make
+puts f.call("xyz").mv.size
+# `self` in a class method (`make` on the receiver of `twice`).
+puts HS.twice("four").mv.size

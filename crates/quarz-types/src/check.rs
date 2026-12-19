@@ -464,6 +464,8 @@ pub enum SelfOwner {
 struct ReceiverCtx {
     outer_self: Type,
     outer_frame: usize,
+    /// `Env::in_receiver_block` outside it.
+    outer_in_receiver_block: bool,
 }
 
 /// The rule `compare_self_uses` reports.
@@ -795,6 +797,15 @@ struct Env {
     /// The blocks with receivers enclosing the current code, outermost
     /// first.
     receivers: Vec<ReceiverCtx>,
+    /// Whether a block with a receiver (one whose `self` the callee hands
+    /// over, or a lambda checked against a procedure type with a receiver)
+    /// encloses what is being checked, at any depth. There, neither `self`
+    /// nor an implicit receiver counts as the class written for #1955's
+    /// rule (decided 2026-12-19, option 1): the callee chooses the object,
+    /// which may be a class value (`ts[1].instance_exec { make(x) }`), so
+    /// `H.instance_exec { make(x) }` is refused too. `new` does not read
+    /// it (`receiver_names_class`).
+    in_receiver_block: bool,
     method: Option<MethodId>,
     scope: TypeScope,
     /// The method's return type; `None` outside a method (the top level).
@@ -1925,6 +1936,7 @@ impl Checker {
             class_id: None,
             lexical_class: None,
             receivers: Vec::new(),
+            in_receiver_block: false,
             method: None,
             scope: TypeScope::default(),
             ret_expected: None,
@@ -4985,6 +4997,7 @@ impl Checker {
             lexical_class: class_id,
             class_id,
             receivers: Vec::new(),
+            in_receiver_block: false,
             method,
             scope,
             ret_expected: None,
@@ -10907,6 +10920,7 @@ impl Checker {
                 // reference's instantiation, as a call's, #1535.)
                 let vars = self.class_object_vars_of(&rt, name);
                 if !vars.is_empty() {
+                    let written = self.receiver_written(Some(recv));
                     self.check_class_object_instantiation(
                         expr.id,
                         expr.span,
@@ -10915,6 +10929,7 @@ impl Checker {
                         None,
                         name,
                         &vars,
+                        written,
                     );
                 }
                 let m = self.world.method(mid).clone();
@@ -14154,7 +14169,9 @@ impl Checker {
                 // (`y += 1` on `?v | Int` is a use as an `Int`.)
                 let recv_ty = self.settle_vars(&current);
                 let saved = std::mem::replace(&mut self.op_values, vec![recv_ty.clone()]);
-                let t = self.check_operator_call_on(&operator, &call, &recv_ty);
+                // (A variable or a field: a class value, not the class
+                // written.)
+                let t = self.check_operator_call_on(&operator, &call, &recv_ty, false);
                 self.op_values = saved;
                 // In a block checked once per type, by the type each check
                 // saw (the reader's result for an attribute or an index:
@@ -15001,11 +15018,12 @@ impl Checker {
         let reported = self.diagnostics.len();
         // (`&.`: with a nil receiver the arguments do not run,
         // `safe_nav_skip`, #1521.)
+        let written = self.receiver_written(call.recv.as_ref());
         let result = self.safe_nav_skip(nil_passthrough, |c| {
             c.check_call_on(expr, call, &recv_ty, implicit_self, expected)
         });
         // (A call the checker refused keeps its own error alone.)
-        self.check_receiver_members(expr, &call.name, &receiver_members, reported);
+        self.check_receiver_members(expr, &call.name, &receiver_members, reported, written);
         // `type` in a class's `static def`: the class it runs on, as a
         // class value whose instances are `Self` (docs/14 §4), so that a
         // block given to `def_method` that captures it builds the class
@@ -15163,7 +15181,11 @@ impl Checker {
         self.out.calls.remove(&expr.id);
         // (As an operator's call: on a class object with undecided
         // arguments, the `==`'s instantiation is checked, #1535.)
-        let eq_ty = self.check_operator_call_on(expr, &call, &recv_ty);
+        let written = match &expr.kind {
+            ExprKind::Call(ne) => self.receiver_written(ne.recv.as_ref()),
+            _ => false,
+        };
+        let eq_ty = self.check_operator_call_on(expr, &call, &recv_ty, written);
         self.op_values = saved;
         // Members a class test cannot choose between (`ambiguous_call`):
         // never called by name, which would be `!=`, then negated, so an
@@ -16182,23 +16204,7 @@ impl Checker {
                 // on (`new` in `def self.build`): a `Type[Point]` held in
                 // a variable may be a subclass whose `initialize` takes
                 // other arguments.
-                let written = match &call.recv {
-                    None => true,
-                    Some(r) => {
-                        matches!(r.kind, ExprKind::SelfRef)
-                            || match self.out.const_targets.get(&r.id) {
-                                Some(ConstTarget::Class(_)) => true,
-                                // A constant that is an alias of a class
-                                // (`P = Geometry::Point`, docs/01 §8).
-                                Some(ConstTarget::Const(c)) => matches!(
-                                    self.world.through_alias(Member::Const(*c)),
-                                    Member::Class(_)
-                                ),
-                                _ => false,
-                            }
-                    }
-                };
-                if !written {
+                if !self.receiver_names_class(call.recv.as_ref()) {
                     self.refuse_new_on_class_value(recv_ty, cid, expr.span);
                     self.check_args_blindly(call);
                     return Type::Nothing;
@@ -16356,7 +16362,11 @@ impl Checker {
                             // the checker refused the call.)
                             if !vars.is_empty() && !self.refused_since(expr.id, reported) {
                                 let members = [(outer.clone(), vars.clone())];
-                                self.check_receiver_members(expr, &call.name, &members, reported);
+                                // (Inside a block with a receiver: never
+                                // the class written, `Env::in_receiver_block`.)
+                                self.check_receiver_members(
+                                    expr, &call.name, &members, reported, false,
+                                );
                             }
                             return t;
                         }
@@ -17192,7 +17202,8 @@ impl Checker {
                 let mut result = self.world.bool_();
                 let mut targets = Vec::new();
                 for m in with {
-                    let rt = self.check_operator_call_on(expr, &call, &m);
+                    let written = self.receiver_written(Some(operand));
+                    let rt = self.check_operator_call_on(expr, &call, &m, written);
                     if let Some(CallTarget::Method { method }) = self.out.calls.get(&expr.id) {
                         targets.push((m, *method));
                     }
@@ -17220,7 +17231,8 @@ impl Checker {
             has_parens: true,
             type_args: vec![],
         };
-        let rt = self.check_operator_call_on(expr, &call, &t);
+        let written = self.receiver_written(Some(operand));
+        let rt = self.check_operator_call_on(expr, &call, &t, written);
         // In a block checked once per type, another check may find no
         // `!` (the built-in negation) or another: a test per type.
         if !self.env.blocks.is_empty() {
@@ -18736,6 +18748,7 @@ impl Checker {
         name: &str,
         members: &[(Type, Vec<InferVar>)],
         reported: usize,
+        written: bool,
     ) {
         if members.is_empty() || self.refused_since(expr.id, reported) {
             return;
@@ -18767,9 +18780,15 @@ impl Checker {
                 })
                 .map(|(_, m)| *m);
             let method = row.or_else(|| match self.out.calls.get(&expr.id) {
+                // (By the call's name, or the method's own: `k.at!(x)`
+                // calls `at`; the operator `!` is its own name.)
                 Some(CallTarget::Method { method })
-                    if (self.world.lookup_methods(member, name).iter())
-                        .any(|(k, _)| k == method) =>
+                    if [Some(name), name.strip_suffix('!').filter(|n| !n.is_empty())]
+                        .into_iter()
+                        .flatten()
+                        .any(|n| {
+                            (self.world.lookup_methods(member, n).iter()).any(|(k, _)| k == method)
+                        }) =>
                 {
                     Some(*method)
                 }
@@ -18783,6 +18802,7 @@ impl Checker {
                 targs.as_deref(),
                 name.trim_end_matches('!'),
                 vars,
+                written,
             );
         }
     }
@@ -18791,12 +18811,22 @@ impl Checker {
     /// `!=` stands for): the receiver taken as a call's
     /// (`fresh_receiver`), and its members checked after, as a call's
     /// (`check_receiver_members`, #1535).
-    fn check_operator_call_on(&mut self, expr: &Expr, call: &Call, recv: &Type) -> Type {
+    ///
+    /// `written`: whether the operand is the class written
+    /// (`receiver_written` of the expression the operator was written on;
+    /// `call.recv` may be a placeholder for it).
+    fn check_operator_call_on(
+        &mut self,
+        expr: &Expr,
+        call: &Call,
+        recv: &Type,
+        written: bool,
+    ) -> Type {
         let recv = self.fresh_receiver(recv.clone(), &call.name);
         let members = self.class_object_members(&recv, &call.name);
         let reported = self.diagnostics.len();
         let rt = self.check_call_on(expr, call, &recv, false, None);
-        self.check_receiver_members(expr, &call.name, &members, reported);
+        self.check_receiver_members(expr, &call.name, &members, reported, written);
         rt
     }
 
@@ -18850,6 +18880,10 @@ impl Checker {
     /// check is kept, one for the node, never inside an overload search,
     /// where they would make a method given the enclosing block fail to
     /// match (`refuse_table`).
+    ///
+    /// On a receiver that is not the class written (`written`, from
+    /// `receiver_written`), `refuse_unwritten_member` first (#1955): a
+    /// member naming the class's arguments is refused instead.
     #[allow(clippy::too_many_arguments)]
     fn check_class_object_instantiation(
         &mut self,
@@ -18860,13 +18894,96 @@ impl Checker {
         targs: Option<&[(TypeParamId, Type)]>,
         name: &str,
         vars: &[InferVar],
+        written: bool,
     ) {
+        if !written && self.refuse_unwritten_member(at, span, recv, method, targs, vars) {
+            return;
+        }
         let mark = self.diagnostics.len();
         self.instantiation_exits(span, recv, method, targs, name, vars);
         let found: Vec<(u32, Diagnostic)> = self.diagnostics.split_off(mark);
         if let Some((_, d)) = found.into_iter().find(|(_, d)| d.is_error()) {
             self.refuse_table(at, d.message, d.span);
         }
+    }
+
+    /// #1955's refusal (decided 2026-12-19, option (a)), for a receiver
+    /// that is not the class written (`receiver_written`): a class value
+    /// that may be a subclass which fixed the class's arguments
+    /// (`[G, GI][1]`, `t = G`). A member whose instantiated signature
+    /// (`instantiated_signature`: parameters, block, result with `Self`,
+    /// its type parameters' bounds) names the receiver's fresh variables
+    /// `vars` is refused (`refuse_table`: kept with the check, so also
+    /// from an overload trial); whether it was.
+    fn refuse_unwritten_member(
+        &mut self,
+        at: NodeId,
+        span: Span,
+        recv: &Type,
+        method: Option<MethodId>,
+        targs: Option<&[(TypeParamId, Type)]>,
+        vars: &[InferVar],
+    ) -> bool {
+        let (Type::ClassObject(rid, _), Some(m)) = (recv, method) else {
+            return false;
+        };
+        let names_them =
+            self.instantiated_signature(recv, m, targs)
+                .is_some_and(|(outs, bounds)| {
+                    // (As written, not resolved: the call may have decided
+                    // the variables, `make("s")`.)
+                    outs.iter().chain(&bounds).any(|t| {
+                        let mut hit = false;
+                        t.for_each_var(&mut |v| hit |= vars.contains(&v));
+                        hit
+                    })
+                });
+        if !names_them {
+            return false;
+        }
+        let class = self.world.class(*rid).name.clone();
+        let mname = self.world.method(m).name.clone();
+        let msg = format!(
+            "cannot call `{mname}` on a `Type[{class}]` value: its signature depends on `{class}`'s type arguments, and the value may be a subclass that fixed them; call it on the class written (`{class}.{mname}`, `{class}[...].{mname}`)"
+        );
+        self.refuse_table(at, msg, span);
+        true
+    }
+
+    /// A class-side method's signature at its receiver `recv`, a class
+    /// object (its arguments and `Self` substituted, with the call's own
+    /// type arguments `targs`): its parameters', block's and result's
+    /// types, then its type parameters' bounds. `None` where `method` is
+    /// not found again on `recv`.
+    fn instantiated_signature(
+        &self,
+        recv: &Type,
+        method: MethodId,
+        targs: Option<&[(TypeParamId, Type)]>,
+    ) -> Option<(Vec<Type>, Vec<Type>)> {
+        let Type::ClassObject(rid, rargs) = recv else {
+            return None;
+        };
+        let m = self.world.method(method);
+        let (_, mut subst) = self
+            .world
+            .lookup_methods(recv, &m.name)
+            .into_iter()
+            .find(|(c, _)| *c == method)?;
+        subst.insert(SELF_PARAM, Type::Class(*rid, rargs.clone()));
+        for (p, t) in targs.unwrap_or(&[]) {
+            subst.insert(*p, t.clone());
+        }
+        let outs: Vec<Type> = (m.params.iter().map(|p| p.ty.clone()))
+            .chain(m.block.as_ref().map(|(_, t)| t.clone()))
+            .chain(std::iter::once(m.ret.clone()))
+            .map(|t| t.subst(&subst))
+            .collect();
+        let bounds: Vec<Type> = (m.type_params.iter())
+            .flat_map(|tp| tp.bounds.iter().cloned())
+            .map(|t| t.subst(&subst))
+            .collect();
+        Some((outs, bounds))
     }
 
     fn instantiation_exits(
@@ -18905,12 +19022,7 @@ impl Checker {
         // not carry an undecided argument out either.)
         // (By the resolved method's own name: a `!` call, `k.at!(x)`, is
         // `k = k.at(x)`.)
-        let Some((_, mut subst)) = self
-            .world
-            .lookup_methods(recv, &m.name)
-            .into_iter()
-            .find(|(c, _)| *c == method)
-        else {
+        let Some((outs, bounds)) = self.instantiated_signature(recv, method, targs) else {
             debug_assert!(
                 false,
                 "a resolved class method not found again on its receiver"
@@ -18919,24 +19031,11 @@ impl Checker {
             return;
         };
         let hint_call = hint(&m.name);
-        subst.insert(SELF_PARAM, receiver.clone());
-        for (p, t) in targs.unwrap_or(&[]) {
-            subst.insert(*p, t.clone());
-        }
         let mentions = |t: &Type| {
             let mut hit = false;
             t.for_each_var(&mut |v| hit |= vars.contains(&v));
             hit
         };
-        let outs: Vec<Type> = (m.params.iter().map(|p| p.ty.clone()))
-            .chain(m.block.as_ref().map(|(_, t)| t.clone()))
-            .chain(std::iter::once(m.ret.clone()))
-            .map(|t| t.subst(&subst))
-            .collect();
-        let bounds: Vec<Type> = (m.type_params.iter())
-            .flat_map(|tp| tp.bounds.iter().cloned())
-            .map(|t| t.subst(&subst))
-            .collect();
         let before = self.error_mark().errors();
         let mut any = false;
         for t in &outs {
@@ -22460,12 +22559,15 @@ impl Checker {
                             None => vec![(recv.clone(), mid, msubst.clone())],
                         };
                         // (Each class-object member's instantiation, as a
-                        // call on it is checked, #1535.)
-                        if report {
-                            for (member, k, _) in &each {
-                                let vars = self.class_object_vars_of(member, name);
-                                if !vars.is_empty() {
-                                    let member = self.resolve(member);
+                        // call on it is checked, #1535. The elements given
+                        // are class values, not the class written: a
+                        // member naming its class's arguments is refused,
+                        // #1955, in every trial, as a call in a block is.)
+                        for (member, k, _) in &each {
+                            let vars = self.class_object_vars_of(member, name);
+                            if !vars.is_empty() {
+                                let member = self.resolve(member);
+                                if report {
                                     self.check_class_object_instantiation(
                                         e.id,
                                         e.span,
@@ -22473,6 +22575,16 @@ impl Checker {
                                         Some(*k),
                                         None,
                                         name,
+                                        &vars,
+                                        false,
+                                    );
+                                } else {
+                                    self.refuse_unwritten_member(
+                                        e.id,
+                                        e.span,
+                                        &member,
+                                        Some(*k),
+                                        None,
                                         &vars,
                                     );
                                 }
@@ -23981,9 +24093,11 @@ impl Checker {
             _ => None,
         };
         let outer_class = std::mem::replace(&mut self.env.class_id, class);
+        let outer_in_receiver_block = std::mem::replace(&mut self.env.in_receiver_block, true);
         self.env.receivers.push(ReceiverCtx {
             outer_self: outer_self.clone(),
             outer_frame: self.env.frames.len() - 1,
+            outer_in_receiver_block,
         });
         Some((outer_self, outer_class, in_initialize, ivar_narrow))
     }
@@ -23994,7 +24108,9 @@ impl Checker {
         saved: Option<(Type, Option<ClassId>, bool, HashMap<String, Type>)>,
     ) {
         if let Some((self_type, class_id, in_initialize, ivar_narrow)) = saved {
-            self.env.receivers.pop();
+            if let Some(ctx) = self.env.receivers.pop() {
+                self.env.in_receiver_block = ctx.outer_in_receiver_block;
+            }
             self.env.self_type = self_type;
             self.env.class_id = class_id;
             self.env.in_initialize = in_initialize;
@@ -26309,6 +26425,23 @@ impl Checker {
         }
         self.out.calls.insert(expr.id, CallTarget::Raise { new });
         Type::Nothing
+    }
+
+    /// Whether a call's receiver (`None`: implicit `self`) is `self` or a
+    /// name of a class (`names_class`), rather than a class value that may
+    /// be a subclass: what `new` needs (docs/01 §3; in a block with a
+    /// receiver it builds `self`'s static class, #335, #337).
+    fn receiver_names_class(&self, recv: Option<&Expr>) -> bool {
+        recv.is_none_or(|r| matches!(r.kind, ExprKind::SelfRef) || self.names_class(r))
+    }
+
+    /// Whether a call's receiver is the class written, for a class-side
+    /// member naming the class's arguments (#1955): as
+    /// `receiver_names_class`, except that inside a block with a receiver
+    /// `self` and an implicit receiver are not (`Env::in_receiver_block`).
+    fn receiver_written(&self, recv: Option<&Expr>) -> bool {
+        let selfish = recv.is_none_or(|r| matches!(r.kind, ExprKind::SelfRef));
+        self.receiver_names_class(recv) && !(selfish && self.env.in_receiver_block)
     }
 
     /// Whether `e` names a class (or an alias of one), rather than giving

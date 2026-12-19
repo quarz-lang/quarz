@@ -5,7 +5,8 @@
 # extension's method and a module's method it brings: `K` inferred from
 # `Type[G[Int]]`, through a lambda, a variant of the enum held at its
 # arguments; the class side on a bare class object (its arguments
-# inferred from the call's) and through `Type[K]`. A bare receiver (a
+# inferred from the call's; through a `Type[K]` value, `idk(G).cm(2)`,
+# it is refused since #1955, its signature naming `T`). A bare receiver (a
 # payload-free variant read bare: since #1868 no call makes a value of a
 # class bare) where the bounds follow from the enum's own (`R[T <: Int]`
 # under `T <: Int`, any enum under `T <: Object`): the extension holds
@@ -43,7 +44,7 @@ f = id(G[Int], G.new(7)).:k
 puts f.call
 x: E[Int] = E::None
 puts x.ek
-puts G.cm(1), idk(G).cm(2)
+puts G.cm(1)
 
 # Bounds that follow from the enum's own, on a payload-free variant read
 # bare (the bare receiver a call does not make of a class since #1868).
