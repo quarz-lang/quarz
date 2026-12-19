@@ -262,7 +262,6 @@ impl Function {
                 | Inst::ArraySliceReg { .. }
                 | Inst::ArrayPush { .. }
                 | Inst::ClearRegs { .. }
-                | Inst::ClearRegsUnless { .. }
                 | Inst::Release { .. }
                 | Inst::ObjectFields { .. }
                 | Inst::HashGetSym { .. }
@@ -1404,16 +1403,6 @@ pub enum Inst {
         from: Reg,
         to: Reg,
     },
-    /// `ClearRegs`, unless `flow` holds a stack exhaustion's flow: an
-    /// inlined copy's cleanup handler (`CatchAny flow; ClearRegsUnless;
-    /// Resume flow`, #1247). A stack exhaustion's releases wait for the
-    /// next point past it, as a call's do (`Interp::defers_finalize`,
-    /// docs/03 §4): the registers then wait for the function's exit.
-    ClearRegsUnless {
-        from: Reg,
-        to: Reg,
-        flow: Reg,
-    },
     /// The end of the scope of a variable whose release may be observed
     /// (an IO handle, an object with `deinitialize`): it lives to here,
     /// not its last use, and is released here (`src` left nil), then the
@@ -1553,9 +1542,7 @@ impl Inst {
             | Inst::HashRest { dst, .. }
             | Inst::CatchException { dst }
             | Inst::CatchAny { dst } => smallvec::smallvec![*dst],
-            Inst::ClearRegs { from, to } | Inst::ClearRegsUnless { from, to, .. } => {
-                (*from..*to).collect()
-            }
+            Inst::ClearRegs { from, to } => (*from..*to).collect(),
             Inst::Release { src } => smallvec::smallvec![*src],
             Inst::FieldGetByName { dst, found, .. } | Inst::HashGetSym { dst, found, .. } => {
                 smallvec::smallvec![*dst, *found]
@@ -1571,16 +1558,6 @@ impl Inst {
             | Inst::Rescuing { .. }
             | Inst::MarkUsable { .. }
             | Inst::NoMatch { .. } => smallvec::smallvec![],
-        }
-    }
-
-    /// The registers a `ClearRegs` or a `ClearRegsUnless` clears.
-    pub fn cleared(&self) -> Option<std::ops::Range<Reg>> {
-        match self {
-            Inst::ClearRegs { from, to } | Inst::ClearRegsUnless { from, to, .. } => {
-                Some(*from..*to)
-            }
-            _ => None,
         }
     }
 
@@ -1602,7 +1579,6 @@ impl Inst {
             | Inst::CatchException { .. }
             | Inst::CatchAny { .. }
             | Inst::ClearRegs { .. } => {}
-            Inst::ClearRegsUnless { flow, .. } => *flow = f(*flow),
             Inst::Move { src, .. }
             | Inst::Take { src, .. }
             | Inst::Release { src }
@@ -1764,7 +1740,6 @@ impl Inst {
             | Inst::CatchException { .. }
             | Inst::CatchAny { .. }
             | Inst::ClearRegs { .. } => smallvec::smallvec![],
-            Inst::ClearRegsUnless { flow, .. } => smallvec::smallvec![*flow],
             Inst::Move { src, .. }
             | Inst::Take { src, .. }
             | Inst::Release { src }

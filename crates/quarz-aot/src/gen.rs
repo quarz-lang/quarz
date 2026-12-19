@@ -94,7 +94,6 @@ pub(crate) const OPS: &[(&str, &[Ty])] = {
         ("qz_op_hash_rest", &[I, I, P, I]),
         ("qz_op_catch_exception", &[I]),
         ("qz_op_catch_any", &[I]),
-        ("qz_op_clear_regs_unless", &[I, I, I]),
         ("qz_op_rescuing", &[I, I]),
         ("qz_op_mark_usable", &[I]),
         ("qz_op_no_match", &[I, I]),
@@ -4319,12 +4318,6 @@ impl<B: Builder> Gen<'_, B> {
             }
             Inst::CatchException { dst } => ("qz_op_catch_exception", vec![w(self, *dst)]),
             Inst::CatchAny { dst } => ("qz_op_catch_any", vec![w(self, *dst)]),
-            // (A cleanup handler's clear, on the homes: a function with a
-            // handler keeps its registers there, #1247.)
-            Inst::ClearRegsUnless { from, to, flow } => (
-                "qz_op_clear_regs_unless",
-                vec![w(self, *from), w(self, *to), w(self, *flow)],
-            ),
             Inst::Rescuing { src, enter } => (
                 "qz_op_rescuing",
                 vec![w(self, *src), w(self, u32::from(*enter))],

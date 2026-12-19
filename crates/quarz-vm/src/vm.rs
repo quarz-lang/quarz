@@ -1597,11 +1597,6 @@ impl Interp {
                     self.run_deinitializers();
                 }
             }
-            // (A cleanup handler's clear: not for a stack exhaustion, whose
-            // releases wait, #1247.)
-            Inst::ClearRegsUnless { from, to, flow } => {
-                self.op_clear_regs_unless(regs, *from, *to, *flow)
-            }
             Inst::Release { src } => {
                 regs[*src as usize] = Value::Nil;
                 if crate::deinit::enabled() {
@@ -1954,30 +1949,6 @@ impl Interp {
     /// before #1232.
     pub(crate) fn defers_finalize(&self, flow: &Flow) -> bool {
         matches!(flow, Flow::Raise(e) if self.class_of(e) == self.program.exc.system_stack)
-    }
-
-    /// `ClearRegsUnless` (#1247), in the interpreter and for compiled
-    /// code: `from..to` set to nil and what that released finalized,
-    /// unless the flow a `CatchAny` caught into `flow` is a stack
-    /// exhaustion's (`defers_finalize`): its releases wait, the registers
-    /// with them, for the function's exit.
-    pub(crate) fn op_clear_regs_unless(&self, regs: &mut [Value], from: u32, to: u32, flow: u32) {
-        let defers = match &regs[flow as usize] {
-            Value::Flow(fb) => fb
-                .borrow()
-                .as_ref()
-                .is_some_and(|f| self.defers_finalize(f)),
-            _ => false,
-        };
-        if defers {
-            return;
-        }
-        for r in &mut regs[from as usize..to as usize] {
-            *r = Value::Nil;
-        }
-        if crate::deinit::enabled() {
-            self.finalize_pending();
-        }
     }
 
     /// Run a unit's top level (or a REPL input in the persistent frame).

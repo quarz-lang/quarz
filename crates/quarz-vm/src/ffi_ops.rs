@@ -621,14 +621,6 @@ op_entry!(qz_op_catch_any(dst: u32) |rt, act, f, pool, regs| {
     Ok(())
 });
 
-op_entry!(
-    /// `ClearRegsUnless` (#1247): as the interpreter's.
-    qz_op_clear_regs_unless(from: u32, to: u32, flow: u32) |rt, act, f, pool, regs| {
-        rt.op_clear_regs_unless(regs, from, to, flow);
-        Ok(())
-    }
-);
-
 op_entry!(qz_op_rescuing(src: u32, enter: u32) |rt, act, f, pool, regs| {
     rt.op_rescuing(regs, src, enter != 0);
     Ok(())

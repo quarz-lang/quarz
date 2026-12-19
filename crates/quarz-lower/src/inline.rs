@@ -78,32 +78,8 @@
 //! Its lines chain
 //! through the `yield`'s, so a backtrace shows the block, the callee and
 //! the caller, as the calls did.
-//!
-//! **Cleanup regions (#1247).** Where the inliner releases a copy's
-//! registers at its return (`release`), it releases them on its
-//! exceptional edge too, as the callee's activation would be taken apart
-//! before the caller's handler runs (docs/03 §4): a copy that needs it
-//! (`needs_region`) gets a handler block `CatchAny r; ClearRegsUnless <its
-//! range>; Resume r` of kind `Ensure`, which its blocks take where they
-//! took the call site's handler, and which goes on to the call site's.
-//! A block body copied at a `yield` gets one of its own, clearing its own
-//! range, chained to the handler of the callee block the `yield` is in.
-//! So a raise in the block releases the block's locals, runs the callee's
-//! handlers, releases the callee's locals, then reaches the caller's
-//! handler, in a call's order; inner copies before outer ones.
-//!
-//! These handler blocks are the inliner's own: `inline_calls` keeps, per
-//! function, the set it made (`Cleanups`), and the tests that refuse a
-//! handler (`eligible_callee`, `block_inlinable`, `yield_under_ensure`,
-//! the call-site test of a block that returns) look through them, so the
-//! second pass inlines through a first pass's copy as it did before. A
-//! user's `ensure` is never looked through, whatever its shape. Looking
-//! through is right because the cleanup releases only registers that each
-//! jump out of the copy (`BreakOut`'s clears, the return path) releases
-//! itself, or that the function's exit releases (a `Return`).
 
 use rustc_hash::FxHashMap as HashMap;
-use rustc_hash::FxHashSet as HashSet;
 
 use quarz_ir::*;
 
@@ -130,11 +106,10 @@ pub fn inline_calls(
     // In a program with a base class of `observable` (a `deinitialize`,
     // or a cog's `native class`, whose objects' data the cog's code
     // drops, docs/15), what an inlined callee's registers hold is
-    // released at its return, as its activation would be, and on its
-    // exceptional path where one may hold an observable value (cleanup
-    // regions). Elsewhere the clear would keep `sroa` from replacing the
-    // callee's objects, and only a std handle's release would show: a
-    // known gap (#1940). A cog's native methods alone make only the
+    // released at its return, as its activation would be. Elsewhere that
+    // changes nothing the program can see but a std handle's release (a
+    // known gap, #1940), and the clear would keep `sroa` from replacing
+    // the callee's objects. A cog's native methods alone make only the
     // runtime's values.
     let release = observable.any_base;
     let tables = Tables {
@@ -142,18 +117,10 @@ pub fn inline_calls(
         classes,
         observable: &observable.classes,
     };
-    // The cleanup handler blocks the passes made, per function (the
-    // module's doc): kept across the passes, which run back to back, and
-    // nowhere else.
-    let mut cleanups: Vec<Cleanups> = vec![Cleanups::default(); functions.len()];
     for _ in 0..passes {
-        inline_pass(functions, &tables, release, &mut cleanups);
+        inline_pass(functions, &tables, release);
     }
 }
-
-/// The blocks of one function that are cleanup handlers the inliner made
-/// (the module's doc, #1247).
-type Cleanups = HashSet<BlockId>;
 
 /// What `observable_regs` reads: the program's methods and classes, and
 /// the observable classes (`crate::observable`).
@@ -163,211 +130,28 @@ struct Tables<'a> {
     observable: &'a [bool],
 }
 
-fn inline_pass(
-    functions: &mut [Function],
-    tables: &Tables,
-    release: bool,
-    cleanups: &mut [Cleanups],
-) {
+fn inline_pass(functions: &mut [Function], tables: &Tables, release: bool) {
     let orig: Vec<Function> = functions.to_vec();
-    let orig_cleanups: Vec<Cleanups> = cleanups.to_vec();
-    let eligible: Vec<bool> = (orig.iter().zip(&orig_cleanups))
-        .map(|(f, cl)| eligible_callee(f, cl))
+    // (Where the inliner releases, a copy that could raise while holding
+    // an observable value would release it after its caller's handler
+    // ran, not before as the call does (docs/03 §4): such a callee stays
+    // a call, #1247.)
+    let keeps_order = |f: &Function| !release || !needs_handler(f, tables, None);
+    let eligible: Vec<bool> = orig
+        .iter()
+        .map(|f| eligible_callee(f) && keeps_order(f))
         .collect();
-    let yields: Vec<bool> = orig.iter().map(yield_callee).collect();
-    for (g, gcl) in functions.iter_mut().zip(cleanups.iter_mut()) {
-        let ctx = Ctx {
-            orig: &orig,
-            cleanups: &orig_cleanups,
-            eligible: &eligible,
-            yields: &yields,
-            methods: tables.methods,
-            tables,
-            release,
-        };
-        inline_into(g, gcl, &ctx);
+    let yields: Vec<bool> = orig
+        .iter()
+        .map(|f| yield_callee(f) && keeps_order(f))
+        .collect();
+    for g in functions.iter_mut() {
+        inline_into(g, &orig, &eligible, &yields, tables, release);
     }
 }
 
-/// What every call site of one pass reads.
-struct Ctx<'a> {
-    /// The functions as they were before the pass, and their cleanups.
-    orig: &'a [Function],
-    cleanups: &'a [Cleanups],
-    eligible: &'a [bool],
-    yields: &'a [bool],
-    methods: &'a [RtMethod],
-    tables: &'a Tables<'a>,
-    release: bool,
-}
-
-/// Whether block `b` of a function is one of its cleanup handlers, or
-/// a block whose handler is (its `CatchAny` and `Resume` are then the
-/// cleanup's own, and its handler releases only the copy's registers).
-fn cleanup_or_covered(b: &Block, id: usize, cl: &Cleanups) -> bool {
-    cl.contains(&(id as BlockId)) || b.handler.is_none_or(|h| cl.contains(&h.block))
-}
-
-/// Whether every handler on the chain from `h` is a cleanup of `cl`:
-/// nothing but the inliner's releases would see a flow leaving there.
-fn cleanups_only(blocks: &[Block], mut h: Option<Handler>, cl: &Cleanups) -> bool {
-    // (A chain is never longer than the blocks.)
-    for _ in 0..=blocks.len() {
-        let Some(hd) = h else { return true };
-        if !cl.contains(&hd.block) {
-            return false;
-        }
-        h = blocks[hd.block as usize].handler;
-    }
-    false
-}
-
-/// Whether a copy of `f` (or of a block body) needs a cleanup region: a
-/// register that may hold an observable value (`observable_regs`) and an
-/// instruction or terminator that may raise (`verify::may_raise`). An
-/// approximation that emits more regions than needed (the raise may come
-/// before any such register is written, and `observable_regs` is one),
-/// which costs time and never the order of releases (#1247).
-fn needs_region(f: &Function, tables: &Tables) -> bool {
-    observable_regs(f, tables).iter().any(|h| *h)
-        && f.blocks.iter().any(|b| {
-            matches!(b.term, Term::Raise(_))
-                || b.insts.iter().any(|i| crate::verify::may_raise(f, i))
-        })
-}
-
-/// The registers of `f` that may hold a value whose release the program
-/// sees: one of an observable class (`crate::observable`), or one
-/// nothing here types. An approximation in that direction (#1247): an
-/// unknown counts as observable, and a register is marked for every
-/// value it may ever hold. A register defined by
-/// - a construction, a call bound to a method (its declared result,
-///   erased: `Object`, a type parameter's, is observable whenever any
-///   class is), a parameter (its declared class), `self` in a method
-///   (its owner), or a field read of a known class (the field's classes,
-///   observable when unknown) takes that class's entry;
-/// - a constant (never a value's last reference), a class object (the
-///   same), arithmetic (`BinOp`: Int/Float only), comparisons, type
-///   tests, lengths, interpolation and symbols (scalars) is not;
-/// - `Move`/`Take` takes its source's (to a fixpoint);
-/// - anything else is.
-fn observable_regs(f: &Function, t: &Tables) -> Vec<bool> {
-    let obs = |c: ClassId| t.observable.get(c as usize).copied().unwrap_or(true);
-    let method = |m: MethodId| t.methods.get(m as usize);
-    let result = |m: MethodId| method(m).is_none_or(|m| obs(m.result));
-    let mut out = vec![false; f.nregs as usize];
-    let mut moves: Vec<(Reg, Reg)> = Vec::new();
-    for blk in &f.blocks {
-        for inst in &blk.insts {
-            let (dst, o) = match inst {
-                Inst::Move { dst, src } | Inst::Take { dst, src } => {
-                    moves.push((*dst, *src));
-                    continue;
-                }
-                Inst::LoadConst { dst, .. }
-                | Inst::ClassRef { dst, .. }
-                | Inst::BinOp { dst, .. }
-                | Inst::HasArg { dst, .. }
-                | Inst::Not { dst, .. }
-                | Inst::IsNil { dst, .. }
-                | Inst::IsArray { dst, .. }
-                | Inst::IsHash { dst, .. }
-                | Inst::IsObject { dst, .. }
-                | Inst::Len { dst, .. }
-                | Inst::ClassIsA { dst, .. }
-                | Inst::ClassIs { dst, .. }
-                | Inst::IsA { dst, .. }
-                | Inst::Equal { dst, .. }
-                | Inst::CaseEq { dst, .. }
-                | Inst::Interpolate { dst, .. }
-                | Inst::ToSym { dst, .. }
-                | Inst::ArrayGetWord { dst, .. }
-                | Inst::BytesIndex { dst, .. } => (*dst, false),
-                Inst::Call { dst, kind, .. } => (
-                    *dst,
-                    match kind {
-                        CallKind::Construct { class, .. } => obs(*class),
-                        CallKind::Method(m) | CallKind::Function(m) | CallKind::Super(m) => {
-                            result(*m)
-                        }
-                        _ => true,
-                    },
-                ),
-                Inst::OwnedCall { dst, method: m, .. } => (*dst, result(*m)),
-                Inst::Arg { dst, index } => (
-                    *dst,
-                    match f.kind {
-                        FuncKind::Method(m) => method(m)
-                            .and_then(|m| m.param_classes.get(*index as usize))
-                            .is_none_or(|c| obs(*c)),
-                        _ => true,
-                    },
-                ),
-                Inst::SelfRef { dst } => (
-                    *dst,
-                    match f.kind {
-                        FuncKind::Method(m) => method(m).is_none_or(|m| obs(m.owner)),
-                        _ => true,
-                    },
-                ),
-                Inst::FieldGet {
-                    dst, index, class, ..
-                }
-                | Inst::FieldTake {
-                    dst, index, class, ..
-                } => (
-                    *dst,
-                    t.classes
-                        .get(*class as usize)
-                        .and_then(|c| c.fields.get(*index as usize))
-                        .is_none_or(|fd| {
-                            fd.classes.is_empty() || fd.classes.iter().any(|c| obs(*c))
-                        }),
-                ),
-                other => {
-                    for d in other.defs() {
-                        out[d as usize] = true;
-                    }
-                    continue;
-                }
-            };
-            if o {
-                out[dst as usize] = true;
-            }
-        }
-    }
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for (dst, src) in &moves {
-            if out[*src as usize] && !out[*dst as usize] {
-                out[*dst as usize] = true;
-                changed = true;
-            }
-        }
-    }
-    out
-}
-
-/// A cleanup handler block (the module's doc): catches any flow in `r`,
-/// releases `from..to` (but for a stack exhaustion, whose releases wait:
-/// `ClearRegsUnless`), and goes on to `handler`.
-fn cleanup_block(r: Reg, from: Reg, to: Reg, handler: Option<Handler>, line: u32) -> Block {
-    Block {
-        handler,
-        insts: vec![
-            Inst::CatchAny { dst: r },
-            Inst::ClearRegsUnless { from, to, flow: r },
-        ],
-        lines: vec![line, line],
-        term: Term::Resume(r),
-        term_line: line,
-    }
-}
-
-/// Whether a function's body can be copied into a caller. A handler, its
-/// `CatchAny` and `Resume`, are admitted only as a cleanup of `cl`.
-fn eligible_callee(f: &Function, cl: &Cleanups) -> bool {
+/// Whether a function's body can be copied into a caller.
+fn eligible_callee(f: &Function) -> bool {
     if !matches!(f.kind, FuncKind::Method(_)) || f.frame_size != 0 {
         return false;
     }
@@ -375,29 +159,29 @@ fn eligible_callee(f: &Function, cl: &Cleanups) -> bool {
     if size > MAX_INSTS {
         return false;
     }
-    f.blocks.iter().enumerate().all(|(id, b)| {
-        let cleanup = cl.contains(&(id as BlockId));
-        cleanup_or_covered(b, id, cl)
-            && !matches!(b.term, Term::BreakOut(_) | Term::ReturnOut(_))
-            && (cleanup || !matches!(b.term, Term::Resume(_)))
+    f.blocks.iter().all(|b| {
+        b.handler.is_none()
+            && !matches!(
+                b.term,
+                Term::BreakOut(_) | Term::ReturnOut(_) | Term::Resume(_)
+            )
             && b.insts.iter().all(|i| {
-                (cleanup && matches!(i, Inst::CatchAny { .. }))
-                    || !matches!(
-                        i,
-                        Inst::MakeBlock { .. }
-                            | Inst::BlockParam { .. }
-                            | Inst::FrameGet { .. }
-                            | Inst::FrameSet { .. }
-                            | Inst::CatchException { .. }
-                            | Inst::CatchAny { .. }
-                            | Inst::FieldGetByName { .. }
-                            | Inst::HashGetSym { .. }
-                            | Inst::HashRest { .. }
-                            | Inst::Call {
-                                kind: CallKind::Yield | CallKind::Super(_),
-                                ..
-                            }
-                    )
+                !matches!(
+                    i,
+                    Inst::MakeBlock { .. }
+                        | Inst::BlockParam { .. }
+                        | Inst::FrameGet { .. }
+                        | Inst::FrameSet { .. }
+                        | Inst::CatchException { .. }
+                        | Inst::CatchAny { .. }
+                        | Inst::FieldGetByName { .. }
+                        | Inst::HashGetSym { .. }
+                        | Inst::HashRest { .. }
+                        | Inst::Call {
+                            kind: CallKind::Yield | CallKind::Super(_),
+                            ..
+                        }
+                )
             })
     })
 }
@@ -562,10 +346,161 @@ fn forward_of(f: &Function, params: &[Reg]) -> Option<(usize, usize)> {
     found
 }
 
+/// Whether a copy of `f` could raise while one of its registers holds an
+/// observable value (`observable_regs`; `args`, for a block body, gives
+/// its parameters'), so that releasing it at the caller's end would come
+/// after the caller's handler. An approximation that refuses more copies
+/// than needed (the raise may come before any such register is written,
+/// and `observable_regs` is one), which costs inlining, never the order
+/// of releases (#1247).
+fn needs_handler(f: &Function, t: &Tables, args: Option<&[bool]>) -> bool {
+    observable_regs(f, t, args).iter().any(|o| *o) && may_raise_any(f)
+}
+
+/// Whether an instruction or terminator of `f` may raise
+/// (`verify::may_raise`).
+fn may_raise_any(f: &Function) -> bool {
+    f.blocks.iter().any(|b| {
+        matches!(b.term, Term::Raise(_)) || b.insts.iter().any(|i| crate::verify::may_raise(f, i))
+    })
+}
+
+/// `needs_handler` of block `b` copied at the `yield`s of callee `f`: its
+/// parameter `i` is observable where some `yield` passes an observable
+/// register there.
+fn block_needs_handler(b: &Function, f: &Function, t: &Tables) -> bool {
+    let in_f = observable_regs(f, t, None);
+    let mut args = vec![false; b.param_kinds.len()];
+    for y in yield_calls(f) {
+        if let Inst::Call { args: ys, .. } = y {
+            for (a, r) in args.iter_mut().zip(ys) {
+                *a |= in_f[*r as usize];
+            }
+        }
+    }
+    needs_handler(b, t, Some(&args))
+}
+
+/// The registers of `f` that may hold a value whose release the program
+/// sees: one of an observable class (`crate::observable`), or one
+/// nothing here types. An approximation in that direction (#1247): an
+/// unknown counts as observable, and a register is marked for every
+/// value it may ever hold. A register defined by
+/// - a construction, a call bound to a method (its declared result,
+///   erased: `Object`, a type parameter's, is observable whenever any
+///   class is), a parameter (its declared class; a block's, `args`),
+///   `self` in a method (its owner), or a field read of a known class
+///   (the field's classes, observable when unknown) takes that class's
+///   entry;
+/// - a constant (never a value's last reference), a class object (the
+///   same), arithmetic (`BinOp`: Int/Float only), comparisons, type
+///   tests, lengths, interpolation and symbols (scalars) is not;
+/// - `Move`/`Take` takes its source's (to a fixpoint);
+/// - anything else is.
+fn observable_regs(f: &Function, t: &Tables, args: Option<&[bool]>) -> Vec<bool> {
+    let obs = |c: ClassId| t.observable.get(c as usize).copied().unwrap_or(true);
+    let method = |m: MethodId| t.methods.get(m as usize);
+    let result = |m: MethodId| method(m).is_none_or(|m| obs(m.result));
+    let mut out = vec![false; f.nregs as usize];
+    let mut moves: Vec<(Reg, Reg)> = Vec::new();
+    for blk in &f.blocks {
+        for inst in &blk.insts {
+            let (dst, o) = match inst {
+                Inst::Move { dst, src } | Inst::Take { dst, src } => {
+                    moves.push((*dst, *src));
+                    continue;
+                }
+                Inst::LoadConst { dst, .. }
+                | Inst::ClassRef { dst, .. }
+                | Inst::BinOp { dst, .. }
+                | Inst::HasArg { dst, .. }
+                | Inst::Not { dst, .. }
+                | Inst::IsNil { dst, .. }
+                | Inst::IsArray { dst, .. }
+                | Inst::IsHash { dst, .. }
+                | Inst::IsObject { dst, .. }
+                | Inst::Len { dst, .. }
+                | Inst::ClassIsA { dst, .. }
+                | Inst::ClassIs { dst, .. }
+                | Inst::IsA { dst, .. }
+                | Inst::Equal { dst, .. }
+                | Inst::CaseEq { dst, .. }
+                | Inst::Interpolate { dst, .. }
+                | Inst::ToSym { dst, .. }
+                | Inst::ArrayGetWord { dst, .. }
+                | Inst::BytesIndex { dst, .. } => (*dst, false),
+                Inst::Call { dst, kind, .. } => (
+                    *dst,
+                    match kind {
+                        CallKind::Construct { class, .. } => obs(*class),
+                        CallKind::Method(m) | CallKind::Function(m) | CallKind::Super(m) => {
+                            result(*m)
+                        }
+                        _ => true,
+                    },
+                ),
+                Inst::OwnedCall { dst, method: m, .. } => (*dst, result(*m)),
+                Inst::Arg { dst, index } => (
+                    *dst,
+                    match (f.kind, args) {
+                        (FuncKind::Method(m), _) => method(m)
+                            .and_then(|m| m.param_classes.get(*index as usize))
+                            .is_none_or(|c| obs(*c)),
+                        (FuncKind::Block, Some(a)) => {
+                            a.get(*index as usize).copied().unwrap_or(true)
+                        }
+                        _ => true,
+                    },
+                ),
+                Inst::SelfRef { dst } => (
+                    *dst,
+                    match f.kind {
+                        FuncKind::Method(m) => method(m).is_none_or(|m| obs(m.owner)),
+                        _ => true,
+                    },
+                ),
+                Inst::FieldGet {
+                    dst, index, class, ..
+                }
+                | Inst::FieldTake {
+                    dst, index, class, ..
+                } => (
+                    *dst,
+                    t.classes
+                        .get(*class as usize)
+                        .and_then(|c| c.fields.get(*index as usize))
+                        .is_none_or(|fd| {
+                            fd.classes.is_empty() || fd.classes.iter().any(|c| obs(*c))
+                        }),
+                ),
+                other => {
+                    for d in other.defs() {
+                        out[d as usize] = true;
+                    }
+                    continue;
+                }
+            };
+            if o {
+                out[dst as usize] = true;
+            }
+        }
+    }
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (dst, src) in &moves {
+            if out[*src as usize] && !out[*dst as usize] {
+                out[*dst as usize] = true;
+                changed = true;
+            }
+        }
+    }
+    out
+}
+
 /// Whether block `b` can be copied at each `yield` of callee `f`
-/// (method `callee`): the module's doc. A handler, its `CatchAny` and
-/// `Resume`, are admitted only as a cleanup of `bcl`, `b`'s.
-fn block_inlinable(b: &Function, f: &Function, callee: MethodId, bcl: &Cleanups) -> bool {
+/// (method `callee`): the module's doc.
+fn block_inlinable(b: &Function, f: &Function, callee: MethodId) -> bool {
     let nparams = b.param_kinds.len();
     b.kind == FuncKind::Block
         && b.frame_size == 0
@@ -573,13 +508,11 @@ fn block_inlinable(b: &Function, f: &Function, callee: MethodId, bcl: &Cleanups)
         && size(f) + yield_calls(f).count() * size(b) <= MAX_WITH_BLOCKS
         && b.param_kinds.iter().all(|k| *k == RtParamKind::Positional)
         && yield_calls(f).all(|y| matches!(y, Inst::Call { args, .. } if args.len() == nparams))
-        && b.blocks.iter().enumerate().all(|(id, blk)| {
-            let cleanup = bcl.contains(&(id as BlockId));
-            cleanup_or_covered(blk, id, bcl)
-                && (cleanup || !matches!(blk.term, Term::Resume(_)))
+        && b.blocks.iter().all(|blk| {
+            blk.handler.is_none()
+                && !matches!(blk.term, Term::Resume(_))
                 && blk.insts.iter().all(|i| {
-                    (cleanup && matches!(i, Inst::CatchAny { .. }))
-                        || !matches!(
+                    !matches!(
                         i,
                         Inst::MakeBlock { .. }
                             | Inst::BlockParam { .. }
@@ -687,16 +620,23 @@ fn site(
     })
 }
 
-fn inline_into(g: &mut Function, gcl: &mut Cleanups, ctx: &Ctx) {
-    let (orig, eligible, yields, methods, release) =
-        (ctx.orig, ctx.eligible, ctx.yields, ctx.methods, ctx.release);
+fn inline_into(
+    g: &mut Function,
+    orig: &[Function],
+    eligible: &[bool],
+    yields: &[bool],
+    tables: &Tables,
+    release: bool,
+) {
+    let methods = tables.methods;
+    // What the caller's registers may hold, for the arguments a copy
+    // would take (registers made later, by copies, count as observable).
+    let caller_obs = if release {
+        observable_regs(g, tables, None)
+    } else {
+        Vec::new()
+    };
     let blocks = std::mem::take(&mut g.blocks);
-    // The blocks whose flows meet nothing but the inliner's cleanups (a
-    // block that returns may be inlined there, as under no handler). The
-    // original blocks keep their numbers, so `gcl` stays right for them.
-    let clean_site: Vec<bool> = (blocks.iter())
-        .map(|b| cleanups_only(&blocks, b.handler, gcl))
-        .collect();
     // The blocks reading each register: a literal block's register read
     // after its call must be written first in the call's block, or be
     // read nowhere else (`dead_after`).
@@ -755,6 +695,20 @@ fn inline_into(g: &mut Function, gcl: &mut Cleanups, ctx: &Ctx) {
                 continue;
             };
             let f = &orig[s.fid as usize];
+            // (An argument or receiver the call would move into the callee
+            // is the callee's to release, before the caller's handler runs
+            // (docs/03 §4, #1943): a copy that may raise while the caller's
+            // register still holds one stays a call, #1247.)
+            if release
+                && may_raise_any(f)
+                && s.recv
+                    .iter()
+                    .chain(s.args.iter().flatten())
+                    .any(|r| caller_obs.get(*r as usize).copied().unwrap_or(true))
+            {
+                keep(&mut cur, &mut made, inst);
+                continue;
+            }
             // A literal block, made here and read by this call alone, which
             // can be copied at the callee's `yield`s (the module's doc).
             let literal = match s.block {
@@ -768,16 +722,13 @@ fn inline_into(g: &mut Function, gcl: &mut Cleanups, ctx: &Ctx) {
                             &blk.term,
                             &read_in,
                             bi,
-                        ) && block_inlinable(
-                            &orig[bf as usize],
-                            f,
-                            s.mid,
-                            &ctx.cleanups[bf as usize],
-                        ) && (!returns_out(&orig[bf as usize])
-                            || caller_is_block
-                            || (caller_is_method && clean_site[bi]))
+                        ) && block_inlinable(&orig[bf as usize], f, s.mid)
+                            && (!release || !block_needs_handler(&orig[bf as usize], f, tables))
+                            && (!returns_out(&orig[bf as usize])
+                                || caller_is_block
+                                || (caller_is_method && handler.is_none()))
                             // (A callee's `ensure` runs on no jump out.)
-                            && !(yield_under_ensure(f, &ctx.cleanups[s.fid as usize])
+                            && !(yield_under_ensure(f)
                                 && (breaks_out(&orig[bf as usize])
                                     || returns_out(&orig[bf as usize])))
                             // (A callee that forwards it makes its closure
@@ -816,27 +767,7 @@ fn inline_into(g: &mut Function, gcl: &mut Cleanups, ctx: &Ctx) {
             g.nregs += f.nregs;
             let cont_id = n + extra.len();
             extra.push(None);
-            // The copy's cleanup region (the module's doc), before its
-            // blocks: its handler block, and the register the flow is
-            // caught in, outside the callee's range.
-            let region = (release && needs_region(f, ctx.tables)).then(|| {
-                let h_id = n + extra.len();
-                extra.push(None);
-                let r = g.nregs;
-                g.nregs += 1;
-                (h_id, r)
-            });
-            let region_h = region.map(|(h_id, _)| Handler {
-                block: h_id as BlockId,
-                kind: HandlerKind::Ensure,
-            });
             let base_blk = n + extra.len();
-            // The callee's own cleanups, at their places in the copy.
-            gcl.extend(
-                ctx.cleanups[s.fid as usize]
-                    .iter()
-                    .map(|h| base_blk as BlockId + h),
-            );
             // A `yield`'s block copy and the rest of its callee block go
             // after the callee's blocks (`later`), which keep their places.
             let later_base = base_blk + f.blocks.len();
@@ -866,15 +797,13 @@ fn inline_into(g: &mut Function, gcl: &mut Cleanups, ctx: &Ctx) {
                 // A line of the callee becomes an origin entry here; a line
                 // the callee itself inlined (flagged) becomes a chain of them.
                 let term_line = map_line(g, &mut origins, f, s.fid, cb.term_line, line);
-                // Its own handler, renumbered, else the copy's cleanup,
-                // else the call site's.
+                // Its own handler, renumbered, else the call site's.
                 let ch = cb
                     .handler
                     .map(|h| Handler {
                         block: base_blk as BlockId + h.block,
                         kind: h.kind,
                     })
-                    .or(region_h)
                     .or(handler);
                 let mut nb = Block {
                     handler: ch,
@@ -929,35 +858,12 @@ fn inline_into(g: &mut Function, gcl: &mut Cleanups, ctx: &Ctx) {
                         nb.term = Term::Jump(bentry);
                         nb.term_line = l;
                         place(&mut extra, &mut later, slot, nb);
-                        // The block body's cleanup region, after its
-                        // blocks, chained to the handler of the callee
-                        // block the `yield` is in.
-                        let bregion = (release && needs_region(b, ctx.tables)).then(|| {
-                            let r2 = g.nregs;
-                            g.nregs += 1;
-                            (bentry as usize + b.blocks.len(), r2)
-                        });
-                        let bregion_h = bregion.map(|(hb_id, _)| Handler {
-                            block: hb_id as BlockId,
-                            kind: HandlerKind::Ensure,
-                        });
-                        gcl.extend(ctx.cleanups[bf as usize].iter().map(|h| bentry + h));
                         for bblk in &b.blocks {
                             let bterm_line = map_line(g, &mut origins, b, bf, bblk.term_line, l);
-                            // Its own handler (a cleanup a previous pass
-                            // made), renumbered, else the body's cleanup,
-                            // else the handler of the callee block the
-                            // `yield` is in.
-                            let bh = bblk
-                                .handler
-                                .map(|h| Handler {
-                                    block: bentry + h.block,
-                                    kind: h.kind,
-                                })
-                                .or(bregion_h)
-                                .or(ch);
+                            // The handler of the callee block the `yield`
+                            // is in.
                             let mut nb2 = Block {
-                                handler: bh,
+                                handler: ch,
                                 term_line: bterm_line,
                                 ..Default::default()
                             };
@@ -1033,15 +939,9 @@ fn inline_into(g: &mut Function, gcl: &mut Cleanups, ctx: &Ctx) {
                                 },
                                 Term::Raise(r) => Term::Raise(bb + r),
                                 Term::Unreachable => Term::Unreachable,
-                                // (A cleanup's alone: `block_inlinable`.)
-                                Term::Resume(r) => Term::Resume(bb + r),
+                                Term::Resume(_) => unreachable!("refused by `block_inlinable`"),
                             };
                             later.push(Some(nb2));
-                        }
-                        if let Some((hb_id, r2)) = bregion {
-                            debug_assert_eq!(later_base + later.len(), hb_id);
-                            later.push(Some(cleanup_block(r2, bb, bb + b.nregs, ch, l)));
-                            gcl.insert(hb_id as BlockId);
                         }
                         nb = Block {
                             handler: ch,
@@ -1208,11 +1108,6 @@ fn inline_into(g: &mut Function, gcl: &mut Cleanups, ctx: &Ctx) {
                     .into_iter()
                     .map(|b| Some(b.expect("continuation filled"))),
             );
-            if let Some((h_id, r)) = region {
-                let h = cleanup_block(r, base_reg, base_reg + f.nregs, handler, line);
-                store(&mut out, &mut extra, h_id, h);
-                gcl.insert(h_id as BlockId);
-            }
             cur.term = Term::Jump(base_blk as BlockId);
             cur.term_line = line;
             store(&mut out, &mut extra, cur_id, cur);
@@ -1264,10 +1159,8 @@ fn read_only_by(
 /// `return` out of the block) would run an `Ensure` of the callee on its
 /// way: `flow_handler`, the rule the runtime's unwinding follows. (A
 /// `rescue` alone is no such handler: the lowering's own `Ensure`s sit
-/// around a `rescue`'s clause, not around its body.) An `Ensure` that is
-/// one of the inliner's cleanups (`cl`, `f`'s) is looked through, the
-/// jump out releasing what it would (the module's doc).
-fn yield_under_ensure(f: &Function, cl: &Cleanups) -> bool {
+/// around a `rescue`'s clause, not around its body.)
+fn yield_under_ensure(f: &Function) -> bool {
     f.blocks.iter().any(|b| {
         b.insts.iter().any(|i| {
             matches!(
@@ -1277,24 +1170,8 @@ fn yield_under_ensure(f: &Function, cl: &Cleanups) -> bool {
                     ..
                 }
             )
-        }) && user_flow_handler(&f.blocks, b, cl)
+        }) && flow_handler(&f.blocks, b).is_some()
     })
-}
-
-/// `flow_handler`'s rule (the first `Ensure` on `b`'s chain), the
-/// cleanups of `cl` skipped: whether a flow leaving `b` runs a handler
-/// other than the inliner's releases.
-fn user_flow_handler(blocks: &[Block], b: &Block, cl: &Cleanups) -> bool {
-    let mut h = b.handler;
-    // (A chain is never longer than the blocks.)
-    for _ in 0..=blocks.len() {
-        let Some(hd) = h else { return false };
-        if hd.kind == HandlerKind::Ensure && !cl.contains(&hd.block) {
-            return true;
-        }
-        h = blocks[hd.block as usize].handler;
-    }
-    false
 }
 
 /// Whether block `b` breaks out of its call (`break` in it).
@@ -1853,11 +1730,6 @@ pub(crate) fn rewrite_with(
         Inst::ClearRegs { from, to } => Inst::ClearRegs {
             from: r(from),
             to: r(to),
-        },
-        Inst::ClearRegsUnless { from, to, flow } => Inst::ClearRegsUnless {
-            from: r(from),
-            to: r(to),
-            flow: r(flow),
         },
         Inst::ArrayPush { arr, src } => Inst::ArrayPush {
             arr: r(arr),

@@ -1,9 +1,11 @@
 //! Which classes' values a program may see released (#1247): the classes
 //! a release of whose last reference runs code the program can observe,
-//! directly or through what such a value holds. The inliner releases a
-//! copy's registers on its exceptional path (a cleanup region) only where
-//! one may hold such a value, and at all only in a program with one of
-//! the base classes below.
+//! directly or through what such a value holds. In a program with one
+//! of the base classes below, the inliner releases a copy's registers at
+//! its return, and leaves as a call any callee that could raise while a
+//! register of its copy, or an argument the call moves in, holds such a
+//! value: the copy has no exceptional path of its own to release it on
+//! before the caller's handler (docs/03 §4).
 //!
 //! A class `c` is observable when some class `d` that is a `c` at run time
 //! (`World::class_is_a_at_run_time`, so `Object` and a module are
@@ -24,17 +26,16 @@
 //!
 //! An approximation that says "observable" more often than the exact
 //! rule (every class with a collection field, every subclass's base fact
-//! counted for `Object`): an extra region costs time, never the order of
-//! releases. The exact rule would need per-register types in QIR. In the
-//! REPL the table is the input's: a copy made in an earlier input keeps
-//! the table of that input, so a later input's subclass with a
-//! `deinitialize` finds it without a region (as `mark_usable` finds the
-//! `initialize`s lowered before it unmarked).
+//! counted for `Object`): a callee kept a call costs inlining, never the
+//! order of releases. The exact rule would need per-register types in
+//! QIR. In the REPL the table is the input's: a copy made in an earlier
+//! input keeps the table of that input, so a later input's subclass with
+//! a `deinitialize` finds copies the table would now refuse (as
+//! `mark_usable` finds the `initialize`s lowered before it unmarked).
 //!
 //! Std handles (`File`, IO) count only where a base class exists: a
-//! program without one releases no copy's registers at its return nor on
-//! its exceptional path, and a handle an inlined copy holds is released
-//! at its caller's end (#1940).
+//! program without one releases no copy's registers at its return, and a
+//! handle an inlined copy holds is released at its caller's end (#1940).
 
 use quarz_ir::{ClassId, RtWorld};
 use quarz_types::World;
