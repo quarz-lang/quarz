@@ -13001,9 +13001,13 @@ fn a_reference_on_a_bare_generic_class_is_typed_as_the_call_1871() {
     // class written without arguments make fresh variables, as the call
     // does: the reference's type has no raw `T`, decided by its use.
     let g = "class G[T]\n  def initialize(var @v: Array[T] = [])\n  end\n  def self.mk -> Self = new\n  def self.of(x: T) -> G[T] = new([x])\n  def put(x: T) -> Void\n    @v = @v.push(x)\n  end\n  def first -> T = @v[0]\nend\n";
-    ok(&format!(
-        "{g}a = [G].map(&:mk)\na[0].put(\"s\")\nx: String = a[0].first"
-    ));
+    // (An element of `[G]` is a class value, not the class written: a
+    // class method naming `Self` is refused there, #1955; `G.:mk` below,
+    // on the class written, is typed as the call.)
+    err(
+        &format!("{g}a = [G].map(&:mk)\na[0].put(\"s\")\nx: String = a[0].first"),
+        "cannot call `mk` on a `Type[G]` value: its signature depends on `G`'s type arguments",
+    );
     ok(&format!(
         "{g}f = G.:of\ng = f.call(\"s\")\nx: String = g.first"
     ));
@@ -13031,13 +13035,20 @@ fn a_class_objects_instantiation_is_checked_at_every_site() {
         "the type argument for `T` of `Span` is not yet known here, but it must be Comparable[T]";
     // `Object`'s and `Type`'s own methods keep the class object bare: no
     // undecided argument leaves with it.
-    ok(&format!("{span}Span.tap {{ |k| p 1 }}\np Span.then {{ 3 }}\np Span.dup == Span\np Span.instance_exec {{ 1 }}\np Task.dup.to_s\nk = Span\np k.dup\np [Span.dup].map(&:mk).size"));
+    ok(&format!("{span}Span.tap {{ |k| p 1 }}\np Span.then {{ 3 }}\np Span.dup == Span\np Span.instance_exec {{ 1 }}\np Task.dup.to_s\nk = Span\np k.dup"));
+    // (`Span.dup` is a class value, not the class written: its `mk`,
+    // naming `Self`, is refused, #1955.)
+    err(
+        &format!("{span}p [Span.dup].map(&:mk).size"),
+        "cannot call `mk` on a `Type[Span]` value: its signature depends on `Span`'s type arguments",
+    );
     // (A reference on the bare class object gets fresh variables as the
     // call does, #1871: its instantiation is checked at the reference, as
     // the call's is at the call, where `T`'s bound needs it decided.)
     err(
         &format!("{span}f = Span.dup.:of\np f.(NC.new)"),
-        "the type argument for `T` of `Span` is not yet known here, but it must be Comparable[T]: write it (as `Span[Int].of`)",
+        // (`Span.dup` is a class value: #1955's refusal comes first.)
+        "cannot call `of` on a `Type[Span]` value",
     );
     err(
         &format!("{span}f = Span[NC].:of"),
@@ -13045,13 +13056,16 @@ fn a_class_objects_instantiation_is_checked_at_every_site() {
     );
     err(
         &format!("{span}p Span.tap {{ |x| x }}.mk.cmp(NC.new, NC.new)"),
-        undecided,
+        "cannot call `mk` on a `Type[Span]` value",
     );
     // Through a nil, and through a union (#1516's `k&.mk`).
-    err(&format!("{span}k = c ? Span : nil\np k&.mk"), undecided);
+    err(
+        &format!("{span}k = c ? Span : nil\np k&.mk"),
+        "cannot call `mk` on a `Type[Span]` value",
+    );
     err(
         &format!("{span}k = c ? Span : nil\np k&.of(NC.new)"),
-        "type argument NC for `T` of `Span` must be Comparable[NC]",
+        "cannot call `of` on a `Type[Span]` value",
     );
     // An operator's call (`!`, #1516's `!Span`); one whose signature names
     // no receiver variable is left alone.
@@ -13090,7 +13104,8 @@ fn a_class_objects_instantiation_is_checked_at_every_site() {
     let ab = "class Base\n  def self.! -> Self = new\n  def initialize; end\nend\nclass A[T <: Comparable[T]] < Base\n  def cmp(a: T, b: T) -> Int = a <=> b\nend\nclass B < Base\nend\nc = ARGV.size == 0\n";
     err(
         &format!("{ab}k = c ? A : B\ns = !k\np s"),
-        "the type argument for `T` of `A` is not yet known here",
+        // (`k` is a class value and `!` gives `Self`: #1955's refusal.)
+        "cannot call `!` on a `Type[A]` value",
     );
     // An extension's class-side `==` runs on a class object whatever the
     // receiver's static type (decided 2026-12-06, #1563): on a nilable one
@@ -13100,7 +13115,7 @@ fn a_class_objects_instantiation_is_checked_at_every_site() {
     // (dispatch never reaches an extension's method): refused.
     err(
         &format!("{span}{eq_ext}k = c ? Span : nil\np k != NC.new"),
-        "type argument NC for `T` of `Span` must be Comparable[NC]",
+        "cannot call `==` on a `Type[Span]` value",
     );
     assert!(warnings(&format!(
         "{span}{eq_ext}k = c ? Span : nil\np k == 1\np k != 1"
@@ -13173,7 +13188,8 @@ fn what_leaves_a_class_methods_call_meets_the_class_bounds() {
     );
     err(
         &format!("{bx}k = Bx\np k.mk(NC.new)"),
-        "must be Comparable[NC]",
+        // (A class value: #1955's refusal comes first.)
+        "cannot call `mk` on a `Type[Bx]` value",
     );
     ok(&format!("{bx}p Bx.mk(1).lt(1, 2)\np Bx[Int].empty\nc: Bx[Int] = Bx.empty\np c.lt(1, 2)\np Bx.helper"));
     let span = |extra: &str| {
@@ -13213,7 +13229,8 @@ fn what_leaves_a_class_methods_call_meets_the_class_bounds() {
             "{}k = Span\nk.at!(NC.new)",
             span("  def self.at(x: T) -> Type[Span[T]] = self\n")
         ),
-        "type argument NC for `T` of `Span` must be Comparable[NC]",
+        // (`k` is a class value: #1955's refusal comes first.)
+        "cannot call `at` on a `Type[Span]` value",
     );
     let errors = diagnostics(&format!(
         "{}p Span.instance_exec {{ 1.instance_exec {{ of(NC.new) }} }}",
@@ -13307,7 +13324,7 @@ fn what_leaves_a_class_methods_call_meets_the_class_bounds() {
             "{}def mk[Z](t: Type[Z]) -> Type[Z] = t\nk = mk(Span)\np k.mk.cmp(NC.new, NC.new)",
             span("  def self.mk -> Self = new\n")
         ),
-        undecided,
+        "cannot call `mk` on a `Type[Span]` value",
     );
     // A call the checker refused already has its one error.
     let errors = diagnostics(&format!("{}p Span.nosuch", span("")));

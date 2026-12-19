@@ -4712,7 +4712,9 @@ fn a_cast_on_a_receiver_decided_later_is_refused_1925() {
 /// (`HI < H[Int]`), whose method would take a `String` as its `T`. Each
 /// route: a call, `.:make`, a `Self` result, a block parameter, a
 /// `Type[H[T]]` result, an extension's method, a ternary join, `t = H`
-/// (sound, but the same type), a symbol procedure. The accepted cells
+/// (sound, but the same type), a symbol procedure, a block whose `self`
+/// is the class value, a `!` call, a `Type[K]` given back; and `new` in
+/// such a block. The accepted cells
 /// (members naming no argument, the class written) run in
 /// `fixtures/class_side_bare_receiver_1955.qz`.
 #[test]
@@ -4739,12 +4741,28 @@ fn a_class_method_naming_its_arguments_is_refused_on_a_class_value_1955() {
         ),
         ("t = H\nx = t.make(\"s\")\n", "test:21:5", "make"),
         ("x = ts.map(&:empty)\n", "test:20:13", "empty"),
+        // (A block whose `self` is the class value: implicit, `self.`,
+        // `self.:`, #1956's review.)
+        ("x = ts[1].instance_exec { make(\"s\") }\n", "test:20:27", "make"),
+        ("x = ts[1].instance_exec { self.make(\"s\") }\n", "test:20:27", "make"),
+        ("f = ts[1].instance_exec { self.:make }\n", "test:20:27", "make"),
+        // (`k.at!(x)`, which is `k = k.at(x)`.)
+        ("extension H[T]\n  def self.at(v: T) -> Type[H[T]] = self\nend\nk = ts[1]\nk.at!(\"s\")\n", "test:24:1", "at"),
+        // (A `Type[K]` a call gives back.)
+        ("def idk[K](k: Type[K]) -> Type[K] = k\nx = idk(H).make(\"s\")\n", "test:21:5", "make"),
     ] {
         let out = common::diagnostics(&format!("{pre}{cell}"));
         let first = out.first().map(String::as_str).unwrap_or("");
         let want = format!("{at}: {}", why(m));
         assert!(first.contains(&want), "{cell}\n{want}\n{out:?}");
     }
+    // `new` in such a block: the class value's, not the class written.
+    let out = common::diagnostics(&format!("{pre}x = ts[1].instance_exec {{ new(\"s\") }}\n"));
+    assert!(
+        out.iter()
+            .any(|d| d.contains("cannot call `new` on a `Type[H")),
+        "{out:?}"
+    );
 }
 
 /// #1856 (decided 2026-12-15, option 1): a method of an extension with

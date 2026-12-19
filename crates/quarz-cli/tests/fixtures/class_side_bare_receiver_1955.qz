@@ -2,7 +2,8 @@
 # class object typed `Type[H]` that is not the class written, the members
 # naming none of `H`'s arguments stay (`name`, `===`, a class method not
 # naming `T`, by a call, a reference and a symbol procedure); and on the
-# class written (`H`, `HI`, `H[String]`, `self`), every class method does.
+# class written (`H`, `HI`, `H[String]`, `self`, a block's `self` that
+# is the class written), every class method does.
 # The refused cells (each route) are in tests/diagnostics.rs,
 # `a_class_method_naming_its_arguments_is_refused_on_a_class_value_1955`.
 # Run on the VM and compiled.
@@ -40,3 +41,7 @@ f = HS.:make
 puts f.call("xyz").mv.size
 # `self` in a class method (`make` on the receiver of `twice`).
 puts HS.twice("four").mv.size
+# A block whose `self` is the class written, and one falling through to
+# it from an inner block.
+puts H.instance_exec { make("ab") }.mv.size
+puts H.instance_exec { 1.instance_exec { make("abc") } }.mv.size
