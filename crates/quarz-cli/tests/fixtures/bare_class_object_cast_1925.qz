@@ -1,0 +1,38 @@
+# `cast` and `cast?` on a class object whose type gives the class its
+# arguments, or on a class written: accepted, typed by those arguments
+# (#1925). The refused cells (a receiver typed by a bare generic class:
+# a variable, an array literal, a generic function's `Type[K]`, `&.`, a
+# union, a generic module; `cast` and `cast?`) are in tests/diagnostics.rs,
+# `cast_on_a_bare_class_object_is_refused_1925`. Run on the VM and compiled.
+class G[T]
+  var @x: T
+  def initialize(@x: T); end
+  def mv -> T = @x
+end
+class DI < G[Int]
+  def initialize(@x: Int); end
+end
+class DS < G[String]
+  def initialize(@x: String); end
+end
+
+# An array of class objects typed with the arguments.
+ts: Array[Type[G[Int]]] = [DI]
+puts ts[0].cast(DI.new(4)).mv * 2
+p ts[0].cast?("s")
+
+# Subclasses of two instantiations: a tuple, each element its own type.
+both = [DI, DS]
+puts both[0].cast(DI.new(1)).mv + 1
+puts both[1].cast(DS.new("s")).mv.size
+
+# A generic function's `Type[K]` bound to a subclass. (`G[Int]` itself
+# raises `ArgumentError` at run time: a generic class, docs/02 §7.)
+def pick[K](t: Type[K], v: Object) -> K? = t.cast?(v)
+g = pick(DI, DI.new(7))
+puts g.nil? ? "nil" : g.mv.to_s
+
+# A bare class object's other methods stay: its name, a class test.
+t = G
+puts t.name
+puts t === DI.new(1)

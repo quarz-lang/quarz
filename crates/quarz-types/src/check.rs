@@ -11019,6 +11019,11 @@ impl Checker {
                 if Self::range_test_name(name) && Self::std_range_method(&self.world, mid) {
                     self.range_test(&rt, expr.span);
                 }
+                // (`ts[1].:cast` gives what the call gives: judged as the
+                // call is, #1925.)
+                if self.refuse_bare_class_object_result(expr, &rt, &ret) {
+                    return Type::Nothing;
+                }
                 Type::Proc(None, params, Box::new(ret), false, ProcKw::sorted(keywords))
             }
             Yield(args) => self.check_yield(expr, args),
@@ -16543,9 +16548,77 @@ impl Checker {
                     self.check_args_blindly(call);
                     return Type::Nothing;
                 }
-                self.resolve_overloads(expr, call, recv_ty, cands, implicit_self, expected)
+                let t = self.resolve_overloads(expr, call, recv_ty, cands, implicit_self, expected);
+                if self.refuse_bare_class_object_result(expr, recv_ty, &t) {
+                    return Type::Nothing;
+                }
+                t
             }
         }
+    }
+
+    /// #1868's rule where a call's type arguments are its receiver's, not
+    /// decided by the call (#1925, decided 2026-12-19, option 1): a method
+    /// of `Type` called (or referenced, `.:cast`) on a class object typed
+    /// by a generic class written without its arguments (`Type[G]`:
+    /// `t = G`, `[G, DI]`), whose result holds that bare class outside
+    /// `Type[...]` (`bare_in_value`, the binding's test: `cast` and `cast?`
+    /// give a `T`), is refused. Its value would be typed by the bare `G`,
+    /// its members by `G`'s own `T`, and a `G[String]` held in a `Type[G]`
+    /// would run as a `G[Int]`.
+    ///
+    /// A receiver whose argument is not decided yet (`Type[?K]`, `?K`
+    /// bound to `G` later, `ts.push(G)`): the variables the result holds
+    /// as values become value variables (`mark_values`, decided
+    /// 2026-12-19 for #1954's round two), so that `bind_var` refuses the
+    /// later binding to a bare class, as for a call's own parameter.
+    ///
+    /// Whether it refused: the expression then has no type (`Nothing`),
+    /// so that what takes it (a block's or a lambda's result, a block
+    /// argument) does not refuse the bare class again.
+    fn refuse_bare_class_object_result(&mut self, expr: &Expr, recv_ty: &Type, t: &Type) -> bool {
+        let Some(CallTarget::Method { method }) = self.out.calls.get(&expr.id).cloned() else {
+            return false;
+        };
+        let class_ = self.world.builtin.class_;
+        if self.world.method(method).owner != class_ {
+            return false;
+        }
+        // (`Type`'s `T`, standing for the receiver's argument.)
+        let by = (self.world.class(class_).type_params.first())
+            .map(|tp| VarOrigin::Class(class_, tp.id));
+        self.mark_values(t, by);
+        let Type::ClassObject(c, args) = self.infer.resolve(recv_ty) else {
+            return false;
+        };
+        if !args.is_empty() || !self.is_bare_generic(c) {
+            return false;
+        }
+        let m = self.world.method(method);
+        if self.bare_in_value(t).is_none() {
+            return false;
+        }
+        let name = self.world.class(c).name.clone();
+        let what = if self.world.class(c).kind == ClassKind::Module {
+            "a generic module"
+        } else {
+            "a generic class"
+        };
+        // (`G` itself, or a type holding it: `G?`, as `bare_text` says.)
+        let shown = self.name(t);
+        let gives = if shown == name {
+            format!("a value typed `{name}`, {what}")
+        } else {
+            format!("a value typed `{shown}`, which holds `{name}`, {what}")
+        };
+        self.error(
+            format!(
+                "`{}` on a `Type[{name}]` value would give {gives} written without its type arguments: give the class object its arguments (as `{name}[...]`), or test the value's class instead (`is_a?`, a pattern)",
+                m.name
+            ),
+            expr.span,
+        );
+        true
     }
 
     /// Whether a call of the shape of `call` (its number of positional
