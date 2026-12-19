@@ -5979,9 +5979,11 @@ impl Checker {
                 }
                 true
             }
-            // `Type[A]` to `Type[B]`: `A` to `B` (binding `T` in `Type[T]`).
+            // `Type[A]` to `Type[B]`: `A` to `B` (binding `T` in `Type[T]`),
+            // read off the resolved types: an inference variable bound to a
+            // class object's type has no instance type of its own (#1754).
             (Type::ClassObject(..) | Type::TypeOf(_), Type::ClassObject(..) | Type::TypeOf(_)) => {
-                match (actual.instance_of(), expected.instance_of()) {
+                match (a.instance_of(), e.instance_of()) {
                     (Some(a), Some(e)) => self.coerce(&a, &e),
                     _ => false,
                 }
