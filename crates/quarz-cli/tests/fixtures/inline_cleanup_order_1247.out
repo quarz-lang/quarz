@@ -1,0 +1,65 @@
+one
+  deinit one
+  rescued
+two
+  deinit a
+  deinit b
+  rescued
+temp
+  deinit temp
+  rescued
+nested
+  deinit inner
+  deinit mid
+  deinit outer
+  rescued
+no raise
+  deinit one
+0
+block raises
+  deinit block
+  deinit callee
+  rescued
+block raises (call)
+  deinit block
+  deinit callee
+  rescued
+under the callee's ensure
+  deinit block
+  callee ensure
+  deinit callee
+  rescued
+under the callee's ensure (call)
+  deinit block
+  callee ensure
+  deinit callee
+  rescued
+the callee rescues
+  deinit block
+  callee rescued
+  deinit callee
+-1
+break
+  deinit block
+  deinit callee
+7
+return from the block
+  deinit block
+  deinit callee
+5
+the caller's ensure
+  deinit one
+  caller ensure
+  rescued outside
+a guarded site
+  deinit D
+  rescued
+  deinit D2
+  rescued
+in a loop
+  deinit one
+  rescued 0
+  deinit one
+  rescued 1
+  deinit one
+  rescued 2
