@@ -11019,6 +11019,9 @@ impl Checker {
                 if Self::range_test_name(name) && Self::std_range_method(&self.world, mid) {
                     self.range_test(&rt, expr.span);
                 }
+                // (`ts[1].:cast` gives what the call gives: judged as the
+                // call is, #1925.)
+                self.refuse_bare_class_object_result(expr, &rt, &ret);
                 Type::Proc(None, params, Box::new(ret), false, ProcKw::sorted(keywords))
             }
             Yield(args) => self.check_yield(expr, args),
@@ -16552,7 +16555,7 @@ impl Checker {
 
     /// #1868's rule where a call's type arguments are its receiver's, not
     /// decided by the call (#1925, decided 2026-12-19, option 1): a method
-    /// of `Type` called on a class object typed by a generic class written
+    /// of `Type` called (or referenced, `.:cast`) on a class object typed by a generic class written
     /// without its arguments (`Type[G]`: `t = G`, `[G, DI]`), whose result
     /// holds that bare class outside `Type[...]` (`bare_in_value`, the
     /// binding's test: `cast` and `cast?` give a `T`), is refused. Its
@@ -16580,20 +16583,10 @@ impl Checker {
         };
         // (`G` itself, or a type holding it: `G?`, as `bare_text` says.)
         let shown = self.name(t);
-        let article = |n: &str| {
-            if n.starts_with(['A', 'E', 'I', 'O', 'U']) {
-                "an"
-            } else {
-                "a"
-            }
-        };
         let gives = if shown == name {
-            format!("{} `{name}`, {what}", article(&name))
+            format!("a value typed `{name}`, {what}")
         } else {
-            format!(
-                "{} `{shown}`, which holds `{name}`, {what}",
-                article(&shown)
-            )
+            format!("a value typed `{shown}`, which holds `{name}`, {what}")
         };
         self.error(
             format!(
