@@ -5790,7 +5790,13 @@ impl Checker {
                 }
                 _ => String::new(),
             };
-            format!("`{shown}` is not Shareable{why}")
+            // (Its type arguments not yet decided: not known to be one yet,
+            // rather than not one, #1529.)
+            if self.resolve(rt).has_vars() && why.is_empty() {
+                format!("`{shown}` is not yet known to be Shareable")
+            } else {
+                format!("`{shown}` is not Shareable{why}")
+            }
         } else {
             let article = if bound.starts_with(['A', 'E', 'I', 'O', 'U']) {
                 "an"
@@ -5847,37 +5853,54 @@ impl Checker {
         self.world
             .undecided_bound
             .take()
-            .map(|(b, _)| format!(": {b}"))
+            .map(|(b, _, _)| format!(": {b}"))
             .unwrap_or_default()
     }
 
     /// `bound_note` for a type argument that failed the bound `b`: an
     /// extension's condition not known yet explains the failure only where
-    /// that extension is what would meet `b`, its `include`s bringing `b`'s
-    /// class or one below it (`extension Array[T <: Comparable[T]]` for a
-    /// `Comparable` bound); any other such condition met on the way (the
-    /// same extension, for a `Shareable` bound) is dropped, and the
-    /// argument is said to be not yet known (#1529, decided 2026-12-16).
-    fn bound_note_for(&self, b: &Type) -> String {
+    /// that extension is what would meet `b`: one of its `include`s, at
+    /// the arguments it was judged at, coerces to `b` (`extension
+    /// Array[T <: Comparable[T]]`'s `Comparable[Array[T]]` for a bound
+    /// `Comparable[Array[Int]]`, or a union holding it). Any other such
+    /// condition met on the way (the same extension, for a `Shareable` or
+    /// a `Comparable[Int]` bound) is dropped, and the argument is said to
+    /// be not yet known (#1529, decided 2026-12-16).
+    fn bound_note_for(&mut self, b: &Type) -> String {
         if let Some(r) = self.infer.refused.take() {
             return format!(": {}", self.bare_text(&r, None));
         }
-        let Some((said, ext)) = self.world.undecided_bound.take() else {
-            return String::new();
-        };
-        let Some(bid) = self.world.test_class(&self.resolve(b)) else {
+        let Some((said, ext, args)) = self.world.undecided_bound.take() else {
             return String::new();
         };
         let info = &self.world.extensions[ext as usize];
-        let meets = info
-            .includes
-            .iter()
-            .any(|m| matches!(m, Type::Class(mid, _) if self.world.class_is_a(*mid, bid)));
+        let subst = self.world.extension_subst(info, &args);
+        let includes: Vec<Type> = info.includes.iter().map(|m| m.subst(&subst)).collect();
+        let b = self.resolve(b);
+        let meets = includes.iter().any(|m| self.coerces_undone(m, &b));
         if meets {
             format!(": {said}")
         } else {
             String::new()
         }
+    }
+
+    /// Whether `actual` coerces to `expected`, with everything the coerce
+    /// binds or records undone either way (a question asked for a
+    /// diagnostic's wording only, `bound_note_for`).
+    fn coerces_undone(&mut self, actual: &Type, expected: &Type) -> bool {
+        let saved = self.infer.save();
+        let refusals = self.world.undecided_refusals.get();
+        let bound_refusals = self.world.undecided_bound_refusals.get();
+        let seen = self.world.undecided_bound_seen.borrow().clone();
+        let ok = self.coerce(actual, expected);
+        self.infer.restore(saved);
+        self.infer.refused.take();
+        self.world.undecided_refusals.set(refusals);
+        self.world.undecided_bound_refusals.set(bound_refusals);
+        self.world.undecided_bound.take();
+        *self.world.undecided_bound_seen.borrow_mut() = seen;
+        ok
     }
 
     fn coerce(&mut self, actual: &Type, expected: &Type) -> bool {
@@ -19541,11 +19564,20 @@ impl Checker {
                                     // (Its class known, its arguments not: say
                                     // so, `Array[?1]`, #1529.)
                                     match self.resolve(&rt) {
-                                        Type::Class(c, _) => format!(
-                                            "the type argument for `{}` is an `{}` whose type arguments are not yet known here, but {bound}: annotate what decides them",
-                                            tp.name,
-                                            self.world.class(c).name
-                                        ),
+                                        Type::Class(c, _) => {
+                                            let class = self.world.class(c).name.clone();
+                                            let article = if class
+                                                .starts_with(['A', 'E', 'I', 'O', 'U'])
+                                            {
+                                                "an"
+                                            } else {
+                                                "a"
+                                            };
+                                            format!(
+                                                "the type argument for `{}` is {article} `{class}` not yet fully known here, but {bound}: annotate what decides it",
+                                                tp.name
+                                            )
+                                        }
                                         _ => format!(
                                             "the type argument for `{}` is not yet known here, but {bound}: annotate what decides it",
                                             tp.name

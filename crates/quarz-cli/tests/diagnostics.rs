@@ -5008,22 +5008,54 @@ p x.parse("2")
 
 /// #1529 (decided 2026-12-16): an undecided argument failing a bound is
 /// explained by a conditional extension's condition only where that
-/// extension is what would meet the bound (`Array[T <: Comparable[T]]`
-/// includes `Comparable`, so a `Comparable` bound keeps the note, above);
-/// failing `Shareable`, it is said to be an `Array` whose type arguments
-/// are not yet known, without the unrelated extension or `?1`.
+/// extension is what would meet the bound: one of its `include`s, at the
+/// arguments it was judged at, coerces to it (`Array[T <: Comparable[T]]`
+/// includes `Comparable[Array[T]]`: a `Comparable[Array[Int]]` bound, or a
+/// union holding it, keeps the note; `Comparable[Int]` does not). Failing
+/// `Shareable`, the argument is said to be not yet fully known, without the
+/// unrelated extension or `?1`, and an overload's line says it is not yet
+/// known to be Shareable.
 #[test]
 fn an_undecided_argument_names_only_the_extension_of_its_bound_1529() {
     let out = common::diagnostics(
-        "def f[R <: Shareable](x: R) -> Int = 0\np f([])\nt = Task.spawn(&-> { [] })\n",
+        "def f[R <: Shareable](x: R) -> Int = 0\np f([])\nt = Task.spawn(&-> { [] })\np f({})\n",
     );
-    let want = "the type argument for `R` is an `Array` whose type arguments are not yet known here, but it must be Shareable: annotate what decides them";
-    assert_eq!(out.len(), 2, "{out:?}");
-    assert!(out[0].contains(&format!("2:3: error: {want}")), "{out:?}");
-    assert!(out[1].contains(&format!("3:5: error: {want}")), "{out:?}");
+    let want = |class: &str| {
+        format!("the type argument for `R` is {class} not yet fully known here, but it must be Shareable: annotate what decides it")
+    };
+    assert_eq!(out.len(), 3, "{out:?}");
+    assert!(
+        out[0].contains(&format!("2:3: error: {}", want("an `Array`"))),
+        "{out:?}"
+    );
+    assert!(
+        out[1].contains(&format!("3:5: error: {}", want("an `Array`"))),
+        "{out:?}"
+    );
+    assert!(
+        out[2].contains(&format!("4:3: error: {}", want("a `Hash`"))),
+        "{out:?}"
+    );
     assert!(
         out.iter()
             .all(|d| !d.contains("extension") && !d.contains("?")),
+        "{out:?}"
+    );
+    let note = "`Array[T]`'s extension applies only where `T <: Comparable[?1]`";
+    for (bound, kept) in [
+        ("Comparable[Array[Int]]", true),
+        ("Comparable[Array[Int]]?", true),
+        ("Comparable[Int]", false),
+    ] {
+        let out = common::diagnostics(&format!("def f[R <: {bound}](x: R) -> Int = 0\np f([])\n"));
+        assert_eq!(out.len(), 1, "{bound}: {out:?}");
+        assert_eq!(out[0].contains(note), kept, "{bound}: {out:?}");
+    }
+    let out = common::diagnostics(
+        "def f[R <: Shareable](x: R) -> Int = 0\ndef f(x: Int) -> Int = 1\np f([[]])\n",
+    );
+    assert!(
+        out.join("\n").contains("f(x: R) -> Int: `R <: Shareable`: `Array[Array[?1]]` is not yet known to be Shareable\n"),
         "{out:?}"
     );
 }

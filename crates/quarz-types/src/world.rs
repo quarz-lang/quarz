@@ -883,9 +883,10 @@ pub struct World {
     /// The last conditional extension bound a check could not decide
     /// because a type argument is not inferred yet (`extension_bounds_hold`,
     /// #519), said in a diagnostic, with the extension whose condition it
-    /// is (the bound it can explain, `Checker::bound_note_for`, #1529).
+    /// is and the arguments it was judged at (the bound it can explain,
+    /// `Checker::bound_note_for`, #1529).
     #[serde(skip)]
-    pub undecided_bound: std::cell::RefCell<Option<(String, ExtensionId)>>,
+    pub undecided_bound: std::cell::RefCell<Option<(String, ExtensionId, Vec<Type>)>>,
     /// The same, kept for an overloaded call's choice
     /// (`Checker::resolve_pretyped`), which clears it.
     #[serde(skip)]
@@ -3624,7 +3625,7 @@ impl World {
                     self.class(ext.target).name
                 );
                 *self.undecided_bound_seen.borrow_mut() = Some(said.clone());
-                *self.undecided_bound.borrow_mut() = Some((said, ext.id));
+                *self.undecided_bound.borrow_mut() = Some((said, ext.id, args.to_vec()));
                 false
             }),
         })
