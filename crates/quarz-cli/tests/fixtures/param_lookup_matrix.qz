@@ -460,7 +460,8 @@ puts "w #{wa(wx)} #{wb(wx)} #{wc(wx)} #{wc(wy)}"
 # through a chain `G <: F` too and in a union with the procedure type
 # itself; other methods are `Proc`'s
 # (`arity`) and its extensions'. Two procedure bounds, or one beside
-# another bound, leave the four undefined, and a union with a class
+# another bound, leave the first three undefined and `===` `Object`'s
+# (`==`, (y)), and a union with a class
 # whose own `call` is a method is refused: quarz-cli
 # tests/diagnostics.rs, `a_procedure_bound_calls_the_procedure_1669`.
 module SX2

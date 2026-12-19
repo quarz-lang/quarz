@@ -7538,8 +7538,8 @@ impl Checker {
     /// one procedure type and nothing else (`bound_closure`: a class
     /// object's bound counts as another), that type as written (#1669,
     /// decided (a): every value of the parameter is such a procedure). Two
-    /// procedure bounds, or one beside another bound: `None`, the four
-    /// staying `Proc`'s methods (none of them).
+    /// procedure bounds, or one beside another bound: `None`, `call`,
+    /// `.()` and `[]` undefined (no `Proc` methods) and `===` `Object`'s.
     fn proc_call_bound(&self, t: &Type) -> Option<Type> {
         match t {
             Type::Proc(..) => Some(t.clone()),

@@ -7746,7 +7746,7 @@ fn an_interpolation_runs_the_to_s_the_call_resolves_1657() {
 /// #1669 (decided (a)): `call`, `.()`, `[]` and `===` on a type parameter
 /// call the procedure only where its bound closure is one procedure type
 /// (the matrix fixture `param_lookup_matrix`, (x)): two procedure bounds,
-/// or one beside a module, leave them `Proc`'s (none), and a union with a
+/// or one beside a module, leave `call` undefined (no `Proc` method), and a union with a
 /// class whose own `call` is a method is refused as a procedure type's
 /// union is (#1437); so is a `when` pattern that may be such a parameter
 /// or not (#1085).
