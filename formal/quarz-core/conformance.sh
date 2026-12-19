@@ -8,6 +8,9 @@ set -u
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 quarz=${QUARZ:-$root/target/debug/quarz}
+# (Made absolute when given as a relative path: a section below checks
+# from a temporary directory. A bare name is looked up on PATH there too.)
+case $quarz in /*) ;; */*) quarz=$(cd "$(dirname "$quarz")" && pwd)/${quarz##*/} ;; esac
 # The fixtures keep the unsupported form of #1899 (an include in a bounded
 # extension) as the tests have it (.cargo/config.toml).
 export QUARZ_UNSUPPORTED_BOUNDED_INCLUDE=1
@@ -84,6 +87,47 @@ for f in "$here"/targets/*.qz; do
     bad=$((bad + 1)); echo "${f#$root/}: ${r:-does not check}, expected: $want"
   fi
 done
+# A program's file named like a standard library module's (`<std:conf>.qz`)
+# is the program's, translated as any other: which unit is a module's is
+# the tree's `std` field, not its name (quarz#1818). Written here, not kept
+# in the tree: a checkout may refuse `<` and `:` in a file name. Each case:
+# the file's text, the main file's, and the answer. An out-of-range method
+# there is out of range, called from the main file or not (dropped, the
+# call made the model disagree, and a unit nothing called agreed unread);
+# an in-range one called agrees. And a real module the program requires
+# is still dropped, as the prelude is: `json` as a program's unit is out
+# of range.
+tmp=$(mktemp -d)
+std_named() { # TEXT MAIN WANT
+  rm -f "$tmp"/*.qz
+  [ -n "$1" ] && printf '%s\n' "$1" > "$tmp/<std:conf>.qz"
+  printf '%s\n' "$2" > "$tmp/main.qz"
+  # (Checked from its directory: a unit's name is its path as given, so
+  # only there does it begin `<std:`, as the name test read it.)
+  cd "$tmp" || exit 1
+  if refuses main.qz || [ "$st" -ne 0 ]; then
+    r="quarz check exited with status $st"
+  else
+    r=$(printf '%s' "$tree" | "$conf" | head -1)
+  fi
+  cd "$here" || exit 1
+  if [ "$r" = "$3" ]; then
+    case $r in agrees) agree=$((agree + 1)) ;; *) out=$((out + 1)) ;; esac
+  else
+    bad=$((bad + 1)); echo "std-named units: main \`$2\`: ${r:-no answer}, expected: $3"
+  fi
+}
+twice='def twice(n: Int = 1, &blk: (Int) -> Int) -> Int = blk.call(n) + blk.call(n)'
+blocked="out of range: a parameter with a default in a method with a block"
+std_named "$twice" 'require_relative "<std:conf>"
+puts twice(2) { |x| x }' "$blocked"
+std_named "$twice" 'require_relative "<std:conf>"
+puts 1' "$blocked"
+std_named 'def double(n: Int) -> Int = n + n' 'require_relative "<std:conf>"
+puts double(2)' agrees
+std_named '' 'require "json"
+puts 1' agrees
+rm -rf "$tmp"
 # forged/: programs the Rust checker refuses, which so give no tree, as
 # trees forged from accepted ones (`# forge: FROM TO`, forge.py): the
 # program as written must agree, and its forged tree must get the answer

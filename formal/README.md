@@ -449,8 +449,10 @@ A program that only declares such a method, of a new name, agrees:
 its body is checked and nothing runs it; with a parameter default it
 is out of range, called or not (quarz#1806: the default's method calls
 it by its name; `targets/extension_builtin_default.qz`). The prelude's and a std module's extensions
-are as the class's own methods; which unit is a std module's is by its
-name (`<std:...>`), as in the checker. The first four targets agreed
+are as the class's own methods; which unit is a std module's is by the
+tree's `std` field, as in the checker: the loader's flag, trusted as the
+rest of the tree is (quarz#1815; a program's file may be named
+`<std:...>`, quarz#1818). The first four targets agreed
 before.
 
 - In a class no class of the program extends (a `data` type, a variant,
