@@ -107,7 +107,8 @@ pub fn tree(checked: &Checked) -> Value {
                 "file": u.file,
                 "name": u.name,
                 // (A standard library module's, #1813: what a unit's name
-                // cannot tell.)
+                // cannot tell. A unit is never the prelude, file 0, which
+                // the world's other tests of a std file also count.)
                 "std": world.std_files.contains(&u.file),
                 "main_class": u.main_class,
                 "body": functions_as_such(world, out, ast(serde_json::to_value(&u.body))),

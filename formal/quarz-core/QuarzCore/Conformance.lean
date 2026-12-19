@@ -4205,9 +4205,15 @@ def methodUnblock (mt : Method) : Method :=
 def program (j : Json) : M Program := do
   let classes ← arr (← field j "classes")
   -- (A standard library module the program loads is as the prelude: its
-  -- classes built-in, its bodies the Rust checker's, design §18.)
-  let units := (← arr (← field j "units")).filter fun u =>
-    !((u.getObjValAs? String "name").toOption.getD "").startsWith "<std:"
+  -- classes built-in, its bodies the Rust checker's, design §18. Which
+  -- unit is one is the tree's `std` field, the loader's flag (#1815): a
+  -- program's file may be named like one, `<std:conf>.qz`, #1818.)
+  let units ← (← arr (← field j "units")).filterM fun u => do
+    match u.getObjValAs? Bool "std" with
+    | .ok std => pure !std
+    | .error _ =>
+      let name := (u.getObjValAs? String "name").toOption.getD "?"
+      throw s!"unit {name}: no Boolean \"std\" field (a tree older than quarz#1815)"
   let files ← units.toList.mapM fun u => do nat (← field u "file")
   let mainClasses ← units.toList.mapM fun u => do nat (← field u "main_class")
   let some objectJ := classes.find? fun c => (c.getObjValAs? String "name").toOption == some "Object"
