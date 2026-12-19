@@ -2520,6 +2520,19 @@ impl Interp {
                 Ok(()) => me.call_block(&closure, smallvec![]),
                 Err(e) => Err(e),
             };
+            // The task's last scope ends here: its block goes (with what
+            // it holds, its creator's `self` if its body uses it), and
+            // what that released is finalized as part of the task, before
+            // it completes and its awaiter resumes (docs/03 §4, §5). Left
+            // to the boxed body's end, it was queued on this worker past
+            // its last finalize point, run only when a later task ran
+            // here, and never if none did (#1714). The task's stack is
+            // unwound to its base, so a stack exhaustion's deferral
+            // (`defers_finalize`) has nothing to wait for.
+            drop(closure);
+            if crate::deinit::enabled() {
+                me.finalize_pending();
+            }
             match r {
                 Ok(v) => TaskExit::Result(TaskResult::Value(v)),
                 // An `exit` nothing rescued in the task: like any exception,
