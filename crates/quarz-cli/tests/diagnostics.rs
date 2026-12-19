@@ -5006,6 +5006,28 @@ p x.parse("2")
     assert!(!out.contains("error:"), "{out}");
 }
 
+/// #1529 (decided 2026-12-16): an undecided argument failing a bound is
+/// explained by a conditional extension's condition only where that
+/// extension is what would meet the bound (`Array[T <: Comparable[T]]`
+/// includes `Comparable`, so a `Comparable` bound keeps the note, above);
+/// failing `Shareable`, it is said to be an `Array` whose type arguments
+/// are not yet known, without the unrelated extension or `?1`.
+#[test]
+fn an_undecided_argument_names_only_the_extension_of_its_bound_1529() {
+    let out = common::diagnostics(
+        "def f[R <: Shareable](x: R) -> Int = 0\np f([])\nt = Task.spawn(&-> { [] })\n",
+    );
+    let want = "the type argument for `R` is an `Array` whose type arguments are not yet known here, but it must be Shareable: annotate what decides them";
+    assert_eq!(out.len(), 2, "{out:?}");
+    assert!(out[0].contains(&format!("2:3: error: {want}")), "{out:?}");
+    assert!(out[1].contains(&format!("3:5: error: {want}")), "{out:?}");
+    assert!(
+        out.iter()
+            .all(|d| !d.contains("extension") && !d.contains("?")),
+        "{out:?}"
+    );
+}
+
 #[test]
 fn an_argument_not_inferred_yet_meets_a_bound_only_if_it_still_can() {
     // #518's review: `Bx[Array[Array[?]]]` can never meet `T <: Array[Int]`

@@ -5847,8 +5847,37 @@ impl Checker {
         self.world
             .undecided_bound
             .take()
-            .map(|b| format!(": {b}"))
+            .map(|(b, _)| format!(": {b}"))
             .unwrap_or_default()
+    }
+
+    /// `bound_note` for a type argument that failed the bound `b`: an
+    /// extension's condition not known yet explains the failure only where
+    /// that extension is what would meet `b`, its `include`s bringing `b`'s
+    /// class or one below it (`extension Array[T <: Comparable[T]]` for a
+    /// `Comparable` bound); any other such condition met on the way (the
+    /// same extension, for a `Shareable` bound) is dropped, and the
+    /// argument is said to be not yet known (#1529, decided 2026-12-16).
+    fn bound_note_for(&self, b: &Type) -> String {
+        if let Some(r) = self.infer.refused.take() {
+            return format!(": {}", self.bare_text(&r, None));
+        }
+        let Some((said, ext)) = self.world.undecided_bound.take() else {
+            return String::new();
+        };
+        let Some(bid) = self.world.test_class(&self.resolve(b)) else {
+            return String::new();
+        };
+        let info = &self.world.extensions[ext as usize];
+        let meets = info
+            .includes
+            .iter()
+            .any(|m| matches!(m, Type::Class(mid, _) if self.world.class_is_a(*mid, bid)));
+        if meets {
+            format!(": {said}")
+        } else {
+            String::new()
+        }
     }
 
     fn coerce(&mut self, actual: &Type, expected: &Type) -> bool {
@@ -19471,7 +19500,7 @@ impl Checker {
                             }
                             if !fits {
                                 ok = false;
-                                let note = self.bound_note();
+                                let note = self.bound_note_for(&b);
                                 let mut why =
                                     self.bound_failure(&tp.name, declared, &rt, &b, &note);
                                 // (Integer literals met a `Float` bound: `U`
@@ -19509,10 +19538,19 @@ impl Checker {
                                     } else {
                                         format!("it must be {}", self.name(&rb))
                                     };
-                                    format!(
-                                        "the type argument for `{}` is not yet known here, but {bound}: annotate what decides it",
-                                        tp.name
-                                    )
+                                    // (Its class known, its arguments not: say
+                                    // so, `Array[?1]`, #1529.)
+                                    match self.resolve(&rt) {
+                                        Type::Class(c, _) => format!(
+                                            "the type argument for `{}` is an `{}` whose type arguments are not yet known here, but {bound}: annotate what decides them",
+                                            tp.name,
+                                            self.world.class(c).name
+                                        ),
+                                        _ => format!(
+                                            "the type argument for `{}` is not yet known here, but {bound}: annotate what decides it",
+                                            tp.name
+                                        ),
+                                    }
                                 } else {
                                     format!(
                                         "type argument {} for `{}` does not satisfy the bound {}{}",
