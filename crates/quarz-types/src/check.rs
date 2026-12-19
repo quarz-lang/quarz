@@ -5791,9 +5791,11 @@ impl Checker {
                 }
                 _ => String::new(),
             };
-            // (Its type arguments not yet decided: not known to be one yet,
-            // rather than not one, #1529.)
-            if self.resolve(rt).has_vars() && why.is_empty() {
+            // (Its type arguments not yet decided, and it may still be
+            // one once they are: not known to be one yet, rather than not
+            // one, #1529.)
+            let rt_now = self.resolve(rt);
+            if rt_now.has_vars() && why.is_empty() && self.world.may_be_subtype(&rt_now, b) {
                 format!("`{shown}` is not yet known to be Shareable")
             } else {
                 format!("`{shown}` is not Shareable{why}")

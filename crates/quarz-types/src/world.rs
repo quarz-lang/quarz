@@ -3641,7 +3641,7 @@ impl World {
     /// position can only if a fill fits. (An approximation in the
     /// accepting direction, used only to tell a bound that can never hold
     /// from one not known yet, which `extension_bounds_hold` refuses, #519.)
-    fn may_be_subtype(&self, t: &Type, b: &Type) -> bool {
+    pub(crate) fn may_be_subtype(&self, t: &Type, b: &Type) -> bool {
         if !t.has_vars() && !b.has_vars() {
             return self.is_subtype(t, b);
         }

@@ -5058,6 +5058,17 @@ fn an_undecided_argument_names_only_the_extension_of_its_bound_1529() {
         out.join("\n").contains("f(x: R) -> Int: `R <: Shareable`: `Array[Array[?1]]` is not yet known to be Shareable\n"),
         "{out:?}"
     );
+    // One that can never be Shareable (a `Box` in it) is not one, known
+    // or not (#1936's round two).
+    let out = common::diagnostics(
+        "class Box\nend\ndef f[R <: Shareable](x: R) -> Int = 0\ndef f(x: Int) -> Int = 1\nb = Box.new\np f([b, []])\n",
+    );
+    assert!(
+        out.join("\n").contains(
+            "f(x: R) -> Int: `R <: Shareable`: `Array[Box | Array[?1]]` is not Shareable\n"
+        ),
+        "{out:?}"
+    );
     // The same at a coerce's failure (decided by quarz-manager on #1936):
     // an assignment, an argument, an element and an overload's line drop
     // the unrelated note; a `Comparable[Array[Int]]` target keeps it.
