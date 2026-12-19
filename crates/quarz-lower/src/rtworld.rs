@@ -499,6 +499,7 @@ pub fn method_row(world: &World, id: MethodId, overrides: &[MethodId]) -> RtMeth
                 fast_op,
                 file: m.file,
                 result: erase(world, &m.ret),
+                param_classes: m.params.iter().map(|p| erase(world, &p.ty)).collect(),
                 ret: match &m.ret {
                     Type::Param(_) | Type::Var(_) => None,
                     t => Some(world.type_name(&world.devoid(t))),

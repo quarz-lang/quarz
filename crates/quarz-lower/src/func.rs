@@ -541,10 +541,11 @@ impl<'a> FnBuilder<'a> {
     fn mark_usable(&mut self) {
         let Some(class) = self.class_id else { return };
         let world = self.world;
-        let may = *self.lw.may_deinitialize.entry(class).or_insert_with(|| {
-            (0..world.classes.len() as ClassId)
-                .any(|c| world.class_is_a_at_run_time(c, class) && world.deinitializer(c).is_some())
-        });
+        let may = *self
+            .lw
+            .may_deinitialize
+            .entry(class)
+            .or_insert_with(|| crate::observable::may_deinitialize(world, class));
         if may {
             let obj = self.self_reg();
             self.emit(Inst::MarkUsable { obj });
