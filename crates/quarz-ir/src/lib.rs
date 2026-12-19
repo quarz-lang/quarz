@@ -2165,10 +2165,6 @@ pub struct RtMethod {
     /// (`rtworld::erase`): what `Meta::MethodRef#result` gives (#1011).
     #[serde(default)]
     pub result: ClassId,
-    /// Each parameter's declared class, erased as `result` (in `params`'
-    /// order): what the inliner reads of an `Arg` (#1247).
-    #[serde(default)]
-    pub param_classes: Vec<ClassId>,
     /// The declared return type's name, when known.
     #[serde(default)]
     pub ret: Option<String>,
@@ -3229,7 +3225,6 @@ impl Droppable for RtMethod {
             fast_op: None,
             file: 0,
             result: 0,
-            param_classes: Vec::new(),
             ret: None,
             overrides: Vec::new(),
             makes: Vec::new(),
