@@ -456,8 +456,9 @@ puts "w #{wa(wx)} #{wb(wx)} #{wc(wx)} #{wc(wy)}"
 
 # (x) A procedure bound (#1669, decided (a)): with the closure one
 # procedure type, `call`, `.()`, `[]` and `===` call the procedure,
-# checked against that type as written, through a chain `G <: F` too and
-# in a union with the procedure type itself; other methods are `Proc`'s
+# checked against that type as written (keywords too, `f[2, scale: 3]`),
+# through a chain `G <: F` too and in a union with the procedure type
+# itself; other methods are `Proc`'s
 # (`arity`) and its extensions'. Two procedure bounds, or one beside
 # another bound, leave the four undefined, and a union with a class
 # whose own `call` is a method is refused: quarz-cli
@@ -474,4 +475,36 @@ end
 def xb[F <: (Int) -> Bool](f: F) -> Bool = f === 4
 def xc[F <: (Int) -> Int, G <: F](g: G) -> Int = g.call(5)
 def xd[F <: (Int) -> Int](f: F | (Int) -> Int) -> Int = f.call(6)
-puts "x #{xa(->(i: Int) { i + 10 })} #{xb(->(i: Int) { i > 3 })} #{xc(->(i: Int) { i * 2 })} #{xd(->(i: Int) { i - 1 })}"
+def xe[F <: (Int, *, scale: Int) -> Int](f: F) -> Int = f[2, scale: 3] + f.call(1, scale: 4)
+puts "x #{xa(->(i: Int) { i + 10 })} #{xb(->(i: Int) { i > 3 })} #{xc(->(i: Int) { i * 2 })} #{xd(->(i: Int) { i - 1 })} #{xe(->(x: Int, *, scale: Int) { x * scale })}"
+
+# (y) `===`, `when` and `in ^` agree (#1669, decided (a) 2026-12-19): on
+# a parameter whose bound closure is one procedure type, each calls the
+# procedure (also through `G <: F`); on one with another bound beside
+# the procedure type (`& Object`, which every procedure meets), each
+# compares with `==`: a procedure is `==` only to itself, never to `1`.
+def ya[F <: (Int) -> Bool](f: F, x: Int) -> String
+  w = case x
+      when f then "y"
+      else "n"
+      end
+  i = case x
+      in ^f then "y"
+      else "n"
+      end
+  "#{f === x}#{w}#{i}"
+end
+def yb[F <: (Int) -> Bool, G <: F](g: G) -> String
+  case 2
+  when g then "y"
+  else "n"
+  end
+end
+def yc[F <: ((Int) -> Bool) & Object](f: F) -> String
+  w = case 1
+      when f then "y"
+      else "n"
+      end
+  "#{f === 1}#{w}"
+end
+puts "y #{ya(->(i: Int) { i > 1 }, 2)} #{ya(->(i: Int) { i > 1 }, 0)} #{yb(->(i: Int) { i == 2 })} #{yc(->(i: Int) { i == 1 })}"

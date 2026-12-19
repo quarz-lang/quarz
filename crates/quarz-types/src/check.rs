@@ -13083,18 +13083,22 @@ impl Checker {
     /// `p.call(subject)`, decided here and lowered as that call
     /// (`Output::proc_patterns`; docs/01 §11, #1085). A type that may be
     /// a procedure or not (a union with a procedure member) is refused:
-    /// whether `when` calls it is decided when compiling. A procedure
-    /// reaching `===` any other way (a pattern typed `Object`, a type
-    /// parameter) is compared with `==`, never called.
+    /// whether `when` calls it is decided when compiling. A type parameter
+    /// whose bound closure is one procedure type is that procedure
+    /// (`proc_call_bound`, as for `f === x`, #1669, decided (a)); a
+    /// procedure reaching `===` any other way (a pattern typed `Object`, a
+    /// type parameter with another bound) is compared with `==`, never
+    /// called.
     /// Every check of the pattern writes its decision, either way, and
     /// journals it (`TableUndo::ProcPattern`): a discarded trial (an
     /// overload tried for a block around it, `forwarding_resolves`) is
     /// undone, and of the checks kept the last decides, as for
     /// `Output::calls`.
     pub(crate) fn proc_pattern(&mut self, pattern: &Expr, ty: &Type, subject: &Type, kw: &str) {
-        let called = match self.resolve(ty) {
-            p @ Type::Proc(..) => self.proc_case_eq_fits(&p, subject, kw, pattern.span),
-            _ => false,
+        let proc_ty = self.proc_call_bound(&self.resolve(ty));
+        let called = match &proc_ty {
+            Some(p) => self.proc_case_eq_fits(p, subject, kw, pattern.span),
+            None => false,
         };
         let was = self.out.proc_patterns.contains(&pattern.id);
         self.table_journal
@@ -13103,14 +13107,14 @@ impl Checker {
             self.out.proc_patterns.insert(pattern.id);
             // (A member of the pattern's per-check record: a check of it
             // that finds a class's `===` instead is refused, #1482.)
-            let pt = self.resolve(ty);
+            let pt = proc_ty.unwrap_or_else(|| self.resolve(ty));
             self.note_proc_member(pattern.id, "===", &pt, pattern.span);
         } else {
             self.out.proc_patterns.remove(&pattern.id);
             // (And one that is not a procedure: the `===` its type
             // answers with, beside a procedure check of the pattern.)
             let rt = self.resolve(ty);
-            if !self.env.blocks.is_empty() && !matches!(rt, Type::Proc(..)) {
+            if !self.env.blocks.is_empty() && self.proc_call_bound(&rt).is_none() {
                 let m = self.world.lookup_methods(&rt, "===").into_iter().next();
                 if let Some((m, _)) = m {
                     self.note_method_member(pattern.id, "===", &rt, m, pattern.span);
@@ -13121,7 +13125,7 @@ impl Checker {
             if let Some(p) = ms
                 .iter()
                 .map(|m| self.resolve(m))
-                .find(|m| matches!(m, Type::Proc(..)))
+                .find(|m| self.proc_call_bound(m).is_some())
             {
                 let (t, p) = (self.name(ty), self.name(&p));
                 self.error(
@@ -13134,12 +13138,14 @@ impl Checker {
         }
     }
 
-    /// Whether `t` is a procedure type or a union with one.
+    /// Whether `t` is a procedure type, or a type parameter whose bound
+    /// closure is one (`proc_call_bound`), or a union with one.
     pub(crate) fn may_be_proc(&self, t: &Type) -> bool {
         match self.resolve(t) {
-            Type::Proc(..) => true,
-            Type::Union(ms) => ms.iter().any(|m| matches!(self.resolve(m), Type::Proc(..))),
-            _ => false,
+            Type::Union(ms) => ms
+                .iter()
+                .any(|m| self.proc_call_bound(&self.resolve(m)).is_some()),
+            t => self.proc_call_bound(&t).is_some(),
         }
     }
 
@@ -15584,7 +15590,12 @@ impl Checker {
         {
             return self.check_instance_exec_kw(expr, call, recv_ty, expected);
         }
-        if name == "[]" && !matches!(self.resolve(recv_ty), Type::Proc(..) | Type::Union(_)) {
+        // (A procedure's `f[x, k: v]` is its call, keywords included: a
+        // parameter's too, `proc_call_bound`, #1669.)
+        if name == "[]"
+            && !matches!(self.resolve(recv_ty), Type::Union(_))
+            && self.proc_call_bound(&self.resolve(recv_ty)).is_none()
+        {
             if let Some(Arg::Keyword { value, .. }) =
                 call.args.iter().find(|a| matches!(a, Arg::Keyword { .. }))
             {

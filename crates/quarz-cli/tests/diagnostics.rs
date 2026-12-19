@@ -7748,7 +7748,8 @@ fn an_interpolation_runs_the_to_s_the_call_resolves_1657() {
 /// (the matrix fixture `param_lookup_matrix`, (x)): two procedure bounds,
 /// or one beside a module, leave them `Proc`'s (none), and a union with a
 /// class whose own `call` is a method is refused as a procedure type's
-/// union is (#1437).
+/// union is (#1437); so is a `when` pattern that may be such a parameter
+/// or not (#1085).
 #[test]
 fn a_procedure_bound_calls_the_procedure_1669() {
     for (src, want) in [
@@ -7756,6 +7757,7 @@ fn a_procedure_bound_calls_the_procedure_1669() {
         ("module M\nend\ndef beside[F <: ((Int) -> Int) & M](f: F) -> Int = f.call(1)\n", "3:52: error: undefined method `call` for F"),
         ("class Foo\n  def initialize; end\n  def call(i: Int) -> Int = 99\nend\ndef un[F <: (Int) -> Int](f: F | Foo) -> Int = f.call(1)\nputs un(Foo.new)\n", "5:48: error: `call` is a procedure call for F and a method for Foo"),
         ("def wrong[F <: (Int) -> Int](f: F) -> Int = f.call(\"s\")\n", "1:52: error: expected Int but found String"),
+        ("def mixed[F <: (Int) -> Bool](f: F | Int) -> String\n  case 1\n  when f then \"y\"\n  else \"n\"\n  end\nend\n", "3:8: error: `when` decides when it compiles whether it calls its pattern: `F | Int` may be the procedure"),
     ] {
         let out = common::diagnostics(src);
         assert!(out.iter().any(|d| d.contains(want)), "{src}\n{want}\n{out:?}");
