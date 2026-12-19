@@ -64,7 +64,7 @@ A procedure type lists its parameters' types, positional and unnamed, then, afte
 | `Set[out T]` | `Set` | Immutable |
 | `Range[T <: Comparable[T]]` | `Range` | |
 | `Regexp`, `MatchData` | Same names | |
-| `Proc` = `(A...) -> R` | `Proc` | Generic name for procedure types |
+| `Proc` = `(A...) -> R` | `Proc` | Generic name for procedure types: every procedure is a `Proc`. A value typed `Proc` has `arity` but cannot be called: it carries no parameter or result types, no test narrows it to a procedure type, and `p === x` (`when p`) compares it with `==` as any object's does. A procedure is called through a procedure type (`f: (Int) -> Int`, `f.call(1)`) |
 | `Enumerator[T]`, `Lazy[T]` | Same names | External iterators (`Lazy[T]` is *planned*) |
 | `Channel[T]`, `Task[T]`, `Atom[T]`, `Task::Scope`, `Channel::Selector` | - | Concurrency primitives |
 | `Array::Builder[T]`, `Hash::Builder[K, V]`, `String::Builder`, `Bytes::Builder`, `Set::Builder[T]` | Mutable `Array` etc. | Mutable, task-local |
