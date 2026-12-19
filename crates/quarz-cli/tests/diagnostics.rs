@@ -4562,6 +4562,29 @@ fn no_path_binds_a_value_variable_to_a_bare_class_1868() {
     }
 }
 
+/// #1927: a lower bound that is another parameter of the same call
+/// (`U >: K`) is decided first where the arguments' types are known before
+/// the call (`tests/fixtures/lower_bound_same_call_1927.qz`). Where `K` is
+/// decided by a literal typed against its parameter, it is not, and the
+/// call is refused as before (an approximation toward refusing). The
+/// decision keeps #1868's rule: `K` stays a value variable through `U`'s
+/// lower bound, so a bare generic class is refused there.
+#[test]
+fn a_lower_bound_decided_by_a_literal_is_not_widened() {
+    let pre = "class G[T]\n  var @x: T\n  def initialize(@x: T); end\nend\ndef by_value[K, U >: K](k: K, d: U) -> Array[U] = [d]\ndef by_class[K, U >: K](k: Type[K], d: U) -> Array[U] = [d]\ndef mixed[K, U >: K](x: K, t: Type[K], d: U) -> Array[U] = [d]\n";
+    for (cell, want) in [
+        ("r = by_value(1, \"s\")\n", "test:8:17: error: argument `d` of by_value(k: K, d: U) -> Array[U] expects Int but found String"),
+        ("r = by_class(G, 1)\n", "test:8:14: error: `K` cannot be `G` here, a generic class written without its type arguments, since `K` is in `U`'s lower bound, and `U` is the type of `d`: write them (as `G[...]`)"),
+        // (`K` decided by the class value, typed first, #1090; `x`'s
+        // argument then fits it.)
+        ("r = mixed(1, Float, \"s\")\nn: Int = r\n", "test:9:10: error: cannot assign Array[Float | String] to `n` of type Int"),
+    ] {
+        let out = common::diagnostics(&format!("{pre}{cell}"));
+        let first = out.first().map(String::as_str).unwrap_or("");
+        assert!(first.contains(want), "{cell}\n{want}\n{out:?}");
+    }
+}
+
 /// #1856 (decided 2026-12-15, option 1): a method of an extension with
 /// bounds is not found on a value whose type gives no argument for a
 /// bounded parameter: the class written without arguments stands for every

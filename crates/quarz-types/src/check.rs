@@ -19401,7 +19401,9 @@ impl Checker {
                 };
                 if call.type_args.is_empty() {
                     let lower = self.infer.resolve(&lower.subst(&subst));
-                    let t = self.widen_from_args(call, &m, tp.id, lower, pre);
+                    let own: Vec<(TypeParamId, Type)> =
+                        method_vars.iter().map(|(p, t)| (p.id, t.clone())).collect();
+                    let t = self.widen_from_args(call, &m, tp.id, lower, pre, &own, &subst);
                     // (`U` takes `T`'s variables, its own made for
                     // nothing: where `U` types a value, so do they,
                     // `bind_var`'s merge, #1868 hole 1.)
@@ -20977,10 +20979,27 @@ impl Checker {
         param: TypeParamId,
         lower: Type,
         pre: &HashMap<NodeId, Type>,
+        own: &[(TypeParamId, Type)],
+        subst: &HashMap<TypeParamId, Type>,
     ) -> Type {
-        if matches!(lower, Type::Var(_)) {
-            return lower;
-        }
+        // (A bound that is another parameter of this call, still
+        // undecided: what the arguments decide for it, where that is
+        // known before the call, #1927; otherwise the variable.)
+        let lower = match &lower {
+            Type::Var(v) => {
+                let k = own
+                    .iter()
+                    .find(|(_, t)| matches!(self.infer.resolve(t), Type::Var(w) if w == *v));
+                match k.map(|(k, _)| *k) {
+                    Some(k) => match self.decide_before_call(call, m, subst, k, pre) {
+                        Some(t) => t,
+                        None => return lower,
+                    },
+                    None => return lower,
+                }
+            }
+            _ => lower,
+        };
         let positional: Vec<&ParamInfo> = m
             .params
             .iter()
@@ -21066,6 +21085,107 @@ impl Checker {
             self.restore_trial(&state);
         }
         result
+    }
+
+    /// The order a call types its arguments in, by the indices of the
+    /// parameters they are given for (#1090): those of a class-value
+    /// parameter (`t: Type[U]`) first, whose class fixes `U` as written,
+    /// then the others in declaration order. One order for the call's
+    /// check (`try_candidate`) and for deciding a lower bound before it
+    /// (`decide_before_call`, #1927).
+    fn typing_order(
+        &mut self,
+        m: &MethodInfo,
+        subst: &HashMap<TypeParamId, Type>,
+        mut params: Vec<usize>,
+    ) -> Vec<usize> {
+        params.sort_by_key(|pi| {
+            let class_value = matches!(
+                self.infer.resolve(&m.params[*pi].ty.subst(subst)),
+                Type::TypeOf(_) | Type::ClassObject(..)
+            );
+            (!class_value, *pi)
+        });
+        params
+    }
+
+    /// What the call's arguments decide for its own type parameter
+    /// `param`, from their types known before the call is checked: the
+    /// first argument that binds it, in the call's order
+    /// (`typing_order`), as the call will (docs/02 §1). For a lower bound
+    /// that is another parameter of the same call (`U >: K`, #1927),
+    /// which `widen_from_args` would otherwise meet still undecided.
+    /// `None` where it cannot tell: an argument before that one whose
+    /// type is not known yet (a literal typed against its parameter, a
+    /// block), a splat or a forwarded `...`, or no argument binding it.
+    /// An approximation toward refusing (#1927): `U` is then left as the
+    /// variable, as before. And where what it decides differs from what
+    /// the call then binds, the call's check of `U >: K` against the
+    /// final binding refuses it (`type argument ... is not a supertype
+    /// of ...`), so it never accepts more than the rule.
+    fn decide_before_call(
+        &mut self,
+        call: &Call,
+        m: &MethodInfo,
+        subst: &HashMap<TypeParamId, Type>,
+        param: TypeParamId,
+        pre: &HashMap<NodeId, Type>,
+    ) -> Option<Type> {
+        let positional: Vec<usize> = (m.params.iter().enumerate())
+            .filter(|(_, p)| p.kind == ParamKind::Positional)
+            .map(|(i, _)| i)
+            .collect();
+        let mut given: Vec<(usize, &Expr)> = Vec::new();
+        let mut next = 0;
+        for a in &call.args {
+            match a {
+                Arg::Positional(e) => {
+                    let pi = *positional.get(next)?;
+                    next += 1;
+                    given.push((pi, e));
+                }
+                Arg::Keyword { name, value, .. } => {
+                    let pi = m.params.iter().position(|p| &p.name == name)?;
+                    given.push((pi, value));
+                }
+                Arg::BlockPass(_) => {}
+                _ => return None,
+            }
+        }
+        let order = self.typing_order(m, subst, given.iter().map(|(pi, _)| *pi).collect());
+        for pi in order {
+            let p = &m.params[pi];
+            if !p.ty.mentions_param(param) {
+                continue;
+            }
+            let e = given.iter().find(|(i, _)| *i == pi)?.1;
+            let arg = self.infer.resolve(pre.get(&e.id)?);
+            if arg.has_vars() {
+                return None;
+            }
+            return Self::class_value_at_param(&p.ty, &arg, param)
+                .into_iter()
+                .next();
+        }
+        None
+    }
+
+    /// `at_param`, and through a class value's parameter: `Type[K]`
+    /// against `Type[D]` gives `D`, and so does `Type[K]?` (the member
+    /// naming `K`, for an argument that is a class object). For
+    /// `decide_before_call` only: `widen_from_args` keeps `at_param`.
+    fn class_value_at_param(param_ty: &Type, arg: &Type, param: TypeParamId) -> Vec<Type> {
+        match (param_ty, arg.instance_of()) {
+            (Type::TypeOf(inner), Some(i)) => Self::at_param(inner, &i, param),
+            (Type::Union(ms), Some(_)) => {
+                let naming: Vec<&Type> = ms.iter().filter(|t| t.mentions_param(param)).collect();
+                match naming.as_slice() {
+                    [one] => Self::class_value_at_param(one, arg, param),
+                    _ => Vec::new(),
+                }
+            }
+            _ => Self::at_param(param_ty, arg, param),
+        }
     }
 
     /// The parts of `arg` that stand where `param_ty` has the type
@@ -21896,14 +22016,7 @@ impl Checker {
         // then the others in declaration order, which a `U` taken from
         // one of them (`Order::Defined`) would otherwise fix narrower,
         // refusing the class (`Type` is covariant).
-        let mut order: Vec<usize> = bound.keys().copied().collect();
-        order.sort_by_key(|pi| {
-            let class_value = matches!(
-                self.infer.resolve(&m.params[*pi].ty.subst(subst)),
-                Type::TypeOf(_) | Type::ClassObject(..)
-            );
-            (!class_value, *pi)
-        });
+        let order = self.typing_order(m, subst, bound.keys().copied().collect());
         // (A refusal by #1868's rule is said once the other arguments are
         // checked: one typed by the parameter gives the arguments to
         // suggest, `G[String]`; an error of theirs then is not said.)
