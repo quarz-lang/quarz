@@ -1245,7 +1245,7 @@ fn frame_violation(f: &Function) -> Option<String> {
 
 /// Whether running `inst` may end in a flow a handler catches: anything
 /// but the moves of values between registers and the like.
-fn may_raise(f: &Function, inst: &Inst) -> bool {
+pub(crate) fn may_raise(f: &Function, inst: &Inst) -> bool {
     if let Inst::LoadConst { idx, .. } = inst {
         // Only a regexp is compiled (and may fail) when loaded.
         return matches!(

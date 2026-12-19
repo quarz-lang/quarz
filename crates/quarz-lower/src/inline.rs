@@ -78,8 +78,32 @@
 //! Its lines chain
 //! through the `yield`'s, so a backtrace shows the block, the callee and
 //! the caller, as the calls did.
+//!
+//! **Cleanup regions (#1247).** Where the inliner releases a copy's
+//! registers at its return (`release`), it releases them on its
+//! exceptional edge too, as the callee's activation would be taken apart
+//! before the caller's handler runs (docs/03 §4): a copy that needs it
+//! (`needs_region`) gets a handler block `CatchAny r; ClearRegs <its
+//! range>; Resume r` of kind `Ensure`, which its blocks take where they
+//! took the call site's handler, and which goes on to the call site's.
+//! A block body copied at a `yield` gets one of its own, clearing its own
+//! range, chained to the handler of the callee block the `yield` is in.
+//! So a raise in the block releases the block's locals, runs the callee's
+//! handlers, releases the callee's locals, then reaches the caller's
+//! handler, in a call's order; inner copies before outer ones.
+//!
+//! These handler blocks are the inliner's own: `inline_calls` keeps, per
+//! function, the set it made (`Cleanups`), and the tests that refuse a
+//! handler (`eligible_callee`, `block_inlinable`, `yield_under_ensure`,
+//! the call-site test of a block that returns) look through them, so the
+//! second pass inlines through a first pass's copy as it did before. A
+//! user's `ensure` is never looked through, whatever its shape. Looking
+//! through is right because the cleanup releases only registers that each
+//! jump out of the copy (`BreakOut`'s clears, the return path) releases
+//! itself, or that the function's exit releases (a `Return`).
 
 use rustc_hash::FxHashMap as HashMap;
+use rustc_hash::FxHashSet as HashSet;
 
 use quarz_ir::*;
 
@@ -111,22 +135,105 @@ pub fn inline_calls(
         || methods
             .iter()
             .any(|m| m.name == "deinitialize" && m.func.is_some());
+    // The cleanup handler blocks the passes made, per function (the
+    // module's doc): kept across the passes, which run back to back, and
+    // nowhere else.
+    let mut cleanups: Vec<Cleanups> = vec![Cleanups::default(); functions.len()];
     for _ in 0..passes {
-        inline_pass(functions, methods, release);
+        inline_pass(functions, methods, release, &mut cleanups);
     }
 }
 
-fn inline_pass(functions: &mut [Function], methods: &[RtMethod], release: bool) {
+/// The blocks of one function that are cleanup handlers the inliner made
+/// (the module's doc, #1247).
+type Cleanups = HashSet<BlockId>;
+
+fn inline_pass(
+    functions: &mut [Function],
+    methods: &[RtMethod],
+    release: bool,
+    cleanups: &mut [Cleanups],
+) {
     let orig: Vec<Function> = functions.to_vec();
-    let eligible: Vec<bool> = orig.iter().map(eligible_callee).collect();
+    let orig_cleanups: Vec<Cleanups> = cleanups.to_vec();
+    let eligible: Vec<bool> = (orig.iter().zip(&orig_cleanups))
+        .map(|(f, cl)| eligible_callee(f, cl))
+        .collect();
     let yields: Vec<bool> = orig.iter().map(yield_callee).collect();
-    for g in functions.iter_mut() {
-        inline_into(g, &orig, &eligible, &yields, methods, release);
+    for (g, gcl) in functions.iter_mut().zip(cleanups.iter_mut()) {
+        let ctx = Ctx {
+            orig: &orig,
+            cleanups: &orig_cleanups,
+            eligible: &eligible,
+            yields: &yields,
+            methods,
+            release,
+        };
+        inline_into(g, gcl, &ctx);
     }
 }
 
-/// Whether a function's body can be copied into a caller.
-fn eligible_callee(f: &Function) -> bool {
+/// What every call site of one pass reads.
+struct Ctx<'a> {
+    /// The functions as they were before the pass, and their cleanups.
+    orig: &'a [Function],
+    cleanups: &'a [Cleanups],
+    eligible: &'a [bool],
+    yields: &'a [bool],
+    methods: &'a [RtMethod],
+    release: bool,
+}
+
+/// Whether block `b` of a function is one of its cleanup handlers, or
+/// a block whose handler is (its `CatchAny` and `Resume` are then the
+/// cleanup's own, and its handler releases only the copy's registers).
+fn cleanup_or_covered(b: &Block, id: usize, cl: &Cleanups) -> bool {
+    cl.contains(&(id as BlockId)) || b.handler.is_none_or(|h| cl.contains(&h.block))
+}
+
+/// Whether every handler on the chain from `h` is a cleanup of `cl`:
+/// nothing but the inliner's releases would see a flow leaving there.
+fn cleanups_only(blocks: &[Block], mut h: Option<Handler>, cl: &Cleanups) -> bool {
+    // (A chain is never longer than the blocks.)
+    for _ in 0..=blocks.len() {
+        let Some(hd) = h else { return true };
+        if !cl.contains(&hd.block) {
+            return false;
+        }
+        h = blocks[hd.block as usize].handler;
+    }
+    false
+}
+
+/// Whether a copy of `f` (or of a block body) needs a cleanup region: a
+/// register that may hold a counted value (`live::heap_possible`) and an
+/// instruction or terminator that may raise (`verify::may_raise`). An
+/// approximation that emits more regions than needed (the raise may come
+/// before any such register is written), which costs time and never the
+/// order of releases; to sharpen only on measurements (#1247's plan, B).
+fn needs_region(f: &Function, methods: &[RtMethod]) -> bool {
+    live::heap_possible(f, methods).iter().any(|h| *h)
+        && f.blocks.iter().any(|b| {
+            matches!(b.term, Term::Raise(_))
+                || b.insts.iter().any(|i| crate::verify::may_raise(f, i))
+        })
+}
+
+/// A cleanup handler block (the module's doc): catches any flow in `r`,
+/// releases `from..to`, and goes on to `handler`.
+fn cleanup_block(r: Reg, from: Reg, to: Reg, handler: Option<Handler>, line: u32) -> Block {
+    Block {
+        handler,
+        insts: vec![Inst::CatchAny { dst: r }, Inst::ClearRegs { from, to }],
+        lines: vec![line, line],
+        term: Term::Resume(r),
+        term_line: line,
+    }
+}
+
+/// Whether a function's body can be copied into a caller. A handler, its
+/// `CatchAny` and `Resume`, are admitted only as a cleanup of `cl`.
+fn eligible_callee(f: &Function, cl: &Cleanups) -> bool {
     if !matches!(f.kind, FuncKind::Method(_)) || f.frame_size != 0 {
         return false;
     }
@@ -134,29 +241,29 @@ fn eligible_callee(f: &Function) -> bool {
     if size > MAX_INSTS {
         return false;
     }
-    f.blocks.iter().all(|b| {
-        b.handler.is_none()
-            && !matches!(
-                b.term,
-                Term::BreakOut(_) | Term::ReturnOut(_) | Term::Resume(_)
-            )
+    f.blocks.iter().enumerate().all(|(id, b)| {
+        let cleanup = cl.contains(&(id as BlockId));
+        cleanup_or_covered(b, id, cl)
+            && !matches!(b.term, Term::BreakOut(_) | Term::ReturnOut(_))
+            && (cleanup || !matches!(b.term, Term::Resume(_)))
             && b.insts.iter().all(|i| {
-                !matches!(
-                    i,
-                    Inst::MakeBlock { .. }
-                        | Inst::BlockParam { .. }
-                        | Inst::FrameGet { .. }
-                        | Inst::FrameSet { .. }
-                        | Inst::CatchException { .. }
-                        | Inst::CatchAny { .. }
-                        | Inst::FieldGetByName { .. }
-                        | Inst::HashGetSym { .. }
-                        | Inst::HashRest { .. }
-                        | Inst::Call {
-                            kind: CallKind::Yield | CallKind::Super(_),
-                            ..
-                        }
-                )
+                (cleanup && matches!(i, Inst::CatchAny { .. }))
+                    || !matches!(
+                        i,
+                        Inst::MakeBlock { .. }
+                            | Inst::BlockParam { .. }
+                            | Inst::FrameGet { .. }
+                            | Inst::FrameSet { .. }
+                            | Inst::CatchException { .. }
+                            | Inst::CatchAny { .. }
+                            | Inst::FieldGetByName { .. }
+                            | Inst::HashGetSym { .. }
+                            | Inst::HashRest { .. }
+                            | Inst::Call {
+                                kind: CallKind::Yield | CallKind::Super(_),
+                                ..
+                            }
+                    )
             })
     })
 }
@@ -322,8 +429,9 @@ fn forward_of(f: &Function, params: &[Reg]) -> Option<(usize, usize)> {
 }
 
 /// Whether block `b` can be copied at each `yield` of callee `f`
-/// (method `callee`): the module's doc.
-fn block_inlinable(b: &Function, f: &Function, callee: MethodId) -> bool {
+/// (method `callee`): the module's doc. A handler, its `CatchAny` and
+/// `Resume`, are admitted only as a cleanup of `bcl`, `b`'s.
+fn block_inlinable(b: &Function, f: &Function, callee: MethodId, bcl: &Cleanups) -> bool {
     let nparams = b.param_kinds.len();
     b.kind == FuncKind::Block
         && b.frame_size == 0
@@ -331,11 +439,13 @@ fn block_inlinable(b: &Function, f: &Function, callee: MethodId) -> bool {
         && size(f) + yield_calls(f).count() * size(b) <= MAX_WITH_BLOCKS
         && b.param_kinds.iter().all(|k| *k == RtParamKind::Positional)
         && yield_calls(f).all(|y| matches!(y, Inst::Call { args, .. } if args.len() == nparams))
-        && b.blocks.iter().all(|blk| {
-            blk.handler.is_none()
-                && !matches!(blk.term, Term::Resume(_))
+        && b.blocks.iter().enumerate().all(|(id, blk)| {
+            let cleanup = bcl.contains(&(id as BlockId));
+            cleanup_or_covered(blk, id, bcl)
+                && (cleanup || !matches!(blk.term, Term::Resume(_)))
                 && blk.insts.iter().all(|i| {
-                    !matches!(
+                    (cleanup && matches!(i, Inst::CatchAny { .. }))
+                        || !matches!(
                         i,
                         Inst::MakeBlock { .. }
                             | Inst::BlockParam { .. }
@@ -443,15 +553,16 @@ fn site(
     })
 }
 
-fn inline_into(
-    g: &mut Function,
-    orig: &[Function],
-    eligible: &[bool],
-    yields: &[bool],
-    methods: &[RtMethod],
-    release: bool,
-) {
+fn inline_into(g: &mut Function, gcl: &mut Cleanups, ctx: &Ctx) {
+    let (orig, eligible, yields, methods, release) =
+        (ctx.orig, ctx.eligible, ctx.yields, ctx.methods, ctx.release);
     let blocks = std::mem::take(&mut g.blocks);
+    // The blocks whose flows meet nothing but the inliner's cleanups (a
+    // block that returns may be inlined there, as under no handler). The
+    // original blocks keep their numbers, so `gcl` stays right for them.
+    let clean_site: Vec<bool> = (blocks.iter())
+        .map(|b| cleanups_only(&blocks, b.handler, gcl))
+        .collect();
     // The blocks reading each register: a literal block's register read
     // after its call must be written first in the call's block, or be
     // read nowhere else (`dead_after`).
@@ -523,12 +634,16 @@ fn inline_into(
                             &blk.term,
                             &read_in,
                             bi,
-                        ) && block_inlinable(&orig[bf as usize], f, s.mid)
-                            && (!returns_out(&orig[bf as usize])
-                                || caller_is_block
-                                || (caller_is_method && handler.is_none()))
+                        ) && block_inlinable(
+                            &orig[bf as usize],
+                            f,
+                            s.mid,
+                            &ctx.cleanups[bf as usize],
+                        ) && (!returns_out(&orig[bf as usize])
+                            || caller_is_block
+                            || (caller_is_method && clean_site[bi]))
                             // (A callee's `ensure` runs on no jump out.)
-                            && !(yield_under_ensure(f)
+                            && !(yield_under_ensure(f, &ctx.cleanups[s.fid as usize])
                                 && (breaks_out(&orig[bf as usize])
                                     || returns_out(&orig[bf as usize])))
                             // (A callee that forwards it makes its closure
@@ -567,7 +682,27 @@ fn inline_into(
             g.nregs += f.nregs;
             let cont_id = n + extra.len();
             extra.push(None);
+            // The copy's cleanup region (the module's doc), before its
+            // blocks: its handler block, and the register the flow is
+            // caught in, outside the callee's range.
+            let region = (release && needs_region(f, methods)).then(|| {
+                let h_id = n + extra.len();
+                extra.push(None);
+                let r = g.nregs;
+                g.nregs += 1;
+                (h_id, r)
+            });
+            let region_h = region.map(|(h_id, _)| Handler {
+                block: h_id as BlockId,
+                kind: HandlerKind::Ensure,
+            });
             let base_blk = n + extra.len();
+            // The callee's own cleanups, at their places in the copy.
+            gcl.extend(
+                ctx.cleanups[s.fid as usize]
+                    .iter()
+                    .map(|h| base_blk as BlockId + h),
+            );
             // A `yield`'s block copy and the rest of its callee block go
             // after the callee's blocks (`later`), which keep their places.
             let later_base = base_blk + f.blocks.len();
@@ -597,13 +732,15 @@ fn inline_into(
                 // A line of the callee becomes an origin entry here; a line
                 // the callee itself inlined (flagged) becomes a chain of them.
                 let term_line = map_line(g, &mut origins, f, s.fid, cb.term_line, line);
-                // Its own handler, renumbered, else the call site's.
+                // Its own handler, renumbered, else the copy's cleanup,
+                // else the call site's.
                 let ch = cb
                     .handler
                     .map(|h| Handler {
                         block: base_blk as BlockId + h.block,
                         kind: h.kind,
                     })
+                    .or(region_h)
                     .or(handler);
                 let mut nb = Block {
                     handler: ch,
@@ -658,12 +795,35 @@ fn inline_into(
                         nb.term = Term::Jump(bentry);
                         nb.term_line = l;
                         place(&mut extra, &mut later, slot, nb);
+                        // The block body's cleanup region, after its
+                        // blocks, chained to the handler of the callee
+                        // block the `yield` is in.
+                        let bregion = (release && needs_region(b, methods)).then(|| {
+                            let r2 = g.nregs;
+                            g.nregs += 1;
+                            (bentry as usize + b.blocks.len(), r2)
+                        });
+                        let bregion_h = bregion.map(|(hb_id, _)| Handler {
+                            block: hb_id as BlockId,
+                            kind: HandlerKind::Ensure,
+                        });
+                        gcl.extend(ctx.cleanups[bf as usize].iter().map(|h| bentry + h));
                         for bblk in &b.blocks {
                             let bterm_line = map_line(g, &mut origins, b, bf, bblk.term_line, l);
-                            // The handler of the callee block the `yield`
-                            // is in.
+                            // Its own handler (a cleanup a previous pass
+                            // made), renumbered, else the body's cleanup,
+                            // else the handler of the callee block the
+                            // `yield` is in.
+                            let bh = bblk
+                                .handler
+                                .map(|h| Handler {
+                                    block: bentry + h.block,
+                                    kind: h.kind,
+                                })
+                                .or(bregion_h)
+                                .or(ch);
                             let mut nb2 = Block {
-                                handler: ch,
+                                handler: bh,
                                 term_line: bterm_line,
                                 ..Default::default()
                             };
@@ -739,9 +899,15 @@ fn inline_into(
                                 },
                                 Term::Raise(r) => Term::Raise(bb + r),
                                 Term::Unreachable => Term::Unreachable,
-                                Term::Resume(_) => unreachable!("refused by `block_inlinable`"),
+                                // (A cleanup's alone: `block_inlinable`.)
+                                Term::Resume(r) => Term::Resume(bb + r),
                             };
                             later.push(Some(nb2));
+                        }
+                        if let Some((hb_id, r2)) = bregion {
+                            debug_assert_eq!(later_base + later.len(), hb_id);
+                            later.push(Some(cleanup_block(r2, bb, bb + b.nregs, ch, l)));
+                            gcl.insert(hb_id as BlockId);
                         }
                         nb = Block {
                             handler: ch,
@@ -908,6 +1074,11 @@ fn inline_into(
                     .into_iter()
                     .map(|b| Some(b.expect("continuation filled"))),
             );
+            if let Some((h_id, r)) = region {
+                let h = cleanup_block(r, base_reg, base_reg + f.nregs, handler, line);
+                store(&mut out, &mut extra, h_id, h);
+                gcl.insert(h_id as BlockId);
+            }
             cur.term = Term::Jump(base_blk as BlockId);
             cur.term_line = line;
             store(&mut out, &mut extra, cur_id, cur);
@@ -959,8 +1130,10 @@ fn read_only_by(
 /// `return` out of the block) would run an `Ensure` of the callee on its
 /// way: `flow_handler`, the rule the runtime's unwinding follows. (A
 /// `rescue` alone is no such handler: the lowering's own `Ensure`s sit
-/// around a `rescue`'s clause, not around its body.)
-fn yield_under_ensure(f: &Function) -> bool {
+/// around a `rescue`'s clause, not around its body.) An `Ensure` that is
+/// one of the inliner's cleanups (`cl`, `f`'s) is looked through, the
+/// jump out releasing what it would (the module's doc).
+fn yield_under_ensure(f: &Function, cl: &Cleanups) -> bool {
     f.blocks.iter().any(|b| {
         b.insts.iter().any(|i| {
             matches!(
@@ -970,8 +1143,24 @@ fn yield_under_ensure(f: &Function) -> bool {
                     ..
                 }
             )
-        }) && flow_handler(&f.blocks, b).is_some()
+        }) && user_flow_handler(&f.blocks, b, cl)
     })
+}
+
+/// `flow_handler`'s rule (the first `Ensure` on `b`'s chain), the
+/// cleanups of `cl` skipped: whether a flow leaving `b` runs a handler
+/// other than the inliner's releases.
+fn user_flow_handler(blocks: &[Block], b: &Block, cl: &Cleanups) -> bool {
+    let mut h = b.handler;
+    // (A chain is never longer than the blocks.)
+    for _ in 0..=blocks.len() {
+        let Some(hd) = h else { return false };
+        if hd.kind == HandlerKind::Ensure && !cl.contains(&hd.block) {
+            return true;
+        }
+        h = blocks[hd.block as usize].handler;
+    }
+    false
 }
 
 /// Whether block `b` breaks out of its call (`break` in it).
