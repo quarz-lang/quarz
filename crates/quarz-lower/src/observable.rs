@@ -3,9 +3,10 @@
 //! directly or through what such a value holds. In a program with one
 //! of the base classes below, the inliner releases a copy's registers at
 //! its return, and leaves as a call any callee that could raise while a
-//! register of its copy, or an argument the call moves in, holds such a
-//! value: the copy has no exceptional path of its own to release it on
-//! before the caller's handler (docs/03 §4).
+//! register of its copy holds such a value: the copy has no exceptional
+//! path of its own to release it on before the caller's handler (docs/03
+//! §4). (A receiver or argument temporary the callee never holds is not
+//! looked at: #1943.)
 //!
 //! A class `c` is observable when some class `d` that is a `c` at run time
 //! (`World::class_is_a_at_run_time`, so `Object` and a module are
