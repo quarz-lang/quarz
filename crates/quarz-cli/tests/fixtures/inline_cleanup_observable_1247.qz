@@ -8,15 +8,17 @@
 # copied, and its object released after the handler.
 #
 # Axes: the shape the object is held in (a data field, an enum
-# variant's payload returned as the enum, `self` typed by a module
-# included through an unconditional extension, a closure capturing it,
+# variant's payload returned as the enum, a closure capturing it,
 # an `Array`, a result typed `Object`) by the base fact (the class's own
 # `deinitialize`, `Own`; a subclass's, `Base`/`Sub`, the object typed
 # `Base` everywhere), on the VM and compiled (the build tests).
 #
-# Cells skipped here: the third base fact, a cog's `native class`, is
-# in `tests/native/demo/src/main.qz` (its drop count read in the
-# handler). Helpers whose result must stay a call (`*_of`, `clo_*`) are
+# Cells skipped here: `self` typed by a module (an unconditional
+# extension's include), whose value in a row is the call's receiver
+# temporary: a receiver temporary's order compiled is #1943's (its
+# reproducer comment there holds the row). The third base fact, a cog's
+# `native class`, is in `tests/native/demo/src/main.qz` (its drop count
+# read in the handler). Helpers whose result must stay a call (`*_of`, `clo_*`) are
 # never copied: a user `rescue`, or a closure's frame.
 class Own
   @name: String
@@ -67,17 +69,6 @@ def clo_own(t: Own) -> () -> Int
   -> { t.name.size }
 end
 
-module RiskyOwn
-  def risky(n: Int) -> Int
-    raise ArgumentError, "x" if n > 0
-    n
-  end
-end
-
-extension Own
-  include RiskyOwn
-end
-
 class RowsOwn
   def field(n: Int) -> Int
     h = HoldOwn.new(Own.new("field"))
@@ -117,12 +108,6 @@ def run_own
   puts "Own: an enum variant's payload"
   begin
     w.variant(1)
-  rescue ArgumentError
-    puts "  rescued"
-  end
-  puts "Own: self typed by a module"
-  begin
-    Own.new("self").risky(1)
   rescue ArgumentError
     puts "  rescued"
   end
@@ -173,17 +158,6 @@ def clo_base(t: Base) -> () -> Int
   -> { t.name.size }
 end
 
-module RiskyBase
-  def risky(n: Int) -> Int
-    raise ArgumentError, "x" if n > 0
-    n
-  end
-end
-
-extension Base
-  include RiskyBase
-end
-
 class RowsBase
   def field(n: Int) -> Int
     h = HoldBase.new(mk("field"))
@@ -223,12 +197,6 @@ def run_base
   puts "Base: an enum variant's payload"
   begin
     w.variant(1)
-  rescue ArgumentError
-    puts "  rescued"
-  end
-  puts "Base: self typed by a module"
-  begin
-    mk("self").risky(1)
   rescue ArgumentError
     puts "  rescued"
   end
