@@ -1,0 +1,33 @@
+# A task's block that uses its creator's `self` holds it until the task
+# ends, and it is released then, as part of the task, before its awaiter
+# resumes (docs/03 §4, §5), on whichever worker ran it. Each task goes to
+# the next worker in turn: only the first ran on the main thread, and the
+# others' releases waited for a later task there, or never came (#1714).
+class Loud
+  include Shareable
+  @n: Int
+
+  def initialize(@n: Int)
+  end
+
+  def deinitialize
+    puts "Loud #{@n} released"
+  end
+
+  def go -> Task[Int]
+    Task.spawn do
+      @n
+    end
+  end
+end
+
+# Three in a row.
+puts Loud.new(1).go.await
+puts Loud.new(2).go.await
+puts Loud.new(3).go.await
+
+# A task that holds nothing first, then one that does.
+puts Task.spawn { 0 }.await
+puts Loud.new(4).go.await
+
+puts "end"

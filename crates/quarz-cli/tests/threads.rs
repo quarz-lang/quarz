@@ -184,6 +184,11 @@ fn values_crossing_channels_and_selects_are_released_at_their_last_use() {
 }
 
 #[test]
+fn a_tasks_block_is_released_at_its_end_on_every_worker() {
+    prints_its_out("task_block_release.qz");
+}
+
+#[test]
 fn a_tasks_result_is_released_where_its_last_reference_goes() {
     prints_its_out("task_result_release.qz");
 }
