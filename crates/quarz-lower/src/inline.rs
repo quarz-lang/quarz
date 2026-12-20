@@ -139,15 +139,14 @@ fn inline_pass(functions: &mut [Function], tables: &Tables, release: bool) {
     // they stay in the caller's registers, and a temporary moved in is
     // released after the handler, a known exception decided on #1247,
     // to be taken back with #1943.)
-    let keeps_order = |f: &Function| !release || !needs_handler(f, tables);
+    // (A callee that yields is asked with its block, at each call site,
+    // `inline_into`.)
+    let keeps_order = |f: &Function| !release || !needs_handler(f, None, tables);
     let eligible: Vec<bool> = orig
         .iter()
         .map(|f| eligible_callee(f) && keeps_order(f))
         .collect();
-    let yields: Vec<bool> = orig
-        .iter()
-        .map(|f| yield_callee(f) && keeps_order(f))
-        .collect();
+    let yields: Vec<bool> = orig.iter().map(yield_callee).collect();
     for g in functions.iter_mut() {
         inline_into(g, &orig, &eligible, &yields, tables, release);
     }
@@ -354,11 +353,39 @@ fn forward_of(f: &Function, params: &[Reg]) -> Option<(usize, usize)> {
 /// caller's end would come after the caller's handler. An approximation
 /// that refuses more copies than needed (the raise may come before any
 /// such register is written, and `observable_regs` is one), which costs
-/// inlining, never the order of releases (#1247). A callee that yields,
-/// or takes its block (`&blk`), is always refused in a program with a
-/// base class: a `yield`'s result and the block are observable.
-fn needs_handler(f: &Function, t: &Tables) -> bool {
-    observable_regs(f, t).iter().any(|o| *o) && may_raise_any(f)
+/// inlining, never the order of releases (#1247).
+///
+/// A callee that yields is copied with the literal block it is given
+/// (`b`), whose registers become the copy's too: then the question is
+/// asked of the two together, per call site. A `yield`'s result is
+/// observable exactly when a register the block returns may be (its
+/// `Return`s: its value and `next v`; `break v` and a raise reach no
+/// `yield`), and the block's parameters exactly when an argument of a
+/// `yield` of `f` may be: `{ |x| x }` hands back a second reference to
+/// what `f` yielded. The two are taken to their fixpoint, a `yield`'s
+/// argument being possibly an earlier `yield`'s result.
+fn needs_handler(f: &Function, b: Option<&Function>, t: &Tables) -> bool {
+    let Some(b) = b else {
+        return observable_regs(f, t, false, true).iter().any(|o| *o) && may_raise_any(f);
+    };
+    let mut yielded = false;
+    let (of, ob) = loop {
+        let of = observable_regs(f, t, false, yielded);
+        let args = yield_calls(f).any(|y| match y {
+            Inst::Call { args, .. } => args.iter().any(|r| of[*r as usize]),
+            _ => false,
+        });
+        let ob = observable_regs(b, t, args, true);
+        let returned = b.blocks.iter().any(|blk| match blk.term {
+            Term::Return(r) => ob[r as usize],
+            _ => false,
+        });
+        if returned == yielded {
+            break (of, ob);
+        }
+        yielded = true;
+    };
+    (of.iter().any(|o| *o) || ob.iter().any(|o| *o)) && (may_raise_any(f) || may_raise_any(b))
 }
 
 /// Whether an instruction or terminator of `f` may raise
@@ -385,11 +412,17 @@ fn may_raise_any(f: &Function) -> bool {
 ///   value's last reference), a class object (the same), arithmetic
 ///   (`BinOp`: Int/Float only), comparisons, type tests, lengths,
 ///   interpolation and symbols (scalars) is not;
+/// - the block parameter (`BlockParam`), the caller's block, released by
+///   the caller as (α) has it for `self` and the arguments, is not;
 /// - `ClearRegs` and `Release` write nil, adding nothing to what the
 ///   register's other writers mark;
 /// - `Move`/`Take` takes its source's (to a fixpoint);
 /// - anything else is.
-fn observable_regs(f: &Function, t: &Tables) -> Vec<bool> {
+///
+/// But for a copied block's parameters, which are `args` (the block's
+/// `Arg`s: what the callee yields, `needs_handler`), and a `yield`'s
+/// result, which is `yields`.
+fn observable_regs(f: &Function, t: &Tables, args: bool, yields: bool) -> Vec<bool> {
     let obs = |c: ClassId| t.observable.get(c as usize).copied().unwrap_or(true);
     let method = |m: MethodId| t.methods.get(m as usize);
     let result = |m: MethodId| method(m).is_none_or(|m| obs(m.result));
@@ -402,8 +435,14 @@ fn observable_regs(f: &Function, t: &Tables) -> Vec<bool> {
                     moves.push((*dst, *src));
                     continue;
                 }
-                Inst::Arg { dst, .. }
-                | Inst::SelfRef { dst }
+                Inst::Arg { dst, .. } => (*dst, args),
+                Inst::Call {
+                    dst,
+                    kind: CallKind::Yield,
+                    ..
+                } => (*dst, yields),
+                Inst::SelfRef { dst }
+                | Inst::BlockParam { dst }
                 | Inst::LoadConst { dst, .. }
                 | Inst::ClassRef { dst, .. }
                 | Inst::BinOp { dst, .. }
@@ -692,7 +731,11 @@ fn inline_into(
                             // come back through the forwarded call, where
                             // nothing of the inlined copy catches it.)
                             && !(forward_of(f, &block_param_regs(f)).is_some()
-                                && breaks_out(&orig[bf as usize])) =>
+                                && breaks_out(&orig[bf as usize]))
+                            // (The order of releases, with this block,
+                            // `inline_pass`.)
+                            && !(release
+                                && needs_handler(f, Some(&orig[bf as usize]), tables)) =>
                     {
                         Some((br, at, bf))
                     }
