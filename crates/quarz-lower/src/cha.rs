@@ -81,6 +81,7 @@ fn rewrite_in(f: &mut Function, world: &RtWorld, has_subclass: &[bool]) {
                                 obj,
                                 index: ivar.slot,
                                 class,
+                                plain: false,
                             });
                             lines.push(line);
                         }
@@ -96,6 +97,7 @@ fn rewrite_in(f: &mut Function, world: &RtWorld, has_subclass: &[bool]) {
                                     obj,
                                     index: ivar.slot + k,
                                     class,
+                                    plain: false,
                                 });
                                 lines.push(line);
                                 parts.push(r);

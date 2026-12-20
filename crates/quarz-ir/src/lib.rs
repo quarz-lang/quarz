@@ -1003,6 +1003,10 @@ pub enum Inst {
         dst: Reg,
         depth: u32,
         slot: u32,
+        /// The checker types the variable read here so that releasing its
+        /// value cannot be observed (`Output::plain_reads`), which the
+        /// inliner reads (#1247).
+        plain: bool,
     },
     FrameSet {
         depth: u32,
@@ -1016,6 +1020,10 @@ pub enum Inst {
         /// The object's class when statically known (`u32::MAX` otherwise),
         /// for the field's declared type.
         class: ClassId,
+        /// The checker types the field read here so that releasing its
+        /// value cannot be observed (`Output::plain_reads`), which the
+        /// inliner reads (#1247).
+        plain: bool,
     },
     /// A `FieldGet` that moves the field's value out instead of copying it
     /// when `obj`, read for the last time here, holds the object's only

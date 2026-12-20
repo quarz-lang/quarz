@@ -141,9 +141,9 @@ pub fn handle_calls(functions: &[Function], root: FuncId, methods: &[MethodId]) 
         for b in &f.blocks {
             for inst in &b.insts {
                 match inst {
-                    Inst::FrameGet { dst, depth, slot }
-                        if captured(*depth, own, skip).is_some() =>
-                    {
+                    Inst::FrameGet {
+                        dst, depth, slot, ..
+                    } if captured(*depth, own, skip).is_some() => {
                         let d = captured(*depth, own, skip).unwrap();
                         loaded.push((*dst, (d, *slot)));
                     }
@@ -256,7 +256,12 @@ impl Lowerer {
                 for (inst, line) in insts.into_iter().zip(lines) {
                     let before = b.insts.len();
                     match inst {
-                        Inst::FrameGet { dst, depth, slot } => match captured(depth, own, skip) {
+                        Inst::FrameGet {
+                            dst,
+                            depth,
+                            slot,
+                            plain,
+                        } => match captured(depth, own, skip) {
                             Some(d) => {
                                 let value = g
                                     .captures
@@ -266,7 +271,12 @@ impl Lowerer {
                                     .expect("captured value recorded");
                                 baker.bake(&mut b.insts, dst, value);
                             }
-                            None => b.insts.push(Inst::FrameGet { dst, depth, slot }),
+                            None => b.insts.push(Inst::FrameGet {
+                                dst,
+                                depth,
+                                slot,
+                                plain,
+                            }),
                         },
                         Inst::Call {
                             dst,
@@ -386,7 +396,10 @@ fn handle_registers(
     let mut other: Vec<Reg> = Vec::new();
     for b in &f.blocks {
         for inst in &b.insts {
-            if let Inst::FrameGet { dst, depth, slot } = inst {
+            if let Inst::FrameGet {
+                dst, depth, slot, ..
+            } = inst
+            {
                 if let Some(d) = captured(*depth, own, skip) {
                     let value = g
                         .captures
@@ -511,6 +524,7 @@ impl<'a> Baker<'a> {
                 obj,
                 index: slot,
                 class,
+                plain: false,
             });
             return;
         };
@@ -523,6 +537,7 @@ impl<'a> Baker<'a> {
                     obj,
                     index: slot + k,
                     class,
+                    plain: false,
                 });
                 r
             })
@@ -568,6 +583,7 @@ impl<'a> Baker<'a> {
                 obj: src,
                 index: k,
                 class: d,
+                plain: false,
             });
             out.push(Inst::FieldSet {
                 obj,

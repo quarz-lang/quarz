@@ -128,10 +128,13 @@ fn demote(f: &mut Function) {
             .zip(std::mem::take(&mut blk.lines))
         {
             match inst {
+                // (A move from the slot's register: what its writers
+                // mark, the flag left behind.)
                 Inst::FrameGet {
                     dst,
                     depth: 0,
                     slot,
+                    ..
                 } => {
                     insts.push(Inst::Move {
                         dst,
@@ -152,11 +155,18 @@ fn demote(f: &mut Function) {
                     });
                     lines.push(line);
                 }
-                Inst::FrameGet { dst, depth, slot } => {
+                // (The same variable one frame nearer: the same read.)
+                Inst::FrameGet {
+                    dst,
+                    depth,
+                    slot,
+                    plain,
+                } => {
                     insts.push(Inst::FrameGet {
                         dst,
                         depth: depth - 1,
                         slot,
+                        plain,
                     });
                     lines.push(line);
                 }

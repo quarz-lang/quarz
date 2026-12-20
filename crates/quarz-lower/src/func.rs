@@ -1722,10 +1722,22 @@ impl<'a> FnBuilder<'a> {
     }
 
     fn load_var(&mut self, r: VarRef) -> Reg {
+        self.load_var_read(r, false)
+    }
+
+    /// `load_var` for a read node the checker typed: `plain` when its
+    /// value's release cannot be observed (`Output::plain_reads`), on the
+    /// `FrameGet` that reads it (a register's move takes its writers').
+    fn load_var_read(&mut self, r: VarRef, plain: bool) -> Reg {
         let dst = self.reg();
         match self.resolve(r) {
             VarLoc::Reg(src) => self.emit(Inst::Move { dst, src }),
-            VarLoc::Frame { depth, slot } => self.emit(Inst::FrameGet { dst, depth, slot }),
+            VarLoc::Frame { depth, slot } => self.emit(Inst::FrameGet {
+                dst,
+                depth,
+                slot,
+                plain,
+            }),
             VarLoc::Field { .. } => unreachable!("a variable is never a field"),
         }
         dst
@@ -2054,14 +2066,18 @@ impl<'a> FnBuilder<'a> {
                 self.share_proc(e.id, dst)
             }
             Local(_) => match self.var_ref(e.span) {
-                Some(r) => self.load_var(r),
+                Some(r) => {
+                    let plain = self.plain_read(e.id);
+                    self.load_var_read(r, plain)
+                }
                 None => self.nil(),
             },
             IVar(name) => {
                 let index = self.ivar_index(e.id, name);
                 let obj = self.self_reg();
                 let class = self.class_id.unwrap_or(u32::MAX);
-                self.field_get(obj, class, index)
+                let plain = self.plain_read(e.id);
+                self.field_get_read(obj, class, index, plain)
             }
             Const(_) | TypeApp(_) => match self.out.const_targets.get(&e.id) {
                 Some(ConstTarget::Class(cid)) => {
@@ -2879,6 +2895,14 @@ impl<'a> FnBuilder<'a> {
     /// from its physical fields (an allocation that scalar replacement
     /// removes when only its fields are read).
     fn field_get(&mut self, obj: Reg, class: ClassId, index: u32) -> Reg {
+        self.field_get_read(obj, class, index, false)
+    }
+
+    /// `field_get` for a read node the checker typed: `plain` when its
+    /// value's release cannot be observed (`Output::plain_reads`), on the
+    /// one `FieldGet` that reads it (a flattened field's parts make a new
+    /// value, and carry nothing).
+    fn field_get_read(&mut self, obj: Reg, class: ClassId, index: u32, plain: bool) -> Reg {
         let (slot, flat) = self.ivar_layout(class, index);
         let Some(d) = flat else {
             let dst = self.reg();
@@ -2887,6 +2911,7 @@ impl<'a> FnBuilder<'a> {
                 obj,
                 index: slot,
                 class,
+                plain,
             });
             return dst;
         };
@@ -2899,6 +2924,7 @@ impl<'a> FnBuilder<'a> {
                     obj,
                     index: slot + k,
                     class,
+                    plain: false,
                 });
                 r
             })
@@ -2947,6 +2973,7 @@ impl<'a> FnBuilder<'a> {
                 obj: src,
                 index: k,
                 class: d,
+                plain: false,
             });
             self.emit(Inst::FieldSet {
                 obj,
@@ -3072,6 +3099,7 @@ impl<'a> FnBuilder<'a> {
                             obj: r,
                             index: k,
                             class: d,
+                            plain: false,
                         });
                         out.push(t);
                     }
@@ -3496,6 +3524,13 @@ impl<'a> FnBuilder<'a> {
 
     /// The type the checker gave node `id`, unless its checks gave it
     /// different ones (`Output::varied_types`).
+    /// Whether the checker typed read node `id` (an `xs[i]`, a variable's
+    /// or a field's read) so that releasing its value cannot be observed
+    /// (`Output::plain_reads`), on every check (`varied_types`).
+    fn plain_read(&self, id: u32) -> bool {
+        self.out.plain_reads.contains(&id) && !self.out.varied_types.contains(&id)
+    }
+
     fn node_type(&self, id: u32) -> Option<&quarz_types::Type> {
         if self.out.varied_types.contains(&id) {
             return None;
@@ -4972,8 +5007,7 @@ impl<'a> FnBuilder<'a> {
                             },
                             _ => None,
                         };
-                        let plain = self.out.plain_reads.contains(&e.id)
-                            && !self.out.varied_types.contains(&e.id);
+                        let plain = self.plain_read(e.id);
                         let dst = self.reg();
                         self.emit(Inst::ArrayIndex {
                             dst,
@@ -5739,7 +5773,10 @@ impl<'a> FnBuilder<'a> {
             LValue::Local { span, .. } => {
                 let r = self.var_ref(*span);
                 let cur = match r {
-                    Some(r) => self.load_var(r),
+                    Some(r) => {
+                        let plain = self.plain_read(reader_id);
+                        self.load_var_read(r, plain)
+                    }
                     None => self.nil(),
                 };
                 (cur, Place::Local(r))
@@ -5748,7 +5785,8 @@ impl<'a> FnBuilder<'a> {
                 let index = self.ivar_index(e.id, name);
                 let obj = self.self_reg();
                 let class = self.class_id.unwrap_or(u32::MAX);
-                let dst = self.field_get(obj, class, index);
+                let plain = self.plain_read(reader_id);
+                let dst = self.field_get_read(obj, class, index, plain);
                 (dst, Place::IVar(index))
             }
             LValue::Attr {

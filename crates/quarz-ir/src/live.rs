@@ -337,6 +337,7 @@ pub fn field_take_allowed(
         obj,
         index,
         class,
+        ..
     }
     | Inst::FieldTake {
         dst,
@@ -379,6 +380,7 @@ pub fn take_dying_fields(f: &mut Function, classes: &[crate::RtClass], builtin: 
             obj,
             index,
             class,
+            ..
         } = f.blocks[b].insts[i].clone()
         {
             f.blocks[b].insts[i] = Inst::FieldTake {

@@ -414,11 +414,15 @@ fn may_raise_any(f: &Function) -> bool {
 ///   interpolation and symbols (scalars) is not;
 /// - the block parameter (`BlockParam`), the caller's block, released by
 ///   the caller as (α) has it for `self` and the arguments, is not;
-/// - an array's element of a type whose release cannot be observed
-///   (`ArrayIndex`'s `plain`: the checker's `World::release_observable`)
-///   is not, whoever holds its last reference: no release of such a
-///   value runs code (an `ArrayGet`'s, which the checker does not type
-///   here, is);
+/// - a read the checker typed so that releasing its value cannot be
+///   observed (`plain` on an `ArrayIndex`, a `FrameGet` or a `FieldGet`:
+///   `Output::plain_reads`, `World::release_observable`) is not, whoever
+///   holds its last reference and whoever writes the slot or field
+///   later: no release of such a value runs code. The flag describes the
+///   value the instruction reads, so it keeps its meaning in a copy (the
+///   same read, registers renumbered) and in `demote`'s depth shift (the
+///   same variable one frame nearer); a `FrameGet` demoted to a move, a
+///   field read `cha` or `lift` makes, an `ArrayGet`, carry none;
 /// - `ClearRegs` and `Release` write nil, and a `raise` never returns
 ///   (nothing is written to its `dst`): they add nothing to what the
 ///   register's other writers mark;
@@ -456,6 +460,12 @@ fn observable_regs(f: &Function, t: &Tables, args: bool, yields: bool) -> Vec<bo
                 // (An element the checker types as released unobservably,
                 // `Output::plain_reads`, #1247 (A).)
                 Inst::ArrayIndex {
+                    dst, plain: true, ..
+                }
+                | Inst::FrameGet {
+                    dst, plain: true, ..
+                }
+                | Inst::FieldGet {
                     dst, plain: true, ..
                 } => (*dst, false),
                 Inst::SelfRef { dst }
@@ -1368,10 +1378,16 @@ pub(crate) fn rewrite_with(
             index: *index,
         },
         Inst::BlockParam { dst } => Inst::BlockParam { dst: r(dst) },
-        Inst::FrameGet { dst, depth, slot } => Inst::FrameGet {
+        Inst::FrameGet {
+            dst,
+            depth,
+            slot,
+            plain,
+        } => Inst::FrameGet {
             dst: r(dst),
             depth: *depth,
             slot: *slot,
+            plain: *plain,
         },
         Inst::FrameSet { depth, slot, src } => Inst::FrameSet {
             depth: *depth,
@@ -1383,11 +1399,13 @@ pub(crate) fn rewrite_with(
             obj,
             index,
             class,
+            plain,
         } => Inst::FieldGet {
             dst: r(dst),
             obj: r(obj),
             index: *index,
             class: *class,
+            plain: *plain,
         },
         // (Made after inlining, `live::take_dying_fields`: a callee
         // inlined never holds one.)

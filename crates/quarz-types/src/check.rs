@@ -388,10 +388,13 @@ pub struct Output {
     /// Statements whose value is not used and may be released observably
     /// (`Res.new(..)` on its own): released at the end of the statement.
     pub released_stmts: rustc_hash::FxHashSet<NodeId>,
-    /// Calls of `Array#[]` whose element's type cannot be released
-    /// observably (`World::release_observable` false on every check of
-    /// the node, no inference variable left): the inliner need not
-    /// release such an element in order (#1247 (A)).
+    /// Reads whose value's type cannot be released observably
+    /// (`World::release_observable` false on every check of the node, no
+    /// inference variable left): an `Array#[]` call, a variable's or a
+    /// field's read (`Local`, `IVar`), a compound assignment's reader
+    /// (`reader_id`) of a variable or field. The value read is the one a
+    /// register then holds, so the inliner need not release it in order,
+    /// whoever writes the slot or field later (#1247 (A), option 2).
     #[serde(default)]
     pub plain_reads: rustc_hash::FxHashSet<NodeId>,
 }
@@ -1768,10 +1771,11 @@ pub struct Checker {
     /// `finish_frame_types`: those whose release may be observed go to
     /// `Output::released_stmts`.
     temp_stmts: Vec<NodeId>,
-    /// Calls of `Array#[]` since the last `finish_frame_types`: those
-    /// whose element's release cannot be observed go to
-    /// `Output::plain_reads`.
-    elem_reads: Vec<NodeId>,
+    /// Read nodes since the last `finish_frame_types` (an `Array#[]`
+    /// call, a variable's or a field's read, a compound assignment's
+    /// reader with the target's current type): those whose value's
+    /// release cannot be observed go to `Output::plain_reads`.
+    elem_reads: Vec<(NodeId, Option<Type>)>,
     /// The `Array#[]` calls some check found not plain: never in
     /// `Output::plain_reads`, whatever a later check says.
     not_plain_reads: HashSet<NodeId>,
@@ -5140,12 +5144,15 @@ impl Checker {
         for (owner, slot, t) in std::mem::take(&mut self.frame_vars) {
             self.note_lexical(owner, slot, &t);
         }
-        for id in std::mem::take(&mut self.elem_reads) {
-            let plain = matches!(self.out.calls.get(&id), Some(CallTarget::Method { .. }))
-                && self.out.node_types.get(&id).is_some_and(|t| {
-                    let t = self.infer.resolve(t);
-                    !t.has_vars() && !self.world.release_observable(&t)
-                });
+        for (id, given) in std::mem::take(&mut self.elem_reads) {
+            let t = match given {
+                Some(t) => Some(t),
+                None => self.out.node_types.get(&id).cloned(),
+            };
+            let plain = t.is_some_and(|t| {
+                let t = self.infer.resolve(&t);
+                !t.has_vars() && !self.world.release_observable(&t)
+            });
             if plain && !self.not_plain_reads.contains(&id) {
                 self.out.plain_reads.insert(id);
             } else {
@@ -10246,6 +10253,10 @@ impl Checker {
             }
             _ => false,
         };
+        // (A variable's or a field's read: `Output::plain_reads`.)
+        if matches!(expr.kind, ExprKind::Local(_) | ExprKind::IVar(_)) {
+            self.elem_reads.push((expr.id, None));
+        }
         let t = match &expr.kind {
             ExprKind::For(f) => self.check_for(expr, f, expected, unused),
             // An `if` whose value is not used: its branches' types are not
@@ -14044,7 +14055,10 @@ impl Checker {
                             slot: slot as u32,
                         },
                     );
-                    self.var_type(depth, slot)
+                    let t = self.var_type(depth, slot);
+                    // (Its reader's node: `Output::plain_reads`.)
+                    self.elem_reads.push((reader_id, Some(t.clone())));
+                    t
                 }
                 None => {
                     self.error(format!("undefined local variable `{name}`"), expr.span);
@@ -14060,6 +14074,8 @@ impl Checker {
                 // (A read of the field, for definite assignment too, #1560.)
                 self.init_read(name, expr.span);
                 let t = self.check_ivar_read(&read, name);
+                // (Its reader's node: `Output::plain_reads`.)
+                self.elem_reads.push((reader_id, Some(t.clone())));
                 if let Some(cid) = self.env.class_id {
                     if let Some((f, _)) = self.find_field_here(cid, name) {
                         if !f.mutable && (!self.env.in_initialize || self.in_late_closure()) {
@@ -20658,7 +20674,7 @@ impl Checker {
         // (`xs[i]`: its element's type goes to `Output::plain_reads` at the
         // frame's end, when releasing it cannot be observed.)
         if m.is_native && m.owner == self.world.builtin.array && m.name == "[]" {
-            self.elem_reads.push(expr.id);
+            self.elem_reads.push((expr.id, None));
         }
         self.refuse_std_private(m.id, expr.span);
         // (A private method on a `self` that is not the object's own,

@@ -11,8 +11,8 @@
 # block by `blk.call` (never copied), and the two print the same.
 #
 # Copied: the `Array[Int]`, `String`, `Array[Array[Int]]` and `data`
-# rows. The `Array[Tmp]` row stays a call. The blocks capture no
-# variable: a captured variable's read keeps a copy a call (#1247 (b)).
+# rows. The `Array[Tmp]` row stays a call. (Captured variables and
+# fields: `inline_cleanup_capture_1247`.)
 class Tmp
   @name: String
   def initialize(@name: String); end
