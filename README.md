@@ -38,7 +38,7 @@ Parameters and results carry their types (`text: String`, `-> Hash[String, Int]`
 
 ## Install
 
-Quarz 0.1.0 builds from source, on Linux x86-64. It needs Rust 1.96 or later, git and a C toolchain, and clang 15 or later for `quarz build`. With [mise](https://mise.jdx.dev) and the [asdf-quarz](https://github.com/quarz-lang/asdf-quarz) plugin:
+Quarz 0.1.0 builds from source, and is tested on Linux x86-64 only. It needs Rust 1.96 or later, git and a C toolchain; `quarz build` also needs clang 15 or later, and `quarz run` works without it. With [mise](https://mise.jdx.dev) and the [asdf-quarz](https://github.com/quarz-lang/asdf-quarz) plugin:
 
 ```sh
 mise plugin add quarz https://github.com/quarz-lang/asdf-quarz
@@ -46,7 +46,7 @@ mise use -g quarz@0.1.0
 quarz --version
 ```
 
-Or from a checkout: `git clone --branch v0.1.0 https://github.com/quarz-lang/quarz.git`, then `cargo build --release` (see [Status](#status)). [quarz.dev/install](https://quarz.dev/install/) has the details.
+Or from a checkout: `git clone --branch v0.1.0 https://github.com/quarz-lang/quarz.git`, `cd quarz`, then `cargo build --release` (see [Status](#status)). [quarz.dev/install](https://quarz.dev/install/) has the details.
 
 ## Design documents
 
