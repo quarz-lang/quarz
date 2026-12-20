@@ -4003,6 +4003,14 @@ impl<'a> FnBuilder<'a> {
         let recv_class = match &call.recv {
             Some(r) => match self.node_type(r.id) {
                 Some(Type::Class(id, _)) => Some(*id),
+                // A `Self` (`self`, `k = self`): the method's own object,
+                // of its class (#1966), whatever blocks with a receiver
+                // are around.
+                Some(Type::Param(p)) if *p == quarz_types::declare::SELF_PARAM => self
+                    .method
+                    .map(|m| self.world.method(m).owner)
+                    .filter(|c| self.world.class(*c).kind != quarz_types::ClassKind::Module)
+                    .or(self.class_id),
                 _ => None,
             },
             None => self.class_id,
