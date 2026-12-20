@@ -1,0 +1,27 @@
+# #1966: a field read or written in a block with a receiver whose receiver
+# is `Self` (`self`, `k = self`), inlined by the lowering: the field is
+# the method's own class's, also on a subclass, through a nested block,
+# and from a call falling through. It failed compiled, where the lowering
+# left the field's class unset.
+class A
+  def initialize(@x: Int, var @n: Int); end
+  def f -> Int = self.instance_exec { @x + 1 }
+  def g -> Int
+    k = self
+    k.instance_exec { @x + 2 }
+  end
+  def h -> Int = [1].instance_exec { self_x + size }
+  def self_x -> Int = self.instance_exec { [5].instance_exec { size } + @x }
+  def w -> Int
+    self.instance_exec { @n = @n + 10 }
+    @n
+  end
+end
+class B < A
+  def initialize; super(30, 0); end
+end
+p A.new(3, 0).f
+p A.new(3, 0).g
+p A.new(3, 0).h
+p B.new.f
+p B.new.w

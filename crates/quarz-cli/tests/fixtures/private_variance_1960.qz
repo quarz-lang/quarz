@@ -29,7 +29,7 @@ class C[out T]
   private def ok -> T = @x
   private def low[U >: T](u: U) -> String = "low"
   def own -> Int = chk(@x)
-  def own_blk -> Int = self.instance_exec { chk(get) + 1 }
+  def own_blk -> Int = self.instance_exec { chk(@x) + 1 }
   def own_k -> Int
     k = self
     k.instance_exec { chk(get) + 2 }
