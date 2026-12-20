@@ -9,7 +9,10 @@
 # could raise while a `yield`'s result, the block's parameter or the
 # block's locals hold such a value. Each row is run beside its twin, a
 # callee calling its block by `blk.call` (never copied), and the two
-# print the same.
+# print the same. Copied today: "break v" and "gives its argument back";
+# "stores its argument" stays a call while a block's read of a captured
+# variable counts as observable (#1247, under study); the others hold
+# such a value where a raise may come.
 #
 # Cells skipped: a block's `return` (inline_cleanup_order_1247); another
 # cog.

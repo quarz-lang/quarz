@@ -414,7 +414,8 @@ fn may_raise_any(f: &Function) -> bool {
 ///   interpolation and symbols (scalars) is not;
 /// - the block parameter (`BlockParam`), the caller's block, released by
 ///   the caller as (α) has it for `self` and the arguments, is not;
-/// - `ClearRegs` and `Release` write nil, adding nothing to what the
+/// - `ClearRegs` and `Release` write nil, and a `raise` never returns
+///   (nothing is written to its `dst`): they add nothing to what the
 ///   register's other writers mark;
 /// - `Move`/`Take` takes its source's (to a fixpoint);
 /// - anything else is.
@@ -441,6 +442,12 @@ fn observable_regs(f: &Function, t: &Tables, args: bool, yields: bool) -> Vec<bo
                     kind: CallKind::Yield,
                     ..
                 } => (*dst, yields),
+                // (Never returns: nothing is written to its `dst`.)
+                Inst::Call {
+                    dst,
+                    kind: CallKind::Raise,
+                    ..
+                } => (*dst, false),
                 Inst::SelfRef { dst }
                 | Inst::BlockParam { dst }
                 | Inst::LoadConst { dst, .. }
