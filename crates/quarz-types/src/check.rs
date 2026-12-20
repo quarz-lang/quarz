@@ -18780,13 +18780,18 @@ impl Checker {
     /// which is checked as any member (#1962's review).
     fn checks_class_side(&self, m: &Type, name: &str, vars: &[InferVar]) -> bool {
         let m = self.resolve(m);
-        let declared_new = || {
-            (self.world.lookup_methods(&m, "new").iter())
-                .any(|(k, _)| self.world.method(*k).singleton)
-        };
         !vars.is_empty()
-            || ((name != "new" || declared_new())
+            || ((name != "new" || self.declares_class_side_new(&m))
                 && self.variant_receiver(&m) != VariantReceiver::None)
+    }
+
+    /// Whether a class method named `new` (`def self.new`) is found on
+    /// `recv` (resolved): a member as any other, checked by #1535's loop
+    /// (#1962's review, #1963). Elsewhere `new` is the built-in
+    /// construction, which its own arm refuses on a class value.
+    fn declares_class_side_new(&self, recv: &Type) -> bool {
+        (self.world.lookup_methods(recv, "new").iter())
+            .any(|(k, _)| self.world.method(*k).singleton)
     }
 
     /// The class a receiver `t` (resolved) is a class object of, as
@@ -18961,8 +18966,14 @@ impl Checker {
     /// `class_object_vars` for a method named `name` (a call's, a method
     /// reference's, a symbol procedure's), `recv` resolved.
     fn class_object_vars_of(&self, recv: &Type, name: &str) -> Vec<InferVar> {
-        match self.infer.resolve(recv) {
-            Type::ClassObject(_, args) if name != "new" => {
+        let recv = self.infer.resolve(recv);
+        // (`new` the built-in construction aside; a declared one is a
+        // member as any other, #1963.)
+        if name == "new" && !self.declares_class_side_new(&recv) {
+            return Vec::new();
+        }
+        match recv {
+            Type::ClassObject(_, args) => {
                 let mut vs = Vec::new();
                 for a in args {
                     self.infer.resolve(&a).for_each_var(&mut |v| vs.push(v));

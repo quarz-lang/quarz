@@ -4839,6 +4839,8 @@ fn a_class_method_against_its_variance_is_refused_on_a_class_value_1957() {
         ("f = tn.:new\n", "test:47:5", "cannot call `new` on a `Type[Nw[Object]]` value: `T` appears in a parameter position of `new`, against its variance in Nw, and the value may be a subclass that fixed it; call it on the class written (`Nw[...].new`)"),
         ("t2 = C\nx = t2.make(3)\n", "test:48:5", "cannot call `make` on a `Type[C]` value: its signature depends on `C`'s type arguments, and the value may be a subclass that fixed them; call it on the class written (`C.make`, `C[...].make`)"),
         ("class G2[out T]\n  def self.make(v: T) -> Int = 0\n  def self.b3(v: T) -> Int\n    k = self\n    k.make(v)\n  end\nend\n", "test:51:5", "cannot call `make` on a `Type[G2[T]]` value: `T` appears in a parameter position of `make`, against its variance in G2, and the value may be a subclass that fixed it; call it on the class written (`G2[...].make`)"),
+        // (A declared `def self.new` on a bare class value, #1963.)
+        ("class G[T]\n  def initialize; end\n  def self.new(v: T) -> Int = 0\nend\nclass GI < G[Int]\nend\nts = [G, GI]\nx = ts[1].instance_exec { new(\"s\") }\n", "test:54:27", "cannot call `new` on a `Type[G]` value: its signature depends on `G`'s type arguments, and the value may be a subclass that fixed them; call it on the class written (`G.new`, `G[...].new`)"),
     ] {
         let out = common::diagnostics(&format!("{pre}{cell}"));
         let first = out.first().map(String::as_str).unwrap_or("");
