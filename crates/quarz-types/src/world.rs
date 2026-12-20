@@ -8734,7 +8734,40 @@ impl World {
     ///   `Type[U]` narrowed by a class unrelated to `U`, two modules'
     ///   class objects, a generic class's at different arguments (their
     ///   meet would read them, left until a program needs it, #1753).
+    ///
+    /// And `Type[K]`, the class object of a type parameter `K` (decided
+    /// 2026-12-20 for #1957, option (a)): of the class bounds (`C[X]`, a
+    /// module's too) in `K`'s bound closure, the very ones `lookup_methods`'
+    /// `TypeOf` arm finds class methods through:
+    /// - none: `No`;
+    /// - exactly one, `C[X]`: `As(Type[C[X]])`;
+    /// - several, whether or not one is below the others: `Unreadable`. The
+    ///   lookup types a call through the first bound whose class finds the
+    ///   method, not through the least one, so no single bound reads every
+    ///   call (#1961). An approximation in the refusing direction: #1957's
+    ///   rule refuses a class method on such a `Type[K]` where a bound's
+    ///   class has a variant parameter (`Checker::refuse_unwritten_member`).
+    ///
+    /// `new` refuses every `Type[K]` before it would read this, and the
+    /// run-time tables' readers (a union call's, `!`'s, the union probe's)
+    /// keep `Type[K]` as written: they match it before calling this.
     pub fn class_object_reading(&self, t: &Type) -> ClassObjectReading {
+        if let Type::TypeOf(inner) = t {
+            let Type::Param(k) = &**inner else {
+                return ClassObjectReading::No;
+            };
+            let mut classes: Vec<Type> = (self.bound_closure(*k).into_iter())
+                .filter(|b| matches!(b, Type::Class(..)))
+                .collect();
+            classes.dedup();
+            return match classes.as_slice() {
+                [] => ClassObjectReading::No,
+                [Type::Class(c, args)] => {
+                    ClassObjectReading::As(Type::ClassObject(*c, args.clone()))
+                }
+                _ => ClassObjectReading::Unreadable,
+            };
+        }
         let Type::Param(p) = t else {
             return ClassObjectReading::No;
         };

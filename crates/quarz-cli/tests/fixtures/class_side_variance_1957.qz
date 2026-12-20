@@ -1,0 +1,65 @@
+# Accepted cells of #1957's rule (decided 2026-12-20, option 1): a class
+# method on a class value that a class with a variant parameter reads is
+# refused only where its signature, at that class, has the parameter
+# against its variance. These stay:
+# - a member naming no parameter, by a call, `.:` and `&:`, through
+#   `Type[C[Object]]`, a union of `Type[K]`s, a `Type[K]` with one class
+#   bound, a `K <: Type[C[Object]]`;
+# - a parameter where its variance allows it (`out` in a result, `in` in
+#   a parameter);
+# - the class written (`C[Object]`, `CI`, `C`), and `self` in a class
+#   method;
+# - a class with no variant parameter: one below `C[Int]` (its
+#   subclasses cannot fix `T` again), and an invariant class;
+# - `new` in a block with a receiver, as before #1957: it builds the
+#   static class (#335, #337).
+# The refused cells (each axis) are in tests/diagnostics.rs,
+# `a_class_method_against_its_variance_is_refused_on_a_class_value_1957`.
+# Skipped: `Self` where values go in (refused at the declaration); a
+# `data` type (its class side is `new`); another cog (a call-site rule,
+# check-diff covers the cogs).
+class C[out T]
+  def initialize(@x: T); end
+  def mv -> T = @x
+  def self.make(v: T) -> C[T] = new(v)
+  def self.twice(v: T) -> C[T] = make(v)
+  def self.none -> T? = nil
+  def self.lbl -> String = "C"
+end
+class CI < C[Int]
+end
+class C2[in T]
+  def self.take(v: T) -> Int = 1
+end
+class DI2 < C[Int]
+end
+class V[T]
+  def self.make(v: T) -> Int = 7
+end
+def tc(b: Bool) -> Type[C[Object]] = b ? CI : C[Object]
+def tw -> Type[C2[Int]] = C2[Int]
+def tdi -> Type[DI2] = DI2
+def tv -> Type[V[Object]] = V[Object]
+def g[K <: C[Object], J <: C[Object]](b: Bool, k: Type[K], j: Type[J]) -> String
+  u = b ? k : j
+  u.lbl
+end
+def g2[K <: C[Object]](k: Type[K]) -> String = k.lbl
+def g3[K <: Type[C[Object]]](k: K) -> String = k.lbl
+t = tc(ARGV.size == 0)
+puts t.lbl
+puts t.:lbl.call
+puts [t].map(&:lbl).first
+puts t.name
+p t.none
+puts tw.take(2)
+puts C[Object].make("s").mv
+puts CI.make(3).mv
+puts C.make(4).mv
+puts CI.twice(5).mv
+puts tdi.make(6).mv
+puts tv.make("s")
+puts g(false, C[Object], CI)
+puts g2(CI)
+puts g3(CI)
+puts t.instance_exec { new(8) }.class.name

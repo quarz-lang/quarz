@@ -4780,6 +4780,71 @@ fn a_class_method_naming_its_arguments_is_refused_on_a_class_value_1955() {
     assert!(out.is_empty(), "{out:?}");
 }
 
+/// #1957 (decided 2026-12-20, option 1): on a class value that a class
+/// with a variant parameter reads (`Type[C[Object]]` may be `CI <
+/// C[Int]`), a class method whose signature, at that class, has the
+/// parameter against its variance is refused. Each axis: the position (a
+/// parameter, a procedure's parameter in the result, `Array[T]`, a method
+/// type parameter's bound, `T?`; for `in`, the result), the receiver (a
+/// value, `&.`, a ternary join, an array element, two widenings, `K <:
+/// Type[C[Object]]`, `Type[K]` with one class bound, with two in both
+/// orders (`Unreadable`, every class method), a union of `Type[K]`s, a
+/// block with a receiver, a fall-through), the form (a call, `.:`, `&:`,
+/// an operator, a `!` call), the owner (the class, an extension, a
+/// superclass's method on a variant subclass, a module's). `new` stays as
+/// on main. The accepted cells run in
+/// `fixtures/class_side_variance_1957.qz`.
+#[test]
+fn a_class_method_against_its_variance_is_refused_on_a_class_value_1957() {
+    let pre = "class C[out T]\n  def initialize(@x: T); end\n  def mv -> T = @x\n  def self.make(v: T) -> C[T] = new(v)\n  def self.fn -> (T) -> Int = ->(v: T) { 0 }\n  def self.arr(v: Array[T]) -> Int = v.size\n  def self.pick[U <: T](v: U) -> Int = 0\n  def self.opt(v: T?) -> Int = 0\n  def self.+(v: T) -> C[T] = new(v)\n  def self.at(v: T) -> Type[C[T]] = self\n  def self.lbl -> String = \"C\"\nend\nclass CI < C[Int]\nend\nclass C2[in T]\n  def self.dflt -> T = raise \"no\"\nend\nclass D[out U] < C[U]\nend\nmodule M[out T]\n  def self.mk(v: T) -> Int = 0\nend\nclass K2\n  include M[Int]\nend\nextension C[T]\n  def self.ext(v: T) -> Int = 0\nend\nclass E[U] < C[Int]\nend\nc = ARGV.size == 0\ndef tc(b: Bool) -> Type[C[Object]] = b ? CI : C[Object]\ndef td -> Type[D[Object]] = D[Object]\ndef tm -> Type[M[Object]] = K2\ndef tw -> Type[C2[Int]] = C2[Int]\nt = tc(c)\n";
+    for (cell, at, want) in [
+        ("x = t.make(\"s\")\n", "test:37:5", "cannot call `make` on a `Type[C[Object]]` value: `T` appears in a parameter position of `make`, against its variance in C, and the value may be a subclass that fixed it; call it on the class written (`C[...].make`)"),
+        ("x = t.fn\n", "test:37:5", "cannot call `fn` on a `Type[C[Object]]` value: `T` appears in a parameter position of `fn`, against its variance in C, and the value may be a subclass that fixed it; call it on the class written (`C[...].fn`)"),
+        ("x = t.arr([\"s\"])\n", "test:37:5", "cannot call `arr` on a `Type[C[Object]]` value: `T` appears in a parameter position of `arr`, against its variance in C, and the value may be a subclass that fixed it; call it on the class written (`C[...].arr`)"),
+        ("x = t.pick(1)\n", "test:37:5", "cannot call `pick` on a `Type[C[Object]]` value: `T` appears in a parameter position of `pick`, against its variance in C, and the value may be a subclass that fixed it; call it on the class written (`C[...].pick`)"),
+        ("x = t.opt(\"s\")\n", "test:37:5", "cannot call `opt` on a `Type[C[Object]]` value: `T` appears in a parameter position of `opt`, against its variance in C, and the value may be a subclass that fixed it; call it on the class written (`C[...].opt`)"),
+        ("f = t.:make\n", "test:37:5", "cannot call `make` on a `Type[C[Object]]` value: `T` appears in a parameter position of `make`, against its variance in C, and the value may be a subclass that fixed it; call it on the class written (`C[...].make`)"),
+        ("x = [t].map(&:fn)\n", "test:37:14", "cannot call `fn` on a `Type[C[Object]]` value: `T` appears in a parameter position of `fn`, against its variance in C, and the value may be a subclass that fixed it; call it on the class written (`C[...].fn`)"),
+        ("x = t + \"s\"\n", "test:37:5", "cannot call `+` on a `Type[C[Object]]` value: `T` appears in a parameter position of `+`, against its variance in C, and the value may be a subclass that fixed it; call it on the class written (`C[...].+`)"),
+        ("u = c ? t : nil\nx = u&.make(\"s\")\n", "test:38:5", "cannot call `make` on a `Type[C[Object]]` value: `T` appears in a parameter position of `make`, against its variance in C, and the value may be a subclass that fixed it; call it on the class written (`C[...].make`)"),
+        ("k = t\nk.at!(\"s\")\n", "test:38:1", "cannot call `at` on a `Type[C[Object]]` value: `T` appears in a parameter position of `at`, against its variance in C, and the value may be a subclass that fixed it; call it on the class written (`C[...].at`)"),
+        ("x = t.ext(1)\n", "test:37:5", "cannot call `ext` on a `Type[C[Object]]` value: `T` appears in a parameter position of `ext`, against its variance in C, and the value may be a subclass that fixed it; call it on the class written (`C[...].ext`)"),
+        ("u = c ? CI : C[Object]\nx = u.make(\"s\")\n", "test:38:5", "cannot call `make` on a `Type[C[Object]]` value: `T` appears in a parameter position of `make`, against its variance in C, and the value may be a subclass that fixed it; call it on the class written (`C[...].make`)"),
+        ("ts: Array[Type[C[Object]]] = [C[Object], CI]\nx = ts[1].make(\"s\")\n", "test:38:5", "cannot call `make` on a `Type[C[Object]]` value: `T` appears in a parameter position of `make`, against its variance in C, and the value may be a subclass that fixed it; call it on the class written (`C[...].make`)"),
+        ("def w(t: Type[C[Int]]) -> Type[C[Object]] = t\nx = w(CI).make(\"s\")\n", "test:38:5", "cannot call `make` on a `Type[C[Object]]` value: `T` appears in a parameter position of `make`, against its variance in C, and the value may be a subclass that fixed it; call it on the class written (`C[...].make`)"),
+        ("def g[K <: Type[C[Object]]](k: K) -> C[Object] = k.make(\"s\")\n", "test:37:50", "cannot call `make` on a `K` value: `T` appears in a parameter position of `make`, against its variance in C, and the value may be a subclass that fixed it; call it on the class written (`C[...].make`)"),
+        ("def g[K <: C[Object]](k: Type[K]) -> C[Object] = k.make(\"s\")\n", "test:37:50", "cannot call `make` on a `Type[K]` value: `T` appears in a parameter position of `make`, against its variance in C, and the value may be a subclass that fixed it; call it on the class written (`C[...].make`)"),
+        ("def g[K <: C[Object] & E[String]](k: Type[K]) -> String = k.lbl\n", "test:37:59", "cannot call `lbl` on a `Type[K]` value: its type parameter has several class bounds, one of them with a variant parameter, and the value may be a subclass that fixed it; call it on the class written"),
+        ("def g[K <: E[String] & C[Object]](k: Type[K]) -> String = k.lbl\n", "test:37:59", "cannot call `lbl` on a `Type[K]` value: its type parameter has several class bounds, one of them with a variant parameter, and the value may be a subclass that fixed it; call it on the class written"),
+        ("def g[K <: C[Object], J <: C[Object]](b: Bool, k: Type[K], j: Type[J]) -> C[Object]\n  u = b ? k : j\n  u.make(\"s\")\nend\n", "test:39:3", "cannot call `make` on a `Type[K]` value: `T` appears in a parameter position of `make`, against its variance in C, and the value may be a subclass that fixed it; call it on the class written (`C[...].make`)"),
+        ("x = t.instance_exec { make(\"s\") }\n", "test:37:23", "cannot call `make` on a `Type[C[Object]]` value: `T` appears in a parameter position of `make`, against its variance in C, and the value may be a subclass that fixed it; call it on the class written (`C[...].make`)"),
+        ("x = t.instance_exec { 1.instance_exec { make(\"s\") } }\n", "test:37:41", "cannot call `make` on a `Type[C[Object]]` value: `T` appears in a parameter position of `make`, against its variance in C, and the value may be a subclass that fixed it; call it on the class written (`C[...].make`)"),
+        ("x = td.make(\"s\")\n", "test:37:5", "cannot call `make` on a `Type[D[Object]]` value: `U` appears in a parameter position of `make`, against its variance in D, and the value may be a subclass that fixed it; call it on the class written (`D[...].make`)"),
+        ("x = tm.mk(\"s\")\n", "test:37:5", "cannot call `mk` on a `Type[M[Object]]` value: `T` appears in a parameter position of `mk`, against its variance in M, and the value may be a subclass that fixed it; call it on the class written (`M[...].mk`)"),
+        ("x = tw.dflt\n", "test:37:5", "cannot call `dflt` on a `Type[C2[Int]]` value: `T` appears in a result position of `dflt`, against its variance in C2, and the value may be a subclass that fixed it; call it on the class written (`C2[...].dflt`)"),
+    ] {
+        let out = common::diagnostics(&format!("{pre}{cell}"));
+        let first = out.first().map(String::as_str).unwrap_or("");
+        let want = format!("{at}: error: {want}");
+        assert!(first.contains(&want), "{cell}\n{want}\n{out:?}");
+    }
+    // (`new` on a class value: its own refusal, as on main; `.:new` finds
+    // no method.)
+    let out = common::diagnostics(&format!("{pre}x = t.new(\"s\")\n"));
+    assert!(
+        out.first().is_some_and(
+            |d| d.contains("cannot call `new` on a `Type[C[Object]]` value: `new` constructs")
+        ),
+        "{out:?}"
+    );
+    let out = common::diagnostics(&format!("{pre}f = t.:new\n"));
+    assert!(
+        out.first()
+            .is_some_and(|d| d.contains("undefined method `new` for Type[C[Object]]")),
+        "{out:?}"
+    );
+}
+
 /// #1856 (decided 2026-12-15, option 1): a method of an extension with
 /// bounds is not found on a value whose type gives no argument for a
 /// bounded parameter: the class written without arguments stands for every

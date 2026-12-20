@@ -458,6 +458,18 @@ pub enum SelfOwner {
     Init,
 }
 
+/// How a class-object receiver is read for #1957's rule
+/// (`Checker::variant_receiver`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VariantReceiver {
+    /// Not read as a class with a variant parameter.
+    None,
+    /// Read as a class object of this class, which has one.
+    At(ClassId),
+    /// A `Type[K]` with several class bounds, one of them with one.
+    Unreadable,
+}
+
 /// A block with a receiver being checked: what `self` was outside it,
 /// and the frame of the function that `self` belongs to.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -6599,7 +6611,11 @@ impl Checker {
         // the member written is, #1691.)
         let table: Vec<(Type, MethodId)> = table
             .into_iter()
-            .map(|(t, m)| (self.world.class_object_reading(&t).or(&t), m))
+            // (`Type[K]` kept as written: `class_object_reading`.)
+            .map(|(t, m)| match t {
+                Type::TypeOf(_) => (t, m),
+                t => (self.world.class_object_reading(&t).or(&t), m),
+            })
             .collect();
         if self.out.union_conflicts.contains(&id) {
             // (Gone by name: a procedure check of the node is refused.)
@@ -10916,10 +10932,11 @@ impl Checker {
                     let text = format!("{} (in `.:{name}`)", self.requirement_text(name, fault));
                     self.refuse_table(expr.id, text, expr.span);
                 }
-                // (On a class object with undecided arguments: the
-                // reference's instantiation, as a call's, #1535.)
+                // (On a class object with undecided arguments, or a
+                // variant class's: the reference's instantiation, as a
+                // call's, #1535, #1957.)
                 let vars = self.class_object_vars_of(&rt, name);
-                if !vars.is_empty() {
+                if self.checks_class_side(&rt, name, &vars) {
                     let written = self.receiver_written(Some(recv));
                     self.check_class_object_instantiation(
                         expr.id,
@@ -16360,7 +16377,9 @@ impl Checker {
                             // (Fallen through to a class object: its exits
                             // as for a call written on it, #1470; not after
                             // the checker refused the call.)
-                            if !vars.is_empty() && !self.refused_since(expr.id, reported) {
+                            if self.checks_class_side(&outer, name, &vars)
+                                && !self.refused_since(expr.id, reported)
+                            {
                                 let members = [(outer.clone(), vars.clone())];
                                 // (Inside a block with a receiver: never
                                 // the class written, `Env::in_receiver_block`.)
@@ -17636,7 +17655,11 @@ impl Checker {
         for (t, m) in members.iter().filter_map(|(t, m)| m.map(|m| (t, m))) {
             // (A class object's parameter read as its bound, at `Class`, as
             // a call's table reads it, #1691's review.)
-            let read = self.world.class_object_reading(t).or(t);
+            // (`Type[K]` kept as written: `class_object_reading`.)
+            let read = match t {
+                Type::TypeOf(_) => t.clone(),
+                t => self.world.class_object_reading(t).or(t),
+            };
             let t = &read;
             let c = match (t, self.world.test_class(t)) {
                 (_, Some(c)) => c,
@@ -18725,14 +18748,90 @@ impl Checker {
 
     /// The members of `recv` (a call's receiver, freshened) that are class
     /// objects with inference variables, each with them, as they are
-    /// before the call decides them: what `check_receiver_members` checks.
+    /// before the call decides them, and those a class with a variant
+    /// parameter reads (`variant_receiver`, #1957), with none: what
+    /// `check_receiver_members` checks.
     fn class_object_members(&self, recv: &Type, name: &str) -> Vec<(Type, Vec<InferVar>)> {
         (self.resolve(recv).members().into_iter())
             .filter_map(|m| {
                 let vs = self.class_object_vars_of(&m, name);
-                (!vs.is_empty()).then(|| (self.resolve(&m), vs))
+                self.checks_class_side(&m, name, &vs)
+                    .then(|| (self.resolve(&m), vs))
             })
             .collect()
+    }
+
+    /// Whether a member `m` of a receiver (resolved or not), with its
+    /// inference variables `vars` (`class_object_vars_of`), is checked as
+    /// a class object for a method `name`: with variables (#1535), or read
+    /// as a class with a variant parameter (#1957, decided 2026-12-20),
+    /// `new` aside (refused on a class value by its own arm).
+    fn checks_class_side(&self, m: &Type, name: &str, vars: &[InferVar]) -> bool {
+        !vars.is_empty()
+            || (name != "new" && self.variant_receiver(&self.resolve(m)) != VariantReceiver::None)
+    }
+
+    /// The class a receiver `t` (resolved) is a class object of, as
+    /// `World::class_object_reading` reads it, when that class has a
+    /// variant parameter (#1957): `Type[C[X]]` itself, a parameter `K <:
+    /// Type[C[X]]`, a `Type[K]` with `K <: C[X]` alone. `Unreadable` where
+    /// the reading is (`Type[K]` with several class bounds) and a bound's
+    /// class has one.
+    fn variant_receiver(&self, t: &Type) -> VariantReceiver {
+        let variant = |c: ClassId| {
+            (self.world.class(c).type_params.iter()).any(|p| p.variance != Variance::Invariant)
+        };
+        let read = match t {
+            Type::ClassObject(..) => ClassObjectReading::As(t.clone()),
+            _ => self.world.class_object_reading(t),
+        };
+        match read {
+            ClassObjectReading::As(Type::ClassObject(c, _)) if variant(c) => VariantReceiver::At(c),
+            ClassObjectReading::Unreadable => {
+                let k = match t {
+                    Type::Param(k) => Some(*k),
+                    Type::TypeOf(inner) => match &**inner {
+                        Type::Param(k) => Some(*k),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let any = k.is_some_and(|k| {
+                    (self.world.bound_closure(k).iter()).any(|b| match b {
+                        Type::Class(c, _) | Type::ClassObject(c, _) => variant(*c),
+                        _ => false,
+                    })
+                });
+                if any {
+                    VariantReceiver::Unreadable
+                } else {
+                    VariantReceiver::None
+                }
+            }
+            _ => VariantReceiver::None,
+        }
+    }
+
+    /// The class a member `t` (resolved) is a class object of, as
+    /// `World::class_object_reading` reads it; `None` for anything else.
+    fn reading_class(&self, t: &Type) -> Option<ClassId> {
+        match t {
+            Type::ClassObject(c, _) => Some(*c),
+            t => match self.world.class_object_reading(t) {
+                ClassObjectReading::As(Type::ClassObject(c, _)) => Some(c),
+                _ => None,
+            },
+        }
+    }
+
+    /// A union call's table key for member `m`: `class_object_reading`'s
+    /// type (`or`), a class object's own type parameter's class object
+    /// (`Type[K]`) kept as written (#1957).
+    fn table_reading(&self, m: &Type) -> Type {
+        match m {
+            Type::TypeOf(_) => m.clone(),
+            m => self.world.class_object_reading(m).or(m),
+        }
     }
 
     /// After a call on a receiver with such members (`class_object_members`),
@@ -18760,10 +18859,6 @@ impl Checker {
         }
         let targs = self.out.call_type_args.get(&expr.id).cloned();
         let table = self.out.union_calls.get(&expr.id).cloned();
-        let class_of = |t: &Type| match t {
-            Type::ClassObject(c, _) => Some(*c),
-            _ => None,
-        };
         for (member, vars) in members {
             // (The method the checker resolved for this member: its row
             // of the union's table, the very type first, else one of its
@@ -18775,8 +18870,12 @@ impl Checker {
             let rows = table.iter().flatten();
             let row = (rows.clone().find(|(t, _)| self.resolve(t) == *member))
                 .or_else(|| {
-                    rows.clone()
-                        .find(|(t, _)| class_of(&self.resolve(t)) == class_of(member))
+                    // (Through the reading, `Type[K]` and `K <: Type[..]`
+                    // too, #1957; no class matches nothing.)
+                    let mine = self.reading_class(member);
+                    rows.clone().find(|(t, _)| {
+                        mine.is_some() && self.reading_class(&self.resolve(t)) == mine
+                    })
                 })
                 .map(|(_, m)| *m);
             let method = row.or_else(|| match self.out.calls.get(&expr.id) {
@@ -18899,6 +18998,10 @@ impl Checker {
         if !written && self.refuse_unwritten_member(at, span, recv, method, targs, vars) {
             return;
         }
+        // (A variant class's member alone, #1957: no variables to bound.)
+        if vars.is_empty() {
+            return;
+        }
         let mark = self.diagnostics.len();
         self.instantiation_exits(span, recv, method, targs, name, vars);
         let found: Vec<(u32, Diagnostic)> = self.diagnostics.split_off(mark);
@@ -18907,14 +19010,22 @@ impl Checker {
         }
     }
 
-    /// #1955's refusal (decided 2026-12-19, option (a)), for a receiver
-    /// that is not the class written (`receiver_written`): a class value
-    /// that may be a subclass which fixed the class's arguments
-    /// (`[G, GI][1]`, `t = G`). A member whose instantiated signature
-    /// (`instantiated_signature`: parameters, block, result with `Self`,
-    /// its type parameters' bounds) names the receiver's fresh variables
-    /// `vars` is refused (`refuse_table`: kept with the check, so also
-    /// from an overload trial); whether it was.
+    /// The refusals of a member on a receiver that is not the class
+    /// written (`receiver_written`): a class value that may be a subclass
+    /// which fixed the class's arguments. Refused (`refuse_table`: kept
+    /// with the check, so also from an overload trial); whether it was:
+    /// - #1955 (decided 2026-12-19, option (a)), a bare generic class
+    ///   object (`[G, GI][1]`, `t = G`): a member whose instantiated
+    ///   signature (`instantiated_signature`: parameters, block, result
+    ///   with `Self`, its type parameters' bounds) names the receiver's
+    ///   fresh variables `vars`;
+    /// - #1957 (decided 2026-12-20, option 1), a class object a class with
+    ///   a variant parameter reads (`variant_receiver`: `Type[C[Object]]`
+    ///   may be `CI < C[Int]`): a class method whose signature at that
+    ///   class has one of its variant parameters against its variance
+    ///   (`variance_fault`, by `World::variance_walk`); on a `Type[K]`
+    ///   the reading cannot tell (`Unreadable`), every class method, an
+    ///   approximation that refuses more (#1961).
     fn refuse_unwritten_member(
         &mut self,
         at: NodeId,
@@ -18924,12 +19035,18 @@ impl Checker {
         targs: Option<&[(TypeParamId, Type)]>,
         vars: &[InferVar],
     ) -> bool {
-        let (Type::ClassObject(rid, _), Some(m)) = (recv, method) else {
+        let Some(m) = method else {
+            return false;
+        };
+        if self.refuse_variant_member(at, span, recv, m) {
+            return true;
+        }
+        let (Type::ClassObject(rid, _), false) = (recv, vars.is_empty()) else {
             return false;
         };
         let names_them =
             self.instantiated_signature(recv, m, targs)
-                .is_some_and(|(outs, bounds)| {
+                .is_some_and(|(outs, bounds, _)| {
                     // (As written, not resolved: the call may have decided
                     // the variables, `make("s")`.)
                     outs.iter().chain(&bounds).any(|t| {
@@ -18950,17 +19067,97 @@ impl Checker {
         true
     }
 
+    /// #1957's half of `refuse_unwritten_member`, for class method `m`
+    /// on `recv` (resolved); whether it refused.
+    fn refuse_variant_member(&mut self, at: NodeId, span: Span, recv: &Type, m: MethodId) -> bool {
+        if !self.world.method(m).singleton {
+            return false;
+        }
+        let mname = self.world.method(m).name.clone();
+        let why = match self.variant_receiver(recv) {
+            VariantReceiver::None => return false,
+            VariantReceiver::At(r) => {
+                let Some((p, pol)) = self.variance_fault(r, m) else {
+                    return false;
+                };
+                let place = if pol > 0 {
+                    "a result position"
+                } else if pol < 0 {
+                    "a parameter position"
+                } else {
+                    "an invariant position"
+                };
+                let class = self.world.class(r).name.clone();
+                format!(
+                    "`{p}` appears in {place} of `{mname}`, against its variance in {class}, and the value may be a subclass that fixed it; call it on the class written (`{class}[...].{mname}`)"
+                )
+            }
+            VariantReceiver::Unreadable => "its type parameter has several class bounds, one of them with a variant parameter, and the value may be a subclass that fixed it; call it on the class written".to_string(),
+        };
+        let msg = format!(
+            "cannot call `{mname}` on a `{}` value: {why}",
+            self.name(recv)
+        );
+        self.refuse_table(at, msg, span);
+        true
+    }
+
+    /// Where class method `m`'s signature, at class `r`'s own parameters
+    /// (`instantiated_signature`: `r`'s inherited and included members
+    /// read at `r`), has one of `r`'s variant parameters against its
+    /// variance: the walk `Declarer::check_variance` makes of an instance
+    /// method (`World::variance_walk`, parameters and block at -1, the
+    /// result at 1, a type parameter's bounds at -1 and its lower bound
+    /// at 1), the first parameter met with its polarity (#1957).
+    fn variance_fault(&self, r: ClassId, m: MethodId) -> Option<(String, i8)> {
+        let class = self.world.class(r);
+        let params: Vec<(TypeParamId, Variance, String)> = (class.type_params.iter())
+            .filter(|p| p.variance != Variance::Invariant)
+            .map(|p| (p.id, p.variance, p.name.clone()))
+            .collect();
+        if params.is_empty() {
+            return None;
+        }
+        let at = Type::ClassObject(
+            r,
+            (class.type_params.iter())
+                .map(|p| Type::Param(p.id))
+                .collect(),
+        );
+        let (outs, bounds, lowers) = self.instantiated_signature(&at, m, None)?;
+        let n = outs.len();
+        let mut found = None;
+        let mut report = |p: &str, pol: i8| {
+            if found.is_none() {
+                found = Some((p.to_string(), pol));
+            }
+        };
+        for (i, t) in outs.iter().enumerate() {
+            let pol = if i + 1 == n { 1 } else { -1 };
+            self.world.variance_walk(t, pol, &params, &mut report);
+        }
+        for t in &bounds {
+            self.world.variance_walk(t, -1, &params, &mut report);
+        }
+        for t in &lowers {
+            self.world.variance_walk(t, 1, &params, &mut report);
+        }
+        found
+    }
+
     /// A class-side method's signature at its receiver `recv`, a class
     /// object (its arguments and `Self` substituted, with the call's own
     /// type arguments `targs`): its parameters', block's and result's
-    /// types, then its type parameters' bounds. `None` where `method` is
-    /// not found again on `recv`.
+    /// types (the result last), then its type parameters' bounds, then
+    /// their lower bounds. `None` where `method` is not found again on
+    /// `recv`.
+    #[allow(clippy::type_complexity)]
     fn instantiated_signature(
         &self,
         recv: &Type,
         method: MethodId,
         targs: Option<&[(TypeParamId, Type)]>,
-    ) -> Option<(Vec<Type>, Vec<Type>)> {
+    ) -> Option<(Vec<Type>, Vec<Type>, Vec<Type>)> {
         let Type::ClassObject(rid, rargs) = recv else {
             return None;
         };
@@ -18983,7 +19180,11 @@ impl Checker {
             .flat_map(|tp| tp.bounds.iter().cloned())
             .map(|t| t.subst(&subst))
             .collect();
-        Some((outs, bounds))
+        let lowers: Vec<Type> = (m.type_params.iter())
+            .filter_map(|tp| tp.lower.clone())
+            .map(|t| t.subst(&subst))
+            .collect();
+        Some((outs, bounds, lowers))
     }
 
     fn instantiation_exits(
@@ -19022,7 +19223,7 @@ impl Checker {
         // not carry an undecided argument out either.)
         // (By the resolved method's own name: a `!` call, `k.at!(x)`, is
         // `k = k.at(x)`.)
-        let Some((outs, bounds)) = self.instantiated_signature(recv, method, targs) else {
+        let Some((outs, bounds, _)) = self.instantiated_signature(recv, method, targs) else {
             debug_assert!(
                 false,
                 "a resolved class method not found again on its receiver"
@@ -22565,7 +22766,7 @@ impl Checker {
                         // #1955, in every trial, as a call in a block is.)
                         for (member, k, _) in &each {
                             let vars = self.class_object_vars_of(member, name);
-                            if !vars.is_empty() {
+                            if self.checks_class_side(member, name, &vars) {
                                 let member = self.resolve(member);
                                 if report {
                                     self.check_class_object_instantiation(
@@ -23357,16 +23558,14 @@ impl Checker {
                 .unwrap_or(first);
             // (A class object's parameter read as its bound, as a call's
             // table reads it, #1691's review.)
-            table.push((self.world.class_object_reading(m).or(m), found.0));
+            // (`Type[K]` kept as written: `class_object_reading`.)
+            table.push((self.table_reading(m), found.0));
             substs.push(found);
         }
         // (One method for every member: that one.)
-        let class_objects = members.iter().all(|m| {
-            matches!(
-                self.world.class_object_reading(m).or(m),
-                Type::ClassObject(..)
-            )
-        });
+        let class_objects = members
+            .iter()
+            .all(|m| matches!(self.table_reading(m), Type::ClassObject(..)));
         let (base, table) = if table.iter().all(|(_, k)| *k == table[0].1) {
             (table[0].1, None)
         } else if class_objects {
