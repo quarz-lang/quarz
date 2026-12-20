@@ -1,0 +1,129 @@
+# #1247 (A): a callee that yields an array's element, copied with its
+# literal block where a base class has a `deinitialize`. An element whose
+# type cannot be released observably (the checker's
+# `World::release_observable`: `Int`, `String`, `Array[Int]`, a `data`
+# type of such fields) does not keep the copy a call; a class-typed one
+# (`Array[Tmp]`) does. In every row the block reassigns the `var` field
+# holding the array (`reset`, on the caller's `self`), so the copy's
+# register holds the element's last reference, and then raises: the
+# element goes before the caller's handler, as a call releases it
+# (docs/03 §4). Each row is run beside its twin, a callee calling its
+# block by `blk.call` (never copied), and the two print the same.
+#
+# Copied: the `Array[Int]`, `String`, `Array[Array[Int]]` and `data`
+# rows. The `Array[Tmp]` row stays a call. The blocks capture no
+# variable: a captured variable's read keeps a copy a call (#1247 (b)).
+class Tmp
+  @name: String
+  def initialize(@name: String); end
+  def name -> String = @name
+  def deinitialize -> Void
+    puts "  deinit #{@name}"
+  end
+end
+
+data Pt = (x: Int, y: Int)
+
+class E
+  def ints(xs: Array[Int], &blk: (Int) -> Int) -> Int = yield(xs[0]) + 1
+  def ints_call(xs: Array[Int], &blk: (Int) -> Int) -> Int = blk.call(xs[0]) + 1
+  def strs(xs: Array[String], &blk: (String) -> Int) -> Int = yield(xs[0]) + 1
+  def strs_call(xs: Array[String], &blk: (String) -> Int) -> Int = blk.call(xs[0]) + 1
+  def rows(xs: Array[Array[Int]], &blk: (Array[Int]) -> Int) -> Int = yield(xs[0]) + 1
+  def rows_call(xs: Array[Array[Int]], &blk: (Array[Int]) -> Int) -> Int = blk.call(xs[0]) + 1
+  def pts(xs: Array[Pt], &blk: (Pt) -> Int) -> Int = yield(xs[0]) + 1
+  def pts_call(xs: Array[Pt], &blk: (Pt) -> Int) -> Int = blk.call(xs[0]) + 1
+  def tmps(xs: Array[Tmp], &blk: (Tmp) -> Int) -> Int = yield(xs[0]) + 1
+  def tmps_call(xs: Array[Tmp], &blk: (Tmp) -> Int) -> Int = blk.call(xs[0]) + 1
+end
+
+class Holder
+  var @ints: Array[Int]
+  var @strs: Array[String]
+  var @rows: Array[Array[Int]]
+  var @pts: Array[Pt]
+  var @tmps: Array[Tmp]
+  @e: E
+  def initialize
+    @ints = [7]
+    @strs = ["s#{@ints[0]}"]
+    @rows = [[1, 2]]
+    @pts = [Pt.new(x: 1, y: 2)]
+    @tmps = [Tmp.new("element")]
+    @e = E.new
+  end
+  def reset(k: Int) -> Int
+    if k == 0
+      @ints = []
+    elsif k == 1
+      @strs = []
+    elsif k == 2
+      @rows = []
+    elsif k == 3
+      @pts = []
+    else
+      @tmps = []
+    end
+    puts "  reset"
+    0
+  end
+  def fill -> Void
+    @ints = [7]
+    @strs = ["s7"]
+    @rows = [[1, 2]]
+    @pts = [Pt.new(x: 1, y: 2)]
+    @tmps = [Tmp.new("element")] if @tmps.empty?
+  end
+  def ints -> Int = @e.ints(@ints) { |x| reset(0) + (x > 0 ? raise(ArgumentError, "x") : x) }
+  def ints_ok -> Int = @e.ints(@ints) { |x| reset(0) + (x > 100 ? raise(ArgumentError, "x") : x) }
+  def ints_call -> Int = @e.ints_call(@ints) { |x| reset(0) + (x > 0 ? raise(ArgumentError, "x") : x) }
+  def ints_ok_call -> Int = @e.ints_call(@ints) { |x| reset(0) + (x > 100 ? raise(ArgumentError, "x") : x) }
+  def strs -> Int = @e.strs(@strs) { |x| reset(1) + (x.size > 0 ? raise(ArgumentError, "x") : x.size) }
+  def strs_call -> Int = @e.strs_call(@strs) { |x| reset(1) + (x.size > 0 ? raise(ArgumentError, "x") : x.size) }
+  def rows -> Int = @e.rows(@rows) { |x| reset(2) + (x.size > 0 ? raise(ArgumentError, "x") : x.size) }
+  def rows_call -> Int = @e.rows_call(@rows) { |x| reset(2) + (x.size > 0 ? raise(ArgumentError, "x") : x.size) }
+  def pts -> Int = @e.pts(@pts) { |x| reset(3) + (x.y > 0 ? raise(ArgumentError, "x") : x.y) }
+  def pts_call -> Int = @e.pts_call(@pts) { |x| reset(3) + (x.y > 0 ? raise(ArgumentError, "x") : x.y) }
+  def tmps -> Int = @e.tmps(@tmps) { |x| reset(4) + (x.name.size > 0 ? raise(ArgumentError, "x") : x.name.size) }
+  def tmps_ok -> Int = @e.tmps(@tmps) { |x| reset(4) + (x.name.size > 100 ? raise(ArgumentError, "x") : x.name.size) }
+  def tmps_call -> Int = @e.tmps_call(@tmps) { |x| reset(4) + (x.name.size > 0 ? raise(ArgumentError, "x") : x.name.size) }
+  def tmps_ok_call -> Int = @e.tmps_call(@tmps) { |x| reset(4) + (x.name.size > 100 ? raise(ArgumentError, "x") : x.name.size) }
+end
+
+def row(title: String, &blk: () -> Void) -> Void
+  puts title
+  begin
+    blk.call
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+h = Holder.new
+row("Array[Int] element") { p h.ints }
+h.fill
+row("Array[Int] element (call)") { p h.ints_call }
+h.fill
+row("String element") { p h.strs }
+h.fill
+row("String element (call)") { p h.strs_call }
+h.fill
+row("Array[Array[Int]] element") { p h.rows }
+h.fill
+row("Array[Array[Int]] element (call)") { p h.rows_call }
+h.fill
+row("data element") { p h.pts }
+h.fill
+row("data element (call)") { p h.pts_call }
+h.fill
+row("Array[Tmp] element") { p h.tmps }
+h.fill
+row("Array[Tmp] element (call)") { p h.tmps_call }
+h.fill
+row("Array[Int] element, no raise") { p h.ints_ok }
+h.fill
+row("Array[Int] element, no raise (call)") { p h.ints_ok_call }
+h.fill
+row("Array[Tmp] element, no raise") { p h.tmps_ok }
+h.fill
+row("Array[Tmp] element, no raise (call)") { p h.tmps_ok_call }

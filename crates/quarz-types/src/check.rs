@@ -388,6 +388,12 @@ pub struct Output {
     /// Statements whose value is not used and may be released observably
     /// (`Res.new(..)` on its own): released at the end of the statement.
     pub released_stmts: rustc_hash::FxHashSet<NodeId>,
+    /// Calls of `Array#[]` whose element's type cannot be released
+    /// observably (`World::release_observable` false on every check of
+    /// the node, no inference variable left): the inliner need not
+    /// release such an element in order (#1247 (A)).
+    #[serde(default)]
+    pub plain_reads: rustc_hash::FxHashSet<NodeId>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -1762,6 +1768,13 @@ pub struct Checker {
     /// `finish_frame_types`: those whose release may be observed go to
     /// `Output::released_stmts`.
     temp_stmts: Vec<NodeId>,
+    /// Calls of `Array#[]` since the last `finish_frame_types`: those
+    /// whose element's release cannot be observed go to
+    /// `Output::plain_reads`.
+    elem_reads: Vec<NodeId>,
+    /// The `Array#[]` calls some check found not plain: never in
+    /// `Output::plain_reads`, whatever a later check says.
+    not_plain_reads: HashSet<NodeId>,
     /// The REPL's top-level environment, kept across inputs.
     repl_env: Option<Env>,
     /// Methods currently being checked (to detect inference cycles).
@@ -2050,6 +2063,8 @@ impl Checker {
             frame_vars: Vec::new(),
             breaking_blocks: HashMap::default(),
             temp_stmts: Vec::new(),
+            elem_reads: Vec::new(),
+            not_plain_reads: HashSet::default(),
             repl_env: None,
             in_progress: Vec::new(),
             consts_with_errors: Vec::new(),
@@ -3728,6 +3743,7 @@ impl Checker {
             let saved_touched = std::mem::take(&mut self.touched);
             let saved_frame_vars = std::mem::take(&mut self.frame_vars);
             let saved_temp_stmts = std::mem::take(&mut self.temp_stmts);
+            let saved_elem_reads = std::mem::take(&mut self.elem_reads);
             let saved_active = std::mem::take(self.world.active_extensions.get_mut());
             // (Definite assignment, #1560: a default runs before
             // `initialize`, after the defaults before it, the inherited
@@ -3799,6 +3815,7 @@ impl Checker {
             self.touched = saved_touched;
             self.frame_vars = saved_frame_vars;
             self.temp_stmts = saved_temp_stmts;
+            self.elem_reads = saved_elem_reads;
             *self.world.active_extensions.get_mut() = saved_active;
         }
     }
@@ -4834,6 +4851,7 @@ impl Checker {
         let saved_touched = std::mem::take(&mut self.touched);
         let saved_frame_vars = std::mem::take(&mut self.frame_vars);
         let saved_temp_stmts = std::mem::take(&mut self.temp_stmts);
+        let saved_elem_reads = std::mem::take(&mut self.elem_reads);
         self.scan_closures([&*stmt.expr], std::iter::empty());
         let active =
             self.world
@@ -4848,6 +4866,7 @@ impl Checker {
         self.touched = saved_touched;
         self.frame_vars = saved_frame_vars;
         self.temp_stmts = saved_temp_stmts;
+        self.elem_reads = saved_elem_reads;
         // (An `inherited` hook's statement calls the hook itself, never an
         // override the class declares, which runs for its subclasses: the
         // call is lowered as `super`'s, on the class's `self`, #421.)
@@ -5120,6 +5139,20 @@ impl Checker {
         self.env.frames[0].vars = root;
         for (owner, slot, t) in std::mem::take(&mut self.frame_vars) {
             self.note_lexical(owner, slot, &t);
+        }
+        for id in std::mem::take(&mut self.elem_reads) {
+            let plain = matches!(self.out.calls.get(&id), Some(CallTarget::Method { .. }))
+                && self.out.node_types.get(&id).is_some_and(|t| {
+                    let t = self.infer.resolve(t);
+                    !t.has_vars() && !self.world.release_observable(&t)
+                });
+            if plain && !self.not_plain_reads.contains(&id) {
+                self.out.plain_reads.insert(id);
+            } else {
+                // (A node checked again that says otherwise takes it back.)
+                self.not_plain_reads.insert(id);
+                self.out.plain_reads.remove(&id);
+            }
         }
         for id in std::mem::take(&mut self.temp_stmts) {
             if let Some(t) = self.out.node_types.get(&id) {
@@ -5439,6 +5472,7 @@ impl Checker {
         let saved_touched = std::mem::take(&mut self.touched);
         let saved_frame_vars = std::mem::take(&mut self.frame_vars);
         let saved_temp_stmts = std::mem::take(&mut self.temp_stmts);
+        let saved_elem_reads = std::mem::take(&mut self.elem_reads);
         let saved_active = std::mem::replace(self.world.active_extensions.get_mut(), active);
 
         // Closures in the body and in default values (which run in the
@@ -5642,6 +5676,7 @@ impl Checker {
         self.touched = saved_touched;
         self.frame_vars = saved_frame_vars;
         self.temp_stmts = saved_temp_stmts;
+        self.elem_reads = saved_elem_reads;
         *self.world.active_extensions.get_mut() = saved_active;
         self.world.self_bound = saved_bound;
         self.in_progress.pop();
@@ -5728,6 +5763,7 @@ impl Checker {
         let saved_touched = std::mem::take(&mut self.touched);
         let saved_frame_vars = std::mem::take(&mut self.frame_vars);
         let saved_temp_stmts = std::mem::take(&mut self.temp_stmts);
+        let saved_elem_reads = std::mem::take(&mut self.elem_reads);
         self.scan_closures([&*value], std::iter::empty());
         let active = self
             .world
@@ -5762,6 +5798,7 @@ impl Checker {
         self.touched = saved_touched;
         self.frame_vars = saved_frame_vars;
         self.temp_stmts = saved_temp_stmts;
+        self.elem_reads = saved_elem_reads;
         self.world.consts[cid as usize].ty = Some(t.clone());
         self.world.consts[cid as usize].checking = false;
         self.keep_lazy_body(body_mark);
@@ -20618,6 +20655,11 @@ impl Checker {
         self.out
             .calls
             .insert(expr.id, CallTarget::Method { method: m.id });
+        // (`xs[i]`: its element's type goes to `Output::plain_reads` at the
+        // frame's end, when releasing it cannot be observed.)
+        if m.is_native && m.owner == self.world.builtin.array && m.name == "[]" {
+            self.elem_reads.push(expr.id);
+        }
         self.refuse_std_private(m.id, expr.span);
         // (A private method on a `self` that is not the object's own,
         // naming a variant parameter against its variance, #1960: refused

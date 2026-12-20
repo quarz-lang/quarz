@@ -4973,6 +4973,7 @@ impl<B: Builder> Gen<'_, B> {
                 arr,
                 index: idx,
                 word,
+                ..
             } => {
                 // An Int index within range: the element from the vector
                 // (as the number it is for an `Array[Int]`/`Array[Float]`

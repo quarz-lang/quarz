@@ -269,6 +269,7 @@ pub(crate) fn unit_output(world: &World, out: &Output, base: u32, file: u32) -> 
             .copied()
             .collect(),
         released_stmts: set!(released_stmts),
+        plain_reads: set!(plain_reads),
     }
 }
 
@@ -402,4 +403,5 @@ pub(crate) fn merge_output(out: &mut Output, o: Output) {
     out.drain_sites.extend(o.drain_sites);
     out.lexical_slots.extend(o.lexical_slots);
     out.released_stmts.extend(o.released_stmts);
+    out.plain_reads.extend(o.plain_reads);
 }

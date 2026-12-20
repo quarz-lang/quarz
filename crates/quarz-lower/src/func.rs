@@ -4972,12 +4972,15 @@ impl<'a> FnBuilder<'a> {
                             },
                             _ => None,
                         };
+                        let plain = self.out.plain_reads.contains(&e.id)
+                            && !self.out.varied_types.contains(&e.id);
                         let dst = self.reg();
                         self.emit(Inst::ArrayIndex {
                             dst,
                             arr,
                             index: a.pos[0],
                             word,
+                            plain,
                         });
                         return dst;
                     }

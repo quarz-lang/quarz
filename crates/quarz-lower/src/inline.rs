@@ -414,6 +414,11 @@ fn may_raise_any(f: &Function) -> bool {
 ///   interpolation and symbols (scalars) is not;
 /// - the block parameter (`BlockParam`), the caller's block, released by
 ///   the caller as (α) has it for `self` and the arguments, is not;
+/// - an array's element of a type whose release cannot be observed
+///   (`ArrayIndex`'s `plain`: the checker's `World::release_observable`)
+///   is not, whoever holds its last reference: no release of such a
+///   value runs code (an `ArrayGet`'s, which the checker does not type
+///   here, is);
 /// - `ClearRegs` and `Release` write nil, and a `raise` never returns
 ///   (nothing is written to its `dst`): they add nothing to what the
 ///   register's other writers mark;
@@ -447,6 +452,11 @@ fn observable_regs(f: &Function, t: &Tables, args: bool, yields: bool) -> Vec<bo
                     dst,
                     kind: CallKind::Raise,
                     ..
+                } => (*dst, false),
+                // (An element the checker types as released unobservably,
+                // `Output::plain_reads`, #1247 (A).)
+                Inst::ArrayIndex {
+                    dst, plain: true, ..
                 } => (*dst, false),
                 Inst::SelfRef { dst }
                 | Inst::BlockParam { dst }
@@ -1680,11 +1690,13 @@ pub(crate) fn rewrite_with(
             arr,
             index,
             word,
+            plain,
         } => Inst::ArrayIndex {
             dst: r(dst),
             arr: r(arr),
             index: r(index),
             word: *word,
+            plain: *plain,
         },
         Inst::BytesIndex {
             dst,
