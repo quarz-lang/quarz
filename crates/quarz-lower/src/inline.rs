@@ -385,6 +385,8 @@ fn may_raise_any(f: &Function) -> bool {
 ///   value's last reference), a class object (the same), arithmetic
 ///   (`BinOp`: Int/Float only), comparisons, type tests, lengths,
 ///   interpolation and symbols (scalars) is not;
+/// - `ClearRegs` and `Release` write nil, adding nothing to what the
+///   register's other writers mark;
 /// - `Move`/`Take` takes its source's (to a fixpoint);
 /// - anything else is.
 fn observable_regs(f: &Function, t: &Tables) -> Vec<bool> {
@@ -446,6 +448,9 @@ fn observable_regs(f: &Function, t: &Tables) -> Vec<bool> {
                             fd.classes.is_empty() || fd.classes.iter().any(|c| obs(*c))
                         }),
                 ),
+                // They write nil, which adds no value to what the
+                // register's other writers mark (#1247).
+                Inst::ClearRegs { .. } | Inst::Release { .. } => continue,
                 other => {
                     for d in other.defs() {
                         out[d as usize] = true;
