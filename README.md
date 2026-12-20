@@ -36,6 +36,18 @@ total.map { |word, count| WordCount.new(word, count) }
 
 Parameters and results carry their types (`text: String`, `-> Hash[String, Int]`), `data` declares an immutable record, and `Task.scope`, `spawn` and `await` read the files concurrently.
 
+## Install
+
+Quarz 0.1.0 builds from source, and is tested on Linux x86-64 only. It needs Rust 1.96 or later, git and a C toolchain; `quarz build` also needs clang 15 or later, and `quarz run` works without it. With [mise](https://mise.jdx.dev) and the [asdf-quarz](https://github.com/quarz-lang/asdf-quarz) plugin:
+
+```sh
+mise plugin add quarz https://github.com/quarz-lang/asdf-quarz
+mise use -g quarz@0.1.0
+quarz --version
+```
+
+Or from a checkout: `git clone --branch v0.1.0 https://github.com/quarz-lang/quarz.git`, `cd quarz`, then `cargo build --release` (see [Status](#status)). [quarz.dev/install](https://quarz.dev/install/) has the details.
+
 ## Design documents
 
 For a short introduction to the language, see the [guide at quarz.dev](https://quarz.dev/guide/); the standard library's API reference is at [api.quarz.dev](https://api.quarz.dev/).
