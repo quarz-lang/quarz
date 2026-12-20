@@ -1786,6 +1786,10 @@ pub struct Checker {
     /// The receiver level (`Env::receivers`) whose outer `self` that call
     /// is re-checked on, with `in_outer_self` (#1960).
     outer_level: Option<usize>,
+    /// A `super`'s `self`, the method's own that it runs on, outside the
+    /// blocks with a receiver around it (`check_super`), by the `super`
+    /// expression: what `finish_call` reads for #1960's rule.
+    super_selves: HashMap<NodeId, Type>,
     /// The call being re-checked so (noted once, `note_self_use`).
     outer_recheck: Option<NodeId>,
     /// While checking a call with a block on a union receiver, once per
@@ -2052,6 +2056,7 @@ impl Checker {
             defaults_with_errors: Vec::new(),
             in_outer_self: None,
             outer_level: None,
+            super_selves: HashMap::default(),
             outer_recheck: None,
             self_uses: Vec::new(),
             union_block_calls: 0,
@@ -20617,7 +20622,23 @@ impl Checker {
         // (A private method on a `self` that is not the object's own,
         // naming a variant parameter against its variance, #1960: refused
         // once chosen, so that no call takes another overload instead.)
-        if m.visibility == Visibility::Private
+        if let Some(recv) = self.super_selves.get(&expr.id).cloned() {
+            // (A `super` runs on the method's own `self`, whatever blocks
+            // with a receiver are around it: the object's own but in an
+            // extension's method or a lifted block not its own, #1967's
+            // second round, decided (a).)
+            if m.visibility == Visibility::Private && !m.singleton {
+                let in_extension =
+                    (self.env.method).is_some_and(|k| self.world.method(k).extension.is_some());
+                let own =
+                    !in_extension && (self.env.lifted_frame.is_none() || self.lifted_self_is_own());
+                if !own {
+                    if let Some(why) = self.private_variance_refusal(&recv, m.id) {
+                        self.refuse_table(expr.id, why, expr.span);
+                    }
+                }
+            }
+        } else if m.visibility == Visibility::Private
             && !m.singleton
             && (call.recv.as_ref()).is_none_or(|r| matches!(r.kind, ExprKind::SelfRef))
         {
@@ -26170,6 +26191,7 @@ impl Checker {
             Some(k) => self.env.receivers[k].outer_self.clone(),
             None => self.env.self_type.clone(),
         };
+        self.super_selves.insert(expr.id, self_ty.clone());
         // An extension is not active in its own body unless `using`-ed
         // there: its method is listed (as the group to pass) only while it
         // is, last among the extensions in scope.

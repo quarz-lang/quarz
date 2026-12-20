@@ -4888,7 +4888,10 @@ fn a_class_method_against_its_variance_is_refused_on_a_class_value_1957() {
 /// another class's `Meta::ClassDef` (its `Self` only bounded), with a
 /// fall-through, a block on `self`, a lambda and `self.:m` in it; the
 /// private overload chosen over a public one (refused, not switched); a
-/// generic enum (#1965). Each is accepted on main 8c904aad. The accepted cells run in
+/// generic enum (#1965); `super` in an extension's method, plain, in a
+/// block, in a block on `self`, in a lambda (it runs on the method's own
+/// `self`, which is not the object's own there: #1967's second round,
+/// decided (a)). Each is accepted on main 8c904aad. The accepted cells run in
 /// `fixtures/private_variance_1960.qz`.
 #[test]
 fn a_private_method_against_its_variance_is_refused_on_a_self_not_the_objects_own_1960() {
@@ -4972,6 +4975,14 @@ fn a_private_method_against_its_variance_is_refused_on_a_self_not_the_objects_ow
         ("enum Opt[out T]\n  variant Some(v: T)\n  variant None\n  private def chk(x: T) -> Int = 1\nend\ndef o -> Opt[Object] = Opt::Some.new(1)\nx = o.instance_exec { chk(\"s\") }\n", "test:44:23", "cannot call private `chk` on `self` here: `self` is a `Opt[Object]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `chk`, against its variance in Opt; call it from Opt's own methods"),
         // (a generic enum's extension (S_fr5, #1965))
         ("enum Opt[out T]\n  variant Some(v: T)\n  variant None\n  private def chk(x: T) -> Int = 1\nend\nextension Opt[T]\n  def ext(v: T) -> Int = chk(v)\nend\n", "test:44:26", "cannot call private `chk` on `self` here: `self` is a `Opt[T]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `chk`, against its variance in Opt; call it from Opt's own methods"),
+        // (`super` in an extension (T_ext_super_plain, N_ext_super))
+        ("extension C[T]\n  def chk(v: T) -> Int = super(v)\nend\n", "test:39:26", "cannot call private `chk` on `self` here: `self` is a `C[T]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `chk`, against its variance in C; call it from C's own methods"),
+        // (`super` in a block in an extension (T_ext_super_blk))
+        ("extension C[T]\n  def chk(v: T) -> Int = 1.instance_exec { super(v) }\nend\n", "test:39:44", "cannot call private `chk` on `self` here: `self` is a `C[T]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `chk`, against its variance in C; call it from C's own methods"),
+        // (`super` in a block on `self` in an extension (T_ext_super_selfblk))
+        ("extension C[T]\n  def chk(v: T) -> Int = self.instance_exec { super(v) }\nend\n", "test:39:47", "cannot call private `chk` on `self` here: `self` is a `C[T]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `chk`, against its variance in C; call it from C's own methods"),
+        // (`super` in a lambda in an extension (N_ext_super_lam))
+        ("extension C[T]\n  def chk(v: T) -> Int\n    f = -> { super(v) }\n    f.call\n  end\nend\n", "test:40:14", "cannot call private `chk` on `self` here: `self` is a `C[T]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `chk`, against its variance in C; call it from C's own methods"),
     ] {
         let out = common::diagnostics(&format!("{pre}{cell}"));
         let want = format!("{at}: error: {want}");

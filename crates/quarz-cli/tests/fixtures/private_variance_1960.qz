@@ -17,6 +17,9 @@
 #   method with no parameter against its variance;
 # - (a block lifted by the class's own `static def`: static.rs's
 #   `a_lifted_block_calls_a_private_method_on_its_own_self_only_1960`);
+# - `super` in a block with a receiver on another object of the class
+#   (`o.instance_exec { super(v) }`), and through a chain `C` -> `CI` ->
+#   `EI` with `super` in `EI`'s block: it runs on the method's own `self`;
 # - `super` in a block with a receiver in an override of the private
 #   method: it calls the parent's on the method's own object.
 class C[out T]
@@ -35,6 +38,16 @@ class C[out T]
 end
 class CI < C[Int]
   private override def chk(v: Int) -> Int = v * 2
+end
+class EI < CI
+  private override def chk(v: Int) -> Int = 1.instance_exec { super(v) } + 100
+end
+class D3[out U] < C[U]
+  def initialize(@x: U, @o: C[Object]); super(@x); end
+  private override def chk(v: U) -> Int
+    o = @o
+    o.instance_exec { super(v) } + 40
+  end
 end
 class D1[out U] < C[U]
   private override def chk(v: U) -> Int = 1.instance_exec { super(v) } + 20
@@ -73,3 +86,5 @@ p ci.instance_exec { get }
 p ci.ext_ok
 p D1[Int].new(1).own
 p D2[Int].new(1).own
+p EI.new(3).own
+p D3[Int].new(1, C[Object].new("a")).own
