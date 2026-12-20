@@ -8,9 +8,12 @@
 # - a parameter where its variance allows it (`out` in a result, `in` in
 #   a parameter);
 # - the class written (`C[Object]`, `CI`, `C`), and `self` in a class
-#   method;
+#   method, also reached by a call falling through to it from a block
+#   with another receiver;
 # - a class with no variant parameter: one below `C[Int]` (its
 #   subclasses cannot fix `T` again), and an invariant class;
+# - a class no class inherits from (`Set`, `Array`: `World::has_no_subclass`),
+#   whose class object is its own value;
 # - `new` in a block with a receiver, as before #1957: it builds the
 #   static class (#335, #337).
 # The refused cells (each axis) are in tests/diagnostics.rs,
@@ -23,6 +26,7 @@ class C[out T]
   def mv -> T = @x
   def self.make(v: T) -> C[T] = new(v)
   def self.twice(v: T) -> C[T] = make(v)
+  def self.via(v: T) -> C[T] = 1.instance_exec { make(v) }
   def self.none -> T? = nil
   def self.lbl -> String = "C"
 end
@@ -63,3 +67,9 @@ puts g(false, C[Object], CI)
 puts g2(CI)
 puts g3(CI)
 puts t.instance_exec { new(8) }.class.name
+puts CI.via(9).mv
+ks = [Set[Int], Set[Int]]
+puts ks[0].build { |b| b << 1 }.size
+k = Array[Int]
+p k.build { |b| b << 1 }
+puts ks[0][1, 2].size

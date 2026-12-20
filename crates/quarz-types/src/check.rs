@@ -14363,7 +14363,13 @@ impl Checker {
         self.out.calls.remove(&expr.id);
         // (`self.w += 1` may call a private writer, as `self.w = v`.)
         let implicit_self = matches!(recv.kind, ExprKind::SelfRef);
+        // (The writer, a call on the receiver as the reader is: its class
+        // members checked after it, #1535, #1957.)
+        let members = self.class_object_members(rt, setter);
+        let reported = self.diagnostics.len();
         self.check_call_on(expr, &call, rt, implicit_self, None);
+        let written = self.receiver_written(Some(recv));
+        self.check_receiver_members(expr, setter, &members, reported, written);
         self.op_values = saved;
         // In a block checked once per type, as a call's (`check_call`).
         self.note_block_call(expr.id, rt, expr.span);
@@ -16381,10 +16387,14 @@ impl Checker {
                                 && !self.refused_since(expr.id, reported)
                             {
                                 let members = [(outer.clone(), vars.clone())];
-                                // (Inside a block with a receiver: never
-                                // the class written, `Env::in_receiver_block`.)
+                                // (The `self` it falls through to is the
+                                // class written where no block with a
+                                // receiver encloses it: a class method's
+                                // own, #1962's review; else never,
+                                // `Env::in_receiver_block`.)
+                                let written = !self.env.receivers[k].outer_in_receiver_block;
                                 self.check_receiver_members(
-                                    expr, &call.name, &members, reported, false,
+                                    expr, &call.name, &members, reported, written,
                                 );
                             }
                             return t;
@@ -18764,11 +18774,19 @@ impl Checker {
     /// Whether a member `m` of a receiver (resolved or not), with its
     /// inference variables `vars` (`class_object_vars_of`), is checked as
     /// a class object for a method `name`: with variables (#1535), or read
-    /// as a class with a variant parameter (#1957, decided 2026-12-20),
-    /// `new` aside (refused on a class value by its own arm).
+    /// as a class with a variant parameter (#1957, decided 2026-12-20).
+    /// `new` is the built-in construction's (refused on a class value by
+    /// its own arm) unless a class method declares it (`def self.new`),
+    /// which is checked as any member (#1962's review).
     fn checks_class_side(&self, m: &Type, name: &str, vars: &[InferVar]) -> bool {
+        let m = self.resolve(m);
+        let declared_new = || {
+            (self.world.lookup_methods(&m, "new").iter())
+                .any(|(k, _)| self.world.method(*k).singleton)
+        };
         !vars.is_empty()
-            || (name != "new" && self.variant_receiver(&self.resolve(m)) != VariantReceiver::None)
+            || ((name != "new" || declared_new())
+                && self.variant_receiver(&m) != VariantReceiver::None)
     }
 
     /// The class a receiver `t` (resolved) is a class object of, as
@@ -18778,8 +18796,12 @@ impl Checker {
     /// the reading is (`Type[K]` with several class bounds) and a bound's
     /// class has one.
     fn variant_receiver(&self, t: &Type) -> VariantReceiver {
+        // (A class no class inherits from, `World::has_no_subclass`, is
+        // its own value: nothing fixed the parameter, #1962's review.)
         let variant = |c: ClassId| {
-            (self.world.class(c).type_params.iter()).any(|p| p.variance != Variance::Invariant)
+            !self.world.has_no_subclass(c)
+                && (self.world.class(c).type_params.iter())
+                    .any(|p| p.variance != Variance::Invariant)
         };
         let read = match t {
             Type::ClassObject(..) => ClassObjectReading::As(t.clone()),
@@ -19038,11 +19060,9 @@ impl Checker {
         let Some(m) = method else {
             return false;
         };
-        if self.refuse_variant_member(at, span, recv, m) {
-            return true;
-        }
+        // (#1955's first, for a receiver with variables: its message.)
         let (Type::ClassObject(rid, _), false) = (recv, vars.is_empty()) else {
-            return false;
+            return self.refuse_variant_member(at, span, recv, m);
         };
         let names_them =
             self.instantiated_signature(recv, m, targs)
@@ -19056,7 +19076,7 @@ impl Checker {
                     })
                 });
         if !names_them {
-            return false;
+            return self.refuse_variant_member(at, span, recv, m);
         }
         let class = self.world.class(*rid).name.clone();
         let mname = self.world.method(m).name.clone();
