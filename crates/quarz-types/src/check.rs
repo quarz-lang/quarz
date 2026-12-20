@@ -19164,15 +19164,45 @@ impl Checker {
         if in_extension {
             return false;
         }
+        // (In a block lifted to a generated method, the method's own
+        // `self` is a `Self` only bounded, docs/14 §5: its own where
+        // `lifted_self_is_own`.)
+        let lifted_own = self.env.lifted_frame.is_none() || self.lifted_self_is_own();
         if *recv == Type::Param(SELF_PARAM) {
-            return true;
+            return lifted_own;
         }
-        match self.outer_level {
+        let own = match self.outer_level {
             Some(k) if self.in_outer_self == Some(expr.id) => {
                 self.object_level() == Some(k)
                     || self.env.receivers[k].outer_self == Type::Param(SELF_PARAM)
             }
             _ => self.own_self(),
+        };
+        own && lifted_own
+    }
+
+    /// Whether the `self` of the innermost lifted block (`World::self_bound`)
+    /// has its class's exact arguments: the block is given to its `static
+    /// def`'s own `Meta::ClassDef` (not another class's, `lifted_foreign`),
+    /// and bounded by that `static def`'s own class at its own parameters
+    /// (`static def self.gen` of `C[T]`, generating into `C` or a subclass
+    /// that reads `T` as it fixed it). A module's macro's (`Macros[K <:
+    /// C[Object]]`) is bounded by a parameter, and is not (#1960's review).
+    fn lifted_self_is_own(&self) -> bool {
+        if self.env.lifted_foreign {
+            return false;
+        }
+        let Some(owner) = self.env.method.map(|m| self.world.method(m).owner) else {
+            return false;
+        };
+        match &self.world.self_bound {
+            Some(Type::Class(c, args)) => {
+                *c == owner
+                    && (self.world.class(owner).type_params.iter())
+                        .map(|p| Type::Param(p.id))
+                        .eq(args.iter().cloned())
+            }
+            _ => false,
         }
     }
 
@@ -19190,9 +19220,18 @@ impl Checker {
             // (A `Self` is the object's own but in an extension, where it
             // is the extension's target as the extension names it.)
             Type::Param(SELF_PARAM) => {
-                let ext = (self.env.method).and_then(|m| self.world.method(m).extension)?;
-                let e = &self.world.extensions[ext as usize];
-                Type::Class(e.target, e.target_args.clone())
+                match (self.env.method).and_then(|m| self.world.method(m).extension) {
+                    Some(ext) => {
+                        let e = &self.world.extensions[ext as usize];
+                        Type::Class(e.target, e.target_args.clone())
+                    }
+                    // (A lifted block's: its bound, a class or a
+                    // parameter, read as a `K` is.)
+                    None if self.env.lifted_frame.is_some() => {
+                        self.resolve(self.world.self_bound.as_ref()?)
+                    }
+                    None => return None,
+                }
             }
             t => t,
         };
@@ -19829,17 +19868,6 @@ impl Checker {
             if m.visibility == Visibility::Private && !implicit_self && !is_init {
                 failures.push(format!("`{}` is private", m.name));
                 continue;
-            }
-            // (On a `self` that is not the object's own, a private method
-            // naming a variant parameter against its variance, #1960.)
-            if m.visibility == Visibility::Private
-                && !is_init
-                && !self.private_self_is_own(expr, recv_ty)
-            {
-                if let Some(why) = self.private_variance_refusal(recv_ty, *mid) {
-                    failures.push(why);
-                    continue;
-                }
             }
             if m.visibility == Visibility::Protected
                 && !implicit_self
@@ -20586,6 +20614,25 @@ impl Checker {
             .calls
             .insert(expr.id, CallTarget::Method { method: m.id });
         self.refuse_std_private(m.id, expr.span);
+        // (A private method on a `self` that is not the object's own,
+        // naming a variant parameter against its variance, #1960: refused
+        // once chosen, so that no call takes another overload instead.)
+        if m.visibility == Visibility::Private
+            && !m.singleton
+            && (call.recv.as_ref()).is_none_or(|r| matches!(r.kind, ExprKind::SelfRef))
+        {
+            let recv = match self.outer_level {
+                Some(k) if self.in_outer_self == Some(expr.id) => {
+                    self.env.receivers[k].outer_self.clone()
+                }
+                _ => self.env.self_type.clone(),
+            };
+            if !self.private_self_is_own(expr, &recv) {
+                if let Some(why) = self.private_variance_refusal(&recv, m.id) {
+                    self.refuse_table(expr.id, why, expr.span);
+                }
+            }
+        }
         // A handle's `get`/`set`/`bind` is lowered in place where the
         // handle is baked (docs/14 §5): its receiver is a variable of the
         // `static def` that a block given to `def_method` captures.

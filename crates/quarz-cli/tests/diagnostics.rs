@@ -4883,8 +4883,12 @@ fn a_class_method_against_its_variance_is_refused_on_a_class_value_1957() {
 /// a nested block in the block, a block on another object in the class's
 /// own method, an extension's method, its `self.m`, `self.:m`, a block on
 /// `self` in it, a fall-through to it), and the class written as the
-/// receiver (`C[Object].new(...)`, refused as #1962's F3, #1964). Each is
-/// accepted on main 8c904aad. The accepted cells run in
+/// receiver (`C[Object].new(...)`, refused as #1962's F3, #1964); a
+/// block lifted to a generated method by a module's macro, or given to
+/// another class's `Meta::ClassDef` (its `Self` only bounded), with a
+/// fall-through, a block on `self`, a lambda and `self.:m` in it; the
+/// private overload chosen over a public one (refused, not switched); a
+/// generic enum (#1965). Each is accepted on main 8c904aad. The accepted cells run in
 /// `fixtures/private_variance_1960.qz`.
 #[test]
 fn a_private_method_against_its_variance_is_refused_on_a_self_not_the_objects_own_1960() {
@@ -4948,6 +4952,26 @@ fn a_private_method_against_its_variance_is_refused_on_a_self_not_the_objects_ow
         ("extension C[T]\n  def ext(v: T) -> Int = [1].instance_exec { chk(v) }\nend\n", "test:39:46", "cannot call private `chk` on `self` here: `self` is a `C[T]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `chk`, against its variance in C; call it from C's own methods"),
         // (p16 consequence)
         ("x = C[Object].new(\"a\").instance_exec { chk(3) }\n", "test:38:40", "cannot call private `chk` on `self` here: `self` is a `C[Object]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `chk`, against its variance in C; call it from C's own methods"),
+        // (a module macro's lifted block (L1))
+        ("module Mac[K <: C[Object]]\n  static def self.gen -> Void\n    def_method(:foo) { chk(\"s\") }\n  end\nend\n", "test:40:24", "cannot call private `chk` on `self` here: `self` is a `K` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `chk`, against its variance in C; call it from C's own methods"),
+        // (a lifted block on another ClassDef (L2))
+        ("class H[out T]\n  def initialize(@x: T); end\n  private def chk(v: T) -> Int = 0\n  static def self.gen2[K <: H[Object]](d: Meta::ClassDef[K]) -> Void\n    d.def_method(:bar) { chk(\"s\") }\n  end\nend\n", "test:42:26", "cannot call private `chk` on `self` here: `self` is a `K` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `chk`, against its variance in H; call it from H's own methods"),
+        // (self.: in a lifted block (L5))
+        ("module Mac[K <: C[Object]]\n  static def self.gen -> Void\n    def_method(:baz) { self.:chk.call(\"s\") }\n  end\nend\n", "test:40:24", "cannot call private `chk` on `self` here: `self` is a `K` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `chk`, against its variance in C; call it from C's own methods (in `.:chk`)"),
+        // (a fall-through in a lifted block (S_macro3))
+        ("module Mac[K <: C[Object]]\n  static def self.gen -> Void\n    def_method(:bad1) { 1.instance_exec { chk(\"s\") } }\n  end\nend\n", "test:40:43", "cannot call private `chk` on `self` here: `self` is a `K` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `chk`, against its variance in C; call it from C's own methods"),
+        // (a block on self in a lifted block (S_macro3_3))
+        ("module Mac[K <: C[Object]]\n  static def self.gen -> Void\n    def_method(:bad3) { self.instance_exec { chk(\"s\") } }\n  end\nend\n", "test:40:46", "cannot call private `chk` on `self` here: `self` is a `K` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `chk`, against its variance in C; call it from C's own methods"),
+        // (a lambda in a lifted block (S_macro3_4))
+        ("module Mac[K <: C[Object]]\n  static def self.gen -> Void\n    def_method(:bad4) { f = -> { chk(\"s\") }; f.call }\n  end\nend\n", "test:40:34", "cannot call private `chk` on `self` here: `self` is a `K` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `chk`, against its variance in C; call it from C's own methods"),
+        // (a module method from a macro (S_macro5))
+        ("module Mac[K <: E[Object]]\n  static def self.gen -> Void\n    def_method(:bad) { mchk(\"s\") }\n  end\nend\n", "test:40:24", "cannot call private `mchk` on `self` here: `self` is a `K` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `mchk`, against its variance in E; call it from E's own methods"),
+        // (the private overload chosen (S_ovl3))
+        ("class V[out T]\n  def initialize(@x: T); end\n  private def ov(v: T) -> Int = 0\n  def ov(v: Object) -> Int = 5\nend\nx = V[String].new(\"a\").instance_exec { ov(\"s\") }\n", "test:43:40", "cannot call private `ov` on `self` here: `self` is a `V[String]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `ov`, against its variance in V; call it from V's own methods"),
+        // (a generic enum (S_fr4, #1965))
+        ("enum Opt[out T]\n  variant Some(v: T)\n  variant None\n  private def chk(x: T) -> Int = 1\nend\ndef o -> Opt[Object] = Opt::Some.new(1)\nx = o.instance_exec { chk(\"s\") }\n", "test:44:23", "cannot call private `chk` on `self` here: `self` is a `Opt[Object]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `chk`, against its variance in Opt; call it from Opt's own methods"),
+        // (a generic enum's extension (S_fr5, #1965))
+        ("enum Opt[out T]\n  variant Some(v: T)\n  variant None\n  private def chk(x: T) -> Int = 1\nend\nextension Opt[T]\n  def ext(v: T) -> Int = chk(v)\nend\n", "test:44:26", "cannot call private `chk` on `self` here: `self` is a `Opt[T]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `chk`, against its variance in Opt; call it from Opt's own methods"),
     ] {
         let out = common::diagnostics(&format!("{pre}{cell}"));
         let want = format!("{at}: error: {want}");
@@ -4956,6 +4980,15 @@ fn a_private_method_against_its_variance_is_refused_on_a_self_not_the_objects_ow
     // (The prelude alone is accepted.)
     let out = common::diagnostics(pre);
     assert!(out.is_empty(), "{out:?}");
+    // (A private overload beside a public one: as on main, the call is
+    // ambiguous; the refusal never makes it take the other one.)
+    let ovl = "class V[out T]\n  def initialize(@x: T); end\n  private def ov(v: T) -> Int = 0\n  def ov(v: Object) -> Int = 5\nend\nclass VI < V[Int]\nend\ndef vi -> V[Object] = VI.new(1)\nx = vi.instance_exec { ov(3) }\n";
+    let out = common::diagnostics(&format!("{pre}{ovl}"));
+    assert!(
+        out.iter()
+            .any(|d| d.contains("test:46:24: error: the call of `ov` is ambiguous")),
+        "{out:?}"
+    );
 }
 
 /// #1856 (decided 2026-12-15, option 1): a method of an extension with

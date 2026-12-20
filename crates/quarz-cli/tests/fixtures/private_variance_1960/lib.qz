@@ -1,0 +1,19 @@
+# The class of private_variance_1960.qz, in a file of its own: its
+# `static def` runs in the classes that file declares.
+class C[out T]
+  def initialize(@x: T); end
+  def get -> T = @x
+  private def chk(v: T) -> Int = 1
+  private def ok -> T = @x
+  private def low[U >: T](u: U) -> String = "low"
+  def own -> Int = chk(@x)
+  def own_blk -> Int = self.instance_exec { chk(get) + 1 }
+  def own_k -> Int
+    k = self
+    k.instance_exec { chk(get) + 2 }
+  end
+  def own_ft -> Int = [10].instance_exec { chk(get) + size }
+  static def self.gen -> Void
+    def_method(:foo) { chk(get) }
+  end
+end

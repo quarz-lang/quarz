@@ -14,23 +14,21 @@
 #   variance (a result `-> T`, a lower bound `[U >: T]`), on a widened value;
 # - a class with no variant parameter (`CI < C[Int]`), an invariant class;
 # - a public method in the block, and an extension's call of a private
-#   method with no parameter against its variance.
-class C[out T]
-  def initialize(@x: T); end
-  def get -> T = @x
-  private def chk(v: T) -> Int = 1
-  private def ok -> T = @x
-  private def low[U >: T](u: U) -> String = "low"
-  def own -> Int = chk(@x)
-  def own_blk -> Int = self.instance_exec { chk(get) + 1 }
-  def own_k -> Int
-    k = self
-    k.instance_exec { chk(get) + 2 }
-  end
-  def own_ft -> Int = [10].instance_exec { chk(get) + size }
-end
+#   method with no parameter against its variance;
+# - a block lifted to a generated method by the class's own `static def`
+#   (its `Self` bounded by `C[T]` at its own parameters), run in `CI`;
+# - `super` in a block with a receiver in an override of the private
+#   method: it calls the parent's on the method's own object.
+require_relative "private_variance_1960/lib"
 class CI < C[Int]
   private override def chk(v: Int) -> Int = v * 2
+  gen
+end
+class D1[out U] < C[U]
+  private override def chk(v: U) -> Int = 1.instance_exec { super(v) } + 20
+end
+class D2[out U] < C[U]
+  private override def chk(v: U) -> Int = self.instance_exec { super(v) } + 30
 end
 module M[out T]
   abstract def mget -> T
@@ -61,3 +59,6 @@ p CI.new(4).instance_exec { chk(5) }
 p G[Int].new.instance_exec { gchk(1) }
 p ci.instance_exec { get }
 p ci.ext_ok
+p CI.new(3).foo
+p D1[Int].new(1).own
+p D2[Int].new(1).own
