@@ -18788,10 +18788,15 @@ impl Checker {
     /// Whether a class method named `new` (`def self.new`) is found on
     /// `recv` (resolved): a member as any other, checked by #1535's loop
     /// (#1962's review, #1963). Elsewhere `new` is the built-in
-    /// construction, which its own arm refuses on a class value.
+    /// construction, which its own arm refuses on a class value. Not on a
+    /// class no class inherits from (`World::has_no_subclass`: `Array`,
+    /// `Hash`, `Set`, whose native `self.new` builds the class itself):
+    /// its class object is its own value, and `new` keeps its built-in
+    /// reading there, as before (#1962's second round).
     fn declares_class_side_new(&self, recv: &Type) -> bool {
-        (self.world.lookup_methods(recv, "new").iter())
-            .any(|(k, _)| self.world.method(*k).singleton)
+        !(self.reading_class(recv)).is_some_and(|c| self.world.has_no_subclass(c))
+            && (self.world.lookup_methods(recv, "new").iter())
+                .any(|(k, _)| self.world.method(*k).singleton)
     }
 
     /// The class a receiver `t` (resolved) is a class object of, as

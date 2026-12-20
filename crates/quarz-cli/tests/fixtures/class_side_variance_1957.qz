@@ -13,7 +13,8 @@
 # - a class with no variant parameter: one below `C[Int]` (its
 #   subclasses cannot fix `T` again), and an invariant class;
 # - a class no class inherits from (`Set`, `Array`: `World::has_no_subclass`),
-#   whose class object is its own value;
+#   whose class object is its own value; its native `new` in a block with
+#   a receiver keeps the built-in reading, as before;
 # - `new` in a block with a receiver, as before #1957: it builds the
 #   static class (#335, #337).
 # The refused cells (each axis) are in tests/diagnostics.rs,
@@ -73,3 +74,5 @@ puts ks[0].build { |b| b << 1 }.size
 k = Array[Int]
 p k.build { |b| b << 1 }
 puts ks[0][1, 2].size
+p Array.instance_exec { new(2) { |i| i } }
+p Array[Int].instance_exec { new.size }
