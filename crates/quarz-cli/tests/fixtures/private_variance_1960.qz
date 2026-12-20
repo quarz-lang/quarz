@@ -1,0 +1,90 @@
+# #1960 (agreed 2026-12-20): a private instance method whose signature has
+# a variant parameter against its variance is refused on a `self` that is
+# not the object's own (a block with a receiver, an extension's method).
+# These are the cells that stay accepted, run on the VM and compiled; the
+# refused ones are diagnostics' `a_private_method_against_its_variance_
+# is_refused_on_a_self_not_the_objects_own_1960`.
+#
+# Accepted here:
+# - the class's own method: the implicit call, `self.instance_exec`,
+#   `k = self` then a block on `k`, a call falling through from a block on
+#   another object to the method's own `self`;
+# - a generic module's private method from its own method;
+# - a private method whose signature has the parameter only with its
+#   variance (a result `-> T`, a lower bound `[U >: T]`), on a widened value;
+# - a class with no variant parameter (`CI < C[Int]`), an invariant class;
+# - a public method in the block, and an extension's call of a private
+#   method with no parameter against its variance;
+# - (a block lifted by the class's own `static def`: static.rs's
+#   `a_lifted_block_calls_a_private_method_on_its_own_self_only_1960`);
+# - `super` in a block with a receiver on another object of the class
+#   (`o.instance_exec { super(v) }`), and through a chain `C` -> `CI` ->
+#   `EI` with `super` in `EI`'s block: it runs on the method's own `self`;
+# - `super` in a block with a receiver in an override of the private
+#   method: it calls the parent's on the method's own object.
+class C[out T]
+  def initialize(@x: T); end
+  def get -> T = @x
+  private def chk(v: T) -> Int = 1
+  private def ok -> T = @x
+  private def low[U >: T](u: U) -> String = "low"
+  def own -> Int = chk(@x)
+  def own_blk -> Int = self.instance_exec { chk(get) + 1 }
+  def own_k -> Int
+    k = self
+    k.instance_exec { chk(get) + 2 }
+  end
+  def own_ft -> Int = [10].instance_exec { chk(get) + size }
+end
+class CI < C[Int]
+  private override def chk(v: Int) -> Int = v * 2
+end
+class EI < CI
+  private override def chk(v: Int) -> Int = 1.instance_exec { super(v) } + 100
+end
+class D3[out U] < C[U]
+  def initialize(@x: U, @o: C[Object]); super(@x); end
+  private override def chk(v: U) -> Int
+    o = @o
+    o.instance_exec { super(v) } + 40
+  end
+end
+class D1[out U] < C[U]
+  private override def chk(v: U) -> Int = 1.instance_exec { super(v) } + 20
+end
+class D2[out U] < C[U]
+  private override def chk(v: U) -> Int = self.instance_exec { super(v) } + 30
+end
+module M[out T]
+  abstract def mget -> T
+  private def mchk(v: T) -> Int = 5
+  def mrun -> Int = mchk(mget)
+end
+class E[out T]
+  include M[T]
+  def initialize(@y: T); end
+  def mget -> T = @y
+end
+class G[T]
+  def initialize; end
+  private def gchk(v: T) -> Int = 7
+end
+extension C[T]
+  def ext_ok -> T = ok
+end
+def ci -> C[Object] = CI.new(3)
+p CI.new(3).own
+p CI.new(3).own_blk
+p CI.new(3).own_k
+p CI.new(3).own_ft
+p E[Int].new(1).mrun
+p ci.instance_exec { ok }
+p ci.instance_exec { low("s") }
+p CI.new(4).instance_exec { chk(5) }
+p G[Int].new.instance_exec { gchk(1) }
+p ci.instance_exec { get }
+p ci.ext_ok
+p D1[Int].new(1).own
+p D2[Int].new(1).own
+p EI.new(3).own
+p D3[Int].new(1, C[Object].new("a")).own

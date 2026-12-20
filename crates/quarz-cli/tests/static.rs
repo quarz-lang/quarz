@@ -942,6 +942,56 @@ fn a_call_on_a_class_value_reaches_its_class_side() {
     assert_eq!(String::from_utf8_lossy(&run.stdout), "true\nfalse\n");
 }
 
+/// #1960 (agreed 2026-12-20; #1967's review): a block lifted to a
+/// generated method has a `Self` only bounded. In its class's own `static
+/// def`, bounded by that class at its own parameters, it is the object's
+/// own: a private method naming `T` is called, and a subclass that fixed
+/// `T` reads it as it fixed it. A module's macro's (`Mac[K <: C[Object]]`)
+/// is not: the same call is refused, where main ran `CI`'s override with
+/// a String.
+#[test]
+fn a_lifted_block_calls_a_private_method_on_its_own_self_only_1960() {
+    let d = dir();
+    write(
+        &d.0,
+        "lib.qz",
+        "class C[out T]\n  def initialize(@x: T); end\n  def get -> T = @x\n  private def chk(v: T) -> Int = 0\n  static def self.gen -> Void\n    def_method(:foo) { chk(get) }\n  end\nend\n",
+    );
+    write(
+        &d.0,
+        "mac.qz",
+        "require_relative \"lib\"\nmodule Mac[K <: C[Object]]\n  static def self.bad -> Void\n    def_method(:bar) { chk(\"s\") }\n  end\nend\n",
+    );
+    let app = write(
+        &d.0,
+        "app.qz",
+        "require_relative \"lib\"\nclass CI < C[Int]\n  private override def chk(v: Int) -> Int = v * 2\n  gen\nend\np CI.new(3).foo\n",
+    );
+    let (ok, out, err) = quarz(&d.0, &["run", app.to_str().unwrap()], &[]);
+    assert!(ok, "{err}");
+    assert_eq!(out, "6\n");
+    let exe = d.0.join("app-bin");
+    let (ok, _, err) = quarz(
+        &d.0,
+        &["build", app.to_str().unwrap(), "-o", exe.to_str().unwrap()],
+        &[],
+    );
+    assert!(ok, "{err}");
+    let run = Command::new(&exe).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "6\n");
+    let bad = write(
+        &d.0,
+        "bad.qz",
+        "require_relative \"mac\"\nclass CI < C[Int]\n  include Mac[CI]\n  private override def chk(v: Int) -> Int = v * 2\n  bad\nend\np CI.new(3).bar\n",
+    );
+    let (ok, _, err) = quarz(&d.0, &["check", bad.to_str().unwrap()], &[]);
+    assert!(!ok);
+    assert!(
+        err.contains("mac.qz:4:24: error: cannot call private `chk` on `self` here: `self` is a `K` value, which may be a subclass that fixed `T`"),
+        "{err}"
+    );
+}
+
 /// What a construction reaches at compile time: `C.new` runs `C`'s own
 /// `initialize` (and those it calls with `super`), not every class's,
 /// while `new` on a class method's receiver may build a subclass, whose
