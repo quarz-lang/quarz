@@ -4005,12 +4005,12 @@ impl<'a> FnBuilder<'a> {
                 Some(Type::Class(id, _)) => Some(*id),
                 // A `Self` (`self`, `k = self`): the method's own object,
                 // of its class (#1966), whatever blocks with a receiver
-                // are around.
+                // are around; none in a module's method, whose `Self`
+                // has no fields the block could read.
                 Some(Type::Param(p)) if *p == quarz_types::declare::SELF_PARAM => self
                     .method
                     .map(|m| self.world.method(m).owner)
-                    .filter(|c| self.world.class(*c).kind != quarz_types::ClassKind::Module)
-                    .or(self.class_id),
+                    .filter(|c| self.world.class(*c).kind != quarz_types::ClassKind::Module),
                 _ => None,
             },
             None => self.class_id,
