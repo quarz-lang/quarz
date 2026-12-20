@@ -4867,6 +4867,97 @@ fn a_class_method_against_its_variance_is_refused_on_a_class_value_1957() {
     );
 }
 
+/// #1960 (agreed 2026-12-20, plan-1960): a private instance method is
+/// called only on `self`, but `self` is the object's own (its class's
+/// exact arguments) only in the class's or module's own methods: in a
+/// block with a receiver it is the receiver (a widened value), and in an
+/// extension's method its arguments are the receiver's static ones. There
+/// a private method whose signature, at `self`'s class, has a variant
+/// parameter against its variance is refused, the walk being #1957's
+/// (`variance_fault`). Each axis: the position (a parameter, a bound, a
+/// lower bound and the result under `in`, a block's result, `Array[T]`,
+/// `(T) -> Int` in the result, `T?`, a module's method, a superclass's
+/// read at a variant subclass), the form (implicit, `self.m`, `self.:m`, a
+/// writer, `[]`, `[]=`, `||=`, `&&=`), the `self` (a widened value, `K <:
+/// C[Object]`, a `K` with two bounds (`Unreadable`), a union, a lambda and
+/// a nested block in the block, a block on another object in the class's
+/// own method, an extension's method, its `self.m`, `self.:m`, a block on
+/// `self` in it, a fall-through to it), and the class written as the
+/// receiver (`C[Object].new(...)`, refused as #1962's F3, #1964). Each is
+/// accepted on main 8c904aad. The accepted cells run in
+/// `fixtures/private_variance_1960.qz`.
+#[test]
+fn a_private_method_against_its_variance_is_refused_on_a_self_not_the_objects_own_1960() {
+    let pre = "class C[out T]\n  def initialize(@x: T); end\n  def get -> T = @x\n  private def chk(v: T) -> Int = 0\n  private def w -> T = @x\n  private def w=(v: T)\n  end\n  private def [](v: T) -> Int = 0\n  private def []=(i: Int, v: T)\n  end\n  private def bnd[U <: T](u: U) -> Int = 0\n  private def blk(&b: (Int) -> T) -> Int = 0\n  private def arr(xs: Array[T]) -> Int = 0\n  private def fn -> (T) -> Int = ->(v: T) { 0 }\n  private def opt(v: T?) -> Int = 0\n  private def ok -> T = @x\nend\nclass C2[in T]\n  def initialize; end\n  private def mk -> T = mk\n  private def lw[U >: T](u: U) -> Int = 0\nend\nmodule M[out T]\n  private def mchk(v: T) -> Int = 0\nend\nclass E[out T]\n  include M[T]\n  def initialize; end\nend\nclass D[out U] < C[U]\nend\nclass CI < C[Int]\nend\ndef ci -> C[Object] = CI.new(1)\ndef c2 -> C2[Int] = C2[Int].new\ndef e -> E[Object] = E[Int].new\ndef d -> D[Object] = D[Int].new(1)\n";
+    for (cell, at, want) in [
+        // (position: a parameter (implicit))
+        ("x = ci.instance_exec { chk(\"s\") }\n", "test:38:24", "cannot call private `chk` on `self` here: `self` is a `C[Object]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `chk`, against its variance in C; call it from C's own methods"),
+        // (a method type parameter bound)
+        ("x = ci.instance_exec { bnd(\"s\") }\n", "test:38:24", "cannot call private `bnd` on `self` here: `self` is a `C[Object]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `bnd`, against its variance in C; call it from C's own methods"),
+        // (a lower bound, in T)
+        ("x = c2.instance_exec { lw(1) }\n", "test:38:24", "cannot call private `lw` on `self` here: `self` is a `C2[Int]` value, which may be a subclass that fixed `T`, and `T` appears in a result position of `lw`, against its variance in C2; call it from C2's own methods"),
+        // (a block result)
+        ("x = ci.instance_exec { blk { |i| \"s\" } }\n", "test:38:24", "cannot call private `blk` on `self` here: `self` is a `C[Object]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `blk`, against its variance in C; call it from C's own methods"),
+        // (Array[T])
+        ("x = ci.instance_exec { arr([\"s\"]) }\n", "test:38:24", "cannot call private `arr` on `self` here: `self` is a `C[Object]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `arr`, against its variance in C; call it from C's own methods"),
+        // (result (T) -> Int)
+        ("x = ci.instance_exec { fn }\n", "test:38:24", "cannot call private `fn` on `self` here: `self` is a `C[Object]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `fn`, against its variance in C; call it from C's own methods"),
+        // (T?)
+        ("x = ci.instance_exec { opt(\"s\") }\n", "test:38:24", "cannot call private `opt` on `self` here: `self` is a `C[Object]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `opt`, against its variance in C; call it from C's own methods"),
+        // (in T result)
+        ("x = c2.instance_exec { mk }\n", "test:38:24", "cannot call private `mk` on `self` here: `self` is a `C2[Int]` value, which may be a subclass that fixed `T`, and `T` appears in a result position of `mk`, against its variance in C2; call it from C2's own methods"),
+        // (module)
+        ("x = e.instance_exec { mchk(\"s\") }\n", "test:38:23", "cannot call private `mchk` on `self` here: `self` is a `E[Object]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `mchk`, against its variance in E; call it from E's own methods"),
+        // (superclass method at D)
+        ("x = d.instance_exec { chk(\"s\") }\n", "test:38:23", "cannot call private `chk` on `self` here: `self` is a `D[Object]` value, which may be a subclass that fixed `U`, and `U` appears in a parameter position of `chk`, against its variance in D; call it from D's own methods"),
+        // (self.m)
+        ("x = ci.instance_exec { self.chk(\"s\") }\n", "test:38:24", "cannot call private `chk` on `self` here: `self` is a `C[Object]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `chk`, against its variance in C; call it from C's own methods"),
+        // (self.:m)
+        ("x = ci.instance_exec { self.:chk }\n", "test:38:24", "cannot call private `chk` on `self` here: `self` is a `C[Object]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `chk`, against its variance in C; call it from C's own methods (in `.:chk`)"),
+        // (writer)
+        ("ci.instance_exec { self.w = \"s\" }\n", "test:38:20", "cannot call private `w=` on `self` here: `self` is a `C[Object]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `w=`, against its variance in C; call it from C's own methods"),
+        // (index)
+        ("x = ci.instance_exec { self[\"s\"] }\n", "test:38:24", "cannot call private `[]` on `self` here: `self` is a `C[Object]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `[]`, against its variance in C; call it from C's own methods"),
+        // (index writer)
+        ("ci.instance_exec { self[0] = \"s\" }\n", "test:38:20", "cannot call private `[]=` on `self` here: `self` is a `C[Object]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `[]=`, against its variance in C; call it from C's own methods"),
+        // (compound ||=)
+        ("ci.instance_exec { self.w ||= \"s\" }\n", "test:38:20", "cannot call private `w=` on `self` here: `self` is a `C[Object]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `w=`, against its variance in C; call it from C's own methods"),
+        // (compound &&=)
+        ("ci.instance_exec { self.w &&= \"s\" }\n", "test:38:20", "cannot call private `w=` on `self` here: `self` is a `C[Object]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `w=`, against its variance in C; call it from C's own methods"),
+        // (K)
+        ("def g[K <: C[Object]](k: K) -> Int = k.instance_exec { chk(\"s\") }\n", "test:38:56", "cannot call private `chk` on `self` here: `self` is a `K` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `chk`, against its variance in C; call it from C's own methods"),
+        // (Unreadable)
+        ("module Mo\nend\ndef g[K <: C[Object] & Mo](k: K) -> Int = k.instance_exec { ok; 0 }\n", "test:40:61", "cannot call private `ok` on `self` here: `self` is a `K` value, whose type parameter has several class bounds, one of them with a variant parameter, and it may be a subclass that fixed it; call it from the class's own methods"),
+        // (union)
+        ("u: C[Object] | String = ci\nx = u.instance_exec { chk(\"s\") }\n", "test:39:23", "cannot call private `chk` on `self` here: `self` is a `C[Object]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `chk`, against its variance in C; call it from C's own methods"),
+        // (lambda)
+        ("x = ci.instance_exec { ->() { chk(\"s\") }.call }\n", "test:38:31", "cannot call private `chk` on `self` here: `self` is a `C[Object]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `chk`, against its variance in C; call it from C's own methods"),
+        // (nested block)
+        ("x = ci.instance_exec { [1].map { |_| chk(\"s\") } }\n", "test:38:38", "cannot call private `chk` on `self` here: `self` is a `C[Object]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `chk`, against its variance in C; call it from C's own methods"),
+        // (own method, other object)
+        ("class F[out T]\n  def initialize(@x: T); end\n  private def chk(v: T) -> Int = 0\n  private def via(o: F[T], v: T) -> Int = o.instance_exec { chk(v) }\nend\n", "test:41:61", "cannot call private `chk` on `self` here: `self` is a `F[T]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `chk`, against its variance in F; call it from F's own methods"),
+        // (extension)
+        ("extension C[T]\n  def ext(v: T) -> Int = chk(v)\nend\n", "test:39:26", "cannot call private `chk` on `self` here: `self` is a `C[T]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `chk`, against its variance in C; call it from C's own methods"),
+        // (extension self.chk)
+        ("extension C[T]\n  def ext(v: T) -> Int = self.chk(v)\nend\n", "test:39:26", "cannot call private `chk` on `self` here: `self` is a `C[T]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `chk`, against its variance in C; call it from C's own methods"),
+        // (extension self.:)
+        ("extension C[T]\n  def ext -> (T) -> Int = self.:chk\nend\n", "test:39:27", "cannot call private `chk` on `self` here: `self` is a `C[T]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `chk`, against its variance in C; call it from C's own methods (in `.:chk`)"),
+        // (extension block on self)
+        ("extension C[T]\n  def ext(v: T) -> Int = self.instance_exec { chk(v) }\nend\n", "test:39:47", "cannot call private `chk` on `self` here: `self` is a `C[T]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `chk`, against its variance in C; call it from C's own methods"),
+        // (extension fall-through)
+        ("extension C[T]\n  def ext(v: T) -> Int = [1].instance_exec { chk(v) }\nend\n", "test:39:46", "cannot call private `chk` on `self` here: `self` is a `C[T]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `chk`, against its variance in C; call it from C's own methods"),
+        // (p16 consequence)
+        ("x = C[Object].new(\"a\").instance_exec { chk(3) }\n", "test:38:40", "cannot call private `chk` on `self` here: `self` is a `C[Object]` value, which may be a subclass that fixed `T`, and `T` appears in a parameter position of `chk`, against its variance in C; call it from C's own methods"),
+    ] {
+        let out = common::diagnostics(&format!("{pre}{cell}"));
+        let want = format!("{at}: error: {want}");
+        assert!(out.iter().any(|d| d.contains(&want)), "{cell}\n{want}\n{out:?}");
+    }
+    // (The prelude alone is accepted.)
+    let out = common::diagnostics(pre);
+    assert!(out.is_empty(), "{out:?}");
+}
+
 /// #1856 (decided 2026-12-15, option 1): a method of an extension with
 /// bounds is not found on a value whose type gives no argument for a
 /// bounded parameter: the class written without arguments stands for every

@@ -1783,6 +1783,9 @@ pub struct Checker {
     /// call (its arguments are other calls, which fall through as any,
     /// #336).
     in_outer_self: Option<NodeId>,
+    /// The receiver level (`Env::receivers`) whose outer `self` that call
+    /// is re-checked on, with `in_outer_self` (#1960).
+    outer_level: Option<usize>,
     /// The call being re-checked so (noted once, `note_self_use`).
     outer_recheck: Option<NodeId>,
     /// While checking a call with a block on a union receiver, once per
@@ -2048,6 +2051,7 @@ impl Checker {
             consts_with_errors: Vec::new(),
             defaults_with_errors: Vec::new(),
             in_outer_self: None,
+            outer_level: None,
             outer_recheck: None,
             self_uses: Vec::new(),
             union_block_calls: 0,
@@ -10963,6 +10967,13 @@ impl Checker {
                     );
                     return Type::Nothing;
                 }
+                // (On a `self` that is not the object's own, #1960.)
+                if on_self && !self.private_self_is_own(expr, &rt) {
+                    if let Some(why) = self.private_variance_refusal(&rt, mid) {
+                        self.error(format!("{why} (in `.:{name}`)"), expr.span);
+                        return Type::Nothing;
+                    }
+                }
                 if m.visibility == quarz_syntax::ast::Visibility::Protected
                     && !on_self
                     && !self.may_call_protected(m.owner)
@@ -16375,10 +16386,12 @@ impl Checker {
                             let vars = self.class_object_vars(&outer, call);
                             self.bind_outer_self(expr, k);
                             let outer_saved = self.in_outer_self.replace(expr.id);
+                            let level_saved = self.outer_level.replace(k);
                             let recheck = self.outer_recheck.replace(expr.id);
                             let reported = self.diagnostics.len();
                             let t = self.check_call_on(expr, call, &outer, true, expected);
                             self.outer_recheck = recheck;
+                            self.outer_level = level_saved;
                             self.in_outer_self = outer_saved;
                             // (Fallen through to a class object: its exits
                             // as for a call written on it, #1470; not after
@@ -19138,7 +19151,82 @@ impl Checker {
         true
     }
 
-    /// Where class method `m`'s signature, at class `r`'s own parameters
+    /// Whether the `self` a call of a private instance method reaches is
+    /// the object's own, whose type arguments are its class's exact ones
+    /// (#1960): in a method declared in the class or module itself (not
+    /// an extension's, whose arguments are the receiver's static ones), a
+    /// `self` no block with a receiver gave (`own_self`; for a call
+    /// falling through, the level it reaches), or a `Self` (a block whose
+    /// receiver is that `self`, `self.instance_exec { ... }`).
+    fn private_self_is_own(&self, expr: &Expr, recv: &Type) -> bool {
+        let in_extension =
+            (self.env.method).is_some_and(|m| self.world.method(m).extension.is_some());
+        if in_extension {
+            return false;
+        }
+        if *recv == Type::Param(SELF_PARAM) {
+            return true;
+        }
+        match self.outer_level {
+            Some(k) if self.in_outer_self == Some(expr.id) => {
+                self.object_level() == Some(k)
+                    || self.env.receivers[k].outer_self == Type::Param(SELF_PARAM)
+            }
+            _ => self.own_self(),
+        }
+    }
+
+    /// Why private instance method `m` is not called on a `self` of type
+    /// `recv` that is not the object's own (`private_self_is_own`): its
+    /// signature has a variant parameter of `self`'s class against its
+    /// variance (`variance_fault`), and `self` may be a subclass that fixed
+    /// it (#1960). `None` where it may be.
+    fn private_variance_refusal(&self, recv: &Type, m: MethodId) -> Option<String> {
+        let mi = self.world.method(m);
+        if mi.singleton || mi.visibility != Visibility::Private {
+            return None;
+        }
+        let recv = match self.resolve(recv) {
+            // (A `Self` is the object's own but in an extension, where it
+            // is the extension's target as the extension names it.)
+            Type::Param(SELF_PARAM) => {
+                let ext = (self.env.method).and_then(|m| self.world.method(m).extension)?;
+                let e = &self.world.extensions[ext as usize];
+                Type::Class(e.target, e.target_args.clone())
+            }
+            t => t,
+        };
+        let read = match &recv {
+            Type::Class(c, args) => Type::ClassObject(*c, args.clone()),
+            Type::Param(_) => Type::type_of(recv.clone()),
+            _ => return None,
+        };
+        let mname = mi.name.clone();
+        let shown = self.name(&recv);
+        match self.variant_receiver(&read) {
+            VariantReceiver::None => None,
+            VariantReceiver::At(r) => {
+                let (p, pol) = self.variance_fault(r, m)?;
+                let place = if pol > 0 {
+                    "a result position"
+                } else if pol < 0 {
+                    "a parameter position"
+                } else {
+                    "an invariant position"
+                };
+                let class = self.world.class(r).name.clone();
+                Some(format!(
+                    "cannot call private `{mname}` on `self` here: `self` is a `{shown}` value, which may be a subclass that fixed `{p}`, and `{p}` appears in {place} of `{mname}`, against its variance in {class}; call it from {class}'s own methods"
+                ))
+            }
+            VariantReceiver::Unreadable => Some(format!(
+                "cannot call private `{mname}` on `self` here: `self` is a `{shown}` value, whose type parameter has several class bounds, one of them with a variant parameter, and it may be a subclass that fixed it; call it from the class's own methods"
+            )),
+        }
+    }
+
+    /// Where method `m`'s signature (a class method's or, #1960, an
+    /// instance method's), at class `r`'s own parameters
     /// (`instantiated_signature`: `r`'s inherited and included members
     /// read at `r`), has one of `r`'s variant parameters against its
     /// variance: the walk `Declarer::check_variance` makes of an instance
@@ -19154,12 +19242,14 @@ impl Checker {
         if params.is_empty() {
             return None;
         }
-        let at = Type::ClassObject(
-            r,
-            (class.type_params.iter())
-                .map(|p| Type::Param(p.id))
-                .collect(),
-        );
+        let own: Vec<Type> = (class.type_params.iter())
+            .map(|p| Type::Param(p.id))
+            .collect();
+        let at = if self.world.method(m).singleton {
+            Type::ClassObject(r, own)
+        } else {
+            Type::Class(r, own)
+        };
         let (outs, bounds, lowers) = self.instantiated_signature(&at, m, None)?;
         let n = outs.len();
         let mut found = None;
@@ -19181,8 +19271,9 @@ impl Checker {
         found
     }
 
-    /// A class-side method's signature at its receiver `recv`, a class
-    /// object (its arguments and `Self` substituted, with the call's own
+    /// A method's signature at its receiver `recv`, a class object for a
+    /// class method or an instance for an instance method (#1960) (its
+    /// arguments and `Self` substituted, with the call's own
     /// type arguments `targs`): its parameters', block's and result's
     /// types (the result last), then its type parameters' bounds, then
     /// their lower bounds. `None` where `method` is not found again on
@@ -19194,7 +19285,7 @@ impl Checker {
         method: MethodId,
         targs: Option<&[(TypeParamId, Type)]>,
     ) -> Option<(Vec<Type>, Vec<Type>, Vec<Type>)> {
-        let Type::ClassObject(rid, rargs) = recv else {
+        let (Type::ClassObject(rid, rargs) | Type::Class(rid, rargs)) = recv else {
             return None;
         };
         let m = self.world.method(method);
@@ -19738,6 +19829,17 @@ impl Checker {
             if m.visibility == Visibility::Private && !implicit_self && !is_init {
                 failures.push(format!("`{}` is private", m.name));
                 continue;
+            }
+            // (On a `self` that is not the object's own, a private method
+            // naming a variant parameter against its variance, #1960.)
+            if m.visibility == Visibility::Private
+                && !is_init
+                && !self.private_self_is_own(expr, recv_ty)
+            {
+                if let Some(why) = self.private_variance_refusal(recv_ty, *mid) {
+                    failures.push(why);
+                    continue;
+                }
             }
             if m.visibility == Visibility::Protected
                 && !implicit_self
