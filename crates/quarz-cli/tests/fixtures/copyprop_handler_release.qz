@@ -5,9 +5,17 @@
 # deinitializers is the call's. Each row runs beside its twin, the same
 # block run by `blk.call` (never lowered in place).
 #
-# On main, no handler releases a pass's variable yet (#1946's step 1
-# adds that), so these rows pin the order for it: the rule's own
-# evidence is its QIR rows in `tests/verify.rs`.
+# The handler releases a pass's variables (#1946's step 1). `live` and
+# `retried` are copies the rule removes: they print the same whether it
+# fires or not (its evidence there is the QIR rows in `tests/verify.rs`).
+# `temporary`, `reassigned` and `released` are copies that must stay.
+# Two checks keep each: the rule (`handler_release_goes`) and the
+# post-check every deleted release passes (`kept_read_after`, #1976).
+# Only when both are wrong is the copy deleted with its handler release;
+# the raising pass's value is then released after "rescued"
+# ("deinit temp b2", "deinit old 2", "deinit s 2"), not at the handler as
+# in their twins. Which part of the rule refuses each (the walk, the
+# liveness) is pinned by the QIR rows in `tests/verify.rs`, not here.
 class Res
   @name: String
   def initialize(@name: String); end
@@ -78,10 +86,110 @@ def retried_call(y: Y, q: Res) -> Void
   puts "  method end"
 end
 
+# A copy of a temporary: the `if`'s value, read by nothing after the
+# copy. Releasing the copy at the handler ends the value; the copy stays.
+def temporary(y: Y, q: Res) -> Void
+  begin
+    [1, 2].each do |i|
+      t = if i == 1
+        Res.new("temp a#{i}")
+      else
+        Res.new("temp b#{i}")
+      end
+      raise ArgumentError, "x" if i == 2
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  method end"
+end
+def temporary_call(y: Y, q: Res) -> Void
+  begin
+    y.ints do |i|
+      t = if i == 1
+        Res.new("temp a#{i}")
+      else
+        Res.new("temp b#{i}")
+      end
+      raise ArgumentError, "x" if i == 2
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  method end"
+end
+
+# The source, a variable of the pass, reassigned between the copy and a
+# raise: at the handler, the copy holds the old value, and the source `q`
+# (which runs no deinitializer: one deinit at each pass's end).
+def reassigned(y: Y, q: Res) -> Void
+  begin
+    [1, 2].each do |i|
+      s = Res.new("old #{i}")
+      t = s
+      s = q
+      puts "  reassigned #{i}"
+      raise ArgumentError, "x" if i == 2
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  method end"
+end
+def reassigned_call(y: Y, q: Res) -> Void
+  begin
+    y.ints do |i|
+      s = Res.new("old #{i}")
+      t = s
+      s = q
+      puts "  reassigned #{i}"
+      raise ArgumentError, "x" if i == 2
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  method end"
+end
+
+# The source, a variable of the pass, released at the handler before the
+# copy (the pass's variables go in register order).
+def released(y: Y, q: Res) -> Void
+  begin
+    [1, 2].each do |i|
+      s = Res.new("s #{i}")
+      t = s
+      puts "  pass #{i}"
+      raise ArgumentError, "x" if i == 2
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  method end"
+end
+def released_call(y: Y, q: Res) -> Void
+  begin
+    y.ints do |i|
+      s = Res.new("s #{i}")
+      t = s
+      puts "  pass #{i}"
+      raise ArgumentError, "x" if i == 2
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  method end"
+end
+
 y = Y.new
 q = Res.new("kept")
 puts "live source"; live(y, q)
 puts "live source (call)"; live_call(y, q)
 puts "retry"; retried(y, q)
 puts "retry (call)"; retried_call(y, q)
+puts "temporary"; temporary(y, q)
+puts "temporary (call)"; temporary_call(y, q)
+puts "reassigned"; reassigned(y, q)
+puts "reassigned (call)"; reassigned_call(y, q)
+puts "released"; released(y, q)
+puts "released (call)"; released_call(y, q)
 puts "end"
