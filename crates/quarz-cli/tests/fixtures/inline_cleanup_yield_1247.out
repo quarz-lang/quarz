@@ -1,0 +1,76 @@
+block raises
+  deinit block 1
+  deinit block 2
+  rescued
+block raises (call)
+  deinit block 1
+  deinit block 2
+  rescued
+returns a value
+  deinit result
+  rescued
+returns a value (call)
+  deinit result
+  rescued
+next v
+  deinit next
+  rescued
+next v (call)
+  deinit next
+  rescued
+body value
+  deinit end
+  rescued
+body value (call)
+  deinit end
+  rescued
+break v
+  after break
+7
+break v (call)
+  after break
+7
+gives its argument back
+  caller still holds arg
+  deinit arg
+  rescued
+gives its argument back (call)
+  caller still holds arg
+  deinit arg
+  rescued
+stores its argument
+  box holds 2
+  deinit stored
+  deinit more
+  rescued
+stores its argument (call)
+  box holds 2
+  deinit stored
+  deinit more
+  rescued
+the callee's ensure
+  deinit block
+  callee ensure
+  rescued
+the callee's ensure (call)
+  deinit block
+  callee ensure
+  rescued
+two levels
+  deinit lvl1 block
+  rescued
+two levels (call)
+  deinit lvl1 block
+  rescued
+two levels, no raise
+  deinit lvl1 block
+1
+two levels, no raise (call)
+  deinit lvl1 block
+1
+a forwarded block
+  deinit forwarded
+  rescued
+a forwarded block (call)
+  deinit forwarded
+  rescued

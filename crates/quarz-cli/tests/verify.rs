@@ -523,6 +523,7 @@ fn a_frame_read_left_in_a_demoted_method_is_found() {
         dst,
         depth: 0,
         slot: 0,
+        plain: false,
     });
     let line = f.blocks[0].lines.last().copied().unwrap_or(0);
     f.blocks[0].lines.push(line);

@@ -1,0 +1,243 @@
+# #1247: a callee that yields, copied with its literal block where a base
+# class has a `deinitialize`, releases in a call's order (docs/03 §4):
+# what the block's pass holds goes at the end of that pass, or as a raise
+# leaves it, before the caller's handler; a `yield`'s result held by the
+# callee goes with the callee's activation, before the caller's handler;
+# a value the caller holds (a receiver, an argument, what the block
+# stored) stays with the caller. The callees hold nothing observable of
+# their own, so the inliner may copy them; it keeps the call where a copy
+# could raise while a `yield`'s result, the block's parameter or the
+# block's locals hold such a value. Each row is run beside its twin, a
+# callee calling its block by `blk.call` (never copied), and the two
+# print the same. Copied today: "break v" and "gives its argument back";
+# "stores its argument" stays a call: its block reads a captured `Box`,
+# a class-typed variable (`inline_cleanup_capture_1247`); the others
+# hold such a value where a raise may come.
+#
+# Cells skipped: a block's `return` (inline_cleanup_order_1247); another
+# cog.
+class Tmp
+  @name: String
+  def initialize(@name: String); end
+  def name -> String = @name
+  def deinitialize -> Void
+    puts "  deinit #{@name}"
+  end
+end
+
+class Box
+  var @items: Array[Tmp] = []
+  def initialize; end
+  def add(t: Tmp) -> Int
+    @items = @items.push(t)
+    @items.size
+  end
+end
+
+class Y
+  def twice(&blk: (Int) -> Int) -> Int = yield(1) + yield(2)
+  def twice_call(&blk: (Int) -> Int) -> Int = blk.call(1) + blk.call(2)
+  # The `yield`'s result is held while the callee may raise.
+  def hold(n: Int, &blk: () -> Tmp) -> Int
+    r = yield
+    raise ArgumentError, "x" if n > 0
+    r.name.size
+  end
+  def hold_call(n: Int, &blk: () -> Tmp) -> Int
+    r = blk.call
+    raise ArgumentError, "x" if n > 0
+    r.name.size
+  end
+  # The argument is the caller's.
+  def pass(x: Tmp, n: Int, &blk: (Tmp) -> Tmp) -> Int
+    r = yield x
+    raise ArgumentError, "x" if n > 0
+    r.name.size
+  end
+  def pass_call(x: Tmp, n: Int, &blk: (Tmp) -> Tmp) -> Int
+    r = blk.call(x)
+    raise ArgumentError, "x" if n > 0
+    r.name.size
+  end
+  def store(x: Tmp, &blk: (Tmp) -> Int) -> Int
+    k = yield x
+    raise ArgumentError, "x" if k > 0
+    k
+  end
+  def store_call(x: Tmp, &blk: (Tmp) -> Int) -> Int
+    k = blk.call(x)
+    raise ArgumentError, "x" if k > 0
+    k
+  end
+  def guarded(&blk: () -> Int) -> Int
+    begin
+      yield
+    ensure
+      puts "  callee ensure"
+    end
+  end
+  def guarded_call(&blk: () -> Int) -> Int
+    begin
+      blk.call
+    ensure
+      puts "  callee ensure"
+    end
+  end
+  # Two levels: `lvl1`'s block is copied into `lvl2`, then `lvl1` into
+  # the caller.
+  def lvl2(n: Int, &blk: (Int) -> Int) -> Int = yield(n) + 1
+  def lvl2_call(n: Int, &blk: (Int) -> Int) -> Int = blk.call(n) + 1
+  def lvl1(n: Int) -> Int
+    lvl2(n) do |x|
+      t = Tmp.new("lvl1 block")
+      raise ArgumentError, "x" if x > 0
+      x
+    end
+  end
+  def lvl1_call(n: Int) -> Int
+    lvl2_call(n) do |x|
+      t = Tmp.new("lvl1 block")
+      raise ArgumentError, "x" if x > 0
+      x
+    end
+  end
+  def fwd(n: Int, &blk: (Int) -> Int) -> Int = lvl2(n, &blk)
+  def fwd_call(n: Int, &blk: (Int) -> Int) -> Int = lvl2_call(n, &blk)
+end
+
+def row(title: String, &blk: () -> Void) -> Void
+  puts title
+  begin
+    blk.call
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+def block_raises(y: Y) -> Int
+  y.twice do |i|
+    k = Tmp.new("block #{i}")
+    raise ArgumentError, "x" if i > 1
+    i
+  end
+end
+def block_raises_call(y: Y) -> Int
+  y.twice_call do |i|
+    k = Tmp.new("block #{i}")
+    raise ArgumentError, "x" if i > 1
+    i
+  end
+end
+
+def returns_value(y: Y) -> Int = y.hold(1) { Tmp.new("result") }
+def returns_value_call(y: Y) -> Int = y.hold_call(1) { Tmp.new("result") }
+
+def returns_next(y: Y, n: Int) -> Int
+  y.hold(1) do
+    next Tmp.new("next") if n > 0
+    Tmp.new("end")
+  end
+end
+def returns_next_call(y: Y, n: Int) -> Int
+  y.hold_call(1) do
+    next Tmp.new("next") if n > 0
+    Tmp.new("end")
+  end
+end
+
+def breaks(y: Y) -> Int
+  r = y.hold(1) { break 7 }
+  puts "  after break"
+  r
+end
+def breaks_call(y: Y) -> Int
+  r = y.hold_call(1) { break 7 }
+  puts "  after break"
+  r
+end
+
+def gives_back(y: Y, x: Tmp) -> Int = y.pass(x, 1) { |a| a }
+def gives_back_call(y: Y, x: Tmp) -> Int = y.pass_call(x, 1) { |a| a }
+
+def stores(y: Y, x: Tmp, b: Box) -> Int = y.store(x) { |a| b.add(a) }
+def stores_call(y: Y, x: Tmp, b: Box) -> Int = y.store_call(x) { |a| b.add(a) }
+
+def under_ensure(y: Y) -> Int
+  y.guarded do
+    k = Tmp.new("block")
+    raise ArgumentError, "x"
+  end
+end
+def under_ensure_call(y: Y) -> Int
+  y.guarded_call do
+    k = Tmp.new("block")
+    raise ArgumentError, "x"
+  end
+end
+
+def forwarded(y: Y) -> Int
+  y.fwd(1) do |x|
+    k = Tmp.new("forwarded")
+    raise ArgumentError, "x" if x > 0
+    x
+  end
+end
+def forwarded_call(y: Y) -> Int
+  y.fwd_call(1) do |x|
+    k = Tmp.new("forwarded")
+    raise ArgumentError, "x" if x > 0
+    x
+  end
+end
+
+y = Y.new
+row("block raises") { p block_raises(y) }
+row("block raises (call)") { p block_raises_call(y) }
+row("returns a value") { p returns_value(y) }
+row("returns a value (call)") { p returns_value_call(y) }
+row("next v") { p returns_next(y, 1) }
+row("next v (call)") { p returns_next_call(y, 1) }
+row("body value") { p returns_next(y, 0) }
+row("body value (call)") { p returns_next_call(y, 0) }
+row("break v") { p breaks(y) }
+row("break v (call)") { p breaks_call(y) }
+row("gives its argument back") do
+  x = Tmp.new("arg")
+  begin
+    p gives_back(y, x)
+  ensure
+    puts "  caller still holds #{x.name}"
+  end
+end
+row("gives its argument back (call)") do
+  x = Tmp.new("arg")
+  begin
+    p gives_back_call(y, x)
+  ensure
+    puts "  caller still holds #{x.name}"
+  end
+end
+row("stores its argument") do
+  b = Box.new
+  begin
+    p stores(y, Tmp.new("stored"), b)
+  ensure
+    puts "  box holds #{b.add(Tmp.new("more"))}"
+  end
+end
+row("stores its argument (call)") do
+  b = Box.new
+  begin
+    p stores_call(y, Tmp.new("stored"), b)
+  ensure
+    puts "  box holds #{b.add(Tmp.new("more"))}"
+  end
+end
+row("the callee's ensure") { p under_ensure(y) }
+row("the callee's ensure (call)") { p under_ensure_call(y) }
+row("two levels") { p y.lvl1(1) }
+row("two levels (call)") { p y.lvl1_call(1) }
+row("two levels, no raise") { p y.lvl1(0) }
+row("two levels, no raise (call)") { p y.lvl1_call(0) }
+row("a forwarded block") { p forwarded(y) }
+row("a forwarded block (call)") { p forwarded_call(y) }

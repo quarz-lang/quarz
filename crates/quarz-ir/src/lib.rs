@@ -1003,6 +1003,10 @@ pub enum Inst {
         dst: Reg,
         depth: u32,
         slot: u32,
+        /// The checker types the variable read here so that releasing its
+        /// value cannot be observed (`Output::plain_reads`), which the
+        /// inliner reads (#1247).
+        plain: bool,
     },
     FrameSet {
         depth: u32,
@@ -1016,6 +1020,10 @@ pub enum Inst {
         /// The object's class when statically known (`u32::MAX` otherwise),
         /// for the field's declared type.
         class: ClassId,
+        /// The checker types the field read here so that releasing its
+        /// value cannot be observed (`Output::plain_reads`), which the
+        /// inliner reads (#1247).
+        plain: bool,
     },
     /// A `FieldGet` that moves the field's value out instead of copying it
     /// when `obj`, read for the last time here, holds the object's only
@@ -1347,12 +1355,15 @@ pub enum Inst {
     /// `arr[index]`, `Array#[]` with an Int: from the end when negative,
     /// `IndexError` when out of range. `word`: the checker types `arr`
     /// `Array[Int]` (`Some(false)`) or `Array[Float]` (`Some(true)`), so
-    /// the element is that number.
+    /// the element is that number. `plain`: the checker types the element
+    /// so that releasing it cannot be observed (`Output::plain_reads`,
+    /// `World::release_observable`), which the inliner reads (#1247).
     ArrayIndex {
         dst: Reg,
         arr: Reg,
         index: Reg,
         word: Option<bool>,
+        plain: bool,
     },
     /// `bytes[index]`, `Bytes#[]` with an Int (`method`): the byte, an
     /// `Int`, for an index in `0...size`; anything else (a negative or

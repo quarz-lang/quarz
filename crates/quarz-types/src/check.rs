@@ -388,6 +388,15 @@ pub struct Output {
     /// Statements whose value is not used and may be released observably
     /// (`Res.new(..)` on its own): released at the end of the statement.
     pub released_stmts: rustc_hash::FxHashSet<NodeId>,
+    /// Reads whose value's type cannot be released observably
+    /// (`World::release_observable` false on every check of the node, no
+    /// inference variable left): an `Array#[]` call, a variable's or a
+    /// field's read (`Local`, `IVar`), a compound assignment's reader
+    /// (`reader_id`) of a variable or field. The value read is the one a
+    /// register then holds, so the inliner need not release it in order,
+    /// whoever writes the slot or field later (#1247 (A), option 2).
+    #[serde(default)]
+    pub plain_reads: rustc_hash::FxHashSet<NodeId>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -1762,6 +1771,14 @@ pub struct Checker {
     /// `finish_frame_types`: those whose release may be observed go to
     /// `Output::released_stmts`.
     temp_stmts: Vec<NodeId>,
+    /// Read nodes since the last `finish_frame_types` (an `Array#[]`
+    /// call, a variable's or a field's read, a compound assignment's
+    /// reader with the target's current type): those whose value's
+    /// release cannot be observed go to `Output::plain_reads`.
+    elem_reads: Vec<(NodeId, Option<Type>)>,
+    /// The `Array#[]` calls some check found not plain: never in
+    /// `Output::plain_reads`, whatever a later check says.
+    not_plain_reads: HashSet<NodeId>,
     /// The REPL's top-level environment, kept across inputs.
     repl_env: Option<Env>,
     /// Methods currently being checked (to detect inference cycles).
@@ -2050,6 +2067,8 @@ impl Checker {
             frame_vars: Vec::new(),
             breaking_blocks: HashMap::default(),
             temp_stmts: Vec::new(),
+            elem_reads: Vec::new(),
+            not_plain_reads: HashSet::default(),
             repl_env: None,
             in_progress: Vec::new(),
             consts_with_errors: Vec::new(),
@@ -3728,6 +3747,7 @@ impl Checker {
             let saved_touched = std::mem::take(&mut self.touched);
             let saved_frame_vars = std::mem::take(&mut self.frame_vars);
             let saved_temp_stmts = std::mem::take(&mut self.temp_stmts);
+            let saved_elem_reads = std::mem::take(&mut self.elem_reads);
             let saved_active = std::mem::take(self.world.active_extensions.get_mut());
             // (Definite assignment, #1560: a default runs before
             // `initialize`, after the defaults before it, the inherited
@@ -3799,6 +3819,7 @@ impl Checker {
             self.touched = saved_touched;
             self.frame_vars = saved_frame_vars;
             self.temp_stmts = saved_temp_stmts;
+            self.elem_reads = saved_elem_reads;
             *self.world.active_extensions.get_mut() = saved_active;
         }
     }
@@ -4834,6 +4855,7 @@ impl Checker {
         let saved_touched = std::mem::take(&mut self.touched);
         let saved_frame_vars = std::mem::take(&mut self.frame_vars);
         let saved_temp_stmts = std::mem::take(&mut self.temp_stmts);
+        let saved_elem_reads = std::mem::take(&mut self.elem_reads);
         self.scan_closures([&*stmt.expr], std::iter::empty());
         let active =
             self.world
@@ -4848,6 +4870,7 @@ impl Checker {
         self.touched = saved_touched;
         self.frame_vars = saved_frame_vars;
         self.temp_stmts = saved_temp_stmts;
+        self.elem_reads = saved_elem_reads;
         // (An `inherited` hook's statement calls the hook itself, never an
         // override the class declares, which runs for its subclasses: the
         // call is lowered as `super`'s, on the class's `self`, #421.)
@@ -5120,6 +5143,23 @@ impl Checker {
         self.env.frames[0].vars = root;
         for (owner, slot, t) in std::mem::take(&mut self.frame_vars) {
             self.note_lexical(owner, slot, &t);
+        }
+        for (id, given) in std::mem::take(&mut self.elem_reads) {
+            let t = match given {
+                Some(t) => Some(t),
+                None => self.out.node_types.get(&id).cloned(),
+            };
+            let plain = t.is_some_and(|t| {
+                let t = self.infer.resolve(&t);
+                !t.has_vars() && !self.world.release_observable(&t)
+            });
+            if plain && !self.not_plain_reads.contains(&id) {
+                self.out.plain_reads.insert(id);
+            } else {
+                // (A node checked again that says otherwise takes it back.)
+                self.not_plain_reads.insert(id);
+                self.out.plain_reads.remove(&id);
+            }
         }
         for id in std::mem::take(&mut self.temp_stmts) {
             if let Some(t) = self.out.node_types.get(&id) {
@@ -5439,6 +5479,7 @@ impl Checker {
         let saved_touched = std::mem::take(&mut self.touched);
         let saved_frame_vars = std::mem::take(&mut self.frame_vars);
         let saved_temp_stmts = std::mem::take(&mut self.temp_stmts);
+        let saved_elem_reads = std::mem::take(&mut self.elem_reads);
         let saved_active = std::mem::replace(self.world.active_extensions.get_mut(), active);
 
         // Closures in the body and in default values (which run in the
@@ -5642,6 +5683,7 @@ impl Checker {
         self.touched = saved_touched;
         self.frame_vars = saved_frame_vars;
         self.temp_stmts = saved_temp_stmts;
+        self.elem_reads = saved_elem_reads;
         *self.world.active_extensions.get_mut() = saved_active;
         self.world.self_bound = saved_bound;
         self.in_progress.pop();
@@ -5728,6 +5770,7 @@ impl Checker {
         let saved_touched = std::mem::take(&mut self.touched);
         let saved_frame_vars = std::mem::take(&mut self.frame_vars);
         let saved_temp_stmts = std::mem::take(&mut self.temp_stmts);
+        let saved_elem_reads = std::mem::take(&mut self.elem_reads);
         self.scan_closures([&*value], std::iter::empty());
         let active = self
             .world
@@ -5762,6 +5805,7 @@ impl Checker {
         self.touched = saved_touched;
         self.frame_vars = saved_frame_vars;
         self.temp_stmts = saved_temp_stmts;
+        self.elem_reads = saved_elem_reads;
         self.world.consts[cid as usize].ty = Some(t.clone());
         self.world.consts[cid as usize].checking = false;
         self.keep_lazy_body(body_mark);
@@ -10209,6 +10253,10 @@ impl Checker {
             }
             _ => false,
         };
+        // (A variable's or a field's read: `Output::plain_reads`.)
+        if matches!(expr.kind, ExprKind::Local(_) | ExprKind::IVar(_)) {
+            self.elem_reads.push((expr.id, None));
+        }
         let t = match &expr.kind {
             ExprKind::For(f) => self.check_for(expr, f, expected, unused),
             // An `if` whose value is not used: its branches' types are not
@@ -14007,7 +14055,10 @@ impl Checker {
                             slot: slot as u32,
                         },
                     );
-                    self.var_type(depth, slot)
+                    let t = self.var_type(depth, slot);
+                    // (Its reader's node: `Output::plain_reads`.)
+                    self.elem_reads.push((reader_id, Some(t.clone())));
+                    t
                 }
                 None => {
                     self.error(format!("undefined local variable `{name}`"), expr.span);
@@ -14023,6 +14074,8 @@ impl Checker {
                 // (A read of the field, for definite assignment too, #1560.)
                 self.init_read(name, expr.span);
                 let t = self.check_ivar_read(&read, name);
+                // (Its reader's node: `Output::plain_reads`.)
+                self.elem_reads.push((reader_id, Some(t.clone())));
                 if let Some(cid) = self.env.class_id {
                     if let Some((f, _)) = self.find_field_here(cid, name) {
                         if !f.mutable && (!self.env.in_initialize || self.in_late_closure()) {
@@ -20618,6 +20671,11 @@ impl Checker {
         self.out
             .calls
             .insert(expr.id, CallTarget::Method { method: m.id });
+        // (`xs[i]`: its element's type goes to `Output::plain_reads` at the
+        // frame's end, when releasing it cannot be observed.)
+        if m.is_native && m.owner == self.world.builtin.array && m.name == "[]" {
+            self.elem_reads.push((expr.id, None));
+        }
         self.refuse_std_private(m.id, expr.span);
         // (A private method on a `self` that is not the object's own,
         // naming a variant parameter against its variance, #1960: refused

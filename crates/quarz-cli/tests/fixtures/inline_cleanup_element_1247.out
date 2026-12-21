@@ -1,0 +1,46 @@
+Array[Int] element
+  reset
+  rescued
+Array[Int] element (call)
+  reset
+  rescued
+String element
+  reset
+  rescued
+String element (call)
+  reset
+  rescued
+Array[Array[Int]] element
+  reset
+  rescued
+Array[Array[Int]] element (call)
+  reset
+  rescued
+data element
+  reset
+  rescued
+data element (call)
+  reset
+  rescued
+Array[Tmp] element
+  reset
+  deinit element
+  rescued
+Array[Tmp] element (call)
+  reset
+  deinit element
+  rescued
+Array[Int] element, no raise
+  reset
+8
+Array[Int] element, no raise (call)
+  reset
+8
+Array[Tmp] element, no raise
+  reset
+  deinit element
+8
+Array[Tmp] element, no raise (call)
+  reset
+  deinit element
+8

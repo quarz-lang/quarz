@@ -490,6 +490,7 @@ fn replace_in(f: &mut Function, methods: &[RtMethod], classes: &[RtClass]) {
                         obj,
                         index,
                         class: c,
+                        ..
                     } if *obj == q && *c == class && (*index as usize) < args.len() => {
                         let a = args[*index as usize];
                         // The argument still holds what the object was

@@ -1,0 +1,66 @@
+plain capture
+  rescued at 3
+3
+plain capture (call)
+  rescued at 3
+3
+earlier closure
+  rescued at 102
+102
+earlier closure (call)
+  rescued at 102
+102
+plain field
+  rescued at 3
+3
+plain field (call)
+  rescued at 3
+3
+narrowed
+  rescued at 13
+13
+narrowed (call)
+  rescued at 13
+13
+class capture
+  deinit capture 0
+  deinit capture 1
+  deinit capture 2
+  rescued
+class capture (call)
+  deinit capture 0
+  deinit capture 1
+  deinit capture 2
+  rescued
+  deinit field 0
+class field
+  deinit field 0
+  deinit field 1
+  rescued
+  deinit field 2
+class field (call)
+  deinit field 0
+  deinit field 1
+  rescued
+loop pass, plain
+  rescued 30
+  rescued 330
+330
+loop pass, plain (call)
+  rescued 30
+  rescued 330
+330
+loop pass, class
+  rescued 12
+  deinit loop 0
+  rescued 24
+  deinit loop 1
+  deinit loop 2
+24
+loop pass, class (call)
+  rescued 12
+  deinit loop 0
+  rescued 24
+  deinit loop 1
+  deinit loop 2
+24

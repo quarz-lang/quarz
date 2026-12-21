@@ -26,6 +26,7 @@ mod iter;
 mod kept;
 pub mod layout;
 pub mod lift;
+mod observable;
 pub mod prelude;
 mod regshare;
 mod release;
@@ -2066,13 +2067,14 @@ pub fn lower_checked_with(mut lw: Lowerer, checked: &Checked, files: &[SourceFil
     devirt::devirtualize(&mut functions, &delta.world);
     devirt::negate_eq(&mut functions, &delta.world);
     check(&functions, verify::Stage::Devirt);
-    // (A cog's native class's objects are dropped by the cog's code.)
-    let native_objects = delta
-        .world
-        .native_cogs
-        .iter()
-        .any(|c| !c.classes.is_empty());
-    inline::inline_calls(&mut functions, &delta.world.methods, native_objects, 2);
+    let observable = observable::observable_classes(&checked.world, &delta.world);
+    inline::inline_calls(
+        &mut functions,
+        &delta.world.methods,
+        &delta.world.classes,
+        &observable,
+        2,
+    );
     check(&functions, verify::Stage::Inline);
     // (A function no block needs a frame for any more keeps its captured
     // variables in registers, #1285.)

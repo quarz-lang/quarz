@@ -4973,6 +4973,7 @@ impl<B: Builder> Gen<'_, B> {
                 arr,
                 index: idx,
                 word,
+                ..
             } => {
                 // An Int index within range: the element from the vector
                 // (as the number it is for an `Array[Int]`/`Array[Float]`
@@ -5630,7 +5631,9 @@ impl<B: Builder> Gen<'_, B> {
                 let d = self.i32(*dst);
                 self.b.call(self.h.block_param, &[self.act, self.regs, d]);
             }
-            Inst::FrameGet { dst, depth, slot } => {
+            Inst::FrameGet {
+                dst, depth, slot, ..
+            } => {
                 let slow = self.b.create_block();
                 let cont = self.b.create_block();
                 let addr = self.frame_slot_addr(*depth, *slot, slow);
@@ -5707,6 +5710,7 @@ impl<B: Builder> Gen<'_, B> {
                 obj,
                 index: field,
                 class,
+                ..
             } => {
                 // An object: read the field where it is (no test when the
                 // register is known to hold one).

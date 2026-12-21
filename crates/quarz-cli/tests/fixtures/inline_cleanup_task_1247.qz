@@ -1,0 +1,243 @@
+# #1247, round one's H1 and H2: values whose type says less than what
+# they hold, read by a block copied with a yielding callee where a base
+# class has a `deinitialize`.
+# - H1: a failed `Task[Int]` holds its exception, here holding a `Tmp`.
+#   `World::release_observable` counts `Task` (and `Task::Scope`)
+#   whatever the argument, so the element, field and capture rows stay
+#   calls.
+# - H2: an exception's `cause` is the runtime's state, which may hold
+#   any exception. Every `Exception` class counts in the inliner's
+#   table, so the callee holding one stays a call.
+# Each row is run beside its twin (a block called by `blk.call`, or a
+# callee with a `rescue` of its own, never copied), and the two print
+# the same: the `deinit` goes before the caller's `rescued`, as a call
+# releases it (docs/03 §4).
+class Tmp
+  include Shareable
+  @name: String
+  def initialize(@name: String); end
+  def name -> String = @name
+  def deinitialize -> Void
+    puts "  deinit #{@name}"
+  end
+end
+
+class It
+  def each2(xs: Array[Int], &blk: (Int) -> Void) -> Void
+    i = 0
+    while i < xs.size
+      yield xs[i]
+      i += 1
+    end
+  end
+  def each2_call(xs: Array[Int], &blk: (Int) -> Void) -> Void
+    i = 0
+    while i < xs.size
+      blk.call(xs[i])
+      i += 1
+    end
+  end
+end
+class Boom < StandardError
+  @t: Tmp
+  def initialize(@t: Tmp)
+    super("boom")
+  end
+end
+
+def failed(name: String) -> Task[Int]
+  t = Task.spawn { name.size > 0 ? raise(Boom.new(Tmp.new(name))) : 1 }
+  begin
+    t.await
+  rescue Boom
+    puts "  task failed"
+  end
+  t
+end
+
+class R
+  var @t: Task[Int]
+  var @spare: Task[Int]
+  @e: It = It.new
+  def initialize
+    @spare = Task.spawn { 1 }
+    @t = @spare
+  end
+  def set(name: String) -> Void
+    @t = failed(name)
+  end
+
+  def field -> Int
+    acc = 0
+    begin
+      @e.each2([1]) do |x|
+        y = @t
+        @t = @spare
+        raise ArgumentError, "x" if x > 0
+        acc += y.done? ? 1 : 0
+      end
+    rescue ArgumentError
+      puts "  rescued"
+    end
+    acc
+  end
+  def field_call -> Int
+    acc = 0
+    begin
+      @e.each2_call([1]) do |x|
+        y = @t
+        @t = @spare
+        raise ArgumentError, "x" if x > 0
+        acc += y.done? ? 1 : 0
+      end
+    rescue ArgumentError
+      puts "  rescued"
+    end
+    acc
+  end
+  def capture(name: String) -> Int
+    t = failed(name)
+    acc = 0
+    begin
+      @e.each2([1]) do |x|
+        y = t
+        t = @spare
+        raise ArgumentError, "x" if x > 0
+        acc += y.done? ? 1 : 0
+      end
+    rescue ArgumentError
+      puts "  rescued"
+    end
+    acc
+  end
+  def capture_call(name: String) -> Int
+    t = failed(name)
+    acc = 0
+    begin
+      @e.each2_call([1]) do |x|
+        y = t
+        t = @spare
+        raise ArgumentError, "x" if x > 0
+        acc += y.done? ? 1 : 0
+      end
+    rescue ArgumentError
+      puts "  rescued"
+    end
+    acc
+  end
+end
+
+# Element rows (H1).
+class E
+  def tasks(xs: Array[Task[Int]], &blk: (Task[Int]) -> Int) -> Int = yield(xs[0]) + 1
+  def tasks_call(xs: Array[Task[Int]], &blk: (Task[Int]) -> Int) -> Int = blk.call(xs[0]) + 1
+end
+
+class Holder
+  var @ts: Array[Task[Int]]
+  @e: E
+  def initialize
+    @ts = []
+    @e = E.new
+  end
+  def fill(name: String) -> Void
+    t = Task.spawn { name.size > 0 ? raise(Boom.new(Tmp.new(name))) : 1 }
+    begin
+      t.await
+    rescue Boom
+      puts "  task failed"
+    end
+    @ts = [t]
+  end
+  def reset -> Int
+    @ts = []
+    puts "  reset"
+    0
+  end
+  def go -> Int
+    begin
+      @e.tasks(@ts) { |x| (reset == 0 ? raise(ArgumentError, "x") : 0) + (x.done? ? 1 : 0) }
+    rescue ArgumentError
+      puts "  rescued"
+      0
+    end
+  end
+  def go_call -> Int
+    begin
+      @e.tasks_call(@ts) { |x| (reset == 0 ? raise(ArgumentError, "x") : 0) + (x.done? ? 1 : 0) }
+    rescue ArgumentError
+      puts "  rescued"
+      0
+    end
+  end
+end
+
+
+# Cause rows (H2).
+def make_err(name: String) -> ArgumentError
+  begin
+    begin
+      raise Boom.new(Tmp.new(name))
+    rescue Boom
+      raise ArgumentError, "wrapped"
+    end
+  rescue ArgumentError => e
+    return e
+  end
+
+end
+
+class K
+  def initialize; end
+  # small: copied into its caller
+  def r(n: Int) -> Int
+    e = make_err("copied")
+    raise KeyError, "x" if n > 0
+    e.message.size
+  end
+  # the twin: a `rescue` of its own keeps it a call
+  def r_call(n: Int) -> Int
+    begin
+      e = make_err("called")
+      raise KeyError, "x" if n > 0
+      e.message.size
+    rescue IndexError => x
+      raise x
+    end
+  end
+end
+
+def run(k: K)
+  puts "cause (inlined callee)"
+  begin
+    k.r(1)
+  rescue KeyError
+    puts "  rescued"
+  end
+  puts "cause (call)"
+  begin
+    k.r_call(1)
+  rescue KeyError
+    puts "  rescued"
+  end
+  puts "end"
+end
+r = R.new
+r.set("field")
+puts "field (yield)"
+p r.field
+r.set("field twin")
+puts "field (call)"
+p r.field_call
+puts "capture (yield)"
+p r.capture("capture")
+puts "capture (call)"
+p r.capture_call("capture twin")
+h = Holder.new
+h.fill("element")
+puts "element (yield)"
+p h.go
+h.fill("element twin")
+puts "element (call)"
+p h.go_call
+run(K.new)

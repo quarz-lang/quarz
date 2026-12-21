@@ -9827,7 +9827,10 @@ impl World {
     /// socket; subclasses are not looked at, as for Shareable), and so
     /// may a procedure (what it captured), an enumerator and a type
     /// parameter; the built-in value classes hold what their type
-    /// arguments say, and a `data` type or enum what its fields do.
+    /// arguments say, and a `data` type or enum what its fields do. A
+    /// `Task` and a `Task::Scope` hold more than their arguments say: a
+    /// failed task holds its exception, a running one its block's
+    /// captures, a scope its tasks and their closures (#1247).
     pub fn release_observable(&mut self, t: &Type) -> bool {
         match t {
             Type::Nothing
@@ -9837,7 +9840,9 @@ impl World {
             | Type::Var(_) => false,
             Type::Class(id, args) => {
                 let id = *id;
-                let own = if self.is_value_class(id) {
+                let own = if id == self.builtin.task || id == self.builtin.scope {
+                    true
+                } else if self.is_value_class(id) {
                     false
                 } else {
                     match self.class(id).kind {

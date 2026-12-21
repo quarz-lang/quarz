@@ -1,0 +1,271 @@
+# #1247 option 2: a block copied with a callee that yields an array's
+# element, where a base class has a `deinitialize`, reading a variable it
+# captures or a field (`acc += x`, `@total += x`). A read the checker
+# types so that releasing its value cannot be observed (`Int`, an `Int`
+# narrowed from `Int | Tmp`) does not keep the copy a call, whoever
+# writes the variable or field later: the block itself, an earlier
+# closure it calls (the field `@hook`), or a `rescue` of the caller in
+# a loop. A class-typed read (`Tmp`) does: what it releases goes before
+# the caller's handler, as a call releases it (docs/03 §4). Each row is
+# run beside its twin, a callee calling its block by `blk.call` (never
+# copied), and the two print the same.
+#
+# Copied: "plain capture", "earlier closure", "plain field", "narrowed",
+# "loop pass, plain". Calls: "class capture", "class field", "loop pass,
+# class".
+class Tmp
+  @name: String
+  def initialize(@name: String); end
+  def name -> String = @name
+  def deinitialize -> Void
+    puts "  deinit #{@name}"
+  end
+end
+
+class It
+  def each2(xs: Array[Int], &blk: (Int) -> Void) -> Void
+    i = 0
+    while i < xs.size
+      yield xs[i]
+      i += 1
+    end
+  end
+  def each2_call(xs: Array[Int], &blk: (Int) -> Void) -> Void
+    i = 0
+    while i < xs.size
+      blk.call(xs[i])
+      i += 1
+    end
+  end
+end
+
+class R
+  var @total: Int = 0
+  var @tmp: Tmp = Tmp.new("field 0")
+  var @hook: () -> Void = -> { }
+  @e: It = It.new
+  def initialize; end
+  def fire -> Void = @hook.call
+  def reset_tmp -> Void
+    @tmp = Tmp.new("field 0")
+  end
+
+  def plain_capture -> Int
+    acc = 0
+    begin
+      @e.each2([1, 2, 3]) { |x| acc += x; raise ArgumentError, "x" if acc > 2 }
+    rescue ArgumentError
+      puts "  rescued at #{acc}"
+    end
+    acc
+  end
+  def plain_capture_call -> Int
+    acc = 0
+    begin
+      @e.each2_call([1, 2, 3]) { |x| acc += x; raise ArgumentError, "x" if acc > 2 }
+    rescue ArgumentError
+      puts "  rescued at #{acc}"
+    end
+    acc
+  end
+
+  def earlier_closure -> Int
+    s = 0
+    @hook = -> { s = 100 }
+    begin
+      @e.each2([1, 2]) { |x| fire; s += x; raise ArgumentError, "x" if x > 1 }
+    rescue ArgumentError
+      puts "  rescued at #{s}"
+    end
+    s
+  end
+  def earlier_closure_call -> Int
+    s = 0
+    @hook = -> { s = 100 }
+    begin
+      @e.each2_call([1, 2]) { |x| fire; s += x; raise ArgumentError, "x" if x > 1 }
+    rescue ArgumentError
+      puts "  rescued at #{s}"
+    end
+    s
+  end
+
+  def plain_field -> Int
+    @total = 0
+    begin
+      @e.each2([1, 2, 3]) { |x| @total += x; raise ArgumentError, "x" if @total > 2 }
+    rescue ArgumentError
+      puts "  rescued at #{@total}"
+    end
+    @total
+  end
+  def plain_field_call -> Int
+    @total = 0
+    begin
+      @e.each2_call([1, 2, 3]) { |x| @total += x; raise ArgumentError, "x" if @total > 2 }
+    rescue ArgumentError
+      puts "  rescued at #{@total}"
+    end
+    @total
+  end
+
+  def narrowed -> Int
+    u: Int | Tmp = 5
+    acc = 0
+    begin
+      @e.each2([1, 2]) do |x|
+        if u.is_a?(Int)
+          acc += u + x
+        end
+        raise ArgumentError, "x" if x > 1
+      end
+    rescue ArgumentError
+      puts "  rescued at #{acc}"
+    end
+    acc
+  end
+  def narrowed_call -> Int
+    u: Int | Tmp = 5
+    acc = 0
+    begin
+      @e.each2_call([1, 2]) do |x|
+        if u.is_a?(Int)
+          acc += u + x
+        end
+        raise ArgumentError, "x" if x > 1
+      end
+    rescue ArgumentError
+      puts "  rescued at #{acc}"
+    end
+    acc
+  end
+
+  def class_capture -> Int
+    t = Tmp.new("capture 0")
+    acc = 0
+    @e.each2([1, 2]) do |x|
+      acc += t.name.size
+      t = Tmp.new("capture #{x}")
+      raise ArgumentError, "x" if x > 1
+    end
+    acc
+  end
+  def class_capture_call -> Int
+    t = Tmp.new("capture 0")
+    acc = 0
+    @e.each2_call([1, 2]) do |x|
+      acc += t.name.size
+      t = Tmp.new("capture #{x}")
+      raise ArgumentError, "x" if x > 1
+    end
+    acc
+  end
+
+  def class_field -> Int
+    acc = 0
+    @e.each2([1, 2]) do |x|
+      acc += @tmp.name.size
+      @tmp = Tmp.new("field #{x}")
+      raise ArgumentError, "x" if x > 1
+    end
+    acc
+  end
+  def class_field_call -> Int
+    acc = 0
+    @e.each2_call([1, 2]) do |x|
+      acc += @tmp.name.size
+      @tmp = Tmp.new("field #{x}")
+      raise ArgumentError, "x" if x > 1
+    end
+    acc
+  end
+
+  def loop_plain -> Int
+    acc = 0
+    i = 0
+    while i < 2
+      begin
+        @e.each2([1, 2]) { |x| acc += x; raise ArgumentError, "x" if x > 1 }
+      rescue ArgumentError
+        acc = acc * 10
+        puts "  rescued #{acc}"
+      end
+      i += 1
+    end
+    acc
+  end
+  def loop_plain_call -> Int
+    acc = 0
+    i = 0
+    while i < 2
+      begin
+        @e.each2_call([1, 2]) { |x| acc += x; raise ArgumentError, "x" if x > 1 }
+      rescue ArgumentError
+        acc = acc * 10
+        puts "  rescued #{acc}"
+      end
+      i += 1
+    end
+    acc
+  end
+
+  def loop_class -> Int
+    t = Tmp.new("loop 0")
+    acc = 0
+    i = 0
+    while i < 2
+      begin
+        @e.each2([1, 2]) { |x| acc += t.name.size; raise ArgumentError, "x" if x > 1 }
+      rescue ArgumentError
+        t = Tmp.new("loop #{i + 1}")
+        puts "  rescued #{acc}"
+      end
+      i += 1
+    end
+    acc
+  end
+  def loop_class_call -> Int
+    t = Tmp.new("loop 0")
+    acc = 0
+    i = 0
+    while i < 2
+      begin
+        @e.each2_call([1, 2]) { |x| acc += t.name.size; raise ArgumentError, "x" if x > 1 }
+      rescue ArgumentError
+        t = Tmp.new("loop #{i + 1}")
+        puts "  rescued #{acc}"
+      end
+      i += 1
+    end
+    acc
+  end
+end
+
+def row(title: String, &blk: () -> Void) -> Void
+  puts title
+  begin
+    blk.call
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+r = R.new
+row("plain capture") { p r.plain_capture }
+row("plain capture (call)") { p r.plain_capture_call }
+row("earlier closure") { p r.earlier_closure }
+row("earlier closure (call)") { p r.earlier_closure_call }
+row("plain field") { p r.plain_field }
+row("plain field (call)") { p r.plain_field_call }
+row("narrowed") { p r.narrowed }
+row("narrowed (call)") { p r.narrowed_call }
+row("class capture") { p r.class_capture }
+row("class capture (call)") { p r.class_capture_call }
+r.reset_tmp
+row("class field") { p r.class_field }
+r.reset_tmp
+row("class field (call)") { p r.class_field_call }
+row("loop pass, plain") { p r.loop_plain }
+row("loop pass, plain (call)") { p r.loop_plain_call }
+row("loop pass, class") { p r.loop_class }
+row("loop pass, class (call)") { p r.loop_class_call }

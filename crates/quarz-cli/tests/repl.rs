@@ -1441,6 +1441,25 @@ fn a_failed_inputs_objects_do_not_meet_the_next_ones_classes() {
 }
 
 #[test]
+fn a_later_inputs_deinitialize_runs_before_an_earlier_methods_caller_handler() {
+    // #1247: a small method of an earlier input, which may raise while
+    // holding what its block makes, meets a later input's class with a
+    // `deinitialize`. The REPL runs no QIR passes, so nothing is ever
+    // copied into a caller: the object goes when the method raises,
+    // before the caller's `rescue`, as for a call (docs/03 §4). Its
+    // twin, the same call through `blk.call`, prints the same.
+    let (out, printed) = values(&[
+        "class Base; def initialize; end; end",
+        "class Maker; def initialize; end; def hold(n: Int, &f: () -> Base) -> Int; b = yield; raise ArgumentError, \"x\" if n > 0; b.hash; end; def hold_call(n: Int, &f: () -> Base) -> Int; b = f.call; raise ArgumentError, \"x\" if n > 0; b.hash; end; end",
+        "class Res < Base; def deinitialize -> Void; puts \"deinit\"; end; end",
+        "begin; Maker.new.hold(1) { Res.new }; rescue ArgumentError; puts \"rescued\"; end; 1",
+        "begin; Maker.new.hold_call(1) { Res.new }; rescue ArgumentError; puts \"rescued\"; end; 2",
+    ]);
+    assert_eq!(out, ["", "", "", "=> 1", "=> 2"], "{out:?}");
+    assert_eq!(printed, "deinit\nrescued\ndeinit\nrescued\n", "{printed}");
+}
+
+#[test]
 fn a_failed_require_can_be_retried() {
     let dir = std::env::temp_dir().join(format!("quarz-repl-retry-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

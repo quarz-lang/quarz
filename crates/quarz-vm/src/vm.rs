@@ -1341,7 +1341,9 @@ impl Interp {
             Inst::BlockParam { dst } => {
                 regs[*dst as usize] = act.block.clone();
             }
-            Inst::FrameGet { dst, depth, slot } => {
+            Inst::FrameGet {
+                dst, depth, slot, ..
+            } => {
                 regs[*dst as usize] = self.frame(act).get(*depth, *slot);
             }
             Inst::FrameSet { depth, slot, src } => {

@@ -502,6 +502,7 @@ pub fn transfer(
             obj,
             class,
             index,
+            ..
         } => {
             if obj != dst {
                 st[*obj as usize] = State::Obj;

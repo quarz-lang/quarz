@@ -282,7 +282,8 @@ pub unsafe extern "C" fn {init}(api: *const Api) -> *const Module {{
 /// The fixture's program runs its natives: each of the ABI's functions,
 /// keyword-only defaults filled in, an exception raised by class, a panic
 /// as `NativePanic`, a lent array not changed, a class that needs its
-/// `initialize` refused, another call's handle refused.
+/// `initialize` refused, another call's handle refused, a native object
+/// a small callee held released before its caller's handler (#1247).
 #[test]
 fn a_cogs_native_methods_run() {
     let dir = fixture("run", &[]);
@@ -400,6 +401,11 @@ Counter
 4
 0
 1
+[:field, 1]
+[:variant, 1]
+[:closure, 1]
+[:array, 1]
+[:object, 1]
 :done
 ";
     assert_eq!(out, want);
