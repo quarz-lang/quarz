@@ -1931,6 +1931,22 @@ fn copies_nothing_reads_do_not_justify_a_release() {
     reported_for_every_witness(&old, &without(&old, &[(1, 0), (1, 1)]));
 }
 
+/// The same with a chain on each branch: `r5` into `r7`, read only by a
+/// copy into `r8`, which nothing reads. The copy into `r7` is dead only
+/// once the one into `r8` is taken out (`without_dead_moves`' second
+/// step): it justifies nothing either.
+#[test]
+fn a_chain_of_copies_nothing_reads_does_not_justify_a_release() {
+    let mut old = copy_then_dead_copies_in_a_loop();
+    for bi in [2, 3] {
+        old.blocks[bi].insts.push(Move { dst: 8, src: 7 });
+        old.blocks[bi].lines.push(1);
+    }
+    let (_, last) = real_rounds(&old);
+    assert!(has(&last, &Move { dst: 6, src: 5 }), "{:?}", last.blocks);
+    reported_for_every_witness(&old, &without(&old, &[(1, 0), (1, 1)]));
+}
+
 /// The same over two rounds: the first deletes the loop's copy with one
 /// dead copy, the second the other dead copy. The first is reported; the
 /// second alone is a round the rule allows.
