@@ -110,6 +110,110 @@ pub(crate) fn releases_only_src(
         && !live.live_before(at.0, at.1 + 1, src)
 }
 
+/// A copy a round removes (`Move dst <- src` at `site`): the releases of
+/// `dst` deleted with it (`drops`), and the reads of `dst` it redirects to
+/// `src`, by instructions and by terminators (their blocks).
+struct Decided {
+    site: Site,
+    dst: Reg,
+    src: Reg,
+    drops: Vec<Site>,
+    reads: Vec<Site>,
+    term_reads: Vec<usize>,
+}
+
+/// The sites the copies `decided` delete: each copy and its releases.
+fn deleted_sites(decided: &[Decided]) -> HashSet<Site> {
+    decided
+        .iter()
+        .flat_map(|c| std::iter::once(c.site).chain(c.drops.iter().copied()))
+        .collect()
+}
+
+/// `f` as the copies `decided` leave it: their reads redirected, the sites
+/// `delete` (`deleted_sites`) removed.
+fn rewrite(f: &mut Function, decided: &[Decided], delete: &HashSet<Site>) {
+    for c in decided {
+        let (dst, src) = (c.dst, c.src);
+        for &(bi, ii) in &c.reads {
+            f.blocks[bi].insts[ii].map_uses(&mut |r| if r == dst { src } else { r });
+        }
+        for &bi in &c.term_reads {
+            f.blocks[bi]
+                .term
+                .map_uses(&mut |r| if r == dst { src } else { r });
+        }
+    }
+    for (bi, blk) in f.blocks.iter_mut().enumerate() {
+        let insts = std::mem::take(&mut blk.insts);
+        let lines = std::mem::take(&mut blk.lines);
+        for (ii, (inst, line)) in insts.into_iter().zip(lines).enumerate() {
+            if delete.contains(&(bi, ii)) {
+                continue;
+            }
+            blk.insts.push(inst);
+            blk.lines.push(line);
+        }
+    }
+}
+
+/// Where the round's result has what came right after site `at` of its
+/// input: the same block, at the number of instructions before `at` that
+/// the round keeps (`deleted`, sorted, being the sites it deletes).
+pub(crate) fn site_in_result(deleted: &[Site], at: Site) -> Site {
+    let gone = deleted.partition_point(|&d| d < at) - deleted.partition_point(|&d| d < (at.0, 0));
+    (at.0, at.1 - gone)
+}
+
+/// Whether `s` is read after a deleted `Release` of its copy by an
+/// instruction the round keeps (#1976): live at `at`, the release's place
+/// in the round's result (`site_in_result`), as `live`, the result's
+/// liveness, says. The result lacks every copy and `Release` the round
+/// deletes and keeps every other read, a redirected one included, so a
+/// copy cannot be justified by itself in a later pass of a loop, nor by
+/// another copy of `s` the round deletes. Asked by the pass
+/// (`keep_justified`) and by the verifier (`verify::copyprop_round`).
+pub(crate) fn kept_read_after(live: &mut quarz_ir::live::RegLive, at: Site, s: Reg) -> bool {
+    live.live_before(at.0, at.1, s)
+}
+
+/// Keep the copies of `decided` whose deleted releases no kept
+/// instruction justifies (`kept_read_after`, asked of `f` as the
+/// remaining copies would leave it), until every release left is
+/// justified. Keeping a copy does not only add reads: the reads it would
+/// have redirected go back to its own register, so another copy of the
+/// same source justified by one of them may fail next. Each pass
+/// therefore asks of every copy left, and either keeps at least one
+/// more or stops: there are at most as many passes as copies, and when
+/// it stops, every release it leaves deleted is justified in the result
+/// the round makes.
+fn keep_justified(f: &Function, decided: &mut Vec<Decided>) {
+    let bound = decided.len();
+    let mut passes = 0;
+    while decided.iter().any(|c| !c.drops.is_empty()) {
+        let delete = deleted_sites(decided);
+        let mut sorted: Vec<Site> = delete.iter().copied().collect();
+        sorted.sort_unstable();
+        let mut result = f.clone();
+        rewrite(&mut result, decided, &delete);
+        let mut live = quarz_ir::live::RegLive::new(&result);
+        let before = decided.len();
+        decided.retain(|c| {
+            c.drops.iter().all(|&u| {
+                kept_read_after(&mut live, site_in_result(&sorted, (u.0, u.1 + 1)), c.src)
+            })
+        });
+        if decided.len() == before {
+            break;
+        }
+        passes += 1;
+        assert!(
+            passes <= bound,
+            "copyprop: more passes keeping copies ({passes}) than copies ({bound})"
+        );
+    }
+}
+
 /// One round, over the copies of registers in `only` (all at first),
 /// shown to `seen` when it deleted something. The registers whose writes
 /// or reads it changed (the copies removed and their sources), or `None`
@@ -139,10 +243,8 @@ fn propagate_in(
         return None;
     }
     let reach = reaching(f);
-    let mut delete: HashSet<Site> = HashSet::default();
-    // (site, dst, src): redirect the reads of `dst` at `site` to `src`.
-    let mut redirect: Vec<(Site, Reg, Reg)> = Vec::new();
-    let mut term_redirect: Vec<(usize, Reg, Reg)> = Vec::new();
+    // The copies the round removes, each with what goes with it.
+    let mut decided: Vec<Decided> = Vec::new();
     // The copies removed this round and their sources: a chain's later
     // links wait for the next round, so the reaching definitions stay
     // valid (removing a copy changes its destination's definitions, which
@@ -227,37 +329,25 @@ fn propagate_in(
         }
         removed.insert(dst);
         sources.insert(src);
-        delete.insert(site);
-        delete.extend(drops);
-        redirect.extend(reads.into_iter().map(|s| (s, dst, src)));
-        term_redirect.extend(term_reads.into_iter().map(|b| (b, dst, src)));
+        decided.push(Decided {
+            site,
+            dst,
+            src,
+            drops,
+            reads,
+            term_reads,
+        });
     }
-    if delete.is_empty() {
+    keep_justified(f, &mut decided);
+    if decided.is_empty() {
         return None;
     }
+    let delete = deleted_sites(&decided);
     // (The input, unchanged so far, and what was found on it, for the
     // checker.)
     let before = seen.is_some().then(|| f.clone());
     let live = before.as_ref().map(|b| live.on(b));
-    for ((bi, ii), dst, src) in redirect {
-        f.blocks[bi].insts[ii].map_uses(&mut |r| if r == dst { src } else { r });
-    }
-    for (bi, dst, src) in term_redirect {
-        f.blocks[bi]
-            .term
-            .map_uses(&mut |r| if r == dst { src } else { r });
-    }
-    for (bi, blk) in f.blocks.iter_mut().enumerate() {
-        let insts = std::mem::take(&mut blk.insts);
-        let lines = std::mem::take(&mut blk.lines);
-        for (ii, (inst, line)) in insts.into_iter().zip(lines).enumerate() {
-            if delete.contains(&(bi, ii)) {
-                continue;
-            }
-            blk.insts.push(inst);
-            blk.lines.push(line);
-        }
-    }
+    rewrite(f, &decided, &delete);
     removed.extend(sources);
     if let (Some(seen), Some(old), Some(live)) = (seen, &before, live) {
         let mut deleted: Vec<Site> = delete.into_iter().collect();

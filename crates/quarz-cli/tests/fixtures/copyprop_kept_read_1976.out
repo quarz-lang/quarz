@@ -1,0 +1,14 @@
+looped
+  foo looped
+  start
+  pass 1
+  pass 2
+  after
+  deinit looped
+returned
+once
+  foo once
+  start
+  after
+  deinit once
+returned

@@ -1699,7 +1699,8 @@ pub(crate) fn check_copyprop_round(id: u32, s: crate::copyprop::Shown) {
 ///   to `s` (an instruction that does not consume `d`, a terminator, or a
 ///   `Release` of `d` that may release `s`: `copyprop::releases_only_src`),
 ///   or it is a `Release` of `d` that may not, deleted with the copy while
-///   `s` is still live after it.
+///   `s` is still live after it, in `old` and in `new`, where only the
+///   reads the round keeps count (`copyprop::kept_read_after`, #1976).
 /// - Nothing else: every redirect and every deleted `Release` is
 ///   explained by exactly one deleted move.
 ///
@@ -1708,7 +1709,8 @@ pub(crate) fn check_copyprop_round(id: u32, s: crate::copyprop::Shown) {
 /// the reference counts keep (a moved or deleted release) rests on the
 /// pass's own conditions, asked here as the pass asks them: the check
 /// shares `sroa::reaching`, `sroa::Holds`, `copyprop::consumes`,
-/// `copyprop::releases_only_src` and `live::RegLive` with the pass, so a
+/// `copyprop::releases_only_src`, `copyprop::kept_read_after` and
+/// `live::RegLive` with the pass, so a
 /// bug inside one of those is not found by it; a bug in how the pass
 /// uses them, or in what it rewrites, is. In lowering
 /// (`check_copyprop_round`) it is also given the round's own reaching
@@ -1943,6 +1945,11 @@ fn round_with(
     };
     let mut claimed: HashSet<((usize, usize), Reg, Reg)> = HashSet::default();
     let mut claimed_releases: HashSet<(usize, usize)> = HashSet::default();
+    // The liveness of the round's result, for the reads it keeps
+    // (`copyprop::kept_read_after`, #1976).
+    let mut live_new = quarz_ir::live::RegLive::new(new);
+    let mut deleted_sorted = deleted.to_vec();
+    deleted_sorted.sort_unstable();
     for &(site, d, s) in &moves {
         let at = |p: (usize, usize)| {
             format!(
@@ -2018,6 +2025,11 @@ fn round_with(
                 } else {
                     live.live_before(p.0, p.1 + 1, s)
                         && deleted_set.contains(&p)
+                        && crate::copyprop::kept_read_after(
+                            &mut live_new,
+                            crate::copyprop::site_in_result(&deleted_sorted, (p.0, p.1 + 1)),
+                            s,
+                        )
                         && claimed_releases.insert(p)
                 }
             } else {

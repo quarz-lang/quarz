@@ -1,0 +1,58 @@
+# #1976: a variable assigned in a loop from a temporary that nothing else
+# reads later keeps the value until its scope ends, as the same
+# assignment outside a loop does. Copy propagation deleted the copy and
+# its release, justified by the copy's own read in the next pass, which
+# it deleted too: the value died at its last other read (`foo(self)`),
+# before the passes ("deinit looped" before "start").
+#
+# The source must be a temporary the loop does not write: here `self` of
+# an `instance_exec` block lowered in place on a temporary receiver. Its
+# twin `once` is the same assignment outside a loop. A `blk.call` twin
+# does not fit: the shape needs the block's `self` to be the temporary,
+# and a procedure called with `call` keeps its own `self`. No captured
+# variable is reassigned (#1970).
+#
+# Each method ends with its block, so the receiver's release comes at
+# the block's end however the inlined call places it ("deinit ..." just
+# after "after"), and the caller's "returned" follows.
+class Res
+  @name: String
+  def initialize(@name: String); end
+  def name -> String = @name
+  def deinitialize -> Void
+    puts "  deinit #{@name}"
+  end
+end
+
+def mk(n: String) -> Res = Res.new(n)
+def foo(r: Res) -> Void
+  puts "  foo #{r.name}"
+end
+
+def looped -> Void
+  mk("looped").instance_exec(1) do |i|
+    foo(self)
+    puts "  start"
+    [1, 2].each do |j|
+      t = self
+      puts "  pass #{j}"
+    end
+    puts "  after"
+  end
+end
+
+def once -> Void
+  mk("once").instance_exec(1) do |i|
+    foo(self)
+    puts "  start"
+    t = self
+    puts "  after"
+  end
+end
+
+puts "looped"
+looped
+puts "returned"
+puts "once"
+once
+puts "returned"

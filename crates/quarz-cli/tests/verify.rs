@@ -1811,6 +1811,97 @@ fn each_rule_of_a_round_is_asked() {
     );
 }
 
+/// A loop: `r5` and `r9` the arguments, then `pass` run while `r9`
+/// holds, then `after`, returning `r9`.
+fn copy_in_a_loop(pass: Vec<Inst>, after: Vec<Inst>) -> quarz_ir::Function {
+    use quarz_ir::Term::{Branch, Jump, Return};
+    blocks(vec![
+        (
+            vec![Arg { dst: 5, index: 0 }, Arg { dst: 9, index: 1 }],
+            Jump(1),
+            None,
+        ),
+        (
+            pass,
+            Branch {
+                cond: 9,
+                then: 1,
+                els: 2,
+            },
+            None,
+        ),
+        (after, Return(9), None),
+    ])
+}
+
+/// Whether some function's instruction is `inst`.
+fn has(f: &quarz_ir::Function, inst: &Inst) -> bool {
+    f.blocks.iter().flat_map(|b| &b.insts).any(|i| i == inst)
+}
+
+/// #1976: the only read of the source after the copy's release is the
+/// copy itself, in the next pass. Deleted with the copy, it justifies
+/// nothing: the copy stays, and deleting it is reported.
+#[test]
+fn a_loops_copy_read_later_only_by_itself_is_kept() {
+    let old = copy_in_a_loop(vec![Move { dst: 6, src: 5 }, Release { src: 6 }], vec![]);
+    let (_, last) = real_rounds(&old);
+    assert!(has(&last, &Move { dst: 6, src: 5 }), "{:?}", last.blocks);
+    reported_for_every_witness(&old, &copy_in_a_loop(vec![], vec![]));
+}
+
+/// #1976: two copies of one source in a loop, each the other's only
+/// later read. Deleting both is reported; deleting one leaves the other's
+/// copy, a read the round keeps.
+#[test]
+fn two_copies_justifying_each_other_are_not_both_deleted() {
+    let pass = vec![
+        Move { dst: 6, src: 5 },
+        Release { src: 6 },
+        Move { dst: 7, src: 5 },
+        Release { src: 7 },
+    ];
+    let old = copy_in_a_loop(pass.clone(), vec![]);
+    let (_, last) = real_rounds(&old);
+    assert!(
+        has(&last, &Move { dst: 6, src: 5 }) || has(&last, &Move { dst: 7, src: 5 }),
+        "{:?}",
+        last.blocks
+    );
+    reported_for_every_witness(&old, &copy_in_a_loop(vec![], vec![]));
+    let one = copy_in_a_loop(pass[2..].to_vec(), vec![]);
+    assert!(round_found(&old, &one, &[(1, 0), (1, 1)]).is_empty());
+}
+
+/// A loop's copy whose source is read after the loop by an instruction
+/// the round keeps: it goes with its release.
+#[test]
+fn a_loops_copy_with_a_kept_later_read_goes() {
+    let old = copy_in_a_loop(
+        vec![Move { dst: 6, src: 5 }, Release { src: 6 }],
+        vec![Release { src: 5 }],
+    );
+    let (_, last) = real_rounds(&old);
+    assert!(!has(&last, &Move { dst: 6, src: 5 }), "{:?}", last.blocks);
+}
+
+/// A loop's copy whose read the round redirects to the source: the
+/// redirected read, kept, is the later read in the next pass.
+#[test]
+fn a_loops_copy_whose_redirected_read_comes_later_goes() {
+    let old = copy_in_a_loop(
+        vec![
+            Move { dst: 6, src: 5 },
+            IsNil { dst: 3, src: 6 },
+            Release { src: 6 },
+        ],
+        vec![],
+    );
+    let (_, last) = real_rounds(&old);
+    assert!(!has(&last, &Move { dst: 6, src: 5 }), "{:?}", last.blocks);
+    assert!(has(&last, &IsNil { dst: 3, src: 5 }), "{:?}", last.blocks);
+}
+
 // ----- The moved shadow (QUARZ_VERIFY=moves) -----
 
 #[test]
