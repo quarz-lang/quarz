@@ -46,8 +46,9 @@ pub(crate) struct Reaching {
     pub(crate) term_uses: Lists<usize>,
     /// The blocks a walk has seen: those marked with the current stamp.
     seen: RefCell<(u32, Vec<u32>)>,
-    /// Whether a read of a register may see anything (`UNKNOWN`).
-    unknown: RefCell<HashMap<Reg, bool>>,
+    /// The reads of a register that may see anything (`UNKNOWN`), by
+    /// instructions and by terminators (`unknown_reads`).
+    unknown: RefCell<HashMap<Reg, (Sites, Vec<usize>)>>,
     /// The definitions entering a block, by block and register.
     entry: RefCell<HashMap<(usize, Reg), Sites>>,
 }
@@ -178,20 +179,34 @@ impl Reaching {
     /// Whether some read of `r` may see anything (`UNKNOWN`: in a
     /// handler, or after one).
     pub(crate) fn read_unknown(&self, f: &Function, r: Reg) -> bool {
+        let (reads, terms) = self.unknown_reads(f, r);
+        !reads.is_empty() || !terms.is_empty()
+    }
+
+    /// The reads of `r` that may see anything (`read_unknown`): by
+    /// instructions, in order (once per instruction), and by terminators
+    /// (their blocks).
+    pub(crate) fn unknown_reads(&self, f: &Function, r: Reg) -> (Sites, Vec<usize>) {
         if self.handlers.is_empty() {
-            return false;
+            return (Sites::new(), Vec::new());
         }
-        if let Some(unknown) = self.unknown.borrow().get(&r) {
-            return *unknown;
+        if let Some(known) = self.unknown.borrow().get(&r) {
+            return known.clone();
         }
-        let unknown = self.uses[r as usize]
+        let mut reads: Sites = self.uses[r as usize]
             .iter()
-            .any(|&(bi, ii)| defs_at(self, bi, ii, r).contains(&UNKNOWN))
-            || self.term_uses[r as usize]
-                .iter()
-                .any(|&bi| defs_at(self, bi, f.blocks[bi].insts.len(), r).contains(&UNKNOWN));
-        self.unknown.borrow_mut().insert(r, unknown);
-        unknown
+            .copied()
+            .filter(|&(bi, ii)| defs_at(self, bi, ii, r).contains(&UNKNOWN))
+            .collect();
+        reads.dedup();
+        let terms = self.term_uses[r as usize]
+            .iter()
+            .copied()
+            .filter(|&bi| defs_at(self, bi, f.blocks[bi].insts.len(), r).contains(&UNKNOWN))
+            .collect();
+        let found = (reads, terms);
+        self.unknown.borrow_mut().insert(r, found.clone());
+        found
     }
 
     /// The definitions of `r` entering block `b` (not a handler).
@@ -386,6 +401,136 @@ impl<'r> Holds<'r> {
         }
         self.entry.insert(b, holds);
         holds
+    }
+}
+
+impl Holds<'_> {
+    /// Whether, before instruction `at` of `f`, the copy `site` made
+    /// (`Move d <- s`, `regs` being `[d, s]`) still holds or `d` is nil,
+    /// on every path into `at`, exception edges included: the mode of
+    /// `at` that a release of the copy in a handler, or after one, asks
+    /// (`copyprop::handler_release_goes`, #1946). The plain walk cannot
+    /// be called there: it stops at a handler's entry, where nothing
+    /// definite is known, and a handler is entered from anywhere in its
+    /// region.
+    ///
+    /// Walking back from `at`, each path ends at the first of these:
+    /// - the copy, with neither register written since on the path: it
+    ///   holds;
+    /// - a write that leaves `d` nil (a `ClearRegs` over it, a `Release`
+    ///   of it), or the function's entry, where every register is nil
+    ///   (a parameter is written by its `Arg`): `d` is nil, whatever `s`
+    ///   holds;
+    /// - any other write of `d`, or the copy after `s` was written on the
+    ///   path, or a block nothing enters: it fails.
+    ///
+    /// A handler block is entered from before each instruction, and the
+    /// terminator, of each block it covers: every one of them is a raise
+    /// site (more than `verify::may_raise` names: an approximation that
+    /// only refuses more, #1975 makes it exact). Walking back from two
+    /// sites with no event (the copy, a write of either register) between
+    /// them gives the same answer, and so do two sites after writes of `s`
+    /// with no copy or write of `d` between them (the flag is set either
+    /// way): the block's start, the site after the copy and each write of
+    /// `d`, and the site after the first write of `s` in each run, stand
+    /// for all. Each block's entry is followed once per flag, so a walk
+    /// scans each block a bounded number of times, linear in the function's
+    /// size.
+    ///
+    /// A write here is one the reaching definitions count (`written`), or
+    /// a read that moves the register out or changes it
+    /// (`copyprop::consumes`, a `Take`'s source): after one, `s` may no
+    /// longer hold the value.
+    pub(crate) fn or_nil_through_handlers(&self, f: &Function, at: Site) -> bool {
+        let [d, s] = self.regs[..] else {
+            return false;
+        };
+        let ends = |inst: &Inst, r: Reg| {
+            written(inst).contains(&r)
+                || crate::copyprop::consumes(inst, r)
+                || matches!(inst, Inst::Take { src, .. } if *src == r)
+        };
+        let leaves_nil = |inst: &Inst| match inst {
+            Inst::ClearRegs { from, to } => (*from..*to).contains(&d),
+            Inst::Release { src } => *src == d,
+            _ => false,
+        };
+        // (block, before instruction, `s` written since on the path).
+        let mut seen: HashSet<(usize, usize, bool)> = HashSet::default();
+        // The blocks whose entry a path reached, with its flag: what
+        // enters them is pushed once.
+        let mut entered: HashSet<(usize, bool)> = HashSet::default();
+        let mut stack = vec![(at.0, at.1, false)];
+        while let Some((b, upto, mut s_written)) = stack.pop() {
+            if !seen.insert((b, upto, s_written)) {
+                continue;
+            }
+            let insts = &f.blocks[b].insts;
+            let mut ended = false;
+            for k in (0..upto.min(insts.len())).rev() {
+                let inst = &insts[k];
+                if (b, k) == self.site {
+                    if s_written {
+                        return false;
+                    }
+                    ended = true;
+                    break;
+                }
+                if ends(inst, d) {
+                    if !leaves_nil(inst) {
+                        return false;
+                    }
+                    ended = true;
+                    break;
+                }
+                if ends(inst, s) {
+                    s_written = true;
+                }
+            }
+            if ended {
+                continue;
+            }
+            if b == 0 {
+                // The function's entry: `d` nil. (A loop back to it adds
+                // its paths too.)
+                if self.reach.preds[0].is_empty() {
+                    continue;
+                }
+            }
+            if self.reach.preds[b].is_empty() && b != 0 {
+                // A block nothing enters (`preds` holds every edge, the
+                // exception edges included): no path runs it, so none
+                // reaches `at` through it (an `each` lowered in place
+                // leaves an `Unreachable` block in its handler's region).
+                continue;
+            }
+            if !entered.insert((b, s_written)) {
+                continue;
+            }
+            let handler = self.reach.handlers.contains(&b);
+            for &p in &self.reach.preds[b] {
+                if handler {
+                    // Its start, just after the copy and each write of
+                    // `d`, and just after the first write of `s` in each
+                    // run of them (the sites after a later one in the run
+                    // reach the same event with the flag already set).
+                    stack.push((p, 0, s_written));
+                    let mut run = false;
+                    for (k, inst) in f.blocks[p].insts.iter().enumerate() {
+                        if (p, k) == self.site || ends(inst, d) {
+                            run = false;
+                            stack.push((p, k + 1, s_written));
+                        } else if ends(inst, s) && !run {
+                            run = true;
+                            stack.push((p, k + 1, s_written));
+                        }
+                    }
+                } else {
+                    stack.push((p, f.blocks[p].insts.len(), s_written));
+                }
+            }
+        }
+        true
     }
 }
 

@@ -1539,6 +1539,290 @@ fn a_copy_an_array_push_word_appends_to_is_kept() {
     reported_for_every_witness(&old, &with_prefix(vec![push(5)], 6));
 }
 
+/// #1946's shape: a pass's variable `r6` copies `r5` (a parameter,
+/// released at the exit, so read after everything here) in a region
+/// whose handler (block 3) releases and clears it on entry, as the pass's
+/// end does. `branch` replaces the region's terminator (with blocks 4
+/// and 5 appended), `handler` the handler's instructions before its
+/// release of `r6`, and `handler_to` where the handler goes.
+fn pass_under_handler(
+    branch: Option<(Vec<Inst>, quarz_ir::Term)>,
+    handler: Vec<Inst>,
+    handler_to: u32,
+    src_released: bool,
+) -> quarz_ir::Function {
+    use quarz_ir::Term::{Branch, Jump, Return};
+    let rescue = Some(quarz_ir::Handler {
+        block: 3,
+        kind: quarz_ir::HandlerKind::Rescue,
+    });
+    let pass_end = vec![Release { src: 6 }, Inst::ClearRegs { from: 6, to: 7 }];
+    let mut region = vec![Move { dst: 6, src: 5 }, IsNil { dst: 2, src: 6 }];
+    let region_term = if branch.is_some() {
+        Branch {
+            cond: 2,
+            then: 4,
+            els: 5,
+        }
+    } else {
+        region.extend(pass_end.clone());
+        Jump(2)
+    };
+    let exit = if src_released {
+        vec![Release { src: 5 }]
+    } else {
+        vec![]
+    };
+    let mut handler_insts = vec![Inst::CatchException { dst: 8 }];
+    handler_insts.extend(handler);
+    handler_insts.extend(pass_end.clone());
+    let mut bs = vec![
+        (
+            vec![Arg { dst: 5, index: 0 }, Arg { dst: 9, index: 1 }],
+            Jump(1),
+            None,
+        ),
+        (region, region_term, rescue),
+        (exit, Return(2), None),
+        (handler_insts, Jump(handler_to), None),
+    ];
+    if let Some((insts, term)) = branch {
+        bs.push((insts, term, rescue));
+        bs.push((pass_end, Jump(2), rescue));
+    }
+    blocks(bs)
+}
+
+/// Whether `f` still copies `r5` into `r6`.
+fn copies_5_into_6(f: &quarz_ir::Function) -> bool {
+    f.blocks
+        .iter()
+        .flat_map(|b| &b.insts)
+        .any(|i| *i == Move { dst: 6, src: 5 })
+}
+
+/// `old` without its copy of `r5` into `r6` and every `Release` of `r6`,
+/// the copy's other reads going to `r5`: the rewrite the rule allows.
+fn without_copy_5_into_6(old: &quarz_ir::Function) -> quarz_ir::Function {
+    let mut f = old.clone();
+    for b in &mut f.blocks {
+        let keep: Vec<bool> = b
+            .insts
+            .iter()
+            .map(|i| *i != Move { dst: 6, src: 5 } && *i != Release { src: 6 })
+            .collect();
+        let mut k = keep.iter();
+        b.insts.retain(|_| *k.next().unwrap());
+        let mut k = keep.iter();
+        b.lines.retain(|_| *k.next().unwrap());
+        for i in &mut b.insts {
+            if !matches!(i, Inst::ClearRegs { .. }) {
+                i.map_uses(&mut |r| if r == 6 { 5 } else { r });
+            }
+        }
+    }
+    f
+}
+
+/// #1946 (1): a copy of a live source, released at the pass's end and at
+/// the handler's entry, goes with both releases, round by round accepted.
+/// Kept, the handler's release would make the copy stay: deleting the
+/// copy without it is reported.
+#[test]
+fn a_handlers_release_of_a_live_sources_copy_goes_with_it() {
+    let old = pass_under_handler(None, vec![], 2, true);
+    let (_, last) = real_rounds(&old);
+    assert!(!copies_5_into_6(&last), "{last:?}");
+    assert_eq!(
+        format!("{:?}", last.blocks),
+        format!("{:?}", without_copy_5_into_6(&old).blocks)
+    );
+    let mut wrong = without_copy_5_into_6(&old);
+    wrong.blocks[3].insts.insert(1, Release { src: 6 });
+    wrong.blocks[3].lines.insert(1, 1);
+    reported_for_every_witness(&old, &wrong);
+}
+
+/// B1 of #1974's review: the same with a block in the handler's region
+/// that nothing enters (an `each` lowered in place leaves one, ending in
+/// `Unreachable`). No path runs it, so the walk passes it by and the copy
+/// still goes; the round is accepted.
+#[test]
+fn a_covered_block_nothing_enters_does_not_keep_the_copy() {
+    let mut old = pass_under_handler(None, vec![], 2, true);
+    let rescue = old.blocks[1].handler;
+    old.blocks.push(quarz_ir::Block {
+        lines: vec![1],
+        insts: vec![IsNil { dst: 3, src: 9 }],
+        term: quarz_ir::Term::Unreachable,
+        handler: rescue,
+        ..Default::default()
+    });
+    let (_, last) = real_rounds(&old);
+    assert!(!copies_5_into_6(&last), "{last:?}");
+    assert_eq!(
+        format!("{:?}", last.blocks),
+        format!("{:?}", without_copy_5_into_6(&old).blocks)
+    );
+}
+
+/// #1946 (2): a copy of a temporary (its source read by nothing after the
+/// handler's release): releasing the copy there may end the value, so
+/// the copy stays, and deleting it is reported. In the second shape the
+/// source is read after the pass's end, but not after the handler,
+/// which leaves by a block of its own: only the handler's release
+/// keeps the copy.
+#[test]
+fn a_handlers_release_of_a_temporarys_copy_keeps_it() {
+    let mut only_handler = pass_under_handler(None, vec![], 4, true);
+    only_handler.blocks.push(quarz_ir::Block {
+        term: quarz_ir::Term::Return(2),
+        ..Default::default()
+    });
+    for old in [pass_under_handler(None, vec![], 2, false), only_handler] {
+        let (_, last) = real_rounds(&old);
+        assert!(copies_5_into_6(&last), "{last:?}");
+        reported_for_every_witness(&old, &without_copy_5_into_6(&old));
+    }
+}
+
+/// #1946 (3): the source reassigned in the region, on a path that only
+/// leaves by an exception, while the copy holds: at the handler the copy
+/// is the value's last holder, so it stays, and deleting it is reported.
+#[test]
+fn a_source_reassigned_before_a_raise_keeps_the_copy() {
+    let old = pass_under_handler(
+        Some((vec![IsNil { dst: 5, src: 9 }], quarz_ir::Term::Raise(9))),
+        vec![],
+        2,
+        true,
+    );
+    let (_, last) = real_rounds(&old);
+    assert!(copies_5_into_6(&last), "{last:?}");
+    reported_for_every_witness(&old, &without_copy_5_into_6(&old));
+}
+
+/// #1946 (4): the source released before the handler's release of the
+/// copy, in the handler, or in the region on a path that raises: the
+/// copy stays, and deleting it is reported.
+#[test]
+fn a_source_released_before_the_handler_keeps_the_copy() {
+    for old in [
+        pass_under_handler(None, vec![Release { src: 5 }], 2, true),
+        pass_under_handler(
+            Some((vec![Release { src: 5 }], quarz_ir::Term::Raise(9))),
+            vec![],
+            2,
+            true,
+        ),
+    ] {
+        let (_, last) = real_rounds(&old);
+        assert!(copies_5_into_6(&last), "{last:?}");
+        reported_for_every_witness(&old, &without_copy_5_into_6(&old));
+    }
+}
+
+/// #1946 (5): `retry`: the handler goes back into the region, where the
+/// copy is made again; the copy and both releases go, round by round
+/// accepted.
+#[test]
+fn a_retried_regions_copy_goes_with_the_handlers_release() {
+    let old = pass_under_handler(None, vec![], 1, true);
+    let (_, last) = real_rounds(&old);
+    assert!(!copies_5_into_6(&last), "{last:?}");
+    assert_eq!(
+        format!("{:?}", last.blocks),
+        format!("{:?}", without_copy_5_into_6(&old).blocks)
+    );
+}
+
+/// #1946 (3b): the source cleared (`ClearRegs`) on a path that raises:
+/// the copy stays, and deleting it is reported.
+#[test]
+fn a_source_cleared_before_a_raise_keeps_the_copy() {
+    let old = pass_under_handler(
+        Some((
+            vec![Inst::ClearRegs { from: 5, to: 6 }],
+            quarz_ir::Term::Raise(9),
+        )),
+        vec![],
+        2,
+        true,
+    );
+    let (_, last) = real_rounds(&old);
+    assert!(copies_5_into_6(&last), "{last:?}");
+    reported_for_every_witness(&old, &without_copy_5_into_6(&old));
+}
+
+/// #1946 (4b): a second-level handler: the region's `rescue` (block 3)
+/// reassigns the source and raises again, into an `ensure` (block 4)
+/// that releases the copy and goes on to the source's release. The copy
+/// is the value's last holder there: it stays, and deleting it is
+/// reported.
+#[test]
+fn a_release_in_an_outer_handler_after_the_source_changed_keeps_the_copy() {
+    use quarz_ir::Term::{Jump, Raise, Return};
+    let rescue = Some(quarz_ir::Handler {
+        block: 3,
+        kind: quarz_ir::HandlerKind::Rescue,
+    });
+    let ensure = Some(quarz_ir::Handler {
+        block: 4,
+        kind: quarz_ir::HandlerKind::Ensure,
+    });
+    let old = blocks(vec![
+        (
+            vec![Arg { dst: 5, index: 0 }, Arg { dst: 9, index: 1 }],
+            Jump(1),
+            None,
+        ),
+        (
+            vec![
+                Move { dst: 6, src: 5 },
+                IsNil { dst: 2, src: 6 },
+                Release { src: 6 },
+                Inst::ClearRegs { from: 6, to: 7 },
+            ],
+            Jump(2),
+            rescue,
+        ),
+        (vec![Release { src: 5 }], Return(2), None),
+        (
+            vec![Inst::CatchException { dst: 8 }, IsNil { dst: 5, src: 9 }],
+            Raise(8),
+            ensure,
+        ),
+        (
+            vec![
+                Inst::CatchAny { dst: 10 },
+                Release { src: 6 },
+                Inst::ClearRegs { from: 6, to: 7 },
+            ],
+            Jump(2),
+            None,
+        ),
+    ]);
+    let (_, last) = real_rounds(&old);
+    assert!(copies_5_into_6(&last), "{last:?}");
+    reported_for_every_witness(&old, &without_copy_5_into_6(&old));
+}
+
+/// #1946 (6): another write of the copy's register reaching the handler
+/// (on a path that raises): its release may end that other value, so the
+/// copy stays, and deleting it is reported.
+#[test]
+fn another_write_of_the_copy_reaching_the_handler_keeps_it() {
+    let old = pass_under_handler(
+        Some((vec![IsNil { dst: 6, src: 9 }], quarz_ir::Term::Raise(9))),
+        vec![],
+        2,
+        true,
+    );
+    let (_, last) = real_rounds(&old);
+    assert!(copies_5_into_6(&last), "{last:?}");
+    reported_for_every_witness(&old, &without_copy_5_into_6(&old));
+}
+
 /// The structure each round keeps, one change at a time (quarz-lean's
 /// round one of #1823).
 #[test]

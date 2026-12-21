@@ -1692,15 +1692,20 @@ pub(crate) fn check_copyprop_round(id: u32, s: crate::copyprop::Shown) {
 ///   `n`, is a redirect `(p, o, n)`. At most one deleted move writes a
 ///   register, and no deleted move reads a register one writes (the
 ///   round's discipline: a chain's later links wait).
-/// - Each deleted move: no read of `d` may see anything (a handler's),
-///   and at every read of `d` its write reaches, it is the one write of
-///   `d` reaching it, `s` has the definitions it had at the move, and the
-///   copy still holds (`sroa::Holds`); and the read is either redirected
-///   to `s` (an instruction that does not consume `d`, a terminator, or a
-///   `Release` of `d` that may release `s`: `copyprop::releases_only_src`),
-///   or it is a `Release` of `d` that may not, deleted with the copy while
-///   `s` is still live after it, in `old` and in `new`, where only the
-///   reads the round keeps count (`copyprop::kept_read_after`, #1976).
+/// - Each deleted move: a read of `d` that may see anything (in a
+///   handler, or after one) is a `Release` of `d` deleted with it as
+///   `copyprop::handler_release_goes` allows (on every path into it,
+///   exception edges included, the copy holds or `d` is nil, and `s` is
+///   live after it); and at every other read of `d` its write reaches,
+///   it is the one write of `d` reaching it, `s` has the definitions it
+///   had at the move, and the copy still holds (`sroa::Holds`); and the
+///   read is either redirected to `s` (an instruction that does not
+///   consume `d`, a terminator, or a `Release` of `d` that may release
+///   `s`: `copyprop::releases_only_src`), or it is a `Release` of `d` that
+///   may not, deleted with the copy while `s` is still live after it.
+/// - Every `Release` deleted with a copy, a handler's included, leaves
+///   `s` live after it in `new` too, where only the reads the round
+///   keeps count (`copyprop::kept_read_after`, #1976).
 /// - Nothing else: every redirect and every deleted `Release` is
 ///   explained by exactly one deleted move.
 ///
@@ -1709,7 +1714,8 @@ pub(crate) fn check_copyprop_round(id: u32, s: crate::copyprop::Shown) {
 /// the reference counts keep (a moved or deleted release) rests on the
 /// pass's own conditions, asked here as the pass asks them: the check
 /// shares `sroa::reaching`, `sroa::Holds`, `copyprop::consumes`,
-/// `copyprop::releases_only_src`, `copyprop::kept_read_after` and
+/// `copyprop::releases_only_src`, `copyprop::handler_release_goes`,
+/// `copyprop::kept_read_after` and
 /// `live::RegLive` with the pass, so a
 /// bug inside one of those is not found by it; a bug in how the pass
 /// uses them, or in what it rewrites, is. In lowering
@@ -1958,7 +1964,25 @@ fn round_with(
                 site.0, site.1, p.0, p.1
             )
         };
-        if reach.read_unknown(old, d) {
+        // A read that may see anything (in a handler, or after one) is a
+        // `Release` deleted with the copy as the pass allows it
+        // (`copyprop::handler_release_goes`, then `kept_read_after` on the
+        // round's result, as for every deleted release), or the copy may
+        // not go.
+        let (unknown, unknown_terms) = reach.unknown_reads(old, d);
+        let unknown: HashSet<(usize, usize)> = unknown.into_iter().collect();
+        let unknown_ok = unknown_terms.is_empty()
+            && unknown.iter().all(|&u| {
+                crate::copyprop::handler_release_goes(old, reach, &mut live, site, d, s, u)
+                    && deleted_set.contains(&u)
+                    && crate::copyprop::kept_read_after(
+                        &mut live_new,
+                        crate::copyprop::site_in_result(&deleted_sorted, (u.0, u.1 + 1)),
+                        s,
+                    )
+                    && claimed_releases.insert(u)
+            });
+        if !unknown_ok {
             report(
                 site.0,
                 Some(site.1),
@@ -1978,6 +2002,7 @@ fn round_with(
             .collect();
         for (p, is_term) in reads
             .into_iter()
+            .filter(|p| !unknown.contains(p))
             .map(|p| (p, false))
             .chain(terms.into_iter().map(|p| (p, true)))
         {

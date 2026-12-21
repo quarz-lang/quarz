@@ -1,0 +1,87 @@
+# #1946: a variable of a block lowered in place that copies a value
+# another variable keeps (`t = q`), under a handler. Copy propagation
+# removes such a copy when its releases, the handler's included, only
+# lower a count (`copyprop::handler_release_goes`); the order of
+# deinitializers is the call's. Each row runs beside its twin, the same
+# block run by `blk.call` (never lowered in place).
+#
+# On main, no handler releases a pass's variable yet (#1946's step 1
+# adds that), so these rows pin the order for it: the rule's own
+# evidence is its QIR rows in `tests/verify.rs`.
+class Res
+  @name: String
+  def initialize(@name: String); end
+  def name -> String = @name
+  def deinitialize -> Void
+    puts "  deinit #{@name}"
+  end
+end
+
+class Y
+  def ints(&blk: (Int) -> Void) -> Void
+    blk.call(1)
+    blk.call(2)
+  end
+end
+
+# A copy of a live source: the copy's release frees nothing.
+def live(y: Y, q: Res) -> Void
+  begin
+    [1, 2].each do |i|
+      t = q
+      raise ArgumentError, "x" if i == 2
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  method end"
+end
+def live_call(y: Y, q: Res) -> Void
+  begin
+    y.ints do |i|
+      t = q
+      raise ArgumentError, "x" if i == 2
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  method end"
+end
+
+# `retry`: the region runs again, and the copy is made again.
+def retried(y: Y, q: Res) -> Void
+  n = 0
+  begin
+    [1, 2].each do |i|
+      t = q
+      raise ArgumentError, "x" if n == 0
+    end
+  rescue ArgumentError
+    n += 1
+    puts "  rescued, retrying"
+    retry
+  end
+  puts "  method end"
+end
+def retried_call(y: Y, q: Res) -> Void
+  n = 0
+  begin
+    y.ints do |i|
+      t = q
+      raise ArgumentError, "x" if n == 0
+    end
+  rescue ArgumentError
+    n += 1
+    puts "  rescued, retrying"
+    retry
+  end
+  puts "  method end"
+end
+
+y = Y.new
+q = Res.new("kept")
+puts "live source"; live(y, q)
+puts "live source (call)"; live_call(y, q)
+puts "retry"; retried(y, q)
+puts "retry (call)"; retried_call(y, q)
+puts "end"
