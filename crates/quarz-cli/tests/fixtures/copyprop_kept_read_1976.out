@@ -1,0 +1,129 @@
+looped
+  foo looped
+  start
+  pass 1
+  pass 2
+  after
+  deinit looped
+returned
+once
+  foo once
+  start
+  after
+  deinit once
+returned
+result_self
+  foo result_self
+  start
+  pass 1
+  pass 2
+  after
+  deinit result_self
+returned
+chain3
+  foo chain3
+  start
+  pass 1
+  pass 2
+  after
+  deinit chain3
+returned
+two_loops
+  foo two_loops
+  start
+  pass a1
+  pass a2
+  pass b1
+  pass b2
+  after
+  deinit two_loops
+returned
+two_in_pass
+  foo two_in_pass
+  start
+  pass 1
+  pass 2
+  after
+  deinit two_in_pass
+returned
+begin_value
+  foo begin_value
+  start
+  pass 1
+  pass 2
+  after
+  deinit begin_value
+returned
+nested
+  foo nested
+  start
+  pass 1
+  pass 2
+  after
+  deinit nested
+returned
+while_loop
+  foo while_loop
+  start
+  pass 0
+  pass 1
+  after
+  deinit while_loop
+returned
+read_in_pass
+  foo read_in_pass
+  start
+  pass read_in_pass
+  pass read_in_pass
+  after
+  deinit read_in_pass
+returned
+tail_assign
+  foo tail_assign
+  start
+  pass 1
+  pass 2
+  after
+  deinit tail_assign
+returned
+if_two
+  foo if_two
+  start
+  pass 1
+  pass 2
+  after
+  deinit if_two
+returned
+if_one
+  foo if_one
+  start
+  pass 1
+  pass 2
+  after
+  deinit if_one
+returned
+if_none
+  foo if_none
+  start
+  pass 1
+  a
+  pass 2
+  b
+  after
+  deinit if_none
+returned
+if_after_loop
+  foo if_after_loop
+  start
+  pass 1
+  pass 2
+  after
+  deinit if_after_loop
+returned
+no_loop_if
+  foo no_loop_if
+  start
+  pass
+  after
+  deinit no_loop_if
+returned
