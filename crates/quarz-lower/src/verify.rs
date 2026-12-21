@@ -1947,7 +1947,8 @@ fn round_with(
     let mut claimed_releases: HashSet<(usize, usize)> = HashSet::default();
     // The liveness of the round's result, for the reads it keeps
     // (`copyprop::kept_read_after`, #1976).
-    let mut live_new = quarz_ir::live::RegLive::new(new);
+    let kept_new = crate::copyprop::without_dead_moves(new);
+    let mut live_new = quarz_ir::live::RegLive::new(&kept_new);
     let mut deleted_sorted = deleted.to_vec();
     deleted_sorted.sort_unstable();
     for &(site, d, s) in &moves {

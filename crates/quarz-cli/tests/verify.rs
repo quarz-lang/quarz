@@ -1873,6 +1873,76 @@ fn two_copies_justifying_each_other_are_not_both_deleted() {
     assert!(round_found(&old, &one, &[(1, 0), (1, 1)]).is_empty());
 }
 
+/// `f` without the instructions at `sites`.
+fn without(f: &quarz_ir::Function, sites: &[(usize, usize)]) -> quarz_ir::Function {
+    let mut g = f.clone();
+    let mut sorted = sites.to_vec();
+    sorted.sort_unstable();
+    for &(bi, ii) in sorted.iter().rev() {
+        g.blocks[bi].insts.remove(ii);
+        g.blocks[bi].lines.remove(ii);
+    }
+    g
+}
+
+/// A loop copying `r5` into `r6` and releasing it, then copying `r5`
+/// into `r7`, which nothing reads, on each of two branches.
+fn copy_then_dead_copies_in_a_loop() -> quarz_ir::Function {
+    use quarz_ir::Term::{Branch, Jump, Return};
+    blocks(vec![
+        (
+            vec![Arg { dst: 5, index: 0 }, Arg { dst: 9, index: 1 }],
+            Jump(1),
+            None,
+        ),
+        (
+            vec![Move { dst: 6, src: 5 }, Release { src: 6 }],
+            Branch {
+                cond: 9,
+                then: 2,
+                els: 3,
+            },
+            None,
+        ),
+        (vec![Move { dst: 7, src: 5 }], Jump(4), None),
+        (vec![Move { dst: 7, src: 5 }], Jump(4), None),
+        (
+            vec![],
+            Branch {
+                cond: 9,
+                then: 1,
+                els: 5,
+            },
+            None,
+        ),
+        (vec![], Return(9), None),
+    ])
+}
+
+/// H1 of #1977's review: the later reads of the source are two copies
+/// into one register nothing reads. A round deletes one of them and a
+/// later round the other, redirecting nothing: they justify nothing, and
+/// the loop's copy stays.
+#[test]
+fn copies_nothing_reads_do_not_justify_a_release() {
+    let old = copy_then_dead_copies_in_a_loop();
+    let (_, last) = real_rounds(&old);
+    assert!(has(&last, &Move { dst: 6, src: 5 }), "{:?}", last.blocks);
+    reported_for_every_witness(&old, &without(&old, &[(1, 0), (1, 1)]));
+}
+
+/// The same over two rounds: the first deletes the loop's copy with one
+/// dead copy, the second the other dead copy. The first is reported; the
+/// second alone is a round the rule allows.
+#[test]
+fn a_release_justified_by_a_copy_a_later_round_deletes_is_found() {
+    let old = copy_then_dead_copies_in_a_loop();
+    let mid = without(&old, &[(1, 0), (1, 1), (2, 0)]);
+    assert!(!round_found(&old, &mid, &[(1, 0), (1, 1), (2, 0)]).is_empty());
+    let last = without(&mid, &[(3, 0)]);
+    assert!(round_found(&mid, &last, &[(3, 0)]).is_empty());
+}
+
 /// A loop's copy whose source is read after the loop by an instruction
 /// the round keeps: it goes with its release.
 #[test]

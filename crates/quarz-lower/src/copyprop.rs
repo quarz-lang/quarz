@@ -167,14 +167,49 @@ pub(crate) fn site_in_result(deleted: &[Site], at: Site) -> Site {
 
 /// Whether `s` is read after a deleted `Release` of its copy by an
 /// instruction the round keeps (#1976): live at `at`, the release's place
-/// in the round's result (`site_in_result`), as `live`, the result's
-/// liveness, says. The result lacks every copy and `Release` the round
-/// deletes and keeps every other read, a redirected one included, so a
-/// copy cannot be justified by itself in a later pass of a loop, nor by
-/// another copy of `s` the round deletes. Asked by the pass
-/// (`keep_justified`) and by the verifier (`verify::copyprop_round`).
+/// in the round's result (`site_in_result`), as `live`, the liveness of
+/// `without_dead_moves` of the result, says. The result lacks every copy
+/// and `Release` the round deletes and keeps every other read, a
+/// redirected one included, so a copy cannot be justified by itself in a
+/// later pass of a loop, nor by another copy of `s` the round deletes.
+/// A move whose destination nothing reads does not count either: a later
+/// round deletes it without redirecting anything to `s`. Asked by the
+/// pass (`keep_justified`) and by the verifier (`verify::copyprop_round`).
 pub(crate) fn kept_read_after(live: &mut quarz_ir::live::RegLive, at: Site, s: Reg) -> bool {
     live.live_before(at.0, at.1, s)
+}
+
+/// `f` with every move whose destination nothing reads after it (in a
+/// later round, copy propagation deletes it and redirects nothing) made a
+/// `ClearRegs` of its destination, until none is left: a move read only
+/// by such a move goes too. Each instruction keeps its place, so a site
+/// of `f` is one here. Only liveness is asked of it (`kept_read_after`).
+pub(crate) fn without_dead_moves(f: &Function) -> Function {
+    let mut g = f.clone();
+    loop {
+        let mut live = quarz_ir::live::RegLive::new(&g);
+        let dead: Vec<(Site, Reg)> = g
+            .blocks
+            .iter()
+            .enumerate()
+            .flat_map(|(bi, blk)| {
+                blk.insts
+                    .iter()
+                    .enumerate()
+                    .filter_map(move |(ii, inst)| match inst {
+                        Inst::Move { dst, src } if dst != src => Some(((bi, ii), *dst)),
+                        _ => None,
+                    })
+            })
+            .filter(|&((bi, ii), d)| !live.live_before(bi, ii + 1, d))
+            .collect();
+        if dead.is_empty() {
+            return g;
+        }
+        for ((bi, ii), d) in dead {
+            g.blocks[bi].insts[ii] = Inst::ClearRegs { from: d, to: d + 1 };
+        }
+    }
 }
 
 /// Keep the copies of `decided` whose deleted releases no kept
@@ -196,7 +231,8 @@ fn keep_justified(f: &Function, decided: &mut Vec<Decided>) {
         sorted.sort_unstable();
         let mut result = f.clone();
         rewrite(&mut result, decided, &delete);
-        let mut live = quarz_ir::live::RegLive::new(&result);
+        let kept = without_dead_moves(&result);
+        let mut live = quarz_ir::live::RegLive::new(&kept);
         let before = decided.len();
         decided.retain(|c| {
             c.drops.iter().all(|&u| {
