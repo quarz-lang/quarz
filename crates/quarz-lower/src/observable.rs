@@ -31,10 +31,11 @@
 //! rule (every class with a collection field, every subclass's base fact
 //! counted for `Object`): a callee kept a call costs inlining, never the
 //! order of releases. The exact rule would need per-register types in
-//! QIR. In the REPL the table is the input's: a copy made in an earlier
-//! input keeps the table of that input, so a later input's subclass with
-//! a `deinitialize` finds copies the table would now refuse (as
-//! `mark_usable` finds the `initialize`s lowered before it unmarked).
+//! QIR. The REPL runs no QIR passes (`Repl::load`), so it makes no
+//! copies: the table is built only for a whole program
+//! (`lower_checked_with`). Were the passes ever run on a REPL input, its
+//! table would have to count every non-scalar class, since a later input
+//! may add a base class.
 //!
 //! Std handles (`File`, IO) count only where a base class exists: a
 //! program without one releases no copy's registers at its return, and a
