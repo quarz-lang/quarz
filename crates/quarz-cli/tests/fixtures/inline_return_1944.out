@@ -6,6 +6,16 @@ plain (call)
   deinit callee
   deinit caller
 5
+scoped
+  deinit block
+  deinit callee
+  deinit caller
+9
+scoped (call)
+  deinit block
+  deinit callee
+  deinit caller
+9
 nested
   deinit callee
   deinit outer callee

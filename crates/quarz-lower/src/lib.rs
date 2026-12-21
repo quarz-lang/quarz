@@ -212,6 +212,11 @@ pub struct Lowerer {
     /// grows, so that the constants can follow the checker's. The REPL
     /// and compile-time runs build it at each call.
     pub(crate) quoted_once: bool,
+    /// Tests only: the inliner's table as if a base class existed and no
+    /// class were observable, so that copies are made where it releases
+    /// (`inline_return_tests`).
+    #[cfg(test)]
+    pub(crate) table_releasing_nothing_observable: bool,
     /// Those constants, after the world's: each builds a tree.
     pub(crate) quoted_consts: Vec<RtConst>,
     /// The number the next quoted call site lowered gets (`Quoted#site`):
@@ -2068,6 +2073,15 @@ pub fn lower_checked_with(mut lw: Lowerer, checked: &Checked, files: &[SourceFil
     devirt::negate_eq(&mut functions, &delta.world);
     check(&functions, verify::Stage::Devirt);
     let observable = observable::observable_classes(&checked.world, &delta.world);
+    #[cfg(test)]
+    let observable = if lw.table_releasing_nothing_observable {
+        observable::Observable {
+            classes: vec![false; delta.world.classes.len()],
+            any_base: true,
+        }
+    } else {
+        observable
+    };
     inline::inline_calls(
         &mut functions,
         &delta.world.methods,
@@ -2360,18 +2374,26 @@ end
 p Z.new.nonlocal(Y.new)
 ";
 
-    /// `Z#nonlocal` after inlining, with the table's `any_base` as given.
-    fn nonlocal(any_base: bool) -> Function {
+    fn checked() -> Checked {
         let prelude = parse(PRELUDE_SOURCE);
         let base = unit_base(0);
         let parsed = parse_with_bases(SRC, base, base);
         let (checked, diags) = check(&prelude.program, &parsed.program);
         assert!(diags.iter().all(|(_, d)| !d.is_error()), "{diags:?}");
-        let checked = checked.expect("checked");
+        checked.expect("checked")
+    }
+
+    fn files(checked: &Checked) -> Vec<SourceFile> {
         let max_file = checked.units.iter().map(|u| u.file).max().unwrap_or(0);
-        let files: Vec<SourceFile> = (0..=max_file)
+        (0..=max_file)
             .map(|_| SourceFile::new(String::new(), ""))
-            .collect();
+            .collect()
+    }
+
+    /// `Z#nonlocal` after inlining, with the table's `any_base` as given.
+    fn nonlocal(any_base: bool) -> Function {
+        let checked = checked();
+        let files = files(&checked);
         let inputs: Vec<UnitInput> = checked
             .units
             .iter()
@@ -2420,13 +2442,7 @@ p Z.new.nonlocal(Y.new)
     #[test]
     fn a_copied_return_ends_the_block_then_the_callee() {
         let f = nonlocal(true);
-        assert!(
-            !f.blocks
-                .iter()
-                .flat_map(|b| &b.insts)
-                .any(|i| matches!(i, Inst::Call { block: Some(_), .. })),
-            "`with` copied:\n{f:?}"
-        );
+        assert!(!calls_with_a_block(&f), "`with` copied:\n{f:?}");
         // The copied `return 5`: its value moved out, the block's range,
         // then the callee's, cleared, the moved value returned.
         let found = returns(&f).into_iter().any(|b| {
@@ -2454,14 +2470,44 @@ p Z.new.nonlocal(Y.new)
         assert!(found, "no copied return releasing in order:\n{f:?}");
     }
 
+    /// Whether `f` still calls a method with a block (`with` not copied).
+    fn calls_with_a_block(f: &Function) -> bool {
+        f.blocks
+            .iter()
+            .flat_map(|b| &b.insts)
+            .any(|i| matches!(i, Inst::Call { block: Some(_), .. }))
+    }
+
     #[test]
     fn a_copied_return_clears_nothing_without_a_base_class() {
         let f = nonlocal(false);
+        assert!(!calls_with_a_block(&f), "`with` copied:\n{f:?}");
         assert!(
             returns(&f)
                 .into_iter()
                 .all(|b| !b.insts.iter().any(|i| matches!(i, Inst::ClearRegs { .. }))),
             "a clear without a base class:\n{f:?}"
         );
+    }
+
+    /// The copy goes through every pass after the inliner, and the QIR
+    /// verifier after each accepts it (a debug build runs the verifier),
+    /// as `quarz run` lowers.
+    #[test]
+    fn a_copied_return_passes_every_later_pass() {
+        let checked = checked();
+        let files = files(&checked);
+        let mut lw = Lowerer::new();
+        lw.table_releasing_nothing_observable = true;
+        let module = lower_checked_with(lw, &checked, &files);
+        let f = module
+            .functions
+            .iter()
+            .find(|f| f.name == "Z#nonlocal")
+            .expect("Z#nonlocal");
+        // (Its shape is the first test's, at the inliner's output: the
+        // later passes drop the clears of registers that never hold a
+        // counted value, as every value here is.)
+        assert!(!calls_with_a_block(f), "`with` copied:\n{f:?}");
     }
 }

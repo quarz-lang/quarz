@@ -54,8 +54,13 @@
 //! block itself (the block's closure carries the same method's tag, and
 //! a block's `ReturnOut` unwinds through its handlers as any). Where the
 //! inliner releases, the block's registers and then the callee's are
-//! cleared before either, as for `break v` (#1944). A block with a
-//! `return` is not inlined anywhere else:
+//! cleared before either, as for `break v` (#1944). A `return` that
+//! leaves through the call a callee forwards its block to (#1278) is the
+//! forwarded closure's, not this rewrite's: it unwinds through the copy,
+//! whose registers the exit then releases with the caller's, in register
+//! order. No such copy holds an observable value while #1942 keeps every
+//! copy that may raise with one a call; a narrower rule must order these
+//! too. A block with a `return` is not inlined anywhere else:
 //! - under a handler (`rescue`, `ensure`) in the method: the lowering
 //!   runs an `ensure` on a plain `return` by copying its code before the
 //!   `Return`, never through the handler, so a `Return` there would skip

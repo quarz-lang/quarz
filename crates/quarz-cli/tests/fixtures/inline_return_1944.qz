@@ -70,6 +70,24 @@ class Z
     end
   end
 
+  # The block's own value goes before the callee's.
+  def scoped -> Int
+    c = Tmp.new("caller")
+    @y.with do |i|
+      d = Tmp.new("block")
+      return 9 if i == d.name.size - 4
+      i
+    end
+  end
+  def scoped_call -> Int
+    c = Tmp.new("caller")
+    @y.with_call do |i|
+      d = Tmp.new("block")
+      return 9 if i == d.name.size - 4
+      i
+    end
+  end
+
   # Two levels: the `return` is in the innermost block.
   def nested -> Int
     c = Tmp.new("caller")
@@ -159,6 +177,10 @@ puts "plain"
 p z.plain
 puts "plain (call)"
 p z.plain_call
+puts "scoped"
+p z.scoped
+puts "scoped (call)"
+p z.scoped_call
 puts "nested"
 p z.nested
 puts "nested (call)"
