@@ -2330,3 +2330,138 @@ mod json_decode_tests {
         assert_eq!(quarz_ir::JSON_TYPE_PREFIX, quarz_types::json_decode::PREFIX);
     }
 }
+
+#[cfg(test)]
+mod inline_return_tests {
+    //! #1944: a block's `return` copied into its method releases the
+    //! block's registers, then the callee's, before the method's own go at
+    //! its exit. No program reaches it while #1942 keeps every copy that
+    //! may hold an observable value a call, so the inliner is run here with
+    //! a table that says a base class exists and nothing is observable.
+    use super::*;
+    use quarz_syntax::{parse, parse_with_bases};
+    use quarz_types::load::unit_base;
+    use quarz_types::{check, PRELUDE_SOURCE};
+
+    const SRC: &str = "class Y
+  def with(&blk: (Int) -> Int) -> Int
+    r = yield 1
+    r
+  end
+end
+class Z
+  def nonlocal(y: Y) -> Int
+    y.with do |i|
+      return 5 if i == 1
+      i
+    end
+  end
+end
+p Z.new.nonlocal(Y.new)
+";
+
+    /// `Z#nonlocal` after inlining, with the table's `any_base` as given.
+    fn nonlocal(any_base: bool) -> Function {
+        let prelude = parse(PRELUDE_SOURCE);
+        let base = unit_base(0);
+        let parsed = parse_with_bases(SRC, base, base);
+        let (checked, diags) = check(&prelude.program, &parsed.program);
+        assert!(diags.iter().all(|(_, d)| !d.is_error()), "{diags:?}");
+        let checked = checked.expect("checked");
+        let max_file = checked.units.iter().map(|u| u.file).max().unwrap_or(0);
+        let files: Vec<SourceFile> = (0..=max_file)
+            .map(|_| SourceFile::new(String::new(), ""))
+            .collect();
+        let inputs: Vec<UnitInput> = checked
+            .units
+            .iter()
+            .map(|u| UnitInput {
+                file: u.file,
+                name: u.name.clone(),
+                main_class: u.main_class,
+                body: &u.body,
+                repl: false,
+            })
+            .collect();
+        let mut lw = Lowerer::new();
+        lw.quoted_once = true;
+        let delta = lw.lower(&checked.world, &checked.output, &inputs, files);
+        let mut functions = std::mem::take(&mut lw.done);
+        functions.extend(delta.functions);
+        cha::rewrite(&mut functions, &delta.world);
+        devirt::devirtualize(&mut functions, &delta.world);
+        let observable = observable::Observable {
+            classes: vec![false; delta.world.classes.len()],
+            any_base,
+        };
+        inline::inline_calls(
+            &mut functions,
+            &delta.world.methods,
+            &delta.world.classes,
+            &observable,
+            2,
+        );
+        functions
+            .into_iter()
+            .find(|f| f.name == "Z#nonlocal")
+            .expect("Z#nonlocal")
+    }
+
+    /// The block's `return` as copied: the block of `f` ending in a
+    /// `Return`, which is not the method's own end (`i` falls through to
+    /// the yield's continuation).
+    fn returns(f: &Function) -> Vec<&Block> {
+        f.blocks
+            .iter()
+            .filter(|b| matches!(b.term, Term::Return(_)))
+            .collect()
+    }
+
+    #[test]
+    fn a_copied_return_ends_the_block_then_the_callee() {
+        let f = nonlocal(true);
+        assert!(
+            !f.blocks
+                .iter()
+                .flat_map(|b| &b.insts)
+                .any(|i| matches!(i, Inst::Call { block: Some(_), .. })),
+            "`with` copied:\n{f:?}"
+        );
+        // The copied `return 5`: its value moved out, the block's range,
+        // then the callee's, cleared, the moved value returned.
+        let found = returns(&f).into_iter().any(|b| {
+            let Term::Return(v) = b.term else {
+                return false;
+            };
+            let n = b.insts.len();
+            if n < 3 {
+                return false;
+            }
+            match (&b.insts[n - 3], &b.insts[n - 2], &b.insts[n - 1]) {
+                (
+                    Inst::Move { dst, .. },
+                    Inst::ClearRegs { from: bf, to: bt },
+                    Inst::ClearRegs { from: cf, to: ct },
+                ) => {
+                    // The callee's range starts past the caller's own
+                    // registers, where the value waits; the block's lies
+                    // past the callee's.
+                    *dst == v && v < *cf && cf < ct && ct <= bf && bf < bt
+                }
+                _ => false,
+            }
+        });
+        assert!(found, "no copied return releasing in order:\n{f:?}");
+    }
+
+    #[test]
+    fn a_copied_return_clears_nothing_without_a_base_class() {
+        let f = nonlocal(false);
+        assert!(
+            returns(&f)
+                .into_iter()
+                .all(|b| !b.insts.iter().any(|i| matches!(i, Inst::ClearRegs { .. }))),
+            "a clear without a base class:\n{f:?}"
+        );
+    }
+}

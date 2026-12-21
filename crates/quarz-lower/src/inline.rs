@@ -52,8 +52,10 @@
 //! the caller's `Return` when the caller is that method and the call is
 //! in no handler's block, and stays a `ReturnOut` in a caller that is a
 //! block itself (the block's closure carries the same method's tag, and
-//! a block's `ReturnOut` unwinds through its handlers as any). A block
-//! with a `return` is not inlined anywhere else:
+//! a block's `ReturnOut` unwinds through its handlers as any). Where the
+//! inliner releases, the block's registers and then the callee's are
+//! cleared before either, as for `break v` (#1944). A block with a
+//! `return` is not inlined anywhere else:
 //! - under a handler (`rescue`, `ensure`) in the method: the lowering
 //!   runs an `ensure` on a plain `return` by copying its code before the
 //!   `Return`, never through the handler, so a `Return` there would skip
@@ -954,9 +956,39 @@ fn inline_into(
                                 // `return v` from the block's own method:
                                 // the caller's, when the caller is it.
                                 // (A method caller here has no handler at
-                                // the call: the condition above.)
-                                Term::ReturnOut(r) if caller_is_method => Term::Return(bb + r),
-                                Term::ReturnOut(r) => Term::ReturnOut(bb + r),
+                                // the call: the condition above.) The
+                                // block's activation ends first, then the
+                                // callee's, as `break v`'s do, before the
+                                // caller's own registers go at its exit
+                                // (#1944): the value waits in the call's
+                                // register, outside both ranges.
+                                Term::ReturnOut(r) => {
+                                    let v = if release {
+                                        nb2.insts.push(Inst::Move {
+                                            dst: s.dst,
+                                            src: bb + r,
+                                        });
+                                        nb2.lines.push(bterm_line);
+                                        nb2.insts.push(Inst::ClearRegs {
+                                            from: bb,
+                                            to: bb + b.nregs,
+                                        });
+                                        nb2.lines.push(bterm_line);
+                                        nb2.insts.push(Inst::ClearRegs {
+                                            from: base_reg,
+                                            to: base_reg + f.nregs,
+                                        });
+                                        nb2.lines.push(bterm_line);
+                                        s.dst
+                                    } else {
+                                        bb + r
+                                    };
+                                    if caller_is_method {
+                                        Term::Return(v)
+                                    } else {
+                                        Term::ReturnOut(v)
+                                    }
+                                }
                                 Term::Jump(t) => Term::Jump(bentry + t),
                                 Term::Branch { cond, then, els } => Term::Branch {
                                     cond: bb + cond,
