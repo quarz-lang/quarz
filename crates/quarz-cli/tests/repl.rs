@@ -1455,8 +1455,7 @@ fn a_later_inputs_deinitialize_runs_before_an_earlier_methods_caller_handler() {
         "begin; Maker.new.hold(1) { Res.new }; rescue ArgumentError; puts \"rescued\"; end; 1",
         "begin; Maker.new.hold_call(1) { Res.new }; rescue ArgumentError; puts \"rescued\"; end; 2",
     ]);
-    assert_eq!(out[3], "=> 1", "{out:?}");
-    assert_eq!(out[4], "=> 2", "{out:?}");
+    assert_eq!(out, ["", "", "", "=> 1", "=> 2"], "{out:?}");
     assert_eq!(printed, "deinit\nrescued\ndeinit\nrescued\n", "{printed}");
 }
 

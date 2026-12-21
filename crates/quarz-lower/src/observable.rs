@@ -34,8 +34,9 @@
 //! QIR. The REPL runs no QIR passes (`Repl::load`), so it makes no
 //! copies: the table is built only for a whole program
 //! (`lower_checked_with`). Were the passes ever run on a REPL input, its
-//! table would have to count every non-scalar class, since a later input
-//! may add a base class.
+//! table would have to count every non-scalar class and take `any_base`
+//! as true, since a later input may make a class a base class (a
+//! `deinitialize`, a required cog's `native class`).
 //!
 //! Std handles (`File`, IO) count only where a base class exists: a
 //! program without one releases no copy's registers at its return, and a
