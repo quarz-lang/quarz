@@ -1,0 +1,199 @@
+# #1944: a `return` out of a block given to a small yielding method
+# releases the block's values, then the yielding method's, then the
+# caller's, as the activations end (docs/03 §4). Each row is run beside
+# its twin, the same block run by `blk.call` (never copied), and the two
+# print the same.
+#
+# While #1942 keeps a copy that may hold such a value a call, every row
+# here is a call: the rows pin the order for the copies a narrower rule
+# will make. The copy's own clear is tested on its QIR
+# (`quarz_lower::inline_return_tests`).
+class Tmp
+  @name: String
+  def initialize(@name: String); end
+  def name -> String = @name
+  def deinitialize -> Void
+    puts "  deinit #{@name}"
+  end
+end
+
+class Y
+  def with(&blk: (Int) -> Int) -> Int
+    t = Tmp.new("callee")
+    r = yield 1
+    r + t.name.size
+  end
+  def with_call(&blk: (Int) -> Int) -> Int
+    t = Tmp.new("callee")
+    r = blk.call(1)
+    r + t.name.size
+  end
+  def outer(&blk: (Int) -> Int) -> Int
+    o = Tmp.new("outer callee")
+    with { |i| yield i } + o.name.size
+  end
+  def outer_call(&blk: (Int) -> Int) -> Int
+    o = Tmp.new("outer callee")
+    with_call { |i| blk.call(i) } + o.name.size
+  end
+  def give(&blk: (Int) -> Tmp) -> Tmp
+    t = Tmp.new("callee")
+    r = yield 1
+    puts "  #{t.name} gives #{r.name}"
+    r
+  end
+  def give_call(&blk: (Int) -> Tmp) -> Tmp
+    t = Tmp.new("callee")
+    r = blk.call(1)
+    puts "  #{t.name} gives #{r.name}"
+    r
+  end
+end
+
+class Z
+  @y: Y = Y.new
+  def initialize; end
+
+  # The issue's shape.
+  def plain -> Int
+    c = Tmp.new("caller")
+    @y.with do |i|
+      return 5 if i == 1
+      i
+    end
+  end
+  def plain_call -> Int
+    c = Tmp.new("caller")
+    @y.with_call do |i|
+      return 5 if i == 1
+      i
+    end
+  end
+
+  # The block's own value goes before the callee's.
+  def scoped -> Int
+    c = Tmp.new("caller")
+    @y.with do |i|
+      d = Tmp.new("block")
+      return 9 if i == d.name.size - 4
+      i
+    end
+  end
+  def scoped_call -> Int
+    c = Tmp.new("caller")
+    @y.with_call do |i|
+      d = Tmp.new("block")
+      return 9 if i == d.name.size - 4
+      i
+    end
+  end
+
+  # Two levels: the `return` is in the innermost block.
+  def nested -> Int
+    c = Tmp.new("caller")
+    @y.outer do |i|
+      return 6 if i == 1
+      i
+    end
+  end
+  def nested_call -> Int
+    c = Tmp.new("caller")
+    @y.outer_call do |i|
+      return 6 if i == 1
+      i
+    end
+  end
+
+  # The call site inside a handler region of the caller.
+  def guarded -> Int
+    c = Tmp.new("caller")
+    begin
+      @y.with do |i|
+        return 7 if i == 1
+        i
+      end
+    rescue ArgumentError
+      0
+    end
+  end
+  def guarded_call -> Int
+    c = Tmp.new("caller")
+    begin
+      @y.with_call do |i|
+        return 7 if i == 1
+        i
+      end
+    rescue ArgumentError
+      0
+    end
+  end
+
+  # The value returned is the block's local.
+  def local -> Tmp
+    c = Tmp.new("caller")
+    @y.give do |i|
+      k = Tmp.new("block")
+      return k if i == 1
+      Tmp.new("unused")
+    end
+  end
+  def local_call -> Tmp
+    c = Tmp.new("caller")
+    @y.give_call do |i|
+      k = Tmp.new("block")
+      return k if i == 1
+      Tmp.new("unused")
+    end
+  end
+
+  # A block caller: the `return` leaves `from_block` through the block
+  # given to `each`.
+  def from_block -> Int
+    c = Tmp.new("caller")
+    [1].each do |j|
+      d = Tmp.new("each pass")
+      @y.with do |i|
+        return 8 if i == j
+        i
+      end
+    end
+    0
+  end
+  def from_block_call -> Int
+    c = Tmp.new("caller")
+    [1].each do |j|
+      d = Tmp.new("each pass")
+      @y.with_call do |i|
+        return 8 if i == j
+        i
+      end
+    end
+    0
+  end
+end
+
+z = Z.new
+puts "plain"
+p z.plain
+puts "plain (call)"
+p z.plain_call
+puts "scoped"
+p z.scoped
+puts "scoped (call)"
+p z.scoped_call
+puts "nested"
+p z.nested
+puts "nested (call)"
+p z.nested_call
+puts "guarded"
+p z.guarded
+puts "guarded (call)"
+p z.guarded_call
+puts "local"
+puts z.local.name
+puts "local (call)"
+puts z.local_call.name
+puts "from a block"
+p z.from_block
+puts "from a block (call)"
+p z.from_block_call

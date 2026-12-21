@@ -1,0 +1,56 @@
+plain
+  deinit callee
+  deinit caller
+5
+plain (call)
+  deinit callee
+  deinit caller
+5
+scoped
+  deinit block
+  deinit callee
+  deinit caller
+9
+scoped (call)
+  deinit block
+  deinit callee
+  deinit caller
+9
+nested
+  deinit callee
+  deinit outer callee
+  deinit caller
+6
+nested (call)
+  deinit callee
+  deinit outer callee
+  deinit caller
+6
+guarded
+  deinit callee
+  deinit caller
+7
+guarded (call)
+  deinit callee
+  deinit caller
+7
+local
+  deinit callee
+  deinit caller
+  deinit block
+block
+local (call)
+  deinit callee
+  deinit caller
+  deinit block
+block
+from a block
+  deinit callee
+  deinit each pass
+  deinit caller
+8
+from a block (call)
+  deinit callee
+  deinit each pass
+  deinit caller
+8
