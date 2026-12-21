@@ -4,9 +4,10 @@
 # `World::release_observable`: `Int`, `String`, `Array[Int]`, a `data`
 # type of such fields) does not keep the copy a call; a class-typed one
 # (`Array[Tmp]`) does. In every row the block reassigns the `var` field
-# holding the array (`reset`, on the caller's `self`), so the copy's
-# register holds the element's last reference, and then raises: the
-# element goes before the caller's handler, as a call releases it
+# holding the array (`reset`, on the caller's `self`), and then raises.
+# The callee's `xs` still holds the array, so the element is not
+# released there: the rows check that a copy of a plain element prints
+# what the call prints, and that a class-typed one stays a call
 # (docs/03 §4). Each row is run beside its twin, a callee calling its
 # block by `blk.call` (never copied), and the two print the same.
 #

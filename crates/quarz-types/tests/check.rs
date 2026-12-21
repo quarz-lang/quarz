@@ -8526,7 +8526,19 @@ fn lexical_lifetimes_by_type() {
              enum U = Hold(o: Object) | Both(l: U, r: U)\nu = U::Hold.new(Object.new)"
         ),
         vec![2]
+    ); // A task and a scope hold more than their type arguments say (a
+       // failed task its exception, a scope its tasks), and so does what
+       // holds them (#1247).
+    assert_eq!(
+        lexical_vars(
+            "data D = (t: Task[Int])\n\
+             n = 1\nt = Task.spawn { 1 }\nts = [t]\nd = D.new(t)\n\
+             c = Channel[Int].new\na = Atom.new(1)\n\
+             r = Task.scope { |sc| sc.spawn { 1 }.await }"
+        ),
+        vec![1, 2, 3]
     );
+    assert_eq!(lexical_vars("x = 1\ns = Task.scope { |sc| sc }"), vec![1]);
 }
 
 #[test]

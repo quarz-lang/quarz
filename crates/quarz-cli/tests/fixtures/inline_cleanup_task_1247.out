@@ -1,0 +1,39 @@
+  task failed
+field (yield)
+  deinit field
+  rescued
+0
+  task failed
+field (call)
+  deinit field twin
+  rescued
+0
+capture (yield)
+  task failed
+  deinit capture
+  rescued
+0
+capture (call)
+  task failed
+  deinit capture twin
+  rescued
+0
+  task failed
+element (yield)
+  reset
+  deinit element
+  rescued
+0
+  task failed
+element (call)
+  reset
+  deinit element twin
+  rescued
+0
+cause (inlined callee)
+  deinit copied
+  rescued
+cause (call)
+  deinit called
+  rescued
+end

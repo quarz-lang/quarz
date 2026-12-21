@@ -18,6 +18,8 @@
 //!   scalar: an IO, `Proc` (a closure may capture anything: `erase` gives
 //!   `Proc` for every procedure type), `Array`, `Hash` and the other
 //!   collections, whose elements may be anything; or
+//! - is an `Exception` at run time: its `cause` is the runtime's state,
+//!   which may hold any exception, and so any value (#1247); or
 //! - has a field whose classes (`RtField::classes`) are not known (a type
 //!   parameter, a procedure, a class object: user generics land here) or
 //!   hold an observable class.
@@ -99,6 +101,7 @@ pub fn observable_classes(world: &World, rt: &RtWorld) -> Observable {
             let c = &rt.classes[d];
             let own = base[d]
                 || (c.built_by_runtime && !scalars.contains(&(d as ClassId)))
+                || world.class_is_a_at_run_time(d as ClassId, world.builtin.exception)
                 || c.fields.iter().any(|f| {
                     f.classes.is_empty() || f.classes.iter().any(|k| classes[*k as usize])
                 });
