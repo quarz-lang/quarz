@@ -1,0 +1,14 @@
+live source
+  rescued
+  method end
+live source (call)
+  rescued
+  method end
+retry
+  rescued, retrying
+  method end
+retry (call)
+  rescued, retrying
+  method end
+end
+  deinit kept

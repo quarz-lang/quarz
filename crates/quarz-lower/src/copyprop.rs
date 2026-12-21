@@ -14,7 +14,9 @@
 //! must not see the change. A `Release` of the copy
 //! (the end of an inlined `self`'s scope, say) goes with it when the
 //! source still holds the value after it, so that no deinitializer can
-//! run there; else the copy stays.
+//! run there; else the copy stays. A read in a handler, or after one,
+//! keeps the copy, but for a `Release` that `handler_release_goes`
+//! allows (#1946).
 
 use rustc_hash::FxHashSet as HashSet;
 
@@ -250,6 +252,38 @@ fn keep_justified(f: &Function, decided: &mut Vec<Decided>) {
     }
 }
 
+/// Whether the `Release` at `at`, a read of `d` that may see anything
+/// (in a handler, or after one: `Reaching::unknown_reads`), goes with
+/// the copy `site` (`Move d <- s`): on every path into it, exception
+/// edges included, the copy still holds or `d` is nil
+/// (`Holds::or_nil_through_handlers`), and `s` is read after it, so
+/// that releasing the copy there only lowers a count. Asked by the pass
+/// and by the verifier (`verify::copyprop_round`).
+///
+/// An approximation that only keeps more copies (#1975 makes it exact):
+/// a source read by nothing but the copy is taken as dead after `at`
+/// without asking the liveness, whose answer is a solve of its own per
+/// register; it is wrong only where a loop runs the copy again after
+/// `at` with `s` unwritten. The walk's raise sites are another
+/// (`Holds::or_nil_through_handlers`).
+pub(crate) fn handler_release_goes(
+    f: &Function,
+    reach: &Reaching,
+    live: &mut quarz_ir::live::RegLive,
+    site: Site,
+    d: Reg,
+    s: Reg,
+    at: Site,
+) -> bool {
+    // (Cheapest first: the source's other reads, a temporary having
+    // none; the liveness; the walk last.)
+    matches!(f.blocks[at.0].insts[at.1], Inst::Release { src } if src == d)
+        && (reach.uses[s as usize].iter().any(|&u| u != site)
+            || !reach.term_uses[s as usize].is_empty())
+        && live.live_before(at.0, at.1 + 1, s)
+        && Holds::new(reach, site, &[d, s]).or_nil_through_handlers(f, at)
+}
+
 /// One round, over the copies of registers in `only` (all at first),
 /// shown to `seen` when it deleted something. The registers whose writes
 /// or reads it changed (the copies removed and their sources), or `None`
@@ -303,12 +337,25 @@ fn propagate_in(
         let mut term_reads: Vec<usize> = Vec::new();
         let mut drops: Vec<Site> = Vec::new();
         // A read in a handler (entered from anywhere in its region) may
-        // see the copy: it stays.
-        if reach.read_unknown(f, dst) {
+        // see the copy: it stays, unless it is a `Release` that goes with
+        // the copy (`handler_release_goes`; then, as every deleted release,
+        // `keep_justified` asks `kept_read_after` of it on the result).
+        let (unknown, unknown_terms) = reach.unknown_reads(f, dst);
+        let unknown: HashSet<Site> = unknown.into_iter().collect();
+        if !unknown_terms.is_empty()
+            || !unknown
+                .iter()
+                .all(|&u| handler_release_goes(f, &reach, &mut live, site, dst, src, u))
+        {
             continue;
         }
+        drops.extend(unknown.iter().copied());
         let (dst_reads, dst_terms) = reach.reads_of(f, site, dst);
         for (ubi, uii) in dst_reads {
+            // (Judged above.)
+            if unknown.contains(&(ubi, uii)) {
+                continue;
+            }
             let here = defs_at(&reach, ubi, uii, dst);
             let inst = &f.blocks[ubi].insts[uii];
             // A `Release` of the copy may release the source instead
