@@ -1,0 +1,1206 @@
+# #1946 (step 1): an exception out of a block lowered in place (an
+# `Array`, `Int` or `Range` loop of the standard library, or
+# `instance_exec`) ends the pass's variables before the handler's code
+# runs, as the block's own activation would end at a call (docs/03 §4):
+# each row runs beside its twin, the same block given to a method that
+# runs it by `blk.call` (never lowered in place), and the two print the
+# same.
+#
+# Known exception until #1946's step 2: a pass's temporaries (a value
+# made for an argument and not stored in a variable) are still released
+# at the method's end, not before the handler. No row here holds one
+# when it raises.
+#
+# The raise is caught by a `rescue` in the method, by an `ensure` in the
+# method (which then re-raises to the program), or only by the program
+# around the method.
+class Res
+  @name: String
+  def initialize(@name: String); end
+  def name -> String = @name
+  def deinitialize -> Void
+    puts "  deinit #{@name}"
+  end
+end
+
+# The twins' callers: each runs its block by `blk.call`.
+class Y
+  def ints(&blk: (Int) -> Void) -> Void
+    blk.call(1)
+    blk.call(2)
+  end
+  def mapped(&blk: (Int) -> Int) -> Void
+    blk.call(1)
+    blk.call(2)
+  end
+  def tested(&blk: (Int) -> Bool) -> Void
+    blk.call(1)
+    blk.call(2)
+  end
+  def indexed(&blk: (Int, Int) -> Void) -> Void
+    blk.call(1, 0)
+    blk.call(2, 1)
+  end
+  def reduced(&blk: (Int, Int) -> Int) -> Void
+    blk.call(0, 1)
+  end
+  def plain(&blk: () -> Void) -> Void = blk.call
+  def each_res(rs: Array[Res], &blk: (Res) -> Void) -> Void
+    rs.each { |r| blk.call(r) }
+  end
+end
+
+# Nested passes, the raise in the inner one: the inner pass's variable
+# goes first.
+def nested(y: Y) -> Void
+  begin
+    [1].each do |i|
+      a = Res.new("outer pass")
+      [1].each do |j|
+        b = Res.new("inner pass")
+        raise ArgumentError, "x" if b.name.size > 0
+      end
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+def nested_call(y: Y) -> Void
+  begin
+    y.ints do |i|
+      a = Res.new("outer pass")
+      y.ints do |j|
+        b = Res.new("inner pass")
+        raise ArgumentError, "x" if b.name.size > 0
+      end
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+# A `rescue` inside the pass does not end it: the pass's end does.
+def inside(y: Y) -> Void
+  [1, 2].each do |i|
+    t = Res.new("pass #{i}")
+    begin
+      raise ArgumentError, "x" if i == 1
+    rescue ArgumentError
+      puts "  rescued inside"
+    end
+    puts "  pass #{i} done"
+  end
+end
+def inside_call(y: Y) -> Void
+  y.ints do |i|
+    t = Res.new("pass #{i}")
+    begin
+      raise ArgumentError, "x" if i == 1
+    rescue ArgumentError
+      puts "  rescued inside"
+    end
+    puts "  pass #{i} done"
+  end
+end
+
+# A `rescue` inside the outer pass, around the inner loop.
+def around_inner(y: Y) -> Void
+  [1, 2].each do |i|
+    a = Res.new("outer pass #{i}")
+    begin
+      [1].each do |j|
+        b = Res.new("inner pass")
+        raise ArgumentError, "x" if b.name.size > 0
+      end
+    rescue ArgumentError
+      puts "  rescued"
+    end
+    puts "  outer pass done"
+  end
+end
+def around_inner_call(y: Y) -> Void
+  y.ints do |i|
+    a = Res.new("outer pass #{i}")
+    begin
+      y.ints do |j|
+        b = Res.new("inner pass")
+        raise ArgumentError, "x" if b.name.size > 0
+      end
+    rescue ArgumentError
+      puts "  rescued"
+    end
+    puts "  outer pass done"
+  end
+end
+
+# An `ensure` inside a `rescue`: the innermost handler ends the pass.
+def ensure_then_rescue(y: Y) -> Void
+  begin
+    begin
+      [1].each do |i|
+        t = Res.new("pass")
+        raise ArgumentError, "x" if t.name.size > 0
+      end
+    ensure
+      puts "  ensure ran"
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+def ensure_then_rescue_call(y: Y) -> Void
+  begin
+    begin
+      y.ints do |i|
+        t = Res.new("pass")
+        raise ArgumentError, "x" if t.name.size > 0
+      end
+    ensure
+      puts "  ensure ran"
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+# The loop in a `rescue` clause, the second raise caught around it.
+def in_clause(y: Y) -> Void
+  begin
+    begin
+      raise ArgumentError, "first"
+    rescue ArgumentError
+      [1].each do |i|
+        t = Res.new("in a rescue clause")
+        raise ArgumentError, "second" if t.name.size > 0
+      end
+    end
+  rescue ArgumentError
+    puts "  rescued outside the clause"
+  end
+end
+def in_clause_call(y: Y) -> Void
+  begin
+    begin
+      raise ArgumentError, "first"
+    rescue ArgumentError
+      y.ints do |i|
+        t = Res.new("in a rescue clause")
+        raise ArgumentError, "second" if t.name.size > 0
+      end
+    end
+  rescue ArgumentError
+    puts "  rescued outside the clause"
+  end
+end
+
+# `retry` runs the region again, with the released variable nil.
+def retried(y: Y) -> Void
+  n = 0
+  begin
+    [1].each do |i|
+      t = Res.new("try #{n}")
+      raise ArgumentError, "x" if n == 0
+    end
+  rescue ArgumentError
+    n += 1
+    puts "  rescued, retrying"
+    retry
+  end
+  puts "  method end"
+end
+def retried_call(y: Y) -> Void
+  n = 0
+  begin
+    y.plain do
+      t = Res.new("try #{n}")
+      raise ArgumentError, "x" if n == 0
+    end
+  rescue ArgumentError
+    n += 1
+    puts "  rescued, retrying"
+    retry
+  end
+  puts "  method end"
+end
+
+# No observable local: an `Int` accumulator.
+def accumulate -> Int
+  s = 0
+  begin
+    [1, 2, 3].each do |i|
+      s += i
+      raise ArgumentError, "x" if i == 2
+    end
+  rescue ArgumentError
+    s += 10
+  end
+  s
+end
+
+# A class-typed element the pass holds when it raises: the array still
+# holds it, until the method's end.
+def elements(y: Y) -> Void
+  rs = [Res.new("element 1"), Res.new("element 2")]
+  begin
+    rs.each do |r|
+      t = Res.new("holding #{r.name}")
+      raise ArgumentError, "x" if t.name.size > 0
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  method end"
+end
+def elements_call(y: Y) -> Void
+  rs = [Res.new("element 1"), Res.new("element 2")]
+  begin
+    y.each_res(rs) do |r|
+      t = Res.new("holding #{r.name}")
+      raise ArgumentError, "x" if t.name.size > 0
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  method end"
+end
+
+def each_rescue(y: Y) -> Void
+  begin
+    [1, 2].each do |i|
+      t = Res.new("each")
+      raise ArgumentError, "x" if t.name.size > 0
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+
+def each_rescue_call(y: Y) -> Void
+  begin
+    y.ints do |i|
+      t = Res.new("each (call)")
+      raise ArgumentError, "x" if t.name.size > 0
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+
+def each_ensure(y: Y) -> Void
+  begin
+    [1, 2].each do |i|
+      t = Res.new("each")
+      raise ArgumentError, "x" if t.name.size > 0
+    end
+  ensure
+    puts "  ensure ran"
+  end
+end
+
+
+def each_ensure_call(y: Y) -> Void
+  begin
+    y.ints do |i|
+      t = Res.new("each (call)")
+      raise ArgumentError, "x" if t.name.size > 0
+    end
+  ensure
+    puts "  ensure ran"
+  end
+end
+
+
+def each_caller(y: Y) -> Void
+  [1, 2].each do |i|
+    t = Res.new("each")
+    raise ArgumentError, "x" if t.name.size > 0
+  end
+end
+
+
+def each_caller_call(y: Y) -> Void
+  y.ints do |i|
+    t = Res.new("each (call)")
+    raise ArgumentError, "x" if t.name.size > 0
+  end
+end
+
+
+def times_rescue(y: Y) -> Void
+  begin
+    2.times do |i|
+      t = Res.new("times")
+      raise ArgumentError, "x" if t.name.size > 0
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+
+def times_rescue_call(y: Y) -> Void
+  begin
+    y.ints do |i|
+      t = Res.new("times (call)")
+      raise ArgumentError, "x" if t.name.size > 0
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+
+def times_ensure(y: Y) -> Void
+  begin
+    2.times do |i|
+      t = Res.new("times")
+      raise ArgumentError, "x" if t.name.size > 0
+    end
+  ensure
+    puts "  ensure ran"
+  end
+end
+
+
+def times_ensure_call(y: Y) -> Void
+  begin
+    y.ints do |i|
+      t = Res.new("times (call)")
+      raise ArgumentError, "x" if t.name.size > 0
+    end
+  ensure
+    puts "  ensure ran"
+  end
+end
+
+
+def times_caller(y: Y) -> Void
+  2.times do |i|
+    t = Res.new("times")
+    raise ArgumentError, "x" if t.name.size > 0
+  end
+end
+
+
+def times_caller_call(y: Y) -> Void
+  y.ints do |i|
+    t = Res.new("times (call)")
+    raise ArgumentError, "x" if t.name.size > 0
+  end
+end
+
+
+def upto_rescue(y: Y) -> Void
+  begin
+    1.upto(2) do |i|
+      t = Res.new("upto")
+      raise ArgumentError, "x" if t.name.size > 0
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+
+def upto_rescue_call(y: Y) -> Void
+  begin
+    y.ints do |i|
+      t = Res.new("upto (call)")
+      raise ArgumentError, "x" if t.name.size > 0
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+
+def upto_ensure(y: Y) -> Void
+  begin
+    1.upto(2) do |i|
+      t = Res.new("upto")
+      raise ArgumentError, "x" if t.name.size > 0
+    end
+  ensure
+    puts "  ensure ran"
+  end
+end
+
+
+def upto_ensure_call(y: Y) -> Void
+  begin
+    y.ints do |i|
+      t = Res.new("upto (call)")
+      raise ArgumentError, "x" if t.name.size > 0
+    end
+  ensure
+    puts "  ensure ran"
+  end
+end
+
+
+def upto_caller(y: Y) -> Void
+  1.upto(2) do |i|
+    t = Res.new("upto")
+    raise ArgumentError, "x" if t.name.size > 0
+  end
+end
+
+
+def upto_caller_call(y: Y) -> Void
+  y.ints do |i|
+    t = Res.new("upto (call)")
+    raise ArgumentError, "x" if t.name.size > 0
+  end
+end
+
+
+def range_each_rescue(y: Y) -> Void
+  begin
+    (1..3).each do |i|
+      t = Res.new("range each")
+      raise ArgumentError, "x" if t.name.size > 0
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+
+def range_each_rescue_call(y: Y) -> Void
+  begin
+    y.ints do |i|
+      t = Res.new("range each (call)")
+      raise ArgumentError, "x" if t.name.size > 0
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+
+def range_each_ensure(y: Y) -> Void
+  begin
+    (1..3).each do |i|
+      t = Res.new("range each")
+      raise ArgumentError, "x" if t.name.size > 0
+    end
+  ensure
+    puts "  ensure ran"
+  end
+end
+
+
+def range_each_ensure_call(y: Y) -> Void
+  begin
+    y.ints do |i|
+      t = Res.new("range each (call)")
+      raise ArgumentError, "x" if t.name.size > 0
+    end
+  ensure
+    puts "  ensure ran"
+  end
+end
+
+
+def range_each_caller(y: Y) -> Void
+  (1..3).each do |i|
+    t = Res.new("range each")
+    raise ArgumentError, "x" if t.name.size > 0
+  end
+end
+
+
+def range_each_caller_call(y: Y) -> Void
+  y.ints do |i|
+    t = Res.new("range each (call)")
+    raise ArgumentError, "x" if t.name.size > 0
+  end
+end
+
+
+def map_rescue(y: Y) -> Void
+  begin
+    [1, 2].map do |i|
+      t = Res.new("map")
+      raise ArgumentError, "x" if t.name.size > 0
+      i
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+
+def map_rescue_call(y: Y) -> Void
+  begin
+    y.mapped do |i|
+      t = Res.new("map (call)")
+      raise ArgumentError, "x" if t.name.size > 0
+      i
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+
+def map_ensure(y: Y) -> Void
+  begin
+    [1, 2].map do |i|
+      t = Res.new("map")
+      raise ArgumentError, "x" if t.name.size > 0
+      i
+    end
+  ensure
+    puts "  ensure ran"
+  end
+end
+
+
+def map_ensure_call(y: Y) -> Void
+  begin
+    y.mapped do |i|
+      t = Res.new("map (call)")
+      raise ArgumentError, "x" if t.name.size > 0
+      i
+    end
+  ensure
+    puts "  ensure ran"
+  end
+end
+
+
+def map_caller(y: Y) -> Void
+  [1, 2].map do |i|
+    t = Res.new("map")
+    raise ArgumentError, "x" if t.name.size > 0
+    i
+  end
+end
+
+
+def map_caller_call(y: Y) -> Void
+  y.mapped do |i|
+    t = Res.new("map (call)")
+    raise ArgumentError, "x" if t.name.size > 0
+    i
+  end
+end
+
+
+def select_rescue(y: Y) -> Void
+  begin
+    [1, 2].select do |i|
+      t = Res.new("select")
+      raise ArgumentError, "x" if t.name.size > 0
+      i > 0
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+
+def select_rescue_call(y: Y) -> Void
+  begin
+    y.tested do |i|
+      t = Res.new("select (call)")
+      raise ArgumentError, "x" if t.name.size > 0
+      i > 0
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+
+def select_ensure(y: Y) -> Void
+  begin
+    [1, 2].select do |i|
+      t = Res.new("select")
+      raise ArgumentError, "x" if t.name.size > 0
+      i > 0
+    end
+  ensure
+    puts "  ensure ran"
+  end
+end
+
+
+def select_ensure_call(y: Y) -> Void
+  begin
+    y.tested do |i|
+      t = Res.new("select (call)")
+      raise ArgumentError, "x" if t.name.size > 0
+      i > 0
+    end
+  ensure
+    puts "  ensure ran"
+  end
+end
+
+
+def select_caller(y: Y) -> Void
+  [1, 2].select do |i|
+    t = Res.new("select")
+    raise ArgumentError, "x" if t.name.size > 0
+    i > 0
+  end
+end
+
+
+def select_caller_call(y: Y) -> Void
+  y.tested do |i|
+    t = Res.new("select (call)")
+    raise ArgumentError, "x" if t.name.size > 0
+    i > 0
+  end
+end
+
+
+def each_with_index_rescue(y: Y) -> Void
+  begin
+    [1, 2].each_with_index do |x, i|
+      t = Res.new("each_with_index")
+      raise ArgumentError, "x" if t.name.size > 0
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+
+def each_with_index_rescue_call(y: Y) -> Void
+  begin
+    y.indexed do |x, i|
+      t = Res.new("each_with_index (call)")
+      raise ArgumentError, "x" if t.name.size > 0
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+
+def each_with_index_ensure(y: Y) -> Void
+  begin
+    [1, 2].each_with_index do |x, i|
+      t = Res.new("each_with_index")
+      raise ArgumentError, "x" if t.name.size > 0
+    end
+  ensure
+    puts "  ensure ran"
+  end
+end
+
+
+def each_with_index_ensure_call(y: Y) -> Void
+  begin
+    y.indexed do |x, i|
+      t = Res.new("each_with_index (call)")
+      raise ArgumentError, "x" if t.name.size > 0
+    end
+  ensure
+    puts "  ensure ran"
+  end
+end
+
+
+def each_with_index_caller(y: Y) -> Void
+  [1, 2].each_with_index do |x, i|
+    t = Res.new("each_with_index")
+    raise ArgumentError, "x" if t.name.size > 0
+  end
+end
+
+
+def each_with_index_caller_call(y: Y) -> Void
+  y.indexed do |x, i|
+    t = Res.new("each_with_index (call)")
+    raise ArgumentError, "x" if t.name.size > 0
+  end
+end
+
+
+def reduce_rescue(y: Y) -> Void
+  begin
+    [1, 2].reduce(0) do |acc, i|
+      t = Res.new("reduce")
+      raise ArgumentError, "x" if t.name.size > 0
+      acc + i
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+
+def reduce_rescue_call(y: Y) -> Void
+  begin
+    y.reduced do |acc, i|
+      t = Res.new("reduce (call)")
+      raise ArgumentError, "x" if t.name.size > 0
+      acc + i
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+
+def reduce_ensure(y: Y) -> Void
+  begin
+    [1, 2].reduce(0) do |acc, i|
+      t = Res.new("reduce")
+      raise ArgumentError, "x" if t.name.size > 0
+      acc + i
+    end
+  ensure
+    puts "  ensure ran"
+  end
+end
+
+
+def reduce_ensure_call(y: Y) -> Void
+  begin
+    y.reduced do |acc, i|
+      t = Res.new("reduce (call)")
+      raise ArgumentError, "x" if t.name.size > 0
+      acc + i
+    end
+  ensure
+    puts "  ensure ran"
+  end
+end
+
+
+def reduce_caller(y: Y) -> Void
+  [1, 2].reduce(0) do |acc, i|
+    t = Res.new("reduce")
+    raise ArgumentError, "x" if t.name.size > 0
+    acc + i
+  end
+end
+
+
+def reduce_caller_call(y: Y) -> Void
+  y.reduced do |acc, i|
+    t = Res.new("reduce (call)")
+    raise ArgumentError, "x" if t.name.size > 0
+    acc + i
+  end
+end
+
+
+def any_p_rescue(y: Y) -> Void
+  begin
+    [1, 2].any? do |i|
+      t = Res.new("any?")
+      raise ArgumentError, "x" if t.name.size > 0
+      false
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+
+def any_p_rescue_call(y: Y) -> Void
+  begin
+    y.tested do |i|
+      t = Res.new("any? (call)")
+      raise ArgumentError, "x" if t.name.size > 0
+      false
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+
+def any_p_ensure(y: Y) -> Void
+  begin
+    [1, 2].any? do |i|
+      t = Res.new("any?")
+      raise ArgumentError, "x" if t.name.size > 0
+      false
+    end
+  ensure
+    puts "  ensure ran"
+  end
+end
+
+
+def any_p_ensure_call(y: Y) -> Void
+  begin
+    y.tested do |i|
+      t = Res.new("any? (call)")
+      raise ArgumentError, "x" if t.name.size > 0
+      false
+    end
+  ensure
+    puts "  ensure ran"
+  end
+end
+
+
+def any_p_caller(y: Y) -> Void
+  [1, 2].any? do |i|
+    t = Res.new("any?")
+    raise ArgumentError, "x" if t.name.size > 0
+    false
+  end
+end
+
+
+def any_p_caller_call(y: Y) -> Void
+  y.tested do |i|
+    t = Res.new("any? (call)")
+    raise ArgumentError, "x" if t.name.size > 0
+    false
+  end
+end
+
+
+def instance_exec_rescue(y: Y) -> Void
+  begin
+    1.instance_exec do
+      t = Res.new("instance_exec")
+      raise ArgumentError, "x" if t.name.size > 0
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+
+def instance_exec_rescue_call(y: Y) -> Void
+  begin
+    y.plain do
+      t = Res.new("instance_exec (call)")
+      raise ArgumentError, "x" if t.name.size > 0
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+
+def instance_exec_ensure(y: Y) -> Void
+  begin
+    1.instance_exec do
+      t = Res.new("instance_exec")
+      raise ArgumentError, "x" if t.name.size > 0
+    end
+  ensure
+    puts "  ensure ran"
+  end
+end
+
+
+def instance_exec_ensure_call(y: Y) -> Void
+  begin
+    y.plain do
+      t = Res.new("instance_exec (call)")
+      raise ArgumentError, "x" if t.name.size > 0
+    end
+  ensure
+    puts "  ensure ran"
+  end
+end
+
+
+def instance_exec_caller(y: Y) -> Void
+  1.instance_exec do
+    t = Res.new("instance_exec")
+    raise ArgumentError, "x" if t.name.size > 0
+  end
+end
+
+
+def instance_exec_caller_call(y: Y) -> Void
+  y.plain do
+    t = Res.new("instance_exec (call)")
+    raise ArgumentError, "x" if t.name.size > 0
+  end
+end
+
+
+y = Y.new
+puts "nested"; nested(y)
+puts "nested (call)"; nested_call(y)
+puts "rescue inside the pass"; inside(y)
+puts "rescue inside the pass (call)"; inside_call(y)
+puts "rescue around the inner loop"; around_inner(y)
+puts "rescue around the inner loop (call)"; around_inner_call(y)
+puts "ensure then rescue"; ensure_then_rescue(y)
+puts "ensure then rescue (call)"; ensure_then_rescue_call(y)
+puts "in a rescue clause"; in_clause(y)
+puts "in a rescue clause (call)"; in_clause_call(y)
+puts "retry"; retried(y)
+puts "retry (call)"; retried_call(y)
+puts "accumulator"; p accumulate
+puts "elements"; elements(y)
+puts "elements (call)"; elements_call(y)
+puts "each, rescue"; each_rescue(y)
+puts "each (call), rescue"; each_rescue_call(y)
+puts "each, ensure"
+begin
+  each_ensure(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "each (call), ensure"
+begin
+  each_ensure_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "each, caller's rescue"
+begin
+  each_caller(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "each (call), caller's rescue"
+begin
+  each_caller_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "times, rescue"; times_rescue(y)
+puts "times (call), rescue"; times_rescue_call(y)
+puts "times, ensure"
+begin
+  times_ensure(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "times (call), ensure"
+begin
+  times_ensure_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "times, caller's rescue"
+begin
+  times_caller(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "times (call), caller's rescue"
+begin
+  times_caller_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "upto, rescue"; upto_rescue(y)
+puts "upto (call), rescue"; upto_rescue_call(y)
+puts "upto, ensure"
+begin
+  upto_ensure(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "upto (call), ensure"
+begin
+  upto_ensure_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "upto, caller's rescue"
+begin
+  upto_caller(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "upto (call), caller's rescue"
+begin
+  upto_caller_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "range each, rescue"; range_each_rescue(y)
+puts "range each (call), rescue"; range_each_rescue_call(y)
+puts "range each, ensure"
+begin
+  range_each_ensure(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "range each (call), ensure"
+begin
+  range_each_ensure_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "range each, caller's rescue"
+begin
+  range_each_caller(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "range each (call), caller's rescue"
+begin
+  range_each_caller_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "map, rescue"; map_rescue(y)
+puts "map (call), rescue"; map_rescue_call(y)
+puts "map, ensure"
+begin
+  map_ensure(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "map (call), ensure"
+begin
+  map_ensure_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "map, caller's rescue"
+begin
+  map_caller(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "map (call), caller's rescue"
+begin
+  map_caller_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "select, rescue"; select_rescue(y)
+puts "select (call), rescue"; select_rescue_call(y)
+puts "select, ensure"
+begin
+  select_ensure(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "select (call), ensure"
+begin
+  select_ensure_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "select, caller's rescue"
+begin
+  select_caller(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "select (call), caller's rescue"
+begin
+  select_caller_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "each_with_index, rescue"; each_with_index_rescue(y)
+puts "each_with_index (call), rescue"; each_with_index_rescue_call(y)
+puts "each_with_index, ensure"
+begin
+  each_with_index_ensure(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "each_with_index (call), ensure"
+begin
+  each_with_index_ensure_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "each_with_index, caller's rescue"
+begin
+  each_with_index_caller(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "each_with_index (call), caller's rescue"
+begin
+  each_with_index_caller_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "reduce, rescue"; reduce_rescue(y)
+puts "reduce (call), rescue"; reduce_rescue_call(y)
+puts "reduce, ensure"
+begin
+  reduce_ensure(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "reduce (call), ensure"
+begin
+  reduce_ensure_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "reduce, caller's rescue"
+begin
+  reduce_caller(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "reduce (call), caller's rescue"
+begin
+  reduce_caller_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "any?, rescue"; any_p_rescue(y)
+puts "any? (call), rescue"; any_p_rescue_call(y)
+puts "any?, ensure"
+begin
+  any_p_ensure(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "any? (call), ensure"
+begin
+  any_p_ensure_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "any?, caller's rescue"
+begin
+  any_p_caller(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "any? (call), caller's rescue"
+begin
+  any_p_caller_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "instance_exec, rescue"; instance_exec_rescue(y)
+puts "instance_exec (call), rescue"; instance_exec_rescue_call(y)
+puts "instance_exec, ensure"
+begin
+  instance_exec_ensure(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "instance_exec (call), ensure"
+begin
+  instance_exec_ensure_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "instance_exec, caller's rescue"
+begin
+  instance_exec_caller(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "instance_exec (call), caller's rescue"
+begin
+  instance_exec_caller_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end

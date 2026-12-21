@@ -1,0 +1,276 @@
+nested
+  deinit inner pass
+  deinit outer pass
+  rescued
+nested (call)
+  deinit inner pass
+  deinit outer pass
+  rescued
+rescue inside the pass
+  rescued inside
+  pass 1 done
+  deinit pass 1
+  pass 2 done
+  deinit pass 2
+rescue inside the pass (call)
+  rescued inside
+  pass 1 done
+  deinit pass 1
+  pass 2 done
+  deinit pass 2
+rescue around the inner loop
+  deinit inner pass
+  rescued
+  outer pass done
+  deinit outer pass 1
+  deinit inner pass
+  rescued
+  outer pass done
+  deinit outer pass 2
+rescue around the inner loop (call)
+  deinit inner pass
+  rescued
+  outer pass done
+  deinit outer pass 1
+  deinit inner pass
+  rescued
+  outer pass done
+  deinit outer pass 2
+ensure then rescue
+  deinit pass
+  ensure ran
+  rescued
+ensure then rescue (call)
+  deinit pass
+  ensure ran
+  rescued
+in a rescue clause
+  deinit in a rescue clause
+  rescued outside the clause
+in a rescue clause (call)
+  deinit in a rescue clause
+  rescued outside the clause
+retry
+  deinit try 0
+  rescued, retrying
+  deinit try 1
+  method end
+retry (call)
+  deinit try 0
+  rescued, retrying
+  deinit try 1
+  method end
+accumulator
+13
+elements
+  deinit holding element 1
+  rescued
+  method end
+  deinit element 1
+  deinit element 2
+elements (call)
+  deinit holding element 1
+  rescued
+  method end
+  deinit element 1
+  deinit element 2
+each, rescue
+  deinit each
+  rescued
+each (call), rescue
+  deinit each (call)
+  rescued
+each, ensure
+  deinit each
+  ensure ran
+  rescued outside
+each (call), ensure
+  deinit each (call)
+  ensure ran
+  rescued outside
+each, caller's rescue
+  deinit each
+  rescued outside
+each (call), caller's rescue
+  deinit each (call)
+  rescued outside
+times, rescue
+  deinit times
+  rescued
+times (call), rescue
+  deinit times (call)
+  rescued
+times, ensure
+  deinit times
+  ensure ran
+  rescued outside
+times (call), ensure
+  deinit times (call)
+  ensure ran
+  rescued outside
+times, caller's rescue
+  deinit times
+  rescued outside
+times (call), caller's rescue
+  deinit times (call)
+  rescued outside
+upto, rescue
+  deinit upto
+  rescued
+upto (call), rescue
+  deinit upto (call)
+  rescued
+upto, ensure
+  deinit upto
+  ensure ran
+  rescued outside
+upto (call), ensure
+  deinit upto (call)
+  ensure ran
+  rescued outside
+upto, caller's rescue
+  deinit upto
+  rescued outside
+upto (call), caller's rescue
+  deinit upto (call)
+  rescued outside
+range each, rescue
+  deinit range each
+  rescued
+range each (call), rescue
+  deinit range each (call)
+  rescued
+range each, ensure
+  deinit range each
+  ensure ran
+  rescued outside
+range each (call), ensure
+  deinit range each (call)
+  ensure ran
+  rescued outside
+range each, caller's rescue
+  deinit range each
+  rescued outside
+range each (call), caller's rescue
+  deinit range each (call)
+  rescued outside
+map, rescue
+  deinit map
+  rescued
+map (call), rescue
+  deinit map (call)
+  rescued
+map, ensure
+  deinit map
+  ensure ran
+  rescued outside
+map (call), ensure
+  deinit map (call)
+  ensure ran
+  rescued outside
+map, caller's rescue
+  deinit map
+  rescued outside
+map (call), caller's rescue
+  deinit map (call)
+  rescued outside
+select, rescue
+  deinit select
+  rescued
+select (call), rescue
+  deinit select (call)
+  rescued
+select, ensure
+  deinit select
+  ensure ran
+  rescued outside
+select (call), ensure
+  deinit select (call)
+  ensure ran
+  rescued outside
+select, caller's rescue
+  deinit select
+  rescued outside
+select (call), caller's rescue
+  deinit select (call)
+  rescued outside
+each_with_index, rescue
+  deinit each_with_index
+  rescued
+each_with_index (call), rescue
+  deinit each_with_index (call)
+  rescued
+each_with_index, ensure
+  deinit each_with_index
+  ensure ran
+  rescued outside
+each_with_index (call), ensure
+  deinit each_with_index (call)
+  ensure ran
+  rescued outside
+each_with_index, caller's rescue
+  deinit each_with_index
+  rescued outside
+each_with_index (call), caller's rescue
+  deinit each_with_index (call)
+  rescued outside
+reduce, rescue
+  deinit reduce
+  rescued
+reduce (call), rescue
+  deinit reduce (call)
+  rescued
+reduce, ensure
+  deinit reduce
+  ensure ran
+  rescued outside
+reduce (call), ensure
+  deinit reduce (call)
+  ensure ran
+  rescued outside
+reduce, caller's rescue
+  deinit reduce
+  rescued outside
+reduce (call), caller's rescue
+  deinit reduce (call)
+  rescued outside
+any?, rescue
+  deinit any?
+  rescued
+any? (call), rescue
+  deinit any? (call)
+  rescued
+any?, ensure
+  deinit any?
+  ensure ran
+  rescued outside
+any? (call), ensure
+  deinit any? (call)
+  ensure ran
+  rescued outside
+any?, caller's rescue
+  deinit any?
+  rescued outside
+any? (call), caller's rescue
+  deinit any? (call)
+  rescued outside
+instance_exec, rescue
+  deinit instance_exec
+  rescued
+instance_exec (call), rescue
+  deinit instance_exec (call)
+  rescued
+instance_exec, ensure
+  deinit instance_exec
+  ensure ran
+  rescued outside
+instance_exec (call), ensure
+  deinit instance_exec (call)
+  ensure ran
+  rescued outside
+instance_exec, caller's rescue
+  deinit instance_exec
+  rescued outside
+instance_exec (call), caller's rescue
+  deinit instance_exec (call)
+  rescued outside
