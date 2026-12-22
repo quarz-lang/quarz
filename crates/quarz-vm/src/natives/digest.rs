@@ -19,7 +19,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
     // through a copy cleared when dropped; the digest itself is plain.
     native!(m, "Digest::SHA256.digest", |i, _, a| {
         let d = secret_data(i, a.arg(0))?;
-        Ok(Value::bytes(Sha256::digest(&*d).to_vec()))
+        Ok(Value::bytes_of(&Sha256::digest(&*d)))
     });
     native!(m, "Digest::SHA256.hexdigest", |i, _, a| {
         let d = secret_data(i, a.arg(0))?;
@@ -27,7 +27,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
     });
     native!(m, "Digest::MD5.digest", |i, _, a| {
         let d = secret_data(i, a.arg(0))?;
-        Ok(Value::bytes(Md5::digest(&*d).to_vec()))
+        Ok(Value::bytes_of(&Md5::digest(&*d)))
     });
     native!(m, "Digest::MD5.hexdigest", |i, _, a| {
         let d = secret_data(i, a.arg(0))?;

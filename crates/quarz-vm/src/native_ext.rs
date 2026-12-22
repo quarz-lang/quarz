@@ -1025,7 +1025,7 @@ unsafe extern "C" fn string_get(
 unsafe extern "C" fn bytes_new(cx: *mut QzCall, p: *const u8, n: usize) -> QzValue {
     let f = frame(cx);
     pending_maker!(f);
-    f.make(Value::bytes(bytes_at(p, n).to_vec()))
+    f.make(Value::bytes_of(bytes_at(p, n)))
 }
 
 unsafe extern "C" fn bytes_new_uninit(cx: *mut QzCall, n: usize, p: *mut *mut u8) -> QzValue {

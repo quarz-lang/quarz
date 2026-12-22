@@ -124,7 +124,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         Ok(Value::string(pem))
     });
     native!(m, "Crypto::RSA::PublicKey#fingerprint", |i, r, _| {
-        Ok(Value::bytes(Sha256::digest(&*der_field(i, r)?).to_vec()))
+        Ok(Value::bytes_of(&Sha256::digest(&*der_field(i, r)?)))
     });
 }
 

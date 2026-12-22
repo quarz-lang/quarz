@@ -2512,7 +2512,7 @@ impl MatchDataVal {
     /// The text from byte `st` to `en`: a String, or Bytes.
     pub fn piece(&self, st: usize, en: usize) -> Value {
         match &self.data {
-            Some(data) => Value::bytes(data[st..en].to_vec()),
+            Some(data) => Value::bytes_of(&data[st..en]),
             None => Value::str(&self.text[st..en]),
         }
     }
