@@ -670,6 +670,18 @@ struct TrialState {
     init: Option<InitMark>,
 }
 
+/// The state an overload's check left, to go back to after another's
+/// (`Checker::restore_trial_end`): `TrialState` and, as that keeps them by
+/// their length only, what the check added to the variables, the leave log
+/// and the definite-assignment records.
+struct TrialEnd {
+    state: TrialState,
+    declared: Vec<Vec<VarInfo>>,
+    decl_scope: Option<DeclScope>,
+    leaves: Vec<(Span, crate::init::Leave)>,
+    init: Option<InitScope>,
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct FrameSnap {
     len: usize,
@@ -1025,10 +1037,6 @@ enum AmbiguousKey {
 /// A class method calling `new` on its own class (`Checker::self_news`):
 /// the class, the `initialize` called, the method, where, and its file.
 pub type SelfNew = (ClassId, Option<MethodId>, MethodId, Span, u32);
-
-/// How an error names an argument no overload's check typed
-/// (`Checker::described_args`).
-const UNTYPED_ARG: &str = "?";
 
 /// The last overload that fitted a call, its result and the marks to undo
 /// its checks, kept until another is checked (`resolve_pretyped_once`).
@@ -8759,6 +8767,39 @@ impl Checker {
             e.next_block_within_call,
             e.next_block_elsewhere,
         ) = state.flags.clone();
+    }
+
+    /// The state the check that began at `entry` leaves.
+    fn trial_end(&mut self, entry: &TrialState) -> TrialEnd {
+        let state = self.trial_state();
+        let e = &self.env;
+        TrialEnd {
+            state,
+            declared: (e.frames.iter().zip(entry.snap.0.iter()))
+                .map(|(f, at)| f.vars.list[at.len..].to_vec())
+                .collect(),
+            decl_scope: e.decl_scope.clone(),
+            leaves: e.leave_log[entry.leave_log..].to_vec(),
+            init: e.init.clone(),
+        }
+    }
+
+    /// Back to `end`, the state a check that began at `entry` left, from
+    /// the one a later check from there did.
+    fn restore_trial_end(&mut self, entry: &TrialState, end: TrialEnd) {
+        self.restore_trial(entry);
+        for (f, declared) in self.env.frames.iter_mut().zip(end.declared) {
+            for mut v in declared {
+                // (Its narrowing is the state's to set.)
+                v.narrowed = None;
+                v.listed = false;
+                f.vars.push(v);
+            }
+        }
+        self.env.decl_scope = end.decl_scope;
+        self.env.leave_log.extend(end.leaves);
+        self.env.init = end.init;
+        self.restore_trial(&end.state);
     }
 
     /// The variables' narrowings of `snap`, for those of then.
@@ -19908,10 +19949,13 @@ impl Checker {
         };
         // (When none fits, the state the first of the candidates checked
         // leaves stands, whatever was checked after it, and the error
-        // describes the arguments as its checks typed them, those it
-        // did not reach as the others' did.)
+        // describes each argument as the first that typed it did:
+        // `typed_first`, kept where the order is another than from the
+        // last to the first.)
+        let reordered = !order.is_sorted_by(|a, b| a > b);
+        let mut typed_first: HashMap<NodeId, (usize, Type)> = HashMap::default();
         let mut last_checked = usize::MAX;
-        let mut env_of_first: Option<(usize, TrialState, Vec<String>)> = None;
+        let mut env_of_first: Option<(usize, TrialEnd)> = None;
         for index in order {
             let (mid, class_subst) = &cands[index];
             if let Some(prev) = last_tried {
@@ -19987,8 +20031,12 @@ impl Checker {
                     .as_ref()
                     .is_none_or(|(i, ..)| last_checked < *i)
             {
-                let args = self.described_args(call, pre);
-                env_of_first = Some((last_checked, self.trial_state(), args));
+                if let Some(entry) = &env_at_entry {
+                    env_of_first = Some((last_checked, self.trial_end(entry)));
+                }
+            }
+            if reordered {
+                self.take_typed_args(call, pre, last_checked, &mut typed_first);
             }
             last_checked = index;
             if !single {
@@ -20304,6 +20352,12 @@ impl Checker {
                 }
             }
         }
+        if reordered && !fits.is_empty() {
+            // (What the last check did not type again.)
+            for (id, (_, t)) in typed_first.drain() {
+                self.out.node_types.entry(id).or_insert(t);
+            }
+        }
         if !fits.is_empty() {
             // (In the candidates' order.)
             fits.sort_by_key(|f| f.0);
@@ -20473,10 +20527,17 @@ impl Checker {
         if let Some(prev) = last_tried {
             failure_of.resize(failures.len(), prev);
         }
-        let mut args_of_first = None;
-        if let Some((_, state, args)) = env_of_first.filter(|(i, ..)| *i < last_checked) {
-            self.restore_trial(&state);
-            args_of_first = Some(args);
+        if let (Some((_, end)), Some(entry)) = (
+            env_of_first.filter(|(i, _)| *i < last_checked),
+            &env_at_entry,
+        ) {
+            self.restore_trial_end(entry, end);
+        }
+        if reordered {
+            self.take_typed_args(call, pre, last_checked, &mut typed_first);
+            for (id, (_, t)) in typed_first {
+                self.out.node_types.insert(id, t);
+            }
         }
         // From the last candidate to the first, whatever order they were
         // tried in.
@@ -20515,13 +20576,7 @@ impl Checker {
             // Those that fit but for a bound first, in order (#960).
             failures.sort_by_key(|f| !bound_failures.contains(f));
             let recv_name = self.name(recv_ty);
-            let mut args = self.described_args(call, pre);
-            for (arg, first) in args.iter_mut().zip(args_of_first.into_iter().flatten()) {
-                if first != UNTYPED_ARG {
-                    *arg = first;
-                }
-            }
-            let arg_desc = args.join(", ");
+            let arg_desc = self.described_args(call, pre).join(", ");
             self.error(
                 format!(
                     "no overload of `{}` on {recv_name} matches ({arg_desc}):\n    {}",
@@ -21668,8 +21723,32 @@ impl Checker {
             })
     }
 
-    /// Each argument of a call by its type (`UNTYPED_ARG` while no check
-    /// typed it), or by its form.
+    /// Take the types the check of candidate `index` recorded for the
+    /// arguments not typed before it (`pre`), so that the next one's show, and keep in `first` those of
+    /// the lowest index (`usize::MAX`: from before the first check).
+    fn take_typed_args(
+        &mut self,
+        call: &Call,
+        pre: &HashMap<NodeId, Type>,
+        index: usize,
+        first: &mut HashMap<NodeId, (usize, Type)>,
+    ) {
+        for a in &call.args {
+            let Arg::Positional(e) = a else {
+                continue;
+            };
+            if pre.contains_key(&e.id) {
+                continue;
+            }
+            if let Some(t) = self.out.node_types.remove(&e.id) {
+                if first.get(&e.id).is_none_or(|(i, _)| index < *i) {
+                    first.insert(e.id, (index, t));
+                }
+            }
+        }
+    }
+
+    /// Each argument of a call by its type, or by its form.
     fn described_args(&self, call: &Call, pre: &HashMap<NodeId, Type>) -> Vec<String> {
         let mut parts = Vec::new();
         for a in &call.args {
@@ -21689,21 +21768,21 @@ impl Checker {
                             // overload got to.
                             ExprKind::Int(_) => "Int".to_string(),
                             ExprKind::Nil => "Nil".to_string(),
-                            _ => UNTYPED_ARG.to_string(),
+                            _ => "?".to_string(),
                         }),
                 ),
                 Arg::Splat(e) => parts.push(format!(
                     "*{}",
                     pre.get(&e.id)
                         .map(|t| self.name(t))
-                        .unwrap_or_else(|| UNTYPED_ARG.to_string())
+                        .unwrap_or_else(|| "?".to_string())
                 )),
                 Arg::DoubleSplat(_) => parts.push("**".to_string()),
                 Arg::Keyword { name, value, .. } => parts.push(format!(
                     "{name}: {}",
                     pre.get(&value.id)
                         .map(|t| self.name(t))
-                        .unwrap_or_else(|| UNTYPED_ARG.to_string())
+                        .unwrap_or_else(|| "?".to_string())
                 )),
                 Arg::BlockPass(_) => parts.push("&block".to_string()),
                 Arg::Forward { .. } => parts.push("...".to_string()),

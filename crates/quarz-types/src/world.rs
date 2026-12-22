@@ -1400,9 +1400,11 @@ struct AncestorsMemo {
     guarded: Guarded<AncestorsKey>,
     ordered_guarded: [Guarded<OrderedKey>; 3],
     /// `World::overridden_in`'s answers, kept as `map` is and with it
-    /// (#1993), and their guard's record.
+    /// (#1993), and how many of them were taken: a debug build makes one
+    /// in sixteen again and compares it. (Once in each method, as the
+    /// walks', made its checker a sixth slower.)
     overridden: std::cell::RefCell<HashMap<OverriddenKey, std::rc::Rc<Vec<MethodId>>>>,
-    overridden_guarded: Guarded<OverriddenKey>,
+    overridden_hits: std::cell::Cell<u64>,
     /// The key's fourth part, `World::conformance_extensions`, for the
     /// active set it was made under and the number of extensions then
     /// (#928): made again only when the active set changes, not on every
@@ -1421,7 +1423,7 @@ impl Clone for AncestorsMemo {
             guarded: Default::default(),
             ordered_guarded: Default::default(),
             overridden: Default::default(),
-            overridden_guarded: Default::default(),
+            overridden_hits: Default::default(),
             conformance: Default::default(),
         }
     }
@@ -2709,7 +2711,6 @@ impl World {
             for g in &memo.ordered_guarded {
                 g.verified.borrow_mut().clear();
             }
-            memo.overridden_guarded.verified.borrow_mut().clear();
             self.type_classes_guarded.0.verified.borrow_mut().clear();
             // (And the group memos' entries, checked again in this method:
             // a write after the first check that forgot to bump
@@ -6356,7 +6357,9 @@ impl World {
         let key = (m, chains);
         let hit = self.ancestors_memo.overridden.borrow().get(&key).cloned();
         if let Some(found) = hit {
-            if cfg!(debug_assertions) && self.ancestors_memo.overridden_guarded.due(&key) {
+            let hits = &self.ancestors_memo.overridden_hits;
+            hits.set(hits.get() + 1);
+            if cfg!(debug_assertions) && hits.get() % 16 == 1 {
                 let again = self.made_again(|| self.overridden_in_walk(m, &key.1));
                 assert!(
                     again == *found,

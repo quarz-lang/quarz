@@ -18481,10 +18481,27 @@ fn the_order_overloads_are_tried_in_does_not_show() {
         "the call of `go` is ambiguous",
     );
     ok(&format!("{tie}B.new.go(\"s\", 2) {{ |x| x }}\n"));
-    // An argument is described by the first of the overloads that typed it.
+    // An argument is described by the first declared of the overloads that
+    // typed it.
     err(
         "class A\n  def initialize; end\n  def go(a: Array[Object], &blk: (Int) -> Int) -> String = \"a\"\nend\nclass B < A\n  override def go(a: Array[Object], &blk: (Int) -> Int) -> String = \"b\"\n  def go(a: Array[Float], &blk: (Int) -> Int) -> String = \"f\"\nend\nB.new.go([1]) { |x| \"s\" }\n",
         "no overload of `go` on B matches (Array[Object], { block })",
+    );
+    // (Also where the first of all fails before it types that one.)
+    err(
+        "class A\n  def initialize; end\n  def go(a: Object, b: Object, &blk: (Int) -> Int) -> String = \"z\"\n  def go(a: Object, b: Array[Object], &blk: (Int) -> Int) -> String = \"y\"\nend\nclass B < A\n  def go(a: String, b: Array[Object], &blk: (Int) -> Int) -> String = \"s\"\n  override def go(a: Object, b: Array[Object], &blk: (Int) -> Int) -> String = \"x\"\nend\nB.new.go(1, [1]) { |x| \"s\" }\n",
+        "no overload of `go` on B matches (Int, Array[Object], { block })",
+    );
+    // What the block of the first does in `initialize` is reported, though
+    // another overload is checked after it.
+    let early = "class A\n  def initialize; end\n  def go(a: Object, b: Int, &blk: (Int) -> Int) -> String = \"y\"\nend\nclass B < A\n  override def go(a: Object, b: Int, &blk: (Int) -> Int) -> String = \"x\"\n  def go(a: String, b: Object, &blk: (Int) -> Int) -> String = \"z\"\nend\ndef use(o: Object) -> Int = 1\nclass K\n  @f: Int\n  def initialize\n    B.new.go(1, 1) { |x| BODY; \"s\" }\n    @f = 1\n  end\nend\nK.new\n";
+    err(
+        &early.replace("BODY", "use(self)"),
+        "the object is used before field `@f` is assigned",
+    );
+    err(
+        &early.replace("BODY", "p @f"),
+        "field `@f` is read before it is assigned",
     );
     // On a type parameter, a method another one overrides still counts:
     // `M`'s extension's ties with `N`'s.
@@ -18492,6 +18509,28 @@ fn the_order_overloads_are_tried_in_does_not_show() {
         "module M; end\nmodule N; end\nmodule P\n  include M\n  def go(&blk: (Int) -> Int) -> String = \"P\"\nend\nextension M\n  def go(&blk: (Int) -> Int) -> String = \"M ext\"\nend\nextension N\n  def go(&blk: (Int) -> Int) -> String = \"N ext\"\nend\ndef f[T <: N & P](t: T) -> String\n  t.go { |x| x }\nend\n",
         "the call of `go` is ambiguous",
     );
+}
+
+/// #1993: the types recorded for the arguments stay, those typed before
+/// the first overload is tried too, where the overriding one goes first.
+#[test]
+fn an_overloaded_call_keeps_its_arguments_types() {
+    let src = "class A\n  def initialize; end\n  def go(a: Object, b: Array[Object], &blk: (Int) -> Int) -> String = \"a\"\nend\nclass B < A\n  override def go(a: Object, b: Array[Object], &blk: (Int) -> Int) -> String = \"b\"\nend\ns: Object = 1\nB.new.go(s, [1]) { |x| x }\n";
+    let prelude = parse(PRELUDE_SOURCE);
+    let base = unit_base(0);
+    let parsed = parse_with_bases(src, base, base);
+    let (checked, diags) = check(&prelude.program, &parsed.program);
+    assert!(diags.iter().all(|(_, d)| !d.is_error()), "{diags:?}");
+    let out = checked.expect("checked").output;
+    let quarz_syntax::ast::ExprKind::Call(call) = &parsed.program.body.last().unwrap().kind else {
+        panic!("the last statement is the call");
+    };
+    for a in &call.args {
+        let quarz_syntax::ast::Arg::Positional(e) = a else {
+            panic!("the arguments are positional");
+        };
+        assert!(out.node_types.contains_key(&e.id), "{e:?}");
+    }
 }
 
 #[test]
