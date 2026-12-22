@@ -18727,6 +18727,27 @@ fn a_nest_of_overloaded_calls_with_blocks_checks_each_block_a_few_times() {
     }
 }
 
+/// #1993: a fit other than the first candidate's is kept only where the
+/// call has a literal block. With a procedure passed by `&f` the winner is
+/// checked again alone, and what that check alone reports is reported: an
+/// extension's overload declared first, the native task method the one
+/// that fits, a procedure that is not `shareable`.
+#[test]
+fn a_winner_other_than_the_first_is_checked_alone_without_a_literal_block() {
+    let boxed = "class Box\n  var @v: Int = 0\n  def initialize; end\n  def bump -> Int\n    @v += 1\n    @v\n  end\nend\n";
+    for (ext, call) in [
+        ("def self.spawn(x: Int) -> Int = x", "Task.spawn(&f).await"),
+        ("def self.blocking(x: Int) -> Int = x", "Task.blocking(&f)"),
+    ] {
+        let errors = diagnostics(&format!("{boxed}extension Task[T]\n  {ext}\nend\nb = Box.new\nf = -> {{ b.bump }}\nputs {call}\nputs b.bump\n"));
+        assert_eq!(errors.len(), 1, "{call}: {errors:?}");
+        assert!(
+            errors[0].contains("runs the block in a task: pass a `shareable () -> Int`"),
+            "{call}: {errors:?}"
+        );
+    }
+}
+
 /// #1993: the order a call's overloads are tried in shows in no message
 /// (but for how an argument is described where none fits):
 /// the failures are listed as declared, an overridden method's not, and

@@ -19992,9 +19992,10 @@ impl Checker {
         // With several candidates, each is tried and its checks undone
         // (docs/01 §9), in `trial_order`; `pick_overload` chooses among
         // those that fit, and the one chosen must be the last checked, so
-        // that what its checks record stands: a fit's checks are kept
-        // until another candidate is checked, and a winner whose checks
-        // are gone is checked again. One that a fit at the literals'
+        // that what its checks record stands: the first candidate's
+        // checks, and any fit's where the call has a literal block, are
+        // kept until another candidate is checked, and a winner whose
+        // checks are gone is checked again. One that a fit at the literals'
         // defaults beats is not tried. (A block's body is checked with
         // each candidate: a second check in every call of a nest doubles
         // at each level, #1993.)
@@ -20425,7 +20426,19 @@ impl Checker {
                                 )
                             });
                     fits.push((index, *mid, converted));
-                    kept = Some((*mid, ret, saved_infer, saved_diags, saved_diags_tables));
+                    // (A fit other than the first candidate's is kept
+                    // only where the call has a literal block, whose
+                    // second check is what doubles: a candidate chosen
+                    // otherwise is checked again alone, and reports then
+                    // what a check among several does not, #2003's
+                    // review.)
+                    if index == 0 || call.block.is_some() {
+                        kept = Some((*mid, ret, saved_infer, saved_diags, saved_diags_tables));
+                    } else {
+                        self.infer.restore(saved_infer);
+                        self.truncate_diagnostics(saved_diags);
+                        self.discard_tables(saved_diags_tables);
+                    }
                     continue;
                 }
                 Err(reason) => {
