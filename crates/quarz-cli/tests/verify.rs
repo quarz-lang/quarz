@@ -1042,6 +1042,55 @@ fn a_result_sharing_an_operand_is_found() {
     );
 }
 
+/// #1979: a `ClearRegs` is no appearance when registers are numbered in
+/// order of appearance. The handler releases the pass's variable at its
+/// entry (#1946), in a block before the loop's: were that an appearance,
+/// the variable would be numbered apart from the pass's other registers,
+/// and the clear at the pass's start split in two.
+#[test]
+fn a_clear_in_a_handler_does_not_split_the_clear_of_a_pass() {
+    let module = common::lower(
+        r##"class Res
+  def deinitialize -> Void
+    puts "gone"
+  end
+end
+def run(xs: Array[Int], q: Res) -> Int
+  s = 0
+  begin
+    xs.each do |x|
+      t = q
+      s += x & 3
+    end
+  rescue ArgumentError
+    s = -1
+  end
+  s
+end
+p run([1, 2], Res.new)
+"##,
+    );
+    let f = module
+        .functions
+        .iter()
+        .find(|f| f.name == "main#run")
+        .expect("the function");
+    let clears = |b: &quarz_ir::Block| {
+        let n = b.insts.iter();
+        n.filter(|i| matches!(i, Inst::ClearRegs { .. })).count()
+    };
+    let pass = f
+        .blocks
+        .iter()
+        .find(|b| {
+            b.insts
+                .iter()
+                .any(|i| matches!(i, Inst::ArrayGetWord { .. }))
+        })
+        .expect("the pass");
+    assert_eq!(clears(pass), 1, "{:?}", pass.insts);
+}
+
 #[test]
 fn a_clear_left_out_is_found() {
     let (module, main, map) = regshare_sample();

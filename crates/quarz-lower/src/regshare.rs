@@ -10,9 +10,10 @@
 //! instruction's result never shares with its own operands. A move's source
 //! does not interfere with its destination: when they end up sharing,
 //! the move is dropped. Registers are numbered greedily in order of
-//! appearance, preferring a number a move partner already has, and only
-//! among registers of one kind: those that may hold a counted value and
-//! those that never do (`live::heap_possible`).
+//! appearance (a `ClearRegs` is none, see below), preferring a number a
+//! move partner already has, and only among registers of one kind: those
+//! that may hold a counted value and those that never do
+//! (`live::heap_possible`).
 //! A `ClearRegs` keeps the registers read after it and those that may
 //! hold a counted value (dead numbers need no clearing), renumbered and
 //! split into the runs the new numbers form.
@@ -271,7 +272,13 @@ fn share_in(f: &mut Function, methods: &[RtMethod]) -> Option<Vec<Reg>> {
         list.sort_unstable();
         list.dedup();
     }
-    // Order of appearance: the first definition or use.
+    // Order of appearance: the first definition or use. A `ClearRegs` is
+    // none: a handler's, in a block before the loop it is the handler of,
+    // would number a pass's registers apart from the others the pass
+    // clears, and split that clear in two (#1979). What only a
+    // `ClearRegs` mentions is numbered last. (The order chooses among the
+    // numbers interference leaves free, so any order is correct as long as
+    // every register mentioned gets a number.)
     let mut order: Vec<Reg> = Vec::with_capacity(n);
     let mut seen = vec![false; n];
     let mut note = |r: Reg, order: &mut Vec<Reg>| {
@@ -281,13 +288,23 @@ fn share_in(f: &mut Function, methods: &[RtMethod]) -> Option<Vec<Reg>> {
         }
     };
     for (bi, blk) in f.blocks.iter().enumerate() {
-        for (uses, defs) in &ud[bi] {
+        for (inst, (uses, defs)) in blk.insts.iter().zip(&ud[bi]) {
+            if matches!(inst, Inst::ClearRegs { .. }) {
+                continue;
+            }
             for r in uses.iter().chain(defs) {
                 note(*r, &mut order);
             }
         }
         if let Some(r) = blk.term.uses() {
             note(r, &mut order);
+        }
+    }
+    for inst in f.blocks.iter().flat_map(|b| &b.insts) {
+        if let Inst::ClearRegs { from, to } = inst {
+            for r in *from..*to {
+                note(r, &mut order);
+            }
         }
     }
     // Registers never mentioned keep nothing; give them the first number.
