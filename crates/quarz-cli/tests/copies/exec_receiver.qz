@@ -1,0 +1,8 @@
+# #1978: the receiver of an `instance_exec` lowered in place is held to
+# the end of its block only where its release may be observed: an array of
+# integers is not, and the block's update of it stays in place.
+n = 0
+100.times do |i|
+  n += [i, 1, 2].instance_exec { push(3).size }
+end
+p n
