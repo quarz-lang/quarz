@@ -98,10 +98,11 @@ struct Region<'a> {
     /// out of it ends (`Inst::Rescuing`).
     rescuing: Option<Reg>,
     /// The variables of the passes of blocks lowered in place inside the
-    /// region (`InlineLevel::lexical`), innermost first: its handler
-    /// releases them on entry (`release_nested`), so that a pass an
-    /// exception leaves ends before the handler's code runs, as the
-    /// block's own activation would (docs/03 §4, #1946). A pass's
+    /// region (`InlineLevel::lexical`), in the order the passes end (an
+    /// inner pass before the one around it, an earlier sibling first):
+    /// its handler releases them on entry (`release_nested`), so that a
+    /// pass an exception leaves ends before the handler's code runs, as
+    /// the block's own activation would (docs/03 §4, #1946). A pass's
     /// temporaries are not among them (#1946's step 2).
     nested: Vec<Reg>,
 }
