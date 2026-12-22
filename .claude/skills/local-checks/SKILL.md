@@ -38,7 +38,8 @@ add to its list from memory.
   changes behaviour; the differences it prints go in the pull request.
 - **Push the draft first**, so that CI runs beside the local checks.
 - The pull request quotes the script's last line, `local: <the checks>;
-  the rest by CI run <N>`, never "the full gate".
+  the rest by CI run <N>`, and the `extra:` lines before it; never "the
+  full gate".
 
 CI must be green before the pull request leaves draft, and its test
 steps must take what main's take on a runner of the same speed (compare
