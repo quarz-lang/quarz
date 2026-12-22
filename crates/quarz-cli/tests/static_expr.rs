@@ -511,11 +511,10 @@ fn code_run_at_compile_time_still_bakes_the_value() {
 fn an_exception_out_of_an_in_place_block_ends_its_pass_before_the_call_is_left() {
     // `static(...)` whose value is not known yet, run by a statement: an
     // exception out of a block lowered in place in it ends the pass's
-    // variables before the method's `rescue` runs, as it does for the
-    // same block run by `blk.call` (docs/03 §4, #1946). The variable is
-    // assigned in an inner loop, whose end clears its temporaries: code
-    // run at compile time has no moves, so a temporary of the pass itself
-    // would keep the object (#1946's step 2).
+    // variables and temporaries before the method's `rescue` runs, as it
+    // does for the same block run by `blk.call` (docs/03 §4, #1946). Code
+    // run at compile time has no moves: the constructor's result register
+    // holds the object too.
     let d = dir();
     write(
         &d.0,
@@ -542,8 +541,7 @@ end
     puts "{name}"
     begin
       static({call} do |i|
-        v: Res? = nil
-        [i].each {{ |j| v = Res.new("pass #{{j}}") }}
+        v = Res.new("pass #{{i}}")
         raise ArgumentError, "x" if i == 2
       end)
     rescue ArgumentError

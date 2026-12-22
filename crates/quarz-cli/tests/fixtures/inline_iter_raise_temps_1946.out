@@ -1,0 +1,336 @@
+arg, rescue
+  deinit arg
+  rescued
+  end
+arg (call), rescue
+  deinit arg
+  rescued
+  end
+arg, bound
+  deinit arg
+  rescued x
+  end
+arg (call), bound
+  deinit arg
+  rescued x
+  end
+arg, ensure
+  deinit arg
+  ensure
+  rescued outside
+arg (call), ensure
+  deinit arg
+  ensure
+  rescued outside
+callee, rescue
+  deinit callee
+  rescued
+  end
+callee (call), rescue
+  deinit callee
+  rescued
+  end
+callee, bound
+  deinit callee
+  rescued x
+  end
+callee (call), bound
+  deinit callee
+  rescued x
+  end
+callee, ensure
+  deinit callee
+  ensure
+  rescued outside
+callee (call), ensure
+  deinit callee
+  ensure
+  rescued outside
+recv, rescue
+  deinit recv
+  rescued
+  end
+recv (call), rescue
+  deinit recv
+  rescued
+  end
+recv, bound
+  deinit recv
+  rescued x
+  end
+recv (call), bound
+  deinit recv
+  rescued x
+  end
+recv, ensure
+  deinit recv
+  ensure
+  rescued outside
+recv (call), ensure
+  deinit recv
+  ensure
+  rescued outside
+recv body, rescue
+  deinit recv body
+  rescued
+  end
+recv body (call), rescue
+  deinit recv body
+  rescued
+  end
+recv body, bound
+  deinit recv body
+  rescued hit
+  end
+recv body (call), bound
+  deinit recv body
+  rescued hit
+  end
+recv body, ensure
+  deinit recv body
+  ensure
+  rescued outside
+recv body (call), ensure
+  deinit recv body
+  ensure
+  rescued outside
+element, rescue
+  deinit element
+  rescued
+  end
+element (call), rescue
+  deinit element
+  rescued
+  end
+element, bound
+  deinit element
+  rescued x
+  end
+element (call), bound
+  deinit element
+  rescued x
+  end
+element, ensure
+  deinit element
+  ensure
+  rescued outside
+element (call), ensure
+  deinit element
+  ensure
+  rescued outside
+second pass, rescue
+  deinit pass 1
+  deinit pass 2
+  rescued
+  end
+second pass (call), rescue
+  deinit pass 1
+  deinit pass 2
+  rescued
+  end
+second pass, bound
+  deinit pass 1
+  deinit pass 2
+  rescued x
+  end
+second pass (call), bound
+  deinit pass 1
+  deinit pass 2
+  rescued x
+  end
+second pass, ensure
+  deinit pass 1
+  deinit pass 2
+  ensure
+  rescued outside
+second pass (call), ensure
+  deinit pass 1
+  deinit pass 2
+  ensure
+  rescued outside
+nested, rescue
+  deinit inner
+  deinit outer
+  rescued
+  end
+nested (call), rescue
+  deinit inner
+  deinit outer
+  rescued
+  end
+nested, bound
+  deinit inner
+  deinit outer
+  rescued x
+  end
+nested (call), bound
+  deinit inner
+  deinit outer
+  rescued x
+  end
+nested, ensure
+  deinit inner
+  deinit outer
+  ensure
+  rescued outside
+nested (call), ensure
+  deinit inner
+  deinit outer
+  ensure
+  rescued outside
+loop recv, rescue
+  deinit loop receiver
+  rescued
+  end
+loop recv (call), rescue
+  deinit loop receiver
+  rescued
+  end
+loop recv, bound
+  deinit loop receiver
+  rescued x
+  end
+loop recv (call), bound
+  deinit loop receiver
+  rescued x
+  end
+loop recv, ensure
+  deinit loop receiver
+  ensure
+  rescued outside
+loop recv (call), ensure
+  deinit loop receiver
+  ensure
+  rescued outside
+index recv, rescue
+  deinit index receiver
+  rescued
+  end
+index recv (call), rescue
+  deinit index receiver
+  rescued
+  end
+index recv, bound
+  deinit index receiver
+  rescued x
+  end
+index recv (call), bound
+  deinit index receiver
+  rescued x
+  end
+index recv, ensure
+  deinit index receiver
+  ensure
+  rescued outside
+index recv (call), ensure
+  deinit index receiver
+  ensure
+  rescued outside
+map result, rescue
+  deinit built
+  rescued
+  end
+map result (call), rescue
+  deinit built
+  rescued
+  end
+map result, bound
+  deinit built
+  rescued x
+  end
+map result (call), bound
+  deinit built
+  rescued x
+  end
+map result, ensure
+  deinit built
+  ensure
+  rescued outside
+map result (call), ensure
+  deinit built
+  ensure
+  rescued outside
+exec recv, rescue
+  deinit exec receiver
+  rescued
+  end
+exec recv (call), rescue
+  deinit exec receiver
+  rescued
+  end
+exec recv, bound
+  deinit exec receiver
+  rescued x
+  end
+exec recv (call), bound
+  deinit exec receiver
+  rescued x
+  end
+exec recv, ensure
+  deinit exec receiver
+  ensure
+  rescued outside
+exec recv (call), ensure
+  deinit exec receiver
+  ensure
+  rescued outside
+exec arg, rescue
+  deinit exec argument
+  rescued
+  end
+exec arg (call), rescue
+  deinit exec argument
+  rescued
+  end
+exec arg, bound
+  deinit exec argument
+  rescued x
+  end
+exec arg (call), bound
+  deinit exec argument
+  rescued x
+  end
+exec arg, ensure
+  deinit exec argument
+  ensure
+  rescued outside
+exec arg (call), ensure
+  deinit exec argument
+  ensure
+  rescued outside
+kept receiver
+  rescued kept receiver
+  end
+  deinit kept receiver
+kept argument
+  rescued kept argument
+  end
+  deinit kept argument
+kept result
+  rescued kept result
+  end
+  deinit kept result
+kept outer
+  deinit kept outer
+  deinit temporary
+  rescued kept outer 1
+  end
+  deinit kept outer 1
+kept pass
+  deinit temporary 1
+  rescued kept pass 1 1
+  pass 1 done
+  deinit kept pass 1
+  deinit temporary 2
+  rescued kept pass 2 1
+  pass 2 done
+  deinit kept pass 2
+  end
+again
+  deinit try 2
+  rescued
+  deinit try 1
+  rescued
+  deinit try 0
+  passed
+  end

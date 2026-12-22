@@ -6,10 +6,7 @@
 # runs it by `blk.call` (never lowered in place), and the two print the
 # same.
 #
-# Known exception until #1946's step 2: a pass's temporaries (a value
-# made for an argument and not stored in a variable) are still released
-# at the method's end, not before the handler. No row here holds one
-# when it raises.
+# A pass's temporaries are inline_iter_raise_temps_1946.qz's.
 #
 # The raise is caught by a `rescue` in the method, by an `ensure` in the
 # method (which then re-raises to the program), or only by the program

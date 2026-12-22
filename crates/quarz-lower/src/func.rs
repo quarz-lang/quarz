@@ -63,8 +63,23 @@ struct InlineLevel {
     /// What `self` and its class are around it (`FnBuilder::self_override`,
     /// `class_id`), which an `instance_exec` block changes.
     outer_self: (Option<Reg>, Option<ClassId>),
+    /// The first register of the call it is given to: its receiver, its
+    /// arguments and the result it builds are made from there on.
+    call_from: Reg,
     /// The first of its registers (its `ClearRegs` range starts there).
     regs_from: Reg,
+}
+
+/// A pass of a block lowered in place that has ended, for the handler of
+/// the region around it (`Region::nested`).
+struct Pass {
+    /// `InlineLevel::lexical`.
+    lexical: Vec<Reg>,
+    /// `InlineLevel::call_from` and `regs_from`, and the end of its
+    /// registers.
+    call_from: Reg,
+    regs_from: Reg,
+    to: Reg,
 }
 
 impl InlineLevel {
@@ -74,6 +89,7 @@ impl InlineLevel {
         retries: usize,
         regions: usize,
         outer_self: (Option<Reg>, Option<ClassId>),
+        call_from: Reg,
         regs_from: Reg,
     ) -> InlineLevel {
         InlineLevel {
@@ -84,6 +100,7 @@ impl InlineLevel {
             retries,
             regions,
             outer_self,
+            call_from,
             regs_from,
         }
     }
@@ -97,14 +114,13 @@ struct Region<'a> {
     /// The exception (or flow) the region's code handles, which a jump
     /// out of it ends (`Inst::Rescuing`).
     rescuing: Option<Reg>,
-    /// The variables of the passes of blocks lowered in place inside the
-    /// region (`InlineLevel::lexical`), in the order the passes end (an
-    /// inner pass before the one around it, an earlier sibling first):
-    /// its handler releases them on entry (`release_nested`), so that a
-    /// pass an exception leaves ends before the handler's code runs, as
-    /// the block's own activation would (docs/03 §4, #1946). A pass's
-    /// temporaries are not among them (#1946's step 2).
-    nested: Vec<Reg>,
+    /// The passes of blocks lowered in place inside the region, in the
+    /// order they end (an inner pass before the one around it, an earlier
+    /// sibling first): its handler releases what they hold on entry
+    /// (`release_passes`), so that a pass an exception leaves ends before
+    /// the handler's code runs, as the block's own activation would
+    /// (docs/03 §4, #1946).
+    nested: Vec<Pass>,
 }
 
 /// Evaluated call arguments.
@@ -366,22 +382,51 @@ impl<'a> FnBuilder<'a> {
             .rev()
             .find(|r| r.handler.is_some())
         {
-            r.nested.extend(level.lexical.iter().copied());
+            r.nested.push(Pass {
+                lexical: level.lexical.clone(),
+                call_from: level.call_from,
+                regs_from: level.regs_from,
+                to: self.func.nregs,
+            });
         }
-        self.release_nested(&level.lexical);
+        self.release_cleared(&level.lexical);
     }
 
-    /// Release and clear `regs`, in order: the variables of in-place
-    /// passes, at a pass's end or at the entry of the handler of a region
-    /// holding them (`Region::nested`), where any of them not reached yet
-    /// or already released holds nil.
-    fn release_nested(&mut self, regs: &[Reg]) {
+    /// Release and clear `regs`, in order.
+    fn release_cleared(&mut self, regs: &[Reg]) {
         for &src in regs {
             self.emit(Inst::Release { src });
             self.emit(Inst::ClearRegs {
                 from: src,
                 to: src + 1,
             });
+        }
+    }
+
+    /// At the entry of a region's handler, release what the passes the
+    /// exception left still hold (`Region::nested`), in the order the
+    /// passes end: a pass's variables, then its temporaries, then those of
+    /// the call it was given to (the receiver, the arguments, the result
+    /// being built). A register not reached yet or already released holds
+    /// nil. The `ClearRegs` is no use of a register: a temporary lives no
+    /// longer for it, and where its number was given to another value
+    /// since, that write released it (`regshare` keeps the clear of every
+    /// number that may hold a counted value and is not live here).
+    ///
+    /// A variable of the scopes around the region may have got its
+    /// register inside the call (`(xs = f).each { .. }`): the handler may
+    /// read it, so it is left alone.
+    fn release_passes(&mut self, passes: &[Pass]) {
+        let vars: Vec<Reg> = self
+            .slot_regs
+            .values()
+            .chain(self.inline.iter().flat_map(|l| l.slot_regs.values()))
+            .copied()
+            .collect();
+        for pass in passes {
+            self.release_cleared(&pass.lexical);
+            self.clear_but(pass.regs_from, pass.to, &vars);
+            self.clear_but(pass.call_from, pass.regs_from, &vars);
         }
     }
 
@@ -434,7 +479,11 @@ impl<'a> FnBuilder<'a> {
         if from >= to {
             return;
         }
-        let mut lo = self.inline[from].regs_from;
+        self.clear_but(self.inline[from].regs_from, top, keep);
+    }
+
+    /// Clear the registers `lo..top`, but `keep`.
+    fn clear_but(&mut self, mut lo: Reg, top: Reg, keep: &[Reg]) {
         let mut cuts: Vec<Reg> = keep
             .iter()
             .copied()
@@ -1536,7 +1585,7 @@ impl<'a> FnBuilder<'a> {
         self.switch(left);
         let flow = self.reg();
         self.emit(Inst::CatchAny { dst: flow });
-        self.release_nested(&nested);
+        self.release_passes(&nested);
         self.emit(Inst::Rescuing { src, enter: false });
         self.term(Term::Resume(flow));
         self.switch(done);
@@ -2372,7 +2421,7 @@ impl<'a> FnBuilder<'a> {
                     self.switch(leave);
                     let flow = self.reg();
                     self.emit(Inst::CatchAny { dst: flow });
-                    self.release_nested(&nested);
+                    self.release_passes(&nested);
                     self.meta_static_scope("__static_leave");
                     self.term(Term::Resume(flow));
                     self.switch(join);
@@ -4067,6 +4116,7 @@ impl<'a> FnBuilder<'a> {
     /// known from the receiver's static type), `break`/`next` jumping to
     /// the join with the call's value.
     fn inline_exec(&mut self, e: &'a Expr, call: &'a ast::Call) -> Reg {
+        let call_from = self.func.nregs;
         let block = call.block.as_ref().unwrap();
         let recv = match &call.recv {
             Some(r) => self.expr(r),
@@ -4113,6 +4163,7 @@ impl<'a> FnBuilder<'a> {
             self.retry_targets.len(),
             self.handlers.len(),
             (saved_override, saved_class),
+            call_from,
             clear_from,
         );
         self.inline.push(level);
@@ -4240,6 +4291,7 @@ impl<'a> FnBuilder<'a> {
     /// shapes of `iter`: a counted loop in this function, with the block
     /// body lowered in place (`break` and `next` become jumps).
     fn inline_iter(&mut self, e: &'a Expr, call: &'a ast::Call, shape: Shape) -> Reg {
+        let call_from = self.func.nregs;
         let block = call.block.as_ref();
         let kind = shape.kind;
         // The receiver (or the range's bounds), then the arguments.
@@ -4495,6 +4547,7 @@ impl<'a> FnBuilder<'a> {
             self.retry_targets.len(),
             self.handlers.len(),
             (self.self_override, self.class_id),
+            call_from,
             clear_from,
         );
         self.inline.push(level);
@@ -6150,7 +6203,7 @@ impl<'a> FnBuilder<'a> {
             self.switch(ens_handler);
             let flow = self.reg();
             self.emit(Inst::CatchAny { dst: flow });
-            self.release_nested(&nested);
+            self.release_passes(&nested);
             self.handling(flow, |s| s.body(ensure));
             self.term(Term::Resume(flow));
         } else {
@@ -6202,7 +6255,7 @@ impl<'a> FnBuilder<'a> {
         self.switch(handler);
         let exc = self.reg();
         self.emit(Inst::CatchException { dst: exc });
-        self.release_nested(&nested);
+        self.release_passes(&nested);
         for rescue in &block.rescues {
             let classes: Vec<ClassId> = match self.out.rescue_classes.get(&rescue.span) {
                 Some(ids) => ids.clone(),
