@@ -73,11 +73,14 @@ outputs, and the binaries whose files quote it run too.
      `quarz-aot` or to the runtime compiled programs call (`quarz-vm`,
      `value.rs` included); a std module's change is case 1, with that
      module's tests alone. For any other change they are CI's.
+     Once CI is green for the head, they are not run locally, and a run
+     still going is stopped: CI ran the same tests on the same commit.
    - A cog's own tests run only when a public signature or behaviour
      the cogs use changes, and never beside another run of them.
    - A rule changed in the middle of a pull request reruns the same
      binaries, not only the edited tests, with those of an area the new
-     rule adds.
+     rule adds (`build` and `std` as above: not where CI is green for
+     the new head).
    - The pull request says `local: <the binaries>; the rest by CI run
      <N>`, never "the full gate". CI's test steps must take what main's
      take on a runner of the same speed (compare the `Build` step's
