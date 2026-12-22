@@ -2008,21 +2008,62 @@ impl Interp {
         }
     }
 
-    /// Evaluate REPL input: run the function `fid` in the persistent REPL
-    /// frame as the top level of unit `file`. Returns the value of the
-    /// last statement, or `None` after an uncaught exception (which is
-    /// reported) or exit.
+    /// Run the function `fid`, the top level of unit `file` (a file a REPL
+    /// input requires), as a root task. Returns the value of the last
+    /// statement, `None` after an uncaught exception (which is reported),
+    /// or the status of an exit.
     pub fn run_repl(
         self: &std::rc::Rc<Interp>,
         file: u32,
         fid: FuncId,
     ) -> Result<Option<Value>, i32> {
         let me = self.clone();
-        let run_body: Box<dyn FnOnce() -> TaskExit> = Box::new(move || {
+        self.run_repl_task(Box::new(move || {
             let self_val = me.unit_self(file);
             let result = me.run_top_level(fid, file, self_val);
             task_exit(&me, result)
-        });
+        }))
+    }
+
+    /// `run_repl` for an input itself (`fid` runs in the persistent REPL
+    /// frame), giving the value as the prompt shows it: its `inspect`, or
+    /// `?` when that raises. The `inspect` is code of the program (it
+    /// may read a constant first, wait, or spawn a task), so it runs as
+    /// the last step of the input's own task (#1981); an `exit` in it
+    /// ends the session, as one in the input does. The value itself stays
+    /// the task's result, released once the task has ended.
+    pub fn run_repl_shown(
+        self: &std::rc::Rc<Interp>,
+        file: u32,
+        fid: FuncId,
+    ) -> Result<Option<String>, i32> {
+        let me = self.clone();
+        let shown = std::rc::Rc::new(RefCell::new(String::new()));
+        let text = shown.clone();
+        let value = self.run_repl_task(Box::new(move || {
+            let self_val = me.unit_self(file);
+            let result = me.run_top_level(fid, file, self_val);
+            let end = task_exit(&me, result);
+            if let TaskExit::Result(TaskResult::Value(v)) = &end {
+                *text.borrow_mut() = match me.inspect(v) {
+                    Ok(s) => s,
+                    Err(flow) => match task_exit(&me, Err(flow)) {
+                        exit @ TaskExit::Exit(_) => return exit,
+                        TaskExit::Result(_) => "?".to_string(),
+                    },
+                };
+            }
+            end
+        }))?;
+        Ok(value.map(|_| shown.take()))
+    }
+
+    /// Run `run_body` as a root task of the session (`run_repl`,
+    /// `run_repl_shown`).
+    fn run_repl_task(
+        self: &std::rc::Rc<Interp>,
+        run_body: Box<dyn FnOnce() -> TaskExit>,
+    ) -> Result<Option<Value>, i32> {
         let root =
             self.sched
                 .borrow_mut()

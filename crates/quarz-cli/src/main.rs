@@ -196,7 +196,14 @@ fn main() -> ExitCode {
                 Err(code) => code,
             }
         }
-        Some("repl") => repl::repl(),
+        Some("repl") => match args.get(1) {
+            None => repl::repl(),
+            // (Not ignored: a file given would seem loaded, #1982.)
+            Some(extra) => {
+                eprintln!("quarz: `quarz repl` takes no arguments, but was given `{extra}`");
+                ExitCode::from(2)
+            }
+        },
         Some("run") => match Target::parse(&args[1..]) {
             Ok((target, argv)) => run_file(&target, argv),
             Err(code) => code,

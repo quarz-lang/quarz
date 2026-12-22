@@ -1631,6 +1631,109 @@ fn errors_and_exit() {
     assert_eq!(out[4], "exit 3");
 }
 
+/// #1981: a result's `inspect` runs in the input's task: it may be the
+/// first to read a constant, sleep, or spawn a task, and the session goes
+/// on.
+#[test]
+fn a_results_inspect_runs_in_a_task() {
+    for (inspect, shown) in [
+        ("\"T(#{NAMES.first})\"", "=> T(A)"),
+        (
+            "begin; Task.sleep(1.milliseconds); \"slept\"; end",
+            "=> slept",
+        ),
+        ("Task.scope { |s| s.spawn { \"T\" }.await }", "=> T"),
+    ] {
+        let class = format!(
+            "class T; NAMES = [\"a\", \"b\"].map(&:upcase); override def inspect -> String = {inspect}; end"
+        );
+        let (out, _) = values(&[&class, "t = T.new", "[t]", "t.is_a?(T)"]);
+        let in_array = format!("=> [{}]", &shown[3..]);
+        assert_eq!(out, ["", shown, &in_array, "=> true"], "{inspect}");
+    }
+}
+
+/// An `inspect` that raises shows `?`; the input itself did not raise, so
+/// its variables stay (#1599). One that exits ends the session, as an
+/// `exit` in the input does.
+#[test]
+fn a_results_inspect_that_raises_or_exits() {
+    let (out, printed) = values(&[
+        "class T; override def inspect -> String; raise ArgumentError, \"no\"; end; end",
+        "x = T.new",
+        "x.is_a?(T)",
+    ]);
+    assert_eq!(out, ["", "=> ?", "=> true"], "{printed}");
+    let (out, _) = values(&[
+        "class T; override def inspect -> String; exit 3; end; end",
+        "T.new",
+    ]);
+    assert_eq!(out, ["", "exit 3"]);
+    // An `exit` of another task, delivered while the `inspect` waits.
+    let (out, _) = values(&[
+        "class T; override def inspect -> String; Task.spawn { exit 5 }; Channel[String].new.receive; end; end",
+        "T.new",
+    ]);
+    assert_eq!(out, ["", "exit 5"]);
+    // One nothing wakes is a deadlock, as in an input.
+    let (out, _) = values(&[
+        "class T; override def inspect -> String = Channel[String].new.receive; end",
+        "T.new",
+    ]);
+    assert_eq!(out, ["", "exit 1"]);
+}
+
+/// A value nested too deeply to show raises in its `inspect` (#437), on
+/// the task's stack, whose end is watched: it shows `?`, where the
+/// prompt's own stack overflowed and the process aborted.
+#[test]
+fn a_result_nested_too_deeply_shows_a_question_mark() {
+    let (out, _) = values(&[
+        "a: Array[Object] = []",
+        "100000.times { a = [a] }; nil",
+        "a",
+        "1 + 1",
+    ]);
+    assert_eq!(out, ["=> []", "=> nil", "=> ?", "=> 2"]);
+}
+
+/// The value shown is released after its input has ended: its
+/// `deinitialize` runs in the next input's task, at the first point that
+/// looks for one, as before #1981.
+#[test]
+fn a_shown_value_is_released_after_its_input() {
+    let (out, printed) = values(&[
+        "class R; def deinitialize -> Void; puts \"deinit\"; end; override def inspect -> String; puts \"inspecting\"; \"R\"; end; end",
+        "R.new",
+        "puts \"next\"",
+    ]);
+    assert_eq!(out, ["", "=> R", "=> nil"]);
+    assert_eq!(printed, "inspecting\nnext\ndeinit\n");
+}
+
+/// #1982: `quarz repl` refuses an argument, a file name or an option,
+/// and starts no session.
+#[test]
+fn the_repl_command_refuses_arguments() {
+    for args in [&["lib.qz"][..], &["--foo"], &["lib.qz", "--foo"]] {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+            .arg("repl")
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("quarz");
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "", "{args:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr),
+            format!(
+                "quarz: `quarz repl` takes no arguments, but was given `{}`\n",
+                args[0]
+            ),
+        );
+    }
+}
+
 #[test]
 fn line_editor_continues_unfinished_inputs() {
     // What the line editor asks: does the entry go on on the next line?

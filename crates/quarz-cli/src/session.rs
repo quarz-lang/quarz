@@ -301,10 +301,8 @@ impl Repl {
             repl: true,
         };
         let (interp, fid) = self.load(input);
-        let outcome = match interp.run_repl(1, fid) {
-            Ok(Some(value)) => Outcome::Value(Some(
-                interp.inspect(&value).unwrap_or_else(|_| "?".to_string()),
-            )),
+        let outcome = match interp.run_repl_shown(1, fid) {
+            Ok(Some(shown)) => Outcome::Value(Some(shown)),
             // It raised (reported): it declares nothing (docs/05 §7, #1599).
             Ok(None) => {
                 self.session.input_raised(slots_before);
