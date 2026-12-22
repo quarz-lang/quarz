@@ -1,9 +1,9 @@
 # #2005: what the check of a losing overload records is undone with it.
 # Each call gives what it does with the winning overload alone, wherever
 # the losing one is declared. (A losing overload is tried when no fit so
-# far beats it: the ones declared first here take the same first argument
-# as the winner. The records that only the tables show, and the refusals,
-# are in quarz-types' `a_losing_overloads_check_leaves_no_record`.)
+# far beats it: `First`'s takes the same first argument as the winner.
+# The records that only the tables show, and the refusals, are in
+# quarz-types' `a_losing_overloads_check_leaves_no_record`.)
 
 # `x.add!(5)` is an assignment (`x = x.add(5)`) on an `Own`, which is
 # immutable, and a call on a `Bang`, whose result nothing takes.

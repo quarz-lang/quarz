@@ -1033,7 +1033,8 @@ type KeptFirst = (Type, InferSaved, usize, TableMark);
 /// Where the records a check thrown away must take back stand
 /// (`Checker::table_mark`, `discard_tables`): the call tables' journal,
 /// the ambiguous calls, the variables of the block frames checked
-/// (`Checker::frame_vars`, #1858) and the element reads (`elem_reads`).
+/// (`Checker::frame_vars`, #1858), the element reads (`elem_reads`) and
+/// the statements whose value nobody reads (`temp_stmts`).
 #[derive(Clone, Copy, Debug)]
 struct TableMark {
     journal: usize,
@@ -4042,7 +4043,8 @@ impl Checker {
     }
 
     /// Where the call tables, the ambiguous calls, the block frames'
-    /// variables and the element reads stand, for `discard_tables`.
+    /// variables, the element reads and the statements whose value nobody
+    /// reads stand, for `discard_tables`.
     fn table_mark(&self) -> TableMark {
         TableMark {
             journal: self.table_journal.len(),
