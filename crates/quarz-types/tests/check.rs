@@ -8388,6 +8388,11 @@ fn a_procedure_run_in_a_task_must_be_shareable() {
         }
     }
     ok("def run(f: (shareable () -> String) | (shareable () -> Int)) -> String | Int = Task.blocking(&f)\ng: shareable () -> Int = -> { 1 }\np run(g)\n");
+    ok("def run(f: (shareable () -> String) | (shareable () -> Int)) -> String | Int = Task.spawn[String | Int](&f).await\ng: shareable () -> Int = -> { 1 }\np run(g)\n");
+    ok("def run(f: (shareable () -> Nothing) | (shareable () -> Int)) -> Int = Task.blocking(&f)\ng: shareable () -> Int = -> { 1 }\np run(g)\n");
+    // (An argument that has no value says nothing of a result, and is
+    // not refused for the call's own, not decided.)
+    ok("def die -> Nothing = raise \"x\"\ndef run\n  Task.blocking(&die)\n  nil\nend\np 1\n");
     // An extension's own `spawn` or `blocking` on `Task` or `Task::Scope`
     // runs its block itself: no task, so neither refusal, for `&f` and for
     // a literal block. (The fixture `task_named_extension_methods_2008`

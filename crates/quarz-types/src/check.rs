@@ -7712,6 +7712,8 @@ impl Checker {
                     members.iter().map(|m| self.task_proc_result(m)).collect();
                 results.map(Type::union_of)
             }
+            // (No value: nothing is run, nothing returned.)
+            Type::Nothing => Some(Type::Nothing),
             _ => None,
         }
     }
