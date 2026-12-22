@@ -1,0 +1,1222 @@
+# #1946 (step 2): how a block lowered in place is left, with a handler of
+# the method around it. Each in-place pass has a cleanup handler of its
+# own, which an exception enters and a jump must not: `break`, `next` and
+# `return` release what they leave themselves, once.
+#
+# Each row runs beside its twin, the same block given to a method that
+# runs it by `blk.call` (never lowered in place), and the two print the
+# same. The axes: how the block is left (`break`, `next`, `return`, an
+# exception, the timeout of a task, a body that never ends normally); what
+# is around it (`rescue`, `ensure`, both, a `retry`); whether an inner
+# block is in place, called, or forwarded (#1278). The last rows hold two
+# values an outer scope and the call hold at once.
+#
+# The variables and temporaries an exception leaves, by what holds them,
+# are inline_iter_raise_1946.qz's and inline_iter_raise_temps_1946.qz's.
+# Skipped: a method with no handler of its own (#1971). In the `no end`
+# rows the argument of the call around the block goes after the handler,
+# in both twins: that call has no block (#1943, #1986).
+class Res
+  @name: String
+  def initialize(@name: String); end
+  def name -> String = @name
+  def deinitialize -> Void
+    puts "  deinit #{@name}"
+  end
+end
+
+# The twins' callers: each runs its block by `blk.call`.
+class Y
+  def ints(&blk: (Int) -> Void) -> Void
+    blk.call(1)
+    blk.call(2)
+  end
+  def one(&blk: (Int) -> Int) -> Int = blk.call(1)
+  def each_res(rs: Array[Res], &blk: (Res) -> Void) -> Void
+    rs.each { |r| blk.call(r) }
+  end
+  def map_ints(&blk: (Int) -> Res) -> Array[Res] = [1, 2].map { |i| blk.call(i) }
+  def sum_ints(&blk: (Int) -> Int) -> Int = blk.call(0) + blk.call(1)
+  def make(&blk: () -> Res) -> Res = blk.call
+  # A forwarded block (#1278).
+  def fwd(&blk: (Int) -> Void) -> Void = ints(&blk)
+end
+
+# (Each has a `rescue` of its own, so that none is inlined.)
+def mk(n: String) -> Res
+  begin
+    Res.new(n)
+  rescue TypeError
+    Res.new("no")
+  end
+end
+def boom(n: Int) -> Int
+  begin
+    raise ArgumentError, "x" if n > 0
+    n
+  rescue TypeError
+    0
+  end
+end
+def slow(n: Int) -> Int
+  begin
+    sleep(5.seconds)
+    n
+  rescue TypeError
+    0
+  end
+end
+def take(r: Res, n: Int) -> Int
+  begin
+    r.name.size + n
+  rescue TypeError
+    0
+  end
+end
+
+def break_ensure_a(y: Y) -> Void
+  begin
+    [1, 2].each do |i|
+      v = mk("v#{i}")
+      [1, 2].each do |j|
+        w = mk("w#{j}")
+        break if j == 2
+      end
+      puts "  after inner"
+      break
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def break_ensure_b(y: Y) -> Void
+  begin
+    y.ints do |i|
+      v = mk("v#{i}")
+      y.ints do |j|
+        w = mk("w#{j}")
+        break if j == 2
+      end
+      puts "  after inner"
+      break
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+
+def break_rescue_a(y: Y) -> Void
+  begin
+    [1, 2].each do |i|
+      v = mk("v#{i}")
+      [1, 2].each do |j|
+        w = mk("w#{j}")
+        break if j == 2
+      end
+      puts "  after inner"
+      break
+    end
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  rescue TypeError => e
+    puts "  type #{e.message} #{e.cause&.message}"
+  end
+  puts "  end"
+end
+def break_rescue_b(y: Y) -> Void
+  begin
+    y.ints do |i|
+      v = mk("v#{i}")
+      y.ints do |j|
+        w = mk("w#{j}")
+        break if j == 2
+      end
+      puts "  after inner"
+      break
+    end
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  rescue TypeError => e
+    puts "  type #{e.message} #{e.cause&.message}"
+  end
+  puts "  end"
+end
+
+def next_ensure_a(y: Y) -> Void
+  begin
+    [1, 2].each do |i|
+      v = mk("v#{i}")
+      [1, 2].each do |j|
+        w = mk("w#{j}")
+        next if j == 1
+        puts "  j#{j}"
+      end
+      next if i == 1
+      puts "  i#{i}"
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def next_ensure_b(y: Y) -> Void
+  begin
+    y.ints do |i|
+      v = mk("v#{i}")
+      y.ints do |j|
+        w = mk("w#{j}")
+        next if j == 1
+        puts "  j#{j}"
+      end
+      next if i == 1
+      puts "  i#{i}"
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+
+def next_rescue_a(y: Y) -> Void
+  begin
+    [1, 2].each do |i|
+      v = mk("v#{i}")
+      [1, 2].each do |j|
+        w = mk("w#{j}")
+        next if j == 1
+        puts "  j#{j}"
+      end
+      next if i == 1
+      puts "  i#{i}"
+    end
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  rescue TypeError => e
+    puts "  type #{e.message} #{e.cause&.message}"
+  end
+  puts "  end"
+end
+def next_rescue_b(y: Y) -> Void
+  begin
+    y.ints do |i|
+      v = mk("v#{i}")
+      y.ints do |j|
+        w = mk("w#{j}")
+        next if j == 1
+        puts "  j#{j}"
+      end
+      next if i == 1
+      puts "  i#{i}"
+    end
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  rescue TypeError => e
+    puts "  type #{e.message} #{e.cause&.message}"
+  end
+  puts "  end"
+end
+
+def return_ensure_a(y: Y) -> Void
+  begin
+    [1, 2].each do |i|
+      v = mk("v")
+      [1, 2].each do |j|
+        w = mk("w")
+        return
+      end
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def return_ensure_b(y: Y) -> Void
+  begin
+    y.ints do |i|
+      v = mk("v")
+      y.ints do |j|
+        w = mk("w")
+        return
+      end
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+
+def return_rescue_a(y: Y) -> Void
+  begin
+    [1, 2].each do |i|
+      v = mk("v")
+      [1, 2].each do |j|
+        w = mk("w")
+        return
+      end
+    end
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  rescue TypeError => e
+    puts "  type #{e.message} #{e.cause&.message}"
+  end
+  puts "  end"
+end
+def return_rescue_b(y: Y) -> Void
+  begin
+    y.ints do |i|
+      v = mk("v")
+      y.ints do |j|
+        w = mk("w")
+        return
+      end
+    end
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  rescue TypeError => e
+    puts "  type #{e.message} #{e.cause&.message}"
+  end
+  puts "  end"
+end
+
+def return_temp_ensure_a(y: Y) -> Void
+  begin
+    [1, 2].each do |i|
+      v = mk("v")
+      [1, 2].each do |j|
+        w = mk("w")
+        return if take(mk("t"), 0) > 0
+      end
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def return_temp_ensure_b(y: Y) -> Void
+  begin
+    y.ints do |i|
+      v = mk("v")
+      y.ints do |j|
+        w = mk("w")
+        return if take(mk("t"), 0) > 0
+      end
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+
+def return_temp_rescue_a(y: Y) -> Void
+  begin
+    [1, 2].each do |i|
+      v = mk("v")
+      [1, 2].each do |j|
+        w = mk("w")
+        return if take(mk("t"), 0) > 0
+      end
+    end
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  rescue TypeError => e
+    puts "  type #{e.message} #{e.cause&.message}"
+  end
+  puts "  end"
+end
+def return_temp_rescue_b(y: Y) -> Void
+  begin
+    y.ints do |i|
+      v = mk("v")
+      y.ints do |j|
+        w = mk("w")
+        return if take(mk("t"), 0) > 0
+      end
+    end
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  rescue TypeError => e
+    puts "  type #{e.message} #{e.cause&.message}"
+  end
+  puts "  end"
+end
+
+def return_fwd_ensure_a(y: Y) -> Void
+  begin
+    [1, 2].each do |i|
+      v = mk("v")
+      y.fwd do |k|
+        w = mk("w")
+        return
+      end
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def return_fwd_ensure_b(y: Y) -> Void
+  begin
+    y.ints do |i|
+      v = mk("v")
+      y.fwd do |k|
+        w = mk("w")
+        return
+      end
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+
+def return_fwd_rescue_a(y: Y) -> Void
+  begin
+    [1, 2].each do |i|
+      v = mk("v")
+      y.fwd do |k|
+        w = mk("w")
+        return
+      end
+    end
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  rescue TypeError => e
+    puts "  type #{e.message} #{e.cause&.message}"
+  end
+  puts "  end"
+end
+def return_fwd_rescue_b(y: Y) -> Void
+  begin
+    y.ints do |i|
+      v = mk("v")
+      y.fwd do |k|
+        w = mk("w")
+        return
+      end
+    end
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  rescue TypeError => e
+    puts "  type #{e.message} #{e.cause&.message}"
+  end
+  puts "  end"
+end
+
+def break_fwd_ensure_a(y: Y) -> Void
+  begin
+    [1, 2].each do |i|
+      v = mk("v#{i}")
+      y.fwd do |k|
+        w = mk("w")
+        break
+      end
+      puts "  after"
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def break_fwd_ensure_b(y: Y) -> Void
+  begin
+    y.ints do |i|
+      v = mk("v#{i}")
+      y.fwd do |k|
+        w = mk("w")
+        break
+      end
+      puts "  after"
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+
+def break_fwd_rescue_a(y: Y) -> Void
+  begin
+    [1, 2].each do |i|
+      v = mk("v#{i}")
+      y.fwd do |k|
+        w = mk("w")
+        break
+      end
+      puts "  after"
+    end
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  rescue TypeError => e
+    puts "  type #{e.message} #{e.cause&.message}"
+  end
+  puts "  end"
+end
+def break_fwd_rescue_b(y: Y) -> Void
+  begin
+    y.ints do |i|
+      v = mk("v#{i}")
+      y.fwd do |k|
+        w = mk("w")
+        break
+      end
+      puts "  after"
+    end
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  rescue TypeError => e
+    puts "  type #{e.message} #{e.cause&.message}"
+  end
+  puts "  end"
+end
+
+def raise_fwd_ensure_a(y: Y) -> Void
+  begin
+    [1, 2].each do |i|
+      v = mk("v")
+      y.fwd do |k|
+        w = mk("w")
+        boom(1)
+      end
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def raise_fwd_ensure_b(y: Y) -> Void
+  begin
+    y.ints do |i|
+      v = mk("v")
+      y.fwd do |k|
+        w = mk("w")
+        boom(1)
+      end
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+
+def raise_fwd_rescue_a(y: Y) -> Void
+  begin
+    [1, 2].each do |i|
+      v = mk("v")
+      y.fwd do |k|
+        w = mk("w")
+        boom(1)
+      end
+    end
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  rescue TypeError => e
+    puts "  type #{e.message} #{e.cause&.message}"
+  end
+  puts "  end"
+end
+def raise_fwd_rescue_b(y: Y) -> Void
+  begin
+    y.ints do |i|
+      v = mk("v")
+      y.fwd do |k|
+        w = mk("w")
+        boom(1)
+      end
+    end
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  rescue TypeError => e
+    puts "  type #{e.message} #{e.cause&.message}"
+  end
+  puts "  end"
+end
+
+def inner_ensure_ensure_a(y: Y) -> Void
+  begin
+    [1, 2].each do |i|
+      v = mk("v")
+      begin
+        [1, 2].each do |j|
+          w = mk("w")
+          return
+        end
+      ensure
+        puts "  inner ensure"
+      end
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def inner_ensure_ensure_b(y: Y) -> Void
+  begin
+    y.ints do |i|
+      v = mk("v")
+      begin
+        y.ints do |j|
+          w = mk("w")
+          return
+        end
+      ensure
+        puts "  inner ensure"
+      end
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+
+def inner_ensure_rescue_a(y: Y) -> Void
+  begin
+    [1, 2].each do |i|
+      v = mk("v")
+      begin
+        [1, 2].each do |j|
+          w = mk("w")
+          return
+        end
+      ensure
+        puts "  inner ensure"
+      end
+    end
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  rescue TypeError => e
+    puts "  type #{e.message} #{e.cause&.message}"
+  end
+  puts "  end"
+end
+def inner_ensure_rescue_b(y: Y) -> Void
+  begin
+    y.ints do |i|
+      v = mk("v")
+      begin
+        y.ints do |j|
+          w = mk("w")
+          return
+        end
+      ensure
+        puts "  inner ensure"
+      end
+    end
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  rescue TypeError => e
+    puts "  type #{e.message} #{e.cause&.message}"
+  end
+  puts "  end"
+end
+
+def break_ensure_ensure_a(y: Y) -> Void
+  begin
+    [1, 2].each do |i|
+      v = mk("v#{i}")
+      [1, 2].each do |j|
+        begin
+          w = mk("w#{j}")
+          break
+        ensure
+          puts "  inner ensure"
+        end
+      end
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def break_ensure_ensure_b(y: Y) -> Void
+  begin
+    y.ints do |i|
+      v = mk("v#{i}")
+      y.ints do |j|
+        begin
+          w = mk("w#{j}")
+          break
+        ensure
+          puts "  inner ensure"
+        end
+      end
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+
+def break_ensure_rescue_a(y: Y) -> Void
+  begin
+    [1, 2].each do |i|
+      v = mk("v#{i}")
+      [1, 2].each do |j|
+        begin
+          w = mk("w#{j}")
+          break
+        ensure
+          puts "  inner ensure"
+        end
+      end
+    end
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  rescue TypeError => e
+    puts "  type #{e.message} #{e.cause&.message}"
+  end
+  puts "  end"
+end
+def break_ensure_rescue_b(y: Y) -> Void
+  begin
+    y.ints do |i|
+      v = mk("v#{i}")
+      y.ints do |j|
+        begin
+          w = mk("w#{j}")
+          break
+        ensure
+          puts "  inner ensure"
+        end
+      end
+    end
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  rescue TypeError => e
+    puts "  type #{e.message} #{e.cause&.message}"
+  end
+  puts "  end"
+end
+
+def raise_in_ensure_ensure_a(y: Y) -> Void
+  begin
+    [1, 2].each do |i|
+      v = mk("v")
+      begin
+        [1, 2].each do |j|
+          w = mk("w")
+          boom(1)
+        end
+      ensure
+        [1, 2].each do |j|
+          z = mk("z")
+        end
+      end
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def raise_in_ensure_ensure_b(y: Y) -> Void
+  begin
+    y.ints do |i|
+      v = mk("v")
+      begin
+        y.ints do |j|
+          w = mk("w")
+          boom(1)
+        end
+      ensure
+        y.ints do |j|
+          z = mk("z")
+        end
+      end
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+
+def raise_in_ensure_rescue_a(y: Y) -> Void
+  begin
+    [1, 2].each do |i|
+      v = mk("v")
+      begin
+        [1, 2].each do |j|
+          w = mk("w")
+          boom(1)
+        end
+      ensure
+        [1, 2].each do |j|
+          z = mk("z")
+        end
+      end
+    end
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  rescue TypeError => e
+    puts "  type #{e.message} #{e.cause&.message}"
+  end
+  puts "  end"
+end
+def raise_in_ensure_rescue_b(y: Y) -> Void
+  begin
+    y.ints do |i|
+      v = mk("v")
+      begin
+        y.ints do |j|
+          w = mk("w")
+          boom(1)
+        end
+      ensure
+        y.ints do |j|
+          z = mk("z")
+        end
+      end
+    end
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  rescue TypeError => e
+    puts "  type #{e.message} #{e.cause&.message}"
+  end
+  puts "  end"
+end
+
+def raise_in_rescue_ensure_a(y: Y) -> Void
+  begin
+    [1, 2].each do |i|
+      v = mk("v")
+      begin
+        boom(1)
+      rescue ArgumentError
+        [1, 2].each do |j|
+          z = mk("z")
+          boom(1)
+        end
+      end
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def raise_in_rescue_ensure_b(y: Y) -> Void
+  begin
+    y.ints do |i|
+      v = mk("v")
+      begin
+        boom(1)
+      rescue ArgumentError
+        y.ints do |j|
+          z = mk("z")
+          boom(1)
+        end
+      end
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+
+def raise_in_rescue_rescue_a(y: Y) -> Void
+  begin
+    [1, 2].each do |i|
+      v = mk("v")
+      begin
+        boom(1)
+      rescue ArgumentError
+        [1, 2].each do |j|
+          z = mk("z")
+          boom(1)
+        end
+      end
+    end
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  rescue TypeError => e
+    puts "  type #{e.message} #{e.cause&.message}"
+  end
+  puts "  end"
+end
+def raise_in_rescue_rescue_b(y: Y) -> Void
+  begin
+    y.ints do |i|
+      v = mk("v")
+      begin
+        boom(1)
+      rescue ArgumentError
+        y.ints do |j|
+          z = mk("z")
+          boom(1)
+        end
+      end
+    end
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  rescue TypeError => e
+    puts "  type #{e.message} #{e.cause&.message}"
+  end
+  puts "  end"
+end
+
+def cause_ensure_a(y: Y) -> Void
+  begin
+    [1, 2].each do |i|
+      v = mk("v")
+      begin
+        [1, 2].each do |j|
+          w = mk("w")
+          boom(1)
+        end
+      rescue ArgumentError => e
+        puts "  #{e.message} #{e.cause.nil?}"
+        raise TypeError, "y"
+      end
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def cause_ensure_b(y: Y) -> Void
+  begin
+    y.ints do |i|
+      v = mk("v")
+      begin
+        y.ints do |j|
+          w = mk("w")
+          boom(1)
+        end
+      rescue ArgumentError => e
+        puts "  #{e.message} #{e.cause.nil?}"
+        raise TypeError, "y"
+      end
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+
+def cause_rescue_a(y: Y) -> Void
+  begin
+    [1, 2].each do |i|
+      v = mk("v")
+      begin
+        [1, 2].each do |j|
+          w = mk("w")
+          boom(1)
+        end
+      rescue ArgumentError => e
+        puts "  #{e.message} #{e.cause.nil?}"
+        raise TypeError, "y"
+      end
+    end
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  rescue TypeError => e
+    puts "  type #{e.message} #{e.cause&.message}"
+  end
+  puts "  end"
+end
+def cause_rescue_b(y: Y) -> Void
+  begin
+    y.ints do |i|
+      v = mk("v")
+      begin
+        y.ints do |j|
+          w = mk("w")
+          boom(1)
+        end
+      rescue ArgumentError => e
+        puts "  #{e.message} #{e.cause.nil?}"
+        raise TypeError, "y"
+      end
+    end
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  rescue TypeError => e
+    puts "  type #{e.message} #{e.cause&.message}"
+  end
+  puts "  end"
+end
+
+def retry_a(y: Y) -> Void
+  n = 2
+  begin
+    [1, 2].each do |i|
+      v = mk("v#{n}")
+      take(mk("t#{n}"), boom(n))
+    end
+  rescue ArgumentError
+    puts "  rescued"
+    n -= 1
+    retry if n > 0
+  end
+end
+def retry_b(y: Y) -> Void
+  n = 2
+  begin
+    y.ints do |i|
+      v = mk("v#{n}")
+      take(mk("t#{n}"), boom(n))
+    end
+  rescue ArgumentError
+    puts "  rescued"
+    n -= 1
+    retry if n > 0
+  end
+end
+
+def cancel_a(y: Y) -> Void
+  Task.scope do |s|
+    s.spawn do
+      q = Y.new
+      begin
+        [1, 2].each do |i|
+          v = mk("v")
+          [1, 2].each do |j|
+            take(mk("t"), slow(1))
+          end
+        end
+      ensure
+        puts "  ensure"
+      end
+    end
+    s.spawn do
+      sleep(50.milliseconds)
+      raise ArgumentError, "stop"
+    end
+  end
+rescue ArgumentError => e
+  puts "  scope #{e.message}"
+end
+def cancel_b(y: Y) -> Void
+  Task.scope do |s|
+    s.spawn do
+      q = Y.new
+      begin
+        q.ints do |i|
+          v = mk("v")
+          q.ints do |j|
+            take(mk("t"), slow(1))
+          end
+        end
+      ensure
+        puts "  ensure"
+      end
+    end
+    s.spawn do
+      sleep(50.milliseconds)
+      raise ArgumentError, "stop"
+    end
+  end
+rescue ArgumentError => e
+  puts "  scope #{e.message}"
+end
+
+def no_end_argument_a(y: Y) -> Void
+  begin
+    p(take(mk("outer"), 1.instance_exec(1) do |i|
+      v = mk("v")
+      w = mk("w")
+      take(mk("t"), 0)
+      raise ArgumentError, "x"
+    end))
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+def no_end_argument_b(y: Y) -> Void
+  begin
+    p(take(mk("outer"), y.one do |i|
+      v = mk("v")
+      w = mk("w")
+      take(mk("t"), 0)
+      raise ArgumentError, "x"
+    end))
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+def no_end_receiver_a(y: Y) -> Void
+  begin
+    p(mk("recv").name.size + 1.instance_exec(1) do |i|
+      v = mk("v")
+      take(mk("t"), 0)
+      raise ArgumentError, "x"
+    end)
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+def no_end_receiver_b(y: Y) -> Void
+  begin
+    p(mk("recv").name.size + y.one do |i|
+      v = mk("v")
+      take(mk("t"), 0)
+      raise ArgumentError, "x"
+    end)
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+def no_end_nested_a(y: Y) -> Void
+  begin
+    p(take(mk("outer"), 1.instance_exec(1) do |i|
+      take(mk("mid"), 1.instance_exec(1) do |j|
+        v = mk("v")
+        w = mk("w")
+        raise ArgumentError, "x"
+      end)
+    end))
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+def no_end_nested_b(y: Y) -> Void
+  begin
+    p(take(mk("outer"), y.one do |i|
+      take(mk("mid"), y.one do |j|
+        v = mk("v")
+        w = mk("w")
+        raise ArgumentError, "x"
+      end)
+    end))
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+def no_end_raising_argument_a(y: Y) -> Void
+  begin
+    p(take(mk("outer"), 1.instance_exec(1) do |i|
+      v = mk("v")
+      take(mk("t"), 0)
+      take(mk("u"), boom(1))
+      raise ArgumentError, "x"
+    end))
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+def no_end_raising_argument_b(y: Y) -> Void
+  begin
+    p(take(mk("outer"), y.one do |i|
+      v = mk("v")
+      take(mk("t"), 0)
+      take(mk("u"), boom(1))
+      raise ArgumentError, "x"
+    end))
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+def filtered_receiver_a(y: Y) -> Void
+  begin
+    [mk("receiver")].select { |q| true }.each { |r| w = mk("inner"); boom(1) }
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+def filtered_receiver_b(y: Y) -> Void
+  begin
+    y.each_res([mk("receiver")].select { |q| true }) { |r| w = mk("inner"); boom(1) }
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+def built_argument_a(y: Y) -> Void
+  begin
+    [1].each do |i|
+      take(7.instance_exec { mk("argument") }, [0, 1].reduce(0) { |s, j| w = mk("inner #{j}"); boom(j) })
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+def built_argument_b(y: Y) -> Void
+  begin
+    y.ints do |i|
+      take(y.make { mk("argument") }, y.sum_ints { |j| w = mk("inner #{j}"); boom(j) })
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+def receiver_after_a_loop_a(y: Y) -> Void
+  begin
+    [1, 2].each { |k| take(mk("first"), 0) }
+    [mk("receiver")].each { |r| w = mk("inner"); boom(1) }
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+def receiver_after_a_loop_b(y: Y) -> Void
+  begin
+    y.ints { |k| take(mk("first"), 0) }
+    y.each_res([mk("receiver")]) { |r| w = mk("inner"); boom(1) }
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+def built_result_a(y: Y) -> Void
+  begin
+    [1, 2].map { |r| w = mk("inner #{r}"); boom(r - 1); mk("built") }
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+def built_result_b(y: Y) -> Void
+  begin
+    y.map_ints { |r| w = mk("inner #{r}"); boom(r - 1); mk("built") }
+  rescue ArgumentError
+    puts "  rescued"
+  end
+end
+
+def row(name: String, y: Y, in_place: (Y) -> Void, called: (Y) -> Void) -> Void
+  [in_place, called].each_with_index do |f, i|
+    puts i == 0 ? name : "#{name} (call)"
+    begin
+      f.call(y)
+    rescue ArgumentError, TypeError
+      puts "  outside"
+    end
+  end
+end
+
+y = Y.new
+row("break ensure", y, ->(y: Y) { break_ensure_a(y) }, ->(y: Y) { break_ensure_b(y) })
+row("break rescue", y, ->(y: Y) { break_rescue_a(y) }, ->(y: Y) { break_rescue_b(y) })
+row("next ensure", y, ->(y: Y) { next_ensure_a(y) }, ->(y: Y) { next_ensure_b(y) })
+row("next rescue", y, ->(y: Y) { next_rescue_a(y) }, ->(y: Y) { next_rescue_b(y) })
+row("return ensure", y, ->(y: Y) { return_ensure_a(y) }, ->(y: Y) { return_ensure_b(y) })
+row("return rescue", y, ->(y: Y) { return_rescue_a(y) }, ->(y: Y) { return_rescue_b(y) })
+row("return temp ensure", y, ->(y: Y) { return_temp_ensure_a(y) }, ->(y: Y) { return_temp_ensure_b(y) })
+row("return temp rescue", y, ->(y: Y) { return_temp_rescue_a(y) }, ->(y: Y) { return_temp_rescue_b(y) })
+row("return fwd ensure", y, ->(y: Y) { return_fwd_ensure_a(y) }, ->(y: Y) { return_fwd_ensure_b(y) })
+row("return fwd rescue", y, ->(y: Y) { return_fwd_rescue_a(y) }, ->(y: Y) { return_fwd_rescue_b(y) })
+row("break fwd ensure", y, ->(y: Y) { break_fwd_ensure_a(y) }, ->(y: Y) { break_fwd_ensure_b(y) })
+row("break fwd rescue", y, ->(y: Y) { break_fwd_rescue_a(y) }, ->(y: Y) { break_fwd_rescue_b(y) })
+row("raise fwd ensure", y, ->(y: Y) { raise_fwd_ensure_a(y) }, ->(y: Y) { raise_fwd_ensure_b(y) })
+row("raise fwd rescue", y, ->(y: Y) { raise_fwd_rescue_a(y) }, ->(y: Y) { raise_fwd_rescue_b(y) })
+row("inner ensure ensure", y, ->(y: Y) { inner_ensure_ensure_a(y) }, ->(y: Y) { inner_ensure_ensure_b(y) })
+row("inner ensure rescue", y, ->(y: Y) { inner_ensure_rescue_a(y) }, ->(y: Y) { inner_ensure_rescue_b(y) })
+row("break ensure ensure", y, ->(y: Y) { break_ensure_ensure_a(y) }, ->(y: Y) { break_ensure_ensure_b(y) })
+row("break ensure rescue", y, ->(y: Y) { break_ensure_rescue_a(y) }, ->(y: Y) { break_ensure_rescue_b(y) })
+row("raise in ensure ensure", y, ->(y: Y) { raise_in_ensure_ensure_a(y) }, ->(y: Y) { raise_in_ensure_ensure_b(y) })
+row("raise in ensure rescue", y, ->(y: Y) { raise_in_ensure_rescue_a(y) }, ->(y: Y) { raise_in_ensure_rescue_b(y) })
+row("raise in rescue ensure", y, ->(y: Y) { raise_in_rescue_ensure_a(y) }, ->(y: Y) { raise_in_rescue_ensure_b(y) })
+row("raise in rescue rescue", y, ->(y: Y) { raise_in_rescue_rescue_a(y) }, ->(y: Y) { raise_in_rescue_rescue_b(y) })
+row("cause ensure", y, ->(y: Y) { cause_ensure_a(y) }, ->(y: Y) { cause_ensure_b(y) })
+row("cause rescue", y, ->(y: Y) { cause_rescue_a(y) }, ->(y: Y) { cause_rescue_b(y) })
+row("retry", y, ->(y: Y) { retry_a(y) }, ->(y: Y) { retry_b(y) })
+row("cancel", y, ->(y: Y) { cancel_a(y) }, ->(y: Y) { cancel_b(y) })
+row("no end argument", y, ->(y: Y) { no_end_argument_a(y) }, ->(y: Y) { no_end_argument_b(y) })
+row("no end receiver", y, ->(y: Y) { no_end_receiver_a(y) }, ->(y: Y) { no_end_receiver_b(y) })
+row("no end nested", y, ->(y: Y) { no_end_nested_a(y) }, ->(y: Y) { no_end_nested_b(y) })
+row("no end raising argument", y, ->(y: Y) { no_end_raising_argument_a(y) }, ->(y: Y) { no_end_raising_argument_b(y) })
+row("filtered receiver", y, ->(y: Y) { filtered_receiver_a(y) }, ->(y: Y) { filtered_receiver_b(y) })
+row("built argument", y, ->(y: Y) { built_argument_a(y) }, ->(y: Y) { built_argument_b(y) })
+row("receiver after a loop", y, ->(y: Y) { receiver_after_a_loop_a(y) }, ->(y: Y) { receiver_after_a_loop_b(y) })
+row("built result", y, ->(y: Y) { built_result_a(y) }, ->(y: Y) { built_result_b(y) })

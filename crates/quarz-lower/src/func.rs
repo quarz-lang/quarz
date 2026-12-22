@@ -70,18 +70,6 @@ struct InlineLevel {
     regs_from: Reg,
 }
 
-/// A pass of a block lowered in place that has ended, for the handler of
-/// the region around it (`Region::nested`).
-struct Pass {
-    /// `InlineLevel::lexical`.
-    lexical: Vec<Reg>,
-    /// `InlineLevel::call_from` and `regs_from`, and the end of its
-    /// registers.
-    call_from: Reg,
-    regs_from: Reg,
-    to: Reg,
-}
-
 impl InlineLevel {
     fn new(
         owner: SelfOwner,
@@ -114,13 +102,6 @@ struct Region<'a> {
     /// The exception (or flow) the region's code handles, which a jump
     /// out of it ends (`Inst::Rescuing`).
     rescuing: Option<Reg>,
-    /// The passes of blocks lowered in place inside the region, in the
-    /// order they end (an inner pass before the one around it, an earlier
-    /// sibling first): its handler releases what they hold on entry
-    /// (`release_passes`), so that a pass an exception leaves ends before
-    /// the handler's code runs, as the block's own activation would
-    /// (docs/03 §4, #1946).
-    nested: Vec<Pass>,
 }
 
 /// Evaluated call arguments.
@@ -287,7 +268,6 @@ impl<'a> FnBuilder<'a> {
                 handler: None,
                 ensure: None,
                 rescuing: None,
-                nested: Vec::new(),
             }],
             retry_targets: Vec::new(),
             rescuing: Vec::new(),
@@ -371,24 +351,11 @@ impl<'a> FnBuilder<'a> {
     }
 
     /// Release the lexical variables of a block lowered in place at the end
-    /// of a pass of its body (where control is now). They go to the
-    /// innermost handler region around the block too
-    /// (`Region::nested`). Each is cleared after its release, as the
-    /// handler's are: a `retry` or a loop runs the region again, where a
-    /// released register must hold nil.
+    /// of a pass of its body (where control is now). Each is cleared after
+    /// its release, as in the pass's cleanup handler (`close_pass`): a
+    /// `retry` or a loop runs the region again, where a released register
+    /// must hold nil.
     fn release_inline(&mut self, level: InlineLevel) {
-        if let Some(r) = self.handlers[..level.regions]
-            .iter_mut()
-            .rev()
-            .find(|r| r.handler.is_some())
-        {
-            r.nested.push(Pass {
-                lexical: level.lexical.clone(),
-                call_from: level.call_from,
-                regs_from: level.regs_from,
-                to: self.func.nregs,
-            });
-        }
         self.release_cleared(&level.lexical);
     }
 
@@ -403,34 +370,66 @@ impl<'a> FnBuilder<'a> {
         }
     }
 
-    /// At the entry of a region's handler, release what the passes the
-    /// exception left still hold (`Region::nested`), in the order the
-    /// passes end: a pass's variables, then its temporaries, then those of
-    /// the call it was given to (the receiver, the arguments, the result
-    /// being built). A register not reached yet or already released holds
-    /// nil. The `ClearRegs` is no use of a register: a temporary lives no
-    /// longer for it, and where its number was given to another value
-    /// since, that write released it (`regshare` keeps the clear of every
-    /// number that may hold a counted value and is not live here).
+    /// Open the cleanup region of a pass of a block lowered in place, when
+    /// a handler of this function is around it: an exception that leaves
+    /// the pass ends it before that handler's code runs, as the block's
+    /// own activation would end (docs/03 §4, #1946). With no handler
+    /// around, the activation's unwinding releases everything, and the
+    /// function is lowered as if there were no region (`None`).
+    ///
+    /// The blocks made from here to `close_pass` are covered. A jump out
+    /// of the pass is not the handler's: it releases what it leaves
+    /// itself, under the regions around the pass (`InlineLevel::regions`).
+    fn open_pass(&mut self) -> Option<BlockId> {
+        if !self.handlers.iter().any(|r| r.handler.is_some()) {
+            return None;
+        }
+        let block = self.new_block();
+        self.handlers.push(Region {
+            handler: Some(Handler {
+                block,
+                kind: HandlerKind::Ensure,
+            }),
+            ensure: None,
+            rescuing: None,
+        });
+        Some(block)
+    }
+
+    /// Close the region `open_pass` opened, and lower its handler: it
+    /// releases the pass's variables, clears the pass's registers
+    /// (`level.regs_from..to`), then those of the call the block was given
+    /// to (its receiver, its arguments, the result being built), and goes
+    /// on to the next handler out, a pass around this one having its own.
+    /// A register not reached yet or already released holds nil.
+    ///
+    /// `flow` is one of the pass's own registers, made at its end: the
+    /// `ClearRegs` at the pass's start writes it, so it is live with what
+    /// the scopes around the pass hold and `regshare` gives it none of
+    /// their numbers, which writing it here would release.
     ///
     /// A variable of a scope around the call may have got its register
     /// inside it (`(xs = f).each { .. }`), and is left alone: the handler
-    /// may read one of the scopes around the region, and one of a pass
-    /// that ends later is released with that pass, not before.
-    fn release_passes(&mut self, passes: &[Pass]) {
-        let vars: Vec<Reg> = self
+    /// it goes to may read it, or it goes with its own pass.
+    fn close_pass(&mut self, cleanup: Option<(BlockId, Reg)>, level: &InlineLevel, to: Reg) {
+        let Some((block, flow)) = cleanup else { return };
+        self.handlers.pop();
+        let (cur, dead) = (self.cur, self.dead);
+        self.switch(block);
+        self.emit(Inst::CatchAny { dst: flow });
+        self.release_cleared(&level.lexical);
+        let mut keep: Vec<Reg> = self
             .slot_regs
             .values()
             .chain(self.inline.iter().flat_map(|l| l.slot_regs.values()))
             .copied()
             .collect();
-        for (i, pass) in passes.iter().enumerate() {
-            self.release_cleared(&pass.lexical);
-            let mut keep = vars.clone();
-            keep.extend(passes[i + 1..].iter().flat_map(|p| &p.lexical));
-            self.clear_but(pass.regs_from, pass.to, &keep);
-            self.clear_but(pass.call_from, pass.regs_from, &keep);
-        }
+        keep.push(flow);
+        self.clear_but(level.regs_from, to, &keep);
+        self.clear_but(level.call_from, level.regs_from, &keep);
+        self.term(Term::Resume(flow));
+        self.cur = cur;
+        self.dead = dead;
     }
 
     /// Release the variables of the blocks lowered in place `from..to`
@@ -1573,13 +1572,12 @@ impl<'a> FnBuilder<'a> {
             }),
             ensure: None,
             rescuing: Some(src),
-            nested: Vec::new(),
         });
         let entry = self.new_block();
         self.term(Term::Jump(entry));
         self.switch(entry);
         let v = f(self);
-        let nested = self.handlers.pop().expect("the handling region").nested;
+        self.handlers.pop().expect("the handling region");
         let done = self.new_block();
         self.term(Term::Jump(done));
         self.switch(done);
@@ -1588,7 +1586,6 @@ impl<'a> FnBuilder<'a> {
         self.switch(left);
         let flow = self.reg();
         self.emit(Inst::CatchAny { dst: flow });
-        self.release_passes(&nested);
         self.emit(Inst::Rescuing { src, enter: false });
         self.term(Term::Resume(flow));
         self.switch(done);
@@ -2408,14 +2405,13 @@ impl<'a> FnBuilder<'a> {
                         }),
                         ensure: None,
                         rescuing: None,
-                        nested: Vec::new(),
                     });
                     let entry = self.new_block();
                     self.term(Term::Jump(entry));
                     self.switch(entry);
                     let v = self.expr(inner);
                     self.emit(Inst::Move { dst: res, src: v });
-                    let nested = self.handlers.pop().expect("the static region").nested;
+                    self.handlers.pop().expect("the static region");
                     let after = self.new_block();
                     self.term(Term::Jump(after));
                     self.switch(after);
@@ -2424,7 +2420,6 @@ impl<'a> FnBuilder<'a> {
                     self.switch(leave);
                     let flow = self.reg();
                     self.emit(Inst::CatchAny { dst: flow });
-                    self.release_passes(&nested);
                     self.meta_static_scope("__static_leave");
                     self.term(Term::Resume(flow));
                     self.switch(join);
@@ -4160,11 +4155,18 @@ impl<'a> FnBuilder<'a> {
         let saved_override = self.self_override.replace(recv);
         let saved_class = self.class_id;
         self.class_id = recv_class;
+        let regions = self.handlers.len();
+        let cleanup = self.open_pass();
+        if cleanup.is_some() {
+            let entry = self.new_block();
+            self.term(Term::Jump(entry));
+            self.switch(entry);
+        }
         let level = InlineLevel::new(
             SelfOwner::Block(e.id),
             self.loops.len(),
             self.retry_targets.len(),
-            self.handlers.len(),
+            regions,
             (saved_override, saved_class),
             call_from,
             clear_from,
@@ -4188,7 +4190,7 @@ impl<'a> FnBuilder<'a> {
             next: join,
             exit: join,
             result,
-            depth: self.handlers.len(),
+            depth: regions,
             next_value: Some(result),
             break_from: self.inline.len(),
             next_from: self.inline.len(),
@@ -4202,6 +4204,7 @@ impl<'a> FnBuilder<'a> {
         });
         self.term(Term::Jump(join));
         let level = self.inline.pop().expect("the inline level");
+        let cleanup = cleanup.map(|b| (b, self.reg()));
         self.self_override = saved_override;
         self.class_id = saved_class;
         let clear_to = self.func.nregs;
@@ -4210,6 +4213,7 @@ impl<'a> FnBuilder<'a> {
         {
             *to = clear_to;
         }
+        self.close_pass(cleanup, &level, clear_to);
         self.switch(join);
         self.release_inline(level);
         result
@@ -4453,6 +4457,12 @@ impl<'a> FnBuilder<'a> {
         let next_b = self.new_block();
         let done_b = self.new_block();
         let exit_b = self.new_block();
+        let regions = self.handlers.len();
+        let cleanup = self.open_pass();
+        // (`body_b` is the one block of the pass made before its region is
+        // open: the blocks keep the order they have in a function with no
+        // handler, by which `regshare` numbers the registers.)
+        self.func.blocks[body_b as usize].handler = self.handlers.last().unwrap().handler;
         self.term(Term::Jump(cond_b));
         self.switch(cond_b);
         let c = self.reg();
@@ -4548,7 +4558,7 @@ impl<'a> FnBuilder<'a> {
             SelfOwner::Block(e.id),
             self.loops.len(),
             self.retry_targets.len(),
-            self.handlers.len(),
+            regions,
             (self.self_override, self.class_id),
             call_from,
             clear_from,
@@ -4579,7 +4589,7 @@ impl<'a> FnBuilder<'a> {
             next: next_b,
             exit: break_b,
             result,
-            depth: self.handlers.len(),
+            depth: regions,
             next_value: Some(val),
             break_from: self.inline.len() - 1,
             next_from: self.inline.len(),
@@ -4614,12 +4624,14 @@ impl<'a> FnBuilder<'a> {
         self.emit(Inst::Move { dst: val, src: v });
         self.term(Term::Jump(next_b));
         let level = self.inline.pop().expect("the inline level");
+        let cleanup = cleanup.map(|b| (b, self.reg()));
         let clear_to = self.func.nregs;
         if let Inst::ClearRegs { to, .. } =
             &mut self.func.blocks[clear_at.0 as usize].insts[clear_at.1]
         {
             *to = clear_to;
         }
+        self.close_pass(cleanup, &level, clear_to);
         // (Left unreachable when nothing breaks: no predecessor of
         // `exit_b`, which would hold copies across it.)
         if broken {
@@ -6187,14 +6199,13 @@ impl<'a> FnBuilder<'a> {
                 }),
                 ensure: Some(ensure),
                 rescuing: None,
-                nested: Vec::new(),
             });
             let entry = self.new_block();
             self.term(Term::Jump(entry));
             self.switch(entry);
             let v = self.rescue_region(block);
             self.emit(Inst::Move { dst: res, src: v });
-            let nested = self.handlers.pop().expect("the region").nested;
+            self.handlers.pop().expect("the region");
             // Normal completion: run `ensure` in the outer region.
             let after = self.new_block();
             self.term(Term::Jump(after));
@@ -6206,7 +6217,6 @@ impl<'a> FnBuilder<'a> {
             self.switch(ens_handler);
             let flow = self.reg();
             self.emit(Inst::CatchAny { dst: flow });
-            self.release_passes(&nested);
             self.handling(flow, |s| s.body(ensure));
             self.term(Term::Resume(flow));
         } else {
@@ -6237,13 +6247,12 @@ impl<'a> FnBuilder<'a> {
             }),
             ensure: None,
             rescuing: None,
-            nested: Vec::new(),
         });
         let entry = self.new_block();
         self.term(Term::Jump(entry));
         self.switch(entry);
         let v = self.body(&block.body);
-        let nested = self.handlers.pop().expect("the region").nested;
+        self.handlers.pop().expect("the region");
         // `else` runs outside the protected region.
         let after = self.new_block();
         self.term(Term::Jump(after));
@@ -6258,7 +6267,6 @@ impl<'a> FnBuilder<'a> {
         self.switch(handler);
         let exc = self.reg();
         self.emit(Inst::CatchException { dst: exc });
-        self.release_passes(&nested);
         for rescue in &block.rescues {
             let classes: Vec<ClassId> = match self.out.rescue_classes.get(&rescue.span) {
                 Some(ids) => ids.clone(),

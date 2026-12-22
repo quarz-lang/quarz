@@ -2491,6 +2491,69 @@ fn makes_block(src: &str, name: &str) -> bool {
         .any(|i| matches!(i, Inst::MakeBlock { .. }))
 }
 
+/// #1946: a pass of a block lowered in place has a cleanup handler of its
+/// own where a handler of the function is around it, and none elsewhere:
+/// a function without a handler is lowered as if there were none.
+#[test]
+fn an_in_place_pass_has_a_cleanup_handler_only_under_a_handler() {
+    let module = common::lower(
+        "def bare(xs: Array[Int]) -> Int
+  s = 0
+  xs.each { |x| xs.each { |y| s += x * y } }
+  s + 1.instance_exec(2) { |k| self + k }
+end
+def before(xs: Array[Int]) -> Int
+  s = 0
+  begin
+    s = xs[0]
+  rescue IndexError
+    s = 1
+  end
+  xs.each { |x| s += x }
+  s
+end
+def under(xs: Array[Int]) -> Int
+  s = 0
+  begin
+    xs.each { |x| xs.each { |y| s += x / y } }
+  rescue ZeroDivisionError
+    s = 1
+  end
+  s
+end
+p bare([1]), before([1]), under([1])
+",
+    );
+    // The cleanup handlers of a function's passes, each once: they catch
+    // every flow, as an `ensure`'s does, and are not the one that ends a
+    // `rescue` clause's handling (`Inst::Rescuing`).
+    let cleanups = |name: &str| {
+        let f = module
+            .functions
+            .iter()
+            .find(|f| f.name == name)
+            .unwrap_or_else(|| panic!("no function {name}"));
+        let handlers: std::collections::BTreeSet<_> = f
+            .blocks
+            .iter()
+            .filter_map(|b| b.handler.as_ref().map(|h| h.block))
+            .collect();
+        let has = |b: u32, what: fn(&Inst) -> bool| f.blocks[b as usize].insts.iter().any(what);
+        handlers
+            .into_iter()
+            .filter(|&b| {
+                has(b, |i| matches!(i, Inst::CatchAny { .. }))
+                    && !has(b, |i| matches!(i, Inst::Rescuing { .. }))
+            })
+            .count()
+    };
+    assert_eq!(cleanups("main#bare"), 0);
+    // (The loop after the region is under no handler.)
+    assert_eq!(cleanups("main#before"), 0);
+    // (One per pass, the inner's inside the outer's.)
+    assert_eq!(cleanups("main#under"), 2);
+}
+
 /// #1223: a call giving a literal block to a method that yields is
 /// inlined with the block where `inline`'s rules allow it (the module's
 /// doc), and stays a call for each form they refuse.
