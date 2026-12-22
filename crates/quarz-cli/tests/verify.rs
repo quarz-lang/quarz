@@ -774,6 +774,307 @@ fn a_word_append_to_another_array_is_found() {
     );
 }
 
+/// What the checks say of a word read in a handler, `r1` being read:
+/// block 0 makes the words there (and in `r7`) and goes to block 1, which holds
+/// `covered` and `term` under the handler (block 2) that reads them.
+fn word_read_in_a_handler(covered: Vec<Inst>, term: quarz_ir::Term) -> Vec<String> {
+    let words = |dst| Inst::ArrayWords {
+        dst,
+        arr: 0,
+        float: false,
+    };
+    let read = Inst::ArrayGetWord {
+        dst: 3,
+        arr: 1,
+        index: 2,
+        float: false,
+    };
+    let handler = quarz_ir::Handler {
+        block: 2,
+        kind: quarz_ir::HandlerKind::Ensure,
+    };
+    let f = blocks(vec![
+        (vec![words(1), words(7)], quarz_ir::Term::Jump(1), None),
+        (covered, term, Some(handler)),
+        (
+            vec![Inst::CatchAny { dst: 4 }, read],
+            quarz_ir::Term::Resume(4),
+            None,
+        ),
+        (vec![], quarz_ir::Term::Return(5), None),
+    ]);
+    let module = common::lower(SAMPLE);
+    verify(&f, &module.world, module.functions.len(), Stage::Moves)
+        .into_iter()
+        .map(|v| v.what)
+        .filter(|w| w.starts_with("ArrayGetWord reads"))
+        .collect()
+}
+
+/// #1992: what a covered block wrote enters its handler from where the
+/// block may leave with a flow, and only from there.
+#[test]
+fn a_write_enters_a_handler_only_where_something_raises() {
+    use quarz_ir::Term;
+    let clear = || Inst::ClearRegs { from: 1, to: 2 };
+    // (Raises nothing, as making them anew might.)
+    let words = || Inst::Move { dst: 1, src: 7 };
+    // (May raise, and writes its `dst`.)
+    let index = |dst| Inst::ArrayIndex {
+        dst,
+        arr: 0,
+        index: 2,
+        word: None,
+        plain: false,
+    };
+    let found = |covered, term| !word_read_in_a_handler(covered, term).is_empty();
+    // Refused: something raises with the wrong value there.
+    assert!(found(vec![clear(), index(6)], Term::Jump(3)));
+    assert!(found(vec![clear(), index(6), words()], Term::Jump(3)));
+    assert!(found(vec![clear()], Term::Raise(5)));
+    assert!(found(vec![clear()], Term::Resume(5)));
+    assert!(found(vec![clear()], Term::ReturnOut(5)));
+    assert!(found(vec![clear()], Term::BreakOut(5)));
+    assert!(found(vec![clear()], Term::Unreachable));
+    // The raising instruction's own write, made or not when it raises.
+    assert!(found(vec![index(1)], Term::Jump(3)));
+    // Accepted: nothing raises while the clear is in force, though
+    // something does before it or once the words are made again.
+    assert!(!found(vec![clear()], Term::Return(5)));
+    assert!(!found(vec![clear()], Term::Jump(3)));
+    assert!(!found(vec![index(6), clear()], Term::Return(5)));
+    assert!(!found(vec![index(6), clear(), words()], Term::Raise(5)));
+}
+
+/// #1992: what a covered block was entered with reaches the handler
+/// when something raises before the block's first write.
+#[test]
+fn what_entered_a_covered_block_reaches_its_handler() {
+    use quarz_ir::Term;
+    let write = || Inst::Move { dst: 7, src: 1 };
+    let index = Inst::ArrayIndex {
+        dst: 6,
+        arr: 0,
+        index: 2,
+        word: None,
+        plain: false,
+    };
+    let handler = quarz_ir::Handler {
+        block: 1,
+        kind: quarz_ir::HandlerKind::Ensure,
+    };
+    // `r7` is nil on entry to the function.
+    let found = |covered| {
+        let f = blocks(vec![
+            (covered, Term::Raise(5), Some(handler)),
+            (
+                vec![
+                    Inst::CatchAny { dst: 4 },
+                    Inst::ArrayGetWord {
+                        dst: 3,
+                        arr: 7,
+                        index: 2,
+                        float: false,
+                    },
+                ],
+                Term::Resume(4),
+                None,
+            ),
+        ]);
+        let module = common::lower(SAMPLE);
+        verify(&f, &module.world, module.functions.len(), Stage::Moves)
+            .iter()
+            .any(|v| v.what.contains("nil on entry (r7 not written"))
+    };
+    assert!(found(vec![index.clone(), write()]));
+    assert!(!found(vec![
+        Inst::ClassRef { dst: 6, class: 0 },
+        write(),
+        index
+    ]));
+}
+
+/// #1992: a `return` out of a `rescue` inside two blocks lowered in
+/// place clears the inner loop's words, with nothing after it that
+/// raises.
+#[test]
+fn a_return_out_of_a_rescue_in_nested_blocks_passes() {
+    let module = common::lower(
+        r#"
+def f(xs: Array[Int], s: Int) -> Int
+  xs.each do |i|
+    xs.each do |j|
+      begin
+        return s if s % 7 == 3
+      rescue ArgumentError
+      end
+    end
+  end
+  s
+end
+p f([1, 2], 3)
+p f([1, 2], 4)
+"#,
+    );
+    let f = (module.functions.iter())
+        .find(|f| f.name == "main#f")
+        .expect("main#f");
+    // (The shape the test is of: the words read, under a handler.)
+    assert!(
+        (f.blocks.iter().flat_map(|b| &b.insts)).any(|i| matches!(i, Inst::ArrayGetWord { .. }))
+    );
+    assert!(f.blocks.iter().any(|b| b.handler.is_some()));
+    let found = verify(f, &module.world, module.functions.len(), Stage::Moves);
+    assert!(
+        found.is_empty(),
+        "{:?}",
+        found.iter().map(|v| &v.what).collect::<Vec<_>>()
+    );
+}
+
+/// #1237, #1992: a literal block that reaches a call over a handler's
+/// edge, through a copy: found where something enters the handler.
+#[test]
+fn a_literal_block_reaching_a_handler_is_found() {
+    use quarz_ir::Term;
+    let index = Inst::ArrayIndex {
+        dst: 6,
+        arr: 0,
+        index: 2,
+        word: None,
+        plain: false,
+    };
+    let found = |covered: Vec<Inst>| {
+        let make = Inst::MakeBlock {
+            dst: 1,
+            func: 0,
+            destructure: None,
+            is_lambda: false,
+        };
+        let call = Inst::Call {
+            dst: 3,
+            kind: quarz_ir::CallKind::Raise,
+            recv: None,
+            args: Vec::new(),
+            splat: false,
+            kw: Vec::new(),
+            kw_splat: None,
+            block: Some(7),
+            own_block: false,
+            moved: 0,
+            kw_moved: 0,
+            recv_classes: None,
+            recv_class_objects: None,
+            on_self: false,
+        };
+        let handler = quarz_ir::Handler {
+            block: 2,
+            kind: quarz_ir::HandlerKind::Ensure,
+        };
+        let f = blocks(vec![
+            (vec![make], Term::Jump(1), None),
+            (covered, Term::Return(5), Some(handler)),
+            (
+                vec![
+                    Inst::CatchAny { dst: 4 },
+                    Inst::Move { dst: 7, src: 1 },
+                    call,
+                ],
+                Term::Resume(4),
+                None,
+            ),
+        ]);
+        let module = common::lower(SAMPLE);
+        verify(&f, &module.world, module.functions.len(), Stage::Moves)
+            .iter()
+            .any(|v| v.what.starts_with("a literal block without own_block"))
+    };
+    assert!(found(vec![index]));
+    assert!(!found(vec![Inst::SelfRef { dst: 6 }]));
+}
+
+/// #1237: a call given a literal block says that the block is its own.
+#[test]
+fn a_literal_block_without_own_block_is_found() {
+    let module = common::lower(
+        "def h(&blk: () -> Int) -> Int = blk.call\n\
+         def straight -> Int = h { 1 }\n\
+         def rescued(n: Int) -> Int\n  begin\n    10 / n\n  rescue\n    h { n }\n  end\nend\n\
+         p straight, rescued(0)\n",
+    );
+    for name in ["main#straight", "main#rescued"] {
+        let mut f = (module.functions.iter())
+            .find(|f| f.name == name)
+            .unwrap_or_else(|| panic!("no {name}"))
+            .clone();
+        let call = first_inst(&mut f, |i| {
+            matches!(
+                i,
+                Inst::Call {
+                    own_block: true,
+                    ..
+                }
+            )
+        });
+        let Inst::Call { own_block, .. } = call else {
+            unreachable!()
+        };
+        *own_block = false;
+        let found = verify(&f, &module.world, module.functions.len(), Stage::Moves);
+        assert!(
+            (found.iter()).any(|v| v.what.starts_with("a literal block without own_block")),
+            "{name}: {:?}",
+            found.iter().map(|v| &v.what).collect::<Vec<_>>()
+        );
+    }
+}
+
+/// #1992: a block passed on in a handler that nothing enters, its region
+/// raising nothing: no definition of it reaches the call, which is not a
+/// literal block's for that. (`dead`: the `ensure`'s copy for a normal
+/// end that the body never has.)
+#[test]
+fn a_block_passed_on_in_a_handler_nothing_enters_passes() {
+    // (Lowering checks each function after each pass.)
+    let module = common::lower(
+        r#"
+def rescued(x: Int, &blk: (Int) -> Int) -> Int
+  begin
+    x
+  rescue
+    [1].map(&blk).size
+  end
+end
+def ensured(xs: Array[Int], &blk: (Int) -> Int) -> Array[Int]
+  begin
+    ok = true
+  ensure
+    xs = xs.map(&blk) if ok
+  end
+  xs
+end
+def dead(xs: Array[Int], &blk: (Int) -> Int) -> Int
+  begin
+    return 1
+  ensure
+    xs.map(&blk)
+  end
+end
+p rescued(1) { |x| x + 1 }
+p ensured([1]) { |x| x + 1 }
+p dead([1]) { |x| x + 1 }
+"#,
+    );
+    for name in ["main#rescued", "main#ensured", "main#dead"] {
+        let f = (module.functions.iter())
+            .find(|f| f.name == name)
+            .unwrap_or_else(|| panic!("no {name}"));
+        let found = verify(f, &module.world, module.functions.len(), Stage::Moves);
+        let what: Vec<&String> = found.iter().map(|v| &v.what).collect();
+        assert!(found.is_empty(), "{name}: {what:?}");
+    }
+}
+
 #[test]
 fn an_update_of_a_borrowed_element_is_found() {
     let found = broken(Stage::Moves, |f| {
