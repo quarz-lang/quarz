@@ -8278,14 +8278,25 @@ fn a_procedure_run_in_a_task_must_be_shareable() {
     // An empty literal a lambda written at the call ends with is decided
     // as holding nothing, as a task block's is: no variable has held it,
     // so nothing can add to what the task made. (A procedure a variable
-    // held is refused, above.) The two `spawn`s take it the same way, as
-    // they take a block that ends with one; so does a call with another
-    // candidate, and one in the block of an overloaded call.
+    // held is refused, above.) A call with another candidate takes it the
+    // same way, and one in the block of an overloaded call.
     ok(&format!(
         "{cell}p Task.blocking(&-> {{ [] }}).size, Task.blocking(&-> {{ {{}} }}).size\n"
     ));
     ok(&format!("{cell}p Task.blocking(&id(-> {{ [] }})).size\n"));
-    ok("p Task.spawn(&-> { [] }).await.size\np Task.scope { |s| s.spawn(&-> { [] }).await.size }\n");
+    // (The two `spawn`s bound their result by Shareable, and the bound
+    // refuses one not decided, as before.)
+    for call in [
+        "Task.spawn(&-> { [] }).await",
+        "Task.scope { |s| s.spawn(&-> { [] }).await }",
+    ] {
+        let errors = diagnostics(&format!("p {call}.size\n"));
+        assert_eq!(errors.len(), 1, "{call}: {errors:?}");
+        assert!(
+            errors[0].contains("is an `Array` not yet fully known here, but it must be Shareable"),
+            "{call}: {errors:?}"
+        );
+    }
     ok(&format!("{other}p Task.blocking(&-> {{ [] }}).size\n"));
     ok("p [1].map { |i| Task.blocking(&-> { [] }).size }\n");
     // (Decided where it is passed: accepted, or refused for what it is.)
@@ -8390,6 +8401,12 @@ fn a_procedure_run_in_a_task_must_be_shareable() {
     ok("def run(f: (shareable () -> String) | (shareable () -> Int)) -> String | Int = Task.blocking(&f)\ng: shareable () -> Int = -> { 1 }\np run(g)\n");
     ok("def run(f: (shareable () -> String) | (shareable () -> Int)) -> String | Int = Task.spawn[String | Int](&f).await\ng: shareable () -> Int = -> { 1 }\np run(g)\n");
     ok("def run(f: (shareable () -> Nothing) | (shareable () -> Int)) -> Int = Task.blocking(&f)\ng: shareable () -> Int = -> { 1 }\np run(g)\n");
+    // (A member `Nothing` beside a procedure takes nothing from the
+    // procedure's result.)
+    err(
+        &format!("{cell}def run(f: (shareable () -> Cell[Box]) | Nothing) -> Cell[Box] = Task.blocking(&f)\n"),
+        "a procedure run in a task returns the non-shareable type Cell[Box]",
+    );
     // (An argument that has no value says nothing of a result, and is
     // not refused for the call's own, not decided.)
     ok("def die -> Nothing = raise \"x\"\ndef run\n  Task.blocking(&die)\n  nil\nend\np 1\n");
@@ -8763,6 +8780,154 @@ fn which_literal_blocks_are_kept_within_their_call() {
         ("Task.spawn", false),
     ] {
         assert_eq!(kept.contains(&body_at(stmt)), expected, "{stmt}: {kept:?}");
+    }
+}
+
+/// The records a block's or an argument's check leaves in the tables the
+/// lowering reads, for `a_losing_overloads_check_leaves_no_record`.
+fn trial_records(src: &str) -> String {
+    let prelude = parse(PRELUDE_SOURCE);
+    let base = unit_base(0);
+    let parsed = parse_with_bases(src, base, base);
+    let (checked, diags) = check(&prelude.program, &parsed.program);
+    let errors: Vec<_> = diags.iter().filter(|(_, d)| d.is_error()).collect();
+    assert!(errors.is_empty(), "errors for {src:?}: {errors:?}");
+    let out = checked.expect("checked").output;
+    fn sorted<T: std::fmt::Debug>(items: impl Iterator<Item = T>) -> Vec<String> {
+        let mut v: Vec<String> = items.map(|x| format!("{x:?}")).collect();
+        v.sort();
+        v
+    }
+    format!(
+        "bang_assign {:?}\nblock_destructure {:?}\nshareable_procs {:?}\nplain_reads {:?}\nreleased_stmts {:?}\nop_targets {:?}",
+        sorted(out.bang_assign.iter()),
+        sorted(out.block_destructure.iter()),
+        sorted(out.shareable_procs.iter()),
+        sorted(out.plain_reads.iter()),
+        sorted(out.released_stmts.iter()),
+        sorted(out.op_targets.iter()),
+    )
+}
+
+/// #2005: a call checked with an overload that loses records what it
+/// records with that overload out of the way. The loser takes the same
+/// first argument as the winner, so that it is tried wherever it is
+/// declared, and fails in its block or on a later argument; "out of the
+/// way" is the same program with its first parameter a class the argument
+/// is not (the same nodes).
+#[test]
+fn a_losing_overloads_check_leaves_no_record() {
+    let pre = "class Zz\nend\nclass Res\n  @n: Int\n  def initialize(@n: Int); end\n  def nn -> Int = @n\n  def deinitialize\n    print \"\"\n  end\nend\ndata Own(r: Res)\n  def add(k: Int) -> Own = Own.new(Res.new(@r.nn + k))\nend\nclass Acc\n  def initialize; end\n  def +(k: Int) -> Acc = self\nend\nclass Bang\n  var @n: Int = 0\n  def initialize; end\n  def add!(k: Int) -> Bang\n    @n += k\n    self\n  end\nend\n";
+    // (The record, the winner, the loser, the call.)
+    let cases = [
+        // `x.add!(5)` assigns on an `Own` and calls on a `Bang`.
+        (
+            "bang_assign",
+            "def go(a: Int, &blk: (Bang) -> Object) -> Int = 1",
+            "def go(a: LOSER, b: Int = 0, &blk: (Own) -> String) -> Int = 2",
+            "H.new.go(1) { |x| x.add!(5); 1 }",
+        ),
+        // The statement makes a value nobody reads as a call only.
+        (
+            "temp_stmts",
+            "def go(a: Int, &blk: (Own) -> Object) -> Int = 1",
+            "def go(a: LOSER, b: Int = 0, &blk: (Bang) -> String) -> Int = 2",
+            "H.new.go(1) { |x| x.add!(5); 1 }",
+        ),
+        (
+            "block_destructure",
+            "def go(a: Int, &blk: (Int, Int) -> Object) -> Int = 1",
+            "def go(a: LOSER, b: Int = 0, &blk: ([Int, Int]) -> String) -> Int = 2",
+            "H.new.go(1) { |k, v| k + v }",
+        ),
+        (
+            "shareable_procs",
+            "def go(a: Int, f: () -> Int, b: Int) -> Int = 1",
+            "def go(a: LOSER, f: shareable () -> Int, b: String) -> Int = 2",
+            "m = 1\nH.new.go(1, -> { m }, 2)",
+        ),
+        // The read of `x` in `x += 1` is plain where the release of its
+        // value is not observed: an `Int`'s, not an `Acc`'s.
+        (
+            "elem_reads",
+            "def go(a: Int, &blk: (Int) -> Object) -> Int = 1",
+            "def go(a: LOSER, b: Int = 0, &blk: (Acc) -> String) -> Int = 2",
+            "H.new.go(1) { |x| x += 1; 1 }",
+        ),
+        (
+            "op_targets",
+            "def go(a: Int, &blk: (Int) -> Object) -> Int = 1",
+            "def go(a: LOSER, b: Int = 0, &blk: (Float) -> String) -> Int = 2",
+            "H.new.go(1) { |x| x += 1; x }",
+        ),
+    ];
+    for (record, winner, loser, call) in cases {
+        for loser_first in [true, false] {
+            let program = |first_param: &str| {
+                let loser = loser.replace("LOSER", first_param);
+                let (a, b) = if loser_first {
+                    (loser.as_str(), winner)
+                } else {
+                    (winner, loser.as_str())
+                };
+                format!("{pre}class H\n  def initialize; end\n  {a}\n  {b}\nend\n{call}\n")
+            };
+            assert_eq!(
+                trial_records(&program("Int")),
+                trial_records(&program("Zz")),
+                "{record}, the loser declared {}",
+                if loser_first { "first" } else { "last" }
+            );
+        }
+    }
+    // A refusal recorded with a candidate's check (#2008's, of a procedure
+    // that is not `shareable` given to a task) goes with the trial: the
+    // losing overload's block gets such a procedure, the winner's a
+    // `shareable` one.
+    for (first, second) in [
+        (
+            "def go(a: Int, b: Int = 0, &blk: (() -> Int) -> String) -> Int = 2",
+            "def go(a: Int, &blk: (shareable () -> Int) -> Object) -> Int = 1",
+        ),
+        (
+            "def go(a: Int, &blk: (shareable () -> Int) -> Object) -> Int = 1",
+            "def go(a: Int, b: Int = 0, &blk: (() -> Int) -> String) -> Int = 2",
+        ),
+    ] {
+        ok(&format!("class H\n  def initialize; end\n  {first}\n  {second}\nend\np H.new.go(1) {{ |x| Task.blocking(&x) }}\n"));
+    }
+    // (Alone, the losing overload's block is refused for it.)
+    err(
+        "class H\n  def initialize; end\n  def go(a: Int, b: Int = 0, &blk: (() -> Int) -> Object) -> Int = 2\nend\np H.new.go(1) { |x| Task.blocking(&x) }\n",
+        "`Task.blocking` runs the block in a task: pass a `shareable () -> Int`",
+    );
+    // The refusals of an abstract class as a class method's receiver and
+    // as a `Type[T]` argument are the kept check's alone.
+    let abstract_j = "abstract class J\n  def initialize; end\n  def self.run(a: Int) -> J = new\n  def self.run(a: String) -> Int = 1\n  def self.mk -> J = new\nend\nclass A1\n  def initialize; end\n  def bb[T <: J](t: Type[T]) -> Int\n    t.mk\n    1\n  end\nend\nclass A2\n  def initialize; end\n  def bb(t: Object) -> Int = 2\nend\n";
+    for (winner, loser, call) in [
+        (
+            "def go(a: Int, &blk: (String) -> Object) -> Int = 1",
+            "def go(a: Int, b: Int = 0, &blk: (Int) -> String) -> Int = 2",
+            "p H.new.go(1) { |x| J.run(x) }",
+        ),
+        (
+            "def go(a: Int, &blk: (A2) -> Object) -> Int = 1",
+            "def go(a: Int, b: Int = 0, &blk: (A1) -> String) -> Int = 2",
+            "p H.new.go(1) { |x| x.bb(J) }",
+        ),
+    ] {
+        ok(&format!(
+            "{abstract_j}class H\n  def initialize; end\n  {winner}\n  {loser}\nend\n{call}\n"
+        ));
+        ok(&format!(
+            "{abstract_j}class H\n  def initialize; end\n  {loser}\n  {winner}\nend\n{call}\n"
+        ));
+        // (Alone, the losing overload's block is refused.)
+        assert!(!diagnostics(&format!(
+            "{abstract_j}class H\n  def initialize; end\n  {}\nend\n{call}\n",
+            loser.replace("-> String)", "-> Object)")
+        ))
+        .is_empty());
     }
 }
 
