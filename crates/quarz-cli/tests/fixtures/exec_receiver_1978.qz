@@ -1,0 +1,357 @@
+# #1978: when the receiver of an `instance_exec` whose block is lowered in
+# place is released. docs/03 §4: a value made for a call alone belongs to
+# the callee's activation, here the block's. A receiver whose release may
+# be observed is held to the end of the block and goes after the block's
+# variables and parameters, however the block ends.
+#
+# Each row runs its block where nothing raises (`end`) and where it does
+# (`raise`), lowered in place and, as `call`, given to the native (a
+# closure that is never made keeps the block from being lowered in
+# place). The two print the same. The expected lines are derived from the
+# rule: the block's code (to ` |`), its variables, its parameters, the
+# receiver, then the caller's next statement (` ;`).
+#
+# The axes: how the block reads `self` (not, once, last, in a loop), what
+# is around (an argument, a value used, another such block, a loop, a
+# `rescue`, an `ensure` inside), how it ends (its end, a raise, a `break`),
+# and what the receiver is: a call's result, a conditional's, an array
+# literal, a variable (also assigned in the block), a field (also assigned
+# during the block), a constant, `self`.
+#
+# Skipped cells, as the called form is one of §4's known exceptions:
+# `call raise` where the call has a temporary argument (compiled code
+# releases the receiver before it, #1943), and `call end` of the array
+# literal (held past its statement).
+class Res
+  @name: String
+  def initialize(@name: String); end
+  def name -> String = @name
+  def deinitialize -> Void
+    print " #{@name}"
+  end
+end
+class Holder
+  @f: Res
+  def initialize(@f: Res); end
+  def deinitialize -> Void
+    print " holder"
+  end
+end
+def mk(n: String) -> Res
+  begin
+    Res.new(n)
+  rescue TypeError
+    Res.new("no")
+  end
+end
+def hold -> Holder
+  begin
+    Holder.new(mk("field"))
+  rescue TypeError
+    Holder.new(mk("no"))
+  end
+end
+def boom(n: Int) -> Int
+  begin
+    raise ArgumentError, "x" if n > 0
+    n
+  rescue TypeError
+    0
+  end
+end
+def see(r: Object) -> Int
+  begin
+    print " see"
+    1
+  rescue TypeError
+    0
+  end
+end
+def keep(r: Res) -> Res
+  begin
+    r
+  rescue TypeError
+    mk("no")
+  end
+end
+
+
+def unread_a(n: Int) -> Void
+  mk("recv").instance_exec(mk("arg")) { |a| l = mk("local"); boom(n); print " |" }
+  print " ;"
+end
+def unread_b(n: Int) -> Void
+  mk("recv").instance_exec(mk("arg")) { |a| c = -> { 1 } if n > 5; l = mk("local"); boom(n); print " |" }
+  print " ;"
+end
+def once_a(n: Int) -> Void
+  mk("recv").instance_exec(mk("arg")) { |a| l = mk("local"); see(self); boom(n); print " |" }
+  print " ;"
+end
+def once_b(n: Int) -> Void
+  mk("recv").instance_exec(mk("arg")) { |a| c = -> { 1 } if n > 5; l = mk("local"); see(self); boom(n); print " |" }
+  print " ;"
+end
+def last_a(n: Int) -> Void
+  mk("recv").instance_exec(mk("arg")) { |a| l = mk("local"); boom(n); print " |"; see(self) }
+  print " ;"
+end
+def last_b(n: Int) -> Void
+  mk("recv").instance_exec(mk("arg")) { |a| c = -> { 1 } if n > 5; l = mk("local"); boom(n); print " |"; see(self) }
+  print " ;"
+end
+def loop_read_a(n: Int) -> Void
+  mk("recv").instance_exec(mk("arg")) { |a| l = mk("local"); [1, 2].each { |i| see(self) }; boom(n); print " |" }
+  print " ;"
+end
+def loop_read_b(n: Int) -> Void
+  mk("recv").instance_exec(mk("arg")) { |a| c = -> { 1 } if n > 5; l = mk("local"); [1, 2].each { |i| see(self) }; boom(n); print " |" }
+  print " ;"
+end
+def noarg_a(n: Int) -> Void
+  mk("recv").instance_exec { see(self); boom(n); print " |" }
+  print " ;"
+end
+def noarg_b(n: Int) -> Void
+  mk("recv").instance_exec { c = -> { 1 } if n > 5; see(self); boom(n); print " |" }
+  print " ;"
+end
+def value_a(n: Int) -> Void
+  r = mk("recv").instance_exec { see(self); boom(n); print " |"; 7 }
+  print " ;"
+end
+def value_b(n: Int) -> Void
+  r = mk("recv").instance_exec { c = -> { 1 } if n > 5; see(self); boom(n); print " |"; 7 }
+  print " ;"
+end
+def gives_self_a(n: Int) -> Void
+  r = mk("recv").instance_exec { boom(n); print " |"; self }
+  print " ;"
+  see(r)
+end
+def gives_self_b(n: Int) -> Void
+  r = mk("recv").instance_exec { c = -> { 1 } if n > 5; boom(n); print " |"; self }
+  print " ;"
+  see(r)
+end
+def nested_a(n: Int) -> Void
+  mk("outer").instance_exec { mk("inner").instance_exec { see(self); boom(n); print " |" }; print " ||" }
+  print " ;"
+end
+def nested_b(n: Int) -> Void
+  mk("outer").instance_exec { c = -> { 1 } if n > 5; mk("inner").instance_exec { c = -> { 1 } if n > 5; see(self); boom(n); print " |" }; print " ||" }
+  print " ;"
+end
+def in_loop_a(n: Int) -> Void
+  [1, 2].each { |i| mk("recv#{i}").instance_exec { see(self); boom(n); print " |" }; print " ;" }
+end
+def in_loop_b(n: Int) -> Void
+  [1, 2].each { |i| mk("recv#{i}").instance_exec { c = -> { 1 } if n > 5; see(self); boom(n); print " |" }; print " ;" }
+end
+def as_arg_a(n: Int) -> Void
+  keep(mk("recv").instance_exec { see(self); boom(n); print " |"; mk("made") })
+  print " ;"
+end
+def as_arg_b(n: Int) -> Void
+  keep(mk("recv").instance_exec { c = -> { 1 } if n > 5; see(self); boom(n); print " |"; mk("made") })
+  print " ;"
+end
+def field_a(n: Int) -> Void
+  hold.instance_exec(mk("arg")) { |a| l = mk("local"); see(self); boom(n); print " |" }
+  print " ;"
+end
+def field_b(n: Int) -> Void
+  hold.instance_exec(mk("arg")) { |a| c = -> { 1 } if n > 5; l = mk("local"); see(self); boom(n); print " |" }
+  print " ;"
+end
+def variable_a(n: Int) -> Void
+  v = mk("var")
+  v.instance_exec { see(self); boom(n); print " |" }
+  print " ;"
+end
+def variable_b(n: Int) -> Void
+  v = mk("var")
+  v.instance_exec { c = -> { 1 } if n > 5; see(self); boom(n); print " |" }
+  print " ;"
+end
+def broken_a(n: Int) -> Void
+  mk("recv").instance_exec { see(self); boom(n); break if n == 0; print " no" }
+  print " ;"
+end
+def broken_b(n: Int) -> Void
+  mk("recv").instance_exec { c = -> { 1 } if n > 5; see(self); boom(n); break if n == 0; print " no" }
+  print " ;"
+end
+def caught_a(n: Int) -> Void
+  begin
+    mk("recv").instance_exec(mk("arg")) { |a| l = mk("local"); see(self); boom(n); print " |" }
+  rescue ArgumentError
+    print " handler"
+  end
+  print " ;"
+end
+def caught_b(n: Int) -> Void
+  begin
+    mk("recv").instance_exec(mk("arg")) { |a| c = -> { 1 } if n > 5; l = mk("local"); see(self); boom(n); print " |" }
+  rescue ArgumentError
+    print " handler"
+  end
+  print " ;"
+end
+def ensured_a(n: Int) -> Void
+  mk("recv").instance_exec { begin; see(self); boom(n); print " |"; ensure; print " ens"; end }
+  print " ;"
+end
+def ensured_b(n: Int) -> Void
+  mk("recv").instance_exec { c = -> { 1 } if n > 5; begin; see(self); boom(n); print " |"; ensure; print " ens"; end }
+  print " ;"
+end
+class Shared
+  include Shareable
+  @name: String
+  def initialize(@name: String); end
+  def deinitialize -> Void
+    print " #{@name}"
+  end
+end
+K = Shared.new("const")
+class Own
+  var @f: Res
+  def initialize(@f: Res); end
+  def set(r: Res) -> Void
+    @f = r
+  end
+  def by_field_a(n: Int) -> Void
+    @f.instance_exec { see(self); boom(n); print " |" }
+    print " ;"
+  end
+  def by_field_b(n: Int) -> Void
+    @f.instance_exec { c = -> { 1 } if n > 5; see(self); boom(n); print " |" }
+    print " ;"
+  end
+  def swap_field_a(n: Int) -> Void
+    o = self
+    @f.instance_exec { o.set(mk("new")); see(self); boom(n); print " |" }
+    print " ;"
+  end
+  def swap_field_b(n: Int) -> Void
+    o = self
+    @f.instance_exec { c = -> { 1 } if n > 5; o.set(mk("new")); see(self); boom(n); print " |" }
+    print " ;"
+  end
+  def by_self_a(n: Int) -> Void
+    self.instance_exec { see(self); boom(n); print " |" }
+    print " ;"
+  end
+  def by_self_b(n: Int) -> Void
+    self.instance_exec { c = -> { 1 } if n > 5; see(self); boom(n); print " |" }
+    print " ;"
+  end
+  def implicit_a(n: Int) -> Void
+    instance_exec { see(self); boom(n); print " |" }
+    print " ;"
+  end
+  def implicit_b(n: Int) -> Void
+    instance_exec { c = -> { 1 } if n > 5; see(self); boom(n); print " |" }
+    print " ;"
+  end
+  def deinitialize -> Void
+    print " own"
+  end
+end
+def by_const_a(n: Int) -> Void
+  K.instance_exec { see(self); boom(n); print " |" }
+  print " ;"
+end
+def by_const_b(n: Int) -> Void
+  K.instance_exec { c = -> { 1 } if n > 5; see(self); boom(n); print " |" }
+  print " ;"
+end
+def by_var_a(n: Int) -> Void
+  v = mk("var")
+  v.instance_exec { see(self); boom(n); print " |" }
+  print " ;"
+end
+def by_var_b(n: Int) -> Void
+  v = mk("var")
+  v.instance_exec { c = -> { 1 } if n > 5; see(self); boom(n); print " |" }
+  print " ;"
+end
+def by_paren_a(n: Int) -> Void
+  v = mk("var")
+  (v).instance_exec { see(self); boom(n); print " |" }
+  print " ;"
+end
+def by_paren_b(n: Int) -> Void
+  v = mk("var")
+  (v).instance_exec { c = -> { 1 } if n > 5; see(self); boom(n); print " |" }
+  print " ;"
+end
+def swap_var_a(n: Int) -> Void
+  v = mk("var")
+  v.instance_exec { v = mk("new"); see(self); boom(n); print " |" }
+  print " ;"
+end
+def swap_var_b(n: Int) -> Void
+  v = mk("var")
+  v.instance_exec { c = -> { 1 } if n > 5; v = mk("new"); see(self); boom(n); print " |" }
+  print " ;"
+end
+def by_array_a(n: Int) -> Void
+  [mk("elem")].instance_exec { see(self); boom(n); print " |" }
+  print " ;"
+end
+def by_array_b(n: Int) -> Void
+  [mk("elem")].instance_exec { c = -> { 1 } if n > 5; see(self); boom(n); print " |" }
+  print " ;"
+end
+def by_cond_a(n: Int) -> Void
+  (n >= 0 ? mk("yes") : mk("no")).instance_exec { see(self); boom(n); print " |" }
+  print " ;"
+end
+def by_cond_b(n: Int) -> Void
+  (n >= 0 ? mk("yes") : mk("no")).instance_exec { c = -> { 1 } if n > 5; see(self); boom(n); print " |" }
+  print " ;"
+end
+
+def run(name: String, n: Int, f: (Int) -> Void) -> Void
+  print "#{name} #{n == 0 ? "end" : "raise"}:"
+  begin
+    f.call(n)
+  rescue ArgumentError
+    print " rescued"
+  end
+  print "\n"
+end
+def row(name: String, a: (Int) -> Void, b: (Int) -> Void, called: Array[Int] = [0, 1]) -> Void
+  [0, 1].each do |n|
+    run(name, n, a)
+    run("  call", n, b) if called.include?(n)
+  end
+end
+
+row("unread", ->(n: Int) { unread_a(n) }, ->(n: Int) { unread_b(n) }, called: [0])
+row("once", ->(n: Int) { once_a(n) }, ->(n: Int) { once_b(n) }, called: [0])
+row("last", ->(n: Int) { last_a(n) }, ->(n: Int) { last_b(n) }, called: [0])
+row("loop read", ->(n: Int) { loop_read_a(n) }, ->(n: Int) { loop_read_b(n) }, called: [0])
+row("noarg", ->(n: Int) { noarg_a(n) }, ->(n: Int) { noarg_b(n) })
+row("value", ->(n: Int) { value_a(n) }, ->(n: Int) { value_b(n) })
+row("gives self", ->(n: Int) { gives_self_a(n) }, ->(n: Int) { gives_self_b(n) })
+row("nested", ->(n: Int) { nested_a(n) }, ->(n: Int) { nested_b(n) })
+row("in loop", ->(n: Int) { in_loop_a(n) }, ->(n: Int) { in_loop_b(n) })
+row("as arg", ->(n: Int) { as_arg_a(n) }, ->(n: Int) { as_arg_b(n) })
+row("field", ->(n: Int) { field_a(n) }, ->(n: Int) { field_b(n) }, called: [0])
+row("variable", ->(n: Int) { variable_a(n) }, ->(n: Int) { variable_b(n) })
+row("broken", ->(n: Int) { broken_a(n) }, ->(n: Int) { broken_b(n) })
+row("caught", ->(n: Int) { caught_a(n) }, ->(n: Int) { caught_b(n) }, called: [0])
+row("ensured", ->(n: Int) { ensured_a(n) }, ->(n: Int) { ensured_b(n) })
+row("by field", ->(n: Int) { Own.new(mk("field")).by_field_a(n) }, ->(n: Int) { Own.new(mk("field")).by_field_b(n) })
+row("swap field", ->(n: Int) { Own.new(mk("field")).swap_field_a(n) }, ->(n: Int) { Own.new(mk("field")).swap_field_b(n) })
+row("by self", ->(n: Int) { Own.new(mk("field")).by_self_a(n) }, ->(n: Int) { Own.new(mk("field")).by_self_b(n) })
+row("implicit", ->(n: Int) { Own.new(mk("field")).implicit_a(n) }, ->(n: Int) { Own.new(mk("field")).implicit_b(n) })
+row("by const", ->(n: Int) { by_const_a(n) }, ->(n: Int) { by_const_b(n) })
+row("by var", ->(n: Int) { by_var_a(n) }, ->(n: Int) { by_var_b(n) })
+row("by paren", ->(n: Int) { by_paren_a(n) }, ->(n: Int) { by_paren_b(n) })
+row("swap var", ->(n: Int) { swap_var_a(n) }, ->(n: Int) { swap_var_b(n) })
+row("by array", ->(n: Int) { by_array_a(n) }, ->(n: Int) { by_array_b(n) }, called: [1])
+row("by cond", ->(n: Int) { by_cond_a(n) }, ->(n: Int) { by_cond_b(n) })

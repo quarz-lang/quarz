@@ -383,7 +383,8 @@ pub struct Output {
     pub drain_sites: rustc_hash::FxHashMap<NodeId, DrainSite>,
     /// The variables (frame, slot) whose release may be observed
     /// (`World::release_observable`): they live to the end of their
-    /// scope, not their last use.
+    /// scope, not their last use. For a block with a receiver, slot
+    /// `RECEIVER_SLOT` says so of the receiver it runs on.
     pub lexical_slots: rustc_hash::FxHashSet<(SelfOwner, u32)>,
     /// Statements whose value is not used and may be released observably
     /// (`Res.new(..)` on its own): released at the end of the statement.
@@ -466,6 +467,10 @@ pub enum SelfOwner {
     /// A constant or field initializer.
     Init,
 }
+
+/// In `Output::lexical_slots`, the slot that stands for the receiver of a
+/// block with one (no frame has so many variables).
+pub const RECEIVER_SLOT: u32 = u32::MAX;
 
 /// How a class-object receiver is read for #1957's rule
 /// (`Checker::variant_receiver`).
@@ -24384,6 +24389,12 @@ impl Checker {
         let frame = self.env.frames.pop().unwrap();
         self.env.in_rescue = saved_rescue;
         self.note_frame_vars(&frame);
+        // (The receiver the block runs on, as a variable of its frame: a
+        // block lowered in place holds it to its end, #1978.)
+        if let (Some(r), SelfOwner::Block(_)) = (recv, frame.owner) {
+            self.frame_vars
+                .push((frame.owner, RECEIVER_SLOT, (**r).clone()));
+        }
         let breaks = self.env.blocks.pop().unwrap().breaks;
         if let Some((first, rest)) = breaks.split_first() {
             let t = rest.iter().fold(first.clone(), |a, b| self.join(&a, b));

@@ -20,8 +20,8 @@
 # with a `break` under it) and where: in the pass, around it, in the
 # caller. Skipped, as the back ends differ or a value is held longer: a
 # temporary whose last read does not move it, on a normal end, and a
-# nested call's temporaries (#1943); the temporary receiver of an
-# `instance_exec` (#1978); a parameter assigned again (#2004).
+# nested call's temporaries (#1943); a parameter assigned again (#2004).
+# (The receiver of an `instance_exec`: `exec_receiver_1978`.)
 class Res
   @name: String
   def initialize(@name: String); end
