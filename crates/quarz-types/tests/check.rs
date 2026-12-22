@@ -8695,6 +8695,27 @@ fn a_losing_overloads_check_leaves_no_record() {
             );
         }
     }
+    // A refusal recorded with a candidate's check (#2008's, of a procedure
+    // that is not `shareable` given to a task) goes with the trial: the
+    // losing overload's block gets such a procedure, the winner's a
+    // `shareable` one.
+    for (first, second) in [
+        (
+            "def go(a: Int, b: Int = 0, &blk: (() -> Int) -> String) -> Int = 2",
+            "def go(a: Int, &blk: (shareable () -> Int) -> Object) -> Int = 1",
+        ),
+        (
+            "def go(a: Int, &blk: (shareable () -> Int) -> Object) -> Int = 1",
+            "def go(a: Int, b: Int = 0, &blk: (() -> Int) -> String) -> Int = 2",
+        ),
+    ] {
+        ok(&format!("class H\n  def initialize; end\n  {first}\n  {second}\nend\np H.new.go(1) {{ |x| Task.blocking(&x) }}\n"));
+    }
+    // (Alone, the losing overload's block is refused for it.)
+    err(
+        "class H\n  def initialize; end\n  def go(a: Int, b: Int = 0, &blk: (() -> Int) -> Object) -> Int = 2\nend\np H.new.go(1) { |x| Task.blocking(&x) }\n",
+        "`Task.blocking` runs the block in a task: pass a `shareable () -> Int`",
+    );
     // The refusals of an abstract class as a class method's receiver and
     // as a `Type[T]` argument are the kept check's alone.
     let abstract_j = "abstract class J\n  def initialize; end\n  def self.run(a: Int) -> J = new\n  def self.run(a: String) -> Int = 1\n  def self.mk -> J = new\nend\nclass A1\n  def initialize; end\n  def bb[T <: J](t: Type[T]) -> Int\n    t.mk\n    1\n  end\nend\nclass A2\n  def initialize; end\n  def bb(t: Object) -> Int = 2\nend\n";
