@@ -457,9 +457,8 @@ fn a_standard_modules_kernel_functions_follow_what_an_input_names() {
 /// subclass with a `deinitialize` in a later input needs nothing done
 /// again (`hold`). Not yet as `quarz run` (docs/03 §4 lists them): a value
 /// a temporary or a captured variable still holds, the order at a
-/// function's end, what an exception leaves, a function that a
-/// compile-time round loaded first (`static_run` loads it as lowered); and
-/// the session's variables live on (no `deinit top second` here).
+/// function's end, what an exception leaves; and the session's variables
+/// live on (no `deinit top second` here).
 #[test]
 fn a_value_is_released_where_quarz_run_releases_it_1995() {
     let (out, printed) = values(&[
