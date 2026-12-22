@@ -1,0 +1,30 @@
+# #2011: in the block of an `instance_exec` on a procedure, `call` without
+# a receiver calls the block's `self`, the procedure, as `self.call` does:
+# where the block is lowered in place (`u`, `w`, `x`, `y`) as where the
+# native runs it (`t`, whose block makes a closure).
+def t(n: Int) -> Int
+  f = -> { 7 }
+  f.instance_exec { c = -> { 1 } if n > 5; call }
+end
+def u(n: Int) -> Int
+  f = -> { 7 }
+  f.instance_exec { call }
+end
+def w(n: Int) -> Int
+  f = ->(a: Int, b: Int) { a * b + n }
+  f.instance_exec(3) { |a| call(a, 2) + self.call(1, 1) + self[2, 2] + self.(1, 2) }
+end
+def x(n: Int) -> Int
+  f = -> { 7 }
+  g = -> { 100 }
+  f.instance_exec { g.instance_exec { call } + call }
+end
+def y(n: Int) -> Bool
+  f = ->(a: Int) { a > n }
+  f.instance_exec { self === 3 }
+end
+p t(0)
+puts u(0)
+puts w(1)
+puts x(0)
+p y(1)

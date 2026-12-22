@@ -3546,7 +3546,7 @@ impl<'a> FnBuilder<'a> {
             None if self.self_override.is_some()
                 && matches!(
                     self.out.calls.get(&e.id),
-                    Some(CallTarget::Method { .. }) | None
+                    Some(CallTarget::Method { .. } | CallTarget::ProcCall) | None
                 ) =>
             {
                 Some(self.self_reg())
