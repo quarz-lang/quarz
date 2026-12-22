@@ -609,6 +609,36 @@ def elements_return_local(y: Y, n: Int) -> Void
   print " ;"
 end
 
+# #2036: a `return` through nested passes ends them one at a time,
+# innermost first: a pass's variables, then the receiver the pass was
+# given (a temporary of the pass around it), before that pass's variables;
+# as an exception does (`levels raise`). In a method and in a block that
+# is a function of its own.
+def levels_return(n: Int) -> Void
+  xs = [mk("e1"), mk("e2")]
+  xs.each { |e| t = mk("t"); [mk("i1")].each { |i| u = mk("u"); return if n > 0 } }
+  print " ;"
+end
+def levels_raise(n: Int) -> Void
+  xs = [mk("e1"), mk("e2")]
+  xs.each { |e| t = mk("t"); [mk("i1")].each { |i| u = mk("u"); boom(n) } }
+  print " ;"
+end
+def levels_block(y: Y, n: Int) -> Void
+  y.one do |k|
+    xs = [mk("e1"), mk("e2")]
+    xs.each { |e| t = mk("t"); [mk("i1")].each { |i| u = mk("u"); return if n > 0 } }
+  end
+  print " ;"
+end
+def levels_three(n: Int) -> Void
+  [mk("a1")].each do |a|
+    ta = mk("ta")
+    [mk("b1")].each { |b| tb = mk("tb"); [mk("c1")].each { |c| tc = mk("tc"); return if n > 0 } }
+  end
+  print " ;"
+end
+
 def run(name: String, n: Int, f: (Int) -> Void) -> Void
   print name, n == 0 ? " end:" : " raise:"
   begin
@@ -669,4 +699,8 @@ row("captured", ->(y: Y, n: Int) { captured_a(y, n) }, ->(y: Y, n: Int) { captur
   run("elements return", n, ->(n: Int) { elements_return(Y.new, n) })
   run("elements return nested", n, ->(n: Int) { elements_return_nested(Y.new, n) })
   run("elements return local", n, ->(n: Int) { elements_return_local(Y.new, n) })
+  run("levels return", n, ->(n: Int) { levels_return(n) })
+  run("levels raise", n, ->(n: Int) { levels_raise(n) })
+  run("levels block", n, ->(n: Int) { levels_block(Y.new, n) })
+  run("levels three", n, ->(n: Int) { levels_three(n) })
 end

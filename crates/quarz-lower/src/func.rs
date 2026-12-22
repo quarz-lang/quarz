@@ -506,25 +506,35 @@ impl<'a> FnBuilder<'a> {
             let start = (from..kept)
                 .find(|&i| self.inline[i].regions > inner)
                 .unwrap_or(kept);
-            self.release_levels(start, kept);
-            self.clear_levels(start, kept, top, keep);
+            self.end_levels(start, kept, top, keep);
             kept = start;
             restore.extend(self.leave_regions(inner));
         }
         let start = from.min(kept);
-        self.release_levels(start, kept);
-        self.clear_levels(start, kept, top, keep);
+        self.end_levels(start, kept, top, keep);
         restore.reverse();
         restore
     }
 
-    /// Clear the registers of the blocks lowered in place `from..to`
-    /// (allocated before `top`), but `keep`.
-    fn clear_levels(&mut self, from: usize, to: usize, top: Reg, keep: &[Reg]) {
-        if from >= to {
-            return;
+    /// End the blocks lowered in place `from..to`, innermost first, each
+    /// as its scope ends (docs/03 §4, #2036): its variables are released,
+    /// then its other registers cleared (those allocated before `top`,
+    /// but `keep`), then, for a block inside another of these, the
+    /// registers of the call it was given to (its receiver, its
+    /// arguments, the result it builds: `call_from..regs_from`), before
+    /// the variables of the block around it. The call registers of the
+    /// outermost are its scope's, which is not left here.
+    fn end_levels(&mut self, from: usize, to: usize, top: Reg, keep: &[Reg]) {
+        let mut hi = top;
+        for i in (from..to).rev() {
+            self.release_levels(i, i + 1);
+            let (call_from, regs_from) = (self.inline[i].call_from, self.inline[i].regs_from);
+            self.clear_but(regs_from, hi, keep);
+            if i > from {
+                self.clear_but(call_from, regs_from, keep);
+                hi = call_from;
+            }
         }
-        self.clear_but(self.inline[from].regs_from, top, keep);
     }
 
     /// Clear the registers `lo..top`, but `keep`.
@@ -1625,8 +1635,7 @@ impl<'a> FnBuilder<'a> {
                 v = r;
             }
             let top = self.func.nregs;
-            self.release_levels(start, kept);
-            self.clear_levels(start, kept, top, &[v]);
+            self.end_levels(start, kept, top, &[v]);
         }
         self.term(Term::ReturnOut(v));
     }
