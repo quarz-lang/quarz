@@ -113,6 +113,26 @@ pub struct Function {
     /// what `unused` speaks of (`verify`).
     #[serde(default)]
     pub self_given: bool,
+    /// The scopes of its registers, in the order they end: an inner one
+    /// before the one around it, the function's own last (#1971,
+    /// `quarz-lower`'s `scope`). Empty once `regshare` renumbered the
+    /// registers they name.
+    #[serde(default)]
+    pub scopes: Vec<Scope>,
+}
+
+/// A scope of a function's registers (`Function::scopes`): the function's
+/// own, or a pass of a block lowered in place.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Scope {
+    /// The registers made while it was open, `from..to`: its own and those
+    /// of the scopes inside it.
+    pub from: Reg,
+    pub to: Reg,
+    /// Its variables that live to its end, in the order they are released
+    /// (docs/03 §4: the parameters after the others). A register out of
+    /// the range may hold one: a copy propagated, a frame's slot demoted.
+    pub vars: Vec<Reg>,
 }
 
 /// `Function::unused`: what of its creator a block's body never reads.
@@ -193,6 +213,7 @@ impl Function {
             takes: Vec::new(),
             unused: Unused::default(),
             self_given: false,
+            scopes: Vec::new(),
         }
     }
 
@@ -1336,6 +1357,9 @@ pub enum Inst {
         /// tag test.
         #[serde(default)]
         objects: bool,
+        /// As `ArrayIndex`'s: releasing the element cannot be observed.
+        #[serde(default)]
+        plain: bool,
     },
     /// A new empty array storing `Int`s (or `Float`s with `float`) as
     /// machine words, with room for `capacity` (an Int register) of them:

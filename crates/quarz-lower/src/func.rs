@@ -46,6 +46,14 @@ struct LoopCtx {
     broken: bool,
 }
 
+/// The variables of a scope in the order they are released at its end:
+/// as they were made, but the parameters, the first `nparams`, last
+/// (docs/03 §4, #1971).
+fn params_last(lexical: &[Reg], nparams: usize) -> Vec<Reg> {
+    let (params, locals) = lexical.split_at(nparams.min(lexical.len()));
+    locals.iter().chain(params).copied().collect()
+}
+
 /// A block lowered in place (see `iter`): its variables are registers of
 /// the enclosing function.
 struct InlineLevel {
@@ -54,6 +62,8 @@ struct InlineLevel {
     owner: SelfOwner,
     /// Its variables that live to the end of each pass of the body.
     lexical: Vec<Reg>,
+    /// How many of `lexical`, from its start, are parameters.
+    nparams: usize,
     /// The loops and `retry` targets around it (a pass runs its body
     /// once, unless a loop inside it repeats some of it).
     loops: usize,
@@ -84,6 +94,7 @@ impl InlineLevel {
             slot_regs: HashMap::default(),
             owner,
             lexical: Vec::new(),
+            nparams: 0,
             loops,
             retries,
             regions,
@@ -171,6 +182,8 @@ pub struct FnBuilder<'a> {
     /// Its variables that live to the end of the function (`Inst::Release`
     /// before it returns) rather than their last use.
     lexical: Vec<Reg>,
+    /// How many of `lexical`, from its start, are parameters.
+    nparams: usize,
     /// #1576's conversions as emitted: block, index, the local's register,
     /// span.
     drain_calls: Vec<(BlockId, usize, Reg, Span)>,
@@ -259,6 +272,7 @@ impl<'a> FnBuilder<'a> {
             inline: Vec::new(),
             owner: None,
             lexical: Vec::new(),
+            nparams: 0,
             drain_calls: Vec::new(),
             deferred_lexical: Vec::new(),
             assigned: HashSet::default(),
@@ -336,17 +350,31 @@ impl<'a> FnBuilder<'a> {
                 }
             }
         }
-        if !self.lexical.is_empty() {
-            for (bi, v) in releasing_exits(&self.func) {
-                let blk = &mut self.func.blocks[bi];
-                for &src in &self.lexical {
-                    if src != v {
-                        blk.insts.push(Inst::Release { src });
-                        blk.lines.push(blk.term_line);
-                    }
+        let lexical = params_last(&self.lexical, self.nparams);
+        for (bi, v) in releasing_exits(&self.func) {
+            // (A flow going on out of a block lowered in place, which no
+            // handler of the function is around: `open_pass` made no
+            // handler to end its passes. Those it is in end first.)
+            let passes: Vec<Reg> = match self.func.blocks[bi].term {
+                Term::Resume(flow) => (self.func.scopes.iter())
+                    .filter(|s| (s.from..s.to).contains(&flow))
+                    .flat_map(|s| s.vars.iter().copied())
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let blk = &mut self.func.blocks[bi];
+            for &src in passes.iter().chain(&lexical) {
+                if src != v {
+                    blk.insts.push(Inst::Release { src });
+                    blk.lines.push(blk.term_line);
                 }
             }
         }
+        self.func.scopes.push(Scope {
+            from: 0,
+            to: self.func.nregs,
+            vars: lexical,
+        });
         self.func
     }
 
@@ -354,9 +382,15 @@ impl<'a> FnBuilder<'a> {
     /// of a pass of its body (where control is now). Each is cleared after
     /// its release, as in the pass's cleanup handler (`close_pass`): a
     /// `retry` or a loop runs the region again, where a released register
-    /// must hold nil.
+    /// must hold nil. Its scope is over (`Function::scopes`).
     fn release_inline(&mut self, level: InlineLevel) {
-        self.release_cleared(&level.lexical);
+        let vars = params_last(&level.lexical, level.nparams);
+        self.release_cleared(&vars);
+        self.func.scopes.push(Scope {
+            from: level.regs_from,
+            to: self.func.nregs,
+            vars,
+        });
     }
 
     /// Release and clear `regs`, in order.
@@ -426,7 +460,7 @@ impl<'a> FnBuilder<'a> {
         let (cur, dead) = (self.cur, self.dead);
         self.switch(block);
         self.emit(Inst::CatchAny { dst: flow });
-        self.release_cleared(&level.lexical);
+        self.release_cleared(&params_last(&level.lexical, level.nparams));
         let mut keep: Vec<Reg> = self
             .slot_regs
             .values()
@@ -447,7 +481,7 @@ impl<'a> FnBuilder<'a> {
         let regs: Vec<Reg> = self.inline[from..to]
             .iter()
             .rev()
-            .flat_map(|l| l.lexical.iter().copied())
+            .flat_map(|l| params_last(&l.lexical, l.nparams))
             .collect();
         for src in regs {
             self.emit(Inst::Release { src });
@@ -604,6 +638,7 @@ impl<'a> FnBuilder<'a> {
             b.store_var(VarRef { depth: 0, slot }, v);
         }
         b.binding_params = false;
+        b.nparams = b.lexical.len();
         // `def initialize(@x: Int)`.
         for (i, p) in m.params.iter().enumerate() {
             if p.assigns_ivar {
@@ -845,6 +880,7 @@ impl<'a> FnBuilder<'a> {
                 }
             }
         }
+        b.nparams = b.lexical.len();
         // A block given to `def_initialize` whose object is usable from
         // the start (docs/14 §5; an `initialize`'s, below).
         if self.out.init_blocks.contains_key(&call_id)
@@ -4122,6 +4158,15 @@ impl<'a> FnBuilder<'a> {
     /// in this function, `self` being the receiver's register (its class
     /// known from the receiver's static type), `break`/`next` jumping to
     /// the join with the call's value.
+    ///
+    /// A receiver whose release may be observed (the checker's answer,
+    /// `RECEIVER_SLOT`) belongs to the pass, as it would to the block's
+    /// activation (docs/03 §4, #1978): a variable of the pass holds it,
+    /// released after the block's own and its parameters at every end of
+    /// the pass. Not `self`, which the method holds throughout. A variable
+    /// is held too, as the block may assign it. A receiver the checker
+    /// does not mark (an array of integers, say) is not held: holding it
+    /// would make the block's in-place update of it a copy.
     fn inline_exec(&mut self, e: &'a Expr, call: &'a ast::Call) -> Reg {
         let call_from = self.func.nregs;
         let block = call.block.as_ref().unwrap();
@@ -4161,7 +4206,14 @@ impl<'a> FnBuilder<'a> {
             from: clear_from,
             to: clear_from,
         });
-        let saved_override = self.self_override.replace(recv);
+        let held = (call.recv.as_ref())
+            .is_some_and(|r| {
+                r.kind != ast::ExprKind::SelfRef
+                    && (self.out.lexical_slots)
+                        .contains(&(SelfOwner::Block(e.id), quarz_types::check::RECEIVER_SLOT))
+            })
+            .then(|| self.reg());
+        let saved_override = self.self_override.replace(held.unwrap_or(recv));
         let saved_class = self.class_id;
         self.class_id = recv_class;
         let regions = self.handlers.len();
@@ -4194,6 +4246,16 @@ impl<'a> FnBuilder<'a> {
                 src,
             );
         }
+        if let Some(held) = held {
+            self.emit(Inst::Move {
+                dst: held,
+                src: recv,
+            });
+        }
+        let l = self.inline.last_mut().expect("the inline level");
+        // (With the parameters, after them: the last to go.)
+        l.lexical.extend(held);
+        l.nparams = l.lexical.len();
         self.store_self_slot(SelfOwner::Block(e.id));
         self.loops.push(LoopCtx {
             next: join,
@@ -4261,6 +4323,23 @@ impl<'a> FnBuilder<'a> {
             }
             _ => false,
         }
+    }
+
+    /// Whether releasing an element that the iteration `e` gives `block`
+    /// cannot be observed: what the checker found of the parameter that
+    /// takes it (`Output::lexical_slots`, `World::release_observable` on
+    /// every check). Without such a parameter, or with more than the
+    /// iteration gives values (one of them would hold a part of the
+    /// element), `false`: not known here.
+    fn elem_plain(&self, e: &Expr, block: Option<&ast::Block>, kind: Kind) -> bool {
+        let (at, given) = match kind {
+            Kind::Reduce => (1, 2),
+            Kind::EachWithIndex => (0, 2),
+            _ => (0, 1),
+        };
+        let owner = SelfOwner::Block(e.id);
+        block.is_some_and(|b| (at + 1..=given).contains(&b.params.list.len()))
+            && !self.out.lexical_slots.contains(&(owner, at as u32))
     }
 
     /// Whether the checker types `e` `Array[Int]` (`Some(false)`) or
@@ -4519,12 +4598,14 @@ impl<'a> FnBuilder<'a> {
                     .recv
                     .as_ref()
                     .is_some_and(|r| self.elems_are_objects(r));
+                let plain = self.elem_plain(e, block, kind);
                 self.emit(Inst::ArrayGetReg {
                     dst: x,
                     arr: a,
                     index: i,
                     borrow: false,
                     objects,
+                    plain,
                 });
                 x
             }
@@ -4590,6 +4671,8 @@ impl<'a> FnBuilder<'a> {
         // A block with a receiver in the body calls methods of the
         // enclosing `self` through the block's hidden slot, as in a block
         // lowered in place by `yield`.
+        let l = self.inline.last_mut().expect("the inline level");
+        l.nparams = l.lexical.len();
         self.store_self_slot(SelfOwner::Block(e.id));
         // `break` leaves through a block that clears the registers the
         // body used, as the loop's end does.
@@ -6487,6 +6570,7 @@ impl<'a> FnBuilder<'a> {
                         index: idx,
                         borrow: false,
                         objects: false,
+                        plain: false,
                     });
                     self.pattern(p, elem, next_i);
                 }

@@ -241,6 +241,13 @@ fn a_native_with_borrowed_arguments_copies_no_more_than_before() {
     check("borrowed_args.qz", 201);
 }
 
+/// #1978: a receiver whose release nothing observes is not held by its
+/// in-place `instance_exec`, whose block updates it in place.
+#[test]
+fn an_unobserved_receiver_of_an_in_place_exec_is_not_held() {
+    check("exec_receiver.qz", 0);
+}
+
 /// #1223: an array updated in place through a helper that yields, inlined
 /// with its literal block, copies nothing, interpreted and compiled (main:
 /// 0 on both, the block a call).

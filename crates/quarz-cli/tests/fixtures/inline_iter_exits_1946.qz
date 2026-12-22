@@ -12,10 +12,10 @@
 # values an outer scope and the call hold at once.
 #
 # The variables and temporaries an exception leaves, by what holds them,
-# are inline_iter_raise_1946.qz's and inline_iter_raise_temps_1946.qz's.
-# Skipped: a method with no handler of its own (#1971). In the `no end`
-# rows the argument of the call around the block goes after the handler,
-# in both twins: that call has no block (#1943, #1986).
+# are inline_iter_raise_1946.qz's and inline_iter_raise_temps_1946.qz's;
+# a method with no handler of its own is release_order_1971.qz's. In the
+# `no end` rows what the call around the block holds goes before the
+# handler, in both twins (#1971; #1986 before it).
 class Res
   @name: String
   def initialize(@name: String); end

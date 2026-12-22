@@ -91,6 +91,7 @@ use rustc_hash::FxHashMap as HashMap;
 use quarz_ir::*;
 
 use crate::observable::Observable;
+use crate::scope;
 
 /// The largest body (in instructions) worth inlining.
 const MAX_INSTS: usize = 40;
@@ -131,10 +132,10 @@ pub fn inline_calls(
 
 /// What `observable_regs` reads: the program's methods and classes, and
 /// the observable classes (`crate::observable`).
-struct Tables<'a> {
-    methods: &'a [RtMethod],
-    classes: &'a [RtClass],
-    observable: &'a [bool],
+pub(crate) struct Tables<'a> {
+    pub(crate) methods: &'a [RtMethod],
+    pub(crate) classes: &'a [RtClass],
+    pub(crate) observable: &'a [bool],
 }
 
 fn inline_pass(functions: &mut [Function], tables: &Tables, release: bool) {
@@ -422,7 +423,8 @@ fn may_raise_any(f: &Function) -> bool {
 /// - the block parameter (`BlockParam`), the caller's block, released by
 ///   the caller as (α) has it for `self` and the arguments, is not;
 /// - a read the checker typed so that releasing its value cannot be
-///   observed (`plain` on an `ArrayIndex`, a `FrameGet` or a `FieldGet`:
+///   observed (`plain` on an `ArrayIndex`, an `ArrayGetReg`, a `FrameGet` or a
+///   `FieldGet`:
 ///   `Output::plain_reads`, `World::release_observable`) is not, whoever
 ///   holds its last reference and whoever writes the slot or field
 ///   later: no release of such a value runs code. The flag describes the
@@ -439,7 +441,7 @@ fn may_raise_any(f: &Function) -> bool {
 /// But for a copied block's parameters, which are `args` (the block's
 /// `Arg`s: what the callee yields, `needs_handler`), and a `yield`'s
 /// result, which is `yields`.
-fn observable_regs(f: &Function, t: &Tables, args: bool, yields: bool) -> Vec<bool> {
+pub(crate) fn observable_regs(f: &Function, t: &Tables, args: bool, yields: bool) -> Vec<bool> {
     let obs = |c: ClassId| t.observable.get(c as usize).copied().unwrap_or(true);
     let method = |m: MethodId| t.methods.get(m as usize);
     let result = |m: MethodId| method(m).is_none_or(|m| obs(m.result));
@@ -467,6 +469,9 @@ fn observable_regs(f: &Function, t: &Tables, args: bool, yields: bool) -> Vec<bo
                 // (An element the checker types as released unobservably,
                 // `Output::plain_reads`, #1247 (A).)
                 Inst::ArrayIndex {
+                    dst, plain: true, ..
+                }
+                | Inst::ArrayGetReg {
                     dst, plain: true, ..
                 }
                 | Inst::FrameGet {
@@ -798,6 +803,8 @@ fn inline_into(
             }
             let base_reg = g.nregs;
             g.nregs += f.nregs;
+            // (The copy's scopes end before the caller's around it.)
+            g.scopes.splice(0..0, scope::of_copy(f, base_reg));
             let cont_id = n + extra.len();
             extra.push(None);
             let base_blk = n + extra.len();
@@ -874,6 +881,8 @@ fn inline_into(
                         let b = &orig[bf as usize];
                         let bb = g.nregs;
                         g.nregs += b.nregs;
+                        // (And the block's before the callee's.)
+                        g.scopes.splice(0..0, scope::of_copy(b, bb));
                         let bconsts: Vec<u32> =
                             b.consts.iter().map(|c| const_index(g, c)).collect();
                         // The `yield`'s continuation, then the block's body.
@@ -1733,12 +1742,14 @@ pub(crate) fn rewrite_with(
             index,
             borrow,
             objects,
+            plain,
         } => Inst::ArrayGetReg {
             dst: r(dst),
             arr: r(arr),
             index: r(index),
             borrow: *borrow,
             objects: *objects,
+            plain: *plain,
         },
         Inst::ArrayIndex {
             dst,

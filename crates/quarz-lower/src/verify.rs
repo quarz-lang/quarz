@@ -334,6 +334,22 @@ impl Checker<'_> {
         let f = self.f;
         let nblocks = f.blocks.len();
         let nregs = f.nregs;
+        // The scopes name registers the function has; none is left once
+        // `regshare` renumbered them.
+        for s in &f.scopes {
+            if stage >= Stage::Regshare {
+                self.report(0, None, "a scope left after regshare".into());
+            } else if s.from > s.to || s.to > nregs || s.vars.iter().any(|v| *v >= nregs) {
+                self.report(
+                    0,
+                    None,
+                    format!(
+                        "a scope of {}..{} and {:?} of {nregs} registers",
+                        s.from, s.to, s.vars
+                    ),
+                );
+            }
+        }
         // The kind of handler each block is the entry of.
         let mut handler_of: Vec<Option<HandlerKind>> = vec![None; nblocks];
         for (bi, b) in f.blocks.iter().enumerate() {
@@ -636,8 +652,9 @@ impl Checker<'_> {
 
     /// A7: `Inst::Call::own_block`, which says which call a `break` out
     /// of its block ends (docs/01 §5, #1237), held by every pass:
-    /// 1. a call whose block operand is, on every path reaching it, a
-    ///    non-lambda `MakeBlock` (or a copy of one) has `own_block`;
+    /// 1. a call whose block operand is, on every path reaching it (one at
+    ///    least), a non-lambda `MakeBlock` (or a copy of one) has
+    ///    `own_block`;
     /// 2. a call with `own_block` has a block operand.
     ///
     /// Rule 1 does not see a block the lowering hands over in another
@@ -664,14 +681,20 @@ impl Checker<'_> {
             return;
         }
         let defs = Defs::new(f);
+        // (Whether one was found: in a handler nothing enters, its region
+        // raising nothing, no definition reaches the call, and `made_by`
+        // has none to refuse.)
+        let seen = std::cell::Cell::new(false);
         let literal = |i: &Inst| {
-            matches!(
+            let made = matches!(
                 i,
                 Inst::MakeBlock {
                     is_lambda: false,
                     ..
                 }
-            )
+            );
+            seen.set(seen.get() || made);
+            made
         };
         let mut found = Vec::new();
         for (bi, b) in f.blocks.iter().enumerate() {
@@ -682,11 +705,13 @@ impl Checker<'_> {
                 else {
                     continue;
                 };
+                seen.set(false);
                 match block {
                     None if *own_block => found.push((bi, ii, "own_block without a block")),
                     Some(r)
                         if !*own_block
-                            && self.made_by(&defs, bi, ii, *r, &literal, true).is_none() =>
+                            && self.made_by(&defs, bi, ii, *r, &literal, true).is_none()
+                            && seen.get() =>
                     {
                         found.push((bi, ii, "a literal block without own_block"))
                     }
@@ -1151,9 +1176,13 @@ impl Checker<'_> {
 }
 
 /// Reaching definitions, one register at a time, with handler edges: a
-/// handler is entered from any point of the blocks it covers, so what
-/// enters it is what any of them held anywhere (unlike `sroa`'s, which
-/// gives up there).
+/// handler is entered from where a block it covers may leave with a flow
+/// (an instruction that `may_raise`, a terminator that does), so what
+/// enters it is what the register held there (unlike `sroa`'s, which
+/// gives up there). An approximation in the direction of refusing more,
+/// in two ways: a raising instruction's own write counts as made as well
+/// as not made, and a `break` or `return` out of a block enters a rescue
+/// too, which it only passes on its way to an ensure.
 struct Defs<'a> {
     f: &'a Function,
     /// The blocks jumping or branching to each block.
@@ -1206,14 +1235,37 @@ impl<'a> Defs<'a> {
             for &p in &self.preds[b] {
                 todo.push((p, self.f.blocks[p].insts.len()));
             }
-            // A handler: any write in a block it covers, or what entered it.
+            // A handler: at each point a block it covers may leave from,
+            // the last write before it, or else what entered the block.
             for &p in &self.covered[b] {
-                for (k, inst) in self.f.blocks[p].insts.iter().enumerate() {
+                let blk = &self.f.blocks[p];
+                let mut last: Option<usize> = None;
+                let mut enters = false;
+                let mut leaves = |last: Option<usize>| match last {
+                    Some(k) => out.push(Some((p, k))),
+                    None => enters = true,
+                };
+                for (k, inst) in blk.insts.iter().enumerate() {
+                    let raises = may_raise(self.f, inst);
+                    if raises {
+                        leaves(last);
+                    }
                     if written(inst).contains(&r) {
-                        out.push(Some((p, k)));
+                        last = Some(k);
+                        if raises {
+                            leaves(last);
+                        }
                     }
                 }
-                todo.push((p, 0));
+                if !matches!(
+                    blk.term,
+                    Term::Jump(_) | Term::Branch { .. } | Term::Return(_)
+                ) {
+                    leaves(last);
+                }
+                if enters {
+                    todo.push((p, 0));
+                }
             }
         }
         out.sort_unstable();
@@ -1290,15 +1342,25 @@ fn inst_name(inst: &Inst) -> String {
 /// E14: check what register sharing did to each function it renumbered
 /// (`maps`, from `regshare::share_registers`, against the functions
 /// `before` it); panic as `check` does.
-pub fn check_regshare(
+pub(crate) fn check_regshare(
     before: &[Function],
     after: &[Function],
     maps: &[Option<Vec<Reg>>],
     world: &RtWorld,
+    tables: &crate::inline::Tables,
 ) {
     for (id, ((old, new), map)) in before.iter().zip(after).zip(maps).enumerate() {
-        let Some(map) = map else { continue };
-        let found = regshare(old, new, map, world);
+        let mut found = match map {
+            Some(map) => regshare(old, new, map, world),
+            None => Vec::new(),
+        };
+        if let Some(ranks) = crate::regshare::ranks(old, tables) {
+            found.extend(release_order(old, map.as_deref(), &ranks));
+        }
+        if let Some(map) = map {
+            let held = crate::regshare::held_on(old, tables);
+            found.extend(kept_in_handlers(old, map, &held));
+        }
         if let Some(v) = found.first() {
             let mut dump = String::new();
             quarz_ir::dump::dump_function(&mut dump, id as u32, old);
@@ -1308,6 +1370,71 @@ pub fn check_regshare(
             );
         }
     }
+}
+
+/// Two registers of `old` live at once whose values' releases are
+/// observed (`ranks`, `regshare::ranks`) and whose numbers (`map`'s, or
+/// their own) are not in the order the values go in (#1971). Two that
+/// share a number hold one value (`regshare` checks that).
+pub fn release_order(old: &Function, map: Option<&[Reg]>, ranks: &[Option<u32>]) -> Vec<Violation> {
+    let m = |r: Reg| map.map_or(r, |map| map[r as usize]);
+    let mut by: Vec<Reg> = (0..old.nregs)
+        .filter(|r| ranks[*r as usize].is_some())
+        .collect();
+    by.sort_unstable_by_key(|r| ranks[*r as usize]);
+    let live = quarz_ir::live::liveness(old);
+    let mut out = Vec::new();
+    for (bi, points) in live.iter().enumerate() {
+        for (k, here) in points.iter().enumerate() {
+            // (The highest number so far, with its register.)
+            let mut last: Option<Reg> = None;
+            for &r in by.iter().filter(|r| here[**r as usize]) {
+                if let Some(q) = last.filter(|&q| m(q) > m(r)) {
+                    out.push(Violation {
+                        block: bi as BlockId,
+                        inst: None,
+                        line: 0,
+                        what: format!(
+                            "r{q}, released before r{r}, live with it at instruction {k}, has the higher number (r{} and r{})",
+                            m(q),
+                            m(r)
+                        ),
+                    });
+                    return out;
+                }
+                last = Some(r);
+            }
+        }
+    }
+    out
+}
+
+/// Registers of `old` written where a variable lives on in a handler
+/// (`held`, `scope::held`) and given its number by `map`: the write would
+/// release the variable before its scope ends (#1971). A copy of the
+/// variable itself holds the same value.
+pub fn kept_in_handlers(old: &Function, map: &[Reg], held: &crate::scope::Held) -> Vec<Violation> {
+    let m = |r: Reg| map[r as usize];
+    let mut out = Vec::new();
+    for (bi, (blk, regs)) in old.blocks.iter().zip(held).enumerate() {
+        for &(v, end) in regs {
+            for (ii, inst) in blk.insts[..end].iter().enumerate() {
+                let copy = matches!(inst, Inst::Move { src, .. } if *src == v);
+                if let Some(d) = inst.defs().into_iter().find(|d| !copy && m(*d) == m(v)) {
+                    out.push(Violation {
+                        block: bi as BlockId,
+                        inst: Some(ii),
+                        line: blk.lines[ii],
+                        what: format!(
+                            "r{d} is written over the variable r{v}, which lives on in the handler (both are r{})",
+                            m(v)
+                        ),
+                    });
+                }
+            }
+        }
+    }
+    out
 }
 
 /// What register sharing must keep, `old` renumbered by `map` into
@@ -1684,7 +1811,8 @@ pub(crate) fn check_copyprop_round(id: u32, s: crate::copyprop::Shown) {
 /// - Structure: the function's other fields (name, kind, file, registers,
 ///   frame, parameters, arity, constants, inlined origins, takes, unused,
 ///   whether `self` is given)
-///   equal, and the same blocks, handlers, terminator lines and
+///   equal (but for the scopes, which are the old ones with each deleted
+///   move's source beside the variable it copied, `scope::after_copies`), and the same blocks, handlers, terminator lines and
 ///   terminators (but for the register one reads), each block with a
 ///   line per instruction; the kept instructions pair off in order, with
 ///   their lines, each equal to its old one with
@@ -1774,6 +1902,7 @@ fn round_with(
         takes,
         unused,
         self_given,
+        scopes,
     } = old;
     if (
         name,
@@ -1818,6 +1947,20 @@ fn round_with(
             bi,
             None,
             "a block's lines are not one per instruction".into(),
+        );
+        return out;
+    }
+    let copies: Vec<(Reg, Reg)> = (deleted.iter())
+        .filter_map(|&(bi, ii)| match old.blocks.get(bi)?.insts.get(ii)? {
+            Inst::Move { dst, src } => Some((*dst, *src)),
+            _ => None,
+        })
+        .collect();
+    if new.scopes != crate::scope::after_copies(scopes, &copies) {
+        report(
+            0,
+            None,
+            "the scopes are not the old ones after the copies".into(),
         );
         return out;
     }

@@ -383,7 +383,8 @@ pub struct Output {
     pub drain_sites: rustc_hash::FxHashMap<NodeId, DrainSite>,
     /// The variables (frame, slot) whose release may be observed
     /// (`World::release_observable`): they live to the end of their
-    /// scope, not their last use.
+    /// scope, not their last use. For a block with a receiver, slot
+    /// `RECEIVER_SLOT` says so of the receiver it runs on.
     pub lexical_slots: rustc_hash::FxHashSet<(SelfOwner, u32)>,
     /// Statements whose value is not used and may be released observably
     /// (`Res.new(..)` on its own): released at the end of the statement.
@@ -466,6 +467,10 @@ pub enum SelfOwner {
     /// A constant or field initializer.
     Init,
 }
+
+/// In `Output::lexical_slots`, the slot that stands for the receiver of a
+/// block with one (no frame has so many variables).
+pub const RECEIVER_SLOT: u32 = u32::MAX;
 
 /// How a class-object receiver is read for #1957's rule
 /// (`Checker::variant_receiver`).
@@ -1044,13 +1049,16 @@ type KeptFit = (MethodId, Type, InferSaved, usize, TableMark);
 
 /// Where the records a check thrown away must take back stand
 /// (`Checker::table_mark`, `discard_tables`): the call tables' journal,
-/// the ambiguous calls, and the variables of the block frames checked
-/// (`Checker::frame_vars`, #1858).
+/// the ambiguous calls, the variables of the block frames checked
+/// (`Checker::frame_vars`, #1858), the element reads (`elem_reads`) and
+/// the statements whose value nobody reads (`temp_stmts`).
 #[derive(Clone, Copy, Debug)]
 struct TableMark {
     journal: usize,
     ambiguous: usize,
     frame_vars: usize,
+    elem_reads: usize,
+    temp_stmts: usize,
 }
 
 /// What one check of a call in a block checked once per type found for
@@ -1146,6 +1154,23 @@ enum TableUndo {
     /// `integer_literals`, and whether that is not its default type (the
     /// overload rule's literal level, docs/01 §9).
     Literal(NodeId, bool, bool),
+    /// A site a check added to `Checker::self_news` (#2005).
+    SelfNew(SelfNew),
+    /// A site noted in `Checker::abstract_receivers`.
+    AbstractReceiver((MethodId, ClassId, Span, u32)),
+    /// A site noted in `Checker::abstract_type_args`.
+    AbstractTypeArg((ClassId, ClassId, String, Span, u32)),
+    /// An operator assignment's `Output::op_targets` entry before a check
+    /// joined its own type into it.
+    OpTarget(NodeId, Option<Type>),
+    /// A call's `Output::block_destructure` entry before a check set it.
+    Destructure(NodeId, Option<usize>),
+    /// A procedure marked in `Output::shareable_procs`: a losing
+    /// overload's would copy what the procedure captures.
+    ShareableProc(NodeId),
+    /// A call marked in `Output::bang_assign`: a losing overload's would
+    /// assign where the kept check calls a method `foo!`.
+    BangAssign(NodeId),
     /// A symbol literal's `Output::symbol_variants` entry before a check
     /// recorded one (a conversion: the literal level's lower one, as an
     /// integer literal's to a `Float`).
@@ -4021,13 +4046,29 @@ impl Checker {
             .push(TableUndo::Union(id, before, conflict));
     }
 
-    /// Where the call tables, the ambiguous calls and the block frames'
-    /// variables stand, for `discard_tables`.
+    /// Note a class method's `new` on its own class (`self_news`).
+    fn note_self_new(&mut self, site: SelfNew) {
+        self.self_news.push(site);
+        self.table_journal.push(TableUndo::SelfNew(site));
+    }
+
+    /// Mark a procedure as shareable (`Output::shareable_procs`).
+    fn note_shareable_proc(&mut self, id: NodeId) {
+        if self.out.shareable_procs.insert(id) {
+            self.table_journal.push(TableUndo::ShareableProc(id));
+        }
+    }
+
+    /// Where the call tables, the ambiguous calls, the block frames'
+    /// variables, the element reads and the statements whose value nobody
+    /// reads stand, for `discard_tables`.
     fn table_mark(&self) -> TableMark {
         TableMark {
             journal: self.table_journal.len(),
             ambiguous: self.ambiguous.len(),
             frame_vars: self.frame_vars.len(),
+            elem_reads: self.elem_reads.len(),
+            temp_stmts: self.temp_stmts.len(),
         }
     }
 
@@ -4060,8 +4101,13 @@ impl Checker {
         // (The variables of the block frames the check thrown away typed:
         // its types would mark their slots for release in the block that
         // is kept, #1858. A lazily checked body notes its own in a list of
-        // its own, which it consumes.)
+        // its own, which it consumes. The element reads and the statements
+        // noted as making a value nobody reads are cut the same way: a
+        // losing overload's check may call a method `foo!` where the kept
+        // one assigns, and the statement would be released as a call's.)
         self.frame_vars.truncate(mark.frame_vars);
+        self.elem_reads.truncate(mark.elem_reads);
+        self.temp_stmts.truncate(mark.temp_stmts);
         while self.table_journal.len() > mark.journal {
             match self.table_journal.pop().unwrap() {
                 TableUndo::Refused(id) => {
@@ -4129,6 +4175,41 @@ impl Checker {
                     } else {
                         self.out.block_kept_within_call.remove(&id);
                     }
+                }
+                TableUndo::SelfNew(site) => {
+                    if let Some(i) = self.self_news.iter().rposition(|s| *s == site) {
+                        self.self_news.remove(i);
+                    }
+                }
+                // (By value, as above: a lazily checked body's sites, whose
+                // journal entries `keep_lazy_body` cut, may follow it.)
+                TableUndo::AbstractReceiver(site) => {
+                    if let Some(i) = (self.abstract_receivers.iter()).rposition(|s| *s == site) {
+                        self.abstract_receivers.remove(i);
+                    }
+                }
+                TableUndo::AbstractTypeArg(site) => {
+                    if let Some(i) = (self.abstract_type_args.iter()).rposition(|s| *s == site) {
+                        self.abstract_type_args.remove(i);
+                    }
+                }
+                TableUndo::OpTarget(id, before) => {
+                    match before {
+                        Some(t) => self.out.op_targets.insert(id, t),
+                        None => self.out.op_targets.remove(&id),
+                    };
+                }
+                TableUndo::Destructure(id, before) => {
+                    match before {
+                        Some(n) => self.out.block_destructure.insert(id, n),
+                        None => self.out.block_destructure.remove(&id),
+                    };
+                }
+                TableUndo::ShareableProc(id) => {
+                    self.out.shareable_procs.remove(&id);
+                }
+                TableUndo::BangAssign(id) => {
+                    self.out.bang_assign.remove(&id);
                 }
                 TableUndo::ReceiverBlock(id, was) => {
                     if was {
@@ -7403,8 +7484,11 @@ impl Checker {
         Some((text, self.symbol_spans.get(id).copied()))
     }
 
-    /// #1344's refusal of a class-tested table: reported once the call's
-    /// check is kept, as `ambiguous_call`'s, never inside an overload search.
+    /// A refusal recorded with the check of node `id` (#1344's of a
+    /// class-tested table, #1955's of a member, #2008's of a procedure
+    /// given to a task): reported once the call's check is kept, as
+    /// `ambiguous_call`'s, never inside an overload search, where it would
+    /// make the method given the enclosing block fail to match.
     fn refuse_table(&mut self, id: NodeId, text: String, span: Span) {
         let d = Diagnostic::error(text, span);
         self.ambiguous
@@ -9919,10 +10003,17 @@ impl Checker {
     /// what `leave_late_closure` restores.
     /// Whether `m` runs its block in a task (`Task.spawn`, `Task::Scope#spawn`,
     /// `Task.blocking`): the block is checked as a task's.
+    ///
+    /// The natives only (#2008): the name and the owner are also those of
+    /// a `spawn` or `blocking` an extension of `Task` or `Task::Scope`
+    /// defines, which runs its block itself. Where such a method passes
+    /// the block on to the native one, that call is checked.
     fn runs_block_in_task(world: &World, m: &MethodInfo) -> bool {
-        (m.name == "spawn" && (m.owner == world.builtin.task || m.owner == world.builtin.scope))
-            || ((m.name == "blocking" || m.name == "__spawn_service")
-                && m.owner == world.builtin.task)
+        m.is_native
+            && ((m.name == "spawn"
+                && (m.owner == world.builtin.task || m.owner == world.builtin.scope))
+                || ((m.name == "blocking" || m.name == "__spawn_service")
+                    && m.owner == world.builtin.task))
     }
 
     /// Whether the code being checked is in a closure that may run later
@@ -14207,11 +14298,14 @@ impl Checker {
         };
         let current = self.resolve(&current);
         // (A block checked more than once: what any check saw.)
-        let seen = match self.out.op_targets.get(&expr.id).cloned() {
-            Some(old) if old != current => self.join(&old, &current),
+        let before = self.out.op_targets.get(&expr.id).cloned();
+        let seen = match &before {
+            Some(old) if *old != current => self.join(old, &current),
             _ => current.clone(),
         };
         self.out.op_targets.insert(expr.id, seen);
+        self.table_journal
+            .push(TableUndo::OpTarget(expr.id, before));
         // The built-in `||=`/`&&=` in a block checked once per type, where
         // another check may take a type's own operator: noted, as `a || b`
         // is (`note_logical`).
@@ -14834,8 +14928,9 @@ impl Checker {
             };
             if let Some(cid) = written {
                 if self.world.class(cid).is_abstract && self.world.method(method).singleton {
-                    self.abstract_receivers
-                        .push((method, cid, expr.span, self.env.file));
+                    let site = (method, cid, expr.span, self.env.file);
+                    self.abstract_receivers.push(site);
+                    self.table_journal.push(TableUndo::AbstractReceiver(site));
                 }
                 if let Some(msg) = self.module_call_refusal(cid, method) {
                     self.error(msg, expr.span);
@@ -14992,13 +15087,11 @@ impl Checker {
             let mut seen: Vec<TypeParamId> = vec![tp];
             while let Some(b) = todo.pop() {
                 match b {
-                    Type::Class(bound, _) => self.abstract_type_args.push((
-                        cid,
-                        *bound,
-                        info.name.clone(),
-                        e.span,
-                        self.env.file,
-                    )),
+                    Type::Class(bound, _) => {
+                        let site = (cid, *bound, info.name.clone(), e.span, self.env.file);
+                        self.abstract_type_args.push(site.clone());
+                        self.table_journal.push(TableUndo::AbstractTypeArg(site));
+                    }
                     Type::Param(u) if !seen.contains(u) => {
                         seen.push(*u);
                         if let Some(ui) = params.iter().find(|i| i.id == *u) {
@@ -16390,8 +16483,7 @@ impl Checker {
                             // that one, not the `static def`: recorded when
                             // it is generated, `StaticHost::generated_new`.)
                             if self.env.lifted_frame.is_none() {
-                                self.self_news
-                                    .push((cid, init, m, expr.span, self.env.file));
+                                self.note_self_new((cid, init, m, expr.span, self.env.file));
                             }
                             // In a class method, the instance is a `Self`
                             // (#1837); in a module's, always (no value is a
@@ -17142,7 +17234,9 @@ impl Checker {
         if vt.is_nothing() {
             return Some(Type::Nothing);
         }
-        self.out.bang_assign.insert(expr.id);
+        if self.out.bang_assign.insert(expr.id) {
+            self.table_journal.push(TableUndo::BangAssign(expr.id));
+        }
         // The store, as an assignment to the place would check it.
         match &place {
             LValue::Local { name, span } => {
@@ -18322,8 +18416,7 @@ impl Checker {
                 // (A lifted block's: recorded when its method is generated,
                 // `StaticHost::generated_new`.)
                 if !lifted {
-                    self.self_news
-                        .push((cid, init, m, expr.span, self.env.file));
+                    self.note_self_new((cid, init, m, expr.span, self.env.file));
                 }
             }
         }
@@ -23433,7 +23526,7 @@ impl Checker {
                         // captures nothing; a task's method copies its block
                         // itself), #706.
                         if sym_shareable && !Self::runs_block_in_task(&self.world, m) {
-                            self.out.shareable_procs.insert(e.id);
+                            self.note_shareable_proc(e.id);
                         }
                         self.note_static_call(e, mid);
                         for k in union_methods {
@@ -23488,20 +23581,22 @@ impl Checker {
                                 && matches!(self.resolve(&block_ty), Type::Proc(_, _, _, true, _))
                                 && self.coerce(&as_shareable, &block_ty)
                             {
-                                if report {
-                                    let wanted = self.name(&self.resolve(&as_shareable));
-                                    let callee = if m.owner == self.world.builtin.task {
-                                        format!("Task.{}", m.name)
-                                    } else {
-                                        format!("{}#{}", self.world.class(m.owner).name, m.name)
-                                    };
-                                    self.error(
-                                        format!(
-                                            "`{callee}` runs the block in a task: pass a `{wanted}`, whose captures are Shareable (declare it: `f: {wanted} = -> {{ ... }}`)"
-                                        ),
-                                        e.span,
-                                    );
-                                }
+                                // (Refused with the candidate's check,
+                                // however it was made, #2008: a candidate
+                                // kept from a search is not checked again.)
+                                let wanted = self.name(&self.resolve(&as_shareable));
+                                let callee = if m.owner == self.world.builtin.task {
+                                    format!("Task.{}", m.name)
+                                } else {
+                                    format!("{}#{}", self.world.class(m.owner).name, m.name)
+                                };
+                                self.refuse_table(
+                                    e.id,
+                                    format!(
+                                        "`{callee}` runs the block in a task: pass a `{wanted}`, whose captures are Shareable (declare it: `f: {wanted} = -> {{ ... }}`)"
+                                    ),
+                                    e.span,
+                                );
                                 self.out.block_pass.insert(expr.id, BlockPass::Proc);
                                 return Ok(ret);
                             }
@@ -23518,15 +23613,17 @@ impl Checker {
                             return Err(msg);
                         }
                         // Its result passes to the task that awaits it, as
-                        // a task block's does: Shareable.
-                        if Self::runs_block_in_task(&self.world, m) && report {
+                        // a task block's does: Shareable. (Refused with
+                        // the candidate's check, as above, #2008.)
+                        if Self::runs_block_in_task(&self.world, m) {
                             if let Type::Proc(_, _, pret, _, _) = self.resolve(&t) {
                                 let pret = self.resolve(&pret);
                                 if !pret.has_vars()
                                     && pret != Type::Void
                                     && !self.world.is_shareable(&pret)
                                 {
-                                    self.error(
+                                    self.refuse_table(
+                                        e.id,
                                         format!(
                                             "a procedure run in a task returns the non-shareable type {}, but its value passes to the task that awaits it",
                                             self.world.type_name(&pret)
@@ -24051,7 +24148,7 @@ impl Checker {
         };
         let shareable = *shareable0 && !is_task;
         if shareable {
-            self.out.shareable_procs.insert(call_id);
+            self.note_shareable_proc(call_id);
         }
         let lifted = std::mem::take(&mut self.env.next_block_lifted);
         let init = std::mem::take(&mut self.env.next_block_init) && lifted;
@@ -24339,7 +24436,9 @@ impl Checker {
                     } else {
                         param_types = ts;
                     }
-                    self.out.block_destructure.insert(call_id, declared.len());
+                    let before = self.out.block_destructure.insert(call_id, declared.len());
+                    self.table_journal
+                        .push(TableUndo::Destructure(call_id, before));
                 }
                 // An array is not spread (#1072): its length is not known,
                 // so how many parameters it fills is not either. (Each is
@@ -24535,6 +24634,12 @@ impl Checker {
         let frame = self.env.frames.pop().unwrap();
         self.env.in_rescue = saved_rescue;
         self.note_frame_vars(&frame);
+        // (The receiver the block runs on, as a variable of its frame: a
+        // block lowered in place holds it to its end, #1978.)
+        if let (Some(r), SelfOwner::Block(_)) = (recv, frame.owner) {
+            self.frame_vars
+                .push((frame.owner, RECEIVER_SLOT, (**r).clone()));
+        }
         let breaks = self.env.blocks.pop().unwrap().breaks;
         if let Some((first, rest)) = breaks.split_first() {
             let t = rest.iter().fold(first.clone(), |a, b| self.join(&a, b));
@@ -25433,7 +25538,7 @@ impl Checker {
         // copies what it captures, which must be Shareable.
         let saved_task_frame = (self.env.task_frame, self.env.task_shareable_proc);
         if shareable {
-            self.out.shareable_procs.insert(id);
+            self.note_shareable_proc(id);
             self.env.task_frame = Some(self.env.frames.len() - 1);
             self.env.task_shareable_proc = true;
             self.enter_task_proc(id);

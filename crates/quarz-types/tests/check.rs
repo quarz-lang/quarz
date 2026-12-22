@@ -8162,6 +8162,121 @@ fn a_procedure_run_in_a_task_must_be_shareable() {
             "a procedure run in a task returns the non-shareable type Box",
         );
     }
+    // #2008: the same when the call has another overload, wherever the
+    // task-running method is among them (an extension's own method comes
+    // before it, an included module's after): the procedure fits that
+    // overload and is refused, and no other overload takes the call. (A
+    // class method cannot be given a later overload: an extension has no
+    // `extend`.)
+    let direct = |class: &str, def: &str| {
+        format!("extension {class}\n  def {def}(x: Int) -> Int = x\nend\n")
+    };
+    let through = "module Sp\n  def spawn(x: Int) -> Int = x\nend\nextension Task::Scope\n  include Sp\nend\n";
+    for (other, call, name) in [
+        (
+            direct("Task::Scope", "spawn"),
+            "Task.scope { |s| s.spawn(&f).await }",
+            "Task::Scope#spawn",
+        ),
+        (
+            through.to_string(),
+            "Task.scope { |s| s.spawn(&f).await }",
+            "Task::Scope#spawn",
+        ),
+        (
+            direct("Task[T]", "self.spawn"),
+            "Task.spawn(&f).await",
+            "Task.spawn",
+        ),
+        (
+            direct("Task[T]", "self.blocking"),
+            "Task.blocking(&f)",
+            "Task.blocking",
+        ),
+    ] {
+        let errors = diagnostics(&format!("{other}{counter}f = -> {{ c.bump }}\np {call}\n"));
+        assert_eq!(errors.len(), 1, "{other}{call}: {errors:?}");
+        assert!(
+            errors[0].contains(&format!(
+                "`{name}` runs the block in a task: pass a `shareable () -> Int`"
+            )),
+            "{other}{call}: {errors:?}"
+        );
+        let errors = diagnostics(&format!("{other}class Box\n  var @n: Int = 0\nend\nf: shareable () -> Box = -> {{ Box.new }}\np {call}\n"));
+        assert_eq!(errors.len(), 1, "{other}{call}: {errors:?}");
+        assert!(
+            errors[0].contains("a procedure run in a task returns the non-shareable type Box"),
+            "{other}{call}: {errors:?}"
+        );
+        ok(&format!(
+            "{other}n = 1\nf: shareable () -> Int = -> {{ n + 1 }}\np {call}\n"
+        ));
+        // (The other overload still takes its own calls.)
+        ok(&format!(
+            "{other}p {}\n",
+            call.replace("&f", "1").replace(".await", "")
+        ));
+        // A literal block there is checked as a task's, as it was.
+        err(
+            &format!(
+                "{other}{counter}p {}\n",
+                call.replace("(&f)", " { c.bump }")
+            ),
+            "no overload of",
+        );
+    }
+    // An extension's own `spawn` or `blocking` on `Task` or `Task::Scope`
+    // runs its block itself: no task, so neither refusal, for `&f` and for
+    // a literal block. (The fixture `task_named_extension_methods_2008`
+    // runs them.)
+    let boxc =
+        "class Box\n  var @n: Int = 0\n  def bump -> Int\n    @n += 1\n  end\nend\nbx = Box.new\n";
+    for (ext, call) in [
+        ("extension Task::Scope\n  def spawn(x: Int, &b: () -> Box) -> Int = b.call.bump + x\nend\n", "Task.scope { |s| s.spawn(1, BLOCK) }"),
+        ("extension Task[T]\n  def self.spawn(x: Int, &b: () -> Box) -> Int = b.call.bump + x\nend\n", "Task.spawn(1, BLOCK)"),
+        ("extension Task[T]\n  def self.blocking(x: Int, &b: () -> Box) -> Int = b.call.bump + x\nend\n", "Task.blocking(1, BLOCK)"),
+    ] {
+        ok(&format!("{ext}{boxc}f = -> {{ bx }}\np {}\n", call.replace("BLOCK", "&f")));
+        ok(&format!("{ext}{boxc}p {}\n", call.replace(", BLOCK)", ") { bx }")));
+    }
+    // One that passes its block on to the native method is refused there.
+    err(
+        &format!("extension Task::Scope\n  def spawn(x: Int, &b: () -> Int) -> Int\n    t = spawn(&b)\n    t.await + x\n  end\nend\n{counter}f = -> {{ c.bump }}\nTask.scope {{ |s| s.spawn(1, &f) }}\n"),
+        "`Task::Scope#spawn` runs the block in a task: pass a `shareable () -> Int`",
+    );
+    // (The methods `runs_block_in_task` names are natives, the rows above
+    // for three of them; the fourth is the library's own.)
+    assert!(PRELUDE_SOURCE.contains("native def self.__spawn_service["));
+    // A refusal inside a block does not make the enclosing call's overload
+    // unfit (decided 2026-12-22, #2008): the overload whose block gets a
+    // procedure that is not `shareable` fits `go(1)`, and the call in the
+    // block is refused; with no argument to tell the overloads apart, the
+    // call is ambiguous.
+    let go = "class C\n  def initialize; end\n  def go(a: Int, &b: (() -> Int) -> Int) -> Int = b.call(-> { 1 })\n  def go(a: Float, &b: (shareable () -> Int) -> Int) -> Int = b.call(-> { 2 })\nend\n";
+    let errors = diagnostics(&format!("{go}p C.new.go(1) {{ |x| Task.blocking(&x) }}\n"));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0]
+            .contains("`Task.blocking` runs the block in a task: pass a `shareable () -> Int`"),
+        "{errors:?}"
+    );
+    ok(&format!(
+        "{go}p C.new.go(1.5) {{ |x| Task.blocking(&x) }}\n"
+    ));
+    // (With the refusal of the first declared overload's check, which is
+    // the one kept: its block would give a `Box` out of the task.)
+    let errors = diagnostics(
+        "class Box\n  def initialize; end\nend\nclass C\n  def initialize; end\n  def go(&b: (shareable () -> Box) -> Box) -> Int = 1\n  def go(&b: (shareable () -> Int) -> Int) -> Int = 2\nend\np C.new.go { |x| Task.blocking(&x) }\n",
+    );
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert!(
+        errors[0].contains("the call of `go` is ambiguous"),
+        "{errors:?}"
+    );
+    assert!(
+        errors[1].contains("a procedure run in a task returns the non-shareable type Box"),
+        "{errors:?}"
+    );
     // `Task.timeout` runs its block while the caller waits, on its
     // worker: no Shareable captures, as for a literal there.
     ok(&format!(
@@ -8480,6 +8595,154 @@ fn which_literal_blocks_are_kept_within_their_call() {
         ("Task.spawn", false),
     ] {
         assert_eq!(kept.contains(&body_at(stmt)), expected, "{stmt}: {kept:?}");
+    }
+}
+
+/// The records a block's or an argument's check leaves in the tables the
+/// lowering reads, for `a_losing_overloads_check_leaves_no_record`.
+fn trial_records(src: &str) -> String {
+    let prelude = parse(PRELUDE_SOURCE);
+    let base = unit_base(0);
+    let parsed = parse_with_bases(src, base, base);
+    let (checked, diags) = check(&prelude.program, &parsed.program);
+    let errors: Vec<_> = diags.iter().filter(|(_, d)| d.is_error()).collect();
+    assert!(errors.is_empty(), "errors for {src:?}: {errors:?}");
+    let out = checked.expect("checked").output;
+    fn sorted<T: std::fmt::Debug>(items: impl Iterator<Item = T>) -> Vec<String> {
+        let mut v: Vec<String> = items.map(|x| format!("{x:?}")).collect();
+        v.sort();
+        v
+    }
+    format!(
+        "bang_assign {:?}\nblock_destructure {:?}\nshareable_procs {:?}\nplain_reads {:?}\nreleased_stmts {:?}\nop_targets {:?}",
+        sorted(out.bang_assign.iter()),
+        sorted(out.block_destructure.iter()),
+        sorted(out.shareable_procs.iter()),
+        sorted(out.plain_reads.iter()),
+        sorted(out.released_stmts.iter()),
+        sorted(out.op_targets.iter()),
+    )
+}
+
+/// #2005: a call checked with an overload that loses records what it
+/// records with that overload out of the way. The loser takes the same
+/// first argument as the winner, so that it is tried wherever it is
+/// declared, and fails in its block or on a later argument; "out of the
+/// way" is the same program with its first parameter a class the argument
+/// is not (the same nodes).
+#[test]
+fn a_losing_overloads_check_leaves_no_record() {
+    let pre = "class Zz\nend\nclass Res\n  @n: Int\n  def initialize(@n: Int); end\n  def nn -> Int = @n\n  def deinitialize\n    print \"\"\n  end\nend\ndata Own(r: Res)\n  def add(k: Int) -> Own = Own.new(Res.new(@r.nn + k))\nend\nclass Acc\n  def initialize; end\n  def +(k: Int) -> Acc = self\nend\nclass Bang\n  var @n: Int = 0\n  def initialize; end\n  def add!(k: Int) -> Bang\n    @n += k\n    self\n  end\nend\n";
+    // (The record, the winner, the loser, the call.)
+    let cases = [
+        // `x.add!(5)` assigns on an `Own` and calls on a `Bang`.
+        (
+            "bang_assign",
+            "def go(a: Int, &blk: (Bang) -> Object) -> Int = 1",
+            "def go(a: LOSER, b: Int = 0, &blk: (Own) -> String) -> Int = 2",
+            "H.new.go(1) { |x| x.add!(5); 1 }",
+        ),
+        // The statement makes a value nobody reads as a call only.
+        (
+            "temp_stmts",
+            "def go(a: Int, &blk: (Own) -> Object) -> Int = 1",
+            "def go(a: LOSER, b: Int = 0, &blk: (Bang) -> String) -> Int = 2",
+            "H.new.go(1) { |x| x.add!(5); 1 }",
+        ),
+        (
+            "block_destructure",
+            "def go(a: Int, &blk: (Int, Int) -> Object) -> Int = 1",
+            "def go(a: LOSER, b: Int = 0, &blk: ([Int, Int]) -> String) -> Int = 2",
+            "H.new.go(1) { |k, v| k + v }",
+        ),
+        (
+            "shareable_procs",
+            "def go(a: Int, f: () -> Int, b: Int) -> Int = 1",
+            "def go(a: LOSER, f: shareable () -> Int, b: String) -> Int = 2",
+            "m = 1\nH.new.go(1, -> { m }, 2)",
+        ),
+        // The read of `x` in `x += 1` is plain where the release of its
+        // value is not observed: an `Int`'s, not an `Acc`'s.
+        (
+            "elem_reads",
+            "def go(a: Int, &blk: (Int) -> Object) -> Int = 1",
+            "def go(a: LOSER, b: Int = 0, &blk: (Acc) -> String) -> Int = 2",
+            "H.new.go(1) { |x| x += 1; 1 }",
+        ),
+        (
+            "op_targets",
+            "def go(a: Int, &blk: (Int) -> Object) -> Int = 1",
+            "def go(a: LOSER, b: Int = 0, &blk: (Float) -> String) -> Int = 2",
+            "H.new.go(1) { |x| x += 1; x }",
+        ),
+    ];
+    for (record, winner, loser, call) in cases {
+        for loser_first in [true, false] {
+            let program = |first_param: &str| {
+                let loser = loser.replace("LOSER", first_param);
+                let (a, b) = if loser_first {
+                    (loser.as_str(), winner)
+                } else {
+                    (winner, loser.as_str())
+                };
+                format!("{pre}class H\n  def initialize; end\n  {a}\n  {b}\nend\n{call}\n")
+            };
+            assert_eq!(
+                trial_records(&program("Int")),
+                trial_records(&program("Zz")),
+                "{record}, the loser declared {}",
+                if loser_first { "first" } else { "last" }
+            );
+        }
+    }
+    // A refusal recorded with a candidate's check (#2008's, of a procedure
+    // that is not `shareable` given to a task) goes with the trial: the
+    // losing overload's block gets such a procedure, the winner's a
+    // `shareable` one.
+    for (first, second) in [
+        (
+            "def go(a: Int, b: Int = 0, &blk: (() -> Int) -> String) -> Int = 2",
+            "def go(a: Int, &blk: (shareable () -> Int) -> Object) -> Int = 1",
+        ),
+        (
+            "def go(a: Int, &blk: (shareable () -> Int) -> Object) -> Int = 1",
+            "def go(a: Int, b: Int = 0, &blk: (() -> Int) -> String) -> Int = 2",
+        ),
+    ] {
+        ok(&format!("class H\n  def initialize; end\n  {first}\n  {second}\nend\np H.new.go(1) {{ |x| Task.blocking(&x) }}\n"));
+    }
+    // (Alone, the losing overload's block is refused for it.)
+    err(
+        "class H\n  def initialize; end\n  def go(a: Int, b: Int = 0, &blk: (() -> Int) -> Object) -> Int = 2\nend\np H.new.go(1) { |x| Task.blocking(&x) }\n",
+        "`Task.blocking` runs the block in a task: pass a `shareable () -> Int`",
+    );
+    // The refusals of an abstract class as a class method's receiver and
+    // as a `Type[T]` argument are the kept check's alone.
+    let abstract_j = "abstract class J\n  def initialize; end\n  def self.run(a: Int) -> J = new\n  def self.run(a: String) -> Int = 1\n  def self.mk -> J = new\nend\nclass A1\n  def initialize; end\n  def bb[T <: J](t: Type[T]) -> Int\n    t.mk\n    1\n  end\nend\nclass A2\n  def initialize; end\n  def bb(t: Object) -> Int = 2\nend\n";
+    for (winner, loser, call) in [
+        (
+            "def go(a: Int, &blk: (String) -> Object) -> Int = 1",
+            "def go(a: Int, b: Int = 0, &blk: (Int) -> String) -> Int = 2",
+            "p H.new.go(1) { |x| J.run(x) }",
+        ),
+        (
+            "def go(a: Int, &blk: (A2) -> Object) -> Int = 1",
+            "def go(a: Int, b: Int = 0, &blk: (A1) -> String) -> Int = 2",
+            "p H.new.go(1) { |x| x.bb(J) }",
+        ),
+    ] {
+        ok(&format!(
+            "{abstract_j}class H\n  def initialize; end\n  {winner}\n  {loser}\nend\n{call}\n"
+        ));
+        ok(&format!(
+            "{abstract_j}class H\n  def initialize; end\n  {loser}\n  {winner}\nend\n{call}\n"
+        ));
+        // (Alone, the losing overload's block is refused.)
+        assert!(!diagnostics(&format!(
+            "{abstract_j}class H\n  def initialize; end\n  {}\nend\n{call}\n",
+            loser.replace("-> String)", "-> Object)")
+        ))
+        .is_empty());
     }
 }
 
