@@ -413,9 +413,10 @@ impl<'a> FnBuilder<'a> {
     /// since, that write released it (`regshare` keeps the clear of every
     /// number that may hold a counted value and is not live here).
     ///
-    /// A variable of the scopes around the region may have got its
-    /// register inside the call (`(xs = f).each { .. }`): the handler may
-    /// read it, so it is left alone.
+    /// A variable of a scope around the call may have got its register
+    /// inside it (`(xs = f).each { .. }`), and is left alone: the handler
+    /// may read one of the scopes around the region, and one of a pass
+    /// that ends later is released with that pass, not before.
     fn release_passes(&mut self, passes: &[Pass]) {
         let vars: Vec<Reg> = self
             .slot_regs
@@ -423,10 +424,12 @@ impl<'a> FnBuilder<'a> {
             .chain(self.inline.iter().flat_map(|l| l.slot_regs.values()))
             .copied()
             .collect();
-        for pass in passes {
+        for (i, pass) in passes.iter().enumerate() {
             self.release_cleared(&pass.lexical);
-            self.clear_but(pass.regs_from, pass.to, &vars);
-            self.clear_but(pass.call_from, pass.regs_from, &vars);
+            let mut keep = vars.clone();
+            keep.extend(passes[i + 1..].iter().flat_map(|p| &p.lexical));
+            self.clear_but(pass.regs_from, pass.to, &keep);
+            self.clear_but(pass.call_from, pass.regs_from, &keep);
         }
     }
 

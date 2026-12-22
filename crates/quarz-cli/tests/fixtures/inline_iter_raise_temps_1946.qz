@@ -674,6 +674,178 @@ def exec_arg_ensure_call(y: Y) -> Void
   puts "  end"
 end
 
+# A variable of the outer pass whose register is first made inside an
+# inner call (in its receiver, in an argument) that has ended, or that the
+# exception leaves: it goes with the outer pass, after the inner one's.
+def later_receiver_rescue(y: Y) -> Void
+  begin
+    [1].each do |i|
+      (v = [mk("outer variable")]).each { |x| puts "  first" }
+      [1].each { |j| w = mk("inner variable"); boom(j) }
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def later_receiver_ensure(y: Y) -> Void
+  begin
+    [1].each do |i|
+      (v = [mk("outer variable")]).each { |x| puts "  first" }
+      [1].each { |j| w = mk("inner variable"); boom(j) }
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def later_receiver_rescue_call(y: Y) -> Void
+  begin
+    y.ints do |i|
+      y.each_res((v = [mk("outer variable")])) { |x| puts "  first" }
+      y.ints { |j| w = mk("inner variable"); boom(j) }
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def later_receiver_ensure_call(y: Y) -> Void
+  begin
+    y.ints do |i|
+      y.each_res((v = [mk("outer variable")])) { |x| puts "  first" }
+      y.ints { |j| w = mk("inner variable"); boom(j) }
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def later_argument_rescue(y: Y) -> Void
+  begin
+    [1].each do |i|
+      7.instance_exec((v = mk("outer variable"))) { |x| puts "  first" }
+      [1].each { |j| w = mk("inner variable"); boom(j) }
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def later_argument_ensure(y: Y) -> Void
+  begin
+    [1].each do |i|
+      7.instance_exec((v = mk("outer variable"))) { |x| puts "  first" }
+      [1].each { |j| w = mk("inner variable"); boom(j) }
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def later_argument_rescue_call(y: Y) -> Void
+  begin
+    y.ints do |i|
+      y.on((v = mk("outer variable"))) { |x| puts "  first" }
+      y.ints { |j| w = mk("inner variable"); boom(j) }
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def later_argument_ensure_call(y: Y) -> Void
+  begin
+    y.ints do |i|
+      y.on((v = mk("outer variable"))) { |x| puts "  first" }
+      y.ints { |j| w = mk("inner variable"); boom(j) }
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def same_receiver_rescue(y: Y) -> Void
+  begin
+    [1].each do |i|
+      (v = [mk("outer variable")]).each { |x| w = mk("inner variable"); boom(1) }
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def same_receiver_ensure(y: Y) -> Void
+  begin
+    [1].each do |i|
+      (v = [mk("outer variable")]).each { |x| w = mk("inner variable"); boom(1) }
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def same_receiver_rescue_call(y: Y) -> Void
+  begin
+    y.ints do |i|
+      y.each_res((v = [mk("outer variable")])) { |x| w = mk("inner variable"); boom(1) }
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def same_receiver_ensure_call(y: Y) -> Void
+  begin
+    y.ints do |i|
+      y.each_res((v = [mk("outer variable")])) { |x| w = mk("inner variable"); boom(1) }
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def same_argument_rescue(y: Y) -> Void
+  begin
+    [1].each do |i|
+      7.instance_exec((v = mk("outer variable"))) { |x| w = mk("inner variable"); boom(1) }
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def same_argument_ensure(y: Y) -> Void
+  begin
+    [1].each do |i|
+      7.instance_exec((v = mk("outer variable"))) { |x| w = mk("inner variable"); boom(1) }
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def same_argument_rescue_call(y: Y) -> Void
+  begin
+    y.ints do |i|
+      y.on((v = mk("outer variable"))) { |x| w = mk("inner variable"); boom(1) }
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def same_argument_ensure_call(y: Y) -> Void
+  begin
+    y.ints do |i|
+      y.on((v = mk("outer variable"))) { |x| w = mk("inner variable"); boom(1) }
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+
 # What the handler may still read is left alone: a variable assigned in
 # the receiver, in an argument, or from a loop that ended.
 def kept_receiver -> Void
@@ -929,6 +1101,62 @@ end
 puts "exec arg (call), ensure"
 begin
   exec_arg_ensure_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "later receiver, rescue"; later_receiver_rescue(y)
+puts "later receiver (call), rescue"; later_receiver_rescue_call(y)
+puts "later receiver, ensure"
+begin
+  later_receiver_ensure(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "later receiver (call), ensure"
+begin
+  later_receiver_ensure_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "later argument, rescue"; later_argument_rescue(y)
+puts "later argument (call), rescue"; later_argument_rescue_call(y)
+puts "later argument, ensure"
+begin
+  later_argument_ensure(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "later argument (call), ensure"
+begin
+  later_argument_ensure_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "same receiver, rescue"; same_receiver_rescue(y)
+puts "same receiver (call), rescue"; same_receiver_rescue_call(y)
+puts "same receiver, ensure"
+begin
+  same_receiver_ensure(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "same receiver (call), ensure"
+begin
+  same_receiver_ensure_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "same argument, rescue"; same_argument_rescue(y)
+puts "same argument (call), rescue"; same_argument_rescue_call(y)
+puts "same argument, ensure"
+begin
+  same_argument_ensure(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "same argument (call), ensure"
+begin
+  same_argument_ensure_call(y)
 rescue ArgumentError
   puts "  rescued outside"
 end

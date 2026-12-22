@@ -298,6 +298,94 @@ exec arg (call), ensure
   deinit exec argument
   ensure
   rescued outside
+later receiver, rescue
+  first
+  deinit inner variable
+  deinit outer variable
+  rescued
+  end
+later receiver (call), rescue
+  first
+  deinit inner variable
+  deinit outer variable
+  rescued
+  end
+later receiver, ensure
+  first
+  deinit inner variable
+  deinit outer variable
+  ensure
+  rescued outside
+later receiver (call), ensure
+  first
+  deinit inner variable
+  deinit outer variable
+  ensure
+  rescued outside
+later argument, rescue
+  first
+  deinit inner variable
+  deinit outer variable
+  rescued
+  end
+later argument (call), rescue
+  first
+  deinit inner variable
+  deinit outer variable
+  rescued
+  end
+later argument, ensure
+  first
+  deinit inner variable
+  deinit outer variable
+  ensure
+  rescued outside
+later argument (call), ensure
+  first
+  deinit inner variable
+  deinit outer variable
+  ensure
+  rescued outside
+same receiver, rescue
+  deinit inner variable
+  deinit outer variable
+  rescued
+  end
+same receiver (call), rescue
+  deinit inner variable
+  deinit outer variable
+  rescued
+  end
+same receiver, ensure
+  deinit inner variable
+  deinit outer variable
+  ensure
+  rescued outside
+same receiver (call), ensure
+  deinit inner variable
+  deinit outer variable
+  ensure
+  rescued outside
+same argument, rescue
+  deinit inner variable
+  deinit outer variable
+  rescued
+  end
+same argument (call), rescue
+  deinit inner variable
+  deinit outer variable
+  rescued
+  end
+same argument, ensure
+  deinit inner variable
+  deinit outer variable
+  ensure
+  rescued outside
+same argument (call), ensure
+  deinit inner variable
+  deinit outer variable
+  ensure
+  rescued outside
 kept receiver
   rescued kept receiver
   end
