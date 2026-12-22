@@ -2008,10 +2008,10 @@ impl Interp {
         }
     }
 
-    /// Evaluate REPL input: run the function `fid` in the persistent REPL
-    /// frame as the top level of unit `file`. Returns the value of the
-    /// last statement, or `None` after an uncaught exception (which is
-    /// reported) or exit.
+    /// Run the function `fid`, the top level of unit `file` (a file a REPL
+    /// input requires), as a root task. Returns the value of the last
+    /// statement, `None` after an uncaught exception (which is reported),
+    /// or the status of an exit.
     pub fn run_repl(
         self: &std::rc::Rc<Interp>,
         file: u32,
@@ -2025,8 +2025,9 @@ impl Interp {
         }))
     }
 
-    /// `run_repl`, giving the value as the prompt shows it: its `inspect`,
-    /// or `?` when that raises. The `inspect` is code of the program (it
+    /// `run_repl` for an input itself (`fid` runs in the persistent REPL
+    /// frame), giving the value as the prompt shows it: its `inspect`, or
+    /// `?` when that raises. The `inspect` is code of the program (it
     /// may read a constant first, wait, or spawn a task), so it runs as
     /// the last step of the input's own task (#1981); an `exit` in it
     /// ends the session, as one in the input does. The value itself stays
@@ -2057,7 +2058,8 @@ impl Interp {
         Ok(value.map(|_| shown.take()))
     }
 
-    /// Run `run_body` as the root task of a REPL input (`run_repl`).
+    /// Run `run_body` as a root task of the session (`run_repl`,
+    /// `run_repl_shown`).
     fn run_repl_task(
         self: &std::rc::Rc<Interp>,
         run_body: Box<dyn FnOnce() -> TaskExit>,

@@ -1669,6 +1669,32 @@ fn a_results_inspect_that_raises_or_exits() {
         "T.new",
     ]);
     assert_eq!(out, ["", "exit 3"]);
+    // An `exit` of another task, delivered while the `inspect` waits.
+    let (out, _) = values(&[
+        "class T; override def inspect -> String; Task.spawn { exit 5 }; Channel[String].new.receive; end; end",
+        "T.new",
+    ]);
+    assert_eq!(out, ["", "exit 5"]);
+    // One nothing wakes is a deadlock, as in an input.
+    let (out, _) = values(&[
+        "class T; override def inspect -> String = Channel[String].new.receive; end",
+        "T.new",
+    ]);
+    assert_eq!(out, ["", "exit 1"]);
+}
+
+/// A value nested too deeply to show raises in its `inspect` (#437), on
+/// the task's stack, whose end is watched: it shows `?`, where the
+/// prompt's own stack overflowed and the process aborted.
+#[test]
+fn a_result_nested_too_deeply_shows_a_question_mark() {
+    let (out, _) = values(&[
+        "a: Array[Object] = []",
+        "100000.times { a = [a] }; nil",
+        "a",
+        "1 + 1",
+    ]);
+    assert_eq!(out, ["=> []", "=> nil", "=> ?", "=> 2"]);
 }
 
 /// The value shown is released after its input has ended: its
