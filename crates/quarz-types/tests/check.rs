@@ -18064,8 +18064,8 @@ fn bang_sugar_only_on_immutable_receivers() {
         );
     }
     // (An assignment for every type, or a call for every type: one
-    // meaning. Two calls in two blocks are two nodes. A method that takes
-    // the value tells the types apart.)
+    // meaning. Two calls in two blocks are two nodes. A type test in the
+    // block, or a method that takes the value, tells the types apart.)
     ok(&format!(
         "{pre}def f(u: Array[D] | Array[E]) -> Void\n  u.each {{ |v| v.up!; p v.x }}\nend\n"
     ));
