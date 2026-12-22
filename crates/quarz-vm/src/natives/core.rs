@@ -1,6 +1,6 @@
 //! Object, Nil, Bool, Class, Kernel, Comparable and Exception.
 
-use crate::rc::Rc;
+use crate::rc::{BytesBuf, Rc};
 use std::hash::Hasher;
 
 use crate::interp::{Args, EvalResult, Flow, Interp, NativeFn};
@@ -453,9 +453,9 @@ fn obj_dup(interp: &Interp, recv: &Value, _: Args) -> EvalResult {
         Value::StringBuilder(s) => {
             Value::StringBuilder(Rc::new(std::cell::RefCell::new(s.borrow().clone())))
         }
-        Value::BytesBuilder(b) => {
-            Value::BytesBuilder(Rc::new(std::cell::RefCell::new(b.borrow().clone())))
-        }
+        Value::BytesBuilder(b) => Value::BytesBuilder(Rc::new(std::cell::RefCell::new(
+            BytesBuf::from(&**b.borrow()),
+        ))),
         Value::Object(o) => Value::Object(Object::new(o.class, o.fields())),
         other => other.clone(),
     })

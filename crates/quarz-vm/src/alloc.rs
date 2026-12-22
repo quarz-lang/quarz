@@ -147,6 +147,52 @@ fn small(size: usize) -> bool {
     size < LARGE
 }
 
+/// Whether a block of `size` bytes at `ptr` is on the side its size says
+/// (debug builds): mimalloc's under `LARGE`, not mimalloc's from there on.
+/// A block freed with a size on the other side goes to the wrong
+/// allocator, which mimalloc need not notice.
+#[inline(always)]
+fn check_side(ptr: *mut u8, size: usize) {
+    if cfg!(debug_assertions) {
+        // SAFETY: only compares the address with mimalloc's areas.
+        let ours = unsafe { libmimalloc_sys::mi_is_in_heap_region(ptr.cast()) };
+        assert_eq!(ours, small(size), "a block of {size} bytes (#1985)");
+    }
+}
+
+/// Give back what a block of `layout` has past `new_size` bytes, which
+/// are kept (a builder's `drain`, #1985); null when there is no memory
+/// (the block is then as it was).
+///
+/// mimalloc's `realloc` keeps the block while the new size is at least
+/// half of it, so a value that lives long would keep up to as much again
+/// as it uses. A small block with more than an eighth of its new size to
+/// spare is therefore copied into one of its size, which copies less than
+/// `LARGE`. Between large blocks it is the system's `realloc`, which
+/// moves nothing on Linux (glibc); elsewhere that is the platform's.
+///
+/// # Safety
+/// As `realloc`'s, with `new_size` at most the layout's size.
+pub unsafe fn shrink(ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+    debug_assert!(new_size <= layout.size());
+    let copy = choice() != SYSTEM
+        && small(layout.size())
+        && !in_arena(ptr)
+        && layout.size() - new_size > new_size / 8;
+    // SAFETY: as the caller promises.
+    unsafe {
+        if !copy {
+            return GLOBAL.realloc(ptr, layout, new_size);
+        }
+        let new = GLOBAL.alloc(Layout::from_size_align_unchecked(new_size, layout.align()));
+        if !new.is_null() {
+            std::ptr::copy_nonoverlapping(ptr, new, new_size);
+            GLOBAL.dealloc(ptr, layout);
+        }
+        new
+    }
+}
+
 /// The allocator in use, for diagnostics.
 pub fn name() -> &'static str {
     match choice() {
@@ -214,7 +260,11 @@ unsafe impl GlobalAlloc for Allocator {
         if in_arena(ptr) {
             return;
         }
-        if choice() != SYSTEM && small(layout.size()) {
+        let system = choice() == SYSTEM;
+        if !system {
+            check_side(ptr, layout.size());
+        }
+        if !system && small(layout.size()) {
             unsafe { mimalloc::MiMalloc.dealloc(ptr, layout) }
         } else {
             unsafe { System.dealloc(ptr, layout) }
@@ -238,6 +288,7 @@ unsafe impl GlobalAlloc for Allocator {
         if choice() == SYSTEM {
             return unsafe { System.realloc(ptr, layout, new_size) };
         }
+        check_side(ptr, layout.size());
         match (small(layout.size()), small(new_size)) {
             (true, true) => unsafe { mimalloc::MiMalloc.realloc(ptr, layout, new_size) },
             (false, false) => unsafe { System.realloc(ptr, layout, new_size) },

@@ -7,7 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use crate::ptr64::Ptr64;
-use crate::rc::Rc;
+use crate::rc::{Rc, TextSink};
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::{smallvec, SmallVec};
 use std::rc::Weak;
@@ -4986,16 +4986,16 @@ impl Interp {
 
     /// Append `v`'s `to_s` to `buf` (numbers and strings without a
     /// temporary).
-    pub fn append_to_s(&self, buf: &mut String, v: &Value) -> Result<(), Flow> {
+    pub fn append_to_s(&self, buf: &mut impl TextSink, v: &Value) -> Result<(), Flow> {
         match v {
-            Value::Str(s) => buf.push_str(s),
-            Value::Short(s) => buf.push_str(s.as_str()),
+            Value::Str(s) => buf.push_rc(s),
+            Value::Short(s) => buf.push_short(s),
             Value::Int(i) => {
                 let mut digits = [0u8; 20];
-                buf.push_str(crate::value::format_int(&mut digits, *i));
+                buf.push_ascii(crate::value::format_int(&mut digits, *i));
             }
             Value::Nil => {}
-            Value::Bool(b) => buf.push_str(if *b { "true" } else { "false" }),
+            Value::Bool(b) => buf.push_ascii(if *b { "true" } else { "false" }),
             _ => buf.push_str(&self.to_s(v)?),
         }
         Ok(())
@@ -5232,7 +5232,7 @@ impl Interp {
                 if inspect {
                     inspect_str(&s.borrow())
                 } else {
-                    s.borrow().clone()
+                    s.borrow().to_string()
                 }
             }
             Value::Channel(c) => format!("#<Channel capacity={}>", c.capacity),

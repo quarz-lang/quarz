@@ -82,7 +82,7 @@ str = String.build { |b| b << "x" * 3; b << "y" }
 ```
 
 - Builders have almost the same API as Ruby's mutable `Array`/`Hash`/`String` (`<<`, `[]=`, `push`, `pop`, `sort!`, `map!`, `delete`, `clear`, `concat`…). Destructive methods return `self`. Their `!` methods are the destructive ones, seen by every alias of the builder; `!` on an immutable value rebinds the variable instead.
-- `drain` extracts the immutable value in O(1) on every builder (`Bytes::Builder` and `Set::Builder` included): it hands the contents over and leaves the builder empty, ready to be filled again. The conversions (`to_a`, `to_h`, `to_s`, `to_set`, `to_bytes`) and `snapshot` copy (O(n)) and leave the builder as it was, as a conversion does on any other type (#1571): a function written for an `Enumerable` or an `Object` does not empty the builder it is given.
+- `drain` extracts the immutable value in O(1) on every builder (`Bytes::Builder` and `Set::Builder` included): it hands the contents over and leaves the builder empty, ready to be filled again. Two limits: a `String::Builder` or `Bytes::Builder` may copy contents of less than 32 KiB, so that the value keeps no spare room (for larger ones the spare room is given back by the platform's allocator, which moves nothing with glibc); and an `Array::Builder` whose elements are all `Int`, all `Float` or all objects converts them to the array's own form, in O(n) (#1990). The conversions (`to_a`, `to_h`, `to_s`, `to_set`, `to_bytes`) and `snapshot` copy (O(n)) and leave the builder as it was, as a conversion does on any other type (#1571): a function written for an `Enumerable` or an `Object` does not empty the builder it is given.
 - Builders are **not Shareable**. Sending one over a channel, capturing one in a `Task.spawn` block, putting one in an `Atom` or making one a constant are compile errors, and a class with a Builder field is not Shareable.
 - In the `Array.build { }` form, the compiler can guarantee that the Builder does not escape the block, and can optimize the allocation.
 
@@ -194,7 +194,7 @@ class Audited < Account
 end
 ```
 
-To pass a mutable object to another task, convert it to an immutable value. A Builder's `to_a` is O(1).
+To pass a mutable object to another task, convert it to an immutable value. A Builder's `drain` hands its contents over (§3).
 
 **Three notions, decided in three places.**
 

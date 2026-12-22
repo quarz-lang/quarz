@@ -3,7 +3,7 @@
 //! semantics through `exec_inst`.
 
 use crate::ptr64::Ptr64;
-use crate::rc::Rc;
+use crate::rc::{Rc, TextSink};
 use std::cell::{Cell, RefCell};
 
 use quarz_ir::*;
@@ -1200,7 +1200,7 @@ impl Interp {
             for p in parts {
                 match p {
                     StrPiece::Lit(idx) => buf.push_str(self.str_const(f, idx)),
-                    StrPiece::Val(r) => self.append_to_s(&mut buf, &regs[r as usize])?,
+                    StrPiece::Val(r) => self.append_to_s(&mut *buf, &regs[r as usize])?,
                 }
             }
             return Ok(());

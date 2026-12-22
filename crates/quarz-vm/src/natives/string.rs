@@ -1,6 +1,6 @@
 //! String, String::Builder, Symbol, Regexp and MatchData.
 
-use crate::rc::Rc;
+use crate::rc::{Rc, StrBuf, TextSink};
 use std::cell::RefCell;
 
 use crate::interp::{Args, EvalResult, Flow, Interp, NativeFn};
@@ -107,16 +107,18 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
     native!(m, "String#hex", |i, r, _| read_int(i, s(i, r)?, 16, 10));
     native!(m, "String#oct", |i, r, _| read_int(i, s(i, r)?, 0, 8));
     native!(m, "String::Builder.new", |_, _, _| {
-        Ok(Value::StringBuilder(Rc::new(RefCell::new(String::new()))))
+        Ok(Value::StringBuilder(Rc::new(RefCell::new(
+            StrBuf::default(),
+        ))))
     });
     native!(m, "String::Builder#drain", |i, r, _| {
-        Ok(Value::string(std::mem::take(&mut *sb(i, r)?.borrow_mut())))
+        Ok(Value::drain_text(&mut sb(i, r)?.borrow_mut()))
     });
     native!(m, "String::Builder#to_s", |i, r, _| {
         Ok(Value::str(&sb(i, r)?.borrow()))
     });
     native!(m, "String::Builder#size", |i, r, _| {
-        Ok(Value::Int(sb(i, r)?.borrow().chars().count() as i64))
+        Ok(Value::Int(sb(i, r)?.borrow().char_count() as i64))
     });
     native!(m, "String::Builder#empty?", |i, r, _| {
         Ok(Value::Bool(sb(i, r)?.borrow().is_empty()))
@@ -200,7 +202,7 @@ pub(super) fn s<'a>(interp: &Interp, v: &'a Value) -> Result<&'a str, Flow> {
     string(interp, v, "receiver")
 }
 
-pub(super) fn sb<'a>(interp: &Interp, v: &'a Value) -> Result<&'a Rc<RefCell<String>>, Flow> {
+pub(super) fn sb<'a>(interp: &Interp, v: &'a Value) -> Result<&'a Rc<RefCell<StrBuf>>, Flow> {
     match v {
         Value::StringBuilder(b) => Ok(b),
         _ => Err(interp.err_type("expected a String::Builder")),
@@ -223,10 +225,10 @@ pub(super) fn md<'a>(interp: &Interp, v: &'a Value) -> Result<&'a Rc<MatchDataVa
 
 fn string_build(interp: &Interp, _: &Value, args: Args) -> EvalResult {
     let b = block(interp, &args)?;
-    let builder = Rc::new(RefCell::new(String::new()));
+    let builder = Rc::new(RefCell::new(StrBuf::default()));
     interp.call_block(&b, smallvec![Value::StringBuilder(builder.clone())])?;
-    let s = std::mem::take(&mut *builder.borrow_mut());
-    Ok(Value::string(s))
+    let v = Value::drain_text(&mut builder.borrow_mut());
+    Ok(v)
 }
 
 pub(super) fn sb_push(interp: &Interp, recv: &Value, args: Args) -> EvalResult {

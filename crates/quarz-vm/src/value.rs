@@ -8,7 +8,7 @@
 #[cfg(target_family = "wasm")]
 use crate::natives::unix_wasm::{UnixListener, UnixStream};
 use crate::ptr64::Ptr64;
-use crate::rc::Rc;
+use crate::rc::{BytesBuf, Rc, StrBuf};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -3072,7 +3072,7 @@ pub enum Value {
     ArrayBuilder(Rc<RefCell<Vec<Value>>>),
     HashBuilder(Rc<RefCell<ValueMap>>),
     SetBuilder(Rc<RefCell<ValueSet>>),
-    StringBuilder(Rc<RefCell<String>>),
+    StringBuilder(Rc<RefCell<StrBuf>>),
     Channel(Rc<ChannelInner>),
     Task(Rc<TaskHandle>),
     Scope(Rc<ScopeInner>),
@@ -3081,7 +3081,7 @@ pub enum Value {
     Enumerator(Rc<EnumeratorVal>),
     Io(Rc<IoVal>),
     Bytes(Rc<[u8]>) = crate::layout::TAG_BYTES,
-    BytesBuilder(Rc<RefCell<Vec<u8>>>),
+    BytesBuilder(Rc<RefCell<BytesBuf>>),
     Time(Rc<TimeVal>),
     Random(Rc<RefCell<RandomState>>),
     /// Key material the runtime clears (`Bytes::Secret`, #963): its
@@ -3183,6 +3183,14 @@ impl ShortStr {
     pub fn as_str(&self) -> &str {
         // SAFETY: built from a `str`, so the bytes are UTF-8.
         unsafe { std::str::from_utf8_unchecked(&self.bytes[..self.len as usize]) }
+    }
+
+    /// The bytes with the zeros after them, which `new`, the one maker,
+    /// leaves there (compiled code's constants are its values), as do the
+    /// changes of case below.
+    #[inline(always)]
+    pub(crate) fn padded(&self) -> &[u8; ShortStr::MAX] {
+        &self.bytes
     }
 }
 
@@ -4024,6 +4032,21 @@ impl Value {
         match ShortStr::new(&s) {
             Some(short) => Value::Short(short),
             None => Value::Str(Rc::from(s)),
+        }
+    }
+
+    /// The contents of a string builder, leaving it empty: handed over
+    /// (`StrBuf::finish`), or copied into the value when they fit in one,
+    /// where the builder keeps its buffer if that is a small one: what
+    /// longer contents made it grow to is given back, as it is when they
+    /// are handed over.
+    pub fn drain_text(buf: &mut StrBuf) -> Value {
+        match ShortStr::new(buf) {
+            Some(short) => {
+                buf.clear_for_reuse();
+                Value::Short(short)
+            }
+            None => Value::Str(buf.finish()),
         }
     }
 

@@ -122,6 +122,118 @@ class ArrayUpdateTest < Test::Case
     assert_equal(2, t.size)
   end
 
+  # #1985: `drain` hands the buffer over, whose header and allocator
+  # depend on its size: around the sizes where a string fits in a value
+  # (14), where a block's size is rounded up, and where blocks change
+  # allocator (32,744 with the header).
+  DRAIN_SIZES = [0, 1, 13, 14, 15, 39, 40, 41, 104, 105, 1000, 16360, 16361,
+    32736, 32737, 32743, 32744, 32745, 32768, 65512, 65513, 100000]
+
+  def test_drain_at_sizes
+    b = String::Builder.new
+    y = Bytes::Builder.new
+    kept: Array[String] = []
+    DRAIN_SIZES.each do |n|
+      # Piece by piece: with room to spare.
+      n.times { |i| b << (i % 10).to_s }
+      s = b.drain
+      assert_equal(n, s.size)
+      assert_equal(n, s.bytesize)
+      assert_equal(true, s == (0...n).map { |i| (i % 10).to_s }.join)
+      assert_equal(true, b.empty?)
+      # In one piece: with none.
+      b << s
+      t = b.drain
+      assert_equal(true, t == s)
+      kept = kept.push(t)
+      # Far more room than contents.
+      b << "x" * 200_000
+      b.clear
+      b << s
+      assert_equal(true, b.drain == s)
+
+      n.times { |i| y << i % 256 }
+      d = y.drain
+      assert_equal(n, d.size)
+      assert_equal(true, y.empty?)
+      y << d
+      e = y.drain
+      assert_equal(true, d == e)
+      y << d << d
+      y.clear
+      y << d
+      assert_equal(true, y.drain == d)
+    end
+    assert_equal(DRAIN_SIZES, kept.map(&:size))
+  end
+
+  # A drained string counts its characters by whether it is all ASCII,
+  # which the builder tracks through every method that changes it.
+  def test_drain_knows_ascii
+    long = "0123456789abcdefghij"
+    b = String::Builder.new
+    check = ->(size: Int) {
+      copy = b.dup
+      assert_equal(size, b.size)
+      assert_equal(size, copy.drain.size)
+      s = b.drain
+      assert_equal(size, s.size)
+      assert_equal(size == s.bytesize, s.ascii_only?)
+      b << s
+      nil
+    }
+    b << long
+    check.call(20)
+    b << "é"
+    check.call(21)
+    assert_equal("é", b.delete_at(20))
+    check.call(20)
+    b << "abcdefgé"
+    check.call(28)
+    b.replace(long)
+    check.call(20)
+    b.replace("é" * 20)
+    check.call(20)
+    b.clear
+    b << long << "#{12}#{true}#{nil}"
+    check.call(26)
+    b.prepend("é")
+    check.call(27)
+    b.reverse!
+    check.call(27)
+    assert_equal("é", b.delete_at(-1))
+    check.call(26)
+    b.insert(3, "日本")
+    b.insert(3, "x")
+    check.call(29)
+    assert_equal("日", b.delete_at(4))
+    check.call(28)
+    assert_equal("本", b.delete_at(4))
+    check.call(27)
+    b << "#{1}é#{2}"
+    check.call(30)
+    b.clear
+    b << "#{1}-#{long}-#{:sym}-#{[1, 2]}"
+    check.call(33)
+    b << "#{long}#{["é"]}"
+    check.call(58)
+  end
+
+  # An alias of the builder after its contents were taken fills a buffer
+  # of its own.
+  def test_builder_kept_after_build
+    kept: String::Builder? = nil
+    s = String.build do |b|
+      b << "0123456789" * 4
+      kept = b
+    end
+    raise "kept" unless (k = kept)
+    assert_equal(0, k.size)
+    k << "x" * 40
+    assert_equal("0123456789" * 4, s)
+    assert_equal("x" * 40, k.drain)
+  end
+
   # `drain` hands each builder's contents over and leaves it empty and
   # reusable (#1571).
   def test_builder_drain

@@ -1,6 +1,6 @@
 //! Bytes and Bytes::Builder.
 
-use crate::rc::Rc;
+use crate::rc::{BytesBuf, Rc};
 use std::borrow::Cow;
 use std::cell::RefCell;
 
@@ -51,10 +51,10 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
     });
     native!(m, "Bytes.build", |i, _, a| {
         let b = block(i, &a)?;
-        let builder = Rc::new(RefCell::new(Vec::new()));
+        let builder = Rc::new(RefCell::new(BytesBuf::new()));
         i.call_block(&b, smallvec![Value::BytesBuilder(builder.clone())])?;
-        let out = std::mem::take(&mut *builder.borrow_mut());
-        Ok(Value::bytes(out))
+        let out = builder.borrow_mut().finish();
+        Ok(Value::Bytes(out))
     });
 
     native!(m, "Bytes#each", bytes_each);
@@ -149,7 +149,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
     });
 
     native!(m, "Bytes::Builder.new", |_, _, _| {
-        Ok(Value::BytesBuilder(Rc::new(RefCell::new(Vec::new()))))
+        Ok(Value::BytesBuilder(Rc::new(RefCell::new(BytesBuf::new()))))
     });
     // (`<<` and `push`: `fast!` in `fast.rs`, #1284.)
     native!(m, "Bytes::Builder#size", |i, r, _| {
@@ -166,7 +166,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         Ok(Value::bytes_of(&bb(i, r)?.borrow()))
     });
     native!(m, "Bytes::Builder#drain", |i, r, _| {
-        Ok(Value::bytes(std::mem::take(&mut *bb(i, r)?.borrow_mut())))
+        Ok(Value::Bytes(bb(i, r)?.borrow_mut().finish()))
     });
     native!(m, "Bytes::Builder#snapshot", |i, r, _| {
         Ok(Value::bytes_of(&bb(i, r)?.borrow()))
@@ -237,7 +237,7 @@ pub(super) fn bs(interp: &Interp, v: &Value) -> Result<Rc<[u8]>, Flow> {
     }
 }
 
-fn bb<'a>(interp: &Interp, v: &'a Value) -> Result<&'a Rc<RefCell<Vec<u8>>>, Flow> {
+fn bb<'a>(interp: &Interp, v: &'a Value) -> Result<&'a Rc<RefCell<BytesBuf>>, Flow> {
     match v {
         Value::BytesBuilder(b) => Ok(b),
         _ => Err(interp.err_type("expected a Bytes::Builder")),
@@ -361,6 +361,15 @@ pub fn inspect_bytes(data: &[u8]) -> String {
     out
 }
 
+/// The contents of `buf`, copied at their size, then cleared in it: its
+/// whole allocation, with what longer contents left past these.
+fn copied_and_cleared(buf: &mut BytesBuf) -> Vec<u8> {
+    let contents = buf.to_vec();
+    buf.extend_to_capacity();
+    clear_bytes(buf);
+    contents
+}
+
 /// `Bytes::Secret` (#963): bytes the runtime clears on `wipe` and on the
 /// last release (`value::SecretBytes`). Its constructors that need a
 /// module are `Crypto.random_secret` and `Base64.decode_secret`.
@@ -368,12 +377,9 @@ fn register_secret(m: &mut super::Registry<NativeFn>) {
     native!(m, "Bytes::Secret.of", |i, _, a| match a.arg(0) {
         Value::Bytes(b) => Ok(secret(b.to_vec())),
         Value::BytesBuilder(b) => {
-            // The builder's contents, copied at their size, then cleared
-            // in the builder, which is left empty.
+            // (The builder is left empty, its cleared buffer freed here.)
             let mut taken = std::mem::take(&mut *b.borrow_mut());
-            let buf = taken.as_slice().to_vec();
-            clear_bytes(&mut taken);
-            Ok(secret(buf))
+            Ok(secret(copied_and_cleared(&mut taken)))
         }
         v => Err(i.err_type(&format!(
             "a secret is made of Bytes or a Bytes::Builder, not {}",
@@ -566,4 +572,22 @@ pub(super) fn secret_input<'a>(
 /// What a use of a wiped secret raises (but `size` and `wiped?`).
 pub(super) fn wiped(interp: &Interp) -> Flow {
     interp.raise(interp.program.exc.secret_wiped, "the secret was wiped")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `Bytes::Secret.of` clears all of a builder's buffer: what longer
+    /// contents left past the ones it copies too.
+    #[test]
+    fn a_builders_whole_buffer_is_cleared() {
+        let mut buf = BytesBuf::new();
+        buf.extend_from_slice(&[7; 1000]);
+        buf.clear();
+        buf.extend_from_slice(b"key");
+        assert_eq!(copied_and_cleared(&mut buf), b"key");
+        assert!(buf.len() >= 1000, "{}", buf.len());
+        assert!(buf.iter().all(|&b| b == 0));
+    }
 }
