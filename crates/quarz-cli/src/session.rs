@@ -371,7 +371,7 @@ impl Repl {
     /// Lower a unit body (with everything else new in the world) and
     /// create an interpreter over the shared state that has it loaded.
     fn load(&mut self, input: UnitInput) -> (Rc<Interp>, quarz_ir::FuncId) {
-        let delta = self.lowerer.lower(
+        let mut delta = self.lowerer.lower(
             self.session.world(),
             self.session.output(),
             &[input],
@@ -380,13 +380,19 @@ impl Repl {
         // Every function so far, for a compile-time run to continue from
         // (`Runner::continuing`) and generated methods to copy blocks of.
         self.lowerer.done.extend(delta.functions.iter().cloned());
-        // The REPL runs no QIR passes: only what lowering must leave.
+        // The REPL runs no QIR pass on the whole program (`inline` copies
+        // callees and `regshare`, `handler_clear` read the observable
+        // classes, which a later input changes): what lowering must leave.
         quarz_lower::verify::check_from(
             &delta.functions,
             delta.base,
             &delta.world,
             quarz_lower::verify::Stage::Lowered,
         );
+        // (The one step an input's functions get, each on its own: where
+        // values move, so that a value is released where its variable is,
+        // #1995. `lowerer.done` keeps them as lowered.)
+        quarz_lower::mark_moves(&mut delta.functions, &delta.world);
         let unit = delta.units.into_iter().next().expect("one unit lowered");
         let fid = unit.body;
         // The REPL unit (file 1) is replaced each time; required files
