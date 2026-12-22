@@ -67,7 +67,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
                 None => Err(i.err_index(&format!("index {idx} out of bounds"))),
             },
             Value::Range(range) => match super::string::range_bounds(i, range, data.len())? {
-                Some((lo, hi)) => Ok(Value::bytes(data[lo..hi].to_vec())),
+                Some((lo, hi)) => Ok(Value::bytes_of(&data[lo..hi])),
                 None => Err(i.err_index("range out of bounds")),
             },
             other => Err(i.err_type(&format!(
@@ -86,7 +86,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
             None => return Err(i.err_index(&format!("index {start} out of bounds"))),
         };
         let end = (start + len).min(data.len());
-        Ok(Value::bytes(data[start..end].to_vec()))
+        Ok(Value::bytes_of(&data[start..end]))
     });
     native!(m, "Bytes#+", |i, r, a| {
         let mut out = bs(i, r)?.to_vec();
@@ -462,7 +462,9 @@ fn register_secret(m: &mut super::Registry<NativeFn>) {
     });
     native!(m, "Bytes::Secret#expose_bytes", |i, r, _| {
         let x = secret_of(i, r)?;
-        x.with(|b| Value::bytes(b.to_vec())).ok_or_else(|| wiped(i))
+        // (Straight into the result: a copy on the way would be freed with
+        // the secret still in it.)
+        x.with(Value::bytes_of).ok_or_else(|| wiped(i))
     });
 }
 

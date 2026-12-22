@@ -27,7 +27,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         Ok(Value::array(
             fields
                 .into_iter()
-                .map(|(st, en)| Value::bytes(data[st..en].to_vec()))
+                .map(|(st, en)| Value::bytes_of(&data[st..en]))
                 .collect(),
         ))
     });
@@ -81,7 +81,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
             let mut out = Vec::new();
             each_match(i, Hay::Bytes(&data), pattern, true, false, |found| {
                 let (st, en) = found[0].unwrap_or((0, 0));
-                out.push(Value::bytes(data[st..en].to_vec()));
+                out.push(Value::bytes_of(&data[st..en]));
                 Ok(())
             })?;
             return Ok(Value::array(out));
@@ -91,7 +91,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         let rb = i.repeated_block(&b);
         each_match(i, Hay::Bytes(&data), pattern, true, wants, |groups| {
             let (st, en) = groups[0].unwrap_or((0, 0));
-            let matched = Value::bytes(data[st..en].to_vec());
+            let matched = Value::bytes_of(&data[st..en]);
             if wants {
                 let md = match_value(&data, groups, &names);
                 rb.call(i, smallvec![matched, md])?;
@@ -203,7 +203,7 @@ fn bytes_partition(interp: &Interp, recv: &Value, args: Args, from_right: bool) 
             at.map(|st| (st, st + sep.len()))
         }
     };
-    let piece = |st: usize, en: usize| Value::bytes(data[st..en].to_vec());
+    let piece = |st: usize, en: usize| Value::bytes_of(&data[st..en]);
     let empty = || Value::bytes(Vec::new());
     let parts = match found {
         Some((st, en)) => vec![piece(0, st), piece(st, en), piece(en, data.len())],
@@ -247,7 +247,7 @@ fn bytes_sub(interp: &Interp, recv: &Value, args: Args, global: bool) -> EvalRes
     let rb = args.block.as_ref().map(|b| interp.repeated_block(b));
     let out = substitute(interp, hay, pattern, global, wants, |groups, out| {
         let (st, en) = groups[0].unwrap_or((0, 0));
-        let matched = Value::bytes(data[st..en].to_vec());
+        let matched = Value::bytes_of(&data[st..en]);
         if let Some(rb) = &rb {
             let v = if wants {
                 let md = match_value(&data, groups, &names);
