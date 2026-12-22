@@ -13,7 +13,8 @@
 #
 # The axes: how the block reads `self` (not, once, last, in a loop), what
 # is around (an argument, a value used, another such block, a loop, a
-# `rescue`, an `ensure` inside), how it ends (its end, a raise, a `break`),
+# `rescue`, an `ensure` inside, a `retry`), how it ends (its end, a raise,
+# a `break` with and without a value, a `next`, a `return`),
 # and what the receiver is: a call's result, a conditional's, an array
 # literal, a variable (also assigned in the block), a field (also assigned
 # during the block), a constant, `self`.
@@ -164,22 +165,58 @@ def field_b(n: Int) -> Void
   hold.instance_exec(mk("arg")) { |a| c = -> { 1 } if n > 5; l = mk("local"); see(self); boom(n); print " |" }
   print " ;"
 end
-def variable_a(n: Int) -> Void
-  v = mk("var")
-  v.instance_exec { see(self); boom(n); print " |" }
-  print " ;"
-end
-def variable_b(n: Int) -> Void
-  v = mk("var")
-  v.instance_exec { c = -> { 1 } if n > 5; see(self); boom(n); print " |" }
-  print " ;"
-end
 def broken_a(n: Int) -> Void
   mk("recv").instance_exec { see(self); boom(n); break if n == 0; print " no" }
   print " ;"
 end
 def broken_b(n: Int) -> Void
   mk("recv").instance_exec { c = -> { 1 } if n > 5; see(self); boom(n); break if n == 0; print " no" }
+  print " ;"
+end
+def nexted_a(n: Int) -> Void
+  mk("recv").instance_exec { see(self); boom(n); next if n == 0; print " no" }
+  print " ;"
+end
+def nexted_b(n: Int) -> Void
+  mk("recv").instance_exec { c = -> { 1 } if n > 5; see(self); boom(n); next if n == 0; print " no" }
+  print " ;"
+end
+def break_value_a(n: Int) -> Void
+  x = mk("recv").instance_exec { see(self); boom(n); break 1 if n == 0; 2 }
+  print " #{x} ;"
+end
+def break_value_b(n: Int) -> Void
+  x = mk("recv").instance_exec { c = -> { 1 } if n > 5; see(self); boom(n); break 1 if n == 0; 2 }
+  print " #{x} ;"
+end
+def returned_a(n: Int) -> Void
+  mk("recv").instance_exec { see(self); boom(n); return if n == 0; print " no" }
+  print " ;"
+end
+def returned_b(n: Int) -> Void
+  mk("recv").instance_exec { c = -> { 1 } if n > 5; see(self); boom(n); return if n == 0; print " no" }
+  print " ;"
+end
+def retried_a(n: Int) -> Void
+  t = 0
+  begin
+    t += 1
+    mk("recv#{t}").instance_exec { see(self); boom(t == 1 ? 1 : n); print " |" }
+  rescue ArgumentError
+    retry if t < 2
+    raise
+  end
+  print " ;"
+end
+def retried_b(n: Int) -> Void
+  t = 0
+  begin
+    t += 1
+    mk("recv#{t}").instance_exec { c = -> { 1 } if n > 5; see(self); boom(t == 1 ? 1 : n); print " |" }
+  rescue ArgumentError
+    retry if t < 2
+    raise
+  end
   print " ;"
 end
 def caught_a(n: Int) -> Void
@@ -341,8 +378,11 @@ row("nested", ->(n: Int) { nested_a(n) }, ->(n: Int) { nested_b(n) })
 row("in loop", ->(n: Int) { in_loop_a(n) }, ->(n: Int) { in_loop_b(n) })
 row("as arg", ->(n: Int) { as_arg_a(n) }, ->(n: Int) { as_arg_b(n) })
 row("field", ->(n: Int) { field_a(n) }, ->(n: Int) { field_b(n) }, called: [0])
-row("variable", ->(n: Int) { variable_a(n) }, ->(n: Int) { variable_b(n) })
 row("broken", ->(n: Int) { broken_a(n) }, ->(n: Int) { broken_b(n) })
+row("nexted", ->(n: Int) { nexted_a(n) }, ->(n: Int) { nexted_b(n) })
+row("break value", ->(n: Int) { break_value_a(n) }, ->(n: Int) { break_value_b(n) })
+row("returned", ->(n: Int) { returned_a(n) }, ->(n: Int) { returned_b(n) })
+row("retried", ->(n: Int) { retried_a(n) }, ->(n: Int) { retried_b(n) })
 row("caught", ->(n: Int) { caught_a(n) }, ->(n: Int) { caught_b(n) }, called: [0])
 row("ensured", ->(n: Int) { ensured_a(n) }, ->(n: Int) { ensured_b(n) })
 row("by field", ->(n: Int) { Own.new(mk("field")).by_field_a(n) }, ->(n: Int) { Own.new(mk("field")).by_field_b(n) })

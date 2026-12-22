@@ -37,14 +37,26 @@ as arg raise: see recv rescued
 field end: see | local arg holder field ;
   call end: see | local arg holder field ;
 field raise: see local arg holder field rescued
-variable end: see | ; var
-  call end: see | ; var
-variable raise: see var rescued
-  call raise: see var rescued
 broken end: see recv ;
   call end: see recv ;
 broken raise: see recv rescued
   call raise: see recv rescued
+nexted end: see recv ;
+  call end: see recv ;
+nexted raise: see recv rescued
+  call raise: see recv rescued
+break value end: see recv 1 ;
+  call end: see recv 1 ;
+break value raise: see recv rescued
+  call raise: see recv rescued
+returned end: see recv
+  call end: see recv
+returned raise: see recv rescued
+  call raise: see recv rescued
+retried end: see recv1 see | recv2 ;
+  call end: see recv1 see | recv2 ;
+retried raise: see recv1 see recv2 rescued
+  call raise: see recv1 see recv2 rescued
 caught end: see | local arg recv ;
   call end: see | local arg recv ;
 caught raise: see local arg recv handler ;

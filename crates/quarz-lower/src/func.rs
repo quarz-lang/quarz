@@ -4163,8 +4163,10 @@ impl<'a> FnBuilder<'a> {
     /// `RECEIVER_SLOT`) belongs to the pass, as it would to the block's
     /// activation (docs/03 §4, #1978): a variable of the pass holds it,
     /// released after the block's own and its parameters at every end of
-    /// the pass. Not `self`, which the method holds throughout. Any other
-    /// receiver is held, a variable too: the block may assign it.
+    /// the pass. Not `self`, which the method holds throughout; a variable
+    /// too, as the block may assign it. A receiver the checker does not
+    /// mark (an array of integers, say) is not held: holding it would make
+    /// the block's in-place update of it a copy.
     fn inline_exec(&mut self, e: &'a Expr, call: &'a ast::Call) -> Reg {
         let call_from = self.func.nregs;
         let block = call.block.as_ref().unwrap();
