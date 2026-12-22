@@ -18420,6 +18420,69 @@ fn an_overload_failing_only_a_bound_is_named_first() {
     );
 }
 
+/// #1993: a block given an overloaded call is checked once more for each
+/// level of a nest, not once more per overload at every level.
+#[test]
+fn a_nest_of_overloaded_calls_with_blocks_checks_each_block_a_few_times() {
+    let checked = |src: &str| {
+        let prelude = parse(PRELUDE_SOURCE);
+        let parsed = parse_with_bases(src, unit_base(0), unit_base(0));
+        let (checked, diags) = check(&prelude.program, &parsed.program);
+        let errors: Vec<_> = diags.iter().filter(|(_, d)| d.is_error()).collect();
+        assert!(errors.is_empty(), "{src}: {errors:?}");
+        checked.expect("no errors").world.blocks_checked.get()
+    };
+    // (The last overload fits, and does not come first.)
+    let last = "class A\n  def initialize; end\n  def go -> Int = 0\n  def go(&blk: (Int) -> Int) -> Int = blk.call(1)\nend\n";
+    // (A class's own method over its module's.)
+    let own = "module M\n  abstract def go(&: (Int) -> Int) -> Int\nend\nclass A\n  include M\n  def initialize; end\n  override def go(&: (Int) -> Int) -> Int = yield 1\nend\n";
+    for (decls, open) in [
+        ("", "[1].each do |X|"),
+        ("", "[1].map do |X|"),
+        ("", "[1].select do |X|"),
+        ("", "{ 1 => 2 }.each do |X, y|"),
+        ("", "(1..2).each do |X|"),
+        (last, "A.new.go do |X|"),
+        (own, "A.new.go do |X|"),
+    ] {
+        let nest = |levels: usize| {
+            let opens: String = (0..levels)
+                .map(|i| open.replace('X', &format!("x{i}")) + "\n")
+                .collect();
+            // (`select`'s block gives a `Bool`; the others' any value.)
+            let inner = if open.contains("select") { "true" } else { "1" };
+            let closes = if open.contains("select") {
+                "end.empty?\n"
+            } else {
+                "end\n"
+            };
+            format!("{decls}{opens}{inner}\n{}", closes.repeat(levels))
+        };
+        let (six, twelve) = (checked(&nest(6)), checked(&nest(12)));
+        // (What the prelude's own blocks take is in both.)
+        assert!(twelve - six <= 12, "{open}: {six}, then {twelve}");
+    }
+}
+
+/// #1993: the order a call's overloads are tried in shows in no message:
+/// the failures are listed as declared, an overridden method's not, and
+/// two overloads that fit equally stay ambiguous though one of them
+/// overrides a third.
+#[test]
+fn the_order_overloads_are_tried_in_does_not_show() {
+    let decls = "class A\n  def initialize; end\n  def go(&blk: (Object) -> Object) -> String = \"a\"\nend\nclass B < A\n  override def go(&blk: (Object) -> Object) -> String = \"b\"\n  def go(n: Int, &blk: (Int) -> Object) -> String = \"n\"\nend\n";
+    err(
+        &format!("{decls}B.new.go(\"s\") {{ |x| x }}\n"),
+        "no overload of `go` on B matches (String, { block }):\n    go(&blk: (Object) -> Object) -> String takes 0 positional argument(s)\n    argument `n` of go(n: Int, &blk: (Int) -> Object) -> String expects Int but found String",
+    );
+    let tie = "class A\n  def initialize; end\n  def go(a: Int, b: Object, &blk: (Int) -> Int) -> String = \"1\"\n  def go(a: Object, b: Int, &blk: (Int) -> Int) -> String = \"2\"\nend\nclass B < A\n  override def go(a: Object, b: Int, &blk: (Int) -> Int) -> String = \"3\"\nend\n";
+    err(
+        &format!("{tie}B.new.go(1, 2) {{ |x| x }}\n"),
+        "the call of `go` is ambiguous",
+    );
+    ok(&format!("{tie}B.new.go(\"s\", 2) {{ |x| x }}\n"));
+}
+
 #[test]
 fn builder_sort_without_a_block_takes_comparable_elements_only() {
     // #560: `Array::Builder#sort!` without a block is bounded as
