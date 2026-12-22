@@ -1047,6 +1047,20 @@ pub type SelfNew = (ClassId, Option<MethodId>, MethodId, Span, u32);
 /// its checks, kept until another is checked (`resolve_pretyped_once`).
 type KeptFit = (MethodId, Type, InferSaved, usize, TableMark);
 
+/// What `Checker::refused_unchecked` refuses a candidate for.
+#[derive(Clone, Copy)]
+enum RefusedUnchecked {
+    /// `initialize` called directly.
+    Initialize,
+    /// `deinitialize` called directly.
+    Deinitialize,
+    Private,
+    Protected,
+    /// A block given to a method that takes none, or none given to one
+    /// that requires it.
+    Block,
+}
+
 /// Where the records a check thrown away must take back stand
 /// (`Checker::table_mark`, `discard_tables`): the call tables' journal,
 /// the ambiguous calls, the variables of the block frames checked
@@ -20095,6 +20109,69 @@ impl Checker {
         t
     }
 
+    /// Why a call cannot take `m` whatever its arguments are, or `None`:
+    /// what `resolve_pretyped_once` refuses a candidate for before it
+    /// checks anything of the call against it. It reads no inference
+    /// state.
+    fn refused_unchecked(
+        &self,
+        m: &MethodInfo,
+        implicit_self: bool,
+        is_init: bool,
+        block_given: bool,
+    ) -> Option<RefusedUnchecked> {
+        // `initialize` runs only from `new` and from `super` in an
+        // `initialize` (docs/01 §3): called otherwise, on any
+        // receiver, it would write a made object's immutable fields
+        // again, and a superclass's could re-enter a subclass's.
+        if m.name == "initialize" && !m.singleton && !is_init {
+            return Some(RefusedUnchecked::Initialize);
+        }
+        // `deinitialize` is run by the runtime when the object is
+        // released (and by `super` in a `deinitialize`): called
+        // otherwise, it would run again at the release.
+        if m.name == "deinitialize" && !m.singleton && !is_init {
+            return Some(RefusedUnchecked::Deinitialize);
+        }
+        // Visibility.
+        if m.visibility == Visibility::Private && !implicit_self && !is_init {
+            return Some(RefusedUnchecked::Private);
+        }
+        if m.visibility == Visibility::Protected
+            && !implicit_self
+            && !self.may_call_protected(m.owner)
+        {
+            return Some(RefusedUnchecked::Protected);
+        }
+        if m.block.is_some() != block_given && !(m.block_optional && !block_given) {
+            return Some(RefusedUnchecked::Block);
+        }
+        None
+    }
+
+    /// The failure a call's "no overload matches" lists for a candidate
+    /// `refused_unchecked` refuses.
+    fn refused_unchecked_text(&self, why: RefusedUnchecked, m: &MethodInfo) -> String {
+        match why {
+            RefusedUnchecked::Initialize => {
+                "`initialize` is called only by `new` and by `super` in `initialize`".to_string()
+            }
+            RefusedUnchecked::Deinitialize => DEINITIALIZE_CALLED.to_string(),
+            RefusedUnchecked::Private => format!("`{}` is private", m.name),
+            RefusedUnchecked::Protected => format!(
+                "`{}` is protected: it is called on another receiver only from an instance of {}",
+                m.name,
+                self.world.class(m.owner).name
+            ),
+            RefusedUnchecked::Block if m.block.is_some() => {
+                format!("{} requires a block", self.world.method_signature(m))
+            }
+            RefusedUnchecked::Block => {
+                format!("{} does not take a block", self.world.method_signature(m))
+            }
+        }
+    }
+
     /// `resolve_pretyped` for one choice.
     #[allow(clippy::too_many_arguments)]
     fn resolve_pretyped_once(
@@ -20179,6 +20256,23 @@ impl Checker {
                 failure_of.resize(failures.len(), prev);
             }
             last_tried = Some(index);
+            // (A candidate refused before any check, while the lone fit of
+            // an undecided receiver is kept: the fit stands, as nothing of
+            // this candidate is checked nor compared, and with a fit the
+            // failures are not read. Undoing it checked a lone
+            // block-taking candidate twice in every call of a nest,
+            // #1999. With several fits the fit is undone as before: the
+            // choice among them compares their parameters, and must not
+            // read what the kept one inferred.)
+            if open_receiver
+                && kept.is_some()
+                && fits.len() == 1
+                && self
+                    .refused_unchecked(self.world.method(*mid), implicit_self, is_init, block_given)
+                    .is_some()
+            {
+                continue;
+            }
             if open_receiver {
                 self.undo_kept(kept.take());
             }
@@ -20198,46 +20292,8 @@ impl Checker {
                 continue;
             }
             let m = self.world.method(*mid).clone();
-            // `initialize` runs only from `new` and from `super` in an
-            // `initialize` (docs/01 §3): called otherwise, on any
-            // receiver, it would write a made object's immutable fields
-            // again, and a superclass's could re-enter a subclass's.
-            if m.name == "initialize" && !m.singleton && !is_init {
-                failures.push(
-                    "`initialize` is called only by `new` and by `super` in `initialize`"
-                        .to_string(),
-                );
-                continue;
-            }
-            // `deinitialize` is run by the runtime when the object is
-            // released (and by `super` in a `deinitialize`): called
-            // otherwise, it would run again at the release.
-            if m.name == "deinitialize" && !m.singleton && !is_init {
-                failures.push(DEINITIALIZE_CALLED.to_string());
-                continue;
-            }
-            // Visibility.
-            if m.visibility == Visibility::Private && !implicit_self && !is_init {
-                failures.push(format!("`{}` is private", m.name));
-                continue;
-            }
-            if m.visibility == Visibility::Protected
-                && !implicit_self
-                && !self.may_call_protected(m.owner)
-            {
-                failures.push(format!(
-                    "`{}` is protected: it is called on another receiver only from an instance of {}",
-                    m.name,
-                    self.world.class(m.owner).name
-                ));
-                continue;
-            }
-            if m.block.is_some() != block_given && !(m.block_optional && !block_given) {
-                failures.push(if m.block.is_some() {
-                    format!("{} requires a block", self.world.method_signature(&m))
-                } else {
-                    format!("{} does not take a block", self.world.method_signature(&m))
-                });
+            if let Some(why) = self.refused_unchecked(&m, implicit_self, is_init, block_given) {
+                failures.push(self.refused_unchecked_text(why, &m));
                 continue;
             }
             // (Before the marks below: they are of the state without it.)

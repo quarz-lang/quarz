@@ -19040,6 +19040,55 @@ fn a_nest_of_overloaded_calls_with_blocks_checks_each_block_a_few_times() {
     }
 }
 
+/// #1999: where the receiver's type arguments are not known yet, a fit is
+/// not undone for a candidate that is refused before anything is checked
+/// (one that takes no block, here): the lone candidate that takes the block
+/// was checked twice in each of the call's passes, four times a level.
+/// What stays is twice a level, the passes of a call whose receiver a
+/// conditional extension's bound cannot be decided for.
+#[test]
+fn a_fit_stands_when_the_next_candidate_is_refused_unchecked_1999() {
+    let checked = |src: &str| {
+        let prelude = parse(PRELUDE_SOURCE);
+        let parsed = parse_with_bases(src, unit_base(0), unit_base(0));
+        let (checked, diags) = check(&prelude.program, &parsed.program);
+        let errors: Vec<_> = diags.iter().filter(|(_, d)| d.is_error()).collect();
+        assert!(errors.is_empty(), "{src}: {errors:?}");
+        checked.expect("no errors").world.blocks_checked.get()
+    };
+    // (A class of the program's own with the same two shapes.)
+    let own = "class G[T]\n  def initialize; end\n  def self.make -> G[T] = G[T].new\n  def self.make(n: Int, &: (Int) -> T) -> G[T] = G[T].new\nend\n";
+    for (decls, open) in [("", "Array.new(3) do |X|"), (own, "G.make(3) do |X|")] {
+        let nest = |levels: usize| {
+            let opens: String = (0..levels)
+                .map(|i| open.replace('X', &format!("x{i}")) + "\n")
+                .collect();
+            format!("{decls}a = {opens}0\n{}p a\n", "end\n".repeat(levels))
+        };
+        let (none, six) = (
+            checked(&nest(0).replace("a = 0", "a = 1")),
+            checked(&nest(6)),
+        );
+        assert!(six - none <= 400, "{open}: {none}, then {six}");
+    }
+    // With two fits of an undecided receiver the kept one is still undone
+    // at the refused candidate: the choice between them compares their
+    // parameters and would read what it inferred. These pin today's
+    // verdicts, which depend on the declaration order (#2055), not a rule.
+    let two = |k: &str, c: &str| {
+        format!("class G[T]\n  var @v: T? = nil\n  def initialize; end\n  def set(x: T) -> Void\n    @v = x\n  end\n  def go(a: Int) -> String = \"R\"\n  {k}\n  {c}\nend\ng = G.new\np(g.go(1) {{ |x| 2 }})\ng.set(3)\n")
+    };
+    let k = "def go(a: Int, &b: (Int) -> T) -> String = \"K\"";
+    err(
+        &two("def go(a: T?, &b: (Int) -> Object) -> String = \"C\"", k),
+        "the call of `go` is ambiguous",
+    );
+    ok(&two(
+        k,
+        "def go(a: T | Int, &b: (Int) -> Object) -> String = \"C\"",
+    ));
+}
+
 /// #1993: a fit other than the first candidate's is kept only where the
 /// call has a literal block; with a procedure passed by `&f` the winner is
 /// checked again alone, as on main. These are the programs whose refusal
