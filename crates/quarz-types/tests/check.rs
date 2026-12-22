@@ -18802,6 +18802,140 @@ fn an_overload_failing_only_a_bound_is_named_first() {
     );
 }
 
+/// #1993: a block given an overloaded call is checked once more for each
+/// level of a nest, not once more per overload at every level.
+#[test]
+fn a_nest_of_overloaded_calls_with_blocks_checks_each_block_a_few_times() {
+    let checked = |src: &str| {
+        let prelude = parse(PRELUDE_SOURCE);
+        let parsed = parse_with_bases(src, unit_base(0), unit_base(0));
+        let (checked, diags) = check(&prelude.program, &parsed.program);
+        let errors: Vec<_> = diags.iter().filter(|(_, d)| d.is_error()).collect();
+        assert!(errors.is_empty(), "{src}: {errors:?}");
+        checked.expect("no errors").world.blocks_checked.get()
+    };
+    // (The last overload fits, and does not come first.)
+    let last = "class A\n  def initialize; end\n  def go -> Int = 0\n  def go(&blk: (Int) -> Int) -> Int = blk.call(1)\nend\n";
+    // (A class's own method over its module's.)
+    let own = "module M\n  abstract def go(&: (Int) -> Int) -> Int\nend\nclass A\n  include M\n  def initialize; end\n  override def go(&: (Int) -> Int) -> Int = yield 1\nend\n";
+    for (decls, open) in [
+        ("", "[1].each do |X|"),
+        ("", "[1].map do |X|"),
+        ("", "[1].select do |X|"),
+        ("", "{ 1 => 2 }.each do |X, y|"),
+        ("", "(1..2).each do |X|"),
+        (last, "A.new.go do |X|"),
+        (own, "A.new.go do |X|"),
+    ] {
+        let nest = |levels: usize| {
+            let opens: String = (0..levels)
+                .map(|i| open.replace('X', &format!("x{i}")) + "\n")
+                .collect();
+            // (`select`'s block gives a `Bool`; the others' any value.)
+            let inner = if open.contains("select") { "true" } else { "1" };
+            let closes = if open.contains("select") {
+                "end.empty?\n"
+            } else {
+                "end\n"
+            };
+            format!("{decls}{opens}{inner}\n{}", closes.repeat(levels))
+        };
+        let (six, twelve) = (checked(&nest(6)), checked(&nest(12)));
+        // (What the prelude's own blocks take is in both.)
+        assert!(twelve - six <= 12, "{open}: {six}, then {twelve}");
+    }
+}
+
+/// #1993: a fit other than the first candidate's is kept only where the
+/// call has a literal block; with a procedure passed by `&f` the winner is
+/// checked again alone, as on main. These are the programs whose refusal
+/// a kept fit once lost (an extension's overload declared first, the
+/// native task method the one that fits, a procedure that is not
+/// `shareable`). They pin the refusal, not the rule: since #2008 it is
+/// reported with any check, and no program is known that tells a kept
+/// fit from one checked again where there is no literal block.
+#[test]
+fn a_winner_other_than_the_first_is_checked_alone_without_a_literal_block() {
+    let boxed = "class Box\n  var @v: Int = 0\n  def initialize; end\n  def bump -> Int\n    @v += 1\n    @v\n  end\nend\n";
+    for (ext, call) in [
+        ("def self.spawn(x: Int) -> Int = x", "Task.spawn(&f).await"),
+        ("def self.blocking(x: Int) -> Int = x", "Task.blocking(&f)"),
+    ] {
+        let errors = diagnostics(&format!("{boxed}extension Task[T]\n  {ext}\nend\nb = Box.new\nf = -> {{ b.bump }}\nputs {call}\nputs b.bump\n"));
+        assert_eq!(errors.len(), 1, "{call}: {errors:?}");
+        assert!(
+            errors[0].contains("runs the block in a task: pass a `shareable () -> Int`"),
+            "{call}: {errors:?}"
+        );
+    }
+}
+
+/// #1993: the order a call's overloads are tried in shows in no message
+/// (but for how an argument is described where none fits):
+/// the failures are listed as declared, an overridden method's not, and
+/// two overloads that fit equally stay ambiguous though one of them
+/// overrides a third.
+#[test]
+fn the_order_overloads_are_tried_in_does_not_show() {
+    let decls = "class A\n  def initialize; end\n  def go(&blk: (Object) -> Object) -> String = \"a\"\nend\nclass B < A\n  override def go(&blk: (Object) -> Object) -> String = \"b\"\n  def go(n: Int, &blk: (Int) -> Object) -> String = \"n\"\nend\n";
+    err(
+        &format!("{decls}B.new.go(\"s\") {{ |x| x }}\n"),
+        "no overload of `go` on B matches (String, { block }):\n    go(&blk: (Object) -> Object) -> String takes 0 positional argument(s)\n    argument `n` of go(n: Int, &blk: (Int) -> Object) -> String expects Int but found String",
+    );
+    let tie = "class A\n  def initialize; end\n  def go(a: Int, b: Object, &blk: (Int) -> Int) -> String = \"1\"\n  def go(a: Object, b: Int, &blk: (Int) -> Int) -> String = \"2\"\nend\nclass B < A\n  override def go(a: Object, b: Int, &blk: (Int) -> Int) -> String = \"3\"\nend\n";
+    err(
+        &format!("{tie}B.new.go(1, 2) {{ |x| x }}\n"),
+        "the call of `go` is ambiguous",
+    );
+    ok(&format!("{tie}B.new.go(\"s\", 2) {{ |x| x }}\n"));
+    // What the block of the first does in `initialize` is reported, though
+    // another overload is checked after it.
+    let early = "class A\n  def initialize; end\n  def go(a: Object, b: Int, &blk: (Int) -> Int) -> String = \"y\"\nend\nclass B < A\n  override def go(a: Object, b: Int, &blk: (Int) -> Int) -> String = \"x\"\n  def go(a: String, b: Object, &blk: (Int) -> Int) -> String = \"z\"\nend\ndef use(o: Object) -> Int = 1\nclass K\n  @f: Int\n  def initialize\n    B.new.go(1, 1) { |x| BODY; \"s\" }\n    @f = 1\n  end\nend\nK.new\n";
+    err(
+        &early.replace("BODY", "use(self)"),
+        "the object is used before field `@f` is assigned",
+    );
+    err(
+        &early.replace("BODY", "p @f"),
+        "field `@f` is read before it is assigned",
+    );
+    // On a type parameter, a method another one overrides still counts:
+    // `M`'s extension's ties with `N`'s.
+    err(
+        "module M; end\nmodule N; end\nmodule P\n  include M\n  def go(&blk: (Int) -> Int) -> String = \"P\"\nend\nextension M\n  def go(&blk: (Int) -> Int) -> String = \"M ext\"\nend\nextension N\n  def go(&blk: (Int) -> Int) -> String = \"N ext\"\nend\ndef f[T <: N & P](t: T) -> String\n  t.go { |x| x }\nend\n",
+        "the call of `go` is ambiguous",
+    );
+}
+
+/// #1993: an argument whose type differs between the checks of the block
+/// around it (once for each type of its receiver) is marked so
+/// (`Output::varied_types`), where an overriding overload is tried first
+/// too: the marks bound what the call may reach at compile time.
+#[test]
+fn an_overloaded_calls_arguments_are_marked_where_their_types_vary() {
+    let src = "class A\n  def initialize; end\n  def go(a: Object, b: Object, &blk: (Int) -> Int) -> String = \"a\"\nend\nclass B < A\n  override def go(a: Object, b: Object, &blk: (Int) -> Int) -> String = \"b\"\nend\ndef f(u: Array[Int] | Array[String]) -> Void\n  u.each { |x| B.new.go(1, [x]) { |y| y } }\nend\n";
+    let prelude = parse(PRELUDE_SOURCE);
+    let base = unit_base(0);
+    let parsed = parse_with_bases(src, base, base);
+    let (checked, diags) = check(&prelude.program, &parsed.program);
+    assert!(diags.iter().all(|(_, d)| !d.is_error()), "{diags:?}");
+    let out = checked.expect("checked").output;
+    use quarz_syntax::ast::{Arg, ExprKind};
+    let ExprKind::MethodDef(f) = &parsed.program.body.last().unwrap().kind else {
+        panic!("the last statement is `f`");
+    };
+    let ExprKind::Call(each) = &f.body.as_ref().unwrap()[0].kind else {
+        panic!("`f` calls `each`");
+    };
+    let ExprKind::Call(go) = &each.block.as_ref().unwrap().body[0].kind else {
+        panic!("the block calls `go`");
+    };
+    let Arg::Positional(x) = &go.args[1] else {
+        panic!("`[x]` is positional");
+    };
+    assert!(out.varied_types.contains(&x.id));
+}
+
 #[test]
 fn builder_sort_without_a_block_takes_comparable_elements_only() {
     // #560: `Array::Builder#sort!` without a block is bounded as

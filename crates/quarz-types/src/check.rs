@@ -675,6 +675,18 @@ struct TrialState {
     init: Option<InitMark>,
 }
 
+/// The state an overload's check left, to go back to after another's
+/// (`Checker::restore_trial_end`): `TrialState` and, as that keeps them by
+/// their length only, what the check added to the variables, the leave log
+/// and the definite-assignment records.
+struct TrialEnd {
+    state: TrialState,
+    declared: Vec<Vec<VarInfo>>,
+    decl_scope: Option<DeclScope>,
+    leaves: Vec<(Span, crate::init::Leave)>,
+    init: Option<InitScope>,
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct FrameSnap {
     len: usize,
@@ -1031,9 +1043,9 @@ enum AmbiguousKey {
 /// the class, the `initialize` called, the method, where, and its file.
 pub type SelfNew = (ClassId, Option<MethodId>, MethodId, Span, u32);
 
-/// The first overload's result and the marks to undo its checks, kept
-/// while the others are tried (`resolve_pretyped`).
-type KeptFirst = (Type, InferSaved, usize, TableMark);
+/// The last overload that fitted a call, its result and the marks to undo
+/// its checks, kept until another is checked (`resolve_pretyped_once`).
+type KeptFit = (MethodId, Type, InferSaved, usize, TableMark);
 
 /// Where the records a check thrown away must take back stand
 /// (`Checker::table_mark`, `discard_tables`): the call tables' journal,
@@ -8859,6 +8871,39 @@ impl Checker {
             e.next_block_within_call,
             e.next_block_elsewhere,
         ) = state.flags.clone();
+    }
+
+    /// The state the check that began at `entry` leaves.
+    fn trial_end(&mut self, entry: &TrialState) -> TrialEnd {
+        let state = self.trial_state();
+        let e = &self.env;
+        TrialEnd {
+            state,
+            declared: (e.frames.iter().zip(entry.snap.0.iter()))
+                .map(|(f, at)| f.vars.list[at.len..].to_vec())
+                .collect(),
+            decl_scope: e.decl_scope.clone(),
+            leaves: e.leave_log[entry.leave_log..].to_vec(),
+            init: e.init.clone(),
+        }
+    }
+
+    /// Back to `end`, the state a check that began at `entry` left, from
+    /// the one a later check from there did.
+    fn restore_trial_end(&mut self, entry: &TrialState, end: TrialEnd) {
+        self.restore_trial(entry);
+        for (f, declared) in self.env.frames.iter_mut().zip(end.declared) {
+            for mut v in declared {
+                // (Its narrowing is the state's to set.)
+                v.narrowed = None;
+                v.listed = false;
+                f.vars.push(v);
+            }
+        }
+        self.env.decl_scope = end.decl_scope;
+        self.env.leave_log.extend(end.leaves);
+        self.env.init = end.init;
+        self.restore_trial(&end.state);
     }
 
     /// The variables' narrowings of `snap`, for those of then.
@@ -20005,12 +20050,15 @@ impl Checker {
         // listed first, #960.)
         let mut bound_failures: HashSet<String> = HashSet::default();
         // With several candidates, each is tried and its checks undone
-        // (docs/01 §9), from the last to the first; `pick_overload` chooses
-        // among those that fit, and the one chosen must be the last
-        // checked, so that what its checks record stands: the first
-        // candidate's (the usual winner) are kept, any other is checked
-        // again. One that a fit at the literals' defaults beats is not
-        // tried.
+        // (docs/01 §9), in `trial_order`; `pick_overload` chooses among
+        // those that fit, and the one chosen must be the last checked, so
+        // that what its checks record stands: the first candidate's
+        // checks, and any fit's where the call has a literal block, are
+        // kept until another candidate is checked, and a winner whose
+        // checks are gone is checked again. One that a fit at the literals'
+        // defaults beats is not tried. (A block's body is checked with
+        // each candidate: a second check in every call of a nest doubles
+        // at each level, #1993.)
         let block_arity = Self::block_arity(call);
         // (Which active extension brought each module of the receiver's
         // order: two of them on the same target give no order, #577.)
@@ -20021,26 +20069,52 @@ impl Checker {
         };
         let inferring = pre.values().any(|t| self.infer.resolve(t).has_vars());
         let mut fits: Vec<(usize, MethodId, bool)> = Vec::new();
-        let mut kept: Option<KeptFirst> = None;
+        let mut kept: Option<KeptFit> = None;
+        // (Where the receiver's own type arguments are undecided, a kept
+        // fit's would show in what `beats` reads of the candidates: it is
+        // undone at once.)
+        let open_receiver = !single
+            && (self.infer.resolve(recv_ty).has_vars()
+                || cands
+                    .iter()
+                    .any(|(_, s)| s.values().any(|t| self.infer.resolve(t).has_vars())));
         // The candidates whose arguments passed and whose block failed.
         let mut block_failed: Vec<(MethodId, HashMap<TypeParamId, Type>)> = Vec::new();
-        // Which candidate each failure is of (filled at the next one), to
-        // leave out of the list a method another candidate overrides
-        // (#624).
-        let mut failure_of: Vec<MethodId> = Vec::new();
-        let mut last_tried: Option<MethodId> = None;
+        // Which candidate (its index) each failure is of (filled at the
+        // next one), to leave out of the list a method another candidate
+        // overrides (#624), and to list them in one order.
+        let mut failure_of: Vec<usize> = Vec::new();
+        let mut last_tried: Option<usize> = None;
         // The flow state the arguments run in: each candidate's checks
         // start from it, as their other effects are undone (#1490's case
         // (7): a candidate's assignment in an argument or its block is not
-        // the next one's state). Candidate 0, the usual winner, is checked
-        // last, so what it leaves stands; another winner is checked again
-        // from it.
+        // the next one's state). What the last one checked leaves stands,
+        // if it is the winner; another winner is checked again from it.
         let mut env_at_entry: Option<TrialState> = None;
-        for (index, (mid, class_subst)) in cands.iter().enumerate().rev() {
+        let order = if single
+            || inferring
+            || open_receiver
+            || call.block.is_none()
+            || matches!(recv_ty, Type::Param(_))
+        {
+            (0..cands.len()).rev().collect()
+        } else {
+            self.trial_order(&cands, block_arity, &ext_src, recv_ty)
+        };
+        // (When none fits, the state the first of the candidates checked
+        // leaves stands, whatever was checked after it. The error describes
+        // an argument as the last check that typed it did.)
+        let mut last_checked = usize::MAX;
+        let mut env_of_first: Option<(usize, TrialEnd)> = None;
+        for index in order {
+            let (mid, class_subst) = &cands[index];
             if let Some(prev) = last_tried {
                 failure_of.resize(failures.len(), prev);
             }
-            last_tried = Some(*mid);
+            last_tried = Some(index);
+            if open_receiver {
+                self.undo_kept(kept.take());
+            }
             if !single
                 && !inferring
                 && fits.iter().any(|f| {
@@ -20099,6 +20173,19 @@ impl Checker {
                 });
                 continue;
             }
+            // (Before the marks below: they are of the state without it.)
+            self.undo_kept(kept.take());
+            if last_checked < index
+                && fits.is_empty()
+                && env_of_first
+                    .as_ref()
+                    .is_none_or(|(i, ..)| last_checked < *i)
+            {
+                if let Some(entry) = &env_at_entry {
+                    env_of_first = Some((last_checked, self.trial_end(entry)));
+                }
+            }
+            last_checked = index;
             if !single {
                 match env_at_entry.take() {
                     None => env_at_entry = Some(self.trial_state()),
@@ -20399,8 +20486,14 @@ impl Checker {
                                 )
                             });
                     fits.push((index, *mid, converted));
-                    if index == 0 {
-                        kept = Some((ret, saved_infer, saved_diags, saved_diags_tables));
+                    // (A fit other than the first candidate's is kept
+                    // only where the call has a literal block, whose
+                    // second check is what doubles: a candidate chosen
+                    // otherwise is checked again alone, and reports then
+                    // what a check among several does not, #2003's
+                    // review.)
+                    if index == 0 || call.block.is_some() {
+                        kept = Some((*mid, ret, saved_infer, saved_diags, saved_diags_tables));
                     } else {
                         self.infer.restore(saved_infer);
                         self.truncate_diagnostics(saved_diags);
@@ -20419,7 +20512,8 @@ impl Checker {
             }
         }
         if !fits.is_empty() {
-            fits.reverse();
+            // (In the candidates' order.)
+            fits.sort_by_key(|f| f.0);
             let (mut winner, mut rivals) =
                 self.pick_overload(&fits, &cands, block_arity, &ext_src, recv_ty);
             // An argument whose type is still to be inferred fits every
@@ -20433,17 +20527,13 @@ impl Checker {
                 rivals.clear();
             }
             let t = match kept {
-                Some((ret, ..)) if winner == cands[0].0 => {
+                Some((of, ret, ..)) if winner == of => {
                     let m = self.world.method(winner).clone();
                     self.finish_call(expr, call, &m, ret)
                 }
                 kept => {
-                    // The first candidate's checks, kept, give way.
-                    if let Some((_, infer, diags, tables)) = kept {
-                        self.infer.restore(infer);
-                        self.truncate_diagnostics(diags);
-                        self.discard_tables(tables);
-                    }
+                    // Another candidate's checks, kept, give way.
+                    self.undo_kept(kept);
                     if let Some(state) = env_at_entry.take() {
                         self.restore_trial(&state);
                     }
@@ -20590,16 +20680,30 @@ impl Checker {
         if let Some(prev) = last_tried {
             failure_of.resize(failures.len(), prev);
         }
+        if let (Some((_, end)), Some(entry)) = (
+            env_of_first.filter(|(i, _)| *i < last_checked),
+            &env_at_entry,
+        ) {
+            self.restore_trial_end(entry, end);
+        }
+        // From the last candidate to the first, whatever order they were
+        // tried in.
+        if !failure_of.is_sorted_by(|a, b| a >= b) {
+            let mut listed: Vec<(usize, String)> = failure_of.into_iter().zip(failures).collect();
+            listed.sort_by_key(|(i, _)| std::cmp::Reverse(*i));
+            (failure_of, failures) = listed.into_iter().unzip();
+        }
         // A candidate another candidate overrides, by the override table
         // (`overridden_for`), whatever their result types: listed once, as
         // the overriding one (#624).
         if failure_of.len() == failures.len() {
-            let hidden = |m: MethodId| {
+            let hidden = |i: usize| {
+                let m = cands[i].0;
                 cands
                     .iter()
                     .any(|(o, _)| *o != m && self.overridden_for(*o, recv_ty).contains(&m))
             };
-            let keep: Vec<bool> = failure_of.iter().map(|m| !hidden(*m)).collect();
+            let keep: Vec<bool> = failure_of.iter().map(|i| !hidden(*i)).collect();
             if keep.iter().any(|k| *k) {
                 let mut i = 0;
                 failures.retain(|_| {
@@ -20609,7 +20713,7 @@ impl Checker {
                 });
             }
         }
-        // Tried from the last: listed in declaration order.
+        // (Then in declaration order.)
         failures.reverse();
         if !single || cands.is_empty() {
             // A method and the one it overrides can fail for the same
@@ -21581,40 +21685,97 @@ impl Checker {
     }
 
     /// The methods `m` overrides for a call on `recv`, as dispatch runs
-    /// it (#1596, the maintainer's decision): its entry in the override
-    /// table (`World::overrides`, #536; none for a top-level function,
-    /// nor for an extension's method, which the runtime does not put in
-    /// place of the class's), and the include pairs (#732) of the
-    /// receiver's class chain where `m` is the replacing method, a pair
-    /// made at a class applying to it and its subclasses: the class
-    /// side's (`class_include_overrides_of`) for a class-object receiver,
-    /// a type parameter's bounds' classes for one; a union, a module type
-    /// or no class reads the table alone.
-    fn overridden_for(&self, m: MethodId, recv: &Type) -> Vec<MethodId> {
-        let mm = self.world.method(m);
-        let mut out =
-            if mm.extension.is_some() || self.world.class(mm.owner).kind == ClassKind::Main {
-                Vec::new()
-            } else {
-                self.world.overrides(m)
-            };
+    /// it (#1596, the maintainer's decision): `World::overridden_in` over
+    /// the receiver's class chains, the class side's for a class-object
+    /// receiver, a type parameter's bounds' classes for one; a union, a
+    /// module type or no class has none.
+    fn overridden_for(&self, m: MethodId, recv: &Type) -> std::rc::Rc<Vec<MethodId>> {
         let mut chains: Vec<(ClassId, bool)> = Vec::new();
         self.dispatch_chains(recv, false, &mut chains);
-        for (id, class_side) in chains {
-            for c in self.world.superclass_chain(id) {
-                let pairs = if class_side {
-                    self.world.class_include_overrides_of(c)
-                } else {
-                    self.world.include_overrides_of(c)
-                };
-                for p in pairs {
-                    if p.by == m && !out.contains(&p.overridden) {
-                        out.push(p.overridden);
-                    }
+        self.world.overridden_in(m, chains)
+    }
+
+    /// The order a call's candidates are tried in, when it has a literal
+    /// block: from the last to the first, but `x` before the later ones it
+    /// overrides (`overridden_for`) and `beats`, where leaving out what it
+    /// beats, should it fit, changes nothing (#1993: `Array#each` before
+    /// `Enumerable#each`, whose check of the block would be thrown away).
+    /// That is, with `x` first:
+    ///
+    /// 1. no later candidate beats `x`: it would be tried in any case;
+    /// 2. whatever a later one that `x` beats itself beats, `x` beats.
+    ///    What is left out so beats nothing in `pick_overload` that `x`
+    ///    does not, nor is another candidate tried for want of it.
+    ///
+    /// `beats` is not transitive, so 2 is asked and not assumed: an
+    /// override may take wider parameters than what it overrides. On a
+    /// type parameter `pick_overload` reads the beaten ones too
+    /// (`param_tied_pair`), and with an argument or a type argument of the
+    /// receiver still to be inferred a trial may change what `beats`
+    /// answers: the caller does not ask then.
+    fn trial_order(
+        &self,
+        cands: &[(MethodId, HashMap<TypeParamId, Type>)],
+        block_arity: Option<usize>,
+        ext_src: &[(ClassId, ExtensionId)],
+        recv: &Type,
+    ) -> Vec<usize> {
+        // (One that takes no block fits no such call.)
+        let takes: Vec<usize> = (0..cands.len())
+            .filter(|&i| self.world.method(cands[i].0).block.is_some())
+            .collect();
+        let beats = |x: usize, y: usize| {
+            self.beats(
+                (x, cands[x].0),
+                (y, cands[y].0),
+                cands,
+                block_arity,
+                ext_src,
+                recv,
+            )
+        };
+        // The later candidates each may be tried before.
+        let before = |x: usize| -> Vec<usize> {
+            let later = || takes.iter().copied().filter(move |&y| y > x);
+            let beaten: Vec<usize> = later().filter(|&y| beats(x, y)).collect();
+            let first = !beaten.is_empty()
+                && !later().any(|y| beats(y, x))
+                && beaten.iter().all(|&y| {
+                    takes
+                        .iter()
+                        .all(|&w| w == x || w == y || !beats(y, w) || beats(x, w))
+                });
+            if !first {
+                return Vec::new();
+            }
+            let overridden = self.overridden_for(cands[x].0, recv);
+            let mut before = beaten;
+            before.retain(|&y| overridden.contains(&cands[y].0));
+            before
+        };
+        let before: Vec<(usize, Vec<usize>)> =
+            takes.iter().rev().map(|&x| (x, before(x))).collect();
+        let mut order: Vec<usize> = Vec::with_capacity(cands.len());
+        for y in (0..cands.len()).rev() {
+            for (x, later) in &before {
+                if later.contains(&y) && !order.contains(x) {
+                    order.push(*x);
                 }
             }
+            if !order.contains(&y) {
+                order.push(y);
+            }
         }
-        out
+        order
+    }
+
+    /// Undo the checks of a fit kept so far (`KeptFit`), if any.
+    fn undo_kept(&mut self, kept: Option<KeptFit>) {
+        if let Some((_, _, infer, diags, tables)) = kept {
+            self.infer.restore(infer);
+            self.truncate_diagnostics(diags);
+            self.discard_tables(tables);
+        }
     }
 
     /// The classes whose chains dispatch walks for a call on `recv`, each
@@ -24084,6 +24245,9 @@ impl Checker {
         proc_ty: &Type,
         is_task: bool,
     ) {
+        self.world
+            .blocks_checked
+            .set(self.world.blocks_checked.get() + 1);
         let callee = self.block_callee.take();
         let Type::Proc(recv, params, ret, shareable0, kws) = proc_ty else {
             self.error("internal: block type is not a procedure", block.span);
