@@ -8237,6 +8237,7 @@ fn a_procedure_run_in_a_task_must_be_shareable() {
         ("[Cell.new]", "c[0].set(Box.new)"),
         ("Cell.new", "p c"),
         ("[]", "zs: Array[Box] = c\np zs"),
+        ("[]", "p c.push(Box.new).size"),
     ] {
         let errors = diagnostics(&format!(
             "{cell}f = id(-> {{ {made} }})\nc = Task.blocking(&f)\n{used}\n"
@@ -8275,12 +8276,18 @@ fn a_procedure_run_in_a_task_must_be_shareable() {
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(errors[0].contains(undecided), "{errors:?}");
     // An empty literal a lambda written at the call ends with is decided
-    // as holding nothing, as a task block's is: nothing can add to what
-    // the task made. (Not through a variable or a function, whose type
-    // the procedure's result is by then: refused, below.)
+    // as holding nothing, as a task block's is: no variable has held it,
+    // so nothing can add to what the task made. (A procedure a variable
+    // held is refused, above.) The two `spawn`s take it the same way, as
+    // they take a block that ends with one; so does a call with another
+    // candidate, and one in the block of an overloaded call.
     ok(&format!(
         "{cell}p Task.blocking(&-> {{ [] }}).size, Task.blocking(&-> {{ {{}} }}).size\n"
     ));
+    ok(&format!("{cell}p Task.blocking(&id(-> {{ [] }})).size\n"));
+    ok("p Task.spawn(&-> { [] }).await.size\np Task.scope { |s| s.spawn(&-> { [] }).await.size }\n");
+    ok(&format!("{other}p Task.blocking(&-> {{ [] }}).size\n"));
+    ok("p [1].map { |i| Task.blocking(&-> { [] }).size }\n");
     // (Decided where it is passed: accepted, or refused for what it is.)
     ok(&format!(
         "{cell}f = id(-> {{ [1] }})\np Task.blocking(&f).size\n"

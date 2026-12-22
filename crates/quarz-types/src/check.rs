@@ -23389,8 +23389,11 @@ impl Checker {
                                 let pret = self.resolve(&pret);
                                 // (A literal's undecided element types
                                 // are decided as `Nothing`, as for a task
-                                // block that ends with one: nothing can
-                                // add to what the task made.)
+                                // block that ends with one: no variable
+                                // has held it (`literal_vars`), so nothing
+                                // can add to what the task made. For every
+                                // task-running method, the bounded ones
+                                // too, as for their blocks.)
                                 let pret = if pret.has_vars() && {
                                     let mut vs = Vec::new();
                                     Self::vars_in(&pret, &mut vs);
