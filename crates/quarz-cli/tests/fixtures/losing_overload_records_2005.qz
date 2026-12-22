@@ -1,0 +1,122 @@
+# #2005: what the check of a losing overload records is undone with it.
+# Each call gives what it does with the winning overload alone, wherever
+# the losing one is declared and whether it fits or not.
+
+# `x.add!(5)` is an assignment (`x = x.add(5)`) on an `Own`, which is
+# immutable, and a call on a `Bang`, whose result nothing takes.
+data Own(n: Int)
+  def add(k: Int) -> Own = Own.new(@n + k)
+end
+class Bang
+  var @n: Int
+  def initialize(@n: Int); end
+  def n -> Int = @n
+  def add(k: Int) -> Bang = Bang.new(100)
+  def add!(k: Int) -> Bang
+    @n += k
+    Bang.new(100)
+  end
+end
+class FirstFails
+  def initialize; end
+  def go(a: String, &blk: (Own) -> Int) -> Int = blk.call(Own.new(0))
+  def go(a: Int, &blk: (Bang) -> Int) -> Int
+    b = Bang.new(0)
+    puts "  in the block: #{blk.call(b)}"
+    b.n
+  end
+end
+class First
+  def initialize; end
+  def go(a: Object, &blk: (Own) -> String) -> Int = 1
+  def go(a: Int, &blk: (Bang) -> Int) -> Int
+    b = Bang.new(0)
+    puts "  in the block: #{blk.call(b)}"
+    b.n
+  end
+end
+class Last
+  def initialize; end
+  def go(a: Int, &blk: (Bang) -> Int) -> Int
+    b = Bang.new(0)
+    puts "  in the block: #{blk.call(b)}"
+    b.n
+  end
+  def go(a: Object, &blk: (Own) -> String) -> Int = 1
+end
+class Alone
+  def initialize; end
+  def go(a: Int, &blk: (Bang) -> Int) -> Int
+    b = Bang.new(0)
+    puts "  in the block: #{blk.call(b)}"
+    b.n
+  end
+end
+puts Alone.new.go(1) { |x| x.add!(5); x.n }
+puts FirstFails.new.go(1) { |x| x.add!(5); x.n }
+puts First.new.go(1) { |x| x.add!(5); x.n }
+puts Last.new.go(1) { |x| x.add!(5); x.n }
+
+# A procedure copies what it captures where a shareable one is expected,
+# and shares it (sees 7) elsewhere.
+class L
+  def initialize; end
+  def go(f: shareable () -> Int, a: String) -> (() -> Int) = f
+  def go(f: () -> Int, a: Int) -> (() -> Int) = f
+end
+class L2
+  def initialize; end
+  def go(f: () -> Int, a: Int) -> (() -> Int) = f
+  def go(f: shareable () -> Int, a: String) -> (() -> Int) = f
+end
+class One
+  def initialize; end
+  def go(f: () -> Int, a: Int) -> (() -> Int) = f
+end
+class B
+  def initialize; end
+  def run(a: String, &blk: shareable () -> Int) -> (() -> Int) = blk
+  def run(a: Int, &blk: () -> Int) -> (() -> Int) = blk
+end
+class B2
+  def initialize; end
+  def run(a: Int, &blk: () -> Int) -> (() -> Int) = blk
+  def run(a: Object, &blk: shareable () -> Int) -> (() -> Int) = blk
+end
+m = 1
+one = One.new.go(-> { m }, 1)
+g = L.new.go(-> { m }, 1)
+h = L2.new.go(-> { m }, 1)
+b = B.new.run(1) { m }
+b2 = B2.new.run(1) { m }
+m = 7
+puts "one #{one.call}, first #{g.call}, last #{h.call}, block #{b.call}, block fits #{b2.call}"
+
+# `go`'s block takes an `Int` (`A.go`): `new(x)` with an `Object`, which `S`
+# has no `initialize` for, is of the check with `P.go` only.
+class P
+  def initialize(x: Int); end
+  def initialize(x: Object); end
+  def self.go(&blk: (Object) -> Object) -> String = "P"
+end
+class A < P
+  def initialize(x: Int)
+    super(x)
+  end
+  def initialize(x: Object)
+    super(x)
+  end
+  override def self.go(&blk: (Int) -> Object) -> String = "A"
+  def self.mk -> String
+    go { |x| new(x) }
+  end
+end
+class S < A
+  def initialize(x: Int)
+    super(x)
+  end
+end
+puts A.mk
+
+# `Hash#select` gives its block two values, `Enumerable#select` a pair.
+p({ "a" => 1, "b" => 2 }.select { |k, v| v > 1 })

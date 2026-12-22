@@ -1032,13 +1032,14 @@ type KeptFirst = (Type, InferSaved, usize, TableMark);
 
 /// Where the records a check thrown away must take back stand
 /// (`Checker::table_mark`, `discard_tables`): the call tables' journal,
-/// the ambiguous calls, and the variables of the block frames checked
-/// (`Checker::frame_vars`, #1858).
+/// the ambiguous calls, the variables of the block frames checked
+/// (`Checker::frame_vars`, #1858) and the element reads (`elem_reads`).
 #[derive(Clone, Copy, Debug)]
 struct TableMark {
     journal: usize,
     ambiguous: usize,
     frame_vars: usize,
+    elem_reads: usize,
 }
 
 /// What one check of a call in a block checked once per type found for
@@ -1134,6 +1135,16 @@ enum TableUndo {
     /// `integer_literals`, and whether that is not its default type (the
     /// overload rule's literal level, docs/01 §9).
     Literal(NodeId, bool, bool),
+    /// A site a check added to `Checker::self_news` (#2005).
+    SelfNew(SelfNew),
+    /// A call's `Output::block_destructure` entry before a check set it.
+    Destructure(NodeId, Option<usize>),
+    /// A procedure marked in `Output::shareable_procs`: a losing
+    /// overload's would copy what the procedure captures.
+    ShareableProc(NodeId),
+    /// A call marked in `Output::bang_assign`: a losing overload's would
+    /// assign where the kept check calls a method `foo!`.
+    BangAssign(NodeId),
     /// A symbol literal's `Output::symbol_variants` entry before a check
     /// recorded one (a conversion: the literal level's lower one, as an
     /// integer literal's to a `Float`).
@@ -4009,13 +4020,27 @@ impl Checker {
             .push(TableUndo::Union(id, before, conflict));
     }
 
-    /// Where the call tables, the ambiguous calls and the block frames'
-    /// variables stand, for `discard_tables`.
+    /// Note a class method's `new` on its own class (`self_news`).
+    fn note_self_new(&mut self, site: SelfNew) {
+        self.self_news.push(site);
+        self.table_journal.push(TableUndo::SelfNew(site));
+    }
+
+    /// Mark a procedure as shareable (`Output::shareable_procs`).
+    fn note_shareable_proc(&mut self, id: NodeId) {
+        if self.out.shareable_procs.insert(id) {
+            self.table_journal.push(TableUndo::ShareableProc(id));
+        }
+    }
+
+    /// Where the call tables, the ambiguous calls, the block frames'
+    /// variables and the element reads stand, for `discard_tables`.
     fn table_mark(&self) -> TableMark {
         TableMark {
             journal: self.table_journal.len(),
             ambiguous: self.ambiguous.len(),
             frame_vars: self.frame_vars.len(),
+            elem_reads: self.elem_reads.len(),
         }
     }
 
@@ -4048,8 +4073,10 @@ impl Checker {
         // (The variables of the block frames the check thrown away typed:
         // its types would mark their slots for release in the block that
         // is kept, #1858. A lazily checked body notes its own in a list of
-        // its own, which it consumes.)
+        // its own, which it consumes. The element reads are kept the same
+        // way.)
         self.frame_vars.truncate(mark.frame_vars);
+        self.elem_reads.truncate(mark.elem_reads);
         while self.table_journal.len() > mark.journal {
             match self.table_journal.pop().unwrap() {
                 TableUndo::Refused(id) => {
@@ -4117,6 +4144,23 @@ impl Checker {
                     } else {
                         self.out.block_kept_within_call.remove(&id);
                     }
+                }
+                TableUndo::SelfNew(site) => {
+                    if let Some(i) = self.self_news.iter().rposition(|s| *s == site) {
+                        self.self_news.remove(i);
+                    }
+                }
+                TableUndo::Destructure(id, before) => {
+                    match before {
+                        Some(n) => self.out.block_destructure.insert(id, n),
+                        None => self.out.block_destructure.remove(&id),
+                    };
+                }
+                TableUndo::ShareableProc(id) => {
+                    self.out.shareable_procs.remove(&id);
+                }
+                TableUndo::BangAssign(id) => {
+                    self.out.bang_assign.remove(&id);
                 }
                 TableUndo::ReceiverBlock(id, was) => {
                     if was {
@@ -16345,8 +16389,7 @@ impl Checker {
                             // that one, not the `static def`: recorded when
                             // it is generated, `StaticHost::generated_new`.)
                             if self.env.lifted_frame.is_none() {
-                                self.self_news
-                                    .push((cid, init, m, expr.span, self.env.file));
+                                self.note_self_new((cid, init, m, expr.span, self.env.file));
                             }
                             // In a class method, the instance is a `Self`
                             // (#1837); in a module's, always (no value is a
@@ -17097,7 +17140,9 @@ impl Checker {
         if vt.is_nothing() {
             return Some(Type::Nothing);
         }
-        self.out.bang_assign.insert(expr.id);
+        if self.out.bang_assign.insert(expr.id) {
+            self.table_journal.push(TableUndo::BangAssign(expr.id));
+        }
         // The store, as an assignment to the place would check it.
         match &place {
             LValue::Local { name, span } => {
@@ -18277,8 +18322,7 @@ impl Checker {
                 // (A lifted block's: recorded when its method is generated,
                 // `StaticHost::generated_new`.)
                 if !lifted {
-                    self.self_news
-                        .push((cid, init, m, expr.span, self.env.file));
+                    self.note_self_new((cid, init, m, expr.span, self.env.file));
                 }
             }
         }
@@ -23285,7 +23329,7 @@ impl Checker {
                         // captures nothing; a task's method copies its block
                         // itself), #706.
                         if sym_shareable && !Self::runs_block_in_task(&self.world, m) {
-                            self.out.shareable_procs.insert(e.id);
+                            self.note_shareable_proc(e.id);
                         }
                         self.note_static_call(e, mid);
                         for k in union_methods {
@@ -23900,7 +23944,7 @@ impl Checker {
         };
         let shareable = *shareable0 && !is_task;
         if shareable {
-            self.out.shareable_procs.insert(call_id);
+            self.note_shareable_proc(call_id);
         }
         let lifted = std::mem::take(&mut self.env.next_block_lifted);
         let init = std::mem::take(&mut self.env.next_block_init) && lifted;
@@ -24188,7 +24232,9 @@ impl Checker {
                     } else {
                         param_types = ts;
                     }
-                    self.out.block_destructure.insert(call_id, declared.len());
+                    let before = self.out.block_destructure.insert(call_id, declared.len());
+                    self.table_journal
+                        .push(TableUndo::Destructure(call_id, before));
                 }
                 // An array is not spread (#1072): its length is not known,
                 // so how many parameters it fills is not either. (Each is
@@ -25282,7 +25328,7 @@ impl Checker {
         // copies what it captures, which must be Shareable.
         let saved_task_frame = (self.env.task_frame, self.env.task_shareable_proc);
         if shareable {
-            self.out.shareable_procs.insert(id);
+            self.note_shareable_proc(id);
             self.env.task_frame = Some(self.env.frames.len() - 1);
             self.env.task_shareable_proc = true;
             self.enter_task_proc(id);
