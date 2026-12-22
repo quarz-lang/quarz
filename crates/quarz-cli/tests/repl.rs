@@ -449,6 +449,122 @@ fn a_standard_modules_kernel_functions_follow_what_an_input_names() {
     ]);
     assert_eq!(out, vec!["", "", "=> \"example.com\""]);
 }
+/// #1995: in these shapes a value is released where `quarz run` releases
+/// it: the old value of a variable at its reassignment, a pass's variable
+/// at each turn's end, a statement's value at its end. A REPL input's
+/// functions get the pipeline's last step alone (where values move,
+/// `quarz_lower::mark_moves`), each on its own, so a class that gets a
+/// subclass with a `deinitialize` in a later input needs nothing done
+/// again (`hold`). Not yet as `quarz run` (docs/03 §4 lists them): a value
+/// a temporary or a captured variable still holds, the order at a
+/// function's end, what an exception leaves, a function that a
+/// compile-time round loaded first (`static_run` loads it as lowered); and
+/// the session's variables live on (no `deinit top second` here).
+#[test]
+fn a_value_is_released_where_quarz_run_releases_it_1995() {
+    let (out, printed) = values(&[
+        "class Res",
+        "  @name: String",
+        "  def initialize(@name: String); end",
+        "  def deinitialize -> Void",
+        "    puts \"  deinit #{@name}\"",
+        "  end",
+        "end",
+        "def reassigned -> Void",
+        "  a = Res.new(\"first\")",
+        "  a = Res.new(\"second\")",
+        "  puts \"end\"",
+        "end",
+        "reassigned",
+        "def pass_end -> Void",
+        "  [1, 2].each do |i|",
+        "    t = Res.new(\"pass #{i}\")",
+        "    puts \"body #{i}\"",
+        "  end",
+        "  puts \"after\"",
+        "end",
+        "pass_end",
+        "def method_end -> Void",
+        "  a = Res.new(\"a\")",
+        "  Res.new(\"temp\")",
+        "  puts \"last\"",
+        "end",
+        "method_end",
+        "x = Res.new(\"top first\")",
+        "x = Res.new(\"top second\")",
+        "puts \"top\"",
+        "class Base",
+        "  def initialize; end",
+        "end",
+        "def hold(b: Base) -> Void",
+        "  c = b",
+        "  c = Base.new",
+        "  puts \"held\"",
+        "end",
+        "hold(Base.new)",
+        "class Sub < Base",
+        "  def deinitialize -> Void",
+        "    puts \"  deinit sub\"",
+        "  end",
+        "end",
+        "hold(Sub.new)",
+        "puts \"after hold\"",
+        "def make -> Res = Res.new(\"made one\")",
+        "def caller -> Void",
+        "  r = make",
+        "  r = make",
+        "  puts \"caller end\"",
+        "end",
+        "caller",
+    ]);
+    assert!(out.iter().all(|o| !o.starts_with("error")), "{out:?}");
+    // (What `quarz run` prints for the same lines as a file.)
+    assert_eq!(
+        printed,
+        concat!(
+            "  deinit first
+",
+            "end
+",
+            "  deinit second
+",
+            "body 1
+",
+            "  deinit pass 1
+",
+            "body 2
+",
+            "  deinit pass 2
+",
+            "after
+",
+            "  deinit temp
+",
+            "last
+",
+            "  deinit a
+",
+            "  deinit top first
+",
+            "top
+",
+            "held
+",
+            "held
+",
+            "  deinit sub
+",
+            "after hold
+",
+            "  deinit made one
+",
+            "caller end
+",
+            "  deinit made one
+"
+        )
+    );
+}
 
 /// The `inherited` hook in the REPL (docs/14 §5, #421): a subclass
 /// entered in a later input than the class declaring the hook gets it
