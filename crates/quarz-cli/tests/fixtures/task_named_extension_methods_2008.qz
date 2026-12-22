@@ -35,3 +35,22 @@ puts Task.spawn { 6 }.await
 puts Task.blocking { 7 }
 # One object all along: its count is the six calls'.
 puts bx.n
+
+# A block parameter such a method declares `shareable` makes the block
+# given for it a shareable procedure, which copies what it captures where
+# it is made: `n` as it was then, also when a task runs it later. (Checked
+# as a task's block, it was not made one, and read `n` where it stood.)
+class Keep
+  def initialize; end
+end
+extension Task::Scope
+  def spawn(k: Keep, &b: shareable () -> Int) -> shareable () -> Int = b
+end
+n = 41
+Task.scope do |s|
+  g = s.spawn(Keep.new) { n }
+  n = 100
+  puts g.call
+  t = s.spawn(&g)
+  puts t.await
+end

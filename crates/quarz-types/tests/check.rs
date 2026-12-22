@@ -8263,9 +8263,19 @@ fn a_procedure_run_in_a_task_must_be_shareable() {
     ok(&format!(
         "{go}p C.new.go(1.5) {{ |x| Task.blocking(&x) }}\n"
     ));
-    err(
+    // (With the refusal of the first declared overload's check, which is
+    // the one kept: its block would give a `Box` out of the task.)
+    let errors = diagnostics(
         "class Box\n  def initialize; end\nend\nclass C\n  def initialize; end\n  def go(&b: (shareable () -> Box) -> Box) -> Int = 1\n  def go(&b: (shareable () -> Int) -> Int) -> Int = 2\nend\np C.new.go { |x| Task.blocking(&x) }\n",
-        "the call of `go` is ambiguous",
+    );
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert!(
+        errors[0].contains("the call of `go` is ambiguous"),
+        "{errors:?}"
+    );
+    assert!(
+        errors[1].contains("a procedure run in a task returns the non-shareable type Box"),
+        "{errors:?}"
     );
     // `Task.timeout` runs its block while the caller waits, on its
     // worker: no Shareable captures, as for a literal there.
