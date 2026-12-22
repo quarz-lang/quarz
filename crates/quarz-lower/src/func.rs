@@ -378,10 +378,15 @@ impl<'a> FnBuilder<'a> {
     /// function is lowered as if there were no region (`None`).
     ///
     /// The blocks made from here to `close_pass` are covered. A jump out
-    /// of the pass (`break`, `next`, `return`) releases what it leaves
-    /// itself, in the block control is in, which is covered too: nothing
-    /// it emits there can raise, and a register it released is cleared,
-    /// so the handler would find nil.
+    /// of the pass does not go through the handler:
+    /// - a `next`, and a `break` whose target is the pass's own end, leave
+    ///   the pass's release to that target, which is outside the region
+    ///   (`release_inline`);
+    /// - a `return`, and a counted loop's `break`, release the pass where
+    ///   control is (`leave_scopes`), in a block that is covered. Neither
+    ///   a `Release` nor a `ClearRegs` can raise, and both leave nil. (An
+    ///   `ensure` inside the pass runs before them and may raise: the
+    ///   handler then releases what is left.)
     fn open_pass(&mut self) -> Option<BlockId> {
         if !self.handlers.iter().any(|r| r.handler.is_some()) {
             return None;
