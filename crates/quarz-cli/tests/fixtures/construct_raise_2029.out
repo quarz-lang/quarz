@@ -77,6 +77,24 @@ a block that returns 0
   deinit yielder field
   deinit caller local
 7
+a break through initialize 0
+  deinit caller field
+  deinit through local
+  through ended
+7
+a return through initialize 0
+  deinit caller field
+  deinit through local
+7
+self given away 0
+  rescued in the function
+  the holder's is alive: 0
+  deinit escaped field
+1
+self given away, no handler 0
+  rescued
+  the holder goes
+  deinit escaped field
 in a method 5
   deinit work local
   deinit init local
@@ -160,6 +178,26 @@ a block that returns 5
   deinit caller local
   deinit yielder field
 1
+a break through initialize 5
+  built
+  deinit through local
+  deinit caller field
+  through ended
+1
+a return through initialize 5
+  built
+  deinit through local
+  deinit caller field
+  through ended
+1
+self given away 5
+  the holder's is alive: 2
+  deinit escaped field
+1
+self given away, no handler 5
+1
+  the holder goes
+  deinit escaped field
 a field default
   deinit default field
   rescued
