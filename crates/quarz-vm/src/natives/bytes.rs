@@ -1,6 +1,7 @@
 //! Bytes and Bytes::Builder.
 
 use crate::rc::Rc;
+use std::borrow::Cow;
 use std::cell::RefCell;
 
 use crate::interp::{Args, EvalResult, Flow, Interp, NativeFn};
@@ -121,7 +122,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
             None => "UTF-8",
         };
         match decode(&data, encoding) {
-            Some(Ok(s)) => Ok(Value::string(s)),
+            Some(Ok(s)) => Ok(Value::str(&s)),
             Some(Err(at)) => Err(i.err_arg(&format!(
                 "invalid {} byte sequence at offset {at}",
                 encoding.to_uppercase()
@@ -162,13 +163,13 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         Ok(r.clone())
     });
     native!(m, "Bytes::Builder#to_bytes", |i, r, _| {
-        Ok(Value::bytes(bb(i, r)?.borrow().clone()))
+        Ok(Value::bytes_of(&bb(i, r)?.borrow()))
     });
     native!(m, "Bytes::Builder#drain", |i, r, _| {
         Ok(Value::bytes(std::mem::take(&mut *bb(i, r)?.borrow_mut())))
     });
     native!(m, "Bytes::Builder#snapshot", |i, r, _| {
-        Ok(Value::bytes(bb(i, r)?.borrow().clone()))
+        Ok(Value::bytes_of(&bb(i, r)?.borrow()))
     });
     native!(m, "Bytes::Builder#to_s", |i, r, _| {
         Ok(Value::string(inspect_bytes(&bb(i, r)?.borrow())))
@@ -186,7 +187,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
             None => "UTF-8",
         };
         match encode(text, encoding) {
-            Some(Ok(bytes)) => Ok(Value::bytes(bytes)),
+            Some(Ok(bytes)) => Ok(Value::bytes_of(&bytes)),
             Some(Err(c)) => Err(i.err_arg(&format!(
                 "{c:?} cannot be encoded in {}",
                 encoding.to_uppercase()
@@ -198,8 +199,8 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
 
 /// `String#to_bytes` and `String#b`: the UTF-8 bytes.
 fn string_to_bytes(interp: &Interp, recv: &Value, _: Args) -> EvalResult {
-    Ok(Value::bytes(
-        string(interp, recv, "receiver")?.as_bytes().to_vec(),
+    Ok(Value::bytes_of(
+        string(interp, recv, "receiver")?.as_bytes(),
     ))
 }
 
@@ -289,29 +290,42 @@ pub(super) fn builder_push(interp: &Interp, recv: &Value, args: Args) -> EvalRes
 }
 
 /// Decode `data` in `encoding`; `None` for an unknown encoding, `Err(at)`
-/// for an invalid sequence at byte `at`.
-fn decode(data: &[u8], encoding: &str) -> Option<Result<String, usize>> {
+/// for an invalid sequence at byte `at`. Borrowed where the text's UTF-8
+/// is `data` itself (#1984).
+fn decode<'a>(data: &'a [u8], encoding: &str) -> Option<Result<Cow<'a, str>, usize>> {
     match encoding.to_ascii_uppercase().as_str() {
         "UTF-8" | "UTF8" => Some(
             std::str::from_utf8(data)
-                .map(str::to_string)
+                .map(Cow::Borrowed)
                 .map_err(|e| e.valid_up_to()),
         ),
         "ASCII" | "US-ASCII" => Some(match data.iter().position(|b| !b.is_ascii()) {
             Some(at) => Err(at),
-            None => Ok(data.iter().map(|b| *b as char).collect()),
+            None => std::str::from_utf8(data)
+                .map(Cow::Borrowed)
+                .map_err(|e| e.valid_up_to()),
         }),
-        "ISO-8859-1" | "LATIN1" | "LATIN-1" => Some(Ok(data.iter().map(|b| *b as char).collect())),
+        "ISO-8859-1" | "LATIN1" | "LATIN-1" => Some(Ok(Cow::Owned(latin1(data)))),
         _ => None,
     }
 }
 
-fn encode(text: &str, encoding: &str) -> Option<Result<Vec<u8>, char>> {
+/// The text whose characters are the bytes `data` (ISO-8859-1). Apart from
+/// `decode`: inlined there, its loop took 15 % more instructions.
+#[inline(never)]
+fn latin1(data: &[u8]) -> String {
+    data.iter().map(|b| *b as char).collect()
+}
+
+/// Encode `text` in `encoding`; `None` for an unknown encoding, `Err(c)`
+/// for a character it does not have. Borrowed where the bytes are the
+/// text's own (#1984).
+fn encode<'a>(text: &'a str, encoding: &str) -> Option<Result<Cow<'a, [u8]>, char>> {
     match encoding.to_ascii_uppercase().as_str() {
-        "UTF-8" | "UTF8" => Some(Ok(text.as_bytes().to_vec())),
+        "UTF-8" | "UTF8" => Some(Ok(Cow::Borrowed(text.as_bytes()))),
         "ASCII" | "US-ASCII" => Some(match text.chars().find(|c| !c.is_ascii()) {
             Some(c) => Err(c),
-            None => Ok(text.as_bytes().to_vec()),
+            None => Ok(Cow::Borrowed(text.as_bytes())),
         }),
         "ISO-8859-1" | "LATIN1" | "LATIN-1" => {
             let mut out = Vec::with_capacity(text.len());
@@ -321,7 +335,7 @@ fn encode(text: &str, encoding: &str) -> Option<Result<Vec<u8>, char>> {
                     Err(_) => return Some(Err(c)),
                 }
             }
-            Some(Ok(out))
+            Some(Ok(Cow::Owned(out)))
         }
         _ => None,
     }

@@ -293,7 +293,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         Ok(r.clone())
     });
     native!(m, "String::Builder#snapshot", |i, r, _| {
-        Ok(Value::string(sb(i, r)?.borrow().clone()))
+        Ok(Value::str(&sb(i, r)?.borrow()))
     });
     native!(m, "String::Builder#bytesize", |i, r, _| {
         Ok(Value::Int(sb(i, r)?.borrow().len() as i64))
