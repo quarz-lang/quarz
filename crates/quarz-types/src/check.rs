@@ -23385,8 +23385,28 @@ impl Checker {
                         // a task block's does: Shareable. (Refused with
                         // the candidate's check, as above, #2008.)
                         if Self::runs_block_in_task(&self.world, m) {
-                            if let Type::Proc(_, _, pret, _, _) = self.resolve(&t) {
-                                let pret = self.resolve(&pret);
+                            // (The result of the procedure given; for a
+                            // value typed by a type parameter, those of
+                            // the parameter's procedure bounds, of each
+                            // of which the value is one (`bound_closure`,
+                            // #2016): one that may pass if any is, the
+                            // first to refuse with.)
+                            let results: Vec<Type> = match self.resolve(&t) {
+                                Type::Proc(_, _, r, _, _) => vec![*r],
+                                Type::Param(p) => (self.world.bound_closure(p).into_iter())
+                                    .filter_map(|b| match b {
+                                        Type::Proc(_, _, r, _, _) => Some(*r),
+                                        _ => None,
+                                    })
+                                    .collect(),
+                                _ => Vec::new(),
+                            };
+                            let passes = results.iter().position(|r| {
+                                let r = self.resolve(r);
+                                !r.has_vars() && (r == Type::Void || self.world.is_shareable(&r))
+                            });
+                            if let Some(pret) = results.get(passes.unwrap_or(0)) {
+                                let pret = self.resolve(pret);
                                 // (A literal's undecided element types
                                 // are decided as `Nothing`, as for a task
                                 // block that ends with one: no variable
