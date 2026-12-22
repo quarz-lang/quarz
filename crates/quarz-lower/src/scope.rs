@@ -157,6 +157,12 @@ fn ends(inst: &Inst, r: Reg) -> bool {
 /// follow: that would release them before their scope ends. Of the
 /// registers `wanted`. `regshare` keeps to it, and the verifier checks
 /// that it did.
+///
+/// A guard: in the shapes known, a `Release` that some path out of the
+/// handler reaches (`FnBuilder::finish`'s, a pass's end) keeps the variable
+/// live already, where the handler always raises too, and the numbers are
+/// the same without this. The verifier's check needs it to say where
+/// nothing may be written over the variable.
 pub(crate) fn held(f: &Function, wanted: &dyn Fn(Reg) -> bool) -> Held {
     let n = f.blocks.len();
     let mut out: Held = vec![Vec::new(); n];
