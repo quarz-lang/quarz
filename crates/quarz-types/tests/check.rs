@@ -16489,6 +16489,13 @@ fn a_task_block_cannot_break() {
     // `next` gives the task's result; a `break` in a loop or a plain block
     // inside the task's block leaves that.
     ok("a: Task[Int] = Task.spawn { next 5 }\nb: Int = Task.spawn { [1, 2].each { |z| break if z == 2 }\n  while true\n    break\n  end\n  7 }.await");
+    // The native `timeout` only (#2014), as for `spawn` and `blocking`
+    // (#2008): one an extension of `Task` defines runs its block itself.
+    ok("extension Task[T]\n  def self.timeout(x: Int, &b: () -> Int) -> Int = b.call + x\nend\np Task.timeout(1) { break 5 }");
+    // Pinned as implemented, not decided (#2045): where the native and an
+    // extension's overload both fit, the `break` makes the native unfit
+    // and the call takes the extension's; without it, the native.
+    ok("extension Task[T]\n  def self.timeout(d: Duration?, &b: () -> Int) -> Int = b.call + 100\nend\np Task.timeout(1.second) { 2 }\np Task.timeout(1.second) { break 2 }");
 }
 
 #[test]
