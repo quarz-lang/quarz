@@ -932,8 +932,68 @@ p f([1, 2], 4)
     );
 }
 
-/// #1237: a call given a literal block says that the block is its own,
-/// in straight code and in a handler something enters.
+/// #1237, #1992: a literal block that reaches a call over a handler's
+/// edge, through a copy: found where something enters the handler.
+#[test]
+fn a_literal_block_reaching_a_handler_is_found() {
+    use quarz_ir::Term;
+    let index = Inst::ArrayIndex {
+        dst: 6,
+        arr: 0,
+        index: 2,
+        word: None,
+        plain: false,
+    };
+    let found = |covered: Vec<Inst>| {
+        let make = Inst::MakeBlock {
+            dst: 1,
+            func: 0,
+            destructure: None,
+            is_lambda: false,
+        };
+        let call = Inst::Call {
+            dst: 3,
+            kind: quarz_ir::CallKind::Raise,
+            recv: None,
+            args: Vec::new(),
+            splat: false,
+            kw: Vec::new(),
+            kw_splat: None,
+            block: Some(7),
+            own_block: false,
+            moved: 0,
+            kw_moved: 0,
+            recv_classes: None,
+            recv_class_objects: None,
+            on_self: false,
+        };
+        let handler = quarz_ir::Handler {
+            block: 2,
+            kind: quarz_ir::HandlerKind::Ensure,
+        };
+        let f = blocks(vec![
+            (vec![make], Term::Jump(1), None),
+            (covered, Term::Return(5), Some(handler)),
+            (
+                vec![
+                    Inst::CatchAny { dst: 4 },
+                    Inst::Move { dst: 7, src: 1 },
+                    call,
+                ],
+                Term::Resume(4),
+                None,
+            ),
+        ]);
+        let module = common::lower(SAMPLE);
+        verify(&f, &module.world, module.functions.len(), Stage::Moves)
+            .iter()
+            .any(|v| v.what.starts_with("a literal block without own_block"))
+    };
+    assert!(found(vec![index]));
+    assert!(!found(vec![Inst::SelfRef { dst: 6 }]));
+}
+
+/// #1237: a call given a literal block says that the block is its own.
 #[test]
 fn a_literal_block_without_own_block_is_found() {
     let module = common::lower(
