@@ -2149,8 +2149,9 @@ class Bytes
 
   # A mutable buffer of bytes, for building [Bytes] piece by piece.
   #
-  # It is not [Shareable]. Unlike the other builders', [#to_bytes] copies and
-  # leaves the contents in place, as [#snapshot] does.
+  # It is not [Shareable]. [#drain] hands the bytes over as [Bytes] and
+  # leaves the builder empty; [#to_bytes] and [#snapshot] copy them and
+  # leave the builder as it was.
   #
   # ```
   # b = Bytes::Builder.new
