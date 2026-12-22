@@ -1852,7 +1852,9 @@ impl Runner {
                 .get_or_insert_with(|| SharedState::with_threads(Box::new(std::io::stderr()), 1))
                 .clone();
             if fresh && round.delta.base > 0 {
-                Interp::load_functions(&state, 0, self.lowerer.done.clone());
+                let mut seeded = self.lowerer.done.clone();
+                quarz_lower::mark_moves(&mut seeded, &round.delta.world);
+                Interp::load_functions(&state, 0, seeded);
             }
             self.lowerer
                 .done
@@ -1860,7 +1862,11 @@ impl Runner {
             // Loads the round's functions into the shared state; the
             // run's interpreter is made over it after (`interp`).
             let world = round.delta.world;
-            Interp::load_functions(&state, round.delta.base, round.delta.functions);
+            // (As the functions of the program itself: where values move,
+            // #1995. `lowerer.done` keeps them as lowered.)
+            let mut functions = round.delta.functions;
+            quarz_lower::mark_moves(&mut functions, &world);
+            Interp::load_functions(&state, round.delta.base, functions);
             self.world = Some(world);
             if round.unchecked.is_empty() && round.unchecked_consts.is_empty() {
                 return round.stmt_func;
@@ -4491,7 +4497,9 @@ pub fn compile_time_only_calls_in(
         // (`continuing`): its functions must be all of `done`.
         let world = round.delta.world;
         if let Some(state) = &runner.state {
-            Interp::load_functions(state, round.delta.base, round.delta.functions.clone());
+            let mut functions = round.delta.functions.clone();
+            quarz_lower::mark_moves(&mut functions, &world);
+            Interp::load_functions(state, round.delta.base, functions);
         }
         lowerer.done.extend(round.delta.functions);
         rt = Some(world);

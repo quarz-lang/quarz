@@ -176,6 +176,38 @@ fn a_compile_time_run_takes_a_field_as_a_run_does() {
     assert_eq!(out, "[0, 1, 2, 3, 4]\n[0, 1, 2, 3, 4]\n");
 }
 
+/// #1995: in these shapes a compile-time run releases a value where a run
+/// does: the old value of a variable at its reassignment, a pass's
+/// variable at each turn's end. The functions a round loads get the moves
+/// the program's own get (`quarz_lower::mark_moves`); they were loaded as
+/// lowered, and held a value to the end of its function. Not every order
+/// is the run's yet: the other passes do not run on them, as in the REPL
+/// (docs/03 §4 lists what differs).
+#[test]
+fn a_compile_time_run_releases_a_value_where_a_run_does_1995() {
+    let d = dir();
+    write(
+        &d.0,
+        "tool.qz",
+        "class Res\n  @name: String\n  def initialize(@name: String); end\n  def deinitialize -> Void\n    puts \"  deinit #{@name}\"\n  end\nend\nclass Tool\n  static def self.work(tag: String) -> Void\n    a = Res.new(\"#{tag} first\")\n    a = Res.new(\"#{tag} second\")\n    puts \"#{tag} end\"\n    [1, 2].each do |i|\n      t = Res.new(\"#{tag} pass #{i}\")\n      puts \"#{tag} body #{i}\"\n    end\n    puts \"#{tag} after\"\n  end\nend\n",
+    );
+    let app = write(
+        &d.0,
+        "app.qz",
+        "require_relative \"tool\"\nclass Use < Tool\n  work(\"static\")\nend\nTool.work(\"run\")\n",
+    );
+    let (ok, out, err) = quarz(&d.0, &["run", app.to_str().unwrap()], &[]);
+    assert!(ok, "{err}");
+    let lines = |tag: &str| {
+        format!(
+            "  deinit {tag} first\n{tag} end\n{tag} body 1\n  deinit {tag} pass 1\n{tag} body 2\n  deinit {tag} pass 2\n{tag} after\n  deinit {tag} second\n"
+        )
+    };
+    // (What compile-time code prints goes to the standard error.)
+    assert_eq!(err, lines("static"));
+    assert_eq!(out, lines("run"));
+}
+
 /// The library of the refused-call tests: `col` takes an `Int` or a
 /// `Float` type, `ok` a symbol; each says it ran.
 const TBL: &str = "class S\n  @n: Int\n  def initialize; @n = 0; end\n  def col(name: Symbol, type: Type[Int]) -> Void\n    puts \"RAN col #{name}\"\n  end\n  def col(name: Symbol, type: Type[Float]) -> Void\n    puts \"RAN fcol #{name}\"\n  end\n  def ok(name: Symbol) -> String\n    puts \"RAN ok #{name}\"\n    \"ok\"\n  end\nend\nclass M\n  static def self.tbl(&b: S.() -> Void)\n    S.new.instance_exec(&b)\n  end\nend\n";
