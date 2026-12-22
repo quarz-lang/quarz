@@ -1040,6 +1040,7 @@ struct TableMark {
     ambiguous: usize,
     frame_vars: usize,
     elem_reads: usize,
+    temp_stmts: usize,
 }
 
 /// What one check of a call in a block checked once per type found for
@@ -1137,6 +1138,13 @@ enum TableUndo {
     Literal(NodeId, bool, bool),
     /// A site a check added to `Checker::self_news` (#2005).
     SelfNew(SelfNew),
+    /// A site noted in `Checker::abstract_receivers`.
+    AbstractReceiver((MethodId, ClassId, Span, u32)),
+    /// A site noted in `Checker::abstract_type_args`.
+    AbstractTypeArg((ClassId, ClassId, String, Span, u32)),
+    /// An operator assignment's `Output::op_targets` entry before a check
+    /// joined its own type into it.
+    OpTarget(NodeId, Option<Type>),
     /// A call's `Output::block_destructure` entry before a check set it.
     Destructure(NodeId, Option<usize>),
     /// A procedure marked in `Output::shareable_procs`: a losing
@@ -4041,6 +4049,7 @@ impl Checker {
             ambiguous: self.ambiguous.len(),
             frame_vars: self.frame_vars.len(),
             elem_reads: self.elem_reads.len(),
+            temp_stmts: self.temp_stmts.len(),
         }
     }
 
@@ -4073,10 +4082,13 @@ impl Checker {
         // (The variables of the block frames the check thrown away typed:
         // its types would mark their slots for release in the block that
         // is kept, #1858. A lazily checked body notes its own in a list of
-        // its own, which it consumes. The element reads are kept the same
-        // way.)
+        // its own, which it consumes. The element reads and the statements
+        // noted as making a value nobody reads are cut the same way: a
+        // losing overload's check may call a method `foo!` where the kept
+        // one assigns, and the statement would be released as a call's.)
         self.frame_vars.truncate(mark.frame_vars);
         self.elem_reads.truncate(mark.elem_reads);
+        self.temp_stmts.truncate(mark.temp_stmts);
         while self.table_journal.len() > mark.journal {
             match self.table_journal.pop().unwrap() {
                 TableUndo::Refused(id) => {
@@ -4149,6 +4161,24 @@ impl Checker {
                     if let Some(i) = self.self_news.iter().rposition(|s| *s == site) {
                         self.self_news.remove(i);
                     }
+                }
+                // (By value, as above: a lazily checked body's sites, whose
+                // journal entries `keep_lazy_body` cut, may follow it.)
+                TableUndo::AbstractReceiver(site) => {
+                    if let Some(i) = (self.abstract_receivers.iter()).rposition(|s| *s == site) {
+                        self.abstract_receivers.remove(i);
+                    }
+                }
+                TableUndo::AbstractTypeArg(site) => {
+                    if let Some(i) = (self.abstract_type_args.iter()).rposition(|s| *s == site) {
+                        self.abstract_type_args.remove(i);
+                    }
+                }
+                TableUndo::OpTarget(id, before) => {
+                    match before {
+                        Some(t) => self.out.op_targets.insert(id, t),
+                        None => self.out.op_targets.remove(&id),
+                    };
                 }
                 TableUndo::Destructure(id, before) => {
                     match before {
@@ -14206,11 +14236,14 @@ impl Checker {
         };
         let current = self.resolve(&current);
         // (A block checked more than once: what any check saw.)
-        let seen = match self.out.op_targets.get(&expr.id).cloned() {
-            Some(old) if old != current => self.join(&old, &current),
+        let before = self.out.op_targets.get(&expr.id).cloned();
+        let seen = match &before {
+            Some(old) if *old != current => self.join(old, &current),
             _ => current.clone(),
         };
         self.out.op_targets.insert(expr.id, seen);
+        self.table_journal
+            .push(TableUndo::OpTarget(expr.id, before));
         // The built-in `||=`/`&&=` in a block checked once per type, where
         // another check may take a type's own operator: noted, as `a || b`
         // is (`note_logical`).
@@ -14833,8 +14866,9 @@ impl Checker {
             };
             if let Some(cid) = written {
                 if self.world.class(cid).is_abstract && self.world.method(method).singleton {
-                    self.abstract_receivers
-                        .push((method, cid, expr.span, self.env.file));
+                    let site = (method, cid, expr.span, self.env.file);
+                    self.abstract_receivers.push(site);
+                    self.table_journal.push(TableUndo::AbstractReceiver(site));
                 }
                 if let Some(msg) = self.module_call_refusal(cid, method) {
                     self.error(msg, expr.span);
@@ -14991,13 +15025,11 @@ impl Checker {
             let mut seen: Vec<TypeParamId> = vec![tp];
             while let Some(b) = todo.pop() {
                 match b {
-                    Type::Class(bound, _) => self.abstract_type_args.push((
-                        cid,
-                        *bound,
-                        info.name.clone(),
-                        e.span,
-                        self.env.file,
-                    )),
+                    Type::Class(bound, _) => {
+                        let site = (cid, *bound, info.name.clone(), e.span, self.env.file);
+                        self.abstract_type_args.push(site.clone());
+                        self.table_journal.push(TableUndo::AbstractTypeArg(site));
+                    }
                     Type::Param(u) if !seen.contains(u) => {
                         seen.push(*u);
                         if let Some(ui) = params.iter().find(|i| i.id == *u) {

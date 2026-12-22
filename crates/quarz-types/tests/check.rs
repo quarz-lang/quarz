@@ -8483,6 +8483,133 @@ fn which_literal_blocks_are_kept_within_their_call() {
     }
 }
 
+/// The records a block's or an argument's check leaves in the tables the
+/// lowering reads, for `a_losing_overloads_check_leaves_no_record`.
+fn trial_records(src: &str) -> String {
+    let prelude = parse(PRELUDE_SOURCE);
+    let base = unit_base(0);
+    let parsed = parse_with_bases(src, base, base);
+    let (checked, diags) = check(&prelude.program, &parsed.program);
+    let errors: Vec<_> = diags.iter().filter(|(_, d)| d.is_error()).collect();
+    assert!(errors.is_empty(), "errors for {src:?}: {errors:?}");
+    let out = checked.expect("checked").output;
+    fn sorted<T: std::fmt::Debug>(items: impl Iterator<Item = T>) -> Vec<String> {
+        let mut v: Vec<String> = items.map(|x| format!("{x:?}")).collect();
+        v.sort();
+        v
+    }
+    format!(
+        "bang_assign {:?}\nblock_destructure {:?}\nshareable_procs {:?}\nplain_reads {:?}\nreleased_stmts {:?}\nop_targets {:?}",
+        sorted(out.bang_assign.iter()),
+        sorted(out.block_destructure.iter()),
+        sorted(out.shareable_procs.iter()),
+        sorted(out.plain_reads.iter()),
+        sorted(out.released_stmts.iter()),
+        sorted(out.op_targets.iter()),
+    )
+}
+
+/// #2005: a call checked with an overload that loses records what it
+/// records with that overload out of the way. The loser takes the same
+/// first argument as the winner, so that it is tried wherever it is
+/// declared, and fails in its block or on a later argument; "out of the
+/// way" is the same program with its first parameter a class the argument
+/// is not (the same nodes).
+#[test]
+fn a_losing_overloads_check_leaves_no_record() {
+    let pre = "class Zz\nend\nclass Res\n  @n: Int\n  def initialize(@n: Int); end\n  def nn -> Int = @n\n  def deinitialize\n    print \"\"\n  end\nend\ndata Own(r: Res)\n  def add(k: Int) -> Own = Own.new(Res.new(@r.nn + k))\nend\nclass Acc\n  def initialize; end\n  def +(k: Int) -> Acc = self\nend\nclass Bang\n  var @n: Int = 0\n  def initialize; end\n  def add!(k: Int) -> Bang\n    @n += k\n    self\n  end\nend\n";
+    // (The record, the winner, the loser, the call.)
+    let cases = [
+        // `x.add!(5)` assigns on an `Own` and calls on a `Bang`.
+        (
+            "bang_assign",
+            "def go(a: Int, &blk: (Bang) -> Object) -> Int = 1",
+            "def go(a: LOSER, b: Int = 0, &blk: (Own) -> String) -> Int = 2",
+            "H.new.go(1) { |x| x.add!(5); 1 }",
+        ),
+        // The statement makes a value nobody reads as a call only.
+        (
+            "temp_stmts",
+            "def go(a: Int, &blk: (Own) -> Object) -> Int = 1",
+            "def go(a: LOSER, b: Int = 0, &blk: (Bang) -> String) -> Int = 2",
+            "H.new.go(1) { |x| x.add!(5); 1 }",
+        ),
+        (
+            "block_destructure",
+            "def go(a: Int, &blk: (Int, Int) -> Object) -> Int = 1",
+            "def go(a: LOSER, b: Int = 0, &blk: ([Int, Int]) -> String) -> Int = 2",
+            "H.new.go(1) { |k, v| k + v }",
+        ),
+        (
+            "shareable_procs",
+            "def go(a: Int, f: () -> Int, b: Int) -> Int = 1",
+            "def go(a: LOSER, f: shareable () -> Int, b: String) -> Int = 2",
+            "m = 1\nH.new.go(1, -> { m }, 2)",
+        ),
+        // The read of `x` in `x += 1` is plain where the release of its
+        // value is not observed: an `Int`'s, not an `Acc`'s.
+        (
+            "elem_reads",
+            "def go(a: Int, &blk: (Int) -> Object) -> Int = 1",
+            "def go(a: LOSER, b: Int = 0, &blk: (Acc) -> String) -> Int = 2",
+            "H.new.go(1) { |x| x += 1; 1 }",
+        ),
+        (
+            "op_targets",
+            "def go(a: Int, &blk: (Int) -> Object) -> Int = 1",
+            "def go(a: LOSER, b: Int = 0, &blk: (Float) -> String) -> Int = 2",
+            "H.new.go(1) { |x| x += 1; x }",
+        ),
+    ];
+    for (record, winner, loser, call) in cases {
+        for loser_first in [true, false] {
+            let program = |first_param: &str| {
+                let loser = loser.replace("LOSER", first_param);
+                let (a, b) = if loser_first {
+                    (loser.as_str(), winner)
+                } else {
+                    (winner, loser.as_str())
+                };
+                format!("{pre}class H\n  def initialize; end\n  {a}\n  {b}\nend\n{call}\n")
+            };
+            assert_eq!(
+                trial_records(&program("Int")),
+                trial_records(&program("Zz")),
+                "{record}, the loser declared {}",
+                if loser_first { "first" } else { "last" }
+            );
+        }
+    }
+    // The refusals of an abstract class as a class method's receiver and
+    // as a `Type[T]` argument are the kept check's alone.
+    let abstract_j = "abstract class J\n  def initialize; end\n  def self.run(a: Int) -> J = new\n  def self.run(a: String) -> Int = 1\n  def self.mk -> J = new\nend\nclass A1\n  def initialize; end\n  def bb[T <: J](t: Type[T]) -> Int\n    t.mk\n    1\n  end\nend\nclass A2\n  def initialize; end\n  def bb(t: Object) -> Int = 2\nend\n";
+    for (winner, loser, call) in [
+        (
+            "def go(a: Int, &blk: (String) -> Object) -> Int = 1",
+            "def go(a: Int, b: Int = 0, &blk: (Int) -> String) -> Int = 2",
+            "p H.new.go(1) { |x| J.run(x) }",
+        ),
+        (
+            "def go(a: Int, &blk: (A2) -> Object) -> Int = 1",
+            "def go(a: Int, b: Int = 0, &blk: (A1) -> String) -> Int = 2",
+            "p H.new.go(1) { |x| x.bb(J) }",
+        ),
+    ] {
+        ok(&format!(
+            "{abstract_j}class H\n  def initialize; end\n  {winner}\n  {loser}\nend\n{call}\n"
+        ));
+        ok(&format!(
+            "{abstract_j}class H\n  def initialize; end\n  {loser}\n  {winner}\nend\n{call}\n"
+        ));
+        // (Alone, the losing overload's block is refused.)
+        assert!(!diagnostics(&format!(
+            "{abstract_j}class H\n  def initialize; end\n  {}\nend\n{call}\n",
+            loser.replace("-> String)", "-> Object)")
+        ))
+        .is_empty());
+    }
+}
+
 /// The top-level variables of `src` whose release may be observed.
 fn lexical_vars(src: &str) -> Vec<u32> {
     let prelude = parse(PRELUDE_SOURCE);
