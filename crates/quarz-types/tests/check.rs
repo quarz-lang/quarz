@@ -8225,6 +8225,91 @@ fn a_procedure_run_in_a_task_must_be_shareable() {
             "no overload of",
         );
     }
+    // #2013: a result type not decided yet where the procedure is passed
+    // may be decided later as one that is not Shareable: refused, as a
+    // task block's is. `Task.blocking` by this rule; the two `spawn`s by
+    // the bound of their result, one error each.
+    let cell = "class Box\n  def initialize; end\nend\nclass Cell[T]\n  var @v: T? = nil\n  def initialize; end\n  def set(x: T)\n    @v = x\n  end\nend\ndef id[T](g: shareable () -> T) -> shareable () -> T = g\n";
+    let undecided = "the type of the result of a procedure run in a task is not yet known here";
+    for (made, used) in [
+        ("Cell.new", "c.set(Box.new)"),
+        ("Cell.new", "c.set(1)"),
+        ("[Cell.new]", "c[0].set(Box.new)"),
+        ("Cell.new", "p c"),
+        ("[]", "zs: Array[Box] = c\np zs"),
+        ("[]", "p c.push(Box.new).size"),
+    ] {
+        let errors = diagnostics(&format!(
+            "{cell}f = id(-> {{ {made} }})\nc = Task.blocking(&f)\n{used}\n"
+        ));
+        assert_eq!(errors.len(), 1, "{made}, {used}: {errors:?}");
+        assert!(errors[0].contains(undecided), "{made}, {used}: {errors:?}");
+    }
+    for call in [
+        "Task.spawn(&f).await",
+        "Task.scope { |s| s.spawn(&f).await }",
+    ] {
+        let errors = diagnostics(&format!(
+            "{cell}f = id(-> {{ Cell.new }})\nc = {call}\nc.set(Box.new)\n"
+        ));
+        assert_eq!(errors.len(), 1, "{call}: {errors:?}");
+        assert!(
+            errors[0].contains("not yet fully known here, but it must be Shareable"),
+            "{call}: {errors:?}"
+        );
+    }
+    // (A lambda passed as it is written.)
+    let errors = diagnostics(&format!(
+        "{cell}c = Task.blocking(&-> {{ Cell.new }})\nc.set(Box.new)\n"
+    ));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains(undecided), "{errors:?}");
+    // (With another candidate, and in the block of an overloaded call:
+    // refused once, by the pass that decides no more.)
+    let other = "extension Task[T]\n  def self.blocking(x: Int, &b: () -> Int) -> Int = x\nend\n";
+    let errors = diagnostics(&format!(
+        "{other}{cell}f = id(-> {{ Cell.new }})\nc = Task.blocking(&f)\nc.set(Box.new)\n"
+    ));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains(undecided), "{errors:?}");
+    let errors = diagnostics(&format!("{cell}f = id(-> {{ Cell.new }})\ncs = [1].map {{ |i| Task.blocking(&f) }}\ncs[0].set(Box.new)\n"));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains(undecided), "{errors:?}");
+    // An empty literal a lambda written at the call ends with is decided
+    // as holding nothing, as a task block's is: no variable has held it,
+    // so nothing can add to what the task made. (A procedure a variable
+    // held is refused, above.) A call with another candidate takes it the
+    // same way, and one in the block of an overloaded call.
+    ok(&format!(
+        "{cell}p Task.blocking(&-> {{ [] }}).size, Task.blocking(&-> {{ {{}} }}).size\n"
+    ));
+    ok(&format!("{cell}p Task.blocking(&id(-> {{ [] }})).size\n"));
+    // (The two `spawn`s bound their result by Shareable, and the bound
+    // refuses one not decided, as before.)
+    for call in [
+        "Task.spawn(&-> { [] }).await",
+        "Task.scope { |s| s.spawn(&-> { [] }).await }",
+    ] {
+        let errors = diagnostics(&format!("p {call}.size\n"));
+        assert_eq!(errors.len(), 1, "{call}: {errors:?}");
+        assert!(
+            errors[0].contains("is an `Array` not yet fully known here, but it must be Shareable"),
+            "{call}: {errors:?}"
+        );
+    }
+    ok(&format!("{other}p Task.blocking(&-> {{ [] }}).size\n"));
+    ok("p [1].map { |i| Task.blocking(&-> { [] }).size }\n");
+    // (Decided where it is passed: accepted, or refused for what it is.)
+    ok(&format!(
+        "{cell}f = id(-> {{ [1] }})\np Task.blocking(&f).size\n"
+    ));
+    ok(&format!(
+        "{cell}f: shareable () -> Array[Int] = -> {{ [] }}\np Task.blocking(&f).size\n"
+    ));
+    err(
+        &format!("{cell}f = id(-> {{ Cell[Int].new }})\nc = Task.blocking(&f)\n"),
+        "a procedure run in a task returns the non-shareable type Cell[Int]",
+    );
     // An extension's own `spawn` or `blocking` on `Task` or `Task::Scope`
     // runs its block itself: no task, so neither refusal, for `&f` and for
     // a literal block. (The fixture `task_named_extension_methods_2008`
@@ -18039,6 +18124,40 @@ fn bang_sugar_only_on_immutable_receivers() {
         "class C\n  var @n: Int = 0\n  def up! -> Int = 1\nend\ndata D(x: Int)\n  def up -> D = D.new(x + 1)\nend\nu: C | D = D.new(1)\nu = C.new if u.x > 0\nr = u.up!\n",
         "`up!` is a method of some members of the union and `up` of others; narrow the receiver first",
     );
+    // The same in a block checked once per type of a union (#2006): the
+    // call is one node, an assignment for one check and a call of `up!`
+    // for another, and no one meaning serves both. Whichever is checked
+    // first; the message names both types.
+    let pre = "class C\n  var @n: Int = 0\n  def initialize; end\n  def x -> Int = @n\n  def up! -> C\n    @n += 1\n    C.new\n  end\nend\ndata D(x: Int)\n  def up -> D = D.new(x + 1)\nend\ndata E(x: Int)\n  def up -> E = E.new(x + 2)\nend\n";
+    for union in [
+        "Array[D] | Array[C]",
+        "Array[C] | Array[D]",
+        "Array[E] | Array[C] | Array[D]",
+    ] {
+        let errors = diagnostics(&format!(
+            "{pre}def f(u: {union}) -> Void\n  u.each {{ |v| v.up!; p v.x }}\nend\n"
+        ));
+        assert_eq!(errors.len(), 1, "{union}: {errors:?}");
+        let first = if union.starts_with("Array[E]") {
+            "E"
+        } else {
+            "D"
+        };
+        assert!(
+            errors[0].contains(&format!("`.up!` assigns the result of `up` back for {first}, whose values are immutable, but calls the method `up!` for C: give the value one type first")),
+            "{union}: {errors:?}"
+        );
+    }
+    // (An assignment for every type, or a call for every type: one
+    // meaning. Two calls in two blocks are two nodes. A type test in the
+    // block, or a method that takes the value, tells the types apart.)
+    ok(&format!(
+        "{pre}def f(u: Array[D] | Array[E]) -> Void\n  u.each {{ |v| v.up!; p v.x }}\nend\n"
+    ));
+    ok(&format!("{pre}class B\n  var @n: Int = 0\n  def initialize; end\n  def x -> Int = @n\n  def up! -> Int = 1\nend\ndef f(u: Array[B] | Array[C]) -> Void\n  u.each {{ |v| v.up!; p v.x }}\nend\n"));
+    ok(&format!("{pre}ds = [D.new(1)]\nds.each {{ |v| v.up!; p v.x }}\ncs = [C.new]\ncs.each {{ |v| v.up!; p v.x }}\n"));
+    ok(&format!("{pre}def f(u: Array[D] | Array[C]) -> Void\n  u.each do |v|\n    if v.is_a?(C)\n      v.up!\n      p v.x\n    else\n      v.up!\n      p v.x\n    end\n  end\nend\n"));
+    ok(&format!("{pre}def one(v: C | D) -> Void\n  case v\n  in C\n    v.up!\n    p v.x\n  in D\n    v.up!\n    p v.x\n  end\nend\ndef f(u: Array[D] | Array[C]) -> Void\n  u.each {{ |v| one(v) }}\nend\n"));
     // An inherited `var` field makes the class mutable.
     err(
         "class B\n  var @n: Int = 0\nend\nclass C < B\n  def up -> C = C.new\nend\nc = C.new\nc.up!\n",

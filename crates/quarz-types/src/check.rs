@@ -1061,6 +1061,14 @@ struct TableMark {
     temp_stmts: usize,
 }
 
+/// The receiver types for which the checks of a call `x.foo!` took it for
+/// an assignment and for a call of a method `foo!` (the first of each).
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+struct BangMeanings {
+    assigns: Option<Type>,
+    calls: Option<Type>,
+}
+
 /// What one check of a call in a block checked once per type found for
 /// its receiver's type (`Checker::table_members`): a method, or the call
 /// of a procedure (`f.call(x)`, `f.(x)`, `f[x]`, `f === x`), which no
@@ -1171,6 +1179,8 @@ enum TableUndo {
     /// A call marked in `Output::bang_assign`: a losing overload's would
     /// assign where the kept check calls a method `foo!`.
     BangAssign(NodeId),
+    /// A call's `Checker::bang_meanings` entry before a check added to it.
+    BangMeaning(NodeId, Option<BangMeanings>),
     /// A symbol literal's `Output::symbol_variants` entry before a check
     /// recorded one (a conversion: the literal level's lower one, as an
     /// integer literal's to a `Float`).
@@ -1776,6 +1786,9 @@ pub struct Checker {
     /// keeps a type-parameter member as its method's owner), #1344's rule;
     /// journaled (`TableUndo::TableMembers`).
     table_members: HashMap<(NodeId, String), Vec<(Type, TableMember)>>,
+    /// What the checks of a call `x.foo!` took it for (#2006): see
+    /// `note_bang_meaning`.
+    bang_meanings: HashMap<NodeId, BangMeanings>,
     /// The ranges of `diagnostics` method bodies produced, and those
     /// rescued from a check thrown away (`truncate_diagnostics`).
     body_diagnostics: Vec<(usize, usize)>,
@@ -2092,6 +2105,7 @@ impl Checker {
             interp_members: HashMap::default(),
             not_members: HashMap::default(),
             table_members: HashMap::default(),
+            bang_meanings: HashMap::default(),
             body_diagnostics: Vec::new(),
             rescued: Vec::new(),
             init_block_errors: Vec::new(),
@@ -4210,6 +4224,12 @@ impl Checker {
                 }
                 TableUndo::BangAssign(id) => {
                     self.out.bang_assign.remove(&id);
+                }
+                TableUndo::BangMeaning(id, before) => {
+                    match before {
+                        Some(b) => self.bang_meanings.insert(id, b),
+                        None => self.bang_meanings.remove(&id),
+                    };
                 }
                 TableUndo::ReceiverBlock(id, was) => {
                     if was {
@@ -16719,6 +16739,8 @@ impl Checker {
                     if let Some(t) = self.check_bang_assign(expr, call, recv_ty, expected) {
                         return t;
                     }
+                } else if !cands.is_empty() && call.recv.is_some() && name.ends_with('!') {
+                    self.note_bang_meaning(expr, name, recv_ty, false);
                 }
                 // (An `Object` method the call would have meant, which the
                 // functions of the name do not take: `inspect` beside a
@@ -17174,6 +17196,43 @@ impl Checker {
         }
     }
 
+    /// A check of the call `x.foo!` at `expr` took it, for a receiver of
+    /// type `recv_ty`, for an assignment (`x = x.foo`) or for a call of a
+    /// method `foo!`. A node checked more than once (a block, once per
+    /// type of a union) may get both, and `Output::bang_assign` is one
+    /// mark for the node: refused, once the check is kept (`ambiguous`),
+    /// as other calls that mean different things per type are (#2006).
+    fn note_bang_meaning(&mut self, expr: &Expr, name: &str, recv_ty: &Type, assigns: bool) {
+        let before = self.bang_meanings.get(&expr.id).cloned();
+        let mut now = before.clone().unwrap_or_default();
+        let slot = if assigns {
+            &mut now.assigns
+        } else {
+            &mut now.calls
+        };
+        if slot.is_none() {
+            *slot = Some(self.resolve(recv_ty));
+        }
+        if before.as_ref() != Some(&now) {
+            self.table_journal
+                .push(TableUndo::BangMeaning(expr.id, before));
+            self.bang_meanings.insert(expr.id, now.clone());
+        }
+        if let (Some(a), Some(c)) = (&now.assigns, &now.calls) {
+            let plain = name.strip_suffix('!').unwrap_or(name);
+            let d = Diagnostic::error(
+                format!(
+                    "`.{name}` assigns the result of `{plain}` back for {}, whose values are immutable, but calls the method `{name}` for {}: give the value one type first (`is_a?`)",
+                    self.name(a),
+                    self.name(c)
+                ),
+                expr.span,
+            );
+            self.ambiguous
+                .push((self.env.file, AmbiguousKey::Node(expr.id), d));
+        }
+    }
+
     fn check_bang_assign(
         &mut self,
         expr: &Expr,
@@ -17237,6 +17296,7 @@ impl Checker {
         if self.out.bang_assign.insert(expr.id) {
             self.table_journal.push(TableUndo::BangAssign(expr.id));
         }
+        self.note_bang_meaning(expr, &call.name, recv_ty, true);
         // The store, as an assignment to the place would check it.
         match &place {
             LValue::Local { name, span } => {
@@ -23631,10 +23691,44 @@ impl Checker {
                         if Self::runs_block_in_task(&self.world, m) {
                             if let Type::Proc(_, _, pret, _, _) = self.resolve(&t) {
                                 let pret = self.resolve(&pret);
-                                if !pret.has_vars()
-                                    && pret != Type::Void
-                                    && !self.world.is_shareable(&pret)
-                                {
+                                // (Where the method bounds its result
+                                // by Shareable, as the two `spawn`s do,
+                                // the bound refuses one not decided, at
+                                // the call, an empty literal's too.)
+                                let bounded = matches!(&m.block, Some((_, Type::Proc(_, _, r, _, _)))
+                                if matches!(&**r, Type::Param(p) if m.type_params.iter().any(|tp| {
+                                    tp.id == *p && tp.bounds.iter().any(|b| {
+                                        matches!(b, Type::Class(c, _) if *c == self.world.builtin.shareable)
+                                    })
+                                })));
+                                // (Otherwise a literal's undecided
+                                // element types are decided as `Nothing`,
+                                // as for a task block that ends with one:
+                                // no variable has held it
+                                // (`literal_vars`), so nothing can add to
+                                // what the task made.)
+                                let pret = if !bounded && pret.has_vars() && {
+                                    let mut vs = Vec::new();
+                                    Self::vars_in(&pret, &mut vs);
+                                    vs.iter().all(|v| self.literal_vars.contains(v))
+                                } {
+                                    self.decide_as_nothing(&pret);
+                                    self.resolve(&pret)
+                                } else {
+                                    pret
+                                };
+                                // (One not decided yet may be decided as
+                                // a type that is not Shareable: refused as
+                                // a task block's is, #2013.)
+                                if pret.has_vars() {
+                                    if !bounded && self.world.refuse_undecided() {
+                                        self.refuse_table(
+                                            e.id,
+                                            "the type of the result of a procedure run in a task is not yet known here, but it passes to the task that awaits it and must be Shareable: declare the procedure's type".to_string(),
+                                            e.span,
+                                        );
+                                    }
+                                } else if pret != Type::Void && !self.world.is_shareable(&pret) {
                                     self.refuse_table(
                                         e.id,
                                         format!(
