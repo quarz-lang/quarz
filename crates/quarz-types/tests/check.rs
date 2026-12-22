@@ -8225,6 +8225,91 @@ fn a_procedure_run_in_a_task_must_be_shareable() {
             "no overload of",
         );
     }
+    // #2013: a result type not decided yet where the procedure is passed
+    // may be decided later as one that is not Shareable: refused, as a
+    // task block's is. `Task.blocking` by this rule; the two `spawn`s by
+    // the bound of their result, one error each.
+    let cell = "class Box\n  def initialize; end\nend\nclass Cell[T]\n  var @v: T? = nil\n  def initialize; end\n  def set(x: T)\n    @v = x\n  end\nend\ndef id[T](g: shareable () -> T) -> shareable () -> T = g\n";
+    let undecided = "the type of the result of a procedure run in a task is not yet known here";
+    for (made, used) in [
+        ("Cell.new", "c.set(Box.new)"),
+        ("Cell.new", "c.set(1)"),
+        ("[Cell.new]", "c[0].set(Box.new)"),
+        ("Cell.new", "p c"),
+        ("[]", "zs: Array[Box] = c\np zs"),
+        ("[]", "p c.push(Box.new).size"),
+    ] {
+        let errors = diagnostics(&format!(
+            "{cell}f = id(-> {{ {made} }})\nc = Task.blocking(&f)\n{used}\n"
+        ));
+        assert_eq!(errors.len(), 1, "{made}, {used}: {errors:?}");
+        assert!(errors[0].contains(undecided), "{made}, {used}: {errors:?}");
+    }
+    for call in [
+        "Task.spawn(&f).await",
+        "Task.scope { |s| s.spawn(&f).await }",
+    ] {
+        let errors = diagnostics(&format!(
+            "{cell}f = id(-> {{ Cell.new }})\nc = {call}\nc.set(Box.new)\n"
+        ));
+        assert_eq!(errors.len(), 1, "{call}: {errors:?}");
+        assert!(
+            errors[0].contains("not yet fully known here, but it must be Shareable"),
+            "{call}: {errors:?}"
+        );
+    }
+    // (A lambda passed as it is written.)
+    let errors = diagnostics(&format!(
+        "{cell}c = Task.blocking(&-> {{ Cell.new }})\nc.set(Box.new)\n"
+    ));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains(undecided), "{errors:?}");
+    // (With another candidate, and in the block of an overloaded call:
+    // refused once, by the pass that decides no more.)
+    let other = "extension Task[T]\n  def self.blocking(x: Int, &b: () -> Int) -> Int = x\nend\n";
+    let errors = diagnostics(&format!(
+        "{other}{cell}f = id(-> {{ Cell.new }})\nc = Task.blocking(&f)\nc.set(Box.new)\n"
+    ));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains(undecided), "{errors:?}");
+    let errors = diagnostics(&format!("{cell}f = id(-> {{ Cell.new }})\ncs = [1].map {{ |i| Task.blocking(&f) }}\ncs[0].set(Box.new)\n"));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains(undecided), "{errors:?}");
+    // An empty literal a lambda written at the call ends with is decided
+    // as holding nothing, as a task block's is: no variable has held it,
+    // so nothing can add to what the task made. (A procedure a variable
+    // held is refused, above.) A call with another candidate takes it the
+    // same way, and one in the block of an overloaded call.
+    ok(&format!(
+        "{cell}p Task.blocking(&-> {{ [] }}).size, Task.blocking(&-> {{ {{}} }}).size\n"
+    ));
+    ok(&format!("{cell}p Task.blocking(&id(-> {{ [] }})).size\n"));
+    // (The two `spawn`s bound their result by Shareable, and the bound
+    // refuses one not decided, as before.)
+    for call in [
+        "Task.spawn(&-> { [] }).await",
+        "Task.scope { |s| s.spawn(&-> { [] }).await }",
+    ] {
+        let errors = diagnostics(&format!("p {call}.size\n"));
+        assert_eq!(errors.len(), 1, "{call}: {errors:?}");
+        assert!(
+            errors[0].contains("is an `Array` not yet fully known here, but it must be Shareable"),
+            "{call}: {errors:?}"
+        );
+    }
+    ok(&format!("{other}p Task.blocking(&-> {{ [] }}).size\n"));
+    ok("p [1].map { |i| Task.blocking(&-> { [] }).size }\n");
+    // (Decided where it is passed: accepted, or refused for what it is.)
+    ok(&format!(
+        "{cell}f = id(-> {{ [1] }})\np Task.blocking(&f).size\n"
+    ));
+    ok(&format!(
+        "{cell}f: shareable () -> Array[Int] = -> {{ [] }}\np Task.blocking(&f).size\n"
+    ));
+    err(
+        &format!("{cell}f = id(-> {{ Cell[Int].new }})\nc = Task.blocking(&f)\n"),
+        "a procedure run in a task returns the non-shareable type Cell[Int]",
+    );
     // An extension's own `spawn` or `blocking` on `Task` or `Task::Scope`
     // runs its block itself: no task, so neither refusal, for `&f` and for
     // a literal block. (The fixture `task_named_extension_methods_2008`

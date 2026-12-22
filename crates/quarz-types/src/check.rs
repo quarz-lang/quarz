@@ -23470,10 +23470,44 @@ impl Checker {
                         if Self::runs_block_in_task(&self.world, m) {
                             if let Type::Proc(_, _, pret, _, _) = self.resolve(&t) {
                                 let pret = self.resolve(&pret);
-                                if !pret.has_vars()
-                                    && pret != Type::Void
-                                    && !self.world.is_shareable(&pret)
-                                {
+                                // (Where the method bounds its result
+                                // by Shareable, as the two `spawn`s do,
+                                // the bound refuses one not decided, at
+                                // the call, an empty literal's too.)
+                                let bounded = matches!(&m.block, Some((_, Type::Proc(_, _, r, _, _)))
+                                if matches!(&**r, Type::Param(p) if m.type_params.iter().any(|tp| {
+                                    tp.id == *p && tp.bounds.iter().any(|b| {
+                                        matches!(b, Type::Class(c, _) if *c == self.world.builtin.shareable)
+                                    })
+                                })));
+                                // (Otherwise a literal's undecided
+                                // element types are decided as `Nothing`,
+                                // as for a task block that ends with one:
+                                // no variable has held it
+                                // (`literal_vars`), so nothing can add to
+                                // what the task made.)
+                                let pret = if !bounded && pret.has_vars() && {
+                                    let mut vs = Vec::new();
+                                    Self::vars_in(&pret, &mut vs);
+                                    vs.iter().all(|v| self.literal_vars.contains(v))
+                                } {
+                                    self.decide_as_nothing(&pret);
+                                    self.resolve(&pret)
+                                } else {
+                                    pret
+                                };
+                                // (One not decided yet may be decided as
+                                // a type that is not Shareable: refused as
+                                // a task block's is, #2013.)
+                                if pret.has_vars() {
+                                    if !bounded && self.world.refuse_undecided() {
+                                        self.refuse_table(
+                                            e.id,
+                                            "the type of the result of a procedure run in a task is not yet known here, but it passes to the task that awaits it and must be Shareable: declare the procedure's type".to_string(),
+                                            e.span,
+                                        );
+                                    }
+                                } else if pret != Type::Void && !self.world.is_shareable(&pret) {
                                     self.refuse_table(
                                         e.id,
                                         format!(
