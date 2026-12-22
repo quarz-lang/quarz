@@ -1,0 +1,37 @@
+# #2008: a `spawn` or `blocking` that an extension of `Task` or
+# `Task::Scope` defines runs its block itself, in the caller's task: the
+# block may capture and return what is not Shareable, given as `&f` or
+# written at the call. (The native methods of those names run theirs in a
+# task, and refuse such a block.)
+class Box
+  var @n: Int = 0
+  def initialize; end
+  def bump -> Int
+    @n += 1
+  end
+  def n -> Int = @n
+end
+extension Task::Scope
+  def spawn(x: Int, &b: () -> Box) -> Int = b.call.bump + x
+end
+extension Task[T]
+  def self.spawn(x: Int, &b: () -> Box) -> Int = b.call.bump + x
+  def self.blocking(x: Int, &b: () -> Box) -> Int = b.call.bump + x
+end
+bx = Box.new
+f = -> { bx }
+Task.scope do |s|
+  puts s.spawn(10, &f)
+  puts s.spawn(10) { bx }
+  # (The native one, beside them.)
+  t = s.spawn { 5 }
+  puts t.await
+end
+puts Task.spawn(20, &f)
+puts Task.spawn(20) { bx }
+puts Task.blocking(30, &f)
+puts Task.blocking(30) { bx }
+puts Task.spawn { 6 }.await
+puts Task.blocking { 7 }
+# One object all along: its count is the six calls'.
+puts bx.n

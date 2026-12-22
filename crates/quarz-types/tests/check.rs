@@ -8225,6 +8225,48 @@ fn a_procedure_run_in_a_task_must_be_shareable() {
             "no overload of",
         );
     }
+    // An extension's own `spawn` or `blocking` on `Task` or `Task::Scope`
+    // runs its block itself: no task, so neither refusal, for `&f` and for
+    // a literal block. (The fixture `task_named_extension_methods_2008`
+    // runs them.)
+    let boxc =
+        "class Box\n  var @n: Int = 0\n  def bump -> Int\n    @n += 1\n  end\nend\nbx = Box.new\n";
+    for (ext, call) in [
+        ("extension Task::Scope\n  def spawn(x: Int, &b: () -> Box) -> Int = b.call.bump + x\nend\n", "Task.scope { |s| s.spawn(1, BLOCK) }"),
+        ("extension Task[T]\n  def self.spawn(x: Int, &b: () -> Box) -> Int = b.call.bump + x\nend\n", "Task.spawn(1, BLOCK)"),
+        ("extension Task[T]\n  def self.blocking(x: Int, &b: () -> Box) -> Int = b.call.bump + x\nend\n", "Task.blocking(1, BLOCK)"),
+    ] {
+        ok(&format!("{ext}{boxc}f = -> {{ bx }}\np {}\n", call.replace("BLOCK", "&f")));
+        ok(&format!("{ext}{boxc}p {}\n", call.replace(", BLOCK)", ") { bx }")));
+    }
+    // One that passes its block on to the native method is refused there.
+    err(
+        &format!("extension Task::Scope\n  def spawn(x: Int, &b: () -> Int) -> Int\n    t = spawn(&b)\n    t.await + x\n  end\nend\n{counter}f = -> {{ c.bump }}\nTask.scope {{ |s| s.spawn(1, &f) }}\n"),
+        "`Task::Scope#spawn` runs the block in a task: pass a `shareable () -> Int`",
+    );
+    // (The methods `runs_block_in_task` names are natives, the rows above
+    // for three of them; the fourth is the library's own.)
+    assert!(PRELUDE_SOURCE.contains("native def self.__spawn_service["));
+    // A refusal inside a block does not make the enclosing call's overload
+    // unfit (decided 2026-12-22, #2008): the overload whose block gets a
+    // procedure that is not `shareable` fits `go(1)`, and the call in the
+    // block is refused; with no argument to tell the overloads apart, the
+    // call is ambiguous.
+    let go = "class C\n  def initialize; end\n  def go(a: Int, &b: (() -> Int) -> Int) -> Int = b.call(-> { 1 })\n  def go(a: Float, &b: (shareable () -> Int) -> Int) -> Int = b.call(-> { 2 })\nend\n";
+    let errors = diagnostics(&format!("{go}p C.new.go(1) {{ |x| Task.blocking(&x) }}\n"));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0]
+            .contains("`Task.blocking` runs the block in a task: pass a `shareable () -> Int`"),
+        "{errors:?}"
+    );
+    ok(&format!(
+        "{go}p C.new.go(1.5) {{ |x| Task.blocking(&x) }}\n"
+    ));
+    err(
+        "class Box\n  def initialize; end\nend\nclass C\n  def initialize; end\n  def go(&b: (shareable () -> Box) -> Box) -> Int = 1\n  def go(&b: (shareable () -> Int) -> Int) -> Int = 2\nend\np C.new.go { |x| Task.blocking(&x) }\n",
+        "the call of `go` is ambiguous",
+    );
     // `Task.timeout` runs its block while the caller waits, on its
     // worker: no Shareable captures, as for a literal there.
     ok(&format!(

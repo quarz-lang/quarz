@@ -7391,8 +7391,11 @@ impl Checker {
         Some((text, self.symbol_spans.get(id).copied()))
     }
 
-    /// #1344's refusal of a class-tested table: reported once the call's
-    /// check is kept, as `ambiguous_call`'s, never inside an overload search.
+    /// A refusal recorded with the check of node `id` (#1344's of a
+    /// class-tested table, #1955's of a member, #2008's of a procedure
+    /// given to a task): reported once the call's check is kept, as
+    /// `ambiguous_call`'s, never inside an overload search, where it would
+    /// make the method given the enclosing block fail to match.
     fn refuse_table(&mut self, id: NodeId, text: String, span: Span) {
         let d = Diagnostic::error(text, span);
         self.ambiguous
@@ -9874,10 +9877,17 @@ impl Checker {
     /// what `leave_late_closure` restores.
     /// Whether `m` runs its block in a task (`Task.spawn`, `Task::Scope#spawn`,
     /// `Task.blocking`): the block is checked as a task's.
+    ///
+    /// The natives only (#2008): the name and the owner are also those of
+    /// a `spawn` or `blocking` an extension of `Task` or `Task::Scope`
+    /// defines, which runs its block itself. Where such a method passes
+    /// the block on to the native one, that call is checked.
     fn runs_block_in_task(world: &World, m: &MethodInfo) -> bool {
-        (m.name == "spawn" && (m.owner == world.builtin.task || m.owner == world.builtin.scope))
-            || ((m.name == "blocking" || m.name == "__spawn_service")
-                && m.owner == world.builtin.task)
+        m.is_native
+            && ((m.name == "spawn"
+                && (m.owner == world.builtin.task || m.owner == world.builtin.scope))
+                || ((m.name == "blocking" || m.name == "__spawn_service")
+                    && m.owner == world.builtin.task))
     }
 
     /// Whether the code being checked is in a closure that may run later
