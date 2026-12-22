@@ -631,6 +631,26 @@ def levels_block(y: Y, n: Int) -> Void
   end
   print " ;"
 end
+# (A variable of the outer pass assigned where the inner pass's receiver
+# is written goes with the outer pass's variables, in their order.)
+def levels_assigned(n: Int) -> Void
+  [1].each do |e|
+    t = mk("t")
+    (ys = [mk("i1")]).each { |i| u = mk("u"); return if n > 0 }
+    w = mk("w")
+    print " ", ys.size
+  end
+  print " ;"
+end
+def levels_assigned_raise(n: Int) -> Void
+  [1].each do |e|
+    t = mk("t")
+    (ys = [mk("i1")]).each { |i| u = mk("u"); boom(n) }
+    w = mk("w")
+    print " ", ys.size
+  end
+  print " ;"
+end
 def levels_three(n: Int) -> Void
   [mk("a1")].each do |a|
     ta = mk("ta")
@@ -703,4 +723,6 @@ row("captured", ->(y: Y, n: Int) { captured_a(y, n) }, ->(y: Y, n: Int) { captur
   run("levels raise", n, ->(n: Int) { levels_raise(n) })
   run("levels block", n, ->(n: Int) { levels_block(Y.new, n) })
   run("levels three", n, ->(n: Int) { levels_three(n) })
+  run("levels assigned", n, ->(n: Int) { levels_assigned(n) })
+  run("levels assigned raise", n, ->(n: Int) { levels_assigned_raise(n) })
 end

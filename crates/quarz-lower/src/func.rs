@@ -531,7 +531,15 @@ impl<'a> FnBuilder<'a> {
             let (call_from, regs_from) = (self.inline[i].call_from, self.inline[i].regs_from);
             self.clear_but(regs_from, hi, keep);
             if i > from {
-                self.clear_but(call_from, regs_from, keep);
+                // (A variable of a scope around the call may have got its
+                // register inside it, `(xs = f).each { .. }`: it goes
+                // with its own scope's variables, as in `close_pass`.)
+                let mut keep: Vec<Reg> = keep.to_vec();
+                keep.extend(
+                    (self.slot_regs.values())
+                        .chain(self.inline.iter().flat_map(|l| l.slot_regs.values())),
+                );
+                self.clear_but(call_from, regs_from, &keep);
                 hi = call_from;
             }
         }

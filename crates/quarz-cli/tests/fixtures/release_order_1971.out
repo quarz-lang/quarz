@@ -113,6 +113,8 @@ levels return end: u i1 t u i1 t ; e1 e2
 levels raise end: u i1 t u i1 t ; e1 e2
 levels block end: u i1 t u i1 t e1 e2 ;
 levels three end: tc c1 tb b1 ta a1 ;
+levels assigned end: u 1 t i1 w ;
+levels assigned raise end: u 1 t i1 w ;
 own raise: local p q rescued
 defaulted raise: local default rescued
 given raise: local given rescued
@@ -136,3 +138,5 @@ levels return raise: u i1 t e1 e2
 levels raise raise: u i1 t e1 e2 rescued
 levels block raise: u i1 t e1 e2
 levels three raise: tc c1 tb b1 ta a1
+levels assigned raise: u t i1
+levels assigned raise raise: u t i1 rescued
