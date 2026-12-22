@@ -8162,6 +8162,121 @@ fn a_procedure_run_in_a_task_must_be_shareable() {
             "a procedure run in a task returns the non-shareable type Box",
         );
     }
+    // #2008: the same when the call has another overload, wherever the
+    // task-running method is among them (an extension's own method comes
+    // before it, an included module's after): the procedure fits that
+    // overload and is refused, and no other overload takes the call. (A
+    // class method cannot be given a later overload: an extension has no
+    // `extend`.)
+    let direct = |class: &str, def: &str| {
+        format!("extension {class}\n  def {def}(x: Int) -> Int = x\nend\n")
+    };
+    let through = "module Sp\n  def spawn(x: Int) -> Int = x\nend\nextension Task::Scope\n  include Sp\nend\n";
+    for (other, call, name) in [
+        (
+            direct("Task::Scope", "spawn"),
+            "Task.scope { |s| s.spawn(&f).await }",
+            "Task::Scope#spawn",
+        ),
+        (
+            through.to_string(),
+            "Task.scope { |s| s.spawn(&f).await }",
+            "Task::Scope#spawn",
+        ),
+        (
+            direct("Task[T]", "self.spawn"),
+            "Task.spawn(&f).await",
+            "Task.spawn",
+        ),
+        (
+            direct("Task[T]", "self.blocking"),
+            "Task.blocking(&f)",
+            "Task.blocking",
+        ),
+    ] {
+        let errors = diagnostics(&format!("{other}{counter}f = -> {{ c.bump }}\np {call}\n"));
+        assert_eq!(errors.len(), 1, "{other}{call}: {errors:?}");
+        assert!(
+            errors[0].contains(&format!(
+                "`{name}` runs the block in a task: pass a `shareable () -> Int`"
+            )),
+            "{other}{call}: {errors:?}"
+        );
+        let errors = diagnostics(&format!("{other}class Box\n  var @n: Int = 0\nend\nf: shareable () -> Box = -> {{ Box.new }}\np {call}\n"));
+        assert_eq!(errors.len(), 1, "{other}{call}: {errors:?}");
+        assert!(
+            errors[0].contains("a procedure run in a task returns the non-shareable type Box"),
+            "{other}{call}: {errors:?}"
+        );
+        ok(&format!(
+            "{other}n = 1\nf: shareable () -> Int = -> {{ n + 1 }}\np {call}\n"
+        ));
+        // (The other overload still takes its own calls.)
+        ok(&format!(
+            "{other}p {}\n",
+            call.replace("&f", "1").replace(".await", "")
+        ));
+        // A literal block there is checked as a task's, as it was.
+        err(
+            &format!(
+                "{other}{counter}p {}\n",
+                call.replace("(&f)", " { c.bump }")
+            ),
+            "no overload of",
+        );
+    }
+    // An extension's own `spawn` or `blocking` on `Task` or `Task::Scope`
+    // runs its block itself: no task, so neither refusal, for `&f` and for
+    // a literal block. (The fixture `task_named_extension_methods_2008`
+    // runs them.)
+    let boxc =
+        "class Box\n  var @n: Int = 0\n  def bump -> Int\n    @n += 1\n  end\nend\nbx = Box.new\n";
+    for (ext, call) in [
+        ("extension Task::Scope\n  def spawn(x: Int, &b: () -> Box) -> Int = b.call.bump + x\nend\n", "Task.scope { |s| s.spawn(1, BLOCK) }"),
+        ("extension Task[T]\n  def self.spawn(x: Int, &b: () -> Box) -> Int = b.call.bump + x\nend\n", "Task.spawn(1, BLOCK)"),
+        ("extension Task[T]\n  def self.blocking(x: Int, &b: () -> Box) -> Int = b.call.bump + x\nend\n", "Task.blocking(1, BLOCK)"),
+    ] {
+        ok(&format!("{ext}{boxc}f = -> {{ bx }}\np {}\n", call.replace("BLOCK", "&f")));
+        ok(&format!("{ext}{boxc}p {}\n", call.replace(", BLOCK)", ") { bx }")));
+    }
+    // One that passes its block on to the native method is refused there.
+    err(
+        &format!("extension Task::Scope\n  def spawn(x: Int, &b: () -> Int) -> Int\n    t = spawn(&b)\n    t.await + x\n  end\nend\n{counter}f = -> {{ c.bump }}\nTask.scope {{ |s| s.spawn(1, &f) }}\n"),
+        "`Task::Scope#spawn` runs the block in a task: pass a `shareable () -> Int`",
+    );
+    // (The methods `runs_block_in_task` names are natives, the rows above
+    // for three of them; the fourth is the library's own.)
+    assert!(PRELUDE_SOURCE.contains("native def self.__spawn_service["));
+    // A refusal inside a block does not make the enclosing call's overload
+    // unfit (decided 2026-12-22, #2008): the overload whose block gets a
+    // procedure that is not `shareable` fits `go(1)`, and the call in the
+    // block is refused; with no argument to tell the overloads apart, the
+    // call is ambiguous.
+    let go = "class C\n  def initialize; end\n  def go(a: Int, &b: (() -> Int) -> Int) -> Int = b.call(-> { 1 })\n  def go(a: Float, &b: (shareable () -> Int) -> Int) -> Int = b.call(-> { 2 })\nend\n";
+    let errors = diagnostics(&format!("{go}p C.new.go(1) {{ |x| Task.blocking(&x) }}\n"));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0]
+            .contains("`Task.blocking` runs the block in a task: pass a `shareable () -> Int`"),
+        "{errors:?}"
+    );
+    ok(&format!(
+        "{go}p C.new.go(1.5) {{ |x| Task.blocking(&x) }}\n"
+    ));
+    // (With the refusal of the first declared overload's check, which is
+    // the one kept: its block would give a `Box` out of the task.)
+    let errors = diagnostics(
+        "class Box\n  def initialize; end\nend\nclass C\n  def initialize; end\n  def go(&b: (shareable () -> Box) -> Box) -> Int = 1\n  def go(&b: (shareable () -> Int) -> Int) -> Int = 2\nend\np C.new.go { |x| Task.blocking(&x) }\n",
+    );
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert!(
+        errors[0].contains("the call of `go` is ambiguous"),
+        "{errors:?}"
+    );
+    assert!(
+        errors[1].contains("a procedure run in a task returns the non-shareable type Box"),
+        "{errors:?}"
+    );
     // `Task.timeout` runs its block while the caller waits, on its
     // worker: no Shareable captures, as for a literal there.
     ok(&format!(
