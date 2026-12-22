@@ -10,5 +10,43 @@ retry
 retry (call)
   rescued, retrying
   method end
+temporary
+  deinit temp a1
+  deinit temp b2
+  rescued
+  method end
+temporary (call)
+  deinit temp a1
+  deinit temp b2
+  rescued
+  method end
+reassigned
+  reassigned 1
+  deinit old 1
+  reassigned 2
+  deinit old 2
+  rescued
+  method end
+reassigned (call)
+  reassigned 1
+  deinit old 1
+  reassigned 2
+  deinit old 2
+  rescued
+  method end
+released
+  pass 1
+  deinit s 1
+  pass 2
+  deinit s 2
+  rescued
+  method end
+released (call)
+  pass 1
+  deinit s 1
+  pass 2
+  deinit s 2
+  rescued
+  method end
 end
   deinit kept

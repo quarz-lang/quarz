@@ -508,6 +508,74 @@ fn code_run_at_compile_time_still_bakes_the_value() {
 }
 
 #[test]
+fn an_exception_out_of_an_in_place_block_ends_its_pass_before_the_call_is_left() {
+    // `static(...)` whose value is not known yet, run by a statement: an
+    // exception out of a block lowered in place in it ends the pass's
+    // variables before the method's `rescue` runs, as it does for the
+    // same block run by `blk.call` (docs/03 §4, #1946). The variable is
+    // assigned in an inner loop, whose end clears its temporaries: code
+    // run at compile time has no moves, so a temporary of the pass itself
+    // would keep the object (#1946's step 2).
+    let d = dir();
+    write(
+        &d.0,
+        "lib.qz",
+        r##"class Res
+  @name: String
+  def initialize(@name: String); end
+  def deinitialize -> Void
+    puts "  deinit #{@name}"
+  end
+end
+class Y
+  static def self.ints(&blk: (Int) -> Void) -> Int
+    blk.call(1)
+    blk.call(2)
+    0
+  end
+end
+"##,
+    );
+    let method = |name: &str, call: &str| {
+        format!(
+            r##"  static def self.{name} -> Nil
+    puts "{name}"
+    begin
+      static({call} do |i|
+        v: Res? = nil
+        [i].each {{ |j| v = Res.new("pass #{{j}}") }}
+        raise ArgumentError, "x" if i == 2
+      end)
+    rescue ArgumentError
+      puts "  rescued"
+    end
+    puts "  end"
+    nil
+  end
+"##
+        )
+    };
+    let text = format!(
+        "require_relative \"lib\"\nclass M\n{}{}  static def self.touch -> Nil\n    in_place\n    by_call\n    puts \"touched\"\n    nil\n  end\nend\n",
+        method("in_place", "[1, 2].each"),
+        method("by_call", "Y.ints"),
+    );
+    write(&d.0, "mid.qz", &text);
+    write(
+        &d.0,
+        "app.qz",
+        "require_relative \"mid\"\nclass X < M\n  touch\nend\n",
+    );
+    // (Refused: each call raises when it is run for its value, too, after
+    // the statement. What code run at compile time prints is on stderr.)
+    let (ok, _, err) = quarz(&d.0, &["check", "app.qz"], &[]);
+    assert!(!ok);
+    let run = "  deinit pass 1\n  deinit pass 2\n  rescued\n  end\n";
+    let want = format!("in_place\n{run}by_call\n{run}touched\n");
+    assert!(err.starts_with(&want), "{err}");
+}
+
+#[test]
 fn a_block_in_static_captures_nothing() {
     let d = dir();
     write(&d.0, "lib.qz", LIB);

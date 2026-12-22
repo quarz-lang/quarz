@@ -97,6 +97,14 @@ struct Region<'a> {
     /// The exception (or flow) the region's code handles, which a jump
     /// out of it ends (`Inst::Rescuing`).
     rescuing: Option<Reg>,
+    /// The variables of the passes of blocks lowered in place inside the
+    /// region (`InlineLevel::lexical`), in the order the passes end (an
+    /// inner pass before the one around it, an earlier sibling first):
+    /// its handler releases them on entry (`release_nested`), so that a
+    /// pass an exception leaves ends before the handler's code runs, as
+    /// the block's own activation would (docs/03 §4, #1946). A pass's
+    /// temporaries are not among them (#1946's step 2).
+    nested: Vec<Reg>,
 }
 
 /// Evaluated call arguments.
@@ -263,6 +271,7 @@ impl<'a> FnBuilder<'a> {
                 handler: None,
                 ensure: None,
                 rescuing: None,
+                nested: Vec::new(),
             }],
             retry_targets: Vec::new(),
             rescuing: Vec::new(),
@@ -346,10 +355,33 @@ impl<'a> FnBuilder<'a> {
     }
 
     /// Release the lexical variables of a block lowered in place at the end
-    /// of a pass of its body (where control is now).
+    /// of a pass of its body (where control is now). They go to the
+    /// innermost handler region around the block too
+    /// (`Region::nested`). Each is cleared after its release, as the
+    /// handler's are: a `retry` or a loop runs the region again, where a
+    /// released register must hold nil.
     fn release_inline(&mut self, level: InlineLevel) {
-        for src in level.lexical {
+        if let Some(r) = self.handlers[..level.regions]
+            .iter_mut()
+            .rev()
+            .find(|r| r.handler.is_some())
+        {
+            r.nested.extend(level.lexical.iter().copied());
+        }
+        self.release_nested(&level.lexical);
+    }
+
+    /// Release and clear `regs`, in order: the variables of in-place
+    /// passes, at a pass's end or at the entry of the handler of a region
+    /// holding them (`Region::nested`), where any of them not reached yet
+    /// or already released holds nil.
+    fn release_nested(&mut self, regs: &[Reg]) {
+        for &src in regs {
             self.emit(Inst::Release { src });
+            self.emit(Inst::ClearRegs {
+                from: src,
+                to: src + 1,
+            });
         }
     }
 
@@ -1489,12 +1521,13 @@ impl<'a> FnBuilder<'a> {
             }),
             ensure: None,
             rescuing: Some(src),
+            nested: Vec::new(),
         });
         let entry = self.new_block();
         self.term(Term::Jump(entry));
         self.switch(entry);
         let v = f(self);
-        self.handlers.pop();
+        let nested = self.handlers.pop().expect("the handling region").nested;
         let done = self.new_block();
         self.term(Term::Jump(done));
         self.switch(done);
@@ -1503,6 +1536,7 @@ impl<'a> FnBuilder<'a> {
         self.switch(left);
         let flow = self.reg();
         self.emit(Inst::CatchAny { dst: flow });
+        self.release_nested(&nested);
         self.emit(Inst::Rescuing { src, enter: false });
         self.term(Term::Resume(flow));
         self.switch(done);
@@ -2322,13 +2356,14 @@ impl<'a> FnBuilder<'a> {
                         }),
                         ensure: None,
                         rescuing: None,
+                        nested: Vec::new(),
                     });
                     let entry = self.new_block();
                     self.term(Term::Jump(entry));
                     self.switch(entry);
                     let v = self.expr(inner);
                     self.emit(Inst::Move { dst: res, src: v });
-                    self.handlers.pop();
+                    let nested = self.handlers.pop().expect("the static region").nested;
                     let after = self.new_block();
                     self.term(Term::Jump(after));
                     self.switch(after);
@@ -2337,6 +2372,7 @@ impl<'a> FnBuilder<'a> {
                     self.switch(leave);
                     let flow = self.reg();
                     self.emit(Inst::CatchAny { dst: flow });
+                    self.release_nested(&nested);
                     self.meta_static_scope("__static_leave");
                     self.term(Term::Resume(flow));
                     self.switch(join);
@@ -6095,13 +6131,14 @@ impl<'a> FnBuilder<'a> {
                 }),
                 ensure: Some(ensure),
                 rescuing: None,
+                nested: Vec::new(),
             });
             let entry = self.new_block();
             self.term(Term::Jump(entry));
             self.switch(entry);
             let v = self.rescue_region(block);
             self.emit(Inst::Move { dst: res, src: v });
-            self.handlers.pop();
+            let nested = self.handlers.pop().expect("the region").nested;
             // Normal completion: run `ensure` in the outer region.
             let after = self.new_block();
             self.term(Term::Jump(after));
@@ -6113,6 +6150,7 @@ impl<'a> FnBuilder<'a> {
             self.switch(ens_handler);
             let flow = self.reg();
             self.emit(Inst::CatchAny { dst: flow });
+            self.release_nested(&nested);
             self.handling(flow, |s| s.body(ensure));
             self.term(Term::Resume(flow));
         } else {
@@ -6143,12 +6181,13 @@ impl<'a> FnBuilder<'a> {
             }),
             ensure: None,
             rescuing: None,
+            nested: Vec::new(),
         });
         let entry = self.new_block();
         self.term(Term::Jump(entry));
         self.switch(entry);
         let v = self.body(&block.body);
-        self.handlers.pop();
+        let nested = self.handlers.pop().expect("the region").nested;
         // `else` runs outside the protected region.
         let after = self.new_block();
         self.term(Term::Jump(after));
@@ -6163,6 +6202,7 @@ impl<'a> FnBuilder<'a> {
         self.switch(handler);
         let exc = self.reg();
         self.emit(Inst::CatchException { dst: exc });
+        self.release_nested(&nested);
         for rescue in &block.rescues {
             let classes: Vec<ClassId> = match self.out.rescue_classes.get(&rescue.span) {
                 Some(ids) => ids.clone(),
