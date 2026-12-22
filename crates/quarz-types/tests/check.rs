@@ -8352,6 +8352,42 @@ fn a_procedure_run_in_a_task_must_be_shareable() {
     // (Two procedure bounds: one whose result is Shareable is enough, as
     // the value is a procedure of each.)
     ok(&format!("{cell}def run[F <: shareable () -> Object & shareable () -> Int](f: F) -> Int = Task.blocking(&f)\ng: shareable () -> Int = -> {{ 1 }}\np run(g)\n"));
+    // (No bound's result Shareable: refused for the first. A bound that
+    // is not a procedure type beside it, a chain of parameters, and a
+    // class's parameter are read the same way.)
+    for (decl, result) in [
+        ("def run[F <: shareable () -> Object & shareable () -> Cell[Box]](f: F) -> Object = Task.blocking(&f)", "Object"),
+        ("def run[F <: Object & shareable () -> Cell[Box]](f: F) -> Cell[Box] = Task.blocking(&f)", "Cell[Box]"),
+        ("def run[F <: shareable () -> Cell[Box], G <: F](f: G) -> Cell[Box] = Task.blocking(&f)", "Cell[Box]"),
+        ("class K[F <: shareable () -> Cell[Box]]\n  @f: F\n  def initialize(@f: F); end\n  def run -> Cell[Box]\n    f = @f\n    Task.blocking(&f)\n  end\nend", "Cell[Box]"),
+    ] {
+        err(
+            &format!("{cell}{decl}\n"),
+            &format!("a procedure run in a task returns the non-shareable type {result}"),
+        );
+    }
+    // A value that is one of several procedures returns what one of them
+    // does: a union's members' results, a type parameter among the
+    // members and a parameter bounded by a union included.
+    for call in [
+        "Task.blocking(&f)",
+        "Task.spawn[Cell[Box] | Int](&f).await",
+        "Task.scope { |s| s.spawn[Cell[Box] | Int](&f).await }",
+    ] {
+        for decl in [
+            format!("def run(f: (shareable () -> Cell[Box]) | (shareable () -> Int)) -> Cell[Box] | Int = {call}"),
+            format!("def run[F <: shareable () -> Cell[Box]](f: F | (shareable () -> Int)) -> Cell[Box] | Int = {call}"),
+            format!("type U = (shareable () -> Cell[Box]) | (shareable () -> Int)\ndef run[F <: U](f: F) -> Cell[Box] | Int = {call}"),
+        ] {
+            let errors = diagnostics(&format!("{cell}{decl}\n"));
+            assert_eq!(errors.len(), 1, "{decl}: {errors:?}");
+            assert!(
+                errors[0].contains("a procedure run in a task returns the non-shareable type Cell[Box] | Int"),
+                "{decl}: {errors:?}"
+            );
+        }
+    }
+    ok("def run(f: (shareable () -> String) | (shareable () -> Int)) -> String | Int = Task.blocking(&f)\ng: shareable () -> Int = -> { 1 }\np run(g)\n");
     // An extension's own `spawn` or `blocking` on `Task` or `Task::Scope`
     // runs its block itself: no task, so neither refusal, for `&f` and for
     // a literal block. (The fixture `task_named_extension_methods_2008`
