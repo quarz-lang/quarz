@@ -7833,6 +7833,49 @@ impl Checker {
         }
     }
 
+    /// An upper bound of what a value of type `t`, passed with `&` to a
+    /// method that runs it in a task, returns (#2016), for the check that
+    /// it is Shareable: a procedure's result; for a type parameter, the
+    /// result by one of its bounds (`bound_closure`), of each of which the
+    /// value is one, so one that is Shareable if any is, the first
+    /// otherwise; for a union, the union of its members' (the value is one
+    /// of them); for `Nothing`, which has no value, `Nothing`. `None` where
+    /// the type says nothing of a result. (A bound may name its own
+    /// parameter inside a union, `F <: U[F] & ...`: such a bound says
+    /// nothing, the parameter being read once on a path, `seen`.)
+    fn task_proc_result(&mut self, t: &Type) -> Option<Type> {
+        self.task_proc_result_in(t, &mut Vec::new())
+    }
+
+    fn task_proc_result_in(&mut self, t: &Type, seen: &mut Vec<TypeParamId>) -> Option<Type> {
+        match self.resolve(t) {
+            Type::Proc(_, _, r, _, _) => Some(*r),
+            Type::Param(p) => {
+                if seen.contains(&p) {
+                    return None;
+                }
+                seen.push(p);
+                let results: Vec<Type> = (self.world.bound_closure(p).iter())
+                    .filter_map(|b| self.task_proc_result_in(b, seen))
+                    .collect();
+                seen.pop();
+                let passes = results.iter().position(|r| {
+                    let r = self.resolve(r);
+                    !r.has_vars() && (r == Type::Void || self.world.is_shareable(&r))
+                });
+                results.into_iter().nth(passes.unwrap_or(0))
+            }
+            Type::Union(members) => {
+                let results: Option<Vec<Type>> =
+                    (members.iter().map(|m| self.task_proc_result_in(m, seen))).collect();
+                results.map(Type::union_of)
+            }
+            // (No value: nothing is run, nothing returned.)
+            Type::Nothing => Some(Type::Nothing),
+            _ => None,
+        }
+    }
+
     fn union_testable(&self, t: &Type) -> bool {
         self.world.test_class(t).is_some() || matches!(t, Type::Param(_))
     }
@@ -23720,7 +23763,17 @@ impl Checker {
                         // a task block's does: Shareable. (Refused with
                         // the candidate's check, as above, #2008.)
                         if Self::runs_block_in_task(&self.world, m) {
-                            if let Type::Proc(_, _, pret, _, _) = self.resolve(&t) {
+                            // (What the value given returns
+                            // (`task_proc_result`, #2016); where its type
+                            // does not say, what the method's block does,
+                            // as the value was coerced to it.)
+                            let given = self.task_proc_result(&t).or_else(|| {
+                                match self.resolve(&block_ty) {
+                                    Type::Proc(_, _, r, _, _) => Some(*r),
+                                    _ => None,
+                                }
+                            });
+                            if let Some(pret) = given {
                                 let pret = self.resolve(&pret);
                                 // (Where the method bounds its result
                                 // by Shareable, as the two `spawn`s do,

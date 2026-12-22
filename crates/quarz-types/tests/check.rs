@@ -8310,6 +8310,127 @@ fn a_procedure_run_in_a_task_must_be_shareable() {
         &format!("{cell}f = id(-> {{ Cell[Int].new }})\nc = Task.blocking(&f)\n"),
         "a procedure run in a task returns the non-shareable type Cell[Int]",
     );
+    // #2016: a procedure whose static type is a type parameter is one of
+    // each of the parameter's procedure bounds: its result is the bound's.
+    // The three methods, a bound that is `shareable` or not, a result that
+    // is Shareable, is not, is a type parameter (bounded by Shareable or
+    // not), or `Void`.
+    for call in [
+        "Task.blocking(&f)",
+        "Task.spawn(&f).await",
+        "Task.scope { |s| s.spawn(&f).await }",
+    ] {
+        let program = |shareable: &str, params: &str, result: &str, lambda: &str, given: &str| {
+            format!("{cell}def run[{params}F <: {shareable}() -> {result}](f: F) -> {result} = {call}\ng: {shareable}() -> {given} = {lambda}\np run(g)\n")
+        };
+        ok(&program("shareable ", "", "Int", "-> { 1 }", "Int"));
+        ok(&program(
+            "shareable ",
+            "R <: Shareable, ",
+            "R",
+            "-> { 1 }",
+            "Int",
+        ));
+        for (params, result) in [("", "Cell[Box]"), ("R, ", "R")] {
+            let errors = diagnostics(&program(
+                "shareable ",
+                params,
+                result,
+                "-> { Cell[Box].new }",
+                "Cell[Box]",
+            ));
+            assert_eq!(errors.len(), 1, "{call}, {result}: {errors:?}");
+            assert!(
+                errors[0].contains(&format!(
+                    "a procedure run in a task returns the non-shareable type {result}"
+                )),
+                "{call}, {result}: {errors:?}"
+            );
+        }
+        ok(&format!("def run[F <: shareable () -> Void](f: F)\n  {call}\nend\ng: shareable () -> Void = -> {{ puts \"x\" }}\nrun(g)\n"));
+        // (A bound that is not `shareable` does not fit the block at all.)
+        for (params, result, lambda, given) in [
+            ("", "Int", "-> { 1 }", "Int"),
+            ("", "Cell[Box]", "-> { Cell[Box].new }", "Cell[Box]"),
+            ("R, ", "R", "-> { 1 }", "Int"),
+        ] {
+            err(
+                &program("", params, result, lambda, given),
+                "block argument has type F but shareable () -> ",
+            );
+        }
+    }
+    // (Two procedure bounds: one whose result is Shareable is enough, as
+    // the value is a procedure of each.)
+    ok(&format!("{cell}def run[F <: shareable () -> Object & shareable () -> Int](f: F) -> Int = Task.blocking(&f)\ng: shareable () -> Int = -> {{ 1 }}\np run(g)\n"));
+    // (No bound's result Shareable: refused for the first. A bound that
+    // is not a procedure type beside it, a chain of parameters, and a
+    // class's parameter are read the same way.)
+    for (decl, result) in [
+        ("def run[F <: shareable () -> Object & shareable () -> Cell[Box]](f: F) -> Object = Task.blocking(&f)", "Object"),
+        ("def run[F <: Object & shareable () -> Cell[Box]](f: F) -> Cell[Box] = Task.blocking(&f)", "Cell[Box]"),
+        ("def run[F <: shareable () -> Cell[Box], G <: F](f: G) -> Cell[Box] = Task.blocking(&f)", "Cell[Box]"),
+        ("class K[F <: shareable () -> Cell[Box]]\n  @f: F\n  def initialize(@f: F); end\n  def run -> Cell[Box]\n    f = @f\n    Task.blocking(&f)\n  end\nend", "Cell[Box]"),
+    ] {
+        err(
+            &format!("{cell}{decl}\n"),
+            &format!("a procedure run in a task returns the non-shareable type {result}"),
+        );
+    }
+    // A value that is one of several procedures returns what one of them
+    // does: a union's members' results, a type parameter among the
+    // members and a parameter bounded by a union included. (A `spawn`
+    // needs its type argument written for a union of procedures, and the
+    // bound then refuses the written type, #2019.)
+    for (call, refusal) in [
+        (
+            "Task.blocking(&f)",
+            "a procedure run in a task returns the non-shareable type Cell[Box] | Int",
+        ),
+        (
+            "Task.spawn[Cell[Box] | Int](&f).await",
+            "type argument Cell[Box] | Int for `R` does not satisfy the bound Shareable",
+        ),
+        (
+            "Task.scope { |s| s.spawn[Cell[Box] | Int](&f).await }",
+            "type argument Cell[Box] | Int for `T` does not satisfy the bound Shareable",
+        ),
+    ] {
+        for decl in [
+            format!("def run(f: (shareable () -> Cell[Box]) | (shareable () -> Int)) -> Cell[Box] | Int = {call}"),
+            format!("def run[F <: shareable () -> Cell[Box]](f: F | (shareable () -> Int)) -> Cell[Box] | Int = {call}"),
+            format!("type U = (shareable () -> Cell[Box]) | (shareable () -> Int)\ndef run[F <: U](f: F) -> Cell[Box] | Int = {call}"),
+        ] {
+            let errors = diagnostics(&format!("{cell}{decl}\n"));
+            assert_eq!(errors.len(), 1, "{decl}: {errors:?}");
+            assert!(errors[0].contains(refusal), "{decl}: {errors:?}");
+        }
+    }
+    ok("def run(f: (shareable () -> String) | (shareable () -> Int)) -> String | Int = Task.blocking(&f)\ng: shareable () -> Int = -> { 1 }\np run(g)\n");
+    ok("def run(f: (shareable () -> String) | (shareable () -> Int)) -> String | Int = Task.spawn[String | Int](&f).await\ng: shareable () -> Int = -> { 1 }\np run(g)\n");
+    ok("def run(f: (shareable () -> Nothing) | (shareable () -> Int)) -> Int = Task.blocking(&f)\ng: shareable () -> Int = -> { 1 }\np run(g)\n");
+    // (A bound that names its own parameter in a union says nothing of a
+    // result, and the reading ends: the other bound decides.)
+    for call in [
+        "Task.blocking(&f)",
+        "Task.spawn(&f).await",
+        "Task.scope { |s| s.spawn(&f).await }",
+    ] {
+        ok(&format!("type U[X] = X | (shareable () -> Int)\ndef run[F <: U[F] & shareable () -> Int](f: F) -> Int = {call}\ng: shareable () -> Int = -> {{ 1 }}\np run(g)\n"));
+        err(
+            &format!("{cell}type U[X] = X | (shareable () -> Int)\ndef run[F <: U[F] & shareable () -> Cell[Box]](f: F) -> Cell[Box] = {call}\n"),
+            "a procedure run in a task returns the non-shareable type Cell[Box]",
+        );
+    }
+    // (A member `Nothing` beside a procedure takes nothing from the
+    // procedure's result.)
+    err(
+        &format!("{cell}def run(f: (shareable () -> Cell[Box]) | Nothing) -> Cell[Box] = Task.blocking(&f)\n"),
+        "a procedure run in a task returns the non-shareable type Cell[Box]",
+    );
+    // (An argument that has no value says nothing of a result, and is
+    // not refused for the call's own, not decided.)
+    ok("def die -> Nothing = raise \"x\"\ndef run\n  Task.blocking(&die)\n  nil\nend\np 1\n");
     // #2019: a type argument written at the call of a `spawn` is held to
     // the method's bound, whatever the procedure returns: one not decided
     // yet (a `Cell` came out), a Shareable one, one that is not (one error,
