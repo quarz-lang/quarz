@@ -896,6 +896,11 @@ pub struct World {
     /// when no Shareable check refused.
     #[serde(skip)]
     pub undecided_bound_refusals: std::cell::Cell<u64>,
+    /// How many times a literal block's body was checked: a call's
+    /// overloads each check it (`Checker::resolve_pretyped_once`), and a
+    /// test holds the number to a nest's depth (#1993).
+    #[serde(skip)]
+    pub blocks_checked: std::cell::Cell<u64>,
     /// How many answers have been taken from the context of a question
     /// rather than from the declarations: `ancestors_under` does not keep
     /// a walk during which this moved, since its key does not hold that
@@ -1251,6 +1256,9 @@ type OrderedKey = (
     bool,
 );
 type OrderedList = std::rc::Rc<Vec<(ClassId, Vec<Type>, Option<ExtensionId>)>>;
+/// A method and the class chains a call's dispatch walks
+/// (`World::overridden_in`).
+type OverriddenKey = (MethodId, Vec<(ClassId, bool)>);
 
 /// A resolution order lent by `World::with_resolution`: the memo's kept
 /// list with each entry's source, or a list of pairs.
@@ -1391,6 +1399,12 @@ struct AncestorsMemo {
     /// view (`ordered_view`).
     guarded: Guarded<AncestorsKey>,
     ordered_guarded: [Guarded<OrderedKey>; 3],
+    /// `World::overridden_in`'s answers, kept as `map` is and with it
+    /// (#1993), and how many of them were taken: a debug build makes one
+    /// in sixteen again and compares it. (Once in each method, as the
+    /// walks', made its checker a sixth slower.)
+    overridden: std::cell::RefCell<HashMap<OverriddenKey, std::rc::Rc<Vec<MethodId>>>>,
+    overridden_hits: std::cell::Cell<u64>,
     /// The key's fourth part, `World::conformance_extensions`, for the
     /// active set it was made under and the number of extensions then
     /// (#928): made again only when the active set changes, not on every
@@ -1408,6 +1422,8 @@ impl Clone for AncestorsMemo {
             ordered: Default::default(),
             guarded: Default::default(),
             ordered_guarded: Default::default(),
+            overridden: Default::default(),
+            overridden_hits: Default::default(),
             conformance: Default::default(),
         }
     }
@@ -2714,6 +2730,7 @@ impl World {
         self.type_classes_guarded.0.verified.get_mut().clear();
         self.ancestors_memo.map.get_mut().clear();
         self.ancestors_memo.ordered.get_mut().clear();
+        self.ancestors_memo.overridden.get_mut().clear();
         *self.ancestors_memo.conformance.get_mut() = None;
     }
 
@@ -6318,6 +6335,75 @@ impl World {
         let owner = self.method(m).owner;
         self.guard_type_classes_in(owner);
         self.with_active(self.declaration_view(owner), || self.overrides_here(m))
+    }
+
+    /// The methods `m` overrides where dispatch walks `chains`, each a
+    /// class with whether it is its class side: its entry in the override
+    /// table (`overrides`, #536; none for a top-level function, nor for an
+    /// extension's method, which the runtime does not put in place of the
+    /// class's), and the include pairs (#732) of the classes of the chains
+    /// where `m` is the replacing method, a pair made at a class applying
+    /// to it and its subclasses. Both are asked under views of their own,
+    /// not the caller's, so the answer is kept by `m` and `chains`, under
+    /// `may_remember`'s rule, as the walks are.
+    pub(crate) fn overridden_in(
+        &self,
+        m: MethodId,
+        chains: Vec<(ClassId, bool)>,
+    ) -> std::rc::Rc<Vec<MethodId>> {
+        if !self.ancestors_memo.on {
+            return std::rc::Rc::new(self.overridden_in_walk(m, &chains));
+        }
+        let key = (m, chains);
+        let hit = self.ancestors_memo.overridden.borrow().get(&key).cloned();
+        if let Some(found) = hit {
+            let hits = &self.ancestors_memo.overridden_hits;
+            hits.set(hits.get() + 1);
+            if cfg!(debug_assertions) && hits.get() % 16 == 1 {
+                let again = self.made_again(|| self.overridden_in_walk(m, &key.1));
+                assert!(
+                    again == *found,
+                    "what {} overrides on {:?} was kept as {found:?}, made again {again:?} (#1993)",
+                    self.method_signature(self.method(m)),
+                    key.1
+                );
+            }
+            return found;
+        }
+        let before = self.walk_reads();
+        let found = std::rc::Rc::new(self.overridden_in_walk(m, &key.1));
+        if self.may_remember(true, before) {
+            self.ancestors_memo
+                .overridden
+                .borrow_mut()
+                .insert(key, found.clone());
+        }
+        found
+    }
+
+    /// `overridden_in`, made.
+    fn overridden_in_walk(&self, m: MethodId, chains: &[(ClassId, bool)]) -> Vec<MethodId> {
+        let mm = self.method(m);
+        let mut out = if mm.extension.is_some() || self.class(mm.owner).kind == ClassKind::Main {
+            Vec::new()
+        } else {
+            self.overrides(m)
+        };
+        for &(id, class_side) in chains {
+            for c in self.superclass_chain(id) {
+                let pairs = if class_side {
+                    self.class_include_overrides_of(c)
+                } else {
+                    self.include_overrides_of(c)
+                };
+                for p in pairs {
+                    if p.by == m && !out.contains(&p.overridden) {
+                        out.push(p.overridden);
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// The entries of `overrides(m)`, the relation itself, that take part

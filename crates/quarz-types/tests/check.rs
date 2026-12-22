@@ -8379,11 +8379,22 @@ fn a_procedure_run_in_a_task_must_be_shareable() {
     }
     // A value that is one of several procedures returns what one of them
     // does: a union's members' results, a type parameter among the
-    // members and a parameter bounded by a union included.
-    for call in [
-        "Task.blocking(&f)",
-        "Task.spawn[Cell[Box] | Int](&f).await",
-        "Task.scope { |s| s.spawn[Cell[Box] | Int](&f).await }",
+    // members and a parameter bounded by a union included. (A `spawn`
+    // needs its type argument written for a union of procedures, and the
+    // bound then refuses the written type, #2019.)
+    for (call, refusal) in [
+        (
+            "Task.blocking(&f)",
+            "a procedure run in a task returns the non-shareable type Cell[Box] | Int",
+        ),
+        (
+            "Task.spawn[Cell[Box] | Int](&f).await",
+            "type argument Cell[Box] | Int for `R` does not satisfy the bound Shareable",
+        ),
+        (
+            "Task.scope { |s| s.spawn[Cell[Box] | Int](&f).await }",
+            "type argument Cell[Box] | Int for `T` does not satisfy the bound Shareable",
+        ),
     ] {
         for decl in [
             format!("def run(f: (shareable () -> Cell[Box]) | (shareable () -> Int)) -> Cell[Box] | Int = {call}"),
@@ -8392,10 +8403,7 @@ fn a_procedure_run_in_a_task_must_be_shareable() {
         ] {
             let errors = diagnostics(&format!("{cell}{decl}\n"));
             assert_eq!(errors.len(), 1, "{decl}: {errors:?}");
-            assert!(
-                errors[0].contains("a procedure run in a task returns the non-shareable type Cell[Box] | Int"),
-                "{decl}: {errors:?}"
-            );
+            assert!(errors[0].contains(refusal), "{decl}: {errors:?}");
         }
     }
     ok("def run(f: (shareable () -> String) | (shareable () -> Int)) -> String | Int = Task.blocking(&f)\ng: shareable () -> Int = -> { 1 }\np run(g)\n");
@@ -8410,6 +8418,49 @@ fn a_procedure_run_in_a_task_must_be_shareable() {
     // (An argument that has no value says nothing of a result, and is
     // not refused for the call's own, not decided.)
     ok("def die -> Nothing = raise \"x\"\ndef run\n  Task.blocking(&die)\n  nil\nend\np 1\n");
+    // #2019: a type argument written at the call of a `spawn` is held to
+    // the method's bound, whatever the procedure returns: one not decided
+    // yet (a `Cell` came out), a Shareable one, one that is not (one error,
+    // the bound's).
+    for (call, param) in [
+        ("Task.spawn[Object](&f).await", "R"),
+        ("Task.scope { |s| s.spawn[Object](&f).await }", "T"),
+    ] {
+        for f in ["id(-> { [Cell.new] })", "-> { 1 }"] {
+            let errors = diagnostics(&format!(
+                "{cell}g: shareable () -> Int = -> {{ 1 }}\nf = {}\nx = {call}\np x\n",
+                if f.starts_with("id") { f } else { "g" }
+            ));
+            assert_eq!(errors.len(), 1, "{call}, {f}: {errors:?}");
+            assert!(
+                errors[0].contains(&format!(
+                    "type argument Object for `{param}` does not satisfy the bound Shareable"
+                )),
+                "{call}, {f}: {errors:?}"
+            );
+        }
+        let wide = call.replace("[Object]", "[Cell[Box]]");
+        let errors = diagnostics(&format!(
+            "{cell}f: shareable () -> Cell[Box] = -> {{ Cell[Box].new }}\nx = {wide}\np x\n"
+        ));
+        assert_eq!(errors.len(), 1, "{wide}: {errors:?}");
+        assert!(
+            errors[0].contains(&format!(
+                "type argument Cell[Box] for `{param}` does not satisfy the bound Shareable"
+            )),
+            "{wide}: {errors:?}"
+        );
+        // (A Shareable one, wider than the procedure's result or not.)
+        for arg in ["Int", "Int | String"] {
+            ok(&format!(
+                "f: shareable () -> Int = -> {{ 1 }}\np {}\n",
+                call.replace("Object", arg)
+            ));
+        }
+    }
+    // (`Task.blocking` bounds nothing: the procedure's result is what
+    // passes, whatever type the call names.)
+    ok("f: shareable () -> Int = -> { 1 }\np Task.blocking[Object](&f)\n");
     // An extension's own `spawn` or `blocking` on `Task` or `Task::Scope`
     // runs its block itself: no task, so neither refusal, for `&f` and for
     // a literal block. (The fixture `task_named_extension_methods_2008`
@@ -18224,6 +18275,40 @@ fn bang_sugar_only_on_immutable_receivers() {
         "class C\n  var @n: Int = 0\n  def up! -> Int = 1\nend\ndata D(x: Int)\n  def up -> D = D.new(x + 1)\nend\nu: C | D = D.new(1)\nu = C.new if u.x > 0\nr = u.up!\n",
         "`up!` is a method of some members of the union and `up` of others; narrow the receiver first",
     );
+    // The same in a block checked once per type of a union (#2006): the
+    // call is one node, an assignment for one check and a call of `up!`
+    // for another, and no one meaning serves both. Whichever is checked
+    // first; the message names both types.
+    let pre = "class C\n  var @n: Int = 0\n  def initialize; end\n  def x -> Int = @n\n  def up! -> C\n    @n += 1\n    C.new\n  end\nend\ndata D(x: Int)\n  def up -> D = D.new(x + 1)\nend\ndata E(x: Int)\n  def up -> E = E.new(x + 2)\nend\n";
+    for union in [
+        "Array[D] | Array[C]",
+        "Array[C] | Array[D]",
+        "Array[E] | Array[C] | Array[D]",
+    ] {
+        let errors = diagnostics(&format!(
+            "{pre}def f(u: {union}) -> Void\n  u.each {{ |v| v.up!; p v.x }}\nend\n"
+        ));
+        assert_eq!(errors.len(), 1, "{union}: {errors:?}");
+        let first = if union.starts_with("Array[E]") {
+            "E"
+        } else {
+            "D"
+        };
+        assert!(
+            errors[0].contains(&format!("`.up!` assigns the result of `up` back for {first}, whose values are immutable, but calls the method `up!` for C: give the value one type first")),
+            "{union}: {errors:?}"
+        );
+    }
+    // (An assignment for every type, or a call for every type: one
+    // meaning. Two calls in two blocks are two nodes. A type test in the
+    // block, or a method that takes the value, tells the types apart.)
+    ok(&format!(
+        "{pre}def f(u: Array[D] | Array[E]) -> Void\n  u.each {{ |v| v.up!; p v.x }}\nend\n"
+    ));
+    ok(&format!("{pre}class B\n  var @n: Int = 0\n  def initialize; end\n  def x -> Int = @n\n  def up! -> Int = 1\nend\ndef f(u: Array[B] | Array[C]) -> Void\n  u.each {{ |v| v.up!; p v.x }}\nend\n"));
+    ok(&format!("{pre}ds = [D.new(1)]\nds.each {{ |v| v.up!; p v.x }}\ncs = [C.new]\ncs.each {{ |v| v.up!; p v.x }}\n"));
+    ok(&format!("{pre}def f(u: Array[D] | Array[C]) -> Void\n  u.each do |v|\n    if v.is_a?(C)\n      v.up!\n      p v.x\n    else\n      v.up!\n      p v.x\n    end\n  end\nend\n"));
+    ok(&format!("{pre}def one(v: C | D) -> Void\n  case v\n  in C\n    v.up!\n    p v.x\n  in D\n    v.up!\n    p v.x\n  end\nend\ndef f(u: Array[D] | Array[C]) -> Void\n  u.each {{ |v| one(v) }}\nend\n"));
     // An inherited `var` field makes the class mutable.
     err(
         "class B\n  var @n: Int = 0\nend\nclass C < B\n  def up -> C = C.new\nend\nc = C.new\nc.up!\n",
@@ -18866,6 +18951,140 @@ fn an_overload_failing_only_a_bound_is_named_first() {
         "class Box\n  def put(x: Int) -> Int = x\n  def put[T <: [Int, String]](x: T, *, kept: Bool) -> Int = 0\nend\nBox.new.put(1, kept: true)",
         "`T <: [Int, String]`: `Int` is not a `[Int, String]`",
     );
+}
+
+/// #1993: a block given an overloaded call is checked once more for each
+/// level of a nest, not once more per overload at every level.
+#[test]
+fn a_nest_of_overloaded_calls_with_blocks_checks_each_block_a_few_times() {
+    let checked = |src: &str| {
+        let prelude = parse(PRELUDE_SOURCE);
+        let parsed = parse_with_bases(src, unit_base(0), unit_base(0));
+        let (checked, diags) = check(&prelude.program, &parsed.program);
+        let errors: Vec<_> = diags.iter().filter(|(_, d)| d.is_error()).collect();
+        assert!(errors.is_empty(), "{src}: {errors:?}");
+        checked.expect("no errors").world.blocks_checked.get()
+    };
+    // (The last overload fits, and does not come first.)
+    let last = "class A\n  def initialize; end\n  def go -> Int = 0\n  def go(&blk: (Int) -> Int) -> Int = blk.call(1)\nend\n";
+    // (A class's own method over its module's.)
+    let own = "module M\n  abstract def go(&: (Int) -> Int) -> Int\nend\nclass A\n  include M\n  def initialize; end\n  override def go(&: (Int) -> Int) -> Int = yield 1\nend\n";
+    for (decls, open) in [
+        ("", "[1].each do |X|"),
+        ("", "[1].map do |X|"),
+        ("", "[1].select do |X|"),
+        ("", "{ 1 => 2 }.each do |X, y|"),
+        ("", "(1..2).each do |X|"),
+        (last, "A.new.go do |X|"),
+        (own, "A.new.go do |X|"),
+    ] {
+        let nest = |levels: usize| {
+            let opens: String = (0..levels)
+                .map(|i| open.replace('X', &format!("x{i}")) + "\n")
+                .collect();
+            // (`select`'s block gives a `Bool`; the others' any value.)
+            let inner = if open.contains("select") { "true" } else { "1" };
+            let closes = if open.contains("select") {
+                "end.empty?\n"
+            } else {
+                "end\n"
+            };
+            format!("{decls}{opens}{inner}\n{}", closes.repeat(levels))
+        };
+        let (six, twelve) = (checked(&nest(6)), checked(&nest(12)));
+        // (What the prelude's own blocks take is in both.)
+        assert!(twelve - six <= 12, "{open}: {six}, then {twelve}");
+    }
+}
+
+/// #1993: a fit other than the first candidate's is kept only where the
+/// call has a literal block; with a procedure passed by `&f` the winner is
+/// checked again alone, as on main. These are the programs whose refusal
+/// a kept fit once lost (an extension's overload declared first, the
+/// native task method the one that fits, a procedure that is not
+/// `shareable`). They pin the refusal, not the rule: since #2008 it is
+/// reported with any check, and no program is known that tells a kept
+/// fit from one checked again where there is no literal block.
+#[test]
+fn a_winner_other_than_the_first_is_checked_alone_without_a_literal_block() {
+    let boxed = "class Box\n  var @v: Int = 0\n  def initialize; end\n  def bump -> Int\n    @v += 1\n    @v\n  end\nend\n";
+    for (ext, call) in [
+        ("def self.spawn(x: Int) -> Int = x", "Task.spawn(&f).await"),
+        ("def self.blocking(x: Int) -> Int = x", "Task.blocking(&f)"),
+    ] {
+        let errors = diagnostics(&format!("{boxed}extension Task[T]\n  {ext}\nend\nb = Box.new\nf = -> {{ b.bump }}\nputs {call}\nputs b.bump\n"));
+        assert_eq!(errors.len(), 1, "{call}: {errors:?}");
+        assert!(
+            errors[0].contains("runs the block in a task: pass a `shareable () -> Int`"),
+            "{call}: {errors:?}"
+        );
+    }
+}
+
+/// #1993: the order a call's overloads are tried in shows in no message
+/// (but for how an argument is described where none fits):
+/// the failures are listed as declared, an overridden method's not, and
+/// two overloads that fit equally stay ambiguous though one of them
+/// overrides a third.
+#[test]
+fn the_order_overloads_are_tried_in_does_not_show() {
+    let decls = "class A\n  def initialize; end\n  def go(&blk: (Object) -> Object) -> String = \"a\"\nend\nclass B < A\n  override def go(&blk: (Object) -> Object) -> String = \"b\"\n  def go(n: Int, &blk: (Int) -> Object) -> String = \"n\"\nend\n";
+    err(
+        &format!("{decls}B.new.go(\"s\") {{ |x| x }}\n"),
+        "no overload of `go` on B matches (String, { block }):\n    go(&blk: (Object) -> Object) -> String takes 0 positional argument(s)\n    argument `n` of go(n: Int, &blk: (Int) -> Object) -> String expects Int but found String",
+    );
+    let tie = "class A\n  def initialize; end\n  def go(a: Int, b: Object, &blk: (Int) -> Int) -> String = \"1\"\n  def go(a: Object, b: Int, &blk: (Int) -> Int) -> String = \"2\"\nend\nclass B < A\n  override def go(a: Object, b: Int, &blk: (Int) -> Int) -> String = \"3\"\nend\n";
+    err(
+        &format!("{tie}B.new.go(1, 2) {{ |x| x }}\n"),
+        "the call of `go` is ambiguous",
+    );
+    ok(&format!("{tie}B.new.go(\"s\", 2) {{ |x| x }}\n"));
+    // What the block of the first does in `initialize` is reported, though
+    // another overload is checked after it.
+    let early = "class A\n  def initialize; end\n  def go(a: Object, b: Int, &blk: (Int) -> Int) -> String = \"y\"\nend\nclass B < A\n  override def go(a: Object, b: Int, &blk: (Int) -> Int) -> String = \"x\"\n  def go(a: String, b: Object, &blk: (Int) -> Int) -> String = \"z\"\nend\ndef use(o: Object) -> Int = 1\nclass K\n  @f: Int\n  def initialize\n    B.new.go(1, 1) { |x| BODY; \"s\" }\n    @f = 1\n  end\nend\nK.new\n";
+    err(
+        &early.replace("BODY", "use(self)"),
+        "the object is used before field `@f` is assigned",
+    );
+    err(
+        &early.replace("BODY", "p @f"),
+        "field `@f` is read before it is assigned",
+    );
+    // On a type parameter, a method another one overrides still counts:
+    // `M`'s extension's ties with `N`'s.
+    err(
+        "module M; end\nmodule N; end\nmodule P\n  include M\n  def go(&blk: (Int) -> Int) -> String = \"P\"\nend\nextension M\n  def go(&blk: (Int) -> Int) -> String = \"M ext\"\nend\nextension N\n  def go(&blk: (Int) -> Int) -> String = \"N ext\"\nend\ndef f[T <: N & P](t: T) -> String\n  t.go { |x| x }\nend\n",
+        "the call of `go` is ambiguous",
+    );
+}
+
+/// #1993: an argument whose type differs between the checks of the block
+/// around it (once for each type of its receiver) is marked so
+/// (`Output::varied_types`), where an overriding overload is tried first
+/// too: the marks bound what the call may reach at compile time.
+#[test]
+fn an_overloaded_calls_arguments_are_marked_where_their_types_vary() {
+    let src = "class A\n  def initialize; end\n  def go(a: Object, b: Object, &blk: (Int) -> Int) -> String = \"a\"\nend\nclass B < A\n  override def go(a: Object, b: Object, &blk: (Int) -> Int) -> String = \"b\"\nend\ndef f(u: Array[Int] | Array[String]) -> Void\n  u.each { |x| B.new.go(1, [x]) { |y| y } }\nend\n";
+    let prelude = parse(PRELUDE_SOURCE);
+    let base = unit_base(0);
+    let parsed = parse_with_bases(src, base, base);
+    let (checked, diags) = check(&prelude.program, &parsed.program);
+    assert!(diags.iter().all(|(_, d)| !d.is_error()), "{diags:?}");
+    let out = checked.expect("checked").output;
+    use quarz_syntax::ast::{Arg, ExprKind};
+    let ExprKind::MethodDef(f) = &parsed.program.body.last().unwrap().kind else {
+        panic!("the last statement is `f`");
+    };
+    let ExprKind::Call(each) = &f.body.as_ref().unwrap()[0].kind else {
+        panic!("`f` calls `each`");
+    };
+    let ExprKind::Call(go) = &each.block.as_ref().unwrap().body[0].kind else {
+        panic!("the block calls `go`");
+    };
+    let Arg::Positional(x) = &go.args[1] else {
+        panic!("`[x]` is positional");
+    };
+    assert!(out.varied_types.contains(&x.id));
 }
 
 #[test]
