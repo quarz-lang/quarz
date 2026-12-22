@@ -120,6 +120,11 @@ fn demote(f: &mut Function) {
     f.nregs += n;
     f.frame_size = 0;
     let reg = |slot: u32| base + slot;
+    // (The function's own scope: released after its other variables,
+    // below.)
+    if let Some(own) = f.scopes.last_mut() {
+        own.vars.extend((0..n).map(reg));
+    }
     for blk in &mut f.blocks {
         let mut insts = Vec::with_capacity(blk.insts.len());
         let mut lines = Vec::with_capacity(blk.lines.len());

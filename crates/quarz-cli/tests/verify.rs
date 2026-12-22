@@ -1085,6 +1085,7 @@ fn an_update_of_a_borrowed_element_is_found() {
             index: 2,
             borrow: true,
             objects: false,
+            plain: false,
         });
         b.insts.push(Inst::ArrayPush { arr: 0, src: 2 });
         b.lines.extend([0, 0]);
@@ -1431,6 +1432,111 @@ fn a_release_removed_without_its_copy_is_found() {
 }
 
 // ----- Copy propagation, one round at a time (#1816, #1820) -----
+
+/// #1971: two registers live at once whose values' releases are observed,
+/// numbered against the order the values go in. (`r1` goes first.)
+#[test]
+fn numbers_out_of_the_release_order_are_found() {
+    let sum = Inst::ArrayPush { arr: 1, src: 2 };
+    let set = |dst| Inst::SelfRef { dst };
+    let f = one_block(vec![set(1), set(2), sum], 2);
+    let mut ranks = vec![None; f.nregs as usize];
+    (ranks[1], ranks[2]) = (Some(0), Some(1));
+    let mut map: Vec<u32> = (0..f.nregs).collect();
+    let found = |map: Option<&[u32]>, ranks: &[Option<u32>]| {
+        !quarz_lower::verify::release_order(&f, map, ranks).is_empty()
+    };
+    assert!(!found(None, &ranks));
+    assert!(!found(Some(&map), &ranks));
+    map.swap(1, 2);
+    assert!(found(Some(&map), &ranks));
+    // The other order: their own numbers are against it.
+    ranks.swap(1, 2);
+    assert!(found(None, &ranks));
+    assert!(!found(Some(&map), &ranks));
+    // One of them releases nothing observed.
+    ranks[1] = None;
+    assert!(!found(None, &ranks));
+}
+
+/// #1971: a register written in a handler over a variable that lives on
+/// there, up to the clear that ends it.
+#[test]
+fn a_write_over_a_variable_that_lives_on_in_a_handler_is_found() {
+    let caught = Inst::CatchAny { dst: 3 };
+    let clear = Inst::ClearRegs { from: 1, to: 2 };
+    let f = one_block(
+        vec![
+            caught,
+            Inst::Move { dst: 4, src: 1 },
+            Inst::SelfRef { dst: 5 },
+            clear,
+            Inst::SelfRef { dst: 6 },
+        ],
+        6,
+    );
+    // (`r1` is held from the start to the clear.)
+    let held = vec![vec![(1, 3)]];
+    let found = |shares: Option<usize>| {
+        let mut map: Vec<u32> = (0..f.nregs).collect();
+        if let Some(r) = shares {
+            map[r] = 1;
+        }
+        !quarz_lower::verify::kept_in_handlers(&f, &map, &held).is_empty()
+    };
+    assert!(!found(None));
+    assert!(found(Some(3)), "the catch");
+    assert!(found(Some(5)), "a write in the handler");
+    // A copy of it holds the same value; after the clear nothing is held.
+    assert!(!found(Some(4)));
+    assert!(!found(Some(6)));
+}
+
+/// #1971: a scope that names a register the function does not have, and
+/// one left once `regshare` renumbered the registers.
+#[test]
+fn a_scope_out_of_step_with_the_registers_is_found() {
+    let module = common::lower(SAMPLE);
+    let found = |scope: quarz_ir::Scope, stage| {
+        let mut f = one_block(vec![Inst::SelfRef { dst: 1 }], 1);
+        f.scopes = vec![scope];
+        verify(&f, &module.world, module.functions.len(), stage)
+            .iter()
+            .any(|v| v.what.contains("scope"))
+    };
+    let scope = |from, to, vars: &[u32]| quarz_ir::Scope {
+        from,
+        to,
+        vars: vars.to_vec(),
+    };
+    assert!(!found(scope(0, 12, &[1]), Stage::Release));
+    assert!(found(scope(0, 13, &[1]), Stage::Release));
+    assert!(found(scope(0, 12, &[12]), Stage::Release));
+    assert!(found(scope(3, 2, &[]), Stage::Release));
+    assert!(found(scope(0, 12, &[1]), Stage::Regshare));
+}
+
+/// #1971: a round that deletes a variable's copy without saying that its
+/// source holds the variable now.
+#[test]
+fn a_round_that_loses_a_scopes_variable_is_found() {
+    let set = Inst::SelfRef { dst: 1 };
+    let copy = Inst::Move { dst: 2, src: 1 };
+    let mut old = one_block(vec![set, copy], 2);
+    old.scopes = vec![quarz_ir::Scope {
+        from: 0,
+        to: 12,
+        vars: vec![2],
+    }];
+    let (rounds, new) = quarz_lower::copyprop_rounds(&old);
+    assert_eq!(rounds.len(), 1);
+    assert_eq!(new.scopes[0].vars, [2, 1]);
+    assert!(round_found(&old, &new, &rounds[0].1).is_empty());
+    let mut wrong = new.clone();
+    wrong.scopes = old.scopes.clone();
+    let found = round_found(&old, &wrong, &rounds[0].1);
+    assert!(found.iter().any(|w| w.contains("the scopes")), "{found:?}");
+}
 
 /// What `copyprop_round` reports of `new` as `old` without `deleted`.
 fn round_found(

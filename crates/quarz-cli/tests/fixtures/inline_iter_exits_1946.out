@@ -295,18 +295,18 @@ cause rescue (call)
   type y x
   end
 retry
-  deinit v2
   deinit t2
+  deinit v2
   rescued
-  deinit v1
   deinit t1
+  deinit v1
   rescued
 retry (call)
-  deinit v2
   deinit t2
+  deinit v2
   rescued
-  deinit v1
   deinit t1
+  deinit v1
   rescued
 cancel
   deinit t
@@ -322,14 +322,14 @@ no end argument
   deinit t
   deinit v
   deinit w
-  rescued
   deinit outer
+  rescued
 no end argument (call)
   deinit t
   deinit v
   deinit w
-  rescued
   deinit outer
+  rescued
 no end receiver
   deinit recv
   deinit t
@@ -344,26 +344,26 @@ no end nested
   deinit v
   deinit w
   deinit mid
-  rescued
   deinit outer
+  rescued
 no end nested (call)
   deinit v
   deinit w
   deinit mid
-  rescued
   deinit outer
+  rescued
 no end raising argument
   deinit t
-  deinit v
   deinit u
-  rescued
+  deinit v
   deinit outer
+  rescued
 no end raising argument (call)
   deinit t
-  deinit v
   deinit u
-  rescued
+  deinit v
   deinit outer
+  rescued
 filtered receiver
   deinit inner
   deinit receiver

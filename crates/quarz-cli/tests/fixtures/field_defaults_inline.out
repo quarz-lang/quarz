@@ -4,8 +4,8 @@ b
 c 3
 initialize
 1 2 3 4
-rescued no default
 released early
+rescued no default
 1,2 5
 base
 10 own 12
