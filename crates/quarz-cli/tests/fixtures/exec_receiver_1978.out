@@ -1,0 +1,105 @@
+unread end: | local arg recv ;
+  call end: | local arg recv ;
+unread raise: local arg recv rescued
+once end: see | local arg recv ;
+  call end: see | local arg recv ;
+once raise: see local arg recv rescued
+last end: | see local arg recv ;
+  call end: | see local arg recv ;
+last raise: local arg recv rescued
+loop read end: see see | local arg recv ;
+  call end: see see | local arg recv ;
+loop read raise: see see local arg recv rescued
+noarg end: see | recv ;
+  call end: see | recv ;
+noarg raise: see recv rescued
+  call raise: see recv rescued
+value end: see | recv ;
+  call end: see | recv ;
+value raise: see recv rescued
+  call raise: see recv rescued
+gives self end: | ; see recv
+  call end: | ; see recv
+gives self raise: recv rescued
+  call raise: recv rescued
+nested end: see | inner || outer ;
+  call end: see | inner || outer ;
+nested raise: see inner outer rescued
+  call raise: see inner outer rescued
+in loop end: see | recv1 ; see | recv2 ;
+  call end: see | recv1 ; see | recv2 ;
+in loop raise: see recv1 rescued
+  call raise: see recv1 rescued
+as arg end: see | recv made ;
+  call end: see | recv made ;
+as arg raise: see recv rescued
+  call raise: see recv rescued
+field end: see | local arg holder field ;
+  call end: see | local arg holder field ;
+field raise: see local arg holder field rescued
+broken end: see recv ;
+  call end: see recv ;
+broken raise: see recv rescued
+  call raise: see recv rescued
+nexted end: see recv ;
+  call end: see recv ;
+nexted raise: see recv rescued
+  call raise: see recv rescued
+break value end: see recv 1 ;
+  call end: see recv 1 ;
+break value raise: see recv rescued
+  call raise: see recv rescued
+returned end: see recv
+  call end: see recv
+returned raise: see recv rescued
+  call raise: see recv rescued
+retried end: see recv1 see | recv2 ;
+  call end: see recv1 see | recv2 ;
+retried raise: see recv1 see recv2 rescued
+  call raise: see recv1 see recv2 rescued
+caught end: see | local arg recv ;
+  call end: see | local arg recv ;
+caught raise: see local arg recv handler ;
+ensured end: see | ens recv ;
+  call end: see | ens recv ;
+ensured raise: see ens recv rescued
+  call raise: see ens recv rescued
+by field end: see | ; own field
+  call end: see | ; own field
+by field raise: see own field rescued
+  call raise: see own field rescued
+swap field end: see | field ; own new
+  call end: see | field ; own new
+swap field raise: see field own new rescued
+  call raise: see field own new rescued
+by self end: see | ; own field
+  call end: see | ; own field
+by self raise: see own field rescued
+  call raise: see own field rescued
+implicit end: see | ; own field
+  call end: see | ; own field
+implicit raise: see own field rescued
+  call raise: see own field rescued
+by const end: see | ;
+  call end: see | ;
+by const raise: see rescued
+  call raise: see rescued
+by var end: see | ; var
+  call end: see | ; var
+by var raise: see var rescued
+  call raise: see var rescued
+by paren end: see | ; var
+  call end: see | ; var
+by paren raise: see var rescued
+  call raise: see var rescued
+swap var end: see | var ; new
+  call end: see | var ; new
+swap var raise: see var new rescued
+  call raise: see var new rescued
+by array end: see | elem ;
+by array raise: see elem rescued
+  call raise: see elem rescued
+by cond end: see | yes ;
+  call end: see | yes ;
+by cond raise: see yes rescued
+  call raise: see yes rescued
