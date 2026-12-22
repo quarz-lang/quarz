@@ -1603,6 +1603,34 @@ impl<'a> FnBuilder<'a> {
         self.handlers.extend(restore);
     }
 
+    /// `return v` written in a block that is a function of its own: the
+    /// flow leaves through the handlers open here at run time (their
+    /// `ensure` bodies may read what is outside them), so only the blocks
+    /// lowered in place inside the innermost of them end here, as
+    /// `leave_scopes` ends them for a jump: their variables released,
+    /// innermost first, before the function's own (`releasing_exits`).
+    /// (#2033: the element a pass borrowed outlived its array in the
+    /// interpreter.)
+    fn return_out(&mut self, mut v: Reg) {
+        let inner = self.handlers.len();
+        let kept = self.inline.len();
+        let start = (0..kept)
+            .find(|&i| self.inline[i].regions >= inner)
+            .unwrap_or(kept);
+        if start < kept {
+            if self.inline[start..].iter().any(|l| !l.lexical.is_empty()) {
+                // The value may be one of the variables released.
+                let r = self.reg();
+                self.emit(Inst::Move { dst: r, src: v });
+                v = r;
+            }
+            let top = self.func.nregs;
+            self.release_levels(start, kept);
+            self.clear_levels(start, kept, top, &[v]);
+        }
+        self.term(Term::ReturnOut(v));
+    }
+
     /// Run `f`'s code handling the exception `src` holds (a `rescue`
     /// clause's, or one an `ensure` clause runs for): it is Ruby's `$!`
     /// until the code ends, however it ends.
@@ -2758,7 +2786,7 @@ impl<'a> FnBuilder<'a> {
                     None => self.nil(),
                 };
                 if self.is_block && !self.is_lambda {
-                    self.term(Term::ReturnOut(v));
+                    self.return_out(v);
                 } else {
                     self.return_through_ensures(v);
                 }
