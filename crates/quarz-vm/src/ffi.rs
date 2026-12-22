@@ -1207,8 +1207,10 @@ pub unsafe extern "C" fn qz_alloc_object(
     );
     // `dst` is the construction's own result register, which no handler
     // reads (the QIR verifier's `construct_results`): what it held is
-    // dropped here, and a raise before `initialize` returned leaves the
-    // half-built object in it for the unwind to release, as any register.
+    // dropped here, and after a raise (or a `break` or `return` through
+    // a block) before `initialize` returned the
+    // compiled construction releases the half-built object itself, before
+    // it unwinds (#2029: the exit's mask does not know this register).
     *regs.add(dst as usize) = Value::Object(crate::value::Object::with_nil_fields(
         class,
         info.fields.len(),

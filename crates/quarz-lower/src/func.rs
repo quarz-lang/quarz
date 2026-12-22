@@ -506,25 +506,43 @@ impl<'a> FnBuilder<'a> {
             let start = (from..kept)
                 .find(|&i| self.inline[i].regions > inner)
                 .unwrap_or(kept);
-            self.release_levels(start, kept);
-            self.clear_levels(start, kept, top, keep);
+            self.end_levels(start, kept, top, keep);
             kept = start;
             restore.extend(self.leave_regions(inner));
         }
         let start = from.min(kept);
-        self.release_levels(start, kept);
-        self.clear_levels(start, kept, top, keep);
+        self.end_levels(start, kept, top, keep);
         restore.reverse();
         restore
     }
 
-    /// Clear the registers of the blocks lowered in place `from..to`
-    /// (allocated before `top`), but `keep`.
-    fn clear_levels(&mut self, from: usize, to: usize, top: Reg, keep: &[Reg]) {
-        if from >= to {
-            return;
+    /// End the blocks lowered in place `from..to`, innermost first, each
+    /// as its scope ends (docs/03 §4, #2036): its variables are released,
+    /// then its other registers cleared (those allocated before `top`,
+    /// but `keep`), then, for a block inside another of these, the
+    /// registers of the call it was given to (its receiver, its
+    /// arguments, the result it builds: `call_from..regs_from`), before
+    /// the variables of the block around it. The call registers of the
+    /// outermost are its scope's, which is not left here.
+    fn end_levels(&mut self, from: usize, to: usize, top: Reg, keep: &[Reg]) {
+        let mut hi = top;
+        for i in (from..to).rev() {
+            self.release_levels(i, i + 1);
+            let (call_from, regs_from) = (self.inline[i].call_from, self.inline[i].regs_from);
+            self.clear_but(regs_from, hi, keep);
+            if i > from {
+                // (A variable of a scope around the call may have got its
+                // register inside it, `(xs = f).each { .. }`: it goes
+                // with its own scope's variables, as in `close_pass`.)
+                let mut keep: Vec<Reg> = keep.to_vec();
+                keep.extend(
+                    (self.slot_regs.values())
+                        .chain(self.inline.iter().flat_map(|l| l.slot_regs.values())),
+                );
+                self.clear_but(call_from, regs_from, &keep);
+                hi = call_from;
+            }
         }
-        self.clear_but(self.inline[from].regs_from, top, keep);
     }
 
     /// Clear the registers `lo..top`, but `keep`.
@@ -1601,6 +1619,43 @@ impl<'a> FnBuilder<'a> {
         let restore = self.leave_scopes(1, 0, &[v]);
         self.term(Term::Return(v));
         self.handlers.extend(restore);
+    }
+
+    /// `return v` written in a block that is a function of its own: the
+    /// flow leaves through the handlers open here at run time (their
+    /// `ensure` bodies may read what is outside them), so only the blocks
+    /// lowered in place inside the innermost of them that is not a plain
+    /// `rescue` end here, as
+    /// `leave_scopes` ends them for a jump: their variables released,
+    /// innermost first, before the function's own (`releasing_exits`).
+    /// (#2033: the element a pass borrowed outlived its array in the
+    /// interpreter.)
+    fn return_out(&mut self, mut v: Reg) {
+        // (A `rescue` around the `return` is not in the flow's way: a
+        // `return` enters no `rescue` clause, so the passes around such a
+        // region end here too, #2037.)
+        let inner = (self.handlers.iter())
+            .rposition(|r| {
+                !(r.ensure.is_none()
+                    && r.rescuing.is_none()
+                    && matches!(r.handler, Some(h) if h.kind == HandlerKind::Rescue))
+            })
+            .map_or(0, |d| d + 1);
+        let kept = self.inline.len();
+        let start = (0..kept)
+            .find(|&i| self.inline[i].regions >= inner)
+            .unwrap_or(kept);
+        if start < kept {
+            if self.inline[start..].iter().any(|l| !l.lexical.is_empty()) {
+                // The value may be one of the variables released.
+                let r = self.reg();
+                self.emit(Inst::Move { dst: r, src: v });
+                v = r;
+            }
+            let top = self.func.nregs;
+            self.end_levels(start, kept, top, &[v]);
+        }
+        self.term(Term::ReturnOut(v));
     }
 
     /// Run `f`'s code handling the exception `src` holds (a `rescue`
@@ -2758,7 +2813,7 @@ impl<'a> FnBuilder<'a> {
                     None => self.nil(),
                 };
                 if self.is_block && !self.is_lambda {
-                    self.term(Term::ReturnOut(v));
+                    self.return_out(v);
                 } else {
                     self.return_through_ensures(v);
                 }
@@ -3546,7 +3601,9 @@ impl<'a> FnBuilder<'a> {
             None if self.self_override.is_some()
                 && matches!(
                     self.out.calls.get(&e.id),
-                    Some(CallTarget::Method { .. }) | None
+                    Some(
+                        CallTarget::Method { .. } | CallTarget::ProcCall | CallTarget::InstanceExec
+                    ) | None
                 ) =>
             {
                 Some(self.self_reg())

@@ -1454,6 +1454,14 @@ struct InferTable {
     /// variable that made it a value one (an alias, a binding), for the
     /// refusal's text.
     valued_by: Vec<Option<VarOrigin>>,
+    /// Per variable, whether it is the element type of an empty literal no
+    /// variable holds yet: a join decides it from the other side, and a
+    /// task block's literal result as `Nothing` (docs/03). Cut with the
+    /// variables where a trial is undone (`restore`): a variable made
+    /// later gets the number, and is not a literal's (#2017).
+    literal: Vec<bool>,
+    /// How many of `literal` are set.
+    literals: usize,
     /// The last binding `bind_var` refused, for the mismatch's text
     /// (`Checker::bare_note`); taken where a coerce begins.
     #[serde(skip)]
@@ -1502,6 +1510,32 @@ impl InferTable {
         self.class_only[v] = class_only;
         self.origin[v] = Some(origin);
         t
+    }
+
+    /// A variable for the element type of an empty literal (`literal`).
+    fn fresh_literal(&mut self) -> Type {
+        let t = self.fresh();
+        self.literal.resize(self.bindings.len(), false);
+        *self.literal.last_mut().expect("just made") = true;
+        self.literals += 1;
+        t
+    }
+
+    fn is_literal(&self, v: InferVar) -> bool {
+        self.literal.get(v as usize).copied().unwrap_or(false)
+    }
+
+    fn no_literals(&self) -> bool {
+        self.literals == 0
+    }
+
+    /// A variable holds the literal `v` is of (`Checker::held`).
+    fn not_literal(&mut self, v: InferVar) {
+        if let Some(l) = self.literal.get_mut(v as usize) {
+            if std::mem::take(l) {
+                self.literals -= 1;
+            }
+        }
     }
 
     fn is_class_only(&self, v: InferVar) -> bool {
@@ -1605,6 +1639,10 @@ impl InferTable {
         self.class_only.resize(self.bindings.len(), false);
         self.origin.resize(self.bindings.len(), None);
         self.valued_by.resize(self.bindings.len(), None);
+        if self.literal.len() > self.bindings.len() {
+            self.literal.truncate(self.bindings.len());
+            self.literals = self.literal.iter().filter(|l| **l).count();
+        }
     }
 }
 
@@ -1883,10 +1921,6 @@ pub struct Checker {
     coerce_depth: u32,
     /// The questions `coerce` is answering (`World::subtype_open`).
     coerce_open: Vec<(Type, Type)>,
-    /// The element types of empty literals no variable holds yet: a join
-    /// decides them from the other side, and a task block's literal result
-    /// as `Nothing` (docs/03).
-    literal_vars: HashSet<InferVar>,
     /// Checking a type argument against its method's bound
     /// (`decide_literals_for` decides nothing there).
     checking_bound: bool,
@@ -2136,7 +2170,6 @@ impl Checker {
             int_literals: Default::default(),
             coerce_depth: 0,
             coerce_open: Vec::new(),
-            literal_vars: HashSet::default(),
             checking_bound: false,
             bare_refused_call: false,
             last_winner: None,
@@ -6401,7 +6434,7 @@ impl Checker {
         }
         // A literal's element types beside decided ones (`cond ? [1] :
         // []`): of the other's type (`bind_literals`).
-        if !self.literal_vars.is_empty() && (ra.has_vars() || rb.has_vars()) {
+        if !self.infer.no_literals() && (ra.has_vars() || rb.has_vars()) {
             self.bind_literals(&ra, &rb);
             let (ra, rb) = (self.infer.resolve(&ra), self.infer.resolve(&rb));
             return self.world.join(&ra, &rb);
@@ -8569,15 +8602,15 @@ impl Checker {
     }
 
     /// A variable holds a value of type `t`: its literals' element types
-    /// are no longer decided where they are joined (`literal_vars`).
+    /// are no longer decided where they are joined (`InferTable::literal`).
     fn held(&mut self, t: &Type) {
-        if self.literal_vars.is_empty() {
+        if self.infer.no_literals() {
             return;
         }
         let mut found = Vec::new();
         Self::vars_in(&self.infer.resolve(t), &mut found);
         for v in found {
-            self.literal_vars.remove(&v);
+            self.infer.not_literal(v);
         }
     }
 
@@ -8599,13 +8632,13 @@ impl Checker {
         }
     }
 
-    /// Decide `a`'s literal element types (`literal_vars`) from `b` where
+    /// Decide `a`'s literal element types (`InferTable::literal`) from `b` where
     /// both have the same shape: `cond ? [1] : []`, `[[1]]` and `[[]]`.
     /// Seen as `Shareable` (or a promising module), a literal's element
     /// types no variable holds are decided as `Nothing`: nothing can add
     /// to it later (`ch.send(c ? [] : [])`).
     fn decide_literals_for(&mut self, target: ClassId, args: &[Type]) {
-        if self.literal_vars.is_empty()
+        if self.infer.no_literals()
             || self.checking_bound
             || !self.shareable_target(&Type::class(target))
         {
@@ -8616,7 +8649,7 @@ impl Checker {
             Self::vars_in(&self.infer.resolve(a), &mut found);
         }
         for v in found {
-            if self.literal_vars.contains(&v) {
+            if self.infer.is_literal(v) {
                 self.bind_var(v, Type::Nothing);
             }
         }
@@ -8625,9 +8658,9 @@ impl Checker {
     fn bind_literals(&mut self, a: &Type, b: &Type) {
         let (a, b) = (self.infer.resolve(a), self.infer.resolve(b));
         match (&a, &b) {
-            (Type::Var(v), t) | (t, Type::Var(v)) if self.literal_vars.contains(v) => {
+            (Type::Var(v), t) | (t, Type::Var(v)) if self.infer.is_literal(*v) => {
                 match t {
-                    Type::Var(w) if self.literal_vars.contains(w) && w != v => {
+                    Type::Var(w) if self.infer.is_literal(*w) && w != v => {
                         // Two empty literals: one type, decided together.
                         self.bind_var(*v, t.clone());
                     }
@@ -12126,12 +12159,9 @@ impl Checker {
             }
         }
         if elem.is_nothing() {
-            elem = self.infer.fresh();
             // (A literal's own: decided where it is joined or ends a task
             // block, until a variable holds it.)
-            if let Type::Var(v) = elem {
-                self.literal_vars.insert(v);
-            }
+            elem = self.infer.fresh_literal();
         }
         self.world.array_of(elem)
     }
@@ -12234,16 +12264,10 @@ impl Checker {
             return self.world.hash_of(ek.clone(), ev.clone());
         }
         if kt.is_nothing() {
-            kt = self.infer.fresh();
-            if let Type::Var(v) = kt {
-                self.literal_vars.insert(v);
-            }
+            kt = self.infer.fresh_literal();
         }
         if vt.is_nothing() {
-            vt = self.infer.fresh();
-            if let Type::Var(v) = vt {
-                self.literal_vars.insert(v);
-            }
+            vt = self.infer.fresh_literal();
         }
         self.world.hash_of(kt, vt)
     }
@@ -23149,7 +23173,10 @@ impl Checker {
                     (!m.may_keep_block() && !native_kept).then_some(expr.id);
 
                 self.env.next_block_elsewhere = (Self::runs_block_in_task(&self.world, m)
-                    || (m.name == "timeout" && m.owner == self.world.builtin.task))
+                    // (The native only, as `runs_block_in_task`: a
+                    // `timeout` an extension of `Task` defines runs its
+                    // block itself, #2014.)
+                    || (m.is_native && m.name == "timeout" && m.owner == self.world.builtin.task))
                     .then(|| {
                         if m.owner == self.world.builtin.task {
                             format!("Task.{}", m.name)
@@ -23762,12 +23789,12 @@ impl Checker {
                                 // element types are decided as `Nothing`,
                                 // as for a task block that ends with one:
                                 // no variable has held it
-                                // (`literal_vars`), so nothing can add to
+                                // (`InferTable::literal`), so nothing can add to
                                 // what the task made.)
                                 let pret = if !bounded && pret.has_vars() && {
                                     let mut vs = Vec::new();
                                     Self::vars_in(&pret, &mut vs);
-                                    vs.iter().all(|v| self.literal_vars.contains(v))
+                                    vs.iter().all(|v| self.infer.is_literal(*v))
                                 } {
                                     self.decide_as_nothing(&pret);
                                     self.resolve(&pret)
@@ -24746,7 +24773,7 @@ impl Checker {
             let rt = if rt.has_vars() && {
                 let mut vs = Vec::new();
                 Self::vars_in(&rt, &mut vs);
-                vs.iter().all(|v| self.literal_vars.contains(v))
+                vs.iter().all(|v| self.infer.is_literal(*v))
             } {
                 self.decide_as_nothing(&rt);
                 self.resolve(&rt)

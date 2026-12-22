@@ -2129,22 +2129,7 @@ pub fn lower_checked_with(mut lw: Lowerer, checked: &Checked, files: &[SourceFil
     check(&functions, verify::Stage::Regshare);
     // Last: where values move rather than copy, for every way the
     // functions run.
-    let in_place: Vec<bool> = delta
-        .world
-        .methods
-        .iter()
-        .map(|m| {
-            m.native_key
-                .as_deref()
-                .is_some_and(|k| quarz_ir::live::IN_PLACE_NATIVES.contains(&k))
-        })
-        .collect();
-    for f in functions.iter_mut() {
-        let heap = quarz_ir::live::heap_possible(f, &delta.world.methods);
-        quarz_ir::live::mark_moves(f, &heap);
-        quarz_ir::live::own_dying_receivers(f, &in_place);
-        quarz_ir::live::take_dying_fields(f, &delta.world.classes, &delta.world.builtin);
-    }
+    mark_moves(&mut functions, &delta.world);
     check(&functions, verify::Stage::Moves);
     Module {
         // (The final lowering's own world, held by no one else.)
@@ -2152,6 +2137,27 @@ pub fn lower_checked_with(mut lw: Lowerer, checked: &Checked, files: &[SourceFil
         functions,
         units: delta.units,
         warnings,
+    }
+}
+
+/// Where values move rather than copy in `functions`, each on its own: the
+/// last step of `lower_checked_with`, for functions that run with no other
+/// pass (a REPL input's, #1995). Without it a value also stays in the
+/// temporary it was made in, and is released when that register is
+/// written again or the function ends, not where its variable is.
+pub fn mark_moves(functions: &mut [Function], world: &RtWorld) {
+    let in_place: Vec<bool> = (world.methods.iter())
+        .map(|m| {
+            m.native_key
+                .as_deref()
+                .is_some_and(|k| quarz_ir::live::IN_PLACE_NATIVES.contains(&k))
+        })
+        .collect();
+    for f in functions.iter_mut() {
+        let heap = quarz_ir::live::heap_possible(f, &world.methods);
+        quarz_ir::live::mark_moves(f, &heap);
+        quarz_ir::live::own_dying_receivers(f, &in_place);
+        quarz_ir::live::take_dying_fields(f, &world.classes, &world.builtin);
     }
 }
 

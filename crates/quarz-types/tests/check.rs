@@ -12536,6 +12536,29 @@ fn a_type_not_yet_known_cannot_cross_tasks() {
     }
     // Annotated, it is checked as any type.
     ok("a: Array[Int] = []\nch = Channel[Shareable].new(4)\nch.send(a)\nch2 = Channel[Int].new(4)\nch2.send(1)");
+    // Whatever was checked before (#2017): an overload tried and dropped
+    // met an empty literal, and the type argument made next is not taken
+    // for that literal's element, which a task block's result decides as
+    // `Nothing`.
+    let dropped = "class G\n  def self.go[A, B, C](&b: () -> Int) -> Int = 1\n  def self.go(&b: () -> String) -> String = \"s\"\nend\nG.go { x = [[]].size; \"s\" }\n";
+    for before in ["", dropped] {
+        err(
+            &format!("data W[T] = (v: Array[T])\n{before}c = Task.blocking {{ W.new([]) }}\np c"),
+            "the type of a task block's result is not yet known here",
+        );
+        err(
+            &format!("class Cell[T]\n  var @v: T? = nil\nend\n{before}c = Task.blocking {{ Cell.new }}\np c"),
+            "the type of a task block's result is not yet known here",
+        );
+        // (A literal's own element is still decided.)
+        ok(&format!("{before}c = Task.blocking {{ [] }}\np c"));
+    }
+    // Nor for a literal's of another body, whose variables are another
+    // table's.
+    err(
+        "class G\n  def self.mk[T] -> Array[T] = []\nend\ndef m -> Int\n  x1 = [].size\n  x2 = [].size\n  x3 = [].size\n  x4 = {}.size\n  x1 + x2 + x3 + x4\nend\np m\nt = Task.spawn { G.mk }\np t.await",
+        "the type of a task block's result is not yet known here",
+    );
 }
 
 /// `using` is in effect from its statement to the end of the statement
@@ -16587,6 +16610,13 @@ fn a_task_block_cannot_break() {
     // `next` gives the task's result; a `break` in a loop or a plain block
     // inside the task's block leaves that.
     ok("a: Task[Int] = Task.spawn { next 5 }\nb: Int = Task.spawn { [1, 2].each { |z| break if z == 2 }\n  while true\n    break\n  end\n  7 }.await");
+    // The native `timeout` only (#2014), as for `spawn` and `blocking`
+    // (#2008): one an extension of `Task` defines runs its block itself.
+    ok("extension Task[T]\n  def self.timeout(x: Int, &b: () -> Int) -> Int = b.call + x\nend\np Task.timeout(1) { break 5 }");
+    // Pinned as implemented, not decided (#2045): where the native and an
+    // extension's overload both fit, the `break` makes the native unfit
+    // and the call takes the extension's; without it, the native.
+    ok("extension Task[T]\n  def self.timeout(d: Duration?, &b: () -> Int) -> Int = b.call + 100\nend\np Task.timeout(1.second) { 2 }\np Task.timeout(1.second) { break 2 }");
 }
 
 #[test]

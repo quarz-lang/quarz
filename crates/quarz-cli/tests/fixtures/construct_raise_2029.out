@@ -1,0 +1,209 @@
+in a method 0
+  deinit work local
+  deinit init local
+  deinit field
+  rescued
+returned 0
+  deinit work local
+  deinit init local
+  deinit field
+  rescued
+in a variable 0
+  deinit work local
+  deinit init local
+  deinit field
+  deinit caller local
+  rescued
+in a block 0
+  deinit work local
+  deinit init local
+  deinit field
+  rescued
+in a lambda 0
+  deinit work local
+  deinit init local
+  deinit field
+  rescued
+with a deinitialize 0
+  deinit whole
+  deinit field of whole
+  rescued
+through super 0
+  deinit base field
+  deinit sub field
+  rescued
+after super 0
+  deinit base field
+  deinit after field
+  rescued
+not usable yet 0
+  deinit field of partial
+  rescued
+a parameter default 0
+  deinit argument
+  rescued
+under a handler of the function 0
+  deinit work local
+  deinit init local
+  deinit field
+  rescued in the function
+  deinit caller local
+0
+in a pass 0
+  deinit work local
+  deinit init local
+  deinit field
+  deinit pass local 1
+  deinit caller local
+  rescued
+under a handler in a pass 0
+  deinit work local
+  deinit init local
+  deinit field
+  rescued in the pass
+  deinit pass local 1
+  deinit work local
+  deinit init local
+  deinit field
+  rescued in the pass
+  deinit pass local 2
+0
+a block that breaks 0
+  deinit yielder field
+  the construction ended
+  deinit caller local
+7
+a block that returns 0
+  deinit yielder field
+  deinit caller local
+7
+a break through initialize 0
+  deinit caller field
+  deinit through local
+  through ended
+7
+a return through initialize 0
+  deinit caller field
+  deinit through local
+7
+self given away 0
+  rescued in the function
+  the holder's is alive: 0
+  deinit escaped field
+1
+self given away, no handler 0
+  rescued
+  the holder goes
+  deinit escaped field
+in a method 5
+  deinit work local
+  deinit init local
+  deinit field
+2
+returned 5
+  deinit work local
+  deinit init local
+  deinit field
+2
+in a variable 5
+  deinit work local
+  deinit init local
+  deinit caller local
+  deinit field
+2
+in a block 5
+  deinit work local
+  deinit init local
+  deinit field
+2
+in a lambda 5
+  deinit work local
+  deinit init local
+  deinit field
+2
+with a deinitialize 5
+  deinit whole
+  deinit field of whole
+2
+through super 5
+  deinit base field
+  deinit sub field
+1
+after super 5
+  deinit base field
+  deinit after field
+1
+not usable yet 5
+  deinit partial
+  deinit field of partial
+  deinit late field
+1
+a parameter default 5
+  deinit argument
+1
+under a handler of the function 5
+  deinit work local
+  deinit init local
+  deinit field
+  deinit caller local
+2
+in a pass 5
+  deinit work local
+  deinit init local
+  deinit field
+  deinit pass local 1
+  deinit work local
+  deinit init local
+  deinit field
+  deinit pass local 2
+  deinit caller local
+4
+under a handler in a pass 5
+  deinit work local
+  deinit init local
+  deinit field
+  deinit pass local 1
+  deinit work local
+  deinit init local
+  deinit field
+  deinit pass local 2
+4
+a block that breaks 5
+  the construction ended
+  deinit caller local
+  deinit yielder field
+1
+a block that returns 5
+  the construction ended
+  deinit caller local
+  deinit yielder field
+1
+a break through initialize 5
+  built
+  deinit through local
+  deinit caller field
+  through ended
+1
+a return through initialize 5
+  built
+  deinit through local
+  deinit caller field
+  through ended
+1
+self given away 5
+  the holder's is alive: 2
+  deinit escaped field
+1
+self given away, no handler 5
+1
+  the holder goes
+  deinit escaped field
+a field default
+  deinit default field
+  rescued
+under a handler of the same function
+  deinit work local
+  deinit init local
+  deinit field
+  rescued
+end

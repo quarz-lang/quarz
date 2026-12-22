@@ -794,6 +794,12 @@ impl Interp {
         } else {
             self.run_blocks::<false>(f, &[], blocks, pool, act, &mut regs, &mut pending)
         };
+        // A borrowed element counts a reference here: gone first, so that
+        // its array releases the elements in their order (#2012; on a
+        // normal end the lowering released it already).
+        for b in &f.borrowed {
+            regs[*b as usize] = Value::Nil;
+        }
         release_regs(&mut regs);
         if regs.spilled() {
             let v = regs.into_vec();
@@ -1985,10 +1991,21 @@ impl Interp {
         };
         let r = self.run_func(fid, &act);
         // The frame holds what blocks captured: released only now, past
-        // the last call boundary, so their `deinitialize`s run here (not
-        // on an `exit` or an error, which other code is still to handle).
+        // the last call boundary, so their `deinitialize`s run here. When
+        // an exception leaves the top level too: its scope has ended, so
+        // what it held is finalized before the exception is reported
+        // (docs/03 §4, #2028), as `call_ended` does for a method. Not on
+        // an `exit` (a `SystemExit` too), which `at_exit` blocks are still
+        // to handle: its order is not decided yet.
         drop(act);
-        if r.is_ok() && crate::deinit::pending() {
+        let ended = match &r {
+            Ok(_) => true,
+            Err(flow @ Flow::Raise(e)) => {
+                !self.defers_finalize(flow) && !self.exception_is_a(e, self.program.exc.system_exit)
+            }
+            Err(_) => false,
+        };
+        if ended && crate::deinit::pending() {
             self.run_deinitializers();
         }
         r
