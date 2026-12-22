@@ -17177,7 +17177,7 @@ impl Checker {
             let plain = name.strip_suffix('!').unwrap_or(name);
             let d = Diagnostic::error(
                 format!(
-                    "`.{name}` assigns the result of `{plain}` back for {}, whose values are immutable, but calls the method `{name}` for {}: give the value one type first",
+                    "`.{name}` assigns the result of `{plain}` back for {}, whose values are immutable, but calls the method `{name}` for {}: give the value one type first (`is_a?`)",
                     self.name(a),
                     self.name(c)
                 ),

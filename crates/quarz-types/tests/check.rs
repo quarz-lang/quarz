@@ -18071,6 +18071,7 @@ fn bang_sugar_only_on_immutable_receivers() {
     ));
     ok(&format!("{pre}class B\n  var @n: Int = 0\n  def initialize; end\n  def x -> Int = @n\n  def up! -> Int = 1\nend\ndef f(u: Array[B] | Array[C]) -> Void\n  u.each {{ |v| v.up!; p v.x }}\nend\n"));
     ok(&format!("{pre}ds = [D.new(1)]\nds.each {{ |v| v.up!; p v.x }}\ncs = [C.new]\ncs.each {{ |v| v.up!; p v.x }}\n"));
+    ok(&format!("{pre}def f(u: Array[D] | Array[C]) -> Void\n  u.each do |v|\n    if v.is_a?(C)\n      v.up!\n      p v.x\n    else\n      v.up!\n      p v.x\n    end\n  end\nend\n"));
     ok(&format!("{pre}def one(v: C | D) -> Void\n  case v\n  in C\n    v.up!\n    p v.x\n  in D\n    v.up!\n    p v.x\n  end\nend\ndef f(u: Array[D] | Array[C]) -> Void\n  u.each {{ |v| one(v) }}\nend\n"));
     // An inherited `var` field makes the class mutable.
     err(
