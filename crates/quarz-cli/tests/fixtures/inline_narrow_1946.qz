@@ -1,0 +1,481 @@
+# #1946, step 4: a small callee is copied into its caller also where the
+# copy could raise while holding a value whose release is observed, unless
+# the call is under a handler of the caller, or the block given leaves by
+# `break` or `return` (#2025). Each row runs twice: on a `Direct`, whose
+# methods are copied, and on a `Called`, which has the same methods and a
+# subclass that overrides them, so that each stays a call. The two print
+# the same: what the call does is the rule (docs/03 section 4: a scope's
+# values go before those of the scope around it; the callee's and the
+# block's activations end before the caller's, and before a handler of
+# the caller runs). Rows i, k, m, n, o, q and r stay calls on a `Direct`
+# too: `--test verify` has which (`a_copy_that_may_raise_...`).
+
+class Res
+  @name: String
+  def initialize(@name: String); end
+  def name -> String = @name
+  def deinitialize
+    puts "    deinit #{@name}"
+  end
+end
+
+class Direct
+  def work(n: Int) -> Int
+    r = Res.new("callee local")
+    q = 10 / n
+    r.name.size + q
+  end
+
+  def take(a: Res, n: Int) -> Int
+    r = Res.new("callee local")
+    q = 10 / n
+    r.name.size + a.name.size + q
+  end
+
+  def two(a: Res, b: Res, n: Int) -> Int
+    10 / n + a.name.size + b.name.size
+  end
+
+  def each_one(n: Int, &blk: (Int) -> Int) -> Int
+    r = Res.new("callee local")
+    yield n + r.name.size
+  end
+
+  def inner(n: Int) -> Int
+    i = Res.new("inner local")
+    work(n) + i.name.size
+  end
+
+  def mixed(xs: Array[Int], &blk: (Int) -> Void) -> Int
+    r = Res.new("callee local")
+    if xs.size == 1
+      yield xs[0]
+    else
+      xs.each(&blk)
+    end
+    r.name.size
+  end
+end
+
+class Called
+  def work(n: Int) -> Int
+    r = Res.new("callee local")
+    q = 10 / n
+    r.name.size + q
+  end
+
+  def take(a: Res, n: Int) -> Int
+    r = Res.new("callee local")
+    q = 10 / n
+    r.name.size + a.name.size + q
+  end
+
+  def two(a: Res, b: Res, n: Int) -> Int
+    10 / n + a.name.size + b.name.size
+  end
+
+  def each_one(n: Int, &blk: (Int) -> Int) -> Int
+    r = Res.new("callee local")
+    yield n + r.name.size
+  end
+
+  def inner(n: Int) -> Int
+    i = Res.new("inner local")
+    work(n) + i.name.size
+  end
+
+  def mixed(xs: Array[Int], &blk: (Int) -> Void) -> Int
+    r = Res.new("callee local")
+    if xs.size == 1
+      yield xs[0]
+    else
+      xs.each(&blk)
+    end
+    r.name.size
+  end
+end
+
+class Over < Called
+  override def work(n: Int) -> Int = n
+  override def take(a: Res, n: Int) -> Int = n
+  override def two(a: Res, b: Res, n: Int) -> Int = n
+  override def each_one(n: Int, &blk: (Int) -> Int) -> Int = n
+  override def inner(n: Int) -> Int = n
+  override def mixed(xs: Array[Int], &blk: (Int) -> Void) -> Int = 0
+end
+
+def run(name: String, &blk: () -> Void)
+  puts name
+  begin
+    yield
+  rescue ZeroDivisionError
+    puts "    rescued"
+  end
+end
+
+def a_copy(k: Direct, n: Int) -> Int
+  c = Res.new("caller local")
+  v = k.work(n)
+  v + c.name.size
+end
+
+def a_call(k: Called, n: Int) -> Int
+  c = Res.new("caller local")
+  v = k.work(n)
+  v + c.name.size
+end
+
+def b_copy(k: Direct, n: Int) -> Int
+  c = Res.new("caller local")
+  v = k.take(Res.new("argument"), n)
+  v + c.name.size
+end
+
+def b_call(k: Called, n: Int) -> Int
+  c = Res.new("caller local")
+  v = k.take(Res.new("argument"), n)
+  v + c.name.size
+end
+
+def c_copy(k: Direct, n: Int) -> Int
+  c = Res.new("caller local")
+  v = k.two(Res.new("first argument"), Res.new("second argument"), n)
+  v + c.name.size
+end
+
+def c_call(k: Called, n: Int) -> Int
+  c = Res.new("caller local")
+  v = k.two(Res.new("first argument"), Res.new("second argument"), n)
+  v + c.name.size
+end
+
+def d_copy(k: Direct, n: Int) -> Int
+  c = Res.new("caller local")
+  v = k.each_one(n) do |x|
+    b = Res.new("block local")
+    10 / n + x + b.name.size
+  end
+  v + c.name.size
+end
+
+def d_call(k: Called, n: Int) -> Int
+  c = Res.new("caller local")
+  v = k.each_one(n) do |x|
+    b = Res.new("block local")
+    10 / n + x + b.name.size
+  end
+  v + c.name.size
+end
+
+def e_copy(k: Direct, n: Int) -> Int
+  c = Res.new("caller local")
+  d = Res.new("caller second local")
+  v = k.take(d, n) + k.work(1)
+  e = Res.new("never made")
+  v + c.name.size + e.name.size
+end
+
+def e_call(k: Called, n: Int) -> Int
+  c = Res.new("caller local")
+  d = Res.new("caller second local")
+  v = k.take(d, n) + k.work(1)
+  e = Res.new("never made")
+  v + c.name.size + e.name.size
+end
+
+def f_copy(k: Direct, n: Int) -> Int
+  c = Res.new("caller local")
+  k.inner(n) + c.name.size
+end
+
+def f_call(k: Called, n: Int) -> Int
+  c = Res.new("caller local")
+  k.inner(n) + c.name.size
+end
+
+def g_copy(k: Direct, n: Int) -> Int
+  c = Res.new("caller local")
+  [1].each do |x|
+    p = Res.new("pass local")
+    k.work(n)
+  end
+  c.name.size
+end
+
+def g_call(k: Called, n: Int) -> Int
+  c = Res.new("caller local")
+  [1].each do |x|
+    p = Res.new("pass local")
+    k.work(n)
+  end
+  c.name.size
+end
+
+def h_copy(k: Direct, n: Int) -> Int
+  c = Res.new("caller local")
+  v = k.mixed([1, 2, 3]) do |x|
+    b = Res.new("block local #{x}")
+    10 / (x - 2 - n)
+  end
+  v + c.name.size
+end
+
+def h_call(k: Called, n: Int) -> Int
+  c = Res.new("caller local")
+  v = k.mixed([1, 2, 3]) do |x|
+    b = Res.new("block local #{x}")
+    10 / (x - 2 - n)
+  end
+  v + c.name.size
+end
+
+def i_copy(k: Direct, n: Int) -> Int
+  c = Res.new("caller local")
+  k.mixed([1, 2, 3]) do |x|
+    b = Res.new("block local #{x}")
+    return b.name.size if x == 2 + n
+  end
+  c.name.size
+end
+
+def i_call(k: Called, n: Int) -> Int
+  c = Res.new("caller local")
+  k.mixed([1, 2, 3]) do |x|
+    b = Res.new("block local #{x}")
+    return b.name.size if x == 2 + n
+  end
+  c.name.size
+end
+
+def j_copy(k: Direct, n: Int) -> Int
+  c = Res.new("caller local")
+  v = k.work(n + 5)
+  puts "    the call ended"
+  v + c.name.size
+end
+
+def j_call(k: Called, n: Int) -> Int
+  c = Res.new("caller local")
+  v = k.work(n + 5)
+  puts "    the call ended"
+  v + c.name.size
+end
+
+def k_copy(k: Direct, n: Int) -> Int
+  c = Res.new("caller local")
+  begin
+    k.work(n)
+  rescue ZeroDivisionError
+    puts "    rescued in the caller"
+    c.name.size
+  end
+end
+
+def k_call(k: Called, n: Int) -> Int
+  c = Res.new("caller local")
+  begin
+    k.work(n)
+  rescue ZeroDivisionError
+    puts "    rescued in the caller"
+    c.name.size
+  end
+end
+
+def l_copy(k: Direct, n: Int) -> Int
+  c = Res.new("caller local")
+  begin
+    k.two(Res.new("first argument"), Res.new("second argument"), n)
+  rescue ZeroDivisionError
+    puts "    rescued in the caller"
+    c.name.size
+  end
+end
+
+def l_call(k: Called, n: Int) -> Int
+  c = Res.new("caller local")
+  begin
+    k.two(Res.new("first argument"), Res.new("second argument"), n)
+  rescue ZeroDivisionError
+    puts "    rescued in the caller"
+    c.name.size
+  end
+end
+
+def m_copy(k: Direct, n: Int) -> Int
+  c = Res.new("caller local")
+  v = k.each_one(n) do |x|
+    b = Res.new("block local")
+    return b.name.size + x if n == 0
+    x
+  end
+  v + c.name.size
+end
+
+def m_call(k: Called, n: Int) -> Int
+  c = Res.new("caller local")
+  v = k.each_one(n) do |x|
+    b = Res.new("block local")
+    return b.name.size + x if n == 0
+    x
+  end
+  v + c.name.size
+end
+
+def n_copy(k: Direct, n: Int) -> Int
+  c = Res.new("caller local")
+  v = k.each_one(n) do |x|
+    b = Res.new("block local")
+    break b.name.size + x if n == 0
+    x
+  end
+  puts "    the call ended"
+  v + c.name.size
+end
+
+def n_call(k: Called, n: Int) -> Int
+  c = Res.new("caller local")
+  v = k.each_one(n) do |x|
+    b = Res.new("block local")
+    break b.name.size + x if n == 0
+    x
+  end
+  puts "    the call ended"
+  v + c.name.size
+end
+
+def o_copy(k: Direct, n: Int) -> Int
+  c = Res.new("caller local")
+  t = 0
+  [1].each do |y|
+    p = Res.new("pass local")
+    t += k.each_one(n) do |x|
+      b = Res.new("block local")
+      break b.name.size + x if n == 0
+      x
+    end
+    puts "    the call ended"
+  end
+  t + c.name.size
+end
+
+def o_call(k: Called, n: Int) -> Int
+  c = Res.new("caller local")
+  t = 0
+  [1].each do |y|
+    p = Res.new("pass local")
+    t += k.each_one(n) do |x|
+      b = Res.new("block local")
+      break b.name.size + x if n == 0
+      x
+    end
+    puts "    the call ended"
+  end
+  t + c.name.size
+end
+
+def q_copy(k: Direct, n: Int) -> Int
+  c = Res.new("caller local")
+  begin
+    k.each_one(n) do |x|
+      b = Res.new("block local")
+      10 / n + x + b.name.size
+    end
+  ensure
+    puts "    ensure of the caller"
+  end
+end
+
+def q_call(k: Called, n: Int) -> Int
+  c = Res.new("caller local")
+  begin
+    k.each_one(n) do |x|
+      b = Res.new("block local")
+      10 / n + x + b.name.size
+    end
+  ensure
+    puts "    ensure of the caller"
+  end
+end
+
+def r_copy(k: Direct, n: Int) -> Int
+  c = Res.new("caller local")
+  t = 0
+  [1].each do |y|
+    p = Res.new("pass local")
+    begin
+      t += k.work(n)
+    rescue ZeroDivisionError
+      puts "    rescued in the pass"
+    end
+  end
+  t + c.name.size
+end
+
+def r_call(k: Called, n: Int) -> Int
+  c = Res.new("caller local")
+  t = 0
+  [1].each do |y|
+    p = Res.new("pass local")
+    begin
+      t += k.work(n)
+    rescue ZeroDivisionError
+      puts "    rescued in the pass"
+    end
+  end
+  t + c.name.size
+end
+
+# (An `Over`, so that a `Called`'s methods are dispatched.)
+over: Called = Over.new
+p over.work(7)
+
+run("a: a local of the callee") { p a_copy(Direct.new, 0) }
+run("   as a call") { p a_call(Called.new, 0) }
+
+run("b: a temporary argument") { p b_copy(Direct.new, 0) }
+run("   as a call") { p b_call(Called.new, 0) }
+
+run("c: two temporary arguments") { p c_copy(Direct.new, 0) }
+run("   as a call") { p c_call(Called.new, 0) }
+
+run("d: a block's local, the block raises") { p d_copy(Direct.new, 0) }
+run("   as a call") { p d_call(Called.new, 0) }
+
+run("e: a caller's variable as argument") { p e_copy(Direct.new, 0) }
+run("   as a call") { p e_call(Called.new, 0) }
+
+run("f: a copy in a copy") { p f_copy(Direct.new, 0) }
+run("   as a call") { p f_call(Called.new, 0) }
+
+run("g: in a pass") { p g_copy(Direct.new, 0) }
+run("   as a call") { p g_call(Called.new, 0) }
+
+run("h: a raise through the forwarding path") { p h_copy(Direct.new, 0) }
+run("   as a call") { p h_call(Called.new, 0) }
+
+run("i: a return through the forwarding path") { p i_copy(Direct.new, 0) }
+run("   as a call") { p i_call(Called.new, 0) }
+
+run("j: a copy that does not raise") { p j_copy(Direct.new, 0) }
+run("   as a call") { p j_call(Called.new, 0) }
+
+run("k: a handler of the caller") { p k_copy(Direct.new, 0) }
+run("   as a call") { p k_call(Called.new, 0) }
+
+run("l: temporary arguments under a handler of the caller") { p l_copy(Direct.new, 0) }
+run("   as a call") { p l_call(Called.new, 0) }
+
+run("m: a block that returns out") { p m_copy(Direct.new, 0) }
+run("   as a call") { p m_call(Called.new, 0) }
+
+run("n: a block that breaks out") { p n_copy(Direct.new, 0) }
+run("   as a call") { p n_call(Called.new, 0) }
+
+run("o: a block that breaks out, in a pass") { p o_copy(Direct.new, 0) }
+run("   as a call") { p o_call(Called.new, 0) }
+
+run("q: a block's local under an ensure of the caller") { p q_copy(Direct.new, 0) }
+run("   as a call") { p q_call(Called.new, 0) }
+
+run("r: a handler of the caller in a pass") { p r_copy(Direct.new, 0) }
+run("   as a call") { p r_call(Called.new, 0) }

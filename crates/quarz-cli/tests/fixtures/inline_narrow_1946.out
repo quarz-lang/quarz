@@ -1,0 +1,185 @@
+7
+a: a local of the callee
+    deinit callee local
+    deinit caller local
+    rescued
+   as a call
+    deinit callee local
+    deinit caller local
+    rescued
+b: a temporary argument
+    deinit callee local
+    deinit argument
+    deinit caller local
+    rescued
+   as a call
+    deinit callee local
+    deinit argument
+    deinit caller local
+    rescued
+c: two temporary arguments
+    deinit first argument
+    deinit second argument
+    deinit caller local
+    rescued
+   as a call
+    deinit first argument
+    deinit second argument
+    deinit caller local
+    rescued
+d: a block's local, the block raises
+    deinit block local
+    deinit callee local
+    deinit caller local
+    rescued
+   as a call
+    deinit block local
+    deinit callee local
+    deinit caller local
+    rescued
+e: a caller's variable as argument
+    deinit callee local
+    deinit caller local
+    deinit caller second local
+    rescued
+   as a call
+    deinit callee local
+    deinit caller local
+    deinit caller second local
+    rescued
+f: a copy in a copy
+    deinit callee local
+    deinit inner local
+    deinit caller local
+    rescued
+   as a call
+    deinit callee local
+    deinit inner local
+    deinit caller local
+    rescued
+g: in a pass
+    deinit callee local
+    deinit pass local
+    deinit caller local
+    rescued
+   as a call
+    deinit callee local
+    deinit pass local
+    deinit caller local
+    rescued
+h: a raise through the forwarding path
+    deinit block local 1
+    deinit block local 2
+    deinit callee local
+    deinit caller local
+    rescued
+   as a call
+    deinit block local 1
+    deinit block local 2
+    deinit callee local
+    deinit caller local
+    rescued
+i: a return through the forwarding path
+    deinit block local 1
+    deinit block local 2
+    deinit callee local
+    deinit caller local
+13
+   as a call
+    deinit block local 1
+    deinit block local 2
+    deinit callee local
+    deinit caller local
+13
+j: a copy that does not raise
+    deinit callee local
+    the call ended
+    deinit caller local
+26
+   as a call
+    deinit callee local
+    the call ended
+    deinit caller local
+26
+k: a handler of the caller
+    deinit callee local
+    rescued in the caller
+    deinit caller local
+12
+   as a call
+    deinit callee local
+    rescued in the caller
+    deinit caller local
+12
+l: temporary arguments under a handler of the caller
+    deinit first argument
+    deinit second argument
+    rescued in the caller
+    deinit caller local
+12
+   as a call
+    deinit first argument
+    deinit second argument
+    rescued in the caller
+    deinit caller local
+12
+m: a block that returns out
+    deinit block local
+    deinit callee local
+    deinit caller local
+23
+   as a call
+    deinit block local
+    deinit callee local
+    deinit caller local
+23
+n: a block that breaks out
+    deinit block local
+    deinit callee local
+    the call ended
+    deinit caller local
+35
+   as a call
+    deinit block local
+    deinit callee local
+    the call ended
+    deinit caller local
+35
+o: a block that breaks out, in a pass
+    deinit block local
+    deinit callee local
+    the call ended
+    deinit pass local
+    deinit caller local
+35
+   as a call
+    deinit block local
+    deinit callee local
+    the call ended
+    deinit pass local
+    deinit caller local
+35
+q: a block's local under an ensure of the caller
+    deinit block local
+    deinit callee local
+    ensure of the caller
+    deinit caller local
+    rescued
+   as a call
+    deinit block local
+    deinit callee local
+    ensure of the caller
+    deinit caller local
+    rescued
+r: a handler of the caller in a pass
+    deinit callee local
+    rescued in the pass
+    deinit pass local
+    deinit caller local
+12
+   as a call
+    deinit callee local
+    rescued in the pass
+    deinit pass local
+    deinit caller local
+12

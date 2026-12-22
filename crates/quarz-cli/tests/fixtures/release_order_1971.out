@@ -97,7 +97,7 @@ splat end: local s1 s2
 keywords end: local k j
 keyword splat end: local x y
 mixed end: local a default
-returned end: local q p
+returned end: local p q
 far argument end: a b
 far receiver end: receiver
 near end: a b receiver

@@ -57,10 +57,9 @@
 //! cleared before either, as for `break v` (#1944). A `return` that
 //! leaves through the call a callee forwards its block to (#1278) is the
 //! forwarded closure's, not this rewrite's: it unwinds through the copy,
-//! whose registers the exit then releases with the caller's, in register
-//! order. No such copy holds an observable value while #1942 keeps every
-//! copy that may raise with one a call; a narrower rule must order these
-//! too. A block with a `return` is not inlined anywhere else:
+//! whose registers the exit then releases with the caller's, a copy's
+//! before its caller's (`scope::release_order`). A block with a `return`
+//! is not inlined anywhere else:
 //! - under a handler (`rescue`, `ensure`) in the method: the lowering
 //!   runs an `ensure` on a plain `return` by copying its code before the
 //!   `Return`, never through the handler, so a `Return` there would skip
@@ -140,20 +139,9 @@ pub(crate) struct Tables<'a> {
 
 fn inline_pass(functions: &mut [Function], tables: &Tables, release: bool) {
     let orig: Vec<Function> = functions.to_vec();
-    // (Where the inliner releases, a copy that could raise while holding
-    // an observable value would release it after its caller's handler
-    // ran, not before as the call does (docs/03 §4): such a callee stays
-    // a call, #1247. A copy's receiver and arguments are not looked at:
-    // they stay in the caller's registers, and a temporary moved in is
-    // released after the handler, a known exception decided on #1247,
-    // to be taken back with #1943.)
-    // (A callee that yields is asked with its block, at each call site,
-    // `inline_into`.)
-    let keeps_order = |f: &Function| !release || !needs_handler(f, None, tables);
-    let eligible: Vec<bool> = orig
-        .iter()
-        .map(|f| eligible_callee(f) && keeps_order(f))
-        .collect();
+    // (Whether a copy keeps the order of releases is asked at each call
+    // site, `out_of_order`.)
+    let eligible: Vec<bool> = orig.iter().map(eligible_callee).collect();
     let yields: Vec<bool> = orig.iter().map(yield_callee).collect();
     for g in functions.iter_mut() {
         inline_into(g, &orig, &eligible, &yields, tables, release);
@@ -356,10 +344,44 @@ fn forward_of(f: &Function, params: &[Reg]) -> Option<(usize, usize)> {
     found
 }
 
+/// Whether a copy of `f` (with the literal block `b` it is given, copied
+/// at its `yield`s) at a call site would release a value out of the
+/// order the call has (docs/03 §4), where the inliner releases: the copy
+/// stays a call then (#1247, #1942; narrowed to the site in #1946, step
+/// 4). It could raise while holding an observable value
+/// (`needs_handler`), and one of:
+/// - the site is under a handler of the caller (`under_handler`: its
+///   block has one). The handler runs before the caller's registers are
+///   released, the copy's among them, where the call released the
+///   callee's before the handler ran. With no handler of the caller
+///   around the site the exception leaves the caller, whose registers go
+///   in `scope::release_order`, a copy's scopes before its caller's
+///   (`scope::of_copy`): the order the callee's activation had.
+/// - the block leaves by `break` or by a `return` from its method. The
+///   rewrite of that jump releases the callee's registers before the
+///   block's (#2025 orders it), where the block's activation ended
+///   first.
+///
+/// A handler of the callee itself around its `yield` is not asked about:
+/// a block copied there, holding an earlier copy that may raise, is under
+/// that handler with no handler of the caller at the site. The copy's
+/// registers are then cleared at the handler's entry
+/// (`handler_clear::clear_at_handlers`), before the handler's code runs.
+///
+/// A copy's receiver and arguments are not looked at: they stay in the
+/// caller's registers ((α), `observable_regs`).
+///
+/// An approximation that keeps more calls than the exact rule
+/// (`needs_handler` is one, and a handler that catches nothing the copy
+/// raises counts): it costs inlining, never the order of releases.
+fn out_of_order(f: &Function, b: Option<&Function>, under_handler: bool, t: &Tables) -> bool {
+    (under_handler || b.is_some_and(|b| breaks_out(b) || returns_out(b))) && needs_handler(f, b, t)
+}
+
 /// Whether a copy of `f` could raise while one of its registers holds an
-/// observable value (`observable_regs`), so that releasing it at the
-/// caller's end would come after the caller's handler. An approximation
-/// that refuses more copies than needed (the raise may come before any
+/// observable value (`observable_regs`), so that a release of it by the
+/// caller could come later than the call's. An approximation
+/// that says so of more copies than needed (the raise may come before any
 /// such register is written, and `observable_regs` is one), which costs
 /// inlining, never the order of releases (#1247).
 ///
@@ -771,10 +793,13 @@ fn inline_into(
                             // nothing of the inlined copy catches it.)
                             && !(forward_of(f, &block_param_regs(f)).is_some()
                                 && breaks_out(&orig[bf as usize]))
-                            // (The order of releases, with this block,
-                            // `inline_pass`.)
                             && !(release
-                                && needs_handler(f, Some(&orig[bf as usize]), tables)) =>
+                                && out_of_order(
+                                    f,
+                                    Some(&orig[bf as usize]),
+                                    handler.is_some(),
+                                    tables,
+                                )) =>
                     {
                         Some((br, at, bf))
                     }
@@ -784,6 +809,10 @@ fn inline_into(
                     }
                 },
             };
+            if literal.is_none() && release && out_of_order(f, None, handler.is_some(), tables) {
+                keep(&mut cur, &mut made, inst);
+                continue;
+            }
             // (A call leaving parameters out is inlined only when the
             // callee binds them as the lowering does, `defaults_shape`.)
             let given: Vec<bool> = s.args.iter().map(Option::is_some).collect();
