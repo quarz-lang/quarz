@@ -18039,6 +18039,39 @@ fn bang_sugar_only_on_immutable_receivers() {
         "class C\n  var @n: Int = 0\n  def up! -> Int = 1\nend\ndata D(x: Int)\n  def up -> D = D.new(x + 1)\nend\nu: C | D = D.new(1)\nu = C.new if u.x > 0\nr = u.up!\n",
         "`up!` is a method of some members of the union and `up` of others; narrow the receiver first",
     );
+    // The same in a block checked once per type of a union (#2006): the
+    // call is one node, an assignment for one check and a call of `up!`
+    // for another, and no one meaning serves both. Whichever is checked
+    // first; the message names both types.
+    let pre = "class C\n  var @n: Int = 0\n  def initialize; end\n  def x -> Int = @n\n  def up! -> C\n    @n += 1\n    C.new\n  end\nend\ndata D(x: Int)\n  def up -> D = D.new(x + 1)\nend\ndata E(x: Int)\n  def up -> E = E.new(x + 2)\nend\n";
+    for union in [
+        "Array[D] | Array[C]",
+        "Array[C] | Array[D]",
+        "Array[E] | Array[C] | Array[D]",
+    ] {
+        let errors = diagnostics(&format!(
+            "{pre}def f(u: {union}) -> Void\n  u.each {{ |v| v.up!; p v.x }}\nend\n"
+        ));
+        assert_eq!(errors.len(), 1, "{union}: {errors:?}");
+        let first = if union.starts_with("Array[E]") {
+            "E"
+        } else {
+            "D"
+        };
+        assert!(
+            errors[0].contains(&format!("`.up!` assigns the result of `up` back for {first}, whose values are immutable, but calls the method `up!` for C: give the value one type first")),
+            "{union}: {errors:?}"
+        );
+    }
+    // (An assignment for every type, or a call for every type: one
+    // meaning. Two calls in two blocks are two nodes. A method that takes
+    // the value tells the types apart.)
+    ok(&format!(
+        "{pre}def f(u: Array[D] | Array[E]) -> Void\n  u.each {{ |v| v.up!; p v.x }}\nend\n"
+    ));
+    ok(&format!("{pre}class B\n  var @n: Int = 0\n  def initialize; end\n  def x -> Int = @n\n  def up! -> Int = 1\nend\ndef f(u: Array[B] | Array[C]) -> Void\n  u.each {{ |v| v.up!; p v.x }}\nend\n"));
+    ok(&format!("{pre}ds = [D.new(1)]\nds.each {{ |v| v.up!; p v.x }}\ncs = [C.new]\ncs.each {{ |v| v.up!; p v.x }}\n"));
+    ok(&format!("{pre}def one(v: C | D) -> Void\n  case v\n  in C\n    v.up!\n    p v.x\n  in D\n    v.up!\n    p v.x\n  end\nend\ndef f(u: Array[D] | Array[C]) -> Void\n  u.each {{ |v| one(v) }}\nend\n"));
     // An inherited `var` field makes the class mutable.
     err(
         "class B\n  var @n: Int = 0\nend\nclass C < B\n  def up -> C = C.new\nend\nc = C.new\nc.up!\n",
