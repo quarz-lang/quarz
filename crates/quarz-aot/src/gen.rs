@@ -3326,9 +3326,10 @@ impl<B: Builder> Gen<'_, B> {
     /// there (nothing for nil: the field is nil already, the object being
     /// new, `qz_alloc_object`), any other run by a direct call of its
     /// function on the object, its value stored by the runtime
-    /// (`qz_ivar_set`). A raise leaves the object in `obj`, which no
-    /// handler reads (`construct_results`), for the unwind to release
-    /// with what earlier defaults stored.
+    /// (`qz_ivar_set`). A raise goes to `unwind` with the object still in
+    /// `obj`, which no handler reads (`construct_results`): the
+    /// construction's own block there releases it, with what earlier
+    /// defaults stored, before the function unwinds (#2029).
     fn field_defaults(&mut self, class: ClassId, obj: Reg, unwind: B::Block) {
         assert!(
             obj != NO_DST && obj != TO_OUT,
