@@ -1,7 +1,7 @@
 //! The second batch of text natives: the String, String::Builder, Symbol,
 //! Regexp and MatchData methods the first batch left out.
 
-use crate::rc::Rc;
+use crate::rc::{Rc, StrBuf};
 
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -275,21 +275,22 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         let mut text = b.borrow_mut();
         Ok(match char_offset(&text, idx, false) {
             Some((st, en)) => {
-                let removed: String = text.drain(st..en).collect();
-                Value::string(removed)
+                let removed = Value::str(&text[st..en]);
+                text.remove(st, en);
+                removed
             }
             None => Value::Nil,
         })
     });
     native!(m, "String::Builder#replace", |i, r, a| {
         let text = string(i, a.arg(0), "text")?;
-        *sb(i, r)?.borrow_mut() = text.to_string();
+        *sb(i, r)?.borrow_mut() = StrBuf::from(text);
         Ok(r.clone())
     });
     native!(m, "String::Builder#reverse!", |i, r, _| {
         let b = sb(i, r)?;
         let reversed: String = b.borrow().chars().rev().collect();
-        *b.borrow_mut() = reversed;
+        *b.borrow_mut() = StrBuf::from(reversed.as_str());
         Ok(r.clone())
     });
     native!(m, "String::Builder#snapshot", |i, r, _| {

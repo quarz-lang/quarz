@@ -1,6 +1,6 @@
 //! Bytes and Bytes::Builder.
 
-use crate::rc::Rc;
+use crate::rc::{BytesBuf, Rc};
 use std::borrow::Cow;
 use std::cell::RefCell;
 
@@ -51,10 +51,10 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
     });
     native!(m, "Bytes.build", |i, _, a| {
         let b = block(i, &a)?;
-        let builder = Rc::new(RefCell::new(Vec::new()));
+        let builder = Rc::new(RefCell::new(BytesBuf::new()));
         i.call_block(&b, smallvec![Value::BytesBuilder(builder.clone())])?;
-        let out = std::mem::take(&mut *builder.borrow_mut());
-        Ok(Value::bytes(out))
+        let out = builder.borrow_mut().finish();
+        Ok(Value::Bytes(out))
     });
 
     native!(m, "Bytes#each", bytes_each);
@@ -149,7 +149,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
     });
 
     native!(m, "Bytes::Builder.new", |_, _, _| {
-        Ok(Value::BytesBuilder(Rc::new(RefCell::new(Vec::new()))))
+        Ok(Value::BytesBuilder(Rc::new(RefCell::new(BytesBuf::new()))))
     });
     // (`<<` and `push`: `fast!` in `fast.rs`, #1284.)
     native!(m, "Bytes::Builder#size", |i, r, _| {
@@ -166,7 +166,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
         Ok(Value::bytes_of(&bb(i, r)?.borrow()))
     });
     native!(m, "Bytes::Builder#drain", |i, r, _| {
-        Ok(Value::bytes(std::mem::take(&mut *bb(i, r)?.borrow_mut())))
+        Ok(Value::Bytes(bb(i, r)?.borrow_mut().finish()))
     });
     native!(m, "Bytes::Builder#snapshot", |i, r, _| {
         Ok(Value::bytes_of(&bb(i, r)?.borrow()))
@@ -237,7 +237,7 @@ pub(super) fn bs(interp: &Interp, v: &Value) -> Result<Rc<[u8]>, Flow> {
     }
 }
 
-fn bb<'a>(interp: &Interp, v: &'a Value) -> Result<&'a Rc<RefCell<Vec<u8>>>, Flow> {
+fn bb<'a>(interp: &Interp, v: &'a Value) -> Result<&'a Rc<RefCell<BytesBuf>>, Flow> {
     match v {
         Value::BytesBuilder(b) => Ok(b),
         _ => Err(interp.err_type("expected a Bytes::Builder")),
@@ -369,9 +369,11 @@ fn register_secret(m: &mut super::Registry<NativeFn>) {
         Value::Bytes(b) => Ok(secret(b.to_vec())),
         Value::BytesBuilder(b) => {
             // The builder's contents, copied at their size, then cleared
-            // in the builder, which is left empty.
+            // in the builder, which is left empty: its whole buffer, with
+            // what longer contents left past these.
             let mut taken = std::mem::take(&mut *b.borrow_mut());
-            let buf = taken.as_slice().to_vec();
+            let buf = taken.to_vec();
+            taken.extend_to_capacity();
             clear_bytes(&mut taken);
             Ok(secret(buf))
         }

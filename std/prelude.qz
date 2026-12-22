@@ -2182,9 +2182,10 @@ class Bytes
     native def clear -> Self
     # The bytes held, as [Bytes]. The builder keeps them: the result is a copy.
     native def to_bytes -> Bytes
-    # The contents as [Bytes], handed over without copying: the builder is
-    # left empty and can be filled again (O(1)). [#snapshot] copies and
-    # keeps them.
+    # The contents as [Bytes], handed over: the builder is left empty and can
+    # be filled again. O(1): contents of less than 32 KiB may be copied,
+    # larger ones are not (on Linux; elsewhere the system's allocator
+    # decides). [#snapshot] copies and keeps them.
     #
     # ```
     # b = Bytes::Builder.new
@@ -3759,9 +3760,10 @@ class String
     # b.to_s                  # => "abc"
     # ```
     native def snapshot -> String
-    # The contents as a [String], handed over without copying: the builder is
-    # left empty and can be filled again (O(1)). [#snapshot] copies and
-    # keeps them.
+    # The contents as a [String], handed over: the builder is left empty and can
+    # be filled again. O(1): contents of less than 32 KiB may be copied,
+    # larger ones are not (on Linux; elsewhere the system's allocator
+    # decides). [#snapshot] copies and keeps them.
     #
     # ```
     # b = String::Builder.new
@@ -5504,9 +5506,10 @@ class Array[out T]
     # b.size       # => 2
     # ```
     native def snapshot -> Array[T]
-    # The contents as an immutable array, handed over without copying: the builder is
-    # left empty and can be filled again (O(1)). [#snapshot] copies and
-    # keeps them.
+    # The contents as an immutable array, handed over: the builder is left
+    # empty and can be filled again. O(1), but for elements that are all
+    # `Int`, all `Float` or all objects, which are converted (O(n)).
+    # [#snapshot] copies and keeps them.
     #
     # ```
     # b = Array::Builder[Int].new.push(1, 2)

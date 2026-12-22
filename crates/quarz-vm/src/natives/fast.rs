@@ -4,6 +4,7 @@
 //! `None` for what it does not handle (the generic native then runs,
 //! and raises where it must).
 
+use crate::rc::TextSink;
 use crate::value::Value;
 
 use super::bytes::bs;
@@ -329,7 +330,11 @@ pub fn register(m: &mut impl super::Sink) {
         ],
         |_, r, a| match (r, a) {
             (Value::StringBuilder(b), [p]) => {
-                b.borrow_mut().push_str(p.as_str()?);
+                match p {
+                    Value::Short(s) => b.borrow_mut().push_short(s),
+                    Value::Str(s) => b.borrow_mut().push_rc(s),
+                    _ => return None,
+                }
                 Some(r.clone())
             }
             _ => None,
