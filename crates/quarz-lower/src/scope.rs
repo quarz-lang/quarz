@@ -1,7 +1,12 @@
 //! The order a function's registers are released in (#1971). Where an
 //! exception leaves a function, both back ends release its registers in
 //! the order of their numbers, so docs/03 §4's order ("a scope's values
-//! before those of the scope around it") is one of numbers: here is which
+//! before those of the scope around it") is one of numbers. §4 leaves the
+//! order inside one scope open, but for its being one however the scope
+//! ends: it is the temporaries, the variables as they were made, the
+//! parameters. (A variable a block captures goes where its slot does: after
+//! the parameters in a function's own scope, before them in a pass's.)
+//! Here is which
 //! registers may hold a value whose release is observed (`releasable`),
 //! and the order their values must go in (`release_order`), which
 //! `regshare` numbers them by, `handler_clear` reads, and the verifier
@@ -13,6 +18,7 @@
 //! adds the slots it makes registers. `regshare` ends them: it renumbers
 //! the registers they name, and leaves none.
 
+use quarz_ir::live::successors;
 use quarz_ir::*;
 
 use crate::inline::{observable_regs, Tables};
@@ -93,6 +99,128 @@ pub(crate) fn release_order(f: &Function) -> Vec<u32> {
         rank[r as usize] = i as u32;
     }
     rank
+}
+
+/// The register the handler starting at block `h` catches its flow in, and
+/// where (the lowering starts every handler with its catch).
+pub(crate) fn catch_of(f: &Function, h: BlockId) -> Option<(usize, Reg)> {
+    (f.blocks[h as usize].insts.iter().enumerate()).find_map(|(i, inst)| {
+        matches!(inst, Inst::CatchException { .. } | Inst::CatchAny { .. })
+            .then(|| (i, inst.defs()[0]))
+    })
+}
+
+/// The scope a register belongs to, by its place in `Function::scopes`: the
+/// first whose range holds it.
+pub(crate) fn scope_of(f: &Function, r: Reg) -> Option<usize> {
+    f.scopes.iter().position(|s| (s.from..s.to).contains(&r))
+}
+
+/// The variables that live on in the handler starting at block `h`: those
+/// of the scope the handler is in, the one its catch register belongs to
+/// (the lowering takes that register while the scope is open), and of the
+/// scopes that end after it. They live to the end of their scope, though
+/// nothing reads them any more: no path from an `ensure` that raises has
+/// a `Release` of them. (Of the later scopes some have not begun: their
+/// variables hold nothing there.) None in a handler with no catch.
+pub(crate) fn open_in(f: &Function, h: BlockId) -> Vec<Reg> {
+    let Some((_, caught)) = catch_of(f, h) else {
+        return Vec::new();
+    };
+    let from = scope_of(f, caught).unwrap_or(0);
+    let mut vars: Vec<Reg> = (f.scopes.iter().skip(from))
+        .flat_map(|s| s.vars.iter().copied())
+        .collect();
+    vars.sort_unstable();
+    vars.dedup();
+    vars
+}
+
+/// Where registers hold a value nothing may read any more (`held`): for
+/// each block, the registers holding one at its start, each with the
+/// instruction that ends it there (the block's length: none does).
+pub(crate) type Held = Vec<Vec<(Reg, usize)>>;
+
+/// Whether `inst` ends what `r` holds: it releases, clears, takes or
+/// writes it.
+fn ends(inst: &Inst, r: Reg) -> bool {
+    match inst {
+        Inst::Release { src } | Inst::Take { src, .. } if *src == r => true,
+        _ => inst.defs().contains(&r),
+    }
+}
+
+/// Where the variables that live on in a handler (`open_in`) do so: from
+/// the handler's start, wherever control goes, until something ends them
+/// (`ends`), if one may hold a value where the handler is entered. No
+/// other value may take their register there, though a reader need not
+/// follow: that would release them before their scope ends. Of the
+/// registers `wanted`. `regshare` keeps to it, and the verifier checks
+/// that it did.
+pub(crate) fn held(f: &Function, wanted: &dyn Fn(Reg) -> bool) -> Held {
+    let n = f.blocks.len();
+    let mut out: Held = vec![Vec::new(); n];
+    let mut handlers: Vec<BlockId> = (f.blocks.iter())
+        .filter_map(|b| b.handler.map(|h| h.block))
+        .collect();
+    handlers.sort_unstable();
+    handlers.dedup();
+    let mut open: Vec<(Reg, BlockId)> = handlers
+        .into_iter()
+        .flat_map(|h| open_in(f, h).into_iter().map(move |r| (r, h)))
+        .filter(|(r, _)| wanted(*r))
+        .collect();
+    if open.is_empty() {
+        return out;
+    }
+    open.sort_unstable();
+    let succ: Vec<Vec<BlockId>> = f.blocks.iter().map(successors).collect();
+    let end = |b: usize, r: Reg| {
+        let insts = &f.blocks[b].insts;
+        insts.iter().position(|i| ends(i, r)).unwrap_or(insts.len())
+    };
+    // The blocks `r` holds a value at the start of, from those in `work`.
+    let reach = |r: Reg, mut work: Vec<BlockId>| {
+        let mut at = vec![false; n];
+        while let Some(b) = work.pop() {
+            let b = b as usize;
+            if std::mem::replace(&mut at[b], true) {
+                continue;
+            }
+            let blk = &f.blocks[b];
+            if let (Some(h), false) = (blk.handler, blk.insts.is_empty()) {
+                work.push(h.block);
+            }
+            if end(b, r) == blk.insts.len() {
+                work.extend(&succ[b]);
+            }
+        }
+        at
+    };
+    for of_one in open.chunk_by(|a, b| a.0 == b.0) {
+        let r = of_one[0].0;
+        // From where it is written (a parameter: from the start).
+        let mut from: Vec<BlockId> = vec![0];
+        for (b, blk) in f.blocks.iter().enumerate() {
+            let writes = |i: &Inst| !matches!(i, Inst::ClearRegs { .. }) && i.defs().contains(&r);
+            if let Some(last) = blk.insts.iter().rposition(writes) {
+                from.extend(blk.handler.map(|h| h.block));
+                if !blk.insts[last + 1..].iter().any(|i| ends(i, r)) {
+                    from.extend(&succ[b]);
+                }
+            }
+        }
+        let may = reach(r, from);
+        let entered: Vec<BlockId> = (of_one.iter().map(|(_, h)| *h))
+            .filter(|h| may[*h as usize])
+            .collect();
+        for (b, held) in reach(r, entered).into_iter().enumerate() {
+            if held {
+                out[b].push((r, end(b, r)));
+            }
+        }
+    }
+    out
 }
 
 /// The scopes of a function once the copies `moves` (`dst`, `src`) are

@@ -1459,6 +1459,39 @@ fn numbers_out_of_the_release_order_are_found() {
     assert!(!found(None, &ranks));
 }
 
+/// #1971: a register written in a handler over a variable that lives on
+/// there, up to the clear that ends it.
+#[test]
+fn a_write_over_a_variable_that_lives_on_in_a_handler_is_found() {
+    let caught = Inst::CatchAny { dst: 3 };
+    let clear = Inst::ClearRegs { from: 1, to: 2 };
+    let f = one_block(
+        vec![
+            caught,
+            Inst::Move { dst: 4, src: 1 },
+            Inst::SelfRef { dst: 5 },
+            clear,
+            Inst::SelfRef { dst: 6 },
+        ],
+        6,
+    );
+    // (`r1` is held from the start to the clear.)
+    let held = vec![vec![(1, 3)]];
+    let found = |shares: Option<usize>| {
+        let mut map: Vec<u32> = (0..f.nregs).collect();
+        if let Some(r) = shares {
+            map[r] = 1;
+        }
+        !quarz_lower::verify::kept_in_handlers(&f, &map, &held).is_empty()
+    };
+    assert!(!found(None));
+    assert!(found(Some(3)), "the catch");
+    assert!(found(Some(5)), "a write in the handler");
+    // A copy of it holds the same value; after the clear nothing is held.
+    assert!(!found(Some(4)));
+    assert!(!found(Some(6)));
+}
+
 /// #1971: a scope that names a register the function does not have, and
 /// one left once `regshare` renumbered the registers.
 #[test]

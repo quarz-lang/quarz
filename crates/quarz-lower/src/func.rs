@@ -351,14 +351,22 @@ impl<'a> FnBuilder<'a> {
             }
         }
         let lexical = params_last(&self.lexical, self.nparams);
-        if !lexical.is_empty() {
-            for (bi, v) in releasing_exits(&self.func) {
-                let blk = &mut self.func.blocks[bi];
-                for &src in &lexical {
-                    if src != v {
-                        blk.insts.push(Inst::Release { src });
-                        blk.lines.push(blk.term_line);
-                    }
+        for (bi, v) in releasing_exits(&self.func) {
+            // (A flow going on out of a block lowered in place, which no
+            // handler of the function is around: `open_pass` made no
+            // handler to end its passes. Those it is in end first.)
+            let passes: Vec<Reg> = match self.func.blocks[bi].term {
+                Term::Resume(flow) => (self.func.scopes.iter())
+                    .filter(|s| (s.from..s.to).contains(&flow))
+                    .flat_map(|s| s.vars.iter().copied())
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let blk = &mut self.func.blocks[bi];
+            for &src in passes.iter().chain(&lexical) {
+                if src != v {
+                    blk.insts.push(Inst::Release { src });
+                    blk.lines.push(blk.term_line);
                 }
             }
         }

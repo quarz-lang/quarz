@@ -1357,6 +1357,10 @@ pub(crate) fn check_regshare(
         if let Some(ranks) = crate::regshare::ranks(old, tables) {
             found.extend(release_order(old, map.as_deref(), &ranks));
         }
+        if let Some(map) = map {
+            let held = crate::regshare::held_on(old, tables);
+            found.extend(kept_in_handlers(old, map, &held));
+        }
         if let Some(v) = found.first() {
             let mut dump = String::new();
             quarz_ir::dump::dump_function(&mut dump, id as u32, old);
@@ -1399,6 +1403,34 @@ pub fn release_order(old: &Function, map: Option<&[Reg]>, ranks: &[Option<u32>])
                     return out;
                 }
                 last = Some(r);
+            }
+        }
+    }
+    out
+}
+
+/// Registers of `old` written where a variable lives on in a handler
+/// (`held`, `scope::held`) and given its number by `map`: the write would
+/// release the variable before its scope ends (#1971). A copy of the
+/// variable itself holds the same value.
+pub fn kept_in_handlers(old: &Function, map: &[Reg], held: &crate::scope::Held) -> Vec<Violation> {
+    let m = |r: Reg| map[r as usize];
+    let mut out = Vec::new();
+    for (bi, (blk, regs)) in old.blocks.iter().zip(held).enumerate() {
+        for &(v, end) in regs {
+            for (ii, inst) in blk.insts[..end].iter().enumerate() {
+                let copy = matches!(inst, Inst::Move { src, .. } if *src == v);
+                if let Some(d) = inst.defs().into_iter().find(|d| !copy && m(*d) == m(v)) {
+                    out.push(Violation {
+                        block: bi as BlockId,
+                        inst: Some(ii),
+                        line: blk.lines[ii],
+                        what: format!(
+                            "r{d} is written over the variable r{v}, which lives on in the handler (both are r{})",
+                            m(v)
+                        ),
+                    });
+                }
             }
         }
     }

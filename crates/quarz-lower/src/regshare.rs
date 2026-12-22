@@ -21,7 +21,9 @@
 //! registers are released in the order of their numbers. Two registers
 //! live at once that may each hold a value whose release is observed
 //! (`ranks`) get numbers in the order docs/03 §4 has their values go in
-//! (`scope::release_order`). The usual numbers are kept where they do it
+//! (`scope::release_order`). A variable that lives on in a handler counts
+//! as live there to the end of its scope, read or not (`scope::held`).
+//! The usual numbers are kept where they do it
 //! already; else those registers are numbered first, in that order, and
 //! what one `ClearRegs` clears is kept in a row where it can be. The
 //! function's scopes end here (`Function::scopes`).
@@ -111,6 +113,17 @@ pub(crate) fn ranks(f: &Function, t: &Tables) -> Option<Vec<Option<u32>>> {
     }
     let order = scope::release_order(f);
     Some((0..n).map(|r| ranked(r).then_some(order[r])).collect())
+}
+
+/// Where `f`'s variables live on in a handler (`scope::held`), of those that
+/// may hold a value whose release is observed: nowhere in a program with
+/// no observable class.
+pub(crate) fn held_on(f: &Function, t: &Tables) -> scope::Held {
+    if !t.observable.iter().any(|o| *o) || f.blocks.iter().all(|b| b.handler.is_none()) {
+        return vec![Vec::new(); f.blocks.len()];
+    }
+    let releasable = scope::releasable(f, t);
+    scope::held(f, &|r| releasable[r as usize])
 }
 
 /// Numbers for the registers of `order`, given one by one: each the first
@@ -242,6 +255,7 @@ fn in_order(
 fn share_in(f: &mut Function, t: &Tables) -> Option<Vec<Reg>> {
     let methods = t.methods;
     let rank = ranks(f, t);
+    let held = held_on(f, t);
     let n = f.nregs as usize;
     if n <= 1 {
         return None;
@@ -312,6 +326,12 @@ fn share_in(f: &mut Function, t: &Tables) -> Option<Vec<Reg>> {
             kill.clear();
         }
     }
+    // (One held at a block's start is live there, as if read.)
+    for (bi, regs) in held.iter().enumerate() {
+        for (r, _) in regs {
+            ups[*r as usize].push(bi);
+        }
+    }
     let mut live_in: Vec<Vec<Reg>> = vec![Vec::new(); nblocks];
     {
         // `marked[b] == r + 1`: `r` is live entering `b`.
@@ -372,6 +392,13 @@ fn share_in(f: &mut Function, t: &Tables) -> Option<Vec<Reg>> {
         if let Some(r) = blk.term.uses() {
             live.set(r);
         }
+        // (Held to the block's end, where the function may end; and up to
+        // the instruction that ends it.)
+        let held_to = |at: usize| {
+            let regs = held[bi].iter().filter(move |(_, end)| *end == at);
+            regs.map(|(r, _)| *r)
+        };
+        held_to(blk.insts.len()).for_each(|r| live.set(r));
         let handler = blk.handler.map(|h| &live_in[h.block as usize]);
         for (ii, (inst, (uses, defs))) in blk.insts.iter().zip(&ud[bi]).enumerate().rev() {
             if let Inst::ClearRegs { .. } = inst {
@@ -388,6 +415,7 @@ fn share_in(f: &mut Function, t: &Tables) -> Option<Vec<Reg>> {
                 for r in defs {
                     live.unset(*r);
                 }
+                held_to(ii).for_each(|r| live.set(r));
                 if let Some(h) = handler {
                     live.extend(h);
                 }
@@ -427,6 +455,7 @@ fn share_in(f: &mut Function, t: &Tables) -> Option<Vec<Reg>> {
                 live.unset(*r);
             }
             live.extend(uses);
+            held_to(ii).for_each(|r| live.set(r));
             if let Some(h) = handler {
                 live.extend(h);
             }

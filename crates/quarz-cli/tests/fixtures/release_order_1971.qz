@@ -1,8 +1,11 @@
-# #1971: the order a function releases what it holds in (docs/03 §4). An
-# inner scope's values go before those of the scope around it, a scope's
-# temporaries before its variables, and the parameters after the other
-# variables; a handler runs after the values of what it covers went, but
-# for the variables of the scope it is in, which live to its end.
+# #1971: the order a function releases what it holds in. docs/03 §4 says
+# that an inner scope's values go before those of the scope around it,
+# that a handler runs after the temporaries of what it covers went, and
+# that the variables of the scope it is in live to its end; also that the
+# order inside one scope is the same however it ends. Which order that is
+# §4 does not say: the lines below hold what is implemented (`scope` in
+# quarz-lower: a scope's temporaries, its variables, its parameters),
+# which may change.
 #
 # Each row runs a body where nothing raises (`end`), and one where it does
 # (`raise`), with its twin: the block lowered in place, and the same block
@@ -10,14 +13,15 @@
 # the same. The expected lines are derived from the rules.
 #
 # The axes: what holds the values (a variable, one assigned late, one a
-# block captures, a parameter, one that took its default, a block's, a
-# temporary, a result being built, an argument of an in-place update);
-# how many scopes one flow ends; what catches it (nothing here, a
-# `rescue`, an `ensure`, one that always raises). Skipped: a temporary
-# whose last read does not move it, on a normal end (held past its
-# statement, #1943), a parameter assigned again (its old value goes at
-# the assignment on the VM, after the call compiled), and `Time`s and
-# other values with no `deinitialize`.
+# block captures, a parameter of each kind, a block's, a temporary, a
+# result being built, an argument of an in-place update, a receiver); how
+# many scopes one flow ends; what catches it (nothing in the method, a
+# `rescue`, one that raises again, an `ensure`, one that always raises, one
+# with a `break` under it) and where: in the pass, around it, in the
+# caller. Skipped, as the back ends differ or a value is held longer: a
+# temporary whose last read does not move it, on a normal end, and a
+# nested call's temporaries (#1943); the temporary receiver of an
+# `instance_exec` (#1978); a parameter assigned again (#2004).
 class Res
   @name: String
   def initialize(@name: String); end
@@ -284,6 +288,187 @@ def rescue_raises_b(y: Y, n: Int) -> Void
   end
 end
 
+# A handler in a pass that no handler is around: the pass's variables live
+# on in it, and go before the method's.
+def ensure_temp_a(y: Y, n: Int) -> Void
+  o = mk("outer")
+  [1].each do |i|
+    v = mk("var")
+    begin
+      two(mk("t1"), mk("t2"), n)
+    ensure
+      print " |"
+    end
+  end
+end
+def ensure_temp_b(y: Y, n: Int) -> Void
+  o = mk("outer")
+  y.one do |i|
+    v = mk("var")
+    begin
+      two(mk("t1"), mk("t2"), n)
+    ensure
+      print " |"
+    end
+  end
+end
+def ensure_vars_a(y: Y, n: Int) -> Void
+  o = mk("outer")
+  [1].each do |i|
+    b = mk("b")
+    begin
+      c = mk("c")
+      two(mk("t1"), mk("t2"), n)
+    ensure
+      print " |"
+    end
+  end
+end
+def ensure_vars_b(y: Y, n: Int) -> Void
+  o = mk("outer")
+  y.one do |i|
+    b = mk("b")
+    begin
+      c = mk("c")
+      two(mk("t1"), mk("t2"), n)
+    ensure
+      print " |"
+    end
+  end
+end
+def ensure_uses_a(y: Y, n: Int) -> Void
+  o = mk("outer")
+  [1].each do |i|
+    b = mk("b")
+    begin
+      c = mk("c")
+      two(mk("t1"), mk("t2"), n)
+    ensure
+      d = mk("d")
+      two(mk("e1"), mk("e2"), 0)
+      print " |"
+    end
+  end
+end
+def ensure_uses_b(y: Y, n: Int) -> Void
+  o = mk("outer")
+  y.one do |i|
+    b = mk("b")
+    begin
+      c = mk("c")
+      two(mk("t1"), mk("t2"), n)
+    ensure
+      d = mk("d")
+      two(mk("e1"), mk("e2"), 0)
+      print " |"
+    end
+  end
+end
+def ensure_break_a(y: Y, n: Int) -> Void
+  o = mk("outer")
+  [1].each do |i|
+    b = mk("b")
+    begin
+      c = mk("c")
+      two(mk("t1"), mk("t2"), n)
+      break
+    ensure
+      print " |"
+    end
+  end
+end
+def ensure_break_b(y: Y, n: Int) -> Void
+  o = mk("outer")
+  y.one do |i|
+    b = mk("b")
+    begin
+      c = mk("c")
+      two(mk("t1"), mk("t2"), n)
+      break
+    ensure
+      print " |"
+    end
+  end
+end
+def ensure_two_a(y: Y, n: Int) -> Void
+  o = mk("outer")
+  [1].each do |i|
+    b = mk("b")
+    [1].each do |j|
+      c = mk("c")
+      begin
+        two(mk("t1"), mk("t2"), n)
+      ensure
+        print " |"
+      end
+    end
+  end
+end
+def ensure_two_b(y: Y, n: Int) -> Void
+  o = mk("outer")
+  y.one do |i|
+    b = mk("b")
+    y.one do |j|
+      c = mk("c")
+      begin
+        two(mk("t1"), mk("t2"), n)
+      ensure
+        print " |"
+      end
+    end
+  end
+end
+def rescue_again_a(y: Y, n: Int) -> Void
+  o = mk("outer")
+  [1].each do |i|
+    b = mk("b")
+    begin
+      c = mk("c")
+      two(mk("t1"), mk("t2"), n)
+    rescue ArgumentError => e
+      print " |"
+      raise e
+    end
+  end
+end
+def rescue_again_b(y: Y, n: Int) -> Void
+  o = mk("outer")
+  y.one do |i|
+    b = mk("b")
+    begin
+      c = mk("c")
+      two(mk("t1"), mk("t2"), n)
+    rescue ArgumentError => e
+      print " |"
+      raise e
+    end
+  end
+end
+def ensure_exec_a(y: Y, n: Int) -> Void
+  o = mk("outer")
+  y.instance_exec do
+    b = mk("b")
+    begin
+      c = mk("c")
+      two(mk("t1"), mk("t2"), n)
+    ensure
+      print " |"
+    end
+  end
+end
+def ensure_exec_b(y: Y, n: Int) -> Void
+  o = mk("outer")
+  y.one do |i|
+    b = mk("b")
+    begin
+      c = mk("c")
+      two(mk("t1"), mk("t2"), n)
+    ensure
+      print " |"
+    end
+  end
+end
+
 # A variable a block captures goes with its scope, after the others.
 def captured_a(y: Y, n: Int) -> Void
   o = mk("outer")
@@ -315,6 +500,66 @@ end
 def defaulted(n: Int, p: Res = mk("default")) -> Void
   a = mk("local")
   boom(n)
+end
+
+# The other kinds of parameter.
+def splat(n: Int, *rest: Res) -> Void
+  l = mk("local")
+  boom(n)
+end
+def keywords(n: Int, *, k: Res, j: Res = mk("j")) -> Void
+  l = mk("local")
+  boom(n)
+end
+def keyword_splat(n: Int, **o: Res) -> Void
+  l = mk("local")
+  boom(n)
+end
+def mixed(n: Int, a: Res, b: Res = mk("default")) -> Void
+  l = mk("local")
+  boom(n)
+end
+def returned(p: Res, q: Res, n: Int) -> Res
+  l = mk("local")
+  boom(n)
+  p
+end
+
+# What a function with no handler made for a call it does not inline goes
+# before the handler of the function that called it; so in one function.
+class Falls
+  @r: Res
+  def initialize(@r: Res); end
+  def fall(n: Int) -> Int
+    begin
+      boom(n)
+    rescue TypeError
+      0
+    end
+  end
+end
+def far_argument(n: Int) -> Int
+  return far_argument(n - 2) if n > 1
+  two(mk("a"), mk("b"), n)
+end
+def far_receiver(n: Int) -> Int
+  return far_receiver(n - 2) if n > 1
+  Falls.new(mk("receiver")).fall(n)
+end
+def near(n: Int) -> Void
+  begin
+    two(mk("a"), mk("b"), n)
+    Falls.new(mk("receiver")).fall(n)
+  rescue ArgumentError
+    print " |"
+  end
+end
+def near_receiver(n: Int) -> Void
+  begin
+    Falls.new(mk("receiver")).fall(n)
+  rescue ArgumentError
+    print " |"
+  end
 end
 
 def run(name: String, n: Int, f: (Int) -> Void) -> Void
@@ -349,8 +594,25 @@ row("rescue temp", ->(y: Y, n: Int) { rescue_temp_a(y, n) }, ->(y: Y, n: Int) { 
 row("rescue pass", ->(y: Y, n: Int) { rescue_pass_a(y, n) }, ->(y: Y, n: Int) { rescue_pass_b(y, n) })
 row("ensure raises", ->(y: Y, n: Int) { ensure_raises_a(y, n) }, ->(y: Y, n: Int) { ensure_raises_b(y, n) })
 row("rescue raises", ->(y: Y, n: Int) { rescue_raises_a(y, n) }, ->(y: Y, n: Int) { rescue_raises_b(y, n) })
+row("ensure temp", ->(y: Y, n: Int) { ensure_temp_a(y, n) }, ->(y: Y, n: Int) { ensure_temp_b(y, n) })
+row("ensure vars", ->(y: Y, n: Int) { ensure_vars_a(y, n) }, ->(y: Y, n: Int) { ensure_vars_b(y, n) })
+row("ensure uses", ->(y: Y, n: Int) { ensure_uses_a(y, n) }, ->(y: Y, n: Int) { ensure_uses_b(y, n) })
+row("ensure break", ->(y: Y, n: Int) { ensure_break_a(y, n) }, ->(y: Y, n: Int) { ensure_break_b(y, n) })
+row("ensure two", ->(y: Y, n: Int) { ensure_two_a(y, n) }, ->(y: Y, n: Int) { ensure_two_b(y, n) })
+row("rescue again", ->(y: Y, n: Int) { rescue_again_a(y, n) }, ->(y: Y, n: Int) { rescue_again_b(y, n) })
+row("ensure exec", ->(y: Y, n: Int) { ensure_exec_a(y, n) }, ->(y: Y, n: Int) { ensure_exec_b(y, n) })
 row("captured", ->(y: Y, n: Int) { captured_a(y, n) }, ->(y: Y, n: Int) { captured_b(y, n) })
 [0, 1].each do |n|
   run("own", n, ->(n: Int) { own(mk("p"), mk("q"), n) })
   run("defaulted", n, ->(n: Int) { defaulted(n) })
+  run("given", n, ->(n: Int) { defaulted(n, mk("given")) })
+  run("splat", n, ->(n: Int) { splat(n, mk("s1"), mk("s2")) })
+  run("keywords", n, ->(n: Int) { keywords(n, k: mk("k")) })
+  run("keyword splat", n, ->(n: Int) { keyword_splat(n, x: mk("x"), y: mk("y")) })
+  run("mixed", n, ->(n: Int) { mixed(n, mk("a")) })
+  run("returned", n, ->(n: Int) { returned(mk("p"), mk("q"), n) })
+  run("far argument", n, ->(n: Int) { far_argument(n) })
+  run("far receiver", n, ->(n: Int) { far_receiver(n) })
+  run("near", n, ->(n: Int) { near(n) })
+  run("near receiver", n, ->(n: Int) { near_receiver(n) })
 end

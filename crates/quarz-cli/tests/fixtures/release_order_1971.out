@@ -58,11 +58,59 @@ rescue raises end: | var param rescued
   call end: | var param rescued
 rescue raises raise: | var param rescued
   call raise: | var param rescued
+ensure temp end: t1 t2 | var outer
+  call end: t1 t2 | var outer
+ensure temp raise: t1 t2 | var outer rescued
+  call raise: t1 t2 | var outer rescued
+ensure vars end: t1 t2 | b c outer
+  call end: t1 t2 | b c outer
+ensure vars raise: t1 t2 | b c outer rescued
+  call raise: t1 t2 | b c outer rescued
+ensure uses end: t1 t2 e1 e2 | b c d outer
+  call end: t1 t2 e1 e2 | b c d outer
+ensure uses raise: t1 t2 e1 e2 | b c d outer rescued
+  call raise: t1 t2 e1 e2 | b c d outer rescued
+ensure break end: t1 t2 | b c outer
+  call end: t1 t2 | b c outer
+ensure break raise: t1 t2 | b c outer rescued
+  call raise: t1 t2 | b c outer rescued
+ensure two end: t1 t2 | c b outer
+  call end: t1 t2 | c b outer
+ensure two raise: t1 t2 | c b outer rescued
+  call raise: t1 t2 | c b outer rescued
+rescue again end: t1 t2 b c outer
+  call end: t1 t2 b c outer
+rescue again raise: t1 t2 | b c outer rescued
+  call raise: t1 t2 | b c outer rescued
+ensure exec end: t1 t2 | b c outer
+  call end: t1 t2 | b c outer
+ensure exec raise: t1 t2 | b c outer rescued
+  call raise: t1 t2 | b c outer rescued
 captured end: pass captured outer
   call end: pass captured outer
 captured raise: pass captured outer rescued
   call raise: pass captured outer rescued
 own end: local p q
 defaulted end: local default
+given end: local given
+splat end: local s1 s2
+keywords end: local k j
+keyword splat end: local x y
+mixed end: local a default
+returned end: local q p
+far argument end: a b
+far receiver end: receiver
+near end: a b receiver
+near receiver end: receiver
 own raise: local p q rescued
 defaulted raise: local default rescued
+given raise: local given rescued
+splat raise: local s1 s2 rescued
+keywords raise: local k j rescued
+keyword splat raise: local x y rescued
+mixed raise: local a default rescued
+returned raise: local p q rescued
+far argument raise: a b rescued
+far receiver raise: receiver rescued
+near raise: a b |
+near receiver raise: receiver |

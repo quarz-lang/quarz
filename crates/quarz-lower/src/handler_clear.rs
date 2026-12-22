@@ -7,13 +7,9 @@
 //! hold a value whose release is observed (`scope::releasable`) and that
 //! nothing reads from there on. Code that does not raise is as it was.
 //!
-//! **Not a variable whose scope the handler is in.** It lives to the end
-//! of that scope, though nothing reads it any more: no path from an
-//! `ensure` that raises has a `Release` of it. The handler's scope is the
-//! one its catch register belongs to: the lowering takes that register
-//! while the scope is open. The variables of that scope and of those
-//! that end after it are left alone, and so are the registers of the
-//! latter: a statement around the scope is still being evaluated.
+//! **Not a variable that lives on in the handler** (`scope::open_in`: of
+//! the scope the handler is in, or one around it), nor a register of a
+//! scope around the handler's: a statement there is still being evaluated.
 //!
 //! Runs before `regshare`, while the scopes stand. A program with no
 //! observable class (`observable`) is left as it is.
@@ -24,7 +20,7 @@ use quarz_ir::live::RegLive;
 use quarz_ir::*;
 
 use crate::inline::Tables;
-use crate::scope::releasable;
+use crate::scope::{catch_of, open_in, releasable, scope_of};
 
 pub(crate) fn clear_at_handlers(functions: &mut [Function], t: &Tables) {
     if !t.observable.iter().any(|o| *o) {
@@ -45,25 +41,16 @@ fn clear_in(f: &mut Function, t: &Tables) {
         return;
     }
     let releasable = releasable(f, t);
-    let scope_of = |r: Reg| {
-        (f.scopes.iter())
-            .position(|s| (s.from..s.to).contains(&r))
-            .map_or(0, |i| i + 1)
-    };
+    let scope_of = |r: Reg| scope_of(f, r).map_or(0, |i| i + 1);
     let mut live = RegLive::new(f);
     let mut clears: Vec<(usize, usize, Vec<Reg>)> = Vec::new();
     for h in handlers {
-        let caught = f.blocks[h].insts.iter().enumerate().find_map(|(i, inst)| {
-            matches!(inst, Inst::CatchException { .. } | Inst::CatchAny { .. })
-                .then(|| (i, inst.defs()[0]))
-        });
-        // (The lowering starts every handler with its catch. One without
-        // would be left as it is.)
-        let Some((at, caught)) = caught else { continue };
+        // (One without a catch would be left as it is.)
+        let Some((at, caught)) = catch_of(f, h as BlockId) else {
+            continue;
+        };
         let scope = scope_of(caught);
-        let open: HashSet<Reg> = (f.scopes.iter().skip(scope.saturating_sub(1)))
-            .flat_map(|s| s.vars.iter().copied())
-            .collect();
+        let open: HashSet<Reg> = open_in(f, h as BlockId).into_iter().collect();
         let mut seen: HashSet<Reg> = HashSet::default();
         let mut regs: Vec<Reg> = Vec::new();
         for b in &f.blocks {
