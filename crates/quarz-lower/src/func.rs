@@ -1603,6 +1603,32 @@ impl<'a> FnBuilder<'a> {
         self.handlers.extend(restore);
     }
 
+    /// `return` out of a block that is a function of its own: a flow that
+    /// leaves as `ReturnOut` passes through a `rescue` (only an `ensure`
+    /// receives it, `HandlerKind`), so the blocks lowered in place that
+    /// no `ensure` (or a pass's cleanup region) is around end here,
+    /// innermost first, as a jump out of them does (`release_levels`;
+    /// docs/03 §4, #1971, #2037). The others end where their `ensure`
+    /// takes the flow. A variable that is the value returned is copied
+    /// first, as in `return_through_ensures`.
+    fn return_out(&mut self, mut v: Reg) {
+        let ensure = (self.handlers.iter())
+            .rposition(|r| matches!(r.handler, Some(h) if h.kind == HandlerKind::Ensure));
+        let start = (self.inline.iter())
+            .position(|l| ensure.is_none_or(|e| l.regions > e))
+            .unwrap_or(self.inline.len());
+        let ended: Vec<Reg> = (self.inline[start..].iter())
+            .flat_map(|l| params_last(&l.lexical, l.nparams))
+            .collect();
+        if ended.contains(&v) {
+            let r = self.reg();
+            self.emit(Inst::Move { dst: r, src: v });
+            v = r;
+        }
+        self.release_levels(start, self.inline.len());
+        self.term(Term::ReturnOut(v));
+    }
+
     /// Run `f`'s code handling the exception `src` holds (a `rescue`
     /// clause's, or one an `ensure` clause runs for): it is Ruby's `$!`
     /// until the code ends, however it ends.
@@ -2758,7 +2784,7 @@ impl<'a> FnBuilder<'a> {
                     None => self.nil(),
                 };
                 if self.is_block && !self.is_lambda {
-                    self.term(Term::ReturnOut(v));
+                    self.return_out(v);
                 } else {
                     self.return_through_ensures(v);
                 }

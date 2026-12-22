@@ -1434,7 +1434,9 @@ fn a_release_removed_without_its_copy_is_found() {
 // ----- Copy propagation, one round at a time (#1816, #1820) -----
 
 /// #1971: two registers live at once whose values' releases are observed,
-/// numbered against the order the values go in. (`r1` goes first.)
+/// numbered against the order the values go in. (`r1` goes first.) #2037:
+/// and a `return` under a `rescue` in a pass, in a block, leaves the pass's
+/// variable before the block's own.
 #[test]
 fn numbers_out_of_the_release_order_are_found() {
     let sum = Inst::ArrayPush { arr: 1, src: 2 };
@@ -1457,6 +1459,57 @@ fn numbers_out_of_the_release_order_are_found() {
     // One of them releases nothing observed.
     ranks[1] = None;
     assert!(!found(None, &ranks));
+
+    // #2037: the pass's `t` goes at the `return`, before `o` and `xs`.
+    common::expect(
+        r##"class Res
+  @name: String
+  def initialize(@name: String); end
+  def deinitialize -> Void
+    print " ~#{@name}"
+  end
+end
+def mk(n: String) -> Res
+  begin
+    Res.new(n)
+  rescue TypeError
+    Res.new("no")
+  end
+end
+def boom(n: Int) -> Int
+  begin
+    raise ArgumentError, "x" if n > 0
+    n
+  rescue TypeError
+    0
+  end
+end
+class Y
+  def one(&blk: (Int) -> Void) -> Void
+    blk.call(1)
+  end
+end
+def resc_in_pass(y: Y, n: Int) -> Res?
+  y.one do |k|
+    o = mk("own")
+    xs = [mk("e1"), mk("e2")]
+    xs.each do |e|
+      t = mk("pass")
+      begin
+        boom(n - 1)
+        return e if n > 0
+      rescue ArgumentError
+        print " never"
+      end
+    end
+  end
+  nil
+end
+r = resc_in_pass(Y.new, 1)
+print "\n"
+"##,
+        " ~pass ~own ~e2\n",
+    );
 }
 
 /// #1971: a register written in a handler over a variable that lives on

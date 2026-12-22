@@ -562,6 +562,25 @@ def near_receiver(n: Int) -> Void
   end
 end
 
+# A `return` under a `rescue` in a pass, in a block that is a function of
+# its own: the pass's variable goes before the block's own (#2037).
+def ret(y: Y, n: Int) -> Res?
+  y.one do |k|
+    o = mk("own")
+    xs = [mk("e1"), mk("e2")]
+    xs.each do |e|
+      t = mk("pass")
+      begin
+        boom(n - 1)
+        return e if n > 0
+      rescue ArgumentError
+        print " never"
+      end
+    end
+  end
+  nil
+end
+
 def run(name: String, n: Int, f: (Int) -> Void) -> Void
   print name, n == 0 ? " end:" : " raise:"
   begin
@@ -615,4 +634,5 @@ row("captured", ->(y: Y, n: Int) { captured_a(y, n) }, ->(y: Y, n: Int) { captur
   run("far receiver", n, ->(n: Int) { far_receiver(n) })
   run("near", n, ->(n: Int) { near(n) })
   run("near receiver", n, ->(n: Int) { near_receiver(n) })
+  run("return", n, ->(n: Int) { held = ret(Y.new, n) })
 end
