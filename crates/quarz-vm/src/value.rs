@@ -4037,11 +4037,13 @@ impl Value {
 
     /// The contents of a string builder, leaving it empty: handed over
     /// (`StrBuf::finish`), or copied into the value when they fit in one,
-    /// where the builder keeps its buffer.
+    /// where the builder keeps its buffer if that is a small one: what
+    /// longer contents made it grow to is given back, as it is when they
+    /// are handed over.
     pub fn drain_text(buf: &mut StrBuf) -> Value {
         match ShortStr::new(buf) {
             Some(short) => {
-                buf.clear();
+                buf.clear_for_reuse();
                 Value::Short(short)
             }
             None => Value::Str(buf.finish()),

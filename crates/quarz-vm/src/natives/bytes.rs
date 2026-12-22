@@ -361,6 +361,15 @@ pub fn inspect_bytes(data: &[u8]) -> String {
     out
 }
 
+/// The contents of `buf`, copied at their size, then cleared in it: its
+/// whole allocation, with what longer contents left past these.
+fn copied_and_cleared(buf: &mut BytesBuf) -> Vec<u8> {
+    let contents = buf.to_vec();
+    buf.extend_to_capacity();
+    clear_bytes(buf);
+    contents
+}
+
 /// `Bytes::Secret` (#963): bytes the runtime clears on `wipe` and on the
 /// last release (`value::SecretBytes`). Its constructors that need a
 /// module are `Crypto.random_secret` and `Base64.decode_secret`.
@@ -368,14 +377,9 @@ fn register_secret(m: &mut super::Registry<NativeFn>) {
     native!(m, "Bytes::Secret.of", |i, _, a| match a.arg(0) {
         Value::Bytes(b) => Ok(secret(b.to_vec())),
         Value::BytesBuilder(b) => {
-            // The builder's contents, copied at their size, then cleared
-            // in the builder, which is left empty: its whole buffer, with
-            // what longer contents left past these.
+            // (The builder is left empty, its cleared buffer freed here.)
             let mut taken = std::mem::take(&mut *b.borrow_mut());
-            let buf = taken.to_vec();
-            taken.extend_to_capacity();
-            clear_bytes(&mut taken);
-            Ok(secret(buf))
+            Ok(secret(copied_and_cleared(&mut taken)))
         }
         v => Err(i.err_type(&format!(
             "a secret is made of Bytes or a Bytes::Builder, not {}",
@@ -568,4 +572,22 @@ pub(super) fn secret_input<'a>(
 /// What a use of a wiped secret raises (but `size` and `wiped?`).
 pub(super) fn wiped(interp: &Interp) -> Flow {
     interp.raise(interp.program.exc.secret_wiped, "the secret was wiped")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `Bytes::Secret.of` clears all of a builder's buffer: what longer
+    /// contents left past the ones it copies too.
+    #[test]
+    fn a_builders_whole_buffer_is_cleared() {
+        let mut buf = BytesBuf::new();
+        buf.extend_from_slice(&[7; 1000]);
+        buf.clear();
+        buf.extend_from_slice(b"key");
+        assert_eq!(copied_and_cleared(&mut buf), b"key");
+        assert!(buf.len() >= 1000, "{}", buf.len());
+        assert!(buf.iter().all(|&b| b == 0));
+    }
 }

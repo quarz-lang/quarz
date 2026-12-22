@@ -2184,7 +2184,7 @@ class Bytes
     native def to_bytes -> Bytes
     # The contents as [Bytes], handed over: the builder is left empty and can
     # be filled again. O(1): contents of less than 32 KiB may be copied,
-    # larger ones are not (on Linux; elsewhere the system's allocator
+    # larger ones are not (with glibc; elsewhere the system's allocator
     # decides). [#snapshot] copies and keeps them.
     #
     # ```
@@ -3692,8 +3692,8 @@ class String
   native def scan(pattern: Regexp, &: (String, MatchData) -> Void) -> Void
 
   # A mutable buffer of text, to build a [String] in pieces without
-  # copying at each step. [drain] hands the contents over without copying
-  # and leaves the builder empty; [to_s] and [snapshot] copy them.
+  # copying at each step. [drain] hands the contents over in O(1) and
+  # leaves the builder empty; [to_s] and [snapshot] copy them.
   # Indices count characters, as a string's do. A builder is
   # [Unshareable]: it stays in the task that made it.
   #
@@ -3741,7 +3741,7 @@ class String
     # Reverses the characters in place.
     native def reverse! -> Self
     # A copy of the contents; the builder keeps them ([#drain] hands them
-    # over without copying).
+    # over in O(1)).
     #
     # ```
     # b = String::Builder.new
@@ -3762,7 +3762,7 @@ class String
     native def snapshot -> String
     # The contents as a [String], handed over: the builder is left empty and can
     # be filled again. O(1): contents of less than 32 KiB may be copied,
-    # larger ones are not (on Linux; elsewhere the system's allocator
+    # larger ones are not (with glibc; elsewhere the system's allocator
     # decides). [#snapshot] copies and keeps them.
     #
     # ```

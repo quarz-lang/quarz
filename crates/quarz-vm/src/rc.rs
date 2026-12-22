@@ -1155,6 +1155,18 @@ impl StrBuf {
         self.forget();
     }
 
+    /// Empty it, keeping the allocation only when it is at most `KEPT`:
+    /// for contents copied out, where `finish` would have given it away.
+    pub fn clear_for_reuse(&mut self) {
+        /// Bytes of contents a kept allocation has room for, at most.
+        const KEPT: usize = 1 << 10;
+        if self.buf.cap <= KEPT {
+            self.clear();
+        } else {
+            *self = StrBuf::default();
+        }
+    }
+
     /// The contents as a heap string, leaving the buffer empty and without
     /// an allocation.
     pub fn finish(&mut self) -> Rc<str> {
@@ -1377,6 +1389,21 @@ mod tests {
             assert_eq!(<str as Target>::PREFIX, 8);
             assert_eq!(first & !ASCII_BIT, text.len() as u64);
             assert_eq!(first & ASCII_BIT != 0, ascii);
+        }
+    }
+
+    /// A small allocation is kept for the next contents, a large one is
+    /// given back.
+    #[test]
+    fn a_buffer_cleared_for_reuse_keeps_only_a_small_allocation() {
+        for (size, kept) in [(10, true), (900, true), (2_000, false), (100_000, false)] {
+            let mut buf = StrBuf::default();
+            buf.push_str(&"é".repeat(size / 2));
+            buf.clear_for_reuse();
+            assert_eq!((buf.len(), buf.buf.cap > 0), (0, kept), "{size}");
+            buf.push_str("abc");
+            assert!(buf.is_ascii());
+            assert_eq!(&*buf.finish(), "abc");
         }
     }
 
