@@ -1685,6 +1685,29 @@ fn a_shown_value_is_released_after_its_input() {
     assert_eq!(printed, "inspecting\nnext\ndeinit\n");
 }
 
+/// #1982: `quarz repl` refuses an argument, a file name or an option,
+/// and starts no session.
+#[test]
+fn the_repl_command_refuses_arguments() {
+    for args in [&["lib.qz"][..], &["--foo"], &["lib.qz", "--foo"]] {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_quarz"))
+            .arg("repl")
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("quarz");
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "", "{args:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr),
+            format!(
+                "quarz: `quarz repl` takes no arguments, but was given `{}`\n",
+                args[0]
+            ),
+        );
+    }
+}
+
 #[test]
 fn line_editor_continues_unfinished_inputs() {
     // What the line editor asks: does the entry go on on the next line?
