@@ -1,0 +1,288 @@
+# #2029: an object whose `initialize` or field default raises is released
+# as the exception leaves the function that was constructing it, with what
+# its fields already hold: before a handler of a caller runs. Compiled
+# code constructs a class inline, and left the object unreleased where the
+# constructing function had no handler of its own.
+
+class Res
+  @name: String
+  def initialize(@name: String); end
+  def deinitialize
+    puts "  deinit #{@name}"
+  end
+end
+
+def boom(n: Int) -> Int = 10 / n
+
+class D
+  def work(n: Int) -> Int
+    r = Res.new("work local")
+    10 / n
+  end
+end
+
+class Init
+  @v: Int
+  @h: Res
+  def initialize(k: D, n: Int)
+    @h = Res.new("field")
+    l = Res.new("init local")
+    @v = k.work(n)
+  end
+  def v -> Int = @v
+end
+
+# The object itself has a `deinitialize`: its fields are all set when the
+# raise comes, so it runs.
+class Whole
+  var @v: Int = 0
+  @h: Res
+  def initialize(n: Int)
+    @h = Res.new("field of whole")
+    @v = boom(n)
+  end
+  def v -> Int = @v
+  def deinitialize
+    puts "  deinit whole"
+  end
+end
+
+# The same class failing before it is usable (`@late` not assigned yet):
+# its own `deinitialize` does not run, the field assigned is released.
+class Partial
+  @h: Res
+  @late: Res
+  def initialize(n: Int)
+    @h = Res.new("field of partial")
+    boom(n)
+    @late = Res.new("late field")
+  end
+  def deinitialize
+    puts "  deinit partial"
+  end
+end
+
+# A parameter default that raises.
+class ParamDefault
+  @h: Res
+  def initialize(h: Res, n: Int, v: Int = boom(n))
+    @h = h
+  end
+end
+
+# A block given to `new`, which leaves by `break` or `return`.
+class Yielder
+  @h: Res
+  def initialize(&blk: () -> Int)
+    @h = Res.new("yielder field")
+    yield
+  end
+end
+
+# A block passed on as a value and called in `initialize`: a `break` or a
+# `return` in it leaves through the construction as an exception does.
+class Caller
+  @h: Res
+  @v: Int
+  def initialize(f: () -> Int)
+    @h = Res.new("caller field")
+    @v = f.call
+  end
+  def v -> Int = @v
+end
+
+# An `initialize` that gives `self` away before it raises: the object
+# lives on with its holder.
+class Holder
+  var @e: Esc? = nil
+  def set(e: Esc)
+    @e = e
+  end
+  def e -> Esc? = @e
+end
+class Esc
+  @h: Res
+  var @v: Int = 0
+  def initialize(k: Holder, n: Int)
+    @h = Res.new("escaped field")
+    k.set(self)
+    @v = boom(n)
+  end
+  def v -> Int = @v
+end
+
+# A field default that raises, after one that made a value.
+class Defaults
+  @h: Res = Res.new("default field")
+  @v: Int = boom(0)
+  def v -> Int = @v
+end
+
+# An `initialize` that raises through its superclass's.
+class Base
+  @h: Res
+  def initialize(n: Int)
+    @h = Res.new("base field")
+    boom(n)
+  end
+end
+class Sub < Base
+  @g: Res
+  def initialize(n: Int)
+    @g = Res.new("sub field")
+    super(n)
+  end
+  def g -> Res = @g
+end
+class After < Base
+  @g: Res
+  def initialize(n: Int)
+    @g = Res.new("after field")
+    super(1)
+    boom(n)
+  end
+end
+
+def in_method(n: Int) -> Int = Init.new(D.new, n).v
+def returned(n: Int) -> Init = Init.new(D.new, n)
+def in_variable(n: Int) -> Int
+  c = Res.new("caller local")
+  i = Init.new(D.new, n)
+  i.v
+end
+def whole(n: Int) -> Int = Whole.new(n).v
+def defaults -> Int = Defaults.new.v
+def sub(n: Int) -> Int
+  Sub.new(n)
+  1
+end
+
+def partial(n: Int) -> Int
+  Partial.new(n)
+  1
+end
+def after(n: Int) -> Int
+  After.new(n)
+  1
+end
+def param_default(n: Int) -> Int
+  ParamDefault.new(Res.new("argument"), n)
+  1
+end
+def handled(n: Int) -> Int
+  c = Res.new("caller local")
+  begin
+    Init.new(D.new, n).v
+  rescue ZeroDivisionError
+    puts "  rescued in the function"
+    0
+  end
+end
+def in_pass(n: Int) -> Int
+  c = Res.new("caller local")
+  t = 0
+  [1, 2].each do |x|
+    v = Res.new("pass local #{x}")
+    t += Init.new(D.new, n).v
+  end
+  t
+end
+def handled_in_pass(n: Int) -> Int
+  t = 0
+  [1, 2].each do |x|
+    v = Res.new("pass local #{x}")
+    begin
+      t += Init.new(D.new, n).v
+    rescue ZeroDivisionError
+      puts "  rescued in the pass"
+    end
+  end
+  t
+end
+def breaks(n: Int) -> Int
+  c = Res.new("caller local")
+  y = Yielder.new { break 7 if n == 0; 1 }
+  puts "  the construction ended"
+  y.is_a?(Yielder) ? 1 : 7
+end
+def returns(n: Int) -> Int
+  c = Res.new("caller local")
+  y = Yielder.new { return 7 if n == 0; 1 }
+  puts "  the construction ended"
+  1
+end
+
+def through(&blk: () -> Int) -> Int
+  c = Res.new("through local")
+  x = Caller.new(blk)
+  puts "  built"
+  x.v
+end
+def breaks_through(n: Int) -> Int
+  r = through { break 7 if n == 0; 1 }
+  puts "  through ended"
+  r
+end
+def returns_through(n: Int) -> Int
+  r = through { return 7 if n == 0; 1 }
+  puts "  through ended"
+  r
+end
+def escaped(n: Int) -> Int
+  k = Holder.new
+  begin
+    Esc.new(k, n)
+  rescue ZeroDivisionError
+    puts "  rescued in the function"
+  end
+  e = k.e
+  puts "  the holder's is alive: #{e.v}" if e
+  1
+end
+def escaped_out(k: Holder, n: Int) -> Int
+  Esc.new(k, n)
+  1
+end
+
+def run(name: String, &blk: () -> Int)
+  puts name
+  begin
+    p yield
+  rescue ZeroDivisionError
+    puts "  rescued"
+  end
+end
+
+[0, 5].each do |n|
+  run("in a method #{n}") { in_method(n) }
+  run("returned #{n}") { returned(n).v }
+  run("in a variable #{n}") { in_variable(n) }
+  run("in a block #{n}") { Init.new(D.new, n).v }
+  f = ->(m: Int) { Init.new(D.new, m).v }
+  run("in a lambda #{n}") { f.call(n) }
+  run("with a deinitialize #{n}") { whole(n) }
+  run("through super #{n}") { sub(n) }
+  run("after super #{n}") { after(n) }
+  run("not usable yet #{n}") { partial(n) }
+  run("a parameter default #{n}") { param_default(n) }
+  run("under a handler of the function #{n}") { handled(n) }
+  run("in a pass #{n}") { in_pass(n) }
+  run("under a handler in a pass #{n}") { handled_in_pass(n) }
+  run("a block that breaks #{n}") { breaks(n) }
+  run("a block that returns #{n}") { returns(n) }
+  run("a break through initialize #{n}") { breaks_through(n) }
+  run("a return through initialize #{n}") { returns_through(n) }
+  run("self given away #{n}") { escaped(n) }
+  k = Holder.new
+  run("self given away, no handler #{n}") { escaped_out(k, n) }
+  puts "  the holder goes"
+  k = Holder.new
+end
+run("a field default") { defaults }
+puts "under a handler of the same function"
+begin
+  p Init.new(D.new, 0).v
+rescue ZeroDivisionError
+  puts "  rescued"
+end
+puts "end"

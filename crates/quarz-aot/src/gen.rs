@@ -3326,9 +3326,10 @@ impl<B: Builder> Gen<'_, B> {
     /// there (nothing for nil: the field is nil already, the object being
     /// new, `qz_alloc_object`), any other run by a direct call of its
     /// function on the object, its value stored by the runtime
-    /// (`qz_ivar_set`). A raise leaves the object in `obj`, which no
-    /// handler reads (`construct_results`), for the unwind to release
-    /// with what earlier defaults stored.
+    /// (`qz_ivar_set`). A raise goes to `unwind` with the object still in
+    /// `obj`, which no handler reads (`construct_results`): the
+    /// construction's own block there releases it, with what earlier
+    /// defaults stored, before the function unwinds (#2029).
     fn field_defaults(&mut self, class: ClassId, obj: Reg, unwind: B::Block) {
         assert!(
             obj != NO_DST && obj != TO_OUT,
@@ -5917,7 +5918,17 @@ impl<B: Builder> Gen<'_, B> {
                     // `dst` holds the new object, counted: passed to
                     // `initialize` as `self` with a count of its own.
                     self.states[*dst as usize] = State::Unknown;
-                    self.field_defaults(*class, *dst, unwind);
+                    // A field default or `initialize` that raises leaves
+                    // through `failed`, which releases the object before
+                    // anything else of this function goes, as the
+                    // interpreter does when the constructor's activation
+                    // ends (#2029: the exit's mask was made before `dst`
+                    // held it, and no handler of this function need be
+                    // around to clear it).
+                    let failed = self.b.create_block();
+                    self.b.append_block_param(failed, Ty::I32);
+                    self.b.set_cold(failed);
+                    self.field_defaults(*class, *dst, failed);
                     if let Some((mid, callee, slots)) = target {
                         self.direct_call(
                             inst,
@@ -5929,11 +5940,19 @@ impl<B: Builder> Gen<'_, B> {
                             NO_DST,
                             block,
                             index,
-                            unwind,
+                            failed,
                             true,
                         );
                         self.drop_copied_moves(inst, *dst);
                     }
+                    let built = self.b.create_block();
+                    self.b.jump(built, &[]);
+                    self.b.switch_to_block(failed);
+                    let status = self.b.block_params(failed)[0];
+                    self.release(*dst);
+                    self.store_tag(*dst, TAG_NIL);
+                    self.b.jump(unwind, &[status]);
+                    self.b.switch_to_block(built);
                     return;
                 }
                 for (k, r) in args.iter().enumerate() {
