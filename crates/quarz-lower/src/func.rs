@@ -377,16 +377,18 @@ impl<'a> FnBuilder<'a> {
     /// around, the activation's unwinding releases everything, and the
     /// function is lowered as if there were no region (`None`).
     ///
-    /// The blocks made from here to `close_pass` are covered. A jump out
-    /// of the pass does not go through the handler:
+    /// The blocks made from here to `close_pass` are covered. Besides an
+    /// exception, the handler takes the `return` of a block that is a
+    /// function of its own (`Term::ReturnOut`), which leaves as a flow. A
+    /// jump out of the pass does not go through it:
     /// - a `next`, and a `break` whose target is the pass's own end, leave
     ///   the pass's release to that target, which is outside the region
     ///   (`release_inline`);
-    /// - a `return`, and a counted loop's `break`, release the pass where
-    ///   control is (`leave_scopes`), in a block that is covered. Neither
-    ///   a `Release` nor a `ClearRegs` can raise, and both leave nil. (An
-    ///   `ensure` inside the pass runs before them and may raise: the
-    ///   handler then releases what is left.)
+    /// - a method's or a lambda's `return`, and a counted loop's `break`,
+    ///   release the pass where control is (`leave_scopes`), in a block
+    ///   that is covered. Neither a `Release` nor a `ClearRegs` can raise,
+    ///   and both leave nil. (An `ensure` inside the pass runs before them
+    ///   and may raise: the handler then releases what is left.)
     fn open_pass(&mut self) -> Option<BlockId> {
         if !self.handlers.iter().any(|r| r.handler.is_some()) {
             return None;
