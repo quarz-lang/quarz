@@ -334,6 +334,22 @@ impl Checker<'_> {
         let f = self.f;
         let nblocks = f.blocks.len();
         let nregs = f.nregs;
+        // The scopes name registers the function has; none is left once
+        // `regshare` renumbered them.
+        for s in &f.scopes {
+            if stage >= Stage::Regshare {
+                self.report(0, None, "a scope left after regshare".into());
+            } else if s.from > s.to || s.to > nregs || s.vars.iter().any(|v| *v >= nregs) {
+                self.report(
+                    0,
+                    None,
+                    format!(
+                        "a scope of {}..{} and {:?} of {nregs} registers",
+                        s.from, s.to, s.vars
+                    ),
+                );
+            }
+        }
         // The kind of handler each block is the entry of.
         let mut handler_of: Vec<Option<HandlerKind>> = vec![None; nblocks];
         for (bi, b) in f.blocks.iter().enumerate() {
@@ -1290,15 +1306,21 @@ fn inst_name(inst: &Inst) -> String {
 /// E14: check what register sharing did to each function it renumbered
 /// (`maps`, from `regshare::share_registers`, against the functions
 /// `before` it); panic as `check` does.
-pub fn check_regshare(
+pub(crate) fn check_regshare(
     before: &[Function],
     after: &[Function],
     maps: &[Option<Vec<Reg>>],
     world: &RtWorld,
+    tables: &crate::inline::Tables,
 ) {
     for (id, ((old, new), map)) in before.iter().zip(after).zip(maps).enumerate() {
-        let Some(map) = map else { continue };
-        let found = regshare(old, new, map, world);
+        let mut found = match map {
+            Some(map) => regshare(old, new, map, world),
+            None => Vec::new(),
+        };
+        if let Some(ranks) = crate::regshare::ranks(old, tables) {
+            found.extend(release_order(old, map.as_deref(), &ranks));
+        }
         if let Some(v) = found.first() {
             let mut dump = String::new();
             quarz_ir::dump::dump_function(&mut dump, id as u32, old);
@@ -1308,6 +1330,43 @@ pub fn check_regshare(
             );
         }
     }
+}
+
+/// Two registers of `old` live at once whose values' releases are
+/// observed (`ranks`, `regshare::ranks`) and whose numbers (`map`'s, or
+/// their own) are not in the order the values go in (#1971). Two that
+/// share a number hold one value (`regshare` checks that).
+pub fn release_order(old: &Function, map: Option<&[Reg]>, ranks: &[Option<u32>]) -> Vec<Violation> {
+    let m = |r: Reg| map.map_or(r, |map| map[r as usize]);
+    let mut by: Vec<Reg> = (0..old.nregs)
+        .filter(|r| ranks[*r as usize].is_some())
+        .collect();
+    by.sort_unstable_by_key(|r| ranks[*r as usize]);
+    let live = quarz_ir::live::liveness(old);
+    let mut out = Vec::new();
+    for (bi, points) in live.iter().enumerate() {
+        for (k, here) in points.iter().enumerate() {
+            // (The highest number so far, with its register.)
+            let mut last: Option<Reg> = None;
+            for &r in by.iter().filter(|r| here[**r as usize]) {
+                if let Some(q) = last.filter(|&q| m(q) > m(r)) {
+                    out.push(Violation {
+                        block: bi as BlockId,
+                        inst: None,
+                        line: 0,
+                        what: format!(
+                            "r{q}, released before r{r}, live with it at instruction {k}, has the higher number (r{} and r{})",
+                            m(q),
+                            m(r)
+                        ),
+                    });
+                    return out;
+                }
+                last = Some(r);
+            }
+        }
+    }
+    out
 }
 
 /// What register sharing must keep, `old` renumbered by `map` into
@@ -1684,7 +1743,8 @@ pub(crate) fn check_copyprop_round(id: u32, s: crate::copyprop::Shown) {
 /// - Structure: the function's other fields (name, kind, file, registers,
 ///   frame, parameters, arity, constants, inlined origins, takes, unused,
 ///   whether `self` is given)
-///   equal, and the same blocks, handlers, terminator lines and
+///   equal (but for the scopes, which are the old ones with each deleted
+///   move's source beside the variable it copied, `scope::after_copies`), and the same blocks, handlers, terminator lines and
 ///   terminators (but for the register one reads), each block with a
 ///   line per instruction; the kept instructions pair off in order, with
 ///   their lines, each equal to its old one with
@@ -1774,6 +1834,7 @@ fn round_with(
         takes,
         unused,
         self_given,
+        scopes,
     } = old;
     if (
         name,
@@ -1818,6 +1879,20 @@ fn round_with(
             bi,
             None,
             "a block's lines are not one per instruction".into(),
+        );
+        return out;
+    }
+    let copies: Vec<(Reg, Reg)> = (deleted.iter())
+        .filter_map(|&(bi, ii)| match old.blocks.get(bi)?.insts.get(ii)? {
+            Inst::Move { dst, src } => Some((*dst, *src)),
+            _ => None,
+        })
+        .collect();
+    if new.scopes != crate::scope::after_copies(scopes, &copies) {
+        report(
+            0,
+            None,
+            "the scopes are not the old ones after the copies".into(),
         );
         return out;
     }

@@ -21,6 +21,7 @@ pub use copyprop::copyprop_rounds;
 mod demote;
 mod devirt;
 mod func;
+mod handler_clear;
 mod inline;
 mod iter;
 mod kept;
@@ -30,6 +31,7 @@ mod observable;
 pub mod prelude;
 mod regshare;
 mod release;
+mod scope;
 
 mod rtworld;
 pub mod seed;
@@ -805,6 +807,7 @@ impl Lowerer {
             takes: Vec::new(),
             unused: Default::default(),
             self_given: false,
+            scopes: Vec::new(),
         }
     }
 
@@ -2111,10 +2114,17 @@ pub fn lower_checked_with(mut lw: Lowerer, checked: &Checked, files: &[SourceFil
         .map(|m| m.native_key.as_deref() == Some("Task.blocking"))
         .collect();
     quarz_ir::live::blocking_takes(&mut functions, &blocking);
+    let tables = inline::Tables {
+        methods: &delta.world.methods,
+        classes: &delta.world.classes,
+        observable: &observable.classes,
+    };
+    // (While the scopes stand: `regshare` ends them.)
+    handler_clear::clear_at_handlers(&mut functions, &tables);
     let before = verify::enabled().then(|| functions.clone());
-    let maps = regshare::share_registers(&mut functions, &delta.world.methods);
+    let maps = regshare::share_registers(&mut functions, &tables);
     if let Some(before) = before {
-        verify::check_regshare(&before, &functions, &maps, &delta.world);
+        verify::check_regshare(&before, &functions, &maps, &delta.world, &tables);
     }
     check(&functions, verify::Stage::Regshare);
     // Last: where values move rather than copy, for every way the

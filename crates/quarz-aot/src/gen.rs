@@ -5214,6 +5214,8 @@ impl<B: Builder> Gen<'_, B> {
                 index: idx,
                 borrow,
                 objects,
+                // (The inliner's and the register order's.)
+                plain: _,
             } => {
                 // An array indexed by an Int within range: the element
                 // copied from the vector; everything else (negative

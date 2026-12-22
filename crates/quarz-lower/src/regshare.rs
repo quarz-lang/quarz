@@ -16,16 +16,34 @@
 //! A `ClearRegs` keeps the registers read after it and those that may
 //! hold a counted value (dead numbers need no clearing), renumbered and
 //! split into the runs the new numbers form.
+//!
+//! **The order (#1971).** Where an exception leaves a function, its
+//! registers are released in the order of their numbers. Two registers
+//! live at once that may each hold a value whose release is observed
+//! (`ranks`) get numbers in the order docs/03 §4 has their values go in
+//! (`scope::release_order`). The usual numbers are kept where they do it
+//! already; else those registers are numbered first, in that order, and
+//! what one `ClearRegs` clears is kept in a row where it can be. The
+//! function's scopes end here (`Function::scopes`).
 
 use quarz_ir::live::successors;
 use quarz_ir::*;
 
-use crate::inline::rewrite_with;
+use crate::inline::{rewrite_with, Tables};
+use crate::scope;
 
 /// Share registers in every function; for each, the new number of each
 /// old register (`None`: the function is as it was).
-pub fn share_registers(functions: &mut [Function], methods: &[RtMethod]) -> Vec<Option<Vec<Reg>>> {
-    functions.iter_mut().map(|f| share_in(f, methods)).collect()
+pub(crate) fn share_registers(functions: &mut [Function], t: &Tables) -> Vec<Option<Vec<Reg>>> {
+    functions
+        .iter_mut()
+        .map(|f| {
+            let map = share_in(f, t);
+            // (They name the registers as they were.)
+            f.scopes = Vec::new();
+            map
+        })
+        .collect()
 }
 
 /// A set of registers: a list to go through and a flag per register,
@@ -76,7 +94,154 @@ impl Live {
     }
 }
 
-fn share_in(f: &mut Function, methods: &[RtMethod]) -> Option<Vec<Reg>> {
+/// The place of each register of `f` in the order the numbers must
+/// follow: `scope::release_order`'s, for those that may hold a value whose
+/// release is observed (`scope::releasable`) and is the register's own
+/// (not a borrowed element). `None` when there are not two of them.
+pub(crate) fn ranks(f: &Function, t: &Tables) -> Option<Vec<Option<u32>>> {
+    if f.nregs <= 1 || !t.observable.iter().any(|o| *o) {
+        return None;
+    }
+    let borrowed = quarz_ir::live::borrowed_regs(f);
+    let releasable = scope::releasable(f, t);
+    let ranked = |r: usize| releasable[r] && !borrowed[r];
+    let n = f.nregs as usize;
+    if (0..n).filter(|&r| ranked(r)).count() < 2 {
+        return None;
+    }
+    let order = scope::release_order(f);
+    Some((0..n).map(|r| ranked(r).then_some(order[r])).collect())
+}
+
+/// Numbers for the registers of `order`, given one by one: each the first
+/// of its kind that no register interfering with it has (a move partner's
+/// first); a ranked one (`rank`; they come in that order) one above those
+/// of the ranked registers it interferes with and that go before it. The
+/// number of each (`None`: never mentioned), and how many there are.
+/// With `beside`, a register goes next to one it is cleared with
+/// (`cleared_beside`) where a number there fits.
+fn numbered(
+    order: &[Reg],
+    interf: &[Vec<Reg>],
+    partners: &[Vec<Reg>],
+    kind: &dyn Fn(Reg) -> usize,
+    rank: Option<&[Option<u32>]>,
+    beside: Option<&[Vec<Reg>]>,
+) -> (Vec<Option<Reg>>, u32) {
+    let rank_of = |r: Reg| rank.and_then(|rank| rank[r as usize]);
+    // A number fits a register of its kind that interferes with none of
+    // the registers it holds; the numbers of each kind, in order.
+    let mut color: Vec<Option<Reg>> = vec![None; interf.len()];
+    let mut kind_color: Vec<usize> = Vec::new();
+    let mut of_kind: std::collections::HashMap<usize, Vec<Reg>> = Default::default();
+    // `taken[c] == r + 1`: an interfering register of `r`'s holds `c`.
+    let mut taken: Vec<u32> = Vec::new();
+    for &r in order {
+        let stamp = r + 1;
+        // (The first number above the ranked ones that go before `r`.)
+        let mut above = 0;
+        for nb in &interf[r as usize] {
+            if let Some(c) = color[*nb as usize] {
+                taken[c as usize] = stamp;
+                if rank_of(r).is_some() && rank_of(*nb).is_some() {
+                    above = above.max(c + 1);
+                }
+            }
+        }
+        let k = kind(r);
+        let fits = |c: Reg| c >= above && kind_color[c as usize] == k && taken[c as usize] != stamp;
+        let preferred = partners[r as usize]
+            .iter()
+            .filter_map(|p| color[*p as usize])
+            .find(|c| fits(*c));
+        let numbers = of_kind.entry(k).or_default();
+        let there = |c: Reg| (c as usize) < kind_color.len() && fits(c);
+        let next_to = |list: &Vec<Reg>| {
+            let given = || list.iter().filter_map(|p| color[*p as usize]);
+            let near = given()
+                .flat_map(|c| [Some(c + 1), c.checked_sub(1)])
+                .flatten()
+                .find(|c| there(*c));
+            // (The first of them: a number with room after it.)
+            let first = !list.is_empty() && given().next().is_none();
+            near.or_else(|| {
+                let mut room = numbers.iter().copied().filter(|_| first);
+                room.find(|c| fits(*c) && there(*c + 1))
+            })
+        };
+        let c = preferred
+            .or_else(|| next_to(&beside?[r as usize]))
+            .or_else(|| numbers.iter().copied().find(|c| fits(*c)));
+        let c = match c {
+            Some(c) => c,
+            None => {
+                let c = kind_color.len() as Reg;
+                kind_color.push(k);
+                taken.push(0);
+                numbers.push(c);
+                c
+            }
+        };
+        color[r as usize] = Some(c);
+    }
+    (color, kind_color.len().max(1) as u32)
+}
+
+/// For each register, those before and after it in what a `ClearRegs`
+/// clears (`cleared`, by block and instruction).
+fn cleared_beside(cleared: &[Vec<Vec<Reg>>], n: usize) -> Vec<Vec<Reg>> {
+    let mut beside: Vec<Vec<Reg>> = vec![Vec::new(); n];
+    for two in cleared.iter().flatten().flat_map(|set| set.windows(2)) {
+        for (a, b) in [(two[0], two[1]), (two[1], two[0])] {
+            if !beside[a as usize].contains(&b) {
+                beside[a as usize].push(b);
+            }
+        }
+    }
+    beside
+}
+
+/// How many `ClearRegs` the numbers `color` make of `cleared`.
+fn clears(cleared: &[Vec<Vec<Reg>>], color: &[Option<Reg>]) -> usize {
+    let mut count = 0;
+    for set in cleared.iter().flatten() {
+        let mut regs: Vec<Reg> = set.iter().filter_map(|r| color[*r as usize]).collect();
+        regs.sort_unstable();
+        regs.dedup();
+        count += regs.chunk_by(|a, b| a + 1 == *b).count();
+    }
+    count
+}
+
+/// Whether the numbers `usual` (or the registers' own, when `usual` has
+/// no fewer than their `nregs`) are in the order of `rank` for every two
+/// registers live at once.
+fn in_order(
+    rank: &[Option<u32>],
+    interf: &[Vec<Reg>],
+    usual: &(Vec<Option<Reg>>, u32),
+    nregs: u32,
+) -> bool {
+    let number = |r: Reg| {
+        if usual.1 < nregs {
+            usual.0[r as usize]
+        } else {
+            Some(r)
+        }
+    };
+    interf.iter().enumerate().all(|(r, list)| {
+        list.iter().all(|&nb| {
+            let (Some(a), Some(b)) = (rank[nb as usize], rank[r]) else {
+                return true;
+            };
+            a >= b || number(nb) < number(r as Reg)
+        })
+    })
+}
+
+fn share_in(f: &mut Function, t: &Tables) -> Option<Vec<Reg>> {
+    let methods = t.methods;
+    let rank = ranks(f, t);
     let n = f.nregs as usize;
     if n <= 1 {
         return None;
@@ -290,45 +455,35 @@ fn share_in(f: &mut Function, methods: &[RtMethod]) -> Option<Vec<Reg>> {
             note(r, &mut order);
         }
     }
-    // Registers never mentioned keep nothing; give them the first number.
-    // A number fits a register of its kind that interferes with none of
-    // the registers it holds; the numbers of each kind, in order.
-    let mut color: Vec<Option<Reg>> = vec![None; n];
-    let mut kind_color: Vec<usize> = Vec::new();
-    let mut of_kind: std::collections::HashMap<usize, Vec<Reg>> = Default::default();
-    // `taken[c] == r + 1`: an interfering register of `r`'s holds `c`.
-    let mut taken: Vec<u32> = Vec::new();
-    for r in order {
-        let stamp = r + 1;
-        for nb in &interf[r as usize] {
-            if let Some(c) = color[*nb as usize] {
-                taken[c as usize] = stamp;
+    let usual = numbered(&order, &interf, &partners, &kind, None, None);
+    // The usual numbers where they release in order, or the registers'
+    // own when those are as few; else numbers that do, however many.
+    let (color, new_n) = match rank {
+        Some(rank) if !in_order(&rank, &interf, &usual, f.nregs) => {
+            // (Stable: the others after, in order of appearance.)
+            order.sort_by_key(|&r| rank[r as usize].unwrap_or(u32::MAX));
+            let first = numbered(&order, &interf, &partners, &kind, Some(&rank), None);
+            // A pass's cleared registers, once in a row, may be apart now,
+            // each run of them an instruction more in every pass: kept
+            // together where that makes fewer and takes no more registers.
+            let beside = cleared_beside(&cleared, n);
+            let near = numbered(
+                &order,
+                &interf,
+                &partners,
+                &kind,
+                Some(&rank),
+                Some(&beside),
+            );
+            if near.1 <= first.1 && clears(&cleared, &near.0) < clears(&cleared, &first.0) {
+                near
+            } else {
+                first
             }
         }
-        let k = kind(r);
-        let fits = |c: Reg| kind_color[c as usize] == k && taken[c as usize] != stamp;
-        let preferred = partners[r as usize]
-            .iter()
-            .filter_map(|p| color[*p as usize])
-            .find(|c| fits(*c));
-        let numbers = of_kind.entry(k).or_default();
-        let c = preferred.or_else(|| numbers.iter().copied().find(|c| fits(*c)));
-        let c = match c {
-            Some(c) => c,
-            None => {
-                let c = kind_color.len() as Reg;
-                kind_color.push(k);
-                taken.push(0);
-                numbers.push(c);
-                c
-            }
-        };
-        color[r as usize] = Some(c);
-    }
-    let new_n = kind_color.len().max(1) as u32;
-    if new_n >= f.nregs {
-        return None;
-    }
+        _ if usual.1 >= f.nregs => return None,
+        _ => usual,
+    };
     let map = |r: Reg| color[r as usize].unwrap_or(0);
     for (bi, blk) in f.blocks.iter_mut().enumerate() {
         let insts = std::mem::take(&mut blk.insts);

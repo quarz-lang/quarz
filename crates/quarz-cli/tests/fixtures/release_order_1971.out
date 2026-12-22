@@ -1,0 +1,68 @@
+pass end: pass outer
+  call end: pass outer
+pass raise: pass outer rescued
+  call raise: pass outer rescued
+nested end: in mid outer
+  call end: in mid outer
+nested raise: in mid outer rescued
+  call raise: in mid outer rescued
+exec end: pass outer
+  call end: pass outer
+exec raise: pass outer rescued
+  call raise: pass outer rescued
+later end: t1 t2 pass outer
+  call end: t1 t2 pass outer
+later raise: t1 t2 pass outer rescued
+  call raise: t1 t2 pass outer rescued
+late end: a b
+  call end: a b
+late raise: a b rescued
+  call raise: a b rescued
+swap end: new old
+  call end: new old
+swap raise: new old rescued
+  call raise: new old rescued
+temp end: t1 t2 pass outer
+  call end: t1 t2 pass outer
+temp raise: t1 t2 pass outer rescued
+  call raise: t1 t2 pass outer rescued
+param end: local param
+  call end: local param
+param raise: local param rescued
+  call raise: local param rescued
+param exec end: local param
+  call end: local param
+param exec raise: local param rescued
+  call raise: local param rescued
+built end: t1 t2 outer r1 r2
+  call end: t1 t2 outer r1 r2
+built raise: t1 t2 r1 outer rescued
+  call raise: t1 t2 r1 outer rescued
+update end: x1 x2 x3 outer
+  call end: x1 x2 x3 outer
+update raise: x1 x2 outer rescued
+  call raise: x1 x2 outer rescued
+rescue temp end: t1 t2 t3 t4 var
+  call end: t1 t2 t3 t4 var
+rescue temp raise: t1 t2 | var
+  call raise: t1 t2 | var
+rescue pass end: pass outer
+  call end: pass outer
+rescue pass raise: pass | outer
+  call raise: pass | outer
+ensure raises end: ensure var outer rescued
+  call end: ensure var outer rescued
+ensure raises raise: ensure var outer rescued
+  call raise: ensure var outer rescued
+rescue raises end: | var param rescued
+  call end: | var param rescued
+rescue raises raise: | var param rescued
+  call raise: | var param rescued
+captured end: pass captured outer
+  call end: pass captured outer
+captured raise: pass captured outer rescued
+  call raise: pass captured outer rescued
+own end: local p q
+defaulted end: local default
+own raise: local p q rescued
+defaulted raise: local default rescued

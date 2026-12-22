@@ -10,9 +10,8 @@
 # exception (`rescue`, `rescue => e`, `ensure`).
 #
 # Skipped: two observable values of one scope (a pass's variable and its
-# temporary, say), whose order docs/03 §4 does not say (#1971); an exception no handler of the method
-# catches (the activation's unwinding); a call with no block, whose
-# temporaries are still released after the handler (#1943, #1986).
+# temporary, say), and an exception no handler of the method catches
+# (the activation's unwinding): release_order_1971.qz's.
 class Res
   @name: String
   def initialize(@name: String); end
