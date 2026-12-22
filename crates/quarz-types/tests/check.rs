@@ -8162,6 +8162,69 @@ fn a_procedure_run_in_a_task_must_be_shareable() {
             "a procedure run in a task returns the non-shareable type Box",
         );
     }
+    // #2008: the same when the call has another overload, wherever the
+    // task-running method is among them (an extension's own method comes
+    // before it, an included module's after): the procedure fits that
+    // overload and is refused, and no other overload takes the call. (A
+    // class method cannot be given a later overload: an extension has no
+    // `extend`.)
+    let direct = |class: &str, def: &str| {
+        format!("extension {class}\n  def {def}(x: Int) -> Int = x\nend\n")
+    };
+    let through = "module Sp\n  def spawn(x: Int) -> Int = x\nend\nextension Task::Scope\n  include Sp\nend\n";
+    for (other, call, name) in [
+        (
+            direct("Task::Scope", "spawn"),
+            "Task.scope { |s| s.spawn(&f).await }",
+            "Task::Scope#spawn",
+        ),
+        (
+            through.to_string(),
+            "Task.scope { |s| s.spawn(&f).await }",
+            "Task::Scope#spawn",
+        ),
+        (
+            direct("Task[T]", "self.spawn"),
+            "Task.spawn(&f).await",
+            "Task.spawn",
+        ),
+        (
+            direct("Task[T]", "self.blocking"),
+            "Task.blocking(&f)",
+            "Task.blocking",
+        ),
+    ] {
+        let errors = diagnostics(&format!("{other}{counter}f = -> {{ c.bump }}\np {call}\n"));
+        assert_eq!(errors.len(), 1, "{other}{call}: {errors:?}");
+        assert!(
+            errors[0].contains(&format!(
+                "`{name}` runs the block in a task: pass a `shareable () -> Int`"
+            )),
+            "{other}{call}: {errors:?}"
+        );
+        let errors = diagnostics(&format!("{other}class Box\n  var @n: Int = 0\nend\nf: shareable () -> Box = -> {{ Box.new }}\np {call}\n"));
+        assert_eq!(errors.len(), 1, "{other}{call}: {errors:?}");
+        assert!(
+            errors[0].contains("a procedure run in a task returns the non-shareable type Box"),
+            "{other}{call}: {errors:?}"
+        );
+        ok(&format!(
+            "{other}n = 1\nf: shareable () -> Int = -> {{ n + 1 }}\np {call}\n"
+        ));
+        // (The other overload still takes its own calls.)
+        ok(&format!(
+            "{other}p {}\n",
+            call.replace("&f", "1").replace(".await", "")
+        ));
+        // A literal block there is checked as a task's, as it was.
+        err(
+            &format!(
+                "{other}{counter}p {}\n",
+                call.replace("(&f)", " { c.bump }")
+            ),
+            "no overload of",
+        );
+    }
     // `Task.timeout` runs its block while the caller waits, on its
     // worker: no Shareable captures, as for a literal there.
     ok(&format!(

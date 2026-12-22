@@ -23340,20 +23340,22 @@ impl Checker {
                                 && matches!(self.resolve(&block_ty), Type::Proc(_, _, _, true, _))
                                 && self.coerce(&as_shareable, &block_ty)
                             {
-                                if report {
-                                    let wanted = self.name(&self.resolve(&as_shareable));
-                                    let callee = if m.owner == self.world.builtin.task {
-                                        format!("Task.{}", m.name)
-                                    } else {
-                                        format!("{}#{}", self.world.class(m.owner).name, m.name)
-                                    };
-                                    self.error(
-                                        format!(
-                                            "`{callee}` runs the block in a task: pass a `{wanted}`, whose captures are Shareable (declare it: `f: {wanted} = -> {{ ... }}`)"
-                                        ),
-                                        e.span,
-                                    );
-                                }
+                                // (Refused with the candidate's check,
+                                // however it was made, #2008: a candidate
+                                // kept from a search is not checked again.)
+                                let wanted = self.name(&self.resolve(&as_shareable));
+                                let callee = if m.owner == self.world.builtin.task {
+                                    format!("Task.{}", m.name)
+                                } else {
+                                    format!("{}#{}", self.world.class(m.owner).name, m.name)
+                                };
+                                self.refuse_table(
+                                    e.id,
+                                    format!(
+                                        "`{callee}` runs the block in a task: pass a `{wanted}`, whose captures are Shareable (declare it: `f: {wanted} = -> {{ ... }}`)"
+                                    ),
+                                    e.span,
+                                );
                                 self.out.block_pass.insert(expr.id, BlockPass::Proc);
                                 return Ok(ret);
                             }
@@ -23370,15 +23372,17 @@ impl Checker {
                             return Err(msg);
                         }
                         // Its result passes to the task that awaits it, as
-                        // a task block's does: Shareable.
-                        if Self::runs_block_in_task(&self.world, m) && report {
+                        // a task block's does: Shareable. (Refused with
+                        // the candidate's check, as above, #2008.)
+                        if Self::runs_block_in_task(&self.world, m) {
                             if let Type::Proc(_, _, pret, _, _) = self.resolve(&t) {
                                 let pret = self.resolve(&pret);
                                 if !pret.has_vars()
                                     && pret != Type::Void
                                     && !self.world.is_shareable(&pret)
                                 {
-                                    self.error(
+                                    self.refuse_table(
+                                        e.id,
                                         format!(
                                             "a procedure run in a task returns the non-shareable type {}, but its value passes to the task that awaits it",
                                             self.world.type_name(&pret)
