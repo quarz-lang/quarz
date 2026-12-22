@@ -18464,7 +18464,8 @@ fn a_nest_of_overloaded_calls_with_blocks_checks_each_block_a_few_times() {
     }
 }
 
-/// #1993: the order a call's overloads are tried in shows in no message:
+/// #1993: the order a call's overloads are tried in shows in no message
+/// (but for how an argument is described where none fits):
 /// the failures are listed as declared, an overridden method's not, and
 /// two overloads that fit equally stay ambiguous though one of them
 /// overrides a third.
@@ -18481,17 +18482,6 @@ fn the_order_overloads_are_tried_in_does_not_show() {
         "the call of `go` is ambiguous",
     );
     ok(&format!("{tie}B.new.go(\"s\", 2) {{ |x| x }}\n"));
-    // An argument is described by the first declared of the overloads that
-    // typed it.
-    err(
-        "class A\n  def initialize; end\n  def go(a: Array[Object], &blk: (Int) -> Int) -> String = \"a\"\nend\nclass B < A\n  override def go(a: Array[Object], &blk: (Int) -> Int) -> String = \"b\"\n  def go(a: Array[Float], &blk: (Int) -> Int) -> String = \"f\"\nend\nB.new.go([1]) { |x| \"s\" }\n",
-        "no overload of `go` on B matches (Array[Object], { block })",
-    );
-    // (Also where the first of all fails before it types that one.)
-    err(
-        "class A\n  def initialize; end\n  def go(a: Object, b: Object, &blk: (Int) -> Int) -> String = \"z\"\n  def go(a: Object, b: Array[Object], &blk: (Int) -> Int) -> String = \"y\"\nend\nclass B < A\n  def go(a: String, b: Array[Object], &blk: (Int) -> Int) -> String = \"s\"\n  override def go(a: Object, b: Array[Object], &blk: (Int) -> Int) -> String = \"x\"\nend\nB.new.go(1, [1]) { |x| \"s\" }\n",
-        "no overload of `go` on B matches (Int, Array[Object], { block })",
-    );
     // What the block of the first does in `initialize` is reported, though
     // another overload is checked after it.
     let early = "class A\n  def initialize; end\n  def go(a: Object, b: Int, &blk: (Int) -> Int) -> String = \"y\"\nend\nclass B < A\n  override def go(a: Object, b: Int, &blk: (Int) -> Int) -> String = \"x\"\n  def go(a: String, b: Object, &blk: (Int) -> Int) -> String = \"z\"\nend\ndef use(o: Object) -> Int = 1\nclass K\n  @f: Int\n  def initialize\n    B.new.go(1, 1) { |x| BODY; \"s\" }\n    @f = 1\n  end\nend\nK.new\n";
@@ -18511,26 +18501,33 @@ fn the_order_overloads_are_tried_in_does_not_show() {
     );
 }
 
-/// #1993: the types recorded for the arguments stay, those typed before
-/// the first overload is tried too, where the overriding one goes first.
+/// #1993: an argument whose type differs between the checks of the block
+/// around it (once for each type of its receiver) is marked so
+/// (`Output::varied_types`), where an overriding overload is tried first
+/// too: the marks bound what the call may reach at compile time.
 #[test]
-fn an_overloaded_call_keeps_its_arguments_types() {
-    let src = "class A\n  def initialize; end\n  def go(a: Object, b: Array[Object], &blk: (Int) -> Int) -> String = \"a\"\nend\nclass B < A\n  override def go(a: Object, b: Array[Object], &blk: (Int) -> Int) -> String = \"b\"\nend\ns: Object = 1\nB.new.go(s, [1]) { |x| x }\n";
+fn an_overloaded_calls_arguments_are_marked_where_their_types_vary() {
+    let src = "class A\n  def initialize; end\n  def go(a: Object, b: Object, &blk: (Int) -> Int) -> String = \"a\"\nend\nclass B < A\n  override def go(a: Object, b: Object, &blk: (Int) -> Int) -> String = \"b\"\nend\ndef f(u: Array[Int] | Array[String]) -> Void\n  u.each { |x| B.new.go(1, [x]) { |y| y } }\nend\n";
     let prelude = parse(PRELUDE_SOURCE);
     let base = unit_base(0);
     let parsed = parse_with_bases(src, base, base);
     let (checked, diags) = check(&prelude.program, &parsed.program);
     assert!(diags.iter().all(|(_, d)| !d.is_error()), "{diags:?}");
     let out = checked.expect("checked").output;
-    let quarz_syntax::ast::ExprKind::Call(call) = &parsed.program.body.last().unwrap().kind else {
-        panic!("the last statement is the call");
+    use quarz_syntax::ast::{Arg, ExprKind};
+    let ExprKind::MethodDef(f) = &parsed.program.body.last().unwrap().kind else {
+        panic!("the last statement is `f`");
     };
-    for a in &call.args {
-        let quarz_syntax::ast::Arg::Positional(e) = a else {
-            panic!("the arguments are positional");
-        };
-        assert!(out.node_types.contains_key(&e.id), "{e:?}");
-    }
+    let ExprKind::Call(each) = &f.body.as_ref().unwrap()[0].kind else {
+        panic!("`f` calls `each`");
+    };
+    let ExprKind::Call(go) = &each.block.as_ref().unwrap().body[0].kind else {
+        panic!("the block calls `go`");
+    };
+    let Arg::Positional(x) = &go.args[1] else {
+        panic!("`[x]` is positional");
+    };
+    assert!(out.varied_types.contains(&x.id));
 }
 
 #[test]

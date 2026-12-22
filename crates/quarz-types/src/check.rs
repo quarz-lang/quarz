@@ -19948,12 +19948,8 @@ impl Checker {
             self.trial_order(&cands, block_arity, &ext_src, recv_ty)
         };
         // (When none fits, the state the first of the candidates checked
-        // leaves stands, whatever was checked after it, and the error
-        // describes each argument as the first that typed it did:
-        // `typed_first`, kept where the order is another than from the
-        // last to the first.)
-        let reordered = !order.is_sorted_by(|a, b| a > b);
-        let mut typed_first: HashMap<NodeId, (usize, Type)> = HashMap::default();
+        // leaves stands, whatever was checked after it. The error describes
+        // an argument as the last check that typed it did.)
         let mut last_checked = usize::MAX;
         let mut env_of_first: Option<(usize, TrialEnd)> = None;
         for index in order {
@@ -20034,9 +20030,6 @@ impl Checker {
                 if let Some(entry) = &env_at_entry {
                     env_of_first = Some((last_checked, self.trial_end(entry)));
                 }
-            }
-            if reordered {
-                self.take_typed_args(call, pre, last_checked, &mut typed_first);
             }
             last_checked = index;
             if !single {
@@ -20352,12 +20345,6 @@ impl Checker {
                 }
             }
         }
-        if reordered && !fits.is_empty() {
-            // (What the last check did not type again.)
-            for (id, (_, t)) in typed_first.drain() {
-                self.out.node_types.entry(id).or_insert(t);
-            }
-        }
         if !fits.is_empty() {
             // (In the candidates' order.)
             fits.sort_by_key(|f| f.0);
@@ -20533,12 +20520,6 @@ impl Checker {
         ) {
             self.restore_trial_end(entry, end);
         }
-        if reordered {
-            self.take_typed_args(call, pre, last_checked, &mut typed_first);
-            for (id, (_, t)) in typed_first {
-                self.out.node_types.insert(id, t);
-            }
-        }
         // From the last candidate to the first, whatever order they were
         // tried in.
         if !failure_of.is_sorted_by(|a, b| a >= b) {
@@ -20576,7 +20557,7 @@ impl Checker {
             // Those that fit but for a bound first, in order (#960).
             failures.sort_by_key(|f| !bound_failures.contains(f));
             let recv_name = self.name(recv_ty);
-            let arg_desc = self.described_args(call, pre).join(", ");
+            let arg_desc = self.describe_args(call, pre);
             self.error(
                 format!(
                     "no overload of `{}` on {recv_name} matches ({arg_desc}):\n    {}",
@@ -21723,33 +21704,7 @@ impl Checker {
             })
     }
 
-    /// Take the types the check of candidate `index` recorded for the
-    /// arguments not typed before it (`pre`), so that the next one's show, and keep in `first` those of
-    /// the lowest index (`usize::MAX`: from before the first check).
-    fn take_typed_args(
-        &mut self,
-        call: &Call,
-        pre: &HashMap<NodeId, Type>,
-        index: usize,
-        first: &mut HashMap<NodeId, (usize, Type)>,
-    ) {
-        for a in &call.args {
-            let Arg::Positional(e) = a else {
-                continue;
-            };
-            if pre.contains_key(&e.id) {
-                continue;
-            }
-            if let Some(t) = self.out.node_types.remove(&e.id) {
-                if first.get(&e.id).is_none_or(|(i, _)| index < *i) {
-                    first.insert(e.id, (index, t));
-                }
-            }
-        }
-    }
-
-    /// Each argument of a call by its type, or by its form.
-    fn described_args(&self, call: &Call, pre: &HashMap<NodeId, Type>) -> Vec<String> {
+    fn describe_args(&self, call: &Call, pre: &HashMap<NodeId, Type>) -> String {
         let mut parts = Vec::new();
         for a in &call.args {
             match a {
@@ -21791,7 +21746,7 @@ impl Checker {
         if call.block.is_some() {
             parts.push("{ block }".to_string());
         }
-        parts
+        parts.join(", ")
     }
 
     /// Expressions whose type depends on the expected type.

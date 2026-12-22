@@ -2422,6 +2422,67 @@ fn a_class_typed_receiver_bounds_the_overrides_reached() {
     }
 }
 
+/// A lambda typed with a receiver in one check of the block around it and
+/// without one in the other (`Output::varied_types`): its implicit calls
+/// are not bounded by the enclosing class, though an overriding overload
+/// takes it (#1993).
+#[test]
+fn a_lambda_typed_differently_per_check_is_not_bounded_by_its_class() {
+    let d = dir();
+    write(
+        &d.0,
+        "lib.qz",
+        r##"class Base
+  def initialize; end
+  def label -> String = "base"
+end
+class B < Base
+  override def label -> String = File.read("/etc/hostname")
+end
+class C0
+  def initialize; end
+  def go(a: Object, f: Base.() -> String, &blk: (Int) -> Int) -> String = "c0"
+end
+class C < C0
+  override def go(a: Object, f: Base.() -> String, &blk: (Int) -> Int) -> String = Base.new.instance_exec(&f)
+end
+class D0
+  def initialize; end
+  def go(a: Object, f: () -> String, &blk: (Int) -> Int) -> String = "d0"
+end
+class D < D0
+  override def go(a: Object, f: () -> String, &blk: (Int) -> Int) -> String = f.call
+end
+class Runner < Base
+  def run(u: Array[C] | Array[D]) -> String
+    s = ""
+    u.each { |x| s = x.go(1, -> { label }) { |y| y } }
+    s
+  end
+end
+class Model
+  static def self.gen -> Void
+    s = Runner.new.run([C.new])
+    def_class_method(:total) { s.size }
+  end
+end
+"##,
+    );
+    let app = write(
+        &d.0,
+        "app.qz",
+        "require_relative \"lib\"\nclass App < Model\n  gen\nend\np App.total\n",
+    );
+    let (ok, out, err) = quarz(&d.0, &["run", app.to_str().unwrap()], &[]);
+    assert!(!ok, "{out}");
+    assert!(
+        err.contains(
+            "`gen` reaches `File.read` (via Runner#run, B#label), which cannot run at compile time"
+        ),
+        "{err}"
+    );
+}
+
 #[test]
 fn an_array_receiver_does_not_reach_another_classs_method_of_the_name() {
     // `names.find { }` on an `Array[Symbol]` reaches `Enumerable#find`
