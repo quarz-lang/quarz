@@ -5917,7 +5917,17 @@ impl<B: Builder> Gen<'_, B> {
                     // `dst` holds the new object, counted: passed to
                     // `initialize` as `self` with a count of its own.
                     self.states[*dst as usize] = State::Unknown;
-                    self.field_defaults(*class, *dst, unwind);
+                    // A field default or `initialize` that raises leaves
+                    // through `failed`, which releases the object before
+                    // anything else of this function goes, as the
+                    // interpreter does when the constructor's activation
+                    // ends (#2029: the exit's mask was made before `dst`
+                    // held it, and no handler of this function need be
+                    // around to clear it).
+                    let failed = self.b.create_block();
+                    self.b.append_block_param(failed, Ty::I32);
+                    self.b.set_cold(failed);
+                    self.field_defaults(*class, *dst, failed);
                     if let Some((mid, callee, slots)) = target {
                         self.direct_call(
                             inst,
@@ -5929,11 +5939,19 @@ impl<B: Builder> Gen<'_, B> {
                             NO_DST,
                             block,
                             index,
-                            unwind,
+                            failed,
                             true,
                         );
                         self.drop_copied_moves(inst, *dst);
                     }
+                    let built = self.b.create_block();
+                    self.b.jump(built, &[]);
+                    self.b.switch_to_block(failed);
+                    let status = self.b.block_params(failed)[0];
+                    self.release(*dst);
+                    self.store_tag(*dst, TAG_NIL);
+                    self.b.jump(unwind, &[status]);
+                    self.b.switch_to_block(built);
                     return;
                 }
                 for (k, r) in args.iter().enumerate() {
