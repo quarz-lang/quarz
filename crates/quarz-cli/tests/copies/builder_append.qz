@@ -1,0 +1,16 @@
+# A value appended to an array builder is the builder's alone: taken
+# out again and updated, it is not copied (#2052).
+def run(n: Int) -> Int
+  acc = Array::Builder[Array[Int]].new
+  acc << [0]
+  i = 0
+  while i < n
+    x = acc.pop
+    if x
+      acc << x.push(i)
+    end
+    i += 1
+  end
+  acc[0].size
+end
+puts run(100)

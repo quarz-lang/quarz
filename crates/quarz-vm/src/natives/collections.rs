@@ -405,14 +405,7 @@ pub fn register(m: &mut super::Registry<NativeFn>) {
     });
     // Array::Builder
     native!(m, "Array::Builder.new", ab_new);
-    native!(m, "Array::Builder#<<", |i, r, a| {
-        ab(i, r)?.borrow_mut().push(a.arg(0).clone());
-        Ok(r.clone())
-    });
-    native!(m, "Array::Builder#push", |i, r, a| {
-        ab(i, r)?.borrow_mut().extend(a.pos.iter().cloned());
-        Ok(r.clone())
-    });
+    // (`Array::Builder#<<` and `#push`: `fast.rs`, with `ab_push`.)
     native!(m, "Array::Builder#pop", |i, r, _| {
         Ok(ab(i, r)?.borrow_mut().pop().unwrap_or(Value::Nil))
     });
@@ -1699,6 +1692,17 @@ pub(super) fn enum_extreme(interp: &Interp, recv: &Value, args: &Args, min: bool
 }
 
 // ----- Array::Builder -------------------------------------------------------------------
+
+/// `Array::Builder#<<` and `#push`: the generic form of their twin
+/// (`fast.rs`), which answers every call of a builder with one value;
+/// the others come here: `push` with no value or several, and a receiver
+/// of another kind, which raises.
+pub(super) fn ab_push(interp: &Interp, recv: &Value, args: Args) -> EvalResult {
+    ab(interp, recv)?
+        .borrow_mut()
+        .extend(args.pos.iter().cloned());
+    Ok(recv.clone())
+}
 
 fn ab_new(interp: &Interp, _: &Value, args: Args) -> EvalResult {
     let items = match args.pos.first() {

@@ -49,6 +49,22 @@ pub fn register(m: &mut impl super::Sink) {
     },
         generic: super::bytes::builder_push
     );
+    // ----- Array::Builder (#2052) -----
+    // One append: the value counted once into the builder, the builder
+    // itself answered. Without the twin each `b << x` of compiled code
+    // went through the generic call (an argument list made and dropped),
+    // several times the cost of the append.
+    // The one twin that keeps an argument: the interpreter releases the
+    // registers such a call read for the last time (`Interp::op_call`).
+    fast!(m, ["Array::Builder#<<", "Array::Builder#push"], |_, r, a| match (r, a) {
+        (Value::ArrayBuilder(out), [v]) => {
+            out.try_borrow_mut().ok()?.push((*v).clone());
+            Some(r.clone())
+        }
+        _ => None,
+    },
+        generic: super::collections::ab_push
+    );
     // By reference (#1215): compiled code calls the twin's entry
     // directly, the same lock and clone without the generic call's
     // argument list. An atom is not allowed at compile time

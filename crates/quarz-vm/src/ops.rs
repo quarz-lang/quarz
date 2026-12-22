@@ -223,8 +223,16 @@ impl Interp {
                         };
                         if let Some(v) = result {
                             self.check_native_result(mid, &v, recv_ref);
+                            let keeps = matches!(recv_ref, Value::ArrayBuilder(_));
                             regs[c.dst as usize] = v;
-                            if c.moved != 0 && crate::deinit::enabled() {
+                            // (The registers read for the last time
+                            // are released where a `deinitialize` could
+                            // see the delay, and after the one twin that
+                            // keeps an argument, an array builder's
+                            // append: a register still holding the value
+                            // would make it shared, copied at its next
+                            // in-place update, #2052.)
+                            if c.moved != 0 && (keeps | crate::deinit::enabled()) {
                                 self.release_moved(regs, &c);
                             }
                             return Ok(());
@@ -427,9 +435,10 @@ impl Interp {
         Ok(())
     }
 
-    /// After a call that read its operands in place: in a program with a
-    /// `deinitialize`, those it read for the last time (`moved`) are
-    /// released now, as when they move into a call, and finalized.
+    /// After a call that read its operands in place: those it read for the
+    /// last time (`moved`) are released now, as when they move into a
+    /// call, and finalized (after a twin's answer, only in a program with
+    /// a `deinitialize` or when the twin keeps one).
     #[cold]
     fn release_moved(&self, regs: &mut [Value], c: &CallOps<'_>) {
         let mut bits = c.moved & 0x7fff;

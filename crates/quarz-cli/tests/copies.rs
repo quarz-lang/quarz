@@ -107,6 +107,18 @@ fn keyword_arguments_past_the_16th_copy_on_the_vm() {
     assert_eq!(compiled(&path, COPIES), 0, "compiled");
 }
 
+/// #2052: a temporary appended to an array builder by its by-reference
+/// twin leaves its register, so the builder's element is not shared and
+/// its next update is in place. Compiled code leaves it there, as it does
+/// after any native call in a program without a `deinitialize`: one copy
+/// a round but the first (#2053).
+#[test]
+fn a_value_appended_to_a_builder_is_not_shared_on_the_vm() {
+    let path = program("builder_append.qz");
+    assert_eq!(on_vm(&path, COPIES), 0, "on the VM");
+    assert_eq!(compiled(&path, COPIES), 99, "compiled");
+}
+
 /// The count itself: each update of a collection still referred to
 /// elsewhere copies it once.
 #[test]
