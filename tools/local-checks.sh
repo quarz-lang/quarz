@@ -20,12 +20,16 @@
 # The whole of `--test build` and `--test std` never runs here, for any
 # change: they are CI's (each takes 8 to 17 minutes on a developer's
 # machine). One named test of them does, with --extra, to reproduce a CI
-# failure; a standard module's own tests run through `quarz test`.
+# failure, but not the ones that go through every fixture, example or
+# standard test: run the failing program itself with `quarz build` or
+# `quarz test`. A standard module's own tests and examples run through
+# `quarz test`.
 #
 # A changed file no row covers is an error: add its row. Each step runs
 # under `timeout` (LOCAL_CHECKS_TIMEOUT seconds, default 1200) and writes
 # its output to target/local-checks/; a failed step does not stop the
-# others, but for `cargo build`. CPUs: run the script itself under
+# others, but for `cargo build`. It checks the checkout it is called in
+# and uses CARGO_TARGET_DIR. CPUs: run the script itself under
 # `taskset`/`nice`. Exits 1 when a step failed, 2 on an error (a usage
 # error, a file with no row, no binary of main's).
 
@@ -38,7 +42,7 @@ fail() {
 
 list=false
 range=
-main_quarz=target/debug/quarz-main
+main_quarz=
 extras=()
 while [ $# -gt 0 ]; do
   case $1 in
@@ -48,7 +52,10 @@ while [ $# -gt 0 ]; do
       case $1 in
         --main-quarz) main_quarz=$(realpath -m -- "$2") ;;
         --extra) extras+=("$2") ;;
-        --diff) range=$2 ;;
+        --diff)
+          [ -n "$2" ] || fail "--diff needs a range"
+          range=$2
+          ;;
       esac
       shift
       ;;
@@ -62,20 +69,31 @@ while [ $# -gt 0 ]; do
 done
 [ -z "$range" ] || $list || fail "--diff goes with --list"
 
-cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
+top=$(git rev-parse --show-toplevel) || fail "not in a git checkout"
+cd "$top"
+[ -d crates/quarz-cli ] || fail "$top is not a checkout of quarz"
+target=${CARGO_TARGET_DIR:-target}
+main_quarz=${main_quarz:-$target/debug/quarz-main}
 
 # --- the changed files ----------------------------------------------------
 
 # (Both paths of a renamed file; a deleted one too.)
 if [ -n "$range" ]; then
-  files=$(git diff --name-only --no-renames "$range")
-  diff_of() { git diff --no-renames "$range" -- "$@"; }
+  files=$(git -c core.quotePath=off diff --name-only --no-renames "$range") || fail "no such range: $range"
+  diff_of() { git diff --no-renames "$range" -- "$1"; }
 else
   base=$(git merge-base origin/main HEAD) || fail "no origin/main"
-  tracked=$(git diff --name-only --no-renames "$base")
-  untracked=$(git ls-files --others --exclude-standard)
+  tracked=$(git -c core.quotePath=off diff --name-only --no-renames "$base")
+  untracked=$(git -c core.quotePath=off ls-files --others --exclude-standard)
   files=$(printf '%s\n%s\n' "$tracked" "$untracked" | sed '/^$/d' | sort -u)
-  diff_of() { git diff --no-renames "$base" -- "$@"; }
+  # (An untracked file is all new.)
+  diff_of() {
+    if git ls-files --error-unmatch -- "$1" > /dev/null 2>&1 || [ ! -e "$1" ]; then
+      git diff --no-renames "$base" -- "$1"
+    else
+      sed 's/^/+/' -- "$1"
+    fi
+  }
 fi
 
 # --- the table ------------------------------------------------------------
@@ -107,7 +125,8 @@ module_tests() {
     add qz "$t" "$f"
     found=true
   done
-  $found || fail "no test in std/test/ for the module of $f: add its row"
+  # (A module deleted with its tests has none.)
+  $found || [ ! -e "$f" ] || fail "no test in std/test/ for the module of $f: add its row"
 }
 
 code=false     # any file cargo builds or the binary includes
@@ -116,8 +135,9 @@ unknown=()
 row() {
   f=$1
   case $f in
-    # Text, and files no Rust test reads.
+    # Text, and files no Rust test reads (but one).
     crates/*/tests/*.md | std/*.md | examples/*.md) code=true ;;&
+    formal/quarz-core/known/init_nothing_paths.qz) by_ci+=("$f"); return ;;
     docs/* | .claude/* | formal/* | bench/* | LICENSE* | .gitignore | .gitattributes) return ;;
     crates/CLAUDE.md | crates/*/README.md | [!/]*.md)
       case $f in crates/*/tests/* | std/* | examples/*) ;; *) return ;; esac ;;&
@@ -125,8 +145,15 @@ row() {
   esac
   code=true
   case $f in
+    # What only wasm builds and runs.
+    crates/quarz-vm/src/natives/js.rs | crates/quarz-vm/src/natives/wasm/* | crates/quarz-vm/src/wasm_sp.s | crates/quarz-vm/src/native_bt_wasm.rs | crates/quarz-vm-jspi/* | crates/quarz-wasm-harness/* | crates/quarz-aot/src/glue.mjs | crates/quarz-cli/tests/wasm/* | crates/quarz-cli/tests/wasm_cog/* | std/js.qz)
+      by_ci+=("$f (wasm)") ;;
     # The checker, and the parser before it: a program newly refused or
-    # accepted shows in check-diff.
+    # accepted shows in check-diff. (Not for a change of their tests.)
+    crates/quarz-types/tests/* | crates/quarz-types/src/check/*_tests.rs) crate quarz-types ;;
+    crates/quarz-syntax/src/parser_tests.rs) crate quarz-syntax ;;
+    crates/quarz-types/src/witness_net.rs)
+      crate quarz-types; cli witness_net diagnostics; add check-diff - "$f" ;;
     crates/quarz-types/*)
       crate quarz-types; cli diagnostics; add check-diff - "$f" ;;
     crates/quarz-syntax/src/doc.rs) crate quarz-syntax; cli doc ;;
@@ -134,7 +161,8 @@ row() {
       crate quarz-syntax; cli grammar diagnostics; add check-diff - "$f" ;;
     # The lowering and the IR passes.
     crates/quarz-lower/src/seed.rs)
-      crate quarz-lower; cli verify copies; add cli std:a_set "$f" ;;
+      crate quarz-lower; cli verify copies; add std-set - "$f" ;;
+    crates/quarz-lower/src/func/quote.rs) crate quarz-lower; cli verify copies quoted ;;
     crates/quarz-lower/*) crate quarz-lower; cli verify copies ;;
     crates/quarz-ir/*) crate quarz-ir; cli verify copies ;;
     # The generator of compiled code (`copies` compiles its programs).
@@ -143,7 +171,7 @@ row() {
     # module, and the rest.
     crates/quarz-vm/src/sched.rs | crates/quarz-vm/src/coro.rs | crates/quarz-vm/src/task_local.rs | crates/quarz-vm/src/transfer.rs | crates/quarz-vm/src/epoll.rs | crates/quarz-vm/src/natives/concurrency.rs)
       crate quarz-vm; cli threads builtins ;;
-    crates/quarz-vm/src/natives/process.rs) crate quarz-vm; cli process ;;
+    crates/quarz-vm/src/natives/process.rs | crates/quarz-vm/src/natives/signal.rs) crate quarz-vm; cli process ;;
     crates/quarz-vm/src/natives/tls*.rs) crate quarz-vm; cli tls; module_tests tls ;;
     crates/quarz-vm/src/natives/crypto.rs) crate quarz-vm; module_tests crypto ;;
     crates/quarz-vm/src/natives/digest.rs) crate quarz-vm; module_tests digest ;;
@@ -151,13 +179,14 @@ row() {
     crates/quarz-vm/src/natives/time.rs) crate quarz-vm; module_tests time ;;
     crates/quarz-vm/src/natives/net.rs) crate quarz-vm; module_tests socket ;;
     crates/quarz-vm/src/natives/io.rs) crate quarz-vm; module_tests io ;;
-    crates/quarz-vm/src/natives/js.rs | crates/quarz-vm/src/natives/wasm/* | crates/quarz-vm/src/wasm_sp.s | crates/quarz-vm/src/native_bt_wasm.rs | crates/quarz-vm-jspi/* | crates/quarz-wasm-harness/* | crates/quarz-aot/src/glue.mjs)
-      by_ci+=("$f (wasm)") ;;
     crates/quarz-vm/src/natives/bytes*.rs) crate quarz-vm; cli builtins; module_tests bytes ;;
     crates/quarz-vm/src/natives/string.rs | crates/quarz-vm/src/natives/text.rs) crate quarz-vm; cli builtins; module_tests string ;;
+    crates/quarz-vm/src/natives/collections.rs | crates/quarz-vm/src/natives/enumerable.rs) crate quarz-vm; cli builtins copies; module_tests collection ;;
+    crates/quarz-vm/src/natives/numeric.rs | crates/quarz-vm/src/natives/math.rs) crate quarz-vm; cli builtins; module_tests numeric ;;
     crates/quarz-vm/src/native_ext.rs | crates/quarz-vm/src/ffi*.rs) crate quarz-vm; cli native ;;
     crates/quarz-vm/*) crate quarz-vm; cli builtins copies ;;
-    crates/quarz-ext/* | crates/quarz-ext-macros/*) cli native ;;
+    crates/quarz-ext/*) crate quarz-ext; cli native ;;
+    crates/quarz-ext-macros/*) cli native ;;
     crates/quarz-cog/*) crate quarz-cog; cli cogs ;;
     # The command.
     crates/quarz-cli/src/repl.rs | crates/quarz-cli/src/session.rs | crates/quarz-cli/src/highlight.rs | crates/quarz-cli/src/complete.rs) cli repl ;;
@@ -167,16 +196,16 @@ row() {
     crates/quarz-cli/src/native.rs) cli native ;;
     crates/quarz-cli/src/tree.rs) cli tree ;;
     crates/quarz-cli/src/static_run.rs | crates/quarz-cli/src/expand.rs) cli static static_expr generate ;;
-    crates/quarz-cli/src/std_set.rs) add cli std:a_set "$f" ;;
+    crates/quarz-cli/src/std_set.rs) add std-set - "$f" ;;
     crates/quarz-cli/src/*) cli run ;;
     # The tests themselves.
     crates/quarz-cli/tests/build.rs | crates/quarz-cli/tests/std.rs) by_ci+=("$f") ;;
     crates/quarz-cli/tests/common/*) cli builtins diagnostics verify ;;
+    crates/quarz-cli/tests/fixtures/tls/*) cli tls; add qz std/test/http_client_test.qz "$f" ;;
     crates/quarz-cli/tests/fixtures/*) cli builtins ;;
     crates/quarz-cli/tests/doc_cmd/*) cli doc ;;
     crates/quarz-cli/tests/test_cmd/*) cli testing ;;
     crates/quarz-cli/tests/http/*) cli http_client ;;
-    crates/quarz-cli/tests/wasm/* | crates/quarz-cli/tests/wasm_cog/*) by_ci+=("$f (wasm)") ;;
     crates/quarz-cli/tests/*)
       local b=${f#crates/quarz-cli/tests/}
       b=${b%%/*}
@@ -187,15 +216,22 @@ row() {
         unknown+=("$f")
       fi ;;
     # The standard library and its tests.
-    std/prelude.qz) add crate-test "quarz-types std_words" "$f"; cli builtins ;;
+    std/prelude.qz)
+      add crate-test "quarz-types std_words" "$f"
+      cli builtins
+      add examples prelude "$f"
+      module_tests collection; module_tests string; module_tests numeric ;;
+    std/test/fixtures/crypto/*) module_tests crypto ;;
     std/test/fixtures/*) by_ci+=("$f") ;;
     std/test/*_test.qz) if [ -e "$f" ]; then add qz "$f" "$f"; fi ;;
-    std/js.qz) by_ci+=("$f (wasm)") ;;
     std/test.qz) cli testing ;;
     std/*.qz)
       add crate-test "quarz-types std_words" "$f"
       local m=${f#std/}
-      module_tests "${m%.qz}" ;;
+      m=${m%.qz}
+      module_tests "$m"
+      if [ -e "$f" ]; then add examples "$m" "$f"; fi
+      case $m in tls) cli tls ;; http) cli http_client ;; esac ;;
     examples/*) cli examples ;;
     editors/*) cli grammar ;;
     # Cargo's files: the build and the lints.
@@ -207,7 +243,9 @@ row() {
   case $f in
     std/test/*) ;;
     std/*.qz)
-      if diff_of "$f" | grep -qE '^[+-][[:space:]]*(#|(native |abstract |override |private |protected |static |public )*def )'; then
+      # (Read whole: under pipefail, `grep -q` ending first would make
+      # `git diff` fail.)
+      if diff_of "$f" | grep -E '^[+-][[:space:]]*(#|(native |abstract |override |private |protected |static |public )*def )' > /dev/null; then
         add cli doc "a signature or comment of $f"
       fi ;;
   esac
@@ -227,27 +265,34 @@ if [ ${#unknown[@]} -gt 0 ]; then
   fail "add the row in tools/local-checks.sh"
 fi
 
+extra_notes=()
 for x in ${extras[@]+"${extras[@]}"}; do
   what=${x%%=*}
   reason=${x#*=}
   { [ "$what" != "$x" ] && [ -n "$what" ] && [ -n "$reason" ]; } || fail "--extra needs WHAT=REASON: $x"
   case $what in
     build | std) fail "the whole of --test $what is CI's: name one test, --extra '$what:TEST=REASON'" ;;
-    build: | std:) fail "--extra $what names no test" ;;
+    build:examples_compile_and_match_the_vm | build:builtins_match_the_vm | build:top_level_fixtures_match_the_vm | std:on_the_vm | std:compiled | std:in_parallel | std:the_standard_librarys_examples_and_links)
+      fail "${what#*:} goes through every program of its kind: run the one that failed, with \`quarz build\` or \`quarz test\` (--release for compiled)" ;;
     "-p quarz-cli") fail "-p quarz-cli runs every binary: name one" ;;
     "-p "*)
       [ -d "crates/${what#-p }" ] || fail "no crate ${what#-p }"
       add crate "${what#-p }" "extra: $reason" ;;
     *)
       [ -e "crates/quarz-cli/tests/${what%%:*}.rs" ] || fail "no test binary ${what%%:*} in quarz-cli"
+      if [[ $what == *:* ]] && ! grep -A3 '^#\[test\]' "crates/quarz-cli/tests/${what%%:*}.rs" | grep -E "fn ${what#*:}\(" > /dev/null; then
+        fail "no test ${what#*:} in crates/quarz-cli/tests/${what%%:*}.rs"
+      fi
       add cli "$what" "extra: $reason" ;;
   esac
+  extra_notes+=("$what: $reason")
   code=true
 done
 
 # --- the list ---------------------------------------------------------------
 
 if ! $code; then
+  # (The text of the skill and of CLAUDE.md included.)
   echo "No file the build or a local test reads changed: nothing runs locally."
   if [ ${#by_ci[@]} -gt 0 ]; then printf 'by CI: %s\n' "${by_ci[@]}"; fi
   echo "local: none; the rest by CI run <N>"
@@ -262,13 +307,19 @@ command_of() {
       label="${what%%:*}"
       cmd=(cargo test -p quarz-cli --test "${what%%:*}")
       if [ "$what" != "${what#*:}" ]; then
-        cmd+=("${what#*:}")
+        cmd+=(-- --exact "${what#*:}")
         label+=" (${what#*:})"
       fi ;;
     crate) label=$what; cmd=(cargo test -p "$what") ;;
     crate-test) label=${what#* }; cmd=(cargo test -p "${what% *}" --test "${what#* }") ;;
-    qz) label=$(basename "$what" .qz); cmd=(target/debug/quarz test "$what") ;;
-    check-diff) label=check-diff; cmd=(tools/check-diff.sh "$main_quarz" target/debug/quarz) ;;
+    std-set)
+      # (The tests of the sets std_set.rs keeps, by their names.)
+      label="std (the sets' tests)"
+      mapfile -t names < <(grep -A3 '^#\[test\]' crates/quarz-cli/tests/std.rs | sed -nE 's/^fn ([a-z_]*_sets?_[a-z_]*)\(.*/\1/p')
+      cmd=(cargo test -p quarz-cli --test std -- --exact "${names[@]}") ;;
+    qz) label=$(basename "$what" .qz); cmd=("$target/debug/quarz" test "$what") ;;
+    examples) label="examples of $what"; cmd=("$target/debug/quarz" test "--std=$what") ;;
+    check-diff) label=check-diff; cmd=(tools/check-diff.sh "$main_quarz" "$target/debug/quarz") ;;
     no-features) label="$what without features"; cmd=(cargo check -p "$what" --no-default-features) ;;
   esac
 }
@@ -278,13 +329,18 @@ echo "Local checks of $(printf '%s\n' "$files" | grep -c .) changed files:"
 echo "  cargo build, clippy, rustfmt, the MSRV check ($msrv): every change"
 for c in ${checks[@]+"${checks[@]}"}; do
   command_of "$c"
-  # (The first two files that ask for it.)
+  # (The first two files that ask for it, and an extra's reason.)
   reason=${why[$c]}
+  given=
+  if [[ $reason == *"; extra: "* ]]; then
+    given="; extra: ${reason##*; extra: }"
+    reason=${reason%%; extra: *}
+  fi
   n=$(awk -F'; ' '{print NF}' <<< "$reason")
   if [ "$n" -gt 2 ]; then
     reason="$(awk -F'; ' '{print $1 "; " $2}' <<< "$reason"); and $((n - 2)) more"
   fi
-  echo "  $label: $reason"
+  echo "  $label: $reason$given"
 done
 if [ ${#by_ci[@]} -gt 0 ]; then
   echo "  by CI only: ${by_ci[*]}"
@@ -298,18 +354,27 @@ if [ -n "${why[check-diff -]:-}" ] && [ ! -x "$main_quarz" ]; then
   fail "the checker changed and there is no $main_quarz: build main's quarz in a worktree with its own CARGO_TARGET_DIR and give it with --main-quarz (tools/check-diff.sh)"
 fi
 
-out=target/local-checks
+out=$target/local-checks
 rm -rf "$out"
 mkdir -p "$out"
 limit=${LOCAL_CHECKS_TIMEOUT:-1200}
+# The environment `cargo test` gives its programs (.cargo/config.toml),
+# for the steps that run `quarz` itself.
+mapfile -t test_env < <(sed -nE 's/^(QUARZ_[A-Z_]*) = "(.*)"$/\1=\2/p' .cargo/config.toml)
+test_env+=("QUARZ_CACHE_DIR=$PWD/target/quarz-cache")
 failed=()
 passed=()
 step() { # LABEL COMMAND...
   local name=$1 log status=0 start=$SECONDS
   shift
   log="$out/$(tr -c 'A-Za-z0-9_\n-' _ <<< "$name").log"
-  timeout "$limit" "$@" > "$log" 2>&1 || status=$?
-  if [ $status -eq 0 ]; then
+  timeout -k 10 "$limit" "$@" > "$log" 2>&1 || status=$?
+  if [ "$name" = check-diff ] && [ $status -eq 1 ]; then
+    # (Verdicts differ, which a change of the checker may intend.)
+    passed+=("check-diff (with differences)")
+    echo "ran     check-diff: verdicts differ: list them in the pull request ($log)"
+    tail -1 "$log" | sed 's/^/        /'
+  elif [ $status -eq 0 ]; then
     passed+=("$name")
     echo "ok      $name ($((SECONDS - start)) s)"
   else
@@ -331,10 +396,9 @@ fi
 step clippy cargo clippy --all-targets -- -D warnings
 for c in ${checks[@]+"${checks[@]}"}; do
   command_of "$c"
-  if [ "${c%% *}" = qz ]; then
-    # (As cargo test has them: .cargo/config.toml.)
-    step "$label" env QUARZ_THREADS=1 QUARZ_VERIFY=moves "${cmd[@]}"
-    step "$label compiled" env QUARZ_THREADS=1 QUARZ_AOT_OPT=0 "${cmd[@]:0:2}" --release "${cmd[@]:2}"
+  if [ "${c%% *}" = qz ] || [ "${c%% *}" = examples ]; then
+    step "$label" env "${test_env[@]}" "${cmd[@]}"
+    step "$label compiled" env "${test_env[@]}" "${cmd[@]:0:2}" --release "${cmd[@]:2}"
   else
     step "$label" "${cmd[@]}"
   fi
@@ -348,6 +412,9 @@ if [ ${#failed[@]} -gt 0 ]; then
 fi
 # (The build is every other step's; the head's newest CI run, if there is
 # one.)
-run=$(gh run list --commit "$(git rev-parse HEAD)" --limit 1 --json databaseId -q '.[0].databaseId' 2> /dev/null || true)
+run=$(gh run list --workflow ci.yml --commit "$(git rev-parse HEAD)" --limit 1 --json databaseId -q '.[0].databaseId' 2> /dev/null || true)
 if [ -n "$(git status --porcelain)" ]; then run=; fi
+if [ ${#extra_notes[@]} -gt 0 ]; then
+  printf 'extra: %s\n' "${extra_notes[@]}"
+fi
 echo "local: $(printf '%s\n' "${passed[@]}" | grep -vx build | paste -sd, | sed 's/,/, /g'); the rest by CI run ${run:-<N>}"

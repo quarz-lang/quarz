@@ -22,8 +22,10 @@ add to its list from memory.
   for any change (decided 2026-12-22, the maintainer): they are CI's,
   whose jobs run side by side. Neither does the full `cargo test`.
 - **To reproduce a CI failure**, run the one test that failed:
-  `cargo test -p quarz-cli --test build NAME`, with `QUARZ_AOT_OPT=2`
-  when it is one of compiled code.
+  `cargo test -p quarz-cli --test build -- --exact NAME`. Where that test
+  goes through every fixture, example or std test, run the program that
+  failed (`quarz build FILE`, `quarz test [--release] FILE`). Compiled
+  code: with `QUARZ_AOT_OPT=2`, as CI has it.
 - **A check the table does not give** needs a reason, which the result
   shows: `--extra 'repl=the session keeps the new table'`. A file no row
   covers is an error: add its row, in the same pull request.
@@ -32,7 +34,8 @@ add to its list from memory.
   binaries whose files quote it with `--extra`. The script cannot see
   this.
 - **A checker change** needs main's binary for `tools/check-diff.sh`
-  (section 4): `--main-quarz PATH`.
+  (section 4): `--main-quarz PATH`. Run it once for each head that
+  changes behaviour; the differences it prints go in the pull request.
 - **Push the draft first**, so that CI runs beside the local checks.
 - The pull request quotes the script's last line, `local: <the checks>;
   the rest by CI run <N>`, never "the full gate".
@@ -131,8 +134,8 @@ request updating it, opened beside this one.
   compiled programs, 0 to 3; the default is 2), a local run
   before a pull request goes ready included. CI runs with 2, and a
   compiled-code bug that shows only under optimization is CI's to find:
-  run the failing binary with `QUARZ_AOT_OPT=2` (`cargo test --test
-  build` or `--test std`) locally only when debugging such a CI failure.
+  run the one failing test or program with `QUARZ_AOT_OPT=2` locally
+  only when debugging such a CI failure.
 - The checker keeps each file's results between runs (docs/05 §2) under
   `QUARZ_CACHE_DIR`, which `.cargo/config.toml` points at
   `target/quarz-cache` for `cargo test`; `QUARZ_NO_CACHE=1` turns it
