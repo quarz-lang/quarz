@@ -20323,7 +20323,11 @@ impl Checker {
                         // (A literal block: the task block's rule; a
                         // procedure passed with `&f` whose result is decided:
                         // the procedure rule's. Undecided, the bound decides.)
-                        let task_result = (call.block.is_some() || !self.resolve(&rt).has_vars())
+                        // (A type argument written at the call is not the
+                        // procedure's result, which may be undecided or
+                        // narrower: the bound decides it too, #2019.)
+                        let task_result = (call.block.is_some()
+                            || call.type_args.is_empty() && !self.resolve(&rt).has_vars())
                             && Self::runs_block_in_task(&self.world, &m)
                             && matches!(&m.block, Some((_, Type::Proc(_, _, r, _, _)))
                                 if matches!(&**r, Type::Param(p) if *p == tp.id));
@@ -23728,7 +23732,14 @@ impl Checker {
                                             e.span,
                                         );
                                     }
-                                } else if pret != Type::Void && !self.world.is_shareable(&pret) {
+                                } else if pret != Type::Void
+                                    && !self.world.is_shareable(&pret)
+                                    // (With the result's type written at
+                                    // the call, the bound is asked of it,
+                                    // and the procedure's result fits it:
+                                    // one error, the bound's, #2019.)
+                                    && !(bounded && !call.type_args.is_empty())
+                                {
                                     self.refuse_table(
                                         e.id,
                                         format!(
