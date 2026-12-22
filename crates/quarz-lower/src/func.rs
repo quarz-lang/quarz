@@ -4158,6 +4158,15 @@ impl<'a> FnBuilder<'a> {
     /// in this function, `self` being the receiver's register (its class
     /// known from the receiver's static type), `break`/`next` jumping to
     /// the join with the call's value.
+    ///
+    /// A receiver whose release may be observed (the checker's answer,
+    /// `RECEIVER_SLOT`) belongs to the pass, as it would to the block's
+    /// activation (docs/03 §4, #1978): a variable of the pass holds it,
+    /// released after the block's own and its parameters at every end of
+    /// the pass. Not `self`, which the method holds throughout. A variable
+    /// is held too, as the block may assign it. A receiver the checker
+    /// does not mark (an array of integers, say) is not held: holding it
+    /// would make the block's in-place update of it a copy.
     fn inline_exec(&mut self, e: &'a Expr, call: &'a ast::Call) -> Reg {
         let call_from = self.func.nregs;
         let block = call.block.as_ref().unwrap();
@@ -4197,7 +4206,14 @@ impl<'a> FnBuilder<'a> {
             from: clear_from,
             to: clear_from,
         });
-        let saved_override = self.self_override.replace(recv);
+        let held = (call.recv.as_ref())
+            .is_some_and(|r| {
+                r.kind != ast::ExprKind::SelfRef
+                    && (self.out.lexical_slots)
+                        .contains(&(SelfOwner::Block(e.id), quarz_types::check::RECEIVER_SLOT))
+            })
+            .then(|| self.reg());
+        let saved_override = self.self_override.replace(held.unwrap_or(recv));
         let saved_class = self.class_id;
         self.class_id = recv_class;
         let regions = self.handlers.len();
@@ -4230,7 +4246,15 @@ impl<'a> FnBuilder<'a> {
                 src,
             );
         }
+        if let Some(held) = held {
+            self.emit(Inst::Move {
+                dst: held,
+                src: recv,
+            });
+        }
         let l = self.inline.last_mut().expect("the inline level");
+        // (With the parameters, after them: the last to go.)
+        l.lexical.extend(held);
         l.nparams = l.lexical.len();
         self.store_self_slot(SelfOwner::Block(e.id));
         self.loops.push(LoopCtx {

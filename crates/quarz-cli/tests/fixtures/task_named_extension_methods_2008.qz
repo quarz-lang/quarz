@@ -1,0 +1,56 @@
+# #2008: a `spawn` or `blocking` that an extension of `Task` or
+# `Task::Scope` defines runs its block itself, in the caller's task: the
+# block may capture and return what is not Shareable, given as `&f` or
+# written at the call. (The native methods of those names run theirs in a
+# task, and refuse such a block.)
+class Box
+  var @n: Int = 0
+  def initialize; end
+  def bump -> Int
+    @n += 1
+  end
+  def n -> Int = @n
+end
+extension Task::Scope
+  def spawn(x: Int, &b: () -> Box) -> Int = b.call.bump + x
+end
+extension Task[T]
+  def self.spawn(x: Int, &b: () -> Box) -> Int = b.call.bump + x
+  def self.blocking(x: Int, &b: () -> Box) -> Int = b.call.bump + x
+end
+bx = Box.new
+f = -> { bx }
+Task.scope do |s|
+  puts s.spawn(10, &f)
+  puts s.spawn(10) { bx }
+  # (The native one, beside them.)
+  t = s.spawn { 5 }
+  puts t.await
+end
+puts Task.spawn(20, &f)
+puts Task.spawn(20) { bx }
+puts Task.blocking(30, &f)
+puts Task.blocking(30) { bx }
+puts Task.spawn { 6 }.await
+puts Task.blocking { 7 }
+# One object all along: its count is the six calls'.
+puts bx.n
+
+# A block parameter such a method declares `shareable` makes the block
+# given for it a shareable procedure, which copies what it captures where
+# it is made: `n` as it was then, also when a task runs it later. (Checked
+# as a task's block, it was not made one, and read `n` where it stood.)
+class Keep
+  def initialize; end
+end
+extension Task::Scope
+  def spawn(k: Keep, &b: shareable () -> Int) -> shareable () -> Int = b
+end
+n = 41
+Task.scope do |s|
+  g = s.spawn(Keep.new) { n }
+  n = 100
+  puts g.call
+  t = s.spawn(&g)
+  puts t.await
+end

@@ -383,7 +383,8 @@ pub struct Output {
     pub drain_sites: rustc_hash::FxHashMap<NodeId, DrainSite>,
     /// The variables (frame, slot) whose release may be observed
     /// (`World::release_observable`): they live to the end of their
-    /// scope, not their last use.
+    /// scope, not their last use. For a block with a receiver, slot
+    /// `RECEIVER_SLOT` says so of the receiver it runs on.
     pub lexical_slots: rustc_hash::FxHashSet<(SelfOwner, u32)>,
     /// Statements whose value is not used and may be released observably
     /// (`Res.new(..)` on its own): released at the end of the statement.
@@ -466,6 +467,10 @@ pub enum SelfOwner {
     /// A constant or field initializer.
     Init,
 }
+
+/// In `Output::lexical_slots`, the slot that stands for the receiver of a
+/// block with one (no frame has so many variables).
+pub const RECEIVER_SLOT: u32 = u32::MAX;
 
 /// How a class-object receiver is read for #1957's rule
 /// (`Checker::variant_receiver`).
@@ -7467,8 +7472,11 @@ impl Checker {
         Some((text, self.symbol_spans.get(id).copied()))
     }
 
-    /// #1344's refusal of a class-tested table: reported once the call's
-    /// check is kept, as `ambiguous_call`'s, never inside an overload search.
+    /// A refusal recorded with the check of node `id` (#1344's of a
+    /// class-tested table, #1955's of a member, #2008's of a procedure
+    /// given to a task): reported once the call's check is kept, as
+    /// `ambiguous_call`'s, never inside an overload search, where it would
+    /// make the method given the enclosing block fail to match.
     fn refuse_table(&mut self, id: NodeId, text: String, span: Span) {
         let d = Diagnostic::error(text, span);
         self.ambiguous
@@ -9950,10 +9958,17 @@ impl Checker {
     /// what `leave_late_closure` restores.
     /// Whether `m` runs its block in a task (`Task.spawn`, `Task::Scope#spawn`,
     /// `Task.blocking`): the block is checked as a task's.
+    ///
+    /// The natives only (#2008): the name and the owner are also those of
+    /// a `spawn` or `blocking` an extension of `Task` or `Task::Scope`
+    /// defines, which runs its block itself. Where such a method passes
+    /// the block on to the native one, that call is checked.
     fn runs_block_in_task(world: &World, m: &MethodInfo) -> bool {
-        (m.name == "spawn" && (m.owner == world.builtin.task || m.owner == world.builtin.scope))
-            || ((m.name == "blocking" || m.name == "__spawn_service")
-                && m.owner == world.builtin.task)
+        m.is_native
+            && ((m.name == "spawn"
+                && (m.owner == world.builtin.task || m.owner == world.builtin.scope))
+                || ((m.name == "blocking" || m.name == "__spawn_service")
+                    && m.owner == world.builtin.task))
     }
 
     /// Whether the code being checked is in a closure that may run later
@@ -23418,20 +23433,22 @@ impl Checker {
                                 && matches!(self.resolve(&block_ty), Type::Proc(_, _, _, true, _))
                                 && self.coerce(&as_shareable, &block_ty)
                             {
-                                if report {
-                                    let wanted = self.name(&self.resolve(&as_shareable));
-                                    let callee = if m.owner == self.world.builtin.task {
-                                        format!("Task.{}", m.name)
-                                    } else {
-                                        format!("{}#{}", self.world.class(m.owner).name, m.name)
-                                    };
-                                    self.error(
-                                        format!(
-                                            "`{callee}` runs the block in a task: pass a `{wanted}`, whose captures are Shareable (declare it: `f: {wanted} = -> {{ ... }}`)"
-                                        ),
-                                        e.span,
-                                    );
-                                }
+                                // (Refused with the candidate's check,
+                                // however it was made, #2008: a candidate
+                                // kept from a search is not checked again.)
+                                let wanted = self.name(&self.resolve(&as_shareable));
+                                let callee = if m.owner == self.world.builtin.task {
+                                    format!("Task.{}", m.name)
+                                } else {
+                                    format!("{}#{}", self.world.class(m.owner).name, m.name)
+                                };
+                                self.refuse_table(
+                                    e.id,
+                                    format!(
+                                        "`{callee}` runs the block in a task: pass a `{wanted}`, whose captures are Shareable (declare it: `f: {wanted} = -> {{ ... }}`)"
+                                    ),
+                                    e.span,
+                                );
                                 self.out.block_pass.insert(expr.id, BlockPass::Proc);
                                 return Ok(ret);
                             }
@@ -23448,15 +23465,17 @@ impl Checker {
                             return Err(msg);
                         }
                         // Its result passes to the task that awaits it, as
-                        // a task block's does: Shareable.
-                        if Self::runs_block_in_task(&self.world, m) && report {
+                        // a task block's does: Shareable. (Refused with
+                        // the candidate's check, as above, #2008.)
+                        if Self::runs_block_in_task(&self.world, m) {
                             if let Type::Proc(_, _, pret, _, _) = self.resolve(&t) {
                                 let pret = self.resolve(&pret);
                                 if !pret.has_vars()
                                     && pret != Type::Void
                                     && !self.world.is_shareable(&pret)
                                 {
-                                    self.error(
+                                    self.refuse_table(
+                                        e.id,
                                         format!(
                                             "a procedure run in a task returns the non-shareable type {}, but its value passes to the task that awaits it",
                                             self.world.type_name(&pret)
@@ -24464,6 +24483,12 @@ impl Checker {
         let frame = self.env.frames.pop().unwrap();
         self.env.in_rescue = saved_rescue;
         self.note_frame_vars(&frame);
+        // (The receiver the block runs on, as a variable of its frame: a
+        // block lowered in place holds it to its end, #1978.)
+        if let (Some(r), SelfOwner::Block(_)) = (recv, frame.owner) {
+            self.frame_vars
+                .push((frame.owner, RECEIVER_SLOT, (**r).clone()));
+        }
         let breaks = self.env.blocks.pop().unwrap().breaks;
         if let Some((first, rest)) = breaks.split_first() {
             let t = rest.iter().fold(first.clone(), |a, b| self.join(&a, b));
