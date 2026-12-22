@@ -45,15 +45,14 @@ for a skill to be loaded; they do not replace one.
 
 What holds whatever the activity:
 
-- `cargo build` before `cargo test` (the AOT tests link
-  `target/debug/libquarz_vm.a`), then clippy
-  (`--all-targets -- -D warnings`), rustfmt (`--all -- --check`) and the
-  MSRV check. The full `cargo test` is CI's, which must be green before a
-  pull request leaves draft; what a change runs locally depends on its
-  case (`local-checks`: one std module's own tests; the checker's
-  binaries for a small checker fix; otherwise the binaries of the areas
-  it belongs to, named one by one, never every binary of `quarz-cli`), and the
-  pull request says which case it was and which binaries ran.
+- `tools/local-checks.sh` runs a change's local checks and is the one
+  definition of them: the build, clippy, rustfmt, the MSRV check and the
+  tests nearest the changed files. The full `cargo test`, and the whole
+  of `--test build` and `--test std`, are CI's for any change and never
+  run locally; CI must be green before a pull request leaves draft. The
+  pull request quotes the script's last line. (By hand: `cargo build`
+  before `cargo test`, as the AOT tests link
+  `target/debug/libquarz_vm.a`.)
 - Every pull request opens as a draft, and its diff is reviewed by an
   agent other than its author before it leaves draft, against
   `.claude/review-checklist.md`; once it is ready, every change is
