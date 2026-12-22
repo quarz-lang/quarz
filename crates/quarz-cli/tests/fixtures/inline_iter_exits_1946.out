@@ -1,0 +1,406 @@
+break ensure
+  deinit w1
+  deinit w2
+  after inner
+  deinit v1
+  ensure
+  end
+break ensure (call)
+  deinit w1
+  deinit w2
+  after inner
+  deinit v1
+  ensure
+  end
+break rescue
+  deinit w1
+  deinit w2
+  after inner
+  deinit v1
+  end
+break rescue (call)
+  deinit w1
+  deinit w2
+  after inner
+  deinit v1
+  end
+next ensure
+  deinit w1
+  j2
+  deinit w2
+  deinit v1
+  deinit w1
+  j2
+  deinit w2
+  i2
+  deinit v2
+  ensure
+  end
+next ensure (call)
+  deinit w1
+  j2
+  deinit w2
+  deinit v1
+  deinit w1
+  j2
+  deinit w2
+  i2
+  deinit v2
+  ensure
+  end
+next rescue
+  deinit w1
+  j2
+  deinit w2
+  deinit v1
+  deinit w1
+  j2
+  deinit w2
+  i2
+  deinit v2
+  end
+next rescue (call)
+  deinit w1
+  j2
+  deinit w2
+  deinit v1
+  deinit w1
+  j2
+  deinit w2
+  i2
+  deinit v2
+  end
+return ensure
+  deinit w
+  deinit v
+  ensure
+return ensure (call)
+  deinit w
+  deinit v
+  ensure
+return rescue
+  deinit w
+  deinit v
+return rescue (call)
+  deinit w
+  deinit v
+return temp ensure
+  deinit t
+  deinit w
+  deinit v
+  ensure
+return temp ensure (call)
+  deinit t
+  deinit w
+  deinit v
+  ensure
+return temp rescue
+  deinit t
+  deinit w
+  deinit v
+return temp rescue (call)
+  deinit t
+  deinit w
+  deinit v
+return fwd ensure
+  deinit w
+  deinit v
+  ensure
+return fwd ensure (call)
+  deinit w
+  deinit v
+  ensure
+return fwd rescue
+  deinit w
+  deinit v
+return fwd rescue (call)
+  deinit w
+  deinit v
+break fwd ensure
+  deinit w
+  after
+  deinit v1
+  deinit w
+  after
+  deinit v2
+  ensure
+  end
+break fwd ensure (call)
+  deinit w
+  after
+  deinit v1
+  deinit w
+  after
+  deinit v2
+  ensure
+  end
+break fwd rescue
+  deinit w
+  after
+  deinit v1
+  deinit w
+  after
+  deinit v2
+  end
+break fwd rescue (call)
+  deinit w
+  after
+  deinit v1
+  deinit w
+  after
+  deinit v2
+  end
+raise fwd ensure
+  deinit w
+  deinit v
+  ensure
+  outside
+raise fwd ensure (call)
+  deinit w
+  deinit v
+  ensure
+  outside
+raise fwd rescue
+  deinit w
+  deinit v
+  rescued x
+  end
+raise fwd rescue (call)
+  deinit w
+  deinit v
+  rescued x
+  end
+inner ensure ensure
+  deinit w
+  inner ensure
+  deinit v
+  ensure
+inner ensure ensure (call)
+  deinit w
+  inner ensure
+  deinit v
+  ensure
+inner ensure rescue
+  deinit w
+  inner ensure
+  deinit v
+inner ensure rescue (call)
+  deinit w
+  inner ensure
+  deinit v
+break ensure ensure
+  inner ensure
+  deinit w1
+  deinit v1
+  inner ensure
+  deinit w1
+  deinit v2
+  ensure
+  end
+break ensure ensure (call)
+  inner ensure
+  deinit w1
+  deinit v1
+  inner ensure
+  deinit w1
+  deinit v2
+  ensure
+  end
+break ensure rescue
+  inner ensure
+  deinit w1
+  deinit v1
+  inner ensure
+  deinit w1
+  deinit v2
+  end
+break ensure rescue (call)
+  inner ensure
+  deinit w1
+  deinit v1
+  inner ensure
+  deinit w1
+  deinit v2
+  end
+raise in ensure ensure
+  deinit w
+  deinit z
+  deinit z
+  deinit v
+  ensure
+  outside
+raise in ensure ensure (call)
+  deinit w
+  deinit z
+  deinit z
+  deinit v
+  ensure
+  outside
+raise in ensure rescue
+  deinit w
+  deinit z
+  deinit z
+  deinit v
+  rescued x
+  end
+raise in ensure rescue (call)
+  deinit w
+  deinit z
+  deinit z
+  deinit v
+  rescued x
+  end
+raise in rescue ensure
+  deinit z
+  deinit v
+  ensure
+  outside
+raise in rescue ensure (call)
+  deinit z
+  deinit v
+  ensure
+  outside
+raise in rescue rescue
+  deinit z
+  deinit v
+  rescued x
+  end
+raise in rescue rescue (call)
+  deinit z
+  deinit v
+  rescued x
+  end
+cause ensure
+  deinit w
+  x true
+  deinit v
+  ensure
+  outside
+cause ensure (call)
+  deinit w
+  x true
+  deinit v
+  ensure
+  outside
+cause rescue
+  deinit w
+  x true
+  deinit v
+  type y x
+  end
+cause rescue (call)
+  deinit w
+  x true
+  deinit v
+  type y x
+  end
+retry
+  deinit v2
+  deinit t2
+  rescued
+  deinit v1
+  deinit t1
+  rescued
+retry (call)
+  deinit v2
+  deinit t2
+  rescued
+  deinit v1
+  deinit t1
+  rescued
+cancel
+  deinit t
+  deinit v
+  ensure
+  scope stop
+cancel (call)
+  deinit t
+  deinit v
+  ensure
+  scope stop
+no end argument
+  deinit t
+  deinit v
+  deinit w
+  rescued
+  deinit outer
+no end argument (call)
+  deinit t
+  deinit v
+  deinit w
+  rescued
+  deinit outer
+no end receiver
+  deinit recv
+  deinit t
+  deinit v
+  rescued
+no end receiver (call)
+  deinit recv
+  deinit t
+  deinit v
+  rescued
+no end nested
+  deinit v
+  deinit w
+  deinit mid
+  rescued
+  deinit outer
+no end nested (call)
+  deinit v
+  deinit w
+  deinit mid
+  rescued
+  deinit outer
+no end raising argument
+  deinit t
+  deinit v
+  deinit u
+  rescued
+  deinit outer
+no end raising argument (call)
+  deinit t
+  deinit v
+  deinit u
+  rescued
+  deinit outer
+filtered receiver
+  deinit inner
+  deinit receiver
+  rescued
+filtered receiver (call)
+  deinit inner
+  deinit receiver
+  rescued
+built argument
+  deinit inner 0
+  deinit inner 1
+  deinit argument
+  rescued
+built argument (call)
+  deinit inner 0
+  deinit inner 1
+  deinit argument
+  rescued
+receiver after a loop
+  deinit first
+  deinit first
+  deinit inner
+  deinit receiver
+  rescued
+receiver after a loop (call)
+  deinit first
+  deinit first
+  deinit inner
+  deinit receiver
+  rescued
+built result
+  deinit inner 1
+  deinit inner 2
+  deinit built
+  rescued
+built result (call)
+  deinit inner 1
+  deinit inner 2
+  deinit built
+  rescued

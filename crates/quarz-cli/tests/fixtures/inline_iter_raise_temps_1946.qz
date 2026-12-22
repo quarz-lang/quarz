@@ -1,0 +1,1168 @@
+# #1946 (step 2): an exception out of a block lowered in place releases
+# the temporaries of the pass, and those of the call the block is given
+# to (its receiver, its arguments, the result it is building), before the
+# handler's code runs, as the block's own activation and the call's would
+# (docs/03 §4). The variables are inline_iter_raise_1946.qz's.
+#
+# Each row runs beside its twin, the same block given to a method that
+# runs it by `blk.call` (never lowered in place), and the two print the
+# same. The axes: what holds the value; and how the method catches the
+# exception (`rescue`, `rescue => e`, `ensure`).
+#
+# Skipped: two observable values of one scope (a pass's variable and its
+# temporary, say), whose order docs/03 §4 does not say (#1971); an exception no handler of the method
+# catches (the activation's unwinding); a call with no block, whose
+# temporaries are still released after the handler (#1943, #1986).
+class Res
+  @name: String
+  def initialize(@name: String); end
+  def name -> String = @name
+  def deinitialize -> Void
+    puts "  deinit #{@name}"
+  end
+  # The receiver's activation raises, or an argument before it.
+  def hit(n: Int) -> Int
+    raise ArgumentError, "hit" if n > 0
+    @name.size
+  end
+end
+
+# The twins' callers: each runs its block by `blk.call`.
+class Y
+  def ints(&blk: (Int) -> Void) -> Void
+    blk.call(1)
+    blk.call(2)
+  end
+  def on(r: Res, &blk: (Res) -> Void) -> Void = blk.call(r)
+  def each_res(rs: Array[Res], &blk: (Res) -> Void) -> Void
+    rs.each { |r| blk.call(r) }
+  end
+  def map_ints(&blk: (Int) -> Res) -> Array[Res] = [1, 2].map { |i| blk.call(i) }
+  def sum_ints(&blk: (Int) -> Int) -> Int = blk.call(1) + blk.call(2)
+end
+
+# (Each has a `rescue` of its own, so that none is inlined.)
+def mk(n: String) -> Res
+  begin
+    Res.new(n)
+  rescue TypeError
+    Res.new("no")
+  end
+end
+def boom(n: Int) -> Int
+  begin
+    raise ArgumentError, "x" if n > 0
+    n
+  rescue TypeError
+    0
+  end
+end
+def take(r: Res, n: Int) -> Int
+  begin
+    r.name.size + n
+  rescue TypeError
+    0
+  end
+end
+def bad(r: Res, n: Int) -> Int
+  begin
+    raise ArgumentError, "x" if n > 0
+    r.name.size
+  rescue TypeError
+    0
+  end
+end
+def pair(rs: Array[Res], n: Int) -> Int = rs.size + n
+
+# An argument, a later one raises.
+def arg_rescue(y: Y) -> Void
+  begin
+    [1].each { |i| take(mk("arg"), boom(i)) }
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def arg_bound(y: Y) -> Void
+  begin
+    [1].each { |i| take(mk("arg"), boom(i)) }
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  end
+  puts "  end"
+end
+def arg_ensure(y: Y) -> Void
+  begin
+    [1].each { |i| take(mk("arg"), boom(i)) }
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def arg_rescue_call(y: Y) -> Void
+  begin
+    y.ints { |i| take(mk("arg"), boom(i)) }
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def arg_bound_call(y: Y) -> Void
+  begin
+    y.ints { |i| take(mk("arg"), boom(i)) }
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  end
+  puts "  end"
+end
+def arg_ensure_call(y: Y) -> Void
+  begin
+    y.ints { |i| take(mk("arg"), boom(i)) }
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+
+# The callee raises holding its argument (#1943's shape, in a pass).
+def callee_rescue(y: Y) -> Void
+  begin
+    [1].each { |i| bad(mk("callee"), i) }
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def callee_bound(y: Y) -> Void
+  begin
+    [1].each { |i| bad(mk("callee"), i) }
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  end
+  puts "  end"
+end
+def callee_ensure(y: Y) -> Void
+  begin
+    [1].each { |i| bad(mk("callee"), i) }
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def callee_rescue_call(y: Y) -> Void
+  begin
+    y.ints { |i| bad(mk("callee"), i) }
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def callee_bound_call(y: Y) -> Void
+  begin
+    y.ints { |i| bad(mk("callee"), i) }
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  end
+  puts "  end"
+end
+def callee_ensure_call(y: Y) -> Void
+  begin
+    y.ints { |i| bad(mk("callee"), i) }
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+
+# A call's temporary receiver, an argument raises.
+def recv_rescue(y: Y) -> Void
+  begin
+    [1].each { |i| mk("recv").hit(boom(i)) }
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def recv_bound(y: Y) -> Void
+  begin
+    [1].each { |i| mk("recv").hit(boom(i)) }
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  end
+  puts "  end"
+end
+def recv_ensure(y: Y) -> Void
+  begin
+    [1].each { |i| mk("recv").hit(boom(i)) }
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def recv_rescue_call(y: Y) -> Void
+  begin
+    y.ints { |i| mk("recv").hit(boom(i)) }
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def recv_bound_call(y: Y) -> Void
+  begin
+    y.ints { |i| mk("recv").hit(boom(i)) }
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  end
+  puts "  end"
+end
+def recv_ensure_call(y: Y) -> Void
+  begin
+    y.ints { |i| mk("recv").hit(boom(i)) }
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+
+# A call's temporary receiver, its method raises.
+def recv_body_rescue(y: Y) -> Void
+  begin
+    [1].each { |i| mk("recv body").hit(i) }
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def recv_body_bound(y: Y) -> Void
+  begin
+    [1].each { |i| mk("recv body").hit(i) }
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  end
+  puts "  end"
+end
+def recv_body_ensure(y: Y) -> Void
+  begin
+    [1].each { |i| mk("recv body").hit(i) }
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def recv_body_rescue_call(y: Y) -> Void
+  begin
+    y.ints { |i| mk("recv body").hit(i) }
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def recv_body_bound_call(y: Y) -> Void
+  begin
+    y.ints { |i| mk("recv body").hit(i) }
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  end
+  puts "  end"
+end
+def recv_body_ensure_call(y: Y) -> Void
+  begin
+    y.ints { |i| mk("recv body").hit(i) }
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+
+# An array literal's earlier element.
+def element_rescue(y: Y) -> Void
+  begin
+    [1].each { |i| pair([mk("element"), mk("n#{boom(i)}")], 0) }
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def element_bound(y: Y) -> Void
+  begin
+    [1].each { |i| pair([mk("element"), mk("n#{boom(i)}")], 0) }
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  end
+  puts "  end"
+end
+def element_ensure(y: Y) -> Void
+  begin
+    [1].each { |i| pair([mk("element"), mk("n#{boom(i)}")], 0) }
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def element_rescue_call(y: Y) -> Void
+  begin
+    y.ints { |i| pair([mk("element"), mk("n#{boom(i)}")], 0) }
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def element_bound_call(y: Y) -> Void
+  begin
+    y.ints { |i| pair([mk("element"), mk("n#{boom(i)}")], 0) }
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  end
+  puts "  end"
+end
+def element_ensure_call(y: Y) -> Void
+  begin
+    y.ints { |i| pair([mk("element"), mk("n#{boom(i)}")], 0) }
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+
+# The second pass raises: the first one's value is gone already.
+def second_pass_rescue(y: Y) -> Void
+  begin
+    [1, 2].each { |i| take(mk("pass #{i}"), boom(i - 1)) }
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def second_pass_bound(y: Y) -> Void
+  begin
+    [1, 2].each { |i| take(mk("pass #{i}"), boom(i - 1)) }
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  end
+  puts "  end"
+end
+def second_pass_ensure(y: Y) -> Void
+  begin
+    [1, 2].each { |i| take(mk("pass #{i}"), boom(i - 1)) }
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def second_pass_rescue_call(y: Y) -> Void
+  begin
+    y.ints { |i| take(mk("pass #{i}"), boom(i - 1)) }
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def second_pass_bound_call(y: Y) -> Void
+  begin
+    y.ints { |i| take(mk("pass #{i}"), boom(i - 1)) }
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  end
+  puts "  end"
+end
+def second_pass_ensure_call(y: Y) -> Void
+  begin
+    y.ints { |i| take(mk("pass #{i}"), boom(i - 1)) }
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+
+# A temporary of the outer pass, and one of the inner that raises.
+def nested_rescue(y: Y) -> Void
+  begin
+    [1].each { |i| take(mk("outer"), [1].sum { |j| take(mk("inner"), boom(j)) }) }
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def nested_bound(y: Y) -> Void
+  begin
+    [1].each { |i| take(mk("outer"), [1].sum { |j| take(mk("inner"), boom(j)) }) }
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  end
+  puts "  end"
+end
+def nested_ensure(y: Y) -> Void
+  begin
+    [1].each { |i| take(mk("outer"), [1].sum { |j| take(mk("inner"), boom(j)) }) }
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def nested_rescue_call(y: Y) -> Void
+  begin
+    y.ints { |i| take(mk("outer"), y.sum_ints { |j| take(mk("inner"), boom(j)) }) }
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def nested_bound_call(y: Y) -> Void
+  begin
+    y.ints { |i| take(mk("outer"), y.sum_ints { |j| take(mk("inner"), boom(j)) }) }
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  end
+  puts "  end"
+end
+def nested_ensure_call(y: Y) -> Void
+  begin
+    y.ints { |i| take(mk("outer"), y.sum_ints { |j| take(mk("inner"), boom(j)) }) }
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+
+# The loop's receiver, a temporary array.
+def loop_recv_rescue(y: Y) -> Void
+  begin
+    [mk("loop receiver")].each { |r| boom(r.name.size) }
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def loop_recv_bound(y: Y) -> Void
+  begin
+    [mk("loop receiver")].each { |r| boom(r.name.size) }
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  end
+  puts "  end"
+end
+def loop_recv_ensure(y: Y) -> Void
+  begin
+    [mk("loop receiver")].each { |r| boom(r.name.size) }
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def loop_recv_rescue_call(y: Y) -> Void
+  begin
+    y.each_res([mk("loop receiver")]) { |r| boom(r.name.size) }
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def loop_recv_bound_call(y: Y) -> Void
+  begin
+    y.each_res([mk("loop receiver")]) { |r| boom(r.name.size) }
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  end
+  puts "  end"
+end
+def loop_recv_ensure_call(y: Y) -> Void
+  begin
+    y.each_res([mk("loop receiver")]) { |r| boom(r.name.size) }
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+
+# The same, `each_with_index`.
+def index_recv_rescue(y: Y) -> Void
+  begin
+    [mk("index receiver")].each_with_index { |r, i| boom(r.name.size + i) }
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def index_recv_bound(y: Y) -> Void
+  begin
+    [mk("index receiver")].each_with_index { |r, i| boom(r.name.size + i) }
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  end
+  puts "  end"
+end
+def index_recv_ensure(y: Y) -> Void
+  begin
+    [mk("index receiver")].each_with_index { |r, i| boom(r.name.size + i) }
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def index_recv_rescue_call(y: Y) -> Void
+  begin
+    y.each_res([mk("index receiver")]) { |r| boom(r.name.size) }
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def index_recv_bound_call(y: Y) -> Void
+  begin
+    y.each_res([mk("index receiver")]) { |r| boom(r.name.size) }
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  end
+  puts "  end"
+end
+def index_recv_ensure_call(y: Y) -> Void
+  begin
+    y.each_res([mk("index receiver")]) { |r| boom(r.name.size) }
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+
+# The array `map` is building.
+def map_result_rescue(y: Y) -> Void
+  begin
+    [1, 2].map { |i| boom(i - 1); mk("built") }.size.to_s
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def map_result_bound(y: Y) -> Void
+  begin
+    [1, 2].map { |i| boom(i - 1); mk("built") }.size.to_s
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  end
+  puts "  end"
+end
+def map_result_ensure(y: Y) -> Void
+  begin
+    [1, 2].map { |i| boom(i - 1); mk("built") }.size.to_s
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def map_result_rescue_call(y: Y) -> Void
+  begin
+    y.map_ints { |i| boom(i - 1); mk("built") }.size.to_s
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def map_result_bound_call(y: Y) -> Void
+  begin
+    y.map_ints { |i| boom(i - 1); mk("built") }.size.to_s
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  end
+  puts "  end"
+end
+def map_result_ensure_call(y: Y) -> Void
+  begin
+    y.map_ints { |i| boom(i - 1); mk("built") }.size.to_s
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+
+# `instance_exec`'s receiver.
+def exec_recv_rescue(y: Y) -> Void
+  begin
+    mk("exec receiver").instance_exec(1) { |i| boom(i + name.size) }
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def exec_recv_bound(y: Y) -> Void
+  begin
+    mk("exec receiver").instance_exec(1) { |i| boom(i + name.size) }
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  end
+  puts "  end"
+end
+def exec_recv_ensure(y: Y) -> Void
+  begin
+    mk("exec receiver").instance_exec(1) { |i| boom(i + name.size) }
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def exec_recv_rescue_call(y: Y) -> Void
+  begin
+    y.on(mk("exec receiver")) { |r| boom(1 + r.name.size) }
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def exec_recv_bound_call(y: Y) -> Void
+  begin
+    y.on(mk("exec receiver")) { |r| boom(1 + r.name.size) }
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  end
+  puts "  end"
+end
+def exec_recv_ensure_call(y: Y) -> Void
+  begin
+    y.on(mk("exec receiver")) { |r| boom(1 + r.name.size) }
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+
+# `instance_exec`'s argument.
+def exec_arg_rescue(y: Y) -> Void
+  begin
+    7.instance_exec(mk("exec argument")) { |r| boom(self + r.name.size) }
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def exec_arg_bound(y: Y) -> Void
+  begin
+    7.instance_exec(mk("exec argument")) { |r| boom(self + r.name.size) }
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  end
+  puts "  end"
+end
+def exec_arg_ensure(y: Y) -> Void
+  begin
+    7.instance_exec(mk("exec argument")) { |r| boom(self + r.name.size) }
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def exec_arg_rescue_call(y: Y) -> Void
+  begin
+    y.on(mk("exec argument")) { |r| boom(7 + r.name.size) }
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def exec_arg_bound_call(y: Y) -> Void
+  begin
+    y.on(mk("exec argument")) { |r| boom(7 + r.name.size) }
+  rescue ArgumentError => e
+    puts "  rescued #{e.message}"
+  end
+  puts "  end"
+end
+def exec_arg_ensure_call(y: Y) -> Void
+  begin
+    y.on(mk("exec argument")) { |r| boom(7 + r.name.size) }
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+
+# A variable of the outer pass whose register is first made inside an
+# inner call (in its receiver, in an argument) that has ended, or that the
+# exception leaves: it goes with the outer pass, after the inner one's.
+def later_receiver_rescue(y: Y) -> Void
+  begin
+    [1].each do |i|
+      (v = [mk("outer variable")]).each { |x| puts "  first" }
+      [1].each { |j| w = mk("inner variable"); boom(j) }
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def later_receiver_ensure(y: Y) -> Void
+  begin
+    [1].each do |i|
+      (v = [mk("outer variable")]).each { |x| puts "  first" }
+      [1].each { |j| w = mk("inner variable"); boom(j) }
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def later_receiver_rescue_call(y: Y) -> Void
+  begin
+    y.ints do |i|
+      y.each_res((v = [mk("outer variable")])) { |x| puts "  first" }
+      y.ints { |j| w = mk("inner variable"); boom(j) }
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def later_receiver_ensure_call(y: Y) -> Void
+  begin
+    y.ints do |i|
+      y.each_res((v = [mk("outer variable")])) { |x| puts "  first" }
+      y.ints { |j| w = mk("inner variable"); boom(j) }
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def later_argument_rescue(y: Y) -> Void
+  begin
+    [1].each do |i|
+      7.instance_exec((v = mk("outer variable"))) { |x| puts "  first" }
+      [1].each { |j| w = mk("inner variable"); boom(j) }
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def later_argument_ensure(y: Y) -> Void
+  begin
+    [1].each do |i|
+      7.instance_exec((v = mk("outer variable"))) { |x| puts "  first" }
+      [1].each { |j| w = mk("inner variable"); boom(j) }
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def later_argument_rescue_call(y: Y) -> Void
+  begin
+    y.ints do |i|
+      y.on((v = mk("outer variable"))) { |x| puts "  first" }
+      y.ints { |j| w = mk("inner variable"); boom(j) }
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def later_argument_ensure_call(y: Y) -> Void
+  begin
+    y.ints do |i|
+      y.on((v = mk("outer variable"))) { |x| puts "  first" }
+      y.ints { |j| w = mk("inner variable"); boom(j) }
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def same_receiver_rescue(y: Y) -> Void
+  begin
+    [1].each do |i|
+      (v = [mk("outer variable")]).each { |x| w = mk("inner variable"); boom(1) }
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def same_receiver_ensure(y: Y) -> Void
+  begin
+    [1].each do |i|
+      (v = [mk("outer variable")]).each { |x| w = mk("inner variable"); boom(1) }
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def same_receiver_rescue_call(y: Y) -> Void
+  begin
+    y.ints do |i|
+      y.each_res((v = [mk("outer variable")])) { |x| w = mk("inner variable"); boom(1) }
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def same_receiver_ensure_call(y: Y) -> Void
+  begin
+    y.ints do |i|
+      y.each_res((v = [mk("outer variable")])) { |x| w = mk("inner variable"); boom(1) }
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def same_argument_rescue(y: Y) -> Void
+  begin
+    [1].each do |i|
+      7.instance_exec((v = mk("outer variable"))) { |x| w = mk("inner variable"); boom(1) }
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def same_argument_ensure(y: Y) -> Void
+  begin
+    [1].each do |i|
+      7.instance_exec((v = mk("outer variable"))) { |x| w = mk("inner variable"); boom(1) }
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+def same_argument_rescue_call(y: Y) -> Void
+  begin
+    y.ints do |i|
+      y.on((v = mk("outer variable"))) { |x| w = mk("inner variable"); boom(1) }
+    end
+  rescue ArgumentError
+    puts "  rescued"
+  end
+  puts "  end"
+end
+def same_argument_ensure_call(y: Y) -> Void
+  begin
+    y.ints do |i|
+      y.on((v = mk("outer variable"))) { |x| w = mk("inner variable"); boom(1) }
+    end
+  ensure
+    puts "  ensure"
+  end
+  puts "  end"
+end
+
+# What the handler may still read is left alone: a variable assigned in
+# the receiver, in an argument, or from a loop that ended.
+def kept_receiver -> Void
+  begin
+    (xs = [mk("kept receiver")]).each { |r| boom(r.name.size) }
+  rescue ArgumentError
+    puts "  rescued #{xs&.first&.name}"
+  end
+  puts "  end"
+end
+def kept_argument -> Void
+  begin
+    7.instance_exec((a = mk("kept argument"))) { |r| boom(self + r.name.size) }
+  rescue ArgumentError
+    puts "  rescued #{a&.name}"
+  end
+  puts "  end"
+end
+def kept_result -> Void
+  begin
+    xs = [1].map { |i| mk("kept result") }
+    boom(1)
+  rescue ArgumentError
+    puts "  rescued #{xs&.first&.name}"
+  end
+  puts "  end"
+end
+def kept_outer -> Void
+  a = mk("kept outer")
+  begin
+    [1].each { |i| a = mk("kept outer #{i}"); take(mk("temporary"), boom(i)) }
+  rescue ArgumentError
+    puts "  rescued #{a.name}"
+  end
+  puts "  end"
+end
+# The handler is inside an outer pass, whose own values stay.
+def kept_pass -> Void
+  [1, 2].each do |i|
+    (a = [mk("kept pass #{i}")]).each do |r|
+      begin
+        [1].each { |j| take(mk("temporary #{i}"), boom(j)) }
+      rescue ArgumentError
+        puts "  rescued #{r.name} #{a.size}"
+      end
+    end
+    puts "  pass #{i} done"
+  end
+  puts "  end"
+end
+
+# `retry` runs the region again, where the cleared registers hold nil.
+def again -> Void
+  n = 2
+  begin
+    [1].each { |i| take(mk("try #{n}"), boom(n)) }
+    puts "  passed"
+  rescue ArgumentError
+    puts "  rescued"
+    n -= 1
+    retry
+  end
+  puts "  end"
+end
+
+y = Y.new
+puts "arg, rescue"; arg_rescue(y)
+puts "arg (call), rescue"; arg_rescue_call(y)
+puts "arg, bound"; arg_bound(y)
+puts "arg (call), bound"; arg_bound_call(y)
+puts "arg, ensure"
+begin
+  arg_ensure(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "arg (call), ensure"
+begin
+  arg_ensure_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "callee, rescue"; callee_rescue(y)
+puts "callee (call), rescue"; callee_rescue_call(y)
+puts "callee, bound"; callee_bound(y)
+puts "callee (call), bound"; callee_bound_call(y)
+puts "callee, ensure"
+begin
+  callee_ensure(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "callee (call), ensure"
+begin
+  callee_ensure_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "recv, rescue"; recv_rescue(y)
+puts "recv (call), rescue"; recv_rescue_call(y)
+puts "recv, bound"; recv_bound(y)
+puts "recv (call), bound"; recv_bound_call(y)
+puts "recv, ensure"
+begin
+  recv_ensure(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "recv (call), ensure"
+begin
+  recv_ensure_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "recv body, rescue"; recv_body_rescue(y)
+puts "recv body (call), rescue"; recv_body_rescue_call(y)
+puts "recv body, bound"; recv_body_bound(y)
+puts "recv body (call), bound"; recv_body_bound_call(y)
+puts "recv body, ensure"
+begin
+  recv_body_ensure(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "recv body (call), ensure"
+begin
+  recv_body_ensure_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "element, rescue"; element_rescue(y)
+puts "element (call), rescue"; element_rescue_call(y)
+puts "element, bound"; element_bound(y)
+puts "element (call), bound"; element_bound_call(y)
+puts "element, ensure"
+begin
+  element_ensure(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "element (call), ensure"
+begin
+  element_ensure_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "second pass, rescue"; second_pass_rescue(y)
+puts "second pass (call), rescue"; second_pass_rescue_call(y)
+puts "second pass, bound"; second_pass_bound(y)
+puts "second pass (call), bound"; second_pass_bound_call(y)
+puts "second pass, ensure"
+begin
+  second_pass_ensure(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "second pass (call), ensure"
+begin
+  second_pass_ensure_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "nested, rescue"; nested_rescue(y)
+puts "nested (call), rescue"; nested_rescue_call(y)
+puts "nested, bound"; nested_bound(y)
+puts "nested (call), bound"; nested_bound_call(y)
+puts "nested, ensure"
+begin
+  nested_ensure(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "nested (call), ensure"
+begin
+  nested_ensure_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "loop recv, rescue"; loop_recv_rescue(y)
+puts "loop recv (call), rescue"; loop_recv_rescue_call(y)
+puts "loop recv, bound"; loop_recv_bound(y)
+puts "loop recv (call), bound"; loop_recv_bound_call(y)
+puts "loop recv, ensure"
+begin
+  loop_recv_ensure(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "loop recv (call), ensure"
+begin
+  loop_recv_ensure_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "index recv, rescue"; index_recv_rescue(y)
+puts "index recv (call), rescue"; index_recv_rescue_call(y)
+puts "index recv, bound"; index_recv_bound(y)
+puts "index recv (call), bound"; index_recv_bound_call(y)
+puts "index recv, ensure"
+begin
+  index_recv_ensure(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "index recv (call), ensure"
+begin
+  index_recv_ensure_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "map result, rescue"; map_result_rescue(y)
+puts "map result (call), rescue"; map_result_rescue_call(y)
+puts "map result, bound"; map_result_bound(y)
+puts "map result (call), bound"; map_result_bound_call(y)
+puts "map result, ensure"
+begin
+  map_result_ensure(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "map result (call), ensure"
+begin
+  map_result_ensure_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "exec recv, rescue"; exec_recv_rescue(y)
+puts "exec recv (call), rescue"; exec_recv_rescue_call(y)
+puts "exec recv, bound"; exec_recv_bound(y)
+puts "exec recv (call), bound"; exec_recv_bound_call(y)
+puts "exec recv, ensure"
+begin
+  exec_recv_ensure(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "exec recv (call), ensure"
+begin
+  exec_recv_ensure_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "exec arg, rescue"; exec_arg_rescue(y)
+puts "exec arg (call), rescue"; exec_arg_rescue_call(y)
+puts "exec arg, bound"; exec_arg_bound(y)
+puts "exec arg (call), bound"; exec_arg_bound_call(y)
+puts "exec arg, ensure"
+begin
+  exec_arg_ensure(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "exec arg (call), ensure"
+begin
+  exec_arg_ensure_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "later receiver, rescue"; later_receiver_rescue(y)
+puts "later receiver (call), rescue"; later_receiver_rescue_call(y)
+puts "later receiver, ensure"
+begin
+  later_receiver_ensure(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "later receiver (call), ensure"
+begin
+  later_receiver_ensure_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "later argument, rescue"; later_argument_rescue(y)
+puts "later argument (call), rescue"; later_argument_rescue_call(y)
+puts "later argument, ensure"
+begin
+  later_argument_ensure(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "later argument (call), ensure"
+begin
+  later_argument_ensure_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "same receiver, rescue"; same_receiver_rescue(y)
+puts "same receiver (call), rescue"; same_receiver_rescue_call(y)
+puts "same receiver, ensure"
+begin
+  same_receiver_ensure(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "same receiver (call), ensure"
+begin
+  same_receiver_ensure_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "same argument, rescue"; same_argument_rescue(y)
+puts "same argument (call), rescue"; same_argument_rescue_call(y)
+puts "same argument, ensure"
+begin
+  same_argument_ensure(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "same argument (call), ensure"
+begin
+  same_argument_ensure_call(y)
+rescue ArgumentError
+  puts "  rescued outside"
+end
+puts "kept receiver"; kept_receiver
+puts "kept argument"; kept_argument
+puts "kept result"; kept_result
+puts "kept outer"; kept_outer
+puts "kept pass"; kept_pass
+puts "again"; again
