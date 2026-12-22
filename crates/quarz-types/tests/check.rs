@@ -8310,6 +8310,49 @@ fn a_procedure_run_in_a_task_must_be_shareable() {
         &format!("{cell}f = id(-> {{ Cell[Int].new }})\nc = Task.blocking(&f)\n"),
         "a procedure run in a task returns the non-shareable type Cell[Int]",
     );
+    // #2019: a type argument written at the call of a `spawn` is held to
+    // the method's bound, whatever the procedure returns: one not decided
+    // yet (a `Cell` came out), a Shareable one, one that is not (one error,
+    // the bound's).
+    for (call, param) in [
+        ("Task.spawn[Object](&f).await", "R"),
+        ("Task.scope { |s| s.spawn[Object](&f).await }", "T"),
+    ] {
+        for f in ["id(-> { [Cell.new] })", "-> { 1 }"] {
+            let errors = diagnostics(&format!(
+                "{cell}g: shareable () -> Int = -> {{ 1 }}\nf = {}\nx = {call}\np x\n",
+                if f.starts_with("id") { f } else { "g" }
+            ));
+            assert_eq!(errors.len(), 1, "{call}, {f}: {errors:?}");
+            assert!(
+                errors[0].contains(&format!(
+                    "type argument Object for `{param}` does not satisfy the bound Shareable"
+                )),
+                "{call}, {f}: {errors:?}"
+            );
+        }
+        let wide = call.replace("[Object]", "[Cell[Box]]");
+        let errors = diagnostics(&format!(
+            "{cell}f: shareable () -> Cell[Box] = -> {{ Cell[Box].new }}\nx = {wide}\np x\n"
+        ));
+        assert_eq!(errors.len(), 1, "{wide}: {errors:?}");
+        assert!(
+            errors[0].contains(&format!(
+                "type argument Cell[Box] for `{param}` does not satisfy the bound Shareable"
+            )),
+            "{wide}: {errors:?}"
+        );
+        // (A Shareable one, wider than the procedure's result or not.)
+        for arg in ["Int", "Int | String"] {
+            ok(&format!(
+                "f: shareable () -> Int = -> {{ 1 }}\np {}\n",
+                call.replace("Object", arg)
+            ));
+        }
+    }
+    // (`Task.blocking` bounds nothing: the procedure's result is what
+    // passes, whatever type the call names.)
+    ok("f: shareable () -> Int = -> { 1 }\np Task.blocking[Object](&f)\n");
     // An extension's own `spawn` or `blocking` on `Task` or `Task::Scope`
     // runs its block itself: no task, so neither refusal, for `&f` and for
     // a literal block. (The fixture `task_named_extension_methods_2008`
