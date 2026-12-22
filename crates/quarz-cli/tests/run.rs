@@ -744,6 +744,74 @@ fn an_uncaught_exception_finalizes_the_methods_it_leaves() {
     }
 }
 
+/// How the top level ends, and when what it holds is finalized (docs/03
+/// §4, #2028). An exception nobody catches ends the top level's scope:
+/// its values go before the report (all on stderr here, to see the order)
+/// and before `at_exit`, as on a normal end.
+///
+/// So does a variable a lambda captured, which §4 ends with the top
+/// level (both back ends kept it until after `at_exit`, #2035: compiled
+/// code's top level ends in the same `run_top_level`).
+///
+/// Pinned per back end, as they differ: `exit`, whose order §4 does not
+/// give yet (the interpreter runs `at_exit` first, compiled code the
+/// values: #2028).
+#[test]
+fn the_top_level_finalizes_what_it_holds_before_an_uncaught_exception_is_reported() {
+    let pre = "class R\n  @name: String\n  def initialize(@name: String); end\n  def name -> String = @name\n  def deinitialize -> Void\n    STDERR.puts \"fin #{@name}\"\n  end\nend\ndef boom(n: Int) -> Int = 10 / n\nSTDERR.puts \"start\"\nat_exit { STDERR.puts \"at_exit\" }\nt = R.new(\"top\")\n";
+    // (name, the rest of the program, status, the lines of the
+    // interpreter, those of compiled code when they differ)
+    let rows: [(&str, &str, i32, &str, Option<&str>); 6] = [
+        ("normal", "STDERR.puts \"end\"\n", 0, "start|end|fin top|at_exit", None),
+        (
+            "uncaught",
+            "boom(0)\n",
+            1,
+            "start|fin top|ZeroDivisionError: divided by 0|at_exit",
+            None,
+        ),
+        (
+            "pass",
+            "[1].each do |x|\n  r = R.new(\"pass\")\n  boom(0)\nend\n",
+            1,
+            "start|fin pass|fin top|ZeroDivisionError: divided by 0|at_exit",
+            None,
+        ),
+        (
+            "exit",
+            "exit(3)\n",
+            3,
+            "start|at_exit|fin top",
+            Some("start|fin top|at_exit"),
+        ),
+        (
+            "exitin",
+            "def leave(n: Int) -> Int\n  l = R.new(\"local\")\n  exit(3) if n == 0\n  1\nend\nleave(0)\n",
+            3,
+            "start|fin local|at_exit|fin top",
+            Some("start|fin local|fin top|at_exit"),
+        ),
+        (
+            "captured",
+            "c = -> { t }\ndef deep(n: Int) -> Int\n  l = R.new(\"local\")\n  boom(n)\nend\ndeep(0)\n",
+            1,
+            "start|fin local|fin top|ZeroDivisionError: divided by 0|at_exit",
+            None,
+        ),
+    ];
+    for (name, rest, status, ran, compiled) in rows {
+        let both = run_both(&format!("top-{name}"), &format!("{pre}{rest}"));
+        for ((code, out, err), want) in both.into_iter().zip([ran, compiled.unwrap_or(ran)]) {
+            assert_eq!(code, Some(status), "{name}: {err}");
+            assert_eq!(out, "", "{name}");
+            let lines: Vec<&str> = (err.lines())
+                .filter(|l| !l.starts_with("    from "))
+                .collect();
+            assert_eq!(lines.join("|"), want, "{name}");
+        }
+    }
+}
+
 /// A stack exhaustion's way out defers the queue (`Interp::defers_finalize`,
 /// #1232): each frame's object is finalized once the error is rescued, at
 /// a shallow depth, none at the depth the stack ran out at (where its
