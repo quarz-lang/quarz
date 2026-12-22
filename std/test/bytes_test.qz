@@ -40,6 +40,30 @@ class BytesEncodingTest < Test::Case
     assert_equal("b\"\\xe9\"", "é".encode("ISO-8859-1").inspect)
     assert_equal("\"é\"", b"\xe9".decode("latin1").inspect)
   end
+
+  def test_ascii
+    text = "plain text, more than a short string"
+    assert_equal(text.to_bytes, text.encode("ASCII"))
+    assert_equal(text, text.to_bytes.decode("US-ASCII"))
+    e = assert_raise(ArgumentError) { _ = "aé".encode("ASCII"); nil }
+    assert_equal("'é' cannot be encoded in ASCII", e.message)
+    e = assert_raise(ArgumentError) { _ = b"ab\xff".decode("ASCII"); nil }
+    assert_equal("invalid ASCII byte sequence at offset 2", e.message)
+  end
+
+  # Texts held in the value (up to 14 bytes) and on the heap, whose
+  # `size` and `[]` know whether they are ASCII (#837).
+  def test_round_trips
+    ["", "short", "héllo", "a" * 14, "a" * 15, "é" * 7, "é" * 8, "text " * 100, "é, text " * 100].each do |s|
+      assert_equal(s.bytesize, s.b.size)
+      [s.b.decode, s.encode.decode("UTF-8"), s.b.decode? || "none"].each do |t|
+        assert_equal(s, t)
+        assert_equal(s.size, t.size)
+        assert_equal(s.chars, t.chars)
+        assert_equal(s[-1]?, t[-1]?)
+      end
+    end
+  end
 end
 
 class BytesOperationsTest < Test::Case
@@ -121,5 +145,22 @@ class BytesBuilderAppendTest < Test::Case
     assert_equal("-1 is not a byte (0..255)", e.message)
     assert_raise(RangeError) { o.push(256) }
     assert_equal(Bytes[1], o.to_bytes)
+  end
+
+  # A copy: what is appended later does not reach it.
+  def test_results_are_apart_from_the_builder
+    o = Bytes::Builder.new
+    o << "a" * 20
+    taken = [o.to_bytes, o.snapshot]
+    o << "b"
+    assert_equal([("a" * 20).b, ("a" * 20).b], taken)
+    assert_equal(21, o.size)
+    t = String::Builder.new
+    t << "é" * 20
+    texts = [t.to_s, t.snapshot]
+    t << "b"
+    assert_equal(["é" * 20, "é" * 20], texts)
+    assert_equal([20, 20], texts.map(&:size))
+    assert_equal(21, t.size)
   end
 end

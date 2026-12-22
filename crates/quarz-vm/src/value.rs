@@ -4082,6 +4082,13 @@ impl Value {
         Value::Bytes(Rc::from(bytes))
     }
 
+    /// A byte string with the contents of `bytes`, copied once, into the
+    /// shared allocation: `Value::bytes` of a copy made for it would copy
+    /// them twice (#1984).
+    pub fn bytes_of(bytes: &[u8]) -> Value {
+        Value::Bytes(Rc::from(bytes))
+    }
+
     pub fn is_truthy(&self) -> bool {
         !matches!(self, Value::Nil | Value::Bool(false))
     }
