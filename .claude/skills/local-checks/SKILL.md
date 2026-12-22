@@ -1,6 +1,6 @@
 ---
 name: local-checks
-description: Which checks a change to Quarz runs locally before a commit or a pull request, which test binary covers which area, and what the tests' environment is (fixtures and .out files, QUARZ_THREADS, QUARZ_AOT_OPT, the caches, QUARZ_VERIFY, the copy counts, check-diff, a cog's own tests). Load before committing or pushing a change, before choosing which tests to run, when adding or changing a test or a fixture, and when a test fails only in CI or only compiled.
+description: Which checks a change to Quarz runs locally before a commit or a pull request, how `tools/local-checks.sh` decides and runs them, and what the tests' environment is (fixtures and .out files, QUARZ_THREADS, QUARZ_AOT_OPT, the caches, QUARZ_VERIFY, the copy counts, check-diff, a cog's own tests). Load before committing or pushing a change, before running any test, when adding or changing a test or a fixture, and when a test fails only in CI or only compiled.
 ---
 
 # Local checks and tests
@@ -8,80 +8,56 @@ description: Which checks a change to Quarz runs locally before a commit or a pu
 ## 1. Before committing
 
 ```sh
-cargo build                     # before cargo test: the AOT tests link target/debug/libquarz_vm.a
-cargo test                      # the full suite: CI's; locally, the binaries section 2 names
-cargo clippy --all-targets -- -D warnings
-cargo fmt --all -- --check
-cargo +<rust-version> check --workspace --all-targets   # the MSRV in Cargo.toml
+tools/local-checks.sh --list    # which checks this change runs, and why
+tools/local-checks.sh           # run them
 ```
 
-CI runs clippy and rustfmt with the latest stable, whose lints can be
-newer than a local stable: check with that release (`cargo +<version>`)
-when the local one is older.
+The script decides the checks from the files that differ from
+origin/main and runs them: `cargo build`, clippy, rustfmt, the MSRV
+check, and the tests of the change's areas. Its table is the one
+definition of which file runs what; do not keep a list of your own, nor
+add to its list from memory.
+
+- **The whole of `--test build` and `--test std` never runs locally**,
+  for any change (decided 2026-12-22, the maintainer): they are CI's,
+  whose jobs run side by side. Neither does the full `cargo test`.
+- **To reproduce a CI failure**, run the one test that failed:
+  `cargo test -p quarz-cli --test build NAME`, with `QUARZ_AOT_OPT=2`
+  when it is one of compiled code.
+- **A check the table does not give** needs a reason, which the result
+  shows: `--extra 'repl=the session keeps the new table'`. A file no row
+  covers is an error: add its row, in the same pull request.
+- **When the text of an existing diagnostic changes**, grep the tests,
+  the fixtures and their expected outputs for the old text, and add the
+  binaries whose files quote it with `--extra`. The script cannot see
+  this.
+- **A checker change** needs main's binary for `tools/check-diff.sh`
+  (section 4): `--main-quarz PATH`.
+- **Push the draft first**, so that CI runs beside the local checks.
+- The pull request quotes the script's last line, `local: <the checks>;
+  the rest by CI run <N>`, never "the full gate".
+
+CI must be green before the pull request leaves draft, and its test
+steps must take what main's take on a runner of the same speed (compare
+the `Build` step's duration). CI runs clippy and rustfmt with the latest
+stable, whose lints can be newer than a local stable: check with that
+release (`cargo +<version>`) when the local one is older.
 
 Long commands and waits (tests, builds, CI): the `long-jobs` skill.
 
-## 2. Which case a change is
+## 2. What the script does not decide
 
-The full `cargo test` is CI's in every case; CI must be green before the
-pull request leaves draft. A red CI job is reproduced locally with the
-binary that failed, not with the suite. The pull request says which case
-it was.
-
-In every case, when the text of an existing diagnostic changes, the old
-text is grepped for in the tests, the fixtures and their expected
-outputs, and the binaries whose files quote it run too.
-
-1. **A change confined to one standard-library module** (`std/<name>.qz`,
-   its own natives file, Cargo and the std module list, plus what a
-   shared file gains that only the new module reaches: the `register`
-   line and feature-off stubs in `natives/mod.rs`, a new exception class
-   in `interp.rs`) runs locally: `cargo build` with the feature on and
-   off, that module's tests in `std/test/` interpreted and compiled
-   (`tests/std.rs`), its doc examples, clippy, rustfmt and the MSRV
-   check.
-   - A change of a signature or a doc comment in std also runs
-     `cargo test -p quarz-cli --test doc` (the API as text).
-   - A std test that subscribes to something process-wide (`Trace`)
-     binds its own mark, and is run as CI runs it:
-     `quarz test --parallel=8 std/test` (every std test in one process).
-   - The crypto-off build goes before the final `cargo build`: it
-     overwrites `libquarz_vm.a`, and the compiled tests then fail to
-     link.
-2. **A small checker fix that only refuses more programs or changes a
-   diagnostic** (a new or tightened check in `quarz-types`, with its
-   tests, touching no other crate) runs locally the area's binaries
-   (`cargo test -p quarz-cli --test diagnostics` and
-   `cargo test -p quarz-types`), `tools/check-diff.sh` (section 4),
-   clippy, rustfmt and the MSRV check.
-3. **Any other change that alters a path existing programs run** (an
-   edited function or match arm in a shared file, `value.rs`, the
-   checker, lowering or the IR passes) runs locally `cargo build`, the
-   test binaries of its areas, each named in the pull request, clippy,
-   rustfmt and the MSRV check. Its areas are the rows of section 3's
-   table that the changed files belong to, and a row whose tests the
-   change was written to affect: not every row a program could pass
-   through, which for the checker or the lowering is all of them; a checker change
-   also runs `tools/check-diff.sh` (section 4), once for each head that
-   changes behaviour.
-   - Not every binary of `quarz-cli`: the others are CI's,
-     whose jobs run side by side (the whole suite in about twenty
-     minutes, where `--test build` alone takes over an hour locally).
-     Push the draft first, so that CI runs beside the local checks, and
-     reproduce a red job locally with that one binary.
-   - `--test build` and `--test std` run locally only for a change to
-     `quarz-aot` or to the runtime compiled programs call (`quarz-vm`,
-     `value.rs` included); a std module's change is case 1, with that
-     module's tests alone. For any other change they are CI's.
-   - A cog's own tests run only when a public signature or behaviour
-     the cogs use changes, and never beside another run of them.
-   - A rule changed in the middle of a pull request reruns the same
-     binaries, not only the edited tests, with those of an area the new
-     rule adds.
-   - The pull request says `local: <the binaries>; the rest by CI run
-     <N>`, never "the full gate". CI's test steps must take what main's
-     take on a runner of the same speed (compare the `Build` step's
-     duration).
+- A std test that subscribes to something process-wide (`Trace`) binds
+  its own mark, and is run as CI runs it: `quarz test --parallel=8
+  std/test` (every std test in one process).
+- A build without the `crypto` or `tls` feature goes before the final
+  `cargo build`: it overwrites `libquarz_vm.a`, and the compiled tests
+  then fail to link. (The script only checks one, which writes none.)
+- A cog's own tests run only when a public signature or behaviour the
+  cogs use changes, and never beside another run of them.
+- After a change in the middle of a pull request, run the script again
+  only when the change can alter what a program does; for a comment or a
+  test's own fix, the step it belongs to.
 
 CI's `Test (std-1)` job also runs quarz.dev's guide examples
 (`scripts/check_guide.qz`) with the branch's `quarz` and reports failing
@@ -89,17 +65,7 @@ blocks as a warning in its summary, without failing the pull request: a
 change that breaks one on purpose is followed by a quarz.dev pull
 request updating it, opened beside this one.
 
-## 3. The test binary for each area
-
-| Area | Binary |
-|---|---|
-| the language and standard library (interpreted and compiled) | `cargo test -p quarz-cli --test std` |
-| codegen and the runtime compiled programs call | `--test build` |
-| fixtures on the VM | `--test builtins` |
-| the checker | `--test diagnostics` and `cargo test -p quarz-types` (its `tests/check.rs`) |
-| lowering and the IR passes | `--test copies` and `--test verify` (`std` and `build` by CI) |
-| scheduling | `--test threads` |
-| the REPL | `--test repl` |
+## 3. Running a test binary
 
 - Run a binary under `timeout`, and compare its duration with the
   usual one: a hang once went unnoticed for most of an hour.
