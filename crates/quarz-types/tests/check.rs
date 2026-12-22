@@ -12415,6 +12415,29 @@ fn a_type_not_yet_known_cannot_cross_tasks() {
     }
     // Annotated, it is checked as any type.
     ok("a: Array[Int] = []\nch = Channel[Shareable].new(4)\nch.send(a)\nch2 = Channel[Int].new(4)\nch2.send(1)");
+    // Whatever was checked before (#2017): an overload tried and dropped
+    // met an empty literal, and the type argument made next is not taken
+    // for that literal's element, which a task block's result decides as
+    // `Nothing`.
+    let dropped = "class G\n  def self.go[A, B, C](&b: () -> Int) -> Int = 1\n  def self.go(&b: () -> String) -> String = \"s\"\nend\nG.go { x = [[]].size; \"s\" }\n";
+    for before in ["", dropped] {
+        err(
+            &format!("data W[T] = (v: Array[T])\n{before}c = Task.blocking {{ W.new([]) }}\np c"),
+            "the type of a task block's result is not yet known here",
+        );
+        err(
+            &format!("class Cell[T]\n  var @v: T? = nil\nend\n{before}c = Task.blocking {{ Cell.new }}\np c"),
+            "the type of a task block's result is not yet known here",
+        );
+        // (A literal's own element is still decided.)
+        ok(&format!("{before}c = Task.blocking {{ [] }}\np c"));
+    }
+    // Nor for a literal's of another body, whose variables are another
+    // table's.
+    err(
+        "class G\n  def self.mk[T] -> Array[T] = []\nend\ndef m -> Int\n  x1 = [].size\n  x2 = [].size\n  x3 = [].size\n  x4 = {}.size\n  x1 + x2 + x3 + x4\nend\np m\nt = Task.spawn { G.mk }\np t.await",
+        "the type of a task block's result is not yet known here",
+    );
 }
 
 /// `using` is in effect from its statement to the end of the statement
