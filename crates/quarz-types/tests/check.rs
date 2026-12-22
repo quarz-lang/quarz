@@ -18481,6 +18481,17 @@ fn the_order_overloads_are_tried_in_does_not_show() {
         "the call of `go` is ambiguous",
     );
     ok(&format!("{tie}B.new.go(\"s\", 2) {{ |x| x }}\n"));
+    // An argument is described by the first of the overloads that typed it.
+    err(
+        "class A\n  def initialize; end\n  def go(a: Array[Object], &blk: (Int) -> Int) -> String = \"a\"\nend\nclass B < A\n  override def go(a: Array[Object], &blk: (Int) -> Int) -> String = \"b\"\n  def go(a: Array[Float], &blk: (Int) -> Int) -> String = \"f\"\nend\nB.new.go([1]) { |x| \"s\" }\n",
+        "no overload of `go` on B matches (Array[Object], { block })",
+    );
+    // On a type parameter, a method another one overrides still counts:
+    // `M`'s extension's ties with `N`'s.
+    err(
+        "module M; end\nmodule N; end\nmodule P\n  include M\n  def go(&blk: (Int) -> Int) -> String = \"P\"\nend\nextension M\n  def go(&blk: (Int) -> Int) -> String = \"M ext\"\nend\nextension N\n  def go(&blk: (Int) -> Int) -> String = \"N ext\"\nend\ndef f[T <: N & P](t: T) -> String\n  t.go { |x| x }\nend\n",
+        "the call of `go` is ambiguous",
+    );
 }
 
 #[test]

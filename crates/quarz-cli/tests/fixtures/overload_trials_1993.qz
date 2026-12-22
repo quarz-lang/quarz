@@ -1,0 +1,121 @@
+# #1993: a call's overloads are tried from the last to the first, but one
+# that beats a later one before it, where leaving that one out changes
+# nothing. Each row's answer is the one of trying them from the last.
+#
+# The axes: the override's parameters (the same, wider, a type parameter
+# of its own); a third overload written before, between or after the two,
+# of the class, a superclass, a module, an extension; what the third is
+# to them (beaten by the overridden one only, by both, beating the
+# override); a block only one takes; a literal that converts; calls in
+# one another's blocks. Refused programs (a type parameter's bounds, a
+# tie) are in quarz-types' tests.
+module N; end
+class C
+  include N
+  def initialize; end
+end
+
+# The override takes wider parameters: it beats the one it overrides only
+# where the parameters are as specific.
+class WideTop
+  def initialize; end
+  def go[T <: N](a: T, b: Int, &blk: (Int) -> Int) -> String = "top, bounded"
+  def go(a: N, b: Object, &blk: (Int) -> Int) -> String = "top, N"
+end
+class Wide < WideTop
+  override def go(a: Object, b: Int, &blk: (Int) -> Int) -> String = "wide"
+end
+class WideOther
+  def initialize; end
+  def go(a: N, b: Object, &blk: (Int) -> Int) -> String = "other, N"
+  def go[T <: N](a: T, b: Int, &blk: (Int) -> Int) -> String = "other, bounded"
+end
+class WideParam < WideOther
+  override def go[T](a: T, b: Int, &blk: (Int) -> Int) -> String = "wide, a parameter"
+end
+
+# Three that beat one another in a ring: the class's own, an extension's
+# and the module's.
+module M
+  def go(a: N, &blk: (Int) -> Int) -> String = "module"
+end
+class Ring
+  include M
+  def initialize; end
+  override def go(a: Object, &blk: (Int) -> Int) -> String = "class"
+end
+module E
+  extension M
+    def go[T <: N](a: T, &blk: (Int) -> Int) -> String = "extension"
+  end
+end
+using E
+
+# A third overload between the two, which takes the call and beats the
+# override; and one after both.
+class Third
+  def initialize; end
+  def go(a: Object, &blk: (Int) -> Object) -> String = "third, Object"
+end
+class ThirdSub < Third
+  override def go(a: Object, &blk: (Int) -> Object) -> String = "sub, Object"
+  def go(a: String, &blk: (Int) -> Object) -> String = "sub, String"
+end
+class ThirdLast < ThirdSub
+  def go(a: Int, &blk: (Int) -> Object) -> String = "last, Int"
+  override def go(a: Object, &blk: (Int) -> Object) -> String = "last, Object"
+end
+
+# A block that only one of them takes.
+class Blk
+  def initialize; end
+  def go(&blk: (Object) -> Object) -> String
+    blk.call("s")
+    "inherited"
+  end
+end
+class BlkSub < Blk
+  override def go(&blk: (Int) -> Object) -> String
+    blk.call(1)
+    "own"
+  end
+  def go(n: Int, &blk: (String) -> String) -> String = blk.call("n")
+end
+
+# A literal typed as another type than its default.
+class Lit
+  def initialize; end
+  def go(a: Float, &blk: (Float) -> Float) -> Float = blk.call(a)
+end
+class LitSub < Lit
+  override def go(a: Float, &blk: (Float) -> Float) -> Float = blk.call(a) + 0.5
+  def go(a: Int, b: Int = 1, &blk: (Int) -> Int) -> Int = blk.call(a + b)
+end
+
+puts Wide.new.go(C.new, 1) { |x| x }
+puts Wide.new.go("s", 1) { |x| x }
+puts Wide.new.go(C.new, "s") { |x| x }
+puts WideParam.new.go(C.new, 1) { |x| x }
+puts Ring.new.go(C.new) { |x| x }
+puts Ring.new.go("s") { |x| x }
+puts ThirdSub.new.go("s") { |x| x }
+puts ThirdSub.new.go(1) { |x| x }
+puts ThirdLast.new.go("s") { |x| x }
+puts ThirdLast.new.go(1) { |x| x }
+puts ThirdLast.new.go(1.5) { |x| x }
+puts BlkSub.new.go { |x| x }
+puts BlkSub.new.go { |x| x + 1 }
+puts BlkSub.new.go(1) { |s| s + "!" }
+puts LitSub.new.go(1) { |x| x }
+puts LitSub.new.go(1.0) { |x| x * 2 }
+
+# In one another's blocks: an inner call's choice, and what the outer
+# block's result is typed as.
+puts [1, 2].map { |i| Ring.new.go(C.new) { |x| x + i } + "#{i}" }
+puts [1, 2].map { |i| ThirdLast.new.go(i) { |x| [i].map { |j| j + x } } }
+puts Wide.new.go(C.new, 1) { |x| [x].map { |y| y + 1 }.sum }
+puts [[1, 2], [3]].map { |xs| xs.select { |x| x > 1 }.map { |x| x * 2.5 } }.inspect
+puts({ "a" => 1 }.map { |k, v| [v].map { |w| "#{k}#{w}" } }.inspect)
+n = 0
+[1, 2].each { |i| (1..i).each { |j| { i => j }.each { |k, v| n += k * v } } }
+puts n

@@ -1026,6 +1026,10 @@ enum AmbiguousKey {
 /// the class, the `initialize` called, the method, where, and its file.
 pub type SelfNew = (ClassId, Option<MethodId>, MethodId, Span, u32);
 
+/// How an error names an argument no overload's check typed
+/// (`Checker::described_args`).
+const UNTYPED_ARG: &str = "?";
+
 /// The last overload that fitted a call, its result and the marks to undo
 /// its checks, kept until another is checked (`resolve_pretyped_once`).
 type KeptFit = (MethodId, Type, InferSaved, usize, TableMark);
@@ -19892,15 +19896,22 @@ impl Checker {
         // the next one's state). What the last one checked leaves stands,
         // if it is the winner; another winner is checked again from it.
         let mut env_at_entry: Option<TrialState> = None;
-        let order = if single || inferring || open_receiver || call.block.is_none() {
+        let order = if single
+            || inferring
+            || open_receiver
+            || call.block.is_none()
+            || matches!(recv_ty, Type::Param(_))
+        {
             (0..cands.len()).rev().collect()
         } else {
-            self.trial_order(&cands, recv_ty)
+            self.trial_order(&cands, block_arity, &ext_src, recv_ty)
         };
         // (When none fits, the state the first of the candidates checked
-        // leaves stands, whatever was checked after it.)
+        // leaves stands, whatever was checked after it, and the error
+        // describes the arguments as its checks typed them, those it
+        // did not reach as the others' did.)
         let mut last_checked = usize::MAX;
-        let mut env_of_first: Option<(usize, TrialState)> = None;
+        let mut env_of_first: Option<(usize, TrialState, Vec<String>)> = None;
         for index in order {
             let (mid, class_subst) = &cands[index];
             if let Some(prev) = last_tried {
@@ -19972,9 +19983,12 @@ impl Checker {
             self.undo_kept(kept.take());
             if last_checked < index
                 && fits.is_empty()
-                && env_of_first.as_ref().is_none_or(|(i, _)| last_checked < *i)
+                && env_of_first
+                    .as_ref()
+                    .is_none_or(|(i, ..)| last_checked < *i)
             {
-                env_of_first = Some((last_checked, self.trial_state()));
+                let args = self.described_args(call, pre);
+                env_of_first = Some((last_checked, self.trial_state(), args));
             }
             last_checked = index;
             if !single {
@@ -20459,8 +20473,10 @@ impl Checker {
         if let Some(prev) = last_tried {
             failure_of.resize(failures.len(), prev);
         }
-        if let Some((_, state)) = env_of_first.filter(|(i, _)| *i < last_checked) {
+        let mut args_of_first = None;
+        if let Some((_, state, args)) = env_of_first.filter(|(i, ..)| *i < last_checked) {
             self.restore_trial(&state);
+            args_of_first = Some(args);
         }
         // From the last candidate to the first, whatever order they were
         // tried in.
@@ -20499,7 +20515,13 @@ impl Checker {
             // Those that fit but for a bound first, in order (#960).
             failures.sort_by_key(|f| !bound_failures.contains(f));
             let recv_name = self.name(recv_ty);
-            let arg_desc = self.describe_args(call, pre);
+            let mut args = self.described_args(call, pre);
+            for (arg, first) in args.iter_mut().zip(args_of_first.into_iter().flatten()) {
+                if first != UNTYPED_ARG {
+                    *arg = first;
+                }
+            }
+            let arg_desc = args.join(", ");
             self.error(
                 format!(
                     "no overload of `{}` on {recv_name} matches ({arg_desc}):\n    {}",
@@ -21471,36 +21493,71 @@ impl Checker {
         self.world.overridden_in(m, chains)
     }
 
-    /// The order a call's candidates (more than one, with a literal block)
-    /// are tried in: from the last to the first, but one that overrides
-    /// others (`overridden_for`) before them. Dispatch never runs an
-    /// overridden method where its overriding one fits, and the latter
-    /// `beats` it, so it is then not tried, nor the block checked with it
-    /// (#1993: `Array#each` and `Enumerable#each`).
+    /// The order a call's candidates are tried in, when it has a literal
+    /// block: from the last to the first, but `x` before the later ones it
+    /// overrides (`overridden_for`) and `beats`, where leaving out what it
+    /// beats, should it fit, changes nothing (#1993: `Array#each` before
+    /// `Enumerable#each`, whose check of the block would be thrown away).
+    /// That is, with `x` first:
     ///
-    /// Only an overriding candidate goes first, not any that `beats`
-    /// another: `beats` is not transitive, and a candidate left out for
-    /// one tried early could have beaten a third.
+    /// 1. no later candidate beats `x`: it would be tried in any case;
+    /// 2. whatever a later one that `x` beats itself beats, `x` beats.
+    ///    What is left out so beats nothing in `pick_overload` that `x`
+    ///    does not, nor is another candidate tried for want of it.
+    ///
+    /// `beats` is not transitive, so 2 is asked and not assumed: an
+    /// override may take wider parameters than what it overrides. On a
+    /// type parameter `pick_overload` reads the beaten ones too
+    /// (`param_tied_pair`), and with an argument or a type argument of the
+    /// receiver still to be inferred a trial may change what `beats`
+    /// answers: the caller does not ask then.
     fn trial_order(
         &self,
         cands: &[(MethodId, HashMap<TypeParamId, Type>)],
+        block_arity: Option<usize>,
+        ext_src: &[(ClassId, ExtensionId)],
         recv: &Type,
     ) -> Vec<usize> {
-        let owner = |i: usize| self.world.method(cands[i].0).owner;
-        // (One owner's candidates override none of each other.)
-        let over: Vec<Option<std::rc::Rc<Vec<MethodId>>>> = (0..cands.len())
-            .map(|i| {
-                (i + 1..cands.len())
-                    .any(|j| owner(j) != owner(i))
-                    .then(|| self.overridden_for(cands[i].0, recv))
-            })
+        // (One that takes no block fits no such call.)
+        let takes: Vec<usize> = (0..cands.len())
+            .filter(|&i| self.world.method(cands[i].0).block.is_some())
             .collect();
+        let beats = |x: usize, y: usize| {
+            self.beats(
+                (x, cands[x].0),
+                (y, cands[y].0),
+                cands,
+                block_arity,
+                ext_src,
+                recv,
+            )
+        };
+        // The later candidates each may be tried before.
+        let before = |x: usize| -> Vec<usize> {
+            let later = || takes.iter().copied().filter(move |&y| y > x);
+            let beaten: Vec<usize> = later().filter(|&y| beats(x, y)).collect();
+            let first = !beaten.is_empty()
+                && !later().any(|y| beats(y, x))
+                && beaten.iter().all(|&y| {
+                    takes
+                        .iter()
+                        .all(|&w| w == x || w == y || !beats(y, w) || beats(x, w))
+                });
+            if !first {
+                return Vec::new();
+            }
+            let overridden = self.overridden_for(cands[x].0, recv);
+            let mut before = beaten;
+            before.retain(|&y| overridden.contains(&cands[y].0));
+            before
+        };
+        let before: Vec<(usize, Vec<usize>)> =
+            takes.iter().rev().map(|&x| (x, before(x))).collect();
         let mut order: Vec<usize> = Vec::with_capacity(cands.len());
         for y in (0..cands.len()).rev() {
-            for x in (0..y).rev() {
-                let first = over[x].as_ref().is_some_and(|o| o.contains(&cands[y].0));
-                if first && !order.contains(&x) {
-                    order.push(x);
+            for (x, later) in &before {
+                if later.contains(&y) && !order.contains(x) {
+                    order.push(*x);
                 }
             }
             if !order.contains(&y) {
@@ -21611,7 +21668,9 @@ impl Checker {
             })
     }
 
-    fn describe_args(&self, call: &Call, pre: &HashMap<NodeId, Type>) -> String {
+    /// Each argument of a call by its type (`UNTYPED_ARG` while no check
+    /// typed it), or by its form.
+    fn described_args(&self, call: &Call, pre: &HashMap<NodeId, Type>) -> Vec<String> {
         let mut parts = Vec::new();
         for a in &call.args {
             match a {
@@ -21630,21 +21689,21 @@ impl Checker {
                             // overload got to.
                             ExprKind::Int(_) => "Int".to_string(),
                             ExprKind::Nil => "Nil".to_string(),
-                            _ => "?".to_string(),
+                            _ => UNTYPED_ARG.to_string(),
                         }),
                 ),
                 Arg::Splat(e) => parts.push(format!(
                     "*{}",
                     pre.get(&e.id)
                         .map(|t| self.name(t))
-                        .unwrap_or_else(|| "?".to_string())
+                        .unwrap_or_else(|| UNTYPED_ARG.to_string())
                 )),
                 Arg::DoubleSplat(_) => parts.push("**".to_string()),
                 Arg::Keyword { name, value, .. } => parts.push(format!(
                     "{name}: {}",
                     pre.get(&value.id)
                         .map(|t| self.name(t))
-                        .unwrap_or_else(|| "?".to_string())
+                        .unwrap_or_else(|| UNTYPED_ARG.to_string())
                 )),
                 Arg::BlockPass(_) => parts.push("&block".to_string()),
                 Arg::Forward { .. } => parts.push("...".to_string()),
@@ -21653,7 +21712,7 @@ impl Checker {
         if call.block.is_some() {
             parts.push("{ block }".to_string());
         }
-        parts.join(", ")
+        parts
     }
 
     /// Expressions whose type depends on the expected type.
