@@ -8409,6 +8409,19 @@ fn a_procedure_run_in_a_task_must_be_shareable() {
     ok("def run(f: (shareable () -> String) | (shareable () -> Int)) -> String | Int = Task.blocking(&f)\ng: shareable () -> Int = -> { 1 }\np run(g)\n");
     ok("def run(f: (shareable () -> String) | (shareable () -> Int)) -> String | Int = Task.spawn[String | Int](&f).await\ng: shareable () -> Int = -> { 1 }\np run(g)\n");
     ok("def run(f: (shareable () -> Nothing) | (shareable () -> Int)) -> Int = Task.blocking(&f)\ng: shareable () -> Int = -> { 1 }\np run(g)\n");
+    // (A bound that names its own parameter in a union says nothing of a
+    // result, and the reading ends: the other bound decides.)
+    for call in [
+        "Task.blocking(&f)",
+        "Task.spawn(&f).await",
+        "Task.scope { |s| s.spawn(&f).await }",
+    ] {
+        ok(&format!("type U[X] = X | (shareable () -> Int)\ndef run[F <: U[F] & shareable () -> Int](f: F) -> Int = {call}\ng: shareable () -> Int = -> {{ 1 }}\np run(g)\n"));
+        err(
+            &format!("{cell}type U[X] = X | (shareable () -> Int)\ndef run[F <: U[F] & shareable () -> Cell[Box]](f: F) -> Cell[Box] = {call}\n"),
+            "a procedure run in a task returns the non-shareable type Cell[Box]",
+        );
+    }
     // (A member `Nothing` beside a procedure takes nothing from the
     // procedure's result.)
     err(

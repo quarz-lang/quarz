@@ -7807,14 +7807,25 @@ impl Checker {
     /// value is one, so one that is Shareable if any is, the first
     /// otherwise; for a union, the union of its members' (the value is one
     /// of them); for `Nothing`, which has no value, `Nothing`. `None` where
-    /// the type says nothing of a result.
+    /// the type says nothing of a result. (A bound may name its own
+    /// parameter inside a union, `F <: U[F] & ...`: such a bound says
+    /// nothing, the parameter being read once on a path, `seen`.)
     fn task_proc_result(&mut self, t: &Type) -> Option<Type> {
+        self.task_proc_result_in(t, &mut Vec::new())
+    }
+
+    fn task_proc_result_in(&mut self, t: &Type, seen: &mut Vec<TypeParamId>) -> Option<Type> {
         match self.resolve(t) {
             Type::Proc(_, _, r, _, _) => Some(*r),
             Type::Param(p) => {
+                if seen.contains(&p) {
+                    return None;
+                }
+                seen.push(p);
                 let results: Vec<Type> = (self.world.bound_closure(p).iter())
-                    .filter_map(|b| self.task_proc_result(b))
+                    .filter_map(|b| self.task_proc_result_in(b, seen))
                     .collect();
+                seen.pop();
                 let passes = results.iter().position(|r| {
                     let r = self.resolve(r);
                     !r.has_vars() && (r == Type::Void || self.world.is_shareable(&r))
@@ -7823,7 +7834,7 @@ impl Checker {
             }
             Type::Union(members) => {
                 let results: Option<Vec<Type>> =
-                    members.iter().map(|m| self.task_proc_result(m)).collect();
+                    (members.iter().map(|m| self.task_proc_result_in(m, seen))).collect();
                 results.map(Type::union_of)
             }
             // (No value: nothing is run, nothing returned.)
