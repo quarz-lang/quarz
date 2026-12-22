@@ -1624,13 +1624,23 @@ impl<'a> FnBuilder<'a> {
     /// `return v` written in a block that is a function of its own: the
     /// flow leaves through the handlers open here at run time (their
     /// `ensure` bodies may read what is outside them), so only the blocks
-    /// lowered in place inside the innermost of them end here, as
+    /// lowered in place inside the innermost of them that is not a plain
+    /// `rescue` end here, as
     /// `leave_scopes` ends them for a jump: their variables released,
     /// innermost first, before the function's own (`releasing_exits`).
     /// (#2033: the element a pass borrowed outlived its array in the
     /// interpreter.)
     fn return_out(&mut self, mut v: Reg) {
-        let inner = self.handlers.len();
+        // (A `rescue` around the `return` is not in the flow's way: a
+        // `return` enters no `rescue` clause, so the passes around such a
+        // region end here too, #2037.)
+        let inner = (self.handlers.iter())
+            .rposition(|r| {
+                !(r.ensure.is_none()
+                    && r.rescuing.is_none()
+                    && matches!(r.handler, Some(h) if h.kind == HandlerKind::Rescue))
+            })
+            .map_or(0, |d| d + 1);
         let kept = self.inline.len();
         let start = (0..kept)
             .find(|&i| self.inline[i].regions >= inner)

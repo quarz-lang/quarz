@@ -659,6 +659,27 @@ def levels_three(n: Int) -> Void
   print " ;"
 end
 
+# #2037: a `return` under a `rescue` inside a pass, in a block that is a
+# function of its own: no `rescue` clause runs for a `return`, so the
+# pass ends there, before the block's variables. (With `n` of 2 the
+# clause runs, reading the pass's values, and the passes go on.)
+def return_rescue(y: Y, n: Int) -> Void
+  y.one do |k|
+    o = mk("own")
+    xs = [mk("e1"), mk("e2")]
+    xs.each do |e|
+      t = mk("pass")
+      begin
+        boom(n - 1)
+        return if n > 0
+      rescue ArgumentError
+        print " (", t.name, " ", e.name, ")"
+      end
+    end
+  end
+  print " ;"
+end
+
 def run(name: String, n: Int, f: (Int) -> Void) -> Void
   print name, n == 0 ? " end:" : " raise:"
   begin
@@ -725,4 +746,6 @@ row("captured", ->(y: Y, n: Int) { captured_a(y, n) }, ->(y: Y, n: Int) { captur
   run("levels three", n, ->(n: Int) { levels_three(n) })
   run("levels assigned", n, ->(n: Int) { levels_assigned(n) })
   run("levels assigned raise", n, ->(n: Int) { levels_assigned_raise(n) })
+  run("return rescue", n, ->(n: Int) { return_rescue(Y.new, n) })
 end
+run("return rescue", 2, ->(n: Int) { return_rescue(Y.new, n) })
