@@ -835,6 +835,7 @@ fn a_write_enters_a_handler_only_where_something_raises() {
     assert!(found(vec![clear()], Term::Resume(5)));
     assert!(found(vec![clear()], Term::ReturnOut(5)));
     assert!(found(vec![clear()], Term::BreakOut(5)));
+    assert!(found(vec![clear()], Term::Unreachable));
     // The raising instruction's own write, made or not when it raises.
     assert!(found(vec![index(1)], Term::Jump(3)));
     // Accepted: nothing raises while the clear is in force, though
@@ -929,6 +930,89 @@ p f([1, 2], 4)
         "{:?}",
         found.iter().map(|v| &v.what).collect::<Vec<_>>()
     );
+}
+
+/// #1237: a call given a literal block says that the block is its own,
+/// in straight code and in a handler something enters.
+#[test]
+fn a_literal_block_without_own_block_is_found() {
+    let module = common::lower(
+        "def h(&blk: () -> Int) -> Int = blk.call\n\
+         def straight -> Int = h { 1 }\n\
+         def rescued(n: Int) -> Int\n  begin\n    10 / n\n  rescue\n    h { n }\n  end\nend\n\
+         p straight, rescued(0)\n",
+    );
+    for name in ["main#straight", "main#rescued"] {
+        let mut f = (module.functions.iter())
+            .find(|f| f.name == name)
+            .unwrap_or_else(|| panic!("no {name}"))
+            .clone();
+        let call = first_inst(&mut f, |i| {
+            matches!(
+                i,
+                Inst::Call {
+                    own_block: true,
+                    ..
+                }
+            )
+        });
+        let Inst::Call { own_block, .. } = call else {
+            unreachable!()
+        };
+        *own_block = false;
+        let found = verify(&f, &module.world, module.functions.len(), Stage::Moves);
+        assert!(
+            (found.iter()).any(|v| v.what.starts_with("a literal block without own_block")),
+            "{name}: {:?}",
+            found.iter().map(|v| &v.what).collect::<Vec<_>>()
+        );
+    }
+}
+
+/// #1992: a block passed on in a handler that nothing enters, its region
+/// raising nothing: no definition of it reaches the call, which is not a
+/// literal block's for that. (`dead`: the `ensure`'s copy for a normal
+/// end that the body never has.)
+#[test]
+fn a_block_passed_on_in_a_handler_nothing_enters_passes() {
+    // (Lowering checks each function after each pass.)
+    let module = common::lower(
+        r#"
+def rescued(x: Int, &blk: (Int) -> Int) -> Int
+  begin
+    x
+  rescue
+    [1].map(&blk).size
+  end
+end
+def ensured(xs: Array[Int], &blk: (Int) -> Int) -> Array[Int]
+  begin
+    ok = true
+  ensure
+    xs = xs.map(&blk) if ok
+  end
+  xs
+end
+def dead(xs: Array[Int], &blk: (Int) -> Int) -> Int
+  begin
+    return 1
+  ensure
+    xs.map(&blk)
+  end
+end
+p rescued(1) { |x| x + 1 }
+p ensured([1]) { |x| x + 1 }
+p dead([1]) { |x| x + 1 }
+"#,
+    );
+    for name in ["main#rescued", "main#ensured", "main#dead"] {
+        let f = (module.functions.iter())
+            .find(|f| f.name == name)
+            .unwrap_or_else(|| panic!("no {name}"));
+        let found = verify(f, &module.world, module.functions.len(), Stage::Moves);
+        let what: Vec<&String> = found.iter().map(|v| &v.what).collect();
+        assert!(found.is_empty(), "{name}: {what:?}");
+    }
 }
 
 #[test]
