@@ -23130,7 +23130,10 @@ impl Checker {
                     (!m.may_keep_block() && !native_kept).then_some(expr.id);
 
                 self.env.next_block_elsewhere = (Self::runs_block_in_task(&self.world, m)
-                    || (m.name == "timeout" && m.owner == self.world.builtin.task))
+                    // (The native only, as `runs_block_in_task`: a
+                    // `timeout` an extension of `Task` defines runs its
+                    // block itself, #2014.)
+                    || (m.is_native && m.name == "timeout" && m.owner == self.world.builtin.task))
                     .then(|| {
                         if m.owner == self.world.builtin.task {
                             format!("Task.{}", m.name)
