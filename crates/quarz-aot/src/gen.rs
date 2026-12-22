@@ -312,17 +312,8 @@ pub(crate) fn gen_function<B: Builder>(
     let drop_value_fn = h.drop_value;
     let finalize_fn = h.finalize;
     let pop_call = h.pop_call;
-    let mut borrowed = vec![false; f.nregs.max(1) as usize];
-    for blk in &f.blocks {
-        for inst in &blk.insts {
-            if let Inst::ArrayGetReg {
-                dst, borrow: true, ..
-            } = inst
-            {
-                borrowed[*dst as usize] = true;
-            }
-        }
-    }
+    let mut borrowed = quarz_ir::live::borrowed_regs(f);
+    borrowed.resize(f.nregs.max(1) as usize, false);
     let heap = quarz_ir::live::heap_possible(f, methods);
     // Unboxed numbers: the state of each register at each block's
     // entry, and an SSA variable per register for each kind.
