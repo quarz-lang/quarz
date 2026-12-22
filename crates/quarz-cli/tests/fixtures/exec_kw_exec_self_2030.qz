@@ -1,0 +1,53 @@
+# #2030: a keyword `instance_exec(k: v, &b)` without a receiver, in the
+# block of an `instance_exec` lowered in place, runs `b` on the block's
+# `self` (`in_place`), as `self.instance_exec` does (`written`) and as the
+# block run by the native does (`by_native`, whose block makes a closure):
+# not on the method's `self`.
+class K
+  def initialize(@v: Int)
+  end
+  def hi -> Int
+    @v
+  end
+  def me -> String
+    "K#{@v}"
+  end
+end
+def in_place(n: Int) -> String
+  k = K.new(4)
+  b: K.(*, k: Int) -> String = ->(*, k: Int) { "#{me} #{hi + k} #{self.is_a?(K)}" }
+  k.instance_exec { instance_exec(k: 10, &b) }
+end
+def by_native(n: Int) -> String
+  k = K.new(4)
+  b: K.(*, k: Int) -> String = ->(*, k: Int) { "#{me} #{hi + k} #{self.is_a?(K)}" }
+  k.instance_exec { c = -> { 1 } if n > 5; instance_exec(k: 10, &b) }
+end
+def written(n: Int) -> String
+  k = K.new(4)
+  b: K.(*, k: Int) -> String = ->(*, k: Int) { "#{me} #{hi + k} #{self.is_a?(K)}" }
+  k.instance_exec { self.instance_exec(k: 10, &b) }
+end
+
+# The block's `self` is a procedure.
+type P = () -> Int
+def on_proc(n: Int) -> Int
+  f = -> { 7 }
+  b: P.(*, k: Int) -> Int = ->(*, k: Int) { call + k }
+  f.instance_exec { instance_exec(k: 10, &b) }
+end
+
+# In a method of another class: the method's `self` is not the block's.
+class Other
+  def go -> String
+    k = K.new(5)
+    b: K.(*, k: Int) -> String = ->(*, k: Int) { "#{me} #{hi + k}" }
+    k.instance_exec { instance_exec(k: 1, &b) }
+  end
+end
+
+puts by_native(0)
+puts written(0)
+puts in_place(0)
+puts on_proc(0)
+puts Other.new.go
