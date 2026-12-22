@@ -1151,9 +1151,13 @@ impl Checker<'_> {
 }
 
 /// Reaching definitions, one register at a time, with handler edges: a
-/// handler is entered from any point of the blocks it covers, so what
-/// enters it is what any of them held anywhere (unlike `sroa`'s, which
-/// gives up there).
+/// handler is entered from where a block it covers may leave with a flow
+/// (an instruction that `may_raise`, a terminator that does), so what
+/// enters it is what the register held there (unlike `sroa`'s, which
+/// gives up there). An approximation in the direction of refusing more,
+/// in two ways: a raising instruction's own write counts as made as well
+/// as not made, and a `break` or `return` out of a block enters a rescue
+/// too, which it only passes on its way to an ensure.
 struct Defs<'a> {
     f: &'a Function,
     /// The blocks jumping or branching to each block.
@@ -1206,14 +1210,37 @@ impl<'a> Defs<'a> {
             for &p in &self.preds[b] {
                 todo.push((p, self.f.blocks[p].insts.len()));
             }
-            // A handler: any write in a block it covers, or what entered it.
+            // A handler: at each point a block it covers may leave from,
+            // the last write before it, or else what entered the block.
             for &p in &self.covered[b] {
-                for (k, inst) in self.f.blocks[p].insts.iter().enumerate() {
+                let blk = &self.f.blocks[p];
+                let mut last: Option<usize> = None;
+                let mut enters = false;
+                let mut leaves = |last: Option<usize>| match last {
+                    Some(k) => out.push(Some((p, k))),
+                    None => enters = true,
+                };
+                for (k, inst) in blk.insts.iter().enumerate() {
+                    let raises = may_raise(self.f, inst);
+                    if raises {
+                        leaves(last);
+                    }
                     if written(inst).contains(&r) {
-                        out.push(Some((p, k)));
+                        last = Some(k);
+                        if raises {
+                            leaves(last);
+                        }
                     }
                 }
-                todo.push((p, 0));
+                if !matches!(
+                    blk.term,
+                    Term::Jump(_) | Term::Branch { .. } | Term::Return(_)
+                ) {
+                    leaves(last);
+                }
+                if enters {
+                    todo.push((p, 0));
+                }
             }
         }
         out.sort_unstable();

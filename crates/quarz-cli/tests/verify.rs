@@ -774,6 +774,163 @@ fn a_word_append_to_another_array_is_found() {
     );
 }
 
+/// What the checks say of a word read in a handler, `r1` being read:
+/// block 0 makes the words there (and in `r7`) and goes to block 1, which holds
+/// `covered` and `term` under the handler (block 2) that reads them.
+fn word_read_in_a_handler(covered: Vec<Inst>, term: quarz_ir::Term) -> Vec<String> {
+    let words = |dst| Inst::ArrayWords {
+        dst,
+        arr: 0,
+        float: false,
+    };
+    let read = Inst::ArrayGetWord {
+        dst: 3,
+        arr: 1,
+        index: 2,
+        float: false,
+    };
+    let handler = quarz_ir::Handler {
+        block: 2,
+        kind: quarz_ir::HandlerKind::Ensure,
+    };
+    let f = blocks(vec![
+        (vec![words(1), words(7)], quarz_ir::Term::Jump(1), None),
+        (covered, term, Some(handler)),
+        (
+            vec![Inst::CatchAny { dst: 4 }, read],
+            quarz_ir::Term::Resume(4),
+            None,
+        ),
+        (vec![], quarz_ir::Term::Return(5), None),
+    ]);
+    let module = common::lower(SAMPLE);
+    verify(&f, &module.world, module.functions.len(), Stage::Moves)
+        .into_iter()
+        .map(|v| v.what)
+        .filter(|w| w.starts_with("ArrayGetWord reads"))
+        .collect()
+}
+
+/// #1992: what a covered block wrote enters its handler from where the
+/// block may leave with a flow, and only from there.
+#[test]
+fn a_write_enters_a_handler_only_where_something_raises() {
+    use quarz_ir::Term;
+    let clear = || Inst::ClearRegs { from: 1, to: 2 };
+    // (Raises nothing, as making them anew might.)
+    let words = || Inst::Move { dst: 1, src: 7 };
+    // (May raise, and writes its `dst`.)
+    let index = |dst| Inst::ArrayIndex {
+        dst,
+        arr: 0,
+        index: 2,
+        word: None,
+        plain: false,
+    };
+    let found = |covered, term| !word_read_in_a_handler(covered, term).is_empty();
+    // Refused: something raises with the wrong value there.
+    assert!(found(vec![clear(), index(6)], Term::Jump(3)));
+    assert!(found(vec![clear(), index(6), words()], Term::Jump(3)));
+    assert!(found(vec![clear()], Term::Raise(5)));
+    assert!(found(vec![clear()], Term::Resume(5)));
+    assert!(found(vec![clear()], Term::ReturnOut(5)));
+    assert!(found(vec![clear()], Term::BreakOut(5)));
+    // The raising instruction's own write, made or not when it raises.
+    assert!(found(vec![index(1)], Term::Jump(3)));
+    // Accepted: nothing raises while the clear is in force, though
+    // something does before it or once the words are made again.
+    assert!(!found(vec![clear()], Term::Return(5)));
+    assert!(!found(vec![clear()], Term::Jump(3)));
+    assert!(!found(vec![index(6), clear()], Term::Return(5)));
+    assert!(!found(vec![index(6), clear(), words()], Term::Raise(5)));
+}
+
+/// #1992: what a covered block was entered with reaches the handler
+/// when something raises before the block's first write.
+#[test]
+fn what_entered_a_covered_block_reaches_its_handler() {
+    use quarz_ir::Term;
+    let write = || Inst::Move { dst: 7, src: 1 };
+    let index = Inst::ArrayIndex {
+        dst: 6,
+        arr: 0,
+        index: 2,
+        word: None,
+        plain: false,
+    };
+    let handler = quarz_ir::Handler {
+        block: 1,
+        kind: quarz_ir::HandlerKind::Ensure,
+    };
+    // `r7` is nil on entry to the function.
+    let found = |covered| {
+        let f = blocks(vec![
+            (covered, Term::Raise(5), Some(handler)),
+            (
+                vec![
+                    Inst::CatchAny { dst: 4 },
+                    Inst::ArrayGetWord {
+                        dst: 3,
+                        arr: 7,
+                        index: 2,
+                        float: false,
+                    },
+                ],
+                Term::Resume(4),
+                None,
+            ),
+        ]);
+        let module = common::lower(SAMPLE);
+        verify(&f, &module.world, module.functions.len(), Stage::Moves)
+            .iter()
+            .any(|v| v.what.contains("nil on entry (r7 not written"))
+    };
+    assert!(found(vec![index.clone(), write()]));
+    assert!(!found(vec![
+        Inst::ClassRef { dst: 6, class: 0 },
+        write(),
+        index
+    ]));
+}
+
+/// #1992: a `return` out of a `rescue` inside two blocks lowered in
+/// place clears the inner loop's words, with nothing after it that
+/// raises.
+#[test]
+fn a_return_out_of_a_rescue_in_nested_blocks_passes() {
+    let module = common::lower(
+        r#"
+def f(xs: Array[Int], s: Int) -> Int
+  xs.each do |i|
+    xs.each do |j|
+      begin
+        return s if s % 7 == 3
+      rescue ArgumentError
+      end
+    end
+  end
+  s
+end
+p f([1, 2], 3)
+p f([1, 2], 4)
+"#,
+    );
+    let f = (module.functions.iter())
+        .find(|f| f.name == "main#f")
+        .expect("main#f");
+    // (The shape the test is of: the words read, under a handler.)
+    assert!(
+        (f.blocks.iter().flat_map(|b| &b.insts)).any(|i| matches!(i, Inst::ArrayGetWord { .. }))
+    );
+    assert!(f.blocks.iter().any(|b| b.handler.is_some()));
+    let found = verify(f, &module.world, module.functions.len(), Stage::Moves);
+    assert!(
+        found.is_empty(),
+        "{:?}",
+        found.iter().map(|v| &v.what).collect::<Vec<_>>()
+    );
+}
+
 #[test]
 fn an_update_of_a_borrowed_element_is_found() {
     let found = broken(Stage::Moves, |f| {
