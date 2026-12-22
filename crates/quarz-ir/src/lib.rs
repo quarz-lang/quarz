@@ -163,6 +163,14 @@ pub struct FuncInfo {
     pub arity: i32,
     pub consts: Vec<Constant>,
     pub inlined: Vec<InlineOrigin>,
+    /// The registers that hold borrowed array elements
+    /// (`live::borrowed_regs`), in order. The interpreter, whose borrowed
+    /// element counts a reference, empties them before the others when
+    /// the function ends, so that an array an exception takes away
+    /// releases its elements first to last as compiled code's does
+    /// (#2012). Set by `split`.
+    #[serde(default)]
+    pub borrowed: Vec<Reg>,
     /// What its body does with frames.
     pub facts: FrameFacts,
 }
@@ -303,6 +311,9 @@ impl Function {
 
     /// Its body apart.
     pub fn split(self) -> (FuncInfo, Vec<Block>) {
+        let borrowed = (live::borrowed_regs(&self).iter().enumerate())
+            .filter_map(|(r, b)| b.then_some(r as Reg))
+            .collect();
         let mut facts = self.frame_facts();
         facts.takes = self.takes;
         facts.unused = self.unused;
@@ -323,6 +334,7 @@ impl Function {
             arity: self.arity,
             consts: self.consts,
             inlined: self.inlined,
+            borrowed,
             facts,
         };
         (info, self.blocks)
@@ -3302,6 +3314,7 @@ impl Droppable for FuncInfo {
             arity: 0,
             consts: Vec::new(),
             inlined: Vec::new(),
+            borrowed: Vec::new(),
             facts: FrameFacts::default(),
         }
     }

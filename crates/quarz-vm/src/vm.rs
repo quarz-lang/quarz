@@ -794,6 +794,12 @@ impl Interp {
         } else {
             self.run_blocks::<false>(f, &[], blocks, pool, act, &mut regs, &mut pending)
         };
+        // A borrowed element counts a reference here: gone first, so that
+        // its array releases the elements in their order (#2012; on a
+        // normal end the lowering released it already).
+        for b in &f.borrowed {
+            regs[*b as usize] = Value::Nil;
+        }
         release_regs(&mut regs);
         if regs.spilled() {
             let v = regs.into_vec();

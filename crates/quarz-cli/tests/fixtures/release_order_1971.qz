@@ -562,6 +562,31 @@ def near_receiver(n: Int) -> Void
   end
 end
 
+# #2012: the elements of an array a pass walks go first to last when an
+# exception takes the array away, as on a normal end: the element the pass
+# holds at that moment does not stay behind the others. In a pass lowered
+# in place (the native's was right), a nested one, and over a variable.
+# (Two elements each: a literal's third stays in its register to the
+# function's end, #1943.)
+def elements(n: Int) -> Void
+  [mk("e1"), mk("e2")].each { |e| boom(n) }
+  print " ;"
+end
+def elements_second(n: Int) -> Void
+  [mk("e1"), mk("e2")].each_with_index { |e, i| boom(n) if i == 1 }
+  print " ;"
+end
+def elements_nested(n: Int) -> Void
+  xs = [mk("e1"), mk("e2")]
+  xs.each { |e| [mk("i1"), mk("i2")].each { |i| boom(n) } }
+  print " ;"
+end
+def elements_map(n: Int) -> Void
+  xs = [mk("e1"), mk("e2")]
+  ys = xs.map { |e| boom(n); e.name }
+  print " ;"
+end
+
 def run(name: String, n: Int, f: (Int) -> Void) -> Void
   print name, n == 0 ? " end:" : " raise:"
   begin
@@ -615,4 +640,8 @@ row("captured", ->(y: Y, n: Int) { captured_a(y, n) }, ->(y: Y, n: Int) { captur
   run("far receiver", n, ->(n: Int) { far_receiver(n) })
   run("near", n, ->(n: Int) { near(n) })
   run("near receiver", n, ->(n: Int) { near_receiver(n) })
+  run("elements", n, ->(n: Int) { elements(n) })
+  run("elements second", n, ->(n: Int) { elements_second(n) })
+  run("elements nested", n, ->(n: Int) { elements_nested(n) })
+  run("elements map", n, ->(n: Int) { elements_map(n) })
 end
