@@ -23387,6 +23387,20 @@ impl Checker {
                         if Self::runs_block_in_task(&self.world, m) {
                             if let Type::Proc(_, _, pret, _, _) = self.resolve(&t) {
                                 let pret = self.resolve(&pret);
+                                // (A literal's undecided element types
+                                // are decided as `Nothing`, as for a task
+                                // block that ends with one: nothing can
+                                // add to what the task made.)
+                                let pret = if pret.has_vars() && {
+                                    let mut vs = Vec::new();
+                                    Self::vars_in(&pret, &mut vs);
+                                    vs.iter().all(|v| self.literal_vars.contains(v))
+                                } {
+                                    self.decide_as_nothing(&pret);
+                                    self.resolve(&pret)
+                                } else {
+                                    pret
+                                };
                                 // (One not decided yet may be decided as
                                 // a type that is not Shareable: refused as
                                 // a task block's is, #2013.)

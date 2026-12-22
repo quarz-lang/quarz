@@ -8234,8 +8234,9 @@ fn a_procedure_run_in_a_task_must_be_shareable() {
     for (made, used) in [
         ("Cell.new", "c.set(Box.new)"),
         ("Cell.new", "c.set(1)"),
+        ("[Cell.new]", "c[0].set(Box.new)"),
+        ("Cell.new", "p c"),
         ("[]", "zs: Array[Box] = c\np zs"),
-        ("[]", "p c.push(Box.new).size"),
     ] {
         let errors = diagnostics(&format!(
             "{cell}f = id(-> {{ {made} }})\nc = Task.blocking(&f)\n{used}\n"
@@ -8256,6 +8257,30 @@ fn a_procedure_run_in_a_task_must_be_shareable() {
             "{call}: {errors:?}"
         );
     }
+    // (A lambda passed as it is written.)
+    let errors = diagnostics(&format!(
+        "{cell}c = Task.blocking(&-> {{ Cell.new }})\nc.set(Box.new)\n"
+    ));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains(undecided), "{errors:?}");
+    // (With another candidate, and in the block of an overloaded call:
+    // refused once, by the pass that decides no more.)
+    let other = "extension Task[T]\n  def self.blocking(x: Int, &b: () -> Int) -> Int = x\nend\n";
+    let errors = diagnostics(&format!(
+        "{other}{cell}f = id(-> {{ Cell.new }})\nc = Task.blocking(&f)\nc.set(Box.new)\n"
+    ));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains(undecided), "{errors:?}");
+    let errors = diagnostics(&format!("{cell}f = id(-> {{ Cell.new }})\ncs = [1].map {{ |i| Task.blocking(&f) }}\ncs[0].set(Box.new)\n"));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains(undecided), "{errors:?}");
+    // An empty literal a lambda written at the call ends with is decided
+    // as holding nothing, as a task block's is: nothing can add to what
+    // the task made. (Not through a variable or a function, whose type
+    // the procedure's result is by then: refused, below.)
+    ok(&format!(
+        "{cell}p Task.blocking(&-> {{ [] }}).size, Task.blocking(&-> {{ {{}} }}).size\n"
+    ));
     // (Decided where it is passed: accepted, or refused for what it is.)
     ok(&format!(
         "{cell}f = id(-> {{ [1] }})\np Task.blocking(&f).size\n"
