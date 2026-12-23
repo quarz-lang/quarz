@@ -628,7 +628,7 @@ pub(crate) fn watched(f: &Function, t: &crate::inline::Tables) -> Vec<bool> {
             watched[*r as usize] = true;
         }
     }
-    let typed = crate::inline::observable_regs(f, t, false, true);
+    let typed = crate::inline::observable_regs(f, t, false);
     let mut plain = vec![false; n];
     for i in f.blocks.iter().flat_map(|b| &b.insts) {
         if let Inst::ArrayGetReg {

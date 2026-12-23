@@ -1,14 +1,14 @@
-# #1946, step 4: a small callee is copied into its caller also where the
-# copy could raise while holding a value whose release is observed, unless
-# the call is under a handler of the caller, or the block given leaves by
-# `break` or `return` (#2025). Each row runs twice: on a `Direct`, whose
-# methods are copied, and on a `Called`, which has the same methods and a
-# subclass that overrides them, so that each stays a call. The two print
-# the same: what the call does is the rule (docs/03 section 4: a scope's
-# values go before those of the scope around it; the callee's and the
-# block's activations end before the caller's, and before a handler of
-# the caller runs). Rows i, k, m, n, o, q and r stay calls on a `Direct`
-# too: `--test verify` has which (`a_copy_that_may_raise_...`).
+# #1946, step 4, and #2060's item D: a small callee is copied into its
+# caller also where the copy could raise while holding a value whose
+# release is observed, under a handler of the caller and with a block
+# that leaves by `break` or `return` too. Each row runs twice: on a
+# `Direct`, whose methods are copied, and on a `Called`, which has the
+# same methods and a subclass that overrides them, so that each stays a
+# call. The two release the same values between the same marks
+# (docs/03 section 4: what the callee and the block hold goes before a
+# handler of the caller runs, and before the caller goes on after a
+# `break`; the order among them is not specified). Every row is a copy on a `Direct`: `--test verify`
+# checks it (`a_copy_that_may_raise_...`).
 #
 # The order among the values one flow releases is not specified (#2060):
 # where a line has several between two marks, it holds what is

@@ -51,10 +51,10 @@ loop pass, plain (call)
   rescued 330
 330
 loop pass, class
-  rescued 12
   deinit loop 0
-  rescued 24
+  rescued 12
   deinit loop 1
+  rescued 24
   deinit loop 2
 24
 loop pass, class (call)

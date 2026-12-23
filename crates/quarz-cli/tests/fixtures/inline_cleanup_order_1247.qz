@@ -1,12 +1,13 @@
 # #1247: a small callee (one the inliner could copy) releases its locals
-# before its caller's handler runs, in a call's order (docs/03 §4): the
-# block's locals, the callee's handlers and `ensure`, the callee's
-# locals, then the caller's handler; an inner callee before the one that
-# called it. The inliner keeps a call wherever a copy could raise while
-# holding such a local, so each row gives that order whether it is
-# copied or not. Rows are also run as a real call (`*_call`: a callee
-# holding its block by `blk.call`, or one too large to copy) where the
-# shape allows, and the two print the same.
+# before its caller's handler runs (docs/03 §4): the block's locals and
+# the callee's, after the callee's own handlers and `ensure` ran, then
+# the caller's handler. A copy under a handler of the caller has its
+# registers cleared at that handler's entry (`handler_clear`), so each
+# row releases the same values before the handler whether it is copied
+# or not. Rows are also run as a real call (`*_call`: a callee holding
+# its block by `blk.call`, or one too large to copy) where the shape
+# allows: the two release the same values between the same marks, a
+# call the block's before the callee's.
 #
 # Cells skipped: `next` (a block's `next` is its `Return`, the normal
 # path); a block's `return` in a caller that is a block; another cog.

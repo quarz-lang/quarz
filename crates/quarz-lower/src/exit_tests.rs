@@ -1180,7 +1180,7 @@ fn an_array_read_plain_is_watched_only_as_a_variable() {
         let arrays = plain_arrays(f);
         assert_eq!(arrays.len(), 1, "{name}");
         let a = arrays[0] as usize;
-        assert!(inline::observable_regs(f, &t, false, true)[a], "{name}");
+        assert!(inline::observable_regs(f, &t, false)[a], "{name}");
         let released = (f.blocks.iter().flat_map(|b| &b.insts))
             .any(|i| matches!(i, Inst::Release { src } if *src as usize == a));
         assert!(released, "{name}");

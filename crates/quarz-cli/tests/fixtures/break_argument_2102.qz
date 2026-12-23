@@ -29,12 +29,14 @@
 # after it; two `yield`s; a `yield` whose value is a statement nobody
 # reads, released there, before the `yield` the block breaks from:
 # `pick`, `loop pick`),
-# with `next` and `return` as controls. Copied today: `one`, `two`,
-# `ensure`, `loop`, `kw`, `give`, `keeps`, `twice`, `pick`, `loop pick`,
-# `next`, `return in`, `pass break`, `variable`; the callees that hold a
-# value of their own stay calls while the block breaks out
-# (`out_of_order`), and so does `pass`, whose block returns out under a
-# handler of the caller (the `each` is lowered in place).
+# with `next` and `return` as controls. Every row's callee of `K` is
+# copied but `rest`'s (a call) and `pass`'s, whose block returns out
+# under a handler of the caller (the `each` is lowered in place). The
+# callees that hold a value of their own or have a handler (`local`,
+# `dflt`, `dflt given`, `reassigns`, `handled`, `guarded`, `inner`,
+# `later`) were calls while the inliner kept the order of the releases
+# (docs/03 section 4 before #2060): `guarded` is the row that pins the
+# handler edge of `jump_releases`.
 #
 # Cells skipped: a receiver made for the call (the caller's temporary,
 # whose point a `break` does not fix, #2104); an argument beside a splat

@@ -1,6 +1,6 @@
 plain
-  deinit callee
   deinit caller
+  deinit callee
 5
 plain (call)
   deinit callee
@@ -8,8 +8,8 @@ plain (call)
 5
 scoped
   deinit block
-  deinit callee
   deinit caller
+  deinit callee
 9
 scoped (call)
   deinit block
@@ -35,8 +35,8 @@ guarded (call)
   deinit caller
 7
 local
-  deinit callee
   deinit caller
+  deinit callee
   deinit block
 block
 local (call)
@@ -45,8 +45,8 @@ local (call)
   deinit block
 block
 from a block
-  deinit callee
   deinit each pass
+  deinit callee
   deinit caller
 8
 from a block (call)

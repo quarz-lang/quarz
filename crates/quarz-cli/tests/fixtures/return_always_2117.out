@@ -26,7 +26,7 @@ in map var: in23 ~blockvar ~arg got8
    as a call: in23 ~arg ~blockvar got8
 in each var: in23 ~passvar ~arg got8
    as a call: in23 ~arg ~passvar got8
-in map local: in23 ~local ~blockvar got8
+in map local: in23 ~blockvar ~local got8
    as a call: in23 ~local ~blockvar got8
 two levels: mid in23 ~inner ~outer got7
    as a call: mid in23 ~inner ~outer got7
