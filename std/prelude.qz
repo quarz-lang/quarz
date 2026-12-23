@@ -3613,8 +3613,13 @@ class String
   # does not end with it. Unlike Ruby's, an empty `suffix` removes
   # nothing.
   native def chomp(suffix: String) -> String
-  # Whether the string starts with any of the prefixes given.
-  native def start_with?(first: String, second: String, *rest: String) -> Bool
+  # Whether the string starts with any of `prefixes` (never for none).
+  #
+  # ```
+  # "hello".start_with?("x", "he")   # => true
+  # "hello".start_with?(*["x", "y"]) # => false
+  # ```
+  native def start_with?(*prefixes: String) -> Bool
   # Whether `pattern` matches at the start of the string.
   #
   # ```
@@ -3622,8 +3627,12 @@ class String
   # "xhello".start_with?(/h/)   # => false
   # ```
   native def start_with?(pattern: Regexp) -> Bool
-  # Whether the string ends with any of the suffixes given.
-  native def end_with?(first: String, second: String, *rest: String) -> Bool
+  # Whether the string ends with any of `suffixes` (never for none).
+  #
+  # ```
+  # "hello".end_with?("x", "lo")     # => true
+  # ```
+  native def end_with?(*suffixes: String) -> Bool
   # The character index of the first occurrence of `other` at or after
   # character index `start` (from the end when negative), or `nil` when
   # there is none.
