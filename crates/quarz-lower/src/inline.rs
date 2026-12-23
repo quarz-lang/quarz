@@ -54,7 +54,14 @@
 //! block itself (the block's closure carries the same method's tag, and
 //! a block's `ReturnOut` unwinds through its handlers as any). Where the
 //! inliner releases, the block's registers and then the callee's are
-//! cleared before either, as for `break v` (#1944). A `return` that
+//! cleared before either, as for `break v` (#1944). A `break v` also
+//! releases the registers the callee releases (`jump_releases`): a
+//! parameter is the callee's variable, which copy propagation keeps in
+//! the caller's argument register, outside both ranges, and the callee's
+//! own `Release` of it is on the path the `break` leaves (#2102). A
+//! `return` needs none: it ends the caller, or unwinds through the
+//! caller's handlers, which clear what the code they cover left
+//! (`handler_clear`). A `return` that
 //! leaves through the call a callee forwards its block to (#1278) is the
 //! forwarded closure's, not this rewrite's: it unwinds through the copy,
 //! whose registers the exit then releases with the caller's. A block
@@ -347,6 +354,117 @@ fn forward_of(f: &Function, params: &[Reg]) -> Option<(usize, usize)> {
         }
     }
     found
+}
+
+/// The registers a jump out of a copy of `f` from one of its `yield`s
+/// releases (#2102): every register `f` has a `Release` of (read from the
+/// function itself: a parameter is among them when the normal path
+/// releases it), but for one that may already be released where some
+/// `yield` of `f` runs (a statement's unused value, the array of a loop
+/// lowered in place, released and not written since): the verifier reads
+/// a second `Release` as a use after the first (C9).
+///
+/// The flow is C9's before the moves are marked: a `Release` sets, a
+/// write clears, joined by "on some path"; a handler sees the state
+/// before each instruction of the blocks it covers that may raise
+/// (`verify::may_raise`: a `Release` is none, so the releases before a
+/// `Return` under a `rescue` do not reach the handler) and at a
+/// terminator that leaves with a flow. An approximation that leaves out
+/// more than needed (one list for every `yield` of `f`; a `break` or
+/// `return` out counted for any handler): never a second release, and a
+/// register left out is cleared with the callee's range. That is enough
+/// only while no parameter is left out, whose value copy propagation
+/// keeps in the caller's register: the lowering releases a parameter at
+/// a reassignment, where a write follows at once, and at an exit
+/// (`releasing_exits`: a `Return`, a `Resume` no handler covers), from
+/// which nothing reaches a `yield`.
+fn jump_releases(f: &Function) -> Vec<Reg> {
+    let n = f.nregs as usize;
+    let mut entry: Vec<Option<Vec<bool>>> = vec![None; f.blocks.len()];
+    entry[0] = Some(vec![false; n]);
+    let mut at_yield = vec![false; n];
+    let mut todo = vec![0usize];
+    let join = |to: &mut Option<Vec<bool>>, from: &[bool]| match to {
+        None => {
+            *to = Some(from.to_vec());
+            true
+        }
+        Some(to) => {
+            let mut changed = false;
+            for (t, v) in to.iter_mut().zip(from) {
+                changed |= *v && !*t;
+                *t |= *v;
+            }
+            changed
+        }
+    };
+    while let Some(b) = todo.pop() {
+        let blk = &f.blocks[b];
+        let mut state = entry[b].clone().expect("a block reached");
+        let handler = blk.handler.map(|h| h.block as usize);
+        // What the block's handler may see: the state where something
+        // raises, as C9 takes it.
+        let mut to_handler = vec![false; n];
+        for inst in &blk.insts {
+            if crate::verify::may_raise(f, inst) {
+                for (t, s) in to_handler.iter_mut().zip(&state) {
+                    *t |= *s;
+                }
+            }
+            if let Inst::Call {
+                kind: CallKind::Yield,
+                ..
+            } = inst
+            {
+                for (y, s) in at_yield.iter_mut().zip(&state) {
+                    *y |= *s;
+                }
+            }
+            for r in inst.defs() {
+                state[r as usize] = false;
+            }
+            match inst {
+                Inst::Release { src } => state[*src as usize] = true,
+                Inst::ClearRegs { from, to } => {
+                    state[*from as usize..*to as usize].fill(false);
+                }
+                _ => {}
+            }
+        }
+        if matches!(
+            blk.term,
+            Term::Raise(_) | Term::Resume(_) | Term::BreakOut(_) | Term::ReturnOut(_)
+        ) {
+            for (t, s) in to_handler.iter_mut().zip(&state) {
+                *t |= *s;
+            }
+        }
+        let mut next: Vec<(usize, &[bool])> = match &blk.term {
+            Term::Jump(t) => vec![(*t as usize, &state[..])],
+            Term::Branch { then, els, .. } => {
+                vec![(*then as usize, &state[..]), (*els as usize, &state[..])]
+            }
+            _ => Vec::new(),
+        };
+        if let Some(h) = handler {
+            next.push((h, &to_handler[..]));
+        }
+        for (t, s) in next {
+            if join(&mut entry[t], s) {
+                todo.push(t);
+            }
+        }
+    }
+    let mut out: Vec<Reg> = (f.blocks.iter())
+        .flat_map(|b| &b.insts)
+        .filter_map(|i| match i {
+            Inst::Release { src } if !at_yield[*src as usize] => Some(*src),
+            _ => None,
+        })
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 /// Whether a copy of `f` (with the literal block `b` it is given, copied
@@ -1052,6 +1170,15 @@ fn inline_into(
                                             to: bb + b.nregs,
                                         });
                                         nb2.lines.push(bterm_line);
+                                        // (Before the clear of the callee's
+                                        // range, for copy propagation to
+                                        // move each to the caller's
+                                        // register with the parameter, as
+                                        // it does the callee's own, #2102.)
+                                        for v in jump_releases(f) {
+                                            nb2.insts.push(Inst::Release { src: base_reg + v });
+                                            nb2.lines.push(bterm_line);
+                                        }
                                         nb2.insts.push(Inst::ClearRegs {
                                             from: base_reg,
                                             to: base_reg + f.nregs,

@@ -1,0 +1,48 @@
+one, copied: ~arg ;
+one, called: ~arg ;
+two, copied: ~first ~second ;
+two, called: ~first ~second ;
+ensure, copied: ~arg ens
+ensure, called: ~arg ens
+loop, copied: ~a0 ~b0 ;0 ~a1 ~b1 ;1
+loop, called: ~a0 ~b0 ;0 ~a1 ~b1 ;1
+local, copied: ~arg ~local ens
+local, called: ~arg ~local ens
+kw, copied: ~arg ~kw ens
+kw, called: ~arg ~kw ens
+dflt, copied: ~arg ~default ens
+dflt, called: ~arg ~default ens
+dflt given, copied: ~arg ~given ens
+dflt given, called: ~arg ~given ens
+rest, copied: ~r1 ~r2 ens
+rest, called: ~r1 ~r2 ens
+give, copied: got:arg ens ; ~arg
+give, called: got:arg ens ; ~arg
+reassigns, copied: ~arg ~second ens
+reassigns, called: ~arg ~second ens
+handled, copied: ~arg ens
+handled, called: ~arg ens
+inner, copied: ~arg ~inner ens
+inner, called: ~arg ~inner ens
+later, copied: ~arg ens
+later, called: ~arg ens
+keeps, copied: ens ; kept:arg ~arg
+keeps, called: ens ; kept:arg ~arg
+twice, copied: ~arg ens
+twice, called: ~arg ens
+pick, copied: ~b got:a ens ; ~a
+pick, called: ~b got:a ens ; ~a
+loop pick, copied: ~a got:b ens ; ~b
+loop pick, called: ~a got:b ens ; ~b
+guarded, copied: ~arg ens
+guarded, called: ~arg ens
+next, copied: ~arg ens
+next, called: ~arg ens
+return in, copied: ~first ~second ens
+return in, called: ~first ~second ens
+pass, copied: ~arg ens
+pass, called: ~arg ens
+pass break, copied: ~arg1 ens ;1 ~arg2 ens ;2
+pass break, called: ~arg1 ens ;1 ~arg2 ens ;2
+variable, copied: ens ; ~variable
+variable, called: ens ; ~variable
