@@ -1521,6 +1521,149 @@ fn a_value_left_where_a_copied_ensure_body_starts_is_found() {
     assert!(found(ended, moved, 3).is_empty());
 }
 
+/// #2098: where a handler's code starts, nothing the code it covers made
+/// may still hold an observed value: also not what the code under a
+/// `rescue` clause in between made, which reaches the outer handler past
+/// that clause's own clears. A value the handler may find is not reported:
+/// a variable that lives on, one it reads, one made before the region.
+#[test]
+fn a_value_left_where_a_handler_starts_is_found() {
+    use quarz_ir::HandlerKind::{Ensure, Rescue};
+    use quarz_ir::Term::{Jump, Raise, Resume, Return};
+    // (May raise, and writes its `dst`.)
+    let index = |dst| Inst::ArrayIndex {
+        dst,
+        arr: 0,
+        index: 2,
+        word: None,
+        plain: false,
+    };
+    let clear = |from, to| Inst::ClearRegs { from, to };
+    let module = common::lower(SAMPLE);
+    let observable = vec![true; module.world.classes.len()];
+    // Block 1, which makes r1 and may raise after, and r11, which it
+    // holds only once nothing raises any more, is under the inner handler
+    // (block 3, `inner`), which is
+    // under the outer one (block 4) with block 2, where what block 1 made
+    // is cleared when it ends normally; block 5 is under none.
+    let function = |inner, first: Vec<Inst>, in3: Vec<Inst>, in4: Vec<Inst>| {
+        let outer = Some(quarz_ir::Handler {
+            block: 4,
+            kind: Ensure,
+        });
+        let catch = match inner {
+            Rescue => Inst::CatchException { dst: 6 },
+            Ensure => Inst::CatchAny { dst: 6 },
+        };
+        let term = if inner == Rescue { Raise(6) } else { Resume(6) };
+        let inner = Some(quarz_ir::Handler {
+            block: 3,
+            kind: inner,
+        });
+        blocks(vec![
+            (first, Jump(1), None),
+            (vec![index(1), index(11)], Jump(2), inner),
+            (vec![clear(1, 2), clear(11, 12), index(5)], Jump(5), outer),
+            ([vec![catch], in3].concat(), term, outer),
+            (
+                [vec![Inst::CatchAny { dst: 7 }], in4].concat(),
+                Resume(7),
+                None,
+            ),
+            (vec![index(8)], Return(8), None),
+        ])
+    };
+    let found = |f: &quarz_ir::Function| {
+        let found = quarz_lower::verify::handler_entries(f, &module.world, &observable);
+        (found.iter())
+            .map(|v| format!("b{}: {}", v.block, &v.what[..11]))
+            .collect::<Vec<_>>()
+    };
+    let covered = quarz_lower::verify::covered_by(&function(Rescue, vec![], vec![], vec![]), 4);
+    assert_eq!(covered, [false, true, true, true, false, false]);
+    let inner = quarz_lower::verify::covered_by(&function(Rescue, vec![], vec![], vec![]), 3);
+    assert_eq!(inner, [false, true, false, false, false, false]);
+    // The outer handler clears all that its region made; r8 is written
+    // on a path that does not reach it.
+    let all = function(Rescue, vec![], vec![clear(1, 2)], vec![clear(1, 7)]);
+    assert!(found(&all).is_empty(), "{:?}", found(&all));
+    // It clears what the blocks naming it made only: r1 comes past the
+    // inner clause, whose clear a flow that is no exception does not run.
+    let left = found(&function(
+        Rescue,
+        vec![],
+        vec![clear(1, 2)],
+        vec![clear(5, 7)],
+    ));
+    assert!(left.len() == 1 && left[0] == "b4: r1 may hold", "{left:?}");
+    // Under an outer `rescue` clause the same is not found: a flow that
+    // is no exception does not enter a clause, and an exception ran the
+    // inner clause's clear on its way.
+    let mut clause = function(Rescue, vec![], vec![clear(1, 2)], vec![clear(5, 7)]);
+    for b in &mut clause.blocks {
+        if let Some(h) = b.handler.as_mut().filter(|h| h.block == 4) {
+            h.kind = Rescue;
+        }
+    }
+    clause.blocks[4].insts[0] = Inst::CatchException { dst: 7 };
+    clause.blocks[4].term = Raise(7);
+    assert!(found(&clause).is_empty(), "{:?}", found(&clause));
+    // An inner `ensure` catches every flow: its clear is enough.
+    let caught = function(Ensure, vec![], vec![clear(1, 2)], vec![clear(5, 7)]);
+    assert!(found(&caught).is_empty(), "{:?}", found(&caught));
+    // Without it both handlers find r1 (and neither r11, which the
+    // last instruction that may raise did not write).
+    let kept = found(&function(Ensure, vec![], vec![], vec![clear(5, 7)]));
+    assert_eq!(kept, ["b3: r1 may hold", "b4: r1 may hold"]);
+    // What code under the inner handler left when it ended normally is
+    // found too, where later code under the outer handler raises.
+    let mut later = function(Ensure, vec![], vec![clear(1, 2)], vec![clear(5, 7)]);
+    later.blocks[2].insts.remove(0);
+    later.blocks[2].lines.remove(0);
+    let later = found(&later);
+    assert!(
+        later.len() == 1 && later[0] == "b4: r1 may hold",
+        "{later:?}"
+    );
+    // Read by the handler: its reader answers for it.
+    let read = Inst::Move { dst: 9, src: 1 };
+    let reads = function(Rescue, vec![], vec![], vec![clear(5, 7), read]);
+    assert!(found(&reads).is_empty(), "{:?}", found(&reads));
+    // A variable of the scope the handler is in lives on.
+    let mut var = function(Rescue, vec![], vec![], vec![clear(5, 7)]);
+    var.scopes = vec![quarz_ir::Scope {
+        from: 0,
+        to: 12,
+        vars: vec![1],
+    }];
+    assert!(found(&var).is_empty(), "{:?}", found(&var));
+    // A register of a scope around the handler's: a statement there is
+    // still being evaluated.
+    let mut around = function(Rescue, vec![], vec![], vec![clear(5, 7)]);
+    around.scopes = vec![
+        quarz_ir::Scope {
+            from: 2,
+            to: 12,
+            vars: vec![],
+        },
+        quarz_ir::Scope {
+            from: 0,
+            to: 2,
+            vars: vec![],
+        },
+    ];
+    assert!(found(&around).is_empty(), "{:?}", found(&around));
+    // Made before the region and not written in it: r10 is not asked
+    // about, though it holds a value at the handler.
+    let before = function(
+        Rescue,
+        vec![index(10)],
+        vec![clear(1, 2)],
+        vec![clear(1, 7)],
+    );
+    assert!(found(&before).is_empty(), "{:?}", found(&before));
+}
+
 /// #1971: a scope that names a register the function does not have, and
 /// one left once `regshare` renumbered the registers.
 #[test]

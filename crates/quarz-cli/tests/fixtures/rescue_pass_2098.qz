@@ -1,0 +1,240 @@
+# #2098: a flow that passes a `rescue` clause on its way to the handler
+# that catches it. docs/03 §4: what an exception, a `break` or a `return`
+# releases is finalized before whatever catches that flow goes on. A
+# `rescue` clause takes exceptions only: a block's `return` that comes
+# back from a call as a flow goes past it to the `ensure` around, and so
+# does, after the clause looked at it, an exception it does not name. The
+# temporaries of the code the clause covers (here the arguments made for
+# a call the flow cuts short) go before ` ens`, the `ensure` body.
+#
+# Each expected line is derived from that rule. The temporaries of a row
+# bear one name, so that no line depends on the order among the values
+# one flow releases, which is not specified.
+#
+#   return, three    the arguments of the call the `return` cuts short go
+#       before ` ens`. (Three: one of them used to go in time only
+#       because its register was the one the flow is caught in.)
+#   two clauses    past two `rescue` clauses, one inside the other.
+#   inner ensure    both bodies run after the arguments went, the inner
+#       one first.
+#   in a pass    the same in a block's pass, the block copied into its
+#       method.
+#   break    the call ends with the `break` and `hold2` runs: its
+#       parameters go at its end, before ` ens`.
+#   not named    an exception the clause does not name: before ` ens`,
+#       then the caller's ` rescued`.
+#   named    one it names: before the clause's ` no`.
+#   around    arguments of a call around an inner `begin` that ended,
+#       cut short by an exception raised after it: before ` ens`.
+#   variable    a variable of the method assigned under the clause lives
+#       through the body, to the method's end.
+#
+# The first five rows are #2098's (a temporary went after ` ens`); the
+# others printed the same before it and are here as the cases beside.
+#
+# Skipped: `next` (it ends the block's call, nothing passes the clause),
+# `retry`, a clause with a variable (`=> e`), compiled-only shapes (the
+# build tests run this file on every back end).
+class Res
+  @name: String
+  def initialize(@name: String); end
+  def name -> String = @name
+  def deinitialize -> Void
+    print " #{@name}"
+  end
+end
+
+# Not inlined (it recurses): a `return` or a `break` in its block comes
+# back from the call as a flow.
+def each_of(xs: Array[Int], n: Int, &blk: (Int) -> Void) -> Int
+  return 0 if n >= xs.size
+  blk.call(xs[n])
+  each_of(xs, n + 1, &blk)
+end
+
+def stop -> Int
+  raise TypeError, "stop"
+end
+
+def hold2(a: Res, b: Res, n: Int) -> Int
+  a.name.size + b.name.size + n
+end
+
+def hold3(a: Res, b: Res, c: Res, n: Int) -> Int
+  a.name.size + b.name.size + c.name.size + n
+end
+
+def by_return -> Int
+  begin
+    begin
+      hold2(Res.new("t"), Res.new("t"), each_of([1, 2], 0) { |x| return x })
+    rescue ArgumentError
+      print " no"
+    end
+  ensure
+    print " ens"
+  end
+  0
+end
+
+def three -> Int
+  begin
+    begin
+      hold3(Res.new("t"), Res.new("t"), Res.new("t"), each_of([1, 2], 0) { |x| return x })
+    rescue ArgumentError
+      print " no"
+    end
+  ensure
+    print " ens"
+  end
+  0
+end
+
+def two_clauses -> Int
+  begin
+    begin
+      begin
+        hold2(Res.new("t"), Res.new("t"), each_of([1, 2], 0) { |x| return x })
+      rescue ArgumentError
+        print " no"
+      end
+    rescue IndexError
+      print " no"
+    end
+  ensure
+    print " ens"
+  end
+  0
+end
+
+def inner_ensure -> Int
+  begin
+    begin
+      begin
+        hold2(Res.new("t"), Res.new("t"), each_of([1, 2], 0) { |x| return x })
+      rescue ArgumentError
+        print " no"
+      end
+    ensure
+      print " inner"
+    end
+  ensure
+    print " ens"
+  end
+  0
+end
+
+def in_a_pass -> Int
+  [1].each do |i|
+    begin
+      begin
+        hold2(Res.new("t"), Res.new("t"), each_of([1, 2], 0) { |x| return x + i })
+      rescue ArgumentError
+        print " no"
+      end
+    ensure
+      print " ens"
+    end
+  end
+  0
+end
+
+def by_break -> Int
+  begin
+    begin
+      hold2(Res.new("t"), Res.new("t"), each_of([1, 2], 0) { |x| break 5 })
+    rescue ArgumentError
+      print " no"
+    end
+  ensure
+    print " ens"
+  end
+  0
+end
+
+def not_named -> Int
+  begin
+    begin
+      hold2(Res.new("t"), Res.new("t"), stop)
+    rescue ArgumentError
+      print " no"
+    end
+  ensure
+    print " ens"
+  end
+  0
+end
+
+def named -> Int
+  begin
+    begin
+      hold2(Res.new("t"), Res.new("t"), stop)
+    rescue TypeError
+      print " no"
+    end
+  ensure
+    print " ens"
+  end
+  0
+end
+
+def inner(n: Int) -> Int
+  begin
+    raise ArgumentError, "inner" if n > 0
+    n
+  rescue ArgumentError
+    1
+  end
+end
+
+def around -> Int
+  begin
+    hold2(Res.new("t"), Res.new("t"), begin
+      begin
+        inner(1)
+      rescue IndexError
+        0
+      end + stop
+    end)
+  ensure
+    print " ens"
+  end
+  0
+end
+
+def variable -> Int
+  begin
+    begin
+      w = Res.new("w")
+      each_of([1, 2], 0) { |x| return x + w.name.size }
+    rescue ArgumentError
+      print " no"
+    end
+  ensure
+    print " ens"
+  end
+  0
+end
+
+print "return:"; by_return; puts
+print "three:"; three; puts
+print "two clauses:"; two_clauses; puts
+print "inner ensure:"; inner_ensure; puts
+print "in a pass:"; in_a_pass; puts
+print "break:"; by_break; puts
+print "not named:"
+begin
+  not_named
+rescue TypeError
+  print " rescued"
+end
+puts
+print "named:"; named; puts
+print "around:"
+begin
+  around
+rescue TypeError
+  print " rescued"
+end
+puts
+print "variable:"; variable; puts
