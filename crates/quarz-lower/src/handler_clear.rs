@@ -7,6 +7,16 @@
 //! hold a value whose release is observed (`scope::releasable`) and that
 //! nothing reads from there on. Code that does not raise is as it was.
 //!
+//! A handler's region is every block it covers, through the handlers among
+//! them (`scope::covered_by`, #2098): a flow that is not an exception (a
+//! block's `return` coming back from a call) goes past a `rescue` clause
+//! in between, whose clears it does not run. Code under an inner handler
+//! that ended normally leaves its registers to what follows too: no
+//! program is known that shows an observed value held that way (the
+//! lowering releases one where its statement ends), and the clear does
+//! not rely on it. The QIR verifier checks the result against where values may
+//! be held (`verify::handler_entries`).
+//!
 //! **Not a variable that lives on in the handler** (`scope::open_in`: of
 //! the scope the handler is in, or one around it), nor a register of a
 //! scope around the handler's: a statement there is still being evaluated.
@@ -20,7 +30,7 @@ use quarz_ir::live::RegLive;
 use quarz_ir::*;
 
 use crate::inline::Tables;
-use crate::scope::{catch_of, open_in, releasable, scope_of};
+use crate::scope::{catch_of, covered_by, open_in, releasable, scope_of};
 
 pub(crate) fn clear_at_handlers(functions: &mut [Function], t: &Tables) {
     if !t.observable.iter().any(|o| *o) {
@@ -53,10 +63,8 @@ fn clear_in(f: &mut Function, t: &Tables) {
         let open: HashSet<Reg> = open_in(f, h as BlockId).into_iter().collect();
         let mut seen: HashSet<Reg> = HashSet::default();
         let mut regs: Vec<Reg> = Vec::new();
-        for b in &f.blocks {
-            if b.handler.is_none_or(|x| x.block as usize != h) {
-                continue;
-            }
+        let covered = covered_by(f, h as BlockId);
+        for (b, _) in f.blocks.iter().zip(&covered).filter(|(_, c)| **c) {
             for r in b
                 .insts
                 .iter()

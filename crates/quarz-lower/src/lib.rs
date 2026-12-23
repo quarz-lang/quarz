@@ -2126,6 +2126,7 @@ pub fn lower_checked_with(mut lw: Lowerer, checked: &Checked, files: &[SourceFil
     };
     // (While the scopes stand: `regshare` ends them.)
     handler_clear::clear_at_handlers(&mut functions, &tables);
+    verify::check_handler_entries(&functions, &tables);
     let before = verify::enabled().then(|| functions.clone());
     let maps = regshare::share_registers(&mut functions, &tables);
     if let Some(before) = before {

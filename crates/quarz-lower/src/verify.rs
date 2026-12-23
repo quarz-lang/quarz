@@ -71,9 +71,8 @@ pub struct Violation {
 /// entry, no register of its range that may hold a counted value (`heap`)
 /// and is not kept can hold a value there: on every path to the block,
 /// whatever was written to it was cleared, released or moved out after. A
-/// forward flow of "may hold a value", joined by "on some path"; a
-/// handler is entered from every point of the blocks it covers, with what
-/// any of them had written.
+/// forward flow of "may hold a value", joined by "on some path"
+/// (`may_hold`, which says how a handler is entered).
 ///
 /// It guards the lowering's emission against a later edit (a clear
 /// dropped, code put between the clear and the body): it trusts what was
@@ -86,7 +85,6 @@ pub struct Violation {
 /// cleanup handler (`close_pass`).
 pub fn ensure_entries(f: &Function, heap: &[bool]) -> Vec<Violation> {
     let n = f.nregs as usize;
-    let nblocks = f.blocks.len();
     let watched: Vec<bool> = (0..n)
         .map(|r| {
             heap.get(r).copied().unwrap_or(true)
@@ -97,60 +95,7 @@ pub fn ensure_entries(f: &Function, heap: &[bool]) -> Vec<Violation> {
     if !watched.iter().any(|w| *w) {
         return Vec::new();
     }
-    // What an instruction leaves in the registers: nil in those it clears,
-    // releases or moves out of, a value in those it writes.
-    let step = |inst: &Inst, at: &mut [bool]| match inst {
-        Inst::ClearRegs { from, to } => {
-            for r in *from..*to {
-                at[r as usize] = false;
-            }
-        }
-        Inst::Release { src } => at[*src as usize] = false,
-        Inst::Take { dst, src } => {
-            at[*src as usize] = false;
-            at[*dst as usize] = true;
-        }
-        _ => {
-            for r in inst.defs() {
-                at[r as usize] = true;
-            }
-        }
-    };
-    let mut at_start: Vec<Vec<bool>> = vec![vec![false; n]; nblocks];
-    let mut work: Vec<usize> = (0..nblocks).rev().collect();
-    let mut queued = vec![true; nblocks];
-    while let Some(bi) = work.pop() {
-        queued[bi] = false;
-        let blk = &f.blocks[bi];
-        let mut at = at_start[bi].clone();
-        // (Entering the handler: what held a value at any point.)
-        let mut any = at.clone();
-        for inst in &blk.insts {
-            step(inst, &mut at);
-            for (a, now) in any.iter_mut().zip(&at) {
-                *a |= *now;
-            }
-        }
-        let mut flow = |to: usize, from: &[bool], work: &mut Vec<usize>| {
-            let mut grew = false;
-            for (t, s) in at_start[to].iter_mut().zip(from) {
-                if *s && !*t {
-                    *t = true;
-                    grew = true;
-                }
-            }
-            if grew && !queued[to] {
-                queued[to] = true;
-                work.push(to);
-            }
-        };
-        for s in quarz_ir::live::successors(blk) {
-            flow(s as usize, &at, &mut work);
-        }
-        if let Some(h) = blk.handler {
-            flow(h.block as usize, &any, &mut work);
-        }
-    }
+    let at_start = may_hold(f, &|_| true);
     let mut out = Vec::new();
     for e in &f.ensure_entries {
         let Some(start) = at_start.get(e.block as usize) else {
@@ -165,6 +110,242 @@ pub fn ensure_entries(f: &Function, heap: &[bool]) -> Vec<Violation> {
                     what: format!(
                         "r{r} may hold a value where an `ensure` body copied for a jump starts (what the jump leaves of r{}..r{} is cleared before it)",
                         e.from, e.to
+                    ),
+                });
+            }
+        }
+    }
+    out
+}
+
+/// What an instruction leaves in the registers: nil in those it clears,
+/// releases or moves out of, a value in those it writes. With `inside`
+/// false the question is of values written elsewhere: a register written
+/// here holds none of them, a copy or a move of one included (the code
+/// that copies it has it from then on, as a value of its own).
+fn holds_after(inst: &Inst, at: &mut [bool], inside: bool) {
+    match inst {
+        Inst::ClearRegs { from, to } => {
+            for r in *from..*to {
+                at[r as usize] = false;
+            }
+        }
+        Inst::Release { src } => at[*src as usize] = false,
+        Inst::Take { dst, src } => {
+            at[*src as usize] = false;
+            at[*dst as usize] = inside;
+        }
+        _ => {
+            for r in inst.defs() {
+                at[r as usize] = inside;
+            }
+        }
+    }
+}
+
+/// For each block, the registers that may hold at its start a value
+/// written in one of the blocks `inside`: a forward flow joined by "on
+/// some path". A handler is entered from the instructions of the blocks
+/// under it that may raise (`may_raise`) and from a terminator that
+/// leaves with a flow, with what the registers held before: an
+/// instruction that raises writes nothing. An exception goes to the
+/// block's handler; a flow that is not one (a `break`, a `return`: from
+/// any such instruction, as far as this knows) to the first `ensure`
+/// along the chain, past the `rescue` clauses (`quarz_ir::flow_handler`),
+/// whose blocks it never enters (so a clause's `CatchException` is not
+/// counted among the instructions that may raise). A `raise` does not
+/// return: nothing is held after it. `Unreachable` is given no edge: it
+/// is an internal error (which compiled code does send to the block's
+/// handler), not a flow the rule speaks of.
+fn may_hold(f: &Function, inside: &dyn Fn(usize) -> bool) -> Vec<Vec<bool>> {
+    let n = f.nregs as usize;
+    let nblocks = f.blocks.len();
+    let mut at_start: Vec<Vec<bool>> = vec![vec![false; n]; nblocks];
+    let mut work: Vec<usize> = (0..nblocks).rev().collect();
+    let mut queued = vec![true; nblocks];
+    while let Some(bi) = work.pop() {
+        queued[bi] = false;
+        let blk = &f.blocks[bi];
+        let within = inside(bi);
+        let mut at = at_start[bi].clone();
+        let mut raising = vec![false; n];
+        let mut passing = vec![false; n];
+        let join = |to: &mut [bool], at: &[bool]| {
+            for (a, now) in to.iter_mut().zip(at) {
+                *a |= *now;
+            }
+        };
+        for inst in &blk.insts {
+            // (A `rescue` clause's catch: only an exception arrives at
+            // it, and it takes it. Nothing leaves from there.)
+            let leaves = !matches!(inst, Inst::CatchException { .. }) && may_raise(f, inst);
+            if blk.handler.is_some() && leaves {
+                join(&mut raising, &at);
+                join(&mut passing, &at);
+            }
+            holds_after(inst, &mut at, within);
+            if let Inst::Call {
+                kind: CallKind::Raise,
+                ..
+            } = inst
+            {
+                at.fill(false);
+            }
+        }
+        match blk.term {
+            Term::Raise(_) => join(&mut raising, &at),
+            // (What a handler caught and passes on: either.)
+            Term::Resume(_) => {
+                join(&mut raising, &at);
+                join(&mut passing, &at);
+            }
+            Term::BreakOut(_) | Term::ReturnOut(_) => join(&mut passing, &at),
+            _ => {}
+        }
+        let mut flow = |to: usize, from: &[bool], work: &mut Vec<usize>| {
+            let mut grew = false;
+            for (t, s) in at_start[to].iter_mut().zip(from) {
+                if *s && !*t {
+                    *t = true;
+                    grew = true;
+                }
+            }
+            if grew && !queued[to] {
+                queued[to] = true;
+                work.push(to);
+            }
+        };
+        // (Not `live::successors`: that has the handler too, with what
+        // the block's last instruction wrote.)
+        let next = match &blk.term {
+            Term::Jump(t) => vec![*t],
+            Term::Branch { then, els, .. } => vec![*then, *els],
+            _ => vec![],
+        };
+        for s in next {
+            flow(s as usize, &at, &mut work);
+        }
+        if let Some(h) = blk.handler {
+            flow(h.block as usize, &raising, &mut work);
+        }
+        if let Some(h) = quarz_ir::flow_handler(&f.blocks, blk) {
+            flow(h as usize, &passing, &mut work);
+        }
+    }
+    at_start
+}
+
+/// What a handler finds of the code it covers, once `handler_clear` ran
+/// and while the scopes stand (docs/03 §4: what an exception, a `break`
+/// or a `return` releases is finalized before whatever catches it goes
+/// on). At each handler's entry, after its catch and the clears that
+/// follow it, no register may hold a value written in the code the
+/// handler covers (the blocks it covers and, through the handlers among
+/// them, those under these) that is one whose release is observed and
+/// that the handler's code is not entitled to find:
+/// - not the flow it caught, nor a register read from there on (its
+///   reader answers for it);
+/// - not a variable that lives on in the handler, nor a register of a
+///   scope around the handler's, where a statement is still being
+///   evaluated.
+///
+/// Taken from `scope` and `live`, as facts about the function and not as
+/// the rule: which registers may hold an observed value (`releasable`,
+/// which names more than the exact rule: a register it names without
+/// cause is reported here, so `handler_clear` must clear by it too),
+/// where a handler's code starts (`catch_of`), which variables live on
+/// in it (`open_in`), the nesting of the scopes (`scope_of`) and what is
+/// read later (`RegLive`), and which blocks a handler covers
+/// (`scope::covered_by`, which `handler_clear` reads too: a wrong answer
+/// there fools both, so a test checks it by itself). Computed here, and
+/// not shared with `handler_clear`: where a value of the covered code may
+/// still be held (`may_hold`), by any path: past a `rescue` clause in
+/// between, which a flow that is not an exception does not enter, or
+/// after code under an inner handler that ended normally. The
+/// exemptions above are the pass's own: one that is wrong is wrong in
+/// both, and this does not see it. A
+/// copy that code outside the region makes of such a value is that code's
+/// (a statement's value kept from an earlier round of a loop): its point
+/// is not this rule's. A value that moved into a call counts as held (the moves
+/// are not marked yet): `handler_clear` clears such a register too.
+pub fn handler_entries(f: &Function, world: &RtWorld, observable: &[bool]) -> Vec<Violation> {
+    let tables = crate::inline::Tables {
+        methods: &world.methods,
+        classes: &world.classes,
+        observable,
+    };
+    handler_entries_in(f, &tables)
+}
+
+/// `scope::covered_by`, for the tests: the pass and the check both read
+/// it, so a row checks it by itself.
+pub fn covered_by(f: &Function, h: BlockId) -> Vec<bool> {
+    crate::scope::covered_by(f, h)
+}
+
+/// `handler_entries` for every function, once `handler_clear` ran; panic
+/// as `check` does.
+pub(crate) fn check_handler_entries(functions: &[Function], tables: &crate::inline::Tables) {
+    if !enabled() {
+        return;
+    }
+    for (id, f) in functions.iter().enumerate() {
+        if let Some(v) = handler_entries_in(f, tables).first() {
+            let mut dump = String::new();
+            quarz_ir::dump::dump_function(&mut dump, id as u32, f);
+            panic!(
+                "QIR verifier: {} after handler_clear: block {} (line {}): {}\n{dump}",
+                f.name, v.block, v.line, v.what
+            );
+        }
+    }
+}
+
+fn handler_entries_in(f: &Function, t: &crate::inline::Tables) -> Vec<Violation> {
+    use crate::scope::{catch_of, covered_by, open_in, releasable, scope_of};
+    let mut handlers: Vec<usize> = (f.blocks.iter())
+        .filter_map(|b| b.handler.map(|h| h.block as usize))
+        .collect();
+    handlers.sort_unstable();
+    handlers.dedup();
+    if handlers.is_empty() || !t.observable.iter().any(|o| *o) {
+        return Vec::new();
+    }
+    let releasable = releasable(f, t);
+    let scope = |r: Reg| scope_of(f, r).map_or(0, |i| i + 1);
+    let mut live = quarz_ir::live::RegLive::new(f);
+    let mut out = Vec::new();
+    for h in handlers {
+        let Some((at, caught)) = catch_of(f, h as BlockId) else {
+            continue;
+        };
+        let covered = covered_by(f, h as BlockId);
+        let at_start = may_hold(f, &|b| covered[b]);
+        let blk = &f.blocks[h];
+        let mut held = at_start[h].clone();
+        let mut point = 0;
+        for (i, inst) in blk.insts.iter().enumerate() {
+            if i > at && !matches!(inst, Inst::ClearRegs { .. }) {
+                break;
+            }
+            holds_after(inst, &mut held, covered[h]);
+            point = i + 1;
+        }
+        let open = open_in(f, h as BlockId);
+        for r in 0..f.nregs {
+            if held[r as usize]
+                && releasable[r as usize]
+                && r != caught
+                && !open.contains(&r)
+                && scope(r) <= scope(caught)
+                && !live.live_before(h, point, r)
+            {
+                out.push(Violation {
+                    block: h as BlockId,
+                    inst: Some(point),
+                    line: blk.lines.get(at).copied().unwrap_or(0),
+                    what: format!(
+                        "r{r} may hold a value whose release is observed where a handler's code starts: what the handler covers is released before it goes on"
                     ),
                 });
             }

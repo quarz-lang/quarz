@@ -1,0 +1,10 @@
+return: t t ens
+three: t t t ens
+two clauses: t t ens
+inner ensure: t t inner ens
+in a pass: t t ens
+break: t t ens
+not named: t t ens rescued
+named: t t no ens
+around: t t ens rescued
+variable: ens w

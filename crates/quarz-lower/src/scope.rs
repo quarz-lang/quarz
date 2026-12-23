@@ -64,6 +64,36 @@ pub(crate) fn releasable(f: &Function, t: &Tables) -> Vec<bool> {
     out
 }
 
+/// The blocks the handler starting at `h` covers: those that name it,
+/// and those under a handler among them. What such a block leaves in a
+/// register can reach `h` as it is: a flow that is not an exception goes
+/// past a `rescue` clause without entering it
+/// (`quarz_ir::flow_handler`), and code that ended normally leaves its
+/// registers to what follows. An `ensure` in between catches every flow
+/// and passes it on after its own clears, which leave what that handler
+/// may find (its variables that live on, registers of a scope around its
+/// own, what is read from there on): the outer handler answers for those
+/// too. Read by
+/// `handler_clear` (what a handler clears) and by the verifier's check of
+/// it (`verify::handler_entries`).
+pub(crate) fn covered_by(f: &Function, h: BlockId) -> Vec<bool> {
+    let mut covered = vec![false; f.blocks.len()];
+    loop {
+        let mut grew = false;
+        for (bi, b) in f.blocks.iter().enumerate() {
+            let under = |g: Handler| g.block == h || covered[g.block as usize];
+            if !covered[bi] && b.handler.is_some_and(under) {
+                covered[bi] = true;
+                grew = true;
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    covered
+}
+
 /// The register the handler starting at block `h` catches its flow in, and
 /// where (the lowering starts every handler with its catch).
 pub(crate) fn catch_of(f: &Function, h: BlockId) -> Option<(usize, Reg)> {
