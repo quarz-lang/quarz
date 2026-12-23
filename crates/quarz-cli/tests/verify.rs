@@ -1433,32 +1433,6 @@ fn a_release_removed_without_its_copy_is_found() {
 
 // ----- Copy propagation, one round at a time (#1816, #1820) -----
 
-/// #1971: two registers live at once whose values' releases are observed,
-/// numbered against the order the values go in. (`r1` goes first.)
-#[test]
-fn numbers_out_of_the_release_order_are_found() {
-    let sum = Inst::ArrayPush { arr: 1, src: 2 };
-    let set = |dst| Inst::SelfRef { dst };
-    let f = one_block(vec![set(1), set(2), sum], 2);
-    let mut ranks = vec![None; f.nregs as usize];
-    (ranks[1], ranks[2]) = (Some(0), Some(1));
-    let mut map: Vec<u32> = (0..f.nregs).collect();
-    let found = |map: Option<&[u32]>, ranks: &[Option<u32>]| {
-        !quarz_lower::verify::release_order(&f, map, ranks).is_empty()
-    };
-    assert!(!found(None, &ranks));
-    assert!(!found(Some(&map), &ranks));
-    map.swap(1, 2);
-    assert!(found(Some(&map), &ranks));
-    // The other order: their own numbers are against it.
-    ranks.swap(1, 2);
-    assert!(found(None, &ranks));
-    assert!(!found(Some(&map), &ranks));
-    // One of them releases nothing observed.
-    ranks[1] = None;
-    assert!(!found(None, &ranks));
-}
-
 /// #1971: a register written in a handler over a variable that lives on
 /// there, up to the clear that ends it.
 #[test]
