@@ -86,6 +86,28 @@ class StringTest < Test::Case
     assert_equal("[\"H\", \"e\", \"l\", \"l\", \"o\"]", "Hello".chars.inspect)
   end
 
+  # Several prefixes or suffixes, written or given by a splat (#2076): any
+  # of them; none given is false, as an empty splat is.
+  def test_start_with_end_with_several
+    none: Array[String] = []
+    some = ["x", "he"]
+    assert_true("hello".start_with?("x", "he"))
+    assert_false("hello".start_with?("x", "y", "z"))
+    assert_true("hello".start_with?(*some))
+    assert_true("hello".start_with?("y", *some))
+    assert_true("hello".start_with?(*["he"]))
+    assert_false("hello".start_with?(*none))
+    assert_false("hello".start_with?)
+    assert_true("hello".start_with?(""))
+    assert_true("hello".start_with?(/h.l/))
+    assert_true("hello".end_with?("x", "lo"))
+    assert_false("hello".end_with?(*some))
+    assert_true("hello".end_with?(*["x", "llo"]))
+    assert_true("hello".end_with?("y", *["x", "llo"]))
+    assert_false("hello".end_with?(*none))
+    assert_false("hello".end_with?)
+  end
+
   def test_inspect_strings_and_symbols
     assert_equal("\"a\\tb\"", "a\tb".inspect)
     assert_equal(":sym", :sym.inspect)
