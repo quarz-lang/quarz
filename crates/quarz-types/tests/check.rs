@@ -285,6 +285,29 @@ fn nil_safety_and_narrowing() {
         "def f(x: Int | String) -> Int\n  case x\n  in Int => n then n\n  end\nend",
         "does not cover: String",
     );
+    // A member not yet known where the `case` is checked (a block's
+    // parameter whose type the block's result decides) may be left
+    // uncovered: a warning, as for an open type (#2085). With an `else`
+    // or an arm that takes anything there is nothing to say.
+    let h = "def h[T](&b: (T?) -> T) -> Array[T]\n  v = b.call(nil)\n  [v, b.call(v)]\nend\n";
+    let unknown = "`case` may not cover a type not yet known here";
+    warns(
+        &format!("{h}h {{ |i|\n  case i\n  in nil then p 0\n  end\n  \"s\"\n}}"),
+        unknown,
+    );
+    no_warnings(&format!(
+        "{h}h {{ |i|\n  case i\n  in nil then p 0\n  else p 1\n  end\n  \"s\"\n}}"
+    ));
+    no_warnings(&format!(
+        "{h}h {{ |i|\n  case i\n  in nil then p 0\n  in v then p v\n  end\n  \"s\"\n}}"
+    ));
+    // (Not judged again once the type is known: the arms here cover it.)
+    warns(
+        &format!(
+            "{h}h {{ |i|\n  case i\n  in nil then p 0\n  in String then p 1\n  end\n  \"s\"\n}}"
+        ),
+        unknown,
+    );
     ok("x: String? = nil\ny = x&.size\nputs y || 0");
     // `&.` on a receiver that cannot be nil is an error (#1553, decided
     // 2026-12-06); a type parameter may stand for a nilable type; checked

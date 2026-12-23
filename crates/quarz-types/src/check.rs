@@ -28180,8 +28180,20 @@ impl Checker {
             }
             None => {
                 // Whether a type not decided yet is covered is not known
-                // here: a value no arm matches raises NoMatchingPatternError.
+                // here, and the `case` is not judged again once it is
+                // decided: a value no arm matches raises
+                // NoMatchingPatternError, which is said, as for an open
+                // type (#2085). An approximation that warns of more than
+                // the exact rule would: the arms may cover what the type
+                // is decided as.
+                let known = remaining.len();
                 remaining.retain(|m| !matches!(self.resolve(m), Type::Var(_)));
+                if remaining.len() < known {
+                    self.warning(
+                        "`case` may not cover a type not yet known here (add an `else`, or annotate the value); a NoMatchingPatternError is raised at run time for a value no arm matches",
+                        span,
+                    );
+                }
                 if !remaining.is_empty() {
                     let names: Vec<String> = remaining.iter().map(|t| self.name(t)).collect();
                     // A union lists its alternatives explicitly, so a
