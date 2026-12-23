@@ -194,7 +194,7 @@ typedef struct { const uint8_t *name; size_t name_len; QzDrop drop; uint32_t fla
 **`object_data(cx, v, cls, out)`** gives the data of `v`, an object of exactly the module's class `cls`, and raises `TypeError` otherwise ("a native method expected an object of Counter, got Pool"). The pointer is valid while `v` is: the call's handle keeps it.
 
 **The drop.** The class's `drop` runs once, on whichever worker releases the object's last reference. It runs where a `deinitialize` would (docs/03 §4):
-- at the end of a scope or statement, or where a variable holding the object is reassigned;
+- at the end of a scope, where a temporary is released, or where a variable holding the object is reassigned;
 - for a reference released elsewhere (an element dropped from a collection), when the method that released it returns, or at the next end of a scope.
 
 It does not run in two cases:
