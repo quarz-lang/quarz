@@ -20641,8 +20641,24 @@ impl Checker {
         if !fits.is_empty() {
             // (In the candidates' order.)
             fits.sort_by_key(|f| f.0);
+            // (Chosen as if no fit were kept: the kept one's checks bound
+            // the receiver's undecided type arguments, and a choice that
+            // read them depended on which fit was tried last, that is on
+            // the order of the declarations, #2055. The loop's own
+            // comparisons are made that way too.)
+            // (Only the bindings are set aside, and put back: the kept
+            // fit stands if it is the one chosen.)
+            let with_kept = match &kept {
+                Some((_, _, before, ..)) if open_receiver && fits.len() > 1 => Some(
+                    std::mem::replace(&mut self.infer.bindings, before.0.clone()),
+                ),
+                _ => None,
+            };
             let (mut winner, mut rivals) =
                 self.pick_overload(&fits, &cands, block_arity, &ext_src, recv_ty);
+            if let Some(bindings) = with_kept {
+                self.infer.bindings = bindings;
+            }
             // An argument whose type is still to be inferred fits every
             // overload, binding it: the first that fits takes it, as the
             // checks of the arguments cannot tell them apart.
