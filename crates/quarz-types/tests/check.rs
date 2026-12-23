@@ -19074,7 +19074,7 @@ fn a_fit_stands_when_the_next_candidate_is_refused_unchecked_1999() {
     // With two fits of an undecided receiver the kept one is still undone
     // at the refused candidate: the choice between them compares their
     // parameters, and reads nothing of what a fit inferred
-    // (`the_choice_among_fits_does_not_depend_on_the_declaration_order_2055`).
+    // (`the_choice_among_fits_reads_the_receiver_as_before_the_call_2055`).
     let two = |k: &str, c: &str| {
         format!("class G[T]\n  var @v: T? = nil\n  def initialize; end\n  def set(x: T) -> Void\n    @v = x\n  end\n  def go(a: Int) -> String = \"R\"\n  {k}\n  {c}\nend\ng = G.new\np(g.go(1) {{ |x| 2 }})\ng.set(3)\n")
     };
@@ -19100,9 +19100,10 @@ fn a_fit_stands_when_the_next_candidate_is_refused_unchecked_1999() {
 /// overload is the more specific; it is within none of `T?`, `T | String`,
 /// `Comparable[T]` and `T`, nor they within it, and the call is ambiguous.
 /// With the receiver annotated (`T` = `Int`) the same calls are decided
-/// by the decided type, in every order as well.
+/// by the decided type, in every order as well. Then the same question
+/// for a class and an extension of it, and for a call without a block.
 #[test]
-fn the_choice_among_fits_does_not_depend_on_the_declaration_order_2055() {
+fn the_choice_among_fits_reads_the_receiver_as_before_the_call_2055() {
     let k = "def go(a: Int, &b: (Int) -> T) -> String = \"K\"";
     let thirds = [
         None,
@@ -19149,6 +19150,47 @@ fn the_choice_among_fits_does_not_depend_on_the_declaration_order_2055() {
                         );
                     }
                 }
+            }
+        }
+    }
+    // The two overloads in a class and an extension of it, each way
+    // round, and a blockless pair (the kept fit is the first candidate
+    // there). With `T` undecided neither `Int` and `T`, nor `Int` and
+    // `T?`, is within the other: ambiguous, where the trial's `T` = `Int`
+    // once made them tie and let the extension's win, or `Int` win. With
+    // `T` = `Int` the tie goes to the extension's, and `Int` is within
+    // `Int?`.
+    let c = "def go(a: T, &b: (Int) -> Object) -> String = \"C\"";
+    let placed = [
+        (k, c, "extension G[T]", "g.go(1) { |x| 2 }"),
+        (c, k, "extension G[T]", "g.go(1) { |x| 2 }"),
+        (
+            "def go(a: Int) -> String = \"K\"",
+            "def go(a: T?) -> String = \"C\"",
+            "extension G[T <: Int]",
+            "g.go(1)",
+        ),
+        (
+            "def go(a: T?) -> String = \"C\"",
+            "def go(a: Int) -> String = \"K\"",
+            "extension G[T <: Int]",
+            "g.go(1)",
+        ),
+    ];
+    for (own, extended, extension, call) in placed {
+        for (new, accepted) in [("G.new", false), ("G[Int].new", true)] {
+            let src = format!(
+                "class G[T]\n  var @v: T? = nil\n  def initialize; end\n  def set(x: T) -> Void\n    @v = x\n  end\n  {own}\nend\n{extension}\n  {extended}\nend\ng = {new}\np({call})\ng.set(3)\n"
+            );
+            let errors = diagnostics(&src);
+            if accepted {
+                assert!(errors.is_empty(), "{src}: {errors:?}");
+            } else {
+                assert_eq!(errors.len(), 1, "{src}: {errors:?}");
+                assert!(
+                    errors[0].contains("the call of `go` is ambiguous"),
+                    "{src}: {errors:?}"
+                );
             }
         }
     }
