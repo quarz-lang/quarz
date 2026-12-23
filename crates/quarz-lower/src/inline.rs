@@ -57,8 +57,8 @@
 //! cleared before either, as for `break v` (#1944). A `return` that
 //! leaves through the call a callee forwards its block to (#1278) is the
 //! forwarded closure's, not this rewrite's: it unwinds through the copy,
-//! whose registers the exit then releases with the caller's, a copy's
-//! before its caller's (`scope::release_order`). A block with a `return`
+//! whose registers the exit then releases with the caller's. A block
+//! with a `return`
 //! is not inlined anywhere else:
 //! - under a handler (`rescue`, `ensure`) in the method: the lowering
 //!   runs an `ensure` on a plain `return` by copying its code before the
@@ -359,9 +359,8 @@ fn forward_of(f: &Function, params: &[Reg]) -> Option<(usize, usize)> {
 ///   block has one). The handler runs before the caller's registers are
 ///   released, the copy's among them, where the call released the
 ///   callee's before the handler ran. With no handler of the caller
-///   around the site the exception leaves the caller, whose registers go
-///   in `scope::release_order`, a copy's scopes before its caller's
-///   (`scope::of_copy`): the order the callee's activation had.
+///   around the site the exception leaves the caller, whose registers,
+///   the copy's among them, all go before whatever catches it goes on.
 /// - the block leaves by `break` or by a `return` from its method. The
 ///   rewrite of that jump releases the callee's registers before the
 ///   block's (#2025 orders it), where the block's activation ended

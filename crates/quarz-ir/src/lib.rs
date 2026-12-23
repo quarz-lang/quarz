@@ -114,8 +114,8 @@ pub struct Function {
     #[serde(default)]
     pub self_given: bool,
     /// The scopes of its registers, in the order they end: an inner one
-    /// before the one around it, the function's own last (#1971,
-    /// `quarz-lower`'s `scope`). Empty once `regshare` renumbered the
+    /// before the one around it, the function's own last
+    /// (`quarz-lower`'s `scope`). Empty once `regshare` renumbered the
     /// registers they name.
     #[serde(default)]
     pub scopes: Vec<Scope>,
@@ -129,8 +129,8 @@ pub struct Scope {
     /// of the scopes inside it.
     pub from: Reg,
     pub to: Reg,
-    /// Its variables that live to its end, in the order they are released
-    /// (docs/03 §4: the parameters after the others). A register out of
+    /// Its variables that live to its end, as the lowering releases them
+    /// on a normal end (no order is specified, #2060). A register out of
     /// the range may hold one: a copy propagated, a frame's slot demoted.
     pub vars: Vec<Reg>,
 }
@@ -163,14 +163,6 @@ pub struct FuncInfo {
     pub arity: i32,
     pub consts: Vec<Constant>,
     pub inlined: Vec<InlineOrigin>,
-    /// The registers that hold borrowed array elements
-    /// (`live::borrowed_regs`), in order. The interpreter, whose borrowed
-    /// element counts a reference, empties them before the others when
-    /// the function ends, so that an array an exception takes away
-    /// releases its elements first to last as compiled code's does
-    /// (#2012). Set by `split`.
-    #[serde(default)]
-    pub borrowed: Vec<Reg>,
     /// What its body does with frames.
     pub facts: FrameFacts,
 }
@@ -311,9 +303,6 @@ impl Function {
 
     /// Its body apart.
     pub fn split(self) -> (FuncInfo, Vec<Block>) {
-        let borrowed = (live::borrowed_regs(&self).iter().enumerate())
-            .filter_map(|(r, b)| b.then_some(r as Reg))
-            .collect();
         let mut facts = self.frame_facts();
         facts.takes = self.takes;
         facts.unused = self.unused;
@@ -334,7 +323,6 @@ impl Function {
             arity: self.arity,
             consts: self.consts,
             inlined: self.inlined,
-            borrowed,
             facts,
         };
         (info, self.blocks)
@@ -3315,7 +3303,6 @@ impl Droppable for FuncInfo {
             arity: 0,
             consts: Vec::new(),
             inlined: Vec::new(),
-            borrowed: Vec::new(),
             facts: FrameFacts::default(),
         }
     }

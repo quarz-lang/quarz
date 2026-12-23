@@ -1,26 +1,26 @@
 7
 a: a local of the callee
-    deinit callee local
     deinit caller local
+    deinit callee local
     rescued
    as a call
     deinit callee local
     deinit caller local
     rescued
 b: a temporary argument
-    deinit callee local
-    deinit argument
     deinit caller local
+    deinit argument
+    deinit callee local
     rescued
    as a call
-    deinit callee local
     deinit argument
+    deinit callee local
     deinit caller local
     rescued
 c: two temporary arguments
+    deinit caller local
     deinit first argument
     deinit second argument
-    deinit caller local
     rescued
    as a call
     deinit first argument
@@ -28,9 +28,9 @@ c: two temporary arguments
     deinit caller local
     rescued
 d: a block's local, the block raises
-    deinit block local
-    deinit callee local
     deinit caller local
+    deinit callee local
+    deinit block local
     rescued
    as a call
     deinit block local
@@ -38,9 +38,9 @@ d: a block's local, the block raises
     deinit caller local
     rescued
 e: a caller's variable as argument
-    deinit callee local
     deinit caller local
     deinit caller second local
+    deinit callee local
     rescued
    as a call
     deinit callee local
@@ -48,9 +48,9 @@ e: a caller's variable as argument
     deinit caller second local
     rescued
 f: a copy in a copy
-    deinit callee local
-    deinit inner local
     deinit caller local
+    deinit inner local
+    deinit callee local
     rescued
    as a call
     deinit callee local
@@ -58,20 +58,20 @@ f: a copy in a copy
     deinit caller local
     rescued
 g: in a pass
-    deinit callee local
-    deinit pass local
     deinit caller local
+    deinit pass local
+    deinit callee local
     rescued
    as a call
     deinit callee local
-    deinit pass local
     deinit caller local
+    deinit pass local
     rescued
 h: a raise through the forwarding path
     deinit block local 1
     deinit block local 2
-    deinit callee local
     deinit caller local
+    deinit callee local
     rescued
    as a call
     deinit block local 1

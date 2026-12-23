@@ -9,9 +9,9 @@ temp
   deinit temp
   rescued
 nested
-  deinit inner
-  deinit mid
   deinit outer
+  deinit mid
+  deinit inner
   rescued
 no raise
   deinit one

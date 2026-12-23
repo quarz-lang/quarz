@@ -10,6 +10,10 @@
 #
 # Cells skipped: `next` (a block's `next` is its `Return`, the normal
 # path); a block's `return` in a caller that is a block; another cog.
+#
+# The order among the values one flow releases is not specified (#2060):
+# where a line has several between two marks, it holds what is
+# implemented, checked when it changes by the sets between the marks.
 class Tmp
   @name: String
   def initialize(@name: String); end

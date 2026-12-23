@@ -1,16 +1,10 @@
-//! The order a function's registers are released in (#1971). Where an
-//! exception leaves a function, both back ends release its registers in
-//! the order of their numbers, so docs/03 §4's order ("a scope's values
-//! before those of the scope around it") is one of numbers. §4 leaves the
-//! order inside one scope open, but for its being one however the scope
-//! ends: it is the temporaries, the variables as they were made, the
-//! parameters. (A variable a block captures goes where its slot does: after
-//! the parameters in a function's own scope, before them in a pass's.)
-//! Here is which
-//! registers may hold a value whose release is observed (`releasable`),
-//! and the order their values must go in (`release_order`), which
-//! `regshare` numbers them by and `handler_clear` reads (the verifier
-//! no longer checks the numbers: the order is not specified, #2060).
+//! A function's scopes and what lives on in its handlers. The order a
+//! function's registers are released in is not specified (#2060): what is
+//! kept is that a variable whose release is observed lives to the end of
+//! its scope, in a handler of that scope too (`held`), and that what a
+//! flow releases is gone before its handler goes on (`handler_clear`).
+//! Here is which registers may hold a value whose release is observed
+//! (`releasable`) and which variables live on in a handler (`open_in`).
 //!
 //! The lowering records a function's scopes (`Function::scopes`) in the
 //! order they end; the inliner puts a copy's before its caller's, copy
@@ -68,37 +62,6 @@ pub(crate) fn releasable(f: &Function, t: &Tables) -> Vec<bool> {
         *o &= heap;
     }
     out
-}
-
-/// For each register of `f`, its place in the order the registers' values
-/// go in: by the scope it belongs to, in the order they end; in one, the
-/// temporaries by number and then the variables as they are released. A
-/// register of no scope is a temporary a pass added, of the statement it
-/// is in: first.
-pub(crate) fn release_order(f: &Function) -> Vec<u32> {
-    let n = f.nregs as usize;
-    let mut key: Vec<(usize, usize, Reg)> = (0..f.nregs).map(|r| (0, 0, r)).collect();
-    // (A scope's range holds those of the scopes inside it, which end
-    // before it: the first range is the register's own.)
-    for (si, s) in f.scopes.iter().enumerate().rev() {
-        for r in s.from..s.to {
-            key[r as usize] = (si + 1, 0, r);
-        }
-    }
-    // (A register holding the variables of two scopes, a caller's given
-    // to a copy: the one that ends last.)
-    for (si, s) in f.scopes.iter().enumerate() {
-        for (vi, &r) in s.vars.iter().enumerate() {
-            key[r as usize] = (si + 1, vi + 1, r);
-        }
-    }
-    let mut by: Vec<Reg> = (0..f.nregs).collect();
-    by.sort_unstable_by_key(|&r| key[r as usize]);
-    let mut rank = vec![0; n];
-    for (i, r) in by.into_iter().enumerate() {
-        rank[r as usize] = i as u32;
-    }
-    rank
 }
 
 /// The register the handler starting at block `h` catches its flow in, and

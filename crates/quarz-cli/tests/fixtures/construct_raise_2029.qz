@@ -3,6 +3,10 @@
 # its fields already hold: before a handler of a caller runs. Compiled
 # code constructs a class inline, and left the object unreleased where the
 # constructing function had no handler of its own.
+#
+# The order among the values one flow releases is not specified (#2060):
+# where a line has several between two marks, it holds what is
+# implemented, checked when it changes by the sets between the marks.
 
 class Res
   @name: String
