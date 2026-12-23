@@ -24656,22 +24656,7 @@ impl Checker {
                             block.span,
                         );
                     }
-                    // (A `*rest` takes the elements past the parameters
-                    // before it, as an array of them: `tuple_element`, the
-                    // one rule for a tuple's elements as an array's.)
-                    if let Some(at) = declared.iter().position(|p| p.kind == ParamKind::Rest) {
-                        if at < ts.len() {
-                            let left = self.world.tuple_element(&ts[at..]);
-                            let mut ts = ts;
-                            ts.truncate(at);
-                            ts.push(left);
-                            param_types = ts;
-                        } else {
-                            param_types = ts;
-                        }
-                    } else {
-                        param_types = ts;
-                    }
+                    param_types = ts;
                     let before = self.out.block_destructure.insert(call_id, declared.len());
                     self.table_journal
                         .push(TableUndo::Destructure(call_id, before));
@@ -24691,6 +24676,18 @@ impl Checker {
                     param_types = vec![args[0].clone(); declared.len()];
                 }
                 _ => {}
+            }
+        }
+        // A `*rest` takes what is left from its position on, the
+        // elements of a spread tuple or the arguments of the procedure's
+        // type alike, as an array of them: `tuple_element`, the one rule
+        // for several types as one array's element (#2079: the arguments
+        // past the first were dropped from the type, not from the array).
+        if let Some(at) = declared.iter().position(|p| p.kind == ParamKind::Rest) {
+            if at < param_types.len() {
+                let left = self.world.tuple_element(&param_types[at..]);
+                param_types.truncate(at);
+                param_types.push(left);
             }
         }
         // `it` (docs/01 §9): the argument of a one-parameter block.
