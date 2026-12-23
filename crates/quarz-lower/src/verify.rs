@@ -1354,9 +1354,6 @@ pub(crate) fn check_regshare(
             Some(map) => regshare(old, new, map, world),
             None => Vec::new(),
         };
-        if let Some(ranks) = crate::regshare::ranks(old, tables) {
-            found.extend(release_order(old, map.as_deref(), &ranks));
-        }
         if let Some(map) = map {
             let held = crate::regshare::held_on(old, tables);
             found.extend(kept_in_handlers(old, map, &held));
@@ -1370,43 +1367,6 @@ pub(crate) fn check_regshare(
             );
         }
     }
-}
-
-/// Two registers of `old` live at once whose values' releases are
-/// observed (`ranks`, `regshare::ranks`) and whose numbers (`map`'s, or
-/// their own) are not in the order the values go in (#1971). Two that
-/// share a number hold one value (`regshare` checks that).
-pub fn release_order(old: &Function, map: Option<&[Reg]>, ranks: &[Option<u32>]) -> Vec<Violation> {
-    let m = |r: Reg| map.map_or(r, |map| map[r as usize]);
-    let mut by: Vec<Reg> = (0..old.nregs)
-        .filter(|r| ranks[*r as usize].is_some())
-        .collect();
-    by.sort_unstable_by_key(|r| ranks[*r as usize]);
-    let live = quarz_ir::live::liveness(old);
-    let mut out = Vec::new();
-    for (bi, points) in live.iter().enumerate() {
-        for (k, here) in points.iter().enumerate() {
-            // (The highest number so far, with its register.)
-            let mut last: Option<Reg> = None;
-            for &r in by.iter().filter(|r| here[**r as usize]) {
-                if let Some(q) = last.filter(|&q| m(q) > m(r)) {
-                    out.push(Violation {
-                        block: bi as BlockId,
-                        inst: None,
-                        line: 0,
-                        what: format!(
-                            "r{q}, released before r{r}, live with it at instruction {k}, has the higher number (r{} and r{})",
-                            m(q),
-                            m(r)
-                        ),
-                    });
-                    return out;
-                }
-                last = Some(r);
-            }
-        }
-    }
-    out
 }
 
 /// Registers of `old` written where a variable lives on in a handler

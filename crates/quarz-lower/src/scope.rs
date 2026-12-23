@@ -9,8 +9,8 @@
 //! Here is which
 //! registers may hold a value whose release is observed (`releasable`),
 //! and the order their values must go in (`release_order`), which
-//! `regshare` numbers them by, `handler_clear` reads, and the verifier
-//! checks.
+//! `regshare` numbers them by and `handler_clear` reads (the verifier
+//! no longer checks the numbers: the order is not specified, #2060).
 //!
 //! The lowering records a function's scopes (`Function::scopes`) in the
 //! order they end; the inliner puts a copy's before its caller's, copy
