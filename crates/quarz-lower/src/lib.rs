@@ -808,6 +808,7 @@ impl Lowerer {
             unused: Default::default(),
             self_given: false,
             scopes: Vec::new(),
+            ensure_entries: Vec::new(),
         }
     }
 
@@ -2070,6 +2071,10 @@ pub fn lower_checked_with(mut lw: Lowerer, checked: &Checked, files: &[SourceFil
     // After each pass, what it must leave (`verify`).
     let check = |functions: &[Function], stage| verify::check(functions, &delta.world, stage);
     check(&functions, verify::Stage::Lowered);
+    // (Checked: the passes do not keep them up.)
+    for f in &mut functions {
+        f.ensure_entries = Vec::new();
+    }
     cha::rewrite(&mut functions, &delta.world);
     check(&functions, verify::Stage::Cha);
     devirt::devirtualize(&mut functions, &delta.world);
